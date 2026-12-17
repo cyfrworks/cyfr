@@ -290,8 +290,8 @@ defmodule PrismWeb.SystemLayerTest do
   end
 
   # Another session of the same person, in the same athanor.
-  defp other_session!(ctx) do
-    {:ok, session} = Sanctum.TestContext.create_session(%{ctx | provider: "github"})
+  defp other_session!(ctx, provider \\ "github") do
+    {:ok, session} = Sanctum.TestContext.create_session(%{ctx | provider: provider})
 
     {:ok, other} =
       Sanctum.Caller.establish(Arca.Test.SuiteBoot.instance(), session.token,
@@ -318,9 +318,9 @@ defmodule PrismWeb.SystemLayerTest do
 
   # A credential another session of the person asks for, which waits for
   # its proof and opens its card here from the stream: its ref.
-  defp asked_elsewhere!(view, ctx, name) do
+  defp asked_elsewhere!(view, ctx, name, provider \\ "github") do
     assert {:error, {:confirmation_required, %{id: id}}} =
-             PrismWeb.Ops.call_tool(other_session!(ctx), "vault.create", %{
+             PrismWeb.Ops.call_tool(other_session!(ctx, provider), "vault.create", %{
                "name" => "#{name}-#{System.unique_integer([:positive])}",
                "kind" => "api_key",
                "fields" => %{"KEY" => "x"},
@@ -1620,6 +1620,27 @@ defmodule PrismWeb.SystemLayerTest do
 
       assert has_element?(view, ~s([data-test="confirmation-ref"]), ref)
       refute render(view) =~ id
+      end_views()
+    end
+
+    # I12: a session is named by how it signed in, in the person's words,
+    # never its provider's name: the CYFR app's own is the CYFR app.
+    test "names the session that asked by how it signed in", %{view: view, ctx: ctx} do
+      asker = ~s([data-test="confirmation-preview"] [data-test="confirmation-asker"])
+
+      for {provider, words} <- [
+            {"unlock", "the CYFR app"},
+            {"passkey", "a browser signed in with a passkey"},
+            {"device", "a browser signed in with a device of your account"},
+            {"github", "a signed-in browser"}
+          ] do
+        asked_elsewhere!(view, ctx, "asked-by-#{provider}", provider)
+        said = view |> element(asker) |> render() |> LazyHTML.from_fragment() |> LazyHTML.text()
+        assert String.trim(said) == words
+        view |> element(~s([data-test="prompt-dismiss"])) |> render_click()
+        assert open_prompt(view) == nil
+      end
+
       end_views()
     end
 

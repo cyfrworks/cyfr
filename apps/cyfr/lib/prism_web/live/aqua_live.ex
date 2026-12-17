@@ -66,11 +66,13 @@ defmodule PrismWeb.AquaLive do
   ## What the page knows of a program
 
   A program's account is said as this page's own ask was answered
-  (`Aqua.program_listing/2`), and from nothing else: signed in or signed
-  out as the program said, installed when its answer said neither, Not
-  checked when the ask was refused or lost, with a Try again, and
-  Checking… while an ask of it runs or before one answered; an answer
-  stands while a further ask waits (`AgentsComponent.known/3`). The names a
+  (`Aqua.program_listing/2`): signed in or signed out as the program
+  said, installed when its answer said neither, Not checked when the ask
+  was refused or lost, with a Try again. Until that ask answers, a visit
+  shows at once what was known of the program from its last answer
+  (`Aqua.known_program/2`), and Checking… only where nothing is, or
+  while a press's ask runs; an answer stands while a further ask waits
+  (`AgentsComponent.known/3`). The names a
   program last listed (`Aqua.known_program/2`) name a stored choice.
 
   A program is asked for its list once for each program whose row stands
@@ -149,7 +151,8 @@ defmodule PrismWeb.AquaLive do
       |> assign(:programs, nil)
       |> assign(:listings, %{})
       # Each program's account as this page's last ask of it answered,
-      # `:checking` while that ask runs (`AgentsComponent.known/3`).
+      # `:checking` while a press's ask runs, and none before the load's
+      # answered, when what was known stands (`AgentsComponent.known/3`).
       |> assign(:accounts, %{})
       # The programs this page's load asked, each once.
       |> assign(:asked_on_load, MapSet.new())
@@ -762,10 +765,10 @@ defmodule PrismWeb.AquaLive do
 
       nil ->
         case waiting do
-          [{:ask, name, _by} = item | _rest] ->
+          [{:ask, name, by} = item | _rest] ->
             if match?(%{ended: nil}, terminal),
               do: socket,
-              else: socket |> update(:waiting, &List.delete(&1, item)) |> start_listing(name)
+              else: socket |> update(:waiting, &List.delete(&1, item)) |> start_listing(name, by)
 
           [] ->
             socket
@@ -775,9 +778,16 @@ defmodule PrismWeb.AquaLive do
 
   defp next(socket), do: socket
 
-  defp start_listing(socket, name) do
+  # A press's ask reads Checking… while it runs; the load's leaves what
+  # was known standing until it answers (`AgentsComponent.known/3`).
+  defp checking(socket, name, :press),
+    do: update(socket, :accounts, &Map.put(&1, name, :checking))
+
+  defp checking(socket, _name, :load), do: socket
+
+  defp start_listing(socket, name, by) do
     socket
-    |> update(:accounts, &Map.put(&1, name, :checking))
+    |> checking(name, by)
     |> start({:ask, [name]}, fn ctx, page, tag ->
       results = while_shown(page, fn -> %{name => listing(ctx, name)} end)
       {:program_listing, tag, results}

@@ -351,6 +351,8 @@ defmodule PrismWeb.TopbarLiveTest do
 
     bar |> element("#topbar-user") |> render_click()
     assert has_element?(bar, "[data-topbar-menu]", "Sign out")
+    # I12: no provider's name stands for how the person signed in.
+    refute has_element?(bar, "[data-topbar-menu] dt", "Provider")
 
     # The browser sends it on Escape alone (phx-key), which the test's
     # client does not filter.

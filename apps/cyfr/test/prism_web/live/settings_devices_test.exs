@@ -126,6 +126,29 @@ defmodule PrismWeb.SettingsDevicesTest do
       Cyfr.Test.Sandbox.end_views()
     end
 
+    # L4: a device's lock retires its session (`Sanctum.DeviceUnlock.lock/2`),
+    # and the list left open on another screen follows, as it does a sign-in.
+    test "is read again as a session of its person's ends", %{view: view, user: user} do
+      other = log_in_user(build_conn(), user)
+      hash = other |> Plug.Conn.get_session(session_key()) |> Sanctum.Session.token_hash()
+      wait_until(fn -> reads(view) > 0 end, 2_000, "the list")
+      before = reads(view)
+
+      Arca.Repo.delete_all(from(s in Arca.Schemas.Session, where: s.token_hash == ^hash))
+
+      :ok =
+        Sanctum.Session.announce_revoked(
+          Arca.Test.SuiteBoot.instance(),
+          user.user_id,
+          [hash],
+          :signed_out
+        )
+
+      wait_until(fn -> reads(view) == before + 1 end, 2_000, "the list read again")
+      assert render(view) =~ "Devices"
+      Cyfr.Test.Sandbox.end_views()
+    end
+
     # An installation allowed here connects, and another device pairs: each
     # begins a session, which is all this CYFR announces of it.
     test "shows a device that connects and one that comes, with one read for a notice, and " <>

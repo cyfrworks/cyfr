@@ -1343,11 +1343,14 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
   @doc """
   What the page knows of each program in `programs`, the ones whose row
   stands: its `account` as the page's own last ask answered (`accounts`,
-  `PrismWeb.AquaLive`), never what another ask left in the account cache,
-  and `:checking` while that ask runs or before one answered; and what
-  `Aqua.known_program/2` keeps of it: the `listing` it last gave, which
-  names a stored choice and grants nothing, the `version` it last named
-  and its last check, `checked`.
+  `PrismWeb.AquaLive`), `:checking` while a press's ask runs; before the
+  load's ask answered, what `Aqua.known_program/2` keeps of it, so a
+  visit shows at once what was known and the ask checks behind it: the
+  account its driver last said, else neither where it listed before,
+  else `:checking`. Beside it, what
+  `Aqua.known_program/2` keeps: the `listing` it last gave, which names a
+  stored choice and grants nothing, the `version` it last named and its
+  last check, `checked`.
   """
   @spec known(term(), [String.t()], map()) :: map()
   def known(ctx, programs, accounts) do
@@ -1356,13 +1359,21 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
 
       {program,
        %{
-         account: Map.get(accounts, program, :checking),
+         account: account(Map.fetch(accounts, program), known),
          listing: known.listing,
          version: known.version,
          checked: known.checked
        }}
     end)
   end
+
+  # A program the page has not heard from yet stands as it was last known:
+  # signed in or out as its driver said, neither where it listed without
+  # saying, and checking only where nothing is known of it.
+  defp account({:ok, answered}, _known), do: answered
+  defp account(:error, %{account: account}) when account != nil, do: account
+  defp account(:error, %{listing: listing}) when listing != nil, do: nil
+  defp account(:error, _nothing_known), do: :checking
 
   @doc """
   The programs of `programs` a member can be put on: each but those known

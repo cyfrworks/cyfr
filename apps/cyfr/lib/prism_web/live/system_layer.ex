@@ -3317,8 +3317,15 @@ defmodule PrismWeb.SystemLayer do
   defp asked_by(%{"kind" => "frame", "name" => name}), do: "the tincture #{name}"
   defp asked_by(%{"kind" => "frame"}), do: "a tincture"
 
-  defp asked_by(%{"kind" => "session", "name" => provider}),
-    do: "a browser signed in with #{provider}"
+  # A session is named by how it signed in, in the person's words: the
+  # CYFR app's own (`PrismWeb.DeviceUnlockController`), else a browser's.
+  defp asked_by(%{"kind" => "session", "name" => "unlock"}), do: "the CYFR app"
+
+  defp asked_by(%{"kind" => "session", "name" => "passkey"}),
+    do: "a browser signed in with a passkey"
+
+  defp asked_by(%{"kind" => "session", "name" => "device"}),
+    do: "a browser signed in with a device of your account"
 
   defp asked_by(%{"kind" => "session"}), do: "a signed-in browser"
   defp asked_by(%{"kind" => "unbound", "name" => address}), do: "a request at #{address}"

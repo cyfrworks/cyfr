@@ -1098,10 +1098,6 @@ defmodule PrismWeb.TopbarLive do
                 <dd class="text-white text-xs truncate">{@context.email}</dd>
               </div>
               <div>
-                <dt class="text-xs text-gray-500 uppercase">Provider</dt>
-                <dd class="text-white text-xs">{@context.provider}</dd>
-              </div>
-              <div>
                 <dt class="text-xs text-gray-500 uppercase">User ID</dt>
                 <dd class="text-gray-400 font-mono text-[11px] break-all">{@context.user_id}</dd>
               </div>
