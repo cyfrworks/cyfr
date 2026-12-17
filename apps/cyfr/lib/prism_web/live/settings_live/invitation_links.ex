@@ -11,7 +11,7 @@ defmodule PrismWeb.SettingsLive.InvitationLinks do
 
   `made/1` is the invitation just made, where it was made (the People
   page and a chat's invite): to whom to send it, until when it works and
-  for whom, its link, shown this once, with its QR code, drawn here from
+  for whom, and where nobody has its @name yet that they get it first, its link, shown this once, with its QR code, drawn here from
   the link (`PrismWeb.QR`), no service asked and no picture stored, and
   **Copy link**, **Copy QR code** and **Save QR code**. The page's script
   (the `InvitationQr` hook) draws the picture the last two copy and save,
@@ -20,7 +20,7 @@ defmodule PrismWeb.SettingsLive.InvitationLinks do
 
   Its controls carry `invitation-name`, `invitation-revoke`,
   `invitation-new`, `invitation-for`, `invitation-terms`,
-  `invitation-qr`, `invitation-link`, `invitation-browser-link`,
+  `invitation-qr`, `invitation-link`, `invitation-browser-link`, `invitation-unheld`,
   `invitation-local`, `invitation-copy`, `invitation-copy-qr` and
   `invitation-save-qr`, and the page's sentence for a list that could
   not be read `invitations-unread`.
@@ -83,6 +83,7 @@ defmodule PrismWeb.SettingsLive.InvitationLinks do
       link: link,
       browser: answer[:browser_url],
       local: Map.get(answer, :local_only, false),
+      unheld: Map.get(answer, :unheld, false),
       name: invitation[:name],
       expires_at: invitation.expires_at
     }
@@ -142,6 +143,9 @@ defmodule PrismWeb.SettingsLive.InvitationLinks do
         <p :if={@made.browser} class="text-xs text-gray-400">
           In a browser, the same link:
           <span data-test="invitation-browser-link" class="select-all break-all text-gray-200">{@made.browser}</span>
+        </p>
+        <p :if={@made.unheld} class="text-xs text-yellow-400" data-test="invitation-unheld">
+          Nobody has @{@made.name} yet. Ask them to get that @name first, then use the link.
         </p>
         <p :if={@made.local} class="text-xs text-yellow-400" data-test="invitation-local">
           This address opens only on this computer. To invite someone on another computer, make

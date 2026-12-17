@@ -14,7 +14,8 @@ defmodule Sanctum.Providers.Invitation do
   `/invite#<code>`, which the CYFR app opens, while the link service is
   connected; otherwise its browser address with `/invite#<code>`; with
   neither, its private address, which names this computer alone, and the
-  answer carries `local_only: true`. Beside an app's link, a CYFR with a
+  answer carries `local_only: true`. Where the registry answers that
+  nobody has the @name yet, the answer carries `unheld: true`. Beside an app's link, a CYFR with a
   browser address answers that one as `browser_url` too: the same code,
   spent by whichever opens it first. While the link is on and not
   connected and there is no browser address it is refused
@@ -73,6 +74,10 @@ defmodule Sanctum.Providers.Invitation do
                  Arg.new("browser_url", :string,
                    description:
                      "Beside the CYFR app's link, the same invitation at this CYFR's browser address"
+                 ),
+                 Arg.new("unheld", :boolean,
+                   description:
+                     "Present, and true, when the registry answers that nobody has the @name yet: they get it first"
                  ),
                  Arg.new("local_only", :boolean,
                    description:
@@ -177,7 +182,8 @@ defmodule Sanctum.Providers.Invitation do
       {:ok,
        %{invitation: render(issued.invitation), code: issued.code, invitation_url: issued.link}
        |> put_some(:browser_url, issued[:browser_link])
-       |> put_some(:local_only, issued[:local_only])}
+       |> put_some(:local_only, issued[:local_only])
+       |> put_some(:unheld, issued[:unheld])}
     end
   end
 

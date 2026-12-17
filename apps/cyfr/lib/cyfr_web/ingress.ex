@@ -139,10 +139,16 @@ defmodule CyfrWeb.Ingress do
       (`Emissary.Web.DeviceChannel`).
 
   Its sockets are bounded for each CYFR: at most 8 at once among all
-  joining peers, and 2 for any one of them, a socket past either
-  refused 429 before it is upgraded (`Sanctum.Link.joining_socket/4`,
-  `:joining_full`); a socket that stays unproven past its challenge's
-  lifetime, or its hello's request, is closed by the channel.
+  joining peers, and 2 for any one of them (`Sanctum.Link.joining_socket/4`),
+  a seat a live joining socket's alone: a request not upgraded gives its
+  seat back as it is answered, and a socket its seat as its device is
+  admitted or it ends. Past the first bound a newcomer takes the seat of
+  the oldest socket that has not said hello within five seconds; with
+  none, or past the second, it is refused 429 before it is upgraded
+  (`:joining_full`). A socket that stays unproven past its challenge's
+  lifetime, or its hello's request, is closed by the channel. And a
+  joining peer's requests are bounded, 30 a minute, the rest refused
+  429 alike.
 
   A served peer's socket upgrade then meets the origin check above, as on
   every listener: its `Origin` is the private address or none, and a
@@ -184,6 +190,8 @@ defmodule CyfrWeb.Ingress do
   # among every joining peer of a CYFR, and for any one of them.
   @joining_sockets 8
   @joining_sockets_per_peer 2
+  # A joining peer's requests a minute (the module doc).
+  @joining_requests 30
 
   # How many lines a minute a refusal's warning writes per key: a client's
   # flood of refused requests cannot fill the log.
@@ -647,15 +655,28 @@ defmodule CyfrWeb.Ingress do
       case Sanctum.Link.reach(instance, peer) do
         {:standing, _install} -> true
         :provisional -> setup_surface?(path)
-        :joining -> joining_surface(conn, path)
+        :joining -> joining_surface(conn, path, instance, peer)
         :refused -> false
       end
 
     case served do
-      :discovery -> discovery(conn)
-      {:refused, :joining_full} -> CyfrWeb.ApiError.halt(conn, 429, :joining_full, nil)
-      true -> serve_tunnel(conn, instance, peer, module, opts, sockets)
-      false -> CyfrWeb.ApiError.halt(conn, 403, :link_refused, nil)
+      :discovery ->
+        discovery(conn)
+
+      :seated ->
+        conn = serve_tunnel(conn, instance, peer, module, opts, sockets)
+        # A request that was not upgraded holds no seat.
+        if conn.state != :upgraded, do: Sanctum.Link.unseat(instance, peer)
+        conn
+
+      {:refused, :joining_full} ->
+        CyfrWeb.ApiError.halt(conn, 429, :joining_full, nil)
+
+      true ->
+        serve_tunnel(conn, instance, peer, module, opts, sockets)
+
+      false ->
+        CyfrWeb.ApiError.halt(conn, 403, :link_refused, nil)
     end
   end
 
@@ -672,23 +693,30 @@ defmodule CyfrWeb.Ingress do
   end
 
   # The joining surface (the module doc): the discovery, and the device
-  # channel's upgrade while its sockets are within their bounds.
-  defp joining_surface(%Plug.Conn{method: method}, ["login"]) when method in ["GET", "HEAD"],
-    do: :discovery
+  # channel's upgrade while its sockets are within their bounds, each
+  # within the peer's requests a minute.
+  defp joining_surface(conn, path, instance, peer) do
+    if Prima.RateLimiter.check(
+         {__MODULE__, :joining, instance.id, peer},
+         @joining_requests,
+         60_000
+       ) == :ok,
+       do: joining_path(conn, path, instance, peer),
+       else: {:refused, :joining_full}
+  end
 
-  defp joining_surface(conn, ["device", "websocket"]) do
-    case Sanctum.Link.joining_socket(
-           instance!(conn),
-           Sanctum.ClientIp.peer(conn),
-           @joining_sockets,
-           @joining_sockets_per_peer
-         ) do
-      :ok -> true
+  defp joining_path(%Plug.Conn{method: method}, ["login"], _instance, _peer)
+       when method in ["GET", "HEAD"],
+       do: :discovery
+
+  defp joining_path(_conn, ["device", "websocket"], instance, peer) do
+    case Sanctum.Link.joining_socket(instance, peer, @joining_sockets, @joining_sockets_per_peer) do
+      :ok -> :seated
       {:error, :joining_full} -> {:refused, :joining_full}
     end
   end
 
-  defp joining_surface(_conn, _path), do: false
+  defp joining_path(_conn, _path, _instance, _peer), do: false
 
   # The account service's discovery for a joining peer: the directory
   # its account lives at, in the one attribute the CYFR app reads, and

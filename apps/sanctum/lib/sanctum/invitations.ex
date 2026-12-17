@@ -26,7 +26,9 @@ defmodule Sanctum.Invitations do
   days after it is issued.
 
   `create/3` is the one function that makes an invitation, for every
-  caller, and answers its links with its code, given once (`t:issued/0`):
+  caller, and answers its links with its code, given once (`t:issued/0`),
+  and `unheld` where the registry answers that nobody holds the name it
+  names yet, so the inviter asks them to get it first:
   this CYFR's link with `/invite#<code>` (`Sanctum.Link.link/1`), which
   the CYFR app opens, while the link service is connected, and its
   browser address with `/invite#<code>`, which a browser opens, when it
@@ -68,9 +70,10 @@ defmodule Sanctum.Invitations do
   reads (`Sanctum.Link`).
 
   An invitation that names a person binds them (`named/3`): before
-  anything is redeemed, outside any transaction, this CYFR asks its own
-  registry for that name afresh (`Sanctum.Handle.holder/1`), at most
-  60 times a minute for the CYFR, and takes the answer only where it
+  anything is redeemed, outside any transaction, and only for one that
+  can still be spent, this CYFR asks its own registry for that name
+  afresh (`Sanctum.Handle.holder/1`), within one bound of 60 lookups a
+  minute for the CYFR (`lookup?/1`), and takes the answer only where it
   names exactly the account that signed, its identifier and its directory
   both. Another account, no one holding the name, an answer that did not
   come in time or one that does not read refuse in words that say which
@@ -115,10 +118,9 @@ defmodule Sanctum.Invitations do
   @lifetime_ms 7 * 24 * 60 * 60 * 1000
   @code_bytes 32
 
-  # How many open invitations `open?/1` reads for one that admits: the
-  # newest to expire first, so a CYFR with many open is answered by the
-  # first that holds.
-  @open_read 16
+  # How many open invitations `open?/1` reads a page, the latest to expire
+  # first, until one admits or none is left.
+  @open_page 64
 
   # Registry lookups a named redemption makes, per CYFR, in a minute
   # (`named/3`): each asks the registry once, outside any transaction.
@@ -150,7 +152,8 @@ defmodule Sanctum.Invitations do
           required(:code) => String.t(),
           required(:link) => String.t(),
           optional(:browser_link) => String.t(),
-          optional(:local_only) => true
+          optional(:local_only) => true,
+          optional(:unheld) => true
         }
 
   @typedoc """
@@ -171,7 +174,8 @@ defmodule Sanctum.Invitations do
   as it may this minute.
   """
   @type unnamed ::
-          {:invitation_for, String.t(), :another | :unheld | :unchecked | :malformed | :busy}
+          {:invitation_for, String.t(),
+           {:another, String.t() | nil} | :unheld | :unchecked | :malformed | :busy}
 
   @doc """
   Issue an invitation naming the shared thread `thread_id`, or none
@@ -207,7 +211,8 @@ defmodule Sanctum.Invitations do
            links
            |> Map.new(fn {key, origin} -> {key, origin <> "/invite#" <> code} end)
            |> Map.merge(%{invitation: view(row, seats(ctx.instance, user_id)), code: code})
-           |> local(links)}
+           |> local(links)
+           |> unheld(ctx.instance, name)}
 
         {:error, reason} ->
           {:error, unavailable(reason)}
@@ -238,6 +243,17 @@ defmodule Sanctum.Invitations do
   end
 
   defp local(issued, _links), do: issued
+
+  # The inviter is told where the registry answers that nobody holds the
+  # name yet: the person gets it first. A registry that does not answer,
+  # or the bound spent, says nothing and stops nothing.
+  defp unheld(issued, _instance, nil), do: issued
+
+  defp unheld(issued, instance, name) do
+    if lookup?(instance) and Sanctum.Handle.holder(name) == {:error, :not_found},
+      do: Map.put(issued, :unheld, true),
+      else: issued
+  end
 
   @doc """
   Revoke the invitation `id`, as its issuer or the platform administrator.
@@ -332,26 +348,36 @@ defmodule Sanctum.Invitations do
   Whether some invitation would admit an account now, as
   `redeemable_hash/2` reads one: `{:ok, true}` keeps this CYFR open to
   joining through its link (`Sanctum.Link`), `{:ok, false}` does not,
-  and `{:error, :unavailable}` is a store that cannot answer. It reads at
-  most #{@open_read} open invitations, those that expire last first.
+  and `{:error, :unavailable}` is a store that cannot answer. It reads
+  the open invitations a page at a time, those that expire last first,
+  until one admits or none is left.
   """
   @spec open?(Prima.Instance.t()) :: {:ok, boolean()} | {:error, :unavailable}
-  def open?(%Prima.Instance{} = instance) do
-    case Arca.Invitations.open(server(instance), @open_read) do
-      {:ok, rows} -> admitting(instance, rows)
+  def open?(%Prima.Instance{} = instance), do: open_after(instance, nil)
+
+  defp open_after(instance, cursor) do
+    case Arca.Invitations.open(server(instance), @open_page, cursor) do
+      {:ok, []} -> {:ok, false}
+      {:ok, rows} -> admitting(instance, rows, rows)
       {:error, reason} -> {:error, unavailable(reason)}
     end
   end
 
   # The first open invitation that admits answers; a store that does not
-  # answer for one answers for all.
-  defp admitting(_instance, []), do: {:ok, false}
+  # answer for one answers for all; a page with none reads the next.
+  defp admitting(instance, [], page) do
+    last = List.last(page)
 
-  defp admitting(instance, [row | rows]) do
+    if length(page) < @open_page,
+      do: {:ok, false},
+      else: open_after(instance, {last.expires_at, last.id})
+  end
+
+  defp admitting(instance, [row | rows], page) do
     case checked(instance, row) do
       {:ok, _standing} -> {:ok, true}
       {:error, :unavailable} -> {:error, :unavailable}
-      {:error, _invalid} -> admitting(instance, rows)
+      {:error, _invalid} -> admitting(instance, rows, page)
     end
   end
 
@@ -359,7 +385,9 @@ defmodule Sanctum.Invitations do
   Whether the account that signed, by its identifier and the directory
   its head names, is the one the invitation `code_hash` names, asked of
   the registry afresh (the module doc's Redeeming): `:ok` for one naming
-  no one or naming exactly that account, `{:error, t:unnamed/0}`
+  no one or naming exactly that account, and for one that can no longer
+  be spent, which the redemption answers for itself, so a spent one's
+  lost answer is finished without the registry; `{:error, t:unnamed/0}`
   otherwise, `:invitation_invalid` for a hash that names no invitation and
   `:unavailable` for a store that does not answer. Writes nothing; asked
   before any transaction.
@@ -374,27 +402,65 @@ defmodule Sanctum.Invitations do
         directory_url: directory
       })
       when is_binary(code_hash) do
-    case Arca.Invitations.by_code_hash(server(instance), code_hash) do
-      {:ok, %{name: name}} when is_binary(name) -> holds(instance, name, identifier, directory)
-      {:ok, _for_anyone} -> :ok
-      {:error, :not_found} -> invalid()
-      {:error, reason} -> {:error, unavailable(reason)}
+    with {:ok, row} <- invitation(instance, code_hash) do
+      case {row, checked(instance, row)} do
+        {%{name: name}, {:ok, _standing}} when is_binary(name) ->
+          holds(instance, name, identifier, directory)
+
+        {_row, {:error, :unavailable}} ->
+          {:error, :unavailable}
+
+        {_for_anyone_or_spent, _standing} ->
+          :ok
+      end
     end
   end
 
   defp holds(instance, name, identifier, directory) do
-    if Prima.RateLimiter.check({__MODULE__, :named, instance.id}, @lookups, 60_000) == :ok do
+    if lookup?(instance) do
       case Sanctum.Handle.holder(name) do
-        {:ok, %Prima.HandleAnswer{identifier: ^identifier, directory: ^directory}} -> :ok
-        {:ok, %Prima.HandleAnswer{}} -> {:error, {:invitation_for, name, :another}}
-        {:error, :not_found} -> {:error, {:invitation_for, name, :unheld}}
-        {:error, :malformed_answer} -> {:error, {:invitation_for, name, :malformed}}
-        {:error, _late_or_unreachable} -> {:error, {:invitation_for, name, :unchecked}}
+        {:ok, %Prima.HandleAnswer{identifier: ^identifier, directory: ^directory}} ->
+          :ok
+
+        {:ok, %Prima.HandleAnswer{}} ->
+          {:error, {:invitation_for, name, {:another, signed_as(instance, identifier, name)}}}
+
+        {:error, :not_found} ->
+          {:error, {:invitation_for, name, :unheld}}
+
+        {:error, :malformed_answer} ->
+          {:error, {:invitation_for, name, :malformed}}
+
+        {:error, _late_or_unreachable} ->
+          {:error, {:invitation_for, name, :unchecked}}
       end
     else
       {:error, {:invitation_for, name, :busy}}
     end
   end
+
+  # The @name the account that signed holds, for the refusal it reads,
+  # asked within the same bound; none when the registry does not say, or
+  # says the invitation's own, which another directory's account holds.
+  defp signed_as(instance, identifier, invited) do
+    with true <- lookup?(instance),
+         {:ok, %Prima.HandleAnswer{handle: name}} when name != invited <-
+           Sanctum.Handle.name_of(identifier) do
+      name
+    else
+      _unsaid -> nil
+    end
+  end
+
+  @doc """
+  Whether this CYFR may ask its registry for one more name this minute:
+  the named invitation's checks, the @name a refusal says, the door's
+  "not invited" and the inviter's check that someone holds a name count
+  in one bound of 60 a minute (the module doc).
+  """
+  @spec lookup?(Prima.Instance.t()) :: boolean()
+  def lookup?(%Prima.Instance{id: id}),
+    do: Prima.RateLimiter.check({__MODULE__, :named, id}, @lookups, 60_000) == :ok
 
   @doc """
   The hash an invitation is stored under, of the code `code` as it was
@@ -519,6 +585,18 @@ defmodule Sanctum.Invitations do
       {:error, :not_found} -> invalid()
       {:error, reason} -> {:error, reason}
     end
+  end
+
+  @doc """
+  Whether the invitation `code_hash` names was spent by the person
+  `user_id`: their own redemption, whose answer may have been lost.
+  """
+  @spec spent_by?(Prima.Instance.t(), String.t(), String.t()) :: boolean()
+  def spent_by?(instance, code_hash, user_id) when is_binary(code_hash) and is_binary(user_id) do
+    match?(
+      {:ok, %{redeemed_by: ^user_id}},
+      Arca.Invitations.by_code_hash(server(instance), code_hash)
+    )
   end
 
   @doc """

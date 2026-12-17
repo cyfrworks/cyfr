@@ -336,6 +336,58 @@ defmodule Sanctum.LinkRosterChangesTest do
       %{first: first, ctx: admin(first.id)}
     end
 
+    test "a valid invitation still opens in the app after newer group invitations lapse",
+         %{first: first, ctx: ctx} do
+      %{code: code} = invite!(ctx)
+      {:ok, thread} = Sanctum.SharedThreads.create(instance(), first.id, "Reading group")
+
+      for _ <- 1..16 do
+        assert {:ok, _} = Sanctum.Invitations.create(ctx, thread.id)
+      end
+
+      assert {:ok, %{ended: true}} =
+               Sanctum.SharedThreads.leave(instance(), first.id, thread.id, true)
+
+      assert {:ok, _} = Sanctum.Invitations.lookup(instance(), code)
+      assert Link.reach(instance(), hex(key())) == :joining
+    end
+
+    test "a member learns that another invitee took the chat link first",
+         %{dir: dir, first: first, ctx: ctx} do
+      account = DirectoryServer.add_passkey!(dir.dir, DirectoryServer.account!(dir.dir, dir.url))
+      %{hash: entry} = invite!(ctx)
+      {:ok, %{user: member}} = answered_as(dir, account, {:invitation, entry}, :loopback, [])
+      {:ok, thread} = Sanctum.SharedThreads.create(instance(), first.id, "Reading group")
+      %{hash: hash} = invite!(ctx, thread.id)
+      binding = {:browser, "reading-group"}
+
+      {:ok, %{request: request}} =
+        SignIn.request(instance(), :sign_in, binding,
+          admission: {:invitation, hash},
+          entry: :loopback
+        )
+
+      answer = DirectoryServer.passkey_answer(request, account, hd(account.passkeys))
+      assert {:ok, _} = answered(dir, {:invitation, hash}, :tunnel, peer: hex(key()))
+      result = SignIn.answer(instance(), answer, binding, entry: :loopback)
+      assert {:error, _} = Sanctum.SharedThreads.get(instance(), member.id, thread.id)
+      assert result |> elem(0) == :error
+      assert result == {:error, :invitation_invalid}
+    end
+
+    test "a member learns the chat is full and can still use their invitation later",
+         %{dir: dir, first: first, ctx: ctx} do
+      account = DirectoryServer.add_passkey!(dir.dir, DirectoryServer.account!(dir.dir, dir.url))
+      %{hash: entry} = invite!(ctx)
+      {:ok, _} = answered_as(dir, account, {:invitation, entry}, :loopback, [])
+      {:ok, thread} = Sanctum.SharedThreads.create(instance(), first.id, "Reading group")
+      %{hash: hash, code: code} = invite!(ctx, thread.id)
+      Sanctum.Test.Settings.put("max_people_per_thread", 1)
+      result = answered_as(dir, account, {:invitation, hash}, :loopback, [])
+      assert {:ok, _} = Sanctum.Invitations.lookup(instance(), code)
+      assert result == {:error, {:limit_reached, :max_people_per_thread, 1}}
+    end
+
     test "one invitation is answered as this CYFR's link and its browser address, one code",
          %{ctx: ctx} do
       link!(@link)
@@ -541,10 +593,12 @@ defmodule Sanctum.LinkRosterChangesTest do
       {:ok, _allow} = Sanctum.Door.Store.allow(instance(), "wildcard", "*", first.id)
       people = Arca.Repo.aggregate(User, :count)
 
-      assert {:error, {:invitation_for, "ada", :another} = refused} =
+      assert {:error, {:invitation_for, "ada", {:another, nil}} = refused} =
                answered_as(dir, account, {:invitation, hash}, :tunnel, peer: hex(key()))
 
-      assert Prima.Refusal.message(refused) =~ "only for @ada, and you signed in with another"
+      assert Prima.Refusal.message(refused) ==
+               "This invitation is for @ada, and you are signed in with another account."
+
       assert %{redeemed_by: nil, revoked_at: nil} = Arca.Repo.get!(Invitation, invitation.id)
       assert Arca.Repo.aggregate(User, :count) == people
       assert installs() == []
@@ -555,7 +609,37 @@ defmodule Sanctum.LinkRosterChangesTest do
       Sanctum.Test.RegistryStub.handles!(%{"ada" => account.identifier}, "https://other.example")
 
       assert Sanctum.Invitations.named(instance(), hash, signer(account, dir)) ==
-               {:error, {:invitation_for, "ada", :another}}
+               {:error, {:invitation_for, "ada", {:another, nil}}}
+    end
+
+    test "the refusal names the account that signed by its @name",
+         %{dir: dir, account: account, hash: hash} do
+      stranger = DirectoryServer.account!(dir.dir, dir.url)
+
+      Sanctum.Test.RegistryStub.handles!(
+        %{"ada" => stranger.identifier, "ben" => account.identifier},
+        dir.url
+      )
+
+      assert {:error, {:invitation_for, "ada", {:another, "ben"}} = refused} =
+               Sanctum.Invitations.named(instance(), hash, signer(account, dir))
+
+      assert Prima.Refusal.message(refused) ==
+               "This invitation is for @ada, and you are signed in as @ben."
+    end
+
+    test "the inviter is told when nobody has the @name yet, and told nothing when someone " <>
+           "has it or the registry does not answer",
+         %{dir: dir, first: first, account: account} do
+      ctx = admin(first.id)
+      Sanctum.Test.RegistryStub.handles!(%{"ada" => account.identifier}, dir.url)
+      assert {:ok, %{unheld: true}} = Sanctum.Invitations.create(ctx, nil, "nobody-yet")
+      assert {:ok, held} = Sanctum.Invitations.create(ctx, nil, "ada")
+      refute Map.has_key?(held, :unheld)
+
+      Sanctum.Test.RegistryStub.handles!(%{"nobody-yet" => :close}, dir.url)
+      assert {:ok, unanswered} = Sanctum.Invitations.create(ctx, nil, "nobody-yet")
+      refute Map.has_key?(unanswered, :unheld)
     end
 
     test "a name nobody holds, no answer, a malformed one, and too many lookups each refuse " <>

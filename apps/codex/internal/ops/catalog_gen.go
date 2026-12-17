@@ -13816,6 +13816,8 @@ type InvitationCreateAnswer struct {
 	InvitationUrl string `json:"invitation_url"`
 	// Beside the CYFR app's link, the same invitation at this CYFR's browser address
 	BrowserUrl Field[string] `json:"browser_url,omitzero"`
+	// Present, and true, when the registry answers that nobody has the @name yet: they get it first
+	Unheld Field[bool] `json:"unheld,omitzero"`
 	// Present, and true, when the link names this computer alone and opens nowhere else
 	LocalOnly Field[bool] `json:"local_only,omitzero"`
 }

@@ -146,7 +146,7 @@ defmodule PrismWeb.InviteLiveTest do
       render_hook(login, "account_answer", %{"answer" => answer})
       html = render_async(login, 15_000)
 
-      assert html =~ Prima.Refusal.message({:invitation_for, "mira", :another})
+      assert html =~ Prima.Refusal.message({:invitation_for, "mira", {:another, nil}})
 
       assert {:error, :not_found} =
                Sanctum.Tenancy.Users.get_by_identifier(

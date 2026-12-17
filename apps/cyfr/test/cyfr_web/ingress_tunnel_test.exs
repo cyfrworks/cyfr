@@ -80,6 +80,9 @@ defmodule CyfrWeb.IngressTunnelTest do
 
   setup tags do
     Cyfr.Test.Sandbox.setup!(tags)
+    # A joining peer's requests a minute are counted per peer.
+    Prima.Test.RateLimiter.reset!()
+    on_exit(&Prima.Test.RateLimiter.reset!/0)
     # Every route reaches one live CYFR, the suite's, whose file holds the
     # install rows a peer stands on: the link's own checks are this test's,
     # the choice `CyfrWeb.IngressInstanceTest`'s.
@@ -521,6 +524,9 @@ defmodule CyfrWeb.IngressTunnelTest do
       statics = Enum.map(CyfrWeb.static_paths(), &{:get, "/" <> &1 <> "/x"})
 
       for {method, target} <- [{:post, "/login"} | routes ++ sockets ++ statics] do
+        # Past the bound on its requests it would read 429: each is the
+        # first of its minute.
+        Prima.Test.RateLimiter.reset!()
         refused = call.(method, target, tunnel, [peer_header(peer)])
         assert refused.status == 403, "#{method} #{target} answered #{refused.status}"
 
@@ -529,15 +535,32 @@ defmodule CyfrWeb.IngressTunnelTest do
       end
     end
 
-    test "its sockets past two for one peer, or eight among every joining peer, are refused " <>
-           "429 before they are upgraded",
+    # A request that is not upgraded holds no socket: its connection
+    # process lives on for the next request of a kept-alive connection.
+    test "a request to the device channel's path that is not upgraded leaves no seat taken",
+         %{peer: peer, tunnel: tunnel, call: call} do
+      answered = call.(:get, "/device/websocket", tunnel, [peer_header(peer)])
+      refute answered.state == :upgraded
+      assert Sanctum.Link.joining_socket(instance(), hex(key()), 1, 1) == :ok
+    end
+
+    test "its sockets past two for one peer, or eight among every joining peer that said " <>
+           "hello, are refused 429 before they are upgraded",
          %{tunnel: tunnel, call: call} do
       upgrade = fn peer -> call.(:get, "/device/websocket", tunnel, [peer_header(peer)]) end
       peers = for _n <- 1..5, do: hex(key())
+      test = self()
 
-      # The test's process holds each seat its requests took.
+      # Live joining sockets, each its own process, each having said hello.
       for peer <- Enum.take(peers, 4), _twice <- 1..2 do
-        refute upgrade.(peer).status == 429, peer
+        spawn(fn ->
+          :ok = Link.joining_socket(instance(), peer, 8, 2)
+          :ok = Link.said_hello(instance(), peer)
+          send(test, :seated)
+          receive do: (:never -> :ok)
+        end)
+
+        assert_receive :seated
       end
 
       full = upgrade.(List.last(peers))
@@ -546,6 +569,16 @@ defmodule CyfrWeb.IngressTunnelTest do
       assert refusal(:joining_full)["message"] =~ "Too many people are joining this CYFR"
 
       assert upgrade.(hd(peers)).status == 429
+    end
+
+    test "a joining peer's requests past thirty a minute are refused 429",
+         %{peer: peer, tunnel: tunnel, call: call} do
+      for _n <- 1..30,
+          do: assert(call.(:get, "/login", tunnel, [peer_header(peer)]).status == 200)
+
+      refused = call.(:get, "/login", tunnel, [peer_header(peer)])
+      assert refused.status == 429
+      assert Jason.decode!(refused.resp_body) == refusal(:joining_full)
     end
   end
 

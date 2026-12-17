@@ -597,11 +597,20 @@ defmodule Emissary.Web.DeviceChannel do
 
   defp listed(_state, next), do: next.()
 
+  # What a socket of a tunnel peer tells the link of its joining
+  # (`Sanctum.Link`): its hello, and its admission, which gives its seat
+  # back. A socket of any other entry holds no seat.
+  defp joining(%{ctx: %{entry: :tunnel, peer: peer}} = state, tell) when is_binary(peer),
+    do: tell.(state.instance, peer)
+
+  defp joining(_state, _tell), do: :ok
+
   # A hello: a paired-client id reserved for the device, made as every
   # client id is, and the request `Sanctum.DeviceUnlock.hello/5` holds for
   # it, which the channel waits on until it expires.
   defp hello(hello, state) do
     client_id = Prima.UUID7.generate_id("pcl")
+    joining(state, &Sanctum.Link.said_hello/2)
 
     case Sanctum.DeviceUnlock.hello(
            state.instance,
@@ -631,6 +640,7 @@ defmodule Emissary.Web.DeviceChannel do
            state.ctx.peer
          ) do
       {:ok, admitted} ->
+        joining(state, &Sanctum.Link.unseat/2)
         state = arm(%{state | hello: :admitted}, Challenge.lifetime_ms())
         {:reply, :ok, {:text, wire({:admitted, admitted})}, state}
 
@@ -1232,12 +1242,12 @@ defmodule Emissary.Web.DeviceChannel do
 
   defp class({:door, :unavailable}), do: :unavailable
   defp class({:door, _reason}), do: :forbidden
-  defp class({:not_invited, _name}), do: :forbidden
-
-  # A named invitation's check that did not get its answer is a pause; any
-  # other refusal of it is final for that account.
-  defp class({:invitation_for, _name, why}) when why in [:unchecked, :busy], do: :unavailable
-  defp class({:invitation_for, _name, _why}), do: :forbidden
+  # The invitation's and the door's refusals are the refusal table's, one
+  # class for one refusal (`Prima.Refusal`).
+  defp class(reason)
+       when is_tuple(reason) and
+              elem(reason, 0) in [:not_invited, :invitation_for, :limit_reached],
+       do: Sanctum.Refusals.classify(reason).class
 
   # An account that could not be read fresh is a pause, as a store that
   # could not answer is: never a sign-out.

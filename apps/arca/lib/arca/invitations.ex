@@ -133,33 +133,45 @@ defmodule Arca.Invitations do
   def by_code_hash(%Prima.Actor{}, _code_hash), do: {:error, :cross_tenant}
 
   @doc """
-  The open invitations, at most `limit`, those that expire last first:
-  unredeemed, unrevoked and unexpired on the database's clock. What a
-  tunnel peer's reach reads for whether this CYFR is open to joining
-  (`Sanctum.Link`).
+  The open invitations, at most `limit`, those that expire last first,
+  after the one `cursor` names (`{expires_at, id}`, from the page before)
+  or from the first: unredeemed, unrevoked and unexpired on the database's
+  clock. What a tunnel peer's reach reads, page by page, for whether this
+  CYFR is open to joining (`Sanctum.Link`).
   """
-  @spec open(Prima.Actor.t(), pos_integer()) ::
+  @spec open(Prima.Actor.t(), pos_integer(), {DateTime.t(), String.t()} | nil) ::
           {:ok, [row()]} | {:error, :cross_tenant | :database_error | :instance_closed}
   # arca:unscoped-ok the pre-authentication read of whether any invitation
   # is open: a peer's reach is decided before any person or athanor is known.
-  def open(%Prima.Actor{scope: :platform} = actor, limit)
+  def open(actor, limit, cursor \\ nil)
+
+  def open(%Prima.Actor{scope: :platform} = actor, limit, cursor)
       when is_integer(limit) and limit > 0 do
     Arca.Repo.Errors.on_file(actor, "Arca.Invitations.open", fn ->
       now = Arca.ServerMetaStorage.now!()
 
-      {:ok,
-       Arca.Repo.all(
-         from(i in Invitation,
-           where: is_nil(i.redeemed_at) and is_nil(i.revoked_at) and i.expires_at > ^now,
-           order_by: [desc: i.expires_at, desc: i.id],
-           limit: ^limit
-         )
-       )}
+      query =
+        from(i in Invitation,
+          where: is_nil(i.redeemed_at) and is_nil(i.revoked_at) and i.expires_at > ^now,
+          order_by: [desc: i.expires_at, desc: i.id],
+          limit: ^limit
+        )
+
+      query =
+        case cursor do
+          {at, id} ->
+            where(query, [i], i.expires_at < ^at or (i.expires_at == ^at and i.id < ^id))
+
+          nil ->
+            query
+        end
+
+      {:ok, Arca.Repo.all(query)}
     end)
     |> Arca.Data.project()
   end
 
-  def open(%Prima.Actor{}, _limit), do: {:error, :cross_tenant}
+  def open(%Prima.Actor{}, _limit, _cursor), do: {:error, :cross_tenant}
 
   @doc """
   Revoke every open invitation that still holds a `tunnel_key`, one bound

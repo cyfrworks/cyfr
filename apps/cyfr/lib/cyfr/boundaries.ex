@@ -611,7 +611,9 @@ defmodule Cyfr.Boundaries do
           "retires, the sessions its unlocks reserved and holds its device's storage report " <>
           "through `Sanctum.DeviceUnlock`; through the tunnel it takes a connect or a " <>
           "renewal only from a peer that stands on the link's roster " <>
-          "(`Sanctum.Link.reach/2`), a joining one saying hello alone. " <>
+          "(`Sanctum.Link.reach/2`), a joining one saying hello alone, which it tells " <>
+          "the link (`said_hello/2`), and gives its joining seat back once its device is " <>
+          "admitted (`unseat/2`). " <>
           "`Sanctum.Gate` is the gate every MCP and HTTP call the adapters make passes. " <>
           "`Sanctum.Catalog` is the table the adapters serve: `tools/list` and a call's " <>
           "tool definition, the stream declarations the tincture data routes read, and " <>
@@ -2107,8 +2109,10 @@ defmodule Cyfr.Boundaries do
       reach: 2,
       reconcile: 2,
       request_key: 1,
+      said_hello: 2,
       secret?: 1,
-      track: 3
+      track: 3,
+      unseat: 2
     ],
     "Sanctum.Namespace" => [lookup_status: 2],
     "Sanctum.Network" => [pin: 2, validate_redirect_url: 2],

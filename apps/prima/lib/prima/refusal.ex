@@ -1575,11 +1575,12 @@ defmodule Prima.Refusal do
   # An invitation for one person, opened by another account or checked
   # without an answer (`Sanctum.Invitations.named/3`): the invitation is
   # left unspent.
-  defp row({:invitation_for, name, :another}) when is_binary(name),
+  defp row({:invitation_for, name, {:another, as}}) when is_binary(name) and is_binary(as),
+    do: {:forbidden, "This invitation is for @#{name}, and you are signed in as @#{as}."}
+
+  defp row({:invitation_for, name, {:another, nil}}) when is_binary(name),
     do:
-      {:forbidden,
-       "This invitation is only for @#{name}, and you signed in with another account. " <>
-         "Sign in as @#{name}, or ask whoever invited you for an invitation of your own."}
+      {:forbidden, "This invitation is for @#{name}, and you are signed in with another account."}
 
   defp row({:invitation_for, name, :unheld}) when is_binary(name),
     do:

@@ -99,18 +99,36 @@ defmodule Sanctum.LinkTest do
   end
 
   describe "joining's bounds" do
-    # The test is the link service's open channel, and its first report,
-    # of no peer, leaves no key joining from another test.
+    # The test is the link service's open channel, and no key is joining
+    # from another test.
     setup do
       {user_id, _athanor_id} = person()
       {:ok, _allow} = Sanctum.Door.Store.allow(instance(), "wildcard", "*", user_id)
       :ok = Link.channel_open(instance(), "cyfr://link/1/4000/link-test")
-      :ok = Link.reconcile(instance(), %{})
+      id = instance().id
+      :sys.replace_state(Link, fn state -> %{state | joining: Map.delete(state.joining, id)} end)
       %{user_id: user_id}
     end
 
-    test "sixteen keys are admitted as joining at once and a seventeenth is not, while a " <>
-           "key that stands is admitted whatever the count",
+    # Every key joining, as the server holds it, `ms` earlier.
+    defp aged!(ms) do
+      id = instance().id
+
+      :sys.replace_state(Link, fn state ->
+        update_in(state.joining[id], fn {activation, {joining, out}} ->
+          {activation,
+           {Map.new(joining, fn {peer, e} -> {peer, %{e | since: e.since - ms}} end), out}}
+        end)
+      end)
+    end
+
+    defp joining_entry(peer) do
+      {_activation, {joining, _out}} = :sys.get_state(Link).joining[instance().id]
+      joining[peer]
+    end
+
+    test "sixteen keys are admitted as joining at once, and a seventeenth is not while each " <>
+           "is new, while a key that stands is admitted whatever the count",
          %{user_id: user_id} do
       joining = for _n <- 1..16, do: hex(key())
       for peer <- joining, do: assert(Link.admit(instance(), peer))
@@ -134,14 +152,37 @@ defmodule Sanctum.LinkTest do
         })
 
       assert Link.admit(instance(), hex(standing))
+    end
 
-      # A report without the sixteen frees their places.
-      :ok = Link.reconcile(instance(), %{})
+    test "a newcomer takes the place of the oldest key that has not said hello in five " <>
+           "seconds, which is put out and admitted again keeps the stay it began; one that " <>
+           "said hello keeps its place" do
+      [oldest | rest] = for _n <- 1..16, do: hex(key())
+      assert Link.admit(instance(), oldest)
+      aged!(1_000)
+      for peer <- rest, do: assert(Link.admit(instance(), peer))
+
+      # Every one said hello but the oldest, and all are past five seconds.
+      for peer <- rest, do: :ok = Link.said_hello(instance(), peer)
+      aged!(6_000)
+      began = joining_entry(oldest).since
+
+      late = hex(key())
       assert Link.admit(instance(), late)
+      assert_receive {:link_drop, ^oldest}
+      refute joining_entry(oldest)
+
+      # Put out, it comes back with the stay it began, in the place of none
+      # that said hello: nothing silent is left to take.
+      refute Link.admit(instance(), oldest)
+      aged!(6_000)
+      assert Link.admit(instance(), oldest)
+      assert_receive {:link_drop, ^late}
+      assert joining_entry(oldest).since == began
     end
 
     test "a key stays joining ten minutes from its admission, and the next report then " <>
-           "ends it" do
+           "ends it; one the report does not name yet keeps joining" do
       peer = hex(key())
       assert Link.admit(instance(), peer)
       test = self()
@@ -156,17 +197,15 @@ defmodule Sanctum.LinkTest do
       assert_receive :tracked
       ref = Process.monitor(socket)
 
+      # A report that does not name it yet leaves it joining.
+      :ok = Link.reconcile(instance(), %{})
+      assert joining_entry(peer)
+
       :ok = Link.reconcile(instance(), %{peer => "relay"})
       refute_received {:link_drop, ^peer}
 
       # Its admission ten minutes ago, as the server holds it.
-      id = instance().id
-
-      :sys.replace_state(Link, fn state ->
-        update_in(state.joining[id], fn {activation, joining} ->
-          {activation, Map.update!(joining, peer, &(&1 - 10 * 60 * 1000))}
-        end)
-      end)
+      aged!(10 * 60 * 1000)
 
       :ok = Link.reconcile(instance(), %{peer => "relay"})
       assert_receive {:link_drop, ^peer}
@@ -174,13 +213,15 @@ defmodule Sanctum.LinkTest do
     end
 
     test "a joining peer's sockets are seated while fewer than the bound are, all of them " <>
-           "and its own, and a seat ends with its process" do
-      seat = fn peer ->
-        test = self()
+           "and its own; a seat ends with its process or is given back, and a newcomer " <>
+           "takes the oldest one that has not said hello in five seconds" do
+      test = self()
 
+      seat = fn peer, then ->
         pid =
           spawn(fn ->
             send(test, {:seated, self(), Link.joining_socket(instance(), peer, 3, 2)})
+            then.()
             receive do: (:never -> :ok)
           end)
 
@@ -188,20 +229,42 @@ defmodule Sanctum.LinkTest do
         {pid, answer}
       end
 
-      [a, b] = [hex(key()), hex(key())]
-      assert {_a1, :ok} = seat.(a)
-      assert {_a2, :ok} = seat.(a)
-      assert {_a3, {:error, :joining_full}} = seat.(a)
-      assert {b1, :ok} = seat.(b)
-      assert {_b2, {:error, :joining_full}} = seat.(b)
+      idle = fn -> :ok end
+      [a, b, c] = [hex(key()), hex(key()), hex(key())]
+      assert {_a1, :ok} = seat.(a, fn -> Link.said_hello(instance(), a) end)
+      assert {_a2, :ok} = seat.(a, fn -> Link.said_hello(instance(), a) end)
+      assert {_a3, {:error, :joining_full}} = seat.(a, idle)
+      assert {b1, :ok} = seat.(b, idle)
+      assert {_b2, {:error, :joining_full}} = seat.(b, idle)
 
       Process.exit(b1, :kill)
+      held_by = fn peer -> Registry.lookup(Sanctum.Link.Peers, {instance().id, peer}) end
+      Prima.Test.Wait.wait_until(fn -> held_by.(b) == [] end)
 
-      Prima.Test.Wait.wait_until(fn ->
-        Registry.lookup(Sanctum.Link.Peers, {instance().id, b}) |> Enum.all?(&(elem(&1, 0) != b1))
-      end)
+      # Given back by its own process.
+      assert {_b3, :ok} = seat.(b, fn -> Link.unseat(instance(), b) end)
+      Prima.Test.Wait.wait_until(fn -> held_by.(b) == [] end)
 
-      assert {_b3, :ok} = seat.(b)
+      # A seat that has not said hello for six seconds is taken by a
+      # newcomer, its socket ended; seats that said hello are not.
+      id = instance().id
+      activation = instance().activation
+      old = System.monotonic_time(:millisecond) - 6_000
+
+      silent =
+        spawn(fn ->
+          {:ok, _} =
+            Registry.register(Sanctum.Link.Peers, {id, b}, {activation, :joining, old, false})
+
+          send(test, :held)
+          receive do: (:never -> :ok)
+        end)
+
+      assert_receive :held
+      ref = Process.monitor(silent)
+      assert {_c1, :ok} = seat.(c, idle)
+      assert_receive {:DOWN, ^ref, :process, ^silent, :killed}
+      assert {_d1, {:error, :joining_full}} = seat.(hex(key()), idle)
     end
   end
 

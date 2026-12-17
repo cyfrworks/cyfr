@@ -2093,6 +2093,53 @@ defmodule Emissary.Web.DeviceChannelTest do
     @describetag :account
     setup [:account, :invited]
 
+    test "a device staying connected after admission frees the next invitation's socket",
+         %{account: account, key: key, code: code, tunnel_key: tunnel_key, ctx: ctx} do
+      instance = Arca.Test.SuiteBoot.instance()
+      peer = hex(tunnel_key)
+      assert :ok = Sanctum.Link.joining_socket(instance, peer, 1, 1)
+      assert :ok = Sanctum.Link.track(instance, peer, self())
+      {state, request} = asked(hello_message(account, key, {:invitation, code}), tunneled(peer))
+      {state, device} = admitted(state, request, key)
+      assert {:reply, :ok, {:text, _}, _} = send_frame(state, connect_message(device))
+      assert {:standing, _} = Sanctum.Link.reach(instance, peer)
+      assert {:ok, _} = Sanctum.Invitations.create(ctx, nil)
+      next = hex(:crypto.strong_rand_bytes(32))
+      assert :joining = Sanctum.Link.reach(instance, next)
+      assert :ok = Sanctum.Link.joining_socket(instance, next, 1, 1)
+    end
+
+    test "the same device recovers a named admission when the registry is down after commit",
+         %{account: account, key: key, ctx: ctx, dir: dir, tunnel_key: tunnel_key} do
+      instance = Arca.Test.SuiteBoot.instance()
+      peer = hex(tunnel_key)
+      Sanctum.Test.RegistryStub.handles!(%{"ada" => account.identifier}, dir.url)
+      {:ok, %{code: code}} = Sanctum.Invitations.create(ctx, nil, "ada")
+      hello = hello_message(account, key, {:invitation, code})
+      {state, request} = asked(hello, tunneled(peer))
+      {_lost, device} = admitted(state, request, key)
+      assert {:standing, _} = Sanctum.Link.reach(instance, peer)
+      before = invitations()
+      Sanctum.Test.RegistryStub.handles!(%{"ada" => :close}, dir.url)
+      {state, request} = asked(hello, tunneled(peer))
+      assert {:reply, :ok, {:text, json}, _} = send_frame(state, answer_message(request, key))
+      assert {:admitted, %{client_id: client}} = decoded(json)
+      assert client == device.client_id
+      assert invitations() == before
+    end
+
+    test "an unreadable registry answer tells the app to retry its invitation",
+         %{account: account, key: key, ctx: ctx, tunnel_key: tunnel_key} do
+      peer = hex(tunnel_key)
+      {:ok, %{code: code}} = Sanctum.Invitations.create(ctx, nil, "ada")
+      before = invitations()
+      Sanctum.Test.RegistryStub.start!(fn _ -> {200, "unreadable"} end)
+      {state, request} = asked(hello_message(account, key, {:invitation, code}), tunneled(peer))
+      result = send_frame(state, answer_message(request, key))
+      assert invitations() == before
+      assert elem(result, 2) == {1013, "unavailable"}
+    end
+
     test "through a joining installation admits the device, lists the installation in the " <>
            "new person's athanor, spends the invitation, and its connect then stands",
          %{account: account, key: key, invitation: invitation, code: code, tunnel_key: tunnel_key} do

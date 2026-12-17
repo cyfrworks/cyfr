@@ -1253,7 +1253,7 @@ defmodule Sanctum.SignIn do
         {:error, :not_found} ->
           instance
           |> newcomer(identifier, admission, head, also, tunnel_peer(opts))
-          |> not_invited(fn -> name_of(identifier) end)
+          |> not_invited(fn -> name_of(instance, identifier) end)
 
         {:error, _unanswered} ->
           {:error, :unavailable}
@@ -1297,7 +1297,7 @@ defmodule Sanctum.SignIn do
       {:error, :not_found} ->
         case Sanctum.Door.Store.wildcard(instance) do
           {:ok, true} -> :ok
-          {:ok, false} -> {:error, {:not_invited, name_of(identifier)}}
+          {:ok, false} -> {:error, {:not_invited, name_of(instance, identifier)}}
           {:error, _unanswered} -> {:error, :unavailable}
         end
 
@@ -1313,12 +1313,15 @@ defmodule Sanctum.SignIn do
 
   defp not_invited(result, _name), do: result
 
-  # The name an account holds at the registry, for a refusal's sentence:
-  # none when the registry does not say.
-  defp name_of(identifier) do
-    case Sanctum.Handle.name_of(identifier) do
-      {:ok, %Prima.HandleAnswer{handle: name}} -> name
-      {:error, _unnamed} -> nil
+  # The name an account holds at the registry, for a refusal's sentence,
+  # asked within the registry lookups' one bound
+  # (`Sanctum.Invitations.lookup?/1`): none when the registry does not say.
+  defp name_of(instance, identifier) do
+    with true <- Sanctum.Invitations.lookup?(instance),
+         {:ok, %Prima.HandleAnswer{handle: name}} <- Sanctum.Handle.name_of(identifier) do
+      name
+    else
+      _unsaid -> nil
     end
   end
 
@@ -1345,19 +1348,20 @@ defmodule Sanctum.SignIn do
       {:ok, _redeemed} ->
         admitted(instance, user, nil)
 
-      # A person this CYFR holds whose installation is listed already, a
-      # redemption whose answer was lost among them, is let in by the door;
-      # through an installation not listed the invitation was its one way
-      # in, and the code that no longer works says so.
+      # The person's own redemption whose answer was lost, through the
+      # installation it listed or a browser, is finished by the door; a
+      # code another spent, or one no longer good, says so, whoever brings
+      # it: the person was not added (`Sanctum.Invitations.spent_by?/3`).
       {:error, :invitation_invalid} ->
-        if unlisted?(instance, opts) do
-          {:error, :invitation_invalid}
-        else
+        if not unlisted?(instance, opts) and
+             Sanctum.Invitations.spent_by?(instance, hash, user.id) do
           case admitted(instance, user, nil) do
             {:ok, user} -> also(also, user)
             {:error, {:door, _reason}} -> {:error, :invitation_invalid}
             {:error, reason} -> {:error, reason}
           end
+        else
+          {:error, :invitation_invalid}
         end
 
       {:error, {:door, _reason} = refused} ->
@@ -1369,6 +1373,10 @@ defmodule Sanctum.SignIn do
       # Refused for its installation: final, told as a newcomer is told it.
       {:error, reason} when reason in [:install_removed, :install_listed, :not_standing] ->
         {:error, reason}
+
+      # A full chat is said as one, the invitation left for later.
+      {:error, {:limit_reached, _key, _cap} = full} ->
+        {:error, full}
 
       {:error, _reason} ->
         {:error, :unavailable}

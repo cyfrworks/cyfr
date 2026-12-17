@@ -7,7 +7,11 @@ defmodule Arca.Schemas.Invitation do
   invitation to become a person here, stored by the hash of its code,
   with its issuer's `security_generation` when they issued it
   (`issuer_generation`), the shared thread it seats its newcomer in, if
-  any, and the name it offers its newcomer, if any.
+  any, and the @name of the one person it is for, if any. `tunnel_key`,
+  once the one installation of the CYFR app a private invitation was
+  bound to, is out of use: nothing writes it, an open row that still
+  holds one is revoked at an opening (`Arca.Invitations.revoke_bound/1`),
+  and it goes with the next change of the schema.
   """
 
   use Ecto.Schema

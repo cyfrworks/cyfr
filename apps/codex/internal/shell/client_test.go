@@ -525,3 +525,55 @@ func TestAJoiningSocketRefused429IsToldSoAndKeepsTheCode(t *testing.T) {
 		t.Fatalf("the hello answered %v", err)
 	}
 }
+
+func TestExistingClientWithoutACertificateBringsTheChatInvitation(t *testing.T) {
+	home := newFakeHome(t)
+	home.invitation = randomB64(32)
+	dir, clients := t.TempDir(), &memoryClients{}
+	sh := device(t, home, dir, clients, "")
+	p := enrolled(t, home, sh)
+	sh.Lock("")
+	if err := clients.Update(func(c *ClientRecord) bool {
+		c.Certificate = nil
+		return true
+	}); err != nil {
+		t.Fatal(err)
+	}
+	again := invitedDevice(t, home, dir, clients, "", home.invitation)
+	again.Unlock(t.Context(), []byte(string(p)))
+	hellos := home.hellosSeen()
+	if len(hellos) != 2 || !reflect.DeepEqual(hellos[1]["admission"], map[string]any{"invitation": home.invitation}) {
+		t.Fatal("the invitation was missing when this client said hello again")
+	}
+}
+
+func TestAnInvitationRefusedForThisAccountKeepsItsExplanation(t *testing.T) {
+	home := newFakeHome(t)
+	home.invitation = randomB64(32)
+	home.invitationForAnother = true
+	sh := device(t, home, t.TempDir(), &memoryClients{}, "")
+	p := enrolled(t, home, sh)
+	sh.Lock("")
+	sh.cfg.Invitation = home.invitation
+	sh.Unlock(t.Context(), []byte(string(p)))
+	if !strings.Contains(sh.View().Notice, "only for @ada") {
+		t.Fatal("the invitation's refusal was lost on a computer with a saved certificate")
+	}
+}
+
+// A member's app given a chat's invitation whose hello the CYFR pauses (a
+// full chat answers so for a person already here, a registry that did not
+// answer for a named one) still opens the CYFR it belongs to.
+func TestACertifiedDeviceWhoseInvitationPausesStillOpensItsCYFR(t *testing.T) {
+	home := newFakeHome(t)
+	home.invitation = randomB64(32)
+	home.invitationPause = true
+	sh := device(t, home, t.TempDir(), &memoryClients{}, "")
+	p := enrolled(t, home, sh)
+	sh.Lock("")
+	sh.cfg.Invitation = home.invitation
+	sh.Unlock(t.Context(), []byte(string(p)))
+	if !sh.Unlocked() {
+		t.Fatalf("a member's own CYFR stayed shut while its chat's invitation paused: %s", sh.View().Notice)
+	}
+}

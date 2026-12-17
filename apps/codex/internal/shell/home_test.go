@@ -52,7 +52,8 @@ type fakeHome struct {
 	// installation that redemption listed.
 	redeemedBy string
 	// invitationPause answers an invitation's hello with a pause.
-	invitationPause bool
+	invitationPause      bool
+	invitationForAnother bool
 	// lostBefore closes the next hello's connection once its answer is
 	// read, before anything is written; lostAfter once its admission is
 	// written, before it is answered: a connection lost either side of
@@ -503,6 +504,11 @@ func (h *fakeHome) hello(m map[string]any, read func() map[string]any, send func
 		}
 		h.setupUsed = true
 	case admission["invitation"] != nil:
+		if h.invitationForAnother {
+			send(map[string]any{"type": "refused", "error": map[string]any{"class": "forbidden",
+				"message": "This invitation is only for @ada, and you signed in with another account."}})
+			return 4403
+		}
 		if h.invitationPause {
 			send(map[string]any{"type": "refused", "error": map[string]any{"class": "unavailable",
 				"message": "CYFR could not answer just now. Try again."}})

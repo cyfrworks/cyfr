@@ -90,11 +90,12 @@ type Config struct {
 	// door decides. Unset, a first hello brings none.
 	SetupToken func(context.Context) (token string, through http.RoundTripper)
 	// Invitation is the code of the invitation's link this device was
-	// given to reach the CYFR by, or "": a first hello that brings no
-	// setup token brings it, and the CYFR lets the person in by the
-	// invitation made for this installation's request. It is dropped with
-	// the setup token once a hello is admitted, or once the hello it came
-	// in is refused for good, and spent then from the entry that keeps it
+	// given at the CYFR, or "": a first hello that brings no setup token
+	// brings it, and a device admitted there already says a hello under it
+	// before connecting (a chat's invitation), the CYFR letting the
+	// person in, or into the chat, by it. It is dropped with the setup
+	// token once a hello is admitted, or once the hello it came in is
+	// refused for good, and spent then from the entry that keeps it
 	// (Clients, ClientRecord.Link).
 	Invitation string
 	// Ask asks a CYFR reached by its link to let this computer in, as
@@ -2089,11 +2090,16 @@ func (s *Shell) connect(ctx context.Context, key *holder.Key) error {
 	var ch *Channel
 	var err error
 	certified := s.certified()
+	var told *refusal.Error
 	if certified && s.cfg.Invitation != "" {
 		ch, err = d.Hello(ctx, s.hello(map[string]any{"invitation": s.cfg.Invitation}), key, s.admitted, s.report, renewed)
-		var refused *refusal.Error
-		if errors.As(err, &refused) && !refused.Pause() {
-			s.dropInvitation()
+		// Whatever comes of the code, this device's own CYFR opens with the
+		// certificate it holds, and the person is told what came of it: a
+		// code refused for good is dropped, one paused kept for later.
+		if errors.As(err, &told) {
+			if !told.Pause() {
+				s.dropInvitation()
+			}
 			ch, err = d.Open(ctx, Device{Binding: s.binding(), Certificate: s.here.Certificate}, key, s.report, renewed)
 		}
 	} else if certified {
@@ -2155,6 +2161,9 @@ func (s *Shell) connect(ctx context.Context, key *holder.Key) error {
 	if err != nil {
 		return err
 	}
+	if told != nil {
+		s.say("%s", told.Message)
+	}
 	s.key, s.ch = key, ch
 	s.open.Store(true)
 	s.cfg.Opened()
@@ -2188,11 +2197,17 @@ const Uninvited = "If you were sent an invitation link, paste it in Connect."
 const SetUpAlready = "If this CYFR is set up already, press Connect on the left, then press this CYFR in the list: it opens without the setup link."
 
 // admission is the capability a first hello brings and the transport it
-// goes by: none once this CYFR admitted this device (the door decides),
-// else the setup token, where SetupToken answers one, else the
-// invitation's code, where Invitation holds one; never both.
+// goes by: once this CYFR admitted this device, the invitation's code it
+// was given there alone (a chat's), or none, the door deciding; else the
+// setup token, where SetupToken answers one, else the invitation's code,
+// where Invitation holds one; never both.
 func (s *Shell) admission(ctx context.Context) (map[string]any, http.RoundTripper) {
 	if s.here.ClientID != "" {
+		// A client of this CYFR's whose certificate is gone brings the
+		// chat's code it was given, and nothing else.
+		if s.cfg.Invitation != "" {
+			return map[string]any{"invitation": s.cfg.Invitation}, nil
+		}
 		return nil, nil
 	}
 	if t, through := s.cfg.SetupToken(ctx); t != "" {

@@ -107,6 +107,19 @@ defmodule PrismWeb.LinkScreensTest do
       assert %{tunnel_key: nil, thread_id: nil, name: "ada"} = invitation_of(code)
     end
 
+    test "Settings tells the inviter when nobody has the @name yet", %{conn: conn} do
+      link!(@link)
+      ops = test_user()
+      {:ok, _} = Sanctum.TestContext.ensure_platform(ops.user_id)
+      Sanctum.Test.RegistryStub.handles!(%{})
+
+      {view, _html} = conn |> log_in_user(ops) |> mount_athanor("/settings/people")
+      view |> form("#invitation-form", %{"name" => "nobody-yet"}) |> render_submit()
+
+      assert view |> element(~s([data-test="invitation-unheld"])) |> render() |> words() ==
+               "Nobody has @nobody-yet yet. Ask them to get that @name first, then use the link."
+    end
+
     test "a shared thread's invite form makes one naming the thread, shown as the link with " <>
            "its QR code",
          %{conn: conn} do
