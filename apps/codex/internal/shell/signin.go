@@ -73,19 +73,24 @@ const wayReturn = "return"
 // the account service, or the account takes none of those it had.
 var ErrNoPasskey = errors.New("No passkey was used. If this computer has none saved for CYFR, sign in with your recovery code.")
 
-// anyAccount is where a key a way in offers lands when that way cannot say
-// which account: the approval on a phone's, and the passkey's page's.
-const anyAccount = "*"
+// The ways in that cannot say which account a key they are given lands on,
+// each a destination of its own, which no account's identifier is: the
+// approval on a phone, and the passkey's page.
+const (
+	toPhone       = "the phone"
+	toPasskeyPage = "the passkey's page"
+)
 
-// offer is the key a way in offers the account to, anyAccount where it cannot
-// say which, to the page that holds its proof alone, and the one owner of C1
+// offer is the key a way in offers to: the account a recovery code names, or
+// the destination of a way that cannot say which (toPhone, toPasskeyPage),
+// to the page that holds its proof alone, and the one owner of C1
 // (tests/fixtures/app_sign_in.json): one attempt, one key, one account. Where
 // the system's key store keeps keys it is drawn now, for this offer alone,
 // and is the caller's. Anywhere else it is the one made a moment ago under
 // the PIN or the passphrase typed, which the shell holds (held): offered, it
-// is bound to that account, which it may be on from then on. That account may
-// finish with it, a retry after a lost answer among it; offered to any other,
-// it is given up, nothing is offered, and the pages ask for a new PIN or
+// is bound to where it went, which it may be on from then on. There it may
+// go again, a retry after a lost answer among it; offered anywhere else, it
+// is given up, nothing is offered, and the pages ask for a new PIN or
 // passphrase, which makes another. The caller holds the shell.
 func (s *Shell) offer(proof []byte, to string) (rec *holder.Record, key *holder.Key, held bool) {
 	s.refresh()
@@ -143,7 +148,7 @@ func (s *Shell) window(ctx context.Context, proof []byte) {
 		return
 	}
 	defer give()
-	rec, key, held := s.offer(proof, anyAccount)
+	rec, key, held := s.offer(proof, toPasskeyPage)
 	if key == nil {
 		return
 	}
@@ -177,7 +182,7 @@ func (s *Shell) phone(ctx context.Context, proof []byte) {
 		return
 	}
 	defer give()
-	if _, key, held := s.offer(proof, anyAccount); key != nil && !held {
+	if _, key, held := s.offer(proof, toPhone); key != nil && !held {
 		key.Erase()
 	}
 }

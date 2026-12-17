@@ -21,6 +21,8 @@ import {DEPARTURE_MS} from "../src/states.js"
 
 // The passkey page's addresses, as cyfr composes them and as its page ends.
 const SIGN_IN = JSON.parse(readFileSync(new URL("../../../../tests/fixtures/app_sign_in.json", import.meta.url)))
+// cyfr's messages to main as the contract spells them (desktop-process.json).
+const PROCESS = JSON.parse(readFileSync(new URL("../../../../tests/fixtures/desktop-process.json", import.meta.url)))
 const HOME = "https://cyfr.example.com"
 const ACCOUNT = "https://accounts.example.com"
 const FRAGMENT = SIGN_IN.opens[1].fragment
@@ -794,8 +796,8 @@ test("the passkey's page opens at the address cyfr names in the app's window, in
   await settled()
   const first = passkeyPage()
   assert.equal(first?.webContents.url, OPENED)
-  assert.ok(!signIn.destroyed && !frame().contentView.children.includes(signIn), "the sign-in kept under it, out of the window")
-  assert.deepEqual(frame().contentView.children.filter((v) => v !== rail()), [first], "in its place, alone")
+  assert.deepEqual(frame().contentView.children.filter((v) => v !== rail()), [signIn, first], "over the sign-in, which stays as it stands")
+  assert.ok(!signIn.destroyed)
   assert.deepEqual(first.bounds.at(-1), {x: 0, y: 0, width: 1280, height: 860 - FOOT_HEIGHT}, "over the content, the rail's foot under it")
   assert.equal(world.frames.length, 1, "in the one window")
   assert.ok(!world.windows.some((w) => w instanceof BrowserWindow), "no window of its own")
@@ -807,7 +809,7 @@ test("the passkey's page opens at the address cyfr names in the app's window, in
   await settled()
   assert.ok(first.destroyed, "one at a time")
   assert.equal(passkeyPage().webContents.url, again)
-  assert.deepEqual(frame().contentView.children.filter((v) => v !== rail()), [passkeyPage()])
+  assert.deepEqual(frame().contentView.children.filter((v) => v !== rail()), [signIn, passkeyPage()])
   assert.deepEqual(told(), [], "main's own close tells nothing")
   for (const url of [`https://evil.example/elsewhere#${FRAGMENT}`, `${ACCOUNT}/account/sign#${FRAGMENT}`, `${ACCOUNT}/account/recover#${FRAGMENT}`,
     HOME + "/"]) {
@@ -909,7 +911,7 @@ test("however the passkey's page reaches another address, it is refused and the 
     await settled()
     assert.ok(asked(raised).every((event) => !event.prevented), how)
     assert.ok(!v.destroyed, `${how} of its own address: the view stays`)
-    assert.deepEqual(frame().contentView.children.filter((x) => x !== rail()), [v], how)
+    assert.deepEqual(frame().contentView.children.filter((x) => x !== rail()), [content(), v], how)
     assert.deepEqual(told(), [], how)
     // Its load finishes, as the engine's does, so no limit it began runs on
     // into the tests after.
@@ -1059,6 +1061,41 @@ test("the passkey's page the person leaves by Escape, or left open past its boun
   } finally {
     mock.timers.reset()
   }
+})
+
+// An opening that came to nothing is no sign-out, whatever ended it: the
+// sign-in it stood over shows again, and cyfr's word that its page has
+// something to say of it (not-signed-in, as the contract spells it) loads
+// that page again in the same view, in the same session, so what the page
+// holds, the proof its forms carry, serves the next press. A sign-out
+// replaces it.
+test("an opening that came to nothing shows the same sign-in again, loaded anew in place at cyfr's word; a sign-out replaces it", async () => {
+  const {message} = PROCESS.go_to_main.find((v) => v.message.type === "not-signed-in")
+  const endings = {
+    "no passkey used": (v) => landsAt(v, `${ACCOUNT}/account/add#${SIGN_IN.nones[0].fragment}`),
+    "Escape": (v) => v.webContents.emit("before-input-event", {preventDefault() {}}, {type: "keyDown", key: "Escape"}),
+    "a page lost": (v) => v.webContents.emit("render-process-gone", {}, {reason: "killed"})
+  }
+  for (const [why, end] of Object.entries(endings)) {
+    await started({account: false})
+    const signIn = content(), ses = signIn.webContents.session, loads = signIn.webContents.entries.length
+    child.say({type: "account", id: 4, url: OPENED})
+    await settled()
+    end(passkeyPage())
+    await settled()
+    assert.equal(signIn.webContents.entries.length, loads, `${why}: shown as it stands`)
+    const {version, ...said} = message
+    assert.equal(version, VERSION)
+    child.say(said)
+    await settled()
+    assert.deepEqual([content(), signIn.destroyed, signIn.webContents.session], [signIn, false, ses], `${why}: the same sign-in`)
+    assert.deepEqual(signIn.webContents.entries.slice(loads), [SIGN_IN_PAGE], `${why}: its page loaded again`)
+    signInShown(why)
+  }
+  const signIn = content()
+  child.say({type: "signed-out"})
+  await settled()
+  assert.ok(signIn.destroyed, "a sign-out replaces it")
 })
 
 // The engine's word that a page is ready to show does not always come on a

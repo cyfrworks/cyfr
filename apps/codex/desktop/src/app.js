@@ -171,8 +171,7 @@ export function startApp({cyfr, keyStore = process.platform === "darwin" || proc
   let contentSession = null
   let routed = Promise.resolve(true) // whether contentSession took the last route it was given
   const children = new Set() // the content's confirmation windows
-  let accountView = null // the passkey's page, shown in the content's place
-  let signinUnder = null // the sign-in's view it was opened from, kept under it
+  let accountView = null // the passkey's page, shown over the content
   let updateWindow = null // Update CYFR's window, over the content
   let generation = 0
   // Every page closed and not yet gone, and the sessions it used, which a
@@ -235,8 +234,11 @@ export function startApp({cyfr, keyStore = process.platform === "darwin" || proc
       })
     }
     if (effect.signin) {
-      if (effect.signin === "again" && alive(signinUnder)) signinAgain()
-      else openContent(`${LOOPBACK}/`, freshSession())
+      if (effect.signin === "again" && alive(content)) {
+        // The sign-in shown again where it stands, with what its page holds.
+        content.webContents.focus()
+        content.webContents.loadURL(`${LOOPBACK}/`).catch(() => {})
+      } else openContent(`${LOOPBACK}/`, freshSession())
     }
     if (effect.page && content) {
       // A linked CYFR's page loads only once its session has its route:
@@ -786,20 +788,15 @@ export function startApp({cyfr, keyStore = process.platform === "darwin" || proc
   // it. A page of it that failed, was lost or did not load in
   // ACCOUNT_WITHIN_MS ends the opening; main's own close tells nothing.
   //
-  // The sign-in it was opened from stays under it, out of the window, with
-  // what its page keeps, the proof its forms carry among it: the sign-in
-  // shown again as the opening ends is that one (signinAgain). The person can
-  // always leave the page, by Escape or as ACCOUNT_BOUND_MS runs out, each
-  // main's own, whatever the page does or does not draw.
+  // The sign-in it was opened from stays under it, as it stands, with what its
+  // page holds, the proof its forms carry among it: once the opening ends it
+  // shows again, and loads again once cyfr says its page has something to say
+  // (states.js not-signed-in). The person can always leave the page, by
+  // Escape or as ACCOUNT_BOUND_MS runs out, each main's own, whatever the
+  // page does or does not draw.
   function openAccount(address) {
     ensureFrame()
     closeAccount()
-    if (content) {
-      dropUnder()
-      signinUnder = content
-      content = null
-      frame.contentView.removeChildView(signinUnder)
-    }
     const v = new WebContentsView({webPreferences: {...SECURE, session: accountSession()}})
     accountView = v
     const contents = v.webContents
@@ -862,7 +859,9 @@ export function startApp({cyfr, keyStore = process.platform === "darwin" || proc
     accountView = null
     if (!v) return
     if (frame && !frame.isDestroyed()) frame.contentView.removeChildView(v)
-    if (!v.webContents.isDestroyed()) v.webContents.close()
+    if (alive(v)) v.webContents.close()
+    // The page it stood over has the keyboard again.
+    if (alive(content)) content.webContents.focus()
   }
 
   function message(text) {
@@ -895,33 +894,8 @@ export function startApp({cyfr, keyStore = process.platform === "darwin" || proc
     closing.pages.push(new Promise((resolve) => contents.once("destroyed", resolve)))
   }
 
-  // The sign-in kept under the passkey's page shown again in its place, at
-  // its first page, which reads what cyfr made of the opening.
-  function signinAgain() {
-    const v = signinUnder
-    signinUnder = null
-    ensureFrame()
-    content = v
-    frame.contentView.addChildView(v)
-    layout()
-    v.webContents.focus()
-    v.webContents.loadURL(`${LOOPBACK}/`).catch(() => {})
-  }
-
-  // The sign-in kept under the passkey's page destroyed.
-  function dropUnder() {
-    const v = signinUnder
-    signinUnder = null
-    if (!v) return
-    if (!alive(v)) return
-    closed(v.webContents)
-    v.webContents.close()
-  }
-
-  // The content's view taken from the window and destroyed, with the
-  // sign-in kept under the passkey's page.
+  // The content's view taken from the window and destroyed.
   function dropContent() {
-    dropUnder()
     const v = content
     content = null
     if (!v) return

@@ -392,7 +392,8 @@ func TestSignIn_TheCodeTypedIsErasedBeforeAnythingIsAsked(t *testing.T) {
 // that one may finish with it, a retry after a lost answer among it. Offered
 // to another, by another code or after the approval's page showed it to a
 // phone, it is given up, and the pages ask for a new passphrase, which makes
-// another; Back from the approval's page makes another too.
+// another; Back from the approval's page makes another too. The phone and
+// the passkey's page are each a place of its own.
 func TestSignIn_AKeyOfferedToAnAccountIsOfferedToNoOther(t *testing.T) {
 	codeA, ada := aCode(t)
 	codeB, _ := aCode(t)
@@ -436,8 +437,19 @@ func TestSignIn_AKeyOfferedToAnAccountIsOfferedToNoOther(t *testing.T) {
 		}
 	}
 
-	_, b, _ := signingIn(t, nil)
+	// The phone and the passkey's page are two places a key may go: the
+	// passkey's page is offered none the phone was shown.
+	_, b, got := signingIn(t, func(c *Config) { c.SignIn.Passkeys = true })
 	p := b.shown()
+	b.post("/make", url.Values{"way": {WaySignIn}, "secret": {p}, "again": {p}})
+	b.post("/phone", nil)
+	b.post("/window", url.Values{"way": {WaySignIn}})
+	if _, kept := os.Stat(b.record); got.windows != 0 || !errors.Is(kept, fs.ErrNotExist) {
+		t.Fatalf("the passkey's page was offered the key the phone was shown: %d pages, the key kept %v", got.windows, kept)
+	}
+
+	_, b, _ = signingIn(t, nil)
+	p = b.shown()
 	b.post("/make", url.Values{"way": {WaySignIn}, "secret": {p}, "again": {p}})
 	b.post("/phone", nil)
 	if to := b.post("/back", url.Values{"way": {WaySignIn}}).Header().Get("Location"); to != "/?way="+WaySignIn {
