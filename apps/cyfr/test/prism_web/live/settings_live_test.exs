@@ -441,7 +441,7 @@ defmodule PrismWeb.SettingsLiveTest do
       refute has_element?(view, revoke)
     end
 
-    test "a person who is not the administrator sees their own thread links with Revoke, and makes none here",
+    test "a person who is not the administrator sees their own thread links with Cancel, and makes none here",
          %{conn: conn} do
       person = test_user()
       {view, html} = conn |> log_in_user(person) |> mount_athanor("/settings/account")
@@ -461,6 +461,12 @@ defmodule PrismWeb.SettingsLiveTest do
       {view, _html} = build_conn() |> log_in_user(person) |> mount_athanor("/settings/account")
       assert has_element?(view, ~s(#invite-cyfr tr), ~r/uj-oren\s*Crew thread\s*\S.*pending/)
       refute has_element?(view, ~s([data-test="invitation-create"]))
+
+      # One word, Cancel, for the row's press, its question and what it did.
+      assert view
+             |> element(~s([data-test="invitation-revoke"][phx-value-id="#{invitation.id}"]))
+             |> render()
+             |> text() == "Cancel"
 
       view
       |> element(~s([data-test="invitation-revoke"][phx-value-id="#{invitation.id}"]))
