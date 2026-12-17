@@ -3483,6 +3483,8 @@ defmodule PrismWeb.SystemLayer do
        when not is_map_key(subject, :refused) and not is_map_key(subject, :done),
        do: no_button("request_refuse", "Refuse")
 
+  defp no(%{kind: :ask, subject: %{keep: true}}, _panel), do: no_button("dismiss", "Keep it")
+
   defp no(%{kind: kind}, _panel) when kind in [:credential_entry, :share, :ask],
     do: no_button("dismiss", "Cancel")
 

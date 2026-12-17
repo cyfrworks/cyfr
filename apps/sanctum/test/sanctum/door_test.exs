@@ -504,6 +504,52 @@ defmodule Sanctum.DoorTest do
     end
   end
 
+  describe "a removal asked about what it showed" do
+    defp remove(args) do
+      operator =
+        Sanctum.Context.build(
+          instance: instance(),
+          user_id: "usr_operator",
+          authenticated: true,
+          via: :screen
+        )
+
+      Sanctum.Provider.handle("door", operator, Map.put(args, "action", "remove"))
+    end
+
+    # Each refusal says what is so now, true for every caller that sent
+    # what it was shown: a Remove, a Cancel, an Unblock.
+    test "is refused, removing nothing, saying what is so now" do
+      waiting = identifier(60)
+      {:ok, allow} = Store.allow(instance(), "identifier", waiting, "ops")
+      {:ok, deny} = Store.deny(instance(), "identifier", identifier(61), "ops")
+
+      for {args, sentence} <- [
+            {%{"id" => allow.id, "effect" => "allow", "resolved" => "here"},
+             "Whom this entry names has left since you were asked, so nothing was removed"},
+            {%{"id" => deny.id, "effect" => "deny", "resolved" => "here"},
+             "Whom this entry names has left since you were asked, so nothing was removed"},
+            {%{"id" => allow.id, "effect" => "allow", "open" => true},
+             "Only people with an invitation can join now, which was not so when you were " <>
+               "asked, so nothing was removed"}
+          ] do
+        assert {:error, {:conflict, ^sentence}} = remove(args)
+      end
+
+      {:ok, _} = Store.allow(instance(), "wildcard", "*", "ops")
+
+      assert {:error, {:conflict, sentence}} =
+               remove(%{"id" => allow.id, "effect" => "allow", "open" => false})
+
+      assert sentence ==
+               "Anyone with this CYFR's link can join now, which they could not when you were " <>
+                 "asked, so nothing was removed"
+
+      assert {:ok, %{effect: "allow"}} = Store.get(instance(), allow.id)
+      assert {:ok, %{effect: "deny"}} = Store.get(instance(), deny.id)
+    end
+  end
+
   describe "an entry made from a handle" do
     # A handle's answer is read at the directory it names: a scripted one.
     setup do

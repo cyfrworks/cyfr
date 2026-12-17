@@ -303,6 +303,7 @@ defmodule PrismWeb.SettingsLive.InvitationLinks do
       socket,
       Map.merge(PrismWeb.Ops.asked("invitation.revoke", named), %{
         label: "Cancel the invitation",
+        keep: true,
         event: "invitation_revoke",
         params: %{"id" => id},
         made_at: made_at(invitation)

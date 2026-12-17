@@ -190,6 +190,7 @@ defmodule PrismWeb.SettingsLive.PeopleLive do
                else: "They have not joined yet. Without it they come in only with an invitation."
              ),
            label: "Cancel their place",
+           keep: true,
            event: "door_remove",
            params:
              with_shown(socket, %{
@@ -360,7 +361,9 @@ defmodule PrismWeb.SettingsLive.PeopleLive do
         socket,
         "door.remove",
         Map.merge(%{"id" => id, "effect" => effect}, Map.take(params, ["resolved", "open"])),
-        &removed(params["act"], params["name"], &1)
+        &removed(params["act"], params["name"], &1),
+        & &1,
+        &not_removed(params, &1, &2)
       )
 
   def handle_event("door_remove_disk", _params, %{assigns: %{removing_disk: {_, _, _}}} = socket),
@@ -502,7 +505,7 @@ defmodule PrismWeb.SettingsLive.PeopleLive do
   # tools, then `done`; or its refusal, which says what was written when
   # some of it was. A block can take invitations with it, so both are
   # read again.
-  defp door_call(socket, tool, args, said, done \\ & &1) do
+  defp door_call(socket, tool, args, said, done \\ & &1, refused \\ &refused/2) do
     case call_tool(socket, tool, args) do
       {:ok, %{message: _} = result} ->
         {:noreply,
@@ -522,7 +525,7 @@ defmodule PrismWeb.SettingsLive.PeopleLive do
          |> load_door()
          |> load_invitations()
          |> load_installs()
-         |> put_flash(:error, error_message(reason))}
+         |> then(&put_flash(&1, :error, refused.(&1, reason)))}
     end
   end
 
@@ -642,6 +645,48 @@ defmodule PrismWeb.SettingsLive.PeopleLive do
   defp load_installs(socket), do: assign(socket, :installs, {:ok, []})
 
   defp person(socket, user_id), do: Enum.find(socket.assigns.people, &(&1.user_id == user_id))
+
+  defp refused(_socket, reason), do: error_message(reason)
+
+  # A Remove or a Cancel of a place refused for what changed since its
+  # question, said of whom and what is so, from the page read again: the
+  # switch where it is no longer what the question showed, else whom the
+  # entry names, who came in or left.
+  defp not_removed(%{"act" => act, "name" => name, "open" => shown, "id" => id}, socket, reason)
+       when act in ["remove", "cancel"] do
+    cond do
+      not conflict?(reason) ->
+        error_message(reason)
+
+      socket.assigns.open != shown ->
+        now =
+          if socket.assigns.open,
+            do: "Anyone with this CYFR's link can join now",
+            else: "Only people with an invitation can join now"
+
+        if act == "cancel",
+          do: "#{now}, so #{name}'s place was not cancelled.",
+          else: "#{now}, so #{name} was not removed."
+
+      act == "cancel" and here?(socket, id) ->
+        "#{name} joined meanwhile, so their place was not cancelled."
+
+      act == "remove" and not here?(socket, id) ->
+        "#{name} has left meanwhile, so there was no one to remove."
+
+      true ->
+        error_message(reason)
+    end
+  end
+
+  defp not_removed(_params, _socket, reason), do: error_message(reason)
+
+  # Whether the person the allow `id` lets in is among the people here.
+  defp here?(socket, id), do: Enum.any?(socket.assigns.people, &(&1[:allow] == id))
+
+  defp conflict?({:conflict, _sentence}), do: true
+  defp conflict?(%{class: :conflict}), do: true
+  defp conflict?(_reason), do: false
 
   # A removal's question carries what it showed beside the entry: whether
   # anyone could join (`door.remove`'s `open`), which the yes is refused

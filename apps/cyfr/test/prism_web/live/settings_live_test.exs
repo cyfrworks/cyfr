@@ -144,6 +144,18 @@ defmodule PrismWeb.SettingsLiveTest do
     assert Sanctum.Door.Store.here(instance) |> elem(1) |> length() == here |> elem(1) |> length()
   end
 
+  # The page's one sentence of what it refused, as a person reads it.
+  defp error_text(view) do
+    view
+    |> element("#flash-error")
+    |> render()
+    |> LazyHTML.from_fragment()
+    |> LazyHTML.text()
+    |> String.replace("×", "")
+    |> String.replace(~r/\s+/, " ")
+    |> String.trim()
+  end
+
   # The page's one sentence of what it did, as a person reads it.
   defp flash_text(view) do
     view
@@ -350,6 +362,9 @@ defmodule PrismWeb.SettingsLiveTest do
       view
       |> element(~s(#invited [data-test="invitation-revoke"][phx-value-id="#{id}"]))
       |> render_click()
+
+      # One Cancel on the card: its no keeps the link.
+      assert has_element?(view, "#system-layer [data-test=prompt-dismiss]", "Keep it")
 
       assert ask_card(view).title ==
                "Cancel the invitation into this CYFR made #{Calendar.strftime(at, "%Y-%m-%d %H:%M UTC")}?"
@@ -1117,7 +1132,8 @@ defmodule PrismWeb.SettingsLiveTest do
       answer_ask(view)
 
       assert view |> element("#flash-error") |> render() =~
-               "names another account now than the one you were asked about"
+               "@#{name} belongs to another account now than when you were asked, so nobody was " <>
+                 "blocked"
 
       for identifier <- [first.identifier, second.identifier] do
         assert {:ok, false} = Sanctum.Door.Store.denied(instance, nil, identifier)
@@ -1144,12 +1160,14 @@ defmodule PrismWeb.SettingsLiveTest do
       |> render_click()
 
       assert ask_card(view).title == "Cancel @gil's place here?"
+      # One Cancel on the card: its no keeps the place.
+      assert has_element?(view, "#system-layer [data-test=prompt-dismiss]", "Keep it")
 
       # They come in before the yes.
       {:ok, %{person: gil}} = Sanctum.Newcomer.admit(instance, :open, account)
       answer_ask(view)
 
-      assert view |> element("#flash-error") |> render() =~ "nothing was removed"
+      assert error_text(view) == "@gil joined meanwhile, so their place was not cancelled."
       assert {:ok, :allowed} = Sanctum.Door.admit_person(instance, gil)
       assert {:ok, %{effect: "allow"}} = Sanctum.Door.Store.get(instance, allow.id)
       assert has_element?(view, ~s([data-test="person"][data-id="#{gil.id}"]))
@@ -1171,8 +1189,9 @@ defmodule PrismWeb.SettingsLiveTest do
       {:ok, _} = Sanctum.Door.Store.allow(instance, "wildcard", "*", ops.user_id)
       answer_ask(view)
 
-      flash = view |> element("#flash-error") |> render()
-      assert flash =~ "Whether anyone with this CYFR"
+      assert error_text(view) ==
+               "Anyone with this CYFR's link can join now, so @#{person.namespace} was not removed."
+
       refute has_element?(view, "#flash-info")
       assert {:ok, :allowed} = Sanctum.Door.admit_person(instance, %{id: person.user_id})
       {:ok, own} = Sanctum.Tenancy.Users.identifier(instance, person.user_id)

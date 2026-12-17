@@ -237,7 +237,8 @@ defmodule PrismWeb.SystemLayer.Prompt do
   `to` on the card's act. A `made_at` instant names, in the title, when
   the thing asked about was made, for one that is otherwise like another;
   `safe: true` marks an act that takes nothing away, whose button is not
-  drawn as a danger. `{:error, :invalid_prompt}` for anything else.
+  drawn as a danger; `keep: true` an act that cancels something, whose
+  no then reads "Keep it", never a second Cancel. `{:error, :invalid_prompt}` for anything else.
   """
   @spec ask(map(), pid() | {pid(), struct()}) ::
           {:ok, t()} | {:error, :invalid_prompt}
@@ -251,6 +252,7 @@ defmodule PrismWeb.SystemLayer.Prompt do
         |> Map.take([:title, :sentence, :label, :event])
         |> Prima.MapUtil.put_present(:made_at, Map.get(ask, :made_at))
         |> Prima.MapUtil.put_present(:safe, if(Map.get(ask, :safe) == true, do: true))
+        |> Prima.MapUtil.put_present(:keep, if(Map.get(ask, :keep) == true, do: true))
         |> Map.put(:params, Map.get(ask, :params, %{}))
         |> Map.put(:to, to)
     })
@@ -395,6 +397,11 @@ defmodule PrismWeb.SystemLayer.Prompt do
   defp subject(:ask, %{safe: true} = subject) do
     with {:ok, rest} <- subject(:ask, Map.delete(subject, :safe)),
          do: {:ok, Map.put(rest, :safe, true)}
+  end
+
+  defp subject(:ask, %{keep: true} = subject) do
+    with {:ok, rest} <- subject(:ask, Map.delete(subject, :keep)),
+         do: {:ok, Map.put(rest, :keep, true)}
   end
 
   defp subject(

@@ -520,7 +520,7 @@ defmodule Sanctum.Providers.Door do
     # was removed, read in the removal's own transaction, which removes it
     # only while it is what its remover was shown: its effect, whether its
     # person had come in, and the switch.
-    with {:ok, entry} <- Store.remove(instance, id, effect, asked(args)) do
+    with {:ok, entry} <- Store.remove(instance, id, effect, asked(args)) |> as_it_is(args) do
       # Removing a deny is letting the person back through: undo what the
       # deny did to their account, exactly as `allow` does — otherwise they
       # stay `denied` with no entry left to explain why.
@@ -631,10 +631,20 @@ defmodule Sanctum.Providers.Door do
 
     {:error,
      {:conflict,
-      "#{named} names another account now than the one you were asked about: nothing was denied"}}
+      "#{named} belongs to another account now than when you were asked, so nobody was blocked"}}
   end
 
   defp as_asked(_args, _value, _label), do: :ok
+
+  # A removal refused for what changed answers what is so now: the
+  # opposite of what its asker was shown.
+  defp as_it_is({:error, {:changed, :here}}, args),
+    do: {:error, {:changed, :here, args["resolved"] != "here"}}
+
+  defp as_it_is({:error, {:changed, :open}}, args),
+    do: {:error, {:changed, :open, args["open"] != true}}
+
+  defp as_it_is(answer, _args), do: answer
 
   # What a removal's asker was shown beside the entry (`Store.remove/4`).
   defp asked(args) do
@@ -934,19 +944,31 @@ defmodule Sanctum.Providers.Door do
   defp refusal("remove", _id, :switch),
     do: invalid("That is the switch: turn it off with door.switch, which keeps everyone here")
 
-  defp refusal("remove", _id, {:changed, :here}),
+  # What changed since the removal was asked about, said as it is now.
+  defp refusal("remove", _id, {:changed, :here, true}),
     do:
       {:error,
        {:conflict,
-        "Whom this entry lets in has come in, or left, since you were shown it: nothing " <>
-          "was removed"}}
+        "Whom this entry names has come in since you were asked, so nothing was removed"}}
 
-  defp refusal("remove", _id, {:changed, :open}),
+  defp refusal("remove", _id, {:changed, :here, false}),
+    do:
+      {:error,
+       {:conflict, "Whom this entry names has left since you were asked, so nothing was removed"}}
+
+  defp refusal("remove", _id, {:changed, :open, true}),
     do:
       {:error,
        {:conflict,
-        "Whether anyone with this CYFR's link can join has changed since you were shown it: " <>
-          "nothing was removed"}}
+        "Anyone with this CYFR's link can join now, which they could not when you were " <>
+          "asked, so nothing was removed"}}
+
+  defp refusal("remove", _id, {:changed, :open, false}),
+    do:
+      {:error,
+       {:conflict,
+        "Only people with an invitation can join now, which was not so when you were " <>
+          "asked, so nothing was removed"}}
 
   defp refusal("remove", _id, :changed),
     do:
