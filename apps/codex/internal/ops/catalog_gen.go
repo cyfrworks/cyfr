@@ -11771,7 +11771,7 @@ type DoorListAnswer struct {
 	Waiting []DoorListAnswerWaitingItem `json:"waiting"`
 	// The denies, newest first
 	Blocked []DoorListAnswerBlockedItem `json:"blocked"`
-	// Whether anyone with this CYFR's link can join: the switch
+	// Whether anyone with this CYFR's link can join
 	Open bool `json:"open"`
 }
 
@@ -11794,7 +11794,7 @@ type DoorListAnswerPeopleItem struct {
 	Admin bool `json:"admin"`
 	// When they came, ISO 8601
 	Since string `json:"since"`
-	// The id of their own account's allow, absent while the switch alone admits them
+	// The id of their own account's allow, absent while only anyone joining admits them
 	Allow Field[string] `json:"allow,omitzero"`
 }
 

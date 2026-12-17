@@ -584,6 +584,36 @@ function models(S) {
     identifier: captured("the administrator's identifier, per_ and 64 hexadecimal digits", (v) => typeof v === "string" && PER.test(v), "~"),
     head_hash: captured("the head of the administrator's log", (v) => typeof v === "string" && HASH.test(v), "~"),
   }];
+  // The switch's *, which names nobody.
+  const switchRow = (window) => ({
+    id: anId("door"),
+    kind: exact("wildcard"),
+    value: exact("*"),
+    effect: exact("allow"),
+    status: exact("allowed"),
+    requested_by: nil(),
+    added_by: derived(bAdmin(), "B's administrator"),
+    note: nil(),
+    label: exact(null, { shown: "`null`: the switch names nobody" }),
+    created_at: within(win(S, window)),
+    updated_at: within(win(S, window)),
+  });
+  // The allow an admission while anyone may join writes of its person's own
+  // account (`Sanctum.Newcomer`), labelled with the name it holds.
+  const ownAllow = (identifier, person, label, labelShown, window, what) => ({
+    id: anId("door"),
+    kind: exact("identifier"),
+    value: derived(identifier, what),
+    effect: exact("allow"),
+    status: exact("allowed"),
+    requested_by: nil(),
+    added_by: derived(person, "its person, admitted while anyone may join"),
+    note: exact("came in while anyone could join"),
+    label: exact(label, { shown: labelShown }),
+    created_at: within(win(S, window)),
+    updated_at: within(win(S, window)),
+  });
+  const allowRead = (key, value) => first(key).find((r) => r.value === value) ?? {};
   M["allow:b.server_allowlist"] = () => byKey(first("allow:b.server_allowlist"), (r) => r.value, [
     [adminId(), {
       id: anId("door"),
@@ -598,32 +628,7 @@ function models(S) {
       created_at: within(win(S, "admin")),
       updated_at: within(win(S, "admin")),
     }, "setup's allow of the administrator"],
-    [id, {
-      id: anId("door"),
-      kind: exact("identifier"),
-      value: derived(id, "the identifier @proof names at the registry"),
-      effect: exact("allow"),
-      status: exact("allowed"),
-      requested_by: nil(),
-      added_by: derived(bAdmin(), "B's administrator"),
-      note: nil(),
-      label: exact(HANDLE),
-      created_at: within(win(S, "allow")),
-      updated_at: within(win(S, "allow")),
-    }, "the allow of @proof"],
-    [nameless(), {
-      id: anId("door"),
-      kind: exact("identifier"),
-      value: derived(nameless(), "the identifier the nameless account's recovery code names"),
-      effect: exact("allow"),
-      status: exact("allowed"),
-      requested_by: nil(),
-      added_by: derived(bAdmin(), "B's administrator"),
-      note: nil(),
-      label: exact(null, { shown: "`null`: the allow names an identifier, which carries no name" }),
-      created_at: within(win(S, "nameless_allow")),
-      updated_at: within(win(S, "nameless_allow")),
-    }, "the allow of the nameless account"],
+    ["*", switchRow("allow"), "the switch"],
   ]);
 
   // sign_in: the person's passkey, synced to a browser that never visited
@@ -634,6 +639,11 @@ function models(S) {
   M["sign_in:b.person_identities"] = () => byKey(first("sign_in:b.person_identities"), (r) => r.user_id, [
     [bAdmin(), held(first("allow:b.person_identities")[0] ?? {}, {}, "as read at allow"), "the administrator's"],
     [remote(), identityRow(remote(), id, headHash(), "signin"), "the person's"],
+  ]);
+  M["sign_in:b.server_allowlist"] = () => byKey(first("sign_in:b.server_allowlist"), (r) => r.value, [
+    [adminId(), held(allowRead("allow:b.server_allowlist", adminId()), {}, "as read at allow"), "setup's allow of the administrator"],
+    ["*", held(allowRead("allow:b.server_allowlist", "*"), {}, "as read at allow"), "the switch"],
+    [id, ownAllow(id, remote(), HANDLE, `\`"${HANDLE}"\`: the name the registry says the account holds, learned at the admission (\`Sanctum.Newcomer\`)`, "signin", "the identifier @proof names at the registry"), "the person's own allow"],
   ]);
   M["sign_in:b.users"] = () => byKey(first("sign_in:b.users"), (r) => r.id, [
     [bAdmin(), held(first("allow:b.users")[0] ?? {}, {
@@ -651,8 +661,8 @@ function models(S) {
   ]);
   M["sign_in:b.directory_heads"] = () => byKey(first("sign_in:b.directory_heads"), (r) => r.identifier, [
     [adminId(), { ...directoryHead(adminId(), adminHead(), "admin", "sign_in:b.directory_heads"), genesis: captured("the administrator's genesis", (v) => typeof v === "string" && v.includes("genesis"), "~") }, "the administrator's"],
-    // B read the person's log when the allow resolved @proof.
-    [id, directoryHead(id, headHash(), "allow", "sign_in:b.directory_heads"), "the person's, read at the allow"],
+    // B reads the person's log first as they sign in.
+    [id, directoryHead(id, headHash(), "signin", "sign_in:b.directory_heads"), "the person's, read at the sign-in"],
   ]);
   const clientOf = (user) => first("sign_in:b.paired_clients").find((r) => r.user_id === user);
   M["sign_in:b.paired_clients"] = () => byKey(first("sign_in:b.paired_clients"), (r) => r.user_id, [
@@ -689,6 +699,12 @@ function models(S) {
     ...movesIn(["verified_at", "updated_at"])(r),
     revision: captured("the cached head's revision, moved by each read since", (v) => Number.isInteger(v) && v >= r.revision, 0),
   });
+  M["collision:b.server_allowlist"] = () => byKey(first("collision:b.server_allowlist"), (r) => r.value, [
+    [adminId(), held(allowRead("sign_in:b.server_allowlist", adminId()), {}, "as read at sign_in"), "setup's allow of the administrator"],
+    ["*", held(allowRead("sign_in:b.server_allowlist", "*"), {}, "as read at sign_in"), "the switch"],
+    [id, held(allowRead("sign_in:b.server_allowlist", id), {}, "as read at sign_in"), "the person's own allow"],
+    [nameless(), ownAllow(nameless(), namelessUser(), null, "`null`: the account holds no name", "collision", "the identifier the nameless account's recovery code names"), "the nameless person's own allow"],
+  ]);
   M["collision:b.users"] = () => byKey(first("collision:b.users"), (r) => r.id, [
     heldFrom("b.users", { field: "id", value: bAdmin() }, userMoves, "the administrator's"),
     heldFrom("b.users", { field: "id", value: remote() }, userMoves, "the person's"),
@@ -827,7 +843,7 @@ function models(S) {
   for (const [name, step] of [["setup:a.person_identities", "setup"], ["setup:a.paired_clients", "setup"],
     ["sync:a.registry_tokens", "sync"], ["setup:registry.directory.entries[a]", "setup"],
     ["setup:registry.namespaces[proof]", "setup"], ["setup:registry.policy_acceptances[a]", "setup"],
-    ["ban:registry.banned_identities", "ban"], ["allow:b.server_allowlist", "allow"],
+    ["ban:registry.banned_identities", "ban"], ["collision:b.server_allowlist", "collision"],
     ["collision:b.person_identities", "collision"], ["collision:b.paired_clients", "collision"]]) {
     M[`held:${name.split(":").pop()}`] = () => heldAll(name, step);
   }

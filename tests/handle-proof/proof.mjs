@@ -207,10 +207,9 @@ const connected = (page) => page.waitForSelector(".phx-connected", { timeout: 60
 // write to land under a read of the person's row, or never.
 const desktopJoined = (page) => page.waitForSelector(".phx-connected #shell", { state: "attached", timeout: 60_000 });
 
-// Allow in Settings asks first, in the door's words (`door.allow`'s title
-// and sentence, `PrismWeb.Ops.asked/2`): the question is read, its yes
-// pressed as a person presses it, and its words answered; nil when no
-// question opened.
+// The switch in Settings asks first, in the door's words (`door.switch`'s
+// sentence): the question is read, its yes pressed as a person presses it,
+// and its words answered; nil when no question opened.
 async function confirmAllow(page) {
   const card = page.locator('[data-kind="ask"]');
   if (!(await card.waitFor({ timeout: 30_000 }).then(() => true).catch(() => false))) return null;
@@ -398,39 +397,28 @@ async function main(chromium) {
   await admin.goto(`${B}/a/${encodeURIComponent(`@${bSlug}`)}/settings/people`);
   await connected(admin);
   await desktopJoined(admin);
-  const entry = admin.locator('#door-entry-form input[name="value"]');
-  await entry.fill(`@${HANDLE}`);
-  const allow = admin.locator("#door-entry-form button", { hasText: "Allow" });
-  await waitFor(async () => (await allow.getAttribute("phx-value-door")) === `@${HANDLE}`, { timeoutMs: 30_000, what: "the door form taking @proof" });
+  const toggle = admin.locator('[data-test="door-switch-toggle"]');
   from = clock();
-  await allow.click();
+  await toggle.click({ timeout: 30_000 });
   const asked = await confirmAllow(admin);
-  // Each entry shows its name; @proof's is the allow just made.
-  const labelled = await admin.locator('[data-test="door-entry-name"]', { hasText: new RegExp(`^@${HANDLE}$`) })
+  const switchedOn = await admin.locator('[data-test="door-switch-toggle"][aria-checked="true"]')
     .waitFor({ timeout: 60_000 }).then(() => true).catch(() => false);
-  windowed("allow", from, "the allow");
-  const askedRight = asked?.title === `Allow sign-in for @${HANDLE}?` && asked.sentence.startsWith("They may sign in here.");
-  row("allow", atB.landed && askedRight && labelled, "B's administrator sets B up with their own account and allows @proof in Settings, confirming the question Allow asks, titled with @proof and in the door's words", { setup: atB, asked, labelled });
-  await entry.fill(namelessId);
-  await waitFor(async () => (await allow.getAttribute("phx-value-door")) === namelessId, { timeoutMs: 30_000, what: "the door form taking the nameless account's identifier" });
-  from = clock();
-  await allow.click();
-  await confirmAllow(admin);
-  // An entry with no name shows its identifier.
-  const namelessListed = await admin.locator('[data-test="door-entry-name"]', { hasText: new RegExp(`^${namelessId}$`) })
-    .waitFor({ timeout: 60_000 }).then(() => true).catch(() => false);
-  windowed("nameless_allow", from, "the allow of the nameless account");
-  if (!row("collision", namelessListed, "B's administrator allows the nameless account by its identifier in Settings, whose row names it by that identifier", { listed: namelessListed })) return;
+  windowed("allow", from, "turning the switch on");
+  const askedRight = asked?.title === "Let anyone with this CYFR's link join?" &&
+    asked.sentence.startsWith("On, anyone with this CYFR's link, in the app or at its browser address, can join");
+  row("allow", atB.landed && askedRight && switchedOn, "B's administrator sets B up with their own account and turns on \"Anyone with this CYFR's link can join\" in Settings, confirming the question it asks, in the door's words", { setup: atB, asked, switched_on: switchedOn });
 
   await park(admin);
   await claim("allow:b.users", "B's one person, its administrator", cyfrRows("b", "users"), cyfrIo("b", "users"));
   await claim("allow:b.athanors", "B's one athanor, the administrator's", athanorRows("b"), cyfrIo("b", "athanors"));
   await claim("allow:b.person_identities", "B's administrator is their account's identifier", cyfrRows("b", "person_identities"), cyfrIo("b", "person_identities"));
-  await claim("allow:b.server_allowlist", "B's allowlist: setup's allow of the administrator, @proof's identifier labelled @proof, and the nameless account's identifier, unlabelled", cyfrRows("b", "server_allowlist"), cyfrIo("b", "server_allowlist"));
+  await claim("allow:b.server_allowlist", "B's allowlist: setup's allow of the administrator, and the switch's *", cyfrRows("b", "server_allowlist"), cyfrIo("b", "server_allowlist"));
 
   // 3. At B, a browser that never visited it, holding the person's passkey
   // as a synced passkey reaches another device, signs in with the account:
-  // no address is typed, and B admits A's identifier under its allow.
+  // no address is typed, B admits A's identifier while anyone may join, and
+  // the admission writes their own allow, labelled with the name the
+  // registry says the account holds.
   const personContext = await freshContext(chromium);
   const person = await personContext.newPage();
   const personKeys = passkeys((await keys.list()).filter((c) => c.rpId === REGISTRY));
@@ -442,7 +430,8 @@ async function main(chromium) {
   await park(person);
   record.sign_in = signedIn;
   row("sign_in", signedIn.landed && signedIn.what === `Sign in to ${B}`,
-    "at B's sign-in page the person signs in with their passkey, typing no address: the sign page names B, and B admits the account under its allow", signedIn);
+    "at B's sign-in page the person signs in with their passkey, typing no address: the sign page names B, and B admits the account while anyone may join", signedIn);
+  await claim("sign_in:b.server_allowlist", "B's allowlist: the two before, and the person's own allow, labelled @proof by the admission", cyfrRows("b", "server_allowlist"), cyfrIo("b", "server_allowlist"));
   await claim("sign_in:b.person_identities", "B's identities: its administrator's, and A's identifier, admitted", cyfrRows("b", "person_identities"), cyfrIo("b", "person_identities"));
   await claim("sign_in:b.athanors", "B's athanors: its administrator's, and the person's own, made in the admission", athanorRows("b"), cyfrIo("b", "athanors"));
   await claim("sign_in:b.users", "B's people: its administrator, and the person admitted under the allow", cyfrRows("b", "users"), cyfrIo("b", "users"));
@@ -450,9 +439,9 @@ async function main(chromium) {
   await claim("sign_in:b.paired_clients", "B's paired clients: each passkey that signed in there, by its kid", cyfrRows("b", "paired_clients"), cyfrIo("b", "paired_clients"));
   await claim("sign_in:b.sessions", "B's sessions: each its browser cookie's token, bound to its passkey's kid and head", cyfrRows("b", "sessions"), cyfrIo("b", "sessions"));
 
-  // 4. The third account, allowed at B by its identifier, signs in there
-  // with no namespace, so its athanor is the plain word Me, whose slug
-  // "me" the administrator's holds: it takes the next free one, "me-2".
+  // 4. The third account signs in at B with no namespace, while anyone may
+  // join, so its athanor is the plain word Me, whose slug "me" the
+  // administrator's holds: it takes the next free one, "me-2".
   const namelessSignContext = await freshContext(chromium);
   const namelessSign = await namelessSignContext.newPage();
   const namelessSignKeys = passkeys((await namelessKeys.list()).filter((c) => c.rpId === REGISTRY));
@@ -460,10 +449,11 @@ async function main(chromium) {
   if (namelessIn.landed) await desktopJoined(namelessSign);
   S.cookies.nameless = await cookieDigest(namelessSignContext, B, "b");
   await park(namelessSign);
-  windowed("collision", collisionFrom, "the nameless account's making, allow and sign-in at B");
+  windowed("collision", collisionFrom, "the nameless account's making and sign-in at B");
   record.nameless.sign_in = namelessIn;
   row("collision", namelessIn.landed && namelessIn.what === `Sign in to ${B}`,
-    "the nameless account signs in at B with its passkey: the sign page names B, and B admits it under its allow", namelessIn);
+    "the nameless account signs in at B with its passkey: the sign page names B, and B admits it while anyone may join", namelessIn);
+  await claim("collision:b.server_allowlist", "B's allowlist: the three before, and the nameless person's own allow, unlabelled", cyfrRows("b", "server_allowlist"), cyfrIo("b", "server_allowlist"));
   await claim("collision:b.person_identities", "B's identities: the two before, and the nameless account's", cyfrRows("b", "person_identities"), cyfrIo("b", "person_identities"));
   await claim("collision:b.users", "B's people: the two before, and the nameless person, with no namespace", cyfrRows("b", "users"), cyfrIo("b", "users"));
   await claim("collision:b.athanors", "B's athanors: the two before, and the nameless person's Me, slugged me-2 since the administrator's holds me", athanorRows("b"), cyfrIo("b", "athanors"));
