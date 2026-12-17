@@ -145,6 +145,7 @@ defmodule Sanctum.Tenancy.UsersTest do
 
   test "an athanor whose owner is the person is theirs to every reader" do
     u = unhoused()
+    Arca.Test.People.admit!(u.id)
 
     {:ok, own} =
       Athanors.create(instance(), %{
