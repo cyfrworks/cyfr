@@ -2275,6 +2275,8 @@ defmodule Emissary.Web.DeviceChannelTest do
            "admits the device through that installation, spends it and lists no installation",
          %{account: account, key: key, ctx: ctx, first: first} do
       install_key = :crypto.strong_rand_bytes(32)
+      # The installation's person, whom the door admits.
+      Sanctum.Test.People.admit!(first.id)
 
       {:ok, install} =
         Arca.PairedClients.record_install(
@@ -2449,6 +2451,83 @@ defmodule Emissary.Web.DeviceChannelTest do
           Prima.Refusal.message(:link_refused)
         )
       end
+    end
+
+    # Remove: "Removing someone's allow signs them out, ending their
+    # sessions, API keys, apps and chat seats here" (door.remove's words).
+    test "a device of a person whose allow was removed connects no more, off the link too",
+         %{account: account, key: key, first: first} do
+      instance = Arca.Test.SuiteBoot.instance()
+      {:ok, _allow} = Sanctum.Door.Store.allow(instance, "wildcard", "*", first.id)
+      admitted = Sanctum.Test.Devices.admitted!(account, key)
+      device = device(admitted.certificate, key)
+      {:ok, _allowed} = Sanctum.Door.Store.switch_off(instance, first.id)
+      {:ok, own} = Arca.Doors.find(Prima.Actor.system(instance), "identifier", account.identifier)
+      {:ok, _gone} = Sanctum.Door.Store.remove(instance, own.id, "allow")
+      {:ok, _walked} = Sanctum.Door.reconcile(instance)
+      assert {:error, :not_allowed} = Sanctum.Door.admit_person(instance, admitted.user)
+
+      result =
+        case send_frame(channel(), connect_message(device)) do
+          {:reply, :ok, {:text, json}, state} ->
+            {:ok, {:challenge, %{challenge: challenge}}} =
+              Device.decode(Jason.decode!(json), :home)
+
+            send_frame(state, proof_message(challenge, device))
+
+          refused ->
+            refused
+        end
+
+      refute match?({:push, [_standing], _state}, result)
+    end
+
+    # A person removed whose app comes back while the CYFR is open to
+    # joining reads the door's own answer: Devices, where only a device
+    # already in could allow an installation, cannot let them back.
+    test "an installation of a person removed is told its person is not invited",
+         %{account: account, key: key, code: code, tunnel_key: tunnel_key, ctx: ctx} do
+      instance = Arca.Test.SuiteBoot.instance()
+      peer = hex(tunnel_key)
+      {state, request} = asked(hello_message(account, key, {:invitation, code}), tunneled(peer))
+      {_state, device} = admitted(state, request, key)
+
+      {:ok, own} = Arca.Doors.find(Prima.Actor.system(instance), "identifier", account.identifier)
+      {:ok, _gone} = Sanctum.Door.Store.remove(instance, own.id, "allow")
+      {:ok, _walked} = Sanctum.Door.reconcile(instance)
+      {:ok, _open} = Sanctum.Invitations.create(ctx, nil)
+      assert Sanctum.Link.reach(instance, peer) == :joining
+
+      {:stop, :normal, _close, [{:text, json}], _state} =
+        send_frame(channel(tunneled(peer)), connect_message(device))
+
+      {:ok, {:refused, %{error: %{"message" => sentence}}}} =
+        Device.decode(Jason.decode!(json), :home)
+
+      {:ok, person} = Sanctum.Tenancy.Users.get_by_identifier(instance, account.identifier)
+      assert sentence == Prima.Refusal.message({:not_invited, person[:namespace]})
+      assert sentence =~ "is not invited to this CYFR. Ask whoever runs it for an invitation."
+    end
+
+    # Back by an invitation: the installation Remove left is theirs again,
+    # through a fresh hello under the new code.
+    test "a person removed comes back by an invitation through the installation they had",
+         %{account: account, key: key, code: code, tunnel_key: tunnel_key, ctx: ctx} do
+      instance = Arca.Test.SuiteBoot.instance()
+      peer = hex(tunnel_key)
+      {state, request} = asked(hello_message(account, key, {:invitation, code}), tunneled(peer))
+      {_state, _device} = admitted(state, request, key)
+
+      {:ok, own} = Arca.Doors.find(Prima.Actor.system(instance), "identifier", account.identifier)
+      {:ok, _gone} = Sanctum.Door.Store.remove(instance, own.id, "allow")
+      {:ok, _walked} = Sanctum.Door.reconcile(instance)
+      {:ok, %{code: again}} = Sanctum.Invitations.create(ctx, nil)
+      assert Sanctum.Link.reach(instance, peer) == :joining
+
+      {state, request} = asked(hello_message(account, key, {:invitation, again}), tunneled(peer))
+      {state, device} = admitted(state, request, key)
+      assert {:standing, _install} = Sanctum.Link.reach(instance, peer)
+      assert {:reply, :ok, {:text, _json}, _state} = send_frame(state, connect_message(device))
     end
 
     test "a connection lost before its answer leaves the code unspent, and the same key's " <>

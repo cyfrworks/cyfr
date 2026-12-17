@@ -634,16 +634,6 @@ defmodule Arca.DirectoryHeadsTest do
   defp cached?(identifier),
     do: Arca.Repo.exists?(from(h in DirectoryHead, where: h.identifier == ^identifier))
 
-  # A shared thread's pending invitation naming `identifier`.
-  defp invited!(identifier) do
-    person = Arca.Test.Shares.person!()
-    thread = Arca.Test.Shares.thread!([person.id])
-
-    {:ok, _} = Arca.SharedThreadMembers.invite(server(), thread.id, identifier, person.id)
-
-    :ok
-  end
-
   describe "sweep/3" do
     test "removes a head no one here holds once it is past the bound, and keeps every head someone holds" do
       orphan = orphan!(@bound + 1_000)
@@ -655,17 +645,10 @@ defmodule Arca.DirectoryHeadsTest do
       remote_person!(held)
       aged!(held, 10 * @bound)
 
-      # So does the head of an identifier a pending invitation names.
-      invited = identifier()
-      cached!(invited, digest("invited"))
-      invited!(invited)
-      aged!(invited, 10 * @bound)
-
       assert {:ok, 1} = DirectoryHeads.sweep(server(), @bound, 100)
       refute cached?(orphan)
       assert cached?(young)
       assert cached?(held)
-      assert cached?(invited)
 
       assert {:ok, 0} = DirectoryHeads.sweep(server(), @bound, 100)
     end

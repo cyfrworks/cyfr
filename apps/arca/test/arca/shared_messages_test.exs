@@ -116,7 +116,7 @@ defmodule Arca.SharedMessagesTest do
   describe "append/3, its author and its id" do
     test "refuses an author not seated in the thread, writing nothing", %{by: by, thread: thread} do
       left = Prima.UUID7.generate_id(Prima.PersonId.prefix())
-      {:ok, _} = SharedThreadMembers.seat(server(), thread.id, left, by)
+      {:ok, _} = SharedThreadMembers.seat(server(), thread.id, Arca.Test.People.admit!(left), by)
       {:ok, _} = SharedThreadMembers.remove(server(), thread.id, left, thread.created_by)
 
       for author <- [Prima.UUID7.generate_id(Prima.PersonId.prefix()), left] do
@@ -221,7 +221,10 @@ defmodule Arca.SharedMessagesTest do
     test "read through the reader's seat, and nothing to someone not seated or removed",
          %{by: by, thread: thread} do
       removed = person()
-      {:ok, _} = SharedThreadMembers.seat(server(), thread.id, removed, by)
+
+      {:ok, _} =
+        SharedThreadMembers.seat(server(), thread.id, Arca.Test.People.admit!(removed), by)
+
       {:ok, line} = SharedMessages.append(server(), thread.id, %{author: removed, content: "x"})
       {:ok, _} = SharedThreadMembers.remove(server(), thread.id, removed, by)
 
@@ -238,7 +241,7 @@ defmodule Arca.SharedMessagesTest do
     test "read a thread's text rows alone, and count no other row unread",
          %{by: by, thread: thread} do
       other = person()
-      {:ok, _} = SharedThreadMembers.seat(server(), thread.id, other, by)
+      {:ok, _} = SharedThreadMembers.seat(server(), thread.id, Arca.Test.People.admit!(other), by)
 
       for content <- ~w(a b),
           do:
@@ -278,7 +281,7 @@ defmodule Arca.SharedMessagesTest do
     test "two lines with forty card rows between are the tail of two, a page after a cursor its lines, and a card's move counts nothing unread",
          %{by: by, thread: thread} do
       other = person()
-      {:ok, _} = SharedThreadMembers.seat(server(), thread.id, other, by)
+      {:ok, _} = SharedThreadMembers.seat(server(), thread.id, Arca.Test.People.admit!(other), by)
       {:ok, one} = SharedMessages.append(server(), thread.id, %{author: other, content: "one"})
       card = card_row!(thread, nil, 1)
       for rev <- 2..40, do: card_row!(thread, card.id, rev)
@@ -396,7 +399,7 @@ defmodule Arca.SharedMessagesTest do
     test "answers the lines that hold the words, case folded, newest first, at most the limit, across pages",
          %{by: by, thread: thread} do
       other = person()
-      {:ok, _} = SharedThreadMembers.seat(server(), thread.id, other, by)
+      {:ok, _} = SharedThreadMembers.seat(server(), thread.id, Arca.Test.People.admit!(other), by)
 
       for n <- 1..230 do
         author = if rem(n, 2) == 0, do: other, else: by
@@ -426,7 +429,9 @@ defmodule Arca.SharedMessagesTest do
       away = person()
 
       for who <- [removed, away],
-          do: {:ok, _} = SharedThreadMembers.seat(server(), thread.id, who, by)
+          do:
+            {:ok, _} =
+              SharedThreadMembers.seat(server(), thread.id, Arca.Test.People.admit!(who), by)
 
       {:ok, _} = SharedMessages.append(server(), thread.id, %{author: by, content: "the venue"})
       {:ok, _} = SharedThreadMembers.remove(server(), thread.id, removed, by)

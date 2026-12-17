@@ -267,7 +267,7 @@ defmodule Sanctum.Tenancy.Users do
   Eject a person from this server, as one transaction
   (`Arca.SecurityTransitions.deny_user/3`): mark them denied, revoke every
   session and API key they created, archive their own athanor (revoking
-  its keys), and remove their seats and invitations in shared threads,
+  its keys), and remove their seats in shared threads,
   archiving every pair they sit in and every shared thread they leave
   empty. A person carrying the platform administrator's mark is refused
   `:platform_admin`, read under the denial's own lock. Either all of it
@@ -316,6 +316,45 @@ defmodule Sanctum.Tenancy.Users do
   end
 
   @doc """
+  End the standing of a person the door no longer admits
+  (`Sanctum.Door.admit_person/2`), as one transaction
+  (`Arca.SecurityTransitions.remove_user/3`): their sessions, the keys they
+  created and their athanor's, their frame credentials, their device
+  certificates and their seats in shared threads, with nothing else of
+  theirs touched, so an invitation brings them back. A person the door
+  admits again by then is left as they are.
+
+  After the commit, and only from what it returned, as `deny/2` does: the
+  removed sessions' and certificates' established contexts are dropped and
+  their revocation announced, which ends their pages and their apps'
+  sockets, every roster is told, the link's among them (`Sanctum.Link`),
+  which ends what their installations hold open, and every thread they
+  left is told.
+
+  Answers how many of their live sessions and API keys this call ended.
+  """
+  @spec remove(Prima.Instance.t(), user()) :: {:ok, non_neg_integer()} | {:error, term()}
+  def remove(instance, %{id: user_id}) do
+    with {:ok, slot} <- Arca.ControlPlane.member_slot(instance),
+         {:ok, change} <-
+           Arca.SecurityTransitions.remove_user(server(instance), user_id, slot: slot) do
+      if change.transitioned do
+        Sanctum.Session.announce_revoked(
+          instance,
+          user_id,
+          change.revoked_session_hashes,
+          :denied
+        )
+
+        {:ok, _change} = relinked(instance, {:ok, change})
+        Sanctum.SharedThreads.announce_denied(instance, user_id, change)
+      end
+
+      {:ok, change.live_sessions_ended + length(change.revoked_api_key_ids)}
+    end
+  end
+
+  @doc """
   Reverse `deny/2` at the door, as one transaction
   (`Arca.SecurityTransitions.allow_user/3`): the person may sign in again,
   their own athanor is reopened — subject to the server's athanor cap,
@@ -323,7 +362,7 @@ defmodule Sanctum.Tenancy.Users do
   slot is answered `:not_owner` and leaves them denied. Revoked sessions
   and keys stay revoked, their platform administrator's mark stays
   cleared, and the shared-thread
-  seats and invitations the deny removed are not restored — a thread's
+  seats the deny removed are not restored — a thread's
   people add them again. A context read before the deny
   cannot issue a credential after this: the person's generation moved
   twice.

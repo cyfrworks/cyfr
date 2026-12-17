@@ -1274,10 +1274,11 @@ defmodule Sanctum.SignIn do
   # install row (`Sanctum.Link.via/3`). A peer on none is joining
   # (`Sanctum.Link`): it comes in under the setup token or an invitation,
   # whose admission lists it, or, without either, as a newcomer while the
-  # switch is on (`*`), whose admission lists it too. A person this CYFR
-  # holds who comes without either through a new installation is let in
-  # under Devices (`:link_refused`), and anyone else reads that they are
-  # not invited, before anything is redeemed or made.
+  # switch is on (`*`), whose admission lists it too. A person in this
+  # CYFR who comes without either through a new installation is let in
+  # under Devices (`:link_refused`), and anyone else, a person removed or
+  # blocked here among them, reads that they are not invited, before
+  # anything is redeemed or made.
   defp entering(instance, identifier, admission, peer) when is_binary(peer) do
     if Sanctum.Link.via(instance, :tunnel, peer) == :none,
       do: unlisted(instance, identifier, admission),
@@ -1291,8 +1292,12 @@ defmodule Sanctum.SignIn do
 
   defp unlisted(instance, identifier, nil) do
     case Users.get_by_identifier(instance, identifier) do
-      {:ok, _person} ->
-        {:error, :link_refused}
+      {:ok, person} ->
+        case Sanctum.Door.admit_person(instance, person) do
+          {:ok, :allowed} -> {:error, :link_refused}
+          {:error, :unavailable} -> {:error, :unavailable}
+          {:error, _refused} -> {:error, {:not_invited, name_of(instance, identifier)}}
+        end
 
       {:error, :not_found} ->
         case Sanctum.Door.Store.wildcard(instance) do
@@ -1374,7 +1379,11 @@ defmodule Sanctum.SignIn do
       {:error, reason} when reason in [:install_removed, :install_listed, :not_standing] ->
         {:error, reason}
 
-      # A full chat is said as one, the invitation left for later.
+      # A full chat is said as one, the invitation left for later, as a
+      # cap reached is.
+      {:error, :chat_full} ->
+        {:error, :chat_full}
+
       {:error, {:limit_reached, _key, _cap} = full} ->
         {:error, full}
 
@@ -1447,21 +1456,9 @@ defmodule Sanctum.SignIn do
     end
   end
 
-  # Invitations by identifier activate and fills are asked for without
-  # refusing the sign-in: a pending invitation activates on the next one,
-  # and a fill's failure lands on its athanor's row.
+  # Fills are asked for without refusing the sign-in: a fill's failure
+  # lands on its athanor's row.
   defp unlocked(instance, user_id) do
-    case Sanctum.SharedThreads.activate_invited(instance, %{id: user_id}) do
-      {:ok, _n} ->
-        :ok
-
-      {:error, reason} ->
-        Logger.error(
-          "[Sanctum.SignIn] an invitation's activation failed for #{user_id}: " <>
-            Prima.LoggerContext.shape(reason)
-        )
-    end
-
     :ok = Sanctum.Provisioning.after_sign_in(instance, user_id)
 
     case Users.get(instance, user_id) do

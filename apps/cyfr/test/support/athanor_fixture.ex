@@ -212,6 +212,11 @@ defmodule Cyfr.Test.AthanorFixture do
                 Arca.Repo.delete_all(
                   from(r in "directory_heads", where: r.identifier in ^identifiers)
                 )
+
+                # The allow the person's account was admitted by.
+                Arca.Repo.delete_all(
+                  from(r in "server_allowlist", where: r.value in ^identifiers)
+                )
               end
 
               Arca.Repo.delete_all(from(r in "users", where: r.id == ^user_id))

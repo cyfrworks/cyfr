@@ -1316,6 +1316,9 @@ test("a silent CYFR that let this computer in before is said not to be reached, 
     assert.deepEqual([$("silent").hidden, $("invited").hidden, $("waiting").hidden], [!before, before, before])
   }
   assert.match(words(page), /It could not be reached\. Check that it is running: the app keeps asking\. If it no longer lets this computer in, allow it again:/)
+  // Someone not let in, a person removed among them, is sent for an
+  // invitation, in the door's own words.
+  assert.match(words(page), /Not in that CYFR, or no longer\? Ask whoever runs it for an invitation, and paste it here\./)
 })
 
 test("a link's request whose relay this computer cannot reach says so beside it", async () => {

@@ -5,8 +5,8 @@ defmodule Sanctum.Providers.SharedThread do
   @moduledoc """
   The `shared_thread` tool: threads people talk in, which no athanor
   holds — see the people on this CYFR, make one or a pair, read and list them, rename one, archive
-  one for yourself and bring it back, leave one, see, add, remove and
-  withdraw its people, switch your Aqua's telling of its changes, and
+  one for yourself and bring it back, leave one, see, add and remove its
+  people, switch your Aqua's telling of its changes, and
   post, read and attach to what is said there. The rules are
   `Sanctum.SharedThreads`'; this module reads the call and answers.
 
@@ -126,7 +126,7 @@ defmodule Sanctum.Providers.SharedThread do
                  ),
                  Arg.new("count", :integer, required: true)
                ]},
-              description: "Who sits in the thread and who is invited to it"
+              description: "Who sits in the thread"
             )
           ]
         ),
@@ -186,11 +186,11 @@ defmodule Sanctum.Providers.SharedThread do
               description: "The person's user id, when already on this CYFR (add)"
             ),
             Arg.new("identifier", :string,
-              description: "The person's identifier (per_…), in place of a user id (add)"
+              description: "The identifier (per_…) of a person here, in place of a user id (add)"
             ),
             Arg.new("handle", :string,
               description:
-                "The person's handle at the registry (@name or name), in place of a user id or identifier (add)"
+                "The person's handle at the registry (@name or name), in place of a user id or identifier: someone not on this CYFR is invited to this chat by a link to send them (add)"
             )
           ],
           :write,
@@ -214,9 +214,18 @@ defmodule Sanctum.Providers.SharedThread do
                    example: %{user_id: "x"},
                    description: "The person as named: one of user_id, identifier or handle"
                  ),
-                 state("added")
+                 Arg.new("state", :string,
+                   required: true,
+                   enum: ["added", "invited"],
+                   description:
+                     "added: a person here is seated; invited: someone not here gets this chat's invitation, issued"
+                 ),
+                 Arg.new("issued", {:record, Sanctum.Providers.Invitation.issued_fields()},
+                   description:
+                     "Present when invited: the invitation for their @name to this chat, with its link to send"
+                 )
                ]},
-              description: "The person seated or invited"
+              description: "The person seated, or invited by a link to send them"
             )
           ]
         ),
@@ -228,7 +237,7 @@ defmodule Sanctum.Providers.SharedThread do
             Arg.new("user_id", :string,
               required: true,
               description:
-                "remove: the user id of the person to take out, someone else seated in it; an invitation goes by withdraw, and you go by leave"
+                "remove: the user id of the person to take out, someone else seated in it; you go by leave"
             )
           ],
           :destructive,
@@ -254,31 +263,6 @@ defmodule Sanctum.Providers.SharedThread do
                  state("removed")
                ]},
               description: "The seat taken away"
-            )
-          ]
-        ),
-        op(
-          "withdraw",
-          "Withdraw invitation from shared thread",
-          [
-            thread(),
-            Arg.new("identifier", :string,
-              required: true,
-              description: "withdraw: the identifier (per_…) whose invitation goes"
-            )
-          ],
-          :write,
-          reduces_authority: true,
-          answers: [
-            Arg.new(
-              "withdrawn",
-              {:record,
-               [
-                 Arg.new("thread", :string, required: true),
-                 Arg.new("identifier", :string, required: true, description: "As it was given"),
-                 state("withdrawn")
-               ]},
-              description: "The invitation gone"
             )
           ]
         ),
@@ -453,23 +437,16 @@ defmodule Sanctum.Providers.SharedThread do
           )
         ]
 
-  # A seat (status active) or an invitation (status invited): a seat
-  # names its person, an invitation its identifier; the reader's own seat
-  # alone carries tell_aqua.
+  # A seat names its person; the reader's own alone carries tell_aqua.
   defp seat_fields do
     [
-      Arg.new("user_id", :string, description: "A seat's person"),
-      Arg.new("name", :string,
-        description: "A seat's person's name, or the name an invitation was made by, when known"
-      ),
+      Arg.new("user_id", :string, required: true, description: "A seat's person"),
+      Arg.new("name", :string, required: true, description: "A seat's person's name"),
       Arg.new("handle", :string,
         nullable: true,
         description: "A seat's person's handle, null when none is read"
       ),
-      Arg.new("identifier", :string, description: "An invitation's identifier (per_…)"),
-      # Its values are `Arca.Schemas.SharedThreadMember.statuses/0`, which
-      # Arca's boundary does not export: a plain string, not a copy.
-      Arg.new("status", :string, required: true, description: "active or invited"),
+      Arg.new("status", :string, required: true, enum: ["active"]),
       Arg.new("since", :string, required: true, description: "ISO 8601"),
       Arg.new("tell_aqua", :boolean, description: "On your own seat alone")
     ]
@@ -592,10 +569,30 @@ defmodule Sanctum.Providers.SharedThread do
          do: {:ok, %{people: Enum.map(people, & &1.name), more: more}}
   end
 
+  # Someone not on this CYFR is invited by their @name to this chat: the
+  # invitation is made as `invitation.create` makes one, and its link
+  # handed over; their seat is taken as the link is used.
   defp act(ctx, %{"action" => "add", "thread" => id} = args) do
-    with {:ok, target} <- add_target(args),
-         {:ok, :added} <- SharedThreads.add(ctx.instance, ctx.user_id, id, target),
-         do: {:ok, %{thread: id, person: Map.new(target), state: "added"}}
+    with {:ok, target} <- add_target(args) do
+      case SharedThreads.add(ctx.instance, ctx.user_id, id, target) do
+        {:ok, :added} ->
+          {:ok, %{thread: id, person: Map.new(target), state: "added"}}
+
+        {:ok, {:invite, handle}} ->
+          with {:ok, issued} <- Sanctum.Invitations.create(ctx, id, handle),
+               do:
+                 {:ok,
+                  %{
+                    thread: id,
+                    person: Map.new(target),
+                    state: "invited",
+                    issued: Sanctum.Providers.Invitation.issued(issued)
+                  }}
+
+        {:error, reason} ->
+          {:error, reason}
+      end
+    end
   end
 
   # The person removed, answered by their one name, the name every page
@@ -611,11 +608,6 @@ defmodule Sanctum.Providers.SharedThread do
               person: Sanctum.Tenancy.Users.public_name(ctx.instance, member),
               state: "removed"
             }}
-  end
-
-  defp act(ctx, %{"action" => "withdraw", "thread" => id, "identifier" => identifier}) do
-    with :ok <- SharedThreads.withdraw(ctx.instance, ctx.user_id, id, String.trim(identifier)),
-         do: {:ok, %{thread: id, identifier: identifier, state: "withdrawn"}}
   end
 
   defp act(ctx, %{"action" => "post", "thread" => id, "content" => content}),
@@ -634,7 +626,7 @@ defmodule Sanctum.Providers.SharedThread do
   end
 
   defp act(_ctx, %{"action" => action})
-       when action in ~w(create pair get rename archive unarchive leave people tell_aqua add remove withdraw post messages attach),
+       when action in ~w(create pair get rename archive unarchive leave people tell_aqua add remove post messages attach),
        do: {:error, {:invalid_argument, "shared_thread.#{action} is missing a required argument"}}
 
   defp act(_ctx, %{"action" => action}),

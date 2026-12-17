@@ -183,6 +183,42 @@ defmodule Sanctum.NewcomerTest do
       assert {:error, {:door, :denied}} = Newcomer.admit(instance(), :open, denied)
     end
 
+    test "a switch turned off after the door's first read and before the admission commits " <>
+           "refuses the newcomer, who is made nowhere",
+         %{dir: dir} do
+      {first, _account} = first!(dir)
+      {:ok, _} = Store.allow(instance(), "wildcard", "*", first.id)
+      late = account!(dir)
+
+      # Right after the admission's read of the switch, before its
+      # transaction, the switch goes off.
+      handler = "newcomer-switch-#{System.unique_integer([:positive])}"
+
+      :ok =
+        :telemetry.attach(
+          handler,
+          [:arca, :repo, :query],
+          fn _event, _measurements, metadata, admitting ->
+            if self() == admitting and metadata[:source] == "server_allowlist" and
+                 "*" in (metadata[:params] || []) and Process.get(:switched) != true do
+              Process.put(:switched, true)
+
+              {:ok, _kept} =
+                Task.async(fn -> Store.switch_off(instance(), first.id) end)
+                |> Task.await(30_000)
+            end
+          end,
+          self()
+        )
+
+      on_exit(fn -> :telemetry.detach(handler) end)
+
+      assert {:error, {:door, :not_allowed}} = Newcomer.admit(instance(), :open, late)
+      :telemetry.detach(handler)
+      assert {:ok, false} = Store.wildcard(instance())
+      assert people() == 1
+    end
+
     test "an identifier already a person here is a conflict", %{dir: dir} do
       {first, account} = first!(dir)
       {:ok, _} = Store.allow(instance(), "wildcard", "*", first.id)
@@ -271,7 +307,8 @@ defmodule Sanctum.NewcomerTest do
       assert rest == account.identifier <> "/handle"
     end
 
-    test "labels an invitation's allow, and the request a refusal at the open door leaves",
+    test "labels an invitation's allow and an open admission's own allow; a refusal at the " <>
+           "door leaves nothing",
          %{dir: dir} do
       {first, _account} = first!(dir)
       invited = account!(dir)
@@ -288,18 +325,19 @@ defmodule Sanctum.NewcomerTest do
       assert %{effect: "allow", status: "allowed", label: "oren"} = entry(invited.identifier)
 
       assert {:error, {:door, :not_allowed}} = Newcomer.admit(instance(), :open, refused)
+      assert entry(refused.identifier) == nil
 
-      assert [
-               %{
-                 value: value,
-                 status: "requested",
-                 requested_by: value,
-                 note: "asked to sign in",
-                 label: "wren"
-               }
-             ] = elem({:ok, _} = Store.requests(instance()), 1)
+      # Come in while anyone may join, the person is let in by their own
+      # allow from then on: the switch turned off keeps them.
+      {:ok, _} = Store.allow(instance(), "wildcard", "*", first.id)
+      {:ok, %{person: wren}} = Newcomer.admit(instance(), :open, refused)
 
-      assert value == refused.identifier
+      assert %{effect: "allow", status: "allowed", label: "wren", added_by: added_by} =
+               entry(refused.identifier)
+
+      assert added_by == wren.id
+      assert {:ok, 0} = Store.switch_off(instance(), first.id)
+      assert {:ok, :allowed} = Sanctum.Door.admit_person(instance(), wren)
     end
 
     test "a lookup that fails, a name the account lacks, or a name a person here holds admits the person unnamed",
@@ -429,7 +467,7 @@ defmodule Sanctum.NewcomerTest do
       assert {:ok, %{namespace: "mira"}} = Sanctum.Tenancy.Users.get(instance(), first.id)
     end
 
-    test "a name another person here holds still labels the allow and the request it leaves", %{
+    test "a name another person here holds still labels the allows admissions write", %{
       dir: dir
     } do
       {first, _account} = first!(dir)
@@ -450,8 +488,9 @@ defmodule Sanctum.NewcomerTest do
       assert %{namespace: nil} = person
       assert %{effect: "allow", label: "held"} = entry(invited.identifier)
 
-      assert {:error, {:door, :not_allowed}} = Newcomer.admit(instance(), :open, refused)
-      assert %{status: "requested", label: "held"} = entry(refused.identifier)
+      {:ok, _} = Store.allow(instance(), "wildcard", "*", first.id)
+      {:ok, _} = Newcomer.admit(instance(), :open, refused)
+      assert %{status: "allowed", label: "held"} = entry(refused.identifier)
     end
 
     defp name_answer(name, identifier) do

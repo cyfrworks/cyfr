@@ -882,9 +882,22 @@ defmodule Arca.Providers.FilesTest do
 
       assert message =~ "You share no thread with #{stranger.id}"
 
-      # An id no person row holds is no person, whatever seats name it.
+      # An id no person row holds is no person, whatever seats name it: no
+      # seat takes it, so the row is written as damage.
       nobody = "usr_f0nobody#{System.unique_integer([:positive])}"
-      Arca.Test.Shares.thread!([sender.id, nobody])
+      thread = Arca.Test.Shares.thread!([sender.id])
+
+      {1, _} =
+        Arca.Repo.insert_all(Arca.Schemas.SharedThreadMember, [
+          %{
+            id: Prima.UUID7.generate_id("stm"),
+            thread_id: thread.id,
+            user_id: nobody,
+            status: "active",
+            added_by: sender.id,
+            created_at: DateTime.utc_now()
+          }
+        ])
 
       assert {:error, {:invalid_argument, message}} =
                offer(sender, ["data/docs/a.txt"], nobody)

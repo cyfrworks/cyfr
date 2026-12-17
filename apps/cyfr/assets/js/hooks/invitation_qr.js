@@ -67,14 +67,17 @@ const InvitationQr = {
     this.shown()
   },
   shown() {
-    const copy = this.el.querySelector("[data-qr-copy]")
-    if (copy && canCopyImage(window)) copy.classList.remove("hidden")
+    if (!canCopyImage(window)) return
+    for (const copy of this.el.querySelectorAll("[data-qr-copy]")) copy.classList.remove("hidden")
   },
-  svg() {
-    return this.el.querySelector("[data-qr] svg")
+  // The code of the way the pressed button is in (a box offers the CYFR
+  // app's and a browser's), or the box's one code.
+  svg(target) {
+    const panel = target.closest("[data-qr-panel]")
+    return (panel ?? this.el).querySelector("[data-qr] svg")
   },
   clicked(event) {
-    const svg = this.svg()
+    const svg = this.svg(event.target)
     if (!svg) return
     if (event.target.closest("[data-qr-copy]")) {
       // The item takes the promise, so the write starts inside the click.

@@ -18,23 +18,21 @@ defmodule Sanctum.Door do
     * A person with no identity row names no account, and every person
       an admission makes is an account's: such a person stands on nothing
       and is refused, `:denied` when a deny names them, else
-      `:not_allowed`, which records no request.
+      `:not_allowed`.
 
   The server allowlist (`Sanctum.Door.Store`) holds allows of an
   identifier or `*`, and denies of a person (their `usr_…` id) or an
-  identifier, each read from its value by `entry/3`, the one reader of an
+  identifier; a deny is read from its value by `entry/2`, the one reader of an
   entry's value. A deny wins over every allow, so a public door still has an
-  eject; allowing that person again is an explicit operator act. A deny
+  eject; unblocking that person is an explicit operator act. A deny
   naming a platform administrator is refused where it is written
   (`Sanctum.Door.Store.deny/5`).
 
-  A refusal the operator can undo leaves a trace: a remote person, or a
-  remote newcomer, the door does not admit is recorded as a pending
-  request naming their identifier, labelled with their name when it is
-  known (the person's namespace, or the name the admission learned from
-  the registry), which `door.requests` lists and `door.resolve` turns into
-  an allow. A deny already has its answer, so
-  it leaves none. Refusals carry no detail a stranger could use to
+  Nobody asks at the door: someone comes in because they were invited
+  (`Sanctum.Invitations`) or because the switch is on, and a refusal
+  leaves nothing behind. The rows of status `requested` an older door
+  wrote admit nobody and are read by nothing; they go with the next
+  change of the schema. Refusals carry no detail a stranger could use to
   enumerate the list.
 
   `{:error, :unavailable}` is the store failing to answer, which is
@@ -95,9 +93,8 @@ defmodule Sanctum.Door do
   end
 
   @doc """
-  `admit_person/2` at a sign-in: a refusal is audited, a remote person
-  the door does not admit leaves a request naming their identifier, and
-  the refusal travels as `{:error, {:door, reason}}`.
+  `admit_person/2` at a sign-in: a refusal is audited and travels as
+  `{:error, {:door, reason}}`.
   """
   @spec sign_in(Prima.Instance.t(), %{required(:id) => String.t(), optional(atom()) => term()}) ::
           {:ok, :allowed} | {:error, {:door, atom()}}
@@ -113,60 +110,48 @@ defmodule Sanctum.Door do
             _unread -> nil
           end
 
-        refused(instance, reason, user_id, identifier, user[:namespace])
+        refused(instance, reason, user_id, identifier)
     end
   end
 
   @doc """
   `admit_identifier/2` at a remote newcomer's sign-in, refusing as
-  `sign_in/2` does; `name`, the name the account holds or `nil`, labels
-  the request a refusal leaves.
+  `sign_in/2` does.
   """
-  @spec sign_in_identifier(Prima.Instance.t(), String.t(), String.t() | nil) ::
+  @spec sign_in_identifier(Prima.Instance.t(), String.t()) ::
           {:ok, :allowed} | {:error, {:door, atom()}}
-  def sign_in_identifier(instance, identifier, name) when is_binary(identifier) do
+  def sign_in_identifier(instance, identifier) when is_binary(identifier) do
     case admit_identifier(instance, identifier) do
       {:ok, :allowed} -> {:ok, :allowed}
-      {:error, reason} -> refused(instance, reason, nil, identifier, name)
+      {:error, reason} -> refused(instance, reason, nil, identifier)
     end
   end
-
-  @doc """
-  Would an invite of the person identifier `identifier` (`per_…`) admit
-  that person on their first CYFR sign-in? `admit_identifier/2`'s answer,
-  with an identifier the store could not be asked about not admitted, so
-  the invite queues a request the operator can resolve rather than going
-  out as if the door were open.
-  """
-  @spec identifier_admitted?(Prima.Instance.t(), String.t()) :: boolean()
-  def identifier_admitted?(instance, identifier) when is_binary(identifier),
-    do: match?({:ok, :allowed}, admit_identifier(instance, identifier))
 
   @doc """
   Ask the door about everyone it has already let in, and eject whoever it
   would refuse now.
 
-  Removing an allow entry — `*` most of all — closes the door, but the
-  sessions and keys it issued outlive it by up to their whole TTL. Rather
-  than work out which entry admitted whom, this re-asks `admit_person/2`
-  for every person the server knows: it is the same decision, made by the
-  same function, so the door cannot mean one thing at sign-in and another
-  here.
+  Removing a person's allow, or turning off the switch that alone let
+  them in, closes the door on them. Rather than work out which entry
+  admitted whom, this re-asks `admit_person/2` for every person the server
+  knows: it is the same decision, made by the same function, so the door
+  cannot mean one thing at sign-in and another here.
 
-  What it takes is what the door issued: sessions and API keys. What it
-  leaves is standing — nothing is archived and no membership is touched.
-  That is the difference between closing a door and denying a person
-  (`Sanctum.Tenancy.Users.deny/2`, which does both).
+  A person it refuses is removed (`Sanctum.Tenancy.Users.remove/2`), one
+  ending, at once: their sessions, keys, device certificates and seats in
+  shared threads, the pages, sockets and app connections those held open
+  among them. What it leaves is the person, their athanor and their
+  installations: an invitation brings them back. That is the difference
+  between closing a door and denying a person
+  (`Sanctum.Tenancy.Users.deny/2`, which also marks them and archives
+  their athanor).
 
   Answers what the walk did, each part of it:
 
     * `signed_out`, how many people this walk ended a live session or a
       key of, a person it had nothing left to take from not among them;
-    * `failed`, each person whose sign-out did not all happen, by id: with
-      the store's refusal when their sessions could not be ended, or
-      `{:keys_kept, sessions, refusal}` when their keys could not be
-      retired after `sessions` live sessions of theirs were (a person
-      whose sessions ended is among `signed_out` too);
+    * `failed`, each person whose removal did not happen, by id, with the
+      store's refusal: nothing of theirs was ended;
     * `unchecked`, how many people the door could not be asked about,
       who stay signed in until it is asked again;
     * `unread`, whether a page of the people could not be read, so the
@@ -219,23 +204,14 @@ defmodule Sanctum.Door do
   defp tally(walked, :signed_out), do: %{walked | signed_out: walked.signed_out + 1}
   defp tally(walked, :unchecked), do: %{walked | unchecked: walked.unchecked + 1}
 
-  defp tally(walked, {:failed, user_id, {:keys_kept, sessions, _refused} = reason})
-       when sessions > 0,
-       do: %{
-         walked
-         | signed_out: walked.signed_out + 1,
-           failed: walked.failed ++ [{user_id, reason}]
-       }
-
   defp tally(walked, {:failed, user_id, reason}),
     do: %{walked | failed: walked.failed ++ [{user_id, reason}]}
 
   defp tally(walked, :untouched), do: walked
 
-  # A person the door would refuse now loses what it issued them; they are
-  # signed out when this ended a live session or a key of theirs. A
-  # revocation the store refused is said, never counted, and so is the
-  # half of one that did happen.
+  # A person the door would refuse now is removed; they are signed out
+  # when this ended a live session or a key of theirs. A removal the store
+  # refused is said, never counted.
   defp eject_if_refused(instance, user) do
     case admit_person(instance, user) do
       {:ok, :allowed} ->
@@ -259,50 +235,45 @@ defmodule Sanctum.Door do
     end
   end
 
-  # Sessions first, then keys: two writes, each said for what it did.
   defp eject(instance, user) do
-    with {:ok, sessions} <-
-           refused_as(Sanctum.Session.revoke_all_for_user(instance, user.id), user),
-         {:ok, keys} <-
-           refused_as(Sanctum.ApiKey.revoke_all_created_by(instance, user.id), user, sessions) do
-      if sessions + keys > 0, do: :signed_out, else: :untouched
+    case Sanctum.Tenancy.Users.remove(instance, user) do
+      {:ok, ended} when ended > 0 ->
+        :signed_out
+
+      {:ok, 0} ->
+        :untouched
+
+      {:error, refused} ->
+        Logger.error("[Sanctum.Door] #{user.id} could not be signed out: #{inspect(refused)}")
+        {:failed, user.id, refused}
     end
   end
 
-  defp refused_as(revoked, user, sessions \\ nil)
-  defp refused_as({:ok, count}, _user, _sessions), do: {:ok, count}
-
-  defp refused_as({:error, refused}, user, nil) do
-    Logger.error("[Sanctum.Door] #{user.id} could not be signed out: #{inspect(refused)}")
-    {:failed, user.id, refused}
-  end
-
-  defp refused_as({:error, refused}, user, sessions) do
-    Logger.error("[Sanctum.Door] #{user.id}'s API keys could not be retired: #{inspect(refused)}")
-    {:failed, user.id, {:keys_kept, sessions, refused}}
-  end
-
   @doc """
-  The allowlist entry `value` names for `effect` (`"allow"` or `"deny"`),
-  as `{:ok, kind, value, label}`, read as the `door` tool writes it
-  (`Sanctum.Providers.Door`): `*` is the wildcard, a person identifier's
-  shape (`per_` and 64 hexadecimal digits) an identifier, a person's own
-  id (`usr_…`) a person, and any other value a handle, with its `@` or
-  without: the identifier the registry answers for it
-  (`Sanctum.Handle.identifier/2`), labelled with the handle. An allow
-  names an identifier or `*`; a deny a person or an identifier. A value
-  that is no name, or of a kind the effect does not take, is refused in
-  the door's own words (`{:invalid_argument, sentence}`). It writes
-  nothing, so a page asks it before it asks a person to confirm.
+  The deny entry `value` names, as `{:ok, kind, value, label}`, read as
+  the `door` tool writes it (`Sanctum.Providers.Door`): a person
+  identifier's shape (`per_` and 64 hexadecimal digits) an identifier, a
+  person's own id (`usr_…`) a person, and any other value a handle, with
+  its `@` or without: the identifier the registry answers for it
+  (`Sanctum.Handle.identifier/2`), labelled with the handle. `*`, the
+  switch, is never denied, and a value that is no name is refused in the
+  door's own words (`{:invalid_argument, sentence}`). It writes nothing.
   """
-  @spec entry(Prima.Instance.t(), String.t(), String.t()) ::
+  @spec entry(Prima.Instance.t(), String.t()) ::
           {:ok, String.t(), String.t(), String.t() | nil} | {:error, term()}
-  def entry(instance, value, effect) when is_binary(value) do
+  def entry(instance, value) when is_binary(value) do
     value = String.trim(value)
 
     case kind_for(value) do
-      nil -> named(instance, String.trim_leading(value, "@"))
-      kind -> with :ok <- taken(kind, effect), do: {:ok, kind, value, nil}
+      nil ->
+        named(instance, String.trim_leading(value, "@"))
+
+      "wildcard" ->
+        {:error,
+         {:invalid_argument, "* is the switch: turn it off rather than block anyone with it"}}
+
+      kind ->
+        {:ok, kind, value, nil}
     end
   end
 
@@ -349,7 +320,7 @@ defmodule Sanctum.Door do
   defp admits({:ok, false}), do: :no
   defp admits({:error, :unavailable}), do: {:error, :unavailable}
 
-  defp refused(instance, reason, user_id, identifier, name) do
+  defp refused(instance, reason, user_id, identifier) do
     :telemetry.execute([:cyfr, :sanctum, :door, :refused], %{count: 1}, %{
       instance: instance,
       user_id: user_id,
@@ -357,24 +328,8 @@ defmodule Sanctum.Door do
       reason: reason
     })
 
-    record_request(instance, reason, identifier, name)
     {:error, {:door, reason}}
   end
-
-  # A refusal the operator can act on: only `:not_allowed` of an identifier.
-  # A `:denied` refusal already has its answer, and writing a request for
-  # it would offer to undo a deny by approving it.
-  defp record_request(instance, :not_allowed, identifier, name) when is_binary(identifier) do
-    case Store.request(instance, "identifier", identifier, identifier,
-           note: "asked to sign in",
-           label: name
-         ) do
-      {:ok, :created, _} -> Sanctum.Notify.allowlist_request(instance, identifier)
-      _ -> :ok
-    end
-  end
-
-  defp record_request(_instance, _reason, _identifier, _name), do: :ok
 
   # The kind a value is by its shape alone; nil for one to read as a name.
   defp kind_for("*"), do: "wildcard"
@@ -386,19 +341,4 @@ defmodule Sanctum.Door do
       true -> nil
     end
   end
-
-  # Whether `effect` takes an entry of `kind` (`entry/3`).
-  defp taken(kind, effect) do
-    if kind in Arca.Doors.kinds(effect),
-      do: :ok,
-      else: {:error, {:invalid_argument, refused_kind(kind, effect)}}
-  end
-
-  defp refused_kind("person", "allow"),
-    do:
-      "An allow names an account by its identifier (per_…) or name (@name), or *, never a " <>
-        "person's own id (usr_…); removing a deny lets a person back in"
-
-  defp refused_kind("wildcard", "deny"),
-    do: "Remove the * entry instead of denying it"
 end

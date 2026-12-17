@@ -29,7 +29,7 @@
 #       comes in under the setup token (one the fixture puts for the call
 #       and takes away after); every later one through the door, once its
 #       `*` admits newcomers, which the proof opens as an administrator
-#       does (`door.allow`). A person this CYFR holds already is neither
+#       does (`door.switch`). A person this CYFR holds already is neither
 #       made nor admitted again, whether their device record is here or
 #       went with a replaced container: only the session below is minted,
 #       under the head this CYFR holds and the one device key it lists, so

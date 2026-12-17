@@ -577,6 +577,9 @@ defmodule Aqua.TwoCyfrsTest do
         })
       end)
 
+    # In this CYFR as an admission leaves them: their account's allow, in
+    # its own file.
+    Sanctum.TestContext.account!(id, instance: instance)
     signed_in(instance)
   end
 

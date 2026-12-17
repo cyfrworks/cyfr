@@ -241,7 +241,8 @@ defmodule Sanctum.Tenancy do
 
   Sessions persist their athanor so the per-request hot path doesn't
   re-resolve, but a change after the session was created MUST take effect
-  immediately: a denied user, or an id with no `users` row that is none of
+  immediately: a person the door no longer admits (`Sanctum.Door.admit_person/2`),
+  removed or blocked, or an id with no `users` row that is none of
   the server's own principals (`synthetic_principal?/1`), is dropped to
   unauthenticated, a cleared
   platform administrator's mark loses the capability, and a session pointing at an
@@ -256,8 +257,8 @@ defmodule Sanctum.Tenancy do
   does. Its creator's denial drops it like any other; an athanor since
   archived or removed leaves it athanor-less.
 
-  Cost: one `users` read and one `athanors` read by owner per restored
-  request (both indexed). It trades those for immediate revocation instead
+  Cost: one `users` read, the door's one query and one `athanors` read by
+  owner per restored request (each indexed). It trades those for immediate revocation instead
   of waiting out the session TTL.
 
   A store that cannot answer is `{:error, :unavailable}`, never the
@@ -267,15 +268,12 @@ defmodule Sanctum.Tenancy do
   """
   @spec revalidate(Context.t()) :: {:ok, Context.t()} | {:error, :unavailable}
   def revalidate(%Context{user_id: user_id} = ctx) when is_binary(user_id) do
-    case user_row(ctx.instance, user_id) do
-      {:ok, %{status: "denied"}} ->
-        {:ok, %{ctx | authenticated: false, athanor_id: nil, platform_admin: false}}
-
+    with {:ok, user} <- user_row(ctx.instance, user_id),
+         :ok <- here(ctx.instance, user) do
+      if Context.key_bound?(ctx), do: revalidate_key(ctx), else: revalidate_person(ctx, user)
+    else
       {:error, :not_standing} ->
         {:ok, %{ctx | authenticated: false, athanor_id: nil, platform_admin: false}}
-
-      {:ok, user} ->
-        if Context.key_bound?(ctx), do: revalidate_key(ctx), else: revalidate_person(ctx, user)
 
       {:error, reason} ->
         unavailable("user", user_id, reason)
@@ -283,6 +281,21 @@ defmodule Sanctum.Tenancy do
   end
 
   def revalidate(%Context{} = ctx), do: {:ok, ctx}
+
+  # A person is in this CYFR while they stand and the door admits them
+  # (`Sanctum.Door.admit_person/2`), the one question a sign-in asks: one
+  # it no longer admits, removed or blocked, is dropped as an id with no
+  # row is. One of the server's own principals has no row and is asked
+  # nothing.
+  defp here(_instance, nil), do: :ok
+
+  defp here(instance, user) do
+    case Sanctum.Door.admit_person(instance, user) do
+      {:ok, :allowed} -> :ok
+      {:error, :unavailable} -> {:error, :unavailable}
+      {:error, _refused} -> {:error, :not_standing}
+    end
+  end
 
   defp revalidate_person(%Context{} = ctx, user),
     do: {:ok, ctx |> apply_person(user) |> elem(0)}
@@ -316,7 +329,9 @@ defmodule Sanctum.Tenancy do
 
   Unlike `revalidate/1`, it refuses instead of degrading: `:no_origin`
   when `origin` is missing or names no origin, before anything is read;
-  `:denied` when the `users` row is denied or missing (read first),
+  `:denied` when the person is not in this CYFR, removed or blocked or
+  with no `users` row (the door's one question,
+  `Sanctum.Door.admit_person/2`, asked first),
   `:not_member` when the turn's own athanor is not the person's,
   `:archived` when the athanor is not active, `:unavailable` when the
   store cannot answer.
@@ -335,11 +350,8 @@ defmodule Sanctum.Tenancy do
     via = Context.via!(via)
 
     with {:ok, origin} <- stored_origin(origin) do
-      case Users.get(instance, user_id) do
-        {:ok, %{status: "denied"}} ->
-          {:error, :denied}
-
-        {:ok, _user} ->
+      case Sanctum.Door.admit_person(instance, %{id: user_id}) do
+        {:ok, :allowed} ->
           case Athanors.get(instance, athanor_id) do
             {:ok, %{owner_user_id: ^user_id, status: "active"}} ->
               {:ok, continuation_context(instance, user_id, athanor_id, origin, via)}
@@ -357,16 +369,16 @@ defmodule Sanctum.Tenancy do
               {:error, :unavailable}
           end
 
-        {:error, :not_found} ->
-          {:error, :denied}
-
-        {:error, reason} ->
+        {:error, :unavailable} ->
           Logger.warning(
-            "[Sanctum.Tenancy] user read failed while continuing a turn for user=#{user_id}: " <>
-              "#{inspect(reason)} — refusing"
+            "[Sanctum.Tenancy] the door could not be read while continuing a turn for " <>
+              "user=#{user_id} — refusing"
           )
 
           {:error, :unavailable}
+
+        {:error, _refused} ->
+          {:error, :denied}
       end
     end
   end
@@ -409,13 +421,14 @@ defmodule Sanctum.Tenancy do
 
   @doc """
   Whether a standing channel (a webhook, an API key, a tincture token) may
-  still act: its athanor is active and its creator has not been denied on
-  this server.
+  still act: its athanor is active and its creator is in this CYFR (the
+  door's one question, `Sanctum.Door.admit_person/2`).
 
   Channels are athanor-owned. A creator is a person with a `users` row,
   or one of the server's own principals (`synthetic_principal?/1`:
-  `system`, `_seed`, `webhook:<slug>`), which are never denied. A denied
-  person's channels stop. Any other creator — an id with no row, or none
+  `system`, `_seed`, `webhook:<slug>`), which are never denied. The
+  channels of a person removed or blocked stop, and go on from the moment
+  an invitation brings them back. Any other creator — an id with no row, or none
   at all — names nobody, and its channel is refused: rows are never
   deleted, and every shipped path records a person or one of those
   principals.
@@ -426,7 +439,7 @@ defmodule Sanctum.Tenancy do
   """
   @spec channel_active?(Prima.Instance.t(), String.t() | nil, String.t() | nil) :: boolean()
   def channel_active?(instance, athanor_id, created_by) do
-    athanor_active?(instance, athanor_id) and creator_not_denied?(instance, created_by)
+    athanor_active?(instance, athanor_id) and creator_here?(instance, created_by)
   end
 
   defp athanor_active?(instance, athanor_id) when is_binary(athanor_id) and athanor_id != "" do
@@ -449,32 +462,29 @@ defmodule Sanctum.Tenancy do
 
   defp athanor_active?(_instance, _), do: false
 
-  defp creator_not_denied?(instance, user_id) when is_binary(user_id) do
+  defp creator_here?(instance, user_id) when is_binary(user_id) do
     if synthetic_principal?(user_id) do
       true
     else
-      case Users.get(instance, user_id) do
-        {:ok, %{status: "denied"}} ->
-          false
-
-        {:ok, _} ->
+      case Sanctum.Door.admit_person(instance, %{id: user_id}) do
+        {:ok, :allowed} ->
           true
 
-        {:error, :not_found} ->
-          false
-
-        {:error, reason} ->
+        {:error, :unavailable} ->
           Logger.warning(
-            "[Sanctum.Tenancy] creator read failed during channel re-check for " <>
-              "user=#{user_id}: #{inspect(reason)} — refusing this firing"
+            "[Sanctum.Tenancy] the door could not be read during channel re-check for " <>
+              "user=#{user_id} — refusing this firing"
           )
 
+          false
+
+        {:error, _refused} ->
           false
       end
     end
   end
 
-  defp creator_not_denied?(_instance, _), do: false
+  defp creator_here?(_instance, _), do: false
 
   # The server's own principals, declared once: `system` (the default of
   # `Sanctum.Context.internal/2`), `_seed` (`Sanctum.Provisioning.seed_ctx/2`)

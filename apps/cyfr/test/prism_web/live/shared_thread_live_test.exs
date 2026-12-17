@@ -98,8 +98,6 @@ defmodule PrismWeb.SharedThreadLiveTest do
           Cyfr.Bus.shared_threads(user.user_id)
         )
 
-  defp identifier, do: "per_" <> Prima.Digest.sha256_hex("stl-#{System.unique_integer()}")
-
   test "a copy of Aqua's line pasted into the thread is drawn as shared from Aqua by its poster, as Aqua's pane draws it; a post of their own is theirs alone",
        %{conn: conn, alice: alice, bob: bob, thread: thread} do
     instance = Arca.Test.SuiteBoot.instance()
@@ -261,16 +259,22 @@ defmodule PrismWeb.SharedThreadLiveTest do
 
   # A name is asked of the registry, which holds it here until the test
   # releases it, past the browser's 30 s wait on the event (stood in for
-  # by one second), then answers that no one holds it.
-  test "adding someone by a name the registry holds answers at once, says so, asks once, and shows the refusal",
+  # by one second), then answers that no one holds it: the chat's
+  # invitation for the name is made, whose own question about the name
+  # the registry answers at once.
+  test "adding someone by a name the registry holds answers at once, says so, adds once, and " <>
+         "shows the link for a name nobody has",
        %{conn: conn, alice: alice, thread: thread} do
     test = self()
+    first = start_supervised!({Agent, fn -> true end})
 
     RegistryStub.start!(fn %{method: "GET", path: "/v1/handles/" <> _} ->
-      send(test, {:held, self()})
+      if Agent.get_and_update(first, &{&1, false}) do
+        send(test, {:held, self()})
 
-      receive do
-        :release -> :ok
+        receive do
+          :release -> :ok
+        end
       end
 
       RegistryStub.refusal(:handle_not_found)
@@ -313,10 +317,11 @@ defmodule PrismWeb.SharedThreadLiveTest do
     # Drawn in the pane itself: the chat around it draws no flash of its own.
     assert has_element?(
              pane,
-             "#shared-flash-error",
-             "No one has that @name yet: check the spelling, or ask them to get one."
+             "#shared-flash-info",
+             "@slow-name is not on this CYFR yet: send them this link."
            )
 
+    assert has_element?(pane, ~s(#shared-invite-link [data-test="invitation-unheld"]))
     refute_receive {:held, _second}, 500
 
     Cyfr.Test.Sandbox.end_views()
@@ -376,7 +381,7 @@ defmodule PrismWeb.SharedThreadLiveTest do
     assert has_element?(pane, ~s(#shared-input[aria-label="Write to #{name}"]))
   end
 
-  test "the header lists the people and invitations, and any of them adds by name, removes, withdraws, renames and makes an invitation link",
+  test "the header lists the people, and any of them adds by name, removes, renames and makes an invitation link",
        %{conn: conn, alice: alice, bob: bob, thread: thread} do
     carol = test_user()
 
@@ -385,19 +390,11 @@ defmodule PrismWeb.SharedThreadLiveTest do
 
     record_namespace!(carol)
     RegistryStub.handles!(%{carol.namespace => carol_identifier}, dir.url)
-    waiting = identifier()
-
-    {:ok, :added} =
-      SharedThreads.add(Arca.Test.SuiteBoot.instance(), alice.user_id, thread.id,
-        identifier: waiting
-      )
 
     {panel, pane} = panel!(conn, alice, thread.id)
     bob_name = Sanctum.Tenancy.Users.public_name(Arca.Test.SuiteBoot.instance(), bob.user_id)
 
     assert has_element?(pane, "#shared-people", bob_name)
-
-    assert has_element?(pane, "#shared-people", waiting)
 
     # An add asks first, saying what it gives: the tinctures shared with
     # this chat are the added person's to open, and they may remove anyone.
@@ -442,14 +439,6 @@ defmodule PrismWeb.SharedThreadLiveTest do
 
     assert seated(alice, thread) == Enum.sort([alice.user_id, carol.user_id])
     assert has_element?(pane, "#shared-flash-info", "#{bob_name} was removed.")
-
-    pane
-    |> element(~s(#shared-people button[phx-click=withdraw][phx-value-identifier="#{waiting}"]))
-    |> render_click()
-
-    refute has_element?(pane, "#shared-people", waiting)
-    {:ok, people} = SharedThreads.people(Arca.Test.SuiteBoot.instance(), alice.user_id, thread.id)
-    refute Enum.any?(people, &(&1[:identifier] == waiting))
 
     pane |> element("#shared-leave") |> render_click()
     render(panel)
@@ -500,9 +489,10 @@ defmodule PrismWeb.SharedThreadLiveTest do
   end
 
   # A name typed for someone the registry knows and this CYFR does not:
-  # the chat says so by that name, the administrator's request carries it,
-  # and taking the invitation back says that the request is not its to take.
-  test "adding someone who is not on this CYFR says so in the name typed, and Withdraw says who still decides",
+  # the chat makes its invitation for that name and shows the link to send,
+  # and seats nobody until the link is used.
+  test "adding someone who is not on this CYFR shows the chat's link for that name, and " <>
+         "seats no one yet",
        %{conn: conn, alice: alice, thread: thread} do
     stranger = test_user()
 
@@ -517,30 +507,28 @@ defmodule PrismWeb.SharedThreadLiveTest do
     answer_ask(panel, "system-layer-panel")
     render_async(pane, 5_000)
 
-    assert has_element?(pane, "#shared-people li", "@#{name}")
-    assert has_element?(pane, "#shared-people li", "not on this CYFR yet, invited")
-    refute has_element?(pane, "#shared-people", elsewhere)
-    assert [%{label: ^name}] = waiting_at_door(elsewhere)
-
-    pane
-    |> element(~s(#shared-people button[phx-click=withdraw][phx-value-identifier="#{elsewhere}"]))
-    |> render_click()
-
-    refute has_element?(pane, "#shared-people", "@#{name}")
-
     assert has_element?(
              pane,
              "#shared-flash-info",
-             "Invitation withdrawn. Whoever runs this CYFR still decides whether they may sign in."
+             "@#{name} is not on this CYFR yet: send them this link."
            )
 
-    assert [%{label: ^name}] = waiting_at_door(elsewhere)
-    Cyfr.Test.Sandbox.end_views()
-  end
+    assert has_element?(
+             pane,
+             ~s(#shared-invite-link [data-test="invitation-for"]),
+             "Send this to @#{name}"
+           )
 
-  defp waiting_at_door(identifier) do
-    {:ok, requests} = Sanctum.Door.Store.requests(Arca.Test.SuiteBoot.instance())
-    Enum.filter(requests, &(&1.value == identifier))
+    refute has_element?(pane, "#shared-people", name)
+    refute has_element?(pane, "#shared-people", elsewhere)
+
+    {:ok, %{invitations: invitations}} =
+      PrismWeb.Ops.call_tool(alice_ctx(alice), "invitation.list", %{})
+
+    assert [%{state: "pending"}] =
+             Enum.filter(invitations, &(&1[:thread_id] == thread.id and &1[:name] == name))
+
+    Cyfr.Test.Sandbox.end_views()
   end
 
   test "files are attached from the keyboard: the composer's file field can take the focus and is named",
@@ -827,11 +815,6 @@ defmodule PrismWeb.SharedThreadLiveTest do
        %{conn: conn, alice: alice, bob: bob, thread: thread} do
     {:ok, _} = SharedThreads.post(Arca.Test.SuiteBoot.instance(), bob.user_id, thread.id, "hello")
 
-    {:ok, :added} =
-      SharedThreads.add(Arca.Test.SuiteBoot.instance(), alice.user_id, thread.id,
-        identifier: identifier()
-      )
-
     pane = open!(conn, alice, thread.id)
     pane |> element("#shared-rename") |> render_click()
     html = render(pane)
@@ -844,8 +827,8 @@ defmodule PrismWeb.SharedThreadLiveTest do
 
     allowed =
       MapSet.new(~w(toggle_rename toggle_invite invite_link ask_archive unarchive ask_leave
-                    withdraw ask_remove cancel_upload post validate update_input add rename
-                    tell_aqua toggle_insert))
+                    ask_remove cancel_upload post validate update_input add
+                    rename tell_aqua toggle_insert))
 
     assert MapSet.subset?(events, allowed),
            "unexpected controls: #{inspect(MapSet.difference(events, allowed) |> MapSet.to_list())}"

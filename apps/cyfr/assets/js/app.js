@@ -19,7 +19,7 @@ import Sheet from "./hooks/sheet"
 import SettingsWindow from "./hooks/settings_window"
 import InvitationQr from "./hooks/invitation_qr"
 import Canvas from "./canvas/index"
-import SystemLayer, {LocalTimes} from "./system_layer/index"
+import SystemLayer, {LocalTimes, Menu} from "./system_layer/index"
 import {completeUnlock} from "./device_unlock"
 
 // A protected device's unlock page posts the ticket its fragment carries,
@@ -51,6 +51,7 @@ Hooks.MarkdownContent = MarkdownContent
 Hooks.Canvas = Canvas
 Hooks.SystemLayer = SystemLayer
 Hooks.LocalTimes = LocalTimes
+Hooks.Menu = Menu
 
 Hooks.FlashAutoHide = FlashAutoHide
 Hooks.Terminal = Terminal

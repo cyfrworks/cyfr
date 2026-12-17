@@ -10,6 +10,9 @@ defmodule Arca.Test.People do
   (`Arca.Users.mint/3`), and of the installation guard, calls the mint.
   """
 
+  import Ecto.Query, only: [where: 2]
+  require Ecto.Query
+
   alias Arca.Schemas.User
 
   @doc """
@@ -76,15 +79,60 @@ defmodule Arca.Test.People do
   end
 
   @doc """
+  Take away what `admit!/1` wrote of the people `user_ids`: the allows of
+  their accounts, their identity rows and the heads cached of those
+  accounts. For a case that wrote outside its sandbox and removes what it
+  wrote.
+  """
+  @spec forget!([String.t()]) :: :ok
+  def forget!(user_ids) when is_list(user_ids) do
+    held =
+      Arca.Repo.all(
+        Ecto.Query.from(p in Arca.Schemas.PersonIdentity,
+          where: p.user_id in ^user_ids,
+          select: p.identifier
+        )
+      )
+
+    Arca.Repo.delete_all(
+      Ecto.Query.from(e in Arca.Schemas.ServerAllowlistEntry, where: e.value in ^held)
+    )
+
+    Arca.Repo.delete_all(
+      Ecto.Query.from(p in Arca.Schemas.PersonIdentity, where: p.user_id in ^user_ids)
+    )
+
+    Arca.Repo.delete_all(
+      Ecto.Query.from(h in Arca.Schemas.DirectoryHead, where: h.identifier in ^held)
+    )
+
+    :ok
+  end
+
+  @doc """
   Admit the person `user_id` at the door as a sign-in leaves them: an
   account (`account!/2`) and an allow of its identifier in force, what
   the door's one rule reads (`Arca.Doors.admitted_people/0`). Answers
   `user_id`, so a person is made and admitted in one pipe; a person
-  already admitted stays as they are.
+  already admitted stays as they are. An id no row names yet, a test's
+  bare person id, is written its row first (`mint/3`).
   """
   @spec admit!(String.t()) :: String.t()
   def admit!(user_id) when is_binary(user_id) do
     system = Arca.Test.Actor.platform()
+
+    unless Arca.Repo.exists?(where(User, id: ^user_id)) do
+      now = DateTime.utc_now()
+
+      {:ok, _person} =
+        mint(system, %{
+          id: user_id,
+          first_seen_at: now,
+          last_seen_at: now,
+          created_at: now,
+          updated_at: now
+        })
+    end
 
     identifier =
       case Arca.PersonIdentities.get(system, user_id) do

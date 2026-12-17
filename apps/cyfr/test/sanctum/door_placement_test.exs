@@ -54,7 +54,7 @@ defmodule Sanctum.DoorPlacementTest do
     # identifier, or the setup token's digest, which the mint compares
     # with the file's in constant time inside its transaction.
     newcomer = source(@newcomer)
-    assert newcomer =~ "Sanctum.Door.sign_in_identifier(instance, identifier, name)"
+    assert newcomer =~ "Sanctum.Door.sign_in_identifier(instance, identifier)"
     assert newcomer =~ "[setup: digest]"
 
     assert source("apps/arca/lib/arca/installation_claims.ex") =~

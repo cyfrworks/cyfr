@@ -24,23 +24,37 @@ test("a picture is copied only where the browser can put a PNG on the clipboard"
   assert.equal(canCopyImage(browser({secure: false})), false, "a page that is not secure")
 })
 
-// The invitation's box as the hook finds it: the QR code, and the copy
-// button drawn hidden.
+// The invitation's box as the hook finds it: a copy button for each way
+// it is opened, the CYFR app's and a browser's, each drawn hidden.
 function box() {
   const classes = new Set(["hidden"])
+  const others = new Set(["hidden"])
   const copy = {classList: {remove: (name) => classes.delete(name)}}
+  const other = {classList: {remove: (name) => others.delete(name)}}
   const el = {
     listeners: [],
     addEventListener(type, listener) {
       this.listeners.push([type, listener])
     },
-    querySelector: (selector) => (selector === "[data-qr-copy]" ? copy : null)
+    querySelectorAll: (selector) => (selector === "[data-qr-copy]" ? [copy, other] : [])
   }
-  return {el, classes}
+  return {el, classes, others}
 }
 
 afterEach(() => {
   delete globalThis.window
+})
+
+test("a button copies or saves the code of the way it is in, or the box's one code", () => {
+  const code = (name) => ({name})
+  const panel = (name) => ({querySelector: (selector) => (selector === "[data-qr] svg" ? code(name) : null)})
+  const browserPanel = panel("browser")
+  const el = {querySelector: (selector) => (selector === "[data-qr] svg" ? code("app") : null)}
+  const hook = Object.assign(Object.create(InvitationQr), {el})
+  const inPanel = {closest: (selector) => (selector === "[data-qr-panel]" ? browserPanel : null)}
+  const alone = {closest: () => null}
+  assert.equal(hook.svg(inPanel).name, "browser")
+  assert.equal(hook.svg(alone).name, "app")
 })
 
 test("Copy QR code is shown where a picture can be copied, and stays hidden elsewhere", () => {
@@ -49,10 +63,11 @@ test("Copy QR code is shown where a picture can be copied, and stays hidden else
     [browser({item: false}), false]
   ]) {
     globalThis.window = win
-    const {el, classes} = box()
+    const {el, classes, others} = box()
     const hook = Object.assign(Object.create(InvitationQr), {el})
     hook.mounted()
     assert.equal(!classes.has("hidden"), shown)
+    assert.equal(!others.has("hidden"), shown)
     // A page drawn again keeps what the browser can do.
     classes.add("hidden")
     hook.updated()
@@ -86,7 +101,7 @@ function raster(svg, pixels) {
 }
 
 test("each code of the vector file reads back as its link, at the size drawn and the size saved", () => {
-  assert.equal(vectors.codes.length, 2)
+  assert.equal(vectors.codes.length, 3)
   for (const {why, link, svg} of vectors.codes) {
     const drawn = Number(/ width="(\d+)"/.exec(svg)[1])
     const modules = Number(/viewBox="0 0 (\d+) /.exec(svg)[1])

@@ -933,11 +933,13 @@ defmodule PrismWeb.CoreComponents do
   layer's prompts (`time[data-local]`). Until the script runs, and without
   it, the instant reads in UTC ("2026-12-07 15:06 UTC"); nothing for no
   instant or one that does not parse. `clock` shows the hour and minute
-  alone, with the date only when it is not the person's today; `seconds`
-  adds the second, where it tells one thing from another.
+  alone, with the date only when it is not the person's today; `day` the
+  day and month alone, with the year only when it is not this one ("Dec
+  24"); `seconds` adds the second, where it tells one thing from another.
   """
   attr :at, :any, required: true
   attr :clock, :boolean, default: false
+  attr :day, :boolean, default: false
   attr :seconds, :boolean, default: false
   attr :rest, :global
 
@@ -948,12 +950,29 @@ defmodule PrismWeb.CoreComponents do
     <time
       :if={@at}
       datetime={DateTime.to_iso8601(@at)}
-      data-local={if(@clock, do: "clock", else: true)}
+      data-local={
+        cond do
+          @clock -> "clock"
+          @day -> "day"
+          true -> true
+        end
+      }
       data-seconds={@seconds}
       {@rest}
-    >{Calendar.strftime(@at, if(@seconds, do: "%Y-%m-%d %H:%M:%S UTC", else: "%Y-%m-%d %H:%M UTC"))}</time>
+    >{utc_text(@at, @day, @seconds)}</time>
     """
   end
+
+  # What a time reads before the page's script runs: in UTC, a day as the
+  # script shows one.
+  defp utc_text(at, true = _day, _seconds) do
+    if at.year == DateTime.utc_now().year,
+      do: Calendar.strftime(at, "%b %-d"),
+      else: Calendar.strftime(at, "%b %-d, %Y")
+  end
+
+  defp utc_text(at, _day, true = _seconds), do: Calendar.strftime(at, "%Y-%m-%d %H:%M:%S UTC")
+  defp utc_text(at, _day, _seconds), do: Calendar.strftime(at, "%Y-%m-%d %H:%M UTC")
 
   defp instant(%DateTime{} = at), do: DateTime.shift_zone!(at, "Etc/UTC")
 

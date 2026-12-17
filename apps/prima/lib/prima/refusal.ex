@@ -1119,6 +1119,10 @@ defmodule Prima.Refusal do
   defp row({:limit_reached, :max_people_per_thread, _limit}),
     do: {:rate_limited, "This thread holds as many people as this CYFR allows"}
 
+  # An invitation into a chat that filled before it was used: the
+  # redemption is refused whole, the invitation kept for later.
+  defp row(:chat_full), do: {:rate_limited, "This chat is full. Ask whoever invited you."}
+
   defp row({:limit_reached, :max_pairs_per_person, _limit}),
     do:
       {:rate_limited,

@@ -18,7 +18,7 @@ defmodule Sanctum.Gate.ReducesAuthorityRosterTest do
   # one's own ended, a command line withdrawing its sign-in, revoking (a command line's session and a
   # shared key among them), removing a device from this CYFR, withdrawing
   # consent, leaving or removing
-  # someone from a shared thread, withdrawing its invitation, denying
+  # someone from a shared thread, denying
   # someone at a door, taking an administrator's mark away, archiving a
   # shared thread and stopping Aqua using the person's browser.
   @roster ~w(
@@ -35,7 +35,6 @@ defmodule Sanctum.Gate.ReducesAuthorityRosterTest do
     share.revoke
     shared_thread.leave
     shared_thread.remove
-    shared_thread.withdraw
     vault.revoke
     webhook.revoke
   )

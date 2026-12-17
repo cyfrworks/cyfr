@@ -208,7 +208,7 @@ defmodule Arca.FileOffersTest do
       Arca.SharedThreadMembers.seat(
         Arca.Test.Actor.platform(),
         thread.id,
-        recipient.user_id,
+        Arca.Test.People.admit!(recipient.user_id),
         sender.user_id
       )
 
@@ -358,7 +358,18 @@ defmodule Arca.FileOffersTest do
       {:ok, thread} =
         Arca.SharedThreads.create(server, %{title: "Nobody", created_by: sender.user_id})
 
-      {:ok, _} = Arca.SharedThreadMembers.seat(server, thread.id, nobody, sender.user_id)
+      # No seat takes an id no person holds: the row is written as damage.
+      {1, _} =
+        Arca.Repo.insert_all(Arca.Schemas.SharedThreadMember, [
+          %{
+            id: Prima.UUID7.generate_id("stm"),
+            thread_id: thread.id,
+            user_id: nobody,
+            status: "active",
+            added_by: sender.user_id,
+            created_at: DateTime.utc_now()
+          }
+        ])
 
       assert {:error, :not_a_person} = FileOffers.offering(sender, nobody, ["data/docs/a.txt"])
       assert {:error, :not_a_person} = FileOffers.offer(sender, nobody, ["data/docs/a.txt"])
@@ -375,7 +386,12 @@ defmodule Arca.FileOffersTest do
         Arca.SharedThreads.create(server, %{title: "Offers", created_by: sender.user_id})
 
       {:ok, _} =
-        Arca.SharedThreadMembers.seat(server, thread.id, stranger.user_id, sender.user_id)
+        Arca.SharedThreadMembers.seat(
+          server,
+          thread.id,
+          Arca.Test.People.admit!(stranger.user_id),
+          sender.user_id
+        )
 
       assert {:ok, %{offer_id: offer_id}} =
                FileOffers.offer(sender, stranger.user_id, ["data/docs/a.txt"])
@@ -390,7 +406,14 @@ defmodule Arca.FileOffersTest do
       {:ok, other} =
         Arca.SharedThreads.create(server, %{title: "Again", created_by: sender.user_id})
 
-      {:ok, _} = Arca.SharedThreadMembers.seat(server, other.id, stranger.user_id, sender.user_id)
+      {:ok, _} =
+        Arca.SharedThreadMembers.seat(
+          server,
+          other.id,
+          Arca.Test.People.admit!(stranger.user_id),
+          sender.user_id
+        )
+
       {:ok, _} = Arca.Test.SharedThreads.leave(server, other.id, stranger.user_id)
 
       assert {:error, :not_shared} =
@@ -1616,7 +1639,7 @@ defmodule Arca.FileOffersRaceTest do
           Arca.SharedThreadMembers.seat(
             Arca.Test.Actor.platform(),
             thread.id,
-            recipient.user_id,
+            Arca.Test.People.admit!(recipient.user_id),
             sender.user_id
           )
 
@@ -1642,6 +1665,7 @@ defmodule Arca.FileOffersRaceTest do
         Arca.Repo.delete_all(Ecto.Query.from(t in Arca.Schemas.Thread, where: t.id == ^thread.id))
 
         people = [sender.user_id, recipient.user_id]
+        Arca.Test.People.forget!(people)
         Arca.Repo.delete_all(Ecto.Query.from(u in Arca.Schemas.User, where: u.id in ^people))
       end)
 
@@ -1777,7 +1801,7 @@ defmodule Arca.FileOffersLockOrderTest do
           Arca.SharedThreadMembers.seat(
             Arca.Test.Actor.platform(),
             thread.id,
-            recipient.id,
+            Arca.Test.People.admit!(recipient.id),
             sender.id
           )
 
@@ -1805,6 +1829,8 @@ defmodule Arca.FileOffersLockOrderTest do
         )
 
         Arca.Repo.delete_all(Ecto.Query.from(t in Arca.Schemas.Thread, where: t.id == ^thread.id))
+
+        Arca.Test.People.forget!([sender.id, recipient.id])
 
         for who <- [sender, recipient] do
           Arca.Repo.delete_all(

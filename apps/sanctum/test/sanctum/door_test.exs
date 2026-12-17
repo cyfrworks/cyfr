@@ -5,7 +5,8 @@ defmodule Sanctum.DoorTest do
   @moduledoc """
   The door judges people (`Sanctum.Door`): a person of an account, and a
   newcomer, by `*` or an allow naming their identifier, unless a deny names
-  them; an unadmitted one leaves one request naming the identifier; a
+  them; a refusal leaves nothing behind, and an old request admits
+  nobody; the switch turned off keeps everyone `*` alone let in; a
   person with no identity row names no account and stands on nothing; a
   deny naming the platform administrator is refused where it is written;
   and a store that cannot answer admits no one and denies no one.
@@ -148,10 +149,10 @@ defmodule Sanctum.DoorTest do
       assert {:error, :denied} = Door.admit_person(instance(), alice)
       assert {:error, :not_allowed} = Door.admit_person(instance(), bob)
 
-      # Refused at a sign-in, they leave no request: there is no identifier
-      # an operator could allow.
+      # Refused at a sign-in, they leave nothing behind.
+      before = elem({:ok, _} = Store.list(instance()), 1)
       assert {:error, {:door, :not_allowed}} = Door.sign_in(instance(), bob)
-      assert elem({:ok, _} = Store.requests(instance()), 1) == []
+      assert elem({:ok, _} = Store.list(instance()), 1) == before
     end
 
     test "is refused by a deny of the identifier they enrolled under" do
@@ -162,12 +163,13 @@ defmodule Sanctum.DoorTest do
       assert {:error, :denied} = Door.admit_person(instance(), alice)
     end
 
-    test "is never asked for an allow, and leaves no request when denied" do
+    test "is never asked for an allow, and leaves nothing behind when denied" do
       alice = local!(4)
       {:ok, _} = Store.deny(instance(), "person", alice.id, "ops")
+      before = elem({:ok, _} = Store.list(instance()), 1)
 
       assert {:error, {:door, :denied}} = Door.sign_in(instance(), alice)
-      assert elem({:ok, _} = Store.requests(instance()), 1) == []
+      assert elem({:ok, _} = Store.list(instance()), 1) == before
     end
   end
 
@@ -176,13 +178,12 @@ defmodule Sanctum.DoorTest do
       carol = remote!(10)
       assert {:error, :not_allowed} = Door.admit_person(instance(), carol)
 
-      {:ok, wildcard} = Store.allow(instance(), "wildcard", "*", "ops")
+      {:ok, _wildcard} = Store.allow(instance(), "wildcard", "*", "ops")
       assert {:ok, :allowed} = Door.admit_person(instance(), carol)
-      {:ok, _} = Store.remove(instance(), wildcard.id, "allow")
+      assert {:error, :not_allowed} = Door.admit_person(instance(), local!(9))
 
-      {:ok, _} = Store.allow(instance(), "identifier", identifier(10), "ops")
-      assert {:ok, :allowed} = Door.admit_person(instance(), carol)
-      assert {:error, :not_allowed} = Door.admit_person(instance(), remote!(11))
+      {:ok, _} = Store.allow(instance(), "identifier", identifier(11), "ops")
+      assert {:ok, :allowed} = Door.admit_person(instance(), remote!(11))
     end
 
     test "a deny of the person or of the identifier wins over * and over the allow" do
@@ -198,21 +199,39 @@ defmodule Sanctum.DoorTest do
       assert {:error, :denied} = Door.admit_person(instance(), dave)
     end
 
-    test "an unadmitted one leaves one request naming the identifier and their name, which resolve admits" do
+    test "an unadmitted one is refused and leaves nothing behind: nobody asks at the door" do
       carol = remote!(14)
       {:ok, carol} = Sanctum.Tenancy.Users.set_namespace(instance(), carol, "carol")
 
       assert {:error, {:door, :not_allowed}} = Door.sign_in(instance(), carol)
       assert {:error, {:door, :not_allowed}} = Door.sign_in(instance(), carol)
+      assert elem({:ok, _} = Store.list(instance()), 1) == []
+    end
 
-      assert [%{kind: "identifier", status: "requested", label: "carol"} = request] =
-               elem({:ok, _} = Store.requests(instance()), 1)
+    test "an old request admits nobody, and is no allow waiting" do
+      carol = remote!(17)
+      now = DateTime.utc_now()
 
-      assert request.value == identifier(14)
+      # One for Carol, who is here, and one for an account nobody here holds.
+      {2, _} =
+        Arca.Repo.insert_all(
+          Arca.Schemas.ServerAllowlistEntry,
+          for n <- [17, 18] do
+            %{
+              id: Prima.UUID7.generate_id("door"),
+              kind: "identifier",
+              value: identifier(n),
+              effect: "allow",
+              status: "requested",
+              requested_by: identifier(n),
+              created_at: now,
+              updated_at: now
+            }
+          end
+        )
+
       assert {:error, :not_allowed} = Door.admit_person(instance(), carol)
-
-      {:ok, _} = Store.resolve(instance(), request.id, :allow, "ops")
-      assert {:ok, :allowed} = Door.sign_in(instance(), carol)
+      assert {:ok, []} = Store.waiting(instance())
     end
 
     test "a denied one gets no request, and an admitted one writes nothing" do
@@ -291,88 +310,69 @@ defmodule Sanctum.DoorTest do
     end
   end
 
-  describe "a request's label" do
-    test "a pending request with none takes the name a later ask knows, and keeps it" do
-      assert {:ok, :created, %{label: nil}} =
-               Store.request(instance(), "identifier", identifier(23), identifier(23))
-
-      assert {:ok, :existing, %{label: "wren"}} =
-               Store.request(instance(), "identifier", identifier(23), identifier(23),
-                 label: "wren"
-               )
-
-      assert {:ok, :existing, %{label: "wren"}} =
-               Store.request(instance(), "identifier", identifier(23), identifier(23),
-                 label: "other"
-               )
-
-      assert [%{label: "wren", status: "requested"}] =
-               elem({:ok, _} = Store.requests(instance()), 1)
-
-      # An answered entry is never relabelled by an ask.
-      {:ok, _} = Store.allow(instance(), "identifier", identifier(24), "ops")
-
-      assert {:ok, :existing, %{label: nil, status: "allowed"}} =
-               Store.request(instance(), "identifier", identifier(24), identifier(24),
-                 label: "wren"
-               )
-    end
-  end
-
-  test "an administrator's answer that lands between a late ask's read and its write keeps its label" do
-    {:ok, :created, _} = Store.request(instance(), "identifier", identifier(25), identifier(25))
-
-    # Once the late ask has read the pending row, the administrator allows
-    # the identifier under a label of their own, before the ask writes.
-    handler = "door-label-race-#{System.unique_integer([:positive])}"
-
-    :ok =
-      :telemetry.attach(
-        handler,
-        [:arca, :repo, :query],
-        fn _event, _measurements, metadata, asker ->
-          if self() == asker and metadata[:source] == "server_allowlist" and
-               Process.get(:answered) != true do
-            Process.put(:answered, true)
-
-            {:ok, _} =
-              Store.allow(instance(), "identifier", identifier(25), "ops", label: "chosen")
-          end
-        end,
-        self()
-      )
-
-    on_exit(fn -> :telemetry.detach(handler) end)
-
-    assert {:ok, :existing, %{status: "allowed", label: "chosen"}} =
-             Store.request(instance(), "identifier", identifier(25), identifier(25),
-               label: "wren"
-             )
-
-    :telemetry.detach(handler)
-    assert Process.get(:answered)
-    assert [%{status: "allowed", label: "chosen"}] = elem({:ok, _} = Store.list(instance()), 1)
-  end
-
   describe "a remote newcomer" do
-    test "is admitted by * or an allow of their identifier, and a refusal leaves one request with their name" do
-      assert {:error, {:door, :not_allowed}} =
-               Door.sign_in_identifier(instance(), identifier(20), "wren")
-
-      assert [%{kind: "identifier", label: "wren"} = request] =
-               elem({:ok, _} = Store.requests(instance()), 1)
-
-      assert request.value == identifier(20)
-      refute Door.identifier_admitted?(instance(), identifier(20))
+    test "is admitted by * or an allow of their identifier, and a refusal leaves nothing behind" do
+      assert {:error, {:door, :not_allowed}} = Door.sign_in_identifier(instance(), identifier(20))
+      assert elem({:ok, _} = Store.list(instance()), 1) == []
+      assert {:error, :not_allowed} = Door.admit_identifier(instance(), identifier(20))
 
       {:ok, _} = Store.allow(instance(), "identifier", identifier(21), "ops")
-      assert {:ok, :allowed} = Door.sign_in_identifier(instance(), identifier(21), nil)
-      assert Door.identifier_admitted?(instance(), identifier(21))
+      assert {:ok, :allowed} = Door.sign_in_identifier(instance(), identifier(21))
+      assert {:ok, :allowed} = Door.admit_identifier(instance(), identifier(21))
 
       {:ok, _} = Store.deny(instance(), "identifier", identifier(22), "ops")
       {:ok, _} = Store.allow(instance(), "wildcard", "*", "ops")
       assert {:ok, :allowed} = Door.admit_identifier(instance(), identifier(20))
-      assert {:error, {:door, :denied}} = Door.sign_in_identifier(instance(), identifier(22), nil)
+      assert {:error, {:door, :denied}} = Door.sign_in_identifier(instance(), identifier(22))
+    end
+  end
+
+  describe "the switch" do
+    test "turned off gives everyone * alone let in an allow of their own in the same " <>
+           "transaction, so nobody who is in is put out; it is never removed as an entry" do
+      carol = remote!(50)
+      {:ok, carol} = Sanctum.Tenancy.Users.set_namespace(instance(), carol, "carol")
+      dave = remote!(51)
+      {:ok, _} = Store.allow(instance(), "identifier", identifier(51), "ops", label: "dave")
+      erin = remote!(52)
+      {:ok, _} = Store.deny(instance(), "person", erin.id, "ops")
+      {:ok, wildcard} = Store.allow(instance(), "wildcard", "*", "ops")
+
+      assert {:error, :switch} = Store.remove(instance(), wildcard.id, "allow")
+      assert {:ok, true} = Store.wildcard(instance())
+
+      # Only Carol stood on * alone: Dave has his own, and Erin is denied.
+      assert {:ok, 1} = Store.switch_off(instance(), "ops")
+      assert {:ok, false} = Store.wildcard(instance())
+      assert {:ok, :allowed} = Door.admit_person(instance(), carol)
+      assert {:ok, :allowed} = Door.admit_person(instance(), dave)
+      assert {:error, :denied} = Door.admit_person(instance(), erin)
+
+      assert [%{added_by: "ops", label: "carol", status: "allowed"}] =
+               for(
+                 %{effect: "allow", value: value} = entry <-
+                   elem({:ok, _} = Store.list(instance()), 1),
+                 value == identifier(50),
+                 do: entry
+               )
+
+      assert {:error, :not_found} = Store.switch_off(instance(), "ops")
+    end
+
+    test "the people here are read with their own allow, and an allow whose person never " <>
+           "came waits" do
+      carol = remote!(53)
+      {:ok, own} = Store.allow(instance(), "identifier", identifier(53), "ops")
+      dave = remote!(54)
+      {:ok, _} = Store.allow(instance(), "wildcard", "*", "ops")
+      {:ok, waiting} = Store.allow(instance(), "identifier", identifier(55), "ops", label: "fay")
+
+      {:ok, here} = Store.here(instance())
+      assert %{allow: own_id, admin: false} = Enum.find(here, &(&1.user_id == carol.id))
+      assert own_id == own.id
+      assert %{allow: nil} = Enum.find(here, &(&1.user_id == dave.id))
+      assert {:ok, [%{id: waiting_id, label: "fay"}]} = Store.waiting(instance())
+      assert waiting_id == waiting.id
     end
   end
 
@@ -389,10 +389,6 @@ defmodule Sanctum.DoorTest do
         assert_raise FunctionClauseError, fn ->
           apply(Store, verb, [instance(), kind, value, "ops"])
         end
-      end
-
-      assert_raise FunctionClauseError, fn ->
-        apply(Store, :request, [instance(), "email", "a@example.com", "ops"])
       end
 
       assert elem({:ok, _} = Store.list(instance()), 1) == []
@@ -458,37 +454,27 @@ defmodule Sanctum.DoorTest do
     end
 
     @tag :capture_log
-    test "an allow whose people cannot be read stands and says none was restored" do
+    test "an unblock whose people cannot be read stands and says none was restored" do
       denied = remote!(40)
+      {:ok, deny} = Store.deny(instance(), "identifier", identifier(40), "ops")
       {:ok, _} = Sanctum.Tenancy.Users.deny(instance(), denied)
       ctx = Sanctum.TestContext.local() |> Map.put(:platform_admin, true)
 
       assert {:error, %Prima.Refusal{message: message}} =
                unreadable("person_identities", fn ->
                  Sanctum.Providers.Door.handle(ctx, %{
-                   "action" => "allow",
-                   "value" => identifier(40)
+                   "action" => "remove",
+                   "id" => deny.id,
+                   "effect" => "deny"
                  })
                end)
 
-      assert message =~ "Sign-in is allowed, but the people it names could not be read"
-      assert {:ok, true} = Store.allowed(instance(), "identifier", identifier(40))
+      assert message =~ "The entry is removed, but the people it names could not be read"
+      assert {:ok, false} = Store.denied(instance(), nil, identifier(40))
       assert {:ok, %{status: "denied"}} = Sanctum.Tenancy.Users.get(instance(), denied.id)
     end
 
-    test "concurrent requests and allows for one identifier leave one row each, and nobody sees a conflict" do
-      requests =
-        1..6
-        |> Task.async_stream(
-          fn _ -> Store.request(instance(), "identifier", identifier(32), "ops") end,
-          max_concurrency: 6,
-          timeout: 10_000
-        )
-        |> Enum.map(fn {:ok, result} -> result end)
-
-      assert Enum.all?(requests, &match?({:ok, _, _}, &1))
-      assert Enum.count(requests, &match?({:ok, :created, _}, &1)) == 1
-
+    test "concurrent allows for one identifier leave one row, and nobody sees a conflict" do
       allows =
         1..4
         |> Task.async_stream(
@@ -500,7 +486,7 @@ defmodule Sanctum.DoorTest do
 
       assert Enum.all?(allows, &match?({:ok, %{status: "allowed"}}, &1))
       entries = elem({:ok, _} = Store.list(instance()), 1)
-      assert Enum.count(entries, &(&1.value in [identifier(32), identifier(33)])) == 2
+      assert Enum.count(entries, &(&1.value == identifier(33))) == 1
     end
 
     test "a deny row is honoured whatever its status column says" do
@@ -515,12 +501,6 @@ defmodule Sanctum.DoorTest do
         )
 
       assert {:error, :denied} = Door.admit_person(instance(), carol)
-    end
-
-    test "rejecting a request removes it" do
-      {:ok, :created, request} = Store.request(instance(), "identifier", identifier(35), "ops")
-      assert :ok = Store.resolve(instance(), request.id, :reject, "ops")
-      assert elem({:ok, _} = Store.list(instance()), 1) == []
     end
   end
 
@@ -558,28 +538,28 @@ defmodule Sanctum.DoorTest do
       Sanctum.Provider.handle("door", operator, args)
     end
 
-    test "a handle reassigned after an allow was made from it moves no access", %{
+    test "a handle reassigned after a deny was made from it moves no block", %{
       directory: directory
     } do
       {first, a} = held_at!(directory, 40)
       {second, b} = held_at!(directory, 41)
+      {:ok, _} = Store.allow(instance(), "wildcard", "*", "ops")
 
       RegistryStub.handles!(%{"alice" => a}, directory.url)
-      assert {:ok, allowed} = door("allow", "@alice")
-      assert %{kind: "identifier", label: "alice"} = allowed
-      assert allowed.value == a
+      assert {:ok, denied} = door("deny", "@alice")
+      assert %{kind: "identifier", label: "alice"} = denied
+      assert denied.value == a
 
       # The registry gives the handle to someone else.
       RegistryStub.handles!(%{"alice" => b}, directory.url)
       assert {:ok, b} == Sanctum.Handle.identifier(instance(), "alice")
 
-      assert [%{kind: "identifier", effect: "allow", label: "alice"} = entry] =
-               elem({:ok, _} = Store.list(instance()), 1)
+      assert [%{kind: "identifier", effect: "deny", label: "alice"} = entry] =
+               for(%{effect: "deny"} = e <- elem({:ok, _} = Store.list(instance()), 1), do: e)
 
       assert entry.value == a
-      assert {:ok, :allowed} = Door.admit_person(instance(), first)
-      assert {:error, :not_allowed} = Door.admit_person(instance(), second)
-      assert {:error, :not_allowed} = Door.admit_identifier(instance(), b)
+      assert {:error, :denied} = Door.admit_person(instance(), first)
+      assert {:ok, :allowed} = Door.admit_person(instance(), second)
     end
 
     test "a deny by handle writes the identifier the handle names, and a platform administrator's is refused",
@@ -594,7 +574,11 @@ defmodule Sanctum.DoorTest do
       assert {:error, :denied} = Door.admit_person(instance(), carol)
 
       assert {:error, {:invalid_argument, _}} = door("deny", "@ops")
-      refute Enum.any?(elem({:ok, _} = Store.list(instance()), 1), &(&1.value == o))
+
+      refute Enum.any?(
+               elem({:ok, _} = Store.list(instance()), 1),
+               &(&1.value == o and &1.effect == "deny")
+             )
     end
 
     test "each write states the label anew: another handle relabels, the identifier clears it",
@@ -619,8 +603,8 @@ defmodule Sanctum.DoorTest do
 
       # Through the operation: by handle, then by the identifier itself.
       RegistryStub.handles!(%{"alice" => x}, directory.url)
-      assert {:ok, %{label: "alice"}} = door("allow", "@alice")
-      assert {:ok, shown} = door("allow", x)
+      assert {:ok, %{label: "alice"}} = door("deny", "@alice")
+      assert {:ok, shown} = door("deny", x)
       refute Map.has_key?(shown, :label)
     end
 
@@ -628,23 +612,20 @@ defmodule Sanctum.DoorTest do
       RegistryStub.handles!(%{"alice" => :close})
 
       ExUnit.CaptureLog.capture_log(fn ->
-        assert {:error, :registry_unavailable} = door("allow", "@alice")
         assert {:error, :registry_unavailable} = door("deny", "@alice")
       end)
 
       RegistryStub.handles!(%{})
-      assert {:error, :handle_not_found} = door("allow", "@nobody")
       assert {:error, :handle_not_found} = door("deny", "@nobody")
 
       assert elem({:ok, _} = Store.list(instance()), 1) == []
-      assert elem({:ok, _} = Store.requests(instance()), 1) == []
     end
 
     test "a misspelled handle is an invalid argument, and the registry is not asked" do
       RegistryStub.start!(fn _ -> flunk("no request is sent") end)
 
       for value <- ["@Alice", "@", "@a/b", "@-alice"] do
-        assert {:error, {:invalid_argument, sentence}} = door("allow", value)
+        assert {:error, {:invalid_argument, sentence}} = door("deny", value)
         assert sentence =~ "neither a name nor a person's id"
       end
 
@@ -663,8 +644,11 @@ defmodule Sanctum.DoorTest do
       assert elem({:ok, _} = Store.list(instance()), 1) == []
       assert {:error, :not_allowed} = Door.admit_identifier(instance(), x)
 
-      assert {:ok, _} = door("allow", "@alice")
-      assert [%{label: "alice"} = entry] = elem({:ok, _} = Store.list(instance()), 1)
+      assert {:ok, _} = door("deny", "@alice")
+
+      assert [%{label: "alice", effect: "deny"} = entry] =
+               elem({:ok, _} = Store.list(instance()), 1)
+
       assert entry.value == x
     end
   end
@@ -686,21 +670,22 @@ defmodule Sanctum.DoorTest do
       user
     end
 
-    test "closing * ejects the people it admitted, and never one an allow of their account admits",
+    test "a removed allow ejects the person it alone admitted, and never one another allow admits",
          %{directory: directory} do
-      {:ok, wildcard} = Store.allow(instance(), "wildcard", "*", "ops")
       stranger = remote_at!(directory, 40)
       local = remote_at!(directory, 41)
+      {:ok, stranger_id} = Sanctum.Tenancy.Users.identifier(instance(), stranger.id)
+      {:ok, theirs} = Store.allow(instance(), "identifier", stranger_id, "ops")
       {:ok, identifier} = Sanctum.Tenancy.Users.identifier(instance(), local.id)
       {:ok, _} = Store.allow(instance(), "identifier", identifier, "ops")
 
       stranger_session = session_for(stranger)
       local_session = session_for(local)
 
-      {:ok, _} = Store.remove(instance(), wildcard.id, "allow")
+      {:ok, _} = Store.remove(instance(), theirs.id, "allow")
 
-      # `*` names nobody, so there is no entry to read the ejected off —
-      # the door is re-asked about everyone instead.
+      # The door is re-asked about everyone, rather than guess which entry
+      # admitted whom.
       assert {:ok, %{signed_out: 1, failed: []}} = Door.reconcile(instance())
 
       assert {:error, :invalid_session} =
@@ -710,11 +695,12 @@ defmodule Sanctum.DoorTest do
     end
 
     test "ejecting is not denying: standing survives", %{directory: directory} do
-      {:ok, wildcard} = Store.allow(instance(), "wildcard", "*", "ops")
       stranger = remote_at!(directory, 42)
+      {:ok, stranger_id} = Sanctum.Tenancy.Users.identifier(instance(), stranger.id)
+      {:ok, theirs} = Store.allow(instance(), "identifier", stranger_id, "ops")
       session = session_for(stranger)
 
-      {:ok, _} = Store.remove(instance(), wildcard.id, "allow")
+      {:ok, _} = Store.remove(instance(), theirs.id, "allow")
       assert {:ok, %{signed_out: 1, failed: []}} = Door.reconcile(instance())
       assert {:error, :invalid_session} = Sanctum.Session.load(instance(), session.token, :screen)
 
@@ -850,7 +836,7 @@ defmodule Sanctum.DoorTest do
       assert {:error, :unavailable} = Door.admit_person(instance(), alice)
     end
 
-    test "a sign-in's refusal carries :unavailable and queues no request" do
+    test "a sign-in's refusal carries :unavailable" do
       carol = remote!(61)
       handler = "door-outage-#{System.unique_integer([:positive])}"
       parent = self()
@@ -868,15 +854,13 @@ defmodule Sanctum.DoorTest do
 
       assert {:error, {:door, :unavailable}} = Door.sign_in(instance(), carol)
 
-      # Only `:not_allowed` queues a request. An outage is not an answer to
-      # record, and writing one would be a write into the same dead store.
       assert_receive {:refused, %{reason: :unavailable}}
     end
 
-    test "an invite is not admitted through an unreadable door" do
+    test "an identifier is not admitted through an unreadable door" do
       drop_door()
 
-      refute Door.identifier_admitted?(instance(), identifier(62))
+      assert {:error, :unavailable} = Door.admit_identifier(instance(), identifier(62))
     end
 
     test "reconcile ejects nobody it could not ask about" do

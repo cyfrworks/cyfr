@@ -715,16 +715,24 @@ function holdControls(dialog, on) {
  * on every update, which this rewrites again. A time marked
  * `data-local="clock"` (a question's deadline) shows the hour and minute
  * alone, with the date only when it is not the browser's today; one
- * marked `data-seconds` shows the second too.
+ * marked `data-local="day"` (when a person came, until when a link works)
+ * shows the day and month alone, with the year only when it is not the
+ * browser's this year; one marked `data-seconds` shows the second too.
  */
 export function localTimes(root, locale = undefined, now = new Date()) {
   for (const time of root.querySelectorAll("time[data-local]")) {
     const at = new Date(time.getAttribute("datetime"))
     if (Number.isNaN(at.getTime())) continue
     const seconds = time.getAttribute("data-seconds") != null
+    const form = time.getAttribute("data-local")
     time.textContent =
-      time.getAttribute("data-local") === "clock" ? clock(at, now, locale, seconds) : shownTime(at, locale, seconds)
+      form === "clock" ? clock(at, now, locale, seconds) : form === "day" ? day(at, now, locale) : shownTime(at, locale, seconds)
   }
+}
+
+function day(at, now, locale) {
+  const form = {month: "short", day: "numeric"}
+  return at.toLocaleDateString(locale, at.getFullYear() === now.getFullYear() ? form : {...form, year: "numeric"})
 }
 
 function clock(at, now, locale, seconds) {
@@ -773,6 +781,50 @@ export const LocalTimes = {
   },
   updated() {
     localTimes(this.el)
+  }
+}
+
+// Where a key moves the focus among a menu's `count` items from the one at
+// `at`: the arrows to the next and the previous, stopping at either end,
+// Home and End to the first and the last, as the panel's list walks its
+// buttons; null for any other key.
+export function menuStep(count, at, key) {
+  const to = {ArrowDown: Math.min(at + 1, count - 1), ArrowUp: Math.max(at - 1, 0), Home: 0, End: count - 1}[key]
+  return to === undefined || count === 0 ? null : to
+}
+
+/**
+ * A menu a button opened (`role="menu"`, its items `role="menuitem"`): it
+ * takes the focus on its first item, the arrows, Home and End move it
+ * (`menuStep/3`), and Escape closes it (`menu_shut`), the focus back on
+ * the button whose `aria-controls` names it.
+ */
+export const Menu = {
+  mounted() {
+    this.items()[0]?.focus()
+
+    this.el.addEventListener("keydown", (event) => {
+      if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return
+
+      if (event.key === "Escape") {
+        event.preventDefault()
+        this.opener()?.focus()
+        this.pushEvent("menu_shut", {})
+        return
+      }
+
+      const items = this.items()
+      const to = menuStep(items.length, items.indexOf(event.target), event.key)
+      if (to === null) return
+      event.preventDefault()
+      items[to].focus()
+    })
+  },
+  items() {
+    return Array.from(this.el.querySelectorAll('[role="menuitem"]'))
+  },
+  opener() {
+    return document.querySelector(`[aria-controls="${this.el.id}"]`)
   }
 }
 

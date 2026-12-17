@@ -81,7 +81,7 @@ defmodule PrismWeb.SettingsStandingTest do
   end
 
   for {page, selector} <- [
-        {"people", "#allowlist"},
+        {"people", "#people-here"},
         {"memory", "#memory-use"},
         {"platform", "#host-decisions"}
       ] do

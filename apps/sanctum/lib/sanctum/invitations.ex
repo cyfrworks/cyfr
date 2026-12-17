@@ -293,13 +293,18 @@ defmodule Sanctum.Invitations do
   @doc """
   An opening's step before it admits anyone: every open invitation bound
   to an app's request before invitations were one link is revoked
-  (`Arca.Invitations.revoke_bound/1`), and listed so. Answers the ids
+  (`Arca.Invitations.revoke_bound/1`), and listed so, and every invited
+  row an older add left in a shared thread, which seats nobody, is
+  removed (`Arca.SharedThreadMembers.retire_invited/1`): whoever added
+  somebody adds them again, which makes the link. Answers the ids
   revoked, or `{:error, :unavailable}` when the store cannot answer.
   """
   @spec retire_bound(Prima.Instance.t()) :: {:ok, [String.t()]} | {:error, :unavailable}
   def retire_bound(%Prima.Instance{} = instance) do
-    case Arca.Invitations.revoke_bound(server(instance)) do
-      {:ok, ids} -> {:ok, ids}
+    with {:ok, ids} <- Arca.Invitations.revoke_bound(server(instance)),
+         {:ok, _removed} <- Arca.SharedThreadMembers.retire_invited(server(instance)) do
+      {:ok, ids}
+    else
       {:error, _unanswered} -> {:error, :unavailable}
     end
   end
@@ -630,23 +635,27 @@ defmodule Sanctum.Invitations do
   defp joined(_instance, _invitation, _user_id), do: :ok
 
   # What a redemption writes in its transaction, after the invitation's
-  # conditional write (the module doc): the seat the invitation names,
-  # when it names one, the installation it came through, then the
-  # identifier's allow, then the door's deny read once more.
+  # conditional write (the module doc): the identifier's allow, which puts
+  # the person in this CYFR, the door's deny read once more, then the seat
+  # the invitation names, when it names one, which takes only a person in
+  # it, and the installation it came through.
   defp seat_and_allow(
          instance,
          invitation,
          %{user_id: user_id, identifier: identifier} = person,
          peer
        ) do
-    with :ok <- invited_seat(instance, invitation, user_id),
-         :ok <- installed(instance, peer, user_id),
-         :ok <- allowed(instance, invitation, person) do
-      case Sanctum.Door.Store.denied(instance, user_id, identifier) do
-        {:ok, false} -> :ok
-        {:ok, true} -> {:error, {:door, :denied}}
-        {:error, :unavailable} -> {:error, :unavailable}
-      end
+    with :ok <- allowed(instance, invitation, person),
+         :ok <- not_denied(instance, user_id, identifier),
+         :ok <- invited_seat(instance, invitation, user_id),
+         do: installed(instance, peer, user_id)
+  end
+
+  defp not_denied(instance, user_id, identifier) do
+    case Sanctum.Door.Store.denied(instance, user_id, identifier) do
+      {:ok, false} -> :ok
+      {:ok, true} -> {:error, {:door, :denied}}
+      {:error, :unavailable} -> {:error, :unavailable}
     end
   end
 
@@ -710,7 +719,9 @@ defmodule Sanctum.Invitations do
   when it names a thread, in the caller's transaction: a row of the
   thread's people, under the thread's lock, its issuer read there once
   more (`issuer_seated/2`). A person seated there already keeps the seat
-  they hold. An invitation naming no thread seats no one.
+  they hold. An invitation naming no thread seats no one. A chat full
+  already refuses the whole redemption, the invitation unspent
+  (`:chat_full`).
   """
   @spec invited_seat(Prima.Instance.t(), map(), String.t()) :: :ok | {:error, term()}
   def invited_seat(_instance, %{thread_id: nil}, _user_id), do: :ok
@@ -721,6 +732,7 @@ defmodule Sanctum.Invitations do
          end) do
       :ok -> :ok
       {:error, reason} when reason in [:not_found, :archived, :not_member, :pair] -> invalid()
+      {:error, {:limit_reached, :max_people_per_thread, _cap}} -> {:error, :chat_full}
       {:error, reason} -> {:error, reason}
     end
   end

@@ -17,7 +17,7 @@ defmodule PrismWeb.QRTest do
            |> Jason.decode!()
 
   test "each link of the vector file is drawn as it holds" do
-    assert [_today, _longest] = @vectors["codes"]
+    assert [_today, _longest, _browser] = @vectors["codes"]
 
     for %{"why" => why, "link" => link, "svg" => svg} <- @vectors["codes"],
         do: assert(PrismWeb.QR.svg(link) == svg, why)

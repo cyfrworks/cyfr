@@ -64,7 +64,7 @@ defmodule Arca.Retention.FileOffersTest do
       Arca.SharedThreadMembers.seat(
         Arca.Test.Actor.platform(),
         thread.id,
-        recipient.user_id,
+        Arca.Test.People.admit!(recipient.user_id),
         sender.user_id
       )
 

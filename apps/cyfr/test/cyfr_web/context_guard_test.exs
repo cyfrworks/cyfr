@@ -73,13 +73,7 @@ defmodule CyfrWeb.ContextGuardTest do
         set: [status: "archived"]
       )
 
-  # A person identifier the door would allow, so a refusal is the
-  # revocation's and never the value's.
-  defp identifier(label),
-    do: "per_" <> Prima.Digest.sha256_hex("#{label}-#{System.unique_integer([:positive])}")
-
-  defp door_has?(value),
-    do: Enum.any?(elem({:ok, _} = Sanctum.Door.Store.list(instance()), 1), &(&1.value == value))
+  defp open?, do: Sanctum.Door.Store.wildcard(instance()) == {:ok, true}
 
   defp operator!(conn) do
     ops = test_user()
@@ -96,7 +90,7 @@ defmodule CyfrWeb.ContextGuardTest do
       assert captured.platform_admin
 
       {view, html} = mount_athanor(conn, "/settings/people")
-      assert html =~ "Server allowlist"
+      assert html =~ "Anyone with this CYFR&#39;s link can join"
 
       # The mark and the session go with no announcement, and the memo's
       # bound has passed.
@@ -104,15 +98,13 @@ defmodule CyfrWeb.ContextGuardTest do
       delete_session!(hash)
       bound!(0)
 
-      identifier = identifier("never")
-
       assert {:error, _refused} =
-               PrismWeb.Ops.call_tool(captured, "door.allow", %{"value" => identifier})
+               PrismWeb.Ops.call_tool(captured, "door.switch", %{"open" => true})
 
       assert {:error, {:redirect, %{to: "/login"}}} =
-               render_click(view, "door_allow", %{"door" => identifier})
+               render_click(view, "switch", %{"open" => "true"})
 
-      refute door_has?(identifier)
+      refute open?()
     end
 
     test "the mark alone withdrawn: the refreshed context carries no capability to act on",
@@ -124,12 +116,11 @@ defmodule CyfrWeb.ContextGuardTest do
       clear_admin_mark!(ctx.user_id)
       bound!(0)
 
-      identifier = identifier("not-now")
-      render_click(view, "door_allow", %{"door" => identifier})
+      render_click(view, "switch", %{"open" => "true"})
 
-      refute door_has?(identifier)
+      refute open?()
       refute :sys.get_state(view.pid).socket.assigns.context.platform_admin
-      refute render(view) =~ "Server allowlist"
+      refute render(view) =~ "Anyone with this CYFR"
     end
   end
 

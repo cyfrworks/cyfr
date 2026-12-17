@@ -165,7 +165,6 @@ defmodule Sanctum.TelemetryTest do
     test "the tray's vocabulary is closed and is the kind type's" do
       assert Sanctum.Notify.kinds() == [
                :athanor_changed,
-               :allowlist_request,
                :allowlist_changed,
                :execution_finished,
                :execution_failed,

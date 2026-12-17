@@ -173,7 +173,7 @@ cookie="$(browser_cookie "$CELL" "$TOKEN")"
 # They install nothing: they hold only what the seed ships every person,
 # and nothing of the state board. The first person, the administrator,
 # opens the door to them first.
-opened="$(console door.allow '{"value":"*"}')"
+opened="$(console door.switch '{"open":true}')"
 printf '%s' "$opened" | grep -q '"ok"' || fail "the door was not opened to the second person: $opened"
 member="$(server_fixture "$CELL" person canvas-proof-member)"
 [ -n "$member" ] || fail "the fixture signed the second person in for nobody"

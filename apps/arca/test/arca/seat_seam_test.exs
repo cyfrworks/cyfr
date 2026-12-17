@@ -84,8 +84,7 @@ defmodule Arca.SeatSeamTest do
     announcement:
       "an announcement's read, after a change committed under its caller's seat; " <>
         "nothing it reads reaches a caller",
-    sign_in: "a person's invitations at sign-in, by their own identifier",
-    sweep: "the platform's sweep of directory heads",
+    opening: "the opening's removal of every invited row an older add left",
     after_seat:
       "a step after the caller's seat was read under the thread's lock in another " <>
         "function, which one statement does not show",
@@ -145,16 +144,18 @@ defmodule Arca.SeatSeamTest do
     "Arca.SecurityTransitions.lock_shared_threads/1" =>
       {:cleanup, "the denied person's threads, locked by their own seats; bound: the one person",
        [threads: [:id, :athanor_id]]},
-    "Arca.SecurityTransitions.leave_shared_threads/4" =>
+    "Arca.SecurityTransitions.leave_shared_threads/3" =>
       {:cleanup,
-       "the denied person's invitations by their identifier deleted, the threads it " <>
-         "locked read for seats left, and those left empty and every pair closed; " <>
-         "bound: the identifier and the locked threads' ids",
+       "the threads the denial locked read for seats left, and those left empty and " <>
+         "every pair closed; bound: the locked threads' ids",
        [
-         thread_members: [:person_identifier, :status],
          thread_members: [:thread_id, :status],
          threads: [:id, :athanor_id, :archived_at]
        ]},
+    "Arca.SecurityTransitions.remove_holds/2" =>
+      {:cleanup,
+       "whether the removed person holds any seat after the removal; bound: the one person",
+       [thread_members: [:user_id]]},
     "Arca.SecurityTransitions.deny_holds/2" =>
       {:cleanup,
        "whether the denied person holds any row after the denial; bound: the one person",
@@ -169,29 +170,10 @@ defmodule Arca.SeatSeamTest do
       {:announcement,
        "what each seat of the thread has unread, to tell them; bound: the one thread the " <>
          "change named", [thread_members: [:thread_id, :status]]},
-    "Arca.SharedThreadMembers.activate/3" =>
-      {:sign_in,
-       "the person's invitations in the open threads made their seats; bound: their own " <>
-         "identifier", [thread_members: [:person_identifier, :status]]},
-    "Arca.SharedThreadMembers.lock_open_threads/1" =>
-      {:sign_in,
-       "the open threads the person's invitations name, locked in id order; bound: their " <>
-         "own identifier",
-       [threads: [:id, :archived_at, :athanor_id], thread_members: [:person_identifier, :status]]},
-    "Arca.SharedThreadMembers.withdraw_identifier/2" =>
-      {:sign_in,
-       "the threads the identifier's invitations name, locked, and those invitations " <>
-         "deleted; bound: the one identifier",
-       [
-         threads: [:id, :athanor_id],
-         thread_members: [:person_identifier, :status],
-         thread_members: [:person_identifier, :status]
-       ]},
-    "Arca.DirectoryHeads.unheld_swept/2" =>
-      {:sweep,
-       "the pending invitations' identifiers alone, which keep a head from the sweep; " <>
-         "bound: invitations, their identifiers alone",
-       [thread_members: [:status, :person_identifier]]},
+    "Arca.SharedThreadMembers.retire_invited/1" =>
+      {:opening,
+       "every invited row an older add left deleted, in every thread, at an opening; " <>
+         "bound: the invited status, which no seat holds", [thread_members: [:status]]},
     "Arca.SharedThreads.lock!/1" =>
       {:after_seat,
        "the thread's lock, which every change of a seat takes before the seat is read " <>
@@ -209,20 +191,10 @@ defmodule Arca.SeatSeamTest do
       {:after_seat,
        "after the thread's lock and the adder's seat read under it (seated/2): the row " <>
          "inserted and read back by its id", [thread_members: [], thread_members: [:id]]},
-    "Arca.SharedThreadMembers.not_held/2" =>
-      {:after_seat,
-       "after add/5's lock and seat read: whether the thread holds the invitation; " <>
-         "bound: the one thread and identifier",
-       [thread_members: [:thread_id, :person_identifier, :status]]},
     "Arca.SharedThreadMembers.people_cap/2" =>
       {:after_seat,
        "after add/5's lock and seat read: the thread's rows counted; bound: the one " <>
          "thread, a count alone", [thread_members: [:thread_id]]},
-    "Arca.SharedThreadMembers.drop/1" =>
-      {:after_seat,
-       "after held_by/2 locked the thread and read the caller's seat: withdraw/4's " <>
-         "invitation deleted; bound: the one thread and identifier",
-       [thread_members: [:thread_id, :person_identifier, :status]]},
     "Arca.SharedMessages.write/3" =>
       {:after_seat,
        "inside insert!/3, after its caller locked the thread and read the seat that " <>
@@ -470,19 +442,6 @@ defmodule Arca.SeatSeamTest do
 
     assert [problem] = problems(replace(context, path, widened))
     assert problem =~ "Arca.SharedThreads.created/1"
-  end
-
-  # The directory's sweep reads pending invitations by their status: the
-  # bound its row names. Without it, the subquery reads every seat's
-  # identifier and matches no row.
-  test "the directory's subquery without its bound fails", context do
-    path = "apps/arca/lib/arca/directory_heads.ex"
-    source = Prima.Test.SourceTree.read(Path.join(@root, path))
-    bound = ~s(m.status == "invited" and )
-    assert String.contains?(source, bound)
-
-    assert [problem] = problems(replace(context, path, String.replace(source, bound, "")))
-    assert problem =~ "Arca.DirectoryHeads.unheld_swept/2"
   end
 
   # A shared thread's state is read by its scope alone only in the store's

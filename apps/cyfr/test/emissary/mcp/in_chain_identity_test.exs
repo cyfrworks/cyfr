@@ -174,7 +174,8 @@ defmodule Emissary.MCP.InChainIdentityTest do
       {"athanor", "provision"},
       {"shared_thread", "add"},
       {"shared_thread", "remove"},
-      {"door", "allow"},
+      # Opening this CYFR to anyone with its link is a person's act.
+      {"door", "switch"},
       # A chain may read the athanor's agent definitions, never rewrite them
       # — the tool_policy it runs under is not its own to widen.
       {"aqua", "create"},

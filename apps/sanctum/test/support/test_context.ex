@@ -907,8 +907,9 @@ defmodule Sanctum.TestContext do
   (`Sanctum.TestContext.Authenticator.for_person/1`) the recovery key
   added, both derived from the person's id. This CYFR caches the account's
   head as a first read leaves it, and the person's identity row names the
-  account in place of any row they held. Answers `%{identifier,
-  authenticator, head}`.
+  account in place of any row they held, the door admitting it as an
+  admission leaves it (its allow, unless a deny of it stands) when that
+  row is written. Answers `%{identifier, authenticator, head}`.
 
   `instance:` names the CYFR the head and the identity row are held in
   (by default the one the process is bound to, `bound_instance/0`).
@@ -1029,7 +1030,15 @@ defmodule Sanctum.TestContext do
         :ok
 
       _other ->
-        Arca.Repo.delete_all(from(p in Arca.Schemas.PersonIdentity, where: p.user_id == ^user_id))
+        # The rows replaced are `instance`'s, whichever CYFR the caller is
+        # bound to.
+        Arca.Instance.bind(instance, fn ->
+          held_out!(user_id)
+
+          Arca.Repo.delete_all(
+            from(p in Arca.Schemas.PersonIdentity, where: p.user_id == ^user_id)
+          )
+        end)
 
         {:ok, _row} =
           Arca.PersonIdentities.create(system, %{
@@ -1039,8 +1048,40 @@ defmodule Sanctum.TestContext do
             head_hash: state.head
           })
 
-        :ok
+        case Arca.Doors.insert(system, %{
+               kind: "identifier",
+               value: state.identifier,
+               effect: "allow",
+               status: "allowed",
+               added_by: user_id
+             }) do
+          {:ok, _allow} -> :ok
+          {:error, :already_exists} -> :ok
+        end
     end
+  end
+
+  @doc """
+  Take away the allow a fixture admitted the person `user_id`'s account
+  by (this module's `account!/2`, `Sanctum.Test.People`,
+  `Sanctum.Test.DirectoryServer`), before their identity row names
+  another account: an allow no one holds would wait at the door.
+  """
+  def held_out!(user_id) when is_binary(user_id) do
+    import Ecto.Query, only: [from: 2]
+
+    held =
+      from(p in Arca.Schemas.PersonIdentity, where: p.user_id == ^user_id, select: p.identifier)
+
+    Arca.Repo.delete_all(
+      from(e in Arca.Schemas.ServerAllowlistEntry,
+        where:
+          e.kind == "identifier" and e.effect == "allow" and e.added_by in [^user_id, "suite"] and
+            e.value in subquery(held)
+      )
+    )
+
+    :ok
   end
 
   @doc """

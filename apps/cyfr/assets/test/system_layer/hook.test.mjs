@@ -1431,6 +1431,16 @@ describe("times", () => {
     assert.match(tomorrow.textContent, /^Nov 20, 12:05\s?AM$/u)
   })
 
+  test("a day shows its month and day alone this year, and its year beside them in another", () => {
+    const now = new Date(2026, 11, 17, 9, 0)
+    const make = (at) => ({attrs: {datetime: at.toISOString(), "data-local": "day"}, textContent: "", getAttribute(name) { return this.attrs[name] }})
+    const coming = make(new Date(2026, 11, 24, 6, 46))
+    const lastYear = make(new Date(2025, 11, 12, 23, 30))
+    localTimes({querySelectorAll: () => [coming, lastYear]}, "en-US", now)
+    assert.equal(coming.textContent, "Dec 24")
+    assert.equal(lastYear.textContent, "Dec 12, 2025")
+  })
+
   // Two terminals of one program are told apart by the second each opened.
   test("a time marked for its second shows it, in either form", () => {
     const at = "2026-11-14T09:00:07Z"
@@ -1485,5 +1495,49 @@ describe("times", () => {
     time.textContent = at
     inZone("Asia/Singapore", () => page.updated())
     assert.equal(time.textContent, shown)
+  })
+})
+
+describe("a menu's keys", () => {
+  test("the arrows move to the next and the previous item, stopping at either end; Home and End to the first and the last; any other key moves nothing", async () => {
+    const {menuStep} = await import("../../js/system_layer/index.js")
+    assert.equal(menuStep(3, 0, "ArrowDown"), 1)
+    assert.equal(menuStep(3, 2, "ArrowDown"), 2)
+    assert.equal(menuStep(3, 1, "ArrowUp"), 0)
+    assert.equal(menuStep(3, 0, "ArrowUp"), 0)
+    assert.equal(menuStep(3, 1, "Home"), 0)
+    assert.equal(menuStep(3, 0, "End"), 2)
+    assert.equal(menuStep(3, 0, "Tab"), null)
+    assert.equal(menuStep(0, -1, "ArrowDown"), null)
+  })
+
+  test("the menu takes the focus on its first item, walks by the arrows and Escape closes it, the focus back on its button", async () => {
+    const {Menu} = await import("../../js/system_layer/index.js")
+    const focused = []
+    const item = (name) => ({name, focus: () => focused.push(name)})
+    const items = [item("first"), item("second")]
+    const opener = {focus: () => focused.push("opener")}
+    const listeners = {}
+    const el = {
+      id: "person-actions-usr_1",
+      querySelectorAll: () => items,
+      addEventListener: (type, fun) => (listeners[type] = fun)
+    }
+    const pushed = []
+    const saved = globalThis.document
+    globalThis.document = {querySelector: (selector) => (selector === '[aria-controls="person-actions-usr_1"]' ? opener : null)}
+
+    try {
+      const hook = Object.assign(Object.create(Menu), {el, pushEvent: (event, payload) => pushed.push([event, payload])})
+      hook.mounted()
+      const key = (key, target) => listeners.keydown({key, target, preventDefault() {}})
+      key("ArrowDown", items[0])
+      key("ArrowDown", items[1])
+      key("Escape", items[1])
+      assert.deepEqual(focused, ["first", "second", "second", "opener"])
+      assert.deepEqual(pushed, [["menu_shut", {}]])
+    } finally {
+      globalThis.document = saved
+    }
   })
 })

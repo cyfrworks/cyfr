@@ -94,8 +94,8 @@ defmodule Sanctum.Providers.DoorAdminTest do
     end
   end
 
-  test "the confirmation and the administrators' list name a person with no name here by their account's identifier, never as someone",
-       %{admin: admin, ops: ops, n: n} do
+  test "the confirmation names a person with no name here by their account's identifier, never as someone, and the list gives them no name",
+       %{admin: admin, n: n} do
     {:ok, unnamed} =
       Sanctum.Test.People.linked(%{
         id: "github|https://github.com|unnamed-#{n}",
@@ -103,6 +103,7 @@ defmodule Sanctum.Providers.DoorAdminTest do
       })
 
     {:ok, identifier} = Users.identifier(instance(), unnamed.id)
+    Sanctum.Test.People.admit!(unnamed.id)
 
     for action <- ["mark_admin", "clear_admin"] do
       assert {:error, {:confirmation_required, %{id: secret}}} = door(admin, action, unnamed.id)
@@ -118,17 +119,15 @@ defmodule Sanctum.Providers.DoorAdminTest do
       refute record.preview =~ unnamed.id
     end
 
-    {:ok, ops_identifier} = Users.identifier(instance(), ops.id)
-
     assert {:ok, %{platform_admin: true}} =
              Sanctum.TestContext.confirming(admin, &door(&1, "mark_admin", unnamed.id))
 
-    assert {:ok, %{admins: admins}} = Door.handle(admin, %{"action" => "list"})
+    assert {:ok, %{people: people}} = Door.handle(admin, %{"action" => "list"})
 
-    assert admins == [
-             %{user_id: ops.id, shown: ops_identifier},
-             %{user_id: unnamed.id, shown: identifier}
-           ]
+    # The list names nobody by a name they lack: the person with none
+    # carries no name, and the page shows their id.
+    assert %{admin: true} = shown = Enum.find(people, &(&1.user_id == unnamed.id))
+    refute Map.has_key?(shown, :name)
   end
 
   test "under its confirmation another person is marked by their name here and allowed, and the mark comes off again",

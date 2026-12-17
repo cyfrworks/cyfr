@@ -5,9 +5,10 @@ defmodule Sanctum.TenancyContinuationTest do
   @moduledoc """
   A recovered turn continues as the person, with the person's surface,
   under the origin its row stores, or not at all: a missing or unknown
-  origin is refused before anything is read, and a denied user whose
-  athanor stands, a turn in an athanor not the person's and an archived
-  athanor are refused, never degraded.
+  origin is refused before anything is read, and a person not in this
+  CYFR (denied, or removed by the door) whose athanor stands, a turn in an
+  athanor not the person's and an archived athanor are refused, never
+  degraded.
   """
 
   use ExUnit.Case, async: false
@@ -148,5 +149,76 @@ defmodule Sanctum.TenancyContinuationTest do
     # Archiving deletes nothing: the athanor stays the person's, and refuses.
     assert {:error, :archived} =
              Tenancy.continuation(instance, user.id, athanor.id, "webhook", :assistant)
+  end
+
+  # Removed by the door (its allow gone, then its walk), as Remove leaves
+  # them: still a row, an athanor that stands, and nothing that acts for
+  # them while they are out (the one question: Sanctum.Door.admit_person).
+  defp removed!(user, instance) do
+    {:ok, identifier} = Users.identifier(instance, user.id)
+
+    allow =
+      case Arca.Doors.find(Prima.Actor.system(instance), "identifier", identifier) do
+        {:ok, entry} -> entry
+        {:error, :not_found} -> Sanctum.Test.People.admit!(user, instance)
+      end
+
+    assert {:ok, :allowed} = Sanctum.Door.admit_person(instance, user)
+    {:ok, _gone} = Sanctum.Door.Store.remove(instance, allow.id, "allow")
+    {:ok, _walked} = Sanctum.Door.reconcile(instance)
+    assert {:error, :not_allowed} = Sanctum.Door.admit_person(instance, user)
+  end
+
+  test "a removed person's turn does not continue", %{
+    user: user,
+    athanor: athanor,
+    instance: instance
+  } do
+    removed!(user, instance)
+
+    refute match?(
+             {:ok, _ctx},
+             Tenancy.continuation(instance, user.id, athanor.id, "schedule", :schedule)
+           )
+  end
+
+  test "a removed person's schedule, webhook or token does not fire", %{
+    user: user,
+    athanor: athanor,
+    instance: instance
+  } do
+    removed!(user, instance)
+    refute Tenancy.channel_active?(instance, athanor.id, user.id)
+  end
+
+  test "a program a removed person started does not stand on", %{
+    user: user,
+    athanor: athanor,
+    instance: instance
+  } do
+    actor = Prima.Actor.in_athanor(instance, athanor.id)
+    {:ok, before} = Arca.ExecutionStanding.current(actor, athanor.id)
+    removed!(user, instance)
+    {:ok, now} = Arca.ExecutionStanding.current(actor, athanor.id)
+    refute {now.status, now.security_generation} == {before.status, before.security_generation}
+  end
+
+  test "back by an invitation, their turns, schedules, webhooks and tokens go on from then", %{
+    user: user,
+    athanor: athanor,
+    instance: instance
+  } do
+    removed!(user, instance)
+    refute Tenancy.channel_active?(instance, athanor.id, user.id)
+
+    # The allow an invitation's redemption writes of their account.
+    Sanctum.Test.People.admit!(user, instance)
+
+    assert Tenancy.channel_active?(instance, athanor.id, user.id)
+
+    assert {:ok, %{user_id: user_id}} =
+             Tenancy.continuation(instance, user.id, athanor.id, "schedule", :schedule)
+
+    assert user_id == user.id
   end
 end

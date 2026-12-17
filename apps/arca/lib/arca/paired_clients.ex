@@ -364,16 +364,52 @@ defmodule Arca.PairedClients do
 
   @doc """
   The active install row that holds the tunnel key `key` on this server,
-  whoever's and in whichever athanor: `{:ok, row}`, `{:ok, nil}` for none,
-  or `{:error, :database_error}`. Only the platform system actor reads it:
-  a tunnel peer's reach is decided before any person is known
-  (`Sanctum.Link`).
+  whoever's and in whichever athanor, while the door admits its person
+  (`Arca.Doors.admitted_people/0`): `{:ok, row}`, `{:ok, nil}` for none,
+  or `{:error, :database_error}`. An installation stands only while its
+  person is let in, so a person removed or blocked takes their apps' reach
+  with them. Only the platform system actor reads it: a tunnel peer's
+  reach is decided before any person is known (`Sanctum.Link`).
   """
   @spec standing_install(Prima.Actor.t(), binary()) ::
           {:ok, row() | nil} | {:error, :not_platform | :database_error | :instance_closed}
   # arca:unscoped-ok the device list's roster is server-wide: a tunnel peer's reach is decided before any person or athanor is known.
   def standing_install(%Prima.Actor{scope: :platform, system: true} = actor, <<_::256>> = key) do
     Arca.Repo.Errors.on_file(actor, "Arca.PairedClients.standing_install", fn ->
+      # The door's rule asked of the one install's person, not of everyone.
+      admitted =
+        from([person: u] in Arca.Doors.admitted_people(),
+          where: u.id == parent_as(:install).user_id,
+          select: 1
+        )
+
+      from(p in PairedClient, as: :install)
+      |> where(
+        [p],
+        p.source_kind == "install" and p.tunnel_key == ^key and p.standing == "active" and
+          exists(admitted)
+      )
+      |> limit(1)
+      |> Arca.Repo.one()
+      |> then(&{:ok, &1})
+    end)
+    |> Arca.Data.project()
+  end
+
+  def standing_install(%Prima.Actor{}, _key), do: {:error, :not_platform}
+
+  @doc """
+  The active install row the 32-byte link key `key` names, whoever's,
+  whether or not the door admits its person: `{:ok, row}`, `{:ok, nil}`
+  for none, or `{:error, :database_error}`. Read only to say why a peer
+  that does not stand (`standing_install/2`) is refused (`Sanctum.Link`),
+  by the platform system actor alone.
+  """
+  @spec install(Prima.Actor.t(), binary()) ::
+          {:ok, row() | nil} | {:error, :not_platform | :database_error | :instance_closed}
+  # arca:unscoped-ok the device list's roster is server-wide: a tunnel peer's refusal is said before any person or athanor is known.
+  def install(%Prima.Actor{scope: :platform, system: true} = actor, <<_::256>> = key) do
+    Arca.Repo.Errors.on_file(actor, "Arca.PairedClients.install", fn ->
       PairedClient
       |> where(
         [p],
@@ -386,7 +422,7 @@ defmodule Arca.PairedClients do
     |> Arca.Data.project()
   end
 
-  def standing_install(%Prima.Actor{}, _key), do: {:error, :not_platform}
+  def install(%Prima.Actor{}, _key), do: {:error, :not_platform}
 
   @doc """
   Every active install row on this server, whoever's and in whichever

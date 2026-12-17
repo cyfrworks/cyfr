@@ -860,10 +860,11 @@ defmodule Sanctum.Caller do
       end)
 
   @doc """
-  Whether the person `user_id` stands on this CYFR now, read from the
-  store and from no context: their row is `active`. A person with no row
-  or denied does not stand; a store that cannot answer is
-  `{:error, :unavailable}`, never a standing.
+  Whether the person `user_id` is in this CYFR now, read from the store
+  and from no context: they stand and the door admits them
+  (`Sanctum.Door.admit_person/2`). A person with no row, removed or
+  blocked is not; a store that cannot answer is `{:error, :unavailable}`,
+  never a standing.
 
   It is the one read of a person's standing beside a context of their
   own: `Sanctum.Shares` asks it of a share's recipient and its owner when
@@ -871,11 +872,10 @@ defmodule Sanctum.Caller do
   """
   @spec stands?(Prima.Instance.t(), String.t()) :: {:ok, boolean()} | {:error, :unavailable}
   def stands?(instance, user_id) when is_binary(user_id) and user_id != "" do
-    case Sanctum.Tenancy.Users.get(instance, user_id) do
-      {:ok, %{status: "active"}} -> {:ok, true}
-      {:ok, _not_active} -> {:ok, false}
-      {:error, :not_found} -> {:ok, false}
-      {:error, _unanswered} -> {:error, :unavailable}
+    case Sanctum.Door.admit_person(instance, %{id: user_id}) do
+      {:ok, :allowed} -> {:ok, true}
+      {:error, :unavailable} -> {:error, :unavailable}
+      {:error, _refused} -> {:ok, false}
     end
   end
 

@@ -616,7 +616,6 @@ defmodule Cyfr.Providers.AttentionTest do
 
     test "an operator's announcement is never an item", %{actor: actor} do
       for {kind, payload} <- [
-            allowlist_request: %{email: "someone@example.com"},
             allowlist_changed: %{},
             passkey_recovered: %{name: "someone"}
           ] do

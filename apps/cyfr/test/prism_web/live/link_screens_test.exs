@@ -78,10 +78,13 @@ defmodule PrismWeb.LinkScreensTest do
                "Send this to @ada"
 
       terms = view |> element(~s([data-test="invitation-terms"])) |> render() |> words()
-      assert terms =~ ~r/^It works once, until .+, and only for @ada\. /
+      assert terms =~ ~r/^It works once, until .+, and only for @ada\.$/
 
-      assert terms =~
+      assert view |> element(~s([data-test="invitation-how"])) |> render() |> words() ==
                "In the CYFR app, under Connect to CYFR Server, scan this code or paste the link."
+
+      # With no browser address there is one way, and no choice.
+      refute has_element?(view, ~s([data-test="invitation-ways"]))
 
       link = view |> element(~s([data-test="invitation-link"])) |> render() |> text()
       assert String.starts_with?(link, @link <> "/invite#")
@@ -102,11 +105,73 @@ defmodule PrismWeb.LinkScreensTest do
 
       assert copy =~ "phx:clipboard" and copy =~ link
 
-      assert view |> element(~s(td [data-test="invitation-name"])) |> render() |> words() ==
+      assert view |> element(~s(#invited [data-test="invitation-name"])) |> render() |> words() ==
                "@ada"
 
       code = link |> String.split("#") |> List.last()
       assert %{tunnel_key: nil, thread_id: nil, name: "ada"} = invitation_of(code)
+    end
+
+    test "with a browser address beside the link, the box offers the CYFR app's and a " <>
+           "browser's, the app's first, each its own link, code and buttons, one code",
+         %{conn: conn} do
+      link!(@link)
+      Cyfr.Test.SanctumValues.browser!({:tailnet, "https://cyfr.tail1234.ts.net"})
+      ops = test_user()
+      {:ok, _} = Sanctum.TestContext.ensure_platform(ops.user_id)
+
+      {view, _html} = conn |> log_in_user(ops) |> mount_athanor("/settings/people")
+      view |> form("#invitation-form", %{"name" => ""}) |> render_submit()
+
+      assert [{"app", "true", "For the CYFR app"}, {"browser", "false", "For a browser or phone"}] =
+               view
+               |> element(~s([data-test="invitation-ways"][role="radiogroup"]))
+               |> render()
+               |> LazyHTML.from_fragment()
+               |> LazyHTML.query(~s([role="radio"]))
+               |> Enum.map(fn radio ->
+                 {hd(LazyHTML.attribute(radio, "data-way")),
+                  hd(LazyHTML.attribute(radio, "aria-checked")), words(LazyHTML.text(radio))}
+               end)
+
+      app = view |> element(~s([data-test="invitation-link"])) |> render() |> text()
+      browser = view |> element(~s([data-test="invitation-browser-link"])) |> render() |> text()
+      assert String.starts_with?(app, @link <> "/invite#")
+      assert String.starts_with?(browser, "https://cyfr.tail1234.ts.net/invite#")
+      assert List.last(String.split(app, "#")) == List.last(String.split(browser, "#"))
+
+      # The app's panel shows; the browser's is hidden until chosen, and
+      # holds its own code, sentence and buttons.
+      refute has_element?(view, ~s([data-qr-panel][data-way="app"].hidden))
+      assert has_element?(view, ~s([data-qr-panel][data-way="browser"].hidden))
+      assert has_element?(view, ~s([data-test="invitation-browser-qr"] svg))
+
+      assert view |> element(~s([data-test="invitation-browser-how"])) |> render() |> words() ==
+               "It opens in a browser: scan this code with a phone's camera, or send the link."
+
+      [copy] =
+        view
+        |> element(~s([data-test="invitation-browser-copy"]))
+        |> render()
+        |> LazyHTML.from_fragment()
+        |> LazyHTML.attribute("phx-click")
+
+      assert copy =~ browser
+      assert has_element?(view, ~s([data-test="invitation-browser-save-qr"]), "Save QR code")
+
+      # Choosing shows that one's panel and checks its radio, the other's hidden.
+      [choose] =
+        view
+        |> element(~s([data-test="invitation-way"][data-way="browser"]))
+        |> render()
+        |> LazyHTML.from_fragment()
+        |> LazyHTML.attribute("phx-click")
+
+      [show] = Regex.run(~r/\["show",\{[^}]*\}/, choose)
+      assert show =~ ~r/"to":"#invitation-new-[^"]+-browser"/
+      # Its panel keeps its layout, the code beside its text: a flex row.
+      assert show =~ ~s("display":"flex")
+      assert choose =~ ~r/\["hide",\{"to":"#invitation-new-[^"]+-app"/
     end
 
     test "Settings tells the inviter when nobody has the @name yet", %{conn: conn} do
@@ -374,6 +439,9 @@ defmodule PrismWeb.LinkScreensTest do
     setup %{conn: conn} do
       Sanctum.Test.Newcomers.directory!()
       user = test_user()
+      # Admitted by the door, as every person an admission makes is: an
+      # installation stands only while the door admits its person.
+      Sanctum.Test.People.admit!(user.user_id)
       conn = log_in_user(conn, user)
       athanor = seated_athanor()
       authenticator = Sanctum.TestContext.passkey!(user.user_id)

@@ -1445,7 +1445,7 @@ defmodule PrismWeb.LoginLiveTest do
        %{conn: conn, dir: dir} do
     %{user: first} = first!(dir)
 
-    {:ok, wildcard} =
+    {:ok, _wildcard} =
       Sanctum.Door.Store.allow(Arca.Test.SuiteBoot.instance(), "wildcard", "*", first.id)
 
     denied = dir.dir |> DirectoryServer.account!(dir.url) |> passkey!(dir)
@@ -1467,7 +1467,7 @@ defmodule PrismWeb.LoginLiveTest do
       )
 
     {:ok, _denied} = Sanctum.Tenancy.Users.deny(Arca.Test.SuiteBoot.instance(), person)
-    {:ok, _} = Sanctum.Door.Store.remove(Arca.Test.SuiteBoot.instance(), wildcard.id, "allow")
+    {:ok, _} = Sanctum.Door.Store.switch_off(Arca.Test.SuiteBoot.instance(), first.id)
     newcomer = dir.dir |> DirectoryServer.account!(dir.url) |> passkey!(dir)
 
     said_to_denied = refusal_at_login(conn, denied)

@@ -5,9 +5,10 @@ defmodule Arca.Schemas.SharedThreadMember do
   @moduledoc """
   Ecto schema for the `thread_members` table (backs
   `Arca.SharedThreadMembers`): a person's seat in a shared thread or a
-  pair (`active`, naming `user_id`), or an invitation waiting for a person
-  identifier (`invited`, naming `person_identifier`) that becomes their
-  seat at their sign-in. A seat's `read_seq` is the person's read mark:
+  pair (`active`, naming `user_id`). An `invited` row, naming a
+  `person_identifier`, is one an older add wrote: nothing writes one now,
+  and an opening removes those left
+  (`Arca.SharedThreadMembers.retire_invited/1`). A seat's `read_seq` is the person's read mark:
   the `seq` (`Arca.Schemas.Message`) of the thread's newest message they
   have had open, 0 before any.
 
@@ -28,7 +29,7 @@ defmodule Arca.Schemas.SharedThreadMember do
 
   @statuses ~w(active invited)
 
-  @doc "A row's statuses: a seat, or an invitation."
+  @doc "A row's statuses: a seat, or an older add's invited row."
   @spec statuses() :: [String.t()]
   def statuses, do: @statuses
 

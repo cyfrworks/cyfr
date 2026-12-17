@@ -18,7 +18,9 @@ defmodule PrismWeb.SharedThreadLive do
   removes someone else (once the person says yes on the panel's layer to
   the owner's sentence, `shared_thread.remove`'s words, as the
   pane beside it asks: `{:prompt, pid, prompt}` to the view that renders
-  it), withdraws an invitation, makes an invitation link to
+  it). Adding an @name not on this CYFR shows that chat's invitation link
+  for the name, to send them (`shared_thread.add`'s `issued`). A person
+  makes an invitation link to
   this CYFR naming the thread (`invitation.create`), for the @name typed
   or for anyone, shown once with its QR code, as Settings shows one
   (`PrismWeb.SettingsLive.InvitationLinks.made_link/1`); a name refused
@@ -133,7 +135,21 @@ defmodule PrismWeb.SharedThreadLive do
 
     socket = if connected?(socket), do: socket |> load_thread() |> load_messages(), else: socket
 
-    {:ok, socket, layout: false}
+    {:ok, invited(socket, session["invited"]), layout: false}
+  end
+
+  # The invitation a new group made for a name not on this CYFR, handed by
+  # the panel that made the group (`PrismWeb.AquaPanelLive`): shown as
+  # this chat's own add shows its.
+  defp invited(socket, %{name: name} = made) when is_binary(name),
+    do: invite_shown(socket, name, made)
+
+  defp invited(socket, _none), do: socket
+
+  defp invite_shown(socket, name, made) do
+    socket
+    |> assign(:invite_made, made)
+    |> put_flash(:info, "@#{name} is not on this CYFR yet: send them this link.")
   end
 
   # ============================================================================
@@ -234,17 +250,6 @@ defmodule PrismWeb.SharedThreadLive do
   def handle_event("remove", %{"user-id" => user_id}, socket) do
     tool(socket, "shared_thread.remove", %{"user_id" => user_id}, fn socket, removed ->
       socket |> load_people() |> put_flash(:info, "#{answered(removed, :person)} was removed.")
-    end)
-  end
-
-  def handle_event("withdraw", %{"identifier" => identifier}, socket) do
-    tool(socket, "shared_thread.withdraw", %{"identifier" => identifier}, fn socket, _gone ->
-      socket
-      |> load_people()
-      |> put_flash(
-        :info,
-        "Invitation withdrawn. Whoever runs this CYFR still decides whether they may sign in."
-      )
     end)
   end
 
@@ -468,9 +473,8 @@ defmodule PrismWeb.SharedThreadLive do
     case call(socket, "shared_thread.people", %{}) do
       {:ok, %{people: people}} ->
         names =
-          Enum.reduce(people, socket.assigns.names, fn
-            %{user_id: id, name: name}, names -> Map.put(names, id, name)
-            _invited, names -> names
+          Enum.reduce(people, socket.assigns.names, fn %{user_id: id, name: name}, names ->
+            Map.put(names, id, name)
           end)
 
         socket |> assign(:people, people) |> assign(:names, names)
@@ -592,18 +596,18 @@ defmodule PrismWeb.SharedThreadLive do
     )
   end
 
+  # Someone not on this CYFR gets this chat's invitation: its link is
+  # shown, to send them, and their seat is taken as they use it.
+  defp added(socket, {name, {:ok, %{state: "invited", issued: issued}}}),
+    do: invite_shown(socket, name, InvitationLinks.made(issued))
+
   # The panel that holds the chat hears who was added (`{:person_added,
   # thread, name}`), and drops its refusal of them.
   defp added(socket, {name, {:ok, _added}}) do
     if pid = socket.parent_pid,
       do: send(pid, {:person_added, socket.assigns.thread_id, name})
 
-    socket
-    |> load_people()
-    |> put_flash(
-      :info,
-      "Added. If they have never signed in here, their seat waits for their first sign-in."
-    )
+    socket |> load_people() |> put_flash(:info, "Added.")
   end
 
   defp added(socket, {_name, {:error, reason}}),
@@ -990,32 +994,18 @@ defmodule PrismWeb.SharedThreadLive do
             :for={person <- @people}
             class="flex items-center gap-1 rounded bg-gray-800/70 px-2 py-0.5 text-xs text-gray-300"
           >
-            <%= if person.status == "invited" do %>
-              <span class="truncate max-w-[14rem]">{person[:name] || person.identifier}</span>
-              <span class="text-gray-500">not on this CYFR yet, invited</span>
-              <button
-                :if={not pair?(@thread)}
-                type="button"
-                phx-click="withdraw"
-                phx-value-identifier={person.identifier}
-                class="text-gray-500 hover:text-red-300"
-              >
-                Withdraw
-              </button>
-            <% else %>
-              <span class="truncate max-w-[14rem]">
-                {if person.user_id == @context.user_id, do: "You", else: person.name}
-              </span>
-              <button
-                :if={not pair?(@thread) and person.user_id != @context.user_id}
-                type="button"
-                phx-click="ask_remove"
-                phx-value-user-id={person.user_id}
-                class="text-gray-500 hover:text-red-300"
-              >
-                Remove
-              </button>
-            <% end %>
+            <span class="truncate max-w-[14rem]">
+              {if person.user_id == @context.user_id, do: "You", else: person.name}
+            </span>
+            <button
+              :if={not pair?(@thread) and person.user_id != @context.user_id}
+              type="button"
+              phx-click="ask_remove"
+              phx-value-user-id={person.user_id}
+              class="text-gray-500 hover:text-red-300"
+            >
+              Remove
+            </button>
           </li>
         </ul>
 

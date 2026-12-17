@@ -66,8 +66,8 @@ defmodule Sanctum.DeviceCerts do
   other), its not-before with the
   clock tolerance (`clock_skew_seconds`) and its expiry strictly on this
   CYFR's clock (`Prima.DeviceCert.verify/3`); the client is read again,
-  and then the person's standing: not denied, the athanor open and
-  theirs. Nothing is cached: the next request reads it all again.
+  and then the person's standing: in this CYFR, standing and admitted by
+  the door (`Sanctum.Door.admit_person/2`), the athanor open and theirs. Nothing is cached: the next request reads it all again.
 
   This module verifies and builds no context: once a proof or a request
   verifies, the client's context is established by
@@ -796,7 +796,8 @@ defmodule Sanctum.DeviceCerts do
 
   @doc """
   The standing of the person `user_id` in the athanor `athanor_id`, read
-  now (`t:standing/0`): the person not denied, the athanor open and
+  now (`t:standing/0`): the person in this CYFR, standing and admitted
+  by the door (`Sanctum.Door.admit_person/2`), the athanor open and
   theirs (its `owner_user_id`), as an issuance holds a focus to
   (`Sanctum.Issuance`). Their mark is reported as the capability flag
   (`platform_admin`) and stands for nothing in the athanor.
@@ -806,7 +807,7 @@ defmodule Sanctum.DeviceCerts do
           {:ok, standing()} | {:error, :not_standing | :unavailable}
   def standing(instance, user_id, athanor_id) when is_binary(user_id) and is_binary(athanor_id) do
     with {:ok, user} <- row(Sanctum.Tenancy.Users.get(instance, user_id)),
-         :ok <- active(user),
+         :ok <- here(instance, user),
          {:ok, athanor} <- row(Sanctum.Tenancy.Athanors.get(instance, athanor_id)),
          :ok <- active(athanor),
          :ok <- owned(athanor, user_id) do
@@ -822,6 +823,16 @@ defmodule Sanctum.DeviceCerts do
   defp row({:ok, row}), do: {:ok, row}
   defp row({:error, :not_found}), do: {:error, :not_standing}
   defp row({:error, _unanswered}), do: {:error, :unavailable}
+
+  # The person is in this CYFR: they stand and the door admits them, the
+  # one question every standing asks (`Sanctum.Door.admit_person/2`).
+  defp here(instance, user) do
+    case Sanctum.Door.admit_person(instance, user) do
+      {:ok, :allowed} -> :ok
+      {:error, :unavailable} -> {:error, :unavailable}
+      {:error, _refused} -> {:error, :not_standing}
+    end
+  end
 
   defp active(%{status: "active"}), do: :ok
   defp active(_row), do: {:error, :not_standing}

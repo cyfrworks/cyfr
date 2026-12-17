@@ -246,6 +246,32 @@ defmodule Sanctum.Link do
 
   def installed(_instance, _entry, _peer), do: nil
 
+  @doc """
+  Why the peer `peer`, which does not stand, is refused a connect or a
+  sign-in, as its person reads it: the door's own answer,
+  `{:not_invited, name}`, when its key names an installation whose person
+  the door no longer admits (`Sanctum.Door.admit_person/2`), removed or
+  blocked, by their name here or none; else `:link_refused`, an
+  installation not on the device list.
+  """
+  @spec refusal(Prima.Instance.t(), ClientIp.peer() | nil) ::
+          {:not_invited, String.t() | nil} | :link_refused
+  def refusal(instance, peer) do
+    with true <- ClientIp.peer?(peer),
+         {:ok, %{user_id: user_id}} <-
+           Arca.PairedClients.install(
+             Prima.Actor.system(instance),
+             Base.decode16!(peer, case: :lower)
+           ),
+         {:ok, user} <- Sanctum.Tenancy.Users.get(instance, user_id),
+         {:error, refused} when refused in [:denied, :not_allowed] <-
+           Sanctum.Door.admit_person(instance, user) do
+      {:not_invited, user[:namespace]}
+    else
+      _listed_or_unread -> :link_refused
+    end
+  end
+
   # A reach read from the store, a standing one memoized for what the
   # session memo is bound to (the module doc). A store that does not
   # answer refuses.
@@ -493,15 +519,17 @@ defmodule Sanctum.Link do
 
   @doc """
   A standing change of the peers `peers` committed: the memo is dropped,
-  each that is refused now is ended (`drop/2`), and each that stands now
-  gives back its place among the keys joining.
+  each that the store answers is refused now is ended (`drop/2`), and each
+  that stands now gives back its place among the keys joining. A peer the
+  store did not answer for stays as it is until the next report reads it:
+  a slow store throws nobody out.
   """
   @spec changed(Prima.Instance.t(), [ClientIp.peer()]) :: :ok
   def changed(instance, peers) when is_list(peers) do
     :ets.match_delete(@memo, {{instance.id, :reach, :_}, :_})
 
     reaches =
-      for peer <- Enum.uniq(peers), ClientIp.peer?(peer), do: {peer, reach(instance, peer)}
+      for peer <- Enum.uniq(peers), ClientIp.peer?(peer), do: {peer, answered(instance, peer)}
 
     for {peer, :refused} <- reaches, do: drop(instance, peer)
 
@@ -536,7 +564,8 @@ defmodule Sanctum.Link do
   the channel's own process: every one that is refused is dropped, and
   every one joining longer than its stay (the module doc's Joining's
   bounds). A provisional peer, served the setup surface while no person
-  is set up, is kept. The report replaces the channel's one before it, kept with its
+  is set up, is kept, and so is one the store did not answer for, until
+  a report reads it. The report replaces the channel's one before it, kept with its
   link in its registration (`channel_open/2`) for `changed_all/1` and
   `path/2`, so it ends with the channel.
   """
@@ -545,7 +574,7 @@ defmodule Sanctum.Link do
     paths = Map.filter(paths, fn {peer, path} -> ClientIp.peer?(peer) and path in @paths end)
 
     keep_report(instance, paths)
-    reaches = for {peer, _path} <- paths, do: {peer, reach(instance, peer)}
+    reaches = for {peer, _path} <- paths, do: {peer, answered(instance, peer)}
     for {peer, :refused} <- reaches, do: drop(instance, peer)
 
     joining = for {peer, :joining} <- reaches, do: peer
@@ -591,6 +620,15 @@ defmodule Sanctum.Link do
     case newest_channel(instance) do
       {_opened, _text, {_number, paths}} -> if paths[peer] != "away", do: paths[peer]
       nil -> nil
+    end
+  end
+
+  # The reach of a peer read from the store for a change to act on:
+  # `:unread` when the store does not answer, which ends nothing.
+  defp answered(instance, peer) do
+    case read(instance, peer) do
+      {:ok, reach} -> reach
+      :error -> :unread
     end
   end
 

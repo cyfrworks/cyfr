@@ -491,6 +491,17 @@ defmodule Sanctum.CredentialRetirementLockTest do
 
     Arca.Repo.delete_all(where(Arca.Schemas.Session, [s], s.user_id in ^user_ids))
     Arca.Repo.delete_all(where(Arca.Schemas.ApiKey, [k], k.created_by in ^user_ids))
+
+    held =
+      Arca.Repo.all(
+        from(p in Arca.Schemas.PersonIdentity,
+          where: p.user_id in ^user_ids,
+          select: p.identifier
+        )
+      )
+
+    # The allow each admission wrote of its person's account.
+    Arca.Repo.delete_all(where(Arca.Schemas.ServerAllowlistEntry, [e], e.value in ^held))
     Arca.Repo.delete_all(where(Arca.Schemas.PersonIdentity, [p], p.user_id in ^user_ids))
     Arca.Repo.delete_all(where(Arca.Schemas.User, [u], u.id in ^user_ids))
     Arca.Repo.delete_all(where(Arca.Schemas.Athanor, [a], a.id in ^athanor_ids))

@@ -613,18 +613,21 @@ defmodule Sanctum.Test.DirectoryServer do
 
   @doc """
   Make the person `user_id` this home's member by `account`: their
-  identity row names its identifier, its directory and its head, and the
-  head is cached. Any identity row they held is replaced. Needs the seam
-  (`seam!/1`).
+  identity row names its identifier, its directory and its head, the head
+  is cached, and the door admits that identifier, as an admission leaves
+  it, unless a deny of it stands. Any identity row they held is replaced.
+  Needs the seam (`seam!/1`).
   """
   @spec account_person!(String.t(), map()) :: :ok
   def account_person!(user_id, account) do
     import Ecto.Query, only: [from: 2]
 
+    instance = Arca.Test.SuiteBoot.instance()
+    Sanctum.TestContext.held_out!(user_id)
     Arca.Repo.delete_all(from(p in Arca.Schemas.PersonIdentity, where: p.user_id == ^user_id))
 
     {:ok, _row} =
-      Arca.PersonIdentities.create(Prima.Actor.system(Arca.Test.SuiteBoot.instance()), %{
+      Arca.PersonIdentities.create(Prima.Actor.system(instance), %{
         user_id: user_id,
         identifier: account.identifier,
         directory_url: account.url,
@@ -632,7 +635,16 @@ defmodule Sanctum.Test.DirectoryServer do
       })
 
     _head = cached!(account)
-    :ok
+
+    case Sanctum.Door.Store.allow_unless_denied(
+           instance,
+           "identifier",
+           account.identifier,
+           user_id
+         ) do
+      {:ok, _entry} -> :ok
+      {:error, :denied} -> :ok
+    end
   end
 
   @doc """

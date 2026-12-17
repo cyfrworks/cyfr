@@ -92,57 +92,56 @@ defmodule PrismWeb.SettingsLiveTest do
     end
   end
 
-  test "the door section is shown to a platform admin and to nobody else", %{conn: conn} do
+  test "the people and the switch are shown to a platform admin and to nobody else; the " <>
+         "switch asks first, lets anyone in, and off keeps everyone here",
+       %{conn: conn} do
     person = test_user()
     {view, html} = conn |> log_in_user(person) |> mount_athanor("/settings/people")
-    refute html =~ "Server allowlist"
-    refute has_element?(view, "button[phx-click=door_allow]")
+    refute html =~ "Anyone with this CYFR"
+    refute has_element?(view, ~s([data-test="door-switch-toggle"]))
 
     ops = test_user()
     {:ok, _} = Sanctum.TestContext.ensure_platform(ops.user_id)
+    Sanctum.Test.People.admit!(ops.user_id)
 
-    {admin_view, admin_html} =
+    {admin_view, _html} =
       build_conn() |> log_in_user(ops) |> mount_athanor("/settings/people")
 
-    assert admin_html =~ "Server allowlist"
+    for section <- ~w(invite-cyfr invited people-here door-switch) do
+      assert has_element?(admin_view, "##{section}"), section
+    end
 
-    # Every person here is an account's, admitted by an allow, `*` or an
-    # invitation: none is made here or holds keys at another CYFR.
-    door = admin_view |> element("#allowlist > p") |> render()
-    assert door =~ "An account signs in when"
-    refute door =~ "made here"
-    refute door =~ "another CYFR"
-    PrismWeb.Vocabulary.refute_vocabulary(door)
+    # Nobody asks at the door: there is no allowlist, request or allow by
+    # name to read.
+    page = render(admin_view)
+    refute page =~ "Server allowlist"
+    refute page =~ "door_resolve"
+    refute has_element?(admin_view, "button[phx-click=door_allow]")
+    PrismWeb.Vocabulary.refute_vocabulary(admin_view |> element("#door-switch") |> render())
 
-    identifier = "per_" <> Prima.Digest.sha256_hex("letin-#{System.unique_integer([:positive])}")
+    assert admin_view |> element(~s([data-test="door-switch-words"])) |> render() =~
+             "Off: only people you invite."
 
-    # The entry typed is what the Allow button carries; the click adds
-    # nothing of its own.
-    admin_view
-    |> element(~s(form[phx-change="door_form_changed"]))
-    |> render_change(%{"value" => identifier})
+    instance = Arca.Test.SuiteBoot.instance()
+    stranger = "per_" <> Prima.Digest.sha256_hex("letin-#{System.unique_integer([:positive])}")
+    assert {:error, :not_allowed} = Sanctum.Door.admit_identifier(instance, stranger)
 
-    assert has_element?(
-             admin_view,
-             ~s(button[phx-click="door_allow"][phx-value-door="#{identifier}"])
-           )
+    # On asks first, in words that say what it lets in.
+    admin_view |> element(~s([data-test="door-switch-toggle"])) |> render_click()
+    assert render(admin_view) =~ "Let anyone with this CYFR&#39;s link join?"
+    assert answer_ask(admin_view) =~ "Anyone with this CYFR&#39;s link can join now."
+    assert {:ok, :allowed} = Sanctum.Door.admit_identifier(instance, stranger)
 
-    assert has_element?(
-             admin_view,
-             ~s(button[phx-click="door_deny"][phx-value-door="#{identifier}"])
-           )
+    assert admin_view |> element(~s([data-test="door-switch-toggle"])) |> render() =~
+             ~s(aria-checked="true")
 
-    assert {:error, :not_allowed} =
-             Sanctum.Door.admit_identifier(Arca.Test.SuiteBoot.instance(), identifier)
-
-    admin_view
-    |> element("button[phx-click=door_allow]")
-    |> render_click()
-
-    assert answer_ask(admin_view) =~ identifier
-
-    assert {:ok, :allowed} =
-             Sanctum.Door.admit_identifier(Arca.Test.SuiteBoot.instance(), identifier)
+    # Off asks too, and everyone here stays.
+    here = Sanctum.Door.Store.here(instance)
+    admin_view |> element(~s([data-test="door-switch-toggle"])) |> render_click()
+    assert render(admin_view) =~ "Only people you invite?"
+    assert answer_ask(admin_view) =~ "everyone here stays"
+    assert {:error, :not_allowed} = Sanctum.Door.admit_identifier(instance, stranger)
+    assert Sanctum.Door.Store.here(instance) |> elem(1) |> length() == here |> elem(1) |> length()
   end
 
   # What the page asks before `operation` acts on `named`: the owner's
@@ -159,7 +158,7 @@ defmodule PrismWeb.SettingsLiveTest do
     defp text(html), do: html |> LazyHTML.from_fragment() |> LazyHTML.text() |> String.trim()
     defp words(html), do: html |> text() |> String.replace(~r/\s+/, " ")
 
-    test "the administrator makes a link for a name, shown once, lists every link by whom it is for and place, and revokes one",
+    test "the administrator makes a link for a name, shown once, lists every link not used yet by whom it is for, whose and place, and cancels one",
          %{conn: conn} do
       ops = test_user()
       {:ok, _} = Sanctum.TestContext.ensure_platform(ops.user_id)
@@ -181,7 +180,15 @@ defmodule PrismWeb.SettingsLiveTest do
 
       assert has_element?(view, ~s([data-test="invite-cyfr"] [data-test="invitation-create"]))
       refute has_element?(view, ~s([data-test="invitation-new"]))
-      assert has_element?(view, ~s(#invite-cyfr tr), ~r/Settings thread\s*pending/)
+
+      assert has_element?(
+               view,
+               ~s(#invited [data-test="invited-row"]),
+               ~r/Anyone with the link\s*By you · into Settings thread/
+             )
+
+      # Until which day, the reader's own; the hour is the new link's card's.
+      assert has_element?(view, ~s(#invited time[data-local="day"]))
 
       assert has_element?(
                view,
@@ -213,16 +220,16 @@ defmodule PrismWeb.SettingsLiveTest do
 
       # It stands under the button that made it, before the list, and is
       # brought into the view as it is drawn.
-      section = view |> element("#invite-cyfr") |> render()
+      page = render(view)
 
       assert [created, made, listed] =
                for(
                  mark <- [
                    ~s(data-test="invitation-create"),
                    ~s(data-test="invitation-new"),
-                   "<table"
+                   ~s(id="invited")
                  ],
-                 do: section |> :binary.match(mark) |> elem(0)
+                 do: page |> :binary.match(mark) |> elem(0)
                )
 
       assert created < made and made < listed
@@ -234,11 +241,11 @@ defmodule PrismWeb.SettingsLiveTest do
 
       # Its expiry is the browser's to show, in the person's own zone; UTC
       # is only the element's text until the page's script runs.
-      [expires] = view |> element("#invite-cyfr table") |> render() |> times() |> Enum.take(1)
+      [expires] = view |> element("#invited") |> render() |> times() |> Enum.take(1)
       assert {:ok, _at, 0} = DateTime.from_iso8601(expires)
 
       refute view
-             |> element("#invite-cyfr table")
+             |> element("#invited")
              |> render()
              |> String.replace(~r{<time [^>]*data-local.*?</time>}s, "") =~ "UTC"
 
@@ -259,9 +266,10 @@ defmodule PrismWeb.SettingsLiveTest do
 
       refute Map.has_key?(shown, :thread)
 
-      assert has_element?(view, ~s(#invite-cyfr tr), ~r/uj-wren\s*this CYFR\s*pending/)
-      revoke = ~s(#invite-cyfr [data-test="invitation-revoke"][phx-value-id="#{id}"])
+      assert has_element?(view, ~s(#invited [data-test="invited-row"]), ~r/@uj-wren\s*By you/)
+      revoke = ~s(#invited [data-test="invitation-revoke"][phx-value-id="#{id}"])
       assert has_element?(view, revoke)
+      assert view |> element(revoke) |> render() |> text() == "Cancel"
 
       # Shown once: the page read again lists the link and no longer shows it.
       {again, html} = build_conn() |> log_in_user(ops) |> mount_athanor("/settings/people")
@@ -274,7 +282,7 @@ defmodule PrismWeb.SettingsLiveTest do
       # The owner's answer is what the page says of it.
       assert answer_ask(again) =~ "The invitation for uj-wren is revoked: its link admits no one."
 
-      assert has_element?(again, ~s(#invite-cyfr tr), ~r/uj-wren\s*this CYFR\s*revoked/)
+      refute has_element?(again, ~s(#invited [data-test="invited-row"]), "@uj-wren")
       refute has_element?(again, revoke)
       assert %DateTime{} = Arca.Repo.get!(Arca.Schemas.Invitation, id).revoked_at
 
@@ -317,7 +325,7 @@ defmodule PrismWeb.SettingsLiveTest do
       assert ask_card(view) == revoke_ask("uj-rook")
       answer_ask(view)
 
-      assert has_element?(view, ~s(#invite-cyfr tr), ~r/uj-rook\s*this CYFR\s*revoked/)
+      refute has_element?(view, ~s(#invited [data-test="invited-row"]), "@uj-rook")
       refute has_element?(view, ~s([data-test="invitation-new"]))
       refute has_element?(view, ~s([data-test="invitation-copy"]))
     end
@@ -385,22 +393,55 @@ defmodule PrismWeb.SettingsLiveTest do
     ops = test_user()
     {:ok, _} = Sanctum.TestContext.ensure_platform(ops.user_id)
     mira = test_user()
+    for user <- [ops, mira], do: Sanctum.Test.People.admit!(user.user_id)
     {:ok, mira_row} = Sanctum.Tenancy.Users.get(Arca.Test.SuiteBoot.instance(), mira.user_id)
 
     {view, _html} = conn |> log_in_user(mira) |> mount_athanor("/settings/people")
-    refute has_element?(view, "#allowlist")
+    refute has_element?(view, "#people-here")
 
     {view, _html} = build_conn() |> log_in_user(ops) |> mount_athanor("/settings/people")
 
     admins =
-      view |> render() |> LazyHTML.from_fragment() |> LazyHTML.query(~s([data-test="admin"]))
+      view
+      |> render()
+      |> LazyHTML.from_fragment()
+      |> LazyHTML.query(~s([data-test="person-standing"]))
+      |> Enum.filter(&(LazyHTML.text(&1) =~ "Administrator"))
 
     assert Enum.count(admins) == 1
-    assert has_element?(view, ~s([data-test="admin"][data-id="#{ops.user_id}"]))
-    refute has_element?(view, ~s(button[phx-click="admin_clear"]))
 
-    # Marking asks the administrator to confirm, through the system layer.
-    view |> form("#admin-form", %{"person" => mira.user_id}) |> render_submit()
+    assert has_element?(
+             view,
+             ~s([data-test="person"][data-id="#{ops.user_id}"] [data-test="person-standing"]),
+             "Administrator · you"
+           )
+
+    # Nobody's menu is the reader's own.
+    refute has_element?(
+             view,
+             ~s([data-test="person"][data-id="#{ops.user_id}"] [data-test="person-menu"])
+           )
+
+    # A person's menu is a menu its button names, which takes the focus,
+    # walks by the arrows and shuts on Escape (the `Menu` hook).
+    row = ~s([data-test="person"][data-id="#{mira.user_id}"])
+    menu = "person-actions-" <> mira.user_id
+    view |> element(row <> ~s( [data-test="person-menu"])) |> render_click()
+
+    assert has_element?(
+             view,
+             row <> ~s( [data-test="person-menu"][aria-haspopup="menu"][aria-controls="#{menu}"])
+           )
+
+    assert has_element?(view, ~s(##{menu}[role="menu"][phx-hook="Menu"]))
+    assert has_element?(view, ~s(##{menu} [role="menuitem"][data-test="person-make-admin"]))
+    render_hook(view, "menu_shut", %{})
+    refute has_element?(view, "#" <> menu)
+
+    # Marking, from Mira's menu, asks the administrator to confirm, through
+    # the system layer.
+    view |> element(row <> ~s( [data-test="person-menu"])) |> render_click()
+    view |> element(row <> ~s( [data-test="person-make-admin"])) |> render_click()
 
     assert [%{operation: "door.mark_admin"}] =
              Arca.Repo.all(
@@ -414,18 +455,17 @@ defmodule PrismWeb.SettingsLiveTest do
         ops.user_id
       )
 
-    # Mira, now an administrator, sees the allowlist and changes it.
+    # Mira, now an administrator, sees the people and turns the switch on.
     {view, _html} = build_conn() |> log_in_user(mira) |> mount_athanor("/settings/people")
-    assert has_element?(view, "#allowlist")
-    assert has_element?(view, ~s([data-test="admin"][data-id="#{mira.user_id}"]))
+
+    assert has_element?(
+             view,
+             ~s([data-test="person"][data-id="#{mira.user_id}"] [data-test="person-standing"]),
+             "Administrator · you"
+           )
 
     identifier = "per_" <> Prima.Digest.sha256_hex("second-admin-#{mira.user_id}")
-
-    view
-    |> element(~s(form[phx-change="door_form_changed"]))
-    |> render_change(%{"value" => identifier})
-
-    view |> element("button[phx-click=door_allow]") |> render_click()
+    view |> element(~s([data-test="door-switch-toggle"])) |> render_click()
     answer_ask(view)
 
     assert {:ok, :allowed} =
@@ -478,9 +518,11 @@ defmodule PrismWeb.SettingsLiveTest do
        %{conn: conn} do
     ops = test_user()
     {:ok, _} = Sanctum.TestContext.ensure_platform(ops.user_id)
-
-    {:ok, wildcard} =
-      Sanctum.Door.Store.allow(Arca.Test.SuiteBoot.instance(), "wildcard", "*", ops.user_id)
+    mira = test_user()
+    record_namespace!(mira)
+    instance = Arca.Test.SuiteBoot.instance()
+    {:ok, identifier} = Sanctum.Tenancy.Users.identifier(instance, mira.user_id)
+    {:ok, own} = Sanctum.Door.Store.allow(instance, "identifier", identifier, ops.user_id)
 
     conn = log_in_user(conn, ops)
     {preferences, _html} = mount_athanor(conn, "/settings/preferences")
@@ -505,12 +547,13 @@ defmodule PrismWeb.SettingsLiveTest do
     assert has_element?(platform, ~s([data-test="setting-doc"]), doc)
 
     {view, _html} = mount_athanor(conn, "/settings/people")
-    remove = ~s([data-test="door-remove"][phx-value-id="#{wildcard.id}"])
-    view |> element(remove) |> render_click()
+    row = ~s([data-test="person"][data-id="#{mira.user_id}"])
+    view |> element(row <> ~s( [data-test="person-menu"])) |> render_click()
+    view |> element(row <> ~s( [data-test="person-remove"])) |> render_click()
 
-    assert ask_card(view) == owner_ask("door.remove", "everyone", "Remove")
-
-    assert has_element?(view, remove)
+    assert ask_card(view) == owner_ask("door.remove", "@" <> mira.namespace, "Remove")
+    assert {:ok, %{id: still}} = Sanctum.Door.Store.get(instance, own.id)
+    assert still == own.id
 
     for html <- [
           preferences |> element("#mode-words") |> render(),
@@ -520,53 +563,46 @@ defmodule PrismWeb.SettingsLiveTest do
         do: PrismWeb.Vocabulary.refute_vocabulary(html)
   end
 
-  test "the allowlist offers no Remove on an administrator's own allow, which the door never removes",
+  test "People here offers an administrator no Remove or Block, and another person both, " <>
+         "Remove only while the switch is off",
        %{conn: conn} do
     instance = Arca.Test.SuiteBoot.instance()
     ops = test_user()
     {:ok, _} = Sanctum.TestContext.ensure_platform(ops.user_id)
-    {:ok, identifier} = Sanctum.Tenancy.Users.identifier(instance, ops.user_id)
-    {:ok, own} = Sanctum.Door.Store.allow(instance, "identifier", identifier, ops.user_id)
-    other = "per_" <> Prima.Digest.sha256_hex("other-#{System.unique_integer([:positive])}")
-    {:ok, theirs} = Sanctum.Door.Store.allow(instance, "identifier", other, ops.user_id)
+    second = test_user()
+    Sanctum.Test.People.admit!(second.user_id)
+    {:ok, second_row} = Sanctum.Tenancy.Users.get(instance, second.user_id)
+    {:ok, _} = Sanctum.Tenancy.Users.mark_platform_admin(instance, second_row, ops.user_id)
+    mira = test_user()
+    {:ok, identifier} = Sanctum.Tenancy.Users.identifier(instance, mira.user_id)
+    {:ok, _} = Sanctum.Door.Store.allow(instance, "identifier", identifier, ops.user_id)
 
     {view, _html} = conn |> log_in_user(ops) |> mount_athanor("/settings/people")
 
-    assert {:error, :platform_admin} = Sanctum.Door.Store.remove(instance, own.id, "allow")
-    assert has_element?(view, "#allowlist tr", identifier)
-    refute has_element?(view, ~s([data-test="door-remove"][phx-value-id="#{own.id}"]))
-    assert has_element?(view, ~s([data-test="door-remove"][phx-value-id="#{theirs.id}"]))
-  end
+    menu = fn user_id ->
+      row = ~s([data-test="person"][data-id="#{user_id}"])
+      view |> element(row <> ~s( [data-test="person-menu"])) |> render_click()
+      row
+    end
 
-  test "the allowlist puts each entry's name and Remove before the long entry, and a narrow " <>
-         "page stacks each row under its columns' labels",
-       %{conn: conn} do
-    ops = test_user()
-    {:ok, _} = Sanctum.TestContext.ensure_platform(ops.user_id)
+    admin = menu.(second.user_id)
+    assert has_element?(view, admin <> ~s( [data-test="person-clear-admin"]))
+    refute has_element?(view, admin <> ~s( [data-test="person-remove"]))
+    refute has_element?(view, admin <> ~s( [data-test="person-block"]))
 
-    {:ok, _} =
-      Sanctum.Door.Store.allow(Arca.Test.SuiteBoot.instance(), "wildcard", "*", ops.user_id)
+    row = menu.(mira.user_id)
+    assert has_element?(view, row <> ~s( [data-test="person-make-admin"]))
+    assert has_element?(view, row <> ~s( [data-test="person-remove"]))
+    assert has_element?(view, row <> ~s( [data-test="person-block"]))
 
-    {view, _html} = conn |> log_in_user(ops) |> mount_athanor("/settings/people")
-
-    headers =
-      view
-      |> render()
-      |> LazyHTML.from_fragment()
-      |> LazyHTML.query("#allowlist th")
-      |> Enum.map(&(&1 |> LazyHTML.text() |> String.trim()))
-
-    assert headers == ["Name", "Effect", "Actions", "Kind", "Note", "Entry"]
-
-    # The shared table stacks a row on a narrow page rather than leaving a
-    # column out (`PrismWeb.CoreComponents.table/1`): the long entry is
-    # shown there under its label, which the cell carries.
-    assert has_element?(
-             view,
-             ~s(#allowlist thead[class~="sr-only"][class~="@3xl:not-sr-only"])
-           )
-
-    assert has_element?(view, ~s(#allowlist td:last-child[data-label="Entry"][class~="block"]))
+    # While anyone may join, someone removed could come straight back:
+    # the menu offers Block, and says why there is no Remove.
+    {:ok, _} = Sanctum.Door.Store.allow(instance, "wildcard", "*", ops.user_id)
+    {view, _html} = build_conn() |> log_in_user(ops) |> mount_athanor("/settings/people")
+    view |> element(row <> ~s( [data-test="person-menu"])) |> render_click()
+    refute has_element?(view, row <> ~s( [data-test="person-remove"]))
+    assert has_element?(view, row <> ~s( [data-test="person-block"]))
+    assert has_element?(view, row <> ~s( [data-test="person-open-words"]), "block them instead")
   end
 
   test "the request card names the page where a failed request with no execution is read", %{
@@ -645,7 +681,7 @@ defmodule PrismWeb.SettingsLiveTest do
     {:ok, _} = Sanctum.TestContext.ensure_platform(ops.user_id)
     {view, html} = conn |> log_in_user(ops) |> mount_athanor("/settings/people")
 
-    assert html =~ "Server allowlist"
+    assert html =~ "People here"
 
     # No form makes a key: none names its kind or where it may go, and no
     # field takes a value.
@@ -657,170 +693,131 @@ defmodule PrismWeb.SettingsLiveTest do
     refute html =~ "attach-only"
   end
 
-  test "the allowlist allows and denies by name, asks before a deny of a name it found, shows each entry's name, and says why a name is refused",
+  test "the page names each person, each allow waiting and each block by their name, or by " <>
+         "their identifier while none is known",
        %{conn: conn} do
+    instance = Arca.Test.SuiteBoot.instance()
     ops = test_user()
     {:ok, _} = Sanctum.TestContext.ensure_platform(ops.user_id)
     n = System.unique_integer([:positive])
+    held = test_user()
+    record_namespace!(held)
+    Sanctum.Test.People.admit!(held.user_id)
+    blocked = test_user()
+    record_namespace!(blocked)
+    {:ok, _} = Sanctum.Door.Store.deny(instance, "person", blocked.user_id, ops.user_id)
+    named = "per_" <> Prima.Digest.sha256_hex("named-#{n}")
+    typed = "per_" <> Prima.Digest.sha256_hex("typed-#{n}")
+    {:ok, _} = Sanctum.Door.Store.allow(instance, "identifier", named, ops.user_id, label: "fay")
+    {:ok, _} = Sanctum.Door.Store.allow(instance, "identifier", typed, ops.user_id)
 
-    # A handle's answer is read at the directory it names: a scripted one.
-    tls = Sanctum.Test.DirectoryServer.tls()
-    Sanctum.Test.DirectoryServer.listen!()
-    Sanctum.Test.DirectoryServer.seam!(tls)
-    directory = Sanctum.Test.DirectoryServer.start!(tls)
-
-    [alice, bob] =
-      for _name <- 1..2,
-          do: Sanctum.Test.DirectoryServer.account!(directory.dir, directory.url).identifier
-
-    registry(nil, %{
-      "alice" => {:held, alice, directory.url},
-      "bob" => {:held, bob, directory.url},
-      "down" => :close
-    })
-
-    {view, html} = conn |> log_in_user(ops) |> mount_athanor("/settings/people")
+    {view, _html} = conn |> log_in_user(ops) |> mount_athanor("/settings/people")
 
     assert has_element?(
              view,
-             ~s(#door-entry-form input[name="value"][placeholder="@name, or * for everyone"])
+             ~s([data-test="person"][data-id="#{held.user_id}"]),
+             "@" <> held.namespace
            )
 
-    assert html =~ "Allow or deny someone by their name"
-    PrismWeb.Vocabulary.refute_vocabulary(view |> element("#allowlist") |> render())
+    refute has_element?(view, ~s([data-test="person"][data-id="#{blocked.user_id}"]))
+    assert has_element?(view, ~s([data-test="blocked-row"]), "@" <> blocked.namespace)
 
-    door_entry(view, "door_allow", "@alice")
-    assert ask_card(view) == owner_ask("door.allow", "@alice", "Allow")
-    answer_ask(view)
-    assert has_element?(view, "td", alice)
-    assert has_element?(view, ~s(td [data-test="door-entry-name"]), "@alice")
-    assert {:ok, :allowed} = Sanctum.Door.admit_identifier(Arca.Test.SuiteBoot.instance(), alice)
-
-    # A deny is asked to be confirmed once the door reads its value and its
-    # name is found, and done on the yes; a name no account holds is
-    # refused before anything is asked.
-    door_entry(view, "door_deny", "@nobody")
-
-    assert render(view) =~
-             "No one has that @name yet: check the spelling, or ask them to get one."
-
-    assert ask_card(view) == nil
-
-    # A value that could be no one's name is refused at once in the door's
-    # own words, with nothing asked.
-    door_entry(view, "door_deny", "bob@example.com")
-
-    assert render(view) =~
-             "That is neither a name nor a person&#39;s id: a name is lowercase letters, digits " <>
-               "and single hyphens"
-
-    assert ask_card(view) == nil
-
-    # A name is taken without its @, as every other box takes one.
-    door_entry(view, "door_deny", "bob")
-
-    assert ask_card(view) == owner_ask("door.deny", "bob", "Deny")
-
-    assert ask_card(view).sentence =~
-             "One-to-one talks with them, yours too, leave everyone's lists"
-
-    assert ask_card(view).sentence =~
-             "the files they offered that nobody has accepted yet are taken back"
-
-    assert {:error, :not_allowed} =
-             Sanctum.Door.admit_identifier(Arca.Test.SuiteBoot.instance(), bob)
-
-    answer_ask(view)
-    assert ask_card(view) == nil
-    assert has_element?(view, "td", bob)
-    assert has_element?(view, ~s(td [data-test="door-entry-name"]), "@bob")
-    assert {:error, :denied} = Sanctum.Door.admit_identifier(Arca.Test.SuiteBoot.instance(), bob)
-
-    door_entry(view, "door_allow", "@nobody")
-
-    assert render(view) =~
-             "No one has that @name yet: check the spelling, or ask them to get one."
-
-    ExUnit.CaptureLog.capture_log(fn ->
-      door_entry(view, "door_allow", "@down")
-      assert render(view) =~ "The registry could not be reached just now"
-    end)
-
-    assert [_, _] = elem({:ok, _} = Sanctum.Door.Store.list(Arca.Test.SuiteBoot.instance()), 1)
-
-    # An entry made by no name: a person here shows their name, `*`
-    # everyone, and an identifier nothing here names the identifier.
-    held = test_user()
-    record_namespace!(held)
-    typed = "per_" <> Prima.Digest.sha256_hex("typed-#{n}")
-
-    {:ok, _} =
-      Sanctum.Door.Store.deny(Arca.Test.SuiteBoot.instance(), "person", held.user_id, ops.user_id)
-
-    {:ok, _} =
-      Sanctum.Door.Store.allow(Arca.Test.SuiteBoot.instance(), "identifier", typed, ops.user_id)
-
-    {:ok, _} =
-      Sanctum.Door.Store.allow(Arca.Test.SuiteBoot.instance(), "wildcard", "*", ops.user_id)
-
-    {view, _html} = build_conn() |> log_in_user(ops) |> mount_athanor("/settings/people")
-
-    assert has_element?(view, "th", "Name")
-
-    for {value, name} <- [
-          {held.user_id, "@" <> held.namespace},
-          {typed, typed},
-          {"*", "everyone"}
-        ] do
+    for name <- ["@fay", typed] do
       assert has_element?(
                view,
-               "#allowlist tr",
-               ~r/#{Regex.escape(name)}\s.*\s#{Regex.escape(value)}/s
+               ~s([data-test="waiting-row"]),
+               ~r/#{Regex.escape(name)}\s*Allowed, not joined yet/
              ),
-             value
+             name
     end
+
+    PrismWeb.Vocabulary.refute_vocabulary(view |> element("#invited") |> render())
+    PrismWeb.Vocabulary.refute_vocabulary(view |> element("#people-here") |> render())
+
+    # A day, in the reader's own zone once the page's script runs: when
+    # someone came, and until when an allow or a link waits.
+    assert has_element?(
+             view,
+             ~s([data-test="person"][data-id="#{held.user_id}"] time[data-local="day"])
+           )
+
+    assert has_element?(view, ~s([data-test="blocked-row"] time[data-local="day"]))
+
+    # A blocked row's menu holds Unblock and Remove disk, which says what
+    # it removes; the row itself offers no press of its own.
+    row = ~s([data-test="blocked-row"])
+    refute has_element?(view, row <> ~s( [data-test="unblock"]))
+    view |> element(row <> ~s( [data-test="blocked-menu"])) |> render_click()
+    assert has_element?(view, row <> ~s( [data-test="unblock"]), "Unblock")
+
+    assert has_element?(
+             view,
+             row <> ~s( [data-test="door-remove-disk"][phx-value-person="#{blocked.user_id}"]),
+             "Their files and their programs' folders and sign-ins here, for good"
+           )
+
+    # With no installation of the CYFR app, the page says nothing of them.
+    refute has_element?(view, "#installs")
   end
 
-  test "the allowlist says the door's answer as it gives it: a deny's count, and an allow's note " <>
-         "that the thread seats a deny removed are not restored",
+  test "a block and an unblock say the door's answer as it gives it, and the unblock's note " <>
+         "that the chat seats a block removed are not restored",
        %{conn: conn} do
     instance = Arca.Test.SuiteBoot.instance()
     ops = test_user()
     {:ok, _} = Sanctum.TestContext.ensure_platform(ops.user_id)
     person = test_user()
+    record_namespace!(person)
     {:ok, identifier} = Sanctum.Tenancy.Users.identifier(instance, person.user_id)
+    {:ok, _} = Sanctum.Door.Store.allow(instance, "identifier", identifier, ops.user_id)
+    name = "@" <> person.namespace
 
     {view, _html} = conn |> log_in_user(ops) |> mount_athanor("/settings/people")
+    row = ~s([data-test="person"][data-id="#{person.user_id}"])
+    view |> element(row <> ~s( [data-test="person-menu"])) |> render_click()
+    view |> element(row <> ~s( [data-test="person-block"])) |> render_click()
 
-    # The deny and the allow name the same account, so the allow lets them in.
-    door_entry(view, "door_deny", identifier)
-    assert ask_card(view) == owner_ask("door.deny", identifier, "Deny")
+    assert ask_card(view) == owner_ask("door.deny", name, "Block")
+
+    assert ask_card(view).sentence =~
+             "One-to-one talks with them, yours too, leave everyone's lists"
+
     denied = answer_ask(view)
-    assert denied =~ "Sign-in is denied: 0 people signed out and 0 invitations withdrawn."
-    refute denied =~ "Denied."
+    assert denied =~ "Sign-in is denied: 0 people signed out."
+    assert {:error, :denied} = Sanctum.Door.admit_person(instance, %{id: person.user_id})
+    refute has_element?(view, row)
 
-    door_entry(view, "door_allow", identifier)
-    assert ask_card(view) == owner_ask("door.allow", identifier, "Allow")
-    allowed = answer_ask(view)
+    [%{id: deny_id}] =
+      for %{effect: "deny", value: value} = entry <-
+            elem({:ok, _} = Sanctum.Door.Store.list(instance), 1),
+          value == person.user_id,
+          do: entry
 
-    assert allowed =~
-             "Sign-in is allowed. Their own athanor is reopened; thread seats removed by the " <>
-               "deny are not restored."
+    blocked = ~s([data-test="blocked-row"][data-id="#{deny_id}"])
+    view |> element(blocked <> ~s( [data-test="blocked-menu"])) |> render_click()
+    view |> element(blocked <> ~s( [data-test="unblock"])) |> render_click()
+    assert ask_card(view) == owner_ask("door.remove", name, "Unblock")
+    unblocked = answer_ask(view)
 
-    refute allowed =~ "Allowed."
-    refute allowed =~ "Could not change the allowlist"
+    assert unblocked =~
+             "The entry is removed. Their own athanor is reopened; thread seats removed by " <>
+               "the deny are not restored."
+
+    assert {:ok, :allowed} = Sanctum.Door.admit_person(instance, %{id: person.user_id})
+    assert has_element?(view, row)
   end
 
-  test "the administrators the page could not read are said at Administrators, never nobody",
-       %{conn: conn} do
+  test "the people the page could not read are said, never nobody", %{conn: conn} do
+    # The page's session read the door within its bound and is trusted for
+    # it, so the outage below fails the list's own read, not the session's,
+    # which asks the same door.
+    Prima.Test.Env.put_app_env(:sanctum, :caller_memo_ttl_ms, 600_000)
     ops = test_user()
     {:ok, _} = Sanctum.TestContext.ensure_platform(ops.user_id)
-
-    {:ok, _} =
-      Sanctum.Door.Store.allow(Arca.Test.SuiteBoot.instance(), "wildcard", "*", ops.user_id)
+    Sanctum.Test.People.admit!(ops.user_id)
 
     {view, _html} = conn |> log_in_user(ops) |> mount_athanor("/settings/people")
-    assert has_element?(view, "#admins [data-test=admin]")
+    assert has_element?(view, ~s([data-test="person"]))
 
     Arca.Repo.query!("ALTER TABLE server_allowlist RENAME TO server_allowlist_unavailable")
 
@@ -831,105 +828,56 @@ defmodule PrismWeb.SettingsLiveTest do
 
     Arca.Repo.query!("ALTER TABLE server_allowlist_unavailable RENAME TO server_allowlist")
 
-    assert has_element?(view, ~s([data-test="door-unread"]))
-    refute has_element?(view, "#admins [data-test=admin]")
-    assert has_element?(view, ~s(#admins [data-test="admins-unread"]), "could not be read")
+    assert has_element?(view, ~s([data-test="door-unread"]), "The people here could not be read")
+    refute has_element?(view, ~s([data-test="person"]))
   end
 
-  test "an allow asks with the owner's words before it writes, as a deny and a removal do",
+  test "an allow whose person never came is cancelled after asking, and comes in only by an " <>
+         "invitation after",
        %{conn: conn} do
     instance = Arca.Test.SuiteBoot.instance()
     ops = test_user()
     {:ok, _} = Sanctum.TestContext.ensure_platform(ops.user_id)
-    id = "per_" <> Prima.Digest.sha256_hex("asked-allow-#{System.unique_integer([:positive])}")
+    Sanctum.Test.People.admit!(ops.user_id)
+    id = "per_" <> Prima.Digest.sha256_hex("waiting-#{System.unique_integer([:positive])}")
+    {:ok, allow} = Sanctum.Door.Store.allow(instance, "identifier", id, ops.user_id, label: "gil")
 
     {view, _html} = conn |> log_in_user(ops) |> mount_athanor("/settings/people")
-    door_entry(view, "door_allow", id)
 
-    assert ask_card(view) == owner_ask("door.allow", id, "Allow")
-    assert ask_card(view).sentence =~ "the thread seats the deny removed are not restored"
+    view
+    |> element(~s([data-test="waiting-cancel"][phx-value-id="#{allow.id}"]))
+    |> render_click()
+
+    assert ask_card(view).title == "Cancel the allow for @gil?"
+    assert {:ok, :allowed} = Sanctum.Door.admit_identifier(instance, id)
+
+    answer_ask(view)
+    assert {:error, :not_found} = Sanctum.Door.Store.get(instance, allow.id)
     assert {:error, :not_allowed} = Sanctum.Door.admit_identifier(instance, id)
-
-    assert answer_ask(view) =~ "Sign-in is allowed."
-    assert {:ok, :allowed} = Sanctum.Door.admit_identifier(instance, id)
+    refute has_element?(view, ~s([data-test="waiting-row"]))
+    assert has_element?(view, ~s([data-test="invited-none"]), "Nobody is invited now.")
   end
 
-  test "a deny asked about a name denies the account the name named when it was asked: the " <>
-         "name's next holder is not denied, and the page says the name moved",
+  test "a Remove asked about someone removes their allow alone: a block another administrator " <>
+         "made meanwhile stays, and the page says the entry changed",
        %{conn: conn} do
     instance = Arca.Test.SuiteBoot.instance()
     ops = test_user()
     {:ok, _} = Sanctum.TestContext.ensure_platform(ops.user_id)
-
-    tls = Sanctum.Test.DirectoryServer.tls()
-    Sanctum.Test.DirectoryServer.listen!()
-    Sanctum.Test.DirectoryServer.seam!(tls)
-    directory = Sanctum.Test.DirectoryServer.start!(tls)
-
-    [first, second] =
-      for _name <- 1..2,
-          do: Sanctum.Test.DirectoryServer.account!(directory.dir, directory.url).identifier
-
-    # The registry's holder of @robin, which the test moves between the
-    # question and its answer.
-    holder = start_supervised!({Agent, fn -> first end})
-
-    RegistryStub.start!(fn
-      %{method: "GET", path: "/v1/handles/robin"} ->
-        {200, handle_answer("robin", Agent.get(holder, & &1), directory.url)}
-
-      _other ->
-        RegistryStub.refusal(:handle_not_found)
-    end)
-
-    {view, _html} = conn |> log_in_user(ops) |> mount_athanor("/settings/people")
-    door_entry(view, "door_deny", "@robin")
-    assert ask_card(view).title =~ "@robin"
-
-    Agent.update(holder, fn _first -> second end)
-    html = answer_ask(view)
-
-    {:ok, rows} = Sanctum.Door.Store.list(instance)
-    refute Enum.any?(rows, &(&1.value == second))
-    refute Enum.any?(rows, &(&1.value == first and &1.effect == "deny"))
-    assert html =~ "@robin names another account now"
-  end
-
-  test "a Remove asked about a deny removes that deny, and says whether the person may sign in",
-       %{conn: conn} do
-    instance = Arca.Test.SuiteBoot.instance()
-    ops = test_user()
-    {:ok, _} = Sanctum.TestContext.ensure_platform(ops.user_id)
-    id = "per_" <> Prima.Digest.sha256_hex("denied-#{System.unique_integer([:positive])}")
-    {:ok, _} = Sanctum.Door.Store.allow(instance, "wildcard", "*", ops.user_id)
-    {:ok, deny} = Sanctum.Door.Store.deny(instance, "identifier", id, ops.user_id)
-
-    {view, _html} = conn |> log_in_user(ops) |> mount_athanor("/settings/people")
-    view |> element(~s([data-test="door-remove"][phx-value-id="#{deny.id}"])) |> render_click()
-
-    assert answer_ask(view) =~ "The entry is removed."
-    assert {:error, :not_found} = Sanctum.Door.Store.get(instance, deny.id)
-    assert {:ok, :allowed} = Sanctum.Door.admit_identifier(instance, id)
-  end
-
-  test "a Remove asked about an allow removes that allow alone: a deny another administrator " <>
-         "made on the same identifier meanwhile stays, and the page says the entry changed",
-       %{conn: conn} do
-    instance = Arca.Test.SuiteBoot.instance()
-    ops = test_user()
-    {:ok, _} = Sanctum.TestContext.ensure_platform(ops.user_id)
-    id = "per_" <> Prima.Digest.sha256_hex("switched-#{System.unique_integer([:positive])}")
-    {:ok, _} = Sanctum.Door.Store.allow(instance, "wildcard", "*", ops.user_id)
+    person = test_user()
+    {:ok, id} = Sanctum.Tenancy.Users.identifier(instance, person.user_id)
     {:ok, allow} = Sanctum.Door.Store.allow(instance, "identifier", id, ops.user_id)
 
     {view, _html} = conn |> log_in_user(ops) |> mount_athanor("/settings/people")
-    view |> element(~s([data-test="door-remove"][phx-value-id="#{allow.id}"])) |> render_click()
-    assert ask_card(view).title =~ id
+    row = ~s([data-test="person"][data-id="#{person.user_id}"])
+    view |> element(row <> ~s( [data-test="person-menu"])) |> render_click()
+    view |> element(row <> ~s( [data-test="person-remove"])) |> render_click()
+    assert ask_card(view).title =~ "Remove"
 
-    # A second administrator denies the identifier while the sheet is up.
+    # A second administrator blocks the account while the sheet is up.
     second = test_user()
-    {:ok, row} = Sanctum.Tenancy.Users.get(instance, second.user_id)
-    {:ok, _} = Sanctum.Tenancy.Users.mark_platform_admin(instance, row, ops.user_id)
+    {:ok, row2} = Sanctum.Tenancy.Users.get(instance, second.user_id)
+    {:ok, _} = Sanctum.Tenancy.Users.mark_platform_admin(instance, row2, ops.user_id)
 
     {:ok, _deny} =
       Sanctum.Providers.Door.handle(Sanctum.TestContext.session!(second.user_id), %{
@@ -945,67 +893,46 @@ defmodule PrismWeb.SettingsLiveTest do
 
   test "a list that could not be read says so with the refusal's sentence, never that there is none",
        %{conn: conn} do
+    # The page's session read the door at its mount and is trusted within
+    # its bound, so the outage fails the lists' own reads, not the
+    # session's, which asks the same door.
+    Prima.Test.Env.put_app_env(:sanctum, :caller_memo_ttl_ms, 600_000)
     ops = test_user()
     {:ok, _} = Sanctum.TestContext.ensure_platform(ops.user_id)
-
-    # An administrator whose account cannot be read: the door's list
-    # refuses rather than show them by their id.
-    now = DateTime.utc_now()
-
-    {1, _} =
-      Arca.Repo.insert_all(Arca.Schemas.User, [
-        %{
-          id: "usr_unread#{System.unique_integer([:positive])}",
-          admission: "remote",
-          status: "active",
-          platform_admin_at: now,
-          first_seen_at: now,
-          last_seen_at: now,
-          created_at: now,
-          updated_at: now
-        }
-      ])
-
-    assert {:error, _refused} =
-             ExUnit.CaptureLog.with_log(fn ->
-               Sanctum.Providers.Door.handle(Sanctum.TestContext.session!(ops.user_id), %{
-                 "action" => "list"
-               })
-             end)
-             |> elem(0)
+    {view, _html} = conn |> log_in_user(ops) |> mount_athanor("/settings/people")
 
     Arca.Repo.query!("ALTER TABLE invitations RENAME TO invitations_unavailable")
+    Arca.Repo.query!("ALTER TABLE server_allowlist RENAME TO server_allowlist_unavailable")
 
-    ExUnit.CaptureLog.capture_log(fn ->
-      {view, _html} = conn |> log_in_user(ops) |> mount_athanor("/settings/people")
-      send(self(), {:view, view})
-    end)
-
-    assert_received {:view, view}
+    try do
+      ExUnit.CaptureLog.capture_log(fn ->
+        send(view.pid, :load)
+        render(view)
+      end)
+    after
+      Arca.Repo.query!("ALTER TABLE invitations_unavailable RENAME TO invitations")
+      Arca.Repo.query!("ALTER TABLE server_allowlist_unavailable RENAME TO server_allowlist")
+    end
 
     assert has_element?(
              view,
              ~s([data-test="door-unread"]),
-             "The allowlist could not be read: "
+             "The people here could not be read: "
            )
-
-    refute render(view) =~ "No entries: no account signs in here"
 
     assert has_element?(
              view,
              ~s([data-test="invitations-unread"]),
              "The invitations could not be read: "
            )
+
+    refute has_element?(view, ~s([data-test="invited-none"]))
   end
 
   describe "a read that fails after the page was drawn" do
     setup %{conn: conn} do
       ops = test_user()
       {:ok, _} = Sanctum.TestContext.ensure_platform(ops.user_id)
-
-      {:ok, _} =
-        Sanctum.Door.Store.allow(Arca.Test.SuiteBoot.instance(), "wildcard", "*", ops.user_id)
-
       %{conn: log_in_user(conn, ops)}
     end
 
@@ -1017,25 +944,6 @@ defmodule PrismWeb.SettingsLiveTest do
       end)
 
       render(view)
-    end
-
-    test "the allowlist and its requests each say they could not be read, never No entries",
-         %{conn: conn} do
-      {view, _html} = mount_athanor(conn, "/settings/people")
-      assert has_element?(view, ~s([data-test="door-entry-name"]))
-      Arca.Repo.query!("ALTER TABLE server_allowlist RENAME TO server_allowlist_unavailable")
-      html = read_again(view)
-
-      assert has_element?(view, ~s([data-test="door-unread"]), "The allowlist could not be read")
-
-      assert has_element?(
-               view,
-               ~s([data-test="door-requests-unread"]),
-               "The sign-in requests could not be read"
-             )
-
-      refute html =~ "No entries: no account signs in here"
-      refute has_element?(view, ~s([data-test="door-entry-name"]))
     end
 
     test "the platform settings that could not be read show no revision as current, and no " <>
@@ -1073,18 +981,8 @@ defmodule PrismWeb.SettingsLiveTest do
     end
   end
 
-  test "a refused deny is shown as the door gives it, with nothing over it", %{conn: conn} do
-    ops = test_user()
-    {:ok, _} = Sanctum.TestContext.ensure_platform(ops.user_id)
-    {view, _html} = conn |> log_in_user(ops) |> mount_athanor("/settings/people")
-
-    door_entry(view, "door_deny", ops.user_id)
-    refused = answer_ask(view)
-    assert refused =~ "who is never denied here"
-    refute refused =~ "Could not change the allowlist"
-  end
-
-  test "people are admitted under their account's name, which the allowlist, the requests and their public address show",
+  test "people are admitted under their account's name, which the people here and their " <>
+         "public address show",
        %{conn: conn} do
     ops = test_user()
     {:ok, _} = Sanctum.TestContext.ensure_platform(ops.user_id)
@@ -1094,7 +992,7 @@ defmodule PrismWeb.SettingsLiveTest do
     Sanctum.Test.DirectoryServer.seam!(tls)
     directory = Sanctum.Test.DirectoryServer.start!(tls)
 
-    [invited, allowed, refused] =
+    [invited, joined, refused] =
       for _ <- 1..3 do
         account = Sanctum.Test.DirectoryServer.account!(directory.dir, directory.url)
         head = Sanctum.Test.DirectoryServer.cached!(account)
@@ -1110,66 +1008,36 @@ defmodule PrismWeb.SettingsLiveTest do
     [mira, oren, wren] = for name <- ["mira", "oren", "wren"], do: "#{name}-#{n}"
 
     RegistryStub.handles!(
-      %{mira => invited.identifier, oren => allowed.identifier, wren => refused.identifier},
+      %{mira => invited.identifier, oren => joined.identifier, wren => refused.identifier},
       directory.url
     )
 
-    # One comes in by an invitation, one by an allow typed as an
-    # identifier, and the third is refused at the door.
+    # One comes in by an invitation, one while anyone may join, and the
+    # third, after the switch went off, is refused at the door.
+    instance = Arca.Test.SuiteBoot.instance()
     admin = Sanctum.TestContext.session!(ops.user_id) |> Map.put(:platform_admin, true)
     {:ok, %{code: code}} = Sanctum.Invitations.create(admin, nil)
     {:ok, hash} = Sanctum.Invitations.code_hash(code)
 
-    {:ok, _} =
-      Sanctum.Door.Store.allow(
-        Arca.Test.SuiteBoot.instance(),
-        "identifier",
-        allowed.identifier,
-        ops.user_id
-      )
+    {:ok, %{person: first}} = Sanctum.Newcomer.admit(instance, {:invitation, hash}, invited)
+    {:ok, _} = Sanctum.Door.Store.allow(instance, "wildcard", "*", ops.user_id)
+    {:ok, %{person: second}} = Sanctum.Newcomer.admit(instance, :open, joined)
+    {:ok, _} = Sanctum.Door.Store.switch_off(instance, ops.user_id)
 
-    {:ok, %{person: first}} =
-      Sanctum.Newcomer.admit(Arca.Test.SuiteBoot.instance(), {:invitation, hash}, invited)
-
-    {:ok, %{person: second}} =
-      Sanctum.Newcomer.admit(Arca.Test.SuiteBoot.instance(), :open, allowed)
-
-    assert {:error, {:door, :not_allowed}} =
-             Sanctum.Newcomer.admit(Arca.Test.SuiteBoot.instance(), :open, refused)
-
-    # A request a member asked for names them.
-    asked = "per_" <> Prima.Digest.sha256_hex("asked-#{n}")
-
-    {:ok, :created, _} =
-      Sanctum.Door.Store.request(Arca.Test.SuiteBoot.instance(), "identifier", asked, ops.user_id)
+    assert {:error, {:door, :not_allowed}} = Sanctum.Newcomer.admit(instance, :open, refused)
 
     {view, _html} = conn |> log_in_user(ops) |> mount_athanor("/settings/people")
 
-    assert has_element?(
-             view,
-             "#allowlist tr",
-             ~r/#{Regex.escape(asked)}\s*Allow\s*Reject\s*@#{Regex.escape(ops.namespace)}\s*#{Regex.escape(asked)}/
-           )
-
-    for {identifier, name} <- [{invited.identifier, mira}, {allowed.identifier, oren}] do
-      assert has_element?(
-               view,
-               "#allowlist tr",
-               ~r/@#{Regex.escape(name)}\s.*\sidentifier\s.*\s#{Regex.escape(identifier)}/s
-             ),
+    for {person, name} <- [{first, mira}, {second, oren}] do
+      assert has_element?(view, ~s([data-test="person"][data-id="#{person.id}"]), "@" <> name),
              name
     end
 
-    assert has_element?(
-             view,
-             "#allowlist tr",
-             ~r/@#{Regex.escape(wren)}\s*Allow\s*Reject\s*themselves, at sign-in\s*#{Regex.escape(refused.identifier)}/
-           )
+    refute render(view) =~ wren
 
     # Each one's athanor is at their name.
     for {person, name} <- [{first, mira}, {second, oren}] do
-      assert {:ok, %{slug: ^name}} =
-               Sanctum.Tenancy.Athanors.get_by_owner(Arca.Test.SuiteBoot.instance(), person.id)
+      assert {:ok, %{slug: ^name}} = Sanctum.Tenancy.Athanors.get_by_owner(instance, person.id)
     end
   end
 
@@ -1764,7 +1632,7 @@ defmodule PrismWeb.SettingsLiveTest do
       assert share =~ "what each new person's Aqua uses when it fits"
       assert share =~ "daily cap per person filled in"
       assert let_in =~ "invitation link"
-      assert let_in =~ "allowlist"
+      assert let_in =~ "Anyone with this CYFR"
       assert reach =~ "cyfr access"
       assert reach =~ "Ways in"
       assert reach =~ "A browser needs a browser address"
@@ -1777,9 +1645,9 @@ defmodule PrismWeb.SettingsLiveTest do
       assert administrators =~ "the database, the files stored on that machine"
       assert administrators =~ "Files kept in S3 storage are not in it"
       refute administrators =~ "everything"
-      assert has_element?(view, ~s([data-test="setup"] a[href$="/settings/people#admins"]))
+      assert has_element?(view, ~s([data-test="setup"] a[href$="/settings/people#people-here"]))
       assert has_element?(view, ~s([data-test="setup"] a[href$="/settings/people#invite-cyfr"]))
-      assert has_element?(view, ~s([data-test="setup"] a[href$="/settings/people#allowlist"]))
+      assert has_element?(view, ~s([data-test="setup"] a[href$="/settings/people#door-switch"]))
       PrismWeb.Vocabulary.refute_vocabulary(view |> element(~s([data-test="setup"])) |> render())
 
       # No key yet: the first step says where one is connected.
@@ -1790,6 +1658,7 @@ defmodule PrismWeb.SettingsLiveTest do
 
     test "each step says it is done once its store says so, and not before" do
       admin = person!(true)
+      Sanctum.Test.People.admit!(admin.user.user_id)
       Cyfr.Test.SanctumValues.browser!(nil)
 
       done = fn view, step ->
@@ -1805,7 +1674,9 @@ defmodule PrismWeb.SettingsLiveTest do
       people |> form("#invitation-form") |> render_submit()
 
       Cyfr.Test.SanctumValues.browser!({:tailnet, "https://cyfr.tail1234.ts.net"})
-      {:ok, _} = Sanctum.TestContext.ensure_platform(test_user().user_id)
+      second = test_user()
+      {:ok, _} = Sanctum.TestContext.ensure_platform(second.user_id)
+      Sanctum.Test.People.admit!(second.user_id)
       {view, _html} = mount_athanor(admin.conn, "/settings/setup", admin.own)
       render(view)
       for step <- steps -- ["setup-share"], do: assert(done.(view, step), step)
@@ -1997,51 +1868,6 @@ defmodule PrismWeb.SettingsLiveTest do
       |> LazyHTML.from_fragment()
       |> LazyHTML.query("time[data-local]")
       |> LazyHTML.attribute("datetime")
-
-  # The registry: `handles` answers a handle's resolution by name (`:free`
-  # for none, `:taken` for one held), the policy version is current, and
-  # every signed request is verified under `state` and handed to
-  # `answer`.
-  defp registry(state, handles, answer \\ fn _request -> flunk("no signed request expected") end) do
-    RegistryStub.start!(fn
-      %{method: "GET", path: "/v1/legal/version"} ->
-        {200, RegistryStub.answer(%{"policy_version" => "2026-09", "policies" => []})}
-
-      %{method: "GET", path: "/v1/handles/" <> handle} ->
-        case Map.get(handles, handle, :free) do
-          :free -> RegistryStub.refusal(:handle_not_found)
-          :taken -> {200, handle_answer(handle, "per_" <> String.duplicate("a", 64))}
-          {:held, identifier} -> {200, handle_answer(handle, identifier)}
-          {:held, identifier, directory} -> {200, handle_answer(handle, identifier, directory)}
-          :close -> :close
-        end
-
-      %{body: body} = request ->
-        case RegistryStub.verify(body, state) do
-          {:ok, signed} -> answer.(Map.put(request, :signed, signed))
-          {:error, reason} -> flunk("the registry refused the request: #{inspect(reason)}")
-        end
-    end)
-  end
-
-  # An allowlist entry typed into the panel's form, then its button clicked.
-  defp door_entry(view, button, value) do
-    view
-    |> element(~s(form[phx-change="door_form_changed"]))
-    |> render_change(%{"value" => value})
-
-    view |> element("button[phx-click=#{button}]") |> render_click()
-  end
-
-  defp handle_answer(handle, identifier, directory \\ RegistryStub.directory()) do
-    RegistryStub.answer(%{
-      "protocol" => Prima.HandleAnswer.protocol(),
-      "registry" => RegistryStub.host(),
-      "handle" => handle,
-      "identifier" => identifier,
-      "directory" => directory
-    })
-  end
 
   describe "memory use" do
     @mib 1_048_576

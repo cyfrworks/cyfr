@@ -69,19 +69,10 @@ defmodule PrismWeb.AnswersPeopleTest do
       assert flash(view, "#flash-info") == message
     end
 
-    test "a change of the door answered its least says what it did, or that it was resolved",
-         %{view: view} do
+    test "a change of the door answered its least says what it did", %{view: view} do
       for {event, params, entry, action} <- [
-            {"door_change",
-             %{"effect" => "allow", "door" => "*", "note" => nil, "resolved" => "*"}, "entry",
-             "allow"},
-            {"door_change",
-             %{
-               "effect" => "deny",
-               "door" => "usr_least",
-               "note" => nil,
-               "resolved" => "usr_least"
-             }, "entry", "deny"},
+            {"switch", %{"open" => "true"}, "switch", "switch"},
+            {"door_block", %{"person" => "usr_least"}, "entry", "deny"},
             {"door_remove", %{"id" => "door_least", "effect" => "allow"}, "gone", "remove"}
           ] do
         %{message: message} = least("door", action, entry)
@@ -89,19 +80,6 @@ defmodule PrismWeb.AnswersPeopleTest do
         LeastAnswers.serve(Sanctum.Provider, fn -> render_click(view, event, params) end)
 
         assert flash(view, "#flash-info") == message, action
-      end
-
-      # A resolve answers no sentence of its own: the page says which of the
-      # two was done.
-      for {decision, entry, said} <- [
-            {"allow", "entry", "Request allowed."},
-            {"reject", "rejected", "Request rejected."}
-          ] do
-        LeastAnswers.serve(Sanctum.Provider, %{"door.resolve" => entry}, fn ->
-          render_click(view, "door_resolve", %{"id" => "door_least", "decision" => decision})
-        end)
-
-        assert flash(view, "#flash-info") == said, decision
       end
     end
 
@@ -111,7 +89,7 @@ defmodule PrismWeb.AnswersPeopleTest do
       mira = test_user()
       %{message: message} = least("door", "mark_admin", "mark")
 
-      view |> form("#admin-form", %{"person" => mira.user_id}) |> render_submit()
+      render_click(view, "admin_mark", %{"id" => mira.user_id})
       person = Sanctum.TestContext.session!(ops.user_id)
 
       {:ok, [%{ref: ref, operation: "door.mark_admin"}]} =
@@ -140,7 +118,7 @@ defmodule PrismWeb.AnswersPeopleTest do
     # press.
     test "a proof asked for answered its least opens no page and keeps the prompt",
          %{view: view, ops: ops} do
-      view |> form("#admin-form", %{"person" => test_user().user_id}) |> render_submit()
+      render_click(view, "admin_mark", %{"id" => test_user().user_id})
       person = Sanctum.TestContext.session!(ops.user_id)
 
       {:ok, [%{ref: ref}]} =

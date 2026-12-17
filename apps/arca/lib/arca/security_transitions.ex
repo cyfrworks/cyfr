@@ -4,13 +4,13 @@
 defmodule Arca.SecurityTransitions do
   @moduledoc """
   The standing transitions — deny and allow a person, which archive and
-  reopen their athanor, and the declared restore —
-  each as ONE transaction over every row it must change, or nothing.
+  reopen their athanor, remove a person the door no longer admits, and the
+  declared restore — each as ONE transaction over every row it must
+  change, or nothing.
 
   A transition changes a standing and retires what that standing issued:
   a denial marks the person denied, archives their own athanor, removes their seats in
-  shared threads
-  and the invitations their identifier holds there, closes every pair
+  shared threads, closes every pair
   they sit in and every shared thread they leave empty, revoking every frame
   bound to a thread it closes and every visit through a share to it, the
   surviving members' among them, whose owners it answers
@@ -37,6 +37,26 @@ defmodule Arca.SecurityTransitions do
   holds: a frame opened or a client paired under the old standing never
   outlives a change of it. A paired client its person removed stays
   removed through every transition (`Arca.PairedClients.revoke_all/1`).
+
+  A removal (`remove_user/3`) is the ending of a person who stands but
+  whom the door no longer admits (`Arca.Doors.admitted_people/0`): their
+  allow removed, or the switch that alone let them in turned off. It
+  raises their generation and their own athanor's, without archiving it,
+  so whatever they set going stands on nothing from then on: a run under
+  way, whose grant names the athanor's generation
+  (`Sanctum.ExecutionStanding`), ends as after a block. It takes what lets
+  them reach this CYFR now —
+  their sessions, the keys they created and the keys of their athanor,
+  their frame credentials, their device certificates and their seats in
+  shared threads, closing a pair and a thread left empty as a denial
+  does — and leaves the person, their athanor, their paired clients and
+  their shares as they stand: an invitation brings them back, their
+  installations through a fresh hello. A person the door admits again by
+  the time it holds their lock is left as they are. A removal never meets
+  a platform administrator: their allow is never removed
+  (`Sanctum.Door.Store.remove/3` refuses it), the switch going off writes
+  one for everyone it alone let in, and a deny of one is refused where it
+  is written, so the door never stops admitting one.
 
   A declared restore (`restore/2`) consumes the marker `cyfr restore`
   writes (`mark_restore/2`): it raises every person's and athanor's
@@ -84,9 +104,9 @@ defmodule Arca.SecurityTransitions do
 
   A denial's cleanup of shared threads reads no caller's seat, within its
   bound: it locks the person's threads by their own seats, deletes those
-  seats and every invitation their identifier holds, reads the threads it
-  locked alone for any seat left, closes those left empty and every pair
-  among them, and checks the person holds no seat or invitation after.
+  seats, reads the threads it locked alone for any seat left, closes those
+  left empty and every pair among them, and checks the person holds no
+  seat after.
   Every statement of it over `threads` holds `athanor_id IS NULL`.
 
   A denial touches one athanor, the person's own: the one whose
@@ -162,7 +182,6 @@ defmodule Arca.SecurityTransitions do
     Invitation,
     PairedClient,
     PendingConfirmation,
-    PersonIdentity,
     Question,
     QuestionAnswer,
     ServerMeta,
@@ -253,10 +272,27 @@ defmodule Arca.SecurityTransitions do
   def deny_user(%Prima.Actor{}, _user_id, _opts), do: {:error, :cross_tenant}
 
   @doc """
+  Remove the person `user_id` the door no longer admits, with everything a
+  removal ends (the module doc), under `opts[:slot]` (the moduledoc's "The
+  slot"). A person the door admits, read under their lock, is answered
+  unchanged (`transitioned: false`) with nothing written; one with no row
+  is `:not_found`.
+  """
+  @spec remove_user(Prima.Actor.t(), String.t(), keyword()) ::
+          {:ok, change()} | {:error, term()}
+  def remove_user(%Prima.Actor{scope: :platform, system: true} = actor, user_id, opts)
+      when is_binary(user_id) and user_id != "" and is_list(opts) do
+    slot = Keyword.fetch!(opts, :slot)
+    run(actor, "Arca.SecurityTransitions.remove_user", slot, fn -> remove(user_id) end)
+  end
+
+  def remove_user(%Prima.Actor{}, _user_id, _opts), do: {:error, :cross_tenant}
+
+  @doc """
   Restore the person `user_id`: their standing and their own athanor when
   it is archived, under `opts[:slot]` (the moduledoc's "The slot") and
-  `opts[:verify]`. Their sessions, keys, shared-thread seats and
-  invitations the denial took stay taken.
+  `opts[:verify]`. Their sessions, keys and shared-thread seats
+  the denial took stay taken.
   """
   @spec allow_user(Prima.Actor.t(), String.t(), keyword()) :: {:ok, change()} | {:error, term()}
   def allow_user(%Prima.Actor{scope: :platform, system: true} = actor, user_id, opts)
@@ -305,7 +341,6 @@ defmodule Arca.SecurityTransitions do
       with {:ok, user} <- lock_user(user_id),
            :ok <- unmarked(user),
            athanors = lock_owned(user_id),
-           identifier = identifier_of(user_id),
            threads = lock_shared_threads(user_id),
            retire = Map.keys(athanors),
            :ok <-
@@ -334,7 +369,7 @@ defmodule Arca.SecurityTransitions do
           dependents = PairedClients.retire_dependents!(paired_ids)
           own = void_confirmations(from(c in PendingConfirmation, where: c.user_id == ^user_id))
           ended_offers = Arca.FileOffers.end_for_person!(user_id, retire)
-          {left, ended} = leave_shared_threads(user_id, identifier, threads, now)
+          {left, ended} = leave_shared_threads(user_id, threads, now)
           thread_frames = Enum.flat_map(ended, &Arca.SharedThreads.closed!/1)
 
           with {:ok, share_ids, visits} <- revoke_shares(actor.instance, retire),
@@ -394,23 +429,15 @@ defmodule Arca.SecurityTransitions do
     |> Arca.Repo.all()
   end
 
-  # The person's seats in the shared threads `threads` holds, and the
-  # invitations their identifier holds in any, removed; then every open
+  # The person's seats in the shared threads `threads` holds removed; then
+  # every open
   # pair among them and every thread with no one left seated closed.
   # Answers the threads they left and the ones it closed, each sorted.
   # arca:unscoped-ok a denial's cleanup: bounded by the threads it locked and the identifier.
-  defp leave_shared_threads(user_id, identifier, threads, now) do
+  defp leave_shared_threads(user_id, threads, now) do
     Arca.Repo.delete_all(
       from(m in SharedThreadMember, where: m.user_id == ^user_id and m.status == "active")
     )
-
-    if is_binary(identifier) and identifier != "" do
-      Arca.Repo.delete_all(
-        from(m in SharedThreadMember,
-          where: m.person_identifier == ^identifier and m.status == "invited"
-        )
-      )
-    end
 
     ids = Enum.map(threads, & &1.id)
 
@@ -480,10 +507,6 @@ defmodule Arca.SecurityTransitions do
       {1, [generation]} -> {:ok, generation, true}
       _ -> {:error, :conflict}
     end
-  end
-
-  defp identifier_of(user_id) do
-    Arca.Repo.one(from(p in PersonIdentity, where: p.user_id == ^user_id, select: p.identifier))
   end
 
   # arca:unscoped-ok a denial ends every session of one person, wherever it was established.
@@ -579,6 +602,109 @@ defmodule Arca.SecurityTransitions do
           o.status == "offered" and
             (o.sender_user_id == ^user_id or o.recipient_user_id == ^user_id or
                o.athanor_id in ^athanor_ids)
+      )
+    ]
+
+    if Enum.any?(survivors, &Arca.Repo.exists?/1),
+      do: {:error, :postcondition_failed},
+      else: :ok
+  end
+
+  # ---- remove ----------------------------------------------------------------
+
+  defp remove(user_id) do
+    result =
+      with {:ok, user} <- lock_user(user_id),
+           athanors = lock_owned(user_id),
+           threads = lock_shared_threads(user_id),
+           own = Map.keys(athanors),
+           :ok <- not_admitted(user_id) do
+        now = Arca.ServerMetaStorage.now!()
+
+        with {:ok, generation} <- raise_generation(user, now),
+             {:ok, raised} <- raise_athanors(active_ids(own, athanors), now) do
+          {hashes, live_sessions} = delete_sessions(user_id)
+          key_ids = revoke_keys(user_id, own, now)
+          frame_ids = revoke_frames(user_id, own)
+
+          %{certificate_ids: cert_ids, session_hashes: cert_hashes} =
+            revoke_certificates(user_id, own)
+
+          {left, ended} = leave_shared_threads(user_id, threads, now)
+          thread_frames = Enum.flat_map(ended, &Arca.SharedThreads.closed!/1)
+
+          with :ok <- remove_holds(user_id, own) do
+            %{
+              empty_change()
+              | transitioned: true,
+                user: %{Projection.user(user) | security_generation: generation},
+                user_generation: generation,
+                athanor_generations: raised,
+                revoked_session_hashes: Enum.uniq(hashes ++ cert_hashes),
+                live_sessions_ended: live_sessions,
+                revoked_api_key_ids: key_ids,
+                revoked_frame_credential_ids: frame_ids,
+                revoked_device_certificate_ids: Enum.sort(cert_ids),
+                left_shared_thread_ids: left,
+                archived_shared_thread_ids: ended,
+                revoked_thread_frames: Enum.sort(thread_frames)
+            }
+          end
+        end
+      end
+
+    case result do
+      :admitted -> empty_change()
+      result -> committed_change(result)
+    end
+  end
+
+  # Whether the door admits the person now, read under their lock: a
+  # re-admission that committed first leaves them as they are.
+  # arca:unscoped-ok a person is no athanor's; whether the door admits them is read by their id.
+  defp not_admitted(user_id) do
+    here = from([person: u] in Arca.Doors.admitted_people(), where: u.id == ^user_id)
+    if Arca.Repo.exists?(here), do: :admitted, else: :ok
+  end
+
+  defp raise_generation(%User{} = user, now) do
+    from(u in User,
+      where: u.id == ^user.id and u.security_generation == ^user.security_generation,
+      select: u.security_generation
+    )
+    |> Arca.Repo.update_all(set: [updated_at: now], inc: [security_generation: 1])
+    |> case do
+      {1, [generation]} -> {:ok, generation}
+      _ -> {:error, :conflict}
+    end
+  end
+
+  # The person's own active athanors, their generation raised and nothing
+  # else: what stood on the old generation stands on nothing.
+  defp raise_athanors([], _now), do: {:ok, %{}}
+
+  defp raise_athanors(ids, now) do
+    from(a in Athanor,
+      where: a.id in ^ids and a.status == "active",
+      select: {a.id, a.security_generation}
+    )
+    |> Arca.Repo.update_all(set: [updated_at: now], inc: [security_generation: 1])
+    |> exactly(length(ids))
+  end
+
+  # arca:unscoped-ok the postconditions of one person's removal, read across every athanor.
+  defp remove_holds(user_id, athanor_ids) do
+    survivors = [
+      from(s in Session, where: s.user_id == ^user_id),
+      from(m in SharedThreadMember, where: m.user_id == ^user_id),
+      from(k in ApiKey,
+        where: k.revoked == false and (k.created_by == ^user_id or k.athanor_id in ^athanor_ids)
+      ),
+      from(f in FrameCredential,
+        where: f.state != "revoked" and (f.user_id == ^user_id or f.athanor_id in ^athanor_ids)
+      ),
+      from(c in DeviceCertificate,
+        where: c.state != "revoked" and (c.user_id == ^user_id or c.athanor_id in ^athanor_ids)
       )
     ]
 

@@ -82,6 +82,8 @@ defmodule Aqua.WorkspaceStopTest do
         Arca.Test.TenantTables.delete_all_for(Prima.Actor.in_athanor(Instances.a(), athanor_id))
 
       Arca.Repo.delete_all(from(a in "athanors", where: a.id == ^athanor_id))
+      # The allow and the identity row the person's account was admitted by.
+      :ok = Arca.Test.People.forget!([user_id])
       Arca.Repo.delete_all(from(u in "users", where: u.id == ^user_id))
     end)
   end

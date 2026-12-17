@@ -1550,6 +1550,52 @@ defmodule Opus.Schedules.SchedulerTest do
     assert [] = Arca.Repo.all(Arca.Schemas.Execution)
   end
 
+  test "a removed creator's due schedule is skipped; back by an invitation, it fires from then, " <>
+         "and nothing missed while they were out is caught up",
+       %{ctx: ctx} do
+    script!([%{"ran" => true}])
+    {_ctx, out} = Sanctum.TestContext.person!(Sanctum.TestContext.local())
+    # Missed while they were out: older than the missed bound.
+    schedule = due!(create_schedule(%{ctx | user_id: out.id}), 3600)
+    {:ok, identifier} = Sanctum.Tenancy.Users.identifier(instance(), out.id)
+    {:ok, own} = Arca.Doors.find(Prima.Actor.system(instance()), "identifier", identifier)
+    {:ok, _gone} = Sanctum.Door.Store.remove(instance(), own.id, "allow")
+
+    capture_log(fn ->
+      scheduler = scheduler!()
+
+      wait_until(fn ->
+        match?({:ok, %{error_count: 1}}, CronSchedule.get_for_daemon(instance(), schedule.id))
+      end)
+
+      assert ScriptedWorker.calls() == []
+
+      # Back by an invitation: the allow its redemption writes.
+      Sanctum.Test.People.admit!(out.id)
+      send(scheduler, {:fire, instance(), schedule.id})
+
+      wait_until(fn ->
+        match?(
+          {:ok, %{next_run_at: %DateTime{} = next}} when next != nil,
+          CronSchedule.get_for_daemon(instance(), schedule.id)
+        ) and
+          DateTime.compare(
+            elem(CronSchedule.get_for_daemon(instance(), schedule.id), 1).next_run_at,
+            DateTime.utc_now()
+          ) == :gt
+      end)
+
+      # The time missed while they were out is not caught up.
+      assert ScriptedWorker.calls() == []
+      assert [] = Arca.Repo.all(Arca.Schemas.Execution)
+
+      # The next due time fires.
+      due!(schedule)
+      send(scheduler, {:fire, instance(), schedule.id})
+      wait_until(fn -> ScriptedWorker.calls() != [] end)
+    end)
+  end
+
   test "a due schedule whose run is skipped is looked at again at the recheck, never fired again at once",
        %{ctx: ctx} do
     script!([])

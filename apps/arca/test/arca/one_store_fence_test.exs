@@ -52,7 +52,10 @@ defmodule Arca.OneStoreFenceTest do
     b = person_actor("ath_b", bob)
 
     {:ok, joined} = SharedThreads.create(server(), %{title: "Family", created_by: bob})
-    {:ok, _seat} = SharedThreadMembers.seat(server(), joined.id, ann, bob)
+
+    {:ok, _seat} =
+      SharedThreadMembers.seat(server(), joined.id, Arca.Test.People.admit!(ann), bob)
+
     {:ok, never} = SharedThreads.create(server(), %{title: "Bob's own", created_by: bob})
 
     {:ok,
@@ -1236,9 +1239,8 @@ defmodule Arca.OneStoreFenceTest do
   # Ann as a share's creator: a person who stands, and her athanor her own,
   # as a share is made from a person's own athanor alone. The sandbox's
   # rollback restores the seeded row.
+  # Ann's row is her admission's, made in the setup.
   defp i_owner!(%{ann: ann, a: a}) do
-    Arca.Test.Shares.person!(%{id: ann})
-
     Arca.Repo.get!(Athanor, a.athanor_id)
     |> Ecto.Changeset.change(owner_user_id: ann)
     |> Arca.Repo.update!()
@@ -1271,18 +1273,13 @@ defmodule Arca.OneStoreFenceTest do
     test "SharedThreadMembers' writers answer not found and its reads no one, writing nothing",
          %{ann: ann, joined: joined} = ctx do
       newcomer = person()
-      identifier = "per_#{System.unique_integer([:positive])}"
       now = DateTime.utc_now()
 
       i_fenced(
         [
-          {"seat/5", &SharedThreadMembers.seat(server(), &1, newcomer, ann), {:error, :not_found},
-           &match?({:ok, %{user_id: ^newcomer, status: "active"}}, &1)},
-          {"invite/4", &SharedThreadMembers.invite(server(), &1, identifier, ann),
-           {:error, :not_found}, &match?({:ok, %{person_identifier: ^identifier}}, &1)},
-          # Withdraws the invitation invite/4's control wrote.
-          {"withdraw/4", &SharedThreadMembers.withdraw(server(), &1, identifier, ann),
-           {:error, :not_found}, &match?({:ok, %{person_identifier: ^identifier}}, &1)},
+          {"seat/5",
+           &SharedThreadMembers.seat(server(), &1, Arca.Test.People.admit!(newcomer), ann),
+           {:error, :not_found}, &match?({:ok, %{user_id: ^newcomer, status: "active"}}, &1)},
           # Removes the seat seat/5's control wrote.
           {"remove/4", &SharedThreadMembers.remove(server(), &1, newcomer, ann),
            {:error, :not_found}, &match?({:ok, %{seat: %{user_id: ^newcomer}}}, &1)},

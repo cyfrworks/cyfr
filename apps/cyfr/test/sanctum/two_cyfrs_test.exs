@@ -246,6 +246,8 @@ defmodule Sanctum.TwoCyfrsTest do
         end)
 
       mirror!(from(h in DirectoryHead, where: h.identifier in ^identifiers))
+      # The allow their admission wrote, which the door reads of them.
+      mirror!(from(e in Arca.Schemas.ServerAllowlistEntry, where: e.value in ^identifiers))
       mirror!(from(s in Session, where: s.user_id == ^user.id))
 
       {:ok, ctx_a} = established(a, session.token, athanor_id)
