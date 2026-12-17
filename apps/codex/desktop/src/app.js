@@ -487,8 +487,11 @@ export function startApp({cyfr, keyStore = process.platform === "darwin" || proc
     const part = keyboardHeld === "rail" && rail ? rail : accountView ?? content
     if (part && !part.webContents.isDestroyed()) part.webContents.focus()
   }
+  // The page the person sees: the passkey's page while it shows over the
+  // sign-in, never the sign-in under it.
   function keyboardToContent() {
-    if (content && !content.webContents.isDestroyed()) content.webContents.focus()
+    const page = accountView ?? content
+    if (page && !page.webContents.isDestroyed()) page.webContents.focus()
   }
 
   // Where the rail is: the list at the window's left, on the box's screen
@@ -602,9 +605,9 @@ export function startApp({cyfr, keyStore = process.platform === "darwin" || proc
   }
 
   // F6 moves the keyboard from `contents` to the other part of the window,
-  // the rail or the page (`to`), as a browser's F6 moves it between its parts:
-  // what the rail offers, Update CYFR and Sign out among it, is reached by
-  // keys as by the pointer.
+  // the rail or the page on top (`to`), as a browser's F6 moves it between
+  // its parts: what the rail offers, Update CYFR and Sign out among it, is
+  // reached by keys as by the pointer.
   function partKey(contents, to) {
     contents.on("before-input-event", (event, input) => {
       if (input.type !== "keyDown" || input.key !== "F6" || input.control || input.alt || input.meta) return
@@ -829,6 +832,11 @@ export function startApp({cyfr, keyStore = process.platform === "darwin" || proc
       if (input.type !== "keyDown" || input.key !== "Escape") return
       event.preventDefault()
       heard({type: "account-left"})
+    })
+    partKey(contents, () => {
+      if (accountView !== v || !rail || rail.webContents.isDestroyed()) return
+      keyboardHeld = "rail"
+      rail.webContents.focus()
     })
     ends(contents, {failed: closingLoad(failed), lost: failed})
     // What that event cannot do: cancel a navigation before its request is

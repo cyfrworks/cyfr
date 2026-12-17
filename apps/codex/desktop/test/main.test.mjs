@@ -1739,6 +1739,20 @@ test("F6 moves the keyboard from the page to the rail, as the list or as the foo
     assert.deepEqual(world.keyboard, [r.id, page.id], `${why}: the page again`)
     await turned()
   }
+  // The passkey's page, while it shows over the sign-in, is the page.
+  const v = await signingIn()
+  await turns()
+  world.keyboard = []
+  const f6 = (w) => {
+    const event = {prevented: false, preventDefault() { this.prevented = true }}
+    w.webContents.emit("before-input-event", event, {type: "keyDown", key: "F6"})
+    return event.prevented
+  }
+  assert.ok(f6(v), "the passkey's page")
+  await turns()
+  assert.ok(f6(rail()), "the foot")
+  assert.deepEqual(world.keyboard, [rail().id, v.id], "the foot, then the passkey's page, never the sign-in under it")
+  await turned()
 })
 
 test("Rename in a row's menu has the rail's own row take the name, in the page as it stands, and the name given goes to cyfr", async () => {
