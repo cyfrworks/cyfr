@@ -598,7 +598,8 @@ defmodule Cyfr.AdmissionEntriesSeamTest do
         user_id: ctx.user_id,
         athanor_id: ctx.athanor_id,
         name: unique("seam-schedule"),
-        cron_expression: "0 * * * *",
+        # Its next turn is far off: at the top of an hour the clock would fire it again.
+        cron_expression: "0 0 1 1 *",
         reference: reference,
         input: ~s({"function":"api#run","args":{}}),
         resolved_reference: reference,
