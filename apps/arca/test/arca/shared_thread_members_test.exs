@@ -897,7 +897,6 @@ defmodule Arca.SharedThreadMembersCapsTest do
   defp server, do: Arca.Test.Actor.platform()
   # A person admitted here, as a seat takes only a person in this CYFR.
   defp person, do: Arca.Test.People.admit!(Arca.Test.Shares.person!().id)
-  defp identifier, do: "per_#{System.unique_integer([:positive])}"
 
   test "counts a thread's seats and refuses one more past the cap" do
     by = person()
