@@ -27,7 +27,13 @@ defmodule PrismWeb.RegistryLive do
   the request to sign, and the page opens the account pages with it in a
   new tab (`system_layer:hop`), so this page stays; the answer returns to
   the sign-in page in that tab, which completes the act and says what it
-  did (`PrismWeb.LoginLive`). The push tokens it stores are announced
+  did (`PrismWeb.LoginLive`). In the CYFR app that tab cannot finish: the
+  answer comes back to the app's own address under the app's own session,
+  which the person's browser has neither of. So the app offers no Get a
+  push token and says, before any press, where a push token is got: with
+  a passkey in a browser at this CYFR's browser address, or, where it has
+  none, that `cyfr access` gives it one (`push_token_in_a_browser/1`,
+  which Reports says too). The push tokens it stores are announced
   (`Cyfr.Bus.Entries`), and this page reads what is held again. A claim is
   listed by nothing this CYFR or the registry answers, so the page cannot
   show its DNS record: the same claim made again answers it again.
@@ -75,6 +81,7 @@ defmodule PrismWeb.RegistryLive do
       |> assign(:namespaces, [])
       |> assign(:name, nil)
       |> assign(:held, nil)
+      |> assign(:in_app, PrismWeb.DeviceUnlockController.shell?(socket.assigns[:context]))
       |> assign(:damaged, [])
       |> assign(:manage_closed, nil)
       |> assign(:entries, [])
@@ -770,6 +777,31 @@ defmodule PrismWeb.RegistryLive do
   # Render
   # ============================================================================
 
+  @doc """
+  Where a push token is got, as the CYFR app says it before any press: it
+  is signed with a passkey in a browser at this CYFR's browser address, or,
+  where this CYFR has none, `cyfr access` gives it one first.
+  """
+  attr :instance, Prima.Instance, required: true
+
+  def push_token_in_a_browser(assigns) do
+    assigns = assign(assigns, :address, Sanctum.browser_address(assigns.instance))
+
+    ~H"""
+    <p
+      class="rounded-lg border border-gray-800 bg-gray-900/40 p-3 text-sm text-gray-300"
+      data-test="push-token-browser"
+    >
+      <%= if @address do %>
+        A push token is signed with a passkey, in a browser at <span class="font-mono">{@address}</span>: open this CYFR there to get one.
+      <% else %>
+        A push token is signed with a passkey, in a browser at this CYFR's browser address, and this CYFR has none yet:
+        <code>cyfr access</code> on the machine that runs it gives it one.
+      <% end %>
+    </p>
+    """
+  end
+
   @impl true
   def render(assigns) do
     ~H"""
@@ -783,6 +815,7 @@ defmodule PrismWeb.RegistryLive do
         </div>
         <div class="flex gap-2">
           <button
+            :if={!@in_app}
             phx-click="sync"
             phx-disable-with="Asking the registry…"
             class="px-3 py-1.5 text-xs rounded bg-blue-900 text-blue-100 border border-blue-700 hover:bg-blue-800 disabled:opacity-50"
@@ -798,6 +831,8 @@ defmodule PrismWeb.RegistryLive do
           </button>
         </div>
       </div>
+
+      <.push_token_in_a_browser :if={@in_app} instance={@context.instance} />
 
       <p :if={@terms} id="registry-terms" class="text-xs text-gray-400">
         <a href={PrismWeb.Focus.path(@athanor_route, "/legal")} class="underline hover:text-gray-300">
@@ -970,7 +1005,7 @@ defmodule PrismWeb.RegistryLive do
             <p class="text-xs text-gray-400 mt-2">
               A push token lets this CYFR publish to a namespace and manage its tokens; a publisher namespace's administrators add and remove its members.
             </p>
-            <p :if={@held == [] && @damaged == []} class="text-sm text-gray-400 mt-3">
+            <p :if={@held == [] && @damaged == [] && !@in_app} class="text-sm text-gray-400 mt-3">
               This CYFR holds no push token of yours: Get a push token asks the registry for one.
             </p>
             <ul :if={@held != []} class="mt-3 divide-y divide-gray-800">

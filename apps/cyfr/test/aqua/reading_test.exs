@@ -91,6 +91,29 @@ defmodule Aqua.ReadingTest do
     assert prefs(user.id)["locale"] == "en-GB"
   end
 
+  # L6: one person has one day everywhere: a report that moves the zone is
+  # told to their screens; one that moves the language alone, or nothing,
+  # tells nothing.
+  test "a report that moves the zone is told to the person's screens, and no other", %{
+    user: user
+  } do
+    :ok = Cyfr.Bus.subscribe_global(Instances.a(), Cyfr.Bus.reading(user.id))
+    report = %{"time_zone" => "Asia/Tokyo", "locale" => "ja-JP"}
+
+    assert :ok = Aqua.put_reading(Instances.a(), user.id, report)
+    assert_receive %Cyfr.Bus.ReadingChanged{user_id: user_id, time_zone: "Asia/Tokyo"}
+    assert user_id == user.id
+
+    assert :ok = Aqua.put_reading(Instances.a(), user.id, report)
+    assert :ok = Aqua.put_reading(Instances.a(), user.id, %{report | "locale" => "en-GB"})
+    refute_receive %Cyfr.Bus.ReadingChanged{}, 100
+
+    assert :ok =
+             Aqua.put_reading(Instances.a(), user.id, %{report | "time_zone" => "Europe/Paris"})
+
+    assert_receive %Cyfr.Bus.ReadingChanged{time_zone: "Europe/Paris"}
+  end
+
   test "a report that differs in one value writes both of its values, so another device's write between its read and its own leaves this report's pair",
        %{user: user} do
     assert :ok =

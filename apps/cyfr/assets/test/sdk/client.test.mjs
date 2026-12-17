@@ -1908,6 +1908,25 @@ describe("a canvas's verbs and data", () => {
     assert.equal(api.desktop, undefined)
   })
 
+  // L6: the person's zone moved on another screen: a later open moves the
+  // canvas's appearance alone, and its event says it.
+  test("a later open moves its appearance alone, which canvas and its event read", async () => {
+    const {api, open} = await canvasClient()
+    const seen = []
+    api.on("canvas", (canvas) => seen.push(canvas))
+    const port = open(SHOWN)
+    await eventually(() => seen.length === 1)
+
+    const appearance = {...OPEN.canvas.appearance, time_zone: "Pacific/Auckland"}
+    const person = {name: "Someone else"}
+    port.postMessage(toFrameMessage("canvas", CANVAS, {...OPEN.canvas, appearance, person}))
+    await eventually(() => seen.length === 2)
+
+    const expected = {prefs: OPEN.canvas.prefs, appearance, person: OPEN.canvas.person}
+    assert.deepEqual({...api.canvas}, expected)
+    assert.deepEqual({...seen[1]}, expected)
+  })
+
   test("an open posts the wire's message under its call and settles with the shell's answer", async () => {
     const client = await canvasClient()
     const port = client.open(SHOWN)

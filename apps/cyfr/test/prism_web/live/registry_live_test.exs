@@ -360,6 +360,37 @@ defmodule PrismWeb.RegistryLiveTest do
 
   # The registry is the configured one (`RegistryStub`'s host, not
   # cyfr.run): the page names it as the registry, never as cyfr.run.
+  # I1: in the CYFR app the passkey's tab cannot finish, so the page offers
+  # no Get a push token and says, before any press, where one is got; a
+  # browser keeps its button and hears no such sentence.
+  test "in the CYFR app the page says where a push token is got, and offers no press that " <>
+         "cannot finish",
+       %{conn: conn, user: user} do
+    said = ~s([data-test="push-token-browser"])
+    {view, _html} = mount_athanor(conn, "/registry")
+    assert has_element?(view, ~s(button[phx-click="sync"]), "Get a push token")
+    refute has_element?(view, said)
+
+    app = log_in_user(Phoenix.ConnTest.build_conn(), user, provider: "unlock")
+    {view, _html} = mount_athanor(app, "/registry")
+    refute has_element?(view, ~s(button[phx-click="sync"]))
+
+    assert view |> element(said) |> render() |> words() ==
+             "A push token is signed with a passkey, in a browser at this CYFR's browser " <>
+               "address, and this CYFR has none yet: cyfr access on the machine that runs it " <>
+               "gives it one."
+
+    Cyfr.Test.SanctumValues.browser!({:domain, "https://cyfr.example.com"})
+    {view, _html} = mount_athanor(app, "/registry")
+
+    assert view |> element(said) |> render() |> words() ==
+             "A push token is signed with a passkey, in a browser at https://cyfr.example.com: " <>
+               "open this CYFR there to get one."
+  end
+
+  defp words(html),
+    do: html |> LazyHTML.from_fragment() |> LazyHTML.text() |> String.split() |> Enum.join(" ")
+
   test "the page speaks of the registry, never of cyfr.run", %{conn: conn} do
     refute Compendium.RegistryHost.canonical_rest_host() =~ "cyfr.run"
 

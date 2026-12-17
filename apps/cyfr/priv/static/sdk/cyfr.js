@@ -611,6 +611,10 @@
         return;
       }
       if (told2 === "canvas") {
+        if (kind === "canvas") {
+          desktop = __spreadProps(__spreadValues({}, desktop), { appearance: args.appearance });
+          return tellDesktop();
+        }
         if (kind !== null) return;
         canvas = { streams: new Set(args.streams.map(pairKey)) };
         desktop = { prefs: args.prefs, appearance: args.appearance, person: args.person };
@@ -1121,8 +1125,8 @@
        * preferences document for this canvas and its `revision`),
        * `appearance` (`mode`, `accent`, `locale`, `time_zone`, `safe_areas`)
        * and `person` (`name`, their display name, or null). Null until the
-       * canvas's open arrives; `cyfr.on("canvas", …)` hears it then and
-       * after each write.
+       * canvas's open arrives; `cyfr.on("canvas", …)` hears it then,
+       * after each write, and as the person's time zone moves.
        */
       get canvas() {
         return desktopValue();
