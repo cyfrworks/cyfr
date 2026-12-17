@@ -32,7 +32,10 @@ defmodule PrismWeb.SettingsLive.PeopleLive do
       (`door.remove` of their own allow, only while the switch is off:
       while it is on, a person removed could come straight back) and
       blocks them (`door.deny`). The last administrator keeps the mark,
-      and an administrator is never removed or blocked.
+      and an administrator is never removed or blocked. A menu opened
+      takes the focus on its first item, moves by the arrows, Home and
+      End, and closes on Escape, the focus back on its button (the
+      `Menu` hook); the blocked rows' alike.
     * **Blocked**, where there are any (`door.list`'s `blocked`) — each
       row's menu holds **Unblock** (`door.remove` of the deny) and, for a
       person of this CYFR, **Remove disk** (`programs.remove_disk`), which
@@ -176,6 +179,10 @@ defmodule PrismWeb.SettingsLive.PeopleLive do
 
   def handle_event("menu", %{"id" => user_id}, socket),
     do: {:noreply, update(socket, :menu, &if(&1 == user_id, do: nil, else: user_id))}
+
+  # Escape in an open menu (the `Menu` hook), which has put the focus back
+  # on its button.
+  def handle_event("menu_shut", _params, socket), do: {:noreply, assign(socket, :menu, nil)}
 
   # Removing someone takes their own allow away, in the door's words.
   def handle_event("ask_remove_person", %{"id" => user_id}, socket) do
@@ -665,6 +672,8 @@ defmodule PrismWeb.SettingsLive.PeopleLive do
                   phx-value-id={p.user_id}
                   aria-label={"What to do about " <> shown(p)}
                   aria-expanded={to_string(@menu == p.user_id)}
+                  aria-haspopup="menu"
+                  aria-controls={"person-actions-" <> p.user_id}
                   data-test="person-menu"
                   class="rounded px-2 py-1 text-gray-400 hover:bg-gray-800 hover:text-white"
                 >
@@ -672,6 +681,10 @@ defmodule PrismWeb.SettingsLive.PeopleLive do
                 </button>
                 <div
                   :if={@menu == p.user_id}
+                  id={"person-actions-" <> p.user_id}
+                  role="menu"
+                  aria-label={"What to do about " <> shown(p)}
+                  phx-hook="Menu"
                   class="absolute right-0 z-10 mt-1 flex w-56 flex-col rounded-lg border border-gray-700 bg-gray-900 py-1 shadow-lg"
                   data-test="person-actions"
                 >
@@ -680,6 +693,7 @@ defmodule PrismWeb.SettingsLive.PeopleLive do
                     type="button"
                     phx-click="admin_mark"
                     phx-value-id={p.user_id}
+                    role="menuitem"
                     data-test="person-make-admin"
                     class="px-3 py-2 text-left text-sm text-gray-200 hover:bg-gray-800"
                   >
@@ -690,6 +704,7 @@ defmodule PrismWeb.SettingsLive.PeopleLive do
                     type="button"
                     phx-click="admin_clear"
                     phx-value-id={p.user_id}
+                    role="menuitem"
                     data-test="person-clear-admin"
                     class="px-3 py-2 text-left text-sm text-gray-200 hover:bg-gray-800"
                   >
@@ -700,6 +715,7 @@ defmodule PrismWeb.SettingsLive.PeopleLive do
                     type="button"
                     phx-click="ask_remove_person"
                     phx-value-id={p.user_id}
+                    role="menuitem"
                     data-test="person-remove"
                     class="px-3 py-2 text-left text-sm text-gray-200 hover:bg-gray-800"
                   >
@@ -710,6 +726,7 @@ defmodule PrismWeb.SettingsLive.PeopleLive do
                     type="button"
                     phx-click="ask_block"
                     phx-value-id={p.user_id}
+                    role="menuitem"
                     data-test="person-block"
                     class="px-3 py-2 text-left text-sm text-red-300 hover:bg-gray-800"
                   >
@@ -717,6 +734,7 @@ defmodule PrismWeb.SettingsLive.PeopleLive do
                   </button>
                   <p
                     :if={not p.admin and @open}
+                    role="none"
                     class="px-3 py-2 text-xs text-gray-400"
                     data-test="person-open-words"
                   >
@@ -762,6 +780,8 @@ defmodule PrismWeb.SettingsLive.PeopleLive do
                   phx-value-id={b.id}
                   aria-label={"What to do about " <> entry_name(b)}
                   aria-expanded={to_string(@menu == b.id)}
+                  aria-haspopup="menu"
+                  aria-controls={"blocked-actions-" <> b.id}
                   data-test="blocked-menu"
                   class="rounded px-2 py-1 text-gray-400 hover:bg-gray-800 hover:text-white"
                 >
@@ -769,6 +789,10 @@ defmodule PrismWeb.SettingsLive.PeopleLive do
                 </button>
                 <div
                   :if={@menu == b.id}
+                  id={"blocked-actions-" <> b.id}
+                  role="menu"
+                  aria-label={"What to do about " <> entry_name(b)}
+                  phx-hook="Menu"
                   class="absolute right-0 z-10 mt-1 flex w-64 flex-col rounded-lg border border-gray-700 bg-gray-900 py-1 shadow-lg"
                   data-test="blocked-actions"
                 >
@@ -776,6 +800,7 @@ defmodule PrismWeb.SettingsLive.PeopleLive do
                     type="button"
                     phx-click="ask_unblock"
                     phx-value-id={b.id}
+                    role="menuitem"
                     data-test="unblock"
                     class="px-3 py-2 text-left text-sm text-gray-200 hover:bg-gray-800"
                   >
@@ -786,6 +811,7 @@ defmodule PrismWeb.SettingsLive.PeopleLive do
                     type="button"
                     phx-click="door_remove_disk"
                     phx-value-person={b.person}
+                    role="menuitem"
                     data-test="door-remove-disk"
                     class="px-3 py-2 text-left hover:bg-gray-800"
                   >

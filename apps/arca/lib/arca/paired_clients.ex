@@ -376,13 +376,18 @@ defmodule Arca.PairedClients do
   # arca:unscoped-ok the device list's roster is server-wide: a tunnel peer's reach is decided before any person or athanor is known.
   def standing_install(%Prima.Actor{scope: :platform, system: true} = actor, <<_::256>> = key) do
     Arca.Repo.Errors.on_file(actor, "Arca.PairedClients.standing_install", fn ->
-      admitted = from(u in Arca.Doors.admitted_people(), select: u.id)
+      # The door's rule asked of the one install's person, not of everyone.
+      admitted =
+        from([person: u] in Arca.Doors.admitted_people(),
+          where: u.id == parent_as(:install).user_id,
+          select: 1
+        )
 
-      PairedClient
+      from(p in PairedClient, as: :install)
       |> where(
         [p],
         p.source_kind == "install" and p.tunnel_key == ^key and p.standing == "active" and
-          p.user_id in subquery(admitted)
+          exists(admitted)
       )
       |> limit(1)
       |> Arca.Repo.one()

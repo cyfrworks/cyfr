@@ -784,6 +784,50 @@ export const LocalTimes = {
   }
 }
 
+// Where a key moves the focus among a menu's `count` items from the one at
+// `at`: the arrows to the next and the previous, stopping at either end,
+// Home and End to the first and the last, as the panel's list walks its
+// buttons; null for any other key.
+export function menuStep(count, at, key) {
+  const to = {ArrowDown: Math.min(at + 1, count - 1), ArrowUp: Math.max(at - 1, 0), Home: 0, End: count - 1}[key]
+  return to === undefined || count === 0 ? null : to
+}
+
+/**
+ * A menu a button opened (`role="menu"`, its items `role="menuitem"`): it
+ * takes the focus on its first item, the arrows, Home and End move it
+ * (`menuStep/3`), and Escape closes it (`menu_shut`), the focus back on
+ * the button whose `aria-controls` names it.
+ */
+export const Menu = {
+  mounted() {
+    this.items()[0]?.focus()
+
+    this.el.addEventListener("keydown", (event) => {
+      if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return
+
+      if (event.key === "Escape") {
+        event.preventDefault()
+        this.opener()?.focus()
+        this.pushEvent("menu_shut", {})
+        return
+      }
+
+      const items = this.items()
+      const to = menuStep(items.length, items.indexOf(event.target), event.key)
+      if (to === null) return
+      event.preventDefault()
+      items[to].focus()
+    })
+  },
+  items() {
+    return Array.from(this.el.querySelectorAll('[role="menuitem"]'))
+  },
+  opener() {
+    return document.querySelector(`[aria-controls="${this.el.id}"]`)
+  }
+}
+
 // The browser sent to the account pages: only an https address, or an
 // http one, as a directory on this machine's loopback is.
 export function hop(location, url) {

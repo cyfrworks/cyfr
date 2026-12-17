@@ -422,9 +422,24 @@ defmodule PrismWeb.SettingsLiveTest do
              ~s([data-test="person"][data-id="#{ops.user_id}"] [data-test="person-menu"])
            )
 
+    # A person's menu is a menu its button names, which takes the focus,
+    # walks by the arrows and shuts on Escape (the `Menu` hook).
+    row = ~s([data-test="person"][data-id="#{mira.user_id}"])
+    menu = "person-actions-" <> mira.user_id
+    view |> element(row <> ~s( [data-test="person-menu"])) |> render_click()
+
+    assert has_element?(
+             view,
+             row <> ~s( [data-test="person-menu"][aria-haspopup="menu"][aria-controls="#{menu}"])
+           )
+
+    assert has_element?(view, ~s(##{menu}[role="menu"][phx-hook="Menu"]))
+    assert has_element?(view, ~s(##{menu} [role="menuitem"][data-test="person-make-admin"]))
+    render_hook(view, "menu_shut", %{})
+    refute has_element?(view, "#" <> menu)
+
     # Marking, from Mira's menu, asks the administrator to confirm, through
     # the system layer.
-    row = ~s([data-test="person"][data-id="#{mira.user_id}"])
     view |> element(row <> ~s( [data-test="person-menu"])) |> render_click()
     view |> element(row <> ~s( [data-test="person-make-admin"])) |> render_click()
 
