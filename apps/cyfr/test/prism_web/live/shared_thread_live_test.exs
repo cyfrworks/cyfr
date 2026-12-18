@@ -402,7 +402,7 @@ defmodule PrismWeb.SharedThreadLiveTest do
     render(panel)
 
     assert ask_card(panel, "system-layer-panel") == %{
-             title: "Add #{carol.namespace} to this chat?",
+             title: "Add @#{carol.namespace} to this chat?",
              sentence:
                "Someone you add reads the whole chat, its earlier messages too, and can open " <>
                  "the tinctures shared with it. Everyone in a chat is equal: each may add and " <>

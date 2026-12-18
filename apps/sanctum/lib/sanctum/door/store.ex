@@ -114,9 +114,10 @@ defmodule Sanctum.Door.Store do
   defp switched_on(result, _instance), do: result
 
   @doc """
-  Turn the switch off, as `by`: every person `*` alone admits gets an
-  allow of their own, then `*` goes, in one transaction
-  (`Arca.Doors.switch_off/2`), so nobody who is in is put out. Once it
+  Turn the switch off, as `by`: `*` goes and every person `*` alone let
+  in gets an allow of their own, in one transaction
+  (`Arca.Doors.switch_off/2`), so nobody who is in is put out, and nobody
+  removed who has not come back since is let in again. Once it
   committed the link reads every peer again, ending those still joining
   by the switch alone (`Sanctum.Link.changed_all/1`). Answers how many
   allows it wrote; `{:error, :not_found}` when the switch is off already.
@@ -134,6 +135,20 @@ defmodule Sanctum.Door.Store do
 
       {:error, _unanswered} ->
         {:error, :unavailable}
+    end
+  end
+
+  @doc """
+  The allow of their own of a person `*` let in, written as they come in
+  (`Arca.Doors.own_allow/2`), so the switch going off keeps them; one
+  with an allow already is left as they are. `{:error, :unavailable}` when
+  the store cannot answer.
+  """
+  @spec came_in(Prima.Instance.t(), String.t()) :: :ok | {:error, :unavailable}
+  def came_in(instance, user_id) do
+    case Doors.own_allow(actor(instance), user_id) do
+      {:ok, _written?} -> :ok
+      {:error, _unwritten} -> {:error, :unavailable}
     end
   end
 

@@ -1258,7 +1258,7 @@ thread's invitation for the name, whose link the add answers.
 | Action | Key args | What it does |
 |--------|----------|--------------|
 | `list` | — | The people let in (each with their name, the administrator's mark and their own allow's id), the allows waiting for someone who has not come, the denies, and whether the switch is on |
-| `switch` | `open`, optional `resolved` | `true`: anyone with this CYFR's link can join; `false`: only people with an invitation, everyone `*` alone let in given an allow of their own first, in the same transaction |
+| `switch` | `open`, optional `resolved` | `true`: anyone with this CYFR's link can join; `false`: only people with an invitation, everyone `*` alone let in given an allow of their own in the same transaction, never someone removed who has not come back since |
 | `deny` | `value` | Block a person (`usr_…`), an identifier or an @name, someone never here too: ends their sessions, keys and apps here, archives their athanor, takes their seats in group chats and closes their private chats, which open again for both when they sign in again; every block takes back the invitations open for the person's @name and those they made |
 | `remove` | `id`, `effect`, optional `resolved`, `open` | Remove a person's own allow, an allow waiting, or a deny (unblock); never the switch |
 | `mark_admin`, `clear_admin` | `person` | Give or take the platform administrator's mark, never the last one; the mark is refused for someone blocked or no longer in this CYFR, checked where it writes their allow |
