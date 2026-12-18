@@ -65,7 +65,7 @@ defmodule Sanctum.ApiKey do
   @presets [
     {"Run tools and read their runs", @run},
     {"Build reagents and tinctures", @run ++ ["entry_manage", "storage_write"]},
-    {"Manage keys and webhooks", ["admin"]}
+    {"Manage keys, webhooks, programs and MCP servers", ["admin"]}
   ]
 
   # ============================================================================

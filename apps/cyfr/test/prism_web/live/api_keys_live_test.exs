@@ -76,7 +76,8 @@ defmodule PrismWeb.ApiKeysLiveTest do
     assert checked(view) ==
              ["execute", "entry_read", "storage_read", "entry_manage", "storage_write"]
 
-    view |> element(~s(button[phx-value-preset="Manage keys and webhooks"])) |> render_click()
+    [_run, _build, {manage, ["admin"]}] = Sanctum.ApiKey.presets()
+    view |> element(~s(button[phx-value-preset="#{manage}"])) |> render_click()
     assert checked(view) == ["admin"]
 
     view |> element(~s(input[phx-value-scope="execute"])) |> render_click()
@@ -105,8 +106,168 @@ defmodule PrismWeb.ApiKeysLiveTest do
       "the key's row"
     )
 
-    assert render(view) =~ "Run tools, Manage keys, webhooks and programs"
+    # The row says what the key may do by each permission's own line.
+    assert view
+           |> element(~s([data-test="key-scope"]))
+           |> render()
+           |> LazyHTML.from_fragment()
+           |> LazyHTML.query("li")
+           |> Enum.map(&String.trim(LazyHTML.text(&1))) ==
+             ["Run tools", "Manage keys, webhooks and programs"]
+
     refute render(view) =~ "Cannot be used"
+    Cyfr.Test.Sandbox.end_views()
+  end
+
+  # What the form says a key will be able to do, line by line.
+  defp grants(view) do
+    view
+    |> element(~s(#api-key-form [data-test="key-grants"]))
+    |> render()
+    |> LazyHTML.from_fragment()
+    |> LazyHTML.query("li[data-grant]")
+    |> Enum.map(fn li ->
+      li |> LazyHTML.text() |> String.replace(~r/\s+/, " ") |> String.trim()
+    end)
+  end
+
+  defp chosen(view) do
+    for {preset, _scopes} <- Sanctum.ApiKey.presets(),
+        has_element?(view, ~s(button[phx-value-preset="#{preset}"][aria-pressed="true"])),
+        do: preset
+  end
+
+  # The preset that grants `admin` hid programs behind its name. Its name
+  # and what the form lists under it each name all four things it lets a
+  # key manage, read from the one definition: a name or a label that
+  # drifts fails here.
+  test "the preset that manages names keys, webhooks, programs and MCP servers, in its name " <>
+         "and in what the form says it grants before the key is made",
+       %{conn: conn} do
+    {view, _} = conn |> log_in_user(test_user()) |> mount_athanor("/api-keys")
+    render_click(view, "toggle_create")
+
+    assert [{name, ["admin"]}] =
+             Enum.filter(Sanctum.ApiKey.presets(), fn {_name, scopes} -> "admin" in scopes end)
+
+    {"admin", label} = List.keyfind(Sanctum.ApiKey.permissions(), "admin", 0)
+    view |> element(~s(button[phx-value-preset="#{name}"])) |> render_click()
+
+    drawn_name =
+      view
+      |> element(~s(button[phx-value-preset="#{name}"]))
+      |> render()
+      |> LazyHTML.from_fragment()
+
+    assert String.trim(LazyHTML.text(drawn_name)) == name
+    assert [granted] = grants(view)
+    assert String.starts_with?(granted, label)
+
+    for word <- ["keys", "webhooks", "programs", "MCP servers"] do
+      assert name =~ word, "the preset's name leaves out #{word}"
+      assert granted =~ word, "what the preset grants leaves out #{word}"
+    end
+
+    # What the permission's one line does not say is said under it.
+    assert granted =~ "remove your saved programs and MCP servers"
+    assert granted =~ "Send you a notice, and run the cleanup of old records."
+    assert granted =~ "Read every stored file of yours"
+  end
+
+  test "the form says what the key will be able to do, following the preset, the ticks and the tools",
+       %{conn: conn} do
+    {view, _} = conn |> log_in_user(test_user()) |> mount_athanor("/api-keys")
+    render_click(view, "toggle_create")
+    labels = Map.new(Sanctum.ApiKey.permissions())
+    [{run, run_scopes}, {build, build_scopes}, _manage] = Sanctum.ApiKey.presets()
+
+    assert chosen(view) == [run]
+    assert grants(view) == Enum.map(run_scopes, &labels[&1])
+
+    assert has_element?(
+             view,
+             ~s([data-test="key-tools"]),
+             "With any tool, unless you limit it above."
+           )
+
+    view |> element(~s(button[phx-value-preset="#{build}"])) |> render_click()
+    assert chosen(view) == [build]
+    assert grants(view) == Enum.map(build_scopes, &labels[&1])
+
+    # A tick of the person's own is no preset's, and the list follows it.
+    view |> element(~s(input[phx-value-scope="storage_write"])) |> render_click()
+    assert chosen(view) == []
+    assert grants(view) == Enum.map(build_scopes -- ["storage_write"], &labels[&1])
+
+    render_change(view, "form_changed", %{"name" => "n", "tools" => "r:local.ship, t:local.fetch"})
+
+    assert has_element?(
+             view,
+             ~s([data-test="key-tools"]),
+             "With these tools only: r:local.ship, t:local.fetch."
+           )
+
+    # With nothing ticked there is nothing to make.
+    for scope <- checked(view),
+        do: view |> element(~s(input[phx-value-scope="#{scope}"])) |> render_click()
+
+    assert grants(view) == []
+    assert has_element?(view, ~s(#api-key-form button[type="submit"][disabled]), "Create key")
+  end
+
+  test "a preset's key holds exactly the preset's permissions, as the form sends them",
+       %{conn: conn} do
+    user = test_user()
+    {view, _html} = conn |> log_in_user(user) |> mount_athanor("/api-keys")
+    ctx = %{Sanctum.TestContext.local() | athanor_id: seated_athanor().id, user_id: user.user_id}
+    render_click(view, "toggle_create")
+    [_run, _build, {manage, scopes}] = Sanctum.ApiKey.presets()
+    view |> element(~s(button[phx-value-preset="#{manage}"])) |> render_click()
+    view |> form("#api-key-form", %{"name" => "manager", "tools" => ""}) |> render_submit()
+
+    assert {:ok, [%{ref: ref, operation: "key.create"}]} =
+             Arca.PendingConfirmations.list_open(Sanctum.Context.actor(ctx), ctx.user_id)
+
+    Sanctum.TestContext.prove!(ctx, ref)
+
+    wait_until(
+      fn -> is_map(:sys.get_state(view.pid).socket.assigns.new_key) end,
+      2_000,
+      "the key"
+    )
+
+    assert {:ok, %{scope: ^scopes, tools: []}} = Sanctum.ApiKey.get(ctx, "manager")
+
+    # The key's card is the page's answer: no notice says it over again.
+    assert has_element?(view, ~s(#api-key-made.made [data-test="shown-secret"]))
+    assert has_element?(view, ~s(#api-key-made button[data-copy][aria-label="Copy the key"]))
+    refute has_element?(view, "#flash-info")
+    Cyfr.Test.Sandbox.end_views()
+  end
+
+  test "a key's row offers Replace key and Revoke, and names no identifier", %{conn: conn} do
+    user = test_user()
+    conn = log_in_user(conn, user)
+    ctx = %{Sanctum.TestContext.local() | athanor_id: seated_athanor().id, user_id: user.user_id}
+    {:ok, _} = Sanctum.TestContext.create_key(ctx, %{name: "nightly", scope: ["execute"]})
+    {:ok, %{id: id}} = Sanctum.ApiKey.get(ctx, "nightly")
+    {view, _html} = mount_athanor(conn, "/api-keys")
+    wait_until(fn -> render(view) =~ "nightly" end, 2_000, "the list")
+
+    assert has_element?(
+             view,
+             ~s(button[phx-click="rotate"][phx-value-id="nightly"]),
+             "Replace key"
+           )
+
+    assert has_element?(
+             view,
+             ~s(button[phx-click="ask_revoke"][phx-value-id="nightly"]),
+             "Revoke"
+           )
+
+    refute render(view) =~ id
+    assert has_element?(view, "[data-explain]", "Keys other programs use to reach this CYFR.")
     Cyfr.Test.Sandbox.end_views()
   end
 
@@ -177,7 +338,7 @@ defmodule PrismWeb.ApiKeysLiveTest do
     end)
 
     assert has_element?(view, ~s([data-test="keys-unread"]), "Your API keys could not be read: ")
-    refute render(view) =~ "No API keys created"
+    refute render(view) =~ "No API keys yet"
   end
 
   test "a card drawn for a key revokes that key alone: a key made since under its name is left, " <>

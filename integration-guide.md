@@ -146,7 +146,7 @@ A key's permissions are ticked from a preset; the first is what a key made witho
 |--------|-------------|
 | Run tools and read their runs | `["execute", "entry_read", "storage_read"]` |
 | Build reagents and tinctures | `["execute", "entry_read", "storage_read", "entry_manage", "storage_write"]` |
-| Manage keys and webhooks | `["admin"]` |
+| Manage keys, webhooks, programs and MCP servers | `["admin"]` |
 
 #### Tools
 

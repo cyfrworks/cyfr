@@ -27,7 +27,7 @@ defmodule PrismWeb.AnswersKeysTest do
     [data] =
       render(view)
       |> LazyHTML.from_fragment()
-      |> LazyHTML.query("button[phx-click*='phx:clipboard']")
+      |> LazyHTML.query("button[phx-click*='phx:clipboard']:not([aria-label='Copy the address'])")
       |> LazyHTML.attribute("phx-click")
 
     [["dispatch", %{"detail" => %{"text" => value}}]] = Jason.decode!(data)
@@ -35,12 +35,11 @@ defmodule PrismWeb.AnswersKeysTest do
   end
 
   defp shown_secret(view) do
-    [shown] =
-      Regex.run(~r/text-green-400 font-mono break-all">\s*([^<]*?)\s*<\/code>/, render(view),
-        capture: :all_but_first
-      )
-
-    shown
+    render(view)
+    |> LazyHTML.from_fragment()
+    |> LazyHTML.query(~s(code[data-test="shown-secret"], code.text-green-400))
+    |> LazyHTML.text()
+    |> String.trim()
   end
 
   describe "the API keys page" do

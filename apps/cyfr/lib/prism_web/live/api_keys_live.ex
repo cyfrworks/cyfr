@@ -4,10 +4,14 @@
 defmodule PrismWeb.ApiKeysLive do
   @moduledoc """
   The athanor's API keys: list, create, rotate, revoke, through the `key`
-  tool. A minted key is shown once, in its reveal card, until dismissed
-  (Done); the form that made it closes, emptied.
-  A key's permissions are ticked from a preset and may be narrowed to
-  named tools; both are fixed once it is made (`Sanctum.ApiKey`).
+  tool. A minted key is shown once, in its card, until dismissed (Done);
+  the form that made it closes, emptied. A key's permissions are chosen as
+  one of the presets, or ticked one by one under "Choose each permission",
+  and may be narrowed to named tools; both are fixed once it is made
+  (`Sanctum.ApiKey`). Before the key is made the form lists everything it
+  will be able to do: each permission by its own line, what `admin` lets a
+  key do beyond that line, and the tools. A create refused is said under
+  the form.
 
   Creating and rotating a key are sensitive changes: the page asks for a
   fresh confirmation through its system layer (`PrismWeb.SystemLayer.call/5`),
@@ -23,7 +27,6 @@ defmodule PrismWeb.ApiKeysLive do
   @behaviour PrismWeb.SystemLayer.Hook
   on_mount PrismWeb.SystemLayer.Hook
 
-  alias Phoenix.LiveView.JS
   alias PrismWeb.SystemLayer
   require Logger
 
@@ -152,14 +155,14 @@ defmodule PrismWeb.ApiKeysLive do
          socket
          |> fetch_keys()
          |> blank_form(false)
-         |> assign(:new_key, key)
-         |> put_flash(:info, "API key created. Copy it now — it won't be shown again.")}
+         |> assign(:new_key, key)}
 
       {:asked, socket} ->
-        {:noreply, socket}
+        {:noreply, assign(socket, :refusal, nil)}
 
       {:error, reason, socket} ->
-        {:noreply, put_flash(socket, :error, "Failed to create: #{error_message(reason)}")}
+        # Said under the form, where the press was made.
+        {:noreply, assign(socket, :refusal, "Not created: #{error_message(reason)}")}
     end
   end
 
@@ -168,16 +171,18 @@ defmodule PrismWeb.ApiKeysLive do
     |> assign(:show_create, show)
     |> assign(:key_name, "")
     |> assign(:key_tools, "")
+    |> assign(:refusal, nil)
     |> assign(:checked_scopes, first_preset())
   end
 
   defp rotate(socket, name) do
     case SystemLayer.call(socket, {:key_rotate, name}, "key.rotate", %{"name" => name}) do
       {:ok, key, socket} ->
-        {:noreply,
-         socket
-         |> assign(:new_key, key)
-         |> put_flash(:info, "API key rotated. Copy the new key now.")}
+        {
+          :noreply,
+          # The new key's card is the answer.
+          assign(socket, :new_key, key)
+        }
 
       {:asked, socket} ->
         {:noreply, socket}
@@ -218,7 +223,7 @@ defmodule PrismWeb.ApiKeysLive do
   def render(assigns) do
     ~H"""
     <div id="api-keys-page" class="space-y-6" phx-hook="LocalTimes">
-      <.page_header title="API Keys">
+      <.page_header title="API Keys" explain="Keys other programs use to reach this CYFR.">
         <:actions>
           <.button variant={if @show_create, do: "ghost", else: "primary"} phx-click="toggle_create">
             {if @show_create, do: "Cancel", else: "Create Key"}
@@ -226,121 +231,151 @@ defmodule PrismWeb.ApiKeysLive do
         </:actions>
       </.page_header>
 
-      <!-- New key display -->
-      <.card :if={@new_key}>
-        <div class="space-y-2">
-          <p class="text-sm text-yellow-400 font-medium">
-            Copy this key now. It will not be shown again.
-          </p>
-          <div class="flex items-start gap-2">
-            <code class="flex-1 block bg-gray-950 rounded p-3 text-sm text-green-400 font-mono break-all">
-              {@new_key[:api_key] || inspect(@new_key)}
-            </code>
-            <.button
-              variant="secondary"
-              size="sm"
-              phx-click={JS.dispatch("phx:clipboard", detail: %{text: @new_key[:api_key] || ""})}
-            >
-              Copy
-            </.button>
-            <.button variant="secondary" size="sm" phx-click="dismiss_key">
-              Done
-            </.button>
-          </div>
+      <%!-- The key just made, shown once. --%>
+      <.part
+        :if={@new_key}
+        id="api-key-made"
+        title="Your new key"
+        explain="Copy this key now. It will not be shown again."
+        class="made"
+      >
+        <div class="flex flex-wrap items-start gap-2">
+          <code
+            data-test="shown-secret"
+            class="block min-w-0 flex-1 rounded-lg bg-surface-base p-3 font-mono text-note break-all text-text-primary"
+          >
+            {@new_key[:api_key] || inspect(@new_key)}
+          </code>
+          <.copy_button text={@new_key[:api_key] || ""} what="the key" />
+          <.button variant="ghost" size="sm" phx-click="dismiss_key">Done</.button>
         </div>
-      </.card>
+      </.part>
 
-      <!-- Create form -->
-      <.card :if={@show_create}>
-        <form id="api-key-form" phx-submit="create" phx-change="form_changed" class="space-y-4">
-          <p class="text-sm text-gray-400">
-            A key acts as you in this athanor, within what you give it here. What it may do
-            is fixed once it is made: to change it, make a new key and revoke this one.
-          </p>
-          <div>
-            <label class="block text-xs text-gray-500 uppercase mb-1">Name</label>
-            <.input name="name" value={@key_name} required placeholder="my-api-key" />
+      <%!-- The form: a name, what the key may do, and what that comes to. --%>
+      <.part
+        :if={@show_create}
+        id="api-key-create"
+        title="A new key"
+        explain="A key acts as you, within what you give it here, until you revoke it."
+      >
+        <form id="api-key-form" phx-submit="create" phx-change="form_changed" class="space-y-5">
+          <.form_field label="Name" for="api-key-name">
+            <.input id="api-key-name" name="name" value={@key_name} required placeholder="my-api-key" />
+          </.form_field>
+
+          <div class="space-y-2">
+            <p class="text-label font-medium text-text-secondary">What it may do</p>
+            <.segmented
+              name="What the key may do"
+              event="preset"
+              param="preset"
+              chosen={chosen_preset(@presets, @checked_scopes)}
+              options={for {name, _scopes} <- @presets, do: {name, name}}
+            />
+            <.details_fold id="api-key-permissions" summary="Choose each permission">
+              <div class="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                <label
+                  :for={{scope, what} <- @permissions}
+                  class="flex cursor-pointer items-start gap-2 rounded-lg border border-border-default px-3 py-2 text-read hover:bg-surface-overlay"
+                >
+                  <input
+                    type="checkbox"
+                    checked={scope in @checked_scopes}
+                    phx-click="toggle_scope"
+                    phx-value-scope={scope}
+                    class="mt-1 rounded border-border-default"
+                  />
+                  <span class="text-text-primary">{what}</span>
+                </label>
+              </div>
+            </.details_fold>
           </div>
 
-          <div>
-            <label class="block text-xs text-gray-500 uppercase mb-2">What it may do</label>
-            <div class="flex flex-wrap gap-2 mb-3">
-              <.button
-                :for={{name, _scopes} <- @presets}
-                type="button"
-                variant="secondary"
-                size="sm"
-                phx-click="preset"
-                phx-value-preset={name}
-              >
-                {name}
-              </.button>
-            </div>
-            <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
-              <label
-                :for={{scope, what} <- @permissions}
-                class="flex items-center gap-2 rounded-lg bg-gray-800/50 px-3 py-2 text-sm cursor-pointer hover:bg-gray-800"
-              >
-                <input
-                  type="checkbox"
-                  checked={scope in @checked_scopes}
-                  phx-click="toggle_scope"
-                  phx-value-scope={scope}
-                  class="rounded border-gray-600 bg-gray-700 text-blue-500 focus:ring-blue-500 focus:ring-offset-0"
-                />
-                <span class="text-gray-300">{what}</span>
-              </label>
-            </div>
-          </div>
+          <.form_field
+            label="Only these tools"
+            for="api-key-tools"
+            hint="Leave empty and the key runs any tool."
+          >
+            <.input
+              id="api-key-tools"
+              name="tools"
+              value={@key_tools}
+              placeholder="r:local.my-tool, r:local.other"
+            />
+          </.form_field>
 
-          <div>
-            <label class="block text-xs text-gray-500 uppercase mb-1">Only these tools</label>
-            <.input name="tools" value={@key_tools} placeholder="r:local.my-tool, r:local.other" />
-            <p class="mt-1 text-xs text-gray-500">
-              Leave empty and the key runs any tool.
+          <%!-- Everything the key will be able to do, before it is made. --%>
+          <div data-test="key-grants" class="space-y-1.5 rounded-lg bg-surface-base p-3 text-read">
+            <p class="font-medium text-text-primary">This key can:</p>
+            <p :if={granted(@permissions, @checked_scopes) == []} class="text-text-secondary">
+              Nothing yet. Choose what it may do.
+            </p>
+            <ul class="list-disc space-y-1 pl-5 text-text-secondary">
+              <li :for={{scope, what} <- granted(@permissions, @checked_scopes)} data-grant={scope}>
+                {what}
+                <span :for={also <- also(scope)} data-also class="block text-note text-text-muted">
+                  {also}
+                </span>
+              </li>
+            </ul>
+            <p data-test="key-tools" class="text-note text-text-muted">
+              {tools_words(tools(@key_tools))}
+            </p>
+            <p class="text-note text-text-muted">
+              What it may do is fixed once it is made: to change it, make a new key and revoke this one.
             </p>
           </div>
 
-          <%!-- A key with nothing ticked would hold the first preset's permissions. --%>
-          <.button type="submit" disabled={@checked_scopes == []}>Create API Key</.button>
-        </form>
-      </.card>
+          <.field_refusal :if={@refusal} id="api-key-refusal">{@refusal}</.field_refusal>
 
-      <!-- Keys list -->
+          <%!-- A key with nothing ticked would hold the first preset's permissions. --%>
+          <.button type="submit" disabled={@checked_scopes == []} phx-disable-with="Creating…">
+            Create key
+          </.button>
+        </form>
+      </.part>
+
+      <%!-- The keys. --%>
       <.card>
-        <div :if={@loading} class="py-8 text-center text-gray-500">Loading...</div>
-        <p :if={!@loading && @keys_unread} class="py-8 text-sm" role="alert" data-test="keys-unread">
+        <div :if={@loading} class="py-8 text-center text-read text-text-muted">Loading...</div>
+        <p
+          :if={!@loading && @keys_unread}
+          class="py-8 text-read text-status-error"
+          role="alert"
+          data-test="keys-unread"
+        >
           {@keys_unread}
         </p>
         <div :if={!@loading && @keys == [] && is_nil(@keys_unread)} class="py-8">
-          <.empty_state message="No API keys created" />
+          <.empty_state message="No API keys yet" />
         </div>
         <.table :if={!@loading && @keys != []} id="api-keys" rows={@keys}>
           <:col :let={key} label="Name">{key[:name] || "-"}</:col>
           <:col :let={key} label="What it may do">
-            <span :if={key[:scope_unreadable]} class="text-red-400">
+            <span :if={key[:scope_unreadable]} class="text-status-error">
               Cannot be used: what this key may do could not be read. Revoke it and make a new key.
             </span>
-            <span :if={!key[:scope_unreadable]}>{format_scope(key[:scope], @permissions)}</span>
+            <ul :if={!key[:scope_unreadable]} data-test="key-scope" class="space-y-0.5">
+              <li :for={{_scope, what} <- granted(@permissions, key[:scope])}>{what}</li>
+              <li :if={granted(@permissions, key[:scope]) == []}>nothing</li>
+            </ul>
           </:col>
           <:col :let={key} label="Tools">{format_tools(key[:tools])}</:col>
           <:col :let={key} label="Created">
             <.local_time at={key[:created_at]} /><span :if={!key[:created_at]}>-</span>
           </:col>
           <:col :let={key} label="Actions">
-            <div class="flex gap-2">
+            <div class="flex flex-wrap gap-2">
               <.button
                 variant="ghost"
+                size="sm"
                 phx-click="rotate"
                 phx-value-id={key.name}
+                title="Make a new key in its place; the old one stops working"
               >
-                Rotate
+                Replace key
               </.button>
-              <.button
-                variant="ghost"
-                phx-click="ask_revoke"
-                phx-value-id={key.name}
-              >
+              <.button variant="danger" size="sm" phx-click="ask_revoke" phx-value-id={key.name}>
                 Revoke
               </.button>
             </div>
@@ -352,6 +387,37 @@ defmodule PrismWeb.ApiKeysLive do
     </div>
     """
   end
+
+  # The permissions a key holding `scopes` has, in reading order, each with
+  # what it lets the key do (`Sanctum.ApiKey.permissions/0`).
+  defp granted(permissions, scopes) when is_list(scopes),
+    do: for({scope, what} <- permissions, scope in scopes, do: {scope, what})
+
+  defp granted(_permissions, _scopes), do: []
+
+  # What a permission lets a key do beyond what its one line says, named
+  # where the key is made. It grants nothing: the operations' own
+  # declarations decide (`permission: :admin`), and the guide's table of
+  # scopes says the same.
+  @also %{
+    "admin" => [
+      "Check, refresh, restart, enable, disable and remove your saved programs and MCP servers. " <>
+        "Adding or changing one takes you, signed in.",
+      "Send you a notice, and run the cleanup of old records.",
+      "Read every stored file of yours, not only threads and data."
+    ]
+  }
+  defp also(scope), do: Map.get(@also, scope, [])
+
+  # The preset whose permissions are exactly the ones ticked, by its name;
+  # none once the person ticked their own.
+  defp chosen_preset(presets, checked) do
+    ticked = Enum.sort(checked)
+    Enum.find_value(presets, "", fn {name, scopes} -> Enum.sort(scopes) == ticked && name end)
+  end
+
+  defp tools_words([]), do: "With any tool, unless you limit it above."
+  defp tools_words(tools), do: "With these tools only: " <> Enum.join(tools, ", ") <> "."
 
   defp fetch_keys(socket) do
     case fetch_list(socket, "key.list", :keys) do
@@ -368,12 +434,6 @@ defmodule PrismWeb.ApiKeysLive do
   # white space; the server checks each one.
   defp tools(nil), do: []
   defp tools(text), do: String.split(text, [",", " ", "\n", "\t"], trim: true)
-
-  defp format_scope(scopes, permissions) when is_list(scopes) and scopes != [] do
-    Enum.join(for({scope, what} <- permissions, scope in scopes, do: what), ", ")
-  end
-
-  defp format_scope(_scopes, _permissions), do: "nothing"
 
   defp format_tools(tools) when is_list(tools) and tools != [], do: Enum.join(tools, ", ")
   defp format_tools(_tools), do: "any tool"
