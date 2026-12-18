@@ -1873,7 +1873,7 @@ defmodule PrismWeb.ProgramsLive do
     <form id="add-program" phx-submit="add_program" class="space-y-4">
       <p :if={@adding_browser == :person} class="text-sm text-gray-300" data-test="add-browser">
         Add Aqua's browser: a Chrome that is yours alone, which Aqua uses with a
-        window for each thread while your browser setting on the Aqua page is on. It
+        window for each thread while your browser setting under What Aqua may use, in Settings, is on. It
         keeps its profile, and the sites you sign in to, in its own folder. Adding it
         asks you to confirm the program.
       </p>

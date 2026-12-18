@@ -1225,7 +1225,7 @@ defmodule Aqua.Providers.Aqua do
              packs: packs,
              hint:
                "No scrolls in the packs switched on. A scroll is named by its pack and its " <>
-                 "name, like mine:research; the person keeps packs on the Aqua page's Scrolls."
+                 "name, like mine:research; the person keeps packs under Scrolls, in What Aqua may use in Settings."
            }}
 
         skills ->

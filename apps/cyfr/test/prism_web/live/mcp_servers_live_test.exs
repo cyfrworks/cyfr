@@ -189,10 +189,17 @@ defmodule PrismWeb.McpServersLiveTest do
     assert has_element?(
              view,
              ~s([data-test="mcp-off-for-aqua"]),
-             "A server you add is off for Aqua until you switch it on, under What Aqua may use on the"
+             "A server you add is off for Aqua until you switch it on, under"
            )
 
-    assert has_element?(view, ~s([data-test="mcp-off-for-aqua"] a[href$="/aqua"]), "Aqua page")
+    # The link leads to the page itself, not to Aqua's page a press before it.
+    assert has_element?(
+             view,
+             ~s([data-test="mcp-off-for-aqua"] a[href$="/aqua/tools"]),
+             "What Aqua may use"
+           )
+
+    assert has_element?(view, ~s([data-test="mcp-off-for-aqua"]), ", in Settings.")
 
     add!(view, "remote", "https://127.0.0.1:9/mcp")
     answered(view)
