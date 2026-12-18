@@ -129,9 +129,10 @@ defmodule Sanctum.ApiKey do
   @doc """
   The sensitive change `create/3` asks the person to confirm for `opts`
   (`t:Sanctum.Consent.Authz.change/0`): `key.create` with `opts` as its
-  arguments, the key by name, and as details the permissions it will hold
-  (`scope`) and, when it is narrowed to them, the tools it may run
-  (`tools`), each as the key will store it. `{:error, reason}` for options
+  arguments, the key by name, and as details what the permissions it will
+  hold let it do (`scope`, in `permissions/0`'s words) and, when it is
+  narrowed to them, the tools it may run (`tools`) as the key will store
+  them. `{:error, reason}` for options
   that make no key, as `create/3` refuses them.
   """
   @spec creation(map()) :: {:ok, map()} | {:error, term()}
@@ -147,9 +148,15 @@ defmodule Sanctum.ApiKey do
       operation: "key.create",
       arguments: opts,
       resource: opts.name,
-      details: Map.reject(%{"scope" => scope_list, "tools" => tools}, &match?({_, []}, &1))
+      details:
+        Map.reject(%{"scope" => scope_words(scope_list), "tools" => tools}, &match?({_, []}, &1))
     }
   end
+
+  # What each permission lets the key do, as the person ticked it: the
+  # confirmation shows the words, and its arguments bind the names.
+  defp scope_words(scope_list),
+    do: for({name, what} <- @permissions, name in scope_list, do: what)
 
   # The key's confirmation shows its name, so a name is text the
   # confirmation holds.

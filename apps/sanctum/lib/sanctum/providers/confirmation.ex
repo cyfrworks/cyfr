@@ -45,6 +45,10 @@ defmodule Sanctum.Providers.Confirmation do
       client that asked, so the person tells their own request from
       another's; with `methods`, the proof this client gives: `passkey`
       for a person's browser, `device` for a protected device's channel;
+      with `one_step`, whether this client's own press asked for it, for a
+      change CYFR ships, read from the stored record alone (`known` in its
+      preview, and its opener this client's own session), so the client
+      confirms it in one step, its proof's own prompt;
       and with `words`, what a person reads of the change, as its
       operation declares them (`Prima.Operation`), which every surface
       that shows the record reads.
@@ -218,6 +222,11 @@ defmodule Sanctum.Providers.Confirmation do
         max: 1,
         description: "The proof this client gives"
       ),
+      Arg.new("one_step", :boolean,
+        required: true,
+        description:
+          "Whether this client's own press asked for it, for a change CYFR ships: its proof's own prompt is the one step"
+      ),
       Arg.new(
         "words",
         {:record,
@@ -275,7 +284,7 @@ defmodule Sanctum.Providers.Confirmation do
       confirmations =
         ctx.instance
         |> requested(rows, args["request"])
-        |> Enum.map(&pending(&1, methods))
+        |> Enum.map(&pending(&1, methods, one_step?(ctx, &1)))
 
       {:ok, %{confirmations: confirmations}}
     else
@@ -386,7 +395,7 @@ defmodule Sanctum.Providers.Confirmation do
   # an operation that declares none. The words are read from the
   # declaration, never stored with the record or in its preview, whose
   # digest the record binds.
-  defp pending(row, methods) do
+  defp pending(row, methods, one_step) do
     %{
       ref: row.ref,
       operation: row.operation,
@@ -396,9 +405,40 @@ defmodule Sanctum.Providers.Confirmation do
       state: row.state,
       expires_at: row.expires_at,
       methods: methods,
+      one_step: one_step,
       words: words(row.operation)
     }
   end
+
+  # Whether this client's own press asked for the record: a change CYFR
+  # ships, asked for on its own screen (`known` in the stored preview),
+  # still waiting, and opened by this very client's session, this
+  # browser's own or the one this device's unlock made. Read from the
+  # stored record alone, and false for anything else, so such a client
+  # shows the change in one step, its proof's own prompt, and every other
+  # record the ordinary way.
+  defp one_step?(ctx, %{state: "pending", preview: preview, opener: "session:" <> hex}) do
+    with {:ok, %{"known" => true}} <- Jason.decode(preview),
+         {:ok, hash} <- Base.decode16(hex, case: :lower) do
+      own_session?(ctx, hash)
+    else
+      _not_known -> false
+    end
+  end
+
+  defp one_step?(_ctx, _row), do: false
+
+  defp own_session?(%Context{auth_method: :session, session_token_hash: hash}, hash), do: true
+
+  defp own_session?(%Context{auth_method: :device, client_id: client_id} = ctx, hash)
+       when is_binary(client_id) do
+    match?(
+      {:ok, %{client_id: ^client_id, user_id: user_id}} when user_id == ctx.user_id,
+      Arca.SessionStorage.get_session(ctx.instance, hash)
+    )
+  end
+
+  defp own_session?(_ctx, _hash), do: false
 
   defp words(operation) do
     case Sanctum.Catalog.words(operation) do

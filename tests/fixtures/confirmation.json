@@ -1,5 +1,5 @@
 {
-  "comment": "The vectors pinning Prima.Confirmation: every side reads each record, writes it back to the same map and reproduces its digest, sha256:<hex> over the JCS bytes of the whole record with the protocol string, home, rp_id and preview included, and a record changed in any one field digests differently; and refuses each refusal with the named reason. A preview is secret-free: a detail named as a secret is refused. The rp_id is the home's host or a parent domain of it. A record is named by its ref, never by the secret id its signal answered: the ref is cnr_ followed by the unpadded base64url SHA-256 of the ref protocol string followed by the id, and every side derives the vector's ref from its id.",
+  "comment": "The vectors pinning Prima.Confirmation: every side reads each record, writes it back to the same map and reproduces its digest, sha256:<hex> over the JCS bytes of the whole record with the protocol string, home, rp_id and preview included, and a record changed in any one field digests differently; and refuses each refusal with the named reason. A preview is secret-free: a detail named as a secret is refused. A preview marks a change CYFR itself ships with known: true, which the digest binds; known is true or absent. The rp_id is the home's host or a parent domain of it. A record is named by its ref, never by the secret id its signal answered: the ref is cnr_ followed by the unpadded base64url SHA-256 of the ref protocol string followed by the id, and every side derives the vector's ref from its id.",
   "digest": "sha256:88beaba6955b1a33a8f18c208beb4d7bd3e76a6fc6eaa4bb99499b14401bfe50",
   "protocol": "cyfr-confirmation/v1",
   "record": {
@@ -72,6 +72,30 @@
             "token": "AAAA"
           },
           "home": "https://alice.example",
+          "operation": "vault.create",
+          "resource": "github"
+        },
+        "protocol": "cyfr-confirmation/v1",
+        "rp_id": "alice.example"
+      }
+    },
+    {
+      "error": "invalid_field",
+      "name": "a preview whose known is not true",
+      "record": {
+        "action": "credential_entry",
+        "args_digest": "sha256:090772cf4068973daad3f715eb788d39fe2c02be42efd86de81f0e59198d6237",
+        "athanor": "ath_01a09fee-045b-770b-b745-a62792bb8798",
+        "challenge": "9O5RvaQwkTvttp04xqxi9aTx4R2YmVyX72Wle8vis9Q",
+        "expires_at": 1790000300000,
+        "home": "https://alice.example",
+        "id": "cnr_RwUmgDNh5ufeCSEze6Mgzs_TKyc4u-HLi4RFA8i9XZ4",
+        "operation": "vault.create",
+        "person": "usr_01a09fee-0000-7000-8000-000000000001",
+        "preview": {
+          "athanor": "Household",
+          "home": "https://alice.example",
+          "known": false,
           "operation": "vault.create",
           "resource": "github"
         },
@@ -637,6 +661,30 @@
         "preview": {
           "athanor": "Household",
           "home": "https://alice.example",
+          "operation": "vault.create",
+          "resource": "github"
+        },
+        "protocol": "cyfr-confirmation/v1",
+        "rp_id": "alice.example"
+      }
+    },
+    {
+      "digest": "sha256:c38f36f538dcec2713fc15ca522cccf97cbd9fb18ac1408fe4bc3ef8f511aace",
+      "name": "a preview of a change CYFR ships",
+      "record": {
+        "action": "credential_entry",
+        "args_digest": "sha256:090772cf4068973daad3f715eb788d39fe2c02be42efd86de81f0e59198d6237",
+        "athanor": "ath_01a09fee-045b-770b-b745-a62792bb8798",
+        "challenge": "9O5RvaQwkTvttp04xqxi9aTx4R2YmVyX72Wle8vis9Q",
+        "expires_at": 1790000300000,
+        "home": "https://alice.example",
+        "id": "cnr_RwUmgDNh5ufeCSEze6Mgzs_TKyc4u-HLi4RFA8i9XZ4",
+        "operation": "vault.create",
+        "person": "usr_01a09fee-0000-7000-8000-000000000001",
+        "preview": {
+          "athanor": "Household",
+          "home": "https://alice.example",
+          "known": true,
           "operation": "vault.create",
           "resource": "github"
         },

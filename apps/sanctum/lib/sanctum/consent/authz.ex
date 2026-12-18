@@ -141,7 +141,8 @@ defmodule Sanctum.Consent.Authz do
           required(:operation) => String.t(),
           required(:arguments) => map(),
           optional(:resource) => String.t(),
-          optional(:details) => %{optional(String.t()) => String.t() | [String.t()]}
+          optional(:details) => %{optional(String.t()) => String.t() | [String.t()]},
+          optional(:known) => boolean()
         }
 
   @type refusal ::
@@ -438,7 +439,7 @@ defmodule Sanctum.Consent.Authz do
   defp change(instance, %{operation: operation, arguments: arguments} = change)
        when is_binary(operation) and is_map(arguments) do
     with {:ok, _named} <- Prima.OperationName.parse(operation),
-         [] <- Map.keys(change) -- [:operation, :arguments, :resource, :details],
+         [] <- Map.keys(change) -- [:operation, :arguments, :resource, :details, :known],
          {:ok, digest} <- args_digest(instance, arguments) do
       {:ok, Map.put(change, :args_digest, digest)}
     else
@@ -494,7 +495,8 @@ defmodule Sanctum.Consent.Authz do
              athanor: athanor,
              operation: change.operation,
              resource: Map.get(change, :resource),
-             details: Map.get(change, :details)
+             details: Map.get(change, :details),
+             known: Map.get(change, :known) == true
            ) do
         {:ok, preview} -> {:ok, preview}
         {:error, _malformed} -> {:error, :invalid_request}
