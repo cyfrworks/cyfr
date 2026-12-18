@@ -1345,7 +1345,7 @@ defmodule PrismWeb.AquaPanelLiveTest do
     refute has_element?(panel, "#aqua-panel-threads")
 
     aqua!(panel)
-    assert has_element?(panel, "#aqua-panel-all-threads", "All threads")
+    assert has_element?(panel, "#aqua-panel-all-threads", "Earlier days and archived")
     panel |> element("#aqua-panel-all-threads") |> render_click()
 
     assert has_element?(panel, ~s(#aqua-panel-thread-#{today.id}[data-kind="daily"]))
@@ -1370,7 +1370,7 @@ defmodule PrismWeb.AquaPanelLiveTest do
     # Chats' foot shows the shared ones, and none of the person's own.
     chats!(panel)
     refute has_element?(panel, "#aqua-panel-threads")
-    assert has_element?(panel, "#aqua-panel-all-threads", "All chats")
+    assert has_element?(panel, "#aqua-panel-all-threads", "Archived chats")
     panel |> element("#aqua-panel-all-threads") |> render_click()
     assert drawn(panel, "#aqua-panel-threads", "aqua-panel-thread-") == [team.id]
     assert has_element?(panel, ~s(#aqua-panel-thread-#{team.id}[data-kind="shared"]), team.title)

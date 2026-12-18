@@ -65,8 +65,9 @@ defmodule PrismWeb.AquaPanelLive do
   to the door's threads whose label holds what is typed (`Aqua.threads/2`'s
   `title:`, matched over every thread of theirs, a pair by the other
   person's name): in Aqua's, earlier days and archived threads among them,
-  each marked. The control at the list's foot shows every thread of the
-  door unfiltered. A workspace thread's row there shows its tags: a press
+  each marked. The control at the list's foot, "Earlier days and archived" in
+  Aqua's and "Archived chats" in Chats', shows every thread of the door
+  unfiltered, those among them, each marked. A workspace thread's row there shows its tags: a press
   on one narrows the list to the threads that carry it (`tag:`), the tag
   shown beside the title typed with its way out, and the row's edit writes
   its whole list through the person's own action (`thread.tags`), saying a
@@ -923,7 +924,7 @@ defmodule PrismWeb.AquaPanelLive do
 
   # The list shown with `changes`: the one place its headings, People
   # among them, are made visible (the connect, an opening, Back in the
-  # hand, the end of a search or of All threads) or what People shows
+  # hand, the end of a search or of the foot's whole list) or what People shows
   # changes (a name typed, a press on a person no longer admitted, a
   # sign-in or a denial announced). The
   # people the door admits are read here, so the list shows them as they
@@ -1777,7 +1778,7 @@ defmodule PrismWeb.AquaPanelLive do
 
   # Every change, the person's own mark moving included, reads the
   # External rows again, which tells the floating layer the chats whose
-  # lines may float (`keep_chats/2`), and All threads again while it is
+  # lines may float (`keep_chats/2`), and the foot's whole list again while it is
   # shown, where a chat the person archived is counted. A line posted to the chat in sight is
   # read as it lands, and one posted to the chat on screen while the panel
   # is closed floats (`float_chat/2`). Any other change of the chat picked
@@ -1807,7 +1808,7 @@ defmodule PrismWeb.AquaPanelLive do
 
   # Someone signed in, or was signed out, as a denial does: who is on this
   # CYFR is read again while the list shows its headings, People among
-  # them; a search or All threads in their place reads it as it closes.
+  # them; a search or the foot's whole list in their place reads it as it closes.
   def handle_info(%Cyfr.Bus.Session{}, %{assigns: %{phase: :ready, all: nil}} = socket),
     do: {:noreply, show_list(socket, %{})}
 
@@ -2536,7 +2537,7 @@ defmodule PrismWeb.AquaPanelLive do
           aria-controls={@all && "aqua-panel-threads"}
           class="flex min-h-9 w-full shrink-0 items-center border-t border-border-default px-3 text-left text-[13px] text-text-secondary hover:text-text-primary focus-visible:text-text-primary focus-visible:outline-none"
         >
-          {if @door == "chats", do: "All chats", else: "All threads"}
+          {if @door == "chats", do: "Archived chats", else: "Earlier days and archived"}
         </button>
       </nav>
 
