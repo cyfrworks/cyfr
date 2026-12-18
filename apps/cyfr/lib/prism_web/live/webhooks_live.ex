@@ -15,7 +15,15 @@ defmodule PrismWeb.WebhooksLive do
   that address is the private one, which nothing off this computer
   reaches, and the page says so beside it and names `cyfr access`; at a
   tailnet browser address it says that only devices on that tailnet
-  reach it.
+  reach it. The form says who reaches the address before a webhook is
+  made, at an address anyone reaches too, and so does the page while it
+  lists none.
+
+  The form offers the installed reagents (`entry.list`) and, of the one
+  chosen, its functions with a JSON form (`entry.inspect`), and takes
+  either typed where its list could not be read. What few change, the
+  signature header, the rate limit, the description and the arguments
+  template, is folded under Advanced.
 
   Creating a webhook and rotating its secret are sensitive changes: the
   page asks for a fresh confirmation through its system layer
@@ -43,7 +51,6 @@ defmodule PrismWeb.WebhooksLive do
   @behaviour PrismWeb.SystemLayer.Hook
   on_mount PrismWeb.SystemLayer.Hook
 
-  alias Phoenix.LiveView.JS
   alias PrismWeb.SystemLayer
   require Logger
 
@@ -85,6 +92,8 @@ defmodule PrismWeb.WebhooksLive do
      |> assign(:form_function, "")
      |> assign(:form_args_template, "{}")
      |> assign(:form_error, nil)
+     |> assign(:reagents, [])
+     |> assign(:functions, [])
      |> assign(:new_secret, nil)}
   end
 
@@ -105,7 +114,7 @@ defmodule PrismWeb.WebhooksLive do
 
   @impl true
   def handle_info(:load_data, socket) do
-    {:noreply, socket |> fetch_webhooks() |> assign(:loading, false)}
+    {:noreply, socket |> fetch_webhooks() |> fetch_reagents() |> assign(:loading, false)}
   end
 
   def handle_info(%Cyfr.Bus.Webhooks{}, socket) do
@@ -163,11 +172,20 @@ defmodule PrismWeb.WebhooksLive do
          |> assign(:form_args_template, encode_template_for_form(hook[:args_template]))
          |> assign(:form_opened, opened(hook))
          |> assign(:form_error, nil)
+         |> fetch_functions(hook[:target_ref])
          |> assign(:new_secret, nil)}
     end
   end
 
   def handle_event("form_changed", params, socket) do
+    target = params["target_ref"] || socket.assigns.form_target_ref
+
+    # Another reagent chosen: its functions are the ones offered.
+    socket =
+      if target == socket.assigns.form_target_ref,
+        do: socket,
+        else: fetch_functions(socket, target)
+
     {:noreply,
      socket
      |> assign(:form_name, params["name"] || socket.assigns.form_name)
@@ -249,15 +267,15 @@ defmodule PrismWeb.WebhooksLive do
   defp rotate(socket, name) do
     case SystemLayer.call(socket, {:webhook_rotate, name}, "webhook.rotate", %{"name" => name}) do
       {:ok, result, socket} ->
-        {:noreply,
-         socket
-         |> assign(:new_secret, %{
-           name: name,
-           secret: result.secret,
-           url: result.url,
-           previous_expires_at: result[:previous_expires_at]
-         })
-         |> put_flash(:info, "Secret rotated. Copy the new secret now.")}
+        # The new secret's card is the answer.
+        made = %{
+          name: name,
+          secret: result.secret,
+          url: result.url,
+          previous_expires_at: result[:previous_expires_at]
+        }
+
+        {:noreply, assign(socket, :new_secret, made)}
 
       {:asked, socket} ->
         {:noreply, socket}
@@ -302,8 +320,8 @@ defmodule PrismWeb.WebhooksLive do
            secret: result.secret,
            url: result.url
          })
-         |> fetch_webhooks()
-         |> put_flash(:info, "Webhook created. Copy the secret now — it won't be shown again.")}
+         # The secret's card is the answer.
+         |> fetch_webhooks()}
 
       {:asked, socket} ->
         {:noreply, assign(socket, :form_error, nil)}
@@ -410,6 +428,7 @@ defmodule PrismWeb.WebhooksLive do
     |> assign(:form_function, "")
     |> assign(:form_args_template, "{}")
     |> assign(:form_error, nil)
+    |> assign(:functions, [])
   end
 
   defp blank?(value), do: is_nil(value) or value == ""
@@ -468,7 +487,7 @@ defmodule PrismWeb.WebhooksLive do
   # address, the tailnet's devices at a tailnet one, else anyone.
   defp reach(:none), do: :local
   defp reach(:tailnet), do: :tailnet
-  defp reach(_domain_or_proxy), do: nil
+  defp reach(_domain_or_proxy), do: :public
 
   attr :reach, :atom, required: true
 
@@ -476,7 +495,7 @@ defmodule PrismWeb.WebhooksLive do
   # (`PrismWeb.SettingsLive.InvitationLinks`).
   defp reach_note(%{reach: :local} = assigns) do
     ~H"""
-    <p class="mt-2 text-xs text-yellow-400" data-test="webhook-local">
+    <p class="max-w-prose-line text-note text-status-warning" data-test="webhook-local">
       This address opens only on this computer: a service elsewhere cannot reach it. Make CYFR
       reachable first with <code>cyfr access</code>.
     </p>
@@ -485,8 +504,17 @@ defmodule PrismWeb.WebhooksLive do
 
   defp reach_note(%{reach: :tailnet} = assigns) do
     ~H"""
-    <p class="mt-2 text-xs text-yellow-400" data-test="webhook-tailnet">
+    <p class="max-w-prose-line text-note text-status-warning" data-test="webhook-tailnet">
       Only devices on this CYFR's tailnet reach this address: a service elsewhere cannot.
+    </p>
+    """
+  end
+
+  defp reach_note(%{reach: :public} = assigns) do
+    ~H"""
+    <p class="max-w-prose-line text-note text-text-secondary" data-test="webhook-public">
+      Anyone who has the address can send to it. Only a delivery signed with the webhook's
+      secret starts anything.
     </p>
     """
   end
@@ -495,7 +523,10 @@ defmodule PrismWeb.WebhooksLive do
   def render(assigns) do
     ~H"""
     <div id="webhooks-page" class="space-y-6" phx-hook="LocalTimes">
-      <.page_header title="Webhooks">
+      <.page_header
+        title="Webhooks"
+        explain="Addresses other services call to start something here."
+      >
         <:actions>
           <.button
             variant={if @show_form && is_nil(@editing_name), do: "ghost", else: "primary"}
@@ -506,232 +537,305 @@ defmodule PrismWeb.WebhooksLive do
         </:actions>
       </.page_header>
 
-      <!-- New / rotated secret reveal -->
-      <.card :if={@new_secret}>
-        <div class="space-y-2">
-          <p class="text-sm text-yellow-400 font-medium">
-            Copy this secret now. It will not be shown again.
-          </p>
-          <div :if={@new_secret[:url]}>
-            <label class="block text-xs text-gray-500 uppercase mb-1">Webhook URL</label>
-            <code class="block bg-gray-950 rounded p-3 text-sm text-blue-300 font-mono break-all">
-              {@new_secret[:url]}
-            </code>
-            <.reach_note :if={@reach} reach={@reach} />
+      <%!-- The secret just made, or made again, shown once. --%>
+      <.part
+        :if={@new_secret}
+        id="webhook-made"
+        title={"The secret of #{@new_secret[:name]}"}
+        explain="Copy this secret now. It will not be shown again."
+        class="made"
+      >
+        <div class="space-y-4">
+          <div :if={@new_secret[:url]} class="space-y-1.5">
+            <p class="text-label font-medium text-text-secondary">Address</p>
+            <div class="flex flex-wrap items-start gap-2">
+              <code
+                data-test="shown-address"
+                class="block min-w-0 flex-1 rounded-lg bg-surface-base p-3 font-mono text-note break-all text-text-primary"
+              >
+                {@new_secret[:url]}
+              </code>
+              <.copy_button text={@new_secret[:url]} what="the address" />
+            </div>
+            <.reach_note :if={@reach != :public} reach={@reach} />
           </div>
           <p
             :if={@new_secret[:previous_expires_at]}
-            class="text-sm text-gray-300"
+            class="text-read text-text-secondary"
             data-test="old-secret"
           >
             The old secret keeps working until <.local_time at={@new_secret[:previous_expires_at]} />.
             To end it now, revoke the webhook.
           </p>
-          <label class="block text-xs text-gray-500 uppercase mb-1 mt-2">Secret</label>
-          <div class="flex items-start gap-2">
-            <code class="flex-1 block bg-gray-950 rounded p-3 text-sm text-green-400 font-mono break-all">
-              {@new_secret[:secret]}
-            </code>
-            <.button
-              variant="secondary"
-              size="sm"
-              phx-click={JS.dispatch("phx:clipboard", detail: %{text: @new_secret[:secret] || ""})}
-            >
-              Copy
-            </.button>
-            <.button variant="secondary" size="sm" phx-click="dismiss_secret">
-              Done
-            </.button>
+          <div class="space-y-1.5">
+            <p class="text-label font-medium text-text-secondary">Secret</p>
+            <div class="flex flex-wrap items-start gap-2">
+              <code
+                data-test="shown-secret"
+                class="block min-w-0 flex-1 rounded-lg bg-surface-base p-3 font-mono text-note break-all text-text-primary"
+              >
+                {@new_secret[:secret]}
+              </code>
+              <.copy_button text={@new_secret[:secret] || ""} what="the secret" />
+              <.button variant="ghost" size="sm" phx-click="dismiss_secret">Done</.button>
+            </div>
           </div>
         </div>
-      </.card>
+      </.part>
 
-      <!-- Create / Edit form -->
-      <.card :if={@show_form}>
-        <form id="webhook-form" phx-submit="submit" phx-change="form_changed" class="space-y-4">
-          <div class="grid grid-cols-2 gap-4">
-            <div>
-              <label class="block text-xs text-gray-500 uppercase mb-1">Name</label>
-              <.input
-                name="name"
-                value={@form_name}
-                required
-                placeholder="github-push"
-                disabled={!is_nil(@editing_name)}
-              />
-            </div>
-            <div>
-              <label class="block text-xs text-gray-500 uppercase mb-1">Target reagent</label>
-              <.input
-                name="target_ref"
-                value={@form_target_ref}
-                required
-                placeholder="r:local.handle-github-push"
-              />
-            </div>
-          </div>
+      <%!-- The form: who can reach it, its name, what it runs, and what is
+           done with a delivery sent twice; the rest under Advanced. --%>
+      <.part
+        :if={@show_form}
+        id="webhook-create"
+        title={if is_nil(@editing_name), do: "A new webhook", else: "Edit #{@editing_name}"}
+      >
+        <form id="webhook-form" phx-submit="submit" phx-change="form_changed" class="space-y-5">
+          <div data-test="webhook-reach"><.reach_note reach={@reach} /></div>
 
-          <div>
-            <label class="block text-xs text-gray-500 uppercase mb-1">Function</label>
+          <.form_field label="Name" for="webhook-name">
             <.input
+              id="webhook-name"
+              name="name"
+              value={@form_name}
+              required
+              placeholder="github-push"
+              disabled={!is_nil(@editing_name)}
+            />
+          </.form_field>
+
+          <.form_field
+            label="What it runs"
+            for="webhook-target"
+            hint={
+              if @reagents == [],
+                do:
+                  "No reagent could be listed. Type its reference, such as r:local.handle-github-push."
+            }
+          >
+            <select
+              :if={@reagents != []}
+              id="webhook-target"
+              name="target_ref"
+              required
+              class="w-full rounded-lg border border-border-default bg-surface-base px-4 py-2 text-read text-text-primary focus:border-border-focus"
+            >
+              <option value="" disabled selected={@form_target_ref == ""}>Choose a reagent…</option>
+              <option
+                :for={ref <- offered(@reagents, @form_target_ref)}
+                value={ref}
+                selected={@form_target_ref == ref}
+              >
+                {ref}
+              </option>
+            </select>
+            <.input
+              :if={@reagents == []}
+              id="webhook-target"
+              name="target_ref"
+              value={@form_target_ref}
+              required
+              placeholder="r:local.handle-github-push"
+              class="font-mono"
+            />
+          </.form_field>
+
+          <.form_field
+            label="Which function"
+            for="webhook-function"
+            hint={
+              if @functions == [] and @reagents != [] and @form_target_ref != "",
+                do: "Its functions could not be listed. Type one, such as api#on-push."
+            }
+          >
+            <select
+              :if={@functions != []}
+              id="webhook-function"
+              name="function"
+              required
+              class="w-full rounded-lg border border-border-default bg-surface-base px-4 py-2 font-mono text-read text-text-primary focus:border-border-focus"
+            >
+              <option value="" disabled selected={@form_function == ""}>Choose a function…</option>
+              <option
+                :for={name <- offered(@functions, @form_function)}
+                value={name}
+                selected={@form_function == name}
+              >
+                {name}
+              </option>
+            </select>
+            <.input
+              :if={@functions == []}
+              id="webhook-function"
               name="function"
               value={@form_function}
               required
               placeholder="api#on-push"
               class="font-mono"
             />
-          </div>
+          </.form_field>
 
-          <div class="grid grid-cols-2 gap-4">
-            <div>
-              <label class="block text-xs text-gray-500 uppercase mb-1">Signature header</label>
+          <%!-- A delivery sent twice: the three choices, one under the other. --%>
+          <fieldset data-test="webhook-replays" class="space-y-3">
+            <legend class="text-label font-medium text-text-secondary">A delivery sent twice</legend>
+            <p class="max-w-prose-line text-note text-text-muted">
+              A signature stays valid, so a captured delivery can be sent again. Name the header
+              the sender dates a delivery with, the header it numbers one with, or accept replays.
+            </p>
+            <.form_field
+              label="Timestamp header"
+              for="webhook-timestamp"
+              hint="A delivery older than a few minutes is refused."
+            >
               <.input
-                name="signature_header"
-                value={@form_signature_header}
-                placeholder={default_signature_header()}
-              />
-            </div>
-            <div>
-              <label class="block text-xs text-gray-500 uppercase mb-1">Rate limit</label>
-              <.input name="rate_limit" value={@form_rate_limit} placeholder="100/1m" />
-            </div>
-          </div>
-
-          <div class="grid grid-cols-2 gap-4">
-            <div>
-              <label class="block text-xs text-gray-500 uppercase mb-1">Timestamp header</label>
-              <.input
+                id="webhook-timestamp"
                 name="timestamp_header"
                 value={@form_timestamp_header}
                 placeholder="None set, for example X-Cyfr-Timestamp"
               />
-              <p class="mt-1 text-xs text-amber-500">
-                Set one of these two, or tick the box below. A signature stays
-                valid forever, so a captured delivery replays indefinitely.
-              </p>
-            </div>
-            <div>
-              <label class="block text-xs text-gray-500 uppercase mb-1">
-                Idempotency key header
-              </label>
+            </.form_field>
+            <.form_field
+              label="Idempotency key header"
+              for="webhook-idempotency"
+              hint="A delivery repeated with the same key is answered without running again. Once set, one without the header is refused."
+            >
               <.input
+                id="webhook-idempotency"
                 name="idempotency_key_header"
                 value={@form_idempotency_key_header}
                 placeholder="None set, for example X-Cyfr-Delivery"
               />
-              <p class="mt-1 text-xs text-gray-500">
-                Repeat deliveries with the same key are answered without re-running
-                the target. Once set, deliveries missing the header are refused.
-              </p>
-            </div>
-          </div>
-
-          <label class={[
-            "flex items-start gap-3 rounded-lg border px-4 py-3",
-            if(@form_accept_replays,
-              do: "border-amber-500/40 bg-amber-500/5",
-              else: "border-gray-700 bg-gray-800/40"
-            )
-          ]}>
-            <input
-              type="checkbox"
-              name="accept_replays"
-              checked={@form_accept_replays}
-              class="mt-0.5 h-4 w-4 rounded border-gray-600 bg-gray-800 text-amber-500 focus:ring-amber-500"
-            />
-            <span class="text-xs text-gray-400">
-              <span class="block text-gray-200">Accept replayed deliveries</span>
-              Only needed when neither header above is set. The sender emits no
-              timestamp and no delivery id, so a captured request can be re-sent
-              and will run the target again.
-            </span>
-          </label>
-
-          <div>
-            <label class="block text-xs text-gray-500 uppercase mb-1">Description</label>
-            <.input name="description" value={@form_description} />
-          </div>
-
-          <div>
-            <label class="block text-xs text-gray-500 uppercase mb-1">
-              Arguments template (JSON object) — the function's arguments for every delivery. A function with a parameter named
-              <code>webhook</code> receives the delivery there, so the template may not name it.
+            </.form_field>
+            <label class="flex items-start gap-3 rounded-lg border border-border-default px-4 py-3">
+              <input
+                type="checkbox"
+                name="accept_replays"
+                checked={@form_accept_replays}
+                class="mt-0.5 h-4 w-4 rounded border-border-default"
+              />
+              <span class="text-note text-text-secondary">
+                <span class="block text-read text-text-primary">Accept replayed deliveries</span>
+                Only where the sender sends neither header: a captured delivery sent again runs
+                again.
+              </span>
             </label>
-            <textarea
-              name="args_template"
-              rows="6"
-              class="w-full rounded-lg bg-gray-800 border border-gray-700 px-4 py-2 text-sm text-text-primary font-mono focus:border-blue-500 focus:ring-1 focus:ring-blue-500"
-              phx-debounce="250"
-            >{@form_args_template}</textarea>
-          </div>
+          </fieldset>
+
+          <.details_fold id="webhook-advanced" summary="Advanced">
+            <div class="space-y-4">
+              <.form_field label="Signature header" for="webhook-signature">
+                <.input
+                  id="webhook-signature"
+                  name="signature_header"
+                  value={@form_signature_header}
+                  placeholder={default_signature_header()}
+                />
+              </.form_field>
+              <.form_field label="Rate limit" for="webhook-rate">
+                <.input
+                  id="webhook-rate"
+                  name="rate_limit"
+                  value={@form_rate_limit}
+                  placeholder="100/1m"
+                />
+              </.form_field>
+              <.form_field label="Description" for="webhook-description">
+                <.input id="webhook-description" name="description" value={@form_description} />
+              </.form_field>
+              <.form_field
+                label="Arguments template"
+                for="webhook-template"
+                hint="A JSON object: the function's arguments for every delivery. A function with a parameter named webhook receives the delivery there, so the template may not name it."
+              >
+                <textarea
+                  id="webhook-template"
+                  name="args_template"
+                  rows="6"
+                  class="w-full rounded-lg border border-border-default bg-surface-base px-4 py-2 font-mono text-read text-text-primary focus:border-border-focus"
+                  phx-debounce="250"
+                >{@form_args_template}</textarea>
+              </.form_field>
+            </div>
+          </.details_fold>
 
           <%!-- Beside the button, where the person is looking when it refuses. --%>
-          <div
-            :if={@form_error}
-            id="webhook-form-error"
-            class="text-sm text-red-400"
-            role="alert"
-          >
-            {@form_error}
-          </div>
-
-          <.button type="submit">
+          <.field_refusal :if={@form_error} id="webhook-form-error">{@form_error}</.field_refusal>
+          <.button type="submit" phx-disable-with="Working…">
             {if is_nil(@editing_name), do: "Create webhook", else: "Save changes"}
           </.button>
         </form>
-      </.card>
+      </.part>
 
-      <!-- List -->
+      <%!-- The webhooks. --%>
       <.card>
-        <div :if={@loading} class="py-8 text-center text-gray-500">Loading...</div>
+        <div :if={@loading} class="py-8 text-center text-read text-text-muted">Loading...</div>
         <p
           :if={!@loading && @webhooks_unread}
-          class="py-8 text-sm"
+          class="py-8 text-read text-status-error"
           role="alert"
           data-test="webhooks-unread"
         >
           {@webhooks_unread}
         </p>
-        <div :if={!@loading && @webhooks == [] && is_nil(@webhooks_unread)} class="py-8">
-          <.empty_state message="No webhooks created" />
+        <div
+          :if={!@loading && @webhooks == [] && is_nil(@webhooks_unread)}
+          class="space-y-3 py-8"
+          data-test="webhooks-none"
+        >
+          <.empty_state message="No webhooks yet" />
+          <div :if={!@show_form} class="flex justify-center text-center">
+            <.reach_note reach={@reach} />
+          </div>
         </div>
-        <.reach_note :if={!@loading && @webhooks != [] && @reach} reach={@reach} />
+        <div :if={!@loading && @webhooks != [] && @reach != :public} class="mb-3">
+          <.reach_note reach={@reach} />
+        </div>
         <.table :if={!@loading && @webhooks != []} id="webhooks" rows={@webhooks}>
           <:col :let={hook} label="Name">{hook[:name] || "-"}</:col>
-          <:col :let={hook} label="Target">
-            <code class="text-xs text-gray-300">{hook[:target_ref] || "-"}</code>
-            <code :if={hook[:function]} class="block text-xs text-gray-500">{hook[:function]}</code>
+          <:col :let={hook} label="What it runs">
+            <code class="text-note text-text-primary">{hook[:target_ref] || "-"}</code>
+            <code :if={hook[:function]} class="block text-note text-text-muted">{hook[:function]}</code>
           </:col>
-          <:col :let={hook} label="URL">
-            <code class="text-xs text-blue-300 break-all">{display_url(hook)}</code>
-          </:col>
-          <:col :let={hook} label="Headers">
-            <div class="space-y-1 text-xs text-gray-400" data-test="webhook-headers">
-              <div>Signature: <code>{hook[:signature_header] || "-"}</code></div>
-              <div :if={hook[:timestamp_header]}>
-                Timestamp: <code>{hook[:timestamp_header]}</code>
-              </div>
-              <div :if={hook[:idempotency_key_header]}>
-                Idempotency key: <code>{hook[:idempotency_key_header]}</code>
-              </div>
+          <:col :let={hook} label="Address">
+            <div class="flex flex-wrap items-start gap-2">
+              <code class="min-w-0 text-note break-all text-text-primary">{display_url(hook)}</code>
+              <.copy_button
+                :if={display_url(hook) != ""}
+                text={display_url(hook)}
+                what="the address"
+                data-copy-address={hook[:name]}
+              />
             </div>
+            <.details_fold id={"webhook-headers-#{hook[:name]}"} summary="Headers" class="mt-2">
+              <div class="space-y-1 text-note text-text-secondary" data-test="webhook-headers">
+                <div>Signature: <code>{hook[:signature_header] || "-"}</code></div>
+                <div :if={hook[:timestamp_header]}>
+                  Timestamp: <code>{hook[:timestamp_header]}</code>
+                </div>
+                <div :if={hook[:idempotency_key_header]}>
+                  Idempotency key: <code>{hook[:idempotency_key_header]}</code>
+                </div>
+              </div>
+            </.details_fold>
           </:col>
           <:col :let={hook} label="Created">
             <.local_time at={hook[:created_at]} /><span :if={!hook[:created_at]}>-</span>
           </:col>
           <:col :let={hook} label="Actions">
             <div class="flex flex-col items-start gap-2 sm:flex-row" data-test="webhook-actions">
-              <.button variant="ghost" phx-click="edit" phx-value-id={hook[:name]}>
+              <.button variant="ghost" size="sm" phx-click="edit" phx-value-id={hook[:name]}>
                 Edit
-              </.button>
-              <.button variant="ghost" phx-click="rotate" phx-value-id={hook[:name]}>
-                Rotate
               </.button>
               <.button
                 variant="ghost"
-                phx-click="ask_revoke"
+                size="sm"
+                phx-click="rotate"
                 phx-value-id={hook[:name]}
+                title="Make a new secret; the old one keeps working for a while"
               >
+                Replace secret
+              </.button>
+              <.button variant="danger" size="sm" phx-click="ask_revoke" phx-value-id={hook[:name]}>
                 Revoke
               </.button>
             </div>
@@ -743,4 +847,43 @@ defmodule PrismWeb.WebhooksLive do
     </div>
     """
   end
+
+  # What a picker offers, with the one the form holds though it is not
+  # listed: a reference of an edited webhook since removed, a function
+  # typed before the list was read.
+  defp offered(list, current) when is_binary(current) and current != "",
+    do: if(current in list, do: list, else: [current | list])
+
+  defp offered(list, _current), do: list
+
+  # The installed reagents the form offers to run, by their references; a
+  # list that could not be read is none, and the form takes a typed one.
+  defp fetch_reagents(socket) do
+    case call_tool(socket, "entry.list", %{"kind" => "r", "limit" => 1000}) do
+      {:ok, %{entries: list}} ->
+        assign(socket, :reagents, Enum.map(list, & &1.entry_ref))
+
+      other ->
+        Logger.warning("[WebhooksLive] entry.list failed: #{inspect(other)}")
+        assign(socket, :reagents, [])
+    end
+  end
+
+  # The functions of reagent `ref` a delivery can run, those with a JSON
+  # form, by name; none where they could not be read, and the form takes a
+  # typed one.
+  defp fetch_functions(socket, ref) when is_binary(ref) and ref != "" do
+    functions =
+      case call_tool(socket, "entry.inspect", %{"reference" => ref}) do
+        {:ok, %{"functions" => functions}} when is_list(functions) ->
+          for %{"name" => name, "json" => true} <- functions, do: name
+
+        _unread ->
+          []
+      end
+
+    assign(socket, :functions, functions)
+  end
+
+  defp fetch_functions(socket, _none), do: assign(socket, :functions, [])
 end

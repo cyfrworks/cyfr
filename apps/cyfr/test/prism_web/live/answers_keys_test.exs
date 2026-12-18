@@ -37,7 +37,7 @@ defmodule PrismWeb.AnswersKeysTest do
   defp shown_secret(view) do
     render(view)
     |> LazyHTML.from_fragment()
-    |> LazyHTML.query(~s(code[data-test="shown-secret"], code.text-green-400))
+    |> LazyHTML.query(~s(code[data-test="shown-secret"]))
     |> LazyHTML.text()
     |> String.trim()
   end
@@ -94,7 +94,13 @@ defmodule PrismWeb.AnswersKeysTest do
       end)
 
       assert %{name: ^name} = assigns(view).new_secret
-      assert has_element?(view, "code.text-blue-300", least("webhook", "create", "created").url)
+
+      assert has_element?(
+               view,
+               ~s(code[data-test="shown-address"]),
+               least("webhook", "create", "created").url
+             )
+
       assert shown_secret(view) == secret
     end
 
@@ -107,12 +113,12 @@ defmodule PrismWeb.AnswersKeysTest do
       assert has_element?(view, ~s([data-test="old-secret"]))
       assert clipboard(view) == secret
 
-      assert [^url] =
-               Regex.run(
-                 ~r/text-blue-300 font-mono break-all">\s*([^<]*?)\s*<\/code>/,
-                 render(view),
-                 capture: :all_but_first
-               )
+      assert view
+             |> element(~s(code[data-test="shown-address"]))
+             |> render()
+             |> LazyHTML.from_fragment()
+             |> LazyHTML.text()
+             |> String.trim() == url
     end
 
     test "a webhook revoked, answered its least receipt, says what went", %{view: view} do

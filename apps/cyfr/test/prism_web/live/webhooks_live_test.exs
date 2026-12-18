@@ -176,6 +176,239 @@ defmodule PrismWeb.WebhooksLiveTest do
     end
   end
 
+  describe "the form" do
+    setup %{conn: conn} do
+      user = test_user()
+      conn = log_in_user(conn, user)
+
+      ctx = %{
+        Sanctum.TestContext.local()
+        | athanor_id: seated_athanor().id,
+          user_id: user.user_id
+      }
+
+      {:ok, conn: conn, ctx: ctx}
+    end
+
+    defp publish!(ctx, name) do
+      {:ok, _} =
+        Compendium.Registry.publish_bytes(
+          ctx,
+          Cyfr.Test.Guests.wasm(:reagent),
+          %{name: name, version: "0.1.0", description: "webhook target"},
+          unit_files: @wit
+        )
+    end
+
+    defp opened!(conn) do
+      {view, _html} = mount_athanor(conn, "/webhooks")
+      wait_until(fn -> not (render(view) =~ "Loading...") end, 2_000, "the page")
+      render_click(view, "toggle_create")
+      view
+    end
+
+    defp offered(view, field) do
+      view
+      |> element(~s(#webhook-form select[name="#{field}"]))
+      |> render()
+      |> LazyHTML.from_fragment()
+      |> LazyHTML.query("option:not([disabled])")
+      |> LazyHTML.attribute("value")
+    end
+
+    # Made through the form as a person fills it, confirmed, and read back.
+    defp made!(view, ctx, fields) do
+      view |> form("#webhook-form", fields) |> render_submit()
+
+      assert {:ok, [%{ref: ref, operation: "webhook.create"}]} =
+               Arca.PendingConfirmations.list_open(Sanctum.Context.actor(ctx), ctx.user_id)
+
+      Sanctum.TestContext.prove!(ctx, ref)
+      name = fields["name"]
+      wait_until(fn -> match?({:ok, _}, Sanctum.Webhook.get(ctx, name)) end, 2_000, "the create")
+      {:ok, hook} = Sanctum.Webhook.get(ctx, name)
+      hook
+    end
+
+    test "says which way its addresses go, and who reaches one before any is made: this " <>
+           "computer alone, a tailnet's devices, or anyone holding it",
+         %{conn: conn} do
+      view = opened!(conn)
+
+      assert has_element?(
+               view,
+               "[data-explain]",
+               "Addresses other services call to start something here."
+             )
+
+      assert has_element?(
+               view,
+               ~s(#webhook-form [data-test="webhook-reach"] [data-test="webhook-local"]),
+               "cyfr access"
+             )
+
+      # With the form closed and nothing listed, the page says it too.
+      render_click(view, "toggle_create")
+      assert has_element?(view, ~s([data-test="webhooks-none"] [data-test="webhook-local"]))
+
+      Cyfr.Test.SanctumValues.browser!({:tailnet, "https://box.tail0000.ts.net"})
+      view = opened!(conn)
+
+      assert has_element?(
+               view,
+               ~s(#webhook-form [data-test="webhook-reach"] [data-test="webhook-tailnet"])
+             )
+
+      refute has_element?(view, ~s([data-test="webhook-local"]))
+
+      Cyfr.Test.SanctumValues.browser!({:domain, "https://cyfr.example.com"})
+      view = opened!(conn)
+
+      assert has_element?(
+               view,
+               ~s(#webhook-form [data-test="webhook-reach"] [data-test="webhook-public"]),
+               "Anyone who has the address can send to it."
+             )
+
+      render_click(view, "toggle_create")
+      assert has_element?(view, ~s([data-test="webhooks-none"] [data-test="webhook-public"]))
+    end
+
+    test "offers the installed reagents and the chosen one's functions, and a webhook made by " <>
+           "the pickers names the target and function a typed one named",
+         %{conn: conn, ctx: ctx} do
+      publish!(ctx, "picked-target")
+      view = opened!(conn)
+
+      assert [ref] = Enum.filter(offered(view, "target_ref"), &(&1 =~ "picked-target"))
+      assert ref == "r:local.picked-target:0.1.0"
+      # No function is offered until a reagent is chosen: the field is typed.
+      assert has_element?(view, ~s(#webhook-form input[name="function"]))
+
+      view |> form("#webhook-form", %{"target_ref" => ref}) |> render_change()
+      assert "api#run" in offered(view, "function")
+      refute has_element?(view, ~s(#webhook-form input[name="function"]))
+
+      name = "picked-#{System.unique_integer([:positive])}"
+
+      hook =
+        made!(view, ctx, %{
+          "name" => name,
+          "target_ref" => ref,
+          "function" => "api#run",
+          "accept_replays" => "on"
+        })
+
+      assert %{target_ref: ^ref, function: "api#run"} = hook
+
+      # Typed, as the form took it before and still takes it where nothing
+      # could be listed: the same two arguments reach the owner.
+      typed = "typed-#{System.unique_integer([:positive])}"
+
+      render_click(view, "toggle_create")
+
+      render_submit(view, "submit", %{
+        "name" => typed,
+        "target_ref" => ref,
+        "function" => "api#run",
+        "accept_replays" => "on",
+        "args_template" => "{}"
+      })
+
+      assert {:ok, [%{ref: asked}]} =
+               Arca.PendingConfirmations.list_open(Sanctum.Context.actor(ctx), ctx.user_id)
+
+      Sanctum.TestContext.prove!(ctx, asked)
+      wait_until(fn -> match?({:ok, _}, Sanctum.Webhook.get(ctx, typed)) end, 2_000, "the create")
+      {:ok, other} = Sanctum.Webhook.get(ctx, typed)
+
+      same =
+        &Map.take(&1, [
+          :target_ref,
+          :function,
+          :args_template,
+          :signature_header,
+          :timestamp_header,
+          :idempotency_key_header,
+          :rate_limit,
+          :description
+        ])
+
+      assert same.(other) == same.(hook)
+      Cyfr.Test.Sandbox.end_views()
+    end
+
+    test "with no reagent to list, what it runs and its function are typed", %{conn: conn} do
+      view = opened!(conn)
+      assert has_element?(view, ~s(#webhook-form input[name="target_ref"][required]))
+      assert has_element?(view, ~s(#webhook-form input[name="function"][required]))
+      refute has_element?(view, "#webhook-form select")
+      assert render(view) =~ "No reagent could be listed."
+    end
+
+    test "the choices for a delivery sent twice stand one under the other, each sending what " <>
+           "it sent before, and the rest is folded under Advanced",
+         %{conn: conn, ctx: ctx} do
+      publish!(ctx, "replay-target")
+      view = opened!(conn)
+
+      # The three stand in one group, in the order a person reads them, and
+      # none is warned about before a press.
+      group = view |> element(~s(#webhook-form [data-test="webhook-replays"])) |> render()
+
+      assert [_, _, _] =
+               Regex.run(
+                 ~r/Timestamp header.*Idempotency key header.*Accept replayed deliveries/s,
+                 group
+               ) && [1, 2, 3]
+
+      refute has_element?(view, "#webhook-form-error")
+      refute has_element?(view, "#webhook-form .text-amber-500")
+
+      for field <- ~w(signature_header rate_limit description args_template) do
+        assert has_element?(view, ~s(#webhook-form details#webhook-advanced [name="#{field}"])),
+               field
+      end
+
+      for field <-
+            ~w(name target_ref function timestamp_header idempotency_key_header accept_replays) do
+        refute has_element?(view, ~s(#webhook-form details [name="#{field}"])), field
+      end
+
+      ref = "r:local.replay-target:0.1.0"
+      base = %{"target_ref" => ref, "function" => "api#run"}
+
+      dated =
+        made!(
+          view,
+          ctx,
+          Map.merge(base, %{
+            "name" => "dated-#{System.unique_integer([:positive])}",
+            "timestamp_header" => "x-sent-at"
+          })
+        )
+
+      assert %{timestamp_header: "x-sent-at"} = dated
+      assert dated[:idempotency_key_header] in [nil, ""]
+
+      render_click(view, "toggle_create")
+
+      numbered =
+        made!(
+          view,
+          ctx,
+          Map.merge(base, %{
+            "name" => "numbered-#{System.unique_integer([:positive])}",
+            "idempotency_key_header" => "x-delivery"
+          })
+        )
+
+      assert %{idempotency_key_header: "x-delivery"} = numbered
+      assert numbered[:timestamp_header] in [nil, ""]
+      Cyfr.Test.Sandbox.end_views()
+    end
+  end
+
   describe "the list" do
     setup %{conn: conn} do
       user = test_user()
@@ -251,6 +484,32 @@ defmodule PrismWeb.WebhooksLiveTest do
                "Only devices on this CYFR&#39;s tailnet reach this address"
 
       refute has_element?(view, ~s([data-test="webhook-local"]))
+    end
+
+    test "a row's address has a Copy that carries it, its headers are folded, and its acts " <>
+           "are Edit, Replace secret and Revoke",
+         %{view: view, name: name, ctx: ctx} do
+      {:ok, %{url: url}} = Sanctum.Webhook.get(ctx, name)
+      copy = element(view, ~s(button[data-copy][data-copy-address="#{name}"]))
+      [press] = copy |> render() |> LazyHTML.from_fragment() |> LazyHTML.attribute("phx-click")
+      assert [["dispatch", %{"detail" => %{"text" => ^url}}]] = Jason.decode!(press)
+
+      assert has_element?(
+               view,
+               ~s(button[data-copy-address="#{name}"][aria-label="Copy the address"])
+             )
+
+      assert has_element?(view, ~s(details [data-test="webhook-headers"]))
+
+      acts =
+        view
+        |> element(~s([data-test="webhook-actions"]))
+        |> render()
+        |> LazyHTML.from_fragment()
+        |> LazyHTML.query("button")
+        |> Enum.map(&String.trim(LazyHTML.text(&1)))
+
+      assert acts == ["Edit", "Replace secret", "Revoke"]
     end
 
     test "names every header a delivery is checked by, beside the signature header",
@@ -358,7 +617,7 @@ defmodule PrismWeb.WebhooksLiveTest do
                "Your webhooks could not be read: "
              )
 
-      refute render(view) =~ "No webhooks created"
+      refute render(view) =~ "No webhooks yet"
     end
   end
 
@@ -489,7 +748,15 @@ defmodule PrismWeb.WebhooksLiveTest do
          %{view: view, name: name} do
       for target <- ["r:local.not-installed", "no-reference"] do
         render_click(view, "edit", %{"id" => name})
-        view |> form("#webhook-form", %{"target_ref" => target}) |> render_submit()
+
+        # The picker offers installed reagents alone, so such a target comes
+        # only from a typed field (where nothing could be listed) or the wire.
+        render_submit(view, "submit", %{
+          "target_ref" => target,
+          "function" => "api#run",
+          "args_template" => "{}"
+        })
+
         said = :sys.get_state(view.pid).socket.assigns.form_error
         assert said =~ target
         refute said =~ "Failed to update"
