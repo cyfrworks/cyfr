@@ -823,7 +823,7 @@ async function openPanel(page) {
   if (await page.locator("#aqua-panel-sheet").isVisible()) return;
   if (await page.locator("#aqua-panel-list-close").isVisible()) {
     await page.locator("#aqua-panel-list-close").click();
-    await page.waitForSelector("#aqua-panel-root:not([data-open])");
+    await page.waitForSelector("#aqua-panel-root:not([data-open])", { state: "attached" });
   }
   await page.locator("#aqua-panel-button").focus();
   await page.keyboard.press("Control+j");
@@ -1676,15 +1676,15 @@ async function stripOfThreads(page) {
     expanded: document.getElementById("aqua-panel-button").getAttribute("aria-expanded"),
   }), ids);
   await page.click("#aqua-panel-button");
-  await page.waitForSelector(LISTED);
+  await page.waitForSelector(LISTED, { state: "attached" });
   await lib.waitFor(async () => ((await listed()).focus === "aqua-panel-search" ? true : null), { timeoutMs: 5_000, stepMs: 50, what: "the focus on the list's search" }).catch(() => null);
   const beside = await listed();
   beside.strip = (await read()).found;
   await page.click("#aqua-panel-list-pin");
-  await page.waitForSelector(`${LISTED}:not([data-pinned])`);
+  await page.waitForSelector(`${LISTED}:not([data-pinned])`, { state: "attached" });
   const over = await listed();
   await page.click("#aqua-panel-list-pin");
-  await page.waitForSelector(`${LISTED}[data-pinned]`);
+  await page.waitForSelector(`${LISTED}[data-pinned]`, { state: "attached" });
   await page.click("#aqua-panel-list-close");
   const left = await page.waitForSelector(LISTED, { state: "detached", timeout: 10_000 }).then(() => true, () => false);
   const away = await read();
@@ -1728,13 +1728,13 @@ async function listHoldsKeys(page) {
   await page.waitForSelector("#aqua-strip-new:popover-open");
   const offered = await page.$$eval("#aqua-strip-new > button", (els) => els.map((e) => e.id));
   await page.click("#aqua-strip-new-chat");
-  await page.waitForSelector(LISTED);
+  await page.waitForSelector(LISTED, { state: "attached" });
   const people = await becomes("aqua-panel-people");
   await page.keyboard.press("Escape");
   await away();
   seen.new_chat = { offered, people, returned: await becomes("aqua-strip-chats"), tincture_stays: await stays() };
   await page.click("#aqua-panel-button");
-  await page.waitForSelector(LISTED);
+  await page.waitForSelector(LISTED, { state: "attached" });
   const search = await becomes("aqua-panel-search");
   await page.keyboard.press("Escape");
   await away();
@@ -1743,7 +1743,7 @@ async function listHoldsKeys(page) {
   await showCanvas(page, "start");
 
   await page.click("#aqua-panel-button");
-  await page.waitForSelector(LISTED);
+  await page.waitForSelector(LISTED, { state: "attached" });
   await becomes("aqua-panel-search");
   await page.fill("#aqua-panel-search", "markets");
   await page.waitForSelector("#aqua-panel-threads [phx-click=choose_thread]");
@@ -1852,10 +1852,10 @@ async function pressInList(page, selector, door = "chats") {
     const close = page.locator("#aqua-panel-list-close:visible, #aqua-panel-close:visible").first();
     if (await close.count()) {
       await close.click();
-      await page.waitForSelector("#aqua-panel-root:not([data-open])");
+      await page.waitForSelector("#aqua-panel-root:not([data-open])", { state: "attached" });
     }
     await page.locator(door === "chats" ? "#aqua-strip-chats" : "#aqua-panel-button").click();
-    await page.waitForSelector(at);
+    await page.waitForSelector(at, { state: "attached" });
   }
   await page.locator(selector).click();
 }

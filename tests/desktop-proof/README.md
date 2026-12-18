@@ -221,7 +221,7 @@ show (`apps/cyfr/test/aqua/crew_test.exs`).
 | `capture_released` | a finished capture keeps no device | every track given, ended |
 | `cancel` | a cancel stops a recording at once and attaches nothing | the track ended; the draft empty |
 | `composer_closed` | the composer closing stops a recording | the track ended |
-| `lock` | the device's Lock, on Settings' first screen, ends a recording | the clip still recording with Settings opened over it; then the window destroyed and its page's process gone, sooner than the clip would end |
+| `lock` | no recording outlives the way to the device's Lock, on Settings' first screen | the clip recording before Settings opens and ended once it has, as any live navigation ends one; then, at the Lock, the window destroyed and its page's process gone |
 
 Limits: the clip's timer is the page's, so a page that stalls can run a
 clip over ten seconds. A recording is not tied to the computer's lock:

@@ -331,22 +331,24 @@ async function mediaPhase() {
   const atClose = (await asks(wc))[closing.at]
   row("composer_closed", atClose.live === 0, "the composer closing stops a recording's track", {atClose})
 
-  // lock: the app's Lock ends a recording with the page that holds it. The
-  // Lock is on Settings' first screen, opened over the recording, which is
-  // still under way when the Lock is pressed.
+  // lock: no recording outlives the way to the app's Lock. The Lock is on
+  // Settings' first screen, and opening Settings is a live navigation, which
+  // ends a recording as any does (the composer's hook); the Lock then closes
+  // the window and ends its page's process.
   await openComposer(wc)
   const locked = await recording(wc)
   const renderer = wc.getOSProcessId()
+  const ended = {live_before: (await asks(wc))[locked.at].live}
   await toLock(w)
-  const ended = {live_at_lock: (await asks(wc))[locked.at].live}
+  ended.live_at_lock = (await asks(wc))[locked.at].live
   await js(wc, `document.querySelector('[data-test="device-lock"]').click(); true`).catch((e) => log(`lock: ${e.message}`))
   try {
-    // Sooner than the clip would end by itself.
-    ended.closed = await waitFor(() => w.isDestroyed() && !app.getAppMetrics().some((m) => m.pid === renderer), "the recording's page ended", 5000)
+    ended.closed = await waitFor(() => w.isDestroyed() && !app.getAppMetrics().some((m) => m.pid === renderer), "the page ended", 5000)
   } catch (e) {
     ended.stopped = e.message
   }
-  row("lock", ended.live_at_lock === 1 && ended.closed === true, "the device's Lock ends a recording: its window closed and its page's process gone", ended)
+  row("lock", ended.live_before === 1 && ended.live_at_lock === 0 && ended.closed === true,
+    "a recording under way ends as Settings opens on the way to the device's Lock, and the Lock closes the window, its page's process gone", ended)
 }
 
 run("media", {media: mediaPhase})

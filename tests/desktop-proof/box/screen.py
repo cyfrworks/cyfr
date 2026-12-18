@@ -73,16 +73,19 @@ def plain(text):
     return "".join(c for c in text.lower() if c.isalnum())
 
 
-def lines(img):
+def lines(img, scale=2):
     by = {}
-    for w in words(img):
+    for w in words(img, scale):
         by.setdefault(w[5], []).append(w)
     return by.values()
 
 
 def places(img, phrase):
-    """Each place phrase is shown: its words, in order, on one line."""
-    return spans(lines(img), phrase)
+    """Each place phrase is shown: its words, in order, on one line. A
+    phrase not read at twice the output's size is looked for once more at
+    three times: a short word in a bordered button beside its icon (Lock on
+    Settings' first screen) is read "Locx" at twice and whole at three."""
+    return spans(lines(img), phrase) or spans(lines(img, 3), phrase)
 
 
 def spans(lines_read, phrase):

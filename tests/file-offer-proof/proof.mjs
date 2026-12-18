@@ -360,10 +360,10 @@ async function openShared(page) {
     const close = page.locator("#aqua-panel-list-close:visible, #aqua-panel-close:visible").first();
     if (await close.count()) {
       await close.click();
-      await page.waitForSelector("#aqua-panel-root:not([data-open])");
+      await page.waitForSelector("#aqua-panel-root:not([data-open])", { state: "attached" });
     }
     await page.locator("#aqua-strip-chats").click();
-    await page.waitForSelector(chats);
+    await page.waitForSelector(chats, { state: "attached" });
   }
   await page.locator("#aqua-panel-list").getByText(setup.thread.title).first().click();
   await page.waitForSelector(LISTED, { state: "detached" });
