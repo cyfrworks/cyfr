@@ -2,8 +2,9 @@
   "name": "containment-probe",
   "version": "1.0.0",
   "publisher": "local",
-  "description": "The frame sandbox containment proof's probe: it declares nothing and attempts what a frame must not be able to do.",
+  "description": "The frame sandbox containment proof's probe: it declares one read, the names of the person's vault entries, and attempts what a frame must not be able to do.",
   "tincture": {
-    "entry": "index.html"
+    "entry": "index.html",
+    "actions": ["vault.status"]
   }
 }

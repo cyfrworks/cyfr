@@ -15,7 +15,7 @@ import { readFileSync } from "node:fs";
 import vm from "node:vm";
 import { test } from "node:test";
 
-import { EMPTY, bound, canvas, fold, overview, resynced, snapshotted } from "../../../../../seed/entries/local/t/overview/1.4.0/src/model.ts";
+import { EMPTY, bound, canvas, fold, overview, resynced, snapshotted } from "../../../../../seed/entries/local/t/overview/2.0.0/src/model.ts";
 
 const text = readFileSync(new URL("../../../../../tests/canvas-proof/proof.mjs", import.meta.url), "utf8");
 const slice = (from, until) => {
@@ -26,7 +26,7 @@ const slice = (from, until) => {
 };
 const source = [
   slice("async function onShipped(", "\n}\n"),
-  slice("// ---- the overview ---", "// Each section, figure and control"),
+  slice("// ---- the overview ---", "// Each section and control"),
   slice("async function stepOverviewLayout(", "\n}\n"),
   ";stepOverviewLayout",
 ].join("\n");
@@ -93,7 +93,7 @@ async function run({ load, step, open }) {
 function drawn({ cards, clock }) {
   const state = canvas(bound(EMPTY, { kind: "workspace", id: "t_overview", title: "overview" }), { appearance: { time_zone: "UTC" } });
   const view = overview(snapshotted(cards.reduce((s, item) => fold(s, item), resynced(state))), clock);
-  const keys = (list) => list.map((c) => [c.key, c.inside.map((i) => i.key)]);
+  const keys = (list) => list.map((c) => [c.id, c.inside.map((i) => i.id)]);
   const t = (iso) => (iso ? RealDate.parse(iso) : null);
   const closed = Object.fromEntries(cards.filter((c) => c.closed_at).map((c) => [c.id, t(c.closed_at)]));
   const startOfDay = clock - (clock % DAY);
@@ -110,7 +110,7 @@ function drawn({ cards, clock }) {
 }
 
 const HELD = {
-  today: [["C30", ["C31", "C32"]]], todayCount: 3, earlier: [["C33", []]], earlierCount: 1,
+  today: [["ov_done", ["ov_done_a", "ov_done_b"]]], todayCount: 3, earlier: [["ov_old", []]], earlierCount: 1,
   todayInOrder: true, madeBeforeClosedBeforeClock: true,
 };
 

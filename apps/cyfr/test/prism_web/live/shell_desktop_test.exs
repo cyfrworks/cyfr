@@ -1648,31 +1648,6 @@ defmodule PrismWeb.ShellDesktopTest do
       assert_push_event(view, "navigate", %{to: ^to})
     end
 
-    test "settings of aqua_setup opens the Aqua page at its programs over the desktop, the " <>
-           "canvas still held",
-         %{conn: conn, athanor: athanor} do
-      view = shell!(conn)
-      main = canvas(view).id
-
-      verb!(view, main, :settings, %{"page" => "aqua_setup"})
-      to = "/a/#{Sanctum.Tenancy.Athanors.route_slug(athanor)}/aqua#aqua-programs"
-      assert_push_event(view, "navigate", %{to: ^to})
-      assert %{id: ^main, state: :live} = canvas(view)
-      assert dropped(view) == 0
-    end
-
-    test "settings of canvases opens Aqua's page at the two canvas settings, the canvas still held",
-         %{conn: conn, athanor: athanor} do
-      view = shell!(conn)
-      main = canvas(view).id
-
-      verb!(view, main, :settings, %{"page" => "canvases"})
-      to = "/a/#{Sanctum.Tenancy.Athanors.route_slug(athanor)}/aqua?canvases=1"
-      assert_push_event(view, "navigate", %{to: ^to})
-      assert %{id: ^main, state: :live} = canvas(view)
-      assert dropped(view) == 0
-    end
-
     test "settings of aqua, an approval's destination, opens Aqua's panel in place",
          %{conn: conn} do
       view = shell!(conn)

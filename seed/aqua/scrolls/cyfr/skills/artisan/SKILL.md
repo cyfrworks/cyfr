@@ -72,7 +72,7 @@ A reagent or tincture exists only when CYFR's `entry(action: "create")` made it 
 - `entry(action: "inspect", reference: "t:local.my-viewer:0.1.0")` — CYFR holds the version; without it nothing was built
 - `execution(action: "run", reference: "r:local.my-api", function: "api#list", args: {...})` — the reagent behind it answers what the tincture will ask
 - `browser(action: "page", tincture: "t:local.my-viewer:0.1.0")`, then `browser(action: "read")` or `browser(action: "screenshot")` — it loads in this thread's window as a plain site with no frame, a built template's from its last compile; its `cyfr.invoke` and `cyfr.action` are your own calls in this thread, held to its declaration, and its streams do not open there (the `cyfr:browser` scroll)
-- Ask the person to open the tincture and say what they see; fix from there
+- Call `ui` with `ui.tincture.focus` for it, which puts an Open button under the chat, and ask the person to press it and say what they see; fix from there
 
 **If scaffold fails**, tell the person why in plain words, such as a version that already exists or a name already taken, never as a tool's or an operation's name, and stop: the manifest that makes a directory a tincture comes from `entry(action: "create")`, never from `source`.
 

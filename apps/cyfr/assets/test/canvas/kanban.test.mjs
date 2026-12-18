@@ -26,9 +26,13 @@ import {
   STALE,
   STAYS,
   answerCard,
+  askAqua,
+  asksAqua,
   board,
   bound,
+  chooseCard,
   columnOf,
+  heading,
   dismissCard,
   dropped,
   editAct,
@@ -45,10 +49,10 @@ import {
   saveEdit,
   snapshotted,
   start
-} from "../../../../../seed/entries/local/t/kanban/1.3.0/src/model.ts"
-import * as model from "../../../../../seed/entries/local/t/kanban/1.3.0/src/model.ts"
+} from "../../../../../seed/entries/local/t/kanban/1.4.0/src/model.ts"
+import * as model from "../../../../../seed/entries/local/t/kanban/1.4.0/src/model.ts"
 
-const VERSION = new URL("../../../../../seed/entries/local/t/kanban/1.3.0/", import.meta.url)
+const VERSION = new URL("../../../../../seed/entries/local/t/kanban/1.4.0/", import.meta.url)
 const SCAFFOLD = new URL("../../../lib/compendium/scaffold.ex", import.meta.url)
 
 const read = (path) => readFileSync(new URL(path, VERSION), "utf8")
@@ -70,11 +74,14 @@ const settle = () => new Promise((resolve) => setImmediate(resolve))
 // `answers`.
 function sdk() {
   const opens = []
-  const calls = {ready: 0, card: [], show: [], openLink: []}
+  const calls = {ready: 0, card: [], show: [], openLink: [], settings: []}
   const answers = []
   const cyfr = {
     thread: {kind: "workspace", id: THREAD, title: "Move the blog"},
     on: () => () => {},
+    settings(page, ref = null) {
+      calls.settings.push([page, ref])
+    },
     stream(name, subject, onEvent) {
       return new Promise((resolve, reject) => {
         opens.push({
@@ -202,7 +209,10 @@ describe("the columns", () => {
     // A card inside another stands in its own column and names the one
     // that holds it.
     assert.equal(card(view, "Write the pages").within, "Ship the site")
-    assert.equal(card(view, "Ship the site").key, "C1")
+    // A card is named by its title: its key is read nowhere and drawn nowhere.
+    assert.equal(wire("Ship the site").card_key, "C1")
+    assert.equal("key" in card(view, "Ship the site"), false)
+    assert.doesNotMatch(page(), /card\.key|card_key/)
     assert.equal(card(view, "Ship the site").count, "1 of 2 tasks done")
     assert.equal(card(view, "Ship the site").dismiss, "Dismiss with all inside")
     // A habit is a kind the kanban draws plain.
@@ -345,7 +355,8 @@ describe("Done", () => {
 
   test("folds into one line, Finished · n, which Show opens, as the shipped canvas folds finished cards", () => {
     const line = component("Finished")
-    assert.match(line, /if \(count === 0\) return <p className="none">Nothing done yet\.<\/p>;/)
+    // With none finished, Done's heading and its 0 say so.
+    assert.match(line, /if \(count === 0\) return null;/)
     assert.match(line, /<b className="tabular">Finished · \{count\}<\/b>/)
     assert.match(line, /\{cards\.map\(\(card\) => card\.title\)\.join\(", "\)\}/)
     assert.match(line, /onClick=\{\(\) => setShown\(!shown\)\}>\s*\{shown \? "Hide" : "Show"\}/)
@@ -399,16 +410,132 @@ describe("a shared thread", () => {
     assert.deepEqual(shared.columns, own.columns)
     // Before the picture, the handshake's title stands.
     assert.equal(board(bound(EMPTY, SHARED)).title, SHARED.title)
-    assert.match(component("Kanban"), /<h1>\{view\.title\}<\/h1>\s*\{state\.told && \(\s*<p className="tabular">\s*\{view\.openCount\} open · \{view\.finished\} finished/)
+    assert.match(component("Kanban"), /<h1>\{view\.title\}<\/h1>\s*\{state\.told && !empty && \(\s*<p className="tabular">\s*\{view\.openCount\} open · \{view\.finished\} finished/)
   })
 
-  test("an empty board there says to ask Aqua for a card, as no card is added by hand and no Aqua writes one unasked", () => {
-    assert.match(page(), /\{empty && <p className="empty">\{emptyWords\(state\.thread\)\}<\/p>\}/)
-    assert.doesNotMatch(page(), /Aqua writes them here as you talk/)
+  test("an empty board there says to ask Aqua for a card, as no card is added by hand and no Aqua writes one unasked, and offers no press", () => {
     assert.equal(model.emptyWords(bound(EMPTY, SHARED).thread), "No cards yet. Ask your Aqua to add one.")
-    // A thread of the person's own keeps its words.
-    assert.equal(model.emptyWords({kind: "workspace", id: "t", title: "T"}), "No cards yet. Aqua writes them here as you talk.")
-    assert.equal(model.emptyWords({kind: "daily", id: "daily", title: ""}), "No cards yet. Aqua writes them here as you talk.")
+    assert.equal(asksAqua(bound(EMPTY, SHARED).thread), false)
+  })
+})
+
+describe("a board with no card", () => {
+  const own = [{kind: "workspace", id: "t", title: "T"}, {kind: "daily", id: "daily", title: ""}]
+
+  test("says one line and offers Ask Aqua, which opens Aqua's panel, in place of its columns", () => {
+    for (const thread of own) {
+      assert.equal(model.emptyWords(thread), "Nothing here yet. Ask Aqua for something and its cards show here.")
+      assert.equal(asksAqua(thread), true)
+    }
+    const {cyfr, calls} = sdk()
+    askAqua(cyfr)
+    assert.deepEqual(calls.settings, [["aqua", null]])
+    // The page draws the line and the press where the board would stand: no
+    // empty column, no count of nothing beside the heading.
+    const kanban = component("Kanban")
+    assert.match(kanban, /\{empty \? \(\s*<div className="empty">\s*<p>\{emptyWords\(state\.thread\)\}<\/p>\s*\{asksAqua\(state\.thread\) && \(\s*<button type="button" className="chip action" onClick=\{\(\) => askAqua\(cyfr\)\}>\s*Ask Aqua\s*<\/button>\s*\)\}\s*<\/div>\s*\) : \(\s*<div className="board">/)
+    assert.match(kanban, /\{state\.told && !empty && \(/)
+  })
+
+  test("an empty column says nothing but its heading and count", () => {
+    assert.doesNotMatch(page(), /Nothing (new|next|under way|to check|done yet)/)
+    assert.doesNotMatch(page(), /no column yet|marked by Aqua/)
+  })
+})
+
+describe("the heading", () => {
+  const day = (y, m, d) => new Date(Date.UTC(y, m - 1, d)).toLocaleDateString(undefined, {weekday: "long", month: "long", day: "numeric", timeZone: "UTC"})
+  const daily = (title) => bound(EMPTY, {kind: "daily", id: "daily", title})
+
+  test("of the daily thread is its day as a person writes it, never the date's digits", () => {
+    const now = new Date("2026-12-18T12:00:00Z")
+    assert.equal(heading(daily("2026-12-05"), now), day(2026, 12, 5))
+    assert.doesNotMatch(heading(daily("2026-12-05"), now), /\d{4}-\d{2}/)
+    // The stream's own item names the day too.
+    const told = fold(resynced(daily("")), {id: "daily", kind: "thread", title: "2026-12-05", revision: 1}, 1)
+    assert.equal(board(told, new Map(), now).title, day(2026, 12, 5))
+    // A daily thread that names no day is headed by today's, in the person's zone.
+    assert.equal(heading(model.canvas(daily(""), {appearance: {time_zone: "Pacific/Kiritimati"}}), now), day(2026, 12, 19))
+    assert.equal(heading(model.canvas(daily("Today"), {appearance: {time_zone: "UTC"}}), now), day(2026, 12, 18))
+  })
+
+  test("of a workspace or a shared thread is its title, a date's digits among them", () => {
+    assert.equal(heading(bound(EMPTY, {kind: "workspace", id: "t", title: "2026-12-05"}), new Date()), "2026-12-05")
+    assert.equal(board(pictured()).title, "Move the blog")
+  })
+})
+
+describe("a question", () => {
+  const view = () => board(pictured())
+
+  test("that asks one is answered by a press on a choice, at once, with the words the form holds", async () => {
+    const {cyfr, calls} = sdk()
+    const one = card(view(), "Where should it run?")
+    assert.equal(one.asks, "one")
+    assert.equal(await chooseCard(cyfr, one, {picked: [], words: " it keeps the addresses "}, 1), null)
+    assert.equal(await chooseCard(cyfr, one, BLANK, 2), null)
+    assert.deepEqual(calls.card, [
+      [{card: one.id, act: "answer", question: one.question, picked: [1], words: "it keeps the addresses"}],
+      [{card: one.id, act: "answer", question: one.question, picked: [2]}]
+    ])
+    const form = component("AnswerForm")
+    assert.match(form, /onClick=\{\(\) => \(one \? send\(\(\) => chooseCard\(cyfr, card, draft, index\)\) : setDraft\(pick\(draft, index\)\)\)\}/)
+    // Send, on such a card, is for words alone.
+    assert.match(form, /\{!one \|\| draft\.words\.trim\(\) !== "" \? \(\s*<button/)
+  })
+
+  test("an answer on its way is the one shown: no other choice is picked and no other word written until it comes back, and a refused one leaves the draft", () => {
+    const sent = {picked: [0], words: "the short ones"}
+    assert.equal(model.redraft(sent, {picked: [0, 1], words: "the short ones"}, true), sent)
+    assert.equal(model.redraft(sent, {...sent, words: "all of them"}, true), sent)
+    const next = {picked: [0, 1], words: "the short ones"}
+    assert.equal(model.redraft(sent, next, false), next)
+    const form = component("AnswerForm")
+    assert.match(form, /const setDraft = \(next: Draft\) => setShown\(\(held\) => keepDraft\(card, redraft\(held, next, sending\)\)\);/)
+    assert.match(form, /readOnly=\{sending\}/)
+    // Every change of the draft goes through it.
+    assert.doesNotMatch(form.replace(/const setDraft = .*\n/, ""), /setShown\(/)
+  })
+
+  test("that asks many has its choices picked and let go, and Send answers", () => {
+    assert.deepEqual(model.pick(model.pick(BLANK, 2), 0), {picked: [0, 2], words: ""})
+    assert.deepEqual(model.pick({picked: [0, 2], words: "x"}, 0), {picked: [2], words: "x"})
+    assert.match(component("AnswerForm"), /aria-pressed=\{one \? undefined : draft\.picked\.includes\(index\)\}/)
+  })
+
+  test("says an answer is on its way and takes no second press until it is refused", () => {
+    const form = component("AnswerForm")
+    assert.match(form, /const send = \(answer: \(\) => Promise<string \| null>\) => \{\s*if \(sending\) return;\s*setSending\(true\);/)
+    assert.match(form, /if \(said !== null\) setSending\(false\);/)
+    assert.match(form, /aria-disabled=\{sending\}/)
+    assert.doesNotMatch(form, /\sdisabled=/)
+    // Send stays where it is while it sends, so the focus a press by the
+    // keyboard left on it stays; only a choice's own send, with no Send
+    // drawn, says so in a line beside it.
+    assert.match(form, /<button type="button" className="chip action" aria-disabled=\{sending\} onClick=\{\(\) => send\(\(\) => answerCard\(cyfr, card, draft\)\)\}>\s*\{sending \? "Sending…" : "Send"\}\s*<\/button>\s*\) : \(\s*sending && <span className="muted">Sending…<\/span>/)
+    assert.doesNotMatch(form, /\{sending \? \(\s*<span/)
+  })
+
+  test("answered and still open is marked Answered and shows what was answered; any other open card carries no mark", () => {
+    const wired = wire("Where should it run?")
+    const answered = card(board(pictured([...PICTURE, {...wired, waits: false, answer: {picked: ["Fly"], words: "sooner"}, revision: 900}])), "Where should it run?")
+    assert.equal(answered.mark, "Answered")
+    assert.deepEqual(answered.choices.filter((c) => c.picked).map((c) => c.label), ["Fly"])
+    assert.equal(answered.words, "sooner")
+    assert.equal(card(view(), "Where should it run?").mark, "Needs you")
+    for (const title of ["Ship the site", "Old addresses keep working", "Walk at noon"]) assert.equal(card(view(), title).mark, "", title)
+    const drawn = component("Answer")
+    assert.match(drawn, /<span key=\{index\} className=\{picked \? "chip picked" : "chip"\}>\s*\{picked && "✓ "\}\s*\{label\}/)
+    assert.match(drawn, /\{card\.words && <q className="answer">\{card\.words\}<\/q>\}/)
+    assert.match(component("CardItem"), /\{card\.question \? <AnswerForm key=\{card\.form\} card=\{card\} say=\{say\} \/> : <Answer card=\{card\} \/>\}/)
+    assert.match(component("ClosedItem"), /<Answer card=\{card\} \/>/)
+  })
+})
+
+describe("a card's kind", () => {
+  test("is said where it tells something, a question, a note or a group, and never on a task", () => {
+    assert.match(page(), /const KIND_WORDS: Record<string, string> = \{ question: "Question", note: "Note", group: "Group" \};/)
+    assert.match(component("Meta"), /const kind = KIND_WORDS\[card\.kind\];\s*if \(!kind && !card\.within\) return null;/)
   })
 })
 
@@ -631,10 +758,10 @@ describe("a card's links", () => {
 })
 
 describe("the manifest", () => {
-  test("is the kanban at 1.3.0, reading the cards alone, with the four acts and the columns as its params", () => {
+  test("is the kanban at 1.4.0, reading the cards alone, with the four acts and the columns as its params", () => {
     const m = manifest()
     assert.equal(m.name, "kanban")
-    assert.equal(m.version, "1.3.0")
+    assert.equal(m.version, "1.4.0")
     assert.equal(m.type, undefined)
     const block = m.tincture
     assert.deepEqual(Object.keys(block).sort(), ["build", "canvas", "entry", "icon", "tagline"])
@@ -647,19 +774,19 @@ describe("the manifest", () => {
     assert.deepEqual(shape.fields.column.labels, Object.fromEntries(COLUMNS.map((c) => [c.id, c.label])))
   })
 
-  test("declares no feed or preference, and the page asks the SDK for nothing but the cards, their acts, a file and a card's links", () => {
+  test("declares no feed or preference, and the page asks the SDK for nothing but the cards, their acts, a file, a card's links and Aqua's panel", () => {
     const block = manifest().tincture
     for (const key of ["feeds", "prefs", "chrome", "widgets"]) {
       assert.equal(block[key], undefined, key)
       assert.equal(block.canvas[key], undefined, key)
     }
     const sdkType = read("src/model.ts").match(/export interface Sdk \{([\s\S]*?)\n\}/)[1]
-    assert.deepEqual([...sdkType.matchAll(/^ {2}(?:readonly )?(\w+)[(:]/gm)].map((m) => m[1]), ["on", "stream", "thread", "card", "show", "links", "openLink", "ready"])
+    assert.deepEqual([...sdkType.matchAll(/^ {2}(?:readonly )?(\w+)[(:]/gm)].map((m) => m[1]), ["on", "stream", "thread", "card", "show", "links", "openLink", "settings", "ready"])
     assert.match(read("src/cyfr.d.ts"), /declare const cyfr: import\("\.\/model"\)\.Sdk;/)
     // The page calls the SDK at its start and in a press's handler; while it
     // draws, it reads a card's text's links alone.
     const calls = [...page().matchAll(/(\w+)\(cyfr\b/g)].map((m) => m[1])
-    assert.deepEqual([...new Set(calls)].sort(), ["answerCard", "dismissCard", "moveCard", "openLink", "saveEdit", "showFile", "start"])
+    assert.deepEqual([...new Set(calls)].sort(), ["answerCard", "askAqua", "chooseCard", "dismissCard", "moveCard", "openLink", "saveEdit", "showFile", "start"])
     assert.deepEqual([...new Set([...page().matchAll(/\bcyfr\.(\w+)\(/g)].map((m) => m[1]))], ["links"])
   })
 })
@@ -681,15 +808,48 @@ describe("the sources", () => {
     }
   })
 
-  test("lay the columns out in tracks that never grow past the page", () => {
+  test("lay the columns out in tracks that never grow past the page: five of one width, one row scrolled sideways on a narrow page, stacked on a phone", () => {
     const css = read("src/index.css")
-    assert.match(css, /grid-template-columns: repeat\(4, minmax\(0, 1fr\)\) minmax\(0, 1\.75fr\);/)
+    // Done is as wide as each column the person keeps.
+    assert.match(css, /\.board \{[^}]*grid-template-columns: repeat\(5, minmax\(0, 1fr\)\);/)
     // A column stands as tall as its row, so a card dragged across below a
     // shorter column's last card is over that column (the proof's
     // kanban_move drags one there).
     assert.match(css, /\.board \{[^}]*align-items: stretch;/)
-    assert.match(css, /@media \(max-width: 1099px\) \{[^@]*grid-template-columns: repeat\(2, minmax\(0, 1fr\)\);/)
-    assert.match(css, /@media \(max-width: 639px\) \{[^@]*grid-template-columns: minmax\(0, 1fr\);/)
+    // Beside Aqua's open panel the columns keep one row, never two by two:
+    // five fit down to 1000px, and below that the board scrolls sideways.
+    assert.match(css, /@media \(max-width: 999px\) \{\s*\.board \{\s*grid-template-columns: repeat\(5, minmax\(200px, 1fr\)\);\s*overflow-x: auto;/)
+    assert.doesNotMatch(css, /repeat\(2,/)
+    assert.match(css, /@media \(max-width: 760px\) \{[^@]*\.board \{\s*grid-template-columns: minmax\(0, 1fr\);\s*overflow-x: visible;/)
+    // On a phone an empty column is its heading alone.
+    assert.match(css, /@media \(max-width: 760px\) \{[^@]*\.board \.column \{\s*min-height: 0;/)
+  })
+
+  test("write by one scale, nothing under 12px, and a press tall enough for a finger on a phone", () => {
+    const css = read("src/index.css")
+    const sizes = [...css.matchAll(/font-size: (\d+)px/g)].map((m) => Number(m[1]))
+    assert.deepEqual([...new Set(sizes)].sort((a, b) => a - b), [12, 13, 14, 22])
+    assert.match(css, /\nhtml \{[^}]*--control: 32px;[^}]*font-size: 14px;/)
+    assert.match(css, /@media \(max-width: 760px\) \{\s*html \{\s*--control: 40px;/)
+    assert.match(css, /\.chip \{[^}]*min-height: var\(--control\);[^}]*font-size: 13px;/)
+  })
+
+  test("carry a light and a dark mode: every colour is a role with both values in the one :root block that opens the stylesheet, and none is written in place", () => {
+    const css = read("src/index.css")
+    assert.ok(css.startsWith(":root {"))
+    const end = css.indexOf("\n}\n")
+    const roles = css.slice(0, end)
+    const rest = css.slice(end).replace(/\/\*[\s\S]*?\*\//g, "")
+    assert.match(roles, /^ {2}color-scheme: light dark;$/m)
+    const declared = [...roles.matchAll(/^ {2}(--[\w-]+): (.*);$/gm)]
+    assert.ok(declared.length >= 17)
+    for (const [, name, value] of declared) assert.match(value, /^light-dark\((#[0-9a-f]{6}|rgb\([^)]*\)), (#[0-9a-f]{6}|rgb\([^)]*\))\)$/, name)
+    // Outside it: no hex, no colour function, no colour by name, and no second color-scheme.
+    assert.doesNotMatch(rest, /#[0-9a-fA-F]{3,8}\b|\b(rgba?|hsla?|hwb|lab|lch|oklab|oklch|light-dark)\(|color-scheme/)
+    assert.doesNotMatch(rest, /:\s*(white|black|red|green|blue|gray|grey|orange|yellow|purple)\b/)
+    // Every role the rules use is declared.
+    const names = new Set(declared.map(([, name]) => name))
+    for (const [, used] of rest.matchAll(/var\((--[\w-]+)\)/g)) assert.ok(names.has(used) || used === "--control", used)
   })
 
   test("its dependencies are exactly the react template's, and its lockfile's root names the same", () => {
