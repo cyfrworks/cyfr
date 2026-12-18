@@ -11,7 +11,9 @@ defmodule PrismWeb.SettingsLive.PreferencesLive do
   this screen and each other one of the person's, so a change is
   announced to them as it is kept (`Cyfr.Bus.LayoutPublished`'s `:prefs`).
   The choice made shows itself, on the page and around it, and nothing
-  else says it was kept.
+  else says it was kept. The page hears that announcement too, and shows
+  what is stored then: a choice made on another of the person's screens
+  is the one this page marks.
   """
 
   use PrismWeb, :live_view
@@ -31,8 +33,30 @@ defmodule PrismWeb.SettingsLive.PreferencesLive do
      |> assign(:active_nav, "preferences")
      |> assign(:appearance, nil)
      |> assign(:dock_autohide, false)
-     |> load_prefs()}
+     |> load_prefs()
+     |> hear()}
   end
+
+  defp hear(socket) do
+    ctx = socket.assigns.context
+
+    if connected?(socket) and is_binary(ctx.user_id) do
+      actor = Sanctum.Context.actor(ctx)
+      Cyfr.Bus.subscribe(actor, Cyfr.Bus.layouts(actor, ctx.user_id))
+    end
+
+    socket
+  end
+
+  # The person's preferences changed, here or on another of their screens.
+  @impl true
+  def handle_info(%Cyfr.Bus.LayoutPublished{user_id: user_id, kind: :prefs}, socket) do
+    if user_id == socket.assigns.context.user_id,
+      do: CyfrWeb.ContextGuard.guard(socket, &{:noreply, load_prefs(&1)}),
+      else: {:noreply, socket}
+  end
+
+  def handle_info(_other, socket), do: {:noreply, socket}
 
   @impl true
   def handle_event("set_appearance", %{"appearance" => choice}, socket)

@@ -140,6 +140,9 @@ defmodule PrismWeb.TipsLiveTest do
 
     assert has_element?(view, "#tip-developer", "Executions, the Compendium, Builds")
     assert has_element?(view, "#tip-developer", "Everybody has")
+    # About follows Developer in the list: the tip names the group, not a place.
+    assert has_element?(view, "#tip-developer", "group of Settings")
+    refute html =~ "last group"
     refute html =~ ~r/\blite\b/
     refute html =~ ~r/\bdev\b/
 

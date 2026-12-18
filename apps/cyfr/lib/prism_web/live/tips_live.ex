@@ -96,7 +96,7 @@ defmodule PrismWeb.TipsLive do
 
       <.tip id="developer" title="The Developer pages" athanor_route={@athanor_route}>
         <p>
-          The last group of Settings, <strong>Developer</strong>, holds the pages for building and
+          The <strong>Developer</strong> group of Settings holds the pages for building and
           looking closer: Activities, Executions, the Compendium, Builds and more. Everybody has
           them.
         </p>

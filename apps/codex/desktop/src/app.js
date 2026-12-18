@@ -1193,8 +1193,16 @@ export function startApp({cyfr, keyStore = process.platform === "darwin" || proc
     // No menu: its accelerators would close the window or cover the
     // on-screen keyboard (full screen).
     // The app's pages, the account service's, its dialogs and its windows'
-    // frames all follow the system, light or dark.
-    if (screen) Menu.setApplicationMenu(null)
+    // frames all follow the system, light or dark. A box's screen has no
+    // system setting to follow (its session is the compositor alone), and
+    // the device's own pages there are dark (internal/shell/pages.go): the
+    // screen is dark, so the rail, the chooser and those pages are one
+    // scheme, and a CYFR's page beside the rail still shows its person's
+    // own choice, the rail with it (contentScheme).
+    if (screen) {
+      Menu.setApplicationMenu(null)
+      nativeTheme.themeSource = "dark"
+    }
     // The passkeys Safari uses, through the system's own sheet. macOS gives
     // them to an app signed for the account service's domain
     // (scripts/mac-sign.mjs PASSKEY_DOMAIN) and refuses any other at once,

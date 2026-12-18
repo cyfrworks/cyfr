@@ -2370,12 +2370,17 @@ test("a confirmation window loads the address it was opened for, whatever frame 
   assert.deepEqual(world.opened, ["https://evil.example/"], "the signed-in page's web link, in the person's browser")
 })
 
-test("the app is as the system is, light or dark, the account service's page with it, and the box's screen too", async () => {
+// The box's screen has no system setting, and the device's own pages there
+// are dark: the whole window is dark, never a light rail beside them.
+test("the app is as the system is, light or dark, the account service's page with it; the box's screen is dark, as its own pages are", async () => {
   await started()
   assert.equal(world.nativeTheme.themeSource, "system")
   if (process.platform !== "linux") return
   await screenStarted()
-  assert.equal(world.nativeTheme.themeSource, "system")
+  assert.equal(world.nativeTheme.themeSource, "dark")
+  // The ground a window shows before its page draws is the dark one there.
+  const shell = readFileSync(new URL("../../internal/shell/pages.go", import.meta.url), "utf8")
+  assert.match(shell, /const style = `body\{background:#0b1418;/, "the device's pages on the screen are dark, with no light set")
 })
 
 // A CYFR's page declares the ground of the mode it shows, its person's own
