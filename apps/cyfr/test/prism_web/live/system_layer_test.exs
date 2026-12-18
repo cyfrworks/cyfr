@@ -1019,6 +1019,40 @@ defmodule PrismWeb.SystemLayerTest do
       no_outcome("c2")
     end
 
+    test "the name and the value are asked without the spaces around them, under the " <>
+           "builder's own field",
+         %{view: view, ctx: ctx} do
+      name = "work-#{System.unique_integer([:positive])}"
+      prompt(view, credential("c8", " #{name} "))
+
+      view
+      |> form("#system-layer-credential", %{
+        "secret" => "  sk-work\n",
+        "destination_hosts" => "api.example.com"
+      })
+      |> render_submit()
+
+      # The change waiting on its confirmation is the builder's: the name
+      # trimmed, stored under the field a key has when none is named.
+      assert {:ok, [%{preview: stored}]} =
+               Arca.PendingConfirmations.list_open(Context.actor(ctx), ctx.user_id)
+
+      preview = Jason.decode!(stored)
+      assert preview["resource"] == name
+      assert preview["details"]["field_names"] == [PrismWeb.VaultKey.default_field()]
+
+      assert {:ok, change} =
+               Sanctum.Vault.create_change(%{
+                 name: name,
+                 kind: "api_key",
+                 fields: %{PrismWeb.VaultKey.default_field() => "sk-work"},
+                 destination: %{"hosts" => ["api.example.com"], "scheme" => "https"},
+                 disclose: false
+               })
+
+      assert preview["details"] == change.details
+    end
+
     test "a value with no host to go to is asked for again and dispatches nothing",
          %{view: view, ctx: ctx} do
       name = "no-host-entry-#{System.unique_integer([:positive])}"

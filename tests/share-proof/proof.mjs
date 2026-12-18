@@ -608,6 +608,7 @@ async function sharedWithYou(page) {
     return {
       id: el.getAttribute("data-id"),
       text: el.textContent.replace(/\s+/g, " ").trim(),
+      kind: text('[data-test="shared-kind"]'),
       destination: text('[data-test="shared-destination"]'),
       by: text('[data-test="shared-by"]'),
       use: text('[data-test="shared-use"]'),
@@ -616,7 +617,7 @@ async function sharedWithYou(page) {
 }
 
 // One "Shared with you" row as the person reads it, whole: the source's
-// provider, where it goes (its canonical destination as the
+// provider and its kind in the page's words, where it goes (its canonical destination as the
 // request implied it, in one line), the owner, and the person's own use.
 // A share's caps are its owner's, and the row says nothing of them.
 function withYouRow(spec, shareId, implied, use) {
@@ -625,8 +626,10 @@ function withYouRow(spec, shareId, implied, use) {
     (to.methods ? ` · ${to.methods.join(" ")}` : "") + (to.paths ? ` · ${to.paths.join(" ")}` : "");
   const by = `Shared by ${OWNER}`;
   const useText = `Your use: ${use}`;
+  const kind = "· API key";
   return {
-    id: shareId, text: `${spec.provider} ${destination} ${by} ${useText}`, destination, by, use: useText,
+    id: shareId, text: `${spec.provider} ${kind} ${destination} ${by} ${useText}`, kind, destination, by,
+    use: useText,
   };
 }
 

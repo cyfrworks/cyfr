@@ -17,7 +17,7 @@ defmodule PrismWeb.SystemLayer.Prompt do
 
     * `:credential_entry` — `name`, the vault entry to create, and
       optionally `field`, the name its one field is stored under
-      (`API_KEY` when absent), created through `vault.create` as an `api_key`
+      (`PrismWeb.VaultKey.default_field/0` when absent), created through `vault.create` as an `api_key`
       entry with the destination and disclosure the person enters in the
       prompt's form. A frame's own ask names `asker`, that frame
       (`asker?/1`), which the prompt's title and sentence name;
@@ -97,7 +97,6 @@ defmodule PrismWeb.SystemLayer.Prompt do
   @keys [:id, :kind, :action, :subject]
   @max_id_bytes 128
 
-  @default_field "API_KEY"
   @field_name ~r/\A[A-Za-z_][A-Za-z0-9_]{0,127}\z/
 
   @methods ~w(passkey device)
@@ -140,10 +139,6 @@ defmodule PrismWeb.SystemLayer.Prompt do
   @doc "The kinds of prompt the layer draws."
   @spec kinds() :: [kind()]
   def kinds, do: @kinds
-
-  @doc "The field a credential entry is stored under when its subject names none."
-  @spec default_field() :: String.t()
-  def default_field, do: @default_field
 
   @doc """
   `term` held to a prompt's shape: `{:ok, prompt}` with a credential
@@ -318,7 +313,7 @@ defmodule PrismWeb.SystemLayer.Prompt do
 
   defp subject(:credential_entry, %{name: name} = subject)
        when is_binary(name) and name != "" do
-    field = Map.get(subject, :field, @default_field)
+    field = Map.get(subject, :field, PrismWeb.VaultKey.default_field())
     asker = Map.get(subject, :asker)
 
     if map_size(Map.drop(subject, [:name, :field, :asker])) == 0 and
