@@ -430,6 +430,11 @@ defmodule Cyfr.CrossLanguageDriftTest do
       {"apps/prima/test/prima/mcp/message_test.exs", ~w(signal)},
       {"apps/prima/test/prima/operation_name_test.exs", ~w(record)}
     ],
+    "confirm_words.json" => [
+      {"apps/cyfr/assets/test/account/pages.test.mjs", ~w(reads cases)},
+      {"apps/prima/test/prima/confirm_words_test.exs", ~w(cases)},
+      {"apps/sanctum/test/sanctum/account_pages_test.exs", ~w(reads)}
+    ],
     "confirmation_pending.json" => [
       {"apps/codex/internal/shell/shell_test.go", ~w(cases)},
       {"apps/cyfr/test/sanctum/providers/confirmation_test.exs",
@@ -462,6 +467,8 @@ defmodule Cyfr.CrossLanguageDriftTest do
       {"apps/codex/internal/shell/proof_test.go",
        ~w(protocol common_fields purpose_fields keys proofs verify)},
       {"apps/codex/internal/shell/server_test.go", ~w(exchange)},
+      {"apps/codex/internal/shell/signin_test.go", ~w(exchange)},
+      {"apps/codex/desktop/test/policy.test.mjs", ~w(exchange)},
       {"apps/cyfr/assets/test/device_unlock/complete.test.mjs", ~w(exchange)},
       {"apps/cyfr/test/prism_web/controllers/device_unlock_controller_test.exs", ~w(exchange)},
       {"apps/prima/test/prima/device_cert_test.exs", ~w(keys proofs purpose_fields verify)},

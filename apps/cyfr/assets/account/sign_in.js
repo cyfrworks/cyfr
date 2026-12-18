@@ -55,7 +55,8 @@ export function readRequest(map) {
 }
 
 function isTitle(value) {
-  return typeof value === "string" && value !== "" && utf8(value).length <= MAX_TITLE_BYTES && !/[\u0000-\u001f\u007f]/.test(value)
+  return typeof value === "string" && value !== "" && utf8(value).length <= MAX_TITLE_BYTES &&
+    ![...value].some((c) => c.charCodeAt(0) < 0x20 || c.charCodeAt(0) === 0x7f)
 }
 
 /**

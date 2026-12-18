@@ -2607,6 +2607,10 @@ defmodule Cyfr.Boundaries do
     # options win, and only a test build reads it, so a release uses the
     # system's.
     directory_client: :seam,
+    # What a suite says its account pages read of a confirm request
+    # (`Sanctum.AccountPages`), in place of asking a directory it does not
+    # run; only a test build reads it, so a release asks its directory.
+    account_pages_confirm: :seam,
     # The resolver a guest's outbound pin resolves through
     # (`Opus.Host.Egress`), which a suite sets to a scripted resolver so a
     # pin's names never reach the network; only a test build reads it

@@ -1530,6 +1530,10 @@ func TestConfirm_DrawsTheHomesPreviewAndNeedsTheSecretAgain(t *testing.T) {
 	if len(home.confirmed) != 1 || home.confirmed[0]["ref"] != "cnr_1" || !strings.Contains(body(w), "Confirmed on this device") {
 		t.Fatalf("confirmed %v", home.confirmed)
 	}
+	// Confirmed, its window closes at once: no screen is left to dismiss.
+	if page := body(w); !strings.Contains(page, "<h1>Confirmed</h1><script>"+nowScript+"</script>") || strings.Contains(page, "<h1>Done</h1>") {
+		t.Fatalf("the confirmed window:\n%s", page)
+	}
 	if home.heard(p) {
 		t.Fatal("CYFR heard the passphrase")
 	}
