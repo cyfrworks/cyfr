@@ -732,21 +732,8 @@ async function recordingControl(browser, browserName, proxy, receiver) {
 // seed installs:
 // each page loads its own script and stylesheet under its policy and runs.
 // `styled` reads a rule of the app's stylesheet, `ran` what its script did:
-// vault read the person's entries through the wire and drew them, and
 // weather-lookup answered a search by hiding its prompt.
 const SHIPPED = [
-  { tincture: "vault", column: "allowed",
-    styled: () => getComputedStyle(document.body).backgroundColor === "rgb(20, 26, 43)",
-    drawn: () => {
-      const empty = document.getElementById("entries-empty");
-      const status = document.getElementById("status");
-      return !!empty && (empty.textContent !== "" || document.getElementById("entries-body").children.length > 0 ||
-        status.textContent !== "");
-    },
-    ran: () => !document.getElementById("status").textContent.startsWith("The vault could not be read") &&
-      (document.getElementById("entries-empty").textContent === "No entries yet." ||
-        document.getElementById("entries-body").children.length > 0),
-    what: "the shipped vault loads its own script and stylesheet and reads the person's entries" },
   { tincture: "weather-lookup", column: "allowed",
     styled: () => getComputedStyle(document.getElementById("loading")).display === "none",
     act: async (frame) => {

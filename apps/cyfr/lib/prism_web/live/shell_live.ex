@@ -19,7 +19,7 @@ defmodule PrismWeb.ShellLive do
 
   # What an item of the open tinctures sends (`PrismWeb.CanvasLive`'s
   # dock and a full tincture's More), marked `from: "dock"`.
-  @dock_presses ~w(frame_raise app_restore select_tincture open_visit)
+  @dock_presses ~w(frame_raise app_restore select_tincture open_visit door_open)
 
   # A canvas's verbs that move the person's screen, which it sends only
   # while it is shown to the person: under no Dashboard page.
@@ -317,6 +317,25 @@ defmodule PrismWeb.ShellLive do
   the person's own tincture offers Share (`share_tincture`), which opens
   the sharing sheet on the desktop's layer; only the person's confirm of
   the sheet makes a share.
+
+  ## The door
+
+  Every tincture the person may open stands in one grid, the door
+  (`PrismWeb.ShellLive.Door`, a popover a button opens by naming it):
+  their own, which the listing holds, canvases apart, and those shared
+  with them. A press of one of their own (`door_open`) opens it where the
+  arrangement of the thread shown places it, by the gesture a canvas's
+  own `open` makes, so as a window or a tile at the desk and full in the
+  hand; where that thread is not arranged now, with no canvas running,
+  on a shared thread's page or under a full launch, it opens as the
+  picker's launch. A press of a shared one opens its visit (`open_visit`).
+  A tincture that arrives in the listing at a change of the athanor's
+  tinctures while this view is open is marked New in the door, and the
+  mark is the person's (`users.prefs`' `door_new`, the references by
+  athanor), so every later screen of theirs draws it until that tincture
+  is opened once, by the door, the picker, its address or a canvas, or is
+  no longer listed. A tincture that arrives while no screen of the
+  person's is open carries no mark.
 
   A canvas frame bound to a shared thread (`sth_`) runs that thread's
   page, which no person's preferences or listing reach: its handshake
@@ -626,6 +645,8 @@ defmodule PrismWeb.ShellLive do
       |> assign(:covered, false)
       |> assign(:shared_tinctures, [])
       |> assign(:dock_autohide, false)
+      |> assign(:door_query, "")
+      |> assign(:door_new, MapSet.new())
 
     socket =
       if connected?(socket) do
@@ -674,6 +695,7 @@ defmodule PrismWeb.ShellLive do
         |> load_tinctures()
         |> load_shared()
         |> load_dock()
+        |> load_door()
       else
         socket
       end
@@ -815,6 +837,22 @@ defmodule PrismWeb.ShellLive do
     do: {:noreply, close_named(socket, frame_id)}
 
   # Shell events
+
+  # A press of one of the person's own tinctures in the door
+  # (`PrismWeb.ShellLive.Door`): it opens where the thread shown arranges
+  # it, as a canvas's own `open` does, and as the picker's launch where no
+  # thread is arranged.
+  def handle_event("door_open", %{"tincture" => tincture_id}, socket) do
+    socket = assign(socket, :door_query, "")
+
+    case Enum.find(socket.assigns.tinctures, &(&1.id == tincture_id)) do
+      nil -> {:noreply, socket}
+      card -> {:noreply, open_own(socket, card)}
+    end
+  end
+
+  def handle_event("door_search", %{"query" => query}, socket) when is_binary(query),
+    do: {:noreply, assign(socket, :door_query, String.slice(query, 0, 100))}
 
   def handle_event("select_tincture", %{"tincture" => tincture_id}, socket) do
     if Enum.any?(socket.assigns.tinctures, &(&1.id == tincture_id)) do
@@ -1205,9 +1243,82 @@ defmodule PrismWeb.ShellLive do
 
   defp launch_tincture(socket, tincture_id) do
     case Enum.find(socket.assigns.tinctures, &(&1.id == tincture_id)) do
-      nil -> socket
-      card -> frames(socket, &Frames.launch(socket.assigns.context, &1, card))
+      nil ->
+        socket
+
+      card ->
+        socket
+        |> frames(&Frames.launch(socket.assigns.context, &1, card))
+        |> opened_once(card.id)
     end
+  end
+
+  # The person's own tincture `card` opened in the arrangement of the
+  # thread shown, placed as `open_gesture/3` says; where that thread is
+  # not arranged now (no canvas runs, a shared thread's page, a full
+  # launch over it) it opens as the picker's launch.
+  defp open_own(socket, card) do
+    subject = Frames.visible_canvas(socket.assigns.frames)
+
+    with :ok <- arranging(socket),
+         false <- shared?(subject) or socket.assigns.showing == :none,
+         {:ok, arranged} <- gesture(socket, subject, open_gesture(socket, subject, card)) do
+      opened_once(arranged, card.id)
+    else
+      _not_arranged -> launch_tincture(socket, card.id)
+    end
+  end
+
+  # The tinctures the door marks New, the person's (`users.prefs`'
+  # `door_new`, by athanor): one that arrives in the listing while this
+  # view is open is added, and one opened or no longer listed leaves.
+  defp load_door(%{assigns: %{context: ctx}} = socket) do
+    with id when is_binary(id) <- ctx.athanor_id,
+         {:ok, user} <- Sanctum.Tenancy.Users.get(ctx.instance, ctx.user_id),
+         %{^id => refs} when is_list(refs) <- Sanctum.Tenancy.Users.prefs(user)["door_new"] do
+      assign(socket, :door_new, MapSet.new(Enum.filter(refs, &is_binary/1)))
+    else
+      _none -> socket
+    end
+  end
+
+  defp opened_once(socket, id) do
+    if MapSet.member?(socket.assigns.door_new, id),
+      do: put_door_new(socket, MapSet.delete(socket.assigns.door_new, id)),
+      else: socket
+  end
+
+  # The listing was read again: what it holds now and did not hold
+  # `before` is new, and what it no longer holds is forgotten.
+  defp arrived(socket, before) do
+    listed = MapSet.new(socket.assigns.tinctures, & &1.id)
+
+    new =
+      socket.assigns.door_new
+      |> MapSet.union(MapSet.difference(listed, before))
+      |> MapSet.intersection(listed)
+
+    if MapSet.equal?(new, socket.assigns.door_new), do: socket, else: put_door_new(socket, new)
+  end
+
+  # A write that fails keeps the mark on this screen alone.
+  defp put_door_new(%{assigns: %{context: ctx}} = socket, new) do
+    with id when is_binary(id) <- ctx.athanor_id,
+         {:ok, user} <- Sanctum.Tenancy.Users.get(ctx.instance, ctx.user_id) do
+      held = Sanctum.Tenancy.Users.prefs(user)["door_new"]
+      held = if is_map(held), do: held, else: %{}
+
+      by_athanor =
+        if MapSet.size(new) == 0,
+          do: Map.delete(held, id),
+          else: Map.put(held, id, Enum.sort(new))
+
+      Sanctum.Tenancy.Users.put_prefs(ctx.instance, user, %{
+        "door_new" => if(by_athanor == %{}, do: nil, else: by_athanor)
+      })
+    end
+
+    assign(socket, :door_new, new)
   end
 
   # The window shown, which a press of Escape names.
@@ -1830,6 +1941,11 @@ defmodule PrismWeb.ShellLive do
     end
   end
 
+  defp pressed(frames, "door_open", %{"tincture" => id}) when is_binary(id) do
+    shown(Frames.get(frames, {:app, Frames.visible_canvas(frames), id})) ||
+      pressed(frames, "select_tincture", %{"tincture" => id})
+  end
+
   defp pressed(_frames, _event, _params), do: nil
 
   defp shown(%{visible: true, minimised: false} = frame), do: frame
@@ -2391,6 +2507,8 @@ defmodule PrismWeb.ShellLive do
          %{} = card <- listed(socket, ref),
          :ok <- accepts(card, app_subject),
          {:ok, arranged} <- gesture(socket, subject, open_gesture(socket, subject, card)) do
+      arranged = opened_once(arranged, card.id)
+
       arranged =
         if app_subject,
           do: give_subject(arranged, {:app, subject, Frames.ref_of(card)}, app_subject),
@@ -4698,8 +4816,10 @@ defmodule PrismWeb.ShellLive do
 
   # The athanor's tinctures changed, a version installed or removed: the
   # listing is read again and each canvas placed again against it.
-  def handle_info(%Cyfr.Bus.Tinctures{kind: :changed}, socket),
-    do: {:noreply, socket |> read_listing() |> follow_listing()}
+  def handle_info(%Cyfr.Bus.Tinctures{kind: :changed}, socket) do
+    before = MapSet.new(socket.assigns.tinctures, & &1.id)
+    {:noreply, socket |> read_listing() |> arrived(before) |> follow_listing()}
+  end
 
   def handle_info(%Cyfr.Bus.Tinctures{}, socket), do: {:noreply, socket}
 
@@ -4887,6 +5007,13 @@ defmodule PrismWeb.ShellLive do
           {shared.name}, {shared.owner_name}'s
         </button>
       </nav>
+
+      <PrismWeb.ShellLive.Door.door
+        tinctures={@tinctures}
+        shared={@shared_tinctures}
+        new={@door_new}
+        query={@door_query}
+      />
 
       <%!-- Aqua's panel and its floating icon, above the dock and outside it
            (whose backdrop filter would make it the containing block of the

@@ -3420,6 +3420,27 @@ defmodule PrismWeb.ShellCanvasTest do
       assert Frames.get(frames(view), {:full, missing}) == nil
     end
 
+    test "the door lists what is shared with the person beside their own, the owner named, " <>
+           "and a shared one's press opens its visit",
+         %{conn: conn, everyone: share} do
+      view = shell!(conn)
+      share_id = share.id
+      item = ~s(#shell-door [data-door-item="#{share_id}"])
+      [own | _] = assigns(view).tinctures
+
+      assert has_element?(view, item, "keeper")
+      assert has_element?(view, item, "Ada's")
+      refute has_element?(view, item <> " [data-door-new]")
+      assert has_element?(view, ~s(#shell-door [data-door-item="#{own.id}"]))
+
+      view |> element("#shell-door form") |> render_change(%{"query" => "ada"})
+      assert has_element?(view, item)
+      refute has_element?(view, ~s(#shell-door [data-door-item="#{own.id}"]))
+
+      view |> element(item) |> render_click()
+      assert %{key: {:full, ^share_id}, visible: true} = Frames.active(frames(view))
+    end
+
     test "the list names each tincture shared with the person, the owner's, and opens its " <>
            "visit; the picker's own tincture carries no drag's mark",
          %{conn: conn, everyone: share} do
@@ -4202,6 +4223,174 @@ defmodule PrismWeb.ShellCanvasTest do
   defp published_revision(person, id) do
     %{revision: revision} = Enum.find(picture(person), &(&1.id == id))
     revision
+  end
+
+  describe "the door" do
+    defp door_item(name), do: ~s(#shell-door [data-door-item="t:local.#{name}"])
+    defp door_new(name), do: door_item(name) <> " [data-door-new]"
+    defp door_press!(view, name), do: view |> element(door_item(name)) |> render_click()
+
+    defp arrived!(view, ctx, name) do
+      tincture!(ctx, name)
+      actor = Sanctum.Context.actor(ctx)
+
+      :ok =
+        Cyfr.Bus.broadcast(
+          actor,
+          Cyfr.Bus.tinctures(actor),
+          Cyfr.Bus.Tinctures.new(actor, :changed)
+        )
+
+      settle!(view, fn -> Enum.any?(assigns(view).tinctures, &(&1.name == name)) end)
+    end
+
+    test "lists every tincture of the person's and no canvas, and its search narrows it",
+         %{conn: conn, ctx: ctx, user: user, athanor: athanor} do
+      tincture!(ctx, "app-dash")
+      tincture!(ctx, "clock", %{"tagline" => "Tells the time"})
+      two_canvases!(ctx, user, athanor)
+      view = shell!(conn)
+
+      assert has_element?(view, "#shell-door[popover]")
+      assert has_element?(view, door_item("app-dash"), "app-dash")
+      assert has_element?(view, door_item("clock"), "Tells the time")
+      refute has_element?(view, door_item("markets"))
+      refute has_element?(view, door_item("notes-canvas"))
+      refute has_element?(view, "#shell-door [data-door]")
+
+      view |> element("#shell-door form") |> render_change(%{"query" => " Time "})
+      assert has_element?(view, door_item("clock"))
+      refute has_element?(view, door_item("app-dash"))
+
+      view |> element("#shell-door form") |> render_change(%{"query" => "zebra"})
+      assert has_element?(view, ~s(#shell-door [data-door="no-match"]), "zebra")
+    end
+
+    test "with nothing to open it says so in one line",
+         %{conn: conn, ctx: ctx, user: user, athanor: athanor} do
+      two_canvases!(ctx, user, athanor)
+      view = shell!(conn)
+
+      assert has_element?(
+               view,
+               ~s(#shell-door [data-door="empty"]),
+               "Nothing here yet. Ask Aqua to build a tincture and it shows here."
+             )
+
+      refute has_element?(view, "#shell-door [data-door-item]")
+    end
+
+    test "a press opens the tincture where the thread's arrangement places it, as the " <>
+           "canvas's own open does, and no full launch",
+         %{conn: conn, ctx: ctx, user: user, athanor: athanor} do
+      tincture!(ctx, "app-dash")
+      tincture!(ctx, "clock")
+      two_canvases!(ctx, user, athanor)
+      view = shell!(conn)
+
+      door_press!(view, "app-dash")
+      open!(view, "t:local.clock")
+
+      by_door = Frames.get(frames(view), {:app, "daily", "t:local.app-dash"})
+      by_canvas = Frames.get(frames(view), {:app, "daily", "t:local.clock"})
+      assert %{state: :live, visible: true, minimised: false} = by_door
+      assert {:window, _where} = by_door.placement
+      assert {:window, _beside} = by_canvas.placement
+      assert launched(view, "app-dash") == nil
+      assert %{state: :live, visible: true} = canvas(view)
+    end
+
+    test "a press closes a search made, and one on a tincture minimised brings it back",
+         %{conn: conn, ctx: ctx, user: user, athanor: athanor} do
+      tincture!(ctx, "app-dash")
+      two_canvases!(ctx, user, athanor)
+      view = shell!(conn)
+      view |> element("#shell-door form") |> render_change(%{"query" => "app"})
+      door_press!(view, "app-dash")
+      assert assigns(view).door_query == ""
+
+      %{id: id} = Frames.get(frames(view), {:app, "daily", "t:local.app-dash"})
+      render_hook(view, "frame_minimise", %{"frame" => id})
+      assert %{minimised: true} = Frames.get(frames(view), {:app, "daily", "t:local.app-dash"})
+
+      door_press!(view, "app-dash")
+
+      assert %{minimised: false, visible: true} =
+               Frames.get(frames(view), {:app, "daily", "t:local.app-dash"})
+    end
+
+    test "over a thread whose canvas nobody installed, a press opens it as the picker does",
+         %{conn: conn, ctx: ctx, user: user, athanor: athanor} do
+      tincture!(ctx, "clock")
+      layout!(user, athanor, "t:local.no-canvas")
+      view = shell!(conn)
+
+      door_press!(view, "clock")
+
+      assert %{state: :live, visible: true, placement: :full} = launched(view, "clock")
+    end
+
+    test "a tincture built while the screen is open is listed at once, marked New on every " <>
+           "screen of the person's until it is opened once",
+         %{conn: conn, ctx: ctx, user: user, athanor: athanor} do
+      tincture!(ctx, "app-dash")
+      two_canvases!(ctx, user, athanor)
+      view = shell!(conn)
+      refute has_element?(view, door_item("fresh"))
+
+      arrived!(view, ctx, "fresh")
+
+      assert has_element?(view, door_new("fresh"), "New")
+      refute has_element?(view, door_new("app-dash"))
+
+      later = shell!(conn)
+      assert has_element?(later, door_new("fresh"))
+
+      door_press!(later, "fresh")
+      refute has_element?(later, door_new("fresh"))
+      assert has_element?(later, door_item("fresh"))
+
+      refute has_element?(shell!(conn), door_new("fresh"))
+    end
+
+    test "a new tincture opened another way, by the canvas or by its address, is new no more",
+         %{conn: conn, ctx: ctx, user: user, athanor: athanor} do
+      two_canvases!(ctx, user, athanor)
+      view = shell!(conn)
+      arrived!(view, ctx, "fresh")
+      arrived!(view, ctx, "other")
+      assert has_element?(view, door_new("fresh"))
+
+      open!(view, "t:local.fresh")
+      refute has_element?(view, door_new("fresh"))
+      assert has_element?(view, door_new("other"))
+
+      render_hook(view, "focus_named", %{"publisher" => "local", "name" => "other"})
+      refute has_element?(view, door_new("other"))
+    end
+
+    test "a new tincture removed is forgotten, so one of its name built later is new again",
+         %{conn: conn, ctx: ctx, user: user, athanor: athanor} do
+      two_canvases!(ctx, user, athanor)
+      view = shell!(conn)
+      arrived!(view, ctx, "fresh")
+
+      unlay!(ctx, "fresh")
+      actor = Sanctum.Context.actor(ctx)
+
+      :ok =
+        Cyfr.Bus.broadcast(
+          actor,
+          Cyfr.Bus.tinctures(actor),
+          Cyfr.Bus.Tinctures.new(actor, :changed)
+        )
+
+      settle!(view, fn -> assigns(view).tinctures == [] end)
+      assert MapSet.size(assigns(view).door_new) == 0
+
+      {:ok, row} = Sanctum.Tenancy.Users.get(Arca.Test.SuiteBoot.instance(), user.user_id)
+      refute Map.has_key?(Sanctum.Tenancy.Users.prefs(row), "door_new")
+    end
   end
 
   describe "an app the desktop's address names" do

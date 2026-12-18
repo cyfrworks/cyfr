@@ -112,7 +112,8 @@ defmodule PrismWeb.ThreadPaneLive do
   What a turn asks of the browser is its sender's alone, heard by each of
   their panes on the turn's thread: a page the assistant points at is
   offered as a link under the thread (`<dom>-links`), never followed, so
-  the page the person is reading stays, but for one the loop marks `open`
+  the page the person is reading stays, a tincture's as a button, "Open
+  ‹name›", whose one press opens it on the desktop, but for one the loop marks `open`
   (the Schedules form Aqua filled for the person to press Create on,
   `Aqua.Loop`), which is also handed to the host, `{:open_page, href}`,
   whose screen opens it; a thread it shows
@@ -1870,6 +1871,15 @@ defmodule PrismWeb.ThreadPaneLive do
 
   defp pane_id(socket), do: socket.assigns.dom <> "-pane"
 
+  # The tincture a link's address opens on the desktop
+  # (`Aqua.Intents`' `ui.tincture.focus`), by its name; nil for a page's.
+  defp tincture_of(to) do
+    case URI.parse(to) do
+      %URI{query: query} when is_binary(query) -> URI.decode_query(query)["tincture_name"]
+      _page -> nil
+    end
+  end
+
   # A navigate lands on a page the console serves or nowhere: the link,
   # focused on this pane's athanor, must resolve in the router, and a
   # redirect stub is not a page. The engine checks a path's shape alone;
@@ -2235,8 +2245,20 @@ defmodule PrismWeb.ThreadPaneLive do
         class="flex flex-col gap-1 border-t border-gray-800 px-3 py-1.5 text-xs text-gray-500"
       >
         <div :for={to <- @links} class="flex min-w-0 items-center gap-2">
-          <span class="shrink-0">Aqua points to</span>
-          <.link navigate={to} class="truncate leading-6 text-blue-400 hover:text-blue-300">
+          <.link
+            :if={tincture_of(to)}
+            navigate={to}
+            data-open-tincture={tincture_of(to)}
+            class="truncate rounded-md bg-blue-600 px-2.5 text-[13px] font-medium leading-7 text-white hover:bg-blue-500"
+          >
+            Open {tincture_of(to)}
+          </.link>
+          <span :if={!tincture_of(to)} class="shrink-0">Aqua points to</span>
+          <.link
+            :if={!tincture_of(to)}
+            navigate={to}
+            class="truncate leading-6 text-blue-400 hover:text-blue-300"
+          >
             {to}
           </.link>
           <button

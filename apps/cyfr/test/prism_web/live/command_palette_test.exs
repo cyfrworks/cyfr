@@ -485,6 +485,19 @@ defmodule PrismWeb.CommandPaletteTest do
     assert view |> element(tool) |> render() =~ ~r{>\s*Entry\s*</span>}
   end
 
+  test "Tinctures closes the palette and asks the desktop for its door", %{conn: conn} do
+    conn = log_in_user(conn, test_user())
+    {view, _html} = mount_athanor(conn, "/settings")
+    view |> with_target("#command-palette") |> render_click("toggle", %{})
+
+    view
+    |> element(~s(#command-palette [phx-value-to="door"]), "Tinctures")
+    |> render_click()
+
+    assert_push_event(view, "show_door", %{})
+    refute has_element?(view, ~s(#command-palette [phx-value-to="door"]))
+  end
+
   test "Dev mode's Open the canvas, on an address that names a tincture, closes the palette and " <>
          "asks the desktop for the canvas it shows",
        %{conn: conn} do

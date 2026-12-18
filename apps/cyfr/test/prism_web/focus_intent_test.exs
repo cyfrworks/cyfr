@@ -181,4 +181,32 @@ defmodule PrismWeb.FocusIntentTest do
     assert offered == PrismWeb.Focus.path(Athanors.route_slug(athanor), path)
     assert served_by(URI.parse(offered).path) == PrismWeb.DesktopLive
   end
+
+  test "a tincture Aqua points at is one press under the chat, by its name, and no address to read",
+       %{pane: pane} = context do
+    {:ok, intent} =
+      Aqua.Intents.validate(%{
+        "kind" => "ui.tincture.focus",
+        "publisher" => "local",
+        "name" => "widget"
+      })
+
+    offered = offered(context, intent)
+
+    assert pane
+           |> element(~s([id$="-links"] a[data-open-tincture="widget"][href="#{offered}"]))
+           |> render() =~ ~r/>\s*Open widget\s*</
+
+    refute render(pane) =~ "Aqua points to"
+    refute pane |> element(~s([id$="-links"])) |> render() =~ ~r/>[^<]*tincture_name=/
+  end
+
+  test "a page Aqua points at stays a link by its address", context do
+    {:ok, intent} = Aqua.Intents.validate(%{"kind" => "ui.navigate", "path" => "/settings"})
+    offered = offered(context, intent)
+
+    assert render(context.pane) =~ "Aqua points to"
+    refute has_element?(context.pane, ~s([id$="-links"] a[data-open-tincture]))
+    assert has_element?(context.pane, ~s([id$="-links"] a[href="#{offered}"]), offered)
+  end
 end

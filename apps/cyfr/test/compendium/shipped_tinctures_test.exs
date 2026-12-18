@@ -3,10 +3,9 @@
 
 defmodule Compendium.ShippedTincturesTest do
   @moduledoc """
-  The shipped tinctures that are not desktops, vault 0.3.0 and
-  weather-lookup 0.5.0, each ship one version under `seed/entries/local/t`,
-  and a fill registers each as the tincture `t:local.<name>:<version>` with
-  the manifest it ships. weather-lookup reaches wttr.in through the shipped
+  The shipped tincture that is no desktop, weather-lookup 0.5.0, ships one
+  version under `seed/entries/local/t`, and a fill registers it as the
+  tincture `t:local.<name>:<version>` with the manifest it ships. It reaches wttr.in through the shipped
   http reagent: its manifest declares no `connect` and names
   `r:local.http:2.0.4` as its one dependency, and its page asks that
   reagent's `api#fetch`.
@@ -16,7 +15,7 @@ defmodule Compendium.ShippedTincturesTest do
   alias Arca.EntryStorage
 
   @repo_tinctures Path.expand("../../../../seed/entries/local/t", __DIR__)
-  @shipped [{"vault", "0.3.0"}, {"weather-lookup", "0.5.0"}]
+  @shipped [{"weather-lookup", "0.5.0"}]
 
   setup tags do
     Cyfr.Test.Sandbox.setup!(tags)
@@ -113,17 +112,5 @@ defmodule Compendium.ShippedTincturesTest do
     assert input =~ ~r/(^|;|\s)min-width:\s*0;/
     assert [button] = rule.("#search-btn")
     assert button =~ ~r/(^|;|\s)flex-shrink:\s*0;/
-  end
-
-  test "the vault tincture says where entries change in the product's words" do
-    dir = Path.join([@repo_tinctures, "vault", "0.3.0"])
-
-    words =
-      for file <- ["index.html", "vault.js", "cyfr-manifest.json"],
-          do: File.read!(Path.join(dir, file))
-
-    assert hd(words) =~ "Entries are changed and removed on CYFR's Vault page."
-
-    for text <- words, word <- ~w(shell console forms), do: refute(text =~ ~r/\b#{word}\b/i, word)
   end
 end
