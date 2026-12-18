@@ -73,9 +73,12 @@ defmodule PrismWeb.ApiKeysLive do
      |> assign(:new_key, nil)}
   end
 
+  # A field changed: what the last submit was refused for is no longer
+  # said.
   def handle_event("form_changed", params, socket) do
     {:noreply,
      socket
+     |> assign(:refusal, nil)
      |> assign(:key_name, params["name"] || socket.assigns.key_name)
      |> assign(:key_tools, params["tools"] || socket.assigns.key_tools)}
   end
@@ -114,6 +117,8 @@ defmodule PrismWeb.ApiKeysLive do
   # yes revokes that key alone, and the owner refuses when the name names
   # another key by then.
   def handle_event("ask_revoke", %{"id" => id}, socket) do
+    socket = assign(socket, :row_refusal, nil)
+
     case Enum.find(socket.assigns.keys, &(&1.name == id)) do
       %{id: key_id} ->
         {:noreply,
@@ -269,7 +274,13 @@ defmodule PrismWeb.ApiKeysLive do
         title="A new key"
         explain="A key acts as you, within what you give it here, until you revoke it."
       >
-        <form id="api-key-form" phx-submit="create" phx-change="form_changed" class="space-y-5">
+        <form
+          id="api-key-form"
+          phx-submit="create"
+          phx-change="form_changed"
+          aria-describedby={@refusal && "api-key-refusal"}
+          class="space-y-5"
+        >
           <.form_field label="Name" for="api-key-name">
             <.input id="api-key-name" name="name" value={@key_name} required placeholder="my-api-key" />
           </.form_field>
@@ -287,9 +298,11 @@ defmodule PrismWeb.ApiKeysLive do
               <div class="grid grid-cols-1 gap-2 sm:grid-cols-2">
                 <label
                   :for={{scope, what} <- @permissions}
+                  for={"api-key-scope-" <> scope}
                   class="flex cursor-pointer items-start gap-2 rounded-lg border border-border-default px-3 py-2 text-read hover:bg-surface-overlay"
                 >
                   <input
+                    id={"api-key-scope-" <> scope}
                     type="checkbox"
                     checked={scope in @checked_scopes}
                     phx-click="toggle_scope"
@@ -334,8 +347,16 @@ defmodule PrismWeb.ApiKeysLive do
 
           <.field_refusal :if={@refusal} id="api-key-refusal">{@refusal}</.field_refusal>
 
-          <%!-- A key with nothing ticked would hold the first preset's permissions. --%>
-          <div class="flex flex-wrap items-center gap-2">
+          <%!-- A key with nothing ticked would hold the first preset's
+               permissions. The row stays in sight at the foot of the page
+               however long the list above it, on a small screen too: it
+               sticks to the page's own edge, past the padding the layout's
+               scroller keeps (`layouts/app.html.heex`), so nothing of the
+               form shows under it. --%>
+          <div
+            data-test="api-key-submit-row"
+            class="sticky -bottom-4 @2xl:-bottom-8 z-10 -mx-5 -mb-5 flex flex-wrap items-center gap-2 rounded-b-lg border-t border-border-default bg-surface-raised px-5 py-3"
+          >
             <.button type="submit" disabled={@checked_scopes == []} phx-disable-with="Creating…">
               Create key
             </.button>
@@ -369,7 +390,20 @@ defmodule PrismWeb.ApiKeysLive do
               <li :if={granted(@permissions, key[:scope]) == []}>nothing</li>
             </ul>
           </:col>
-          <:col :let={key} label="Tools">{format_tools(key[:tools])}</:col>
+          <:col :let={key} label="Tools">
+            <span data-test="key-row-tools">{format_tools(key[:tools])}</span>
+            <.details_fold
+              :if={is_list(key[:tools]) and key[:tools] != []}
+              id={"api-key-details-" <> key.name}
+              class="mt-1"
+            >
+              <code
+                :for={tool <- key[:tools]}
+                class="block text-note [overflow-wrap:anywhere]"
+                data-test="key-row-reference"
+              >{tool}</code>
+            </.details_fold>
+          </:col>
           <:col :let={key} label="Created">
             <.local_time at={key[:created_at]} /><span :if={!key[:created_at]}>-</span>
           </:col>
@@ -425,7 +459,24 @@ defmodule PrismWeb.ApiKeysLive do
   end
 
   defp tools_words([]), do: "With any tool, unless you limit it above."
-  defp tools_words(tools), do: "With these tools only: " <> Enum.join(tools, ", ") <> "."
+
+  defp tools_words(tools),
+    do: "With these tools only: " <> Enum.map_join(tools, ", ", &tool_words/1) <> "."
+
+  # A tool as a person reads it: its name and version, "ship 1.0.0", with
+  # its publisher before the name when that is not this CYFR's own. The
+  # whole reference stands under a row's Details. What does not read as a
+  # reference is drawn as it is.
+  defp tool_words(ref) do
+    case Prima.EntryRef.parse(ref) do
+      {:ok, %Prima.EntryRef{namespace: namespace, name: name, version: version}} ->
+        named = if namespace == "local", do: name, else: namespace <> "." <> name
+        if version in [nil, ""], do: named, else: named <> " " <> version
+
+      {:error, _unread} ->
+        ref
+    end
+  end
 
   defp fetch_keys(socket) do
     case fetch_list(socket, "key.list", :keys) do
@@ -443,6 +494,8 @@ defmodule PrismWeb.ApiKeysLive do
   defp tools(nil), do: []
   defp tools(text), do: String.split(text, [",", " ", "\n", "\t"], trim: true)
 
-  defp format_tools(tools) when is_list(tools) and tools != [], do: Enum.join(tools, ", ")
+  defp format_tools(tools) when is_list(tools) and tools != [],
+    do: Enum.map_join(tools, ", ", &tool_words/1)
+
   defp format_tools(_tools), do: "any tool"
 end

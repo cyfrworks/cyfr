@@ -101,7 +101,7 @@ defmodule PrismWeb.ApiKeysLiveTest do
              Sanctum.ApiKey.get(ctx, "narrow")
 
     wait_until(
-      fn -> render(view) =~ "r:local.ship, t:local.fetch" end,
+      fn -> has_element?(view, ~s([data-test="key-row-tools"]), "ship, fetch") end,
       2_000,
       "the key's row"
     )
@@ -255,7 +255,7 @@ defmodule PrismWeb.ApiKeysLiveTest do
     assert has_element?(
              view,
              ~s([data-test="key-tools"]),
-             "With these tools only: r:local.ship, t:local.fetch."
+             "With these tools only: ship, fetch."
            )
 
     # With nothing ticked there is nothing to make.
@@ -568,5 +568,92 @@ defmodule PrismWeb.ApiKeysLiveTest do
     assert has_element?(view, ~s(#api-key-form input[name="name"][value=""]))
     assert has_element?(view, ~s(#api-key-form input[name="tools"][value=""]))
     Cyfr.Test.Sandbox.end_views()
+  end
+
+  # A tool reads by its name, and by its version too where one is typed
+  # (a stored key names none); the reference stands under the row's Details.
+  test "a tool reads by its name in what the key can do and in its row, the reference under Details",
+       %{conn: conn} do
+    user = test_user()
+    conn = log_in_user(conn, user)
+    ctx = %{Sanctum.TestContext.local() | athanor_id: seated_athanor().id, user_id: user.user_id}
+
+    {:ok, _} =
+      Sanctum.TestContext.create_key(ctx, %{
+        name: "narrow",
+        scope: ["execute"],
+        tools: ["r:local.ship", "r:acme.fetch"]
+      })
+
+    {view, _html} = mount_athanor(conn, "/api-keys")
+    wait_until(fn -> render(view) =~ "narrow" end, 2_000, "the list")
+
+    assert view |> element(~s([data-test="key-row-tools"])) |> render() =~
+             ~r/>\s*ship, acme\.fetch\s*</
+
+    refs =
+      view
+      |> render()
+      |> LazyHTML.from_fragment()
+      |> LazyHTML.query(~s(details#api-key-details-narrow [data-test="key-row-reference"]))
+      |> Enum.map(&(&1 |> LazyHTML.text() |> String.trim()))
+
+    assert refs == ["r:local.ship", "r:acme.fetch"]
+
+    render_click(view, "toggle_create")
+
+    render_change(view, "form_changed", %{
+      "name" => "n",
+      "tools" => "r:local.ship:1.2.0 not-a-ref"
+    })
+
+    assert has_element?(
+             view,
+             ~s([data-test="key-tools"]),
+             "With these tools only: ship 1.2.0, not-a-ref."
+           )
+  end
+
+  describe "the three rules of a page" do
+    test "a create refused is said under the form, tied to it, and goes when a field changes",
+         %{conn: conn} do
+      {view, _} = conn |> log_in_user(test_user()) |> mount_athanor("/api-keys")
+      render_click(view, "toggle_create")
+      refute has_element?(view, "#api-key-form[aria-describedby]")
+
+      # A name the owner refuses.
+      render_submit(view, "create", %{"name" => "", "tools" => ""})
+
+      wait_until(
+        fn -> has_element?(view, "#api-key-refusal[role=alert]") end,
+        2_000,
+        "the refusal"
+      )
+
+      assert has_element?(view, ~s(#api-key-form[aria-describedby="api-key-refusal"]))
+      refute has_element?(view, "#flash-error")
+
+      render_change(view, "form_changed", %{"name" => "better", "tools" => ""})
+      refute has_element?(view, "#api-key-refusal")
+      refute has_element?(view, "#api-key-form[aria-describedby]")
+    end
+
+    test "every label is tied to its control, and the submit row stays in sight" do
+      page = File.read!(Path.expand("../../../lib/prism_web/live/api_keys_live.ex", __DIR__))
+
+      for [label] <- Regex.scan(~r/<label\b[^>]*>/s, page) do
+        assert label =~ ~r/\bfor=/, "a label tied to no control: #{label}"
+      end
+
+      # Each tick-box carries the id its label names.
+      assert page =~ ~s(for={"api-key-scope-" <> scope})
+      assert page =~ ~s(id={"api-key-scope-" <> scope})
+
+      # The form's buttons stick to the foot of the page's own scroll,
+      # whatever stands above them. That they are in sight is the
+      # browser's to show.
+      assert [row] = Regex.run(~r/data-test="api-key-submit-row"\s+class="[^"]*"/, page)
+      assert row =~ ~r/\bsticky -bottom-4\b/
+    end
   end
 end
