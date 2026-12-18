@@ -212,11 +212,6 @@ defmodule PrismWeb.ShellLive do
 
   ## Keys
 
-  A canvas's `settings` of `canvases` opens Aqua's page at the two
-  settings of the canvases the person's threads run (`/aqua?canvases=1`)
-  as the overlay over the canvas, and `aqua_setup` the Aqua page at its
-  programs and keys (`/aqua#aqua-programs`).
-
   The key `threads` opens the person's threads, from a desktop's
   `settings` and from a desktop address with `?shell=threads&ref=<id>`
   (the palette's threads), handed here as `shell_key`: this view sends
@@ -2500,24 +2495,12 @@ defmodule PrismWeb.ShellLive do
     socket
   end
 
-  # The two settings of the canvases the person's threads run, on Aqua's
-  # page, opened as the overlay over the canvas like any of Prism's pages.
-  defp settings(socket, "canvases", _ref) do
-    move_page(socket, PrismWeb.Nav.href("/aqua?canvases=1", socket.assigns.athanor_route))
-  end
-
   # The person's threads: the panel on its list, or with a `ref` on the
   # thread it names alone, a shared thread or one of the person's own
   # alike, read as any pick is.
   defp settings(%{assigns: %{aqua_panel: pid}} = socket, "threads", ref) when is_pid(pid) do
     send(pid, {:open, :list, ref})
     socket
-  end
-
-  # The Aqua page at its programs and keys, opened as the overlay over the
-  # desktop like any of Prism's pages.
-  defp settings(socket, "aqua_setup", _ref) do
-    move_page(socket, PrismWeb.Nav.href("/aqua#aqua-programs", socket.assigns.athanor_route))
   end
 
   # A run's page, Executions at the run `ref` names, as its address focuses
