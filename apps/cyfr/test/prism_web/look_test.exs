@@ -29,6 +29,11 @@ defmodule PrismWeb.LookTest do
     live/settings_live.ex
     live/settings_live/page.ex
     live/settings_live/preferences_live.ex
+    live/vault_live.ex
+    live/api_keys_live.ex
+    live/webhooks_live.ex
+    live/programs_live.ex
+    live/mcp_servers_live.ex
     live/command_palette_live_component.ex
   )
 
