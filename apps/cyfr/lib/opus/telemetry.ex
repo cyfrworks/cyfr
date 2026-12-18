@@ -85,8 +85,9 @@ defmodule Opus.Telemetry do
   Emit `[:cyfr, :opus, :execute, :stop]` for a record marked completed.
 
   Measurements: `duration`. Metadata: that of `execute_start/1`, plus
-  `parent_execution_id` (nil for a root), `outcome: :success`, `ended_at`
-  and `duration_ms`.
+  `parent_execution_id` (nil for a root), `outcome: :success`, `ended_at`,
+  `duration_ms` and `answered`, the case its answer held, `"ok"` or
+  `"err"` (`Opus.Record.answered/1`).
   """
   @spec execute_stop(Record.t()) :: :ok
   def execute_stop(%Record{} = record) do
@@ -109,7 +110,8 @@ defmodule Opus.Telemetry do
         ended_at: record.completed_at,
         duration_ms: record.duration_ms,
         origin: Record.origin(record),
-        retryable: false
+        retryable: false,
+        answered: Atom.to_string(Record.answered(record))
       }
     )
   end

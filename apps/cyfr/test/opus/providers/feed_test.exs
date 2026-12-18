@@ -184,7 +184,7 @@ defmodule Opus.Providers.FeedTest do
 
       assert runs.projection ==
                ~w(kind execution_id parent_execution_id reference function duration_ms
-                  started_at ended_at error origin retryable revision at)
+                  started_at ended_at error origin retryable answered revision at)
 
       # A run names the function it calls, none for a run of no reagent's
       # function, and the field holds the longest name CYFR admits.
@@ -237,6 +237,7 @@ defmodule Opus.Providers.FeedTest do
         "ended_at" => "2026-11-09T10:00:01Z",
         "origin" => "schedule",
         "retryable" => true,
+        "answered" => nil,
         "revision" => 1_794_218_401_000_000,
         "at" => "2026-11-09T10:00:01Z"
       }
@@ -849,6 +850,38 @@ defmodule Opus.Providers.FeedTest do
 
       assert {:ok, []} = Feed.recent_runs(foreign(ctx), nil)
       assert {:error, :no_athanor} = Feed.recent_runs(%{ctx | athanor_id: nil}, nil)
+    end
+
+    # A reagent's answer in its `result`'s error case completes the run;
+    # the stream says which case it was, live as on a refresh, so a canvas
+    # draws it as failed.
+    test "the runs' says which case a completed run answered, live as on a refresh", %{
+      ctx: ctx,
+      actor: actor
+    } do
+      script!([%{"err" => %{"message" => "Incorrect API key provided"}}, %{"ok" => true}])
+      :ok = Cyfr.Bus.subscribe(actor, Cyfr.Bus.executions(actor))
+      {:ok, %{binding: id}} = call(ctx, bind_args("btc"))
+      {:ok, %{execution_id: refused}} = press(ctx, id, "buy")
+      {:ok, %{execution_id: fine}} = press(ctx, id, "buy")
+
+      {:ok, {_feed, stream}} = Sanctum.Catalog.lookup_stream("runs.changes")
+
+      live =
+        for _ <- 1..2 do
+          assert_receive %Cyfr.Bus.Execution{kind: :completed} = done, 10_000
+          on_the_wire(stream, Map.from_struct(done))
+        end
+
+      assert {:ok, items} = Feed.recent_runs(ctx, nil)
+      refreshed = Enum.map(items, &on_the_wire(stream, &1))
+
+      for changes <- [live, refreshed] do
+        by_id = Map.new(changes, &{&1["execution_id"], &1})
+        assert %{"kind" => "completed", "answered" => "err", "error" => nil} = by_id[refused]
+        assert %{"kind" => "completed", "answered" => "ok"} = by_id[fine]
+        for change <- changes, do: assert(:ok = Prima.Canvas.Shape.check(stream.shape, change))
+      end
     end
 
     test "the runs' lists a turn's run as any run: a turn is no run, and roots none",

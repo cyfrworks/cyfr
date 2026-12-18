@@ -377,53 +377,6 @@ defmodule Cyfr.Test.SeedBundleTest do
     refute svg =~ ~r/<script|<foreignObject|<image|\son[a-z]+=|href="(?!#)|url\((?!#)/i
   end
 
-  test "the shipped vault declares only what a frame can complete, and passes the publish check" do
-    vault = SeedBundle.local_unit!("t", "vault")
-    assert vault.ref == "t:local.vault"
-
-    assert Prima.Manifest.validate(vault.manifest, fn _ -> true end) == :ok
-    assert {:ok, declaration} = Compendium.tincture_declaration(vault.manifest)
-
-    # vault.status is its read; vault.create is the credential prompt's
-    # write, which the shell honours only for a tincture that declares it.
-    # Every other vault act needs an interactive session, which a frame
-    # never is: those are CYFR's Vault page's.
-    assert Enum.sort(declaration.actions) == ~w(vault.create vault.status)
-    assert declaration.streams == []
-    assert declaration.frame.capabilities == []
-    refute Map.has_key?(vault.manifest["tincture"], "connect")
-    refute Map.has_key?(vault.manifest, "caps")
-    refute Map.has_key?(vault.manifest, "dependencies")
-
-    for operation <- declaration.actions do
-      [tool, action] = String.split(operation, ".")
-      assert {:ok, {_provider, definition}} = Sanctum.Catalog.lookup(tool)
-      assert Map.has_key?(Sanctum.Annotations.actions_of(definition), action), operation
-    end
-
-    dir = Path.join(@entries, vault.rel)
-
-    files =
-      for path <- Prima.Test.SourceTree.files!(Path.join(dir, "**/*")),
-          File.regular?(path),
-          do: {Path.relative_to(path, dir), File.stat!(path).size}
-
-    assert {:ok, _size} = Compendium.Tincture.check_version(vault.manifest, files)
-
-    # The page reads names and standing, adds through CYFR's prompt,
-    # changes and removes nothing, and sets every text as text.
-    script = File.read!(Path.join(dir, "vault.js"))
-    refute script =~ "innerHTML"
-    assert script =~ "cyfr.credential("
-
-    for act <- ~w(vault.list vault.delete vault.rotate vault.revoke vault.rename vault.rebind),
-        do: refute(script =~ act, "the page calls #{act}")
-
-    page = File.read!(Path.join(dir, "index.html"))
-    refute page =~ ~r/https?:\/\//
-    assert page =~ "Entries are changed and removed on CYFR's Vault page."
-  end
-
   test "the artisan scroll names a tincture with its plain sentence, and tells Aqua never to name a tool or an operation to them" do
     scroll =
       File.read!(

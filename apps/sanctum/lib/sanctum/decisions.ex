@@ -229,6 +229,54 @@ defmodule Sanctum.Decisions do
     do: Arca.DecisionLog.list(Context.actor(ctx), opts)
 
   @doc """
+  How many of the caller's athanor's decisions `list/2`'s options hold:
+  `total`, `refused` and `failed` (`Arca.DecisionLog.stats/2`). A context
+  with no athanor is `{:error, :no_athanor}`.
+  """
+  @spec stats(Context.t(), keyword()) ::
+          {:ok,
+           %{total: non_neg_integer(), refused: non_neg_integer(), failed: non_neg_integer()}}
+          | {:error, :no_athanor | :database_error}
+  def stats(%Context{} = ctx, opts) when is_list(opts),
+    do: Arca.DecisionLog.stats(Context.actor(ctx), opts)
+
+  @doc """
+  The calls CYFR's own screens make to keep themselves current, which a
+  list leaves out unless asked (`list/2`'s `:hide`), as rules of the door
+  a call came in by (`Prima.Via`) and what it called. By Prism's own
+  pages and the device channel: a stream opened (`stream:<name>`), an
+  operation declared `kind: :read`, and a canvas the shell opens by itself
+  (`tincture.canvas`). By a frame: a stream opened, which is how a canvas
+  or a tincture keeps its picture; a frame's own reads stay, being what
+  the person's tincture did. Each only where admitted on the external
+  plane and not ended failed. A call by any other door stays whatever it
+  read: a program's through MCP, an API key's, a webhook's, a schedule's,
+  Aqua's. A call a run makes is on the chain's plane, a refusal is no
+  admission and a failure is no keeping current, so each of them stays.
+  The row holds no fact of who pressed: a read a person asked for on a
+  page of Prism's, such as their Vault opened, is left out too, and a
+  write a screen makes by itself is not.
+  """
+  @spec background() :: [
+          %{doors: [String.t()], prefixes: [String.t()], operations: [String.t()]}
+        ]
+  def background do
+    reads =
+      for %{name: tool, operations: operations} <- Sanctum.Catalog.list_tools(),
+          %{kind: :read, action: action} <- operations,
+          do: tool <> "." <> action
+
+    [
+      %{
+        doors: ["screen", "device"],
+        prefixes: ["stream:"],
+        operations: Enum.sort(["tincture.canvas" | reads])
+      },
+      %{doors: ["frame"], prefixes: ["stream:"], operations: []}
+    ]
+  end
+
+  @doc """
   Every decision of the caller's athanor made under the ingress request
   `request_id` (a chain's calls), oldest first, read under the context's
   actor (`Arca.DecisionLog.correlate/2`). A context with no athanor is
