@@ -294,6 +294,9 @@ defmodule Sanctum.SignIn do
     * `:ctx` — the asking context, for `:confirm` and `:registry`: a person
       signed in, in an athanor;
     * `:ref` — `:confirm`'s pending confirmation;
+    * `:title` — `:confirm`'s words for the change, as its operation
+      declares them (`Sanctum.Providers.Confirmation`), which a browser's
+      request carries beside the record; none, and it carries neither;
     * `:operation` and `:body` — `:registry`'s registry operation and its
       body, which the registry request this CYFR composes carries;
     * `:back` — where a browser returns after a `:confirm` or `:registry`
@@ -441,7 +444,7 @@ defmodule Sanctum.SignIn do
        %{
          subject: row.digest,
          record: record_of(row),
-         title: title_of(row.operation),
+         title: opts[:title],
          ref: row.ref,
          athanor_id: ctx.athanor_id,
          user_id: ctx.user_id,
@@ -495,19 +498,12 @@ defmodule Sanctum.SignIn do
     end
   end
 
-  defp title_of(operation) do
-    case Sanctum.Catalog.words(operation) do
-      %{title: title} when is_binary(title) -> title
-      _none -> nil
-    end
-  end
-
   # A confirmation's record and its title go to the account pages with a
   # browser's request, within the longest fragment they read
   # (`tests/fixtures/confirm_words.json`); a device's channel reads the
   # record itself.
-  defp shown(%{record: record} = held, {kind, _token})
-       when kind in [:browser, :session] and is_map(record) do
+  defp shown(%{record: record, title: title} = held, {kind, _token})
+       when kind in [:browser, :session] and is_map(record) and is_binary(title) do
     if fits?(held), do: held, else: Map.drop(held, [:record, :title])
   end
 

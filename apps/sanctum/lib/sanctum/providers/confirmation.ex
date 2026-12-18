@@ -29,8 +29,9 @@ defmodule Sanctum.Providers.Confirmation do
     * `request` mints that request for one pending record of the caller's
       own person, bound to what asked: a person's browser by their
       session, with `url`, the account pages' sign page that a passkey
-      signs it at, or a protected device by its own channel, which signs
-      it after its local unlock.
+      signs it at, the request carrying the stored record and the title
+      `pending`'s words name the change by, or a protected device by its
+      own channel, which signs it after its local unlock.
     * `confirm` takes the answer and dispatches it: a passkey's answer
       (the fragment the account pages returned, under the session the
       request was bound to) or a device's (`{challenge, kid, sig}`, on
@@ -243,9 +244,11 @@ defmodule Sanctum.Providers.Confirmation do
 
   def handle(%Context{} = ctx, %{"action" => "request", "ref" => ref}) when is_binary(ref) do
     with {:ok, user_id} <- person(ctx),
-         {:ok, _row} <- own(Context.actor(ctx), ref, user_id),
+         {:ok, row} <- own(Context.actor(ctx), ref, user_id),
          {:ok, binding, opts} <- Sanctum.SignIn.binding(ctx) do
-      case Sanctum.SignIn.request(ctx.instance, :confirm, binding, [ctx: ctx, ref: ref] ++ opts) do
+      named = [ctx: ctx, ref: ref, title: title(row.operation)]
+
+      case Sanctum.SignIn.request(ctx.instance, :confirm, binding, named ++ opts) do
         {:ok, %{request: request, url: url}} ->
           {:ok, Prima.MapUtil.put_present(%{request: Prima.SignIn.encode(request)}, :url, url)}
 
@@ -438,6 +441,15 @@ defmodule Sanctum.Providers.Confirmation do
   end
 
   defp own_session?(_ctx, _hash), do: false
+
+  # The title a passkey's page names the change by, beside the record it
+  # checks: the same words `pending` answers.
+  defp title(operation) do
+    case words(operation) do
+      %{title: title} when is_binary(title) -> title
+      nil -> nil
+    end
+  end
 
   defp words(operation) do
     case Sanctum.Catalog.words(operation) do

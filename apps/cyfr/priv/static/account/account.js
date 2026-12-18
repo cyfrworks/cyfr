@@ -1465,7 +1465,7 @@
     return map;
   }
   function isTitle(value) {
-    return typeof value === "string" && value !== "" && utf8(value).length <= MAX_TITLE_BYTES && !/[\u0000-\u001f\u007f]/.test(value);
+    return typeof value === "string" && value !== "" && utf8(value).length <= MAX_TITLE_BYTES && ![...value].some((c) => c.charCodeAt(0) < 32 || c.charCodeAt(0) === 127);
   }
   async function named(request) {
     if (request.purpose !== "confirm" || !Object.hasOwn(request, "record")) return null;

@@ -99,9 +99,20 @@ defmodule Sanctum.LinkPairingTest do
     do: change.(device_proven!(session_ctx, by, change))
 
   # The session's context naming the record `change` opened, confirmed by
-  # the device `by`, the change not yet made again.
+  # the device `by`, the change not yet made again. The same change asked
+  # again while a record of it already stands confirmed (its earlier
+  # repeat refused) is handed that record, which needs no second proof.
   defp device_proven!(session_ctx, by, change) do
     {:error, {:confirmation_required, %{id: id}}} = change.(session_ctx)
+    ref = Prima.Confirmation.ref(id)
+
+    case Arca.PendingConfirmations.get(Context.actor(session_ctx), ref) do
+      {:ok, %{state: "confirmed"}} -> %{session_ctx | confirmation_id: id}
+      {:ok, %{state: "pending"}} -> device_signed!(session_ctx, by, id)
+    end
+  end
+
+  defp device_signed!(session_ctx, by, id) do
     ref = Prima.Confirmation.ref(id)
     device_ctx = Devices.connected!(by)
     {:ok, binding, opts} = Sanctum.SignIn.binding(device_ctx)
