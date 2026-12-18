@@ -8,16 +8,16 @@ defmodule Sanctum.Providers.Door do
 
   Someone comes in because they were invited (`Sanctum.Invitations`) or
   because the switch is on: anyone with this CYFR's link can join. Every
-  admission writes the allow of the account it admits, a return while the
-  switch is on among them, so `switch` off writes one, in the same
-  transaction, for everyone `*` alone let in, and nobody who is in is put
-  out; nobody removed who has not come back since is let in again by it
-  (`Sanctum.Door.Store.switch_off/2`).
+  admission writes the allow of the account it admits, a sign-in the
+  switch let in among them, so `switch` off writes nothing: everyone who
+  holds an allow of their own stays, and someone whose own allow was
+  removed is out and signed out (`Sanctum.Door.Store.switch_off/1`).
   Nobody asks at the door: there are no requests.
 
-  `list` is the People page's one read: the people the door admits, each
-  with their name, the administrator's mark and their own allow's id;
-  the allows waiting for someone who has not come; the denies, each with
+  `list` is the People page's one read: the people the door admits by an
+  allow of their own, each with their name, the administrator's mark and
+  that allow's id; the allows waiting for someone who has not come; the
+  denies, each with
   the person it keeps out, which an administrator's removal of their disk
   names (`programs.remove_disk`); and whether the switch is on.
 
@@ -132,12 +132,6 @@ defmodule Sanctum.Providers.Door do
               {:record,
                [
                  Arg.new("open", :boolean, required: true),
-                 Arg.new("allowed", :integer,
-                   required: true,
-                   min: 0,
-                   description:
-                     "How many people here were given an allow of their own as it went off"
-                 ),
                  said()
                ]},
               description: "The switch as it now stands"
@@ -369,8 +363,8 @@ defmodule Sanctum.Providers.Door do
       ),
       Arg.new("since", :string, required: true, description: "When they came, ISO 8601"),
       Arg.new("allow", :string,
-        description:
-          "The id of their own account's allow, absent while only anyone joining admits them"
+        required: true,
+        description: "The id of their own account's allow, by which they are here"
       )
     ]
 
@@ -434,29 +428,32 @@ defmodule Sanctum.Providers.Door do
       {:ok, _entry} ->
         Sanctum.Notify.people_changed(ctx.instance)
 
-        {:ok, %{open: true, allowed: 0, message: "Anyone with this CYFR's link can join now."}}
+        {:ok, %{open: true, message: "Anyone with this CYFR's link can join now."}}
 
       {:error, reason} ->
         refusal("switch", nil, reason)
     end
   end
 
-  # Off, everyone `*` alone let in gets an allow of their own, in the
-  # same transaction, so nobody who is in is put out.
+  # Off, everyone who holds an allow of their own stays; whoever `*`
+  # alone let in, their own allow removed, is out, and the door is asked
+  # again about everyone, as a removal does, so what they hold ends now.
   def handle(%Context{} = ctx, %{"action" => "switch", "open" => false}) do
-    case Store.switch_off(ctx.instance, ctx.user_id) do
-      {:ok, allowed} ->
+    case Store.switch_off(ctx.instance) do
+      :ok ->
+        {:ok, walked} = Door.reconcile(ctx.instance)
         Sanctum.Notify.people_changed(ctx.instance)
 
-        {:ok,
-         %{
-           open: false,
-           allowed: allowed,
-           message: "Only people with an invitation can join now; everyone here stays."
-         }}
+        with :ok <- signed_out(walked, "Only people with an invitation can join now") do
+          {:ok,
+           %{
+             open: false,
+             message: "Only people with an invitation can join now; everyone here stays."
+           }}
+        end
 
       {:error, :not_found} ->
-        {:ok, %{open: false, allowed: 0, message: "Only people with an invitation can join."}}
+        {:ok, %{open: false, message: "Only people with an invitation can join."}}
 
       {:error, reason} ->
         refusal("switch", nil, reason)
@@ -554,7 +551,7 @@ defmodule Sanctum.Providers.Door do
         {:ok, restored} ->
           failed = refused(restored, &Users.allow(instance, &1))
 
-          with :ok <- signed_out(walked),
+          with :ok <- signed_out(walked, "The entry is removed"),
                {:ok, done, standing} <- removal_said(instance, entry, walked.signed_out) do
             partial(
               instance,
@@ -887,9 +884,9 @@ defmodule Sanctum.Providers.Door do
   # each part that did not: who could not be signed out, and how many people could
   # not be checked (or that it is not known how many), who stay signed in
   # until the door is asked about them again. None of it is counted as done.
-  defp signed_out(%{failed: [], unchecked: 0, unread: false}), do: :ok
+  defp signed_out(%{failed: [], unchecked: 0, unread: false}, _done), do: :ok
 
-  defp signed_out(walked) do
+  defp signed_out(walked, done) do
     parts =
       Enum.map(walked.failed, &not_signed_out/1) ++
         if(walked.unchecked > 0,
@@ -914,7 +911,7 @@ defmodule Sanctum.Providers.Door do
      %{
        refusal
        | message:
-           "The entry is removed, but " <>
+           "#{done}, but " <>
              Enum.join(parts, "; ") <> stay <> " (#{counted(walked.signed_out)} signed out)"
      }}
   end
@@ -1101,10 +1098,9 @@ defmodule Sanctum.Providers.Door do
   end
 
   # A person here as `list` shows them.
-  defp person(%{user_id: user_id, admin: admin, since: since} = here) do
-    %{user_id: user_id, admin: admin, since: since}
+  defp person(%{user_id: user_id, admin: admin, since: since, allow: allow} = here) do
+    %{user_id: user_id, admin: admin, since: since, allow: allow}
     |> known(:name, if(here.name in [nil, ""], do: nil, else: here.name))
-    |> known(:allow, here.allow)
   end
 
   # The person a deny names, by their id, when this CYFR holds them.

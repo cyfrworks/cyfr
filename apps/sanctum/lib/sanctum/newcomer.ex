@@ -436,7 +436,7 @@ defmodule Sanctum.Newcomer do
   # switch with the rest, as the allow reads a deny: a switch turned off
   # before this commits refuses the newcomer its earlier read let in, and
   # one turned off after it finds them here and keeps them
-  # (`Arca.Doors.switch_off/2`).
+  # (`Arca.Doors.switch_off/1`).
   defp admitted(instance, :open, %{identifier: identifier} = account, name, {user_id, _peer}) do
     case Sanctum.Door.admit_identifier(instance, identifier) do
       {:ok, :allowed} ->

@@ -343,7 +343,7 @@ defmodule Sanctum.SignInTest do
 
     # Removed, then back in while anyone may join: the sign-in writes
     # their own allow, so the switch going off keeps them; one removed
-    # who did not come back is not let in again by it.
+    # who did not come back holds none and is out.
     test "a removed person who signs in again while anyone may join stays when the switch " <>
            "goes off, and one who did not come back stays out",
          %{dir: dir, account: account} do
@@ -355,7 +355,7 @@ defmodule Sanctum.SignInTest do
       {:ok, %{user: %{id: una_id}}} = answered(answer(request, una), @browser)
       {request, _url} = minted(:sign_in, @browser)
       {:ok, %{user: %{id: sol_id}}} = answered(answer(request, sol), @browser)
-      {:ok, 0} = Sanctum.Door.Store.switch_off(instance(), first.id)
+      :ok = Sanctum.Door.Store.switch_off(instance())
 
       {:ok, entries} = Sanctum.Door.Store.list(instance())
 
@@ -368,7 +368,7 @@ defmodule Sanctum.SignInTest do
       {request, _url} = minted(:sign_in, @browser)
       assert {:ok, %{user: %{id: ^una_id}}} = answered(answer(request, una), @browser)
 
-      assert {:ok, 0} = Sanctum.Door.Store.switch_off(instance(), first.id)
+      assert :ok = Sanctum.Door.Store.switch_off(instance())
       assert {:ok, :allowed} = Sanctum.Door.admit_person(instance(), %{id: una_id})
       assert {:error, :not_allowed} = Sanctum.Door.admit_person(instance(), %{id: sol_id})
     end

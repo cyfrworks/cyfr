@@ -55,7 +55,7 @@ defmodule Arca.DoorsTest do
       assert {:error, :not_platform} = Doors.list(tenant)
       assert {:error, :not_platform} = Doors.waiting(tenant)
       assert {:error, :not_platform} = Doors.here(tenant)
-      assert {:error, :not_platform} = Doors.switch_off(tenant, nil)
+      assert {:error, :not_platform} = Doors.switch_off(tenant)
       assert {:error, :not_platform} = Doors.own_allow(tenant, "usr_x")
       assert {:error, :not_platform} = Doors.get(tenant, "door_x")
       assert {:error, :not_platform} = Doors.find(tenant, "identifier", ident("a"))

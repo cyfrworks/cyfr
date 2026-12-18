@@ -204,10 +204,12 @@ defmodule Arca.Doors do
     do: {:error, :not_platform}
 
   @doc """
-  The people the door admits now (`admitted_people/0`), oldest first, each
-  with their name here, whether they carry the platform administrator's
-  mark, when they came, and the id of the allow of their own account
-  (`allow`, nil for one `*` alone admits): the People page's list.
+  The people here: those the door admits now (`admitted_people/0`) by an
+  allow of their own account, oldest first, each with their name here,
+  whether they carry the platform administrator's mark, when they came,
+  and that allow's id (`allow`): the People page's list. Someone `*` alone
+  admits, whose own allow was removed, is not listed: the switch going
+  off would put them out (`switch_off/1`).
   """
   @spec here(Prima.Actor.t()) ::
           {:ok,
@@ -217,7 +219,7 @@ defmodule Arca.Doors do
                name: String.t() | nil,
                admin: boolean(),
                since: DateTime.t(),
-               allow: String.t() | nil
+               allow: String.t()
              }
            ]}
           | refusal()
@@ -225,7 +227,7 @@ defmodule Arca.Doors do
     Arca.Repo.Errors.on_file(actor, "Arca.Doors.here", fn ->
       query =
         from([person: u, identity: i] in admitted_people(),
-          left_join: a in ServerAllowlistEntry,
+          join: a in ServerAllowlistEntry,
           on:
             a.kind == "identifier" and a.value == i.identifier and a.effect == "allow" and
               a.status == "allowed",
@@ -433,43 +435,31 @@ defmodule Arca.Doors do
     do: {:error, :not_platform}
 
   @doc """
-  Turn the switch off (`Sanctum.Door`): in one transaction, `*` removed,
-  then an allow of their own for every person `*` alone admits
-  (`admitted_people/0`) who came in while it was on, added by `added_by`
-  and labelled with the name each holds here. Nobody who is in is put out
-  by it.
-
-  Every admission writes the allow of the account it admits, a return
-  while `*` is on among them (`own_allow/2`), so a person `*` alone admits
-  is one who came in before that rule, or one removed. The two are told
-  apart by when the person was made against when `*` was written: a
-  removal happens only while the switch is off, so someone removed was
-  here before the switch went on, and someone who came in by it was made
-  after. Answers how many allows it wrote, or `{:error, :not_found}` when
-  the switch is off already.
+  Turn the switch off (`Sanctum.Door`): `*` removed, and nothing else.
+  Everyone who holds an allow of their own stays: every admission writes
+  one, a sign-in `*` let in among them (`own_allow/2`). Someone whose own
+  allow was removed holds none and is out once `*` goes, whenever they
+  were made. `{:error, :not_found}` when the switch is off already.
   """
-  @spec switch_off(Prima.Actor.t(), String.t() | nil) ::
-          {:ok, non_neg_integer()} | {:error, :not_found | :not_owner} | refusal()
-  def switch_off(%Prima.Actor{scope: :platform} = actor, added_by) do
+  @spec switch_off(Prima.Actor.t()) :: :ok | {:error, :not_found | :not_owner} | refusal()
+  def switch_off(%Prima.Actor{scope: :platform} = actor) do
     Arca.Repo.owned(actor.instance, "Arca.Doors.switch_off", fn ->
       case Arca.Repo.delete_all(
              from(e in ServerAllowlistEntry,
-               where: e.kind == "wildcard" and e.value == "*" and e.effect == "allow",
-               select: e.created_at
+               where: e.kind == "wildcard" and e.value == "*" and e.effect == "allow"
              )
            ) do
-        {0, _none} ->
-          {:error, :not_found}
-
-        {_removed, [on_since | _]} ->
-          people = from([person: u] in on_switch_alone(), where: u.created_at >= ^on_since)
-
-          {:ok, own_allows(actor, people, added_by, "here when the switch went off")}
+        {0, _none} -> {:error, :not_found}
+        _removed -> {:ok, :off}
       end
     end)
+    |> case do
+      {:ok, _off} -> :ok
+      refused -> refused
+    end
   end
 
-  def switch_off(%Prima.Actor{}, _added_by), do: {:error, :not_platform}
+  def switch_off(%Prima.Actor{}), do: {:error, :not_platform}
 
   @doc """
   Write the person `user_id` an allow of their own where they stand and
@@ -481,46 +471,39 @@ defmodule Arca.Doors do
   @spec own_allow(Prima.Actor.t(), String.t()) :: {:ok, boolean()} | refusal()
   def own_allow(%Prima.Actor{scope: :platform} = actor, user_id) when is_binary(user_id) do
     Arca.Repo.owned(actor.instance, "Arca.Doors.own_allow", fn ->
-      people = from([person: u] in on_switch_alone(), where: u.id == ^user_id)
-      {:ok, own_allows(actor, people, user_id, "came back while anyone could join") == 1}
+      # Whom no denial or deny keeps out and no allow of their own admits.
+      person =
+        from([person: u, identity: i] in standing_people(),
+          where:
+            u.id == ^user_id and
+              not exists(
+                from(a in ServerAllowlistEntry,
+                  where:
+                    a.kind == "identifier" and a.effect == "allow" and a.status == "allowed" and
+                      a.value == parent_as(:identity).identifier
+                )
+              ),
+          select: {i.identifier, u.namespace}
+        )
+        |> Arca.Repo.one()
+
+      case person do
+        nil ->
+          {:ok, false}
+
+        {identifier, name} ->
+          with {:ok, _entry} <-
+                 allow_unless_denied(actor, {"identifier", identifier}, %{
+                   added_by: user_id,
+                   note: "came back while anyone could join",
+                   label: if(name in [nil, ""], do: nil, else: name)
+                 }),
+               do: {:ok, true}
+      end
     end)
   end
 
   def own_allow(%Prima.Actor{}, user_id) when is_binary(user_id), do: {:error, :not_platform}
-
-  # The people `*` alone admits: whom no denial or deny keeps out and no
-  # allow of their own admits.
-  defp on_switch_alone do
-    from([identity: i] in standing_people(),
-      where:
-        not exists(
-          from(a in ServerAllowlistEntry,
-            where:
-              a.kind == "identifier" and a.effect == "allow" and a.status == "allowed" and
-                a.value == parent_as(:identity).identifier
-          )
-        )
-    )
-  end
-
-  # Inside the caller's transaction: an allow of their own for each of
-  # `people`.
-  defp own_allows(actor, people, added_by, note) do
-    people =
-      from([person: u, identity: i] in people, select: {i.identifier, u.namespace})
-      |> Arca.Repo.all()
-
-    for {identifier, name} <- people do
-      {:ok, _entry} =
-        allow_unless_denied(actor, {"identifier", identifier}, %{
-          added_by: added_by,
-          note: note,
-          label: if(name in [nil, ""], do: nil, else: name)
-        })
-    end
-
-    length(people)
-  end
 
   @doc "Delete the entry `id` names."
   @spec delete(Prima.Actor.t(), String.t()) :: :ok | {:error, :not_found} | refusal()

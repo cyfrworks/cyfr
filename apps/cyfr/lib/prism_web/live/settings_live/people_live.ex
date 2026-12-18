@@ -1056,7 +1056,7 @@ defmodule PrismWeb.SettingsLive.PeopleLive do
                     No longer an administrator
                   </button>
                   <button
-                    :if={not p.admin and not @open and is_binary(p[:allow])}
+                    :if={not p.admin and not @open}
                     type="button"
                     phx-click="ask_remove_person"
                     phx-value-id={p.user_id}

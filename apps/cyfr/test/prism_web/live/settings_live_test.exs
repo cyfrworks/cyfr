@@ -1686,7 +1686,7 @@ defmodule PrismWeb.SettingsLiveTest do
     {:ok, %{person: first}} = Sanctum.Newcomer.admit(instance, {:invitation, hash}, invited)
     {:ok, _} = Sanctum.Door.Store.allow(instance, "wildcard", "*", ops.user_id)
     {:ok, %{person: second}} = Sanctum.Newcomer.admit(instance, :open, joined)
-    {:ok, _} = Sanctum.Door.Store.switch_off(instance, ops.user_id)
+    :ok = Sanctum.Door.Store.switch_off(instance)
 
     assert {:error, {:door, :not_allowed}} = Sanctum.Newcomer.admit(instance, :open, refused)
 
