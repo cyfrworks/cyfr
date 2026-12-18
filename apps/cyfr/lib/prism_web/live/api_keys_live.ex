@@ -9,9 +9,9 @@ defmodule PrismWeb.ApiKeysLive do
   one of the presets, or ticked one by one under "Choose each permission",
   and may be narrowed to named tools; both are fixed once it is made
   (`Sanctum.ApiKey`). Before the key is made the form lists everything it
-  will be able to do: each permission by its own line, what `admin` lets a
-  key do beyond that line, and the tools. A create refused is said under
-  the form.
+  will be able to do, line by line as `Sanctum.ApiKey.lets/0` holds it, and
+  the tools. A create refused is said under the form, which has its own
+  Cancel; a replace or a revoke refused is said in the key's row.
 
   Creating and rotating a key are sensitive changes: the page asks for a
   fresh confirmation through its system layer (`PrismWeb.SystemLayer.call/5`),
@@ -137,11 +137,12 @@ defmodule PrismWeb.ApiKeysLive do
         {:noreply, socket |> fetch_keys() |> put_flash(:info, message)}
 
       {:error, reason} ->
-        {:noreply, socket |> fetch_keys() |> put_flash(:error, error_message(reason))}
+        {:noreply, socket |> fetch_keys() |> row_refused(id, error_message(reason))}
     end
   end
 
-  def handle_event("rotate", %{"id" => id}, socket), do: rotate(socket, id)
+  def handle_event("rotate", %{"id" => id}, socket),
+    do: socket |> assign(:row_refusal, nil) |> rotate(id)
 
   # Minting and rotating a key each need a fresh confirmation: asked for
   # through the system layer, and repeated from `system_layer_repeat/4`
@@ -166,12 +167,21 @@ defmodule PrismWeb.ApiKeysLive do
     end
   end
 
+  # A refusal of an act on a key is said in the key's row, where the press
+  # was made; of a key no longer listed, as a notice, there being no row.
+  defp row_refused(socket, name, words) do
+    if Enum.any?(socket.assigns.keys, &(&1.name == name)),
+      do: assign(socket, :row_refusal, {name, words}),
+      else: put_flash(socket, :error, words)
+  end
+
   defp blank_form(socket, show) do
     socket
     |> assign(:show_create, show)
     |> assign(:key_name, "")
     |> assign(:key_tools, "")
     |> assign(:refusal, nil)
+    |> assign(:row_refusal, nil)
     |> assign(:checked_scopes, first_preset())
   end
 
@@ -188,7 +198,7 @@ defmodule PrismWeb.ApiKeysLive do
         {:noreply, socket}
 
       {:error, reason, socket} ->
-        {:noreply, put_flash(socket, :error, "Failed to rotate: #{error_message(reason)}")}
+        {:noreply, row_refused(socket, name, "Not replaced: #{error_message(reason)}")}
     end
   end
 
@@ -225,9 +235,8 @@ defmodule PrismWeb.ApiKeysLive do
     <div id="api-keys-page" class="space-y-6" phx-hook="LocalTimes">
       <.page_header title="API Keys" explain="Keys other programs use to reach this CYFR.">
         <:actions>
-          <.button variant={if @show_create, do: "ghost", else: "primary"} phx-click="toggle_create">
-            {if @show_create, do: "Cancel", else: "Create Key"}
-          </.button>
+          <%!-- An open form has its own Cancel, beside its solid button. --%>
+          <.button :if={!@show_create} phx-click="toggle_create">Create key</.button>
         </:actions>
       </.page_header>
 
@@ -307,16 +316,11 @@ defmodule PrismWeb.ApiKeysLive do
           <%!-- Everything the key will be able to do, before it is made. --%>
           <div data-test="key-grants" class="space-y-1.5 rounded-lg bg-surface-base p-3 text-read">
             <p class="font-medium text-text-primary">This key can:</p>
-            <p :if={granted(@permissions, @checked_scopes) == []} class="text-text-secondary">
+            <p :if={lets(@checked_scopes) == []} class="text-text-secondary">
               Nothing yet. Choose what it may do.
             </p>
             <ul class="list-disc space-y-1 pl-5 text-text-secondary">
-              <li :for={{scope, what} <- granted(@permissions, @checked_scopes)} data-grant={scope}>
-                {what}
-                <span :for={also <- also(scope)} data-also class="block text-note text-text-muted">
-                  {also}
-                </span>
-              </li>
+              <li :for={{scope, line} <- lets(@checked_scopes)} data-grant={scope}>{line}</li>
             </ul>
             <p data-test="key-tools" class="text-note text-text-muted">
               {tools_words(tools(@key_tools))}
@@ -329,9 +333,12 @@ defmodule PrismWeb.ApiKeysLive do
           <.field_refusal :if={@refusal} id="api-key-refusal">{@refusal}</.field_refusal>
 
           <%!-- A key with nothing ticked would hold the first preset's permissions. --%>
-          <.button type="submit" disabled={@checked_scopes == []} phx-disable-with="Creating…">
-            Create key
-          </.button>
+          <div class="flex flex-wrap items-center gap-2">
+            <.button type="submit" disabled={@checked_scopes == []} phx-disable-with="Creating…">
+              Create key
+            </.button>
+            <.button type="button" variant="ghost" phx-click="toggle_create">Cancel</.button>
+          </div>
         </form>
       </.part>
 
@@ -379,6 +386,13 @@ defmodule PrismWeb.ApiKeysLive do
                 Revoke
               </.button>
             </div>
+            <.field_refusal
+              :if={match?({name, _words} when name == key.name, @row_refusal)}
+              id={"api-key-refusal-" <> key.name}
+              class="mt-2"
+            >
+              {elem(@row_refusal, 1)}
+            </.field_refusal>
           </:col>
         </.table>
       </.card>
@@ -395,19 +409,11 @@ defmodule PrismWeb.ApiKeysLive do
 
   defp granted(_permissions, _scopes), do: []
 
-  # What a permission lets a key do beyond what its one line says, named
-  # where the key is made. It grants nothing: the operations' own
-  # declarations decide (`permission: :admin`), and the guide's table of
-  # scopes says the same.
-  @also %{
-    "admin" => [
-      "Check, refresh, restart, enable, disable and remove your saved programs and MCP servers. " <>
-        "Adding or changing one takes you, signed in.",
-      "Send you a notice, and run the cleanup of old records.",
-      "Read every stored file of yours, not only threads and data."
-    ]
-  }
-  defp also(scope), do: Map.get(@also, scope, [])
+  # What a key holding `scopes` can do, line by line, in reading order
+  # (`Sanctum.ApiKey.lets/0`): each line with the permission it is of.
+  defp lets(scopes) when is_list(scopes) do
+    for {scope, lines} <- Sanctum.ApiKey.lets(), scope in scopes, line <- lines, do: {scope, line}
+  end
 
   # The preset whose permissions are exactly the ones ticked, by its name;
   # none once the person ticked their own.

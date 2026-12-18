@@ -150,7 +150,7 @@ defmodule PrismWeb.ApiKeysLiveTest do
     assert [{name, ["admin"]}] =
              Enum.filter(Sanctum.ApiKey.presets(), fn {_name, scopes} -> "admin" in scopes end)
 
-    {"admin", label} = List.keyfind(Sanctum.ApiKey.permissions(), "admin", 0)
+    {"admin", lines} = List.keyfind(Sanctum.ApiKey.lets(), "admin", 0)
     view |> element(~s(button[phx-value-preset="#{name}"])) |> render_click()
 
     drawn_name =
@@ -160,29 +160,73 @@ defmodule PrismWeb.ApiKeysLiveTest do
       |> LazyHTML.from_fragment()
 
     assert String.trim(LazyHTML.text(drawn_name)) == name
-    assert [granted] = grants(view)
-    assert String.starts_with?(granted, label)
+    # What the form lists is the definition's own lines, each of them.
+    assert grants(view) == lines
+    granted = Enum.join(lines, "\n")
 
     for word <- ["keys", "webhooks", "programs", "MCP servers"] do
       assert name =~ word, "the preset's name leaves out #{word}"
       assert granted =~ word, "what the preset grants leaves out #{word}"
     end
 
-    # What the permission's one line does not say is said under it.
-    assert granted =~ "remove your saved programs and MCP servers"
-    assert granted =~ "Send you a notice, and run the cleanup of old records."
+    # What the permission's short label does not say is among them.
+    assert granted =~ "Send you a notice, and run the cleanup of old records"
     assert granted =~ "Read every stored file of yours"
+  end
+
+  test "every permission says what it lets a key do, in the one definition the page draws from" do
+    names = Enum.map(Sanctum.ApiKey.permissions(), &elem(&1, 0))
+    assert Enum.map(Sanctum.ApiKey.lets(), &elem(&1, 0)) == names
+
+    for {name, lines} <- Sanctum.ApiKey.lets() do
+      assert lines != [], "#{name} says nothing of what it lets a key do"
+      for line <- lines, do: assert(String.trim(line) != "" and line == String.trim(line), name)
+    end
+
+    # The page holds no such words of its own.
+    page = File.read!(Path.expand("../../../lib/prism_web/live/api_keys_live.ex", __DIR__))
+    assert page =~ "Sanctum.ApiKey.lets()"
+    refute page =~ "@also"
+  end
+
+  test "an open form has one Cancel, beside Create key, and the header then shows no button",
+       %{conn: conn} do
+    {view, _} = conn |> log_in_user(test_user()) |> mount_athanor("/api-keys")
+    header = ~s(#api-keys-page > header button, #api-keys-page [data-page-actions] button)
+    assert has_element?(view, ~s(button[phx-click="toggle_create"]), "Create key")
+
+    render_click(view, "toggle_create")
+
+    cancels =
+      view
+      |> render()
+      |> LazyHTML.from_fragment()
+      |> LazyHTML.query(~s(#api-keys-page button[phx-click="toggle_create"]))
+      |> Enum.map(&(&1 |> LazyHTML.text() |> String.trim()))
+
+    assert cancels == ["Cancel"]
+    assert has_element?(view, ~s(#api-key-form button[phx-click="toggle_create"]), "Cancel")
+    refute has_element?(view, header, "Create key")
+
+    view |> element(~s(#api-key-form button[phx-click="toggle_create"])) |> render_click()
+    refute has_element?(view, "#api-key-form")
+    assert has_element?(view, ~s(button[phx-click="toggle_create"]), "Create key")
   end
 
   test "the form says what the key will be able to do, following the preset, the ticks and the tools",
        %{conn: conn} do
     {view, _} = conn |> log_in_user(test_user()) |> mount_athanor("/api-keys")
     render_click(view, "toggle_create")
-    labels = Map.new(Sanctum.ApiKey.permissions())
+    lets = Map.new(Sanctum.ApiKey.lets())
+
+    lines = fn scopes ->
+      for {name, _} <- Sanctum.ApiKey.lets(), name in scopes, line <- lets[name], do: line
+    end
+
     [{run, run_scopes}, {build, build_scopes}, _manage] = Sanctum.ApiKey.presets()
 
     assert chosen(view) == [run]
-    assert grants(view) == Enum.map(run_scopes, &labels[&1])
+    assert grants(view) == lines.(run_scopes)
 
     assert has_element?(
              view,
@@ -192,12 +236,12 @@ defmodule PrismWeb.ApiKeysLiveTest do
 
     view |> element(~s(button[phx-value-preset="#{build}"])) |> render_click()
     assert chosen(view) == [build]
-    assert grants(view) == Enum.map(build_scopes, &labels[&1])
+    assert grants(view) == lines.(build_scopes)
 
     # A tick of the person's own is no preset's, and the list follows it.
     view |> element(~s(input[phx-value-scope="storage_write"])) |> render_click()
     assert chosen(view) == []
-    assert grants(view) == Enum.map(build_scopes -- ["storage_write"], &labels[&1])
+    assert grants(view) == lines.(build_scopes -- ["storage_write"])
 
     render_change(view, "form_changed", %{"name" => "n", "tools" => "r:local.ship, t:local.fetch"})
 
@@ -391,6 +435,28 @@ defmodule PrismWeb.ApiKeysLiveTest do
     refute html =~ "Failed to revoke"
   end
 
+  test "a revoke refused for a key still listed is said in the key's row, with no notice",
+       %{conn: conn} do
+    user = test_user()
+    conn = log_in_user(conn, user)
+    ctx = %{Sanctum.TestContext.local() | athanor_id: seated_athanor().id, user_id: user.user_id}
+    {:ok, _} = Sanctum.TestContext.create_key(ctx, %{name: "nightly", scope: ["execute"]})
+    {view, _html} = mount_athanor(conn, "/api-keys")
+    wait_until(fn -> render(view) =~ "nightly" end, 2_000, "the list")
+
+    view
+    |> element(~s(button[phx-click="ask_revoke"][phx-value-id="nightly"]))
+    |> render_click()
+
+    # The key was replaced meanwhile: the one the card was drawn for is
+    # gone, and its name's row still stands.
+    {:ok, _} = Sanctum.TestContext.rotate_key(Sanctum.TestContext.issuer!(ctx), "nightly")
+    answer_ask(view)
+
+    assert has_element?(view, ~s(#api-key-refusal-nightly[role="alert"]))
+    refute has_element?(view, "#flash-error")
+  end
+
   test "a revoke names its key: one that names only the name revokes nothing, and one naming " <>
          "the key a rotation replaced leaves the replacement",
        %{conn: conn} do
@@ -486,7 +552,7 @@ defmodule PrismWeb.ApiKeysLiveTest do
     # The form is gone, so nothing in it makes a second key; the key's
     # card stays until Done.
     refute has_element?(view, "#api-key-form")
-    assert has_element?(view, ~s(button[phx-click="toggle_create"]), "Create Key")
+    assert has_element?(view, ~s(button[phx-click="toggle_create"]), "Create key")
     view |> element(~s(button[phx-click="dismiss_key"])) |> render_click()
     refute has_element?(view, ~s(button[phx-click="dismiss_key"]))
 

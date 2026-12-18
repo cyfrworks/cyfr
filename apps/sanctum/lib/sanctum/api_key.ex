@@ -59,6 +59,39 @@ defmodule Sanctum.ApiKey do
   ]
   @permission_names Enum.map(@permissions, &elem(&1, 0))
 
+  # What each permission lets a key do, line by line in a person's words:
+  # what a page lists before a key is made, so nothing a permission
+  # allows goes unsaid there. Words only: each operation's own declaration
+  # decides what a key may call, and the guide's table of scopes says the
+  # same in its own column. A permission with no line fails its test.
+  @lets %{
+    "execute" => ["Run reagents", "Make and change schedules", "Start builds"],
+    "entry_read" => [
+      "Read the metadata and files of reagents and tinctures",
+      "Discover published ones",
+      "List the models Aqua can use"
+    ],
+    "storage_read" => [
+      "Read files",
+      "Read runs, with their events and logs",
+      "Read the logs of calls and of what was refused"
+    ],
+    "entry_manage" => ["Add, reset and delete reagents and tinctures"],
+    "storage_write" => [
+      "Write, move and delete files, Aqua's own instructions among them",
+      "Set how long records are kept",
+      "A reagent it runs still asks you before it writes"
+    ],
+    "admin" => [
+      "Make, replace and revoke API keys",
+      "Make, change and revoke webhooks",
+      "Check, refresh, restart, enable, disable and remove your saved programs and MCP servers; adding or changing one takes you, signed in",
+      "Send you a notice, and run the cleanup of old records",
+      "Read every stored file of yours, not only threads and data"
+    ],
+    "vault_read" => ["List the providers you set an OAuth app for, never a secret"]
+  }
+
   @run ["execute", "entry_read", "storage_read"]
 
   # The first is what a key made without permissions holds.
@@ -75,6 +108,13 @@ defmodule Sanctum.ApiKey do
   @doc "The permissions a key may hold, each with what it lets the key do, in reading order."
   @spec permissions() :: [{String.t(), String.t()}]
   def permissions, do: @permissions
+
+  @doc """
+  What each permission lets a key do, line by line, in reading order:
+  every permission of `permissions/0` with at least one line.
+  """
+  @spec lets() :: [{String.t(), [String.t()]}]
+  def lets, do: for(name <- @permission_names, do: {name, Map.get(@lets, name, [])})
 
   @doc """
   The presets a person ticks a key's permissions from, each its name and
