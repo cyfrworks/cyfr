@@ -1187,18 +1187,20 @@ func (s *Service) gone(sel *shell.Selection, home string) {
 	s.mu.Unlock()
 }
 
-// notOpenNow is the answer where a CYFR reached by its link (via) that let
-// this computer in before refused the hello of a press that brought no
-// invitation: the one sentence, it does not open for you now, with this
-// computer's request under it, as that CYFR's silence is said
-// (through.unanswered), but asked nothing more by itself (refusedAt). A
+// notOpenNow is the answer where a CYFR reached by its link (via) refused
+// the hello of a press that brought no invitation, having let this
+// computer in before or not on its device list yet
+// (shell.ErrNotOnDeviceList): this computer's request, under the one
+// sentence where it was let in before, as that CYFR's silence is said
+// (through.unanswered), but asked nothing more by itself (refusedAt): its
+// page says that a press opens it once a device allows the request. A
 // pause is no such refusal.
 func (s *Service) notOpenNow(home string, via *through, brought bool, err error) (answer, bool) {
 	var refused *refusal.Error
 	if via == nil || brought || !errors.As(err, &refused) || refused.Pause() {
 		return answer{}, false
 	}
-	if before, _ := s.admitted(home); !before {
+	if before, _ := s.admitted(home); !before && !errors.Is(err, shell.ErrNotOnDeviceList) {
 		return answer{}, false
 	}
 	via.refuse()

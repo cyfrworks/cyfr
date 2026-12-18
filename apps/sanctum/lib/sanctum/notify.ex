@@ -57,8 +57,9 @@ defmodule Sanctum.Notify do
 
   @doc """
   Who is here or invited changed: the door (the switch, a deny, a
-  removal, an administrator's mark), an admission, or an invitation made,
-  used or taken back. Operators re-read the People page.
+  removal, an administrator's mark), an admission, an allow written as
+  someone the switch let in comes back, or an invitation made, used or
+  taken back. Operators re-read the People page.
   """
   def people_changed(instance), do: broadcast_platform(instance, :people_changed)
 end
