@@ -997,8 +997,8 @@ defmodule PrismWeb.SchedulesLive do
       <.card>
         <div :if={@loading} class="py-8 text-center text-gray-500">Loading...</div>
         <%!-- What runs next of all the schedules, whichever page holds it. --%>
-        <p :if={!@loading && @next} id="schedule-next" class="pb-3 text-sm text-gray-300">
-          Runs next: <span class="font-medium text-gray-100">{f(@next, :name)}</span>,
+        <p :if={!@loading && @next} id="schedule-next" class="pb-3 text-read text-text-secondary">
+          Runs next: <span class="font-medium text-text-primary">{f(@next, :name)}</span>,
           <.ago at={f(@next, :next_run_at)} exact />
         </p>
         <p

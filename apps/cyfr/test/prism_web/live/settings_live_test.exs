@@ -107,7 +107,7 @@ defmodule PrismWeb.SettingsLiveTest do
       end
     end
 
-    test "offers Lock beside the search on a device unlocked by its shell, and in no browser",
+    test "offers one Lock beside the search, on every page of Settings, on a device unlocked by its shell, and in no browser",
          %{conn: conn} do
       person = test_user()
       {view, _html} = conn |> log_in_user(person) |> mount_athanor("/settings")
@@ -133,17 +133,25 @@ defmodule PrismWeb.SettingsLiveTest do
       {:ok, athanor} = Sanctum.Tenancy.Athanors.get(ctx.instance, ctx.athanor_id)
       {view, _html} = mount_athanor(shell, "/settings", athanor)
 
-      # A navigation to the shell's own /lock, in the search's row.
-      assert has_element?(
-               view,
-               ~s(#settings-search + a[data-test="device-lock"]) <>
-                 ~s([href="#{PrismWeb.DeviceUnlockController.lock_url()}"]),
-               "Lock"
-             )
+      # A navigation to the shell's own /lock, in the search's row on top of
+      # the list: on the list a phone shows, and beside every page.
+      lock =
+        ~s(#settings-list-head #settings-search + a[data-test="device-lock"]) <>
+          ~s([href="#{PrismWeb.DeviceUnlockController.lock_url()}"])
 
-      # Settings' first screen alone: a page of it offers none.
+      assert has_element?(view, lock, "Lock")
+
       {page, _html} = mount_athanor(shell, "/settings/account", athanor)
-      refute has_element?(page, ~s([data-test="device-lock"]))
+      assert has_element?(page, lock, "Lock")
+
+      # One Lock, wherever Settings stands.
+      for shown <- [view, page] do
+        assert shown
+               |> render()
+               |> LazyHTML.from_fragment()
+               |> LazyHTML.query(~s([data-test="device-lock"]))
+               |> Enum.count() == 1
+      end
     end
   end
 

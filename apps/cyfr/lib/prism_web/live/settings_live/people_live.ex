@@ -922,7 +922,7 @@ defmodule PrismWeb.SettingsLive.PeopleLive do
       <p
         :if={@administers}
         id="administers"
-        class="flex items-center gap-3 rounded-lg border border-gray-800 px-4 py-3 text-sm text-gray-200"
+        class="flex items-center gap-3 rounded-lg border border-border-default px-4 py-3 text-read text-text-primary"
       >
         <span class="min-w-0 flex-1">
           You administer this CYFR.
@@ -937,7 +937,7 @@ defmodule PrismWeb.SettingsLive.PeopleLive do
           type="button"
           id="administers-close"
           phx-click="administers_close"
-          class="shrink-0 rounded px-2 py-1 text-gray-400 hover:bg-gray-800 hover:text-gray-200"
+          class="shrink-0 rounded px-2 py-1 text-text-secondary hover:bg-surface-overlay hover:text-text-primary"
           aria-label="Do not show this again"
           title="Do not show this again"
         >

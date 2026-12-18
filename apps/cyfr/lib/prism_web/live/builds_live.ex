@@ -299,7 +299,7 @@ defmodule PrismWeb.BuildsLive do
     <div class="space-y-6">
       <.page_header title="Builds" />
 
-      <p :if={@in_flight != []} id="builds-in-flight" class="text-sm text-gray-300">
+      <p :if={@in_flight != []} id="builds-in-flight" class="text-read text-text-secondary">
         Building now: {Enum.map_join(@in_flight, ", ", &(&1.reference || &1.build_id))}
       </p>
 

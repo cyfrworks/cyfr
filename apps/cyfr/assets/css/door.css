@@ -1,19 +1,17 @@
 /* The door to every tincture (`#shell-door`, PrismWeb.ShellLive.Door): a
- * popover of the shell's, a grid under a search. Every colour is a role
- * with a light and a dark value, `light-dark(light, dark)`, the roles the
- * shipped canvases use, and `color-scheme` here is the one switch between
- * them: the system's setting decides. Text is 14px for what is read, 13px
- * for what is secondary, 12px for a label. */
+ * popover of the shell's, a grid under a search. Its colours are the
+ * page's roles (`app.css`), so it shows light or dark with the frame
+ * around it, by the person's choice or the system's. Text is 14px for
+ * what is read, 13px for what is secondary, 12px for a label. */
 .door {
-  color-scheme: light dark;
-  --base: light-dark(#f5f5fa, #0f0f1a);
-  --raised: light-dark(#ffffff, #1a1a2e);
-  --overlay: light-dark(#eaebf4, #252540);
-  --accent: light-dark(#4f46e5, #6366f1);
-  --t1: light-dark(#1b1b2f, #e2e8f0);
-  --t2: light-dark(#4a5068, #94a3b8);
-  --line: light-dark(#d5d7e6, #2d2d4a);
-  --on-accent: light-dark(#ffffff, #ffffff);
+  --base: var(--color-surface-base);
+  --raised: var(--color-surface-raised);
+  --overlay: var(--color-surface-overlay);
+  --accent: var(--color-accent-primary);
+  --t1: var(--color-text-primary);
+  --t2: var(--color-text-secondary);
+  --line: var(--color-border-default);
+  --on-accent: var(--color-on-accent);
   --shade: light-dark(rgb(27 27 47 / 0.12), rgb(0 0 0 / 0.35));
   /* What dims the screen behind it. */
   --veil: light-dark(rgb(27 27 47 / 0.25), rgb(0 0 0 / 0.5));

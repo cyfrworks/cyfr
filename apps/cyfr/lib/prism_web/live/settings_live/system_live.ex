@@ -257,28 +257,28 @@ defmodule PrismWeb.SettingsLive.SystemLive do
 
       <.card>
         <section id="running-now">
-          <h3 class="text-sm font-medium text-gray-400 mb-4">Running now</h3>
+          <h3 class="text-read font-medium text-text-secondary mb-4">Running now</h3>
           <div class="grid grid-cols-2 gap-4">
             <div>
-              <dt class="text-xs text-gray-500 uppercase">Executions running</dt>
-              <dd data-test="running" class="text-2xl font-bold text-white mt-1">
+              <dt class="text-label text-text-muted uppercase">Executions running</dt>
+              <dd data-test="running" class="text-2xl font-bold text-text-primary mt-1">
                 {counted(@running)}
               </dd>
               <.link
                 navigate={PrismWeb.Focus.path(assigns[:athanor_route], "/executions?status=running")}
-                class="text-xs text-gray-400 underline"
+                class="text-label text-text-secondary underline"
               >
                 Executions
               </.link>
             </div>
             <div>
-              <dt class="text-xs text-gray-500 uppercase">Requests in flight</dt>
-              <dd data-test="in-flight" class="text-2xl font-bold text-white mt-1">
+              <dt class="text-label text-text-muted uppercase">Requests in flight</dt>
+              <dd data-test="in-flight" class="text-2xl font-bold text-text-primary mt-1">
                 {counted(@in_flight)}
               </dd>
               <.link
                 navigate={PrismWeb.Focus.path(assigns[:athanor_route], "/activities")}
-                class="text-xs text-gray-400 underline"
+                class="text-label text-text-secondary underline"
               >
                 Activities
               </.link>
