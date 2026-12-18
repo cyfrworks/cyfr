@@ -3431,6 +3431,26 @@ defmodule PrismWeb.AquaPanelLiveTest do
       Cyfr.Test.Sandbox.end_views()
     end
 
+    test "a list left without a pick gives the door back to the thread or chat the panel holds",
+         %{conn: conn, team: team} do
+      panel = beside!(desktop!(conn), team)
+      assert has_element?(panel, ~s(#aqua-panel-root[data-door="aqua"]))
+
+      chats!(panel)
+      assert has_element?(panel, ~s(#aqua-panel-root[data-door="chats"][data-showing="list"]))
+
+      render_hook(panel, "leave_list", %{})
+      assert has_element?(panel, ~s(#aqua-panel-root[data-door="aqua"][data-showing="thread"]))
+      assert has_element?(panel, "#aqua-panel-button[aria-expanded=true]")
+
+      panel |> element("#aqua-panel-to-chat") |> render_click()
+      aqua!(panel)
+      render_hook(panel, "leave_list", %{})
+      assert has_element?(panel, ~s(#aqua-panel-root[data-door="chats"][data-showing="thread"]))
+
+      Cyfr.Test.Sandbox.end_views()
+    end
+
     test "Ask Aqua about this chat shows today's thread with the chat named, told to the pane only then, the chat kept with its draft; Back to the chat returns, and Aqua is asked about none",
          %{conn: conn, me: me, team: team} do
       view = desktop!(conn)

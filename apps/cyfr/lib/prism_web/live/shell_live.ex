@@ -56,7 +56,7 @@ defmodule PrismWeb.ShellLive do
   At the screen's left edge is the frame's left side
   (`PrismWeb.AquaPanelLive`): the strip of the person's threads and
   chats, with Aqua's button, Chats and Settings at its foot, the two
-  doors' lists, and the one panel that holds the conversation picked, a
+  doors' lists, and the one panel that holds what is picked, a
   thread of the person's own or a chat. It is this view's nested LiveView, so it
   too stays while the pages change. It gets no frame's port, and no
   message body enters a frame.

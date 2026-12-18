@@ -93,7 +93,7 @@ defmodule PrismWeb.WorkspaceStateLiveTest do
 
   # Two desktops of the person, each with the Aqua panel open: the panel
   # and its pane, which shows today's thread and its pointers. The panel
-  # mounts its pane once a conversation is open, as Ctrl+J opens it.
+  # mounts its pane once a thread is open, as Ctrl+J opens it.
   defp desktops(conn, user) do
     for device <- [conn, log_in_user(build_conn(), user)] do
       {view, _html} = mount_desktop(device)

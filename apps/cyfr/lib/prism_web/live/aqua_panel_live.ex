@@ -4,7 +4,7 @@
 defmodule PrismWeb.AquaPanelLive do
   @moduledoc """
   The frame's left side: the strip, the two doors' lists and the one panel
-  that holds the conversation picked, over the desktop and every page
+  that holds the thread or chat picked, over the desktop and every page
   drawn over it.
 
   On the desk the strip (`#aqua-strip`) stands at the screen's left edge
@@ -107,7 +107,7 @@ defmodule PrismWeb.AquaPanelLive do
   place, with a way back to the list (`back`). Pinned (`pinned`, the
   person's choice, kept as `users.prefs`' `panel_overlay` and changed by
   the button in either header, `pin`), the panel has a place of its own
-  while it shows a list or a conversation, and the desktop begins after
+  while it shows a list, a thread or a chat, and the desktop begins after
   it; otherwise it lies over the canvas, which stays where it is
   (`assets/css/aqua_panel.css`). In the hand it takes the screen. Ctrl+J
   (`toggle`, from the `AquaPanelKeys` hook) opens and closes it on the
@@ -462,7 +462,7 @@ defmodule PrismWeb.AquaPanelLive do
 
   defp from_list(socket), do: socket
 
-  # The door of the conversation the panel holds, which a list left
+  # The door of the thread or chat the panel holds, which a list left
   # without a pick gives back; the list's own with none held.
   defp held_door(%{open: true, external: %{}, to: "chat"}), do: "chats"
   defp held_door(%{open: true}), do: "aqua"
@@ -1327,7 +1327,7 @@ defmodule PrismWeb.AquaPanelLive do
   end
 
   # A list left without a pick: its door again or Escape. The panel shows
-  # the conversation it held, or with none goes; the focus goes back to the
+  # the thread or chat it held, or with none goes; the focus goes back to the
   # door, and a group being made is followed no more.
   def handle_event("leave_list", _params, socket) do
     {:noreply,
@@ -2540,7 +2540,7 @@ defmodule PrismWeb.AquaPanelLive do
         </button>
       </nav>
 
-      <%!-- The conversation picked. Escape from inside (the hook's: the
+      <%!-- The thread or chat picked. Escape from inside (the hook's: the
             views inside keep their keys from this view's bindings) and the
             × hand focus back to Aqua's button. Not modal, and NOT closed by
             a click elsewhere: the page beside it stays live on purpose, so
@@ -2940,7 +2940,7 @@ defmodule PrismWeb.AquaPanelLive do
   end
 
   # The door the panel stands at while it shows anything, a list or a
-  # conversation, or nil while it shows nothing.
+  # thread or a chat, or nil while it shows nothing.
   defp at_door(%{showing: "list", door: door}), do: door
   defp at_door(%{open: true, door: door}), do: door
   defp at_door(_closed), do: nil

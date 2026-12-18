@@ -6,7 +6,7 @@
 // these wire the keyboard and the page to them.
 //
 // `AquaPanel`, on the panel (`#aqua-panel-sheet`), mounts each time a
-// conversation opens. Escape from inside closes the panel and gives focus
+// thread or a chat opens. Escape from inside closes the panel and gives focus
 // back to Aqua's button, unless it is pressed in a dialog the panel holds,
 // or the thread's menu or the chat's Insert list is open, which it closes
 // alone. In the hand, where the panel covers the page under it, a press on

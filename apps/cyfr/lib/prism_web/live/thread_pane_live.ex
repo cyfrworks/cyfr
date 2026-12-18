@@ -3266,19 +3266,9 @@ defmodule PrismWeb.ThreadPaneLive do
     held = Map.get(titles, thread_id, %{})
 
     if agent_text?(row) and Enum.any?(card_seqs(content), &(not is_map_key(held, &1))) do
-      case Arca.Cards.read(Sanctum.Context.actor(ctx), thread_id, per_card: 0) do
-        {:ok, %{cards: entries}} ->
-          read =
-            for %{card: %{thread_id: ^thread_id, seq: seq, fields: %{"title" => title}}} <-
-                  entries,
-                is_binary(title) and title != "",
-                into: %{},
-                do: {seq, title}
-
-          Map.put(titles, thread_id, read)
-
-        {:error, _unread} ->
-          titles
+      case Aqua.card_titles(ctx, thread_id) do
+        %{} = read -> Map.put(titles, thread_id, read)
+        nil -> titles
       end
     else
       titles

@@ -15,7 +15,7 @@
  *
  * The panel stands beside the strip, one column of the width --aqua-dock:
  * a door's list (`#aqua-panel-list`) while the root says
- * `data-showing="list"`, the conversation picked (`#aqua-panel-sheet`)
+ * `data-showing="list"`, the thread or chat picked (`#aqua-panel-sheet`)
  * otherwise. Pinned (`data-pinned`, the person's choice) it has a place of
  * its own while it shows anything (`data-open`): --aqua-docked is its
  * width, and the desktop's area begins after it (canvas_chrome.css). Not
@@ -184,7 +184,7 @@
 #shell-shared-button { display: none; }
 :root:has(#shell-shared) #shell-shared-button { display: flex; }
 
-/* The panel's place beside the strip: a door's list or the conversation. */
+/* The panel's place beside the strip: a door's list or the thread or chat picked. */
 #aqua-panel-list,
 .aqua-panel {
   position: fixed;
@@ -372,10 +372,10 @@
   .aqua-panel-pin { display: none; }
 
   /* In the hand the lines are a notice at the screen's top, each cut to
-   * what fits two lines, so the canvas under the hand, the card just
+   * its name and what fits two lines, so the canvas under the hand, the card just
    * answered among it, stays in sight. The whole of a line is read in the
    * panel. */
-  .aqua-afloat { left: 0; top: 8px; bottom: auto; width: 100vw; max-height: 7.5rem; justify-content: flex-start; }
+  .aqua-afloat { left: 0; top: 8px; bottom: auto; width: 100vw; max-height: 12.5rem; justify-content: flex-start; }
   #aqua-panel-afloat-lines > *,
-  #aqua-panel-afloat-writing { max-height: 3.5rem; overflow: hidden; }
+  #aqua-panel-afloat-writing { max-height: 6rem; overflow: hidden; }
 }
