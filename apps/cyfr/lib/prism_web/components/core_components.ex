@@ -1114,6 +1114,59 @@ defmodule PrismWeb.CoreComponents do
   end
 
   @doc """
+  A quiet button that copies `text`: an address, a key shown once. `what`
+  names what is copied for a reader who cannot see what it stands beside.
+  """
+  attr :text, :string, required: true
+  attr :what, :string, default: nil
+  attr :label, :string, default: "Copy"
+  attr :rest, :global
+
+  def copy_button(assigns) do
+    ~H"""
+    <.button
+      type="button"
+      variant="secondary"
+      size="sm"
+      data-copy
+      aria-label={@what && "Copy #{@what}"}
+      phx-click={JS.dispatch("phx:clipboard", detail: %{text: @text})}
+      {@rest}
+    >
+      {@label}
+    </.button>
+    """
+  end
+
+  @doc """
+  What few people need, folded under a word that names it: an identifier
+  under "Details", the rest of a form under "Advanced". It stays as the
+  person left it, open or closed, while the page draws again; `open`
+  draws it open from the start.
+  """
+  attr :id, :string, required: true
+  attr :summary, :string, default: "Details"
+  attr :open, :boolean, default: false
+  attr :class, :string, default: nil
+  slot :inner_block, required: true
+
+  def details_fold(assigns) do
+    ~H"""
+    <details
+      id={@id}
+      open={@open}
+      phx-mounted={JS.ignore_attributes(["open"])}
+      class={["text-note text-text-secondary", @class]}
+    >
+      <summary class="cursor-pointer select-none text-text-muted hover:text-text-primary">
+        {@summary}
+      </summary>
+      <div class="mt-3">{render_slot(@inner_block)}</div>
+    </details>
+    """
+  end
+
+  @doc """
   The class of a thing just made, which marks it for a moment where it
   now stands: `class={made_class(@made == row.id)}`. A page holds what it last
   made and drops it at the next press, so the mark is drawn once.
