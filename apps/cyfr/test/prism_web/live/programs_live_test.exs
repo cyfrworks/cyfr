@@ -1127,6 +1127,25 @@ defmodule PrismWeb.ProgramsLiveTest do
     refute small.details == large.details
   end
 
+  test "Reset folder answers in the row that was pressed, whatever row is open when the answer comes",
+       %{conn: conn, athanor: athanor} do
+    controller!()
+    %{id: id} = driven_row!(athanor)
+
+    {view, _html} = mount_athanor(conn, "/programs", athanor)
+    settings!(view, "claude")
+    view |> element(~s([data-test="reset-folder"])) |> render_click()
+    answer_ask(view)
+    # The person closes the row's Settings before the answer comes.
+    render_click(view, "toggle_expand", %{"name" => "claude"})
+    assert :sys.get_state(view.pid).socket.assigns.expanded_name == nil
+    answered(view)
+
+    assert said(view, "info") == "Emptied claude's folder (#{id})."
+    assert answered_in(view) == "claude"
+    assert notices(view) == %{}
+  end
+
   test "Reset folder empties the program's own folder, in the owner's words",
        %{conn: conn, athanor: athanor} do
     controller!()

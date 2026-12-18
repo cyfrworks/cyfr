@@ -966,33 +966,6 @@ defmodule PrismWeb.McpServersLive do
     """
   end
 
-  @doc """
-  What a press on a row answered, drawn in that row: a refusal as one, what
-  was done as a plain line, each of its lines by itself, another party's
-  words in an element of their own (`said_line/1`). One answer is drawn at
-  a time. Used by this page and the Programs page.
-  """
-  attr :answer, :map, required: true
-
-  def row_answer(assigns) do
-    ~H"""
-    <div data-test="row-answer" data-kind={@answer.kind} class="space-y-1">
-      <%= for {line, at} <- Enum.with_index(@answer.lines) do %>
-        <.field_refusal :if={@answer.kind == :refused and at == 0}>
-          <.said_line id={"row-answer-#{at}"} line={line} />
-        </.field_refusal>
-        <p
-          :if={@answer.kind != :refused or at > 0}
-          role="status"
-          class="max-w-prose-line text-note text-text-secondary"
-        >
-          <.said_line id={"row-answer-#{at}"} line={line} />
-        </p>
-      <% end %>
-    </div>
-    """
-  end
-
   attr :row, :map, required: true
   attr :detail, :any, required: true
   attr :editing, :any, required: true

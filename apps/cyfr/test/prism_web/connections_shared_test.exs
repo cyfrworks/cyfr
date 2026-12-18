@@ -32,6 +32,37 @@ defmodule PrismWeb.ConnectionsSharedTest do
     end
   end
 
+  describe "a row's answer" do
+    test "draws a refusal as one, and what was done as plain lines, each by itself" do
+      refused =
+        render_component(&CoreComponents.row_answer/1,
+          answer: %{kind: :refused, lines: ["Test notion: no answer", "It was disabled."]}
+        )
+        |> LazyHTML.from_fragment()
+
+      assert refused
+             |> LazyHTML.query(~s([data-test="row-answer"][data-kind="refused"]))
+             |> Enum.count() == 1
+
+      assert refused |> LazyHTML.query("[role=alert]") |> LazyHTML.text() |> String.trim() ==
+               "Test notion: no answer"
+
+      assert refused |> LazyHTML.query("[role=status]") |> LazyHTML.text() |> String.trim() ==
+               "It was disabled."
+
+      said =
+        render_component(&CoreComponents.row_answer/1,
+          answer: %{kind: :said, lines: ["Refreshed notion."]}
+        )
+        |> LazyHTML.from_fragment()
+
+      assert said |> LazyHTML.query("[role=alert]") |> Enum.count() == 0
+
+      assert said |> LazyHTML.query("[role=status]") |> LazyHTML.text() |> String.trim() ==
+               "Refreshed notion."
+    end
+  end
+
   describe "the fold" do
     test "is closed under its word until opened, and keeps how the person left it" do
       assigns = %{}

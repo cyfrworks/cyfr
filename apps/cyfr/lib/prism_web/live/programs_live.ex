@@ -135,7 +135,7 @@ defmodule PrismWeb.ProgramsLive do
 
   A definition the catalog refuses says why in its form. Every other act
   on a row answers in that row, under it, until the next press
-  (`PrismWeb.McpServersLive.row_answer/1`): a refusal as one, what was done
+  (`PrismWeb.CoreComponents.row_answer/1`): a refusal as one, what was done
   as a plain line. A program added or saved is marked where it stands and
   says there its status, why a connect was refused, what the save opened
   and the owner's warnings. A notice is raised only where no row is left
@@ -482,7 +482,7 @@ defmodule PrismWeb.ProgramsLive do
     {:noreply,
      socket
      |> assign(:acting, {:reset_home, name})
-     |> call("Emptying the folder…", :reset_home, "programs.reset_home", %{
+     |> call("Emptying the folder…", {:reset_home, name}, "programs.reset_home", %{
        "name" => name,
        "id" => id
      })}
@@ -777,14 +777,13 @@ defmodule PrismWeb.ProgramsLive do
   defp answered(socket, {:restart, name}, {:error, reason}),
     do: row_refused(socket, name, "Restart failed: #{error_message(reason)}")
 
-  # A folder is emptied from its row's open Settings, which is the row
-  # that answers.
-  defp answered(socket, :reset_home, {:ok, %{emptied: emptied}}),
-    do: row_said(socket, socket.assigns.expanded_name, ["Emptied #{emptied}."])
+  # A folder emptied answers in the row whose Reset folder was pressed,
+  # which the call carries, whatever row is open by then.
+  defp answered(socket, {:reset_home, name}, {:ok, %{emptied: emptied}}),
+    do: row_said(socket, name, ["Emptied #{emptied}."])
 
-  defp answered(socket, :reset_home, {:error, reason}),
-    do:
-      row_refused(socket, socket.assigns.expanded_name, "Reset failed: #{error_message(reason)}")
+  defp answered(socket, {:reset_home, name}, {:error, reason}),
+    do: row_refused(socket, name, "Reset failed: #{error_message(reason)}")
 
   # An Update's one line, on its own row.
   defp answered(socket, {:upgrade, id}, {:ok, %{before: nil, after: later}}),
@@ -1647,7 +1646,7 @@ defmodule PrismWeb.ProgramsLive do
                   data-answer={server[:name]}
                 >
                   <td colspan="5" class="block min-w-0 px-4 pb-3 @4xl:table-cell">
-                    <McpServersLive.row_answer answer={@answer} />
+                    <.row_answer answer={@answer} />
                   </td>
                 </tr>
                 <tr

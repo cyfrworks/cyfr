@@ -1167,6 +1167,33 @@ defmodule PrismWeb.CoreComponents do
   end
 
   @doc """
+  What a press on a row answered, drawn in that row: a refusal as one, what
+  was done as a plain line, each of its lines by itself, another party's
+  words in an element of their own (`said_line/1`). One answer is drawn at
+  a time: `%{kind: :refused | :said, lines: [words]}`.
+  """
+  attr :answer, :map, required: true
+
+  def row_answer(assigns) do
+    ~H"""
+    <div data-test="row-answer" data-kind={@answer.kind} class="space-y-1">
+      <%= for {line, at} <- Enum.with_index(@answer.lines) do %>
+        <.field_refusal :if={@answer.kind == :refused and at == 0}>
+          <.said_line id={"row-answer-#{at}"} line={line} />
+        </.field_refusal>
+        <p
+          :if={@answer.kind != :refused or at > 0}
+          role="status"
+          class="max-w-prose-line text-note text-text-secondary"
+        >
+          <.said_line id={"row-answer-#{at}"} line={line} />
+        </p>
+      <% end %>
+    </div>
+    """
+  end
+
+  @doc """
   The class of a thing just made, which marks it for a moment where it
   now stands: `class={made_class(@made == row.id)}`. A page holds what it last
   made and drops it at the next press, so the mark is drawn once.
