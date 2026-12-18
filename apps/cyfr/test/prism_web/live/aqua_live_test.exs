@@ -1641,7 +1641,7 @@ defmodule PrismWeb.AquaLiveTest do
       assert has_element?(
                view,
                "#aqua-restore p",
-               "Aqua's own file and the athanor's rules file, aqua/rules.md, ship with the server."
+               "Aqua's own file and your rules file, aqua/rules.md, come with CYFR."
              )
 
       view |> element("#aqua-restore button[phx-click=ask_restore_shipped]") |> render_click()
@@ -6706,7 +6706,7 @@ defmodule PrismWeb.AquaLiveTest do
     do: %{
       title: "Restore what ships?",
       sentence:
-        "What goes is lost: an edited copy goes back to what ships with the server, and a " <>
+        "What goes is lost: an edited copy goes back to what comes with CYFR, and a " <>
           "crew member listed as deleted cannot be brought back. Packs of scrolls, and what Aqua " <>
           "may use, are kept. " <>
           facts,

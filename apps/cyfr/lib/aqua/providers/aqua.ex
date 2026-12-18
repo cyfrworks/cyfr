@@ -380,7 +380,7 @@ defmodule Aqua.Providers.Aqua do
           words: %{
             title: "Restore what ships",
             sentence:
-              "What goes is lost: an edited copy goes back to what ships with the server, and a crew member listed as deleted cannot be brought back. Packs of scrolls, and what Aqua may use, are kept.",
+              "What goes is lost: an edited copy goes back to what comes with CYFR, and a crew member listed as deleted cannot be brought back. Packs of scrolls, and what Aqua may use, are kept.",
             labels: %{
               "consequences" => "What goes",
               "keeps" => "Kept",

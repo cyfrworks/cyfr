@@ -1569,7 +1569,7 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
           :if={@loaded and @soul == nil and is_nil(@agents_unread)}
           class="px-4 py-6 text-center text-xs text-gray-500"
         >
-          Aqua's own file is missing. It ships with the server — restore the shipped files below to bring it back.
+          Aqua's own file is missing. It comes with CYFR — restore the shipped files below to bring it back.
         </p>
 
         <div class="divide-y divide-gray-800/70">

@@ -132,7 +132,7 @@ defmodule PrismWeb.AquaLive.RestoreComponent do
           <div>
             <h4 class="text-sm font-medium text-gray-200">Shipped files</h4>
             <p class="text-[11px] text-gray-500">
-              Aqua's own file and the athanor's rules file, aqua/rules.md, ship with the server. Restoring puts an edited copy of either back to what shipped; crew members this athanor made are kept, and so are your packs of scrolls.
+              Aqua's own file and your rules file, aqua/rules.md, come with CYFR. Restoring puts an edited copy of either back to what shipped; crew members this athanor made are kept, and so are your packs of scrolls.
             </p>
           </div>
           <button
