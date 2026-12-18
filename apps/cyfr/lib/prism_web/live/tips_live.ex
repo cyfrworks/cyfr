@@ -74,7 +74,7 @@ defmodule PrismWeb.TipsLive do
         <p data-glossary="tincture">{Prima.Glossary.sentence(:tincture)}</p>
         <p data-glossary="canvas">{Prima.Glossary.sentence(:canvas)}</p>
         <p>
-          Or ask Aqua: press Aqua's icon, at the bottom right (Ctrl+J), and say what you want to see. It
+          Or ask Aqua: press Aqua's button, at the bottom left (Ctrl+J), and say what you want to see. It
           changes either choice,
           names another canvas for one workspace thread, or writes a new version of a canvas,
           which is checked to start before it shows.
@@ -96,7 +96,7 @@ defmodule PrismWeb.TipsLive do
 
       <.tip id="developer" title="The Developer pages" athanor_route={@athanor_route}>
         <p>
-          The last group of Settings, <strong>Developer</strong>, holds the pages for building and
+          The <strong>Developer</strong> group of Settings holds the pages for building and
           looking closer: Activities, Executions, the Compendium, Builds and more. Everybody has
           them.
         </p>

@@ -211,7 +211,7 @@ defmodule Cyfr.DocsDriftTest do
     assert run =~ "**Always**", "README's first run does not name the card's answer"
     refute run =~ "run at once", "README says a key's first run runs straight through"
 
-    # API Keys is an icon of Settings, which the top bar opens.
+    # API Keys is an icon of Settings, which the strip's foot opens.
     assert run =~
              "on the **API Keys** page, in **Settings**, which the button at the top left opens",
            "README's first run does not say where the API Keys page is"
@@ -233,6 +233,11 @@ defmodule Cyfr.DocsDriftTest do
            "README's Prism section does not say Settings lists every page"
 
     refute doc =~ "**Mode**", "README tells of a Mode, and there is one mode"
+
+    # About follows Developer in Settings' list (`PrismWeb.Nav`).
+    assert doc =~ "in the **Developer** group of **Settings**"
+    refute doc =~ "the last group"
+    assert PrismWeb.Nav.sections(false) |> List.last() |> elem(0) == "About"
   end
 
   # What README's first run says as it stops: the http reagent, reaching

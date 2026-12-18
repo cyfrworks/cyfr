@@ -3,8 +3,7 @@
 
 defmodule PrismWeb.CommandPaletteLiveComponent do
   @moduledoc """
-  The command palette (⌘⇧K, the topbar's search icon, the search on top
-  of Settings' list): a search across Settings' pages, the settings each
+  The command palette (⌘⇧K, the search on top of Settings' list): a search across Settings' pages, the settings each
   holds (`PrismWeb.Nav`'s `settings`: "dock" finds Preferences' Dock,
   opened at its place on the page), entries and tinctures. What is typed
   is matched from the start of a word of a row's name or of the words it
@@ -99,6 +98,11 @@ defmodule PrismWeb.CommandPaletteLiveComponent do
     end)
   end
 
+  # `door` is the door to every tincture the person may open, the
+  # desktop's own (`PrismWeb.ShellLive.Door`), which its hook shows.
+  def handle_event("pick", %{"to" => "door"}, socket),
+    do: {:noreply, socket |> close() |> push_event("show_door", %{})}
+
   # Every other target is a page path; `Nav.href/2` decides whether the focus
   # prefix goes on it. `@athanor_route` is already in assigns —
   # `Focus.route_of/1` re-read it from the DB on every pick.
@@ -149,6 +153,7 @@ defmodule PrismWeb.CommandPaletteLiveComponent do
         else:
           nav_items(ctx.platform_admin) ++
             lock_items(ctx) ++
+            [door_item()] ++
             context_actions(socket.assigns[:active_context]) ++
             tincture_items(ctx)
 
@@ -375,6 +380,17 @@ defmodule PrismWeb.CommandPaletteLiveComponent do
   end
 
   defp context_actions(_), do: []
+
+  defp door_item do
+    %{
+      kind: :action,
+      label: "Tinctures",
+      hint: "everything you can open",
+      to: "door",
+      icon: "cube",
+      keywords: "tinctures apps open door shared"
+    }
+  end
 
   # The Activities page opened at the request a row belongs to; a row that
   # names none opens the list.

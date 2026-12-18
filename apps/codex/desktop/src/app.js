@@ -26,8 +26,8 @@ import path from "node:path"
 import {BaseWindow, BrowserWindow, Menu, WebContentsView, app, dialog, nativeTheme, safeStorage, session, shell} from "electron"
 
 import {RUN_HEADER, lines, readFromCyfr, toCyfr} from "./process.js"
-import {ACCOUNT_STORE, APP_AGENT, LOCALHOST_IS_IPV4, LOOPBACK, accountLoad, documentHeaders, grants, linkRoute, parse, printed,
-  screenProject, unlistedSwitch} from "./policy.js"
+import {ACCOUNT_STORE, APP_AGENT, LOCALHOST_IS_IPV4, LOOPBACK, accountLoad, confirmationShown, documentHeaders, grants, linkRoute,
+  oneStepPage, ordinaryConfirmation, parse, printed, screenProject, unlistedSwitch} from "./policy.js"
 import {ABORTED, DEPARTURE_MS, atChooser, initial, routeOf, step} from "./states.js"
 
 const READY_WITHIN_MS = 20_000
@@ -606,6 +606,27 @@ export function startApp({cyfr, keyStore = process.platform === "darwin" || proc
     return {failed: closingLoad(end), lost: end}
   }
 
+  // A one step's window, hidden while its page is the one step's: its
+  // page failed or lost, it loads the ordinary page for the same record,
+  // shown, once; after that its two ends are any confirmation window's.
+  function oneStepEnds(w, address) {
+    const ordinary = confirmationEnds(w)
+    let fallen = false
+    const fall = (then) => () => {
+      if (w.isDestroyed()) return
+      const shown = ordinaryConfirmation(address)
+      if (fallen || !shown) return then()
+      fallen = true
+      w.loadURL(shown).catch(() => {})
+      w.show()
+      w.focus()
+    }
+    return {
+      failed: (code, url) => (fallen ? ordinary.failed(code, url) : closingLoad(fall(() => ordinary.lost()))(code)),
+      lost: () => (fallen ? ordinary.lost() : setImmediate(fall(() => ordinary.lost())))
+    }
+  }
+
   // A view or window of the content's own (`which`: the content or a
   // confirmation window) asks step about each of its loads; so does the
   // rail's ("rail"). A confirmation window's first load is of the address
@@ -764,7 +785,8 @@ export function startApp({cyfr, keyStore = process.platform === "darwin" || proc
       }
       opening = url
       return {action: "allow", overrideBrowserWindowOptions: {
-        ...overContent(520, 640), parent: frame, autoHideMenuBar: true, webPreferences: {...SECURE, session: ses}
+        ...overContent(520, 640), parent: frame, autoHideMenuBar: true, show: confirmationShown(url),
+        webPreferences: {...SECURE, session: ses}
       }}
     })
     contents.on("did-create-window", (opened) => {
@@ -772,11 +794,23 @@ export function startApp({cyfr, keyStore = process.platform === "darwin" || proc
       opening = null
       children.add(opened)
       asking = opened
+      // A one step's window stays hidden while its page is the one step's:
+      // the system's prompt is what the person sees, and the page closes
+      // the window once confirmed. Any other page it comes to is shown.
+      const oneStep = !confirmationShown(first)
+      if (oneStep) {
+        opened.webContents.on("did-finish-load", () => {
+          if (!opened.isDestroyed() && !oneStepPage(opened.webContents.getTitle())) {
+            opened.show()
+            opened.focus()
+          }
+        })
+      }
       opened.on("closed", () => {
         children.delete(opened)
         if (asking === opened) asking = null
       })
-      ends(opened.webContents, confirmationEnds(opened))
+      ends(opened.webContents, oneStep ? oneStepEnds(opened, first) : confirmationEnds(opened))
       confine(opened.webContents, "child", first)
     })
     // The chooser's document is the one a commit at the chooser's address
@@ -1159,8 +1193,16 @@ export function startApp({cyfr, keyStore = process.platform === "darwin" || proc
     // No menu: its accelerators would close the window or cover the
     // on-screen keyboard (full screen).
     // The app's pages, the account service's, its dialogs and its windows'
-    // frames all follow the system, light or dark.
-    if (screen) Menu.setApplicationMenu(null)
+    // frames all follow the system, light or dark. A box's screen has no
+    // system setting to follow (its session is the compositor alone), and
+    // the device's own pages there are dark (internal/shell/pages.go): the
+    // screen is dark, so the rail, the chooser and those pages are one
+    // scheme, and a CYFR's page beside the rail still shows its person's
+    // own choice, the rail with it (contentScheme).
+    if (screen) {
+      Menu.setApplicationMenu(null)
+      nativeTheme.themeSource = "dark"
+    }
     // The passkeys Safari uses, through the system's own sheet. macOS gives
     // them to an app signed for the account service's domain
     // (scripts/mac-sign.mjs PASSKEY_DOMAIN) and refuses any other at once,

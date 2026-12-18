@@ -22,8 +22,10 @@ function page({over = false} = {}) {
     querySelector: (selector) =>
       selector === "#settings-close" ? {click: () => (heard.closed += 1)} : {focus: () => (heard.focused += 1)}
   }
-  doc.getElementById = (id) => (id === "settings-overlay" ? el : null)
+  doc.getElementById = (id) =>
+    id === "settings-overlay" ? el : id === "settings-close" ? {click: () => (heard.closed += 1)} : null
   doc.querySelector = () => (over ? {} : null)
+  doc.querySelectorAll = () => []
   globalThis.window = win
   globalThis.document = doc
   const hook = Object.assign(Object.create(SettingsWindow), {el})
@@ -74,7 +76,7 @@ test("under Settings the desktop and Aqua hear no key, and a focus that lands th
 
   const pushed = []
   const aqua = Object.assign(Object.create(AquaPanelKeys), {
-    el: {dataset: {}, querySelector: () => null}, pushEvent: (event) => pushed.push(event), handleEvent() {}
+    el: {dataset: {}, addEventListener() {}}, pushEvent: (event) => pushed.push(event), handleEvent() {}
   })
   aqua.mounted()
   const toggle = new Event("keydown", {cancelable: true})
@@ -89,13 +91,78 @@ test("under Settings the desktop and Aqua hear no key, and a focus that lands th
   assert.equal(heard.focused, 1)
 })
 
+// Settings with three controls and the dock's two words of what waits drawn
+// over it from outside: what holds the focus, and a Tab pressed there.
+function tabs({waits = 2} = {}) {
+  const win = new EventTarget()
+  const doc = new EventTarget()
+  const control = (name) => ({name, getAttribute: () => null, getClientRects: () => [{}], focus: () => (doc.activeElement = at[name])})
+  const at = {}
+  for (const name of ["crumb", "close", "legal", "sentinel", "waiting", "offers"]) at[name] = control(name)
+  at.sentinel.getAttribute = (attr) => (attr === "aria-hidden" ? "true" : null)
+  const outside = [at.waiting, at.offers].slice(0, waits)
+  const el = {id: "settings-overlay", querySelector: () => at.crumb, querySelectorAll: () => [at.sentinel, at.crumb, at.close, at.legal]}
+  doc.getElementById = (id) => (id === "settings-overlay" ? el : null)
+  doc.querySelector = () => null
+  doc.querySelectorAll = (selector) => (selector.includes("#canvas-dock-waits") ? outside : [])
+  doc.activeElement = null
+  globalThis.window = win
+  globalThis.document = doc
+  const hook = Object.assign(Object.create(SettingsWindow), {el})
+  hook.mounted()
+  const tab = (from, shiftKey = false) => {
+    at[from].focus()
+    const event = new Event("keydown", {cancelable: true})
+    Object.defineProperty(event, "key", {value: "Tab"})
+    Object.defineProperty(event, "shiftKey", {value: shiftKey})
+    win.dispatchEvent(event)
+    return event.defaultPrevented ? doc.activeElement.name : "the browser's"
+  }
+  const focusin = (name) => {
+    at[name].focus()
+    const event = new Event("focusin")
+    Object.defineProperty(event, "target", {value: Object.assign(at[name], {closest: () => null})})
+    doc.dispatchEvent(event)
+    return doc.activeElement.name
+  }
+  return {hook, tab, focusin}
+}
+
+test("Tab goes from Settings' last control to what waits in the dock and round to its first, and Shift+Tab the other way", () => {
+  const {hook, tab} = tabs()
+  assert.equal(tab("legal"), "waiting")
+  assert.equal(tab("waiting"), "offers")
+  assert.equal(tab("offers"), "crumb")
+  assert.equal(tab("crumb", true), "offers")
+  assert.equal(tab("offers", true), "waiting")
+  assert.equal(tab("waiting", true), "legal")
+  // Inside Settings the browser moves the focus.
+  assert.equal(tab("crumb"), "the browser's")
+  assert.equal(tab("close", true), "the browser's")
+  hook.destroyed()
+})
+
+test("with nothing waiting Tab is the browser's, and the focus wrap's", () => {
+  const {hook, tab} = tabs({waits: 0})
+  assert.equal(tab("legal"), "the browser's")
+  assert.equal(tab("crumb", true), "the browser's")
+  hook.destroyed()
+})
+
+test("a focus on what waits in the dock stays there, while one elsewhere outside comes back", () => {
+  const {hook, focusin} = tabs({waits: 1})
+  assert.equal(focusin("waiting"), "waiting")
+  assert.equal(focusin("offers"), "crumb")
+  hook.destroyed()
+})
+
 // Settings' own address shows the list; where the window is wide enough to
 // draw a page beside it, the first page of the list is opened in place of an
 // empty one. `at` is the window's `data-at`, `wide` whether the page's side
 // is drawn.
 function listed({at = "list", wide = true} = {}) {
   const clicks = []
-  const link = {href: "/a/home/aqua", click: () => clicks.push(link.href)}
+  const link = {href: "/a/home/aqua"}
   const el = {
     id: "settings-overlay",
     querySelector: (selector) => {
@@ -111,16 +178,17 @@ function listed({at = "list", wide = true} = {}) {
   globalThis.window = new EventTarget()
   globalThis.document = doc
   globalThis.getComputedStyle = (page) => ({display: page.wide ? "flex" : "none"})
-  const hook = Object.assign(Object.create(SettingsWindow), {el})
+  const js = () => ({navigate: (href, opts) => clicks.push([href, opts])})
+  const hook = Object.assign(Object.create(SettingsWindow), {el, js})
   hook.mounted()
   return {hook, clicks}
 }
 
-test("at Settings' own address a wide window opens the first page of the list, once", () => {
+test("at Settings' own address a wide window opens the first page of the list, once, in that address's place in the history", () => {
   const {hook, clicks} = listed()
-  assert.deepEqual(clicks, ["/a/home/aqua"])
+  assert.deepEqual(clicks, [["/a/home/aqua", {replace: true}]])
   hook.updated()
-  assert.deepEqual(clicks, ["/a/home/aqua"], "the same page is not opened again while the move is on its way")
+  assert.equal(clicks.length, 1, "the same page is not opened again while the move is on its way")
   hook.destroyed()
   delete globalThis.getComputedStyle
 })
@@ -135,4 +203,43 @@ test("a phone keeps the list, and a page that is open stays", () => {
   assert.deepEqual(page.clicks, [])
   page.hook.destroyed()
   delete globalThis.getComputedStyle
+})
+
+// A move between Settings' pages draws the window anew. The hold of the one
+// before it, should its hook not have let go, takes no key and no focus:
+// it lets go by itself, and Escape presses the close the page holds now.
+test("a hold whose window has left the page takes no Escape, and the close pressed is the page's own now", () => {
+  const win = new EventTarget()
+  const doc = new EventTarget()
+  const pressed = []
+  const closeOf = (name) => ({click: () => pressed.push(name)})
+  const window_ = (name, connected) => ({id: "settings-overlay", isConnected: connected, querySelector: () => closeOf(name), querySelectorAll: () => []})
+  const old = window_("old", true)
+  const fresh = window_("new", true)
+  let live = old
+  doc.getElementById = (id) => (id === "settings-overlay" ? live : id === "settings-close" ? closeOf(live === old ? "old" : "new") : null)
+  doc.querySelector = () => null
+  doc.querySelectorAll = () => []
+  globalThis.window = win
+  globalThis.document = doc
+  const mount = (el) => {
+    const hook = Object.assign(Object.create(SettingsWindow), {el, js: () => ({navigate() {}})})
+    hook.mounted()
+    return hook
+  }
+  mount(old)
+  // The page moved: the old window is gone, its hook never told.
+  old.isConnected = false
+  live = fresh
+  mount(fresh)
+  const escape = () => {
+    const event = new Event("keydown", {cancelable: true})
+    Object.defineProperty(event, "key", {value: "Escape"})
+    Object.defineProperty(event, "target", {value: {closest: () => null}})
+    win.dispatchEvent(event)
+  }
+  escape()
+  assert.deepEqual(pressed, ["new"], "one press, of the close that is on the page")
+  escape()
+  assert.deepEqual(pressed, ["new", "new"], "and the hold that left has let go for good")
 })

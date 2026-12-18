@@ -1,0 +1,128 @@
+/* The door to every tincture (`#shell-door`, PrismWeb.ShellLive.Door): a
+ * popover of the shell's, a grid under a search. Its colours are the
+ * page's roles (`app.css`), so it shows light or dark with the frame
+ * around it, by the person's choice or the system's. Text is 14px for
+ * what is read, 13px for what is secondary, 12px for a label. */
+.door {
+  --base: var(--color-surface-base);
+  --raised: var(--color-surface-raised);
+  --overlay: var(--color-surface-overlay);
+  --accent: var(--color-accent-primary);
+  --t1: var(--color-text-primary);
+  --t2: var(--color-text-secondary);
+  --line: var(--color-border-default);
+  --on-accent: var(--color-on-accent);
+  --shade: light-dark(rgb(27 27 47 / 0.12), rgb(0 0 0 / 0.35));
+  /* What dims the screen behind it. */
+  --veil: light-dark(rgb(27 27 47 / 0.25), rgb(0 0 0 / 0.5));
+
+  inset: 0;
+  margin: 12dvh auto auto;
+  width: min(44rem, calc(100vw - 2rem));
+  height: fit-content;
+  max-height: min(34rem, 76dvh);
+  padding: 0;
+  flex-direction: column;
+  overflow: hidden;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--raised);
+  color: var(--t1);
+  font-size: 14px;
+  line-height: 1.4;
+  box-shadow: 0 12px 40px var(--shade);
+}
+.door:popover-open { display: flex; }
+.door::backdrop { background: var(--veil); }
+
+.door header {
+  display: flex;
+  flex: none;
+  gap: 8px;
+  padding: 12px;
+  border-bottom: 1px solid var(--line);
+}
+.door header form { flex: 1; min-width: 0; }
+.door input {
+  width: 100%;
+  height: 32px;
+  padding: 0 10px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--base);
+  color: var(--t1);
+  font-size: 14px;
+}
+.door input::placeholder { color: var(--t2); }
+.door header button {
+  flex: none;
+  height: 32px;
+  padding: 0 12px;
+  border-radius: 8px;
+  color: var(--t2);
+  font-size: 13px;
+}
+.door header button:hover { background: var(--overlay); color: var(--t1); }
+.door :is(input, button):focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+
+.door-none { margin: auto; padding: 24px; color: var(--t2); text-align: center; }
+
+.door ul {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(13rem, 1fr));
+  align-content: start;
+  gap: 8px;
+  margin: 0;
+  padding: 12px;
+  overflow-y: auto;
+  list-style: none;
+}
+.door li button {
+  display: grid;
+  grid-template-columns: 40px minmax(0, 1fr) auto;
+  grid-template-areas: "icon name new" "icon words words";
+  align-items: start;
+  column-gap: 10px;
+  width: 100%;
+  min-height: 64px;
+  padding: 10px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--base);
+  color: var(--t1);
+  text-align: left;
+}
+.door li button:hover { background: var(--overlay); }
+/* A tincture with no words under its name: the name alone, beside its icon. */
+.door li button:not(:has(.door-words)) { align-items: center; }
+.door-icon {
+  grid-area: icon;
+  display: grid;
+  place-items: center;
+  width: 40px;
+  height: 40px;
+  overflow: hidden;
+  border-radius: 8px;
+  background: var(--overlay);
+  font-size: 18px;
+}
+.door-icon img { width: 100%; height: 100%; object-fit: cover; }
+/* A name takes a second line before it is cut. */
+.door-name { grid-area: name; display: -webkit-box; overflow: hidden; font-weight: 600; overflow-wrap: anywhere; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
+.door-words { grid-area: words; display: -webkit-box; overflow: hidden; color: var(--t2); font-size: 13px; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
+.door-new {
+  grid-area: new;
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: var(--accent);
+  color: var(--on-accent);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+/* On a phone the door takes the screen, and its controls a finger. */
+@media (width < 640px) {
+  .door { width: 100vw; height: 100dvh; max-width: none; max-height: none; margin: 0; border: 0; border-radius: 0; }
+  .door input, .door header button { height: 40px; }
+  .door ul { grid-template-columns: 1fr; }
+}

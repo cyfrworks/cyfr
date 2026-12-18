@@ -11,6 +11,9 @@ defmodule PrismWeb.SettingsLive.PeopleLive do
 
   In order:
 
+    * Until an administrator closes it, that they administer this CYFR,
+      with the way to its Setup page (`users.prefs`' `admin_setup_closed`;
+      told to each of them, since nothing records who was first).
     * **Invite someone** — a link for the person whose @name is typed, or
       for anyone with an empty name (`invitation.create` with no thread),
       shown once with its QR code and Copy link, Copy QR code and Save QR
@@ -119,14 +122,34 @@ defmodule PrismWeb.SettingsLive.PeopleLive do
      |> assign(:blocking, false)
      |> assign(:block_typed, %{"name" => ""})
      |> assign(:block_form, 0)
+     |> assign(:administers, false)
      # Each list that could not be read, by its name, with the sentence
      # the page says in its place: never shown as none.
      |> assign(:unread, %{})}
   end
 
+  defp administers?(%{platform_admin: true, user_id: user_id} = ctx) when is_binary(user_id) do
+    case Sanctum.Tenancy.Users.get(ctx.instance, user_id) do
+      {:ok, user} -> Sanctum.Tenancy.Users.prefs(user)["admin_setup_closed"] != true
+      _unread -> false
+    end
+  end
+
+  defp administers?(_ctx), do: false
+
+  @impl true
+  def handle_event("administers_close", _params, %{assigns: %{context: ctx}} = socket) do
+    with {:ok, user} <- Sanctum.Tenancy.Users.get(ctx.instance, ctx.user_id),
+         {:ok, _user} <-
+           Sanctum.Tenancy.Users.put_prefs(ctx.instance, user, %{"admin_setup_closed" => true}) do
+      {:noreply, assign(socket, :administers, false)}
+    else
+      _unwritten -> {:noreply, put_flash(socket, :error, "Couldn't save that just now.")}
+    end
+  end
+
   # An invitation to this CYFR, naming no chat: for the @name typed, or
   # for anyone.
-  @impl true
   def handle_event("invitation_create", params, socket) do
     args =
       params
@@ -476,6 +499,7 @@ defmodule PrismWeb.SettingsLive.PeopleLive do
        |> load_door()
        |> load_invitations()
        |> load_installs()
+       |> assign(:administers, administers?(socket.assigns.context))
        |> assign(:loading, false)}
 
   # Someone came in, an invitation was made, used or taken back, or the
@@ -837,14 +861,6 @@ defmodule PrismWeb.SettingsLive.PeopleLive do
   defp pending(invitations), do: Enum.filter(invitations, &(&1[:state] == "pending"))
 
   # The first letter of a name, drawn in its circle.
-  defp initial(nil), do: "?"
-  defp initial(name), do: name |> String.first() |> String.upcase()
-
-  # One of a few colours, the same for a name each time.
-  @tints ~w(bg-violet-700 bg-amber-700 bg-rose-700 bg-teal-700 bg-sky-700 bg-lime-700)
-  defp tint(nil), do: "bg-gray-700"
-  defp tint(name), do: Enum.at(@tints, :erlang.phash2(name, length(@tints)))
-
   attr :id, :string, required: true
   attr :value, :string, default: ""
   attr :label, :string, required: true
@@ -870,22 +886,6 @@ defmodule PrismWeb.SettingsLive.PeopleLive do
     """
   end
 
-  attr :name, :string, default: nil
-
-  defp avatar(assigns) do
-    ~H"""
-    <span
-      aria-hidden="true"
-      class={[
-        "flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-sm font-semibold text-text-primary",
-        tint(@name)
-      ]}
-    >
-      {initial(@name)}
-    </span>
-    """
-  end
-
   @impl true
   def render(assigns) do
     ~H"""
@@ -895,6 +895,31 @@ defmodule PrismWeb.SettingsLive.PeopleLive do
       loading={@loading}
       refused={not @context.platform_admin}
     >
+      <p
+        :if={@administers}
+        id="administers"
+        class="flex items-center gap-3 rounded-lg border border-border-default px-4 py-3 text-read text-text-primary"
+      >
+        <span class="min-w-0 flex-1">
+          You administer this CYFR.
+          <.link
+            navigate={PrismWeb.Focus.path(assigns[:athanor_route], "/settings/setup")}
+            class="underline"
+          >
+            Set it up for the people you let in
+          </.link>
+        </span>
+        <button
+          type="button"
+          id="administers-close"
+          phx-click="administers_close"
+          class="shrink-0 rounded px-2 py-1 text-text-secondary hover:bg-surface-overlay hover:text-text-primary"
+          aria-label="Do not show this again"
+          title="Do not show this again"
+        >
+          ×
+        </button>
+      </p>
       <.card>
         <section id="invite-cyfr" data-test="invite-cyfr">
           <h3 class="text-sm font-medium text-gray-200 mb-3">Invite someone</h3>

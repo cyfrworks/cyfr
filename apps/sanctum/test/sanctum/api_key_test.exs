@@ -887,7 +887,7 @@ defmodule Sanctum.ApiKeyTest do
                "operation" => "key.create",
                "resource" => "narrow",
                "details" => %{
-                 "scope" => ["execute", "admin"],
+                 "scope" => ["Run tools", "Manage keys, webhooks and programs"],
                  "tools" => ["r:local.ship", "t:local.fetch"]
                }
              } = Jason.decode!(record.preview)
@@ -901,7 +901,12 @@ defmodule Sanctum.ApiKeyTest do
         Arca.PendingConfirmations.get(Context.actor(ctx), Prima.Confirmation.ref(secret))
 
       assert Jason.decode!(record.preview)["details"] == %{
-               "scope" => ["execute", "entry_read", "storage_read"]
+               "scope" =>
+                 for(
+                   {name, what} <- ApiKey.permissions(),
+                   name in ["execute", "entry_read", "storage_read"],
+                   do: what
+                 )
              }
     end
 

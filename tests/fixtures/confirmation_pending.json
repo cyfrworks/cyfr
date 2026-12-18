@@ -1,6 +1,21 @@
 {
-  "entry_fields": ["action", "asker", "expires_at", "methods", "operation", "preview", "ref", "state", "words"],
-  "words_fields": ["labels", "sentence", "title"],
+  "entry_fields": [
+    "action",
+    "asker",
+    "expires_at",
+    "methods",
+    "one_step",
+    "operation",
+    "preview",
+    "ref",
+    "state",
+    "words"
+  ],
+  "words_fields": [
+    "labels",
+    "sentence",
+    "title"
+  ],
   "cases": [
     {
       "entry": {
@@ -13,18 +28,30 @@
           "operation": "vault.create",
           "resource": "prod-key"
         },
-        "asker": {"kind": "session", "name": "passkey", "since": "2026-12-09T10:00:00Z"},
+        "asker": {
+          "kind": "session",
+          "name": "passkey",
+          "since": "2026-12-09T10:00:00Z"
+        },
         "state": "pending",
         "expires_at": "2026-12-09T10:05:00Z",
-        "methods": ["device"],
+        "methods": [
+          "device"
+        ],
         "words": {
           "title": "Add the credential",
           "sentence": "It is sealed in your vault, and only what you allow when you are asked may use it.",
           "labels": {}
-        }
+        },
+        "one_step": false
       },
       "question": "Add the credential prod-key?",
-      "rows": [["In", "Household at https://cyfr.example"]]
+      "rows": [
+        [
+          "In",
+          "Household at https://cyfr.example"
+        ]
+      ]
     },
     {
       "entry": {
@@ -36,23 +63,117 @@
           "athanor": "Household",
           "operation": "key.create",
           "resource": "deploy",
-          "details": {"scope": ["execute", "storage_read"], "tools": ["r:local.tables"]}
+          "details": {
+            "scope": [
+              "Run tools",
+              "Read files, runs and logs"
+            ],
+            "tools": [
+              "r:local.tables"
+            ]
+          }
         },
-        "asker": {"kind": "session", "name": "passkey", "since": "2026-12-09T10:00:00Z"},
+        "asker": {
+          "kind": "session",
+          "name": "passkey",
+          "since": "2026-12-09T10:00:00Z"
+        },
         "state": "pending",
         "expires_at": "2026-12-09T10:05:00Z",
-        "methods": ["device"],
+        "methods": [
+          "device"
+        ],
         "words": {
           "title": "Make the API key",
           "sentence": "Whoever holds it acts as you, within its scope, until you revoke it.",
-          "labels": {"scope": "Scope", "tools": "Reagents it may run"}
-        }
+          "labels": {
+            "scope": "What it may do",
+            "tools": "Reagents it may run"
+          }
+        },
+        "one_step": false
       },
       "question": "Make the API key deploy?",
       "rows": [
-        ["In", "Household at https://cyfr.example"],
-        ["Scope", "execute, storage_read"],
-        ["Reagents it may run", "r:local.tables"]
+        [
+          "In",
+          "Household at https://cyfr.example"
+        ],
+        [
+          "What it may do",
+          "Run tools, Read files, runs and logs"
+        ],
+        [
+          "Reagents it may run",
+          "r:local.tables"
+        ]
+      ]
+    },
+    {
+      "entry": {
+        "ref": "cnr_vector_program",
+        "operation": "programs.create",
+        "action": "program_definition",
+        "preview": {
+          "home": "https://cyfr.example",
+          "athanor": "Household",
+          "operation": "programs.create",
+          "resource": "antigravity",
+          "details": {
+            "command": "antigravity",
+            "folder": "a folder of its own on this CYFR, made now",
+            "home_max_bytes": "no limit of its own",
+            "hosts": "every public host"
+          },
+          "known": true
+        },
+        "asker": {
+          "kind": "session",
+          "name": "unlock",
+          "since": "2026-12-09T10:00:00Z"
+        },
+        "state": "pending",
+        "expires_at": "2026-12-09T10:05:00Z",
+        "methods": [
+          "device"
+        ],
+        "one_step": true,
+        "words": {
+          "title": "Add the program",
+          "sentence": "It runs on this CYFR as listed.",
+          "labels": {
+            "command": "Command",
+            "consequences": "What goes",
+            "environment": "Settings it is given",
+            "folder": "Keeps its files in",
+            "home_max_bytes": "Folder size limit",
+            "hosts": "Hosts it may reach",
+            "tool_patterns": "Tools it may offer"
+          }
+        }
+      },
+      "question": "Add the program antigravity?",
+      "rows": [
+        [
+          "In",
+          "Household at https://cyfr.example"
+        ],
+        [
+          "Command",
+          "antigravity"
+        ],
+        [
+          "Keeps its files in",
+          "a folder of its own on this CYFR, made now"
+        ],
+        [
+          "Folder size limit",
+          "no limit of its own"
+        ],
+        [
+          "Hosts it may reach",
+          "every public host"
+        ]
       ]
     }
   ]

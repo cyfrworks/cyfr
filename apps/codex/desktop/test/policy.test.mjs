@@ -6,8 +6,8 @@ import {readFileSync} from "node:fs"
 import {test} from "node:test"
 
 import {
-  APP_AGENT, LOOPBACK, SWITCHES, accountDone, accountLoad, accountOpens, contentNavigation, contentOpen, documentHeaders, grants, homeMessage,
-  isName, printed, railPress, screenProject, unlistedSwitch, updatePress
+  APP_AGENT, LOOPBACK, ONE_STEP, SWITCHES, accountDone, accountLoad, accountOpens, confirmationShown, contentNavigation, contentOpen, documentHeaders, grants, homeMessage,
+  isName, oneStepPage, ordinaryConfirmation, printed, railPress, screenProject, unlistedSwitch, updatePress
 } from "../src/policy.js"
 
 const signIn = JSON.parse(readFileSync(new URL("../../../../tests/fixtures/app_sign_in.json", import.meta.url)))
@@ -117,6 +117,7 @@ test("a frame navigates itself or a frame inside it to what a frame may load, an
 
 test("a content page opens the device's confirmations in a window of their own, and nothing else", () => {
   assert.equal(contentOpen(LOOPBACK + "/confirm?ref=cfm_1", ready), "child")
+  assert.equal(contentOpen(LOOPBACK + "/confirm?ref=cfm_1&one=1", ready), "child")
   assert.equal(contentOpen(LOOPBACK + "/passkey?ref=pk_1", before), "child")
   assert.equal(contentOpen(LOOPBACK + "/unlock", ready), "deny")
   for (const page of ["/account/add#x", "/account/recover#x", "/account/sign#x"]) assert.equal(contentOpen(account + page, ready), "deny", page)
@@ -391,4 +392,26 @@ test("main reads a CYFR's address by the one grammar every side reads", () => {
   const addresses = JSON.parse(readFileSync(new URL("../../../../tests/fixtures/addresses.json", import.meta.url))).addresses
   assert.ok(addresses.length > 0)
   for (const a of addresses) assert.equal(homeMessage({home: a.value}), a.home, a.value)
+})
+
+// A confirmation's one step is the fixture's (tests/fixtures/device_unlock.json,
+// exchange.shell.confirm.one_step): its window is made hidden, and shown
+// once its page is any but the one step's; every other window shows at once.
+test("a confirmation's one step keeps its window hidden while its page is the one step's", () => {
+  const unlock = JSON.parse(readFileSync(new URL("../../../../tests/fixtures/device_unlock.json", import.meta.url)))
+  const one = unlock.exchange.shell.confirm.one_step
+  assert.deepEqual(ONE_STEP, {query: one.query, value: one.value, title: one.title})
+  assert.equal(confirmationShown(`${LOOPBACK}/confirm?ref=cnr_a&${one.query}=${one.value}`), false)
+  for (const shown of [`${LOOPBACK}/confirm?ref=cnr_a`, `${LOOPBACK}/confirm?ref=cnr_a&${one.query}=0`,
+    `${LOOPBACK}/passkey?ref=pk_1&${one.query}=${one.value}`, `https://elsewhere.example/confirm?ref=cnr_a&${one.query}=${one.value}`]) {
+    assert.equal(confirmationShown(shown), true, shown)
+  }
+  assert.equal(oneStepPage(one.title), true)
+  assert.equal(oneStepPage("CYFR"), false)
+  // A one step whose page did not load is shown as the ordinary page of the
+  // same record; nothing but the device's own confirmation page is one.
+  assert.equal(ordinaryConfirmation(`${LOOPBACK}/confirm?ref=cnr_a&${one.query}=${one.value}`), `${LOOPBACK}/confirm?ref=cnr_a`)
+  assert.equal(confirmationShown(ordinaryConfirmation(`${LOOPBACK}/confirm?ref=cnr_a&${one.query}=${one.value}`)), true)
+  assert.equal(ordinaryConfirmation(`${LOOPBACK}/passkey?ref=pk_1`), null)
+  assert.equal(ordinaryConfirmation("https://elsewhere.example/confirm?ref=cnr_a&one=1"), null)
 })

@@ -570,16 +570,7 @@ defmodule PrismWeb.SetUpComponent do
   @spec create(Phoenix.LiveView.Socket.t(), String.t()) ::
           {:made | :not_made, Phoenix.LiveView.Socket.t()}
   def create(socket, name) do
-    brain = Opus.Programs.Definition.brain(name)
-
-    config = %{
-      "talk" => "brain",
-      "command" => brain.command,
-      "env" => %{},
-      "home" => "kept"
-    }
-
-    args = %{"name" => name, "config" => config}
+    args = %{"name" => name, "config" => Opus.Programs.Definition.brain_config(name)}
     create(socket, {:set_up_create, name}, "programs.create", args)
   end
 

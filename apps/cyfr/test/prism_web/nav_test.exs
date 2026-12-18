@@ -6,7 +6,7 @@ defmodule PrismWeb.NavTest do
 
   alias PrismWeb.Nav
 
-  test "one mode: everybody is offered the Developer pages, as the last group but About" do
+  test "one mode: everybody is offered the Developer pages, in the group before About" do
     titles = fn administrator? -> administrator? |> Nav.sections() |> Enum.map(&elem(&1, 0)) end
 
     assert titles.(false) == ["You", "Connections", "Developer", "About"]

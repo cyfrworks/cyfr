@@ -3,8 +3,8 @@
 
 defmodule PrismWeb.SharedThreadLive do
   @moduledoc """
-  A shared thread, opened on the chat tab of Aqua's panel
-  (`PrismWeb.AquaPanelLive`), beside the External thread's Aqua tab, as a
+  A shared thread, a chat, opened in the panel
+  (`PrismWeb.AquaPanelLive`) from Chats' list, as a
   nested LiveView of its own: what its people said, with their
   names, files and times in the reader's own zone
   (`PrismWeb.CoreComponents.local_time/1`), a composer that posts words
@@ -348,7 +348,7 @@ defmodule PrismWeb.SharedThreadLive do
      ask(socket, %{
        title: "Archive this thread for you?",
        sentence:
-         "It leaves your list and goes on for the others, who are not told. Bring it back from All threads, where it is marked Archived.",
+         "It leaves your list and goes on for the others, who are not told. Bring it back from Archived chats, where it is marked Archived.",
        label: "Archive thread",
        event: "archive"
      })}
@@ -947,7 +947,7 @@ defmodule PrismWeb.SharedThreadLive do
           aria-describedby="shared-tell-aqua-note"
           phx-click="tell_aqua"
           class={[
-            "max-w-full truncate whitespace-nowrap rounded px-1.5 py-0.5 text-[11px]",
+            "max-w-full truncate whitespace-nowrap rounded px-1.5 py-0.5 text-xs",
             if(tell_aqua?(assigns),
               do: "bg-blue-600 text-white",
               else: "border border-gray-700 text-gray-400 hover:bg-gray-800"
@@ -1106,7 +1106,7 @@ defmodule PrismWeb.SharedThreadLive do
         <p
           :if={@thread.kind == "pair"}
           id="shared-pair-note"
-          class="text-[11px] leading-tight text-gray-500"
+          class="text-xs leading-snug text-gray-500"
         >
           {dm_note()}
         </p>

@@ -991,6 +991,11 @@
         "query": [
           "ref"
         ],
+        "one_step": {
+          "query": "one",
+          "value": "1",
+          "title": "CYFR one step"
+        },
         "target": "_blank"
       },
       "passkey": {

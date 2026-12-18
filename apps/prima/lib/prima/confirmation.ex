@@ -12,7 +12,11 @@ defmodule Prima.Confirmation.Preview do
   `operation` (`tool.action`) and, when there is one, the affected
   `resource` by name. `details` holds any further public facts the change
   binds, such as a derived public recovery set or a genesis digest: each a
-  lowercase name and a string or list of strings. It never carries a
+  lowercase name and a string or list of strings. `known`, `true` or
+  absent, marks a change CYFR itself ships, asked for on its own screen,
+  as the deciding site found it (`Opus.Programs.Operations` for a program
+  CYFR knows): the digest binds it, so a confirming client reads it from
+  the stored record alone. It never carries a
   secret: a detail whose name `Prima.Sanitizer` treats as sensitive
   (`recovery_secret`, a token, a password, ...) is refused, and the
   deciding site never places a secret argument's value in it. It carries
@@ -23,7 +27,7 @@ defmodule Prima.Confirmation.Preview do
   alias Prima.OperationName
 
   @required ~w(home athanor operation)
-  @optional ~w(resource details)
+  @optional ~w(resource details known)
   @detail_name ~r/\A[a-z][a-z0-9_]{0,63}\z/
   @max_text 1024
   @max_details 32
@@ -35,11 +39,12 @@ defmodule Prima.Confirmation.Preview do
           athanor: String.t(),
           operation: String.t(),
           resource: String.t() | nil,
-          details: details()
+          details: details(),
+          known: boolean()
         }
 
   @enforce_keys [:home, :athanor, :operation]
-  defstruct [:home, :athanor, :operation, resource: nil, details: %{}]
+  defstruct [:home, :athanor, :operation, resource: nil, details: %{}, known: false]
 
   @doc "A preview from its fields (atom keys)."
   @spec new(map() | keyword()) :: {:ok, t()} | {:error, Encoding.reason() | :secret_in_preview}
@@ -51,7 +56,8 @@ defmodule Prima.Confirmation.Preview do
       "athanor" => attrs[:athanor],
       "operation" => attrs[:operation],
       "resource" => attrs[:resource],
-      "details" => if(attrs[:details] in [nil, %{}], do: nil, else: attrs[:details])
+      "details" => if(attrs[:details] in [nil, %{}], do: nil, else: attrs[:details]),
+      "known" => if(attrs[:known] == true, do: true)
     }
     |> Encoding.compact()
     |> decode()
@@ -66,14 +72,16 @@ defmodule Prima.Confirmation.Preview do
          {:ok, operation} <-
            Encoding.check(map, "operation", &(OperationName.parse(&1) != :error)),
          {:ok, resource} <- Encoding.optional(map, "resource", &Encoding.text?(&1, @max_text)),
-         {:ok, details} <- details(Map.get(map, "details", %{})) do
+         {:ok, details} <- details(Map.get(map, "details", %{})),
+         {:ok, known} <- Encoding.optional(map, "known", &(&1 == true)) do
       {:ok,
        %__MODULE__{
          home: home,
          athanor: athanor,
          operation: operation,
          resource: resource,
-         details: details
+         details: details,
+         known: known == true
        }}
     end
   end
@@ -104,7 +112,7 @@ defmodule Prima.Confirmation.Preview do
       is_list(value) and length(value) <= @max_list and
         Enum.all?(value, &Encoding.text?(&1, @max_text))
 
-  @doc "The JSON map of a preview; `resource` and empty `details` are absent."
+  @doc "The JSON map of a preview; `resource`, empty `details` and a `known` not set are absent."
   @spec encode(t()) :: map()
   def encode(%__MODULE__{} = preview) do
     Encoding.compact(%{
@@ -112,7 +120,8 @@ defmodule Prima.Confirmation.Preview do
       "athanor" => preview.athanor,
       "operation" => preview.operation,
       "resource" => preview.resource,
-      "details" => if(preview.details == %{}, do: nil, else: preview.details)
+      "details" => if(preview.details == %{}, do: nil, else: preview.details),
+      "known" => if(preview.known, do: true)
     })
   end
 

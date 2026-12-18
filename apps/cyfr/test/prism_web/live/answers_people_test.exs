@@ -254,7 +254,7 @@ defmodule PrismWeb.AnswersPeopleTest do
     end
   end
 
-  # The person's desktop, traced for what it receives, and its panel open.
+  # The person's desktop, traced for what it receives, and Chats' list open.
   defp panel!(conn, user) do
     {desktop, _html} = mount_desktop(log_in_user(conn, user))
 
@@ -265,7 +265,7 @@ defmodule PrismWeb.AnswersPeopleTest do
     )
 
     panel = find_live_child(desktop, "aqua-panel")
-    panel |> element("#aqua-panel-button") |> render_click()
+    panel |> element("#aqua-strip-chats") |> render_click()
     :erlang.trace(desktop.pid, true, [:receive])
     {desktop, panel}
   end

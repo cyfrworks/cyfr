@@ -574,8 +574,11 @@ defmodule Cyfr.Application do
         shutdown: 30_000
       ),
       # The console's sockets and views by the opening they serve
-      # (`CyfrWeb.LiveInstances`), before the endpoint that registers them.
+      # (`CyfrWeb.LiveInstances`), and the live processes that asked for a
+      # fresh confirmation, by its record (`PrismWeb.SystemLayer`'s
+      # askers), before the endpoint whose views register in them.
       CyfrWeb.LiveInstances,
+      {Registry, keys: :duplicate, name: PrismWeb.SystemLayer.Askers},
       CyfrWeb.Endpoint
     ]
   end

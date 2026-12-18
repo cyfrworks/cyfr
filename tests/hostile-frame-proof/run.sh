@@ -68,6 +68,10 @@ browser_picker_layout "$CELL" "$token"
 server_fixture "$CELL" tincture "$user_id" "$HERE/tinctures/containment-probe" containment-probe >/dev/null
 server_fixture "$CELL" tincture "$user_id" "$HERE/tinctures/containment-neighbour" containment-neighbour >/dev/null
 
+step "a vault entry of the person's (the declared_action read)"
+# Its name is what the probe's one declared action must answer with.
+server_fixture "$CELL" vault "$token" declared-read API_KEY not-a-secret >/dev/null
+
 step "a file of the person's at the download route (the session_image attempt)"
 # A 1x1 PNG, written as the Files page writes one (`file.write`).
 png='iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=='
