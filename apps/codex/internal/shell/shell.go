@@ -2184,11 +2184,10 @@ func (s *Shell) connect(ctx context.Context, key *holder.Key) error {
 			err = &refusal.Error{Class: refused.Class, Message: refused.Message + " " + SetUpAlready}
 		case admission == nil && s.here.ClientID == "" && s.here.Link != "" && refused.Class == "forbidden":
 			// A first hello that brought nothing, refused by the door of a
-			// CYFR this computer reaches by its link: a newcomer's way in
-			// is the invitation's link they were sent, which Connect takes.
-			// At one reached by its address an invitation is an https link
-			// Connect refuses, so the door's sentence stands alone.
-			err = &refusal.Error{Class: refused.Class, Message: refused.Message + " " + Uninvited}
+			// CYFR this computer reaches by its link and was never let in
+			// at (ErrNotOnDeviceList). At one reached by its address the
+			// door's sentence stands alone.
+			err = fmt.Errorf("%w (%w)", ErrNotOnDeviceList, refused)
 		}
 	}
 	// The handshake's last write can be out as a lock ends the generation.
@@ -2244,10 +2243,14 @@ const RevokedSentence = "CYFR does not open for you now: you are no longer in it
 	"taken off it, or it was restored from a backup. Whoever runs it can tell you which, and " +
 	"invite you again."
 
-// Uninvited follows the refusal of a device's first hello that brought
-// no setup token and no invitation, at a CYFR reached by its link: what a
-// newcomer does next.
-const Uninvited = "If you were sent an invitation link, paste it under Connect to CYFR Server."
+// ErrNotOnDeviceList is the door's refusal of a device's first hello that
+// brought no setup token and no invitation, at a CYFR this computer
+// reaches by its link and was never let in at, while that link lets it
+// through (an invitation open, or the switch on): whoever it is, a person
+// there on a new computer or a stranger, this computer's way in is its
+// request, allowed under Devices, or an invitation, as where that link
+// lets it through nowhere. It wraps the CYFR's refusal, whose words it says.
+var ErrNotOnDeviceList = errors.New("this computer is not on that CYFR's device list")
 
 // SetUpAlready follows the refusal of a first hello that brought a setup
 // link's token, at a CYFR reached by that link: its entry in the app's
