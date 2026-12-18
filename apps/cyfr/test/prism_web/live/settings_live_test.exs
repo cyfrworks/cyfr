@@ -908,6 +908,81 @@ defmodule PrismWeb.SettingsLiveTest do
       wait_until(fn -> figure(view, "running") == "0" end, 5_000, "the run's end to show")
     end
 
+    # A call of the athanor's admitted and not yet ended: one request in
+    # flight once something announces it.
+    defp open_call!(ctx, tool, action) do
+      ctx = %{ctx | request_id: Prima.UUID7.request_id()}
+
+      call =
+        Prima.Decision.new(
+          call_id: Prima.UUID7.generate_id("call"),
+          request_id: ctx.request_id,
+          user_id: ctx.user_id,
+          athanor_id: ctx.athanor_id,
+          plane: :external,
+          tool: tool,
+          action: action,
+          inserted_at: DateTime.utc_now(),
+          admission: :admitted
+        )
+
+      :ok = Sanctum.Decisions.open(ctx, call, %{input: %{}})
+      {ctx, call}
+    end
+
+    for kind <- ["schedule", "feed"] do
+      test "counts a #{kind}'s fire in flight as it is announced, on the page already open",
+           %{conn: conn, athanor: athanor} do
+        {view, _html} = mount_athanor(conn, "/settings/system")
+        assert figure(view, "in-flight") == "0"
+
+        ctx = %{Sanctum.TestContext.local(:schedule) | athanor_id: athanor.id}
+        {_ctx, _fire} = open_call!(ctx, "schedule", "fire")
+        # Nothing announced it yet.
+        assert figure(view, "in-flight") == "0"
+
+        :telemetry.execute([:cyfr, :schedules, :fired], %{}, %{
+          instance: Arca.Test.SuiteBoot.instance(),
+          athanor_id: athanor.id,
+          schedule_id: "sch_or_feed_1",
+          kind: unquote(kind),
+          occurrence_id: "occ_1",
+          execution_id: "exec_1"
+        })
+
+        wait_until(
+          fn -> figure(view, "in-flight") == "1" end,
+          5_000,
+          "the fire's request to show in flight"
+        )
+      end
+    end
+
+    test "counts a tincture's call in flight from its start to its stop, on the page already open",
+         %{conn: conn, ctx: ctx} do
+      {view, _html} = mount_athanor(conn, "/settings/system")
+      assert figure(view, "in-flight") == "0"
+
+      {ctx, call} = open_call!(ctx, "tincture", "invoke")
+      actor = Sanctum.Context.actor(ctx)
+
+      announce = fn kind ->
+        :ok =
+          Cyfr.Bus.broadcast(
+            actor,
+            Cyfr.Bus.tinctures(actor),
+            Cyfr.Bus.Tinctures.new(actor, kind, %{request_id: ctx.request_id})
+          )
+      end
+
+      announce.(:invoke_started)
+      wait_until(fn -> figure(view, "in-flight") == "1" end, 5_000, "the call to show in flight")
+
+      :ok = Sanctum.Decisions.close(ctx, call.call_id, %{result: {:ok, %{}}, duration_ms: 1})
+      announce.(:invoke_stopped)
+      wait_until(fn -> figure(view, "in-flight") == "0" end, 5_000, "the call's end to show")
+    end
+
     test "says a list that could not be read could not be, never that nothing runs",
          %{conn: conn, ctx: ctx} do
       {view, _html} = mount_athanor(conn, "/settings/system")

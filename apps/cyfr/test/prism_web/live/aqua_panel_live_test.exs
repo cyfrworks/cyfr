@@ -3508,6 +3508,32 @@ defmodule PrismWeb.AquaPanelLiveTest do
       Cyfr.Test.Sandbox.end_views()
     end
 
+    test "Ask Aqua about this chat, pressed after the person's day has turned under the open chat, shows the new day's thread",
+         %{conn: conn, me: me, team: team} do
+      :ok = Aqua.put_reading(Arca.Test.SuiteBoot.instance(), me.user_id, %{"time_zone" => @west})
+      {panel, _html} = open_panel(desktop!(conn))
+      pick_chat!(panel, team)
+      external!(panel, team)
+      opened_on = today!(me)
+      pane = on_thread!(child!(panel, "aqua-panel-pane"), opened_on.id)
+
+      # Midnight, as the person's day reads it, with the chat still open.
+      :ok = Aqua.put_reading(Arca.Test.SuiteBoot.instance(), me.user_id, %{"time_zone" => @east})
+      now = today!(me)
+      assert Date.after?(now.day, opened_on.day)
+
+      panel |> element("#aqua-panel-ask-aqua") |> render_click()
+
+      on_thread!(pane, now.id)
+      assert :sys.get_state(panel.pid).socket.assigns.thread.id == now.id
+      assert has_element?(panel, "#aqua-panel-about", "About #{team.title}")
+      assert room_of(panel) == %{"shared_thread_id" => team.id, "title" => team.title}
+      # The thread shown is today's: nothing offers the way back to today.
+      refute has_element?(panel, "#aqua-panel-today")
+
+      Cyfr.Test.Sandbox.end_views()
+    end
+
     test "a pick the shell refuses leaves nothing waiting: the thread shown later opens no closed panel",
          %{conn: conn, user: user, other: other, team: team} do
       {:ok, second} = Sanctum.SharedThreads.create(instance(), other.user_id, "Second thread")

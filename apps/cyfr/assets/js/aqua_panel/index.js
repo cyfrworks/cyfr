@@ -344,7 +344,9 @@ export const AquaStrip = {
   // What the arrows walk, in order.
   stops() {
     return Array.from(this.el.querySelectorAll("button, a[href]")).filter(
-      (stop) => !stop.closest("[hidden], [popover]:not(:popover-open)")
+      (stop) =>
+        !stop.closest("[hidden], [popover]:not(:popover-open)") &&
+        (typeof stop.getClientRects !== "function" || stop.getClientRects().length > 0)
     )
   },
 

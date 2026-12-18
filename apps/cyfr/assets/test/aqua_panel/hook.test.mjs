@@ -452,7 +452,9 @@ describe("the strip of threads", () => {
       return li
     })
     const [start, aqua, chats, settings] = [button(), button(), button(), button()]
-    const stops = () => [...icons.map((li) => li.button), start, aqua, chats, settings]
+    // Shared stands in the foot and is drawn only while something is shared.
+    const shared = Object.assign(button(), {getClientRects: () => (shared.drawn ? [{}] : [])})
+    const stops = () => [...icons.map((li) => li.button), start, aqua, chats, shared, settings]
     const el = {
       addEventListener: (type, fn) => (listeners[type] = fn),
       contains: (node) => stops().includes(node),
@@ -467,7 +469,7 @@ describe("the strip of threads", () => {
       return event.defaultPrevented === true
     }
     const resize = (to) => ((room = to), hook.fit())
-    return {hook, icons, start, aqua, settings, press, doc, resize, shown: () => icons.filter((li) => !li.hidden).length}
+    return {hook, icons, start, aqua, chats, shared, settings, press, doc, resize, shown: () => icons.filter((li) => !li.hidden).length}
   }
 
   afterEach(() => delete globalThis.document)
@@ -502,6 +504,18 @@ describe("the strip of threads", () => {
     assert.equal(s.press("ArrowDown", {shiftKey: true}), false)
     assert.equal(s.press("a"), false)
     assert.equal(s.doc.activeElement, s.icons[0].button)
+  })
+
+  test("the arrows pass a button that is not drawn, and stop on it once it is", () => {
+    const s = strip(2, 200)
+    s.chats.focus()
+    s.press("ArrowDown")
+    assert.equal(s.doc.activeElement, s.settings)
+    s.press("ArrowUp")
+    assert.equal(s.doc.activeElement, s.chats)
+    s.shared.drawn = true
+    s.press("ArrowDown")
+    assert.equal(s.doc.activeElement, s.shared)
   })
 
   test("an icon the patch moved keeps the focus, one it took past the foot leaves it to Aqua's button, and one gone elsewhere stays there, as when a resize hides it", () => {

@@ -1343,9 +1343,12 @@ defmodule PrismWeb.AquaPanelLive do
   # named and the box ready. Every send from there carries the chat
   # (`room/1`), which Aqua reads with the tools it has for shared threads.
   def handle_event("ask_aqua", _params, %{assigns: %{external: %{}}} = socket) do
+    # Today's thread is found at the press: the chat may have stood open
+    # since another day.
     {:noreply,
      socket
      |> assign(to: "aqua", showing: "thread", door: "aqua")
+     |> show_today()
      |> push_event("aqua:compose", %{})}
   end
 

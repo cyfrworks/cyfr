@@ -195,6 +195,7 @@ defmodule Cyfr.Bus do
       producers: ["Cyfr.TelemetryBridge"],
       consumers: [
         "PrismWeb.ActivitiesLive",
+        "PrismWeb.SettingsLive.SystemLive",
         "stream:schedule_runs.changes"
       ],
       reason: "a schedule of the athanor fired or failed, for its dashboards and canvases"
@@ -206,7 +207,7 @@ defmodule Cyfr.Bus do
       match: {:exact, "bus:feed_runs"},
       template: "tenant:<athanor_id>:bus:feed_runs",
       producers: ["Cyfr.TelemetryBridge"],
-      consumers: ["PrismWeb.ActivitiesLive"],
+      consumers: ["PrismWeb.ActivitiesLive", "PrismWeb.SettingsLive.SystemLive"],
       reason: "a feed of the athanor fired or failed, apart from its schedules' firings"
     },
     %{
@@ -218,6 +219,7 @@ defmodule Cyfr.Bus do
       producers: ["Cyfr.TelemetryBridge", "Compendium.ProjectionReconciler"],
       consumers: [
         "PrismWeb.ActivitiesLive",
+        "PrismWeb.SettingsLive.SystemLive",
         "Prism.TinctureRegistry",
         "PrismWeb.ShellLive"
       ],

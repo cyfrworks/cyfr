@@ -18,3 +18,21 @@ test("the panel's surface is opaque, used or not", () => {
   assert.doesNotMatch(CSS, /\.aqua-panel[^{]*\{[^}]*(?<![-\w])opacity\s*:/)
   assert.doesNotMatch(CSS, /data-aqua-idle/)
 })
+
+const CHROME = readFileSync(new URL("../../css/canvas_chrome.css", import.meta.url), "utf8")
+  .replace(/\/\*[\s\S]*?\*\//g, "")
+
+test("the dock stands over Settings alone while something waits, never over the panel", () => {
+  // Settings' window is 72 and the panel at most 71; the dock is 66 but
+  // for the one rule that lifts it over Settings.
+  const lifted = [...CHROME.matchAll(/([^{}]*)\{[^}]*z-index:\s*73[^}]*\}/g)].map((m) => m[1].trim())
+  assert.deepEqual(lifted, [":root:has(#settings-overlay) .canvas-dock[data-canvas-waits]"])
+  assert.match(CHROME, /\.canvas-dock\s*\{[^}]*z-index:\s*66;/)
+})
+
+test("on the desk the strip stands above the list beside it, whose place a row's name is shown over", () => {
+  assert.match(CSS, /@media \(width >= 1024px\) \{ \.aqua-strip \{ z-index: 71; \} \}/)
+  assert.match(CSS, /#aqua-panel-list,\s*\.aqua-panel\s*\{[^}]*z-index:\s*70;/)
+  // In the hand a list or the panel covers the strip's bar.
+  assert.match(CSS, /@media \(width < 1024px\) \{[\s\S]*\.aqua-panel \{ z-index: 71;/)
+})

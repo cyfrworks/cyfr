@@ -273,8 +273,9 @@
 .settings-overlay { position: fixed; inset: 0; z-index: 72; }
 
 /* While something waits for the person the dock stands over Settings'
- * window too (72), so a card put away is never out of sight. */
-.canvas-dock[data-canvas-waits] { z-index: 73; }
+ * window too (72), so a card put away is never out of sight. Over nothing
+ * else: the panel, which in the hand takes the screen, covers it. */
+:root:has(#settings-overlay) .canvas-dock[data-canvas-waits] { z-index: 73; }
 
 #canvas-dock-apps { display: flex; align-items: center; gap: 6px; width: max-content; }
 #canvas-dock-waits { display: flex; align-items: center; gap: 6px; flex-shrink: 0; }

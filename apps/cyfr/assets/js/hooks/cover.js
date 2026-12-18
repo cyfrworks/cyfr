@@ -24,11 +24,41 @@ export function covered() {
   return settingsOpen()
 }
 
+// What Tab reaches inside an element: its links and controls that are drawn,
+// without the sentinels a focus wrap keeps at its ends.
+const TABBABLE =
+  'a[href], button:not([disabled]), input:not([disabled]):not([type="hidden"]), select:not([disabled]), ' +
+  'textarea:not([disabled]), [tabindex]:not([tabindex="-1"])'
+const drawn = (node) => typeof node.getClientRects !== "function" || node.getClientRects().length > 0
+const tabbable = (root) =>
+  Array.from(root.querySelectorAll(TABBABLE)).filter((node) => drawn(node) && node.getAttribute?.("aria-hidden") !== "true")
+
 // The keyboard held by `el` while `open` says so, until the function it
 // answers is called. `first` is what a focus that strayed comes back to. An
 // Escape something over it or in it takes stays that one's: the open
 // command palette, a dialog the browser shows modal, a program's terminal.
-export function hold(el, {open, first, close}) {
+// `beside` selects what is drawn over `el` from outside it (the dock's word
+// of what waits): Tab goes from the last control of `el` on to those and
+// round to its first, Shift+Tab the other way, and a focus there stays.
+export function hold(el, {open, first, close, beside = null}) {
+  const outside = () => (beside ? Array.from(document.querySelectorAll(beside)).filter(drawn) : [])
+  const onTab = (event) => {
+    if (event.key !== "Tab" || event.defaultPrevented || event.altKey || event.ctrlKey || event.metaKey || !open()) return
+    if (document.querySelector(OVER)) return
+    const out = outside()
+    if (out.length === 0) return
+    const within = tabbable(el)
+    const at = document.activeElement
+    const step = event.shiftKey ? -1 : 1
+    const i = out.indexOf(at)
+    let to = null
+    if (i !== -1) to = out[i + step] || (step === 1 ? within[0] : within.at(-1))
+    else if (step === 1 && at === within.at(-1)) to = out[0]
+    else if (step === -1 && at === within[0]) to = out.at(-1)
+    if (!to) return
+    event.preventDefault()
+    to.focus()
+  }
   const onKey = (event) => {
     if (event.key !== "Escape" || event.defaultPrevented || event.isComposing || !open()) return
     if (document.querySelector(OVER) || event.target?.closest?.(".xterm")) return
@@ -37,12 +67,15 @@ export function hold(el, {open, first, close}) {
   }
   const onFocus = (event) => {
     if (!open() || event.target?.closest?.(`#${el.id}, ${PALETTE}, dialog`)) return
+    if (beside && outside().includes(event.target)) return
     el.querySelector(first)?.focus()
   }
   window.addEventListener("keydown", onKey)
+  window.addEventListener("keydown", onTab)
   document.addEventListener("focusin", onFocus)
   return () => {
     window.removeEventListener("keydown", onKey)
+    window.removeEventListener("keydown", onTab)
     document.removeEventListener("focusin", onFocus)
   }
 }

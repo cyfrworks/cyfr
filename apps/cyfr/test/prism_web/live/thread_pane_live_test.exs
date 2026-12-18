@@ -1299,6 +1299,74 @@ defmodule PrismWeb.ThreadPaneLiveTest do
       assert has_element?(pane, ~s(p[data-day="#{today.day}"]))
     end
 
+    test "every press of Earlier days brings earlier rows, past a day that fills the reach, and the last says nothing earlier stands",
+         %{alone: conn, own: own, actor: actor, days: [first, second, third]} do
+      # The day between holds as many rows as one reach reads.
+      for n <- 2..300,
+          do: {:ok, _post} = Threads.append(actor, second.thread.id, said("row #{n}"))
+
+      pane = open_pane(conn, own, third.thread)
+      assert has_element?(pane, ~s([id$="-m-#{second.post.id}"]))
+      refute has_element?(pane, ~s([id$="-m-#{first.post.id}"]))
+
+      pane |> element(~s(button[id$="-earlier-days"])) |> render_click()
+      assert has_element?(pane, ~s([id$="-m-#{first.post.id}"]))
+      refute has_element?(pane, ~s(button[id$="-earlier-days"]))
+      refute has_element?(pane, ~s([id$="-nothing-earlier"]))
+    end
+
+    test "a press that finds only days with nothing to draw says nothing earlier stands" do
+      %{conn: conn, own: own, actor: actor} = alone()
+      # A day opened and never written in, then a day that fills the reach.
+      {:ok, _empty} = Arca.Test.Days.thread(actor)
+      {:ok, full} = Arca.Test.Days.thread(actor)
+      for n <- 1..300, do: {:ok, _post} = Threads.append(actor, full.id, said("row #{n}"))
+      {:ok, shown} = Arca.Test.Days.thread(actor)
+
+      pane = open_pane(conn, own, shown)
+      refute has_element?(pane, ~s([id$="-nothing-earlier"]))
+
+      pane |> element(~s(button[id$="-earlier-days"])) |> render_click()
+      refute has_element?(pane, ~s(button[id$="-earlier-days"]))
+      assert has_element?(pane, ~s([id$="-nothing-earlier"]), "Nothing earlier.")
+    end
+
+    test "a day deleted elsewhere leaves the timeline, and the newest day that stands is the one followed",
+         %{alone: conn, own: own, ctx: ctx, days: [first, second, third]} do
+      pane = open_pane(conn, own, third.thread)
+      assert has_element?(pane, ~s([id$="-m-#{second.post.id}"]))
+
+      {:ok, _} = Cyfr.Test.Deletion.delete_thread(ctx, second.thread.id)
+
+      Prima.Test.Wait.wait_until(
+        fn -> not has_element?(pane, ~s([id$="-m-#{second.post.id}"])) end,
+        2_000,
+        "the deleted day's row is gone"
+      )
+
+      refute has_element?(pane, ~s(p[data-day="#{second.thread.day}"]))
+      assert has_element?(pane, ~s([id$="-m-#{first.post.id}"]))
+
+      held = fn thread ->
+        actor = Sanctum.Context.actor(ctx)
+
+        Cyfr.PubSub
+        |> Registry.keys(pane.pid)
+        |> Enum.member?(Cyfr.Bus.thread(actor, thread.id))
+      end
+
+      refute held.(second.thread)
+      assert held.(first.thread)
+
+      {:ok, late} = Aqua.Tape.append(ctx, first.thread.id, said("landed in the first day"))
+
+      Prima.Test.Wait.wait_until(
+        fn -> has_element?(pane, ~s([id$="-m-#{late.id}"])) end,
+        2_000,
+        "a row of the day now followed is drawn"
+      )
+    end
+
     test "Earlier days reads the days before those drawn",
          %{alone: conn, own: own, actor: actor, days: [first | _]} do
       # More days than one step back reads.

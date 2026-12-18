@@ -4,7 +4,9 @@
 defmodule PrismWeb.SchedulesLive do
   @moduledoc """
   Cron schedules: list, create, edit, pause, resume and delete through
-  the `schedule` tool.
+  the `schedule` tool. Over the list, which is newest first and paged, one
+  line says what runs next of all of them (`schedule.list` ordered by
+  `next_run`), read with the list.
 
   New Schedule and a row's Edit open one form: Edit prefills it with the
   schedule and saves through `schedule.update`, sending what it runs (the
@@ -127,6 +129,7 @@ defmodule PrismWeb.SchedulesLive do
       |> assign(:shown, @page)
       |> assign(:more?, false)
       |> assign(:schedules_unread, nil)
+      |> assign(:next, nil)
       |> assign(:feeds_unread, nil)
       |> assign(:rooms, %{})
       |> assign(:feeds, [])
@@ -661,7 +664,19 @@ defmodule PrismWeb.SchedulesLive do
     |> assign(:schedules, rows)
     |> assign(:more?, more?)
     |> assign(:schedules_unread, unread)
+    |> assign(:next, next_schedule(socket))
     |> assign(:rooms, rooms(socket, rows))
+  end
+
+  # The schedule that runs next of all the athanor's, as the tool orders
+  # them before its limit: the list is newest first and paged, so the
+  # soonest may stand on no page shown. None while none will run, or while
+  # it cannot be read: the list says that it could not be.
+  defp next_schedule(socket) do
+    case call_tool(socket, "schedule.list", %{"order" => "next_run", "limit" => 1}) do
+      {:ok, %{schedules: [next | _]}} -> next
+      _none -> nil
+    end
   end
 
   defp list_schedules(socket, offset, wanted, acc) do
@@ -977,6 +992,11 @@ defmodule PrismWeb.SchedulesLive do
 
       <.card>
         <div :if={@loading} class="py-8 text-center text-gray-500">Loading...</div>
+        <%!-- What runs next of all the schedules, whichever page holds it. --%>
+        <p :if={!@loading && @next} id="schedule-next" class="pb-3 text-sm text-gray-300">
+          Runs next: <span class="font-medium text-gray-100">{f(@next, :name)}</span>,
+          <.ago at={f(@next, :next_run_at)} exact />
+        </p>
         <p
           :if={@schedules_unread}
           class="py-4 text-sm text-red-400"

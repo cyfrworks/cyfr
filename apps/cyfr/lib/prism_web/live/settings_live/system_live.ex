@@ -11,7 +11,8 @@ defmodule PrismWeb.SettingsLive.SystemLive do
   filtered so. Read again as each call is announced. Under them what runs
   there now: how many executions are running (`execution.list`) and how
   many requests are in flight (`call_log.list`), each read again as one is
-  announced and each with the way to its page. A list the tool refused
+  announced, a tincture's call, a schedule's fire and a feed's among them,
+  and each with the way to its page. A list the tool refused
   says it could not be read, never that nothing runs.
   """
 
@@ -30,8 +31,18 @@ defmodule PrismWeb.SettingsLive.SystemLive do
   def mount(_params, _session, socket) do
     if connected?(socket) do
       actor = Sanctum.Context.actor(socket.assigns.context)
-      Cyfr.Bus.subscribe(actor, Cyfr.Bus.requests(actor))
-      Cyfr.Bus.subscribe(actor, Cyfr.Bus.executions(actor))
+      # Every kind of run that is a request in flight while it lasts: a
+      # call, an execution, a tincture's call, a schedule's fire and a
+      # feed's.
+      for topic <- [
+            Cyfr.Bus.requests(actor),
+            Cyfr.Bus.executions(actor),
+            Cyfr.Bus.tinctures(actor),
+            Cyfr.Bus.schedule_runs(actor),
+            Cyfr.Bus.feed_runs(actor)
+          ],
+          do: Cyfr.Bus.subscribe(actor, topic)
+
       # Paint first: the system's status probes the registry.
       send(self(), :load)
     end
@@ -63,6 +74,16 @@ defmodule PrismWeb.SettingsLive.SystemLive do
   end
 
   def handle_info(%Cyfr.Bus.Execution{}, socket), do: {:noreply, load_running(socket)}
+
+  # A tincture's call begun or ended, and a schedule's or a feed's fire,
+  # each a request in flight: counted as they start and end.
+  def handle_info(%Cyfr.Bus.Tinctures{kind: kind}, socket)
+      when kind in [:invoke_started, :invoke_stopped],
+      do: {:noreply, load_in_flight(socket)}
+
+  def handle_info(%Cyfr.Bus.Tinctures{}, socket), do: {:noreply, socket}
+  def handle_info(%Cyfr.Bus.ScheduleRun{}, socket), do: {:noreply, load_in_flight(socket)}
+  def handle_info(%Cyfr.Bus.FeedRun{}, socket), do: {:noreply, load_in_flight(socket)}
 
   def handle_info(msg, socket) do
     Prima.LoggerContext.unexpected(__MODULE__, msg, :debug)

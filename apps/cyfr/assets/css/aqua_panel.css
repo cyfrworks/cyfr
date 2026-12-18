@@ -60,6 +60,10 @@
   font-family: var(--chrome-font, inherit);
   font-size: 0.875rem;
 }
+/* On the desk the strip stands above the panel beside it, so a row's name
+ * shown under the pointer or the keyboard is read over an open list. */
+@media (width >= 1024px) { .aqua-strip { z-index: 71; } }
+
 /* As tall as its rows, and no taller than the strip leaves it: the hook
  * takes out what stands past its foot. */
 #aqua-strip-threads { position: relative; width: 100%; min-height: 0; flex: 0 1 auto; display: flex; flex-direction: column; }

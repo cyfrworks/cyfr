@@ -111,9 +111,11 @@ defmodule PrismWeb.ThreadPaneLive do
 
   A daily thread reads as one timeline. Each day is its own thread, stored
   as before; the pane draws the days before the one it shows above it, the
-  oldest first, each under a divider that says its date, `@days` of them at
-  a time and no further back than `@timeline` rows, with a control for the
-  days before those. The day shown is the pane's thread, read, followed and
+  oldest first, each under a divider that says its date, `@days` of them
+  that hold a row at a time and no further back than `@timeline` rows, with
+  a control for the days before those, each press of which reaches that
+  much further and says when nothing earlier stands. A day deleted
+  elsewhere leaves the timeline as the person's list announces it. The day shown is the pane's thread, read, followed and
   marked as any thread is. The newest day before it is followed too, so a
   turn still running there when the day turned goes on landing its rows
   where the person reads them, drawn again whole as each lands; older days
@@ -394,7 +396,10 @@ defmodule PrismWeb.ThreadPaneLive do
       |> assign(:works, %{})
       |> assign(:titles, %{})
       |> assign(:stop_ends, false)
-      |> assign(:days_back, @days)
+      |> assign(:reach, %{days: @days, rows: @timeline})
+      |> assign(:earlier_read, 0)
+      |> assign(:day_ids, [])
+      |> assign(:nothing_earlier, false)
       |> assign(:day_drawn, false)
       |> assign(:earlier_days, false)
       |> follow_day_before(nil)
@@ -444,7 +449,7 @@ defmodule PrismWeb.ThreadPaneLive do
 
     rows = with_proposals(rows, ctx, thread.id)
     {shown, requests} = file_replies(rows, ctx)
-    {before, more?} = days_before(ctx, thread, socket.assigns.days_back)
+    {before, more?, read} = days_before(ctx, thread, socket.assigns.reach)
 
     earlier =
       for {day, day_rows} <- before do
@@ -467,37 +472,49 @@ defmodule PrismWeb.ThreadPaneLive do
       |> assign(:requests, requests)
       |> assign(:any_messages, rows != [] or earlier != [])
       |> assign(:earlier_days, more?)
+      |> assign(:earlier_read, read)
+      |> assign(:day_ids, for({day, _rows, _shown} <- earlier, do: day.id))
       |> assign(:day_drawn, shown != [])
       |> follow_day_before(List.last(before))
 
     {socket, rows}
   end
 
-  # The days before a daily thread, the oldest first, each with its rows:
-  # at most `back` days, and none further back once `@timeline` rows are
-  # read; and whether an earlier day stands before them. A day with no row
-  # the pane draws is passed over. Any other thread has none.
-  defp days_before(ctx, %{kind: "daily", day: %Date{} = day}, back) do
-    actor = Sanctum.Context.actor(ctx)
+  # The days before a daily thread, the oldest first, each with its rows,
+  # as far back as `reach` goes: `days` days that hold a row the pane
+  # draws, and none further back once `rows` rows are read. A day with no
+  # such row is passed over and counts for nothing. Beside them, whether a
+  # day stands before the last one read, and how many rows were read. Any
+  # other thread has none.
+  defp days_before(ctx, %{kind: "daily", day: %Date{} = day}, reach),
+    do: walk_back(ctx, Sanctum.Context.actor(ctx), day, reach, [], 0)
 
-    Enum.reduce_while(1..back, {[], day, 0}, fn _step, {days, from, count} ->
-      with true <- count < @timeline,
-           {:ok, earlier} <- Threads.adjacent_day(actor, from, :before),
-           rows when is_list(rows) <-
-             Threads.latest_messages(actor, earlier.id, @window, kinds: drawn_kinds()) do
-        rows = rows |> Enum.map(&files_kept(&1, ctx)) |> with_beside(ctx)
-        days = if rows == [], do: days, else: [{earlier, rows} | days]
-        {:cont, {days, earlier.day, count + length(rows)}}
-      else
-        _none -> {:halt, {days, from, count}}
+  defp days_before(_ctx, _thread, _reach), do: {[], false, 0}
+
+  defp walk_back(ctx, actor, from, reach, days, count) do
+    with true <- length(days) < reach.days and count < reach.rows,
+         {:ok, earlier} <- Threads.adjacent_day(actor, from, :before),
+         rows when is_list(rows) <-
+           Threads.latest_messages(actor, earlier.id, @window, kinds: drawn_kinds()) do
+      case rows |> Enum.map(&files_kept(&1, ctx)) |> with_beside(ctx) do
+        [] ->
+          walk_back(ctx, actor, earlier.day, reach, days, count)
+
+        rows ->
+          walk_back(
+            ctx,
+            actor,
+            earlier.day,
+            reach,
+            [{earlier, rows} | days],
+            count + length(rows)
+          )
       end
-    end)
-    |> then(fn {days, from, _count} ->
-      {days, match?({:ok, _}, Threads.adjacent_day(actor, from, :before))}
-    end)
+    else
+      false -> {days, match?({:ok, _}, Threads.adjacent_day(actor, from, :before)), count}
+      _none -> {days, false, count}
+    end
   end
-
-  defp days_before(_ctx, _thread, _back), do: {[], false}
 
   # A day's divider in the timeline: a row of the stream that is no post.
   defp divider(%{id: id, day: %Date{} = day}),
@@ -1003,8 +1020,19 @@ defmodule PrismWeb.ThreadPaneLive do
   # Said once: the person's own row keeps that they have read it. A write
   # that fails leaves it to be said again at the next mount.
   # The days before those drawn.
-  def handle_event("earlier_days", _params, socket),
-    do: {:noreply, socket |> update(:days_back, &(&1 + @days)) |> redraw_rows()}
+  # Each press reaches `@days` days and `@timeline` rows past what is
+  # drawn, so it brings earlier rows whenever a day before holds any; one
+  # that brings none says so.
+  def handle_event("earlier_days", _params, socket) do
+    %{reach: reach, earlier_read: read} = socket.assigns
+
+    socket =
+      socket
+      |> assign(:reach, %{days: reach.days + @days, rows: read + @timeline})
+      |> redraw_rows()
+
+    {:noreply, assign(socket, :nothing_earlier, socket.assigns.earlier_read == read)}
+  end
 
   def handle_event("dismiss_reads_notice", _params, socket) do
     keep_reads_notice_seen(socket.assigns.context)
@@ -1147,9 +1175,13 @@ defmodule PrismWeb.ThreadPaneLive do
   end
 
   def handle_info(%ThreadListed{kind: :removed, id: id}, socket) do
-    if Map.has_key?(socket.assigns.works, id),
-      do: {:noreply, drop_work(socket, id)},
-      else: {:noreply, socket}
+    cond do
+      Map.has_key?(socket.assigns.works, id) -> {:noreply, drop_work(socket, id)}
+      # A day of the timeline was deleted: the days that stand are drawn
+      # again, and the newest of them is the one followed.
+      id in socket.assigns.day_ids -> {:noreply, redraw_rows(socket)}
+      true -> {:noreply, socket}
+    end
   end
 
   def handle_info(%ThreadListed{}, socket), do: {:noreply, socket}
@@ -2247,6 +2279,13 @@ defmodule PrismWeb.ThreadPaneLive do
           <% end %>
         </div>
 
+        <p
+          :if={@nothing_earlier and not @earlier_days}
+          id={@dom <> "-nothing-earlier"}
+          class="text-center text-[13px] text-text-muted"
+        >
+          Nothing earlier.
+        </p>
         <button
           :if={@earlier_days}
           id={@dom <> "-earlier-days"}

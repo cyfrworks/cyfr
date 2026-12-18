@@ -716,13 +716,17 @@ defmodule Cyfr.BusPayloadTest do
 
       assert {runs.producers, runs.consumers} ==
                {["Cyfr.TelemetryBridge"],
-                ["PrismWeb.ActivitiesLive", "stream:schedule_runs.changes"]}
+                [
+                  "PrismWeb.ActivitiesLive",
+                  "PrismWeb.SettingsLive.SystemLive",
+                  "stream:schedule_runs.changes"
+                ]}
 
       feeds = Enum.find(Bus.topics(), &(&1.key == :feed_runs))
 
       assert {feeds.scope, feeds.template, feeds.struct, feeds.producers, feeds.consumers} ==
                {:tenant, "tenant:<athanor_id>:bus:feed_runs", FeedRun, ["Cyfr.TelemetryBridge"],
-                ["PrismWeb.ActivitiesLive"]}
+                ["PrismWeb.ActivitiesLive", "PrismWeb.SettingsLive.SystemLive"]}
 
       refute Enum.any?(feeds.consumers, &String.starts_with?(&1, "stream:"))
     end
