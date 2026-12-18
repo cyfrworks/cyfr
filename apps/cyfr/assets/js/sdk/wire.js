@@ -528,6 +528,13 @@ export const NO_ANSWER_CLASSES = Object.freeze([
   "unavailable"
 ])
 
+// The refusal classes that are a pause, those a request is answered with
+// 429 Too Many Requests for: a limit that opens again by itself (a
+// frame's request rate, a connection that fell behind). A canvas's stream
+// that opened once and is refused with one waits and opens again, as one
+// that got no answer does; it is never denied for it.
+export const PAUSE_CLASSES = Object.freeze(["rate_limited"])
+
 // The messages a frame sends over its stream connection: a subscription,
 // numbered by the frame, under the newest frame credential; and its end.
 export function subscribeMessage(sub, credential, stream, subject) {

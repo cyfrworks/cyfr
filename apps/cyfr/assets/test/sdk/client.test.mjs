@@ -1371,6 +1371,149 @@ describe("a canvas's stream keeps the delivery contract", () => {
   })
 })
 
+// A canvas's stream that opened once is the page's: a pause waits and opens
+// again, a refusal under a credential the shell has since replaced is asked
+// again under the newest, and only a refusal under the newest that is no
+// pause denies it.
+describe("a canvas's stream is denied only by its frame's newest credential", () => {
+  const RENEWED = "frm.v2.cmVuZXdlZC1jYW52YXMtY3JlZGVudGlhbA"
+  const renewal = (credential = RENEWED) => ({v: 1, type: CREDENTIAL, frame: CANVAS, credential})
+  const picture = (sub) => deliveryOf(1).slice(0, 3).map((reply) => ({...reply, sub}))
+  const {pause_classes: PAUSES, cases: REJECTIONS} = fixture.stream_rejections
+  const pauses = REJECTIONS.filter(({answer}) => answer?.error && PAUSES.includes(answer.error.class))
+  // What the CYFR ends a stream with when the frame may no longer read it,
+  // each denied today and still: the person removed, their seat in a shared
+  // thread ended or the canvas drawn anew (the frame's credentials revoked,
+  // Sanctum.TinctureAuth), a share withdrawn or the canvas's release moved
+  // (`frame_moved`), and the stream's grant gone from the canvas.
+  const DENIALS = [
+    {v: 1, type: "ended", sub: 1, error: {class: "unauthenticated", message: "The presented credential has been revoked", stage: "admission"}},
+    deliveryOf(2).find(({type}) => type === "ended"),
+    REJECTIONS.find(({why}) => why === "a stream the tincture does not declare").answer
+  ]
+
+  // A shown canvas whose endpoint answers each subscribe with `answer(message)`.
+  async function shownCanvas(answer) {
+    const endpoint = {answer}
+    const client = await canvasClient({
+      block: {...OPEN.canvas, streams: [PICTURED]},
+      streams: (message) => (message.type === "subscribe" ? endpoint.answer(message) : [])
+    })
+    const shell = client.open(SHOWN)
+    return {...client, endpoint, shell}
+  }
+
+  for (const {why, answer: refused} of pauses) {
+    test(`re-asked and refused as a pause (${why}), it waits and opens again by itself, never denied`, async () => {
+      const {api, sent, sockets, endpoint} = await shownCanvas(({sub}) => picture(sub))
+      const events = []
+      const handle = await api.stream(PICTURED.name, PICTURED.subject, (event) => events.push(event))
+      await eventually(() => events.length === 2)
+
+      // The connection breaks; the CYFR refuses the stream's next subscribe
+      // as a pause, and answers the one after.
+      let refusals = 0
+      endpoint.answer = ({sub}) => (refusals++ === 0 ? [{...refused, sub}] : picture(sub))
+      sockets[0].drop()
+      await eventually(() => refusals === 1, {tries: 40, stepMs: 50})
+      await eventually(() => events.filter(({event}) => event === "unavailable").length === 2)
+      assert.equal(handle.state, "unavailable")
+      const wait = Date.parse(events.at(-1).data.retry_at) - Date.now()
+      assert.ok(wait > 1000 && wait <= 2000, `the second wait doubles the first: ${wait} ms`)
+
+      await eventually(() => handle.state === "live", {tries: 60, stepMs: 50})
+      assert.deepEqual(
+        events.map(({event}) => event),
+        ["schedules.changes", "snapshot", "unavailable", "unavailable", "resync", "schedules.changes", "snapshot"]
+      )
+      assert.ok(!events.some(({event}) => event === "denied"))
+      assert.equal(subscribes(sent).length, 3)
+      handle.close()
+    })
+  }
+
+  test("ended mid-stream as a pause (fallen too far behind), it waits and opens again by itself", async () => {
+    const overflow = {class: "rate_limited", message: "The stream fell too far behind and was closed — open it again", stage: "admission"}
+    const {api, sent, sockets} = await shownCanvas(({sub}) => picture(sub))
+    const events = []
+    const handle = await api.stream(PICTURED.name, PICTURED.subject, (event) => events.push(event.event))
+    await eventually(() => events.length === 2)
+
+    sockets[0].say({v: 1, type: "ended", sub: 1, error: overflow})
+    await eventually(() => events.length === 3)
+    assert.equal(handle.state, "unavailable")
+    await eventually(() => handle.state === "live", {tries: 40, stepMs: 50})
+    assert.deepEqual(events, ["schedules.changes", "snapshot", "unavailable", "resync", "schedules.changes", "snapshot"])
+    assert.equal(subscribes(sent).length, 2)
+    handle.close()
+  })
+
+  test("refused under a credential the shell has since replaced, it is asked again under the newest before the page hears anything", async () => {
+    const {api, sent, sockets, shell} = await shownCanvas(({sub, credential}) =>
+      credential === RENEWED ? picture(sub) : sub === 1 ? picture(sub) : [{...DENIALS[0], sub}]
+    )
+    const events = []
+    const handle = await api.stream(PICTURED.name, PICTURED.subject, (event) => events.push(event.event))
+    await eventually(() => events.length === 2)
+
+    shell.postMessage(renewal())
+    await tick()
+    sockets[0].say({...DENIALS[0], sub: 1})
+    await eventually(() => events.length === 5)
+
+    assert.deepEqual(events, ["schedules.changes", "snapshot", "resync", "schedules.changes", "snapshot"])
+    assert.equal(handle.state, "live")
+    assert.deepEqual(
+      subscribes(sent).map(({sub, credential}) => [sub, credential]),
+      [
+        [1, OPEN.credential],
+        [2, RENEWED]
+      ]
+    )
+    handle.close()
+  })
+
+  test("an open refused under a credential replaced while it was asked for is asked again under the newest", async () => {
+    const {api, sent, sockets, shell} = await shownCanvas(({sub, credential}) => (credential === RENEWED ? picture(sub) : []))
+    const events = []
+    const opening = api.stream(PICTURED.name, PICTURED.subject, (event) => events.push(event.event))
+    await eventually(() => subscribes(sent).length === 1)
+
+    shell.postMessage(renewal())
+    await tick()
+    sockets[0].say({...DENIALS[0], sub: 1})
+    const handle = await opening
+    await eventually(() => events.length === 2)
+    assert.equal(handle.state, "live")
+    assert.deepEqual(subscribes(sent).map(({credential}) => credential), [OPEN.credential, RENEWED])
+    handle.close()
+  })
+
+  for (const denial of DENIALS) {
+    test(`refused under the newest credential (${denial.error.message}), it is denied and never asked for again`, async () => {
+      const {api, sent, sockets, shell, endpoint} = await shownCanvas(({sub}) => picture(sub))
+      const events = []
+      const handle = await api.stream(PICTURED.name, PICTURED.subject, (event) => events.push(event))
+      await eventually(() => events.length === 2)
+
+      // Replaced, then refused again under the newest: asked once more, and
+      // then it stands.
+      shell.postMessage(renewal())
+      await tick()
+      endpoint.answer = ({sub}) => [{...denial, sub}]
+      sockets[0].say({...denial, sub: 1})
+      await handle.closed
+      assert.equal(handle.state, "denied")
+      assert.deepEqual(events.at(-1), {id: null, event: "denied", data: denial.error, revision: null, at: null})
+      assert.equal(events.length, 3)
+      assert.deepEqual(subscribes(sent).map(({credential}) => credential), [OPEN.credential, RENEWED])
+
+      await new Promise((resolve) => setTimeout(resolve, 1100)) // sleep-ok: past the SDK's first reopen wait, to show nothing more is asked
+      assert.equal(subscribes(sent).length, 2)
+    })
+  }
+})
+
 describe("a hidden canvas's stream opens once it is shown", () => {
   const SUSPENDED = fixture.stream_rejections.cases.find(({rejects}) => /suspended/.test(rejects.message)).answer
 

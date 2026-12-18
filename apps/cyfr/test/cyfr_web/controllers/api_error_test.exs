@@ -71,13 +71,22 @@ defmodule CyfrWeb.ApiErrorTest do
   # answered a server error for as one that got no answer, and any other
   # refusal as itself: the vectors' `no_answer_classes` are exactly the
   # classes answered with a 5xx here.
-  test "the stream rejections' no-answer classes are exactly those answered with a server error" do
-    %{"no_answer_classes" => no_answer, "cases" => cases} =
-      @wire |> File.read!() |> Jason.decode!() |> Map.fetch!("stream_rejections")
+  test "the stream rejections' no-answer classes are exactly those answered with a server error, its pause classes those answered 429" do
+    vectors = @wire |> File.read!() |> Jason.decode!() |> Map.fetch!("stream_rejections")
+    %{"no_answer_classes" => no_answer, "cases" => cases} = vectors
 
     for class <- Prima.Refusal.classes() do
       name = Atom.to_string(class)
       assert Prima.Refusal.http_status(class) >= 500 == name in no_answer, name
+    end
+
+    # A pause, after which a canvas's opened stream opens again by itself,
+    # is a class answered 429 Too Many Requests here, and every such class.
+    pauses = vectors["pause_classes"]
+
+    for class <- Prima.Refusal.classes() do
+      name = Atom.to_string(class)
+      assert Prima.Refusal.http_status(class) == 429 == name in pauses, name
     end
 
     # Each rejection the socket answers is at its class's status here, a

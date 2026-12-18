@@ -10,6 +10,7 @@ import {
   CLOSE_CODES,
   FINAL_CLOSE_CODES,
   NO_ANSWER_CLASSES,
+  PAUSE_CLASSES,
   PUT_REFUSALS,
   REQUEST_CANCEL_REASONS,
   REQUEST_OUTCOMES,
@@ -201,10 +202,12 @@ describe("an entry's reference and a function's name", () => {
 describe("the stream connection agrees with the fixture", () => {
   const connection = fixture.connection
 
-  test("a tincture's path, and the classes that leave a subscription unanswered", () => {
+  test("a tincture's path, and the classes that leave a subscription unanswered or paused", () => {
     assert.equal(SOCKET_PATH, connection.paths.tincture)
     assert.deepEqual([...NO_ANSWER_CLASSES], fixture.stream_rejections.no_answer_classes)
     assert.ok(Object.isFrozen(NO_ANSWER_CLASSES))
+    assert.deepEqual([...PAUSE_CLASSES], fixture.stream_rejections.pause_classes)
+    assert.ok(Object.isFrozen(PAUSE_CLASSES))
   })
 
   test("every message the frame sends is the one its encoder writes", () => {
