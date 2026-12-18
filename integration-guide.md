@@ -1244,10 +1244,11 @@ a shared thread by the capability, and read one only where they sit. **Settings 
 People** (the `door` tool) decides who gets in: someone comes in by an
 invitation, or by the switch **Anyone with this CYFR's link can join** (`door.switch`,
 the allowlist's `*`), which also admits, as a new person here, any account of the
-account service this CYFR names. Every admission, setup's too, writes an allow of the
-account's identifier (`per_…`), by which it signs in later, so the switch turned off
-keeps everyone here; a person removed (`door.remove` of that allow) comes back only by
-an invitation, or while the switch is on. A deny (block) always wins, and a deny given a
+account service this CYFR names. Every admission, setup's too, and every sign-in the
+switch let in writes an allow of the account's identifier (`per_…`), by which it signs in
+later, so the switch turned off keeps everyone here; a person removed (`door.remove` of
+that allow) comes back only by an invitation, or while the switch is on, and is out once
+it goes off. A deny (block) always wins, and a deny given a
 name keeps the identifier the registry answers for it, with the name beside it. A change asked about
 what a person was shown carries it (`resolved`: the identifier a name stood for, whether an allow's person had
 come in, the switch as it stood; `open` beside a removal) and is refused, changing nothing, where that is
@@ -1257,8 +1258,8 @@ thread's invitation for the name, whose link the add answers.
 
 | Action | Key args | What it does |
 |--------|----------|--------------|
-| `list` | — | The people let in (each with their name, the administrator's mark and their own allow's id), the allows waiting for someone who has not come, the denies, and whether the switch is on |
-| `switch` | `open`, optional `resolved` | `true`: anyone with this CYFR's link can join; `false`: only people with an invitation, everyone `*` alone let in given an allow of their own in the same transaction, never someone removed who has not come back since |
+| `list` | — | The people let in by an allow of their own (each with their name, the administrator's mark and that allow's id), the allows waiting for someone who has not come, the denies, and whether the switch is on |
+| `switch` | `open`, optional `resolved` | `true`: anyone with this CYFR's link can join; `false`: only people with an invitation; everyone with an allow of their own stays, and someone whose own allow was removed is out and signed out |
 | `deny` | `value` | Block a person (`usr_…`), an identifier or an @name, someone never here too: ends their sessions, keys and apps here, archives their athanor, takes their seats in group chats and closes their private chats, which open again for both when they sign in again; every block takes back the invitations open for the person's @name and those they made |
 | `remove` | `id`, `effect`, optional `resolved`, `open` | Remove a person's own allow, an allow waiting, or a deny (unblock); never the switch |
 | `mark_admin`, `clear_admin` | `person` | Give or take the platform administrator's mark, never the last one; the mark is refused for someone blocked or no longer in this CYFR, checked where it writes their allow |

@@ -6,8 +6,8 @@ defmodule Sanctum.DoorTest do
   The door judges people (`Sanctum.Door`): a person of an account, and a
   newcomer, by `*` or an allow naming their identifier, unless a deny names
   them; a refusal leaves nothing behind, and an old request admits
-  nobody; the switch turned off keeps everyone `*` alone let in and lets
-  nobody removed back; a
+  nobody; the switch turned off keeps everyone with an allow of their own
+  and lets nobody removed back; a
   person with no identity row names no account and stands on nothing; a
   deny naming the platform administrator is refused where it is written;
   and a store that cannot answer admits no one and denies no one.
@@ -329,51 +329,75 @@ defmodule Sanctum.DoorTest do
   end
 
   describe "the switch" do
-    test "turned off gives everyone * alone let in an allow of their own in the same " <>
-           "transaction, so nobody who is in is put out; it is never removed as an entry" do
+    # Who stays is who holds an allow of their own: the switch going off
+    # writes nothing, so someone `*` alone let in is out.
+    test "turned off writes nothing: who holds an allow of their own stays, and someone * " <>
+           "alone let in is out; it is never removed as an entry" do
       dave = remote!(51)
       {:ok, _} = Store.allow(instance(), "identifier", identifier(51), "ops", label: "dave")
       erin = remote!(52)
       {:ok, _} = Store.deny(instance(), "person", erin.id, "ops")
       {:ok, wildcard} = Store.allow(instance(), "wildcard", "*", "ops")
       carol = remote!(50)
-      {:ok, carol} = Sanctum.Tenancy.Users.set_namespace(instance(), carol, "carol")
 
       assert {:error, :switch} = Store.remove(instance(), wildcard.id, "allow")
       assert {:ok, true} = Store.wildcard(instance())
-
-      # Only Carol stood on * alone: Dave has his own, and Erin is denied.
-      assert {:ok, 1} = Store.switch_off(instance(), "ops")
-      assert {:ok, false} = Store.wildcard(instance())
       assert {:ok, :allowed} = Door.admit_person(instance(), carol)
+      {:ok, before} = Store.list(instance())
+
+      assert :ok = Store.switch_off(instance())
+      assert {:ok, false} = Store.wildcard(instance())
       assert {:ok, :allowed} = Door.admit_person(instance(), dave)
+      assert {:error, :not_allowed} = Door.admit_person(instance(), carol)
       assert {:error, :denied} = Door.admit_person(instance(), erin)
+      assert {:ok, after_off} = Store.list(instance())
 
-      assert [%{added_by: "ops", label: "carol", status: "allowed"}] =
-               for(
-                 %{effect: "allow", value: value} = entry <-
-                   elem({:ok, _} = Store.list(instance()), 1),
-                 value == identifier(50),
-                 do: entry
-               )
+      assert Enum.sort(Enum.map(after_off, & &1.id)) ==
+               Enum.sort(Enum.map(before -- [wildcard], & &1.id))
 
-      assert {:error, :not_found} = Store.switch_off(instance(), "ops")
+      assert {:error, :not_found} = Store.switch_off(instance())
     end
 
     # Removed while it was off, then the switch on and off again: never
-    # come back, they are not let in again. A removal happens only while
-    # the switch is off, so the one removed was made before it went on.
-    test "turned off gives nobody removed before it went on their place back" do
+    # come back, they are not let in again.
+    test "turned off gives nobody removed their place back" do
       chk = remote!(53)
       {:ok, allow} = Store.allow(instance(), "identifier", identifier(53), "ops", label: "chk")
       {:ok, _} = Store.remove(instance(), allow.id, "allow", %{open: false})
       {:ok, _} = Store.allow(instance(), "wildcard", "*", "ops")
       assert {:ok, :allowed} = Door.admit_person(instance(), chk)
 
-      assert {:ok, 0} = Store.switch_off(instance(), "ops")
+      assert :ok = Store.switch_off(instance())
       assert {:error, :not_allowed} = Door.admit_person(instance(), chk)
       assert {:ok, entries} = Store.list(instance())
       refute Enum.any?(entries, &(&1.value == identifier(53)))
+    end
+
+    # Two people with the same history, each with their own allow removed
+    # (by the tool) while the switch is on, one made before it went on and
+    # one after: both are out when it goes off, whenever they were made.
+    test "turned off puts out everyone whose own allow was removed while it was on, " <>
+           "whenever they were made" do
+      ann = remote!(56)
+      {:ok, _} = Store.allow(instance(), "identifier", identifier(56), "ops", label: "ann")
+      {:ok, _} = Store.allow(instance(), "wildcard", "*", "ops")
+      bob = remote!(57)
+      {:ok, _} = Store.allow(instance(), "identifier", identifier(57), "ops", label: "bob")
+      {:ok, entries} = Store.list(instance())
+
+      for %{effect: "allow", value: value, id: id} <- entries,
+          value in [identifier(56), identifier(57)] do
+        {:ok, _} = Store.remove(instance(), id, "allow")
+      end
+
+      assert {:ok, :allowed} = Door.admit_person(instance(), ann)
+      assert {:ok, :allowed} = Door.admit_person(instance(), bob)
+
+      assert :ok = Store.switch_off(instance())
+      assert {:error, :not_allowed} = Door.admit_person(instance(), ann)
+      assert {:error, :not_allowed} = Door.admit_person(instance(), bob)
+      assert {:ok, entries} = Store.list(instance())
+      refute Enum.any?(entries, &(&1.value in [identifier(56), identifier(57)]))
     end
 
     test "the people here are read with their own allow, and an allow whose person never " <>
@@ -387,7 +411,10 @@ defmodule Sanctum.DoorTest do
       {:ok, here} = Store.here(instance())
       assert %{allow: own_id, admin: false} = Enum.find(here, &(&1.user_id == carol.id))
       assert own_id == own.id
-      assert %{allow: nil} = Enum.find(here, &(&1.user_id == dave.id))
+      # Dave stands on `*` alone, his own allow gone: admitted while the
+      # switch is on, but not among the people here, whom it going off keeps.
+      assert {:ok, :allowed} = Door.admit_person(instance(), dave)
+      refute Enum.any?(here, &(&1.user_id == dave.id))
       assert {:ok, [%{id: waiting_id, label: "fay"}]} = Store.waiting(instance())
       assert waiting_id == waiting.id
     end

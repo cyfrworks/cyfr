@@ -2679,7 +2679,7 @@ defmodule Emissary.Web.DeviceChannelTest do
       {:ok, _allow} = Sanctum.Door.Store.allow(instance, "wildcard", "*", first.id)
       admitted = Sanctum.Test.Devices.admitted!(account, key)
       device = device(admitted.certificate, key)
-      {:ok, _allowed} = Sanctum.Door.Store.switch_off(instance, first.id)
+      :ok = Sanctum.Door.Store.switch_off(instance)
       {:ok, own} = Arca.Doors.find(Prima.Actor.system(instance), "identifier", account.identifier)
       {:ok, _gone} = Sanctum.Door.Store.remove(instance, own.id, "allow")
       {:ok, _walked} = Sanctum.Door.reconcile(instance)

@@ -9,7 +9,7 @@ defmodule Sanctum.Door.Store do
   CYFR sign-in's people are named) or the wildcard `*` (`wildcard`); a
   deny names a person of this server (`person`, their `usr_…` id) or a
   person identifier (`Arca.Doors.kinds/1`). `*` is the switch: anyone with
-  this CYFR's link may join while it is written (`switch_off/2` takes it
+  this CYFR's link may join while it is written (`switch_off/1` takes it
   away, never `remove/3`). Entries of `status: "requested"`, which an
   older door wrote for a refused sign-in or a chat's invitation, admit
   nobody and are read by nothing here. A `deny` entry
@@ -114,21 +114,18 @@ defmodule Sanctum.Door.Store do
   defp switched_on(result, _instance), do: result
 
   @doc """
-  Turn the switch off, as `by`: `*` goes and every person `*` alone let
-  in gets an allow of their own, in one transaction
-  (`Arca.Doors.switch_off/2`), so nobody who is in is put out, and nobody
-  removed who has not come back since is let in again. Once it
+  Turn the switch off: `*` goes, and nothing else is written
+  (`Arca.Doors.switch_off/1`). Everyone who holds an allow of their own
+  stays, and someone whose own allow was removed is out. Once it
   committed the link reads every peer again, ending those still joining
-  by the switch alone (`Sanctum.Link.changed_all/1`). Answers how many
-  allows it wrote; `{:error, :not_found}` when the switch is off already.
+  by the switch alone (`Sanctum.Link.changed_all/1`);
+  `{:error, :not_found}` when the switch is off already.
   """
-  @spec switch_off(Prima.Instance.t(), String.t() | nil) ::
-          {:ok, non_neg_integer()} | {:error, :not_found | :not_owner | :unavailable}
-  def switch_off(instance, by) do
-    case Doors.switch_off(actor(instance), by) do
-      {:ok, allowed} ->
+  @spec switch_off(Prima.Instance.t()) :: :ok | {:error, :not_found | :not_owner | :unavailable}
+  def switch_off(instance) do
+    case Doors.switch_off(actor(instance)) do
+      :ok ->
         :ok = Sanctum.Link.changed_all(instance)
-        {:ok, allowed}
 
       {:error, reason} when reason in [:not_found, :not_owner] ->
         {:error, reason}
@@ -228,7 +225,7 @@ defmodule Sanctum.Door.Store do
   their own CYFR. The entry and the mark are read inside the transaction
   that removes it. When the store cannot answer it removes nothing
   (`:unavailable`). The switch's `*` is refused (`:switch`): it is turned
-  off by `switch_off/2`. Once a removal commits the link reads every peer
+  off by `switch_off/1`. Once a removal commits the link reads every peer
   again: an installation stands only while the door admits its person
   (`Arca.PairedClients.standing_install/2`), so the app of someone whose
   allow went is ended (`Sanctum.Link.changed_all/1`).
@@ -275,7 +272,8 @@ defmodule Sanctum.Door.Store do
 
   # An administrator's allow is refused first, whatever the remover was
   # shown: that refusal stands however the entry changes. The switch is
-  # turned off by `switch_off/2`, which keeps everyone who is in.
+  # turned off by `switch_off/1`, which keeps everyone who holds an allow
+  # of their own.
   defp deletable(%{kind: "wildcard"}, _which, _marked?), do: {:error, :switch}
 
   defp deletable(entry, which, marked?) do

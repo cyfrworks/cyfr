@@ -11769,8 +11769,8 @@ type DoorListAnswerPeopleItem struct {
 	Admin bool `json:"admin"`
 	// When they came, ISO 8601
 	Since string `json:"since"`
-	// The id of their own account's allow, absent while only anyone joining admits them
-	Allow Field[string] `json:"allow,omitzero"`
+	// The id of their own account's allow, by which they are here
+	Allow string `json:"allow"`
 }
 
 // UnmarshalJSON reads a required field's presence and ignores a field it does not name.
@@ -11929,8 +11929,6 @@ func (value *DoorRemoveAnswerStanding) UnmarshalJSON(data []byte) error {
 // DoorSwitchAnswer is what door.switch answers.
 type DoorSwitchAnswer struct {
 	Open bool `json:"open"`
-	// How many people here were given an allow of their own as it went off
-	Allowed Int `json:"allowed"`
 	// The sentence of what it did
 	Message string `json:"message"`
 }
