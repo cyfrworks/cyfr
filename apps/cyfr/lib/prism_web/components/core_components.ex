@@ -1169,6 +1169,9 @@ defmodule PrismWeb.CoreComponents do
   @doc """
   A quiet button that copies `text`: an address, a key shown once. `what`
   names what is copied for a reader who cannot see what it stands beside.
+  The press is answered on the button, by the browser (`assets/js/clipboard.js`):
+  it reads "Copied" for a moment, or "Could not copy", and a reader hears
+  the same from its status element.
   """
   attr :text, :string, required: true
   attr :what, :string, default: nil
@@ -1184,9 +1187,15 @@ defmodule PrismWeb.CoreComponents do
       data-copy
       aria-label={@what && "Copy #{@what}"}
       phx-click={JS.dispatch("phx:clipboard", detail: %{text: @text})}
+      phx-mounted={JS.ignore_attributes(["data-copied"])}
       {@rest}
     >
-      {@label}
+      <span data-copy-label>{@label}</span><span
+        data-copy-said
+        role="status"
+        aria-live="polite"
+        class="sr-only"
+      ></span>
     </.button>
     """
   end

@@ -7,6 +7,7 @@ import {LiveSocket} from "phoenix_live_view"
 import IframeBridge from "./hooks/iframe_bridge"
 import CommandPalette from "./hooks/command_palette"
 import ShellPage from "./hooks/shell_page"
+import {copy} from "./clipboard"
 import Door from "./hooks/door"
 import PageLoadingIndicator from "./hooks/page_loading_indicator"
 import Thread from "./hooks/thread"
@@ -163,16 +164,10 @@ if ("serviceWorker" in navigator) {
 
 window.liveSocket = liveSocket
 
-// The one clipboard-copy listener. Both producer paths land here:
-// JS.dispatch("phx:clipboard", ...) fires the window event directly, and
-// push_event("clipboard", ...) from a LiveView arrives as the same
-// "phx:clipboard" window event (the client prefixes server-pushed events
-// with "phx:").
+// The one clipboard-copy listener (`clipboard.js`): a Copy button answers
+// where it was pressed.
 window.addEventListener("phx:clipboard", (e) => {
-  const text = e.detail && e.detail.text
-  if (text) {
-    navigator.clipboard.writeText(text)
-  }
+  copy(e)
 })
 
 // An element drawn with JS.dispatch("phx:reveal") is brought into view as
