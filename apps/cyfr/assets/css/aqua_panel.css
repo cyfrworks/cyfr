@@ -184,9 +184,10 @@
 .aqua-strip-new > button { display: block; width: 100%; padding: 8px 12px; border-radius: 7px; text-align: left; white-space: nowrap; }
 .aqua-strip-new > button:hover { background: color-mix(in srgb, var(--color-text-primary) 10%, transparent); }
 
-/* The tinctures shared with the person: drawn while the shell lists any. */
-#shell-shared-button { display: none; }
-:root:has(#shell-shared) #shell-shared-button { display: flex; }
+/* The door's button for a person with no athanor of their own: drawn
+ * while the door holds something shared with them. */
+#shell-door-button[data-shared-only] { display: none; }
+:root:has(#shell-door[data-door-shared]) #shell-door-button[data-shared-only] { display: flex; }
 
 /* The panel's place beside the strip: a door's list or the thread or chat picked. */
 #aqua-panel-list,

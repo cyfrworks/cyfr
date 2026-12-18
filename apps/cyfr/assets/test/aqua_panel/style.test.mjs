@@ -36,3 +36,10 @@ test("on the desk the strip stands above the list beside it, whose place a row's
   // In the hand a list or the panel covers the strip's bar.
   assert.match(CSS, /@media \(width < 1024px\) \{[\s\S]*\.aqua-panel \{ z-index: 71;/)
 })
+
+test("a person with no athanor of their own has the door's button only while the door holds something shared", () => {
+  assert.match(CSS, /#shell-door-button\[data-shared-only\]\s*\{\s*display:\s*none;\s*\}/)
+  assert.match(CSS, /:root:has\(#shell-door\[data-door-shared\]\) #shell-door-button\[data-shared-only\]\s*\{\s*display:\s*flex;\s*\}/)
+  // No rule hides the button of a person who has an athanor.
+  assert.doesNotMatch(CSS, /#shell-door-button\s*\{[^}]*display:\s*none/)
+})

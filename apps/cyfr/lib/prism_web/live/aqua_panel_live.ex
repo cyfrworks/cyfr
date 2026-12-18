@@ -22,9 +22,10 @@ defmodule PrismWeb.AquaPanelLive do
   `assets/js/aqua_panel/`). After them + offers new work with Aqua
   (`new_work`) and a new chat (`people`). At its foot stand Aqua's button,
   with CYFR's logo and today's new posts, Chats, with the chats' new
-  lines, the tinctures shared with the person while there are any (the
-  shell's list, `PrismWeb.ShellLive`), and Settings. A person with no
-  athanor of their own has the foot's last two alone. In the hand the foot
+  lines, Tinctures, which opens the shell's door to them (`#shell-door`,
+  `PrismWeb.ShellLive.Door`), and Settings. A person with no athanor of
+  their own has the foot's last two alone, and the door's button only
+  while something is shared with them. In the hand the foot
   is a bar along the screen's bottom and there is no row.
 
   ## The two doors
@@ -165,7 +166,7 @@ defmodule PrismWeb.AquaPanelLive do
   a pick, or nil for the thread on screen; `tab` `:list`, which shows the
   thread `ref` names alone, or with none the list (the hook moves the
   focus into it), `:aqua`, Aqua asked about the chat `ref` names, or
-  `:chat`, the chat itself, the list when no chat is picked. A `ref`
+  `:chat`, the chat itself, Chats' list when no chat is picked. A `ref`
   naming none of the person's threads opens on the pick.
 
   Closed, the panel follows the thread its next open shows, the workspace
@@ -1004,8 +1005,8 @@ defmodule PrismWeb.AquaPanelLive do
   end
 
   # The panel turned to the External thread on screen: its chat, read again
-  # under the person's seat, and its Aqua tab, the pane on today's daily
-  # thread, made if none.
+  # under the person's seat, and, for Aqua asked about it, the pane on
+  # today's daily thread, made if none.
   defp turn_external(socket, id) do
     case read_shared(socket, id) do
       {:ok, thread} ->
@@ -1089,7 +1090,7 @@ defmodule PrismWeb.AquaPanelLive do
   defp chat_in_sight?(_assigns), do: false
 
   # The pane shows: the panel open on a thread, its posts tab, and on an
-  # External thread its Aqua tab.
+  # External thread while Aqua is asked about it.
   defp in_sight?(%{open: true, showing: "thread", tab: "thread"} = assigns),
     do: is_nil(assigns.external) or assigns.to == "aqua"
 
@@ -1890,10 +1891,15 @@ defmodule PrismWeb.AquaPanelLive do
 
   defp on_tab(socket, :list), do: list_threads(socket)
 
-  defp on_tab(%{assigns: %{external: %{}}} = socket, tab),
-    do: socket |> assign(:to, to_string(tab)) |> assign(:showing, "thread") |> mark_read()
+  # Aqua asked about the chat picked: today's thread, found now.
+  defp on_tab(%{assigns: %{external: %{}}} = socket, :aqua),
+    do: socket |> assign(to: "aqua", showing: "thread", door: "aqua") |> show_today()
 
-  defp on_tab(socket, :chat), do: on_tab(socket, :list)
+  defp on_tab(%{assigns: %{external: %{}}} = socket, :chat),
+    do: socket |> assign(to: "chat", showing: "thread") |> mark_read()
+
+  # With no chat picked, Chats' list.
+  defp on_tab(socket, :chat), do: list_door(socket, "chats")
   defp on_tab(socket, :aqua), do: socket
 
   # The person's day, read again: the date now in their stored zone, and
@@ -1950,7 +1956,7 @@ defmodule PrismWeb.AquaPanelLive do
     <div id="aqua-panel-root">
       <nav id="aqua-strip" aria-label="CYFR" class="aqua-strip">
         <div id="aqua-strip-foot" class="aqua-strip-foot">
-          <.strip_links context={@context} />
+          <.strip_links context={@context} own={false} />
         </div>
       </nav>
     </div>
@@ -2873,25 +2879,28 @@ defmodule PrismWeb.AquaPanelLive do
     """
   end
 
-  # What stands at the strip's foot for everyone, a person with no athanor
-  # of their own among them: the tinctures shared with the person, drawn
-  # while there are any (canvas_chrome.css; the list is the shell's,
-  # `#shell-shared`), and Settings.
+  # What stands at the strip's foot for everyone: the door to the
+  # tinctures (`#shell-door`, the shell's, which the browser opens at the
+  # press) and Settings. A person with no athanor of their own (`own`
+  # false) has the door's button only while something is shared with
+  # them, which the door's root says (aqua_panel.css).
   attr :context, :any, required: true
+  attr :own, :boolean, default: true
 
   defp strip_links(assigns) do
     ~H"""
     <button
-      id="shell-shared-button"
+      id="shell-door-button"
       type="button"
-      popovertarget="shell-shared"
-      title="Tinctures shared with you"
+      popovertarget="shell-door"
+      title="Tinctures"
+      data-shared-only={not @own}
       class="aqua-strip-row"
     >
       <span class="aqua-strip-icon aqua-strip-glyph" aria-hidden="true">
         <.icon name="grid" class="h-5 w-5" />
       </span>
-      <span class="aqua-strip-name">Shared</span>
+      <span class="aqua-strip-name">Tinctures</span>
     </button>
     <.link
       id="open-settings"

@@ -452,7 +452,8 @@ describe("the strip of threads", () => {
       return li
     })
     const [start, aqua, chats, settings] = [button(), button(), button(), button()]
-    // Shared stands in the foot and is drawn only while something is shared.
+    // The door's button stands in the foot, undrawn for a person with no
+    // athanor of their own while nothing is shared with them.
     const shared = Object.assign(button(), {getClientRects: () => (shared.drawn ? [{}] : [])})
     const stops = () => [...icons.map((li) => li.button), start, aqua, chats, shared, settings]
     const el = {

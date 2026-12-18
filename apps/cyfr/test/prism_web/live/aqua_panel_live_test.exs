@@ -3899,7 +3899,7 @@ defmodule PrismWeb.AquaPanelLiveTest do
       Cyfr.Test.Sandbox.end_views()
     end
 
-    test "the shell opens the panel on the list, on one thread alone, on an External thread's chat and on its Aqua tab",
+    test "the shell opens the panel on the list, on one thread alone, on an External thread's chat and on Aqua asked about it",
          %{conn: conn, me: me, team: team} do
       plans = workspace!(me, "Plans")
       panel = child!(desktop!(conn), "aqua-panel")
@@ -4428,16 +4428,17 @@ defmodule PrismWeb.AquaPanelLiveTest do
 
       assert ids.("#aqua-panel-root > *") == ["aqua-strip"]
       assert ids.("#aqua-strip > *") == ["aqua-strip-foot"]
-      assert ids.("#aqua-strip-foot > *") == ["shell-shared-button", "open-settings"]
+      assert ids.("#aqua-strip-foot > *") == ["shell-door-button", "open-settings"]
 
       settings = LazyHTML.query(strip, "#open-settings")
       assert LazyHTML.attribute(settings, "href") == ["/a/#{route(mine)}/settings"]
       assert LazyHTML.text(settings) =~ "Settings"
 
-      assert strip
-             |> LazyHTML.query("#shell-shared-button")
-             |> LazyHTML.attribute("popovertarget") ==
-               ["shell-shared"]
+      # The door's button, theirs only while something is shared with them:
+      # the mark the stylesheet hides it by until the door says so.
+      door = LazyHTML.query(strip, "#shell-door-button[data-shared-only]")
+      assert LazyHTML.attribute(door, "popovertarget") == ["shell-door"]
+      assert LazyHTML.text(door) =~ "Tinctures"
     end
   end
 
