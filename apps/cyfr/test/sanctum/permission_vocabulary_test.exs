@@ -44,6 +44,92 @@ defmodule Sanctum.PermissionVocabularyTest do
     end
   end
 
+  # What a page says a permission lets a key do is held to the operations:
+  # every operation a key can call under a permission is spoken for by a
+  # line of that permission, and no line speaks for one it does not gate.
+  describe "what each permission is said to let a key do" do
+    test "speaks for every operation a key can call under it" do
+      spoken = Sanctum.ApiKey.spoken()
+
+      for {permission, lines} <- spoken do
+        named = MapSet.new(Enum.flat_map(lines, & &1.operations))
+
+        unspoken =
+          for {operation, ^permission, consent} <- operations(),
+              consent != :interactive,
+              operation not in named,
+              do: operation
+
+        assert unspoken == [],
+               "#{permission} lets a key call #{Enum.join(unspoken, ", ")}, and no line of it says so"
+      end
+    end
+
+    test "names no operation its permission does not gate, and none only a person signed in can call" do
+      gates =
+        Map.new(operations(), fn {operation, permission, consent} ->
+          {operation, {permission, consent}}
+        end)
+
+      for {permission, lines} <- Sanctum.ApiKey.spoken(),
+          line <- lines,
+          operation <- line.operations do
+        assert {gate, consent} = Map.get(gates, operation),
+               "#{inspect(line.line)} names #{operation}, which is no operation"
+
+        assert gate in [permission, line.needs],
+               "#{inspect(line.line)} of #{permission} names #{operation}, which #{gate} gates"
+
+        refute consent == :interactive,
+               "#{inspect(line.line)} names #{operation}, which only a person signed in can call"
+      end
+    end
+
+    test "every line rests on an operation or on a check in code, and one that wants a second permission says which" do
+      labels = Map.new(Sanctum.ApiKey.permissions())
+      root = Path.expand("../../../..", __DIR__)
+
+      for {permission, lines} <- Sanctum.ApiKey.spoken() do
+        assert lines != [], "#{permission} says nothing of what it lets a key do"
+
+        for line <- lines do
+          assert line.line == String.trim(line.line) and line.line != ""
+          assert line.operations != [] or is_binary(line.check), inspect(line.line)
+
+          if line.check do
+            assert File.read!(Path.join(root, line.check)) =~
+                     ~r/(?:require_permission|has_permission\?)\(\s*\w+,\s*:#{permission}\b/,
+                   "#{line.check} asks for no #{permission}"
+          end
+
+          if line.needs do
+            assert line.line =~ "“" <> Map.fetch!(labels, line.needs) <> "”",
+                   "#{inspect(line.line)} wants #{line.needs} and does not name it"
+          end
+        end
+      end
+
+      assert Sanctum.ApiKey.lets() ==
+               for(
+                 {permission, lines} <- Sanctum.ApiKey.spoken(),
+                 do: {permission, Enum.map(lines, & &1.line)}
+               )
+    end
+  end
+
+  # Every operation the providers declare a permission for: its name, the
+  # permission and who may call it.
+  defp operations do
+    for module <- Application.fetch_env!(:sanctum, :tool_providers),
+        Code.ensure_loaded?(module),
+        tool <- module.tools(),
+        {verb, annotation} <- get_in(tool, [Access.key(:annotations, %{}), :actions]) || %{},
+        permission = Map.get(annotation, :permission),
+        not is_nil(permission) do
+      {"#{tool.name}.#{verb}", Atom.to_string(permission), Map.get(annotation, :consent)}
+    end
+  end
+
   defp annotation_permissions do
     for module <- Application.fetch_env!(:sanctum, :tool_providers),
         Code.ensure_loaded?(module),

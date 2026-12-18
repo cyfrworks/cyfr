@@ -113,7 +113,7 @@ defmodule PrismWeb.ApiKeysLiveTest do
            |> LazyHTML.from_fragment()
            |> LazyHTML.query("li")
            |> Enum.map(&String.trim(LazyHTML.text(&1))) ==
-             ["Run tools", "Manage keys, webhooks and programs"]
+             ["Run tools", "Manage keys, webhooks, programs and MCP servers"]
 
     refute render(view) =~ "Cannot be used"
     Cyfr.Test.Sandbox.end_views()
@@ -169,9 +169,16 @@ defmodule PrismWeb.ApiKeysLiveTest do
       assert granted =~ word, "what the preset grants leaves out #{word}"
     end
 
-    # What the permission's short label does not say is among them.
-    assert granted =~ "Send you a notice, and run the cleanup of old records"
-    assert granted =~ "Read every stored file of yours"
+    # What the permission's short label does not say is among them, each
+    # as the operations have it: a notice goes to a webhook the key names,
+    # and the wider read of stored files wants the reading permission too.
+    assert granted =~ "Send a notice to a webhook it names"
+    assert granted =~ "Run the cleanup of old records"
+
+    assert granted =~
+             "With “Read files, runs and logs” too: read every stored file of yours"
+
+    refute granted =~ "Send you a notice"
   end
 
   test "every permission says what it lets a key do, in the one definition the page draws from" do
