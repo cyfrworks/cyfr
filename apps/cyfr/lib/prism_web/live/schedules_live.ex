@@ -34,12 +34,15 @@ defmodule PrismWeb.SchedulesLive do
   which the tool authorizes as at create. The save names the definition
   the form was opened with: a schedule changed since is refused, and the
   form shows it as it is now. A change of kind, a reagent's schedule made
-  a line for Aqua or back, is the same form's choice. A refusal shows in
-  the form, a missing name under its field and the tool's in its own
-  words under the form, which names it as what describes it; either goes
-  when its field, or any field, is changed and when the form is sent
-  again; and the form keeps what was typed. The page makes no call off
-  its events, so no press is left waiting.
+  a line for Aqua or back, is the same form's choice. A refusal is said
+  under the field it is of: a field left empty, a function or arguments
+  that are no call, and a catch-up with no whole number of runs by the
+  page, before the tool is asked; and what the tool refuses of the name,
+  the cron expression or the catch-up limit. A refusal of no one field
+  is said under the form, which names it as what describes it. A field's
+  refusal goes when that field is changed, the form's when any is, and
+  all when the form is sent again; and the form keeps what was typed.
+  The page makes no call off its events, so no press is left waiting.
 
   A press is answered where it was made: a schedule made, saved, paused or
   resumed is marked where it stands, and a refusal of a row's act is said
@@ -134,6 +137,21 @@ defmodule PrismWeb.SchedulesLive do
     {"0 0 1 * *", {:monthly, 0}}
   ]
   @preset_crons Enum.map(@cron_presets, &elem(&1, 0))
+
+  # The refusals a changed field takes with it, by the field's name in the
+  # form: its own, and those of the fields it draws or hides.
+  @takes %{
+    "name" => [:name],
+    "target" => [:line, :reference, :function, :args],
+    "line" => [:line],
+    "reference" => [:reference],
+    "function" => [:function],
+    "args" => [:args],
+    "cron_preset" => [:when, :cron],
+    "cron_custom" => [:cron],
+    "missed_runs" => [:limit],
+    "catch_up_limit" => [:limit]
+  }
   @days ~w(Monday Tuesday Wednesday Thursday Friday Saturday Sunday)
 
   @impl true
@@ -179,7 +197,8 @@ defmodule PrismWeb.SchedulesLive do
       |> assign(:managing, nil)
       |> assign(:answer, nil)
       |> assign(:made, nil)
-      |> assign(:missing, [])
+      # What the form refuses, each under its own field: `%{field => words}`.
+      |> assign(:refused, %{})
       |> worded()
 
     {:ok, socket}
@@ -225,29 +244,28 @@ defmodule PrismWeb.SchedulesLive do
     # A field changed takes its own refusal with it, and the form's.
     changed = List.first(params["_target"] || [])
 
-    missing =
-      if changed == "name", do: socket.assigns.missing -- [:name], else: socket.assigns.missing
-
     {:noreply,
      assign(socket,
        form: to_form(form),
-       missing: missing,
+       refused: Map.drop(socket.assigns.refused, Map.get(@takes, changed, [])),
        form_error: if(changed, do: nil, else: socket.assigns.form_error),
        cron_preset: Map.get(params, "cron_preset", socket.assigns.cron_preset),
        cron_custom: Map.get(params, "cron_custom", socket.assigns.cron_custom)
      )}
   end
 
-  # A create sends what the form holds. A missing name is refused under
-  # its field; the tool's own preflight refuses what it cannot make (no
-  # time, an empty line), in its words.
+  # A create sends what the form holds. What the page can see is empty
+  # or unreadable is refused under its field and nothing is asked of the
+  # tool; what the tool then refuses is said under the field it speaks of.
   def handle_event("create", params, socket) do
     socket = socket |> pressed() |> assign(:form_error, nil) |> keep_form(params)
 
-    case create_args(socket, params) do
-      {:missing, fields} -> {:noreply, assign(socket, :missing, fields)}
-      {:ok, args} -> {:noreply, create_schedule(socket, args)}
-      {:error, reason} -> {:noreply, refuse(socket, reason)}
+    case refusals(socket, params) do
+      refused when refused == %{} ->
+        {:noreply, create_schedule(socket, create_args(socket, params))}
+
+      refused ->
+        {:noreply, assign(socket, :refused, refused)}
     end
   end
 
@@ -256,14 +274,14 @@ defmodule PrismWeb.SchedulesLive do
   def handle_event("save", params, %{assigns: %{editing: %{} = sched}} = socket) do
     socket = socket |> pressed() |> assign(:form_error, nil) |> keep_form(params)
 
-    with [] <- missing(params),
-         {:ok, args} <- update_args(sched, params, cron_of(socket, params)),
+    with refused when refused == %{} <- refusals(socket, params),
+         args = update_args(sched, params, cron_of(socket, params)),
          {:ok, _} <- call_tool(socket, "schedule.update", args) do
       # The saved schedule is marked where it stands.
       {:noreply,
        socket |> close_form() |> assign(:made, f(sched, :schedule_id)) |> fetch_schedules()}
     else
-      [_ | _] = fields -> {:noreply, assign(socket, :missing, fields)}
+      %{} = refused -> {:noreply, assign(socket, :refused, refused)}
       {:error, :schedule_changed} -> {:noreply, reopen(socket, sched)}
       {:error, reason} -> {:noreply, refuse(socket, reason)}
     end
@@ -378,7 +396,7 @@ defmodule PrismWeb.SchedulesLive do
         offered: true,
         editing: nil,
         form_error: nil,
-        missing: [],
+        refused: %{},
         cron_preset: preset,
         cron_custom: cron,
         form: to_form(form)
@@ -462,7 +480,7 @@ defmodule PrismWeb.SchedulesLive do
       show_create: false,
       editing: nil,
       form_error: nil,
-      missing: [],
+      refused: %{},
       cron_preset: "",
       cron_custom: "",
       form: to_form(@empty_form)
@@ -478,7 +496,7 @@ defmodule PrismWeb.SchedulesLive do
       show_create: true,
       editing: sched,
       form_error: nil,
-      missing: [],
+      refused: %{},
       cron_preset: preset,
       cron_custom: cron,
       form: to_form(edit_params(sched))
@@ -539,7 +557,7 @@ defmodule PrismWeb.SchedulesLive do
   end
 
   # A new press: what the last one answered in a row is no longer news.
-  defp pressed(socket), do: assign(socket, answer: nil, made: nil, missing: [])
+  defp pressed(socket), do: assign(socket, answer: nil, made: nil, refused: %{})
 
   # A refusal of a row's act is said in that row, where the press was
   # made; of a row no longer listed, or of a feed's, as a notice, there
@@ -550,40 +568,113 @@ defmodule PrismWeb.SchedulesLive do
       else: put_flash(socket, :error, words)
   end
 
-  # What a create sends: the name, what runs, when, and what becomes of
-  # missed runs; or the fields the page itself refuses as missing.
+  # What a create sends, of a form the page refused nothing of: the name,
+  # what runs, when, and what becomes of missed runs.
   defp create_args(socket, params) do
-    base =
-      params
-      |> missed_input()
-      |> Map.put("name", params["name"] || "")
+    params
+    |> missed_input()
+    |> Map.merge(%{
+      "name" => params["name"],
+      "reference" => reference_of(params),
+      "input" => input_of(params),
+      "cron_expression" => cron_of(socket, params)
+    })
+  end
 
-    case {missing(params), params["target"]} do
-      {[_ | _] = fields, _target} ->
-        {:missing, fields}
+  defp reference_of(%{"target" => "aqua"}), do: @aqua_line
+  defp reference_of(params), do: params["reference"]
 
-      {[], "aqua"} ->
-        {:ok,
-         base
-         |> Map.merge(%{"reference" => @aqua_line, "input" => %{"line" => params["line"] || ""}})
-         |> timed(cron_of(socket, params))}
+  defp input_of(%{"target" => "aqua"} = params), do: %{"line" => params["line"]}
 
-      {[], _reagent} ->
-        with {:ok, input_args} <- create_input(params) do
-          {:ok,
-           base
-           |> Map.merge(input_args)
-           |> Map.put("reference", params["reference"] || "")
-           |> timed(cron_of(socket, params))}
-        end
+  defp input_of(params) do
+    {:ok, call} = read_call(params["function"], params["args"] || "")
+    call
+  end
+
+  # What the page itself refuses of the form as submitted, each under its
+  # field: a field left empty, a function or arguments that are no call
+  # (`PrismWeb.Ops.read_call/2`, in its words), and a catch-up with no
+  # whole number of runs. A form refused here asks nothing of the tool.
+  defp refusals(socket, params) do
+    said =
+      [
+        name: blank?(params["name"]) && "Give the schedule a name.",
+        when: socket.assigns.cron_preset == "" && "Choose when it runs.",
+        cron:
+          socket.assigns.cron_preset == "custom" && blank?(params["cron_custom"]) &&
+            "Write the cron expression.",
+        limit: limit_refusal(missed_input(params))
+      ] ++ target_refusals(params)
+
+    for {field, words} <- said, is_binary(words), into: %{}, do: {field, words}
+  end
+
+  defp target_refusals(%{"target" => "aqua"} = params),
+    do: [line: blank?(params["line"]) && "Write the line for Aqua."]
+
+  # The function is read with no arguments, so what it is refused for is
+  # its own; the arguments' refusal is whatever else the call is refused
+  # for.
+  defp target_refusals(params) do
+    function = call_refusal(params["function"], "")
+    args = call_refusal(params["function"], params["args"] || "")
+
+    [
+      reference: blank?(params["reference"]) && "Choose a reagent.",
+      function: if(blank?(params["function"]), do: "Name the function.", else: function),
+      args: args != function && args
+    ]
+  end
+
+  defp call_refusal(function, args) do
+    case read_call(function, args) do
+      {:ok, _call} -> nil
+      {:error, said} -> said
     end
   end
 
-  # The fields a form may not leave empty, said under each by the page.
-  defp missing(params), do: if(String.trim(params["name"] || "") == "", do: [:name], else: [])
+  defp limit_refusal(%{"missed_runs" => "catch_up", "catch_up_limit" => limit})
+       when not is_integer(limit) or limit < 1,
+       do: "Say how many runs to catch up on, as a whole number of 1 or more."
 
-  # A refusal, the page's or the tool's, in the form's one line.
-  defp refuse(socket, reason), do: assign(socket, :form_error, error_message(reason))
+  defp limit_refusal(_missed), do: nil
+
+  defp blank?(text), do: String.trim(text || "") == ""
+
+  # A refusal of the tool's or the store's. The tool names the argument it
+  # refuses only in its sentence, so one that speaks of a single field is
+  # known by those words and said under that field: the name and the cron
+  # expression in the tool's words, the catch-up limit in the field's,
+  # with the most the tool says it takes. Any other is the form's own.
+  defp refuse(socket, reason) do
+    said = error_message(reason)
+
+    case field_of(said) do
+      nil -> assign(socket, :form_error, said)
+      {field, words} -> assign(socket, :refused, %{field => words})
+    end
+  end
+
+  defp field_of("name: " <> rest), do: {:name, "The name #{rest}."}
+
+  defp field_of(said) do
+    cond do
+      said =~ "cron expression" or said =~ "Minimum interval" ->
+        {:cron, said}
+
+      said =~ "catch_up_limit" ->
+        case Regex.run(~r/of 1 to (\d+)/, said) do
+          [_, most] -> {:limit, "Say how many runs to catch up on, from 1 to #{most}."}
+          nil -> {:limit, "Say how many runs to catch up on, as a whole number of 1 or more."}
+        end
+
+      said == "The line is too long" ->
+        {:line, "The line is too long."}
+
+      true ->
+        nil
+    end
+  end
 
   # The form's fields for a schedule as `schedule.list` answers it.
   defp edit_params(sched) do
@@ -625,22 +716,11 @@ defmodule PrismWeb.SchedulesLive do
   # naming the reference binds the schedule again (and resolves an
   # unversioned reference anew). Emptied arguments call the function
   # with none.
-  defp update_args(sched, %{"target" => "aqua"} = params, cron) do
-    {:ok,
-     sched
-     |> update_base(params, cron)
-     |> changed("input", %{"line" => params["line"] || ""}, f(sched, :input))
-     |> changed("reference", @aqua_line, f(sched, :reference))}
-  end
-
   defp update_args(sched, params, cron) do
-    with {:ok, input_args} <- create_input(params) do
-      {:ok,
-       sched
-       |> update_base(params, cron)
-       |> changed("input", input_args["input"], f(sched, :input))
-       |> changed("reference", params["reference"], f(sched, :reference))}
-    end
+    sched
+    |> update_base(params, cron)
+    |> changed("input", input_of(params), f(sched, :input))
+    |> changed("reference", reference_of(params), f(sched, :reference))
   end
 
   defp update_base(sched, params, cron) do
@@ -682,16 +762,6 @@ defmodule PrismWeb.SchedulesLive do
     |> assign(:form, to_form(Map.merge(@empty_form, Map.take(params, Map.keys(@empty_form)))))
     |> assign(:cron_custom, params["cron_custom"] || socket.assigns.cron_custom)
   end
-
-  defp create_input(params) do
-    with {:ok, call} <- read_call(params["function"], params["args"] || ""),
-         do: {:ok, %{"input" => call}}
-  end
-
-  # The time the form names, sent only when it names one: the tool
-  # refuses a schedule with none in its own words.
-  defp timed(args, ""), do: args
-  defp timed(args, cron), do: Map.put(args, "cron_expression", cron)
 
   # What the form says of missed runs, as the tool's arguments: `skip`
   # takes no limit, and `catch_up` the limit entered, a whole number as a
@@ -1010,7 +1080,7 @@ defmodule PrismWeb.SchedulesLive do
           <.form_field
             label="Name"
             for="schedule-name"
-            refusal={:name in @missing && "Give the schedule a name."}
+            refusal={@refused[:name]}
           >
             <.input
               id="schedule-name"
@@ -1039,6 +1109,7 @@ defmodule PrismWeb.SchedulesLive do
             label="What to ask"
             for="schedule-line"
             hint="Each time it runs, Aqua is sent this line in your daily thread. What needs your answer stops and waits on your screens; Aqua may go on without it."
+            refusal={@refused[:line]}
           >
             <textarea
               id="schedule-line"
@@ -1046,6 +1117,7 @@ defmodule PrismWeb.SchedulesLive do
               rows="3"
               data-test="schedule-line"
               placeholder="Summarise what is unread"
+              aria-describedby="schedule-line-refusal"
               class={select_class()}
             >{@form[:line].value}</textarea>
           </.form_field>
@@ -1055,11 +1127,13 @@ defmodule PrismWeb.SchedulesLive do
             label="Reagent"
             for="schedule-reference"
             hint={if @reagents == [], do: "No reagent could be listed. Type its reference."}
+            refusal={@refused[:reference]}
           >
             <select
               :if={@reagents != []}
               id="schedule-reference"
               name="reference"
+              aria-describedby="schedule-reference-refusal"
               class={select_class()}
             >
               <option value="" disabled selected={@form[:reference].value == ""}>
@@ -1087,6 +1161,7 @@ defmodule PrismWeb.SchedulesLive do
             :if={@form[:target].value == "reagent"}
             label="Function"
             for="schedule-function"
+            refusal={@refused[:function]}
           >
             <.input
               id="schedule-function"
@@ -1101,6 +1176,7 @@ defmodule PrismWeb.SchedulesLive do
             label="Arguments"
             for="schedule-args"
             hint="A JSON object. Leave empty for none."
+            refusal={@refused[:args]}
           >
             <.input
               id="schedule-args"
@@ -1111,8 +1187,13 @@ defmodule PrismWeb.SchedulesLive do
             />
           </.form_field>
 
-          <.form_field label="When" for="schedule-when">
-            <select id="schedule-when" name="cron_preset" class={select_class()}>
+          <.form_field label="When" for="schedule-when" refusal={@refused[:when]}>
+            <select
+              id="schedule-when"
+              name="cron_preset"
+              aria-describedby="schedule-when-refusal"
+              class={select_class()}
+            >
               <option value="" disabled selected={@cron_preset == ""}>Choose when…</option>
               <option
                 :for={{cron, words} <- @whens}
@@ -1144,6 +1225,7 @@ defmodule PrismWeb.SchedulesLive do
             label="Cron expression"
             for="schedule-cron-custom"
             hint="Format: minute hour day-of-month month day-of-week, read in UTC"
+            refusal={@refused[:cron]}
           >
             <.input
               id="schedule-cron-custom"
@@ -1159,24 +1241,26 @@ defmodule PrismWeb.SchedulesLive do
             for="schedule-missed"
             hint="Skip the runs it missed, or catch up on them when it is back, oldest first."
           >
-            <div class="flex flex-wrap gap-2">
-              <select id="schedule-missed" name="missed_runs" class={[select_class(), "w-auto"]}>
-                <option value="skip" selected={@form[:missed_runs].value != "catch_up"}>Skip</option>
-                <option value="catch_up" selected={@form[:missed_runs].value == "catch_up"}>
-                  Catch up
-                </option>
-              </select>
-              <.input
-                :if={@form[:missed_runs].value == "catch_up"}
-                id="schedule-catch-up"
-                name="catch_up_limit"
-                type="number"
-                value={@form[:catch_up_limit].value}
-                placeholder="how many at most"
-                aria-label="How many runs at most"
-                class="w-44"
-              />
-            </div>
+            <select id="schedule-missed" name="missed_runs" class={[select_class(), "w-auto"]}>
+              <option value="skip" selected={@form[:missed_runs].value != "catch_up"}>Skip</option>
+              <option value="catch_up" selected={@form[:missed_runs].value == "catch_up"}>
+                Catch up
+              </option>
+            </select>
+          </.form_field>
+          <.form_field
+            :if={@form[:missed_runs].value == "catch_up"}
+            label="How many runs at most"
+            for="schedule-catch-up"
+            refusal={@refused[:limit]}
+          >
+            <.input
+              id="schedule-catch-up"
+              name="catch_up_limit"
+              type="number"
+              value={@form[:catch_up_limit].value}
+              class="w-44"
+            />
           </.form_field>
 
           <.field_refusal :if={@form_error} id="schedule-form-error">
