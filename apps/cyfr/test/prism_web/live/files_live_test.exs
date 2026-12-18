@@ -223,6 +223,65 @@ defmodule PrismWeb.FilesLiveTest do
     assert {:ok, "a"} = Arca.get(actor, ["data", "c.txt"])
   end
 
+  test "a refusal is tied to its field and goes when the field is changed",
+       %{conn: conn, ctx: ctx} do
+    actor = Sanctum.Context.actor(ctx)
+    :ok = Arca.put(actor, ["data", "a.txt"], "a")
+    :ok = Arca.put(actor, ["data", "b.txt"], "b")
+    {view, _html} = mount_athanor(conn, "/files?p=data")
+
+    # The new folder's name.
+    view |> element("#files-new-folder") |> render_click()
+    assert has_element?(view, ~s(#files-folder-form label[for="files-folder-name"]))
+    view |> form("#files-folder-form", %{"name" => "../up"}) |> render_submit()
+
+    assert has_element?(
+             view,
+             ~s(#files-folder-name[aria-describedby="files-folder-name-refusal"] ~ #files-folder-name-refusal[role=alert]),
+             "cannot name a folder"
+           )
+
+    view |> form("#files-folder-form", %{"name" => "up"}) |> render_change()
+    refute has_element?(view, "#files-folder-name-refusal")
+    refute render(view) =~ "cannot name a folder"
+    view |> element("#files-folder-form button", "Cancel") |> render_click()
+
+    # A rename.
+    view
+    |> element("#files-entries button[phx-value-path='data/a.txt']", "Rename")
+    |> render_click()
+
+    assert has_element?(
+             view,
+             ~s(#files-move label[for="files-move-name"]),
+             "Rename data/a.txt to"
+           )
+
+    view |> form("#files-move", %{"name" => "b.txt"}) |> render_submit()
+    assert has_element?(view, "#files-move-name ~ #files-move-name-refusal[role=alert]")
+    view |> form("#files-move", %{"name" => "c.txt"}) |> render_change()
+    refute has_element?(view, "#files-move-name-refusal")
+    # Submitted again, it is done and nothing refused stands.
+    view |> form("#files-move", %{"name" => "c.txt"}) |> render_submit()
+    refute has_element?(view, "#files-move-name-refusal")
+    refute has_element?(view, "#flash-error")
+    assert {:ok, "a"} = Arca.get(actor, ["data", "c.txt"])
+  end
+
+  test "every label is tied to its control, and the page starts no call that could leave a press busy" do
+    source = File.read!(Path.expand("../../../lib/prism_web/live/files_live.ex", __DIR__))
+
+    for [label] <- Regex.scan(~r/<label\b[^>]*>/s, source) do
+      assert label =~ ~r/\bfor=/, "a label tied to no control: #{label}"
+    end
+
+    # The upload's and the picker's own refusals describe their forms.
+    assert source =~ ~s(aria-describedby="files-upload-answer")
+    assert source =~ ~s(aria-describedby="send-copy-answer")
+    # Every press is answered in its own reply; none runs off the event.
+    refute source =~ ~r/start_async|assign_async|Task\./
+  end
+
   test "each open form has one Cancel, beside its solid button", %{conn: conn, ctx: ctx} do
     :ok = Arca.put(Sanctum.Context.actor(ctx), ["data", "a.txt"], "a")
     {view, _html} = mount_athanor(conn, "/files?p=data")

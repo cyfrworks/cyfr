@@ -179,7 +179,7 @@ defmodule PrismWeb.FilesLive do
   # ---- presses ------------------------------------------------------------
 
   # The page's presses.
-  @events ~w(accept ask_delete cancel_edit cancel_new_folder cancel_relocate cancel_upload clear_selection close close_picker create_folder decline delete edit move navigate new_folder open open_picker relocate remove save send_copy toggle_select upload validate withdraw)
+  @events ~w(accept ask_delete cancel_edit cancel_new_folder cancel_relocate cancel_upload changed clear_selection close close_picker create_folder decline delete edit move navigate new_folder open open_picker relocate remove save send_copy toggle_select upload validate withdraw)
 
   # A new press: what the last one answered in its place, and what it
   # marked as just made, are no longer news.
@@ -328,6 +328,10 @@ defmodule PrismWeb.FilesLive do
   defp event("move", _params, socket), do: {:noreply, socket}
 
   # ---- uploads --------------------------------------------------------------
+
+  # A field of a form changed: what the last press answered, a refusal
+  # under that field among it, is gone with the press (`pressed/1`).
+  defp event("changed", _params, socket), do: {:noreply, socket}
 
   defp event("validate", _params, socket),
     do: {:noreply, assign(socket, :upload_error, nil)}
@@ -874,15 +878,29 @@ defmodule PrismWeb.FilesLive do
   attr :answer, :any, required: true
   attr :at, :any, required: true
   attr :class, :string, default: nil
+  # A form whose refusal stands under its field (`refused_at/2`) draws only
+  # what was done here; one refused as a whole names the id its form is
+  # described by.
+  attr :field, :boolean, default: false
+  attr :id, :string, default: nil
 
   # What the last press answered here, if it was pressed here.
   defp answer_at(assigns) do
     ~H"""
-    <div :if={answered?(@answer, @at)} class={@class} data-answer-at>
+    <div
+      :if={answered?(@answer, @at) and not (@field and @answer.kind == :refused)}
+      id={@id}
+      class={@class}
+      data-answer-at
+    >
       <.row_answer answer={@answer} />
     </div>
     """
   end
+
+  # The refusal of the last press at `at`, for the field it is about.
+  defp refused_at(%{at: at, kind: :refused, lines: lines}, at), do: Enum.join(lines, " ")
+  defp refused_at(_answer, _at), do: nil
 
   @impl true
   def render(assigns) do
@@ -968,13 +986,21 @@ defmodule PrismWeb.FilesLive do
             :if={is_list(@picker) and @picker != []}
             id="send-copy-form"
             phx-submit="send_copy"
+            phx-change="changed"
+            aria-describedby="send-copy-answer"
             class="space-y-3"
           >
             <label
               :for={person <- @picker}
+              for={"send-copy-to-" <> person.user_id}
               class="flex items-center gap-2 text-read text-text-primary"
             >
-              <input type="radio" name="to" value={person.user_id} />
+              <input
+                type="radio"
+                id={"send-copy-to-" <> person.user_id}
+                name="to"
+                value={person.user_id}
+              />
               <span>{person.name}</span>
               <span
                 :if={is_binary(person.email) and person.email != person.name}
@@ -983,7 +1009,7 @@ defmodule PrismWeb.FilesLive do
                 {person.email}
               </span>
             </label>
-            <.answer_at answer={@answer} at={:picker} />
+            <.answer_at answer={@answer} at={:picker} id="send-copy-answer" />
             <div class="flex gap-2">
               <.button type="submit" size="sm">Send</.button>
               <.button type="button" variant="ghost" size="sm" phx-click="close_picker">
@@ -1003,28 +1029,34 @@ defmodule PrismWeb.FilesLive do
       </.part>
 
       <.card :if={@relocating}>
-        <form id="files-move" phx-submit="move" class="space-y-3">
-          <label :if={@relocating.mode == "rename"} class="block text-read text-text-secondary">
-            Rename <span class="font-mono">{@relocating.path}</span>
-            to
-            <input
-              type="text"
+        <form id="files-move" phx-submit="move" phx-change="changed" class="space-y-3">
+          <.form_field
+            :if={@relocating.mode == "rename"}
+            label={"Rename #{@relocating.path} to"}
+            for="files-move-name"
+            refusal={refused_at(@answer, :move)}
+          >
+            <.input
+              id="files-move-name"
               name="name"
               value={Path.basename(@relocating.path)}
-              class={["mt-1 block w-full", field_class()]}
+              class="font-mono"
             />
-          </label>
-          <label :if={@relocating.mode == "move"} class="block text-read text-text-secondary">
-            Move <span class="font-mono">{@relocating.path}</span>
-            into the folder
-            <input
-              type="text"
+          </.form_field>
+          <.form_field
+            :if={@relocating.mode == "move"}
+            label={"Move #{@relocating.path} into the folder"}
+            for="files-move-folder"
+            refusal={refused_at(@answer, :move)}
+          >
+            <.input
+              id="files-move-folder"
               name="folder"
               value={parent(@relocating.path)}
-              class={["mt-1 block w-full", field_class()]}
+              class="font-mono"
             />
-          </label>
-          <.answer_at answer={@answer} at={:move} />
+          </.form_field>
+          <.answer_at answer={@answer} at={:move} field />
           <div class="flex gap-2">
             <.button type="submit" size="sm">
               {if @relocating.mode == "rename", do: "Rename", else: "Move"}
@@ -1056,21 +1088,23 @@ defmodule PrismWeb.FilesLive do
               :if={@naming == :folder}
               id="files-folder-form"
               phx-submit="create_folder"
+              phx-change="changed"
               class="space-y-2"
             >
+              <.form_field
+                label="The new folder's name"
+                for="files-folder-name"
+                refusal={refused_at(@answer, :folder)}
+              >
+                <.input id="files-folder-name" name="name" class="font-mono" />
+              </.form_field>
               <div class="flex flex-wrap items-center gap-2">
-                <input
-                  type="text"
-                  name="name"
-                  aria-label="The new folder's name"
-                  class={["min-w-0 flex-1", field_class()]}
-                />
                 <.button type="submit" size="sm">Create</.button>
                 <.button type="button" variant="ghost" size="sm" phx-click="cancel_new_folder">
                   Cancel
                 </.button>
               </div>
-              <.answer_at answer={@answer} at={:folder} />
+              <.answer_at answer={@answer} at={:folder} field />
             </form>
           </div>
 
@@ -1220,6 +1254,7 @@ defmodule PrismWeb.FilesLive do
             id="files-upload"
             phx-submit="upload"
             phx-change="validate"
+            aria-describedby="files-upload-answer"
             class="mt-4 space-y-2 border-t border-border-default pt-4"
           >
             <p class="break-all text-label font-medium text-text-secondary">
@@ -1229,7 +1264,10 @@ defmodule PrismWeb.FilesLive do
                   the choice, so the page says what is chosen; Upload stands before
                   anything a choice adds, so it never moves under the pointer. --%>
             <div class="flex flex-wrap items-center gap-2">
-              <label class="inline-flex cursor-pointer items-center rounded-lg border border-border-default px-3 py-1.5 text-note font-medium text-text-primary hover:bg-surface-overlay has-[:focus-visible]:border-border-focus">
+              <label
+                for={@uploads.files.ref}
+                class="inline-flex cursor-pointer items-center rounded-lg border border-border-default px-3 py-1.5 text-note font-medium text-text-primary hover:bg-surface-overlay has-[:focus-visible]:border-border-focus"
+              >
                 Choose files <.live_file_input upload={@uploads.files} class="sr-only" />
               </label>
               <.button type="submit" size="sm" phx-disable-with="Uploading…">Upload</.button>
@@ -1254,7 +1292,7 @@ defmodule PrismWeb.FilesLive do
               </button>
             </div>
             <.upload_refusal upload={@uploads.files} />
-            <.answer_at answer={@answer} at={:upload} />
+            <.answer_at answer={@answer} at={:upload} id="files-upload-answer" />
           </form>
         </.card>
 
@@ -1289,14 +1327,29 @@ defmodule PrismWeb.FilesLive do
               </div>
             </div>
 
-            <.answer_at answer={@answer} at={:open} />
+            <.answer_at answer={@answer} at={:open} field={@editing} />
 
-            <form :if={@editing} id="files-editor" phx-submit="save" class="space-y-2">
-              <textarea
-                name="content"
-                rows="24"
-                class={["w-full", field_class()]}
-              >{@open.content}</textarea>
+            <form
+              :if={@editing}
+              id="files-editor"
+              phx-submit="save"
+              phx-change="changed"
+              class="space-y-2"
+            >
+              <.form_field
+                label={"The text of #{Path.basename(@open.path)}"}
+                for="files-editor-content"
+                refusal={refused_at(@answer, :open)}
+              >
+                <textarea
+                  id="files-editor-content"
+                  name="content"
+                  rows="24"
+                  phx-debounce="400"
+                  aria-describedby="files-editor-content-refusal"
+                  class={["w-full", field_class()]}
+                >{@open.content}</textarea>
+              </.form_field>
               <div class="flex gap-2">
                 <.button type="submit" size="sm" phx-disable-with="Saving…">Save</.button>
                 <.button type="button" variant="ghost" size="sm" phx-click="cancel_edit">
@@ -1367,16 +1420,23 @@ defmodule PrismWeb.FilesLive do
                 <form
                   id={"accept-#{offer.offer_id}"}
                   phx-submit="accept"
-                  class="flex flex-1 flex-wrap items-center gap-2"
+                  phx-change="changed"
+                  class="flex flex-1 flex-wrap items-end gap-2"
                 >
                   <input type="hidden" name="offer_id" value={offer.offer_id} />
-                  <input
-                    type="text"
-                    name="folder"
-                    value={offer.folder}
-                    aria-label="The folder under data/ to accept into"
-                    class={["min-w-0 flex-1", field_class()]}
-                  />
+                  <.form_field
+                    label="The folder under data/ to accept into"
+                    for={"accept-folder-#{offer.offer_id}"}
+                    refusal={refused_at(@answer, {:offer, offer.offer_id})}
+                    class="min-w-0 flex-1"
+                  >
+                    <.input
+                      id={"accept-folder-#{offer.offer_id}"}
+                      name="folder"
+                      value={offer.folder}
+                      class="font-mono"
+                    />
+                  </.form_field>
                   <.button type="submit" size="sm" phx-disable-with="Accepting…">Accept</.button>
                 </form>
                 <.button
@@ -1388,7 +1448,7 @@ defmodule PrismWeb.FilesLive do
                   Decline
                 </.button>
               </div>
-              <.answer_at answer={@answer} at={{:offer, offer.offer_id}} />
+              <.answer_at answer={@answer} at={{:offer, offer.offer_id}} field />
             </div>
 
             <div
