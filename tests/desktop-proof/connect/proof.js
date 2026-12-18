@@ -382,14 +382,14 @@ async function connectPhase() {
   await waitFor(() => js(w.webContents, `!!document.querySelector('#api-key-form input[name="name"]')`), "the key's form")
   await js(w.webContents, `(() => { const i = document.querySelector('#api-key-form input[name="name"]'); i.value = "desktop-proof";
     i.dispatchEvent(new Event("input", {bubbles: true})); document.querySelector('#api-key-form button[type="submit"]').click() })()`)
-  // A card's buttons take no press until a moment after it is drawn
-  // (system_layer/state.js): a script's click waits until it is pressable.
-  await waitFor(() => js(w.webContents, `!!document.querySelector('[data-test="confirm-device"]:not([aria-disabled="true"])')`), "Confirm on this device")
-  await js(w.webContents, `document.querySelector('[data-test="confirm-device"]').click()`)
+  // The device confirms itself: the asking page draws no card, and the
+  // device's own window opens with the change as CYFR stored it.
   const confirm = await waitFor(() => appWindows().find((x) => childOfFrame(x) && x.webContents.getURL().startsWith(LOOPBACK + "/confirm")),
     "the device's confirmation window")
   const confirmForm = () => js(confirm.webContents, `!!document.querySelector('form[action="/confirm/decide"]')`)
   await waitFor(confirmForm, "the confirmation page")
+  const card = await js(w.webContents, `!!document.querySelector('#system-layer [data-test="confirmation"]')`)
+  const asked = await js(confirm.webContents, `document.querySelector("h1")?.textContent.trim() || null`)
   // A wrong passphrase first: refused, the same confirmation asked again,
   // and no key shown in Prism.
   const loads = () => history.length
@@ -400,9 +400,9 @@ async function connectPhase() {
   const keyAfterWrong = (await text(w.webContents)).includes("It will not be shown again")
   await submit(confirm.webContents, "/confirm/decide", {secret: passphrase}, 'button[value="confirm"]')
   const shownKey = await waitFor(async () => (await text(w.webContents)).includes("It will not be shown again"), "the key shown")
-  row("confirm", !!wrong && !keyAfterWrong && shownKey,
-    "a key asked for in Prism waits on this device's own window: a wrong passphrase is refused and asked again, the right one confirms it",
-    {wrong, keyAfterWrong, child: confirm.isDestroyed() ? "closed" : bare(confirm.webContents.getURL())})
+  row("confirm", !card && asked === "Make the API key desktop-proof?" && !!wrong && !keyAfterWrong && shownKey,
+    "a key asked for in Prism opens this device's own window at once, no card drawn: a wrong passphrase is refused and asked again, the right one confirms it",
+    {card, asked, wrong, keyAfterWrong, child: confirm.isDestroyed() ? "closed" : bare(confirm.webContents.getURL())})
 
   // lock: the device's Lock, on Settings' first screen, locks the app: its
   // session ends through the device's channel, with no sign-out of the app's,

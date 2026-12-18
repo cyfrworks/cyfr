@@ -16,7 +16,7 @@ import {removal, run as devicesRun} from "../../account/pages/devices.js"
 import {Creation, run as createdRun} from "../../account/pages/new.js"
 import {Recovery, run as recoveryRun} from "../../account/pages/recover.js"
 import {describe as describeRequest, offer, readSigned, run as run_sign, sign} from "../../account/pages/sign.js"
-import {digest, fragment, parseFragment} from "../../account/sign_in.js"
+import {digest, fragment, named, parseFragment} from "../../account/sign_in.js"
 import {words} from "../../account/view.js"
 
 const read = (name) => JSON.parse(readFileSync(new URL(`../../../../../tests/fixtures/${name}`, import.meta.url), "utf8"))
@@ -288,6 +288,24 @@ describe("/account/sign", () => {
 
   test("refuses a fragment past the bound before reading it", () => {
     assert.throws(() => readSigned("A".repeat(signIn.max_fragment_bytes + 1), now), {reason: "too_large"})
+  })
+
+  // tests/fixtures/confirm_words.json: the change a confirm request names,
+  // once its record is found to be the one it signs; a request carrying
+  // none says what every version says; a record that is not is refused,
+  // and nothing is signed.
+  test("names the change a confirmation signs, only once its record is the one it signs", async () => {
+    const words = JSON.parse(readFileSync(new URL("../../../../../tests/fixtures/confirm_words.json", import.meta.url), "utf8"))
+    for (const c of words.cases) {
+      const read = readSigned(fragment(c.request), c.request.expires_at - 1)
+      if (c.refused) {
+        await assert.rejects(named(read), (error) => assert.deepEqual(error.toJSON(), {reason: c.refused, field: c.field}) ?? true, c.name)
+        const passkey = cannedPasskey(signIn.answers.passkey_confirm, () => assert.fail(`${c.name}: a passkey was asked`))
+        await assert.rejects(sign(read, {passkeys: passkey}), {reason: c.refused}, c.name)
+        continue
+      }
+      assert.equal((await named(read)) ?? describeRequest(read), c.says, c.name)
+    }
   })
 
   test("says what is signed, naming no account", () => {

@@ -2147,15 +2147,15 @@ defmodule Opus.ProgramsTest do
                "resource" => "coder",
                "details" => %{
                  "command" => "npx -y coder",
-                 "talk" => "terminal",
-                 "folder" => "new",
+                 "folder" => "a folder of its own on this CYFR, made now",
                  "hosts" => ["api.coder.test"],
-                 "home_max_bytes" => "no bound beyond the folders' volume",
+                 "home_max_bytes" => "no limit of its own",
                  "environment" => ["NODE_ENV (a literal, not shown)", "TOKEN=vault:personal"]
                }
              } = preview(person, id)
 
       refute preview(person, id) |> Jason.encode!() =~ "production"
+      refute Map.has_key?(preview(person, id), "known")
 
       Sanctum.TestContext.prove!(person, id)
       confirmed = %{person | confirmation_id: id}
@@ -2164,6 +2164,40 @@ defmodule Opus.ProgramsTest do
 
       # It was asked once, and is spent.
       assert [_one] = confirmations(person, "programs.create")
+    end
+
+    # The one-step rule's first half, decided where the change is: an add
+    # is a change CYFR ships only when its arguments are exactly the brain
+    # CYFR installs under that name, asked for on its own screen. A byte
+    # otherwise, an argument more, or Aqua's turn asking, is shown as every
+    # change is.
+    test "an add of a brain exactly as CYFR ships it, on its screen, is known; any other is not",
+         %{admin: admin} do
+      {person, _user} = Sanctum.TestContext.person!(admin)
+      person = %{person | via: :screen}
+      shipped = Opus.Programs.Definition.brain_config("claude-code")
+
+      known? = fn ctx, args ->
+        assert {:error, {:confirmation_required, %{id: id}}} =
+                 Operations.handle("programs", ctx, Map.put(args, "action", "create"))
+
+        Map.get(preview(ctx, id), "known", false)
+      end
+
+      assert known?.(person, %{"name" => "claude-code", "config" => shipped})
+
+      refute known?.(person, %{
+               "name" => "claude-code",
+               "config" => %{shipped | "command" => shipped["command"] <> " "}
+             })
+
+      refute known?.(person, %{
+               "name" => "claude-code",
+               "config" => Map.put(shipped, "hosts", ["api.anthropic.com"])
+             })
+
+      refute known?.(person, %{"name" => "my-claude", "config" => shipped})
+      refute known?.(%{person | via: :assistant}, %{"name" => "claude-code", "config" => shipped})
     end
 
     test "a confirmation shown for TOKEN=vault:personal refuses a definition carrying " <>
@@ -2459,7 +2493,7 @@ defmodule Opus.ProgramsTest do
 
     # Removing a program ends its sessions and retires its folder: the
     # confirmation says so before it is given.
-    test "a removal asks, naming the folder it removes",
+    test "a removal asks, saying its folder goes, bound to the row it removes",
          %{ctx: ctx, admin: admin, row: row} do
       ctx = %{ctx | origin: :interactive}
       {person, _user} = Sanctum.TestContext.person!(%{admin | origin: :interactive})
@@ -2472,10 +2506,24 @@ defmodule Opus.ProgramsTest do
       assert %{
                "operation" => "programs.delete",
                "resource" => "claude",
-               "details" => %{"folder" => folder}
+               "details" => %{"folder" => folder, "consequences" => goes}
              } = preview(person, id)
 
-      assert folder == row.id
+      # The person reads where it keeps its files and that the folder goes
+      # with it; the record binds the very row, never shown as an id.
+      assert folder == "its own folder on this CYFR"
+      assert goes =~ "its folder with everything kept there"
+      refute preview(person, id) |> Jason.encode!() =~ row.id
+
+      {:ok, record} =
+        Arca.PendingConfirmations.get(Sanctum.Context.actor(person), Prima.Confirmation.ref(id))
+
+      {:ok, %{arguments: arguments}} =
+        Operations.definition_change("programs.delete", "claude", row)
+
+      {:ok, bound} = Sanctum.Consent.Authz.args_digest(person.instance, arguments)
+      assert record.args_digest == bound
+      assert arguments["row"] == row.id
 
       Sanctum.TestContext.prove!(person, id)
       assert {:ok, %{deleted: "claude"}} = delete.(%{person | confirmation_id: id})

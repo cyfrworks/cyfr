@@ -220,14 +220,23 @@ defmodule PrismWeb.SystemLayer do
   (`PrismWeb.Ops.call_tool/4`'s `confirmation_id:`). The prompt names the
   record by its public ref (`Prima.Confirmation.ref/1`), reads the
   record's preview through `confirmation.pending`, and shows it before
-  any proof, with the client that asked as the record names it and the
-  ref itself, as the command line that asked prints them. It offers a
-  passkey of the person's account where the record's `methods` offer
-  one: this CYFR mints the record's `confirm` request
+  any proof, with the client that asked as the record names it. It
+  offers a passkey of the person's account where the record's `methods`
+  offer one: this CYFR mints the record's `confirm` request
   (`confirmation.request`), and the browser opens the account pages with it in a new tab (`system_layer:hop`), so
   this page stays with its waiting change; the answer returns to the
   sign-in page in that tab, which confirms the record. Its left button
   cancels it (`confirmation.cancel`).
+
+  Where the proof is given elsewhere than the card, a page's own request
+  draws none: its card is put away as it is drawn. On the CYFR app or a
+  box's screen the device's own window opens at once
+  (`system_layer:confirm_here`), asking its one step where the record
+  says this press asked for a change CYFR ships (`one_step`); in a
+  browser, that one step opens the passkey's tab during the press. A tab
+  or a window that did not open brings the card back (`"not_opened"`), and
+  a press again on what asked, while the record waits, opens its surface
+  again: the card, or the device's own window.
 
   The layer listens on `prompt.changes` while it is mounted on a
   connected page with a person behind it, unless it was mounted with
@@ -254,7 +263,17 @@ defmodule PrismWeb.SystemLayer do
   `call/5`. A repeat answered `confirmation_required` with the same secret
   is still waiting; a repeat refused cancels its record, and the prompt
   shows the refusal; a `voided`, `expired` or `cancelled` fact for the
-  ref ends the wait and says so.
+  ref ends the wait and says so. The layer's own changes repeat the
+  same way, and a refused repeat of one cancels its record too.
+
+  Every process that holds a change's secret, a page or its layer, is
+  registered under the record's ref while it lives
+  (`PrismWeb.SystemLayer.Askers`, a `Registry` of duplicate keys started
+  with the web tier). A page that hears a record a page asked for
+  (a session's, through the screen) confirmed, or finds one confirmed as
+  it opens, with nobody registered for it, cancels it and says that the
+  page that asked was closed, so nothing was changed: the secret went
+  with that page, and nothing else could repeat it.
 
   ## A question
 
@@ -614,8 +633,24 @@ defmodule PrismWeb.SystemLayer do
     )
 
     held = %{id: id, ref: ref, tag: tag, repeat: repeat, form: form, layer: layer}
+    asking(ref)
     Phoenix.Component.assign(socket, @asks, Map.put(asks(socket), prompt_id, held))
   end
+
+  # The changes this server's pages and their layers asked for, while the
+  # process that asked lives: each registered under its record's ref by
+  # the process that holds its secret, and gone with it
+  # (`Registry`, duplicate keys, started with the web tier). A page that
+  # hears a record confirmed and finds nobody here who asked for it knows
+  # the change cannot be made (`left_confirmed/2`).
+  @askers PrismWeb.SystemLayer.Askers
+
+  defp asking(ref) do
+    {:ok, _owner} = Registry.register(@askers, ref, nil)
+    :ok
+  end
+
+  defp let_go(ref), do: Registry.unregister(@askers, ref)
 
   # A repeat's answer, told to the layer: the same secret is still waiting;
   # another one means the record no longer answers this change, which is
@@ -663,9 +698,12 @@ defmodule PrismWeb.SystemLayer do
          outcome,
          unwithdrawn \\ fn _ -> {:refused, :withdraw_failed} end
        ) do
+    # Cancelled while this page still stands registered as its asker, so
+    # no other page takes the record as left before it ends (`left?/1`).
+    cancelled = Ops.call_tool(socket, "confirmation.cancel", %{"ref" => held.ref})
     socket_after = drop_ask(socket, Prompt.confirmation_id(held.ref))
 
-    case Ops.call_tool(socket, "confirmation.cancel", %{"ref" => held.ref}) do
+    case cancelled do
       {:ok, _} ->
         outcome(held, outcome)
         {:released, socket_after}
@@ -687,8 +725,14 @@ defmodule PrismWeb.SystemLayer do
   defp outcome(%{ref: ref, layer: layer}, outcome),
     do: send_update(__MODULE__, id: layer, outcome: {ref, outcome})
 
-  defp drop_ask(socket, prompt_id),
-    do: Phoenix.Component.assign(socket, @asks, Map.delete(asks(socket), prompt_id))
+  defp drop_ask(socket, prompt_id) do
+    case Map.get(asks(socket), prompt_id) do
+      %{ref: ref} -> let_go(ref)
+      nil -> :ok
+    end
+
+    Phoenix.Component.assign(socket, @asks, Map.delete(asks(socket), prompt_id))
+  end
 
   # ---------------------------------------------------------------------------
   # Mount and updates
@@ -885,8 +929,8 @@ defmodule PrismWeb.SystemLayer do
   # opened fact would show it: those the layer holds no panel for yet, and
   # none in a layer that hears only its own. A record already confirmed
   # asks nothing more of the person, so a page that mounts after the proof
-  # opens no prompt for it, though its asker may never come back to
-  # complete it.
+  # opens no prompt for it, unless a page of this session asked for it and
+  # was left (`left_confirmed/2`).
   defp refresh(%{assigns: %{listen: :own}} = socket), do: socket
 
   #
@@ -899,10 +943,16 @@ defmodule PrismWeb.SystemLayer do
         {:ok, entries} ->
           socket =
             Enum.reduce(entries, socket, fn entry, socket ->
-              if Map.has_key?(socket.assigns.panels, entry.ref) or not shows_others?(socket) or
-                   Map.get(entry, :state) == "confirmed",
-                 do: socket,
-                 else: open_entry(socket, entry)
+              cond do
+                Map.has_key?(socket.assigns.panels, entry.ref) or not shows_others?(socket) ->
+                  socket
+
+                Map.get(entry, :state) == "confirmed" ->
+                  left_confirmed(socket, entry)
+
+                true ->
+                  open_entry(socket, entry)
+              end
             end)
 
           {socket, MapSet.new(entries, & &1.ref)}
@@ -1167,7 +1217,14 @@ defmodule PrismWeb.SystemLayer do
     end
   end
 
-  defp fact(socket, ref, %{own: false}, :confirmed), do: set_status(socket, ref, :confirmed)
+  defp fact(socket, ref, %{own: false} = panel, :confirmed) do
+    if left?(panel.entry),
+      do: follow_left(socket, ref, panel),
+      else: set_status(socket, ref, :confirmed)
+  end
+
+  # A record a page left behind ended: the card keeps what became of it.
+  defp fact(socket, _ref, %{origin: :left}, _kind), do: socket
 
   # A page's held ask its release already settled: the prompt keeps the
   # outcome the release told it when the record's own `cancelled` fact
@@ -1211,6 +1268,59 @@ defmodule PrismWeb.SystemLayer do
 
   defp fact(socket, _ref, _panel, _kind), do: socket
 
+  # A confirmed record a page asked for and nobody who asked for it lives
+  # to repeat (`left?/1`), found as the layer opens: drawn only once its
+  # cancel landed, saying so (`follow_left/3`). A cancel refused (its
+  # asker made the change between the list and the look) draws nothing:
+  # the record ended, and its card would say what is not so.
+  defp left_confirmed(socket, %{ref: ref} = entry) do
+    if left?(entry) and cancelled_left?(socket, ref) do
+      socket = open_entry(socket, entry)
+
+      case Map.get(socket.assigns.panels, ref) do
+        nil -> socket
+        panel -> said_left(socket, ref, panel)
+      end
+    else
+      socket
+    end
+  end
+
+  # Whether a confirmed record was asked for by a page, a person's session
+  # through Prism's screen (its stored asker), and no process that asked
+  # for it lives (`asking/1`): its secret went with its page, and nothing
+  # will repeat it. An API key's, a paired device's or a frame's record
+  # is another kind of asker's; the door (`via`) tells a page's record from
+  # one Aqua's turn asked on the same session, which nobody repeats and a
+  # page must not take for its own.
+  defp left?(%{ref: ref, asker: %{"kind" => "session", "via" => "screen"}}),
+    do: Registry.lookup(@askers, ref) == []
+
+  defp left?(_entry), do: false
+
+  # A confirmation given after the page that asked was gone cannot finish:
+  # the secret, and what the change needed or makes to be shown once,
+  # lived in that page. So its record is cancelled, never left confirmed
+  # for nobody, and the card, this layer's from now on, says so; only when
+  # the cancel landed, since one refused means the record already ended
+  # (its asker made the change and let go before this page looked), and
+  # the card is then left to that record's own next fact.
+  defp follow_left(socket, ref, panel) do
+    if cancelled_left?(socket, ref),
+      do: said_left(socket, ref, panel),
+      else: set_status(socket, ref, :confirmed)
+  end
+
+  defp cancelled_left?(socket, ref),
+    do:
+      match?(
+        {:ok, _},
+        Ops.call_tool(socket.assigns.context, "confirmation.cancel", %{"ref" => ref})
+      )
+
+  defp said_left(socket, ref, panel),
+    do: put_panel(socket, ref, %{panel | own: true, origin: :left, status: {:ended, :left}})
+
   # A page's own request: its prompt, marked as this client's, or the
   # prompt the stream opened for it first, marked now. A proof can land
   # before the ask does: the stream's `confirmed` fact then met no panel,
@@ -1242,6 +1352,7 @@ defmodule PrismWeb.SystemLayer do
             |> mark_form(ask.form, prompt.id)
             |> place(prompt)
             |> approve_landed(ref, Map.get(entry, :state) == "confirmed")
+            |> confirm_elsewhere(ref, entry, prompt.id)
 
           {:error, :invalid_prompt} ->
             report(Prompt.confirmation_id(ref), {:refused, :invalid_prompt})
@@ -1256,8 +1367,67 @@ defmodule PrismWeb.SystemLayer do
         |> mark_form(ask.form, panel.prompt_id)
         |> mark_own(panel.prompt_id)
         |> approve_landed(ref, landed)
+        |> confirm_elsewhere(ref, panel.entry, panel.prompt_id)
     end
   end
+
+  # A page's own request where the proof is given elsewhere than its card,
+  # which is then put away and drawn by nothing: on the CYFR app or a box's
+  # screen, the device's own window, opened now (or for a change CYFR ships
+  # that this press asked for, its proof's system prompt alone, the window
+  # showing only where the device has none: `one_step`); in a browser, for
+  # that one step alone, the passkey's page in a tab opened during the
+  # press, the card coming back where the browser refused the tab
+  # (`"not_opened"`). A record already confirmed asks nothing more.
+  defp confirm_elsewhere(socket, ref, entry, prompt_id) do
+    one_step = Map.get(entry, :one_step) == true
+
+    cond do
+      Map.get(entry, :state) == "confirmed" ->
+        socket
+
+      PrismWeb.DeviceUnlockController.shell?(socket.assigns[:context]) ->
+        confirm_here(socket, ref, entry, prompt_id)
+
+      one_step and "passkey" in (Map.get(entry, :methods) || []) ->
+        socket = hop(socket, ref)
+
+        # A hop that minted no page leaves the card, which says why.
+        if match?(%{tab: true}, socket.assigns.panels[ref]),
+          do: keep_away(socket, prompt_id),
+          else: socket
+
+      true ->
+        socket
+    end
+  end
+
+  # The device's own window opened for the record `ref`, its card put
+  # away; a window the device refused to open brings the card back
+  # (`"not_opened"`).
+  defp confirm_here(socket, ref, entry, prompt_id) do
+    one_step = Map.get(entry || %{}, :one_step) == true
+    url = PrismWeb.DeviceUnlockController.confirm_url(ref, one_step: one_step)
+
+    socket
+    |> push_layer("system_layer:confirm_here", %{url: url, ref: ref})
+    |> keep_away(prompt_id)
+  end
+
+  # The card `prompt_id` put away where it stands, shown or in line.
+  defp keep_away(%{assigns: %{current: %{id: id} = prompt}} = socket, id),
+    do: put_away(socket, prompt)
+
+  defp keep_away(socket, prompt_id),
+    do:
+      assign(
+        socket,
+        :queue,
+        Enum.map(socket.assigns.queue, fn
+          %{id: ^prompt_id} = prompt -> Map.put(prompt, :away, true)
+          prompt -> prompt
+        end)
+      )
 
   # A proof that landed before its ask: approved, and reported to the page
   # (or its form sent again) as the `confirmed` fact does.
@@ -1293,10 +1463,15 @@ defmodule PrismWeb.SystemLayer do
         socket |> clear_forms(panel) |> drop_panel(ref) |> close_prompt(panel.prompt_id)
 
       # The page asked again for a change whose record still waits: the
-      # person pressed what asked for it, so its card is drawn again, put
-      # away or not.
+      # person pressed what asked for it, so its surface opens again: the
+      # card, put away or not, or on a device that confirms itself its own
+      # window (`confirm_elsewhere/4`).
       panel when outcome == :waiting ->
-        socket |> set_status(ref, outcome) |> to_front(panel.prompt_id)
+        socket = set_status(socket, ref, outcome)
+
+        if PrismWeb.DeviceUnlockController.shell?(socket.assigns[:context]),
+          do: confirm_here(socket, ref, panel.entry, panel.prompt_id),
+          else: to_front(socket, panel.prompt_id)
 
       _panel ->
         set_status(socket, ref, outcome)
@@ -1806,6 +1981,26 @@ defmodule PrismWeb.SystemLayer do
 
   # A passkey of the person's account confirms at the account pages, in a
   # new tab, with the record's request this CYFR mints.
+  # The browser refused the tab a one-step proof opened during the press,
+  # or the device the window it confirms in (`confirm_elsewhere/4`): the
+  # card comes back, its one button the proof.
+  def handle_event("not_opened", %{"ref" => ref}, socket) when is_binary(ref) do
+    case Map.get(socket.assigns.panels, ref) do
+      %{prompt_id: prompt_id} = panel ->
+        # A tab is what a passkey's hop marked (`mark_tab/2`); anything
+        # else this page opened is the device's own window.
+        unopened = if panel.tab, do: :tab, else: :window
+
+        socket =
+          put_panel(socket, ref, panel |> Map.put(:tab, false) |> Map.put(:unopened, unopened))
+
+        {:noreply, to_front(socket, prompt_id)}
+
+      nil ->
+        {:noreply, socket}
+    end
+  end
+
   def handle_event("prove_passkey", %{"ref" => ref}, socket) do
     CyfrWeb.ContextGuard.guard(socket, fn socket ->
       case open_panel(socket, ref) do
@@ -2029,6 +2224,9 @@ defmodule PrismWeb.SystemLayer do
         {:asked, set_status(socket, held.ref, :waiting)}
 
       {:error, {:confirmation_required, %{id: id}}} when is_binary(id) ->
+        # The record held no longer answers this change: it ends, as a
+        # page's does (`settle_held/3`), and the change is asked anew.
+        if held, do: cancel_held(socket, held)
         socket = drop_prompt_asks(socket, prompt.id, cancel: true)
         ref = Prima.Confirmation.ref(id)
 
@@ -2037,6 +2235,8 @@ defmodule PrismWeb.SystemLayer do
             {:ok, entry} -> entry
             _unread -> nil
           end
+
+        asking(ref)
 
         socket =
           socket
@@ -2064,9 +2264,20 @@ defmodule PrismWeb.SystemLayer do
 
         {:asked, socket}
 
+      # A repeat the operation refused ends its record, so a proof it
+      # did not spend never stays behind confirmed for nobody.
+      {:error, reason} = result when is_map(held) and not is_uncertain(reason) ->
+        cancel_held(socket, held)
+        {:done, result, drop_prompt_asks(socket, prompt.id)}
+
       result ->
         {:done, result, drop_prompt_asks(socket, prompt.id)}
     end
+  end
+
+  defp cancel_held(socket, %{ref: ref}) do
+    _cancelled = Ops.call_tool(socket.assigns.context, "confirmation.cancel", %{"ref" => ref})
+    :ok
   end
 
   # Whether a share the sheet of `prompt_id` sent waits for its proof: the
@@ -2150,7 +2361,10 @@ defmodule PrismWeb.SystemLayer do
 
   # Let go of every secret and panel `prompt_id` holds, reading nothing.
   defp forget(socket, prompt_id) do
-    held = Map.reject(socket.assigns.held, fn {_ref, held} -> held.prompt_id == prompt_id end)
+    {gone, held} =
+      Map.split_with(socket.assigns.held, fn {_ref, held} -> held.prompt_id == prompt_id end)
+
+    Enum.each(Map.keys(gone), &let_go/1)
 
     panels =
       Map.reject(socket.assigns.panels, fn {_ref, panel} -> panel.prompt_id == prompt_id end)
@@ -2345,7 +2559,7 @@ defmodule PrismWeb.SystemLayer do
 
   defp reports?(socket, %{kind: :confirmation} = prompt) do
     case panel_of(socket.assigns.panels, prompt) do
-      {_ref, %{origin: :stream}} -> false
+      {_ref, %{origin: origin}} when origin in [:stream, :left] -> false
       _own -> true
     end
   end
@@ -2364,7 +2578,7 @@ defmodule PrismWeb.SystemLayer do
         socket
         |> assign(:error, nil)
         |> mark_tab(ref)
-        |> push_layer("system_layer:hop", %{url: url})
+        |> push_layer("system_layer:hop", %{url: url, ref: ref})
 
       {:ok, _no_page} ->
         socket
@@ -2501,6 +2715,7 @@ defmodule PrismWeb.SystemLayer do
   # waiting, and reported once, since the secret is let go here once.
   defp confirmation_ended(socket, ref, kind) do
     {held, kept} = Map.pop(socket.assigns.held, ref)
+    let_go(ref)
     socket = assign(socket, :held, kept)
 
     with %{repeat: :request, prompt_id: prompt_id, instance: instance} <- held,
@@ -2752,6 +2967,7 @@ defmodule PrismWeb.SystemLayer do
     case Prompt.confirmation(entry, true) do
       {:ok, prompt} ->
         held = %{id: secret, ref: ref, prompt_id: prompt.id, repeat: repeat}
+        asking(ref)
 
         socket
         |> assign(
@@ -3328,7 +3544,6 @@ defmodule PrismWeb.SystemLayer do
   attr :words, :map, default: nil
   attr :asker, :map, default: nil
   attr :asked_by, :string, default: nil
-  attr :reference, :string, default: nil
   attr :id, :string, required: true
   attr :test, :string, required: true
   attr :open, :list, default: @open_details
@@ -3372,10 +3587,6 @@ defmodule PrismWeb.SystemLayer do
         <dt :if={@asked_by} class="text-gray-400">Asked by</dt>
         <dd :if={@asked_by} class="[overflow-wrap:anywhere]" data-test="confirmation-asker">
           {@asked_by}
-        </dd>
-        <dt :if={@reference} class="text-gray-400">Reference</dt>
-        <dd :if={@reference} class="font-mono [overflow-wrap:anywhere]" data-test="confirmation-ref">
-          {@reference}
         </dd>
         <%= for {_name, label, value} <- @open do %>
           <dt class="text-gray-400">{label}</dt>
@@ -3487,7 +3698,6 @@ defmodule PrismWeb.SystemLayer do
         preview={@preview}
         words={@words}
         asked_by={if @kind == :confirmation, do: asked_by(@panel.entry[:asker])}
-        reference={if @kind == :confirmation, do: @panel.ref}
         id={"#{@id}-#{@panel.ref}"}
         test="confirmation-preview"
       />
@@ -3818,6 +4028,14 @@ defmodule PrismWeb.SystemLayer do
   defp status(%{status: status, tab: true}) when status in [:pending, :waiting],
     do: "Waiting for your passkey: its step opened in a new tab."
 
+  # The surface the proof was to open in did not open (`"not_opened"`).
+  defp status(%{status: status, unopened: :window}) when status in [:pending, :waiting],
+    do:
+      "This device's confirmation window could not be opened. Confirm on this device opens it again."
+
+  defp status(%{status: status, unopened: :tab}) when status in [:pending, :waiting],
+    do: "The browser did not open the passkey's page. Confirm with a passkey opens it again."
+
   defp status(%{status: :pending}), do: "Waiting for a proof."
   defp status(%{status: :confirmed}), do: "Confirmed. The client that asked completes the change."
 
@@ -3825,6 +4043,11 @@ defmodule PrismWeb.SystemLayer do
     do: "Waiting for your confirmation, here or on another of your devices."
 
   defp status(%{status: :approved}), do: "Approved. Completing the change."
+
+  defp status(%{status: {:ended, :left}} = panel),
+    do:
+      "Confirmed, but the page that asked to #{asked_to(panel.entry)} was closed, " <>
+        "so nothing was changed. Ask for it again."
 
   defp status(%{status: {:refused, :asked_again}}),
     do: "The request changed, so it was asked for again. Nothing was changed."
@@ -3853,6 +4076,21 @@ defmodule PrismWeb.SystemLayer do
     do: "This request was withdrawn. Nothing was changed."
 
   defp status(%{status: {:ended, :expired}}), do: "This request expired. Nothing was changed."
+
+  # The change a record names, as the words its operation declares say it
+  # ("add the credential Company AI"), from the stored record CYFR read.
+  defp asked_to(%{words: %{title: title}, preview: preview}) when is_binary(title) do
+    named =
+      case preview do
+        %{"resource" => resource} when is_binary(resource) -> title <> " " <> resource
+        _none -> title
+      end
+
+    {first, rest} = String.split_at(named, 1)
+    String.downcase(first) <> rest
+  end
+
+  defp asked_to(_entry), do: "make this change"
 
   # A sentence ended, so another can follow it.
   defp full_stop(sentence) do

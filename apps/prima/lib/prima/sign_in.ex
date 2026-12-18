@@ -15,7 +15,12 @@ defmodule Prima.SignIn do
 
     * `sign_in` — nothing more.
     * `confirm` — `subject`, the pending confirmation's digest
-      (`Prima.Confirmation.digest/1`).
+      (`Prima.Confirmation.digest/1`); and, both optional, `record`, that
+      confirmation's whole record (`Prima.Confirmation`), whose digest
+      must be `subject`, and
+      `title`, the words its operation declares for it ("Add the
+      program"), from which the page names the change once it found the
+      record is the one it signs (`tests/fixtures/confirm_words.json`).
     * `registry` — `registry_request`, the `Prima.RegistryRequest` the
       person is asked to sign, without `signer` and `sig`: whoever signs
       chooses the signer, as in the log, so the account pages set it to the
@@ -84,6 +89,8 @@ defmodule Prima.SignIn do
   @required ~w(protocol purpose audience challenge expires_at return)
   @purposes %{"sign_in" => :sign_in, "confirm" => :confirm, "registry" => :registry}
   @by_purpose %{sign_in: [], confirm: ["subject"], registry: ["registry_request"]}
+  @optional %{sign_in: [], confirm: ["record", "title"], registry: []}
+  @max_title 255
 
   @type purpose :: :sign_in | :confirm | :registry
 
@@ -94,6 +101,8 @@ defmodule Prima.SignIn do
           expires_at: non_neg_integer(),
           return: String.t(),
           subject: String.t() | nil,
+          record: map() | nil,
+          title: String.t() | nil,
           registry_request: RegistryRequest.t() | nil
         }
 
@@ -111,7 +120,17 @@ defmodule Prima.SignIn do
           | WebAuthn.reason()
 
   @enforce_keys [:purpose, :audience, :challenge, :expires_at, :return]
-  defstruct [:purpose, :audience, :challenge, :expires_at, :return, :subject, :registry_request]
+  defstruct [
+    :purpose,
+    :audience,
+    :challenge,
+    :expires_at,
+    :return,
+    :subject,
+    :record,
+    :title,
+    :registry_request
+  ]
 
   @doc "The protocol string a request carries."
   @spec protocol() :: String.t()
@@ -149,6 +168,8 @@ defmodule Prima.SignIn do
       "expires_at" => attrs[:expires_at],
       "return" => attrs[:return],
       "subject" => attrs[:subject],
+      "record" => attrs[:record],
+      "title" => attrs[:title],
       "registry_request" =>
         attrs[:registry_request] && RegistryRequest.encode(attrs[:registry_request])
     }
@@ -161,12 +182,19 @@ defmodule Prima.SignIn do
   def decode(map) when is_map(map) and not is_struct(map) do
     with :ok <- Encoding.protocol(map, @protocol),
          {:ok, purpose} <- purpose(map),
-         :ok <- Encoding.fields(map, @required ++ Map.fetch!(@by_purpose, purpose), []),
+         :ok <-
+           Encoding.fields(
+             map,
+             @required ++ Map.fetch!(@by_purpose, purpose),
+             Map.fetch!(@optional, purpose)
+           ),
          {:ok, audience} <- Encoding.check(map, "audience", &Encoding.home?/1),
          {:ok, challenge} <- Encoding.binary(map, "challenge", @challenge_bytes),
          {:ok, expires_at} <- Encoding.check(map, "expires_at", &Encoding.ms?/1),
          {:ok, return} <- Encoding.check(map, "return", &on?(&1, audience)),
          {:ok, subject} <- Encoding.optional(map, "subject", &Encoding.digest?/1),
+         {:ok, record} <- Encoding.optional(map, "record", &record?(&1, subject)),
+         {:ok, title} <- Encoding.optional(map, "title", &Encoding.text?(&1, @max_title)),
          {:ok, registry_request} <- registry_request(map) do
       {:ok,
        %__MODULE__{
@@ -176,6 +204,8 @@ defmodule Prima.SignIn do
          expires_at: expires_at,
          return: return,
          subject: subject,
+         record: record,
+         title: title,
          registry_request: registry_request
        }}
     end
@@ -194,10 +224,26 @@ defmodule Prima.SignIn do
       "expires_at" => request.expires_at,
       "return" => request.return,
       "subject" => request.subject,
+      "record" => request.record,
+      "title" => request.title,
       "registry_request" =>
         request.registry_request && RegistryRequest.encode(request.registry_request)
     })
   end
+
+  # A confirmation's record a request carries: one that reads as a record,
+  # written back as it came, whose digest is the request's subject.
+  defp record?(map, subject) when is_map(map) and is_binary(subject) do
+    case Prima.Confirmation.decode(map) do
+      {:ok, record} ->
+        Prima.Confirmation.encode(record) == map and Prima.Confirmation.digest(record) == subject
+
+      {:error, _unread} ->
+        false
+    end
+  end
+
+  defp record?(_map, _subject), do: false
 
   @doc "The 32 bytes a signer of a `sign_in` or `confirm` request signs: SHA-256 of its JCS bytes."
   @spec digest(t()) :: binary()

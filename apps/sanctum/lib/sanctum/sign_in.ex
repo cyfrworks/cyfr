@@ -294,6 +294,9 @@ defmodule Sanctum.SignIn do
     * `:ctx` — the asking context, for `:confirm` and `:registry`: a person
       signed in, in an athanor;
     * `:ref` — `:confirm`'s pending confirmation;
+    * `:title` — `:confirm`'s words for the change, as its operation
+      declares them (`Sanctum.Providers.Confirmation`), which a browser's
+      request carries beside the record; none, and it carries neither;
     * `:operation` and `:body` — `:registry`'s registry operation and its
       body, which the registry request this CYFR composes carries;
     * `:back` — where a browser returns after a `:confirm` or `:registry`
@@ -320,7 +323,7 @@ defmodule Sanctum.SignIn do
          :ok <- started(Keyword.get(opts, :source)),
          {:ok, home} <- home(instance, Keyword.get(opts, :entry)),
          {:ok, held} <- held(instance, purpose, opts),
-         {:ok, request} <- minted(purpose, home, held),
+         {:ok, request} <- minted(purpose, home, shown(held, binding)),
          url = url(binding, request, Keyword.get(opts, :page, :sign)),
          :ok <- hold(instance, request, binding, held) do
       {:ok, %{request: request, url: url}}
@@ -440,6 +443,8 @@ defmodule Sanctum.SignIn do
       {:ok,
        %{
          subject: row.digest,
+         record: record_of(row),
+         title: opts[:title],
          ref: row.ref,
          athanor_id: ctx.athanor_id,
          user_id: ctx.user_id,
@@ -465,6 +470,51 @@ defmodule Sanctum.SignIn do
 
   defp held(_instance, _purpose, _opts),
     do: {:error, {:invalid_argument, "A request is for sign_in, confirm or registry"}}
+
+  # The stored record of a confirmation, as `Prima.Confirmation` writes it,
+  # when it reads back to the digest the record holds; nil otherwise, and
+  # the request carries none.
+  defp record_of(row) do
+    map = %{
+      "protocol" => Prima.Confirmation.protocol(),
+      "id" => row.ref,
+      "home" => row.home,
+      "rp_id" => row.rp_id,
+      "athanor" => row.athanor_id,
+      "person" => row.user_id,
+      "operation" => row.operation,
+      "args_digest" => row.args_digest,
+      "action" => row.action,
+      "preview" => Jason.decode!(row.preview),
+      "challenge" => Encoding.b64(row.challenge),
+      "expires_at" => DateTime.to_unix(row.expires_at, :millisecond)
+    }
+
+    with {:ok, record} <- Prima.Confirmation.decode(map),
+         true <- Prima.Confirmation.digest(record) == row.digest do
+      map
+    else
+      _unread -> nil
+    end
+  end
+
+  # A confirmation's record and its title go to the account pages with a
+  # browser's request, within the longest fragment they read
+  # (`tests/fixtures/confirm_words.json`); a device's channel reads the
+  # record itself.
+  defp shown(%{record: record, title: title} = held, {kind, _token})
+       when kind in [:browser, :session] and is_map(record) and is_binary(title) do
+    if fits?(held), do: held, else: Map.drop(held, [:record, :title])
+  end
+
+  defp shown(held, _binding), do: Map.drop(held, [:record, :title])
+
+  # Whether the request's fragment stays within what the pages read, with
+  # room for the rest of the request.
+  defp fits?(held) do
+    bytes = byte_size(Jason.encode!(%{"record" => held.record, "title" => held[:title]}))
+    div(bytes * 4, 3) + 1_024 <= Prima.SignIn.max_fragment_bytes()
+  end
 
   # The name the new page was offered, which the answer may record.
   defp offered({:new, name}) when is_binary(name) and name != "", do: name
@@ -551,6 +601,8 @@ defmodule Sanctum.SignIn do
       expires_at: System.system_time(:millisecond) + Prima.SignIn.lifetime_ms(),
       return: home <> @return_path,
       subject: held[:subject],
+      record: held[:record],
+      title: held[:title],
       registry_request: held[:registry_request]
     )
     |> case do
