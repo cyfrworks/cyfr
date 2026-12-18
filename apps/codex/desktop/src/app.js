@@ -771,17 +771,20 @@ export function startApp({cyfr, keyStore = process.platform === "darwin" || proc
       // A one step's window stays hidden while its page is the one step's:
       // the system's prompt is what the person sees, and the page closes
       // the window once confirmed. Any other page it comes to is shown.
-      opened.webContents.on("did-finish-load", () => {
-        if (!opened.isDestroyed() && !opened.isVisible() && !oneStepPage(opened.webContents.getTitle())) {
-          opened.show()
-          opened.focus()
-        }
-      })
+      const oneStep = !confirmationShown(first)
+      if (oneStep) {
+        opened.webContents.on("did-finish-load", () => {
+          if (!opened.isDestroyed() && !oneStepPage(opened.webContents.getTitle())) {
+            opened.show()
+            opened.focus()
+          }
+        })
+      }
       opened.on("closed", () => {
         children.delete(opened)
         if (asking === opened) asking = null
       })
-      ends(opened.webContents, opened.isVisible() ? confirmationEnds(opened) : oneStepEnds(opened, first))
+      ends(opened.webContents, oneStep ? oneStepEnds(opened, first) : confirmationEnds(opened))
       confine(opened.webContents, "child", first)
     })
     // The chooser's document is the one a commit at the chooser's address
