@@ -428,16 +428,23 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
         {:ok, agent} ->
           # "Prompt saved." speaks of the save before: an editor opened
           # again is a new one.
+          # What a press of Edit prompt caused is said beside it, where the
+          # page draws the button (`PrismWeb.AquaLive`, Advanced).
+          send(self(), {:prompt_said, nil})
+
           {:noreply,
            socket
-           |> update(:said, &Map.delete(&1, :prompt_saved))
            |> assign(:editor_editing_prompt, name)
            |> assign(:editor_prompt_content, agent.content)
            |> assign(:editor_prompt_digest, agent[:content_digest])}
 
         {:error, reason} ->
-          {:noreply,
-           say(socket, :prompt, :error, "Could not open the prompt: #{error_message(reason)}")}
+          send(
+            self(),
+            {:prompt_said, {:error, "Could not open the prompt: #{error_message(reason)}"}}
+          )
+
+          {:noreply, socket}
       end
     end)
   end
@@ -461,10 +468,8 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
         {:ok, _} ->
           send(self(), {:refresh, :agents})
 
-          {:noreply,
-           socket
-           |> assign(:editor_editing_prompt, nil)
-           |> say(:prompt_saved, :ok, "Prompt saved.")}
+          send(self(), {:prompt_said, {:ok, "Prompt saved."}})
+          {:noreply, assign(socket, :editor_editing_prompt, nil)}
 
         {:error, reason} ->
           {:noreply, say(socket, :prompt_save, :error, "Save failed: #{error_message(reason)}")}
@@ -1525,7 +1530,6 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
           Runs on <b class="font-medium text-gray-100">{member_title(@crew, @holder["name"])}</b>
           · {runs_on(@holder, @known)}
         </p>
-        <.notice said={@said[:prompt_saved]} />
         <div :if={@soul} id="aqua-card-aqua" class="basis-full space-y-1">
           <.member_line
             myself={@myself}
@@ -1539,7 +1543,6 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
             crew={@crew}
             said={@said}
           />
-          <.notice said={@said[:prompt]} />
         </div>
       </header>
 

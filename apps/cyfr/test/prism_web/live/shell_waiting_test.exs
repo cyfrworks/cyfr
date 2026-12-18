@@ -701,6 +701,35 @@ defmodule PrismWeb.ShellWaitingTest do
       assert to == "/a/#{route(athanor)}/settings/preferences#canvases"
     end
 
+    # A passkey and a newer canvas wait together: both stand in the one row
+    # the dock scrolls sideways, each with its control, and the canvas's
+    # line carries the two words a phone shows in the sentence's place.
+    test "stands beside a waiting passkey, each reachable, with short words for a phone",
+         %{conn: conn, ctx: ctx, user: user, athanor: athanor} do
+      older!(ctx, "garden", "1.1.0")
+      layout!(user, athanor, "t:local.garden")
+      passkey_offered!(Sanctum.TestContext.account!(user.user_id).identifier)
+      view = shell!(conn)
+      send(view.pid, :waiting_passkeys)
+
+      assert has_element?(view, "#canvas-dock-waits > #passkeys-waiting")
+      assert has_element?(view, "#canvas-dock-waits #canvas-newer-close")
+
+      assert has_element?(
+               view,
+               @line <>
+                 ~s([aria-label="A newer version of this canvas is ready"]) <>
+                 " .canvas-dock-wait-long",
+               "A newer version of this canvas is ready"
+             )
+
+      assert has_element?(
+               view,
+               @line <> ~s( .canvas-dock-wait-short[aria-hidden="true"]),
+               "Newer canvas"
+             )
+    end
+
     # The person who updated in place and never chose a canvas: their layout
     # is the shipped default, whose daily thread is drawn on `canvas`.
     test "is told to a person who never chose a canvas, of the default one their daily thread is drawn on",

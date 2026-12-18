@@ -1,6 +1,18 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright 2026 CYFR Works Inc.
 
+# A store that cannot give the Aqua crew listing; every other read is the
+# local adapter's.
+defmodule PrismWeb.AquaToolsLiveTest.UnreadableCrew do
+  @moduledoc false
+  use Arca.Storage.TestDouble
+
+  @crew Aqua.Files.Path.crew_root()
+
+  def list_typed(_actor, @crew), do: {:error, :eacces}
+  def list_typed(actor, path), do: Arca.Adapters.Local.list_typed(actor, path)
+end
+
 defmodule PrismWeb.AquaToolsLiveTest do
   # The page of what Aqua may use shows the soul's tools, the person's MCP
   # servers and the scrolls of the person's own athanor, and every write
@@ -105,6 +117,23 @@ defmodule PrismWeb.AquaToolsLiveTest do
       athanor = seated_athanor()
       ctx = %{Sanctum.TestContext.local() | user_id: user.user_id, athanor_id: athanor.id}
       {:ok, conn: conn, ctx: ctx, athanor: athanor}
+    end
+
+    # The page reads the soul alone: a crew whose listing the store cannot
+    # give leaves what Aqua may use as it is.
+    test "the panel stands on the soul's own read, whatever the crew's listing answers",
+         %{conn: conn, ctx: ctx} do
+      aqua_shipped!(ctx)
+
+      Prima.Test.Env.put_app_env(
+        :arca,
+        :test_storage_adapter,
+        PrismWeb.AquaToolsLiveTest.UnreadableCrew
+      )
+
+      {view, _html} = mount_athanor(conn, "/aqua/tools")
+      assert has_element?(view, "#aqua-may-use #aqua-tools-mode")
+      refute render(view) =~ "cannot be read right now"
     end
 
     test "the page stands in Settings' list right after Aqua, and its entry opens it",
@@ -438,9 +467,20 @@ defmodule PrismWeb.AquaToolsLiveTest do
       assert has_element?(
                view,
                "#aqua-may-use p",
-               "Offered to Aqua and every crew member. These switches bind CYFR's tools " <>
-                 "and your MCP servers, not a program's own tools or setup."
+               "These switches bind CYFR's tools and your MCP servers, not a program's own " <>
+                 "tools or setup."
              )
+
+      # The page says its title and its first sentence once, in its header.
+      text =
+        view
+        |> render()
+        |> LazyHTML.from_fragment()
+        |> LazyHTML.query("#aqua-tools-page")
+        |> LazyHTML.text()
+
+      assert length(String.split(text, "What Aqua may use")) == 2
+      assert length(String.split(text, "Offered to Aqua and every crew member.")) == 2
 
       view |> element("#aqua-tools-mode-switch") |> render_click()
 

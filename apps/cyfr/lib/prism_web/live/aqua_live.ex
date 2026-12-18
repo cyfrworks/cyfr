@@ -145,6 +145,8 @@ defmodule PrismWeb.AquaLive do
       # to the administrator's own setup.
       |> assign(:providers, nil)
       |> assign(:agents_read, nil)
+      # What a press of Edit prompt caused, said beside it.
+      |> assign(:prompt_said, nil)
       |> assign(:programs, nil)
       |> assign(:listings, %{})
       # Each program's account as this page's last ask of it answered,
@@ -290,6 +292,9 @@ defmodule PrismWeb.AquaLive do
 
   # The roster read how its brains stand: the setup is open while the
   # soul's is not connected, and names the crew members whose is not.
+  def handle_info({:prompt_said, said}, socket),
+    do: {:noreply, assign(socket, :prompt_said, said)}
+
   def handle_info({:agents_read, read}, socket),
     do: {:noreply, socket |> assign(:agents_read, read) |> ask_standing()}
 
@@ -1539,6 +1544,7 @@ defmodule PrismWeb.AquaLive do
           >
             Edit prompt
           </button>
+          <div id="aqua-prompt-said"><PrismWeb.AquaLive.Section.notice said={@prompt_said} /></div>
 
           <.live_component
             module={RestoreComponent}

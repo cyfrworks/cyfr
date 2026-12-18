@@ -233,7 +233,7 @@ defmodule PrismWeb.AquaLive.ToolsComponent do
   defp say(socket, place, kind, text),
     do: update(socket, :said, &Map.put(&1, place, {kind, text}))
 
-  # The soul as the `aqua` tool lists it, in the string-keyed projection
+  # The soul alone, as the `aqua` tool's `get` reads it, in the string-keyed projection
   # the panel reads: its name, its tools and its tools mode. A list that
   # cannot be read is not a soul with no tools: the page says so in place
   # of the panel, and a soul whose file still holds the retired
@@ -244,16 +244,12 @@ defmodule PrismWeb.AquaLive.ToolsComponent do
     soul_type = Aqua.agent_soul_type()
 
     {soul, unread} =
-      case call_aqua(ctx, "list", %{"detail" => true, "include_disabled" => true}) do
-        {:ok, %{guides: guides}} when is_list(guides) ->
-          case Enum.find(guides, &(&1.type == soul_type)) do
-            nil ->
-              {nil, nil}
+      case call_aqua(ctx, "get", %{"name" => Prima.AgentRef.soul_name()}) do
+        {:ok, %{type: ^soul_type} = g} ->
+          {%{"name" => g.name, "tools" => g[:tools] || [], "tools_mode" => g[:tools_mode]}, nil}
 
-            g ->
-              {%{"name" => g.name, "tools" => g[:tools] || [], "tools_mode" => g[:tools_mode]},
-               nil}
-          end
+        {:error, {:not_found, _what, _name}} ->
+          {nil, nil}
 
         {:error, {:conflict, sentence}} when is_binary(sentence) ->
           {nil, sentence}
@@ -526,15 +522,12 @@ defmodule PrismWeb.AquaLive.ToolsComponent do
     ~H"""
     <section
       id="aqua-may-use"
-      aria-labelledby="aqua-may-use-title"
+      aria-label="What Aqua may use"
       class="space-y-3"
     >
       <div>
-        <h3 id="aqua-may-use-title" class="text-sm font-medium text-gray-100">
-          What Aqua may use
-        </h3>
         <p class="mt-0.5 text-xs text-gray-400">
-          Offered to Aqua and every crew member. These switches bind CYFR's tools and your MCP servers, not a program's own tools or setup.
+          These switches bind CYFR's tools and your MCP servers, not a program's own tools or setup.
         </p>
         <p class="mt-0.5 text-xs text-gray-400">
           A program can still reach a host you said no to on a card. To limit that, set its Hosts in Programs, under Settings.

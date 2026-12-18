@@ -4645,7 +4645,7 @@ defmodule PrismWeb.AquaLiveTest do
       agents = with_target(view, "#aqua-agents")
       render_click(agents, "editor_edit_prompt", %{"name" => "aqua"})
       view |> form("#prompt-editor form", %{"content" => "# Mine"}) |> render_submit()
-      assert has_element?(view, "#aqua-header", "Prompt saved.")
+      assert has_element?(view, "#aqua-prompt-said", "Prompt saved.")
       render_click(agents, "editor_edit_prompt", %{"name" => "aqua"})
       {:ok, %{"content_digest" => read}} = get_agent(ctx, "aqua")
 
@@ -4660,7 +4660,7 @@ defmodule PrismWeb.AquaLiveTest do
       html = view |> form("#prompt-editor form", %{"content" => "# Again"}) |> render_submit()
       assert html =~ "The prompt changed since you opened it"
       render_click(agents, "editor_cancel_prompt", %{})
-      refute has_element?(view, "#aqua-header", "Prompt saved.")
+      refute has_element?(view, "#aqua-prompt-said", "Prompt saved.")
     end
 
     test "the prompt editor saves the soul's prompt it opened, and refuses to save over another " <>
@@ -5929,11 +5929,16 @@ defmodule PrismWeb.AquaLiveTest do
 
       refute has_element?(view, ~s(form[phx-submit="editor_save_prompt"]))
 
+      # Said where it was pressed: right after Edit prompt, inside Advanced,
+      # and nowhere above the fold the person is no longer at.
       assert has_element?(
                view,
-               ~s(#aqua-header [data-test="notice"][role="status"]),
+               ~s(#aqua-advanced [phx-click=editor_edit_prompt] + #aqua-prompt-said ) <>
+                 ~s([data-test="notice"][role="status"]),
                "Prompt saved."
              )
+
+      refute has_element?(view, "#aqua-header", "Prompt saved.")
     end
 
     # Aqua stands on no grant of its own. On a ready brain, what Aqua may

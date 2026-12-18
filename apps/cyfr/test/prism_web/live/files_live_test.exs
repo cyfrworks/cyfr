@@ -385,6 +385,8 @@ defmodule PrismWeb.FilesLiveTest do
     {view, html} = mount_athanor(conn, "/files?p=aqua")
     assert html =~ ~r/>\s*shaped\s*</
     assert html =~ "Aqua page"
+    # The scrolls are switched where they live now, not on Aqua's page.
+    assert html =~ "from the Aqua page, and the scrolls under What Aqua may use, in Settings."
     assert html =~ "scrolls/"
     assert html =~ "aqua.md"
 

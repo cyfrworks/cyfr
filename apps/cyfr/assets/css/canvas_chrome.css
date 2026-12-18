@@ -283,7 +283,17 @@
 :root:has(#settings-overlay) .canvas-dock[data-canvas-waits] { z-index: 73; }
 
 #canvas-dock-apps { display: flex; align-items: center; gap: 6px; width: max-content; }
-#canvas-dock-waits { display: flex; align-items: center; gap: 6px; flex-shrink: 0; }
+/* What waits never widens the dock past the screen: each word keeps its
+   line, and where several wait together on a narrow screen the row is
+   swiped sideways inside the dock, every control of it reachable. */
+#canvas-dock-waits { display: flex; align-items: center; gap: 6px; min-width: 0; overflow-x: auto; scrollbar-width: none; }
+#canvas-dock-waits > * { flex-shrink: 0; white-space: nowrap; }
+/* The canvas's line says itself in two words in the hand. */
+.canvas-dock-wait-short { display: none; }
+@media (width < 640px) {
+  .canvas-dock-wait-long { display: none; }
+  .canvas-dock-wait-short { display: inline; }
+}
 .canvas-dock-scroll:has(.canvas-dock-app) + #canvas-dock-waits {
   margin-left: 7px;
   padding-left: 7px;
