@@ -138,13 +138,17 @@ defmodule Sanctum.Door.Store do
   @doc """
   The allow of their own of a person `*` let in, written as they come in
   (`Arca.Doors.own_allow/2`), so the switch going off keeps them; one
-  with an allow already is left as they are. `{:error, :unavailable}` when
-  the store cannot answer.
+  with an allow already is left as they are. The People page lists by
+  that allow, so an allow written is told to the open pages once it
+  committed (`Sanctum.Notify.people_changed/1`), and none is told of when
+  nothing was written. `{:error, :unavailable}` when the store cannot
+  answer.
   """
   @spec came_in(Prima.Instance.t(), String.t()) :: :ok | {:error, :unavailable}
   def came_in(instance, user_id) do
     case Doors.own_allow(actor(instance), user_id) do
-      {:ok, _written?} -> :ok
+      {:ok, true} -> Sanctum.Notify.people_changed(instance)
+      {:ok, false} -> :ok
       {:error, _unwritten} -> {:error, :unavailable}
     end
   end

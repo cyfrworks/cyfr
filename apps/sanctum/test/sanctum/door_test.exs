@@ -329,6 +329,54 @@ defmodule Sanctum.DoorTest do
   end
 
   describe "the switch" do
+    # How many times `fun` tells the open People pages, from this process.
+    defp people_told(fun) do
+      test = self()
+      handler = "door-people-#{System.unique_integer([:positive])}"
+
+      :ok =
+        :telemetry.attach(
+          handler,
+          [:cyfr, :sanctum, :notify],
+          fn _event, _measurements, %{kind: kind}, _ ->
+            if self() == test and kind == :people_changed, do: send(test, :people_told)
+          end,
+          nil
+        )
+
+      try do
+        fun.()
+      after
+        :telemetry.detach(handler)
+      end
+
+      count_told(0)
+    end
+
+    defp count_told(n) do
+      receive do
+        :people_told -> count_told(n + 1)
+      after
+        0 -> n
+      end
+    end
+
+    # Someone the switch let in, back by a sign-in: their own allow is
+    # written, and every open People page, which lists by it, is told
+    # once; again, with nothing written, nobody is.
+    test "an allow written as someone comes back is told to the open People pages, once" do
+      {:ok, _} = Store.allow(instance(), "wildcard", "*", "ops")
+      zed = remote!(58)
+      {:ok, here} = Store.here(instance())
+      refute Enum.any?(here, &(&1.user_id == zed.id))
+
+      assert people_told(fn -> assert :ok = Store.came_in(instance(), zed.id) end) == 1
+      {:ok, here} = Store.here(instance())
+      assert Enum.any?(here, &(&1.user_id == zed.id))
+
+      assert people_told(fn -> assert :ok = Store.came_in(instance(), zed.id) end) == 0
+    end
+
     # Who stays is who holds an allow of their own: the switch going off
     # writes nothing, so someone `*` alone let in is out.
     test "turned off writes nothing: who holds an allow of their own stays, and someone * " <>
