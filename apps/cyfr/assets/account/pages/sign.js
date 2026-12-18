@@ -18,7 +18,7 @@ import {b64, refuse} from "../encoding.js"
 import {keyOf, userId} from "../identity.js"
 import {isHandle} from "../registry.js"
 import {here} from "./common.js"
-import {answer, digest, fragment, newPasskey, parseFragment, readRequest} from "../sign_in.js"
+import {answer, digest, fragment, named, newPasskey, parseFragment, readRequest} from "../sign_in.js"
 import {$, attempt, cyfrAt, only, refusedPasskey, tell} from "../view.js"
 
 // Each operation in words, naming every field of the body it signs.
@@ -45,8 +45,8 @@ export function describe(request) {
  * A registry request's signature covers no CYFR, so whoever gets it can use
  * it: the person is the one who stops a stranger's.
  */
-export function showAsked(doc, id, request) {
-  $(doc, id).textContent = describe(request)
+export function showAsked(doc, id, request, name = null) {
+  $(doc, id).textContent = name ?? describe(request)
   $(doc, `${id}-by`).textContent = `Asked by ${cyfrAt(request.audience)}, where your answer goes. Close this page if you did not expect that.`
 }
 
@@ -87,6 +87,8 @@ export async function goBack(request, env, answered) {
  */
 export async function sign(request, env, made = null) {
   if (request.purpose !== "registry") {
+    // A record that is not the one the request signs is never signed.
+    await named(request)
     const allow = made ? [fromB64url(made.key.credential_id)] : undefined
     const assertion = await env.passkeys.assert({challenge: await digest(request), allow})
     const identifier = made?.identifier ?? assertion.identifier
@@ -136,6 +138,17 @@ export function run(doc, env) {
     return
   }
   showAsked(doc, "what", request)
+  // The change's name, once its record is found to be the one it signs;
+  // a record that is not refuses the request.
+  named(request).then(
+    (name) => {
+      if (name) showAsked(doc, "what", request, name)
+    },
+    (error) => {
+      tell(doc, "refused-text", error)
+      only(doc, "refused")
+    }
+  )
   $(doc, "recover-link").setAttribute("href", `recover#request=${env.location.hash.slice(1)}`)
   $(doc, "offer-start").addEventListener("click", () => only(doc, "offer"))
   $(doc, "offer-back").addEventListener("click", () => only(doc, "ask"))

@@ -1,0 +1,139 @@
+{
+  "cases": [
+    {
+      "name": "a request from a CYFR older than the record's carriage",
+      "request": {
+        "audience": "https://alice.example",
+        "challenge": "BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwc",
+        "expires_at": 1790000300000,
+        "protocol": "cyfr-sign-in/v1",
+        "purpose": "confirm",
+        "return": "https://alice.example/login",
+        "subject": "sha256:317523be1add59472660f37d98b1f4661545fe4a954949a65671056ef32c53cd"
+      },
+      "says": "Confirm a change to your CYFR"
+    },
+    {
+      "name": "the record it signs, with its title",
+      "request": {
+        "audience": "https://alice.example",
+        "challenge": "BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwc",
+        "expires_at": 1790000300000,
+        "protocol": "cyfr-sign-in/v1",
+        "purpose": "confirm",
+        "record": {
+          "action": "program_definition",
+          "args_digest": "sha256:090772cf4068973daad3f715eb788d39fe2c02be42efd86de81f0e59198d6237",
+          "athanor": "ath_01a09fee-045b-770b-b745-a62792bb8798",
+          "challenge": "9O5RvaQwkTvttp04xqxi9aTx4R2YmVyX72Wle8vis9Q",
+          "expires_at": 1790000300000,
+          "home": "https://alice.example",
+          "id": "cnr_RwUmgDNh5ufeCSEze6Mgzs_TKyc4u-HLi4RFA8i9XZ4",
+          "operation": "programs.create",
+          "person": "usr_01a09fee-0000-7000-8000-000000000001",
+          "preview": {
+            "athanor": "Household",
+            "details": {
+              "command": "antigravity",
+              "folder": "a folder of its own on this CYFR, made now"
+            },
+            "home": "https://alice.example",
+            "known": true,
+            "operation": "programs.create",
+            "resource": "antigravity"
+          },
+          "protocol": "cyfr-confirmation/v1",
+          "rp_id": "alice.example"
+        },
+        "return": "https://alice.example/login",
+        "subject": "sha256:317523be1add59472660f37d98b1f4661545fe4a954949a65671056ef32c53cd",
+        "title": "Add the program"
+      },
+      "says": "Add the program antigravity"
+    },
+    {
+      "name": "the record it signs, with no title",
+      "request": {
+        "audience": "https://alice.example",
+        "challenge": "BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwc",
+        "expires_at": 1790000300000,
+        "protocol": "cyfr-sign-in/v1",
+        "purpose": "confirm",
+        "record": {
+          "action": "program_definition",
+          "args_digest": "sha256:090772cf4068973daad3f715eb788d39fe2c02be42efd86de81f0e59198d6237",
+          "athanor": "ath_01a09fee-045b-770b-b745-a62792bb8798",
+          "challenge": "9O5RvaQwkTvttp04xqxi9aTx4R2YmVyX72Wle8vis9Q",
+          "expires_at": 1790000300000,
+          "home": "https://alice.example",
+          "id": "cnr_RwUmgDNh5ufeCSEze6Mgzs_TKyc4u-HLi4RFA8i9XZ4",
+          "operation": "programs.create",
+          "person": "usr_01a09fee-0000-7000-8000-000000000001",
+          "preview": {
+            "athanor": "Household",
+            "details": {
+              "command": "antigravity",
+              "folder": "a folder of its own on this CYFR, made now"
+            },
+            "home": "https://alice.example",
+            "known": true,
+            "operation": "programs.create",
+            "resource": "antigravity"
+          },
+          "protocol": "cyfr-confirmation/v1",
+          "rp_id": "alice.example"
+        },
+        "return": "https://alice.example/login",
+        "subject": "sha256:317523be1add59472660f37d98b1f4661545fe4a954949a65671056ef32c53cd"
+      },
+      "says": "Confirm a change to your CYFR"
+    },
+    {
+      "field": "record",
+      "name": "a record that is not the one it signs",
+      "refused": "invalid_field",
+      "request": {
+        "audience": "https://alice.example",
+        "challenge": "BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwc",
+        "expires_at": 1790000300000,
+        "protocol": "cyfr-sign-in/v1",
+        "purpose": "confirm",
+        "record": {
+          "action": "program_definition",
+          "args_digest": "sha256:090772cf4068973daad3f715eb788d39fe2c02be42efd86de81f0e59198d6237",
+          "athanor": "ath_01a09fee-045b-770b-b745-a62792bb8798",
+          "challenge": "9O5RvaQwkTvttp04xqxi9aTx4R2YmVyX72Wle8vis9Q",
+          "expires_at": 1790000300000,
+          "home": "https://alice.example",
+          "id": "cnr_RwUmgDNh5ufeCSEze6Mgzs_TKyc4u-HLi4RFA8i9XZ4",
+          "operation": "programs.create",
+          "person": "usr_01a09fee-0000-7000-8000-000000000001",
+          "preview": {
+            "athanor": "Household",
+            "details": {
+              "command": "antigravity",
+              "folder": "a folder of its own on this CYFR, made now"
+            },
+            "home": "https://alice.example",
+            "known": true,
+            "operation": "programs.create",
+            "resource": "something-else"
+          },
+          "protocol": "cyfr-confirmation/v1",
+          "rp_id": "alice.example"
+        },
+        "return": "https://alice.example/login",
+        "subject": "sha256:317523be1add59472660f37d98b1f4661545fe4a954949a65671056ef32c53cd",
+        "title": "Add the program"
+      }
+    }
+  ],
+  "comment": "What the account pages' sign page says a confirm request asks (Prima.SignIn, cyfr-sign-in/v1): a request carrying no record, as a CYFR older than the record's carriage sends it, says what every version says; a request carrying the record whose digest is its subject, and its title, names the change: the title, then the preview's resource; a record that is not the one the subject names is refused, invalid_field record, and the page signs nothing. reads is what the pages answer at /account/reads.json, and a CYFR sends record and title only to pages whose answer names both (Sanctum.AccountPages). Every side reads each request, the CYFR (apps/prima), the account pages (apps/cyfr/assets/account) and the account service's vendored pages.",
+  "reads": {
+    "confirm": [
+      "record",
+      "title"
+    ],
+    "protocol": "cyfr-account-pages/v1"
+  }
+}

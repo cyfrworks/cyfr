@@ -409,6 +409,44 @@ defmodule Sanctum.Providers.ConfirmationTest do
       refute again == id
     end
 
+    # The record and its title go to account pages that say they read
+    # them (`Sanctum.AccountPages`), and to no other: pages that say
+    # nothing are sent what every version reads, and a passkey's answer to
+    # either confirms the record.
+    test "a passkey's request carries the record and its title to pages that read them, and only there",
+         %{session_ctx: session_ctx, user: user} do
+      plain = asked!(session_ctx)
+      %{request: request, url: url} = requested!(session_ctx, plain)
+      assert {request.record, request.title} == {nil, nil}
+      refute Prima.SignIn.fragment(request) =~ "record"
+      assert url =~ "/account/sign#"
+
+      prior = Application.fetch_env(:sanctum, :account_pages_confirm)
+      Application.put_env(:sanctum, :account_pages_confirm, ["record", "title"])
+
+      on_exit(fn ->
+        case prior do
+          {:ok, value} -> Application.put_env(:sanctum, :account_pages_confirm, value)
+          :error -> Application.delete_env(:sanctum, :account_pages_confirm)
+        end
+      end)
+
+      carried = asked!(session_ctx, "carried-key")
+      %{request: request} = requested!(session_ctx, carried)
+      row = row!(session_ctx, carried)
+      assert request.subject == row.digest
+      assert request.title == "Add the credential"
+      assert request.record["id"] == ref(carried)
+      assert request.record["preview"]["resource"] == "carried-key"
+      {:ok, record} = Prima.Confirmation.decode(request.record)
+      assert Prima.Confirmation.digest(record) == row.digest
+
+      fragment = answered(request, user.id)
+
+      assert {:ok, %{state: "confirmed"}} =
+               call(session_ctx, "confirm", %{"ref" => ref(carried), "answer" => fragment})
+    end
+
     test "an answer confirms once, only its own record, only under the session it was bound to",
          %{session_ctx: session_ctx, user: user, athanor: athanor} do
       id = asked!(session_ctx)

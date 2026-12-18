@@ -12,7 +12,7 @@
 // Checking the answer is the CYFR's.
 
 import {fromB64url} from "./base64url.js"
-import {Refusal, b64, binary, check, directoryOrigin, fields, isDigest, isDirectoryUrl, isHome, isMs, isObject, jcs, protocol, refuse, sha256, utf8} from "./encoding.js"
+import {Refusal, b64, binary, check, digestOf, directoryOrigin, fields, isDigest, isDirectoryUrl, isHome, isMs, isObject, jcs, protocol, refuse, sha256, utf8} from "./encoding.js"
 import {readToSign} from "./registry.js"
 
 export const PROTOCOL = "cyfr-sign-in/v1"
@@ -21,6 +21,10 @@ export const MAX_FRAGMENT_BYTES = 32768
 
 const REQUIRED = ["protocol", "purpose", "audience", "challenge", "expires_at", "return"]
 const BY_PURPOSE = {sign_in: [], confirm: ["subject"], registry: ["registry_request"]}
+// What a confirm request carries to pages that read it (reads.json):
+// the confirmation's record, whose digest is its subject, and its title.
+const OPTIONAL = {sign_in: [], confirm: ["record", "title"], registry: []}
+const MAX_TITLE_BYTES = 255
 
 /**
  * Read a request from its JSON map in Prima.SignIn.decode's order.
@@ -31,12 +35,14 @@ export function readRequest(map) {
   protocol(map, PROTOCOL)
   if (!Object.hasOwn(map, "purpose")) refuse("missing_field", {field: "purpose"})
   if (!Object.hasOwn(BY_PURPOSE, map.purpose)) refuse("invalid_field", {field: "purpose"})
-  fields(map, [...REQUIRED, ...BY_PURPOSE[map.purpose]])
+  fields(map, [...REQUIRED, ...BY_PURPOSE[map.purpose]], OPTIONAL[map.purpose])
   check(map, "audience", isHome)
   binary(map, "challenge", CHALLENGE_BYTES)
   check(map, "expires_at", isMs)
   check(map, "return", (value) => isDirectoryUrl(value) && directoryOrigin(value).origin === map.audience)
   if (Object.hasOwn(map, "subject")) check(map, "subject", isDigest)
+  if (Object.hasOwn(map, "record")) check(map, "record", isObject)
+  if (Object.hasOwn(map, "title")) check(map, "title", isTitle)
   if (Object.hasOwn(map, "registry_request")) {
     try {
       readToSign(map.registry_request)
@@ -46,6 +52,27 @@ export function readRequest(map) {
     }
   }
   return map
+}
+
+function isTitle(value) {
+  return typeof value === "string" && value !== "" && utf8(value).length <= MAX_TITLE_BYTES && !/[\u0000-\u001f\u007f]/.test(value)
+}
+
+/**
+ * The change a confirm request names, in its own words, once the record
+ * it carries is found to be the one it signs: its title, then the
+ * resource the record's preview names ("Add the program antigravity").
+ * Resolves to null for a request that carries no record or no title, as
+ * a CYFR older than their carriage sends it; throws `invalid_field`
+ * (record) for a record whose digest is not the request's subject, which
+ * nothing may sign.
+ */
+export async function named(request) {
+  if (request.purpose !== "confirm" || !Object.hasOwn(request, "record")) return null
+  if ((await digestOf(utf8(jcs(request.record)))) !== request.subject) refuse("invalid_field", {field: "record"})
+  if (!Object.hasOwn(request, "title")) return null
+  const resource = request.record.preview?.resource
+  return typeof resource === "string" && resource !== "" ? `${request.title} ${resource}` : request.title
 }
 
 /**
