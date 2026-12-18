@@ -88,8 +88,9 @@ defmodule PrismWeb.SetUpComponent do
   def update(%{refused: {:install, sentence}}, socket),
     do: {:ok, assign(socket, :install, {:refused, sentence})}
 
-  # The row's add waits on the person's confirmation: Install may be
-  # pressed again, since a confirmation put away is not reported.
+  # The row's add waits on the person's confirmation: Install pressed
+  # again draws its card again, put away or not, or asks afresh once it
+  # ran out (`PrismWeb.SystemLayer.call/5`).
   def update(%{asked: name}, %{assigns: %{program: %{name: name}}} = socket),
     do: {:ok, assign(socket, :install, :asked)}
 
@@ -689,8 +690,11 @@ defmodule PrismWeb.SetUpComponent do
               <:state :if={@signed_in?}>
                 Signed in{if @plan, do: " · " <> @plan}
               </:state>
-              <:state :if={match?({:waiting, %{way: "link_code"}}, @sign_in)}>
+              <:state :if={match?({:waiting, %{way: "link_code"}}, @sign_in) and not @finishing}>
                 Waiting for the code
+              </:state>
+              <:state :if={match?({:waiting, %{way: "link_code"}}, @sign_in) and @finishing}>
+                Checking the code…
               </:state>
               <:state :if={match?({:waiting, %{way: way}} when way != "link_code", @sign_in)}>
                 Waiting for the sign-in
@@ -938,7 +942,9 @@ defmodule PrismWeb.SetUpComponent do
   attr :finishing, :boolean, required: true
 
   # The page as a link the person opens, its host apart from it; a device
-  # code in its own box; the paste field, named code.
+  # code in its own box; the paste field, named code. The field is the
+  # browser's alone (`phx-update="ignore"`): what was pasted stays in it
+  # while its call runs, and the server never holds it to draw it again.
   defp sign_in_page(assigns) do
     ~H"""
     <div class="w-full space-y-3">
@@ -971,6 +977,8 @@ defmodule PrismWeb.SetUpComponent do
           Open {@page.host}
         </a>
         <input
+          id="set-up-code-field"
+          phx-update="ignore"
           type="text"
           name="code"
           aria-label="The code"
@@ -982,11 +990,11 @@ defmodule PrismWeb.SetUpComponent do
         <button
           type="submit"
           disabled={@finishing}
-          phx-disable-with="Finishing…"
+          phx-disable-with="Checking the code…"
           data-test="set-up-finish"
           class="rounded border border-gray-700 hover:bg-gray-800 disabled:opacity-50 px-3 py-1.5 text-xs font-medium text-gray-100"
         >
-          Finish
+          {if @finishing, do: "Checking the code…", else: "Finish"}
         </button>
       </form>
       <div :if={@page.way != "link_code"} class="flex flex-wrap items-center gap-3">

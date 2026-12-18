@@ -41,9 +41,10 @@
     "request",
     "show",
     "card",
-    "key"
+    "key",
+    "denied"
   ]);
-  var CANVAS_VERBS = Object.freeze(["failed", "prefs", "settings", "show", "card"]);
+  var CANVAS_VERBS = Object.freeze(["failed", "prefs", "settings", "show", "card", "denied"]);
   var KEY_DIRECTIONS = Object.freeze(["previous", "next"]);
   var SUBJECT_KINDS = Object.freeze(["run", "thread", "schedule", "entry", "file"]);
   var OPEN_OUTCOMES = Object.freeze(["opened", "refused", "cancelled"]);
@@ -266,6 +267,7 @@
     "uncertain",
     "unavailable"
   ]);
+  var PAUSE_CLASSES = Object.freeze(["rate_limited"]);
   function subscribeMessage(sub, credential, stream, subject) {
     return { v: VERSION, type: "subscribe", sub, credential, stream, subject };
   }
@@ -533,7 +535,7 @@
   var unreadable = () => new CyfrError("The endpoint's answer could not be read.", "invalid_answer");
   var unreachable = () => new CyfrError("The endpoint could not be reached.", "unavailable");
   var noFrame = () => new CyfrError("This page is not a frame the shell opened.", "no_frame");
-  var refusedOpen = (error) => error === null ? unreachable() : NO_ANSWER_CLASSES.includes(error.class) ? new CyfrError(error.message, "unavailable") : new CyfrError(error.message, error.class, error.stage);
+  var refusedOpen = (error) => error === null ? unreachable() : NO_ANSWER_CLASSES.includes(error.class) || PAUSE_CLASSES.includes(error.class) ? new CyfrError(error.message, "unavailable") : new CyfrError(error.message, error.class, error.stage);
   var SOCKET_SCHEMES = Object.freeze({ "http:": "ws:", "https:": "wss:" });
   function createClient({
     win,
@@ -552,6 +554,7 @@
     let readyCalled = false;
     let failure = null;
     let prompt = null;
+    let toldDenied = false;
     const pushed = /* @__PURE__ */ new Map();
     const queued = [];
     const latest = /* @__PURE__ */ new Map();
@@ -828,6 +831,8 @@
         held: null,
         number: null,
         sent: false,
+        // The credential its last `subscribe` went under.
+        under: null,
         delivery: "live",
         opened: false,
         tries: 0,
@@ -916,6 +921,7 @@
     function ask(held, subscription) {
       const { number, name, subject: subject2 } = subscription;
       subscription.sent = true;
+      subscription.under = credential;
       held.socket.send(JSON.stringify(subscribeMessage(number, credential, name, subject2)));
     }
     function onConnectionMessage(held, data) {
@@ -1028,9 +1034,14 @@
     function end(subscription, error, broke) {
       const was = subscription.state;
       subscription.state = "over";
-      if (delivered(subscription) && subscription.opened) {
-        if (broke !== null || error !== null && NO_ANSWER_CLASSES.includes(error.class)) return reopen(subscription);
+      const kept = delivered(subscription) && subscription.opened;
+      if (kept) {
+        if (broke !== null) return reopen(subscription);
+        if (error !== null && (NO_ANSWER_CLASSES.includes(error.class) || PAUSE_CLASSES.includes(error.class))) return reopen(subscription);
         if (error === null && was === "asked") return reopen(subscription);
+      }
+      if (error !== null && subscription.under !== credential && (kept || !subscription.opened)) return askAgain(subscription);
+      if (kept) {
         if (error !== null) return deny(subscription, error);
         subscription.delivery = "ended";
         return subscription.closed.resolve();
@@ -1046,6 +1057,13 @@
       subscription.delivery = "denied";
       told(subscription, "denied", error);
       subscription.closed.resolve();
+    }
+    function askAgain(subscription) {
+      Object.assign(subscription, { state: "waiting", held: null, number: null, sent: false });
+      sendable(subscription).then(
+        () => attach(subscription),
+        (error) => refuse(subscription, error)
+      );
     }
     function reopen(subscription) {
       const wait = later(subscription, "unavailable");
@@ -1074,6 +1092,10 @@
         else subscription.missed = true;
         withheld.add(subscription);
         return;
+      }
+      if (event.event === "denied" && canvas !== null && !toldDenied) {
+        toldDenied = true;
+        verb("denied");
       }
       try {
         subscription.onEvent(event);
@@ -1199,8 +1221,9 @@
        *   each event also carries the change's `revision` and `at`, and the handler hears
        *   `snapshot` (`at`, its picture is whole), `resync` (a fresh picture follows and
        *   replaces it), `stale` (`at`, the picture's time), `unavailable` (`data.retry_at`,
-       *   when the SDK opens it again, after a lost connection or an end for want of an
-       *   answer) and `denied` (`data`, the refusal; the stream ended), each as
+       *   when the SDK opens it again, after a lost connection, an end for want of an
+       *   answer or a pause, a refusal of class `rate_limited`) and `denied` (`data`, the
+       *   refusal under the frame's newest credential; the stream ended), each as
        *   {id: null, event, data, revision: null, at}. A stream open when the canvas is
        *   hidden hears nothing while it is hidden, its handle's state `suspended`, and
        *   opens again once the canvas is shown, its fresh picture announced by `resync`.
@@ -1219,7 +1242,8 @@
        *   promise rejects `cancelled`. A refusal rejects with a CyfrError of
        *   its class. An open that got no answer (the connection could not
        *   open, or broke or closed before an answer, or the endpoint could not
-       *   answer) rejects `unavailable`, and may succeed if opened again later;
+       *   answer) or was paused (`rate_limited`) rejects `unavailable`, and may
+       *   succeed if opened again later;
        *   opened again after any other refusal, it meets the same refusal
        *   until something changes.
        */

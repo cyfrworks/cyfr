@@ -6010,9 +6010,25 @@ defmodule PrismWeb.AquaLiveTest do
       assert has_element?(view, ~s(#set-up-code a[href="#{page}"][rel="noopener noreferrer"]))
       assert has_element?(view, ~s(#set-up-code [data-test="set-up-open"]), "Open claude.ai")
       assert has_element?(view, ~s(#set-up-code input[name="code"]))
+      assert has_element?(view, "#set-up-sign-in", "Waiting for the code")
 
+      # While the code's call runs, the step says so, and the field is the
+      # browser's, so what was pasted stays in it.
       view |> form("#set-up-code", %{"code" => "code-canary-9e2c"}) |> render_submit()
       assert has_element?(view, ~s(#set-up-code [data-test="set-up-finish"][disabled]))
+
+      assert has_element?(
+               view,
+               ~s(#set-up-sign-in [data-test="set-up-state"]),
+               "Checking the code…"
+             )
+
+      refute has_element?(view, "#set-up-sign-in", "Waiting for the code")
+
+      assert has_element?(
+               view,
+               ~s(#set-up-code input#set-up-code-field[name="code"][phx-update="ignore"])
+             )
 
       signed_in = fn id -> Map.put(listed(id, listing(), row), "plan", "Max") end
 
