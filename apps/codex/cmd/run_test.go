@@ -178,7 +178,8 @@ func TestRunList_RunningOnlyAsATable(t *testing.T) {
 	srv := newCLIServer(t, "", contractAnswer(t, "execution.list", "executions", "least", map[string]any{
 		"executions": []any{map[string]any{"execution_id": "exec_1", "request_id": nil, "parent_execution_id": nil,
 			"reference": "r:local.math:0.1.0", "status": "running", "function": "api#run", "started_at": "2026-11-14T08:00:00Z",
-			"completed_at": nil, "input": map[string]any{"a": 1}, "duration_ms": nil, "error": nil, "visitor_id": nil}},
+			"completed_at": nil, "input": map[string]any{"a": 1}, "duration_ms": nil, "error": nil, "answered": nil,
+			"visitor_id": nil}},
 		"count":   1,
 		"user_id": "u1",
 	}))

@@ -1461,6 +1461,51 @@ defmodule Prism.Frames do
     end
   end
 
+  # A frame the shell opened, or could not open, is a row of the person's
+  # Activities (`Sanctum.Decisions`), under the context it was opened
+  # with: `tincture.open` for a tincture, `tincture.canvas` for a canvas,
+  # admitted and ended, or refused with its refusal. Its call row names
+  # the tincture and the frame, nothing of what it shows.
+  defp recorded(%{} = frame, ctx, action), do: recorded({frame, nil}, ctx, action)
+
+  defp recorded({frame, reason}, ctx, action) do
+    call_id = Prima.UUID7.generate_id("call")
+    fields = [call_id: call_id, plane: :external, tool: "tincture", action: action]
+    %{publisher: publisher, name: name, version: version} = frame.reference
+
+    input = %{
+      "tincture" => Prima.EntryRef.build("t", publisher, name, version),
+      "frame" => frame.id
+    }
+
+    case frame do
+      %{state: :live} ->
+        decision =
+          Prima.Decision.new(
+            call_id: call_id,
+            request_id: ctx.request_id,
+            user_id: ctx.user_id,
+            athanor_id: ctx.athanor_id,
+            plane: :external,
+            tool: "tincture",
+            action: action,
+            admission: :admitted,
+            inserted_at: DateTime.utc_now()
+          )
+
+        :ok = Sanctum.Decisions.open(ctx, decision, %{input: input})
+        :ok = Sanctum.Decisions.close(ctx, call_id, %{result: {:ok, nil}, duration_ms: 0})
+
+      %{} ->
+        :ok =
+          Sanctum.Decisions.open(ctx, Sanctum.Decisions.refused(ctx, reason, fields), %{
+            input: input
+          })
+    end
+
+    frame
+  end
+
   defp base_frame(key, frame_id, card, placement, stack \\ 0, minimised \\ false) do
     %{
       key: key,
@@ -1501,6 +1546,12 @@ defmodule Prism.Frames do
     frame_id = new_frame_id()
     base = base_frame(key, frame_id, card, placement, stack, minimised)
 
+    ctx
+    |> build_frame(base, card, share)
+    |> recorded(ctx, "open")
+  end
+
+  defp build_frame(ctx, %{id: frame_id, key: key} = base, card, share) do
     with {:ok, declaration} <- Compendium.tincture_declaration(card.manifest),
          :ok <- opened_as_declared(declaration, key),
          {:ok, attributes} <- frame_attributes(declaration, declaration.frame.capabilities),
@@ -1523,7 +1574,7 @@ defmodule Prism.Frames do
           visible: true
       }
     else
-      {:error, reason} -> %{base | refusal: refusal(reason)}
+      {:error, reason} -> {%{base | refusal: refusal(reason)}, reason}
     end
   end
 
@@ -1531,7 +1582,19 @@ defmodule Prism.Frames do
   # page under an asset credential for the version, the canvas's sandbox
   # and no `allow`, and its handshake block from the version's stored
   # declaration. Only `mint` differs between the two.
-  defp canvas_frame(ctx, {kind, _id} = key, card, mode, mint, shared \\ nil) do
+  defp canvas_frame(ctx, key, card, mode, mint, shared \\ nil)
+
+  defp canvas_frame(ctx, key, card, "live", mint, shared),
+    do: ctx |> build_canvas_frame(key, card, "live", mint, shared) |> recorded(ctx, "canvas")
+
+  defp canvas_frame(ctx, key, card, mode, mint, shared) do
+    case build_canvas_frame(ctx, key, card, mode, mint, shared) do
+      {frame, _reason} -> frame
+      frame -> frame
+    end
+  end
+
+  defp build_canvas_frame(ctx, {kind, _id} = key, card, mode, mint, shared) do
     frame_id = new_frame_id()
     base = base_frame(key, frame_id, card, kind)
 
@@ -1559,7 +1622,7 @@ defmodule Prism.Frames do
           asset: asset
       }
     else
-      {:error, reason} -> %{base | refusal: refusal(reason)}
+      {:error, reason} -> {%{base | refusal: refusal(reason)}, reason}
     end
   end
 

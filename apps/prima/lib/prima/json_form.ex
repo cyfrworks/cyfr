@@ -161,6 +161,17 @@ defmodule Prima.JsonForm do
     :no_json_form -> {:error, :no_json_form}
   end
 
+  @doc """
+  Which case a function's answer in its JSON form holds: `:err` for an
+  object of the one key `err`, which is how a `result`'s error case is
+  written, and `:ok` for any other answer. The value alone cannot tell a
+  `result`'s error from a record whose one field is named `err`: such a
+  record reads as `:err` too.
+  """
+  @spec answer_case(term()) :: :ok | :err
+  def answer_case(%{"err" => _} = answer) when map_size(answer) == 1, do: :err
+  def answer_case(_answer), do: :ok
+
   @doc "The JSON Schema of one type, or `:no_json_form` for a type without one."
   @spec type_schema(type()) :: {:ok, json_schema()} | {:error, :no_json_form}
   def type_schema(type) do

@@ -317,6 +317,52 @@ defmodule PrismWeb.ExecutionsLiveTest do
 
   def visitor_read(_event, _measurements, _meta, _config), do: :ok
 
+  # A run whose reagent answered its `result`'s error case completed all
+  # the same; the person reads the error first, the technical end under it.
+  test "a run that answered its error case says so before it says completed", %{
+    conn: conn,
+    user: user,
+    athanor: athanor
+  } do
+    ctx = %{owner_ctx(user, athanor) | origin: :interactive}
+    refused = completed_run!(ctx, %{"err" => %{"message" => "Incorrect API key provided"}})
+    fine = completed_run!(ctx, %{"ok" => ["gpt"]})
+
+    {view, _html} = mount_athanor(conn, "/executions")
+
+    assert has_element?(
+             view,
+             ~s(tr[phx-value-id="#{refused}"] [data-test="execution-outcome"]),
+             "Ended with an error"
+           )
+
+    assert has_element?(view, ~s(tr[phx-value-id="#{refused}"]), "completed")
+    refute has_element?(view, ~s(tr[phx-value-id="#{fine}"] [data-test="execution-outcome"]))
+
+    render_click(view, "toggle_expand", %{"id" => refused})
+
+    Prima.Test.Wait.wait_until(
+      fn -> has_element?(view, ~s([data-test="execution-err"]), "Incorrect API key provided") end,
+      2_000,
+      "the run's error first in its detail"
+    )
+  end
+
+  # A run of a model reagent that completed with `answer`.
+  defp completed_run!(ctx, answer) do
+    record =
+      Opus.Record.new(ctx, "r:local.openai:2.0.3", %{"function" => "api#models", "args" => %{}},
+        function: "api#models"
+      )
+
+    {:ok, _} = Opus.Record.write_started(ctx, record)
+
+    {:ok, _read_threads} =
+      Opus.Record.write_completed(Opus.Record.complete(record, answer), retention_class: "api")
+
+    record.id
+  end
+
   defp owner_ctx(user, athanor) do
     Sanctum.Context.build(
       instance: Arca.Test.SuiteBoot.instance(),

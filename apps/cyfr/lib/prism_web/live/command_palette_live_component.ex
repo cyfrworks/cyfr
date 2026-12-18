@@ -92,9 +92,11 @@ defmodule PrismWeb.CommandPaletteLiveComponent do
 
   # Lock is the shell's own page, at its origin: a top-level move there.
   def handle_event("pick", %{"to" => "lock"}, socket) do
-    if PrismWeb.DeviceUnlockController.shell?(socket.assigns.context),
-      do: {:noreply, redirect(socket, external: PrismWeb.DeviceUnlockController.lock_url())},
-      else: {:noreply, close(socket)}
+    CyfrWeb.ContextGuard.guard(socket, fn socket ->
+      if PrismWeb.DeviceUnlockController.shell?(socket.assigns.context),
+        do: {:noreply, redirect(socket, external: PrismWeb.DeviceUnlockController.lock_url())},
+        else: {:noreply, close(socket)}
+    end)
   end
 
   # Every other target is a page path; `Nav.href/2` decides whether the focus

@@ -604,6 +604,13 @@ defmodule Opus.Provider do
            Arg.new("completed_at", :string, required: true, nullable: true),
            Arg.new("duration_ms", :integer, required: true, nullable: true),
            Arg.new("error", :string, required: true, nullable: true),
+           Arg.new("answered", :string,
+             required: true,
+             nullable: true,
+             enum: ["ok", "err"],
+             description:
+               "err when the reagent gave its result's error case; null until it completed"
+           ),
            Arg.new("visitor_id", :string, required: true, nullable: true)
          ]}
       )
@@ -915,6 +922,7 @@ defmodule Opus.Provider do
             completed_at: record.completed_at && DateTime.to_iso8601(record.completed_at),
             duration_ms: record.duration_ms,
             error: record.error,
+            answered: record |> Record.answered() |> answered(),
             visitor_id: record.visitor_id
           }
         end)
@@ -1237,4 +1245,8 @@ defmodule Opus.Provider do
     do: @status_filters[status]
 
   defp parse_status_filter(_), do: :all
+
+  # A completed run's answer as a listing says it (`Opus.Record.answered/1`).
+  defp answered(nil), do: nil
+  defp answered(answer), do: Atom.to_string(answer)
 end

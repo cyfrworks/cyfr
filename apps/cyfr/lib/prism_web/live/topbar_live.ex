@@ -47,7 +47,7 @@ defmodule PrismWeb.TopbarLive do
   | Health      | system.status          | (loaded on mount)       |
   | Activity    | call_log.list          | bus:requests + tinctures + schedule_runs + feed_runs |
   | Executions  | execution.list         | bus:executions        |
-  | Rate        | call_log.stats         | bus:requests          |
+  | Rate        | Activities' last hour (`PrismWeb.ActivitiesLive.last_hour/1`) | bus:requests |
   | Schedules   | schedule.list          | bus:schedule_runs     |
   | Builds      | telemetry-only         | bus:builds            |
   | Tinctures   | telemetry-only         | bus:tinctures         |
@@ -122,7 +122,7 @@ defmodule PrismWeb.TopbarLive do
      |> assign(:system_status, nil)
      |> assign(:running_requests, [])
      |> assign(:running_executions, [])
-     |> assign(:log_stats, %{total: 0, errors: 0, avg_duration_ms: 0, error_rate: 0.0})
+     |> assign(:log_stats, %{total: 0, refused: 0, failed: 0})
      |> assign(:upcoming_schedules, [])
      |> assign(:unread, MapSet.new())
      |> assign(:in_flight_builds, [])
@@ -477,18 +477,11 @@ defmodule PrismWeb.TopbarLive do
     end
   end
 
+  # What Activities lists of the last hour, the app's own calls left out.
   defp load_log_stats(socket) do
-    case call_tool(socket, "call_log.stats", %{}) do
-      {:ok, stats} ->
-        assign(socket, :log_stats, %{
-          total: stats[:total] || 0,
-          errors: stats[:errors] || 0,
-          avg_duration_ms: stats[:avg_duration_ms] || 0,
-          error_rate: stats[:error_rate] || 0.0
-        })
-
-      _ ->
-        socket
+    case PrismWeb.ActivitiesLive.last_hour(socket.assigns.context) do
+      {:ok, stats} -> assign(socket, :log_stats, stats)
+      _ -> socket
     end
   end
 
@@ -906,17 +899,22 @@ defmodule PrismWeb.TopbarLive do
                   <dd class="text-text-primary font-medium">{@log_stats.total}</dd>
                 </div>
                 <div>
-                  <dt class="text-xs text-gray-500 uppercase">Errors</dt>
+                  <dt class="text-xs text-gray-500 uppercase">Refused</dt>
                   <dd class={[
                     "font-medium",
-                    if(@log_stats.error_rate > 0, do: "text-red-400", else: "text-green-400")
+                    if(@log_stats.refused > 0, do: "text-red-400", else: "text-green-400")
                   ]}>
-                    {@log_stats.error_rate}%
+                    {@log_stats.refused}
                   </dd>
                 </div>
                 <div>
-                  <dt class="text-xs text-gray-500 uppercase">Avg ms</dt>
-                  <dd class="text-text-primary font-medium">{@log_stats.avg_duration_ms}</dd>
+                  <dt class="text-xs text-gray-500 uppercase">Failed</dt>
+                  <dd class={[
+                    "font-medium",
+                    if(@log_stats.failed > 0, do: "text-red-400", else: "text-green-400")
+                  ]}>
+                    {@log_stats.failed}
+                  </dd>
                 </div>
               </dl>
               <.link

@@ -137,6 +137,10 @@ defmodule PrismWeb.Layouts do
       <link rel="icon" type="image/jpeg" href={~p"/images/logo.jpg"} />
       <link rel="apple-touch-icon" href={~p"/images/logo.jpg"} />
       <link rel="manifest" href="/manifest.webmanifest" />
+      <%!-- The ground of the mode the page shows: the system's by these two,
+            and the person's own choice once the desktop's hook has it
+            (`shell_page.js`), which a browser's bar and the CYFR app's rail
+            beside the page then show with it. --%>
       <meta name="theme-color" media="(prefers-color-scheme: light)" content="#f5f5fa" />
       <meta name="theme-color" media="(prefers-color-scheme: dark)" content="#0f0f1a" />
       <meta property="og:image" content={~p"/images/logo.jpg"} />

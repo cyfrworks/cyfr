@@ -679,6 +679,7 @@ defmodule PrismWeb.ShellLive do
         |> load_shared()
         |> load_prefs()
         |> then(&assign(&1, :appearance, appearance(&1)))
+        |> then(&push_event(&1, "theme", %{theme: &1.assigns.theme}))
       else
         # The page as the server first sends it already carries the
         # person's choice of light or dark, so it never paints the other.
@@ -4583,7 +4584,12 @@ defmodule PrismWeb.ShellLive do
   # The person changed, on any of their screens, how Prism shows itself.
   def handle_info(%Cyfr.Bus.LayoutPublished{user_id: user_id, kind: :prefs}, socket) do
     if user_id == socket.assigns.context.user_id,
-      do: {:noreply, socket |> load_prefs() |> appear()},
+      do:
+        {:noreply,
+         socket
+         |> load_prefs()
+         |> appear()
+         |> then(&push_event(&1, "theme", %{theme: &1.assigns.theme}))},
       else: {:noreply, socket}
   end
 
@@ -4897,7 +4903,7 @@ defmodule PrismWeb.ShellLive do
           type="button"
           phx-click="canvas_link_dismiss"
           aria-label="Dismiss"
-          class="text-white/70 hover:text-text-primary"
+          class="text-white/70 hover:text-white"
         >
           &times;
         </button>
@@ -5063,7 +5069,7 @@ defmodule PrismWeb.ShellLive do
         <button
           type="button"
           phx-click="close_large_view"
-          class="rounded px-2 py-1 text-sm text-white/80 hover:text-text-primary"
+          class="rounded px-2 py-1 text-sm text-white/80 hover:text-white"
         >
           Close
         </button>
@@ -5113,7 +5119,7 @@ defmodule PrismWeb.ShellLive do
         >
           <button
             phx-click="prev_preview"
-            class="flex h-9 w-9 items-center justify-center transition-colors hover:bg-white/10 hover:text-text-primary"
+            class="flex h-9 w-9 items-center justify-center transition-colors hover:bg-white/10 hover:text-white"
             title="Previous preview (↑)"
             aria-label="Previous preview"
           >
@@ -5134,7 +5140,7 @@ defmodule PrismWeb.ShellLive do
           <span class="h-px w-full bg-white/15" aria-hidden="true"></span>
           <button
             phx-click="next_preview"
-            class="flex h-9 w-9 items-center justify-center transition-colors hover:bg-white/10 hover:text-text-primary"
+            class="flex h-9 w-9 items-center justify-center transition-colors hover:bg-white/10 hover:text-white"
             title="Next preview (↓)"
             aria-label="Next preview"
           >

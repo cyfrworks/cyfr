@@ -30,6 +30,9 @@
   --color-status-info: light-dark(#1d4ed8, #3b82f6);
 }
 html{color-scheme:light dark}
+/* A page told which of the two the page beside it shows (rail.js). */
+html[data-scheme=light]{color-scheme:light}
+html[data-scheme=dark]{color-scheme:dark}
 body{margin:0;background:var(--color-surface-base);color:var(--color-text-primary);font:14px/1.5 system-ui,-apple-system,"Segoe UI",sans-serif;-webkit-font-smoothing:antialiased}
 [hidden]{display:none!important}
 /* The console's core button: primary, and quiet as its secondary. */

@@ -100,6 +100,27 @@ defmodule PrismWeb.CommandPaletteTest do
       assert typed(view, "lock") == []
     end
 
+    # Lock is where a device's own shell unlocked it, and nowhere else: a
+    # browser has none to find.
+    test "\"lock\" finds Lock on a device its own shell unlocked, and the pick goes to the shell's lock" do
+      conn = log_in_user(build_conn(), test_user(), provider: "unlock")
+      {view, _html} = mount_athanor(conn, "/settings")
+      view |> with_target("#command-palette") |> render_click("toggle", %{})
+
+      assert typed(view, "lock") == ["lock"]
+      assert has_element?(view, "#command-palette button[phx-click=pick]", "Lock")
+
+      assert {:error, {:redirect, %{to: to}}} =
+               view |> element(~s(#command-palette button[phx-value-to="lock"])) |> render_click()
+
+      assert to == PrismWeb.DeviceUnlockController.lock_url()
+    end
+
+    test "a pick of Lock from a browser, which has none, goes nowhere", %{view: view} do
+      view |> with_target("#command-palette") |> render_click("pick", %{"to" => "lock"})
+      refute has_element?(view, "#command-palette input")
+    end
+
     test "it lists no call of the app's own, typed or not", %{view: view} do
       for text <- ["", "call", "request", "list"] do
         refute Enum.any?(typed(view, text), &String.starts_with?(&1, "/activities?")), text

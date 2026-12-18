@@ -583,6 +583,13 @@ defmodule PrismWeb.ExecutionsLive do
                       {f(exec, :function) || "—"}
                     </td>
                     <td class="px-4 py-2 text-sm break-words">
+                      <span
+                        :if={f(exec, :answered) == "err"}
+                        class="block text-sm text-red-300"
+                        data-test="execution-outcome"
+                      >
+                        Ended with an error
+                      </span>
                       <.status_indicator status={to_string(f(exec, :status) || "unknown")} />
                       <button
                         :if={to_string(f(exec, :status)) == "running"}
@@ -670,9 +677,13 @@ defmodule PrismWeb.ExecutionsLive do
       |> assign(:has_output, has_output)
       |> assign(:show_error, show_error)
       |> assign(:has_right, has_right)
+      |> assign(:err, PrismWeb.Answer.err_words(f(assigns.detail, :output)))
 
     ~H"""
     <div class="space-y-4">
+      <p :if={@err} class="text-sm text-red-300" data-test="execution-err">
+        Ended with an error: {@err}
+      </p>
       <dl class="grid grid-cols-2 md:grid-cols-4 gap-3 text-sm">
         <div class="min-w-0">
           <dt class="text-xs text-gray-500 uppercase">Execution ID</dt>

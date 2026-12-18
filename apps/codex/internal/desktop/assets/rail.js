@@ -3,11 +3,17 @@
 // page, as main lays its view out and says in the address's fragment (as):
 // the page never guesses it from its shape. The foot is the person's name,
 // Sign out and Update CYFR, or, with nobody signed in, Update CYFR alone.
+// Main says there too whether the page beside it shows light or dark
+// (scheme), which the rail then shows with it; told `system`, it is as the
+// system is (tokens.css).
 //
 // The rail's one read token, from the address main loaded, kept for this
 // view alone: the address keeps no copy of it. With nobody signed in main
 // loads it with none, and it reads nothing.
-const drawnAs = (asked) => { if (asked.has("as")) document.documentElement.dataset.as = asked.get("as") }
+const drawnAs = (asked) => {
+  if (asked.has("as")) document.documentElement.dataset.as = asked.get("as")
+  if (asked.has("scheme")) document.documentElement.dataset.scheme = asked.get("scheme")
+}
 const fragment = new URLSearchParams(location.hash.slice(1))
 drawnAs(fragment)
 if (fragment.has("read")) sessionStorage.setItem("read", fragment.get("read"))

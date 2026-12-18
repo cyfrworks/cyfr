@@ -42,7 +42,7 @@ const RAIL_WIDTH = 72
 const FOOT_HEIGHT = 48
 const SIGNED_OUT_RAIL = "http://127.0.0.1:7340/rail/#read="
 // What the rail's page is told it is drawn as, with each load main gives it.
-const AS_LIST = "&as=list", AS_FOOT = "&as=foot"
+const AS_LIST = "&as=list&scheme=system", AS_FOOT = "&as=foot&scheme=system"
 
 // The passkey page's store, and the app's own pages'.
 const ACCOUNT_STORE = "cyfr-account"
@@ -431,7 +431,7 @@ mock.module("node:child_process", {exports: {spawn: (_program, args, options) =>
   world.spawnedIn.push(options.cwd ?? null)
   return (child = cyfr())
 }}})
-const {ACCOUNT_BOUND_MS, ACCOUNT_WITHIN_MS, RESTART_WAIT_MS, startApp} = await import("../src/app.js")
+const {ACCOUNT_BOUND_MS, ACCOUNT_WITHIN_MS, RESTART_WAIT_MS, schemeOf, startApp} = await import("../src/app.js")
 
 // A turn of the event loop: what main does on a line or an event is done.
 const settled = () => new Promise((resolve) => setImmediate(resolve))
@@ -2376,6 +2376,25 @@ test("the app is as the system is, light or dark, the account service's page wit
   if (process.platform !== "linux") return
   await screenStarted()
   assert.equal(world.nativeTheme.themeSource, "system")
+})
+
+// A CYFR's page declares the ground of the mode it shows, its person's own
+// choice or the system's, as its theme-color: the rail beside it is told
+// that mode, so the two never stand one light and one dark.
+test("the rail is told light or dark as the page beside it declares, and is the system's again with no page that says", async () => {
+  await started()
+  const [r, page] = [rail(), content()]
+  assert.ok(r && page, "the rail and the page beside it")
+  const told = () => new URL(r.webContents.url).hash.match(/scheme=(\w+)/)?.[1]
+  assert.equal(told(), "system", "before the page says anything")
+  page.webContents.emit("did-change-theme-color", {}, "#f5f5fa")
+  assert.equal(told(), "light", "a light ground")
+  page.webContents.emit("did-change-theme-color", {}, "#0f0f1a")
+  assert.equal(told(), "dark", "a dark one")
+  page.webContents.emit("did-change-theme-color", {}, null)
+  assert.equal(told(), "system", "a page that declares none")
+  for (const [color, scheme] of [["#ffffff", "light"], ["#000000", "dark"], ["", "system"], ["red", "system"], [undefined, "system"]])
+    assert.equal(schemeOf(color), scheme, String(color))
 })
 
 test("a confirmation window is the app's window's own, centred over the content beside the rail", async () => {
