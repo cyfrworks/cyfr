@@ -421,15 +421,7 @@ defmodule Sanctum.Providers.ConfirmationTest do
       refute Prima.SignIn.fragment(request) =~ "record"
       assert url =~ "/account/sign#"
 
-      prior = Application.fetch_env(:sanctum, :account_pages_confirm)
-      Application.put_env(:sanctum, :account_pages_confirm, ["record", "title"])
-
-      on_exit(fn ->
-        case prior do
-          {:ok, value} -> Application.put_env(:sanctum, :account_pages_confirm, value)
-          :error -> Application.delete_env(:sanctum, :account_pages_confirm)
-        end
-      end)
+      Prima.Test.Env.put_app_env(:sanctum, :account_pages_confirm, ["record", "title"])
 
       carried = asked!(session_ctx, "carried-key")
       %{request: request} = requested!(session_ctx, carried)
