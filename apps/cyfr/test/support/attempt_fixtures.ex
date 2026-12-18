@@ -495,13 +495,9 @@ defmodule Cyfr.Test.AttemptFixtures do
       |> Map.put_new(:disclose, true)
 
     # Entering the credential is a sensitive change, confirmed as its
-    # person confirms it (`Sanctum.TestContext.confirmed/3`).
+    # person confirms it (`Sanctum.TestContext.confirmed_change/4`).
     entering =
-      Sanctum.TestContext.confirmed(ctx, :credential_entry, %{
-        operation: "vault.create",
-        arguments: params,
-        resource: params.name
-      })
+      Sanctum.TestContext.confirmed_change(ctx, "vault.create", params, params.name)
 
     {:ok, view} = Sanctum.Vault.create(entering, params)
 
