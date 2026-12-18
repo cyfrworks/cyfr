@@ -210,6 +210,46 @@ main {
   grid-template-columns: minmax(0, 1fr) minmax(0, 190px) minmax(0, 96px) minmax(0, max-content);
 }
 
+/* An open card's presses, side by side at its row's end. */
+.r .acts {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 6px;
+}
+
+/* A card in Edit: its title and text across the row, then Save and Cancel. */
+.r.open.editing {
+  display: block;
+}
+
+.r .edit {
+  display: grid;
+  gap: 8px;
+}
+
+.r .edit .acts {
+  justify-content: flex-start;
+}
+
+.r .edit input,
+.r .edit textarea {
+  font: inherit;
+  color: var(--t1);
+  background: color-mix(in srgb, var(--base) 55%, transparent);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 8px 10px;
+  width: 100%;
+  resize: vertical;
+}
+
+.r .edit input:focus-visible,
+.r .edit textarea:focus-visible {
+  outline: 2px solid var(--accent-2);
+  outline-offset: 0;
+}
+
 .r.done {
   grid-template-columns: minmax(0, 1fr) minmax(0, 190px) minmax(0, 110px);
 }

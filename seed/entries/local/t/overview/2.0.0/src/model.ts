@@ -34,13 +34,18 @@ export interface Thread {
 
 // One act on one card the overview sends: an answer (`answer.words`) or a
 // dismissal.
-export type Act = { card: string; act: "answer"; question: string; picked?: number[]; words?: string } | { card: string; act: "dismiss" };
+export type Act =
+  | { card: string; act: "answer"; question: string; picked?: number[]; words?: string }
+  | { card: string; act: "dismiss" }
+  | { card: string; act: "change"; set: { title?: string; text?: string }; base: number };
 
-// A send's answer: `at` is the index of the act refused.
+// A send's answer: `at` is the index of the act refused, and `revision`
+// the card's revision that stands now when the reason is `stale`.
 export interface Sent {
   outcome: "accepted" | "refused" | "cancelled";
   reason?: string;
   at?: number;
+  revision?: number;
 }
 
 // An event of a stream: a change carries its `revision` and `at`; a
@@ -287,6 +292,8 @@ export function deliveryNote(state: State): string | null {
 // A card as the overview draws it, from its item and the jobs that name it.
 export interface CardView {
   id: string;
+  // The card's revision as it is drawn, which a change names as its base.
+  revision: number;
   title: string;
   text: string;
   // One of KINDS, or "" for a kind drawn plain.
@@ -520,6 +527,7 @@ export function overview(state: State, now: number = Date.now()): Overview {
     return {
       id,
       title: text(card.title),
+      revision: Number.isInteger(card.revision) && (card.revision as number) > 0 ? (card.revision as number) : 0,
       text: text(card.text),
       kind: KINDS.includes(text(card.card_kind)) ? text(card.card_kind) : "",
       within: text(holder(card)?.title),
@@ -833,9 +841,15 @@ function zoned(at: Date, zone: string | null): { year: number; month: number; da
 
 // The acts on a card.
 
+// What a Save refused `stale` says: another change landed after the one
+// the Edit began on. The Edit stays open on the person's words, now based
+// on the card as it stands, so a second Save replaces it.
+export const UNSAVED = "Not saved: this card changed meanwhile. Save again to replace it with your words.";
+
 // What a press says where the person pressed, by the send's answer:
 // nothing once the act stands, since the stream's next picture shows it.
 const CARD_REFUSED = new Map([
+  ["stale", UNSAVED],
   ["invalid_argument", "This card has changed"],
   ["conflict", "This card has changed"],
   ["not_found", "This card is gone"],
@@ -843,11 +857,47 @@ const CARD_REFUSED = new Map([
   ["uncertain", "No answer came, so it is not known whether this took: check the card before trying again"],
 ]);
 
-async function sendCard(sdk: Sdk, act: Act): Promise<string | null> {
+// `heard` hears the send's answer itself.
+async function sendCard(sdk: Sdk, act: Act, heard: (answer: Sent) => void = () => {}): Promise<string | null> {
   const answer = await sdk.card([act]);
+  heard(answer);
   if (answer.outcome === "accepted") return null;
   if (answer.outcome === "cancelled") return "Nothing was sent";
   return CARD_REFUSED.get(text(answer.reason)) ?? "Not sent";
+}
+
+// A card's title and text as Edit opened them, and the revision they were
+// read at, which Save names as its base.
+export interface Edit {
+  card: string;
+  read: { title: string; text: string };
+  base: number;
+}
+
+// An Edit of `card`, for the person's press on Edit.
+export function openEdit(card: CardView): Edit {
+  return { card: card.id, read: { title: card.title, text: card.text }, base: card.revision };
+}
+
+// The change Save makes of `edit`: the fields the person changed from what
+// they read when Edit opened, so a change of Aqua's to the other field
+// stands; null when they changed nothing.
+export function editAct(edit: Edit, values: { title: string; text: string }): Act | null {
+  const set: { title?: string; text?: string } = {};
+  if (values.title !== edit.read.title) set.title = values.title;
+  if (values.text !== edit.read.text) set.text = values.text;
+  return Object.keys(set).length === 0 ? null : { card: edit.card, act: "change", set, base: edit.base };
+}
+
+// Saves an Edit, for the person's Save: null once the change stands or
+// nothing changed, the words said when it was not taken. A Save refused
+// `stale` leaves the Edit based on the revision that stands (UNSAVED).
+export function saveEdit(sdk: Sdk, edit: Edit, values: { title: string; text: string }): Promise<string | null> {
+  const act = editAct(edit, values);
+  if (act === null) return Promise.resolve(null);
+  return sendCard(sdk, act, (answer) => {
+    if (text(answer.reason) === "stale" && typeof answer.revision === "number") edit.base = answer.revision;
+  });
 }
 
 // How long a press's answer is said where the person pressed.

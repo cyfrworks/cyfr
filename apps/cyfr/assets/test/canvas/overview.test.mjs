@@ -26,6 +26,10 @@ import {
   canvas,
   chooseCard,
   dismissCard,
+  editAct,
+  openEdit,
+  saveEdit,
+  UNSAVED,
   fold,
   heading,
   overview,
@@ -497,8 +501,36 @@ describe("the acts", () => {
   })
 })
 
+describe("an open card's Edit", () => {
+  test("changes its title and text in place: Save sends only what changed on the revision Edit opened on, nothing when nothing changed, and a stale Save stays on the person's words to save again", async () => {
+    const open = overview(pictured(), NOW).open.find((it) => it.title === "Write the pages")
+    assert.ok(open.revision > 0)
+    const edit = openEdit(open)
+    assert.deepEqual(edit, {card: open.id, read: {title: open.title, text: open.text}, base: open.revision})
+    assert.equal(editAct(edit, edit.read), null)
+    const {cyfr, calls, answers} = sdk()
+    assert.equal(await saveEdit(cyfr, edit, edit.read), null)
+    assert.deepEqual(calls.card, [])
+    answers.push({outcome: "refused", reason: "stale", revision: open.revision + 3}, {outcome: "accepted"})
+    const mine = {title: "Write the four pages", text: open.text}
+    assert.equal(await saveEdit(cyfr, edit, mine), UNSAVED)
+    assert.equal(edit.base, open.revision + 3)
+    assert.equal(await saveEdit(cyfr, edit, mine), null)
+    assert.deepEqual(calls.card, [
+      [{card: open.id, act: "change", set: {title: "Write the four pages"}, base: open.revision}],
+      [{card: open.id, act: "change", set: {title: "Write the four pages"}, base: open.revision + 3}]
+    ])
+    // Every open card's row offers it beside Dismiss, and its form saves
+    // through the model, one Save at a time.
+    const row = page().slice(page().indexOf("function OpenRow("), page().indexOf("const WORDS"))
+    assert.match(row, /onClick=\{\(\) => setEditing\(\{ edit: openEdit\(card\), title: card\.title, text: card\.text \}\)\}>\s*Edit/)
+    assert.match(row, /if \(!editing \|\| saving\) return;\s*setSaving\(true\);\s*saveEdit\(cyfr, editing\.edit, editing\)/)
+    assert.match(row, /if \(words === null\) setEditing\(null\);/)
+  })
+})
+
 describe("the manifest", () => {
-  test("is the overview at 2.0.0, reading the cards and what waits for the person, with an answer and a dismissal its only acts", () => {
+  test("is the overview at 2.0.0, reading the cards and what waits for the person, with an answer, a dismissal and a change of a card's words its only acts", () => {
     const m = manifest()
     assert.equal(m.name, "overview")
     assert.equal(m.version, "2.0.0")
@@ -507,10 +539,10 @@ describe("the manifest", () => {
     assert.deepEqual(Object.keys(block).sort(), ["build", "canvas", "entry", "icon", "tagline"])
     assert.deepEqual(Object.keys(block.canvas).sort(), ["acts", "data"])
     assert.deepEqual(block.canvas.data, [CARDS, ATTENTION])
-    assert.deepEqual(block.canvas.acts, ["answer.words", "dismiss"])
+    assert.deepEqual(block.canvas.acts, ["answer.words", "dismiss", "change.words"])
   })
 
-  test("declares no feed, preference or params, and the page asks the SDK for nothing but its streams, its two acts and Aqua's panel", () => {
+  test("declares no feed, preference or params, and the page asks the SDK for nothing but its streams, its acts and Aqua's panel", () => {
     const block = manifest().tincture
     for (const key of ["feeds", "prefs", "chrome", "widgets", "params"]) {
       assert.equal(block[key], undefined, key)
@@ -522,7 +554,7 @@ describe("the manifest", () => {
     // The page calls the SDK at its start and in a press's handler, never
     // while it draws.
     const calls = [...page().matchAll(/(\w+)\(cyfr\b/g)].map((m) => m[1])
-    assert.deepEqual([...new Set(calls)].sort(), ["answerCard", "askAqua", "chooseCard", "dismissCard", "start"])
+    assert.deepEqual([...new Set(calls)].sort(), ["answerCard", "askAqua", "chooseCard", "dismissCard", "saveEdit", "start"])
     assert.doesNotMatch(read("src/model.ts") + page(), /\b(request|grant|press)\(/)
     // The one page it opens is Aqua's panel.
     assert.deepEqual([...read("src/model.ts").matchAll(/sdk\.settings\(([^)]*)\)/g)].map((m) => m[1]), ['"aqua"'])

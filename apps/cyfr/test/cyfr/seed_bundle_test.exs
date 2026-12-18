@@ -247,7 +247,7 @@ defmodule Cyfr.Test.SeedBundleTest do
     refute svg =~ ~r/<script|<foreignObject|<image|\son[a-z]+=|href="(?!#)|url\((?!#)/i
   end
 
-  test "the shipped overview is 2.0.0 on the react template, reads the thread's cards and what waits for the person, answers and dismisses cards alone, and the publish check accepts it" do
+  test "the shipped overview is 2.0.0 on the react template, reads the thread's cards and what waits for the person, answers, dismisses and changes the words of cards alone, and the publish check accepts it" do
     overview = SeedBundle.local_unit!("t", "overview")
     assert overview.ref == "t:local.overview"
     assert overview.version == "2.0.0"
@@ -278,9 +278,9 @@ defmodule Cyfr.Test.SeedBundleTest do
     assert declaration.desktop.chrome == nil
     assert declaration.desktop.params == nil
 
-    # A question answered in place and a note cleared: an answer and a
-    # dismissal, nothing more.
-    assert declaration.desktop.acts == ~w(answer.words dismiss)
+    # A question answered in place, a card dismissed and its title and
+    # text edited: an answer, a dismissal and a change of words.
+    assert declaration.desktop.acts == ~w(answer.words dismiss change.words)
 
     refute Map.has_key?(overview.manifest, "caps")
     refute Map.has_key?(overview.manifest, "dependencies")

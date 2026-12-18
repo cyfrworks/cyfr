@@ -8,6 +8,8 @@ import {
   chooseCard,
   deliveryNote,
   dismissCard,
+  openEdit,
+  saveEdit,
   draftOf,
   emptyWords,
   keepDraft,
@@ -18,6 +20,7 @@ import {
   type CardView,
   type Day,
   type Draft,
+  type Edit,
   type Member,
 } from "./model";
 
@@ -272,7 +275,9 @@ function DayLine({ day }: { day: Day }) {
 
 // An open card: its title and how it stands, what holds it and what was
 // answered, who is on it and since when, how long it has been open, and
-// Dismiss.
+// Edit and Dismiss. Edit changes its title and text in place: Save sends
+// what changed and closes it, and a Save not taken stays open on the
+// person's words with why.
 function OpenRow({
   card,
   hues,
@@ -287,6 +292,36 @@ function OpenRow({
   const picked = card.choices.filter((choice) => choice.picked).map((choice) => choice.label);
   const answer = [...picked.map((label) => `✓ ${label}`), card.words && `“${card.words}”`].filter(Boolean);
   const under = [WORDS[card.kind], card.within && `in ${card.within}`, ...answer].filter(Boolean);
+  const [editing, setEditing] = useState<{ edit: Edit; title: string; text: string } | null>(null);
+  const [saving, setSaving] = useState(false);
+  const save = () => {
+    if (!editing || saving) return;
+    setSaving(true);
+    saveEdit(cyfr, editing.edit, editing).then((words) => {
+      setSaving(false);
+      if (words === null) setEditing(null);
+      say(words);
+    });
+  };
+  if (editing) {
+    return (
+      <div className="r open editing" data-card={card.id}>
+        <div className="edit">
+          <input aria-label="Title" value={editing.title} onChange={(event) => setEditing({ ...editing, title: event.target.value })} />
+          <textarea aria-label="Text" rows={3} value={editing.text} onChange={(event) => setEditing({ ...editing, text: event.target.value })} />
+          <div className="acts">
+            <button type="button" className="btn primary" aria-disabled={saving} onClick={save}>
+              {saving ? "Saving…" : "Save"}
+            </button>
+            <button type="button" className="btn" onClick={() => setEditing(null)}>
+              Cancel
+            </button>
+          </div>
+          {said !== null && <p className="reason bad">{said}</p>}
+        </div>
+      </div>
+    );
+  }
   return (
     <div className="r open" data-card={card.id}>
       <span className="t">
@@ -308,9 +343,14 @@ function OpenRow({
       <span className="num tabular" title={card.made && `Made ${card.made}`}>
         {card.age && `for ${card.age}`}
       </span>
-      <button type="button" className="btn" onClick={() => dismissCard(cyfr, card).then(say)}>
-        {card.dismiss}
-      </button>
+      <span className="acts">
+        <button type="button" className="btn" title="Change its title and text" onClick={() => setEditing({ edit: openEdit(card), title: card.title, text: card.text })}>
+          Edit
+        </button>
+        <button type="button" className="btn" onClick={() => dismissCard(cyfr, card).then(say)}>
+          {card.dismiss}
+        </button>
+      </span>
       {said !== null && <p className="reason bad">{said}</p>}
     </div>
   );

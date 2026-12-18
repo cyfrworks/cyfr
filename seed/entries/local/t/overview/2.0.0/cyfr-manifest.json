@@ -2,7 +2,7 @@
   "name": "overview",
   "version": "2.0.0",
   "publisher": "local",
-  "description": "Your thread's day: one sentence of how it stands (what is open, the tasks done, who of your crew is at work, what finished today and the crew's time), each question that waits answered in place at the top with whatever else waits for you named beside it, today on one time line with each card where it was made and where it finished and a lane for each crew member's jobs, the open cards with how long each has been open and who is on it since when, each dismissed with a tap, the crew members working in the thread and what each is on, and the cards finished today and on earlier days folded into one line that Show opens, with who finished each and when.",
+  "description": "Your thread's day: one sentence of how it stands (what is open, the tasks done, who of your crew is at work, what finished today and the crew's time), each question that waits answered in place at the top with whatever else waits for you named beside it, today on one time line with each card where it was made and where it finished and a lane for each crew member's jobs, the open cards with how long each has been open and who is on it since when, each edited or dismissed in place, the crew members working in the thread and what each is on, and the cards finished today and on earlier days folded into one line that Show opens, with who finished each and when.",
   "tags": ["canvas", "overview"],
   "category": "utility",
   "tincture": {
@@ -14,7 +14,7 @@
     },
     "canvas": {
       "data": ["cards.changes", "attention.changes"],
-      "acts": ["answer.words", "dismiss"]
+      "acts": ["answer.words", "dismiss", "change.words"]
     }
   }
 }
