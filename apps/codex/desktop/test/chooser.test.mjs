@@ -1369,7 +1369,7 @@ test("a silent CYFR that let this computer in before is said in one sentence, th
   assert.match(words(page), /From a device of yours already in that CYFR, open Settings ?, then Devices ?, and scan this code, paste the request or type the code\./)
   // Someone not let in, a person removed among them, is sent for an
   // invitation, in the door's own words.
-  assert.match(words(page), /Not in that CYFR, or no longer\? Ask whoever runs it for an invitation, and paste it here\./)
+  assert.match(words(page), /Not in that CYFR, or no longer\? Ask whoever runs it for an invitation, and paste it under Connect to CYFR Server\./)
 })
 
 // A CYFR that refused this computer at its door is asked nothing more by
