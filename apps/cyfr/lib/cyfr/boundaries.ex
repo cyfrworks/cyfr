@@ -633,7 +633,8 @@ defmodule Cyfr.Boundaries do
     %{
       from: ["apps/cyfr/lib/prism/**/*.ex", "apps/cyfr/lib/prism.ex"],
       into: "Sanctum",
-      allow: ~w(Sanctum.Context Sanctum.Streams Sanctum.Tenancy Sanctum.TinctureAuth),
+      allow:
+        ~w(Sanctum.Context Sanctum.Decisions Sanctum.Streams Sanctum.Tenancy Sanctum.TinctureAuth),
       reason:
         "console domain code: the tenancy carrier. The tray's messages arrive on " <>
           "`Cyfr.Bus` as its own structs, so the console names none of the identity " <>
@@ -643,6 +644,8 @@ defmodule Cyfr.Boundaries do
           "(`Prism.CanvasValidation`) mints its validation credential there " <>
           "(`mint_validation_credential/4`). `Sanctum.Streams` says which of a canvas's " <>
           "streams a shared thread admits (`shared_thread_reads?/1`), and nothing else. " <>
+          "`Sanctum.Decisions` is the row each frame the shell opens, or cannot open, " <>
+          "leaves in the person's Activities (`open/3`, `close/3`, `refused/3`). " <>
           "Boundary's exports are global, and `Sanctum` exports more than this roster to " <>
           "every boundary that lists it, so no declaration can say it."
     },
@@ -2063,13 +2066,15 @@ defmodule Cyfr.Boundaries do
       stamp_launch: 2
     ],
     "Sanctum.Decisions" => [
+      background: 0,
       close: 3,
       correlate: 2,
       list: 2,
       open: 2,
       open: 3,
       purge_global: 2,
-      refused: 3
+      refused: 3,
+      stats: 2
     ],
     "Sanctum.DeviceCerts" => [challenge_key: 3, verify_connect: 4, verify_request: 2],
     "Sanctum.DeviceUnlock" => [

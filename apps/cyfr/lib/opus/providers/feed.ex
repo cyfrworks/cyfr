@@ -349,7 +349,8 @@ defmodule Opus.Providers.Feed do
           "ended_at",
           "error",
           "origin",
-          "retryable" | Prima.Provider.Stream.delivery_fields()
+          "retryable",
+          "answered" | Prima.Provider.Stream.delivery_fields()
         ],
         deadline_bound: @deadline_bound,
         shape: Prima.Provider.Stream.delivered(runs_changes_shape()),
@@ -375,7 +376,8 @@ defmodule Opus.Providers.Feed do
   cancel's as `cancelled`, and the sentence itself is never handed on; its
   `started_at` and `ended_at` are the record's, and so are who started it
   (`origin`) and whether retry's rule runs it again (`retryable`,
-  `Opus.Record.retryable?/1`). A running run reads as `started`.
+  `Opus.Record.retryable?/1`), and the case a completed run's answer held
+  (`answered`, `Opus.Record.answered/1`). A running run reads as `started`.
   The subject is none.
   """
   @spec recent_runs(Context.t(), nil) :: {:ok, [Cyfr.Bus.Execution.t()]} | {:error, term()}
@@ -426,7 +428,8 @@ defmodule Opus.Providers.Feed do
       ended_at: record.completed_at,
       error: run_error(record),
       origin: Opus.Record.origin(record),
-      retryable: Opus.Record.retryable?(record)
+      retryable: Opus.Record.retryable?(record),
+      answered: answered(record)
     )
   end
 
@@ -437,6 +440,14 @@ defmodule Opus.Providers.Feed do
 
   defp run_error(%Opus.Record{error: error, error_class: class}),
     do: Cyfr.Bus.Execution.error(error, class)
+
+  # The case a completed run's answer held, as `execution.list` says it.
+  defp answered(record) do
+    case Opus.Record.answered(record) do
+      nil -> nil
+      answer -> Atom.to_string(answer)
+    end
+  end
 
   defp change_kind(:running), do: :started
   defp change_kind(status) when status in [:completed, :failed, :cancelled], do: status
@@ -499,7 +510,12 @@ defmodule Opus.Providers.Feed do
           "required" => ["class", "cause"]
         },
         "origin" => %{"type" => "enum", "values" => Prima.Origin.spellings(), "nullable" => true},
-        "retryable" => %{"type" => "boolean"}
+        "retryable" => %{"type" => "boolean"},
+        # A completed run's answer: `err` when the reagent answered its
+        # `result`'s error case, the run completed all the same; null
+        # until the run completes, and for a run that failed or was
+        # cancelled, which answered nothing.
+        "answered" => %{"type" => "enum", "values" => ["ok", "err"], "nullable" => true}
       },
       "required" => [
         "kind",
@@ -512,7 +528,8 @@ defmodule Opus.Providers.Feed do
         "ended_at",
         "error",
         "origin",
-        "retryable"
+        "retryable",
+        "answered"
       ]
     })
   end

@@ -4,13 +4,15 @@
 defmodule PrismWeb.SettingsLive.SystemLive do
   @moduledoc """
   Settings' System page: this CYFR's version, uptime and services, as
-  anyone signed in reads them (`system.status`), and the calls made in the
-  person's own athanor in the last hour (`call_log.stats`), read again as
-  each call is announced. Under them what runs there now: how many
-  executions are running (`execution.list`) and how many requests are in
-  flight (`call_log.list`), each read again as one is announced and each
-  with the way to its page. A list the tool refused says it could not be
-  read, never that nothing runs.
+  anyone signed in reads them (`system.status`), and what Activities lists
+  of the person's own athanor's last hour, counted
+  (`PrismWeb.ActivitiesLive.last_hour/1`): the app's own calls left out,
+  and how many were refused and how many failed, each a link to the list
+  filtered so. Read again as each call is announced. Under them what runs
+  there now: how many executions are running (`execution.list`) and how
+  many requests are in flight (`call_log.list`), each read again as one is
+  announced and each with the way to its page. A list the tool refused
+  says it could not be read, never that nothing runs.
   """
 
   use PrismWeb, :live_view
@@ -42,7 +44,7 @@ defmodule PrismWeb.SettingsLive.SystemLive do
      |> assign(:system_status, nil)
      |> assign(:running, nil)
      |> assign(:in_flight, nil)
-     |> assign(:log_stats, %{total: 0, errors: 0, avg_duration_ms: 0, error_rate: 0.0})}
+     |> assign(:log_stats, %{total: 0, refused: 0, failed: 0})}
   end
 
   @impl true
@@ -75,17 +77,9 @@ defmodule PrismWeb.SettingsLive.SystemLive do
   end
 
   defp load_log_stats(socket) do
-    case call_tool(socket, "call_log.stats", %{}) do
-      {:ok, stats} ->
-        assign(socket, :log_stats, %{
-          total: stats[:total] || 0,
-          errors: stats[:errors] || 0,
-          avg_duration_ms: stats[:avg_duration_ms] || 0,
-          error_rate: stats[:error_rate] || 0.0
-        })
-
-      _ ->
-        socket
+    case PrismWeb.ActivitiesLive.last_hour(socket.assigns.context) do
+      {:ok, stats} -> assign(socket, :log_stats, stats)
+      _ -> socket
     end
   end
 
@@ -204,29 +198,38 @@ defmodule PrismWeb.SettingsLive.SystemLive do
         <section id="request-stats">
           <h3 class="text-sm font-medium text-gray-400 mb-1">Your requests, last hour</h3>
           <p class="text-xs text-gray-500 mb-4">
-            The calls made in your own athanor in the last hour, by you, your tinctures, schedules
-            and API keys, and how many failed. Each call, a failed one with its reason, is on
+            What you, your tinctures, schedules and API keys did in your own athanor in the last
+            hour, as
             <.link
-              navigate={PrismWeb.Focus.path(assigns[:athanor_route], "/activities")}
+              navigate={activities(assigns[:athanor_route], [])}
               class="underline"
               data-test="activities-link"
-            >Activities</.link> (dev mode). Nobody's athanor but yours is counted here.
+            >Activities</.link>
+            lists it, the app's own calls left out. Nobody's athanor but yours is counted here.
           </p>
           <div class="grid grid-cols-3 gap-4">
-            <div>
+            <.link navigate={activities(assigns[:athanor_route], [])} data-test="stats-total">
               <dt class="text-xs text-gray-500 uppercase">Requests</dt>
               <dd class="text-2xl font-bold text-white mt-1">{@log_stats.total}</dd>
-            </div>
-            <div>
-              <dt class="text-xs text-gray-500 uppercase">Failed</dt>
-              <dd class={"text-2xl font-bold mt-1 #{if @log_stats.error_rate > 0, do: "text-red-400", else: "text-green-400"}"}>
-                {@log_stats.error_rate}%
+            </.link>
+            <.link
+              navigate={activities(assigns[:athanor_route], admission: "refused")}
+              data-test="stats-refused"
+            >
+              <dt class="text-xs text-gray-500 uppercase">Refused</dt>
+              <dd class={"text-2xl font-bold mt-1 #{if @log_stats.refused > 0, do: "text-red-400", else: "text-green-400"}"}>
+                {@log_stats.refused}
               </dd>
-            </div>
-            <div>
-              <dt class="text-xs text-gray-500 uppercase">Average time</dt>
-              <dd class="text-2xl font-bold text-white mt-1">{@log_stats.avg_duration_ms}ms</dd>
-            </div>
+            </.link>
+            <.link
+              navigate={activities(assigns[:athanor_route], admission: "failed")}
+              data-test="stats-failed"
+            >
+              <dt class="text-xs text-gray-500 uppercase">Failed</dt>
+              <dd class={"text-2xl font-bold mt-1 #{if @log_stats.failed > 0, do: "text-red-400", else: "text-green-400"}"}>
+                {@log_stats.failed}
+              </dd>
+            </.link>
           </div>
         </section>
       </.card>
@@ -265,4 +268,8 @@ defmodule PrismWeb.SettingsLive.SystemLive do
     </.page>
     """
   end
+
+  # Activities over the same last hour, with `filters` beside it.
+  defp activities(route, filters),
+    do: PrismWeb.Focus.path(route, "/activities?" <> URI.encode_query([{"time", "1h"} | filters]))
 end

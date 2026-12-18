@@ -1534,6 +1534,69 @@ defmodule PrismWeb.ShellCanvasTest do
     end
   end
 
+  describe "a row of what was opened" do
+    # What cuts a canvas off leaves a trace: each frame the shell opens is
+    # a row of the person's Activities, the canvas's and a tincture's.
+    test "the canvas and a tincture opened from it each leave a row naming the tincture",
+         %{conn: conn, ctx: ctx, user: user, athanor: athanor} do
+      tincture!(ctx, "app-dash")
+      two_canvases!(ctx, user, athanor)
+      view = shell!(conn)
+      canvas_id = canvas(view).id
+      open!(view, "t:local.app-dash")
+      app_id = app_frame(view, "app-dash").id
+
+      opened =
+        Arca.Repo.all(
+          from(d in Arca.Schemas.DecisionLog,
+            where: d.athanor_id == ^athanor.id and d.tool == "tincture",
+            order_by: [asc: d.inserted_at]
+          )
+        )
+
+      assert [canvas_row] = Enum.filter(opened, &(&1.action == "canvas"))
+      assert [app_row] = Enum.filter(opened, &(&1.action == "open"))
+
+      for row <- [canvas_row, app_row] do
+        assert %{admission: "admitted", completion: "succeeded", user_id: user_id} = row
+        assert user_id == user.user_id
+      end
+
+      inputs =
+        for row <- [canvas_row, app_row],
+            do: Arca.Repo.get(Arca.Schemas.CallLog, row.call_id).input
+
+      assert Enum.at(inputs, 0) =~ canvas_id
+      assert Enum.at(inputs, 1) =~ "t:local.app-dash"
+      assert Enum.at(inputs, 1) =~ app_id
+    end
+  end
+
+  describe "a row of a canvas opened again" do
+    # The shell's reopening of a denied canvas opens it by its own path,
+    # so it leaves its row as any canvas's open does.
+    test "a denied canvas the shell opens again leaves a second canvas row",
+         %{conn: conn, ctx: ctx, user: user, athanor: athanor} do
+      two_canvases!(ctx, user, athanor)
+      view = shell!(conn)
+      main_id = canvas(view).id
+
+      canvas_rows = fn ->
+        Arca.Repo.all(
+          from(d in Arca.Schemas.DecisionLog,
+            where: d.athanor_id == ^athanor.id and d.tool == "tincture" and d.action == "canvas",
+            select: d.call_id
+          )
+        )
+      end
+
+      assert [_first] = canvas_rows.()
+      canvas_verb!(view, main_id, :denied)
+      refute canvas(view).id == main_id
+      assert [_, _] = canvas_rows.()
+    end
+  end
+
   describe "a canvas opened again" do
     # The frame credential row of frame `frame_id` run out, as one whose
     # renewal came late.

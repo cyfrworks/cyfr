@@ -406,6 +406,136 @@ defmodule Arca.DecisionLogTest do
       assert {:ok, [^only]} = DecisionLog.list(actor, refusal_class: :forbidden)
     end
 
+    test "page past the newest rows by the last one read, ties in call id order", %{actor: actor} do
+      at = ~U[2026-09-03 00:00:00.000000Z]
+
+      rows =
+        for i <- 1..5 do
+          row =
+            admitted(call_id: "call_page_#{i}", inserted_at: DateTime.add(at, div(i, 2), :second))
+
+          :ok = DecisionLog.append(actor, row)
+          row
+        end
+
+      newest_first =
+        rows |> Enum.sort_by(&{&1.inserted_at, &1.call_id}, :desc) |> Enum.map(& &1.call_id)
+
+      assert {:ok, first} = DecisionLog.list(actor, limit: 2)
+      last = List.last(first)
+
+      assert {:ok, second} =
+               DecisionLog.list(actor, limit: 2, before: {last.inserted_at, last.call_id})
+
+      last = List.last(second)
+
+      assert {:ok, third} =
+               DecisionLog.list(actor, limit: 2, before: {last.inserted_at, last.call_id})
+
+      assert Enum.map(first ++ second ++ third, & &1.call_id) == newest_first
+
+      # A filter holds across pages.
+      assert {:ok, []} =
+               DecisionLog.list(actor,
+                 admission: :refused,
+                 before: {last.inserted_at, last.call_id}
+               )
+    end
+
+    test "search a row's operation and refusal, case ignored, its wildcards as themselves", %{
+      actor: actor,
+      other: other
+    } do
+      vault = admitted(tool: "vault", action: "list")
+      refused = refused(tool: "storage", action: "put", reason: "Disk 100% full")
+      plain = admitted(tool: "storage", action: "get")
+      theirs = admitted(tool: "vault", action: "list")
+      for row <- [vault, refused, plain], do: :ok = DecisionLog.append(actor, row)
+      :ok = DecisionLog.append(other, theirs)
+
+      found = fn text ->
+        {:ok, rows} = DecisionLog.list(actor, search: text)
+        rows |> Enum.map(& &1.call_id) |> Enum.sort()
+      end
+
+      assert found.("VAULT") == [vault.call_id]
+      assert found.("forbid") == [refused.call_id]
+      assert found.("100%") == [refused.call_id]
+      assert found.("_") == []
+      assert found.("  ") == Enum.sort([vault.call_id, refused.call_id, plain.call_id])
+    end
+
+    test "leave out the calls a rule of `hide` names by their door, admitted on the external plane, unless they failed",
+         %{actor: actor} do
+      # Each decision with its call row, which holds the door it came in by.
+      by = fn decision, door ->
+        :ok =
+          DecisionLog.append(actor, decision,
+            call_log: %{
+              id: decision.call_id,
+              user_id: actor.user_id,
+              timestamp: decision.inserted_at,
+              status: "pending",
+              tool: decision.tool,
+              action: decision.action,
+              via: door,
+              request_id: decision.request_id
+            }
+          )
+
+        decision
+      end
+
+      stream = by.(admitted(tool: "stream:cards.changes", action: nil), "frame")
+      read = by.(admitted(tool: "schedule", action: "list"), "screen")
+      chain = by.(admitted(tool: "schedule", action: "list", plane: :in_chain), "screen")
+      refusal = by.(refused(tool: "schedule", action: "list"), "screen")
+      failed = by.(admitted(tool: "schedule", action: "list"), "screen")
+      write = by.(admitted(tool: "schedule", action: "create"), "screen")
+      # The same read by doors no rule names, and by a frame, whose rule
+      # names its streams alone: a program's, a key's and a tincture's own.
+      program = by.(admitted(tool: "schedule", action: "list"), "mcp")
+      key = by.(admitted(tool: "schedule", action: "list"), "api")
+      tincture = by.(admitted(tool: "schedule", action: "list"), "frame")
+      # A decision with no call row came in by no door a rule names.
+      bare = admitted(tool: "schedule", action: "list")
+      :ok = DecisionLog.append(actor, bare)
+
+      :ok =
+        DecisionLog.finish(actor, failed.call_id, %{
+          completion: :failed,
+          completion_class: :unavailable,
+          completed_at: DateTime.utc_now(),
+          duration_ms: 1
+        })
+
+      hide = [
+        %{doors: ["screen", "device"], prefixes: ["stream:"], operations: ["schedule.list"]},
+        %{doors: ["frame"], prefixes: ["stream:"], operations: []}
+      ]
+
+      assert {:ok, rows} = DecisionLog.list(actor, hide: hide)
+
+      assert rows |> Enum.map(& &1.call_id) |> Enum.sort() ==
+               Enum.sort([
+                 chain.call_id,
+                 refusal.call_id,
+                 failed.call_id,
+                 write.call_id,
+                 program.call_id,
+                 key.call_id,
+                 tincture.call_id,
+                 bare.call_id
+               ])
+
+      assert stream.call_id not in Enum.map(rows, & &1.call_id)
+      assert read.call_id not in Enum.map(rows, & &1.call_id)
+
+      # The counts are the list's, every row and not a page.
+      assert {:ok, %{total: 8, refused: 1, failed: 1}} = DecisionLog.stats(actor, hide: hide)
+      assert {:ok, %{total: 10}} = DecisionLog.stats(actor)
+    end
+
     test "refuse an actor with no tenant before any query" do
       actor = %Prima.Actor{instance: Arca.Test.Actor.instance(), athanor_id: nil}
       assert {:error, :no_athanor} = DecisionLog.get(actor, "call_x")
