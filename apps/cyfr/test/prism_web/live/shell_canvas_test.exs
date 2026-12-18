@@ -1565,6 +1565,38 @@ defmodule PrismWeb.ShellCanvasTest do
       assert row(again).state == "active"
     end
 
+    test "a canvas whose credential lives shorter than a renewal's wait is opened again once a minute, " <>
+           "not at every renewal",
+         %{conn: conn, ctx: ctx, user: user, athanor: athanor} do
+      Cyfr.Test.Settings.put("frame_credential_deadline_s", 10)
+      two_canvases!(ctx, user, athanor)
+      view = shell!(conn)
+
+      %{id: first, deadline: first_deadline} = canvas(view)
+      handshake!(view, first)
+      assert %{^first => {timer, token}} = assigns(view).renewals
+      # The renewal is armed past the credential's own deadline.
+      assert Process.read_timer(timer) >
+               DateTime.diff(first_deadline, DateTime.utc_now(), :millisecond)
+
+      ran_out!(first)
+      Process.cancel_timer(timer)
+      send(view.pid, {:frame_renewal, first, first_deadline, token})
+      _ = render(view)
+      assert %{id: second, deadline: second_deadline, state: :live} = canvas(view)
+      refute second == first
+
+      handshake!(view, second)
+      assert %{^second => {timer, token}} = assigns(view).renewals
+      ran_out!(second)
+      Process.cancel_timer(timer)
+      send(view.pid, {:frame_renewal, second, second_deadline, token})
+      _ = render(view)
+
+      # Inside the minute the canvas stays the one it is.
+      assert %{id: ^second} = canvas(view)
+    end
+
     test "a canvas of the person's own thread whose stream was denied is opened again once; " <>
            "denied again inside the minute, it stays",
          %{conn: conn, ctx: ctx, user: user, athanor: athanor} do
