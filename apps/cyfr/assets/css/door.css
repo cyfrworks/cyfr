@@ -95,6 +95,8 @@
   text-align: left;
 }
 .door li button:hover { background: var(--overlay); }
+/* A tincture with no words under its name: the name alone, beside its icon. */
+.door li button:not(:has(.door-words)) { align-items: center; }
 .door-icon {
   grid-area: icon;
   display: grid;
