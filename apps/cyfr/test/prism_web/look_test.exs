@@ -34,6 +34,10 @@ defmodule PrismWeb.LookTest do
     live/webhooks_live.ex
     live/programs_live.ex
     live/mcp_servers_live.ex
+    live/settings_live/people_live.ex
+    live/settings_live/platform_live.ex
+    live/settings_live/setup_live.ex
+    live/settings_live/memory_live.ex
     live/command_palette_live_component.ex
   )
 

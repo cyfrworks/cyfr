@@ -16,7 +16,8 @@ defmodule PrismWeb.SettingsLive.PlatformLive do
   revision the form was drawn at, so another administrator's save since is
   not overwritten. An emptied field is a reset. Each row says in its place
   whether it was saved or why not; once one is refused the rest are not
-  sent, and say so; a save another administrator's write came before
+  sent, and say so, the refusal under its field (`form_field/1`), where it
+  stands until that field is changed or the form is sent again; a save another administrator's write came before
   (the owner's `conflict`) says so in the page's own sentence, the
   settings being shown as they are now. A setting pinned by the server's
   environment is shown and not changed here. One switch at the page's
@@ -74,8 +75,18 @@ defmodule PrismWeb.SettingsLive.PlatformLive do
   def handle_event("own_names", _params, socket),
     do: {:noreply, update(socket, :own_names, &(not &1))}
 
-  def handle_event("settings_changed", params, socket),
-    do: {:noreply, assign(socket, :typed, typed(socket.assigns.platform_settings, params))}
+  # A field changed: a refusal of what it held before is no longer about it.
+  def handle_event("settings_changed", params, socket) do
+    typed = typed(socket.assigns.platform_settings, params)
+    was = socket.assigns.typed
+
+    answers =
+      Map.reject(socket.assigns.answers, fn {key, answer} ->
+        answer.kind == :refused and typed[key] != was[key]
+      end)
+
+    {:noreply, assign(socket, typed: typed, answers: answers)}
+  end
 
   def handle_event("settings_save", params, socket) do
     settings = socket.assigns.platform_settings
@@ -271,39 +282,14 @@ defmodule PrismWeb.SettingsLive.PlatformLive do
       )
 
     ~H"""
-    <li
-      id={"row-" <> @setting.key}
-      data-test="setting"
-      data-key={@setting.key}
-      class="grid gap-x-6 gap-y-2 py-4 sm:grid-cols-[minmax(0,1fr)_16rem]"
-    >
-      <div class="min-w-0 space-y-1">
-        <label for={@field} class="block text-read font-medium text-text-primary">
-          {@setting.label}
-          <span
-            :if={@setting.source == "administrator" and @setting.value != @setting.default}
-            class="ml-1"
-            data-test="setting-changed"
-          >
-            <.badge color="blue">Changed</.badge>
-          </span>
-          <span :if={@pinned} class="ml-1" data-test="setting-pinned">
-            <.badge color="yellow">Set on the server</.badge>
-          </span>
-        </label>
-        <p class="max-w-prose-line text-note text-text-secondary" data-test="setting-help">
-          {@setting.help}
-        </p>
-        <p
-          :if={@own_names}
-          class="font-mono text-note text-text-muted [overflow-wrap:anywhere]"
-          data-test="setting-own-name"
-        >
-          {@setting.key} · {@setting.variable}{if @setting.unit, do: " · in " <> @setting.unit}
-        </p>
-      </div>
-      <div class="space-y-2">
-        <div class="flex items-center gap-2">
+    <li id={"row-" <> @setting.key} data-test="setting" data-key={@setting.key} class="py-4">
+      <.form_field
+        label={@setting.label}
+        for={@field}
+        hint={@setting.help}
+        refusal={@answer && @answer.kind == :refused && hd(@answer.lines)}
+      >
+        <div class="flex flex-wrap items-center gap-2">
           <p :if={@pinned} id={@field} class="text-read text-text-primary" data-test="setting-value">
             {if field_text(@setting) == "", do: "None", else: field_text(@setting)}
           </p>
@@ -328,20 +314,38 @@ defmodule PrismWeb.SettingsLive.PlatformLive do
           >
             {@setting.shown_unit}
           </span>
+          <span
+            :if={@setting.source == "administrator" and @setting.value != @setting.default}
+            data-test="setting-changed"
+          >
+            <.badge color="blue">Changed</.badge>
+          </span>
+          <span :if={@pinned} data-test="setting-pinned">
+            <.badge color="yellow">Set on the server</.badge>
+          </span>
+          <.button
+            :if={@setting.source == "administrator"}
+            variant="ghost"
+            size="sm"
+            phx-click="setting_reset"
+            phx-value-key={@setting.key}
+            phx-value-revision={@revision}
+            data-test="setting-reset"
+          >
+            Back to default
+          </.button>
         </div>
-        <.button
-          :if={@setting.source == "administrator"}
-          variant="ghost"
-          size="sm"
-          phx-click="setting_reset"
-          phx-value-key={@setting.key}
-          phx-value-revision={@revision}
-          data-test="setting-reset"
-        >
-          Back to default
-        </.button>
-        <.row_answer :if={@answer} answer={@answer} />
+      </.form_field>
+      <div :if={@answer && @answer.kind != :refused} class="mt-1.5">
+        <.row_answer answer={@answer} />
       </div>
+      <p
+        :if={@own_names}
+        class="mt-1.5 font-mono text-note text-text-muted [overflow-wrap:anywhere]"
+        data-test="setting-own-name"
+      >
+        {@setting.key} · {@setting.variable}{if @setting.unit, do: " · in " <> @setting.unit}
+      </p>
     </li>
     """
   end

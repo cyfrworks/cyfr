@@ -332,8 +332,20 @@ defmodule PrismWeb.SettingsLiveTest do
       # The name binds the link to that person (`Sanctum.Invitations`).
       assert has_element?(
                view,
-               ~s([data-test="invitation-name-words"]),
+               "#invitation-form",
                "With an @name, only that person can use the link."
+             )
+
+      # The field's label is tied to it, and its refusal's place named by it.
+      assert has_element?(
+               view,
+               ~s(#invitation-form label[for="invitation-name-0"]),
+               "Their @name"
+             )
+
+      assert has_element?(
+               view,
+               ~s(#invitation-name-0[aria-describedby="invitation-name-0-refusal"])
              )
 
       view |> form("#invitation-form", %{"name" => "uj-wren"}) |> render_submit()
@@ -751,7 +763,7 @@ defmodule PrismWeb.SettingsLiveTest do
 
     assert has_element?(
              platform,
-             ~s(#row-max_athanors [data-test="setting-help"]),
+             "#row-max_athanors",
              help
            )
 
@@ -1399,12 +1411,32 @@ defmodule PrismWeb.SettingsLiveTest do
     # the question is about the account it stands for, and the field stays
     # open.
     view |> element(~s([data-test="block-name-open"])) |> render_click()
-    html = view |> form("#block-name-form", %{"name" => nobody}) |> render_submit()
+    view |> form("#block-name-form", %{"name" => nobody}) |> render_submit()
     assert ask_card(view) == nil
-    assert html =~ "No one has that @name yet: check the spelling, or ask them to get one."
 
+    # Said under the field it is about, which its label and the field name.
+    field = view |> element(~s(#block-name-form input[name="name"])) |> render()
+    [id] = field |> LazyHTML.from_fragment() |> LazyHTML.attribute("id")
+    assert field =~ ~s(aria-describedby="#{id}-refusal")
+    assert has_element?(view, ~s(#block-name-form label[for="#{id}"]), "The @name to block")
+
+    assert has_element?(
+             view,
+             "##{id}-refusal[role=alert]",
+             "No one has that @name yet: check the spelling, or ask them to get one."
+           )
+
+    refute has_element?(view, "#flash-error")
     assert [%{label: ^lou}] = denies.()
     assert has_element?(view, "#block-name-form")
+
+    # It goes when the field is changed, and when the form is sent again.
+    view |> form("#block-name-form", %{"name" => nobody <> "x"}) |> render_change()
+    refute has_element?(view, "#block-name-form [data-refusal]")
+    view |> form("#block-name-form", %{"name" => nobody}) |> render_submit()
+    assert has_element?(view, "#block-name-form [data-refusal]")
+    view |> form("#block-name-form", %{"name" => "@" <> lou}) |> render_submit()
+    refute has_element?(view, "#block-name-form [data-refusal]")
   end
 
   test "an @name field is one field: its ring is drawn around the whole of it, never inside " <>
@@ -1420,7 +1452,7 @@ defmodule PrismWeb.SettingsLiveTest do
         view
         |> render()
         |> LazyHTML.from_document()
-        |> LazyHTML.query("label:has(#{field})")
+        |> LazyHTML.query("div:has(> #{field})")
         |> Enum.to_list()
 
       label_classes = label |> LazyHTML.attribute("class") |> hd() |> String.split()
@@ -1434,7 +1466,7 @@ defmodule PrismWeb.SettingsLiveTest do
         |> hd()
         |> String.split()
 
-      assert "focus-within:ring-2" in label_classes, field
+      assert "focus-within:ring-1" in label_classes, field
       assert "outline-none" in input_classes, field
       assert "focus:ring-0" in input_classes, field
       refute Enum.any?(input_classes, &String.starts_with?(&1, "focus:ring-2")), field
@@ -2260,8 +2292,13 @@ defmodule PrismWeb.SettingsLiveTest do
     defp save(view, values),
       do: view |> form("#platform-settings", %{"value" => values}) |> render_submit()
 
+    # What the row answered: what it did as its own line, a refusal under
+    # its field.
     defp answer(view, key),
-      do: view |> element(~s(#row-#{key} [data-test="row-answer"])) |> render()
+      do:
+        view
+        |> element(~s(#row-#{key} [data-test="row-answer"], #setting-#{key}-refusal))
+        |> render()
 
     defp settings_revision!(view) do
       [revision] =
@@ -2419,8 +2456,25 @@ defmodule PrismWeb.SettingsLiveTest do
       assert answer(view, "max_people_per_thread") =~ "Saved."
 
       refused = answer(view, "session_ttl_hours")
-      assert refused =~ ~s(data-kind="refused")
       assert refused =~ "Not saved: it must be a whole number of days."
+
+      # The refusal stands under its field, tied to it as its label is.
+      assert has_element?(view, "#setting-session_ttl_hours-refusal[role=alert]")
+
+      assert has_element?(
+               view,
+               ~s(#setting-session_ttl_hours[aria-describedby="setting-session_ttl_hours-refusal"])
+             )
+
+      assert has_element?(
+               view,
+               ~s(#row-session_ttl_hours label[for="setting-session_ttl_hours"]),
+               "Signed out after idle"
+             )
+
+      # No press is left at work once it was answered, refused or not.
+      refute has_element?(view, "#platform-settings [data-busy]")
+      refute has_element?(view, "#platform-settings button[disabled]")
       assert Arca.PlatformSettings.get(instance, "session_ttl_hours") == {:error, :not_found}
 
       assert answer(view, "mcp_subscription_max_concurrent") =~
@@ -2433,6 +2487,21 @@ defmodule PrismWeb.SettingsLiveTest do
       assert has_element?(view, "input[name='value[session_ttl_hours]'][value='1.5']")
       assert has_element?(view, "input[name='value[mcp_subscription_max_concurrent]'][value='9']")
       assert has_element?(view, ~s([data-test="settings-changed-count"]), "2 changed")
+
+      # A refusal goes when its own field is changed, and no other's does.
+      view
+      |> form("#platform-settings", %{
+        "value" => %{"session_ttl_hours" => "2", "mcp_subscription_max_concurrent" => "9"}
+      })
+      |> render_change()
+
+      refute has_element?(view, "#setting-session_ttl_hours-refusal")
+      assert has_element?(view, "#setting-mcp_subscription_max_concurrent-refusal")
+
+      # And when the form is sent again: what is said then is that send's.
+      save(view, %{"session_ttl_hours" => "2", "mcp_subscription_max_concurrent" => "9"})
+      refute has_element?(view, "#platform-settings [data-refusal]")
+      assert answer(view, "mcp_subscription_max_concurrent") =~ "Saved."
 
       # A value under the floor is refused with its range.
       save(view, %{"session_ttl_hours" => "30", "frame_invocation_max" => "0"})

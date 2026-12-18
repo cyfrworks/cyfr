@@ -128,6 +128,7 @@ defmodule PrismWeb.SettingsLive.PeopleLive do
      # and a new field each time a name is blocked.
      |> assign(:blocking, false)
      |> assign(:block_typed, %{"name" => ""})
+     |> assign(:block_refusal, nil)
      |> assign(:block_form, 0)
      |> assign(:administers, false)
      # What the last press answered, and where: `%{section, row, kind,
@@ -318,8 +319,10 @@ defmodule PrismWeb.SettingsLive.PeopleLive do
   def handle_event("block_open", _params, socket),
     do: {:noreply, update(socket, :blocking, &(not &1))}
 
+  # What is typed into Blocked's field: a refusal of what it held before
+  # is no longer about it.
   def handle_event("block_form_changed", params, socket),
-    do: {:noreply, assign(socket, :block_typed, Map.take(params, ["name"]))}
+    do: {:noreply, assign(socket, block_typed: Map.take(params, ["name"]), block_refusal: nil)}
 
   def handle_event("ask_block_name", %{"name" => typed}, socket) do
     case typed |> to_string() |> String.trim() |> String.trim_leading("@") do
@@ -327,7 +330,8 @@ defmodule PrismWeb.SettingsLive.PeopleLive do
         {:noreply, socket}
 
       name ->
-        socket = assign(socket, :block_typed, %{"name" => typed})
+        # Sent again: what the last send was refused for is no longer said.
+        socket = assign(socket, block_typed: %{"name" => typed}, block_refusal: nil)
 
         # The account the @name stands for now is what is asked about, and
         # what the yes blocks (`door.deny`'s `resolved`): one it names
@@ -345,7 +349,7 @@ defmodule PrismWeb.SettingsLive.PeopleLive do
              )}
 
           {:error, reason} ->
-            {:noreply, answered(socket, :block_name, nil, :refused, error_message(reason))}
+            {:noreply, assign(socket, :block_refusal, error_message(reason))}
         end
     end
   end
@@ -938,26 +942,26 @@ defmodule PrismWeb.SettingsLive.PeopleLive do
   # The first letter of a name, drawn in its circle.
   attr :id, :string, required: true
   attr :value, :string, default: ""
-  attr :label, :string, required: true
 
   # An @name's field: the @ and the input are one field, and the field,
-  # not the text in it, takes the focus ring.
+  # not the text in it, takes the focus ring. Its label and its refusal
+  # are `form_field/1`'s, which the input names as `input/1` does.
   defp name_field(assigns) do
     ~H"""
-    <label class="flex min-w-0 flex-[1_1_12rem] items-center gap-2 rounded-lg border border-gray-700 bg-gray-800 px-3 focus-within:border-blue-500 focus-within:ring-2 focus-within:ring-blue-500/60">
-      <span class="text-gray-400" aria-hidden="true">@</span>
+    <div class="flex min-w-0 flex-[1_1_12rem] items-center gap-2 rounded-lg border border-border-default bg-surface-base px-3 focus-within:border-border-focus focus-within:ring-1 focus-within:ring-border-focus">
+      <span class="text-text-muted" aria-hidden="true">@</span>
       <input
         type="text"
         name="name"
         value={@value}
         id={@id}
         placeholder="ada"
-        aria-label={@label}
+        aria-describedby={@id <> "-refusal"}
         autocomplete="off"
         spellcheck="false"
-        class="min-w-0 flex-1 border-0 bg-transparent py-2 text-read text-text-primary outline-none focus:outline-none focus:ring-0 focus-visible:outline-none"
+        class="min-w-0 flex-1 border-0 bg-transparent py-2 text-read text-text-primary outline-none placeholder:text-text-muted focus:outline-none focus:ring-0 focus-visible:outline-none"
       />
-    </label>
+    </div>
     """
   end
 
@@ -1020,11 +1024,11 @@ defmodule PrismWeb.SettingsLive.PeopleLive do
               data-test="door-switch-toggle"
               class={[
                 "relative inline-flex h-6 w-11 shrink-0 items-center rounded-full transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-border-focus",
-                if(@open, do: "bg-accent-primary", else: "bg-border-default")
+                if(@open, do: "bg-accent-primary", else: "bg-text-muted")
               ]}
             >
               <span class={[
-                "inline-block h-5 w-5 rounded-full bg-white transition-transform",
+                "inline-block h-5 w-5 rounded-full bg-surface-raised transition-transform",
                 if(@open, do: "translate-x-5", else: "translate-x-0.5")
               ]} />
             </button>
@@ -1041,28 +1045,24 @@ defmodule PrismWeb.SettingsLive.PeopleLive do
             id="invitation-form"
             phx-change="invitation_form_changed"
             phx-submit="invitation_create"
-            class="flex flex-wrap gap-2 items-stretch"
           >
-            <.name_field
-              id={"invitation-name-#{@invitation_form}"}
-              value={@invitation_typed["name"]}
+            <.form_field
               label="Their @name"
-            />
-            <.button type="submit" data-test="invitation-create">
-              Create link
-            </.button>
+              for={"invitation-name-#{@invitation_form}"}
+              hint="With an @name, only that person can use the link. Leave it empty and the first person to open it gets in."
+              refusal={@invitation_refusal}
+            >
+              <div class="flex flex-wrap items-stretch gap-2">
+                <.name_field
+                  id={"invitation-name-#{@invitation_form}"}
+                  value={@invitation_typed["name"]}
+                />
+                <.button type="submit" data-test="invitation-create">
+                  Create link
+                </.button>
+              </div>
+            </.form_field>
           </form>
-          <.field_refusal :if={@invitation_refusal} id="invitation-refusal" class="mt-2">
-            {@invitation_refusal}
-          </.field_refusal>
-          <p
-            :if={!@invitation_refusal}
-            class="mt-2 text-note text-text-secondary"
-            data-test="invitation-name-words"
-          >
-            With an @name, only that person can use the link. Leave it empty and the first
-            person to open it gets in.
-          </p>
 
           <%!-- The link just made, shown once, under the button that made it,
                   and brought into the page's view. --%>
@@ -1301,20 +1301,21 @@ defmodule PrismWeb.SettingsLive.PeopleLive do
             id="block-name-form"
             phx-change="block_form_changed"
             phx-submit="ask_block_name"
-            class="mt-2 flex flex-wrap gap-2 items-stretch"
+            class="mt-3"
           >
-            <.name_field
-              id={"block-name-#{@block_form}"}
-              value={@block_typed["name"]}
+            <.form_field
               label="The @name to block"
-            />
-            <.button type="submit" variant="danger" data-test="block-name">
-              Block
-            </.button>
+              for={"block-name-#{@block_form}"}
+              refusal={@block_refusal}
+            >
+              <div class="flex flex-wrap items-stretch gap-2">
+                <.name_field id={"block-name-#{@block_form}"} value={@block_typed["name"]} />
+                <.button type="submit" variant="danger" data-test="block-name">
+                  Block
+                </.button>
+              </div>
+            </.form_field>
           </form>
-          <div :if={at_head(@answer, :block_name, assigns)} class="mt-2">
-            <.row_answer answer={@answer} />
-          </div>
           <ul class="divide-y divide-border-default">
             <li
               :for={b <- @blocked}
