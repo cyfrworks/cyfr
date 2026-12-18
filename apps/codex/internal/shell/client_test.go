@@ -449,45 +449,40 @@ func TestACodeRefusedForGoodTakesOffTheListACYFRThatNeverLetThisDeviceIn(t *test
 }
 
 // A device's first hello that brought no setup token and no invitation,
-// refused by the door of a CYFR this computer reaches by its link, says
-// what a newcomer does: paste the invitation link they were sent. At a
-// CYFR reached by its address, whose invitation is an https link Connect
-// refuses, and after a hello an invitation's code came in, the CYFR's
-// sentence stands alone.
-func TestAFirstHelloTheDoorRefusesSaysToPasteTheInvitation(t *testing.T) {
-	refusedAt := func(clients *memoryClients) string {
+// refused by the door of a CYFR this computer reaches by its link and was
+// never let in at, is told as such (ErrNotOnDeviceList), in the door's
+// own words: whoever it is, its way in is its request, allowed under
+// Devices, or an invitation, which the app's request page says. At a CYFR
+// reached by its address, and to a hello an invitation's code came in,
+// the CYFR's sentence stands alone.
+func TestAFirstHelloTheDoorRefusesAtALinkIsThisComputersRequestToAnswer(t *testing.T) {
+	opened := func(clients *memoryClients) error {
 		t.Helper()
-		home := newFakeHome(t)
-		home.doorTells = true
-		sh := device(t, home, t.TempDir(), clients, "")
-		p := keyed(t, home, sh)
+		home, app, _ := appAt(t, func(c *Config) { c.Clients = clients })
 		home.mu.Lock()
-		home.members = map[string]bool{}
+		home.openDoor, home.doorTells, home.members = false, true, map[string]bool{}
 		home.mu.Unlock()
-		sh.Unlock(t.Context(), []byte(string(p)))
-		if sh.Unlocked() {
-			t.Fatal("a hello the door refuses unlocked")
-		}
-		return sh.View().Notice
+		_, err := app.shell.Open(t.Context())
+		return err
 	}
 	byLink := &memoryClients{c: ClientRecord{Link: linkOf(t, "").String(), InstallKey: link.NewInstallKey()}}
-	if got, want := refusedAt(byLink), doorRefusal+" "+Uninvited; got != want {
-		t.Fatalf("by its link the page says %q, want %q", got, want)
+	var refused *refusal.Error
+	if err := opened(byLink); !errors.Is(err, ErrNotOnDeviceList) || !errors.As(err, &refused) || refused.Message != doorRefusal {
+		t.Fatalf("by its link the hello answered %v", err)
 	}
-	if got := refusedAt(&memoryClients{}); got != doorRefusal {
-		t.Fatalf("by its address the page says %q, want %q", got, doorRefusal)
+	if err := opened(&memoryClients{}); errors.Is(err, ErrNotOnDeviceList) || !errors.As(err, &refused) || refused.Message != doorRefusal {
+		t.Fatalf("by its address the hello answered %v", err)
 	}
 
-	home := newFakeHome(t)
-	home.invitation, home.invitationUsed = randomB64(32), true
-	sh := invitedDevice(t, home, t.TempDir(), byLink, "", home.invitation)
-	p := keyed(t, home, sh)
+	home, app, _ := appAt(t, func(c *Config) {
+		c.Clients = &memoryClients{c: ClientRecord{Link: linkOf(t, "").String(), InstallKey: link.NewInstallKey()}}
+		c.Invitation = randomB64(32)
+	})
 	home.mu.Lock()
-	home.members = map[string]bool{}
+	home.openDoor, home.invitationForAnother, home.members = false, true, map[string]bool{}
 	home.mu.Unlock()
-	sh.Unlock(t.Context(), []byte(string(p)))
-	if notice := sh.View().Notice; sh.Unlocked() || strings.Contains(notice, Uninvited) || notice == "" {
-		t.Fatalf("unlocked %v, the page says %q", sh.Unlocked(), notice)
+	if _, err := app.shell.Open(t.Context()); errors.Is(err, ErrNotOnDeviceList) || !errors.As(err, &refused) || refused.Class != "forbidden" {
+		t.Fatalf("under an invitation the hello answered %v", err)
 	}
 }
 
