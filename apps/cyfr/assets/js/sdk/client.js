@@ -11,6 +11,7 @@ import {
   HANDSHAKE,
   MAX_STATE_VALUE_BYTES,
   NO_ANSWER_CLASSES,
+  PAUSE_CLASSES,
   REFUSAL_EVENT,
   ROUTES,
   SOCKET_PATH,
@@ -117,13 +118,14 @@ const noFrame = () => new CyfrError("This page is not a frame the shell opened."
 
 // How a subscription the endpoint ended before it opened rejects: as its
 // refusal, but as `unavailable` with no stage, keeping the endpoint's
-// sentence, when it got no answer, so it may open if asked for again later.
+// sentence, when it got no answer or was paused (`PAUSE_CLASSES`), so it
+// may open if asked for again later.
 // A read replays safely; an invoke or an action is not read this way, since
 // a server error's class says what became of its run.
 const refusedOpen = (error) =>
   error === null
     ? unreachable()
-    : NO_ANSWER_CLASSES.includes(error.class)
+    : NO_ANSWER_CLASSES.includes(error.class) || PAUSE_CLASSES.includes(error.class)
       ? new CyfrError(error.message, "unavailable")
       : new CyfrError(error.message, error.class, error.stage)
 
@@ -218,6 +220,8 @@ export function createClient({
   // The resolver of the one credential prompt this frame has asked for and
   // the shell has not yet closed.
   let prompt = null
+  // Whether this canvas told the shell a stream of it was denied: once.
+  let toldDenied = false
   // The handlers of the invokes with `onEvent` that have not settled, by
   // their event token.
   const pushed = new Map()
@@ -603,6 +607,8 @@ export function createClient({
       held: null,
       number: null,
       sent: false,
+      // The credential its last `subscribe` went under.
+      under: null,
       delivery: "live",
       opened: false,
       tries: 0,
@@ -704,6 +710,7 @@ export function createClient({
   function ask(held, subscription) {
     const {number, name, subject} = subscription
     subscription.sent = true
+    subscription.under = credential
     held.socket.send(JSON.stringify(subscribeMessage(number, credential, name, subject)))
   }
 
@@ -862,14 +869,23 @@ export function createClient({
   // open is refused; an open one's handler hears the endpoint's refusal as
   // its last event, and then its `closed` settles. A stream that keeps the
   // delivery contract and opened once opens again when no answer ended it (a broken connection,
-  // a refusal of a class `NO_ANSWER_CLASSES` names), is denied for any
-  // other refusal, and ends when the endpoint ended it with none.
+  // a refusal of a class `NO_ANSWER_CLASSES` names) or a pause did (a class
+  // `PAUSE_CLASSES` names), and ends when the endpoint ended it with none.
+  // Any other refusal, of such a stream or of one not yet open, made under a
+  // credential the shell has since replaced, is asked again under the
+  // newest before the page hears anything; made under the newest, it
+  // stands: the stream is denied, or its open refused.
   function end(subscription, error, broke) {
     const was = subscription.state
     subscription.state = "over"
-    if (delivered(subscription) && subscription.opened) {
-      if (broke !== null || (error !== null && NO_ANSWER_CLASSES.includes(error.class))) return reopen(subscription)
+    const kept = delivered(subscription) && subscription.opened
+    if (kept) {
+      if (broke !== null) return reopen(subscription)
+      if (error !== null && (NO_ANSWER_CLASSES.includes(error.class) || PAUSE_CLASSES.includes(error.class))) return reopen(subscription)
       if (error === null && was === "asked") return reopen(subscription)
+    }
+    if (error !== null && subscription.under !== credential && (kept || !subscription.opened)) return askAgain(subscription)
+    if (kept) {
       if (error !== null) return deny(subscription, error)
       subscription.delivery = "ended"
       return subscription.closed.resolve()
@@ -881,9 +897,9 @@ export function createClient({
     else subscription.closed.resolve()
   }
 
-  // The frame's credential no longer covers the stream: the page hears `denied`,
-  // the refusal as its data, and the stream ends; it opens again only when
-  // the page asks under a new credential.
+  // The frame's newest credential no longer covers the stream: the page
+  // hears `denied`, the refusal as its data, and the stream ends; it opens
+  // again only when the page asks for it again.
   function deny(subscription, error) {
     subscription.state = "over"
     subscription.delivery = "denied"
@@ -891,7 +907,18 @@ export function createClient({
     subscription.closed.resolve()
   }
 
-  // A stream that keeps the delivery contract with no answer: the page hears `unavailable` with
+  // Refused under a credential the shell has since replaced: it is asked
+  // again, under the newest, once it may be sent, with nothing told the
+  // page. Each credential the shell hands the frame asks once at most.
+  function askAgain(subscription) {
+    Object.assign(subscription, {state: "waiting", held: null, number: null, sent: false})
+    sendable(subscription).then(
+      () => attach(subscription),
+      (error) => refuse(subscription, error)
+    )
+  }
+
+  // A stream that keeps the delivery contract with no answer, or paused: the page hears `unavailable` with
   // when it opens again, and it opens then under a new number, its fresh
   // picture announced by `resync`.
   function reopen(subscription) {
@@ -936,13 +963,19 @@ export function createClient({
   // shown, and its fresh picture, a resync, replaces what was dropped,
   // where holding would keep an unbounded backlog the resync supersedes.
   // A stream's last word, its denial or refusal, is held and told once
-  // shown.
+  // shown. A canvas's first denial the page hears is told the shell too
+  // (`denied`), which may open the canvas again; the page asks nothing by
+  // it.
   function hear(subscription, event) {
     if (canvas !== null && latest.get("state") === "frozen") {
       if (subscription.state === "over") subscription.last = event
       else subscription.missed = true
       withheld.add(subscription)
       return
+    }
+    if (event.event === "denied" && canvas !== null && !toldDenied) {
+      toldDenied = true
+      verb("denied")
     }
     try {
       subscription.onEvent(event)
@@ -1086,8 +1119,9 @@ export function createClient({
      *   each event also carries the change's `revision` and `at`, and the handler hears
      *   `snapshot` (`at`, its picture is whole), `resync` (a fresh picture follows and
      *   replaces it), `stale` (`at`, the picture's time), `unavailable` (`data.retry_at`,
-     *   when the SDK opens it again, after a lost connection or an end for want of an
-     *   answer) and `denied` (`data`, the refusal; the stream ended), each as
+     *   when the SDK opens it again, after a lost connection, an end for want of an
+     *   answer or a pause, a refusal of class `rate_limited`) and `denied` (`data`, the
+     *   refusal under the frame's newest credential; the stream ended), each as
      *   {id: null, event, data, revision: null, at}. A stream open when the canvas is
      *   hidden hears nothing while it is hidden, its handle's state `suspended`, and
      *   opens again once the canvas is shown, its fresh picture announced by `resync`.
@@ -1106,7 +1140,8 @@ export function createClient({
      *   promise rejects `cancelled`. A refusal rejects with a CyfrError of
      *   its class. An open that got no answer (the connection could not
      *   open, or broke or closed before an answer, or the endpoint could not
-     *   answer) rejects `unavailable`, and may succeed if opened again later;
+     *   answer) or was paused (`rate_limited`) rejects `unavailable`, and may
+     *   succeed if opened again later;
      *   opened again after any other refusal, it meets the same refusal
      *   until something changes.
      */

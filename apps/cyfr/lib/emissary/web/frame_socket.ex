@@ -1248,7 +1248,9 @@ defmodule Emissary.Web.FrameSocket do
 
   # The frame established again, held to its credential's row under the
   # newest bearer it sent, with its version and grant: a refusal ends every
-  # subscription, and each grant's deadline follows the row's.
+  # subscription, recorded once as the connection's refusal (a suspension
+  # aside, which ends nothing for good: the frame opens them again once
+  # shown), and each grant's deadline follows the row's.
   defp revalidate(%{caller: caller} = state) do
     case FrameAdmission.frame(state.instance, caller.bearer, state.client_ip,
            path: state.path,
@@ -1264,6 +1266,7 @@ defmodule Emissary.Web.FrameSocket do
         end)
 
       {:error, refusal} ->
+        if refusal.reason != :frame_suspended, do: record(state, refusal, caller.ctx)
         frames = for {sub, _entry} <- state.subs, do: text(TinctureWire.ended(sub, refusal))
         {frames, Enum.reduce(Map.keys(state.subs), state, &drop(&2, &1))}
     end

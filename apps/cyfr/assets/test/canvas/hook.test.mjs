@@ -1052,12 +1052,13 @@ describe("a canvas frame's bridge", () => {
     }
   })
 
-  test("ready and failed reach the view shown or hidden, and are dropped only while the socket is down", async () => {
+  test("ready, failed and denied reach the view shown or hidden, and are dropped only while the socket is down", async () => {
     const bridge = connect()
     const port = bridge.load()
     const reports = [
       {v: 1, verb: "ready", frame: CANVAS, args: {}},
-      {v: 1, verb: "failed", frame: CANVAS, args: {stage: "runtime"}}
+      {v: 1, verb: "failed", frame: CANVAS, args: {stage: "runtime"}},
+      {v: 1, verb: "denied", frame: CANVAS, args: {}}
     ]
 
     try {

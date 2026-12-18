@@ -68,26 +68,42 @@ defmodule CyfrWeb.ApiErrorTest do
   end
 
   # The SDK rejects a subscription refused with a class a request is
-  # answered a server error for as one that got no answer, and any other
+  # answered a server error for as one that got no answer, one refused
+  # with a class answered 429 as paused, both `unavailable`, and any other
   # refusal as itself: the vectors' `no_answer_classes` are exactly the
-  # classes answered with a 5xx here.
-  test "the stream rejections' no-answer classes are exactly those answered with a server error" do
-    %{"no_answer_classes" => no_answer, "cases" => cases} =
-      @wire |> File.read!() |> Jason.decode!() |> Map.fetch!("stream_rejections")
+  # classes answered with a 5xx here, and `pause_classes` those with a 429.
+  test "the stream rejections' no-answer classes are exactly those answered with a server error, its pause classes those answered 429" do
+    vectors = @wire |> File.read!() |> Jason.decode!() |> Map.fetch!("stream_rejections")
+    %{"no_answer_classes" => no_answer, "cases" => cases} = vectors
 
     for class <- Prima.Refusal.classes() do
       name = Atom.to_string(class)
       assert Prima.Refusal.http_status(class) >= 500 == name in no_answer, name
     end
 
+    # A pause, after which a canvas's opened stream opens again by itself,
+    # is a class answered 429 Too Many Requests here, and every such class.
+    pauses = vectors["pause_classes"]
+
+    for class <- Prima.Refusal.classes() do
+      name = Atom.to_string(class)
+      assert Prima.Refusal.http_status(class) == 429 == name in pauses, name
+    end
+
     # Each rejection the socket answers is at its class's status here, a
-    # 5xx just where the SDK's reading is `unavailable`.
+    # 5xx or a 429 just where the SDK's reading is `unavailable`.
     refused = for %{"answer" => %{"error" => error}, "rejects" => r} <- cases, do: {error, r}
     assert Enum.any?(refused, fn {%{"class" => class}, _} -> class in no_answer end)
-    assert Enum.any?(refused, fn {%{"class" => class}, _} -> class not in no_answer end)
+    assert Enum.any?(refused, fn {%{"class" => class}, _} -> class in pauses end)
+
+    assert Enum.any?(refused, fn {%{"class" => class}, _} ->
+             class not in no_answer and class not in pauses
+           end)
 
     for {%{"class" => class, "message" => message}, rejects} <- refused do
-      assert Prima.Refusal.http_status(String.to_existing_atom(class)) >= 500 ==
+      status = Prima.Refusal.http_status(String.to_existing_atom(class))
+
+      assert (status >= 500 or status == 429) ==
                (rejects == %{"class" => "unavailable", "message" => message}),
              class
     end

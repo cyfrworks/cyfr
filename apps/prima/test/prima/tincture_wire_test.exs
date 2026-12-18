@@ -402,9 +402,12 @@ defmodule Prima.TinctureWireTest do
   end
 
   test "each subscription rejection is an `ended` before `subscribed` whose error reads back as itself" do
-    %{"cases" => cases, "no_answer_classes" => no_answer} = vectors()["stream_rejections"]
+    %{"cases" => cases, "no_answer_classes" => no_answer, "pause_classes" => pauses} =
+      vectors()["stream_rejections"]
+
     classes = Enum.map(Prima.Refusal.classes(), &Atom.to_string/1)
     assert no_answer -- classes == []
+    assert pauses -- classes == []
 
     answers = for %{"answer" => %{} = answer} <- cases, do: answer
     assert answers != []
@@ -418,7 +421,7 @@ defmodule Prima.TinctureWireTest do
 
       case answer do
         %{"error" => %{"class" => class} = error} ->
-          if class in no_answer,
+          if class in no_answer or class in pauses,
             do: assert(rejects == %{"class" => "unavailable", "message" => error["message"]}),
             else: assert(rejects == error)
 
@@ -491,8 +494,8 @@ defmodule Prima.TinctureWireTest do
     end
   end
 
-  test "a failure, prefs, settings, show and card are the verbs the shell takes from a canvas alone" do
-    assert TinctureWire.canvas_verbs() == [:failed, :prefs, :settings, :show, :card]
+  test "a failure, prefs, settings, show, card and denied are the verbs the shell takes from a canvas alone" do
+    assert TinctureWire.canvas_verbs() == [:failed, :prefs, :settings, :show, :card, :denied]
     refute :request in TinctureWire.canvas_verbs()
 
     assert Enum.map(TinctureWire.canvas_verbs(), &Atom.to_string/1) ==

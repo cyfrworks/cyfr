@@ -24,6 +24,9 @@ defmodule PrismWeb.ShellLive do
   # A canvas's verbs that move the person's screen, which it sends only
   # while it is shown to the person: under no Dashboard page.
   @moves_the_screen [:open, :settings, :show]
+  # How long one thread's canvas, opened again for a denied stream, waits
+  # before a denial opens it again.
+  @reopen_interval_ms 60_000
 
   # How long after the first gesture not yet written the layout is
   # written: every gesture made meanwhile folds into that one write.
@@ -596,6 +599,7 @@ defmodule PrismWeb.ShellLive do
       |> assign(:fallbacks, %{})
       |> assign(:noticed, nil)
       |> assign(:spent, MapSet.new())
+      |> assign(:reopened, %{})
       |> assign(:credential_prompts, %{})
       |> assign(:requests, %{})
       |> assign(:large_view, nil)
@@ -1460,6 +1464,9 @@ defmodule PrismWeb.ShellLive do
   # person either: what would move their screen, its `open`, `settings`
   # and `show`, is dropped as a hidden canvas's is, while its
   # sends of acts and writes of its preferences, which move nothing, run.
+  defp canvas_verb(socket, %{key: {:canvas, subject}} = frame, %{verb: :denied}),
+    do: canvas_denied(socket, frame, subject)
+
   defp canvas_verb(socket, %{key: {:canvas, subject}, state: state} = frame, decoded) do
     shown =
       state == :live and subject == Frames.visible_canvas(socket.assigns.frames) and
@@ -1471,6 +1478,77 @@ defmodule PrismWeb.ShellLive do
       %{verb: :failed} -> if ready?(socket, frame), do: socket, else: died(socket, frame)
       _acts -> socket |> drop_message() |> not_run(frame, decoded)
     end
+  end
+
+  # A canvas whose renewal answered that its credential ran out is opened
+  # again, as a frame whose credential ran out is (`Arca.FrameCredentials`):
+  # the shown canvas by its own open path and under the one bound a denied
+  # canvas is opened again by (`opened_again/3`), so a credential that
+  # lives shorter than a renewal's wait cannot reload the canvas at every
+  # renewal; a hidden one is let go, so it opens anew once shown. A
+  # tincture in a window keeps its frame: reloading it would lose what the
+  # person had in it.
+  defp expired_canvas(socket, frame_id) do
+    frames = socket.assigns.frames
+
+    case Enum.find(Frames.list(frames), &(&1.id == frame_id)) do
+      %{key: {:canvas, subject}} = frame ->
+        if subject == Frames.visible_canvas(frames),
+          do: socket |> opened_again(frame, subject) |> elem(1),
+          else: open_again(socket, subject)
+
+      _not_a_canvas ->
+        socket
+    end
+  end
+
+  # A canvas told the shell a stream of it was denied. The message names
+  # only the moment: what is opened again is read from what the shell
+  # holds, and only the canvas of the person's own thread whose frame it
+  # holds live and shows, never a shared thread's page or a fallback's,
+  # and at most once a minute for one thread's canvas; past that the
+  # canvas stays as its page draws it. The denial itself is recorded where
+  # the CYFR refused the stream (`Emissary.Web.FrameSocket`, the gate).
+  # A person who is out never comes back by it: this event runs only once
+  # `CyfrWeb.ContextGuard` holds the page's session standing, and the
+  # frame the open mints is refused without standing
+  # (`Sanctum.TinctureAuth`).
+  defp canvas_denied(socket, frame, subject) do
+    case opened_again(socket, frame, subject) do
+      {true, socket} -> socket
+      {false, socket} -> drop_message(socket)
+    end
+  end
+
+  # The one bound on the shell opening a canvas again by itself, for a
+  # stream denied and for a credential run out alike: the canvas of the
+  # person's own thread whose frame the shell holds live and shows, never
+  # a shared thread's page or a fallback's, and at most once a minute for
+  # one thread's canvas. Answers whether it opened it.
+  defp opened_again(socket, %{id: id}, subject) do
+    %{frames: frames, reopened: reopened, fallbacks: fallbacks} = socket.assigns
+    now = System.monotonic_time(:millisecond)
+
+    held =
+      match?(%{id: ^id, state: :live, share: nil}, Frames.get(frames, {:canvas, subject})) and
+        subject == Frames.visible_canvas(frames) and not shared?(subject) and
+        not Map.has_key?(fallbacks, subject)
+
+    recent = match?(%{^subject => at} when now - at < @reopen_interval_ms, reopened)
+
+    if held and not recent,
+      do: {true, socket |> update(:reopened, &Map.put(&1, subject, now)) |> open_again(subject)},
+      else: {false, socket}
+  end
+
+  # Thread `subject`'s canvas frame let go with its credential; shown, the
+  # canvas is decided again as it stands and opens anew.
+  defp open_again(socket, subject) do
+    socket = frames(socket, &Frames.discard(socket.assigns.context, &1, {:canvas, subject}))
+
+    if subject == Frames.visible_canvas(socket.assigns.frames),
+      do: show_canvas(socket),
+      else: socket
   end
 
   defp live_canvas_verb(socket, %{id: id}, %{verb: :ready}),
@@ -4556,9 +4634,11 @@ defmodule PrismWeb.ShellLive do
         before = Frames.active(socket.assigns.frames)
         socket = socket |> put_frames(later) |> canvas_after(before) |> sync_notice()
 
-        if outcome == :retry,
-          do: {:noreply, retry_renewal(socket, frame_id, deadline)},
-          else: {:noreply, socket}
+        case outcome do
+          :retry -> {:noreply, retry_renewal(socket, frame_id, deadline)}
+          :expired -> {:noreply, expired_canvas(socket, frame_id)}
+          _renewed_or_refused -> {:noreply, socket}
+        end
 
       _superseded ->
         {:noreply, socket}
