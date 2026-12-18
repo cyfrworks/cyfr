@@ -237,26 +237,25 @@ defmodule PrismWeb.SettingsLiveTest do
     assert Sanctum.Door.Store.here(instance) |> elem(1) |> length() == here |> elem(1) |> length()
   end
 
-  # The page's one sentence of what it refused, as a person reads it.
-  defp error_text(view) do
-    view
-    |> element("#flash-error")
-    |> render()
-    |> LazyHTML.from_fragment()
-    |> LazyHTML.text()
-    |> String.replace("×", "")
-    |> String.replace(~r/\s+/, " ")
-    |> String.trim()
-  end
+  @refused ~s([data-test="row-answer"][data-kind="refused"])
+  @said ~s([data-test="row-answer"][data-kind="said"])
+
+  # The page's one sentence of what it refused, as a person reads it,
+  # where it was pressed: no toast says it.
+  defp error_text(view), do: answer_text(view, @refused)
 
   # The page's one sentence of what it did, as a person reads it.
-  defp flash_text(view) do
+  defp flash_text(view), do: answer_text(view, @said)
+
+  defp answer_text(view, selector) do
+    refute has_element?(view, "#flash-info")
+    refute has_element?(view, "#flash-error")
+
     view
-    |> element("#flash-info")
+    |> element(selector)
     |> render()
     |> LazyHTML.from_fragment()
     |> LazyHTML.text()
-    |> String.replace("×", "")
     |> String.replace(~r/\s+/, " ")
     |> String.trim()
   end
@@ -762,6 +761,13 @@ defmodule PrismWeb.SettingsLiveTest do
     {view, _html} = mount_athanor(conn, "/settings/people")
     row = ~s([data-test="person"][data-id="#{mira.user_id}"])
     view |> element(row <> ~s( [data-test="person-menu"])) |> render_click()
+    # The menu names its act and the person by their @name.
+    assert has_element?(
+             view,
+             row <> ~s( [data-test="person-make-admin"]),
+             "Make @#{mira.namespace} an administrator"
+           )
+
     view |> element(row <> ~s( [data-test="person-remove"])) |> render_click()
 
     assert %{title: title, label: "Remove", sentence: sentence} = ask_card(view)
@@ -823,6 +829,77 @@ defmodule PrismWeb.SettingsLiveTest do
     refute has_element?(view, row <> ~s( [data-test="person-remove"]))
     assert has_element?(view, row <> ~s( [data-test="person-block"]))
     assert has_element?(view, row <> ~s( [data-test="person-open-words"]), "block them instead")
+  end
+
+  test "People opens on who may join, a menu names each act and its person, and every act " <>
+         "answers where it was pressed until the next press",
+       %{conn: conn} do
+    instance = Arca.Test.SuiteBoot.instance()
+    ops = test_user()
+    {:ok, _} = Sanctum.TestContext.ensure_platform(ops.user_id)
+    second = test_user()
+    Sanctum.Test.People.admit!(second.user_id)
+    {:ok, second_row} = Sanctum.Tenancy.Users.get(instance, second.user_id)
+    {:ok, _} = Sanctum.Tenancy.Users.mark_platform_admin(instance, second_row, ops.user_id)
+    mira = test_user()
+    {:ok, identifier} = Sanctum.Tenancy.Users.identifier(instance, mira.user_id)
+    {:ok, _} = Sanctum.Door.Store.allow(instance, "identifier", identifier, ops.user_id)
+
+    {view, html} = conn |> log_in_user(ops) |> mount_athanor("/settings/people")
+    answer = ~s([data-test="row-answer"])
+    here = fn user -> ~s([data-test="person"][data-id="#{user.user_id}"]) end
+
+    # Who may join is the page's first part, above the invitation.
+    assert has_element?(view, "#door-switch h3", "Who may join")
+    [before, _after] = String.split(html, ~s(id="invite-cyfr"), parts: 2)
+    assert before =~ ~s(id="door-switch")
+
+    # A menu's item says what it does, to whom: none reads as done already.
+    view |> element(here.(second) <> ~s( [data-test="person-menu"])) |> render_click()
+
+    assert has_element?(
+             view,
+             here.(second) <> ~s( [data-test="person-clear-admin"]),
+             ~r/Remove\s+this person\s+as administrator/
+           )
+
+    refute render(view) =~ "No longer an administrator"
+    view |> element(here.(mira) <> ~s( [data-test="person-menu"])) |> render_click()
+
+    actions =
+      view |> element(here.(mira) <> ~s( [data-test="person-actions"])) |> render() |> words()
+
+    # These two hold no @name here, and no id stands in a sentence for one.
+    assert actions =~ "Make this person an administrator Remove this person Block this person"
+    refute actions =~ "usr_"
+
+    # A block answers in the row the person now has, under Blocked.
+    view |> element(here.(mira) <> ~s( [data-test="person-block"])) |> render_click()
+    answer_ask(view)
+    blocked = ~s([data-test="blocked-row"])
+    assert has_element?(view, blocked <> " " <> answer, "is blocked.")
+
+    assert view |> render() |> LazyHTML.from_fragment() |> LazyHTML.query(answer) |> Enum.count() ==
+             1
+
+    refute has_element?(view, "#flash-info")
+
+    # The next press takes the answer away.
+    view |> element(blocked <> ~s( [data-test="blocked-menu"])) |> render_click()
+    refute has_element?(view, answer)
+
+    # An unblock leaves no row to answer in: it answers at Blocked's head.
+    view |> element(blocked <> ~s( [data-test="unblock"])) |> render_click()
+    answer_ask(view)
+    refute has_element?(view, blocked)
+    assert has_element?(view, "#blocked " <> answer, "is unblocked.")
+
+    # The switch answers in its own part.
+    view |> element(~s([data-test="door-switch-toggle"])) |> render_click()
+    answer_ask(view)
+    assert has_element?(view, "#door-switch " <> answer)
+    refute has_element?(view, "#blocked " <> answer)
+    refute has_element?(view, "#flash-info")
   end
 
   describe "System's Running now" do
@@ -1461,7 +1538,7 @@ defmodule PrismWeb.SettingsLiveTest do
       RegistryStub.handles!(%{name => second.identifier}, directory.url)
       answer_ask(view)
 
-      assert view |> element("#flash-error") |> render() =~
+      assert view |> element(@refused) |> render() =~
                "@#{name} belongs to another account now than when you were asked, so nobody was " <>
                  "blocked"
 
@@ -1522,7 +1599,7 @@ defmodule PrismWeb.SettingsLiveTest do
       assert error_text(view) ==
                "Anyone with this CYFR's link can join now, so @#{person.namespace} was not removed."
 
-      refute has_element?(view, "#flash-info")
+      refute has_element?(view, @said)
       assert {:ok, :allowed} = Sanctum.Door.admit_person(instance, %{id: person.user_id})
       {:ok, own} = Sanctum.Tenancy.Users.identifier(instance, person.user_id)
       assert {:ok, true} = Sanctum.Door.Store.allowed(instance, "identifier", own)
@@ -1553,7 +1630,7 @@ defmodule PrismWeb.SettingsLiveTest do
       {:ok, _} = Sanctum.Door.Store.allow(instance, "wildcard", "*", ops.user_id)
       answer_ask(view)
 
-      assert view |> element("#flash-error") |> render() =~ "someone turned it on meanwhile"
+      assert view |> element(@refused) |> render() =~ "someone turned it on meanwhile"
 
       assert view |> element(~s([data-test="door-switch-toggle"])) |> render() =~
                ~s(aria-checked="true")

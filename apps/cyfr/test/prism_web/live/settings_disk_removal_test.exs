@@ -65,7 +65,8 @@ defmodule PrismWeb.SettingsDiskRemovalTest do
     }
   end
 
-  defp flash(view, kind), do: :sys.get_state(view.pid).socket.assigns.flash[kind]
+  # What the page's last press answered, which it draws in the person's row.
+  defp answer(view), do: :sys.get_state(view.pid).socket.assigns.answer
 
   # The page heard the removal's answer: its row is let go.
   defp settled(view) do
@@ -189,7 +190,15 @@ defmodule PrismWeb.SettingsDiskRemovalTest do
     send(handler, :go)
     settled(view)
 
-    assert flash(view, "info") == "#{who}'s disk is removed."
+    assert %{kind: :said, lines: [said], row: {:person, person}} = answer(view)
+    assert {said, person} == {"#{who}'s disk is removed.", mira.user_id}
+
+    assert has_element?(
+             view,
+             ~s([data-test="blocked-row"] [data-test="row-answer"]),
+             "#{who}'s disk is removed."
+           )
+
     menu!(view, mira.user_id)
     assert has_element?(view, ~s([data-test="door-remove-disk"]))
     refute has_element?(view, ~s([data-test="door-removing-disk"]))
@@ -203,15 +212,18 @@ defmodule PrismWeb.SettingsDiskRemovalTest do
     confirm!(view, setup)
     assert_receive {:control, "remove_disk", _message, _fields}, 5_000
 
-    wait_until(fn -> flash(view, "warning") != nil end, 5_000, "the page says the answer")
+    wait_until(fn -> answer(view) != nil end, 5_000, "the page says the answer")
 
-    assert flash(view, "warning") ==
+    assert hd(answer(view).lines) ==
              "CYFR did not hear back, so it cannot say whether #{who}'s disk is removed. If " <>
                "the removal began, CYFR goes on with it, and tries again each time it starts. " <>
                "Ask again to see whether it is done."
 
-    assert flash(view, "info") == nil
-    assert flash(view, "error") == nil
+    # A plain line in the row, never a refusal, and no toast.
+    assert answer(view).kind == :said
+    refute has_element?(view, ~s([data-test="row-answer"][data-kind="refused"]))
+    refute has_element?(view, "#flash-info")
+    refute has_element?(view, "#flash-error")
 
     # The open sheet says the same, never that the change was refused.
     status = view |> element(~s([data-test="confirmation-status"])) |> render()
@@ -283,7 +295,7 @@ defmodule PrismWeb.SettingsDiskRemovalTest do
     settled(view)
     send(responder, :go)
 
-    warning = flash(view, "warning")
+    warning = hd(answer(view).lines)
     assert warning =~ "cannot say whether"
     status = view |> element(~s([data-test="confirmation-status"])) |> render()
     assert status =~ ~s(data-status="uncertain")
@@ -313,7 +325,9 @@ defmodule PrismWeb.SettingsDiskRemovalTest do
 
     assert socket.assigns.removing_disk == nil
 
-    assert socket.assigns.flash["warning"] ==
+    assert %{kind: :said, lines: [unknown]} = socket.assigns.answer
+
+    assert unknown ==
              "CYFR did not hear back, so it cannot say whether #{who}'s disk is removed. If " <>
                "the removal began, CYFR goes on with it, and tries again each time it starts. " <>
                "Ask again to see whether it is done."
