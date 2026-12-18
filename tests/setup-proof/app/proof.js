@@ -127,7 +127,30 @@ async function prism(ms) {
     return c && !c.webContents.isLoading() && atHome(c.webContents.getURL()) ? c : null
   }, "Prism", ms)
   await waitFor(() => js(w.webContents, `!!document.querySelector("[data-phx-main].phx-connected") || null`), "Prism's live connection")
-  return (await lib.text(w.webContents)).includes(`@${NAME}`) ? `@${NAME}` : "someone else"
+  return person(w)
+}
+
+// The person Prism is signed in as: the @name its Account page holds, read
+// there as a person reads it (Settings at the strip's foot, then Account),
+// and the canvas shown again after.
+async function person(w) {
+  const wc = w.webContents
+  const press = (selector, what) => waitFor(() => js(wc, `(() => {
+    const el = document.querySelector(${JSON.stringify(selector)})
+    if (!el) return null
+    el.click()
+    return true
+  })()`), what)
+  await press("#open-settings", "Settings at the strip's foot")
+  await press("#settings-icon-account", "Account among Settings' pages")
+  const name = await waitFor(() => js(wc, `(() => {
+    const said = document.querySelector('[data-test="identity-name"]')
+    if (said) return said.textContent.trim()
+    return document.querySelector('[data-test="identity-name-form"]') ? "nobody named" : null
+  })()`), "the @name the Account page holds")
+  await press("#settings-close", "Settings' close")
+  await waitFor(() => js(wc, `!document.querySelector("#settings-overlay") || null`), "the canvas shown again")
+  return name === `@${NAME}` ? name : "someone else"
 }
 
 // Set one up on this computer, on the Connect page, as a person goes there:

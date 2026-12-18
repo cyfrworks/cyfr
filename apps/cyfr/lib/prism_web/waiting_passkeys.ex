@@ -5,7 +5,8 @@ defmodule PrismWeb.WaitingPasskeys do
   @moduledoc """
   The passkeys browsers offered for the person's account and that wait for
   a device of theirs to add them (`pairing.waiting`), for a view that shows
-  them: the top bar's notice and Settings' Devices page. A view subscribes
+  them: the dock's notice (`PrismWeb.ShellLive.Waiting`) and Settings'
+  Devices page. A view subscribes
   as it connects and reads again at each `%Cyfr.Bus.Notify{kind:
   :passkey_waiting}`, at `:waiting_passkeys`, sent to it as the oldest one
   read expires, and as a session of the person's begins.

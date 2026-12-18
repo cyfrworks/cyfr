@@ -1364,9 +1364,9 @@ async function main() {
     // admin_focus
     // -----------------------------------------------------------------------
     await open(admin, settings);
-    // The topbar, drawn: its assistant link is waited for, so the page's
-    // links are read only once the topbar shows its own.
-    const drawn = await admin.locator("#aqua-link")
+    // The strip, drawn: its Settings link is waited for, so the page's
+    // links are read only once the strip shows its own.
+    const drawn = await admin.locator("#open-settings")
       .waitFor({ timeout: 30_000 }).then(() => true).catch(() => false);
     const links = await admin.$$eval("a[href]", (els) => els.map((el) => el.getAttribute("href")));
     // A link into Ana's athanor: a path under her segment, spelled either

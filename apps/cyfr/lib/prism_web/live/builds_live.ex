@@ -10,8 +10,18 @@ defmodule PrismWeb.BuildsLive do
 
   @impl true
   def mount(_params, _session, socket) do
+    # Every build of the athanor, whoever started it: the ones in flight
+    # are read as the page opens and again as each start and stop is
+    # announced (`Compendium.builds_in_flight/1`).
+    if connected?(socket) do
+      actor = Sanctum.Context.actor(socket.assigns.context)
+      Cyfr.Bus.subscribe(actor, Cyfr.Bus.builds(actor))
+    end
+
     socket =
       socket
+      |> assign(:in_flight, [])
+      |> read_in_flight()
       |> assign(:page_title, "Builds")
       |> assign(:active_nav, "builds")
       |> assign(:toolchains, [])
@@ -187,9 +197,30 @@ defmodule PrismWeb.BuildsLive do
     end
   end
 
+  def handle_info(%Cyfr.Bus.Build{kind: kind}, socket) when kind in [:started, :stopped],
+    do: {:noreply, read_in_flight(socket)}
+
+  def handle_info(%Cyfr.Bus.Build{}, socket), do: {:noreply, socket}
+
   def handle_info(msg, socket) do
     Prima.LoggerContext.unexpected(__MODULE__, msg, :debug)
     {:noreply, socket}
+  end
+
+  # The athanor's builds that run now, by reference. Read on the connected
+  # page alone: the first paint names none.
+  defp read_in_flight(socket) do
+    if connected?(socket),
+      do:
+        assign(
+          socket,
+          :in_flight,
+          Enum.sort_by(
+            Compendium.builds_in_flight(socket.assigns.context),
+            &(&1.reference || &1.build_id)
+          )
+        ),
+      else: socket
   end
 
   defp discover_local_entries(ctx) do
@@ -267,6 +298,10 @@ defmodule PrismWeb.BuildsLive do
     ~H"""
     <div class="space-y-6">
       <.page_header title="Builds" />
+
+      <p :if={@in_flight != []} id="builds-in-flight" class="text-sm text-gray-300">
+        Building now: {Enum.map_join(@in_flight, ", ", &(&1.reference || &1.build_id))}
+      </p>
 
       <div :if={@loading} class="text-center text-gray-500 py-12">Loading...</div>
 

@@ -310,7 +310,7 @@ defmodule PrismWeb.ActivitiesLive do
   @doc """
   What the list shows of the last hour with no filter but the app's own
   calls left out, counted: `total`, the `refused` and the `failed` among
-  them, which System and the top bar say, each the list filtered so
+  them, which System says, each the list filtered so
   (`list_filters/1`).
   """
   @spec last_hour(Sanctum.Context.t()) ::

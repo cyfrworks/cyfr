@@ -281,6 +281,7 @@ defmodule Cyfr.ApplicationTest do
             {Sanctum.Gate.Supervisor, [Sanctum.RunningTasks, Sanctum.Gate.TaskSupervisor]},
             {Compendium.Supervisor,
              [
+               Compendium.Builds.InFlight,
                Compendium.Builds.TaskSupervisor,
                Compendium.ProvisioningSupervisor,
                Compendium.ProjectionReconciler

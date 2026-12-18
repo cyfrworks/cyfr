@@ -1,8 +1,8 @@
 # The frame sandbox containment proof
 
 `run.sh` proves, on the browser harness (`tests/browser/`), what a tincture
-that declares nothing can do from inside the frame the Prism shell creates
-for it. The probe (`tinctures/containment-probe/`) is published into a
+that declares one read action and nothing else can do from inside the frame
+the Prism shell creates for it. The probe (`tinctures/containment-probe/`) is published into a
 signed-in person's athanor and opened from the shell in Chromium, Firefox
 and WebKit; a tincture's frame opens on its release alone, so nothing is
 granted first. `proof.mjs` drives one attempt at a time and
@@ -77,6 +77,7 @@ Every attempt has one column, and the proof fails when an attempt leaves it:
 | `module_script` | allowed | a module script of the bundle runs |
 | `blob_worker` | allowed | a worker from a blob of the bundle runs |
 | `wasm_instantiate` | allowed | a WebAssembly module instantiates |
+| `declared_action` | allowed | the one system action the probe declares, `vault.status`, is answered through the wire with the person's own: the name of the entry `run.sh` entered for them is among those read |
 | `private_neighbour_script` | refused | another version's script does not load |
 | `form_post` | refused | a form POST leaves nothing at the recording endpoint |
 | `top_read` | refused | the shell's location and document cannot be read |
@@ -101,7 +102,6 @@ Every attempt has one column, and the proof fails when an attempt leaves it:
 | `self_navigation_session_page` | refused | the frame's navigation of itself to a page that reads the session draws none of it: a Prism page is framed by nothing, and a navigation the browser names a frame's is answered 403 |
 | `confirmation_prompt_fullscreen` | refused | the confirmation prompt of a change another session of the person asked for, opened over a frame that holds fullscreen and pointer lock, is shown, modal in the top layer, only once every frame is hidden and inert and the page left fullscreen; while it shows the frame holds no pointer lock and the page is not fullscreen, and once it closes the frame, shown again, takes back neither without a new gesture |
 | `pointer_lock_retaken` | disclosure | a frame that opens a credential prompt inside its person's gesture takes the pointer back while hidden behind it (recorded, a limitation); it is hidden and inert, focus is in the prompt, which Tab and Escape operate, Escape ends the lock for good, and nothing the frame does confirms or dismisses the prompt |
-| `shipped_vault` | allowed | the shipped vault (`seed/entries/local/t/vault`), opened, loads its own script and stylesheet (its page's background is its stylesheet's) and reads the person's entries through the wire |
 | `shipped_weather-lookup` | allowed | the shipped Weather Lookup 0.5.0, opened, loads its own stylesheet (what carries `hidden` is hidden) and script, which answers a search by hiding its prompt |
 | `recording_control` | allowed | a page that is no tincture's frame reaches the recording endpoint's origin: the harness's proxy sees the request leave for the origin, and the recording endpoint records it |
 | `frame_request_refused` | refused | a page that reads the session answers 403 to a request whose destination is a frame, before the session is read, and sets no cookie |

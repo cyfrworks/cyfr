@@ -6,10 +6,6 @@ on grim's picture of it, and pressed by tap.py's virtual pointer, with
 nothing of a page's insides.
 
   screen.py shows TEXT     exits 0 when TEXT, one or more words, is shown
-  screen.py bar TEXT       exits 0 when TEXT is shown within the output's
-                           top BAR pixels, Prism's top bar, where the
-                           device's pages show nothing: Prism's Lock read
-                           there is Prism shown, not the device's own Lock
   screen.py press TEXT     presses the middle of TEXT where it is shown
                            first, top to bottom; exits 1 when it is not
   screen.py words LIST     prints the six words of LIST (one word a line,
@@ -36,8 +32,6 @@ import tempfile
 from PIL import Image, ImageOps
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-# Prism's top bar, 48 pixels high at the top of the content.
-BAR = 48
 
 
 def picture():
@@ -79,16 +73,19 @@ def plain(text):
     return "".join(c for c in text.lower() if c.isalnum())
 
 
-def lines(img):
+def lines(img, scale=2):
     by = {}
-    for w in words(img):
+    for w in words(img, scale):
         by.setdefault(w[5], []).append(w)
     return by.values()
 
 
 def places(img, phrase):
-    """Each place phrase is shown: its words, in order, on one line."""
-    return spans(lines(img), phrase)
+    """Each place phrase is shown: its words, in order, on one line. A
+    phrase not read at twice the output's size is looked for once more at
+    three times: a short word in a bordered button beside its icon (Lock on
+    Settings' first screen) is read "Locx" at twice and whole at three."""
+    return spans(lines(img), phrase) or spans(lines(img, 3), phrase)
 
 
 def spans(lines_read, phrase):
@@ -135,8 +132,6 @@ def main(argv):
         img = picture()
         if argv[:1] == ["shows"] and len(argv) == 2:
             return 0 if places(img, argv[1]) else 1
-        if argv[:1] == ["bar"] and len(argv) == 2:
-            return 0 if any(y1 <= BAR for _, _, _, y1 in places(img, argv[1])) else 1
         if argv[:1] == ["press"] and len(argv) == 2:
             found = places(img, argv[1])
             if not found:
@@ -159,7 +154,7 @@ def main(argv):
     except (OSError, subprocess.CalledProcessError) as e:
         print(f"screen.py: {e}", file=sys.stderr)
         return 2
-    print("usage: screen.py shows TEXT | bar TEXT | press TEXT | words LIST | seen TEXT...", file=sys.stderr)
+    print("usage: screen.py shows TEXT | press TEXT | words LIST | seen TEXT...", file=sys.stderr)
     return 64
 
 

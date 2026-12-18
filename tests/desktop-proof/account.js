@@ -203,6 +203,12 @@ export async function toDevices(w) {
   await js(w.webContents, `document.querySelector("#settings-icon-devices").click(); 1`)
 }
 
+/** Settings in Prism shown in `w`, where the device's Lock stands beside the search. */
+export async function toLock(w) {
+  await js(w.webContents, `document.querySelector("#open-settings").click(); 1`)
+  await waitFor(() => js(w.webContents, `!!document.querySelector('[data-test="device-lock"]')`), "Settings' Lock")
+}
+
 /**
  * The account and the CYFR set up on the second client, the app signed in by
  * its approval and Prism opened: answers the second client, the passphrase

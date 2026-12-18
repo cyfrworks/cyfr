@@ -196,7 +196,7 @@ defmodule Sanctum.Caller do
 
     # A cold page load establishes the same caller several times inside
     # a second (the plug, the dead render, the connected mount, the
-    # nested topbar). The short memo collapses those to one pipeline
+    # nested views). The short memo collapses those to one pipeline
     # run. Only successes are cached, and every session mutation
     # (`Session.destroy/1`, `destroy_by_hash/1`,
     # `revoke_all_for_user/1`) calls `invalidate_hash/2`, so a revoked

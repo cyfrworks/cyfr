@@ -72,12 +72,11 @@ defmodule PrismWeb.SettingsStandingTest do
   end
 
   test "The administrator notice goes on losing the mark", %{conn: conn, demote: demote} do
-    {view, _} = mount_athanor(conn, "/settings")
-    top = find_live_child(view, "topbar")
-    assert has_element?(top, "#administers")
+    {view, _} = mount_athanor(conn, "/settings/people")
+    assert has_element?(view, "#administers", "You administer this CYFR.")
     demote.()
-    recheck(top)
-    refute has_element?(top, "#administers")
+    recheck(view)
+    refute has_element?(view, "#administers")
   end
 
   for {page, selector} <- [

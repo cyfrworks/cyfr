@@ -7,6 +7,7 @@ import {LiveSocket} from "phoenix_live_view"
 import IframeBridge from "./hooks/iframe_bridge"
 import CommandPalette from "./hooks/command_palette"
 import ShellPage from "./hooks/shell_page"
+import Door from "./hooks/door"
 import PageLoadingIndicator from "./hooks/page_loading_indicator"
 import Thread from "./hooks/thread"
 import AquaChat from "./hooks/aqua_chat"
@@ -38,6 +39,7 @@ let Hooks = {}
 Hooks.IframeBridge = IframeBridge
 Hooks.CommandPalette = CommandPalette
 Hooks.ShellPage = ShellPage
+Hooks.Door = Door
 Hooks.PageLoadingIndicator = PageLoadingIndicator
 Hooks.Thread = Thread
 Hooks.AquaChat = AquaChat

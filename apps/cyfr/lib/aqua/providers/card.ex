@@ -859,6 +859,25 @@ defmodule Aqua.Providers.Card do
   end
 
   @doc """
+  The title of each card whose first row is in `thread_id`, by that row's
+  `seq`, which the card's key names; a card with no title is left out. nil
+  when the cards cannot be read.
+  """
+  @spec titles(Context.t(), String.t()) :: %{pos_integer() => String.t()} | nil
+  def titles(%Context{} = ctx, thread_id) when is_binary(thread_id) do
+    case Arca.Cards.read(Context.actor(ctx), thread_id, per_card: 0) do
+      {:ok, %{cards: entries}} ->
+        for %{card: %{thread_id: ^thread_id, seq: seq, fields: %{"title" => title}}} <- entries,
+            is_binary(title) and title != "",
+            into: %{},
+            do: {seq, title}
+
+      {:error, _reason} ->
+        nil
+    end
+  end
+
+  @doc """
   The open turn a chain's call is the soul's own call of, for every call
   that writes or reads a thread's cards (`card.put`, `card.read`, and a
   post that names a card). The gate's marks come first: a page's call

@@ -400,14 +400,17 @@ defmodule CyfrWeb.ContextGuardTest do
     test "a nested view's action is refused on its own", %{conn: conn} do
       user = test_user()
       {conn, _token, hash} = signed_in(conn, user)
-      {view, _html} = mount_athanor(conn, "/settings")
-      bar = find_live_child(view, "topbar")
+      {desktop, _html} = mount_desktop(conn)
+      panel = find_live_child(desktop, "aqua-panel")
 
       delete_session!(hash)
       bound!(0)
+      # The desktop is mounted on its own, linked to this process, and ends
+      # with its panel's redirect.
+      Process.flag(:trap_exit, true)
 
       assert {:error, {:redirect, %{to: "/login"}}} =
-               render_click(bar, "toggle_popover", %{"name" => "health"})
+               render_click(panel, "door", %{"door" => "aqua"})
     end
 
     test "within the bound a context is acted on; the bound runs from its validation, not its reuse",
@@ -606,7 +609,7 @@ defmodule CyfrWeb.ContextGuardTest do
     )
 
     pids =
-      [view.pid, find_live_child(view, "topbar").pid, desktop.pid] ++
+      [view.pid, desktop.pid] ++
         Enum.map([panel | nested(panel)], & &1.pid)
 
     for pid <- pids do
