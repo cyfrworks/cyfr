@@ -875,18 +875,18 @@ screen_confirms() {
   check "the home holds the change still pending, confirmed by no client" \
     json_is "$GUEST_DIR/confirmation-cancelled.json" '{"state": "pending", "confirmed_client_id": null, "proof": null}'
   # The answered window closes by itself, and Prism, which still asks,
-  # is on the screen again, counting it as waiting: its press brings the
-  # card back, its Confirm on this device a press away.
+  # is on the screen again, its key's form as it was: pressing what asked
+  # once more opens the screen's own page again for the request that
+  # waits (the system layer's on_outcome :waiting).
   sleep 6
   check "screenshot screen-confirm-cancelled.png" guest_screenshot screen-confirm-cancelled.png
 
   step "a wrong PIN, then the PIN again, confirm it on this screen"
   since=$(guest_ssh 'date +%s')
-  screen_press '1 waiting' || fail "the screen did not press Prism's count of what waits ($GUEST_DIR/screen-press.txt)"
-  sleep 3
-  screen_press 'Confirm on this device' || fail "the screen did not press Prism's Confirm on this device ($GUEST_DIR/screen-press.txt)"
+  screen_press 'Create API Key' || fail "the screen did not press the key's Create API Key again ($GUEST_DIR/screen-press.txt)"
   confirm_page_until confirm-again "$since" 60
-  check "Confirm on this device draws it again" grep -qF "Make the API key proof-key?" "$GUEST_DIR/shell-confirm-again.html"
+  check "Create API Key pressed again opens the screen's own page for the same request" \
+    sh -c 'grep -qF "Make the API key proof-key?" "$1" && grep -qF "$2" "$1"' sh "$GUEST_DIR/shell-confirm-again.html" "$ref"
   check "a wrong PIN, 000000, is tapped into the confirmation and its Confirm tapped" confirm_tapped 000000
   sleep 6
   confirm_page confirm-wrong
