@@ -573,7 +573,8 @@ defmodule Cyfr.TelemetryBridge do
       error: execution_error(meta),
       origin: meta[:origin],
       visitor_id: meta[:visitor_id],
-      retryable: meta[:retryable] == true
+      retryable: meta[:retryable] == true,
+      answered: meta[:answered]
     }
   end
 

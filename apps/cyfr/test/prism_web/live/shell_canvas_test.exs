@@ -1573,6 +1573,31 @@ defmodule PrismWeb.ShellCanvasTest do
     end
   end
 
+  describe "a row of a canvas opened again" do
+    # The shell's reopening of a denied canvas opens it by its own path,
+    # so it leaves its row as any canvas's open does.
+    test "a denied canvas the shell opens again leaves a second canvas row",
+         %{conn: conn, ctx: ctx, user: user, athanor: athanor} do
+      two_canvases!(ctx, user, athanor)
+      view = shell!(conn)
+      main_id = canvas(view).id
+
+      canvas_rows = fn ->
+        Arca.Repo.all(
+          from(d in Arca.Schemas.DecisionLog,
+            where: d.athanor_id == ^athanor.id and d.tool == "tincture" and d.action == "canvas",
+            select: d.call_id
+          )
+        )
+      end
+
+      assert [_first] = canvas_rows.()
+      canvas_verb!(view, main_id, :denied)
+      refute canvas(view).id == main_id
+      assert [_, _] = canvas_rows.()
+    end
+  end
+
   describe "a canvas opened again" do
     # The frame credential row of frame `frame_id` run out, as one whose
     # renewal came late.
