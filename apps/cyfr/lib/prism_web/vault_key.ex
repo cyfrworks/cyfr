@@ -35,15 +35,17 @@ defmodule PrismWeb.VaultKey do
   def default_field, do: @field
 
   @doc """
-  The `vault.create` arguments for `key`. Nothing is checked here: the
-  vault refuses a blank name, no host or a host outside its grammar.
+  The `vault.create` arguments for `key`. The name and the value are
+  taken without the spaces and line ends around them, which a paste
+  brings and no key holds. Nothing is checked here: the vault refuses a
+  blank name, no host or a host outside its grammar.
   """
   @spec create_args(key()) :: %{String.t() => term()}
   def create_args(%{name: name, value: value, hosts: hosts} = key) do
     %{
       "name" => String.trim(name),
       "kind" => "api_key",
-      "fields" => %{field(key[:field]) => value},
+      "fields" => %{field(key[:field]) => String.trim(value)},
       "destination" => %{"hosts" => hosts(hosts), "scheme" => "https"},
       "disclose" => false
     }
