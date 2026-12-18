@@ -918,6 +918,9 @@ defmodule PrismWeb.SettingsLive.PeopleLive do
   defp whom(%{name: name}) when is_binary(name), do: "@" <> name
   defp whom(_person), do: "this person"
 
+  defp whose(%{name: name}) when is_binary(name), do: "@" <> name <> "'s"
+  defp whose(_person), do: "this person's"
+
   # An installation's person, by the name they hold here or their id.
   defp install_person(%{name: name}) when is_binary(name), do: "@" <> name
   defp install_person(%{user_id: user_id}), do: user_id
@@ -1365,7 +1368,7 @@ defmodule PrismWeb.SettingsLive.PeopleLive do
                     data-test="unblock"
                     class="px-3 py-2 text-left text-read text-text-primary hover:bg-surface-overlay"
                   >
-                    Unblock
+                    Unblock {whom(b)}
                   </button>
                   <button
                     :if={b[:person] && is_nil(@removing_disk)}
@@ -1376,7 +1379,9 @@ defmodule PrismWeb.SettingsLive.PeopleLive do
                     data-test="door-remove-disk"
                     class="px-3 py-2 text-left hover:bg-surface-overlay"
                   >
-                    <span class="block text-read text-status-error">Remove disk</span>
+                    <span class="block text-read text-status-error">
+                      Remove {whose(b)} disk
+                    </span>
                     <span class="block text-note text-text-secondary">
                       Their files and their programs' folders and sign-ins here, for good
                     </span>

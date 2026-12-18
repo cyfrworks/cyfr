@@ -340,6 +340,7 @@ defmodule PrismWeb.SettingsLive.PlatformLive do
     ~H"""
     <li id={"row-" <> @setting.key} data-test="setting" data-key={@setting.key} class="py-4">
       <.form_field
+        setting
         label={@setting.label}
         for={@field}
         hint={@setting.help}

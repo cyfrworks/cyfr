@@ -143,9 +143,11 @@ defmodule PrismWeb.SettingsLive.SetupLive do
   # What the steps count, each as its own store says now; one that cannot
   # be read counts nothing, so its step is not said to be done.
   defp load_counts(%{assigns: %{setup: true}} = socket) do
+    # The invitations still to be used: one cancelled, used or run out
+    # lets nobody in, and is not counted.
     invited =
-      case call_tool(socket, "invitation.list", %{}) do
-        {:ok, %{invitations: invitations}} -> length(invitations)
+      case call_tool(socket, "invitation.list", %{"pending" => true}) do
+        {:ok, %{invitations: invitations}} -> Enum.count(invitations, &(&1[:state] == "pending"))
         _unread -> 0
       end
 
@@ -183,6 +185,12 @@ defmodule PrismWeb.SettingsLive.SetupLive do
 
   # How this CYFR is reached, in a person's words, by the kind of browser
   # address it has.
+  # Who can come in now, by what this CYFR has: its browser address, by its
+  # kind; with none, the CYFR app's link where it is connected.
+  defp reach_state(kind, address, _link) when not is_nil(address), do: reach_words(kind)
+  defp reach_state(_kind, nil, link) when not is_nil(link), do: "With the CYFR app"
+  defp reach_state(_kind, nil, nil), do: "Only this computer"
+
   defp reach_words(:none), do: "Only this computer"
   defp reach_words(:tailnet), do: "Your devices on Tailscale"
   defp reach_words(:domain), do: "Anyone on the internet"
@@ -316,7 +324,7 @@ defmodule PrismWeb.SettingsLive.SetupLive do
         test="setup-reach"
         title="1. How people reach this CYFR"
         done={@reachable}
-        state={if @reachable, do: reach_words(@browser_kind), else: "Only this computer"}
+        state={reach_state(@browser_kind, @browser_address, @server_link)}
       >
         <span data-test="setup-reach-how">
           <%= cond do %>

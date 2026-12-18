@@ -900,6 +900,11 @@ defmodule PrismWeb.SettingsLiveTest do
     view |> element(blocked <> ~s( [data-test="blocked-menu"])) |> render_click()
     refute has_element?(view, answer)
 
+    # The blocked row's menu names its acts' person as the members' does.
+    menu = view |> element(blocked <> ~s( [data-test="blocked-actions"])) |> render() |> words()
+    assert menu =~ "Unblock this person"
+    assert menu =~ "Remove this person's disk"
+
     # An unblock leaves no row to answer in: it answers at Blocked's head.
     view |> element(blocked <> ~s( [data-test="unblock"])) |> render_click()
     answer_ask(view)
@@ -3125,6 +3130,8 @@ defmodule PrismWeb.SettingsLiveTest do
       :ok = Sanctum.Link.channel_open(instance, "cyfr://link/1/4000/setup")
       {view, _html} = mount_athanor(admin.conn, "/settings/setup", admin.own)
       assert has_element?(view, state <> ~s([data-done="true"]))
+      # Reached by the app's link alone, it is not "Only this computer".
+      assert texts(view, state) == ["With the CYFR app"]
 
       assert texts(view, ~s([data-test="setup-reach-how"])) == [
                "People come in with the CYFR app: send them an invitation link, which they " <>
@@ -3264,6 +3271,17 @@ defmodule PrismWeb.SettingsLiveTest do
       assert done.(view, "setup-let-in")
       assert state.(view, "setup-let-in") == ["1 invitation waiting"]
       assert solid.(view) == ["Choose someone"]
+
+      # That invitation cancelled, nobody is invited: a cancelled one is
+      # not counted, and inviting is the next thing to do again.
+      people |> element(~s([data-test="invitation-revoke"])) |> render_click()
+      answer_ask(people)
+      {view, _html} = mount_athanor(admin.conn, "/settings/setup", admin.own)
+      render(view)
+      refute done.(view, "setup-let-in")
+      assert state.(view, "setup-let-in") == ["Nobody invited yet"]
+      assert solid.(view) == ["Invite someone"]
+      people |> form("#invitation-form") |> render_submit()
 
       second = test_user()
       {:ok, _} = Sanctum.TestContext.ensure_platform(second.user_id)

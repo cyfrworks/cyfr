@@ -415,7 +415,7 @@ defmodule Cyfr.Platform.Settings.Roster do
        "The most people who can have a space here at once. 0 means no limit. Empty goes back to 10,000."},
     "mint_per_hour" =>
       {:people, "New people per hour", nil, nil,
-       "How many strangers can join in one hour while anyone with the link can join. Empty means no limit. 0 is not accepted."},
+       "How many new people can join in one hour, by an invitation or while anyone with the link can join. Empty means no limit. 0 is not accepted."},
     "max_pairs_per_person" =>
       {:people, "Chats of two per person", nil, nil,
        "The most chats with one other person that a person can have open. Empty means no limit, and so does 0."},
@@ -466,7 +466,7 @@ defmodule Cyfr.Platform.Settings.Roster do
        "How long an open tincture's pass lasts. CYFR renews it while the tincture stays open. Empty goes back to 60 minutes."},
     "frame_invocation_max" =>
       {:tinctures, "Requests an open tincture may make", nil, nil,
-       "How many requests one open tincture may make in the time set below. Empty goes back to 120."},
+       "How many requests one open tincture may make in the time set below. In a chat with people, a person's open tinctures also share one such allowance for what they keep in the chat and for a card's acts. Empty goes back to 120."},
     "frame_invocation_window_ms" =>
       {:tinctures, "Those requests are counted over", :milliseconds, :seconds,
        "The time over which an open tincture's requests are counted. Empty goes back to 60 seconds."},
@@ -496,7 +496,7 @@ defmodule Cyfr.Platform.Settings.Roster do
        "How long one stream of a run's events stays open before the caller connects again. Empty goes back to 30 minutes."},
     "health_ready_cache_ms" =>
       {:advanced, "Readiness check reused for", :milliseconds, :seconds,
-       "How long the readiness address answers from its last check. 0 checks every time. Empty goes back to 5 seconds."},
+       "How long the readiness address answers from its last check. 0 checks every time, once an answer already kept has run out its time. Empty goes back to 5 seconds."},
     "device_label" =>
       {:advanced, "This server's name on what it publishes", nil, nil,
        "The name recorded with the publishing tokens this server makes. Empty uses the machine's own name."}
