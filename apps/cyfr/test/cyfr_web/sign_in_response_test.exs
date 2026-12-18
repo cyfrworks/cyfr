@@ -79,6 +79,16 @@ defmodule CyfrWeb.SignInResponseTest do
       assert get_session(conn, SignInResponse.session_key()) == "tok-1"
     end
 
+    test "a sign-in that names an athanor's page lands there" do
+      to = "/a/@ivy/workspace/sth_1"
+
+      conn =
+        SignInResponse.respond(browser_conn(), :proceed, session: {:token, "tok-3"}, to: to)
+
+      assert redirected_to(conn) == to
+      assert get_session(conn, SignInResponse.session_key()) == "tok-3"
+    end
+
     test "the anonymous session is cleared before the token is written" do
       conn =
         %{"_csrf_token" => "planted"}

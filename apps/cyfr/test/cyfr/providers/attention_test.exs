@@ -616,7 +616,7 @@ defmodule Cyfr.Providers.AttentionTest do
 
     test "an operator's announcement is never an item", %{actor: actor} do
       for {kind, payload} <- [
-            allowlist_changed: %{},
+            people_changed: %{},
             passkey_recovered: %{name: "someone"}
           ] do
         :ok = Sanctum.Notify.broadcast_platform(actor.instance, kind, payload)

@@ -766,13 +766,13 @@ test("with nobody signed in the sign-in shows over the rail's foot; signed in, t
   await settled()
   assert.deepEqual([chooser.bounds.at(-1), foot.bounds.at(-1)], [{x: RAIL_WIDTH, y: 0, width: 1280 - RAIL_WIDTH, height: 860},
     {x: 0, y: 0, width: RAIL_WIDTH, height: 860}], "beside the list, the page kept")
-  assert.equal(foot.webContents.url, "http://127.0.0.1:7340/rail/#as=list", "and its page told it is the list")
+  assert.equal(foot.webContents.url, RAIL + AS_LIST, "and its page told it is the list, its read token with it")
   assert.equal(content(), chooser)
   child.say({type: "unlisted"})
   await settled()
   assert.deepEqual([chooser.bounds.at(-1), foot.bounds.at(-1)], [{x: 0, y: 0, width: 1280, height: 860 - FOOT_HEIGHT}, footBounds],
     "the last CYFR forgotten, over the foot again, the page kept")
-  assert.equal(foot.webContents.url, "http://127.0.0.1:7340/rail/#as=foot", "and its page told it is the foot")
+  assert.equal(foot.webContents.url, RAIL + AS_FOOT, "and its page told it is the foot")
   child.say({type: "listed"})
   await settled()
   assert.ok(await opens())
@@ -1338,7 +1338,7 @@ test("the rail shows ready's rail address in a memory session of its own, at the
   await started()
   const r = rail()
   assert.deepEqual(world.agents.filter((a) => a.url.startsWith("http://127.0.0.1:7340/rail/")).map((a) => a.url),
-    [RAIL + AS_FOOT, "http://127.0.0.1:7340/rail/#as=list"], "ready's, then the list as cyfr says it holds a CYFR")
+    [RAIL + AS_FOOT, RAIL + AS_LIST], "ready's, then the list as cyfr says it holds a CYFR, each with the read token: the second may come before the first committed")
   assert.equal(r.webContents.session.partition, RAIL_SESSION)
   assert.equal(typeof r.webContents.session.received, "function", "its session has the rules every page's has")
   assert.equal(world.frames.length, 1, "one window")
@@ -1536,7 +1536,7 @@ test("a press on the rail at the chooser shows the chooser at once: connecting t
     assert.doesNotMatch(content().webContents.session.partition, /^persist:/, url)
   }
   at("http://127.0.0.1:7340/rail/select?cyfr=" + encodeURIComponent(PORT_B), "&connect=" + encodeURIComponent(PORT_B))
-  at("http://127.0.0.1:7340/rail/connect", "")
+  at("http://127.0.0.1:7340/rail/connect", "&way=add")
   const before = content()
   assert.ok(press("http://127.0.0.1:7340/rail/setup").prevented, "Set up is the Connect page's own: no press of the rail's")
   assert.equal(content(), before)
@@ -1655,7 +1655,7 @@ test("a departure cyfr does not answer in time ends that cyfr and starts a fresh
     assert.equal(rail().webContents.url, RAIL_2 + AS_FOOT, "the rail of the fresh one, which holds no list until it says so")
     child.say({type: "listed"})
     await turns()
-    assert.equal(rail().webContents.url, "http://127.0.0.1:7340/rail/#as=list", "and then the list")
+    assert.equal(rail().webContents.url, RAIL_2 + AS_LIST, "and then the list")
     assert.equal(world.frames.length, 1, "in the same window")
     assert.deepEqual(world.cleared, [])
   } finally {

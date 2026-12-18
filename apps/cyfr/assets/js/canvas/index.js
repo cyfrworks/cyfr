@@ -42,7 +42,8 @@ const COVERING = ["window"]
  * frame asked for closed) as `cyfr:credential-closed`, its `frame_bearer`
  * pushes (a frame's rotated credential) as `cyfr:frame-bearer` on the one
  * frame they name, its `canvas_installed` pushes to the canvas frame
- * they name, its `canvas_answer` pushes to the bridge of the frame each
+ * they name, its `canvas_appearance` pushes (the person's moved
+ * appearance) to every canvas frame, its `canvas_answer` pushes to the bridge of the frame each
  * names, which posts each once: the outcome of a canvas's write of its
  * preferences to a canvas frame alone, and the answers to a request
  * (`requested`, `decided`) to any frame; and its
@@ -120,6 +121,7 @@ const Canvas = {
     this.handleEvent("frame_credential", (payload) => this._credentialClosed(payload))
     this.handleEvent("frame_bearer", (payload) => this._bearer(payload))
     this.handleEvent("canvas_installed", (payload) => this._installed(payload))
+    this.handleEvent("canvas_appearance", (payload) => this._appearance(payload))
     this.handleEvent("canvas_answer", (payload) => this._answer(payload))
     this.handleEvent("frame_subject", (payload) => this._subject(payload))
     this.handleEvent("canvas_link", (payload) => this._link(payload))
@@ -317,6 +319,16 @@ const Canvas = {
       frame.dispatchEvent(
         new CustomEvent(TO_CANVAS_EVENT, {detail: {verb: "installed", args: {tinctures: signal.tinctures}}})
       )
+    }
+  },
+
+  // The person's appearance moved (their time zone): every canvas frame's
+  // bridge posts it to its page.
+  _appearance(payload) {
+    const appearance = payload && payload.appearance
+    if (appearance === null || typeof appearance !== "object") return
+    for (const frame of this._canvasFrames()) {
+      frame.dispatchEvent(new CustomEvent(TO_CANVAS_EVENT, {detail: {verb: "appearance", args: appearance}}))
     }
   },
 

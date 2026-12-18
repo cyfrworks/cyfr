@@ -15,6 +15,11 @@ defmodule Aqua.Reading do
   only the report's own keys are patched, so the person's other
   preferences stand.
 
+  A write that moves the zone is told to the person's screens
+  (`Cyfr.Bus.ReadingChanged`), each of which then says the day it reads:
+  one person has one day everywhere, the one of the screen they opened
+  last.
+
   The zone reads the person's day (`Aqua.Day`), and both the pages Aqua's
   browser shows (`Aqua.BrowserSetting.start/1`), exactly as reported:
   nothing is added to them. There is no setting on a screen: the person
@@ -24,6 +29,7 @@ defmodule Aqua.Reading do
   value that does not read is none.
   """
 
+  alias Cyfr.Bus.ReadingChanged
   alias Sanctum.Tenancy.Users
 
   @keys %{"time_zone" => &Opus.Browser.zone?/1, "locale" => &Opus.Browser.language?/1}
@@ -49,8 +55,28 @@ defmodule Aqua.Reading do
 
       if Enum.all?(kept, fn {key, value} -> stored[key] == value end),
         do: :ok,
-        else: with({:ok, _user} <- Users.put_prefs(instance, user, kept), do: :ok)
+        else:
+          with(
+            {:ok, _user} <- Users.put_prefs(instance, user, kept),
+            do: moved(instance, user_id, stored, kept)
+          )
     end
+  end
+
+  # A write that moved the zone is told; the write stands whether or not
+  # the telling reached anyone.
+  defp moved(instance, user_id, stored, kept) do
+    with %{"time_zone" => zone} <- kept,
+         false <- zone == stored["time_zone"] do
+      _told =
+        Cyfr.Bus.broadcast_global(
+          instance,
+          Cyfr.Bus.reading(user_id),
+          ReadingChanged.new(user_id, zone)
+        )
+    end
+
+    :ok
   end
 
   @doc "The language stored in `prefs`, a person's preferences, or nil for none."

@@ -127,17 +127,77 @@ defmodule Arca.SharedThreadsTest do
       assert active_pairs(pair.pair_of) == 1
     end
 
-    test "makes a new pair once the old one is closed" do
-      a = person()
-      b = person()
-      together!([a, b])
-      {:ok, {:made, old}} = SharedThreads.pair(server(), a, b)
-      Close.close!(old.id)
+    # Two people have one pair for good: a removal closes it and takes the
+    # removed one's seat; once both are admitted again, asking opens the
+    # same pair, its lines as they were.
+    test "opens the two's closed pair again once both are admitted, its lines as they were, " <>
+           "the one who left seated anew with them read, and writes no second" do
+      [a, b] = [person(), person()]
+      {:ok, {:made, pair}} = SharedThreads.pair(server(), a, b)
+      {:ok, _} = SharedMessages.append(server(), pair.id, %{author: a, content: "before"})
+      {:ok, _} = SharedMessages.append(server(), pair.id, %{author: b, content: "and back"})
 
-      assert {:ok, {:made, new}} = SharedThreads.pair(server(), b, a)
-      assert new.id != old.id
-      assert new.pair_of == old.pair_of
-      assert active_pairs(new.pair_of) == 1
+      {:ok, allow} = Arca.Doors.find(server(), "identifier", identifier(b))
+      :ok = Arca.Doors.delete(server(), allow.id)
+      {:ok, _} = Arca.SecurityTransitions.remove_user(server(), b, slot: :none)
+      assert %{archived_at: %DateTime{}} = Arca.Repo.get!(Thread, pair.id)
+
+      # While one of them is out it stays closed.
+      assert {:error, :not_admitted} = SharedThreads.pair(server(), a, b)
+      assert %{archived_at: %DateTime{}} = Arca.Repo.get!(Thread, pair.id)
+
+      Arca.Test.People.admit!(b)
+      assert {:ok, {:found, %{id: id, archived_at: nil}}} = SharedThreads.pair(server(), a, b)
+      assert id == pair.id
+      assert {:ok, {:found, %{id: ^id}}} = SharedThreads.pair(server(), b, a)
+      assert pairs(pair.pair_of) == 1
+
+      {:ok, seats} = SharedThreadMembers.list(server(), id)
+
+      assert Enum.sort(for(%{status: "active", user_id: who} <- seats, do: who)) ==
+               Enum.sort([a, b])
+
+      last =
+        Arca.Repo.one(
+          from(m in Arca.Schemas.Message, where: m.thread_id == ^id, select: max(m.seq))
+        )
+
+      assert [%{read_seq: ^last}] = for(%{user_id: ^b} = seat <- seats, do: seat)
+
+      assert ["before", "and back"] ==
+               Arca.Repo.all(
+                 from(m in Arca.Schemas.Message,
+                   where: m.thread_id == ^id,
+                   order_by: m.seq,
+                   select: m.content
+                 )
+               )
+    end
+
+    test "of several closed pairs the two hold from before, opens the one spoken in last, " <>
+           "both seated, and leaves the others closed" do
+      [a, b] = [person(), person()]
+      {:ok, {:made, spoken}} = SharedThreads.pair(server(), a, b)
+      {:ok, _} = SharedMessages.append(server(), spoken.id, %{author: a, content: "hi"})
+      Close.close!(spoken.id)
+      %{last_message_at: at} = Arca.Repo.get!(Thread, spoken.id)
+
+      [older, later, silent] =
+        for last <- [DateTime.add(at, -3600), DateTime.add(at, 3600), nil] do
+          closed_pair!(spoken.pair_of, a, last)
+        end
+
+      assert {:ok, {:found, %{id: ^later, archived_at: nil}}} = SharedThreads.pair(server(), b, a)
+
+      {:ok, seats} = SharedThreadMembers.list(server(), later)
+
+      assert Enum.sort(for(%{status: "active", user_id: who} <- seats, do: who)) ==
+               Enum.sort([a, b])
+
+      for closed <- [spoken.id, older, silent],
+          do: assert(%{archived_at: %DateTime{}} = Arca.Repo.get!(Thread, closed))
+
+      assert pairs(spoken.pair_of) == 4
     end
 
     # Who may start a pair with whom: two people admitted here, whether or
@@ -361,6 +421,37 @@ defmodule Arca.SharedThreadsTest do
       assert {:error, :not_member} = SharedThreads.archive(server(), thread.id, who)
       assert {:ok, %{title: "Plans", archived_at: nil}} = SharedThreads.get(server(), thread.id)
     end
+  end
+
+  defp pairs(pair_of),
+    do: Arca.Repo.aggregate(from(t in Thread, where: t.pair_of == ^pair_of), :count)
+
+  defp identifier(user_id) do
+    {:ok, %{identifier: identifier}} = Arca.PersonIdentities.get(server(), user_id)
+    identifier
+  end
+
+  # A closed pair of `pair_of` with no seats, as one closed before two
+  # people had one pair for good may stand, last spoken in at `last`.
+  defp closed_pair!(pair_of, by, last) do
+    id = Prima.UUID7.generate_id("sth")
+    now = DateTime.utc_now()
+
+    {1, _} =
+      Arca.Repo.insert_all(Thread, [
+        %{
+          id: id,
+          kind: "pair",
+          pair_of: pair_of,
+          created_by: by,
+          archived_at: now,
+          last_message_at: last,
+          inserted_at: now,
+          updated_at: now
+        }
+      ])
+
+    id
   end
 
   defp active_pairs(pair_of),
@@ -974,6 +1065,19 @@ defmodule Arca.SharedThreadsCapsTest do
     assert {:ok, {:found, ^pair}} = SharedThreads.pair(server(), b, a)
     assert {:ok, {:found, ^pair}} = SharedThreads.pair(server(), a, b)
     assert {:ok, {:made, %{kind: "pair"}}} = SharedThreads.pair(server(), c, d)
+  end
+
+  test "a closed pair opens again only under the cap a new pair takes" do
+    [a, b, c] = for _ <- 1..3, do: person()
+    {:ok, {:made, closed}} = SharedThreads.pair(server(), a, b)
+    Arca.Test.SharedThreads.close!(closed.id)
+    {:ok, {:made, _open}} = SharedThreads.pair(server(), a, c)
+    Ceilings.put(:max_pairs_per_person, 1)
+
+    assert {:error, {:limit_reached, :max_pairs_per_person, 1}} =
+             SharedThreads.pair(server(), b, a)
+
+    assert %{archived_at: %DateTime{}} = Arca.Repo.get!(Thread, closed.id)
   end
 end
 

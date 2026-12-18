@@ -792,7 +792,7 @@ async function block(page, settings, userId) {
   await row.locator('[data-test="person-menu"]').click({ timeout: 30_000 });
   await row.locator('[data-test="person-block"]').click({ timeout: 30_000 });
   await answerAsk(page);
-  return told(page, "Sign-in is denied:");
+  return told(page, " is blocked.");
 }
 
 // The line card of the question `ref` on `page`, once it is drawn open,

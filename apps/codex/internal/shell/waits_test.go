@@ -626,7 +626,7 @@ func TestLock_AChannelsEndWaitsForNoWorkInFlight(t *testing.T) {
 	if b.shell.Unlocked() {
 		t.Fatal("the channel's end hid the screen and left the shell unlocked")
 	}
-	if page := b.page(); !strings.Contains(page, "it was removed, CYFR does not admit your account") {
+	if page := b.page(); !strings.Contains(page, "you are no longer in it, this device was taken off it") {
 		t.Fatalf("the lock page does not say why the channel ended:\n%s", page)
 	}
 }

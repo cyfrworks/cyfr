@@ -139,6 +139,10 @@ defmodule Sanctum.Pairing do
   alias Sanctum.{Context, DeviceCerts}
   alias Sanctum.Consent.Authz
 
+  # The administrator's preference naming the last restore whose people
+  # they were told of and put away (`put_away_people/2`).
+  @people_seen "restore_people_seen"
+
   @table %{
     grant: :session,
     approval: :session,
@@ -615,38 +619,59 @@ defmodule Sanctum.Pairing do
   end
 
   @doc """
-  Every installation of the CYFR app on this server's device list, whoever's
+  Every installation of the CYFR app on this server's device list of a
+  person who is in this CYFR now (`Sanctum.Caller.stands?/2`), whoever's
   and in whichever athanor, oldest first, for the platform administrator
   alone (`:platform_admin_required` to anyone else, before anything is
   read): each with its id, its person's id and the name they hold here
   (nil for none), its code, when it was allowed, and the path its
-  connection takes now (`Sanctum.Link.path/2`).
+  connection takes now (`Sanctum.Link.path/2`). A removed or blocked
+  person's installation, which stays on the list for a fresh hello, is
+  not among them; a standing that cannot be read answers `:unavailable`.
   """
   @spec installs(Context.t()) :: {:ok, [map()]} | {:error, refusal()}
   def installs(%Context{platform_admin: true, instance: instance}) do
-    case Arca.PairedClients.installs(Prima.Actor.system(instance)) do
-      {:ok, rows} ->
-        names =
-          rows |> Enum.map(& &1.user_id) |> Enum.uniq() |> Map.new(&{&1, held_name(instance, &1)})
+    with {:ok, rows} <- Arca.PairedClients.installs(Prima.Actor.system(instance)),
+         {:ok, rows} <- of_people_in(instance, rows) do
+      names =
+        rows |> Enum.map(& &1.user_id) |> Enum.uniq() |> Map.new(&{&1, held_name(instance, &1)})
 
-        {:ok,
-         Enum.map(rows, fn row ->
-           %{
-             client_id: row.id,
-             user_id: row.user_id,
-             name: names[row.user_id],
-             code: install_code(row),
-             paired_at: row.inserted_at,
-             path: install_path(instance, row)
-           }
-         end)}
-
-      {:error, _unanswered} ->
-        {:error, :unavailable}
+      {:ok,
+       Enum.map(rows, fn row ->
+         %{
+           client_id: row.id,
+           user_id: row.user_id,
+           name: names[row.user_id],
+           code: install_code(row),
+           paired_at: row.inserted_at,
+           path: install_path(instance, row)
+         }
+       end)}
+    else
+      {:error, _unanswered} -> {:error, :unavailable}
     end
   end
 
   def installs(%Context{}), do: {:error, :platform_admin_required}
+
+  # The installations whose person is in this CYFR now, each person's
+  # standing read once.
+  defp of_people_in(instance, rows) do
+    rows
+    |> Enum.map(& &1.user_id)
+    |> Enum.uniq()
+    |> Enum.reduce_while({:ok, MapSet.new()}, fn user_id, {:ok, in_now} ->
+      case Sanctum.Caller.stands?(instance, user_id) do
+        {:ok, true} -> {:cont, {:ok, MapSet.put(in_now, user_id)}}
+        {:ok, false} -> {:cont, {:ok, in_now}}
+        {:error, :unavailable} -> {:halt, {:error, :unavailable}}
+      end
+    end)
+    |> case do
+      {:ok, in_now} -> {:ok, Enum.filter(rows, &MapSet.member?(in_now, &1.user_id))}
+      {:error, :unavailable} -> {:error, :unavailable}
+    end
+  end
 
   defp held_name(instance, user_id) do
     case Sanctum.Tenancy.Users.get(instance, user_id) do
@@ -728,19 +753,63 @@ defmodule Sanctum.Pairing do
   key or webhook of theirs is suspended and no vault entry of theirs
   waits to be rotated: only a declared restore suspends one or marks one
   so (`Arca.StatusTransitions`).
+
+  A platform administrator's names besides, once, the last restore
+  (`people`, its id): the backup's door admits everyone it admitted, so
+  people blocked or removed after the backup are in again, which the
+  administrator is told until they put it away (`put_away_people/2`).
   """
   @spec restore_checklist(Context.t()) ::
           {:ok, map() | nil} | {:error, :unauthenticated | :unavailable}
-  def restore_checklist(%Context{instance: instance, user_id: user_id})
+  def restore_checklist(%Context{instance: instance, user_id: user_id} = ctx)
       when is_binary(user_id) and user_id != "" do
-    case Arca.SecurityTransitions.restore_checklist(Prima.Actor.system(instance), user_id) do
-      {:ok, %{api_keys: [], webhooks: [], vault_entries: []}} -> {:ok, nil}
-      {:ok, list} -> {:ok, list}
+    with {:ok, list} <-
+           Arca.SecurityTransitions.restore_checklist(Prima.Actor.system(instance), user_id),
+         {:ok, people} <- people_notice(ctx) do
+      case Map.put(list, :people, people) do
+        %{api_keys: [], webhooks: [], vault_entries: [], people: nil} -> {:ok, nil}
+        list -> {:ok, list}
+      end
+    else
       {:error, _unanswered} -> {:error, :unavailable}
     end
   end
 
   def restore_checklist(%Context{}), do: {:error, :unauthenticated}
+
+  @doc """
+  The platform administrator puts away what their checklist says of the
+  restore `restore_id` (`restore_checklist/1`'s `people`): it is said no
+  more to them.
+  """
+  @spec put_away_people(Context.t(), String.t()) :: :ok | {:error, :unavailable}
+  def put_away_people(%Context{instance: instance, user_id: user_id, platform_admin: true}, id)
+      when is_binary(user_id) and is_binary(id) do
+    with {:ok, user} <- Sanctum.Tenancy.Users.get(instance, user_id),
+         {:ok, _user} <- Sanctum.Tenancy.Users.put_prefs(instance, user, %{@people_seen => id}) do
+      :ok
+    else
+      _unanswered -> {:error, :unavailable}
+    end
+  end
+
+  def put_away_people(%Context{}, _id), do: {:error, :unavailable}
+
+  # The last restore, for a platform administrator who has not put it away.
+  defp people_notice(%Context{instance: instance, user_id: user_id, platform_admin: true}) do
+    with {:ok, restore_id} when is_binary(restore_id) <-
+           Arca.SecurityTransitions.last_restore(Prima.Actor.system(instance)),
+         {:ok, user} <- Sanctum.Tenancy.Users.get(instance, user_id) do
+      if Sanctum.Tenancy.Users.prefs(user)[@people_seen] == restore_id,
+        do: {:ok, nil},
+        else: {:ok, restore_id}
+    else
+      {:ok, nil} -> {:ok, nil}
+      {:error, _unanswered} = refusal -> refusal
+    end
+  end
+
+  defp people_notice(%Context{}), do: {:ok, nil}
 
   # ---------------------------------------------------------------------------
   # The action table

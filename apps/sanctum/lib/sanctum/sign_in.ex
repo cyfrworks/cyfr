@@ -98,6 +98,11 @@ defmodule Sanctum.SignIn do
          its admission lists that installation; a person this CYFR holds
          without either is refused `:link_refused`, to be let in under
          Devices, and anyone else reads that they are not invited. A
+         device's hello with neither through a key whose install row a
+         declared restore suspended (`Sanctum.Link.returning/2`) signs in
+         that row's own person alone, as the door admits them, and its
+         pairing makes that row active again in its transaction
+         (`Sanctum.DeviceUnlock.pair/5`). A
          person this CYFR holds is asked about by the door
          (`Sanctum.Door.sign_in/2`); one the setup token came with is
          made its administrator first (`Sanctum.Newcomer.promote/3`), and
@@ -251,7 +256,12 @@ defmodule Sanctum.SignIn do
 
   @typedoc "What an accepted answer did, by its purpose."
   @type outcome ::
-          %{purpose: :sign_in, user: Users.user(), session_token: String.t()}
+          %{
+            required(:purpose) => :sign_in,
+            required(:user) => Users.user(),
+            required(:session_token) => String.t(),
+            optional(:invited_to) => String.t()
+          }
           | %{purpose: :sign_in, waiting: String.t()}
           | %{purpose: :sign_in, user: Users.user(), kid: String.t()}
           | %{purpose: :confirm, ref: String.t(), back: String.t() | nil}
@@ -288,21 +298,40 @@ defmodule Sanctum.SignIn do
     * `:kid` — the device key a channel's `:sign_in` (a hello) is
       answered by;
     * `:holder_kind`, `:display_name` — what holds that key and the name
-      the device shows, as its hello reported them.
+      the device shows, as its hello reported them;
+    * `:source` — the address a sign-in is begun from, counted in its one
+      bound on starts (`@starts` in `@starts_window_ms`): a page's at any
+      entry, a device's hello at the browser address
+      (`Sanctum.DeviceUnlock.hello/6`).
 
   Refusals: `{:not_found, "confirmation", ref}`, `:not_pending`,
-  `:unauthenticated`, `{:invalid_argument, sentence}`, `:unavailable`.
+  `:unauthenticated`, `{:invalid_argument, sentence}`, `:unavailable`,
+  `:sign_ins_from_here`.
   """
   @spec request(Prima.Instance.t(), Prima.SignIn.purpose(), binding(), keyword()) ::
           {:ok, minted()} | {:error, term()}
   def request(%Prima.Instance{} = instance, purpose, binding, opts \\ []) when is_list(opts) do
     with :ok <- binding(binding, opts),
+         :ok <- started(Keyword.get(opts, :source)),
          {:ok, home} <- home(instance, Keyword.get(opts, :entry)),
          {:ok, held} <- held(instance, purpose, opts),
          {:ok, request} <- minted(purpose, home, held),
          url = url(binding, request, Keyword.get(opts, :page, :sign)),
          :ok <- hold(instance, request, binding, held) do
       {:ok, %{request: request, url: url}}
+    end
+  end
+
+  # The one bound on sign-ins begun from one address, whatever begins them.
+  @starts 30
+  @starts_window_ms 60_000
+
+  defp started(nil), do: :ok
+
+  defp started(source) do
+    case Prima.RateLimiter.check({:sign_in, source}, @starts, @starts_window_ms) do
+      :ok -> :ok
+      _spent -> {:error, :sign_ins_from_here}
     end
   end
 
@@ -1101,7 +1130,9 @@ defmodule Sanctum.SignIn do
        ) do
     with {:ok, user} <- signed_in(instance, identifier, held.admission, head, nil, opts),
          {:ok, token} <- session(instance, user, key, head, opts) do
-      {:ok, %{purpose: :sign_in, user: named(instance, user, held[:name]), session_token: token}}
+      {:ok,
+       %{purpose: :sign_in, user: named(instance, user, held[:name]), session_token: token}
+       |> Prima.MapUtil.put_present(:invited_to, invited_to(instance, held.admission))}
     end
   end
 
@@ -1169,6 +1200,18 @@ defmodule Sanctum.SignIn do
   # records for the account, asked by its identifier while this CYFR has no
   # name for the person. Nothing either meets refuses the sign-in, which is
   # made already: the person can still name themselves in Settings.
+  # The chat an invitation's sign-in came in by, where the person lands
+  # (`PrismWeb.LoginLive`): the invitation's thread, whatever became of
+  # it, which the page opens only where the person sits.
+  defp invited_to(instance, {:invitation, hash}) do
+    case Sanctum.Invitations.thread_of(instance, hash) do
+      {:ok, thread_id} -> thread_id
+      {:error, :unavailable} -> nil
+    end
+  end
+
+  defp invited_to(_instance, _admission), do: nil
+
   defp named(instance, user, nil), do: learned(instance, user)
 
   defp named(instance, user, name) do
@@ -1245,7 +1288,7 @@ defmodule Sanctum.SignIn do
   # one sentence, whose @name they are (`{:not_invited, name}`).
   defp signed_in(instance, identifier, admission, head, also, opts) do
     with :ok <- named(instance, admission, identifier, head),
-         :ok <- entering(instance, identifier, admission, tunnel_peer(opts)) do
+         :ok <- entering(instance, identifier, admission, tunnel_peer(opts), also) do
       case Users.get_by_identifier(instance, identifier) do
         {:ok, user} ->
           instance |> redeemed(user, admission, also, opts) |> not_invited(user[:namespace])
@@ -1278,14 +1321,29 @@ defmodule Sanctum.SignIn do
   # CYFR who comes without either through a new installation is let in
   # under Devices (`:link_refused`), and anyone else, a person removed or
   # blocked here among them, reads that they are not invited, before
-  # anything is redeemed or made.
-  defp entering(instance, identifier, admission, peer) when is_binary(peer) do
-    if Sanctum.Link.via(instance, :tunnel, peer) == :none,
-      do: unlisted(instance, identifier, admission),
-      else: :ok
+  # anything is redeemed or made. A device's hello (`pair`, its pairing)
+  # with neither, through a key whose install row a declared restore
+  # suspended, is that row's own person coming back: let in as the door
+  # admits them, the pairing making the row active again.
+  defp entering(instance, identifier, admission, peer, pair) when is_binary(peer) do
+    cond do
+      Sanctum.Link.via(instance, :tunnel, peer) != :none -> :ok
+      admission == nil and pair != nil -> returning(instance, identifier, peer)
+      true -> unlisted(instance, identifier, admission)
+    end
   end
 
-  defp entering(_instance, _identifier, _admission, _peer), do: :ok
+  defp entering(_instance, _identifier, _admission, _peer, _pair), do: :ok
+
+  defp returning(instance, identifier, peer) do
+    with {:ok, user_id} <- Sanctum.Link.returning(instance, peer),
+         {:ok, %{id: ^user_id}} <- Users.get_by_identifier(instance, identifier) do
+      :ok
+    else
+      {:error, :unavailable} -> {:error, :unavailable}
+      _another_or_none -> unlisted(instance, identifier, nil)
+    end
+  end
 
   defp unlisted(_instance, _identifier, {kind, _held}) when kind in [:setup, :invitation],
     do: :ok

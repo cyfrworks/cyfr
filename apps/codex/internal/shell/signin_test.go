@@ -82,7 +82,7 @@ func signingInAt(t *testing.T, home *fakeHome, dir string, edit func(*Config)) (
 				}
 				return got.kept, nil
 			},
-			Opened: func(rec *holder.Record, key *holder.Key) error {
+			Opened: func(_ context.Context, rec *holder.Record, key *holder.Key) error {
 				got.opened, got.key = append(got.opened, rec), key
 				return nil
 			},
@@ -515,6 +515,75 @@ func TestSignIn_ThePasskeysPageEndsOnTheAppsOwnPage(t *testing.T) {
 	}
 }
 
+// I approved it keeps what was typed and its way back: refused, its @name
+// stays in its field, and while it waits "Signing you in" offers Back,
+// whose press ends that wait at once.
+func TestSignIn_IApprovedItKeepsTheNameAndItsWayBack(t *testing.T) {
+	reading := make(chan struct{}, 1)
+	home, b, _ := signingIn(t, func(c *Config) {
+		base := c.Client.Transport
+		if base == nil {
+			base = http.DefaultTransport
+		}
+		c.Client = &http.Client{Transport: roundTrip(func(r *http.Request) (*http.Response, error) {
+			if strings.Contains(r.URL.Path, "/directory/v1/") {
+				select {
+				case reading <- struct{}{}:
+				default:
+				}
+			}
+			return base.RoundTrip(r)
+		})}
+	})
+	home.account(t, "ada")
+	p := b.shown()
+	b.post("/make", url.Values{"way": {WaySignIn}, "secret": {p}, "again": {p}})
+	b.post("/phone", nil)
+	old := enrollWait
+	enrollWait = 50 * time.Millisecond
+	t.Cleanup(func() { enrollWait = old })
+	b.post("/enroll", url.Values{"name": {"ada"}, "way": {WayPhone}})
+	page := at(b, "/?way=phone")
+	if !strings.Contains(page, "not on @ada's account yet") || !strings.Contains(page, `name="name" value="ada"`) {
+		t.Fatalf("refused, the approval's page:\n%s", page)
+	}
+	waiting, _, _ := strings.Cut(page[strings.Index(page, `<template id="signing">`)+1:], "</template>")
+	if !strings.Contains(waiting, "Signing you in") || !strings.Contains(waiting, `action="/back"`) || !strings.Contains(waiting, `name="way" value="signin"`) {
+		t.Fatalf("while it waits the page shows:\n%s", waiting)
+	}
+
+	// Back's press ends the request that waits, and so the wait.
+	enrollWait = time.Minute
+	select {
+	case <-reading:
+	default:
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		form := url.Values{"name": {"ada"}, "way": {WayPhone}, "proof": {b.proof}}
+		req := httptest.NewRequest(http.MethodPost, "http://"+Listen+"/enroll", strings.NewReader(form.Encode())).WithContext(ctx)
+		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		req.Header.Set("Origin", Origin)
+		b.srv.ServeHTTP(httptest.NewRecorder(), req)
+	}()
+	select {
+	case <-reading:
+	case <-time.After(10 * time.Second):
+		t.Fatal("I approved it read nothing")
+	}
+	cancel()
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the wait outlived the request that waits")
+	}
+	if to := b.post("/back", url.Values{"way": {WaySignIn}}).Header().Get("Location"); to != "/?way="+WaySignIn {
+		t.Fatalf("Back went to %q", to)
+	}
+}
+
 // An account kept here under a passphrase returns by its name, then that
 // passphrase, asked only once the name is one this computer keeps.
 func TestSignIn_AnAccountKeptHereReturnsByItsNameThenItsPassphrase(t *testing.T) {
@@ -529,6 +598,9 @@ func TestSignIn_AnAccountKeptHereReturnsByItsNameThenItsPassphrase(t *testing.T)
 	refused := b.post("/return", url.Values{"name": {"bob"}})
 	if page := b.page(); refused.Header().Get("Location") != "/" || !strings.Contains(page, "Nobody of that name is kept here.") || strings.Contains(page, `type="password"`) {
 		t.Fatalf("a name nobody has here is answered %d:\n%s\n%s", refused.Code, body(refused), page)
+	}
+	if page := b.page(); !strings.Contains(page, `name="name" value="bob"`) {
+		t.Fatalf("the @name typed is not in its field after the refusal:\n%s", page)
 	}
 	asks := func(page string) bool {
 		return strings.Contains(page, "Sign in as @ada") && strings.Contains(page, `name="name" value="ada"`) && strings.Contains(page, `name="secret"`)
@@ -644,7 +716,7 @@ func TestSignIn_TheLockedAccountsPageOpensItOrSignsOut(t *testing.T) {
 	left := 0
 	locked := newBoxAt(t, home, b.dir, home.accounts.URL(), func(c *Config) {
 		c.Address, c.SetupToken = "", nil
-		c.SignIn = &SignIn{Leave: func() { left++ }, Opened: func(rec *holder.Record, key *holder.Key) error { got.key = key; return nil }}
+		c.SignIn = &SignIn{Leave: func() { left++ }, Opened: func(_ context.Context, rec *holder.Record, key *holder.Key) error { got.key = key; return nil }}
 	})
 	if page := locked.page(); !strings.Contains(page, "Unlock CYFR as @ada") || !strings.Contains(page, `action="/signout"`) ||
 		strings.Contains(page, `action="/back"`) {

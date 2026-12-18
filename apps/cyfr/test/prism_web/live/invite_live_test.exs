@@ -110,7 +110,32 @@ defmodule PrismWeb.InviteLiveTest do
       {:ok, login, _html} = live(conn, ~p"/login")
       # The answer is checked off the event; the page redirects once it is.
       assert "/auth/passkey/complete/" <> _ticket =
-               Cyfr.Test.SignInAnswer.redirected!(login, answer)
+               path = Cyfr.Test.SignInAnswer.redirected!(login, answer)
+
+      path
+    end
+
+    # Whoever comes in by a chat's link lands in that chat, open before
+    # them: the sign-in's ticket names its page.
+    test "a newcomer by a chat's link lands in that chat", %{conn: conn, admin: admin} do
+      instance = Arca.Test.SuiteBoot.instance()
+      {:ok, thread} = Sanctum.SharedThreads.create(instance, admin.user_id, "Orders")
+      {:ok, %{code: code}} = Sanctum.Invitations.create(admin, thread.id)
+      conn = browser(conn)
+      %{account: account, answer: answer} = made!(created(conn, code))
+
+      "/auth/passkey/complete/" <> ticket = signed_in(conn, answer)
+
+      {:ok, %{id: user_id}} =
+        Sanctum.Tenancy.Users.get_by_identifier(instance, account.identifier)
+
+      {:ok, athanor} = Sanctum.Tenancy.Athanors.get_by_owner(instance, user_id)
+
+      to =
+        PrismWeb.DesktopLive.chat_path(Sanctum.Tenancy.Athanors.route_slug(athanor), thread.id)
+
+      assert {:ok, %{to: ^to}} =
+               Arca.Cache.get(PrismWeb.PasskeyController.ticket_key(instance, ticket))
     end
 
     test "records the offered name once the registry says the new account holds it", %{
@@ -164,7 +189,7 @@ defmodule PrismWeb.InviteLiveTest do
   test "a code handed over after another is read anew, a valid one after a refused one and back",
        %{conn: conn, code: code} do
     {:ok, view, _html} = live(conn, ~p"/invite")
-    render_hook(view, "account_token", %{"token" => "unknown"})
+    render_hook(view, "account_token", %{"token" => unknown()})
     assert has_element?(view, ~s([data-test="invite-refused"]))
 
     render_hook(view, "account_token", %{"token" => code})
@@ -172,7 +197,7 @@ defmodule PrismWeb.InviteLiveTest do
     assert has_element?(view, ~s([data-test="invite-from"]))
     assert has_element?(view, ~s([data-test="invite-sign-in"]))
 
-    render_hook(view, "account_token", %{"token" => "unknown"})
+    render_hook(view, "account_token", %{"token" => unknown()})
     assert has_element?(view, ~s([data-test="invite-refused"]))
     refute has_element?(view, ~s([data-test="invite-sign-in"]))
   end
@@ -198,9 +223,109 @@ defmodule PrismWeb.InviteLiveTest do
     end
   end
 
+  # A code that reads and names no invitation.
+  defp unknown, do: Base.url_encode64(:crypto.strong_rand_bytes(32), padding: false)
+
+  test "a link cut short, or with no code, says it is not whole; only a code that reads is " <>
+         "called used, and that page's way on is for those already in",
+       %{conn: conn, code: code} do
+    {:ok, view, _html} = live(conn, ~p"/invite")
+
+    for cut <- ["", String.slice(code, 0, 20)] do
+      render_hook(view, "account_token", %{"token" => cut})
+
+      assert view |> element(~s([data-test="invite-not-whole"])) |> render() =~
+               "This link is not whole. Copy it again, all of it, from where it was sent to you."
+
+      refute has_element?(view, ~s([data-test="invite-refused"]))
+      refute render(view) =~ Prima.Refusal.message(:invitation_invalid)
+    end
+
+    render_hook(view, "account_token", %{"token" => unknown()})
+    refute has_element?(view, ~s([data-test="invite-not-whole"]))
+
+    assert has_element?(
+             view,
+             ~s([data-test="invite-refused"] a[href="/login"]),
+             "Already in this CYFR? Sign in"
+           )
+  end
+
+  # Somebody already here who opens a link, live or spent, is told so and
+  # offered no sign-in: CYFR, or the chat it names where they sit.
+  test "somebody already in reads that they are, with Open CYFR, or the chat the link names " <>
+         "where they sit in it, live or spent, and is offered no sign-in",
+       %{code: code, admin: admin} do
+    instance = Arca.Test.SuiteBoot.instance()
+    person = test_user()
+    Sanctum.Test.People.admit!(person.user_id)
+    signed_in = log_in_user(build_conn(), person)
+
+    {:ok, view, _html} = live(signed_in, ~p"/invite")
+    render_hook(view, "account_token", %{"token" => code})
+
+    assert view |> element(~s([data-test="invite-member"])) |> render() =~
+             "You are already in this CYFR."
+
+    assert has_element?(view, ~s([data-test="invite-open"][href="/"]), "Open CYFR")
+    refute has_element?(view, ~s([data-test="invite-sign-in"]))
+    refute has_element?(view, ~s([data-test="invite-create"]))
+
+    # A chat's link, cancelled, to somebody seated in the chat.
+    {:ok, thread} = Sanctum.SharedThreads.create(instance, admin.user_id, "Orders")
+
+    {:ok, _} =
+      Arca.SharedThreadMembers.seat(
+        Prima.Actor.system(instance),
+        thread.id,
+        person.user_id,
+        admin.user_id
+      )
+
+    {:ok, %{code: chat, invitation: %{id: id}}} = Sanctum.Invitations.create(admin, thread.id)
+    {:ok, _} = Sanctum.Invitations.revoke(admin, id)
+
+    render_hook(view, "account_token", %{"token" => chat})
+    {:ok, athanor} = Sanctum.Tenancy.Athanors.get_by_owner(instance, person.user_id)
+    to = PrismWeb.DesktopLive.chat_path(Sanctum.Tenancy.Athanors.route_slug(athanor), thread.id)
+    assert has_element?(view, ~s([data-test="invite-open"][href="#{to}"]), "Open Orders")
+    refute has_element?(view, ~s([data-test="invite-refused"]))
+    refute render(view) =~ "Ask whoever invited you"
+  end
+
+  # Who is signed in is read at each code the page answers: a tab whose
+  # session ended since its mount knows nothing of a chat.
+  test "a tab whose session ended since it opened shows no chat a link names",
+       %{admin: admin} do
+    instance = Arca.Test.SuiteBoot.instance()
+    person = test_user()
+    Sanctum.Test.People.admit!(person.user_id)
+    {:ok, view, _html} = live(log_in_user(build_conn(), person), ~p"/invite")
+
+    {:ok, thread} = Sanctum.SharedThreads.create(instance, admin.user_id, "Private Orders")
+
+    {:ok, _} =
+      Arca.SharedThreadMembers.seat(
+        Prima.Actor.system(instance),
+        thread.id,
+        person.user_id,
+        admin.user_id
+      )
+
+    {:ok, %{code: code, invitation: %{id: id}}} = Sanctum.Invitations.create(admin, thread.id)
+    {:ok, _} = Sanctum.Invitations.revoke(admin, id)
+    {:ok, revoked} = Sanctum.Session.revoke_all_for_user(instance, person.user_id)
+    assert revoked > 0
+
+    render_hook(view, "account_token", %{"token" => code})
+    refute render(view) =~ "Private Orders"
+    refute has_element?(view, ~s([data-test="invite-member"]))
+    assert has_element?(view, ~s([data-test="invite-refused"]))
+  end
+
   test "a code that admits no one is one sentence", %{conn: conn} do
     {:ok, view, _html} = live(conn, ~p"/invite")
-    render_hook(view, "account_token", %{"token" => "unknown"})
+    render_hook(view, "account_token", %{"token" => unknown()})
 
     assert has_element?(view, ~s([data-test="invite-refused"]))
     assert render(view) =~ Prima.Refusal.message(:invitation_invalid)

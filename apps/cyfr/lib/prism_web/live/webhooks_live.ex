@@ -11,7 +11,11 @@ defmodule PrismWeb.WebhooksLive do
 
   The webhook URL is absolute, at the server's shared address
   (`Sanctum.Webhook`), so users can copy the full URL into their external
-  service (GitHub, Stripe, etc).
+  service (GitHub, Stripe, etc). Where this CYFR has no browser address
+  that address is the private one, which nothing off this computer
+  reaches, and the page says so beside it and names `cyfr access`; at a
+  tailnet browser address it says that only devices on that tailnet
+  reach it.
 
   Creating a webhook and rotating its secret are sensitive changes: the
   page asks for a fresh confirmation through its system layer
@@ -64,6 +68,7 @@ defmodule PrismWeb.WebhooksLive do
      |> assign(:page_title, "Webhooks")
      |> assign(:active_nav, "webhooks")
      |> assign(:webhooks, [])
+     |> assign(:reach, reach(Sanctum.browser(socket.assigns[:context].instance)))
      |> assign(:loading, true)
      |> assign(:show_form, false)
      |> assign(:editing_name, nil)
@@ -459,6 +464,33 @@ defmodule PrismWeb.WebhooksLive do
   # Render
   # ============================================================================
 
+  # Who reaches the webhook's address: this computer alone with no browser
+  # address, the tailnet's devices at a tailnet one, else anyone.
+  defp reach(:none), do: :local
+  defp reach(:tailnet), do: :tailnet
+  defp reach(_domain_or_proxy), do: nil
+
+  attr :reach, :atom, required: true
+
+  # The private address said as an invitation's says it
+  # (`PrismWeb.SettingsLive.InvitationLinks`).
+  defp reach_note(%{reach: :local} = assigns) do
+    ~H"""
+    <p class="mt-2 text-xs text-yellow-400" data-test="webhook-local">
+      This address opens only on this computer: a service elsewhere cannot reach it. Make CYFR
+      reachable first with <code>cyfr access</code>.
+    </p>
+    """
+  end
+
+  defp reach_note(%{reach: :tailnet} = assigns) do
+    ~H"""
+    <p class="mt-2 text-xs text-yellow-400" data-test="webhook-tailnet">
+      Only devices on this CYFR's tailnet reach this address: a service elsewhere cannot.
+    </p>
+    """
+  end
+
   @impl true
   def render(assigns) do
     ~H"""
@@ -482,6 +514,7 @@ defmodule PrismWeb.WebhooksLive do
             <code class="block bg-gray-950 rounded p-3 text-sm text-blue-300 font-mono break-all">
               {@new_secret[:url]}
             </code>
+            <.reach_note :if={@reach} reach={@reach} />
           </div>
           <p
             :if={@new_secret[:previous_expires_at]}
@@ -659,6 +692,7 @@ defmodule PrismWeb.WebhooksLive do
         <div :if={!@loading && @webhooks == [] && is_nil(@webhooks_unread)} class="py-8">
           <.empty_state message="No webhooks created" />
         </div>
+        <.reach_note :if={!@loading && @webhooks != [] && @reach} reach={@reach} />
         <.table :if={!@loading && @webhooks != []} id="webhooks" rows={@webhooks}>
           <:col :let={hook} label="Name">{hook[:name] || "-"}</:col>
           <:col :let={hook} label="Target">

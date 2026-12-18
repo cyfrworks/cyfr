@@ -11,6 +11,10 @@ defmodule PrismWeb.MyReportsLive do
   Data source: `registry.list-my-reports` MCP action → cyfr.run's
   `GET /v1/abuse-reports/mine`. Scoped server-side by the push-token
   identity tuple, so no additional filter is needed here.
+
+  With no push token held it links to the Registry page's Get a push
+  token; in the CYFR app, where that cannot finish, it says where a push
+  token is got instead (`PrismWeb.RegistryLive.signed_in_a_browser/1`).
   """
 
   use PrismWeb, :live_view
@@ -153,12 +157,17 @@ defmodule PrismWeb.MyReportsLive do
       >
         Your reports are read with a push token, and you hold none yet.
         <.link
+          :if={!PrismWeb.DeviceUnlockController.shell?(@context)}
           navigate={PrismWeb.Focus.path(@athanor_route, "/registry")}
           class="ml-1 underline hover:text-white"
         >
           Get a push token
         </.link>
       </div>
+      <PrismWeb.RegistryLive.signed_in_a_browser
+        :if={@no_push_token && PrismWeb.DeviceUnlockController.shell?(@context)}
+        instance={@context.instance}
+      />
 
       <div
         :if={!@loading && @reports == [] && !@error && !@no_push_token}

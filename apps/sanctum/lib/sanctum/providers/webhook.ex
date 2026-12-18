@@ -583,6 +583,7 @@ defmodule Sanctum.Providers.Webhook do
       when is_binary(webhook_id) do
     case Sanctum.Webhook.reenable(ctx, webhook_id) do
       {:ok, hook} ->
+        broadcast_webhooks_changed(ctx)
         {:ok, %{reenabled: hook}}
 
       {:error, reason} ->

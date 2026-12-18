@@ -328,9 +328,10 @@ defmodule PrismWeb.SettingsLive.SetupLive do
           <li data-test="setup-administrators">
             <span class="font-medium">What only administrators can do.</span>
             <.done done={MapSet.member?(@done, :administrators)} />
-            <p class="text-xs text-gray-400 mt-1">
-              Administrators decide who is here, invite people and change this CYFR's
-              settings.
+            <p class="text-xs text-gray-400 mt-1" data-test="setup-administrators">
+              Administrators decide who is here: they block and remove people, open this CYFR
+              to anyone with its link and change its settings. Anyone here can invite someone
+              into a chat they are in.
               <.link
                 navigate={PrismWeb.Focus.path(@athanor_route, "/settings/people#people-here")}
                 class="text-blue-400 hover:underline"

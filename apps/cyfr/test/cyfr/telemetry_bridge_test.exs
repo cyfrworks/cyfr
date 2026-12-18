@@ -791,11 +791,11 @@ defmodule Cyfr.TelemetryBridgeTest do
       :telemetry.execute([:cyfr, :sanctum, :notify], %{}, %{
         instance: instance(),
         athanor_id: nil,
-        kind: :allowlist_changed,
+        kind: :people_changed,
         payload: %{}
       })
 
-      assert_receive %Notify{athanor_id: :platform, kind: :allowlist_changed}
+      assert_receive %Notify{athanor_id: :platform, kind: :people_changed}
     end
 
     test "a cancel reaches the executions topic as a cancel, and the notify topic not at all" do

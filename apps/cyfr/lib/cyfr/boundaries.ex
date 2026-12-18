@@ -675,7 +675,9 @@ defmodule Cyfr.Boundaries do
           "`Sanctum.Link` is the tunnel listener's decision of each peer's reach, its " <>
           "control channel (`CyfrWeb.Ingress.LinkControl`), and the link and a pasted " <>
           "request the console shows and reads. " <>
-          "`Sanctum.Door` is the sign-in page's one refusal sentence (`refusal_message/0`). " <>
+          "`Sanctum.Door` is the sign-in page's one refusal sentence (`refusal_message/0`) " <>
+          "and whether only an invitation lets a newcomer in (`invitation_only?/1`), " <>
+          "which it says and decides nothing by. " <>
           "`Sanctum` bare is the address of the listener a request came in by " <>
           "(`address/1`): the one origin the ingress lets a socket's request carry " <>
           "(`CyfrWeb.Ingress`) and the API origin check allows beside its extras " <>
@@ -698,7 +700,9 @@ defmodule Cyfr.Boundaries do
           "control and never decides: the operation a confirmation dispatches decides; " <>
           "and its read of the person's checklist after a declared restore " <>
           "(`restore_checklist/1`), what it lists for them to re-enable and rotate; each " <>
-          "re-enable it offers is an operation, decided there. " <>
+          "re-enable it offers is an operation, decided there; and an administrator's " <>
+          "putting away its word that a restore let people in again " <>
+          "(`put_away_people/2`), their own preference, which grants nothing. " <>
           "`Sanctum.DeviceUnlock` is a protected device's unlock page: the ticket its " <>
           "shell's channel was answered, spent once, at its own listener, for the " <>
           "session (`redeem/2`), which " <>
@@ -712,7 +716,8 @@ defmodule Cyfr.Boundaries do
           "admits or signs in only under the door, the setup token or the invitation. " <>
           "`Sanctum.Invitations` is the invitation page's read of who invited and to which " <>
           "athanor, or that the code admits no one (`lookup/2`), which grants nothing, " <>
-          "and the hash it keeps (`code_hash/1`). " <>
+          "the hash it keeps (`code_hash/1`), and, for somebody already in, the chat " <>
+          "the code names (`thread_of/2`), which opens only where they sit. " <>
           "In the console, `Sanctum.ClientIp` is `PrismWeb.AuthHelpers.socket_client_ip/1`: " <>
           "the `/live` socket is handled by the endpoint BEFORE the router, so " <>
           "it passes no rate-limit plug, which makes the console the only per-address " <>
@@ -2066,13 +2071,14 @@ defmodule Cyfr.Boundaries do
     "Sanctum.DeviceUnlock" => [
       admit: 5,
       closed: 4,
-      hello: 5,
+      hello: 6,
       redeem: 4,
       report_storage: 2,
       slide: 2
     ],
-    # The sign-in page's one refusal sentence.
-    "Sanctum.Door" => [refusal_message: 0],
+    # The sign-in page's one refusal sentence, and whether only an invitation
+    # lets a newcomer in, which it says.
+    "Sanctum.Door" => [invitation_only?: 1, refusal_message: 0],
     "Sanctum.Egress" => [pinned_request: 5],
     "Sanctum.ExecutionStanding" => [capture: 1, retired_attempts: 3, stamp_only: 1, verify: 2],
     "Sanctum.Gate" => [
@@ -2090,7 +2096,7 @@ defmodule Cyfr.Boundaries do
     # The invitation page reads an invitation through the peer it came by;
     # a shared thread's pane shows the link only where its person may
     # invite.
-    "Sanctum.Invitations" => [code_hash: 1, lookup: 2, retire_bound: 1],
+    "Sanctum.Invitations" => [code_hash: 1, lookup: 2, retire_bound: 1, thread_of: 2],
     # The device list's roster: the tunnel listener decides each peer's
     # reach, seats a joining peer's sockets and tracks them, its control
     # channel answers the link service, the console shows the link and
@@ -2116,7 +2122,12 @@ defmodule Cyfr.Boundaries do
     # The setup page's and the not-set-up notice's reads of the setup token,
     # and the opening's and an operator's write of it (`Cyfr.Instances`).
     "Sanctum.Newcomer" => [put_setup_token: 2, setup_open: 2, setup_state: 1],
-    "Sanctum.Pairing" => [actions: 0, can_confirm?: 1, restore_checklist: 1],
+    "Sanctum.Pairing" => [
+      actions: 0,
+      can_confirm?: 1,
+      put_away_people: 2,
+      restore_checklist: 1
+    ],
     "Sanctum.Policy.Ceiling" => [platform_ceiling: 0],
     "Sanctum.Policy.Enforcement" => [record: 1],
     "Sanctum.PolicyLog" => [list: 2],

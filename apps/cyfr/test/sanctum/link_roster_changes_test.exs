@@ -9,8 +9,9 @@ defmodule Sanctum.LinkRosterChangesTest do
   tunnel lists that installation in their athanor, and it stands on that
   row; setting up on loopback ends a provisional peer's socket at the
   commit, with no control channel open. A declared restore empties the
-  roster: install keys refuse, and so does a key that was joining by an
-  invitation the restore revoked, and their sockets end.
+  roster: an install key reads joining by the row it suspended, its way
+  back, a key that was joining by an invitation the restore revoked
+  refuses, and their sockets end.
 
   One invitation is answered as this CYFR's link and, beside it, its
   browser address, with one code; with no link it is the browser
@@ -66,6 +67,13 @@ defmodule Sanctum.LinkRosterChangesTest do
     Prima.Test.Env.put_app_env(:sanctum, :caller_memo_ttl_ms, 60_000)
     on_exit(fn -> Link.changed_all(instance()) end)
     Link.changed_all(instance())
+
+    # No key is joining from another test: the places one fills stay two
+    # minutes, and a test here admits a joining key of its own.
+    id = instance().id
+    unjoined = fn -> :sys.replace_state(Link, &%{&1 | joining: Map.delete(&1.joining, id)}) end
+    on_exit(unjoined)
+    unjoined.()
 
     # The installation holds no person inside this test's transaction.
     Arca.Repo.delete_all(User)
@@ -305,8 +313,10 @@ defmodule Sanctum.LinkRosterChangesTest do
   end
 
   describe "a declared restore" do
-    test "empties the roster: an install key and a key joining by an invitation refuse, " <>
-           "and their sockets end" do
+    # An install key reads joining by the row the restore suspended, its
+    # way back, and the socket it held as a standing key ends.
+    test "empties the roster: an install key reads joining by its suspended row alone, a key " <>
+           "joining by an invitation refuses, and their sockets end" do
       first = People.first!()
       install_key = key()
       invited_key = key()
@@ -329,7 +339,7 @@ defmodule Sanctum.LinkRosterChangesTest do
 
       assert_receive {:DOWN, ^installed_ref, :process, ^installed, :killed}
       assert_receive {:DOWN, ^invited_ref, :process, ^invited, :killed}
-      assert Link.reach(instance(), hex(install_key)) == :refused
+      assert Link.reach(instance(), hex(install_key)) == :joining
       assert Link.reach(instance(), hex(invited_key)) == :refused
       assert Arca.Repo.get!(PairedClient, row.id).standing == "suspended"
 

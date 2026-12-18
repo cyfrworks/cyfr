@@ -141,10 +141,6 @@ defmodule PrismWeb.SettingsLive.AccountLive do
             <dd class="text-sm text-white mt-1">{@context.email || "-"}</dd>
           </div>
           <div>
-            <dt class="text-xs text-gray-500 uppercase">Provider</dt>
-            <dd class="text-sm text-white mt-1">{@context.provider}</dd>
-          </div>
-          <div>
             <dt class="text-xs text-gray-500 uppercase">Signed in with</dt>
             <dd class="text-sm text-white mt-1" data-test="auth-method">
               {signed_in_with(@context.auth_method)}

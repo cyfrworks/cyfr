@@ -57,11 +57,31 @@ defmodule PrismWeb.FilesLiveTest do
     assert has_element?(view, ~s([data-test="upload-refusal"]), "too many files, remove some")
   end
 
-  test "the root lists the folders in their tiers and nothing of the server's", %{conn: conn} do
-    {_view, html} = mount_athanor(conn, "/files")
+  # I10: the browser's own box says "No file chosen" once LiveView read the
+  # choice, so the page says what is chosen, and Upload stands above what a
+  # choice adds, never moving under the pointer.
+  test "a chosen file is said, and Upload stands where it stood", %{conn: conn} do
+    {view, _html} = mount_athanor(conn, "/files?p=data")
+    chosen = ~s(#files-upload [data-test="upload-chosen"])
+    assert has_element?(view, chosen, "No file chosen")
+    before = upload_place(view)
 
+    view
+    |> file_input("#files-upload", :files, [%{name: "trip.txt", content: "x", type: "text/plain"}])
+    |> preflight_upload()
+
+    assert has_element?(view, chosen, "1 file chosen")
+    assert has_element?(view, "#files-upload", "trip.txt")
+    assert upload_place(view) == before
+  end
+
+  test "the root lists the folders in their tiers and nothing of the server's", %{conn: conn} do
+    {view, html} = mount_athanor(conn, "/files")
+
+    # I7: a top folder offers no Delete and says nothing in its place.
     for folder <- ~w(data aqua entries threads notes) do
       assert html =~ "#{folder}/"
+      assert delete_row(view, folder) == {false, nil}
     end
 
     refute html =~ "payloads/"
@@ -1099,6 +1119,13 @@ defmodule PrismWeb.FilesLiveTest do
   end
 
   defp assigns(view), do: :sys.get_state(view.pid).socket.assigns
+
+  # Where Upload stands in the upload form: the texts before it.
+  defp upload_place(view) do
+    html = view |> element("#files-upload") |> render()
+    [before | _after] = String.split(html, ~r{<button[^>]*type="submit"})
+    before |> LazyHTML.from_fragment() |> LazyHTML.text() |> String.split() |> Enum.join(" ")
+  end
 
   # Whether a row offers Delete, and what it says in its place.
   defp delete_row(view, path) do

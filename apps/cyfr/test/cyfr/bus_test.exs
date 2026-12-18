@@ -202,6 +202,7 @@ defmodule Cyfr.BusTest do
                "sanctum:sessions",
                "sanctum:frame_credentials:<user_id>",
                "sanctum:shared_threads:<user_id>",
+               "aqua:reading:<user_id>",
                "shared_thread:<thread>",
                "shared_thread_state:<thread>",
                "shared_thread_told:<thread>",
@@ -246,7 +247,7 @@ defmodule Cyfr.BusTest do
 
       # A global topic carries its own struct and no other.
       assert_raise ArgumentError, fn ->
-        Bus.broadcast_global(instance, Bus.sessions(), Notify.platform(:allowlist_changed))
+        Bus.broadcast_global(instance, Bus.sessions(), Notify.platform(:people_changed))
       end
     end
 

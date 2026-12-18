@@ -516,7 +516,10 @@ export function startApp({cyfr, keyStore = process.platform === "darwin" || proc
     if (rail) rail.setBounds(asList() ? {x: 0, y: 0, width: RAIL, height} : {x: 0, y: Math.max(0, height - FOOT), width, height: FOOT})
     if (rail && railAs !== drawnAs()) {
       railAs = drawnAs()
-      rail.webContents.loadURL(`${LOOPBACK}/rail/#as=${railAs}`).catch(() => {})
+      // Its own address, read token and all: a change that comes before
+      // the page's first load committed replaces that load, and must give
+      // the page what that load would have.
+      rail.webContents.loadURL(`${railURL}&as=${railAs}`).catch(() => {})
     }
     if (content) content.setBounds(contentRect())
     if (accountView) accountView.setBounds(contentRect())

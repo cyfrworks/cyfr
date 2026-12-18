@@ -191,7 +191,7 @@ defmodule Sanctum.Providers.Pairing do
         Operation.new(
           "pairing",
           "installs",
-          "List every installation of the CYFR app on this CYFR's device list",
+          "List every installation of the CYFR app of the people in this CYFR",
           [],
           scope: :platform,
           kind: :read,

@@ -42,6 +42,9 @@
 # a script ends, whether it passes or fails; no script found fails the
 # run, as does any script that fails.
 #
+# PROOF_SHOTS=1, never set in CI, has a proof that takes pictures write
+# them to FIXTURE_DIR/out/shots, kept with the record: they may show a code
+# or a request, so they are for a run on one's own machine alone.
 # PROOF_PART=N/M runs the scripts whose place in that sorted order, counted
 # from 1, is N more than a multiple of M, so that M runs, one for each N,
 # run every script once between them. Unset, the run runs every script.
@@ -371,5 +374,5 @@ docker exec "$CLIENT" bash /proof/client.sh proof >"$WORK/client.log" 2>&1 || {
 step "$NAME"
 node "$HERE/scrub-lines.mjs" <"$APP_OUTPUT" >"$APP_LOG" &
 SCRUB=$!
-docker exec -u proof -e HOME=/home/proof -w /home/proof "$CLIENT" \
+docker exec -u proof -e HOME=/home/proof -e "PROOF_SHOTS=${PROOF_SHOTS:-}" -w /home/proof "$CLIENT" \
   bash "/proof/$NAME/run.sh" /opt/cyfr/CYFR https://x.test /fixture

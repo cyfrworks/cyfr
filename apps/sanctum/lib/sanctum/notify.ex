@@ -20,7 +20,7 @@ defmodule Sanctum.Notify do
 
   @kinds [
     :athanor_changed,
-    :allowlist_changed,
+    :people_changed,
     :execution_finished,
     :execution_failed,
     :schedule_failed,
@@ -31,7 +31,7 @@ defmodule Sanctum.Notify do
 
   @type kind ::
           :athanor_changed
-          | :allowlist_changed
+          | :people_changed
           | :execution_finished
           | :execution_failed
           | :schedule_failed
@@ -55,6 +55,10 @@ defmodule Sanctum.Notify do
       when is_atom(kind) and is_map(payload),
       do: Sanctum.Telemetry.notify(instance, nil, kind, payload)
 
-  @doc "The door changed (the switch, a deny, a removal or a mark): operators re-read it."
-  def allowlist_changed(instance), do: broadcast_platform(instance, :allowlist_changed)
+  @doc """
+  Who is here or invited changed: the door (the switch, a deny, a
+  removal, an administrator's mark), an admission, or an invitation made,
+  used or taken back. Operators re-read the People page.
+  """
+  def people_changed(instance), do: broadcast_platform(instance, :people_changed)
 end

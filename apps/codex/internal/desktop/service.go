@@ -28,6 +28,7 @@ import (
 	"github.com/cyfr/codex/internal/disk"
 	"github.com/cyfr/codex/internal/holder"
 	"github.com/cyfr/codex/internal/link"
+	"github.com/cyfr/codex/internal/refusal"
 	"github.com/cyfr/codex/internal/shell"
 )
 
@@ -211,6 +212,13 @@ type Service struct {
 	// stop ends it: the chooser is one page, so a second is refused.
 	connecting chan struct{}
 	stop       context.CancelFunc
+	// running is the Connect in flight's own context: done once its page
+	// is gone or a lock or a departure cut it short.
+	running context.Context
+	// list is the list of the account the Connect in flight was pressed
+	// under, taken as it began: all that Connect reads and writes of a
+	// list is that account's, whoever is signed in by its end.
+	list shell.Homes
 	// attempts numbers each proposal of this run. ready receives main's
 	// answer to current, the one attempt that waits for it, whether it is
 	// ready for the CYFR selecting; with none waiting, ready is nil and no
@@ -499,6 +507,22 @@ func (s *Service) begin(ctx context.Context, req request, home string) (context.
 	s.signedOutElsewhere()
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	// A Connect cut short, its page gone or a lock or a departure past it,
+	// is waited for to its end, and the press that cut it short is carried
+	// out then: a rail press while a CYFR connects opens what was pressed.
+	// One still wanted keeps this one out.
+	for s.connecting != nil && s.running.Err() != nil {
+		ending := s.connecting
+		s.mu.Unlock()
+		select {
+		case <-ending:
+		case <-ctx.Done():
+		}
+		s.mu.Lock()
+		if ctx.Err() != nil {
+			return nil, &answer{Error: busySentence}
+		}
+	}
 	if a := s.stale(req); a != nil {
 		return nil, a
 	}
@@ -511,7 +535,7 @@ func (s *Service) begin(ctx context.Context, req request, home string) (context.
 		return nil, &answer{Error: "This app is connected to a CYFR already. Quit it and open it again to connect to another."}
 	}
 	run, stop := context.WithCancel(ctx)
-	s.connecting, s.stop, s.began = make(chan struct{}), stop, true
+	s.connecting, s.stop, s.running, s.began, s.list = make(chan struct{}), stop, run, true, s.homesOf(s.who)
 	return run, nil
 }
 
@@ -522,7 +546,7 @@ func (s *Service) finish() {
 	defer s.mu.Unlock()
 	s.stop()
 	close(s.connecting)
-	s.connecting, s.stop = nil, nil
+	s.connecting, s.stop, s.running, s.list = nil, nil, nil, ""
 	if s.pages == nil {
 		s.ready, s.selecting, s.current = nil, "", 0
 	}
@@ -699,6 +723,29 @@ func homeOf(address string) (string, bool) {
 	return home, strings.HasPrefix(home, "https://")
 }
 
+// invitationOf reads an invitation at a CYFR's address, typed, pasted or
+// read from a code into the chooser's field (link.InvitationAt): that
+// CYFR's address in its one spelling and the invitation's code, whether the
+// text is an invitation at all, and a sentence where it is one but not
+// whole.
+func invitationOf(address string) (home, code string, isInvite bool, refusal string) {
+	origin, code, shaped, whole := link.InvitationAt(address)
+	if !shaped {
+		return "", "", false, ""
+	}
+	home, ok := account.CanonicalHome(origin)
+	if !whole || !ok {
+		return "", "", true, "That invitation is not whole. Copy it again, whole, or ask whoever invited you to send it again."
+	}
+	return home, code, true, ""
+}
+
+// notHereInvitation is said of an invitation at an http address this app
+// reaches by no link: such an address opens only on its CYFR's own
+// computer, and the code is sent nowhere.
+const notHereInvitation = "That invitation is at an address only its CYFR's own computer opens. " +
+	"Ask whoever invited you for the invitation for the CYFR app."
+
 func (s *Service) connect(ctx context.Context, epoch uint64, req request) (a answer) {
 	l, isLink, refusal := linkOf(req.Address)
 	if refusal != "" {
@@ -707,6 +754,18 @@ func (s *Service) connect(ctx context.Context, epoch uint64, req request) (a ans
 		return answer{Error: refusal, Unread: !errors.Is(err, link.ErrNewer)}
 	}
 	home, ok := homeOf(req.Address)
+	// An invitation at a CYFR's address is a Connect at that address whose
+	// first hello brings the code: over https, or through the link of a
+	// CYFR this computer reaches by it, its address an http one on this
+	// computer's own names. The code stands in no address asked of
+	// anybody: discovery and every request name the address alone.
+	invited, code, isInvite, refusal := invitationOf(req.Address)
+	if refusal != "" {
+		return answer{Error: refusal}
+	}
+	if isInvite {
+		home, ok = invited, strings.HasPrefix(invited, "https://")
+	}
 	if isLink {
 		home, ok = l.Public().Address(l.Port), false
 	}
@@ -715,7 +774,7 @@ func (s *Service) connect(ctx context.Context, epoch uint64, req request) (a ans
 		return *refused
 	}
 	defer s.finish()
-	homes := s.homes()
+	homes := s.pressed()
 	// Taken, every answer at an address a link's tunnel is joining for goes
 	// the one way, whatever failed, the list's reading included
 	// (answeredFor).
@@ -736,7 +795,9 @@ func (s *Service) connect(ctx context.Context, epoch uint64, req request) (a ans
 	// A link or an address typed of the CYFR this computer's own folder
 	// names now is that CYFR, opened as Open CYFR opens it: never listed as
 	// one elsewhere. An entry listed so already stays so until forgotten.
-	if !req.Kept {
+	// An invitation is no way in there: that CYFR takes no code from this
+	// computer's own loopback.
+	if !req.Kept && !isInvite {
 		if l, ok := s.named(s.Folder, home); ok {
 			defer l.end()
 			return s.openLocal(run, epoch, s.Folder, &l, shell.Typed)
@@ -761,33 +822,45 @@ func (s *Service) connect(ctx context.Context, epoch uint64, req request) (a ans
 		rec = list.Homes[home]
 	}
 	if rec.Project != "" {
+		if isInvite {
+			return answer{Error: notHereInvitation}
+		}
 		return s.folderRow(run, epoch, home, rec.Project, from)
 	}
 	if !isLink && rec.Link != "" {
 		// A CYFR this computer reaches by its link, pressed or typed by its
 		// private address: the link its entry keeps, alone, so an
 		// invitation's code it keeps goes to the device's shell alone
-		// (connectLink).
+		// (connectLink); an invitation given at that address goes so too.
 		l, err := link.ParseLink(rec.Link)
 		if err != nil {
 			return answer{Error: "This computer cannot read the link it keeps for " + home + "."}
 		}
 		l.Role, l.Secret = link.Reach, ""
+		if isInvite {
+			l.Role, l.Secret = link.Invite, code
+		}
 		return s.connectLink(run, epoch, home, l, from, req.Again)
 	}
 	if isLink {
 		return s.connectLink(run, epoch, home, l, from, req.Again)
 	}
+	if !ok && isInvite {
+		return answer{Error: notHereInvitation}
+	}
 	if !ok {
 		return answer{Error: "Type the CYFR's address, such as https://cyfr.example.com, or paste its link."}
 	}
-	return s.elsewhere(run, epoch, home, from, nil)
+	return s.elsewhere(run, epoch, home, from, nil, code)
 }
 
 // elsewhere is a Connect at the CYFR elsewhere at home, reached through
 // via when it is reached by its link: its account service read from its
-// sign-in page, and the CYFR selected where that is this one's.
-func (s *Service) elsewhere(run context.Context, epoch uint64, home string, from shell.Row, via *through) answer {
+// sign-in page, and the CYFR selected where that is this one's. code is an
+// invitation's given at that address with this Connect, or "": it goes to
+// the device's shell alone, whose first hello brings it, and is held
+// nowhere else, so it lasts as long as that shell.
+func (s *Service) elsewhere(run context.Context, epoch uint64, home string, from shell.Row, via *through, code string) answer {
 	client := s.Client
 	if via != nil {
 		client = via.client
@@ -806,12 +879,12 @@ func (s *Service) elsewhere(run context.Context, epoch uint64, home string, from
 	if a, other := s.otherService(found.Directory); other {
 		return a
 	}
-	sel, err := s.homes().Select(home, from)
+	sel, err := s.pressed().Select(home, from)
 	if err != nil {
 		return answer{Error: "This computer cannot open " + home + ": " + err.Error() + "."}
 	}
 	return s.selectHome(run, epoch, sel, shell.Config{Address: home, Client: client, Directory: found.Directory, Detect: remoteDisks,
-		KeyElsewhere: s.keyElsewhere("")}, nil, via)
+		KeyElsewhere: s.keyElsewhere(""), Invitation: code}, nil, via)
 }
 
 // service is the account service of every CYFR here: the app's, or on a
@@ -895,7 +968,7 @@ func (s *Service) again() (answer, bool) {
 // rail showed before its Forget, pressed after, adds nothing. Connect is the
 // one way to add a CYFR.
 func (s *Service) row(home string) (shell.Row, shell.ClientRecord, answer, bool) {
-	row, rec, err := s.homes().Row(home)
+	row, rec, err := s.pressed().Row(home)
 	switch {
 	case shell.IsUnkept(err):
 		return row, rec, answer{Error: fmt.Sprintf("This computer no longer keeps %s. Choose a CYFR on the left, or connect to it to add it again.", home)}, true
@@ -971,7 +1044,7 @@ func (s *Service) openLocal(run context.Context, epoch uint64, project string, l
 			return answer{Error: err.Error(), Retry: true}
 		}
 	}
-	sel, err := s.homes().SelectLocal(home, project, from)
+	sel, err := s.pressed().SelectLocal(home, project, from)
 	if err != nil {
 		return answer{Error: "This computer cannot open the CYFR in " + project + ": " + err.Error() + "."}
 	}
@@ -1001,6 +1074,9 @@ func (s *Service) openLocal(run context.Context, epoch uint64, project string, l
 func (s *Service) selectHome(run context.Context, epoch uint64, sel *shell.Selection, cfg shell.Config, l *Local, via *through) answer {
 	home := cfg.Address
 	proposal := Message{Type: TypeHome, Home: home}
+	// Whether this press brought an invitation, read before its route
+	// hands a link's code on.
+	brought := cfg.Invitation != "" || via != nil && via.invited()
 	if err := via.routed(&cfg, &proposal); err != nil {
 		return answer{Error: "This app could not open its way to " + home + " (" + err.Error() + ")."}
 	}
@@ -1078,6 +1154,10 @@ func (s *Service) selectHome(run context.Context, epoch uint64, sel *shell.Selec
 			}
 		}()
 		if opened.URL, err = openAt(sh, run); err != nil {
+			s.gone(sel, home)
+			if a, now := s.notOpenNow(home, via, brought, err); now {
+				return a
+			}
 			return s.notOpened(run, epoch, home, who, err)
 		}
 		a := s.publish(run, epoch, sel, sh, l, via, proposal, opened)
@@ -1085,6 +1165,38 @@ func (s *Service) selectHome(run context.Context, epoch uint64, sel *shell.Selec
 		return a
 	}
 	return s.publish(run, epoch, sel, sh, l, via, proposal, opened)
+}
+
+// gone tells every rail that the CYFR at home, listed as its selection sel
+// began, went from the list while its shell opened nothing: a code refused
+// for good takes an entry that CYFR never let in (shell.ClientStore.Unlist).
+func (s *Service) gone(sel *shell.Selection, home string) {
+	if rec, _ := sel.Load(); rec.Generation == 0 {
+		return
+	}
+	list, err := s.pressed().Load()
+	if _, held := list.Homes[home]; err != nil || held {
+		return
+	}
+	s.mu.Lock()
+	s.changed()
+	s.mu.Unlock()
+}
+
+// notOpenNow is the answer where a CYFR reached by its link (via) that let
+// this computer in before refused the hello of a press that brought no
+// invitation: the one sentence, it does not open for you now, with this
+// computer's request under it, as that CYFR's silence is said
+// (through.unanswered). A pause is no such refusal.
+func (s *Service) notOpenNow(home string, via *through, brought bool, err error) (answer, bool) {
+	var refused *refusal.Error
+	if via == nil || brought || !errors.As(err, &refused) || refused.Pause() {
+		return answer{}, false
+	}
+	if before, _ := s.admitted(home); !before {
+		return answer{}, false
+	}
+	return joinAt(home, via.key), true
 }
 
 // notOpened is the answer where the CYFR at home did not open under the

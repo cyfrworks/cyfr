@@ -16,6 +16,7 @@ import (
 	"testing"
 
 	"github.com/cyfr/codex/internal/desktop"
+	"github.com/cyfr/codex/internal/release"
 	"github.com/cyfr/codex/internal/version"
 )
 
@@ -62,7 +63,7 @@ func TestThePageSaysWhatTheRunWouldRefuseAndTheLineToRunInstead(t *testing.T) {
 	}
 }
 
-// The newest release already, one newer than the newest, none published,
+// The newest release already, one newer than the newest, none newer published,
 // a newest that cannot be read and a development build: each in its
 // sentence, no yes, and nothing asked of the road.
 func TestThePageSaysWhyThereIsNothingToUpdate(t *testing.T) {
@@ -73,6 +74,7 @@ func TestThePageSaysWhyThereIsNothingToUpdate(t *testing.T) {
 	}{
 		"newest":      {"0.10.0", "0.10.0", nil, "This CYFR app is release 0.10.0, the newest."},
 		"past newest": {"0.11.0-alpha.1", "0.10.0", nil, "This CYFR app is release 0.11.0-alpha.1, newer than the newest release, 0.10.0, so it stays."},
+		"none newer":  {"0.9.0", "", release.ErrNoRelease, "No newer release of CYFR is published, so this app, release 0.9.0, stays as it is."},
 		"unreadable":  {"0.9.0", "", errors.New("dial tcp: no route to host"), "The newest release of CYFR could not be read (dial tcp: no route to host). Nothing was changed; try again later."},
 		"development": {"dev", "0.10.0", nil, "This CYFR app is a development build (dev), which is not updated."},
 	} {

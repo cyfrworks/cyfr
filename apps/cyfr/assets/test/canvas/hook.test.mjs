@@ -462,6 +462,25 @@ describe("what a canvas frame is told", () => {
     assert.deepEqual(elsewhere, [])
   })
 
+  // L6: the person's zone moved on another screen; every canvas here says
+  // the day it now reads.
+  test("the person's moved appearance reaches every canvas frame and no app", () => {
+    const frame = canvasFrame(FRAME)
+    const app = frameElement(OTHER)
+    const seen = told(frame)
+    const elsewhere = told(app)
+    const {handlers} = mountCanvas(canvasElement({frames: [frame, app]}))
+    const appearance = {mode: "dark", accent: "#6366f1", locale: "en", time_zone: "Pacific/Auckland"}
+
+    seen.splice(0)
+    handlers.canvas_appearance({appearance})
+    handlers.canvas_appearance({appearance: null})
+    handlers.canvas_appearance(null)
+
+    assert.deepEqual(seen, [{verb: "appearance", args: appearance}])
+    assert.deepEqual(elsewhere, [])
+  })
+
   test("a canvas's answers reach only the canvas frame they name, an open's and a request's any frame they name, and only answers", () => {
     const frame = canvasFrame(FRAME)
     const app = frameElement(OTHER)
@@ -745,6 +764,34 @@ describe("a canvas frame's bridge", () => {
         {v: 1, verb: "state", frame: CANVAS, args: {state: "live"}}
       ])
       assert.ok(bridge.heard.every((message) => message.type === CREDENTIAL || decodeToFrame(message).ok))
+    } finally {
+      bridge.close()
+      port.close()
+    }
+  })
+
+  // L6: a canvas open is posted its open again with the person's moved
+  // appearance; one not open yet is posted nothing, its handshake carrying
+  // the view's appearance.
+  test("a moved appearance is posted as the canvas's open again, once it has one", async () => {
+    const bridge = connect()
+    const {el} = bridge
+    const tell = (verb, args) => el.dispatchEvent(new CustomEvent(TO_CANVAS_EVENT, {detail: {verb, args}}))
+    const appearance = {...LIVE.canvas.appearance, time_zone: "Pacific/Auckland"}
+
+    tell("appearance", appearance)
+    const port = bridge.load()
+
+    try {
+      await eventually(() => bridge.heard.length === 3)
+      assert.deepEqual(bridge.heard[0].args.appearance, LIVE.canvas.appearance)
+
+      tell("appearance", appearance)
+      // Refused by the wire: never posted.
+      tell("appearance", {...appearance, time_zone: 7})
+      await eventually(() => bridge.heard.length === 4)
+      await new Promise((resolve) => setTimeout(resolve, 20))
+      assert.deepEqual(bridge.heard.slice(3), [{v: 1, verb: "canvas", frame: CANVAS, args: {...LIVE.canvas, appearance}}])
     } finally {
       bridge.close()
       port.close()

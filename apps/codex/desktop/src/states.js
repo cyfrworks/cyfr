@@ -217,9 +217,15 @@ const atUpdate = (url) => {
   const u = parse(url)
   return !!u && u.origin === LOOPBACK && u.pathname === "/update/"
 }
-// What a press on the rail may do now: nothing while cyfr starts, a lock
-// or a departure runs, or a proposal waits for its commit.
-const railFree = (s) => ["chooser", "open"].includes(s.name)
+// What a press on the rail may do now: nothing while cyfr starts, or a lock
+// or a departure runs. A proposal, which cyfr may never commit (a Connect
+// refused), is left by the press as a CYFR open is (away).
+const railFree = (s) => ["chooser", "proposed", "open"].includes(s.name)
+// A press that goes somewhere, selecting a CYFR or a way beside them, is
+// taken while a departure runs too: the departure goes there, the last
+// press winning (away).
+const railMoves = (s) => railFree(s) || s.name === "locking" && !!s.departing
+const departingTo = (s, e) => railMoves(s) && e.window === "rail" && ["select", ...railWays(s)].includes(railPress(e.url)?.act)
 // The rail's ways beside its CYFRs, by place: Connect (+), and This box on
 // the box's screen.
 const railWays = (s) => s.screen ? ["connect", "box"] : ["connect"]
@@ -243,7 +249,7 @@ export const ACTS = {
   // A CYFR of the rail, selected: the one open is shown; another is
   // opened by the chooser, connecting to it, once the one open is left.
   select: {window: "rail", by: (_, url) => atRail(url),
-    to: (s, e) => railFree(s) && railPress(e.url)?.act === "select",
+    to: (s, e) => railMoves(s) && railPress(e.url)?.act === "select",
     then: (s, e) => {
       const home = railPress(e.url).home
       if (s.name === "open" && s.home === home) return {state: s, allow: false, do: [{show: true}]}
@@ -252,10 +258,10 @@ export const ACTS = {
   // Connect (+) and This box, on the rail: the chooser at that way, once the
   // CYFR open is left.
   connect: {window: "rail", by: (_, url) => atRail(url),
-    to: (s, e) => railFree(s) && railWays(s).includes(railPress(e.url)?.act),
+    to: (s, e) => railMoves(s) && railWays(s).includes(railPress(e.url)?.act),
     then: (s, e) => {
       const act = railPress(e.url).act
-      return {...away(s, act === "connect" ? {} : {way: act}), allow: false}
+      return {...away(s, {way: act === "connect" ? "add" : act}), allow: false}
     }},
   // Update CYFR, on the rail's foot, signed in or not, or its row on the
   // box's screen: its window over the content, the CYFR open left as it is.
@@ -346,6 +352,8 @@ function lock(s, why, heard = null) {
 // proposed, which cyfr may have committed meanwhile. From the chooser `then`
 // follows at once.
 function away(s, then, why = "the person chose another") {
+  // A departure under way goes where the last press says, once it ends.
+  if (s.name === "locking" && s.departing) return {state: {...s, then}, do: []}
   if (!["open", "proposed"].includes(s.name)) return beyond(s, then, [{close: true}])
   const id = s.leaves + 1
   const next = {...s, name: "locking", before: kept(s), barrier: false, keep: null, forgotten: true,
@@ -508,12 +516,12 @@ function advance(s, e) {
     case "forgot":
       return s.name !== "locking" || s.departing ? same(s) : settle({...s, forgotten: true})
     // The person chose Forget in a row's menu and confirmed it: the CYFR
-    // is left first if it is open. On the box's screen the CYFR open is
-    // not forgotten from its own row (cyfr refuses it): from This box.
+    // is left first if it is open or proposed. On the box's screen the CYFR
+    // open is not forgotten from its own row (cyfr refuses it): from This box.
     case "forget-confirmed":
       if (!railFree(s) || !e.home) return same(s)
       if (s.screen && s.name === "open" && s.home === e.home) return same(s)
-      return s.name === "open" && s.home === e.home ? away(s, {forget: e.home})
+      return ["open", "proposed"].includes(s.name) && s.home === e.home ? away(s, {forget: e.home})
         : same(s, [{send: {type: "forget", fields: {home: e.home}}}])
     case "rename-chosen":
       return same(s, s.signedIn && e.home ? [{rename: {home: e.home}}] : [])
@@ -564,7 +572,7 @@ function advance(s, e) {
     // A load in a window of the content's own (the content window or a
     // confirmation window). Nothing loads before ready or while locking.
     case "navigate": {
-      if (["starting", "locking"].includes(s.name)) return {state: s, allow: false, do: []}
+      if (["starting", "locking"].includes(s.name) && !departingTo(s, e)) return {state: s, allow: false, do: []}
       const act = pressed(s, e)
       if (act) return act.then(s, e)
       // The rail's page and Update CYFR's load nothing: a press is an act

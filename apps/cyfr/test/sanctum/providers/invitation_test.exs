@@ -84,7 +84,7 @@ defmodule Sanctum.Providers.InvitationTest do
 
     refute Map.has_key?(revoked, :code)
     # The owner says what went; the command line asks for the id typed first.
-    assert said == "The invitation is revoked: its link admits no one."
+    assert said == "The invitation is cancelled: its link admits no one."
 
     assert %Prima.Operation{destroys: "invitation_id", words: %{title: _}} =
              Enum.find(

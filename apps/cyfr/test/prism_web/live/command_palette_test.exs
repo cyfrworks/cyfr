@@ -135,6 +135,18 @@ defmodule PrismWeb.CommandPaletteTest do
     refute html =~ "palette-word"
   end
 
+  test "an administrator's Search finds People by block, and nobody else's does", %{conn: conn} do
+    people = ~s(#command-palette [phx-value-to$="/settings/people"])
+
+    for {person, found?} <- [{test_user(), false}, {test_user(), true}] do
+      if found?, do: {:ok, _} = Sanctum.TestContext.ensure_platform(person.user_id)
+      {view, _html} = conn |> recycle() |> log_in_user(person) |> mount_athanor("/settings")
+      view |> with_target("#command-palette") |> render_click("toggle", %{})
+      view |> element("#command-palette input") |> render_keyup(%{"value" => "block"})
+      assert has_element?(view, people, "People") == found?
+    end
+  end
+
   # An app is listed by its name, the name its desktop tile shows, while
   # its description still finds it; a row whose name holds what is typed
   # comes before one found by its other words; Enter opens the first result for what the field holds, and with

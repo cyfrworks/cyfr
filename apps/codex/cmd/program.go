@@ -144,7 +144,7 @@ func updateProgram(ctx context.Context, out io.Writer, o updateOptions) (bool, e
 	case devBuild:
 		fmt.Fprintf(out, "This cyfr is a development build (%s), which cyfr update does not replace.\n", current)
 	case noReleaseYet:
-		fmt.Fprintf(out, "No release of CYFR is published yet, so this cyfr (%s) stays.\n", current)
+		fmt.Fprintf(out, "No newer release of CYFR is published, so this cyfr (%s) stays.\n", current)
 	case onNewest:
 		fmt.Fprintf(out, "cyfr %s is the newest release.\n", current)
 	case pastNewest:

@@ -169,7 +169,8 @@ const SOCKET_SCHEMES = Object.freeze({"http:": "ws:", "https:": "wss:"})
 // `canvas`, which comes before its credential and names its open's mode,
 // data path and declared streams, and the canvas's preferences,
 // appearance and person (`canvas`, and the `canvas` event), and the thread
-// its frame is bound to (`thread`); any other
+// its frame is bound to (`thread`); a later `canvas` moves its appearance
+// alone, and the `canvas` event says it; any other
 // frame's first message is its credential, or the subject it was opened
 // on before it (`subject`).
 //
@@ -302,6 +303,13 @@ export function createClient({
       return
     }
     if (told === "canvas") {
+      // A later open is the person's appearance moved (their time zone,
+      // which reads their one day): it moves the appearance alone, since
+      // the preferences move only by the answers to its writes.
+      if (kind === "canvas") {
+        desktop = {...desktop, appearance: args.appearance}
+        return tellDesktop()
+      }
       if (kind !== null) return
       canvas = {streams: new Set(args.streams.map(pairKey))}
       desktop = {prefs: args.prefs, appearance: args.appearance, person: args.person}
@@ -999,8 +1007,8 @@ export function createClient({
      * preferences document for this canvas and its `revision`),
      * `appearance` (`mode`, `accent`, `locale`, `time_zone`, `safe_areas`)
      * and `person` (`name`, their display name, or null). Null until the
-     * canvas's open arrives; `cyfr.on("canvas", …)` hears it then and
-     * after each write.
+     * canvas's open arrives; `cyfr.on("canvas", …)` hears it then,
+     * after each write, and as the person's time zone moves.
      */
     get canvas() {
       return desktopValue()

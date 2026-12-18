@@ -794,6 +794,56 @@ defmodule Sanctum.InvitationsTest do
 
     :ok
   end
+
+  describe "list/2" do
+    # How many reads of people a list makes, whatever it lists.
+    defp people_read(fun) do
+      test = self()
+      handler = "invitations-people-#{System.unique_integer([:positive])}"
+
+      :telemetry.attach(
+        handler,
+        [:arca, :repo, :query],
+        fn _e, _m, meta, _ ->
+          if meta[:source] == "users", do: send(test, :person_read)
+        end,
+        nil
+      )
+
+      fun.()
+      :telemetry.detach(handler)
+      count_reads(0)
+    end
+
+    defp count_reads(n) do
+      receive do
+        :person_read -> count_reads(n + 1)
+      after
+        0 -> n
+      end
+    end
+
+    test "reads who used each once for all of them, and with pending none used" do
+      admin = admin!()
+
+      used = fn count ->
+        for _ <- 1..count do
+          thread = thread!(admin)
+          {:ok, %{code: code}} = Invitations.create(ctx(admin), thread.id)
+          {:ok, _} = Invitations.redeem_for(instance(), hash(code), person!().id)
+        end
+      end
+
+      used.(2)
+      two = people_read(fn -> {:ok, _} = Invitations.list(ctx(admin)) end)
+      used.(10)
+      twelve = people_read(fn -> {:ok, _listed} = Invitations.list(ctx(admin)) end)
+      assert twelve == two
+
+      {:ok, %{invitation: %{id: open}}} = Invitations.create(ctx(admin), nil)
+      assert {:ok, [%{id: ^open, state: "pending"}]} = Invitations.list(ctx(admin), pending: true)
+    end
+  end
 end
 
 defmodule Sanctum.InvitationsRaceTest do

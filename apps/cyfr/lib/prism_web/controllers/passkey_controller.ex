@@ -54,7 +54,10 @@ defmodule PrismWeb.PasskeyController do
             )
 
           true ->
-            SignInResponse.respond(conn, :proceed, session: {:token, token})
+            SignInResponse.respond(conn, :proceed,
+              session: {:token, token},
+              to: Map.get(payload, :to)
+            )
         end
 
       _missing ->

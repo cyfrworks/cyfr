@@ -27,9 +27,9 @@ function hue(address) {
 }
 // A tile's initials: the first letters of its name's first two
 // words, or of its one word, each a whole character, never half of a
-// surrogate pair.
+// surrogate pair. An apostrophe ends no word: "Hana's bakery" is HB.
 function initials(name) {
-  const words = name.split(/[^\p{L}\p{N}]+/u).filter(Boolean)
+  const words = name.replace(/['\u2019\u02BC]/g, "").split(/[^\p{L}\p{N}]+/u).filter(Boolean)
   const first = (word) => [...word][0]
   return (words.length > 1 ? first(words[0]) + first(words[1]) : first(words[0] ?? "?")).toUpperCase()
 }
@@ -127,13 +127,14 @@ function rename(address) {
 // drawn as, a row to rename, or the read token, which main gives the rail
 // already shown as somebody signs in, and takes away as they sign out: the
 // rail is drawn anew, takes no answer asked for before (signedIn), and reads
-// as it says.
+// as it says. The token it holds already, which main gives with each change
+// of what the rail is drawn as, changes nothing.
 let signedIn = 0
 addEventListener("hashchange", (e) => {
   const asked = new URLSearchParams(new URL(e.newURL).hash.slice(1))
   history.replaceState(null, "", "/rail/")
   drawnAs(asked)
-  if (asked.has("read")) {
+  if (asked.has("read") && asked.get("read") !== token) {
     token = asked.get("read")
     sessionStorage.setItem("read", token)
     signedIn++
