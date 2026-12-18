@@ -30,9 +30,11 @@ defmodule PrismWeb.ShellLive.Waiting do
       (`canvas/1`) whenever the shell reads its tinctures again or hears
       the person's layout published, so it goes once the update is
       taken. One the person put away (`put_away/1`) is kept in their own
-      preferences (`users.prefs`' `canvas_newer_closed`, a map of each
-      canvas's name to the version put away) and is not told again for
-      that version; a later version is.
+      preferences, one key of `users.prefs` for each
+      (`canvas_newer_closed:<athanor>:<name>:<version>`, set alone against
+      what the store holds then), so two of the person's screens never
+      lose each other's; it is not told again for that version, and a
+      later version is.
 
   A count that cannot be read keeps the one last shown. The shell
   subscribes itself to its athanor's notices, which carry a passkey's
@@ -47,8 +49,9 @@ defmodule PrismWeb.ShellLive.Waiting do
 
   @answers "attention.changes"
 
-  # The key of `users.prefs` that holds what the person put away.
-  @closed "canvas_newer_closed"
+  # What begins each key of `users.prefs` that holds a canvas's version the
+  # person put away.
+  @closed "canvas_newer_closed:"
 
   @type t :: %{
           answers: non_neg_integer(),
@@ -93,13 +96,12 @@ defmodule PrismWeb.ShellLive.Waiting do
          {:ok, %{document: document}} <- PrismWeb.Ops.call_tool(ctx, "layout.get", %{}),
          {:ok, user} <- Sanctum.Tenancy.Users.get(ctx.instance, ctx.user_id) do
       drawn_on = for key <- ["daily", "workspace"], name = local_name(document[key]), do: name
-      closed = closed(user)
 
       offers =
         for %{held: held} = offer <-
               Prism.CanvasOffers.offers(ctx, Prism.TinctureRegistry.list_tinctures(ctx)),
             held != nil,
-            closed[offer.name] != offer.version,
+            not closed?(user, ctx, offer),
             into: %{},
             do: {offer.name, %{name: offer.name, version: offer.version}}
 
@@ -121,7 +123,7 @@ defmodule PrismWeb.ShellLive.Waiting do
     with {:ok, user} <- Sanctum.Tenancy.Users.get(ctx.instance, ctx.user_id),
          {:ok, _user} <-
            Sanctum.Tenancy.Users.put_prefs(ctx.instance, user, %{
-             @closed => Map.put(closed(user), name, version)
+             closed_key(ctx, name, version) => true
            }) do
       canvas(socket)
     else
@@ -131,12 +133,11 @@ defmodule PrismWeb.ShellLive.Waiting do
 
   def put_away(socket), do: socket
 
-  defp closed(user) do
-    case Sanctum.Tenancy.Users.prefs(user)[@closed] do
-      %{} = closed -> closed
-      _none -> %{}
-    end
-  end
+  defp closed_key(%{athanor_id: athanor}, name, version),
+    do: @closed <> to_string(athanor) <> ":" <> name <> ":" <> version
+
+  defp closed?(user, ctx, %{name: name, version: version}),
+    do: Sanctum.Tenancy.Users.prefs(user)[closed_key(ctx, name, version)] == true
 
   # The name of the shipped line's canvas a layout's key names, nil for
   # another publisher's or none.

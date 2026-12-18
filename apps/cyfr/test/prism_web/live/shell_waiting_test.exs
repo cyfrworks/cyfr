@@ -672,9 +672,14 @@ defmodule PrismWeb.ShellWaitingTest do
       )
     end
 
+    # The versions of each canvas the person put away, as their keys hold them.
     defp put_away(user) do
       {:ok, row} = Sanctum.Tenancy.Users.get(Arca.Test.SuiteBoot.instance(), user.user_id)
-      Sanctum.Tenancy.Users.prefs(row)["canvas_newer_closed"]
+
+      for {"canvas_newer_closed:" <> rest, true} <- Sanctum.Tenancy.Users.prefs(row), into: %{} do
+        [version, name | _athanor] = rest |> String.split(":") |> Enum.reverse()
+        {name, version}
+      end
     end
 
     test "is told in the dock, and its press opens Preferences at Canvases",
@@ -733,7 +738,7 @@ defmodule PrismWeb.ShellWaitingTest do
                })
 
       untold!(view)
-      assert put_away(user) == nil
+      assert put_away(user) == %{}
     end
 
     test "put away, is not told again for that version, and is for a later one",
@@ -752,6 +757,63 @@ defmodule PrismWeb.ShellWaitingTest do
       Cyfr.Test.AquaPage.shipped!([{"garden", "1.2.0", %{"canvas" => %{}}}])
       later = shell!(conn)
       assert has_element?(later, @line <> ~s([title^="garden 1.2.0"]))
+    end
+
+    # Two of the person's screens, each putting away another canvas: each
+    # writes one key of its own against what the store holds, so neither
+    # loses the other's, as a map written whole from one screen would.
+    test "two screens that put away different canvases both keep theirs, each under a key of its own",
+         %{conn: conn, ctx: ctx, user: user, athanor: athanor} do
+      canvas!(ctx, "garden", "1.0.0")
+      working!(ctx, "garden", "1.0.0")
+      canvas!(ctx, "meadow", "1.0.0")
+      working!(ctx, "meadow", "1.0.0")
+
+      Cyfr.Test.AquaPage.shipped!([
+        {"garden", "1.1.0", %{"canvas" => %{}}},
+        {"meadow", "1.1.0", %{"canvas" => %{}}}
+      ])
+
+      person = person(user, athanor)
+      {:ok, %{revision: revision}} = Compendium.Providers.Layout.read(person)
+
+      {:ok, _} =
+        Compendium.Providers.Layout.handle("layout", person, %{
+          "action" => "edit",
+          "document" => %{
+            "version" => 4,
+            "daily" => "t:local.garden",
+            "workspace" => "t:local.meadow",
+            "postures" => %{}
+          },
+          "revision" => revision
+        })
+
+      one = shell!(conn)
+      assert has_element?(one, @line <> ~s([title^="garden 1.1.0"]))
+
+      # The first puts the daily canvas's away and is told of the other,
+      # which a second screen, opened then, puts away.
+      one |> element("#canvas-newer-close") |> render_click()
+      assert has_element?(one, @line <> ~s([title^="meadow 1.1.0"]))
+      two = shell!(conn)
+      assert has_element?(two, @line <> ~s([title^="meadow 1.1.0"]))
+      two |> element("#canvas-newer-close") |> render_click()
+
+      assert put_away(user) == %{"garden" => "1.1.0", "meadow" => "1.1.0"}
+
+      {:ok, row} = Sanctum.Tenancy.Users.get(Arca.Test.SuiteBoot.instance(), user.user_id)
+
+      assert Enum.sort(
+               for {"canvas_newer_closed:" <> _ = key, true} <- Sanctum.Tenancy.Users.prefs(row),
+                   do: key
+             ) ==
+               Enum.sort(
+                 for name <- ~w(garden meadow),
+                     do: "canvas_newer_closed:#{athanor.id}:#{name}:1.1.0"
+               )
+
+      refute has_element?(shell!(conn), @line)
     end
 
     test "is each person's own: nobody is told of another's canvas, and one's putting away " <>
@@ -781,7 +843,7 @@ defmodule PrismWeb.ShellWaitingTest do
 
       mine |> element("#canvas-newer-close") |> render_click()
       refute has_element?(mine, @line)
-      assert put_away(other) == nil
+      assert put_away(other) == %{}
       assert has_element?(shell!(others), @line)
     end
   end
