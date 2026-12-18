@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import {
+  ANSWERED_ERROR,
   CARDS,
   EMPTY,
   GONE,
@@ -639,8 +640,8 @@ function CauseRow({ cause }: { cause: Cause }) {
       <Dot status="warn" />
       <div className="body">
         <div className="title">
-          {cause.count} {cause.count === 1 ? "run" : "runs"} failed
-          {cause.short !== "Failed" && <span className="muted"> · {cause.short.toLowerCase()}</span>}
+          {cause.count} {cause.count === 1 ? "run" : "runs"} {cause.cause === ANSWERED_ERROR ? "ended with an error" : "failed"}
+          {cause.cause !== ANSWERED_ERROR && cause.short !== "Failed" && <span className="muted"> · {cause.short.toLowerCase()}</span>}
         </div>
         <div className="chips">
           {cause.entries.map(({ ref, name, count }) => (
@@ -727,7 +728,8 @@ function Schedules({ state, now }: { state: State; now: Date }) {
   );
 }
 
-// A run's row. A failed one names who started it and opens its run's page.
+// A run's row. One that went wrong, failed or answered with an error,
+// names who started it and opens its run's page.
 function Run({ row }: { row: RunRow }) {
   const detail = [row.detail, row.starter].filter(Boolean).join(" · ");
   return (

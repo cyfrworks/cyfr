@@ -35,6 +35,7 @@ import {
   WORDS_MAX,
   answerAct,
   answerCard,
+  answeredWithError,
   emptyWords,
   dayHeading,
   choosesAtOnce,
@@ -1012,6 +1013,37 @@ describe("what needs attention", () => {
     for (const cause of ["failed", "", "constructor", "a cause from a later server", "waits_for_you"]) {
       assert.equal(shortReason(cause), "Failed", cause)
     }
+  })
+})
+
+describe("a run that answered with an error", () => {
+  // The stream's `answered`, `ok` or `err`, absent until a run has answered.
+  const answered = (id, value) => ({...run(id, "completed"), answered: value})
+
+  test("is drawn as ended with an error, never as finished: its row, its square, the day's sentence and what needs attention", () => {
+    const state = folded(answered("a", "err"), answered("b", "ok"), run("c", "completed"), run("d", "started"))
+    assert.deepEqual(strip(state), ["run", "ok", "ok", "bad"])
+    const rows = Object.fromEntries(recentRows(state, 8).rows.map((row) => [row.id, row]))
+    assert.deepEqual([rows.a.status, rows.a.reason], ["bad", "Ended with an error"])
+    // One that answered well, and one that carries no `answered`, read as today.
+    assert.deepEqual([rows.b.status, rows.b.reason, rows.c.status, rows.c.reason], ["ok", "Finished", "ok", "Finished"])
+    assert.deepEqual([answeredWithError(answered("a", "err")), answeredWithError(answered("b", "ok")), answeredWithError(run("c", "completed"))], [true, false, false])
+    // A run still under way has not answered, whatever it carries.
+    assert.equal(answeredWithError({...run("d", "started"), answered: "err"}), false)
+    assert.equal(today(state, new Date()).sentence, "1 of your last 3 runs failed.")
+    assert.deepEqual(causes(state).map(({cause, short, count}) => [cause, short, count]), [["answered_error", "Ended with an error", 1]])
+    // What needs attention says it ended with an error, not that it failed.
+    assert.match(component("CauseRow"), /\{cause\.cause === ANSWERED_ERROR \? "ended with an error" : "failed"\}/)
+  })
+
+  test("names who started it and opens its run's page, as a failure does", () => {
+    const state = folded({...answered("a", "err"), origin: "schedule"})
+    const [row] = recentRows(state, 8).rows
+    assert.equal(row.starter, "by a schedule")
+    const {cyfr, calls} = shell()
+    showRun(cyfr, row)
+    assert.deepEqual(calls.settings, [["executions", "a"]])
+    assert.match(component("Run"), /\{row\.status === "bad" \? \(\s*<button className="link"/)
   })
 })
 
