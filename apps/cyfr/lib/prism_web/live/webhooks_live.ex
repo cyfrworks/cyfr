@@ -884,7 +884,7 @@ defmodule PrismWeb.WebhooksLive do
   defp reagent_words(ref) when is_binary(ref) do
     case Prima.EntryRef.parse(ref) do
       {:ok, %Prima.EntryRef{namespace: namespace, name: name, version: version}} ->
-        named = if namespace in [nil, "local"], do: name, else: namespace <> "." <> name
+        named = if namespace == "local", do: name, else: namespace <> "." <> name
         if version in [nil, ""], do: named, else: named <> " " <> version
 
       {:error, _unread} ->
