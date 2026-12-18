@@ -2201,10 +2201,13 @@ defmodule PrismWeb.SettingsLiveTest do
     defp text(view, selector),
       do: view |> element(selector) |> render() |> String.replace(~r/\s+/, " ")
 
-    # When a key was added, as its row's time names the instant, in ms.
+    # When a key was added, as its row's Details name the instant, in ms.
     defp added_at(view, kid) do
-      [at | _signed_in] =
-        view |> element(~s([data-test="device"][data-kid="#{kid}"])) |> render() |> times()
+      [at] =
+        view
+        |> element(~s([data-test="device"][data-kid="#{kid}"] [data-test="device-added"]))
+        |> render()
+        |> times()
 
       {:ok, at, 0} = DateTime.from_iso8601(at)
       DateTime.to_unix(at, :millisecond)
@@ -2224,7 +2227,7 @@ defmodule PrismWeb.SettingsLiveTest do
 
       conn = log_in_user(conn, person)
       named_device!(person, device, "Moon's terminal")
-      {own, _own_id} = keyed_session!(person, passkey_kid, @safari)
+      {own, own_id} = keyed_session!(person, passkey_kid, @safari)
       {_terminal, terminal_id} = keyed_session!(person, device_kid, nil)
 
       {view, _html} = conn |> signed_in_as(own) |> mount_athanor("/settings/devices")
@@ -2237,14 +2240,75 @@ defmodule PrismWeb.SettingsLiveTest do
       )
 
       passkey_row = text(view, ~s([data-test="device"][data-kid="#{passkey_kid}"]))
-      assert passkey_row =~ "Apple Passwords passkey, added"
+
+      assert text(view, ~s([data-kid="#{passkey_kid}"] [data-test="device-name"])) =~
+               ~r/>\s*Apple Passwords passkey\s*</
+
       assert added_at(view, passkey_kid) == passkey_added.at
       assert passkey_row =~ "Safari on macOS"
-      assert passkey_row =~ "(this session)"
+      assert passkey_row =~ "this browser"
 
       device_row = text(view, ~s([data-test="device"][data-kid="#{device_kid}"]))
-      assert device_row =~ "Moon&#39;s terminal, added"
+
+      assert text(view, ~s([data-kid="#{device_kid}"] [data-test="device-name"])) =~
+               ~r/>\s*Moon&#39;s terminal\s*</
+
       assert added_at(view, device_kid) == device_added.at
+
+      # The session the page stands on comes first, its key's row before the
+      # other's.
+      assert view
+             |> render()
+             |> LazyHTML.from_fragment()
+             |> LazyHTML.query(~s([data-test="device"]))
+             |> LazyHTML.attribute("data-kid") == [passkey_kid, device_kid]
+
+      # A key's code and when it was added are under its row's Details, and
+      # nowhere else in the row.
+      for kid <- [passkey_kid, device_kid] do
+        row = view |> element(~s([data-test="device"][data-kid="#{kid}"])) |> render()
+        doc = LazyHTML.from_fragment(row)
+        [code] = doc |> LazyHTML.query(~s(details [data-test="device-code"])) |> Enum.to_list()
+        code = String.trim(LazyHTML.text(code))
+        assert code =~ ~r/\A[0-9a-f]{16}\z/
+
+        outside =
+          row
+          |> String.replace(~r{<details.*?</details>}s, "")
+          |> LazyHTML.from_fragment()
+          |> LazyHTML.text()
+
+        refute outside =~ code
+        refute outside =~ "added"
+      end
+
+      # Each way to leave names what it ends, with its sentence beside it.
+      own_session = ~s([data-test="session"][data-id="#{own_id}"] [data-test="session-end"])
+      assert text(view, own_session) =~ ~r/>\s*Sign out this browser\s*</
+
+      assert has_element?(
+               view,
+               ~s([data-kid="#{passkey_kid}"] [data-test="session-scope"]),
+               "Signing out ends that sign-in here. Signing in again brings it back."
+             )
+
+      assert has_element?(
+               view,
+               ~s([data-kid="#{device_kid}"] [data-test="pairing-scope"]),
+               "Keeps this device out of this CYFR until you allow it again."
+             )
+
+      assert has_element?(
+               view,
+               ~s([data-kid="#{device_kid}"] [data-test="device-everywhere"]),
+               "ends this device everywhere, on your account's own page."
+             )
+
+      assert has_element?(
+               view,
+               ~s([data-kid="#{passkey_kid}"] [data-test="device-everywhere"]),
+               "ends this passkey everywhere, on your account's own page."
+             )
 
       # Every time on the card is the browser's to show, in the one form a
       # person reads a time, in their own zone: none is written in UTC here
@@ -2254,7 +2318,7 @@ defmodule PrismWeb.SettingsLiveTest do
       for time <- view |> element(~s([data-test="devices"])) |> render() |> times(),
           do: assert({:ok, _at, 0} = DateTime.from_iso8601(time))
 
-      refute device_row =~ "(this session)"
+      refute device_row =~ "this browser"
 
       # One row for the device's key, its client here and its session: the
       # two lists join on the key.
@@ -2280,7 +2344,9 @@ defmodule PrismWeb.SettingsLiveTest do
 
       refute has_element?(view, ~s([data-test="session"][data-id="#{terminal_id}"]))
       assert has_element?(view, ~s([data-test="device"][data-kid="#{device_kid}"]))
-      assert render(view) =~ "Signed out."
+      # Its leaving the list is the answer: no notice says it again.
+      refute render(view) =~ "Signed out."
+      refute has_element?(view, "#flash-info")
     end
 
     test "signing out the session the page stands on leaves the page", %{conn: conn} do

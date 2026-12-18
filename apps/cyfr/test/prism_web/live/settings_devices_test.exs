@@ -194,6 +194,55 @@ defmodule PrismWeb.SettingsDevicesTest do
     end
   end
 
+  describe "a press answered where it was made" do
+    setup :devices!
+
+    defp entered(view, entry) do
+      view |> form(~s([data-test="pairing-install"]), %{"entry" => entry}) |> render_submit()
+    end
+
+    test "a code not entered, and one that names nothing, are refused under the field with no notice",
+         %{view: view} do
+      under = ~s(#pairing-install #pairing-install-entry-refusal[role="alert"])
+      refute has_element?(view, under)
+
+      entered(view, "   ")
+      assert has_element?(view, under, "Enter the code first.")
+      refute has_element?(view, "#flash-error")
+
+      # What was refused is no longer said once the field changes.
+      view |> form(~s([data-test="pairing-install"]), %{"entry" => "0"}) |> render_change()
+      refute has_element?(view, under)
+
+      entered(view, "0000000000000000")
+      refusal = view |> element(under) |> render() |> LazyHTML.from_fragment() |> LazyHTML.text()
+      assert String.trim(refusal) != ""
+      refute refusal =~ "Enter the code first."
+      refute has_element?(view, "#flash-error")
+      refute has_element?(view, ~s([data-test="pairing-install-check"]))
+    end
+
+    test "an act refused is said in its row, with no notice, until the next press",
+         %{view: view, client_id: client_id} do
+      row = ~s([data-test="pairing-client"][data-client="#{client_id}"])
+      refute has_element?(view, row <> ~s( [data-test="row-answer"]))
+
+      # A hand-made press: the device was never removed, so nothing allows it again.
+      render_click(view, "pairing_allow_again", %{"client" => client_id})
+
+      assert has_element?(
+               view,
+               row <> ~s( [data-test="row-answer"][data-kind="refused"] [role="alert"])
+             )
+
+      refute has_element?(view, "#flash-error")
+      assert standing(client_id) == "active"
+
+      entered(view, " ")
+      refute has_element?(view, row <> ~s( [data-test="row-answer"]))
+    end
+  end
+
   describe "a device removed from this CYFR" do
     setup :devices!
 
@@ -218,7 +267,7 @@ defmodule PrismWeb.SettingsDevicesTest do
       assert has_element?(
                view,
                ~s([data-client="#{client_id}"] [data-test="pairing-scope"]),
-               "its key cannot connect here until you allow it again"
+               "this device cannot connect here until you allow it again"
              )
 
       view |> element(control(client_id), "Allow again") |> render_click()
@@ -333,8 +382,25 @@ defmodule PrismWeb.SettingsDevicesTest do
       assert controls == [
                {"pcl_device", [{"pairing_remove", "Remove from this CYFR"}]},
                {"pcl_removed", [{"pairing_allow_again", "Allow again"}]},
-               {"pcl_passkey", [{"pairing_remove", "Sign out this passkey"}]}
+               {"pcl_passkey", [{"pairing_remove", "Sign out this passkey here"}]}
              ]
+
+      # Each act has its one sentence beside it, saying what it ends and
+      # what brings it back.
+      beside = fn id ->
+        doc
+        |> LazyHTML.query(~s([data-client="#{id}"] [data-test="pairing-scope"]))
+        |> LazyHTML.text()
+        |> String.replace(~r/\s+/, " ")
+        |> String.trim()
+      end
+
+      assert beside.("pcl_device") ==
+               "Keeps this device out of this CYFR until you allow it again."
+
+      assert beside.("pcl_passkey") ==
+               "Ends its sign-ins at this CYFR. It stays a passkey of your account, and signing " <>
+                 "in with it again brings it back."
 
       [scope] =
         doc
@@ -342,20 +408,12 @@ defmodule PrismWeb.SettingsDevicesTest do
         |> Enum.to_list()
 
       assert String.trim(LazyHTML.text(scope)) ==
-               "Removed from this CYFR: its key cannot connect here until you allow it again. " <>
-                 "Your passkey still signs you in here on that device."
+               "Removed from this CYFR: this device cannot connect here until you allow it again. " <>
+                 "Your passkey still signs you in here on it."
 
-      said =
-        doc
-        |> LazyHTML.query(~s([data-test="devices-scope"]))
-        |> LazyHTML.text()
-        |> String.replace(~r/\s+/, " ")
-
-      assert said =~
-               "Removing a device from this CYFR keeps its key out of this CYFR alone, until you " <>
-                 "allow it again: the key stays on your account"
-
-      assert said =~ "Removing a key from your account ends it everywhere."
+      # No paragraph stands over the list: what it said is beside each act.
+      assert Enum.empty?(LazyHTML.query(doc, ~s([data-test="devices-scope"])))
+      refute html =~ "installation"
 
       refute html =~ "Revoke"
       PrismWeb.Vocabulary.refute_vocabulary(html)
@@ -460,11 +518,23 @@ defmodule PrismWeb.SettingsDevicesTest do
                "2026-11-06T22:15:00Z"
              ]
 
-      [_device, passkey_row] =
-        Enum.to_list(LazyHTML.query(doc, ~s([data-test="pairing-client"])))
+      # When each was added, and how its key is held, are under Details.
+      passkey_details = LazyHTML.query(doc, ~s(details [data-details-of="pcl_passkey"]))
 
-      assert passkey_row |> LazyHTML.text() |> String.replace(~r/\s+/, " ") =~
+      assert passkey_details |> LazyHTML.text() |> String.replace(~r/\s+/, " ") =~
                "First signed in here 2026-11-06 22:15 UTC"
+
+      assert doc
+             |> LazyHTML.query(
+               ~s(details [data-details-of="pcl_box"] [data-test="pairing-holder"])
+             )
+             |> LazyHTML.text() =~ "Unlocks with a PIN"
+
+      for client <- Enum.to_list(LazyHTML.query(doc, ~s([data-test="pairing-client"]))),
+          do: refute(LazyHTML.text(client) =~ ~r/UTC|PIN|First signed in/)
+
+      # A warning is no detail: it stands in the row.
+      assert Enum.empty?(LazyHTML.query(doc, ~s(details [data-test="pairing-storage"])))
 
       [storage] = Enum.to_list(LazyHTML.query(doc, ~s([data-test="pairing-storage"])))
 

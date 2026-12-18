@@ -608,7 +608,7 @@ defmodule PrismWeb.LinkScreensTest do
 
       assert has_element?(
                view,
-               ~s([data-client="#{row.id}"] [data-test="pairing-scope"]),
+               ~s([data-details-of="#{row.id}"] [data-test="pairing-reach"]),
                "through its link"
              )
 
@@ -633,7 +633,7 @@ defmodule PrismWeb.LinkScreensTest do
       approve =
         ~s([data-test="pairing-install-approve"][phx-value-request="#{Link.request(peer)}"])
 
-      assert has_element?(view, approve, "Allow this installation")
+      assert has_element?(view, approve, "Allow this copy of the app")
       assert approvals(user.user_id) == []
 
       view |> element(approve) |> render_click()
