@@ -4059,10 +4059,10 @@ defmodule PrismWeb.ShellCanvasTest do
         before = dropped(view)
 
         # Aqua's panel, its threads and a page of the viewer's settings.
-        for tab <- ["aqua", "chat", "threads", "canvases", "aqua_setup", "schedules"],
+        for tab <- ["aqua", "chat", "threads", "schedules"],
             do: canvas_verb!(view, page.id, :settings, %{"page" => tab})
 
-        assert dropped(view) == before + 6
+        assert dropped(view) == before + 4
         refute_received {:open, _tab, _ref}
         refute_push_event(view, "navigate", %{to: _}, 50)
       end

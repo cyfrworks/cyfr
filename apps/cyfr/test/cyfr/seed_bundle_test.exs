@@ -36,11 +36,11 @@ defmodule Cyfr.Test.SeedBundleTest do
     assert_raise RuntimeError, fn -> SeedBundle.local_unit!("t", "files") end
   end
 
-  test "the shipped canvas is 0.14.0 on the react template, the default layout's for both kinds of thread, and the publish check accepts it" do
+  test "the shipped canvas is 0.15.0 on the react template, the default layout's for both kinds of thread, and the publish check accepts it" do
     canvas = SeedBundle.local_unit!("t", "canvas")
     assert canvas.kind == "t"
     assert canvas.ref == "t:local.canvas"
-    assert canvas.version == "0.14.0"
+    assert canvas.version == "0.15.0"
     assert Prima.Manifest.kind(canvas.manifest) == {:ok, "t"}
 
     # The seed ships its one version.
@@ -73,16 +73,15 @@ defmodule Cyfr.Test.SeedBundleTest do
     assert Compendium.tincture_entry(canvas.manifest) == {:ok, "dist/index.html"}
     assert Compendium.tincture_lockfile_required?(canvas.manifest)
 
-    # It reads the athanor's runs, schedules and schedule runs and how the
-    # CYFR stands, names no feed, and declares nothing else: no action and
-    # no connect origin.
+    # It reads the athanor's runs, schedules and schedule runs and its
+    # thread's cards, names no feed, and declares nothing else: no action
+    # and no connect origin.
     assert declaration.actions == []
 
     assert Enum.map(declaration.streams, &{&1.name, &1.subject}) == [
              {"runs.changes", nil},
              {"schedules.changes", nil},
              {"schedule_runs.changes", nil},
-             {"system.changes", nil},
              {"cards.changes", nil}
            ]
 
@@ -94,14 +93,12 @@ defmodule Cyfr.Test.SeedBundleTest do
     assert declaration.desktop.acts == ~w(answer.words dismiss change.words)
     assert declaration.desktop.params == nil
 
-    # It keeps each section's on and off in its preferences, and declares
-    # the current look in its chrome, read as publish reads it.
+    # It keeps each section's on and off in its preferences, and no field
+    # of its own, and declares the current look in its chrome, read as
+    # publish reads it.
     assert declaration.desktop.prefs == %{
-             widgets: Map.new(~w(attention runs tinctures schedules), &{&1, %{}}),
-             desktop: %{
-               "hide_aqua_setup" => %{"type" => "boolean"},
-               "hide_canvases" => %{"type" => "boolean"}
-             }
+             widgets: Map.new(~w(attention runs schedules), &{&1, %{}}),
+             desktop: %{}
            }
 
     assert declaration.desktop.chrome == "chrome.css"
@@ -172,10 +169,10 @@ defmodule Cyfr.Test.SeedBundleTest do
     refute svg =~ ~r/<script|<foreignObject|<image|\son[a-z]+=|href="(?!#)|url\((?!#)/i, path
   end
 
-  test "the shipped kanban is 1.3.0 on the react template, reads the thread's cards alone, moves them by their params' column, and the publish check accepts it" do
+  test "the shipped kanban is 1.4.0 on the react template, reads the thread's cards alone, moves them by their params' column, and the publish check accepts it" do
     kanban = SeedBundle.local_unit!("t", "kanban")
     assert kanban.ref == "t:local.kanban"
-    assert kanban.version == "1.3.0"
+    assert kanban.version == "1.4.0"
     dir = Path.join(@entries, kanban.rel)
     assert dir |> Path.dirname() |> File.ls!() == [kanban.version]
 
@@ -250,10 +247,10 @@ defmodule Cyfr.Test.SeedBundleTest do
     refute svg =~ ~r/<script|<foreignObject|<image|\son[a-z]+=|href="(?!#)|url\((?!#)/i
   end
 
-  test "the shipped overview is 1.4.0 on the react template, reads the thread's cards and how the CYFR stands, answers and dismisses cards alone, and the publish check accepts it" do
+  test "the shipped overview is 2.0.0 on the react template, reads the thread's cards and what waits for the person, answers, dismisses and changes the words of cards alone, and the publish check accepts it" do
     overview = SeedBundle.local_unit!("t", "overview")
     assert overview.ref == "t:local.overview"
-    assert overview.version == "1.4.0"
+    assert overview.version == "2.0.0"
     dir = Path.join(@entries, overview.rel)
     assert dir |> Path.dirname() |> File.ls!() == [overview.version]
 
@@ -267,12 +264,13 @@ defmodule Cyfr.Test.SeedBundleTest do
     assert overview.manifest["tincture"]["build"] == %{"tool" => react.build}
     assert Compendium.tincture_lockfile_required?(overview.manifest)
 
-    # The cards of the thread it is bound to, the status, whose crew size it
-    # reads, and what waits for the person, which it counts: no action, feed, preference, params or chrome.
+    # The cards of the thread it is bound to and what waits for the person
+    # elsewhere, which it says beside them: no action, feed, preference,
+    # params or chrome.
     assert declaration.actions == []
 
     assert Enum.map(declaration.streams, &{&1.name, &1.subject}) ==
-             [{"cards.changes", nil}, {"system.changes", nil}, {"attention.changes", nil}]
+             [{"cards.changes", nil}, {"attention.changes", nil}]
 
     assert Compendium.tincture_check_streams(declaration, Sanctum.Catalog.streams()) == :ok
     assert declaration.desktop.feeds == []
@@ -280,9 +278,9 @@ defmodule Cyfr.Test.SeedBundleTest do
     assert declaration.desktop.chrome == nil
     assert declaration.desktop.params == nil
 
-    # A question answered in place and a note cleared: an answer and a
-    # dismissal, nothing more.
-    assert declaration.desktop.acts == ~w(answer.words dismiss)
+    # A question answered in place, a card dismissed and its title and
+    # text edited: an answer, a dismissal and a change of words.
+    assert declaration.desktop.acts == ~w(answer.words dismiss change.words)
 
     refute Map.has_key?(overview.manifest, "caps")
     refute Map.has_key?(overview.manifest, "dependencies")
@@ -316,10 +314,10 @@ defmodule Cyfr.Test.SeedBundleTest do
     refute svg =~ ~r/<script|<foreignObject|<image|\son[a-z]+=|href="(?!#)|url\((?!#)/i
   end
 
-  test "the shipped village is 1.3.0 on the react template, reads the thread's cards alone, answers, dismisses and changes the words of cards alone, and the publish check accepts it" do
+  test "the shipped village is 1.4.0 on the react template, reads the thread's cards alone, answers, dismisses and changes the words of cards alone, and the publish check accepts it" do
     village = SeedBundle.local_unit!("t", "village")
     assert village.ref == "t:local.village"
-    assert village.version == "1.3.0"
+    assert village.version == "1.4.0"
     dir = Path.join(@entries, village.rel)
     assert dir |> Path.dirname() |> File.ls!() == [village.version]
 
