@@ -204,6 +204,12 @@ defmodule PrismWeb.SettingsDevicesTest do
     test "a code not entered, and one that names nothing, are refused under the field with no notice",
          %{view: view} do
       under = ~s(#pairing-install #pairing-install-entry-refusal[role="alert"])
+      # The field names its refusal, so a reader hears it with the field.
+      assert has_element?(
+               view,
+               ~s(#pairing-install-entry[aria-describedby="pairing-install-entry-refusal"])
+             )
+
       refute has_element?(view, under)
 
       entered(view, "   ")
@@ -659,5 +665,20 @@ defmodule PrismWeb.SettingsDevicesTest do
       wait_until(fn -> not has_element?(devices, waiting) end, 5_000, "the passkey gone")
       Cyfr.Test.Sandbox.end_views()
     end
+  end
+
+  test "every label is tied to its control, and the page starts no call that could leave a press busy" do
+    source =
+      File.read!(
+        Path.expand("../../../lib/prism_web/live/settings_live/devices_live.ex", __DIR__)
+      )
+
+    for [label] <- Regex.scan(~r/<label\b[^>]*>/s, source) do
+      assert label =~ ~r/\bfor=/, "a label tied to no control: #{label}"
+    end
+
+    assert source =~ ~s(<.form_field label="Request or code" for="pairing-install-entry")
+    # Every press is answered in its own reply; none runs off the event.
+    refute source =~ ~r/start_async|assign_async|Task\./
   end
 end

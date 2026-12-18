@@ -483,6 +483,7 @@ defmodule PrismWeb.SettingsLive.DevicesLive do
               value={@entry}
               autocomplete="off"
               spellcheck="false"
+              aria-describedby="pairing-install-entry-refusal"
               class="min-w-0 flex-1 rounded-lg border border-border-default bg-surface-base px-3 py-2 font-mono text-read text-text-primary focus:border-border-focus focus:outline-none focus:ring-1 focus:ring-border-focus"
               data-test="pairing-install-entry"
             />
