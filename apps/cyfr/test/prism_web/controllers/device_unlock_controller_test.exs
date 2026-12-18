@@ -123,6 +123,12 @@ defmodule PrismWeb.DeviceUnlockControllerTest do
       assert url.("a ref&more") == origin <> path <> "?ref=a+ref%26more", entry
     end
 
+    # A confirmation's one step names itself by the fixture's query.
+    %{"query" => one, "value" => value} = shell["confirm"]["one_step"]
+
+    assert PrismWeb.DeviceUnlockController.confirm_url("cnr_a", one_step: true) ==
+             origin <> shell["confirm"]["path"] <> "?ref=cnr_a&#{one}=#{value}"
+
     assert shell["session_provider"] == "unlock"
 
     assert PrismWeb.DeviceUnlockController.shell?(

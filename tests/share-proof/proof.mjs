@@ -697,9 +697,10 @@ async function proveOwn(page) {
 }
 
 // Proven here, its tab closing itself as the system layer's confirmation
-// promises.
-const provenHere = (confirmation) =>
-  confirmation.confirmed && confirmation.by === "closed" && confirmation.what === "Confirm a change to your CYFR";
+// promises, the sign page naming the change it signs (`named`), as the
+// record it carries and checks against its digest names it.
+const provenHere = (confirmation, named) =>
+  confirmation.confirmed && confirmation.by === "closed" && confirmation.what === named;
 
 // A key made on the Vault page: its name, kind, label and destination and
 // its one field typed in the create form, which the browser keeps and
@@ -1038,17 +1039,21 @@ async function main() {
       state: made.compared,
     };
     if (!row("share_key",
-      passkey.ok && [madeAi, madeMail, sharedAi, sharedMail].every((m) => provenHere(m.confirmation)) &&
+      passkey.ok && provenHere(madeAi.confirmation, "Add the credential Company AI") &&
+        provenHere(madeMail.confirmation, "Add the credential Company Mail") &&
+        provenHere(sharedAi.confirmation, "Share Company AI") && provenHere(sharedMail.confirmation, "Share Company Mail") &&
         madeAi.created && madeMail.created && !madeAi.disclosed && !madeMail.disclosed &&
         !madeAi.key_on_page && !madeMail.key_on_page && Object.keys(shownIds).length === 2 &&
         sheetOpened(sharedAi, AI) && sheetOpened(sharedMail, MAIL) && sharedAi.shared && sharedMail.shared &&
         !sharedAi.key_on_page && !sharedMail.key_on_page && same(madeShares, linesMade) && made.held,
-      "Company AI and Company Mail made on the Vault page, each key typed in its form and proven with the passkey, " +
+      "Company AI and Company Mail made on the Vault page, each key typed in its form and proven with the passkey at " +
+        "the sign page that names it (\"Add the credential Company AI\"), " +
         "each shared with everyone through the sheet, which warns about the provider's terms, requests as you, " +
         "your provider limits and secrets before a choice, opens with its caps empty and says what they mean, " +
         "says nothing of a share to everyone until everyone is chosen, then that it has no limit and is what each " +
         "new person's Aqua uses, and once Company AI's cap is typed only the Aqua sentence, without the no-limit " +
-        "clause, proven with the passkey, each confirmation's tab closing itself; Shared by you reads both; the " +
+        "clause, proven with the passkey at the sign page that names it (\"Share Company AI\"), each " +
+        "confirmation's tab closing itself; Shared by you reads both; the " +
         "whole state is the two entries and two shares their forms requested",
       { passkey, entries: shownIds, sheets: [sharedAi, sharedMail].map(({ shown, chosen, capped }) => ({ shown, chosen, capped })), shared_by_you: madeShares,
         state: made.compared,

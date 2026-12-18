@@ -578,9 +578,9 @@
   function readAppSignIn(params, userAgent) {
     if (params.get("app") !== "1" || !userAgent.split(" ").includes(APP)) return null;
     const attempt2 = params.get("attempt");
-    const named = params.get("known");
-    const known = named ? named.split(",") : [];
-    if (!unb64(attempt2, 32) || named === null || !known.every(isDigest)) refuse("bad_link");
+    const named2 = params.get("known");
+    const known = named2 ? named2.split(",") : [];
+    if (!unb64(attempt2, 32) || named2 === null || !known.every(isDigest)) refuse("bad_link");
     return { attempt: attempt2, known };
   }
   var listedOf = (state, kids) => kids.find((kid2) => state.keys.some((key) => key.kind === "device" && key.kid === kid2));
@@ -1439,17 +1439,21 @@
   var MAX_FRAGMENT_BYTES = 32768;
   var REQUIRED = ["protocol", "purpose", "audience", "challenge", "expires_at", "return"];
   var BY_PURPOSE = { sign_in: [], confirm: ["subject"], registry: ["registry_request"] };
+  var OPTIONAL = { sign_in: [], confirm: ["record", "title"], registry: [] };
+  var MAX_TITLE_BYTES = 255;
   function readRequest(map) {
     if (!isObject(map)) refuse("invalid_field", { field: "request" });
     protocol(map, PROTOCOL4);
     if (!Object.hasOwn(map, "purpose")) refuse("missing_field", { field: "purpose" });
     if (!Object.hasOwn(BY_PURPOSE, map.purpose)) refuse("invalid_field", { field: "purpose" });
-    fields(map, [...REQUIRED, ...BY_PURPOSE[map.purpose]]);
+    fields(map, [...REQUIRED, ...BY_PURPOSE[map.purpose]], OPTIONAL[map.purpose]);
     check(map, "audience", isHome);
     binary(map, "challenge", CHALLENGE_BYTES);
     check(map, "expires_at", isMs);
     check(map, "return", (value) => isDirectoryUrl(value) && directoryOrigin(value).origin === map.audience);
     if (Object.hasOwn(map, "subject")) check(map, "subject", isDigest);
+    if (Object.hasOwn(map, "record")) check(map, "record", isObject);
+    if (Object.hasOwn(map, "title")) check(map, "title", isTitle);
     if (Object.hasOwn(map, "registry_request")) {
       try {
         readToSign(map.registry_request);
@@ -1459,6 +1463,16 @@
       }
     }
     return map;
+  }
+  function isTitle(value) {
+    return typeof value === "string" && value !== "" && utf8(value).length <= MAX_TITLE_BYTES && ![...value].some((c) => c.charCodeAt(0) < 32 || c.charCodeAt(0) === 127);
+  }
+  async function named(request) {
+    if (request.purpose !== "confirm" || !Object.hasOwn(request, "record")) return null;
+    if (await digestOf(utf8(jcs(request.record))) !== request.subject) refuse("invalid_field", { field: "record" });
+    if (!Object.hasOwn(request, "title")) return null;
+    const resource = request.record.preview?.resource;
+    return typeof resource === "string" && resource !== "" ? `${request.title} ${resource}` : request.title;
   }
   function digest(request, signer) {
     if (request.purpose === "registry") return sha256(utf8(jcs({ ...request.registry_request, signer })));
@@ -1511,8 +1525,8 @@
     const { operation, body, registry: registry2 } = request.registry_request;
     return OPERATIONS[operation](body, registry2);
   }
-  function showAsked(doc, id, request) {
-    $(doc, id).textContent = describe(request);
+  function showAsked(doc, id, request, name = null) {
+    $(doc, id).textContent = name ?? describe(request);
     $(doc, `${id}-by`).textContent = `Asked by ${cyfrAt(request.audience)}, where your answer goes. Close this page if you did not expect that.`;
   }
   function current(request, now) {
@@ -1530,6 +1544,7 @@
   }
   async function sign(request, env2, made = null) {
     if (request.purpose !== "registry") {
+      await named(request);
       const allow = made ? [fromB64url(made.key.credential_id)] : void 0;
       const assertion2 = await env2.passkeys.assert({ challenge: await digest(request), allow });
       const identifier3 = made?.identifier ?? assertion2.identifier;
@@ -1568,6 +1583,15 @@
       return;
     }
     showAsked(doc, "what", request);
+    named(request).then(
+      (name) => {
+        if (name) showAsked(doc, "what", request, name);
+      },
+      (error) => {
+        tell(doc, "refused-text", error);
+        only(doc, "refused");
+      }
+    );
     $(doc, "recover-link").setAttribute("href", `recover#request=${env2.location.hash.slice(1)}`);
     $(doc, "offer-start").addEventListener("click", () => only(doc, "offer"));
     $(doc, "offer-back").addEventListener("click", () => only(doc, "ask"));

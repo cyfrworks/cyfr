@@ -161,6 +161,40 @@ export function contentOpen(address, state, by = "") {
   return "deny"
 }
 
+/**
+ * A confirmation's one step (tests/fixtures/device_unlock.json,
+ * exchange.shell.confirm.one_step): the address Prism opens names it by
+ * this query, and the shell's page, once its CYFR's record said the step is
+ * one, keeps this title, which its system prompt alone shows the person.
+ */
+export const ONE_STEP = {query: "one", value: "1", title: "CYFR one step"}
+
+/**
+ * Whether a confirmation window opened for `address` shows as it is made:
+ * every one but a one step's, which shows only once its page is no one
+ * step's (`oneStepPage`): the shell found the record is not one, cannot
+ * read it, or the prompt did not confirm it.
+ */
+export function confirmationShown(address) {
+  const u = parse(address)
+  return !(u && u.origin === LOOPBACK && u.pathname === "/confirm" && u.searchParams.get(ONE_STEP.query) === ONE_STEP.value)
+}
+
+/** Whether a confirmation window's page, titled `title`, is a one step's. */
+export const oneStepPage = (title) => title === ONE_STEP.title
+
+/**
+ * The ordinary confirmation page for a one step's address: the same
+ * record, its change shown, with one Confirm. A hidden one step whose page
+ * did not load is shown as this, so a person is never left with nothing.
+ */
+export function ordinaryConfirmation(address) {
+  const u = parse(address)
+  if (!u || u.origin !== LOOPBACK || u.pathname !== "/confirm") return null
+  u.searchParams.delete(ONE_STEP.query)
+  return u.toString()
+}
+
 // Whether the document at `by` is one of the device's pages cyfr serves
 // beside the chooser's, the rail's and Update CYFR's.
 const devicePage = (by) => {
