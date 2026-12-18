@@ -734,7 +734,7 @@ defmodule PrismWeb.SettingsLiveTest do
 
     assert has_element?(
              view,
-             ~s(#request-stats [data-test="activities-link"][href$="/activities"]),
+             ~s(#request-stats [data-test="activities-link"][href$="/activities?time=1h"]),
              "Activities"
            )
 

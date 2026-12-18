@@ -13,8 +13,11 @@ defmodule Cyfr.Bus.Execution do
   `origin` is who started a root
   (`Prima.Origin`), nil for a child and for a visit's root, `visitor_id` the person a visit's
   root runs for, on its start alone and nil for a run that is no visit,
-  and `retryable` whether `execution.retry` runs it again
-  (`Opus.Record.retriable/1`). The payload rides the owner's athanor's
+  `retryable` whether `execution.retry` runs it again
+  (`Opus.Record.retriable/1`), and `answered` the case a completed run's
+  answer held, `"ok"` or `"err"` when the reagent answered its `result`'s
+  error case (`Opus.Record.answered/1`), nil for a run that has not
+  completed. The payload rides the owner's athanor's
   topic alone, and a stream's projection names the fields it hands on.
 
   `instance` is the opening of the CYFR the message is about; `Cyfr.Bus`
@@ -36,7 +39,8 @@ defmodule Cyfr.Bus.Execution do
     :error,
     :origin,
     :visitor_id,
-    :retryable
+    :retryable,
+    :answered
   ]
 
   @enforce_keys [:athanor_id, :kind]
@@ -61,7 +65,8 @@ defmodule Cyfr.Bus.Execution do
           error: %{class: Prima.Refusal.class(), cause: atom()} | nil,
           origin: Prima.Origin.t() | nil,
           visitor_id: String.t() | nil,
-          retryable: boolean() | nil
+          retryable: boolean() | nil,
+          answered: String.t() | nil
         }
 
   # What each cause says of a run.

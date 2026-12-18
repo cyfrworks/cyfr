@@ -116,6 +116,10 @@ defmodule Opus.Record do
     :reference_digest,
     :input,
     :output,
+    # A listing's word that its output's envelope says the run answered
+    # its error case, `"err"`, which a listing reads in place of the
+    # output (`Arca.Execution.list/2`); nil otherwise.
+    :answered,
     :status,
     :started_at,
     :completed_at,
@@ -341,6 +345,24 @@ defmodule Opus.Record do
   @spec default_retention_class(Context.t()) :: String.t()
   def default_retention_class(%Context{} = ctx),
     do: Arca.Retention.default_class(Context.actor(ctx))
+
+  @doc """
+  Which case a completed run's answer held (`Prima.JsonForm.answer_case/1`):
+  `:err` when the reagent answered its `result`'s error case, which
+  completes the run all the same (`Opus.Close.complete/3`), and `:ok`
+  otherwise, read from the output or from the envelope its row keeps; nil
+  for a run that has not completed.
+  """
+  @spec answered(t()) :: :ok | :err | nil
+  def answered(%__MODULE__{status: :completed, answered: "err"}), do: :err
+
+  def answered(%__MODULE__{status: :completed, output: %{"envelope" => "v1"} = envelope}),
+    do: if(envelope["case"] == "err", do: :err, else: :ok)
+
+  def answered(%__MODULE__{status: :completed, output: output}),
+    do: Prima.JsonForm.answer_case(output)
+
+  def answered(%__MODULE__{}), do: nil
 
   @doc "Mark execution as completed with output."
   @spec complete(t(), map()) :: t()
@@ -1206,6 +1228,7 @@ defmodule Opus.Record do
   defp record_of(result, status, json, caller) do
     %__MODULE__{
       id: result.id,
+      answered: result[:answered],
       request_id: result.request_id,
       admitted:
         admitted(
@@ -1327,20 +1350,26 @@ defmodule Opus.Record do
     }
   end
 
-  # The row keeps an envelope of every output — its digest and its size,
-  # nothing read of the result itself (a reagent's result is its own) —
-  # and the payload store keeps the bytes, under the execution's retention
-  # class, for as long as retention does.
+  # The row keeps an envelope of every output — its digest, its size and,
+  # for a result's error case, that case (`answered/1`), nothing else read
+  # of the result itself (a reagent's result is its own) — and the payload
+  # store keeps the bytes, under the execution's retention class, for as
+  # long as retention does.
   defp persisted_output(%__MODULE__{output: nil}), do: nil
 
   defp persisted_output(%__MODULE__{output: output}) do
     encoded = encode_json(output)
 
-    %{
+    envelope = %{
       "envelope" => "v1",
       "output_hash" => Prima.Digest.sha256(encoded),
       "bytes" => byte_size(encoded)
     }
+
+    case Prima.JsonForm.answer_case(output) do
+      :err -> Map.put(envelope, "case", "err")
+      :ok -> envelope
+    end
   end
 
   # A read joins the retained bytes back onto the envelope the row keeps;
@@ -1392,9 +1421,11 @@ defmodule Opus.Record do
   @row_only_fields [:event_seq]
 
   defp execution_to_map(record) when is_map(record) do
-    Map.new(Arca.Execution.fields() -- @row_only_fields, fn field ->
-      {field, Map.get(record, field)}
-    end)
+    Arca.Execution.fields()
+    |> Kernel.--(@row_only_fields)
+    |> Map.new(fn field -> {field, Map.get(record, field)} end)
+    # A listing's word for the answer's case (`Arca.Execution.list/2`).
+    |> Map.put(:answered, Map.get(record, :answered))
   end
 
   # A stored error class read as its atom, from the closed set made at
