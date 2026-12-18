@@ -176,5 +176,10 @@ defmodule PrismWeb.SettingsStandingTest do
     row = ~s([data-test="session"][data-id="#{answer.session_id}"])
     assert has_element?(view, row, "this browser")
     refute has_element?(view, row <> " button", "Sign out")
+
+    # Account, on the same screen, offers no Sign out of the page's own.
+    {account_page, _} = mount_athanor(conn, "/settings/account", athanor)
+    refute has_element?(account_page, "#settings-sign-out")
+    refute has_element?(account_page, "#account-sign-out")
   end
 end

@@ -583,8 +583,11 @@ defmodule PrismWeb.SettingsLiveTest do
       assert asked?(view, revoke_ask("uj-oren"))
       answer_ask(view)
 
-      # The act runs once the page has the answer; its row then says so.
+      # The act runs once the page has the answer; its row then says so,
+      # marked where it stands, and no notice says it again.
       assert has_element?(view, ~s(#invite-cyfr tr), ~r/uj-oren\s*Crew thread\s*\S.*cancelled/)
+      assert has_element?(view, ~s(#invite-cyfr [data-test="invitation-name"].made), "uj-oren")
+      refute has_element?(view, "#flash-info")
       assert %DateTime{} = Arca.Repo.get!(Arca.Schemas.Invitation, invitation.id).revoked_at
     end
   end
@@ -739,8 +742,10 @@ defmodule PrismWeb.SettingsLiveTest do
     # Every session's, the CYFR app's among them: no browser is named.
     {account, _html} = mount_athanor(conn, "/settings/account")
 
-    assert account |> element(~s([data-test="auth-method"])) |> render() |> words() ==
-             "your account"
+    # The account's own sign-in is the plain case: the page says nothing
+    # of how the person signed in.
+    refute has_element?(account, ~s([data-test="auth-method"]))
+    refute render(account) =~ "Signed in with"
 
     # I12: no provider's name stands for how the person signed in.
     refute has_element?(account, "dt", "Provider")
@@ -2361,7 +2366,35 @@ defmodule PrismWeb.SettingsLiveTest do
       assert view |> element(~s([data-test="identity-name"])) |> render() =~
                "@" <> person.namespace
 
-      assert view |> element(~s([data-test="identity-identifier"])) |> render() =~ identifier
+      # The account's identifier and the person's id here stand under
+      # Details, each with its Copy, and nowhere else on the page.
+      details = "details#account-details"
+
+      assert view |> element(details <> ~s( [data-test="identity-identifier"])) |> render() =~
+               identifier
+
+      assert view |> element(details <> ~s( [data-test="identity-user-id"])) |> render() =~
+               person.user_id
+
+      refute has_element?(view, details <> "[open]")
+
+      for {id, what} <- [{identifier, "your account id"}, {person.user_id, "your user id"}] do
+        assert view
+               |> element(details <> ~s( button[data-copy][aria-label="Copy #{what}"]))
+               |> render() =~ id
+      end
+
+      outside =
+        view
+        |> render()
+        |> LazyHTML.from_fragment()
+        |> LazyHTML.query("#settings-body")
+        |> LazyHTML.to_html()
+        |> String.replace(~r{<details id="account-details".*?</details>}s, "")
+
+      refute outside =~ identifier
+      refute outside =~ person.user_id
+      refute outside =~ ~r/\b(per|usr)_[0-9a-z]/
 
       PrismWeb.Vocabulary.refute_vocabulary(
         view
@@ -2369,9 +2402,61 @@ defmodule PrismWeb.SettingsLiveTest do
         |> render()
       )
     end
+
+    test "the page is one sentence, the name and the way out: no profile card, and no solid button",
+         %{conn: conn} do
+      {view, _html} = conn |> log_in_user(test_user()) |> mount_athanor("/settings/account")
+      body = view |> element("#settings-body") |> render()
+
+      assert has_element?(
+               view,
+               "#settings header [data-explain], #settings [data-explain]",
+               "Who you are on this CYFR."
+             )
+
+      refute body =~ "User Profile"
+      refute has_element?(view, "#settings-body dt", "Namespace")
+      refute has_element?(view, "#settings-body dt", "Email")
+      refute has_element?(view, ~s(#settings-body [data-test="auth-method"]))
+
+      # Sign out says what it ends, and is a quiet control: with a name
+      # recorded nothing on the page is the solid button.
+      assert has_element?(
+               view,
+               "#account-sign-out",
+               "Ends your sign-in in this browser. Signing in again with your @name brings everything back."
+             )
+
+      # The browser's own POST, with its token, by the shared button.
+      sign_out =
+        ~s(#account-sign-out form#settings-sign-out[method="post"][action="/auth/logout"])
+
+      assert has_element?(view, sign_out <> ~s( button.btn[type="submit"]), "Sign out")
+      assert has_element?(view, sign_out <> ~s( input[type="hidden"][name="_csrf_token"]))
+
+      refute body =~ "bg-accent-primary"
+    end
   end
 
   describe "finishing your name" do
+    # The shell's rule for a page's fields: a label and a refusal are tied
+    # to their field by `form_field`, never written raw beside a control.
+    test "the page and its name form write no label or refusal by hand" do
+      for file <- ~w(live/settings_live/account_live.ex components/identity_card.ex) do
+        source = File.read!(Path.expand("../../../lib/prism_web/" <> file, __DIR__))
+        refute source =~ "<label", file
+        refute source =~ ~s(role="alert"), file
+      end
+
+      card =
+        File.read!(Path.expand("../../../lib/prism_web/components/identity_card.ex", __DIR__))
+
+      assert card =~
+               ~s(<.form_field label="Your @name" for="identity-name-input" refusal={@error}>)
+
+      assert card =~ ~s(phx-change="identity_name_changed")
+    end
+
     test "a person with no name here types theirs, and it is recorded once cyfr.run says it is theirs",
          %{conn: conn} do
       person = test_user()
@@ -2389,6 +2474,17 @@ defmodule PrismWeb.SettingsLiveTest do
       refute has_element?(view, ~s([data-test="identity-name"]))
       card = view |> element(~s([data-test="identity"])) |> render()
       assert card =~ "Finish getting your @name"
+
+      # The form's is the one solid button of the page.
+      assert [solid] =
+               view
+               |> element("#settings-body")
+               |> render()
+               |> LazyHTML.from_fragment()
+               |> LazyHTML.query(".bg-accent-primary")
+               |> Enum.to_list()
+
+      assert solid |> LazyHTML.text() |> String.trim() == "Finish getting your @name"
       PrismWeb.Vocabulary.refute_vocabulary(card)
 
       for {typed, sentence} <- [
@@ -2399,8 +2495,22 @@ defmodule PrismWeb.SettingsLiveTest do
         |> element(~s([data-test="identity-name-form"]))
         |> render_submit(%{"name" => typed})
 
-        error = view |> element(~s([data-test="identity-name-error"])) |> render()
+        # The refusal stands under the field it is about, tied to it, and
+        # goes as the field changes.
+        refusal = ~s([data-test="identity-name-form"] #identity-name-input-refusal[role="alert"])
+        error = view |> element(refusal) |> render()
         assert error =~ sentence
+
+        assert has_element?(
+                 view,
+                 ~s([data-test="identity-name-form"] label[for="identity-name-input"])
+               )
+
+        view
+        |> element(~s([data-test="identity-name-form"]))
+        |> render_change(%{"name" => typed <> "x"})
+
+        refute has_element?(view, refusal)
         PrismWeb.Vocabulary.refute_vocabulary(error)
       end
 
