@@ -31,8 +31,14 @@ defmodule PrismWeb.McpServersLive do
   and an Edit opened at another epoch is closed, saying the row changed.
   An answer read before what is shown is not applied.
 
-  A row added or saved whose connect is refused, and a Test whose connect
-  is refused, say why in the flash.
+  Each act on a row answers in that row, under it, until the next press:
+  a refusal as one, what was done as a plain line (`row_answer/1`). A row
+  added or saved is marked where it stands and says there how it connected,
+  why a connect was refused, what the save opened and the owner's
+  warnings; a Test whose connect is refused says why there. A notice is
+  raised only where no row is left to answer in: a server removed, or an
+  answer for a row no longer listed. An open form has one Cancel beside
+  its solid button, and the header shows no button while Add is open.
 
   Each change calls off the page's process and runs to its end if the
   person leaves (`PrismWeb.Ops.run_to_end/2`); the page says what it is
@@ -82,6 +88,11 @@ defmodule PrismWeb.McpServersLive do
      # The connection an open Edit replaces: %{name, epoch, config}, its
      # config as `connections.get` answered it.
      |> assign(:editing, nil)
+     # What the last press answered in a row: `%{at: name, kind: :refused |
+     # :said, lines: [words]}`, drawn under that row; and the row just
+     # added or saved, marked where it stands. Both go at the next press.
+     |> assign(:answer, nil)
+     |> assign(:made, nil)
      # What the page is doing until a call's answer comes; nil when idle.
      |> assign(:working, nil)}
   end
@@ -108,6 +119,7 @@ defmodule PrismWeb.McpServersLive do
   def handle_event("toggle_add", _params, socket) do
     {:noreply,
      socket
+     |> pressed()
      |> assign(:show_add, !socket.assigns.show_add)
      |> assign(:form_error, nil)
      |> assign(:missing, [])
@@ -116,6 +128,7 @@ defmodule PrismWeb.McpServersLive do
 
   # A URL makes a connection; anything else a program whose talk is mcp.
   def handle_event("add", params, socket) do
+    socket = pressed(socket)
     name = trimmed(params, "name")
     target = trimmed(params, "target")
 
@@ -137,6 +150,8 @@ defmodule PrismWeb.McpServersLive do
   end
 
   def handle_event("toggle_expand", %{"name" => name}, socket) do
+    socket = pressed(socket)
+
     if socket.assigns.expanded_name == name,
       do: {:noreply, assign(socket, expanded_name: nil, detail: nil, editing: nil)},
       else: {:noreply, expand(socket, name)}
@@ -144,6 +159,8 @@ defmodule PrismWeb.McpServersLive do
 
   # A connection's whole definition: its address and its headers.
   def handle_event("edit", %{"name" => name}, socket) do
+    socket = pressed(socket)
+
     case socket.assigns.detail do
       %{name: ^name, epoch: epoch} = detail ->
         config = Map.put(config(detail), "url", detail[:url] || config(detail)["url"])
@@ -164,8 +181,13 @@ defmodule PrismWeb.McpServersLive do
          )}
 
       _not_read ->
-        {:noreply, put_flash(socket, :error, "Open the row first, then edit it.")}
+        {:noreply, row_refused(socket, name, "Open the row first, then edit it.")}
     end
+  end
+
+  # An Edit's own Cancel: its form closes, nothing sent.
+  def handle_event("cancel_edit", _params, socket) do
+    {:noreply, socket |> pressed() |> assign(editing: nil, form_error: nil, prefill: %{})}
   end
 
   # Every member the form does not show is kept as it was read, and so is
@@ -173,6 +195,7 @@ defmodule PrismWeb.McpServersLive do
   # stored value. Its tools are sent as a patch (`patch/3`): left as read,
   # left out; cleared, null, every tool.
   def handle_event("save_connection", %{"url" => url, "headers" => text} = params, socket) do
+    socket = pressed(socket)
     %{name: name, epoch: epoch, config: read} = editing = socket.assigns.editing
 
     with {:ok, headers} <- parse_headers(text),
@@ -188,7 +211,7 @@ defmodule PrismWeb.McpServersLive do
         {:noreply,
          socket
          |> assign(:editing, nil)
-         |> put_flash(:info, "Nothing changed in '#{name}'.")}
+         |> row_said(name, ["Nothing changed in '#{name}'."])}
       else
         args = %{
           "name" => name,
@@ -213,7 +236,9 @@ defmodule PrismWeb.McpServersLive do
         else: {"enable", "Enabling #{name}…"}
 
     {:noreply,
-     call(socket, working, {:toggle, name}, Prima.OperationName.name("connections", action), %{
+     socket
+     |> pressed()
+     |> call(working, {:toggle, name}, Prima.OperationName.name("connections", action), %{
        "name" => name
      })}
   end
@@ -221,12 +246,16 @@ defmodule PrismWeb.McpServersLive do
   def handle_event("test", %{"name" => name}, socket),
     do:
       {:noreply,
-       call(socket, "Testing #{name}…", {:test, name}, "connections.test", %{"name" => name})}
+       socket
+       |> pressed()
+       |> call("Testing #{name}…", {:test, name}, "connections.test", %{"name" => name})}
 
   def handle_event("refresh", %{"name" => name}, socket),
     do:
       {:noreply,
-       call(socket, "Refreshing #{name}…", {:refresh, name}, "connections.refresh", %{
+       socket
+       |> pressed()
+       |> call("Refreshing #{name}…", {:refresh, name}, "connections.refresh", %{
          "name" => name
        })}
 
@@ -238,7 +267,7 @@ defmodule PrismWeb.McpServersLive do
     %{title: title, sentence: sentence} = Sanctum.Catalog.words("connections.delete")
 
     {:noreply,
-     SystemLayer.ask(socket, %{
+     SystemLayer.ask(pressed(socket), %{
        title: "#{title} #{name}?",
        sentence: sentence,
        label: "Remove",
@@ -368,8 +397,7 @@ defmodule PrismWeb.McpServersLive do
     socket
     |> assign(:show_add, false)
     |> add_cleared()
-    |> done_flash(name, "added", result)
-    |> warnings_flash(result)
+    |> done(name, "added", result)
   end
 
   defp answered(socket, {:create, _name}, {:error, reason}),
@@ -378,8 +406,7 @@ defmodule PrismWeb.McpServersLive do
   defp answered(socket, {:update, name}, {:ok, result}) do
     socket
     |> assign(editing: nil, form_error: nil, prefill: %{})
-    |> done_flash(name, "saved", result)
-    |> warnings_flash(result)
+    |> done(name, "saved", result)
   end
 
   defp answered(socket, {:update, _name}, {:error, reason}),
@@ -391,41 +418,69 @@ defmodule PrismWeb.McpServersLive do
     |> put_flash(:info, "'#{name}' removed.")
   end
 
-  defp answered(socket, {:delete, _name}, {:error, reason}),
-    do: put_flash(socket, :error, "Failed to remove: #{error_message(reason)}")
+  defp answered(socket, {:delete, name}, {:error, reason}),
+    do: row_refused(socket, name, "Failed to remove: #{error_message(reason)}")
 
   defp answered(socket, {:toggle, _name}, {:ok, _}), do: socket
 
-  defp answered(socket, {:toggle, _name}, {:error, reason}),
-    do: put_flash(socket, :error, "Failed: #{error_message(reason)}")
+  defp answered(socket, {:toggle, name}, {:error, reason}),
+    do: row_refused(socket, name, "Failed: #{error_message(reason)}")
 
   defp answered(socket, {:test, name}, {:ok, result}),
-    do: put_flash(socket, :info, "Test #{name}: #{result[:status] || "unknown"}")
+    do: row_said(socket, name, ["Test #{name}: #{result[:status] || "unknown"}"])
 
   # A failed probe is the owner's refusal, in its own words.
   defp answered(socket, {:test, name}, {:error, reason}),
-    do: put_flash(socket, :error, "Test #{name}: #{error_message(reason)}")
+    do: row_refused(socket, name, "Test #{name}: #{error_message(reason)}")
 
   defp answered(socket, {:refresh, name}, {:ok, _}),
-    do: put_flash(socket, :info, "Refreshed #{name}.")
+    do: row_said(socket, name, ["Refreshed #{name}."])
 
-  defp answered(socket, {:refresh, _name}, {:error, reason}),
-    do: put_flash(socket, :error, "Refresh failed: #{error_message(reason)}")
+  defp answered(socket, {:refresh, name}, {:error, reason}),
+    do: row_refused(socket, name, "Refresh failed: #{error_message(reason)}")
 
   defp add_cleared(%{assigns: %{editing: %{}}} = socket), do: socket
   defp add_cleared(socket), do: assign(socket, form_error: nil, prefill: %{})
 
-  # A row saved whose connect was refused says why.
-  defp done_flash(socket, name, done, %{error: sentence} = result) when is_binary(sentence),
-    do: put_flash(socket, :error, with_widened("'#{name}' #{done} — #{sentence}", result))
+  # A row added or saved is marked where it stands, and what its answer
+  # says beyond that is said in the row: a connect refused, why; what the
+  # save opened that the row held closed; the owner's warnings. A row
+  # that connected with nothing more to say is marked and no more.
+  defp done(socket, name, done, result) do
+    warnings = if match?([_ | _], result[:warnings]), do: result.warnings, else: []
+    socket = assign(socket, :made, name)
 
-  defp done_flash(socket, name, done, result),
-    do:
-      put_flash(
-        socket,
-        :info,
-        with_widened("'#{name}' #{done} (#{result[:status] || "saved"}).", result)
-      )
+    case result do
+      %{error: sentence} when is_binary(sentence) ->
+        row_answer(
+          socket,
+          name,
+          :refused,
+          [with_widened("'#{name}' #{done} — #{sentence}", result) | warnings]
+        )
+
+      _connected ->
+        line = with_widened("'#{name}' #{done} (#{result[:status] || "saved"}).", result)
+        row_answer(socket, name, :said, [line | warnings])
+    end
+  end
+
+  # A new press: what the last one answered in a row is no longer news.
+  defp pressed(socket), do: assign(socket, answer: nil, made: nil)
+
+  # What an act on a row answered is said in that row, where the press was
+  # made: a refusal, or what was done. Of a row no longer listed it is a
+  # notice, there being no row to say it in.
+  defp row_refused(socket, name, words), do: row_answer(socket, name, :refused, [words])
+  defp row_said(socket, name, lines), do: row_answer(socket, name, :said, lines)
+
+  defp row_answer(socket, name, kind, lines) do
+    if Enum.any?(socket.assigns.rows, &(&1[:name] == name)) do
+      assign(socket, :answer, %{at: name, kind: kind, lines: lines})
+    else
+      put_flash(socket, if(kind == :refused, do: :error, else: :info), Enum.join(lines, " "))
+    end
+  end
 
   @doc """
   A save's line with what the save opened that its row held closed, as
@@ -442,11 +497,6 @@ defmodule PrismWeb.McpServersLive do
   end
 
   def with_widened(line, _result), do: line
-
-  defp warnings_flash(socket, %{warnings: [_ | _] = warnings}),
-    do: put_flash(socket, :warning, Enum.join(warnings, " "))
-
-  defp warnings_flash(socket, _result), do: socket
 
   # ————— reading —————
 
@@ -533,7 +583,7 @@ defmodule PrismWeb.McpServersLive do
       %{editing: %{name: ^name, epoch: epoch}, working: nil} when epoch != listed_epoch ->
         socket
         |> assign(editing: nil, form_error: nil, prefill: %{})
-        |> put_flash(:info, "'#{name}' changed, so its Edit is closed.")
+        |> row_said(name, ["'#{name}' changed, so its Edit is closed."])
 
       _same_or_settling ->
         socket
@@ -732,12 +782,9 @@ defmodule PrismWeb.McpServersLive do
            holds the way to where a server is switched on. --%>
       <.page_header title="MCP servers">
         <:actions>
-          <.button
-            variant={if @show_add, do: "ghost", else: "primary"}
-            phx-click="toggle_add"
-            data-test="add-mcp-server"
-          >
-            {if @show_add, do: "Close", else: "Add an MCP server"}
+          <%!-- An open form has its own Cancel, beside its solid button. --%>
+          <.button :if={!@show_add} phx-click="toggle_add" data-test="add-mcp-server">
+            Add an MCP server
           </.button>
         </:actions>
       </.page_header>
@@ -802,7 +849,12 @@ defmodule PrismWeb.McpServersLive do
           <.field_refusal :if={@form_error && !@editing} id="mcp-add-refusal">
             {@form_error}
           </.field_refusal>
-          <.button type="submit" busy={@working != nil} busy_label={@working}>Add</.button>
+          <div class="flex flex-wrap items-center gap-2">
+            <.button type="submit" busy={@working != nil} busy_label={@working}>Add</.button>
+            <.button type="button" variant="ghost" phx-click="toggle_add" data-test="add-cancel">
+              Cancel
+            </.button>
+          </div>
         </form>
       </.card>
 
@@ -836,7 +888,10 @@ defmodule PrismWeb.McpServersLive do
             <tbody class="block divide-y divide-border-default @2xl:table-row-group">
               <%= for row <- @rows do %>
                 <tr
-                  class="grid grid-cols-[minmax(0,1fr)_auto] gap-x-3 py-2 @2xl:table-row @2xl:py-0"
+                  class={[
+                    "grid grid-cols-[minmax(0,1fr)_auto] gap-x-3 py-2 @2xl:table-row @2xl:py-0",
+                    made_class(@made == row[:name])
+                  ]}
                   data-test="mcp-row"
                   data-name={row[:name]}
                   data-kind={row[:kind]}
@@ -875,6 +930,16 @@ defmodule PrismWeb.McpServersLive do
                     </.button>
                   </td>
                 </tr>
+                <%!-- What the last press on this row answered, under it. --%>
+                <tr
+                  :if={@answer && @answer.at == row[:name]}
+                  class="block @2xl:table-row"
+                  data-answer={row[:name]}
+                >
+                  <td colspan="4" class="block min-w-0 px-4 pb-3 @2xl:table-cell">
+                    <.row_answer answer={@answer} />
+                  </td>
+                </tr>
                 <tr
                   :if={@expanded_name == row[:name]}
                   class="block bg-surface-raised @2xl:table-row"
@@ -897,6 +962,33 @@ defmodule PrismWeb.McpServersLive do
           </table>
         </div>
       </.card>
+    </div>
+    """
+  end
+
+  @doc """
+  What a press on a row answered, drawn in that row: a refusal as one, what
+  was done as a plain line, each of its lines by itself, another party's
+  words in an element of their own (`said_line/1`). One answer is drawn at
+  a time. Used by this page and the Programs page.
+  """
+  attr :answer, :map, required: true
+
+  def row_answer(assigns) do
+    ~H"""
+    <div data-test="row-answer" data-kind={@answer.kind} class="space-y-1">
+      <%= for {line, at} <- Enum.with_index(@answer.lines) do %>
+        <.field_refusal :if={@answer.kind == :refused and at == 0}>
+          <.said_line id={"row-answer-#{at}"} line={line} />
+        </.field_refusal>
+        <p
+          :if={@answer.kind != :refused or at > 0}
+          role="status"
+          class="max-w-prose-line text-note text-text-secondary"
+        >
+          <.said_line id={"row-answer-#{at}"} line={line} />
+        </p>
+      <% end %>
     </div>
     """
   end
@@ -980,7 +1072,12 @@ defmodule PrismWeb.McpServersLive do
         </div>
         <.reach_fields prefill={@prefill} />
         <.field_refusal :if={@form_error} id="mcp-edit-refusal">{@form_error}</.field_refusal>
-        <.button type="submit" disabled={@working != nil}>Save</.button>
+        <div class="flex flex-wrap items-center gap-2">
+          <.button type="submit" disabled={@working != nil}>Save</.button>
+          <.button type="button" variant="ghost" phx-click="cancel_edit" data-test="edit-cancel">
+            Cancel
+          </.button>
+        </div>
       </form>
       <div
         :if={@row[:kind] == :connection}
