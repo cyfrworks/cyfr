@@ -1,0 +1,48 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 CYFR Works Inc.
+
+defmodule PrismWeb.VaultKeyTest do
+  @moduledoc "The one builder of a one-value key's `vault.create` arguments."
+  use ExUnit.Case, async: true
+
+  alias PrismWeb.VaultKey
+
+  describe "a key of one value" do
+    test "is an API key of one field, attached to requests for its hosts over https and handed to no reagent" do
+      assert VaultKey.create_args(%{name: " My xAI key ", value: "sk-1", hosts: "API.x.ai"}) == %{
+               "name" => "My xAI key",
+               "kind" => "api_key",
+               "fields" => %{"API_KEY" => "sk-1"},
+               "destination" => %{"hosts" => ["api.x.ai"], "scheme" => "https"},
+               "disclose" => false
+             }
+    end
+
+    test "takes its hosts as words or as a list, its field's name and its provider when given" do
+      args =
+        VaultKey.create_args(%{
+          name: "OpenAI",
+          value: "sk-2",
+          hosts: "api.openai.com, Files.OpenAI.com",
+          field: "OPENAI_API_KEY",
+          provider_hint: " openai "
+        })
+
+      assert args["fields"] == %{"OPENAI_API_KEY" => "sk-2"}
+      assert args["destination"]["hosts"] == ["api.openai.com", "files.openai.com"]
+      assert args["provider_hint"] == "openai"
+
+      listed = VaultKey.create_args(%{name: "n", value: "v", hosts: ["A.example"], field: " "})
+      assert listed["destination"]["hosts"] == ["a.example"]
+      assert listed["fields"] == %{VaultKey.default_field() => "v"}
+      refute Map.has_key?(listed, "provider_hint")
+    end
+
+    test "keeps the value as given and checks nothing: the vault refuses" do
+      args = VaultKey.create_args(%{name: "", value: " spaced ", hosts: ""})
+      assert args["name"] == ""
+      assert args["fields"] == %{"API_KEY" => " spaced "}
+      assert args["destination"]["hosts"] == []
+    end
+  end
+end
