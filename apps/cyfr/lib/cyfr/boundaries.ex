@@ -1947,7 +1947,7 @@ defmodule Cyfr.Boundaries do
       system_context: 1
     ],
     "Sanctum.Annotations" => [kind: 2, recovery: 2],
-    "Sanctum.ApiKey" => [admit_tool: 2, permissions: 0, presets: 0],
+    "Sanctum.ApiKey" => [admit_tool: 2, lets: 0, permissions: 0, presets: 0],
     "Sanctum.Attach" => [attach: 5, check: 4],
     "Sanctum.Authority" => [
       charge_identity: 2,
