@@ -4423,7 +4423,12 @@ async function stepPageReload(page, name) {
     lib.waitFor(async () => (path() === want ? true : null), { timeoutMs: 15_000, stepMs: 50, what }).then(() => true, () => false);
   const daily = pathOf(SHELL_URL);
   const thread = `${daily}/workspace/${threads.get("markets")}`;
-  const settings = `${daily}/settings`;
+  // Settings' own address shows the list alone where the window is too
+  // narrow for a page beside it (under 48rem, `assets/css/app.css`); where
+  // both fit, the press arrives at the first page, Aqua's, in that
+  // address's place, so what a person reloads is the page they see.
+  const beside = await page.evaluate(() => window.innerWidth >= 768);
+  const settings = beside ? `${daily}/aqua` : `${daily}/settings`;
 
   await showCanvas(page, "markets");
   const atThread = await atPath(thread, "the address of markets");
@@ -4459,7 +4464,7 @@ async function stepPageReload(page, name) {
   note("page_reload", name, atThread && opened && reloadedAt === settings && under && keptFocus && closedAt && after && overlay === false && windowKept,
     {
       before: { thread: "markets", at_its_address: atThread, settings_opened: opened },
-      reloaded: { at_settings: reloadedAt === settings, canvas_under: underName },
+      reloaded: { at_settings: reloadedAt === settings, page_beside_list: beside, canvas_under: underName },
       keyboard: { tab_stays_in_settings: keptFocus },
       closed: { by: "Escape", window: { before: windowUnder, after: windowAfter }, at_markets_address: closedAt, address_is: closedAt ? "markets" : path() === daily ? "the daily thread's" : "another", shows: after ? "markets" : await shownName(), page_gone: overlay === false },
     });

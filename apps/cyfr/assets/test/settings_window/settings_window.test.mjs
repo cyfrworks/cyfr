@@ -161,7 +161,7 @@ test("a focus on what waits in the dock stays there, while one elsewhere outside
 // is drawn.
 function listed({at = "list", wide = true} = {}) {
   const clicks = []
-  const link = {href: "/a/home/aqua", click: () => clicks.push(link.href)}
+  const link = {href: "/a/home/aqua"}
   const el = {
     id: "settings-overlay",
     querySelector: (selector) => {
@@ -177,16 +177,17 @@ function listed({at = "list", wide = true} = {}) {
   globalThis.window = new EventTarget()
   globalThis.document = doc
   globalThis.getComputedStyle = (page) => ({display: page.wide ? "flex" : "none"})
-  const hook = Object.assign(Object.create(SettingsWindow), {el})
+  const js = () => ({navigate: (href, opts) => clicks.push([href, opts])})
+  const hook = Object.assign(Object.create(SettingsWindow), {el, js})
   hook.mounted()
   return {hook, clicks}
 }
 
-test("at Settings' own address a wide window opens the first page of the list, once", () => {
+test("at Settings' own address a wide window opens the first page of the list, once, in that address's place in the history", () => {
   const {hook, clicks} = listed()
-  assert.deepEqual(clicks, ["/a/home/aqua"])
+  assert.deepEqual(clicks, [["/a/home/aqua", {replace: true}]])
   hook.updated()
-  assert.deepEqual(clicks, ["/a/home/aqua"], "the same page is not opened again while the move is on its way")
+  assert.equal(clicks.length, 1, "the same page is not opened again while the move is on its way")
   hook.destroyed()
   delete globalThis.getComputedStyle
 })
