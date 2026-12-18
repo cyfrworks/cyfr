@@ -232,7 +232,7 @@ defmodule Sanctum.Providers.Invitation do
   defp put_some(answer, _key, nil), do: answer
   defp put_some(answer, key, value), do: Map.put(answer, key, value)
 
-  defp invitation_named(%{name: name}) when is_binary(name), do: "The invitation for #{name}"
+  defp invitation_named(%{name: name}) when is_binary(name), do: "The invitation for @#{name}"
   defp invitation_named(_unnamed), do: "The invitation"
 
   defp render(invitation) do

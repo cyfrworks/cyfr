@@ -309,7 +309,8 @@ defmodule Sanctum.Tenancy.Users do
   Answers the person as the denial left them, with `ended`, how many of
   their live sessions and API keys this call ended: none for a person an
   earlier denial already took them from, and none for a session that had
-  already expired.
+  already expired; and with `invitations`, how many open invitations the
+  denial withdrew: those they made and those open for their @name.
   """
   @spec deny(Prima.Instance.t(), user()) :: {:ok, user()} | {:error, term()}
   def deny(instance, %{id: user_id} = user) do
@@ -332,7 +333,11 @@ defmodule Sanctum.Tenancy.Users do
       })
 
       ended = change.live_sessions_ended + length(change.revoked_api_key_ids)
-      {:ok, Map.put(standing(user, change.user), :ended, ended)}
+
+      {:ok,
+       user
+       |> standing(change.user)
+       |> Map.merge(%{ended: ended, invitations: length(change.revoked_invitation_ids)})}
     end
   end
 

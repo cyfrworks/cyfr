@@ -276,10 +276,16 @@ defmodule Sanctum.Door.Store do
     end
   end
 
-  # Whether a person holds the identifier an allow names: one waiting has
-  # not come in.
+  # Whether the person holding the identifier an allow names is in: one
+  # waiting has not come in, and one blocked or removed meanwhile is out.
   defp here?(instance, %{kind: "identifier", value: identifier}) do
-    match?({:ok, _person}, Arca.PersonIdentities.lookup_identifier(actor(instance), identifier))
+    with {:ok, %{user_id: user_id}} <-
+           Arca.PersonIdentities.lookup_identifier(actor(instance), identifier),
+         {:ok, admitted?} <- Doors.admits(actor(instance), user_id) do
+      admitted?
+    else
+      _none -> false
+    end
   end
 
   defp here?(_instance, _entry), do: false

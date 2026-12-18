@@ -36,6 +36,8 @@ defmodule Sanctum.Providers.DoorAdminTest do
       end
 
     {:ok, _} = Tenancy.Users.set_namespace(instance(), mira, "mira-#{n}")
+    # Mira is in this CYFR, as a person the People page offers the mark.
+    Sanctum.Test.People.admit!(mira.id)
     {:ok, _} = Sanctum.TestContext.ensure_platform(ops.id)
     admin = Sanctum.TestContext.session!(ops.id) |> Map.put(:platform_admin, true)
     %{ops: ops, mira: mira, admin: admin, n: n}
@@ -130,6 +132,25 @@ defmodule Sanctum.Providers.DoorAdminTest do
     refute Map.has_key?(shown, :name)
   end
 
+  # A mark asked about someone here, who was removed before the yes, would
+  # let them back: it is refused in words, and nothing is written.
+  test "the mark is refused for someone no longer in, and lets nobody back",
+       %{admin: admin, mira: mira, n: n} do
+    {:ok, identifier} = Users.identifier(instance(), mira.id)
+    {:ok, entries} = Sanctum.Door.Store.list(instance())
+    allow = Enum.find(entries, &(&1.value == identifier and &1.effect == "allow"))
+    {:ok, _} = Sanctum.Door.Store.remove(instance(), allow.id, "allow")
+
+    assert {:error, {:conflict, sentence}} =
+             Sanctum.TestContext.confirming(admin, &door(&1, "mark_admin", "@mira-#{n}"))
+
+    assert sentence ==
+             "@mira-#{n} is not in this CYFR now, so they were not made an administrator"
+
+    refute Tenancy.platform_admin?(instance(), mira.id)
+    assert {:ok, false} = Sanctum.Door.Store.allowed(instance(), "identifier", identifier)
+  end
+
   test "under its confirmation another person is marked by their name here and allowed, and the mark comes off again",
        %{admin: admin, ops: ops, mira: mira, n: n} do
     {:ok, identifier} = Users.identifier(instance(), mira.id)
@@ -220,9 +241,10 @@ defmodule Sanctum.Providers.DoorAdminTest do
   test "a deny of the person by their id refuses their marking", %{admin: admin, mira: mira} do
     {:ok, _} = Sanctum.Door.Store.deny(instance(), "person", mira.id, admin.user_id)
 
-    assert {:error,
-            {:invalid_argument, "A deny names that person's account; remove the deny first"}} =
+    assert {:error, {:conflict, "@" <> _ = blocked}} =
              Sanctum.TestContext.confirming(admin, &door(&1, "mark_admin", mira.id))
+
+    assert blocked =~ ~r/^@mira-\d+ is blocked, so they were not made an administrator$/
 
     refute Tenancy.platform_admin?(instance(), mira.id)
   end
@@ -234,14 +256,17 @@ defmodule Sanctum.Providers.DoorAdminTest do
     {:ok, identifier} = Users.identifier(instance(), mira.id)
     {:ok, _} = Sanctum.Door.Store.deny(instance(), "identifier", identifier, admin.user_id)
 
-    assert {:error,
-            {:invalid_argument, "A deny names that person's account; remove the deny first"}} =
+    assert {:error, {:conflict, "@" <> _ = blocked}} =
              Sanctum.TestContext.confirming(admin, &door(&1, "mark_admin", mira.id))
+
+    assert blocked =~ ~r/^@mira-\d+ is blocked, so they were not made an administrator$/
 
     {:ok, _} = Users.deny(instance(), mira)
 
-    assert {:error, {:invalid_argument, "That person is denied here; allow them first"}} =
+    assert {:error, {:conflict, blocked}} =
              Sanctum.TestContext.confirming(admin, &door(&1, "mark_admin", mira.id))
+
+    assert blocked =~ "is blocked, so they were not made an administrator"
 
     refute Tenancy.platform_admin?(instance(), mira.id)
 

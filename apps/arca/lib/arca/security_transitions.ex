@@ -11,8 +11,8 @@ defmodule Arca.SecurityTransitions do
   A transition changes a standing and retires what that standing issued:
   a denial marks the person denied, archives their own athanor, removes their seats in
   shared threads, closes every pair
-  they sit in, which opens again with its lines when either of its two
-  asks for it once both are admitted (`Arca.SharedThreads.pair/3`), and
+  they sit in, which opens again with its lines once both are in, as the
+  person signs in again (`Arca.SharedThreads.pair/3`), and
   every shared thread they leave empty, revoking every frame
   bound to a thread it closes and every visit through a share to it, the
   surviving members' among them, whose owners it answers
@@ -25,7 +25,9 @@ defmodule Arca.SecurityTransitions do
   their athanor; it withdraws every file offer they sent or that their
   athanor holds, and declines every other offer addressed to
   them (`Arca.FileOffers`), whose snapshots are released once it commits,
-  and revokes every share of their athanor (`Arca.Shares`).
+  revokes every share of their athanor (`Arca.Shares`), and revokes every
+  open invitation they made and every one open for their @name
+  (`revoked_invitation_ids`).
   Every transition that revokes a client
   or a credential voids the pending confirmations it confirmed
   (`Arca.PendingConfirmations`), and a denial voids the
@@ -236,6 +238,7 @@ defmodule Arca.SecurityTransitions do
           required(:member_user_ids) => %{String.t() => [String.t()]},
           required(:ended_offer_ids) => [String.t()],
           required(:revoked_share_ids) => [String.t()],
+          required(:revoked_invitation_ids) => [String.t()],
           required(:left_shared_thread_ids) => [String.t()],
           required(:archived_shared_thread_ids) => [String.t()],
           required(:revoked_thread_frames) => [{String.t(), String.t()}]
@@ -378,6 +381,7 @@ defmodule Arca.SecurityTransitions do
           ended_offers = Arca.FileOffers.end_for_person!(user_id, retire)
           {left, ended} = leave_shared_threads(user_id, threads, now)
           thread_frames = Enum.flat_map(ended, &Arca.SharedThreads.closed!/1)
+          invitation_ids = revoke_invitations(user, now)
 
           with {:ok, share_ids, visits} <- revoke_shares(actor.instance, retire),
                :ok <- deny_holds(user_id, retire) do
@@ -405,6 +409,7 @@ defmodule Arca.SecurityTransitions do
                 ended_offer_ids:
                   ended_offers |> Enum.map(& &1.offer_id) |> Enum.uniq() |> Enum.sort(),
                 revoked_share_ids: share_ids,
+                revoked_invitation_ids: invitation_ids,
                 left_shared_thread_ids: left,
                 archived_shared_thread_ids: ended,
                 revoked_thread_frames: Enum.sort(thread_frames ++ visits)
@@ -415,6 +420,29 @@ defmodule Arca.SecurityTransitions do
       end
 
     committed_change(result)
+  end
+
+  # A denial's invitations: every open one the person made, and every one
+  # open for their @name, revoked in the denial's transaction. Answers
+  # their ids, sorted.
+  # arca:unscoped-ok a denial's cleanup: the invitations of the one person, by issuer and by their @name.
+  defp revoke_invitations(%User{id: user_id, namespace: namespace}, now) do
+    theirs =
+      if is_binary(namespace) and namespace != "",
+        do: dynamic([i], i.issued_by == ^user_id or i.name == ^namespace),
+        else: dynamic([i], i.issued_by == ^user_id)
+
+    {_count, ids} =
+      Arca.Repo.update_all(
+        from(i in Invitation,
+          where: is_nil(i.redeemed_at) and is_nil(i.revoked_at),
+          where: ^theirs,
+          select: i.id
+        ),
+        set: [revoked_at: now, updated_at: now]
+      )
+
+    Enum.sort(ids || [])
   end
 
   # The shared threads the person sits in, locked in id order after the
@@ -1303,6 +1331,7 @@ defmodule Arca.SecurityTransitions do
       voided_confirmation_ids: [],
       member_user_ids: %{},
       revoked_share_ids: [],
+      revoked_invitation_ids: [],
       ended_offer_ids: [],
       left_shared_thread_ids: [],
       archived_shared_thread_ids: [],

@@ -1022,6 +1022,29 @@ defmodule Sanctum.SharedThreads do
   end
 
   @doc """
+  A person in this CYFR again, signed in after a block or a removal: each
+  private chat it closed opens again (`Arca.SharedThreads.pair/3`), with
+  its lines, wherever the other of its two is in too, and both are told,
+  so it is in both lists with nothing to press. One the cap or the door
+  refuses stays closed, to be asked for; a store that does not answer
+  opens none now, and the next sign-in asks again.
+  """
+  @spec returned(Prima.Instance.t(), String.t()) :: :ok
+  def returned(instance, user_id) when is_binary(user_id) do
+    case Arca.SharedThreads.closed_partners(server(instance), user_id) do
+      {:ok, partners} ->
+        for other <- partners,
+            {:ok, {_found, thread}} <- [Arca.SharedThreads.pair(server(instance), user_id, other)],
+            do: announce(instance, :changed, thread.id)
+
+        :ok
+
+      {:error, _unanswered} ->
+        :ok
+    end
+  end
+
+  @doc """
   Tell a thread's people, once an invitation into it was used, its seat
   committed, or taken back: a chat showing the link it made reads it
   again (`PrismWeb.SharedThreadLive`).

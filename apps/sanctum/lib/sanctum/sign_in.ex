@@ -1286,7 +1286,16 @@ defmodule Sanctum.SignIn do
   # stands on no install row (`Sanctum.Newcomer.admit/4`,
   # `Sanctum.Invitations`). A door that does not admit the person reads as
   # one sentence, whose @name they are (`{:not_invited, name}`).
+  # A person signed in is in: their private chats a block or a removal
+  # closed open again for both of their people (`Sanctum.SharedThreads.returned/2`).
   defp signed_in(instance, identifier, admission, head, also, opts) do
+    with {:ok, user} <- entered(instance, identifier, admission, head, also, opts) do
+      :ok = Sanctum.SharedThreads.returned(instance, user.id)
+      {:ok, user}
+    end
+  end
+
+  defp entered(instance, identifier, admission, head, also, opts) do
     with :ok <- named(instance, admission, identifier, head),
          :ok <- entering(instance, identifier, admission, tunnel_peer(opts), also) do
       case Users.get_by_identifier(instance, identifier) do
