@@ -12,7 +12,7 @@ const CSS = readFileSync(new URL("../../css/aqua_panel.css", import.meta.url), "
   .replace(/\/\*[\s\S]*?\*\//g, "")
 
 test("the panel's surface is opaque, used or not", () => {
-  assert.match(CSS, /\.aqua-panel\s*\{\s*background:\s*var\(--color-surface-raised\);\s*\}/)
+  assert.match(CSS, /\.aqua-panel\s*\{[^}]*\bbackground:\s*var\(--color-surface-raised\);/)
   // No translucent layer under what it says, and no fade while it is idle.
   assert.doesNotMatch(CSS, /\.aqua-panel(\[[^\]]*\])?::before/)
   assert.doesNotMatch(CSS, /\.aqua-panel[^{]*\{[^}]*(?<![-\w])opacity\s*:/)

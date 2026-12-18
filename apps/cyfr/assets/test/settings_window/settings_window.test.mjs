@@ -74,7 +74,7 @@ test("under Settings the desktop and Aqua hear no key, and a focus that lands th
 
   const pushed = []
   const aqua = Object.assign(Object.create(AquaPanelKeys), {
-    el: {dataset: {}, querySelector: () => null}, pushEvent: (event) => pushed.push(event), handleEvent() {}
+    el: {dataset: {}, addEventListener() {}}, pushEvent: (event) => pushed.push(event), handleEvent() {}
   })
   aqua.mounted()
   const toggle = new Event("keydown", {cancelable: true})

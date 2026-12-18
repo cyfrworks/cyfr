@@ -88,7 +88,7 @@ defmodule PrismWeb.CoreComponents do
   screen below its place either: a long receipt scrolls inside it.
 
   `place` says whose group it is, as one document shows both: a page's
-  (`:page`, its flashes `flash-<kind>`) stands under the top bar, the
+  (`:page`, its flashes `flash-<kind>`) stands under Settings' header, the
   desktop's (`:desk`, `desk-flash-<kind>`) above the dock, so an error of
   each is read one beneath the other and neither covers the bar.
   """
@@ -679,10 +679,10 @@ defmodule PrismWeb.CoreComponents do
   # ============================================================================
 
   # A sheet is a dialog the browser shows modal (the Sheet hook): in the
-  # top layer it stands over the shell's bars and everything behind it is
+  # top layer it stands over the strip and everything behind it is
   # inert, so nothing there is pressable; Tab is kept inside it
-  # (`focus_wrap/1`). It still stands clear of the top bar (3rem) with a
-  # margin, a wide sheet too, and a
+  # (`focus_wrap/1`). It keeps a margin from the screen's top, a wide
+  # sheet too, and a
   # sheet taller than that room scrolls inside itself, so its last control
   # (a Submit) is reached on a phone. The backdrop is a SIBLING of the
   # content, never its ancestor: LiveView resolves a click to the closest

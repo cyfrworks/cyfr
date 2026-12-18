@@ -716,13 +716,13 @@ defmodule Cyfr.BusPayloadTest do
 
       assert {runs.producers, runs.consumers} ==
                {["Cyfr.TelemetryBridge"],
-                ["PrismWeb.ActivitiesLive", "PrismWeb.TopbarLive", "stream:schedule_runs.changes"]}
+                ["PrismWeb.ActivitiesLive", "stream:schedule_runs.changes"]}
 
       feeds = Enum.find(Bus.topics(), &(&1.key == :feed_runs))
 
       assert {feeds.scope, feeds.template, feeds.struct, feeds.producers, feeds.consumers} ==
                {:tenant, "tenant:<athanor_id>:bus:feed_runs", FeedRun, ["Cyfr.TelemetryBridge"],
-                ["PrismWeb.ActivitiesLive", "PrismWeb.TopbarLive"]}
+                ["PrismWeb.ActivitiesLive"]}
 
       refute Enum.any?(feeds.consumers, &String.starts_with?(&1, "stream:"))
     end
@@ -745,7 +745,7 @@ defmodule Cyfr.BusPayloadTest do
 
       assert {row.scope, row.template, row.struct, row.producers, row.consumers} ==
                {:global, "arca:file_offers:<user_id>", FileOffer, ["Cyfr.TelemetryBridge"],
-                ["PrismWeb.FilesLive", "PrismWeb.TopbarLive"]}
+                ["PrismWeb.FilesLive", "PrismWeb.ShellLive.Waiting"]}
     end
 
     test "rides each person's own topic" do

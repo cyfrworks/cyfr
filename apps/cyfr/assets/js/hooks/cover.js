@@ -2,11 +2,10 @@
 // Copyright 2026 CYFR Works Inc.
 
 // What stands over the desktop and holds the keyboard while it does:
-// Settings (hooks/settings_window.js) and the list of threads
-// (js/aqua_panel/), People alone among it. Each holds it the same way
-// (`hold`): Escape closes it and nothing beneath it, a focus that lands
-// elsewhere comes back, and Tab goes round inside (Phoenix.FocusWrap, on
-// the element). The keys the desktop and the canvas hear on the page ask
+// Settings (hooks/settings_window.js), by `hold`: Escape closes it and
+// nothing beneath it, a focus that lands elsewhere comes back, and Tab
+// goes round inside (Phoenix.FocusWrap, on the element). The keys the
+// desktop and the canvas hear on the page ask
 // `covered` first (hooks/shell_page.js, canvas/windows.js).
 
 const SETTINGS = "settings-overlay"
@@ -20,15 +19,9 @@ export function settingsOpen() {
   return byId(SETTINGS) !== null
 }
 
-// Whether the list of threads is before the person, over the canvas or as
-// the hand's sheet, and nothing of Settings over it.
-export function listOpen() {
-  if (settingsOpen() || byId("aqua-panel-root")?.dataset?.showing !== "list") return false
-  return byId("aqua-panel-list")?.getClientRects().length > 0
-}
-
+// Whether anything holds the desktop's keys.
 export function covered() {
-  return settingsOpen() || listOpen()
+  return settingsOpen()
 }
 
 // The keyboard held by `el` while `open` says so, until the function it

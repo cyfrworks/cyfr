@@ -103,7 +103,7 @@ export const WindowGestures = {
   },
 
   // The keys: what windowChord reads (`_windowChord`), unless Settings
-  // or the list of threads is over the canvas. True when the key was the canvas's.
+  // is over the canvas. True when the key was the canvas's.
   _windowKey(event) {
     const chord = covered() ? null : windowChord(event)
     if (chord === null) return false
@@ -408,7 +408,7 @@ function tileShare(wrapper) {
 // A full app's More menu open as the page loses focus to a frame, whose
 // keys the page never hears: shut, as Escape on the page shuts it, and
 // More told it is collapsed (`canvas_live.ex`'s `shut_menu/2`); so is
-// what the top bar opened, the shared tinctures (`#shell-shared`) or the
+// what the strip opened, the shared tinctures (`#shell-shared`) or the
 // fallen canvas's notice, which the browser closes at every other press
 // away.
 export function shutCapsuleMenus(doc) {

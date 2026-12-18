@@ -6,7 +6,8 @@
 // Three people, each signed in in a Chromium context of their own at the
 // run's viewport: the sender and the recipient sit together in one shared
 // thread, and the outsider sits in no thread with them. Every step a person
-// takes is taken on the Files page and its topbar, as that person sees it.
+// takes is taken on the Files page and the dock over it, as that person
+// sees it.
 // Each step is one row of the record; the proof fails when a row does not
 // hold, and stops at the first row a later one rests on.
 //
@@ -17,7 +18,7 @@
 //              every snapshot offered so far holds its file's original
 //              bytes; the sender's usage grown by each
 //   notice     each offer reaches the recipient's open Files page, its
-//              Inbox and the topbar's count, without a reload
+//              Inbox and the dock's count, without a reload
 //   edited     the sender edits the first offered original and saves it:
 //              the store holds the edit, every snapshot its original
 //   withdrawn  the sender withdraws the third before the recipient acts on
@@ -76,7 +77,7 @@ if (!viewport) {
 
 const { sender: SENDER, recipient: RECIPIENT, outsider: OUTSIDER } = setup.people;
 const FOLDER = "data/reports";
-const STEPS = ["picker", "offered", "notice", "edited", "withdrawn", "accepted", "declined", "outsider", "storage", "thread_scroll", "chat_escape", "tabs"];
+const STEPS = ["picker", "offered", "notice", "edited", "withdrawn", "accepted", "declined", "outsider", "storage", "thread_scroll", "chat_escape", "ask_aqua"];
 
 // Each file is one line of ASCII of an exact length, so every count is
 // exact and the editor carries it unchanged.
@@ -157,7 +158,7 @@ async function sameDocument(view) {
 // What the Files page shows of offers, and of the folder in view: the
 // offers waiting in its Inbox (their files and the folder the accept form
 // shows), the receipts still landing, the offers sent with their status
-// and whether they can be withdrawn, the topbar's count, and the listing.
+// and whether they can be withdrawn, the dock's count, and the listing.
 function shown(view) {
   return view.page.evaluate(() => {
     const text = (el) => (el ? el.textContent.replace(/\s+/g, " ").trim() : null);
@@ -342,42 +343,52 @@ async function threadPosition(page, post) {
   });
 }
 
-// The one panel (PrismWeb.AquaPanelLive) and the list of threads: on the
-// desk the strip's All shows the list over the canvas; in the hand it is
-// the open panel's sheet while the panel's root says `list`.
+// The one panel (PrismWeb.AquaPanelLive) and Chats' list, which the strip's
+// Chats opens in the panel's place: the chat while the panel says `chat`,
+// today's thread with the chat named over it while it says `aqua`.
 const present = (page, selector) => page.locator(selector).count().then((n) => n > 0);
-const chatTab = '#aqua-panel-sheet[data-to="chat"]';
-const aquaTab = '#aqua-panel-sheet[data-to="aqua"]';
-const tab = (page, name) => page.locator('#aqua-panel-sheet [role="tab"]', { hasText: name }).first();
+const chatPane = '#aqua-panel-sheet[data-to="chat"]';
+const aquaPane = '#aqua-panel-sheet[data-to="aqua"]';
+const LISTED = '#aqua-panel-root[data-showing="list"]';
 
-// The shared thread picked from the list, its chat tab shown.
+// The shared thread picked from Chats' list, its chat shown. Chats is at
+// the strip's foot, which in the hand an open list or panel covers, so
+// whatever is open is closed first.
 async function openShared(page) {
-  const list = page.locator("#aqua-panel-list");
-  if (await page.locator("#aqua-strip-all").isVisible()) {
-    await page.locator("#aqua-strip-all").click();
-    await page.waitForSelector('#aqua-panel-root[data-showing="list"]');
-  } else if (!(await list.isVisible())) {
-    if (!(await present(page, "#aqua-panel-sheet"))) await page.locator("#aqua-panel-button").click();
-    await page.waitForSelector("#aqua-panel-sheet");
-    if (!(await list.isVisible())) await page.locator('#aqua-panel-sheet [phx-click="back"]').first().click();
-    await list.waitFor({ state: "visible" });
+  const chats = `${LISTED}[data-door="chats"]`;
+  if (!(await present(page, chats))) {
+    const close = page.locator("#aqua-panel-list-close:visible, #aqua-panel-close:visible").first();
+    if (await close.count()) {
+      await close.click();
+      await page.waitForSelector("#aqua-panel-root:not([data-open])");
+    }
+    await page.locator("#aqua-strip-chats").click();
+    await page.waitForSelector(chats);
   }
-  await list.getByText(setup.thread.title).first().click();
-  await page.waitForSelector('#aqua-panel-root[data-showing="list"]', { state: "detached" });
-  await page.waitForSelector("#aqua-panel-sheet[data-to]");
-  if (!(await present(page, chatTab))) await tab(page, "Chat").click();
-  await page.waitForSelector(`${chatTab} #shared-messages`);
+  await page.locator("#aqua-panel-list").getByText(setup.thread.title).first().click();
+  await page.waitForSelector(LISTED, { state: "detached" });
+  await page.waitForSelector(`${chatPane} #shared-messages`);
 }
 
-// Where the canvas begins and the strip of threads ends: one edge on the
-// desk, the screen's own in the hand, which has no strip.
+// Where the canvas begins and ends beside the open panel: on the desk the
+// panel stands at the strip's right edge and the canvas begins at the
+// panel's; in the hand the canvas has the screen's width and ends at the top
+// of the strip's bar.
 const canvasEdge = (page) => page.evaluate(() => {
-  const strip = document.getElementById("aqua-strip")?.getBoundingClientRect();
-  const canvas = document.querySelector(".canvas-shell")?.getBoundingClientRect();
-  return { hand: window.innerWidth < 1024, strip_right: strip ? strip.right : null, canvas_left: canvas ? canvas.left : null };
+  const box = (el) => (el ? el.getBoundingClientRect() : null);
+  const strip = box(document.getElementById("aqua-strip"));
+  const panel = box(document.getElementById("aqua-panel-sheet"));
+  const canvas = box(document.querySelector(".canvas-shell"));
+  return {
+    hand: window.innerWidth < 1024, strip_right: strip && strip.right, strip_top: strip && strip.top,
+    panel_left: panel && panel.left, panel_right: panel && panel.right,
+    canvas_left: canvas && canvas.left, canvas_bottom: canvas && canvas.bottom,
+  };
 });
-const afterStrip = ({ hand, strip_right, canvas_left }) =>
-  hand ? canvas_left === 0 : strip_right > 0 && Math.abs(canvas_left - strip_right) <= 1;
+const afterStrip = (e) =>
+  e.hand
+    ? e.canvas_left === 0 && e.strip_top > 0 && Math.abs(e.canvas_bottom - e.strip_top) <= 1
+    : e.strip_right > 0 && Math.abs(e.panel_left - e.strip_right) <= 1 && Math.abs(e.canvas_left - e.panel_right) <= 1;
 
 async function checkThreadScroll(sender, recipient) {
   const views = [sender, recipient];
@@ -432,11 +443,11 @@ async function checkThreadScroll(sender, recipient) {
   }
   const reloaded = await Promise.all(views.map(({ page }) => threadPosition(page, next)));
 
-  // Narrowed to a phone's window, the panel is the hand's sheet: the file
-  // rows wrap taller where the panel was wider than the phone (the hand's
-  // sheet at 720x720), and the message list grows shorter where it was
-  // taller (the desk's floating panel, as narrow as the phone's): either
-  // moves what stands above the newest post.
+  // Narrowed to a phone's window, the panel takes its whole screen: the
+  // file rows wrap taller where the panel was wider than the phone (the
+  // desk's at 360 pixels, the hand's at 720x720), and the message list grows
+  // shorter where it was taller: either moves what stands above the newest
+  // post.
   const fileRow = "#shared-messages ul";
   const wide = await recipient.page.evaluate((fileRow) => ({
     row: document.querySelector(fileRow)?.offsetHeight ?? 0,
@@ -460,17 +471,17 @@ async function checkThreadScroll(sender, recipient) {
 
   row("thread_scroll", edges.every(afterStrip) && [...reopened, ...posted, ...reloaded, narrowed, switchFocused, addFocused].every(
     ({ top, end, visible }) => end > 0 && end - top <= 1 && visible,
-  ), "the canvas begins after the strip of threads; the shared thread opened from the list shows its newest post after reopening the panel, Send from earlier history, reload, narrowing the window, and focusing the state switch and the add field there",
+  ), "the canvas begins after the strip and the open panel on the desk and ends above the strip's bar in the hand; the shared thread opened from Chats' list shows its newest post after reopening the panel, Send from earlier history, reload, narrowing the window, and focusing the state switch and the add field there",
   { edges, reopened, posted, reloaded, narrowed, switchFocused, addFocused });
 }
 
-// chat_escape: Escape pressed with the focus inside the panel's chat tab
-// closes the panel and gives the focus back to its one button, as its ×
-// does: from the chat's write box and from the ×. With the focus outside
-// the panel, on that button, Escape leaves it open. In the hand, where the
-// list is the open panel's sheet while it shows, the way back brings the
-// list in with the focus, and Escape there or the list's own × closes the
-// panel, the focus back on the one button.
+// chat_escape: Escape pressed with the focus inside the panel's chat
+// closes the panel and gives the focus back to Aqua's button at the strip's
+// foot, as its × does: from the chat's write box and from the ×. With the
+// focus outside the panel, on that button, Escape leaves it open. In the
+// hand, where a list takes the screen, the panel's way back brings Chats'
+// list in with the focus, Escape there closes the panel, and so does the
+// list's own ×, the focus back on Aqua's button.
 async function checkChatEscape({ page }) {
   const becomes = (selector, want, what, timeoutMs = 5_000) =>
     waitFor(async () => ((await present(page, selector)) === want ? true : null), { what, timeoutMs }).then(() => true, () => false);
@@ -499,9 +510,8 @@ async function checkChatEscape({ page }) {
   const hand = viewport.width < 1024;
   const listed = [];
   for (const by of hand ? ["Escape", "#aqua-panel-list-close"] : []) {
-    await page.locator("#aqua-panel-button").click();
-    await page.waitForSelector("#aqua-panel-sheet");
-    await page.locator('#aqua-panel-sheet [phx-click="back"]').first().click();
+    await openShared(page);
+    await page.locator("#aqua-panel-back").click();
     await page.locator("#aqua-panel-list").waitFor({ state: "visible" });
     const listFocused = await waitFor(async () => ((await focused()) === "aqua-panel-list" ? true : null),
       { what: "the focus in the list the way back brought in", timeoutMs: 5_000 }).then(() => true, () => false);
@@ -515,41 +525,47 @@ async function checkChatEscape({ page }) {
     inside.every((i) => i.closed && i.focus_after === "aqua-panel-button") && outside.open_after &&
       listed.length === (hand ? 2 : 0) &&
       listed.every((l) => l.list_focused && l.closed && l.focus_after === "aqua-panel-button"),
-    "Escape with the focus inside the panel's chat tab, or on its ×, closes the panel, the focus back on its one button; outside the panel it leaves it open; in the hand the list the way back brings in takes the focus, and Escape there or its × closes the panel, the focus back on the one button",
+    "Escape with the focus inside the panel's chat, or on its ×, closes the panel, the focus back on Aqua's button; outside the panel it leaves it open; in the hand the list the way back brings in takes the focus, and Escape there, or its ×, closes the panel with the focus back on Aqua's button",
     { inside, outside, listed });
 }
 
-// tabs: one draft typed in each of the panel's tabs, the tabs turned, one
-// box seen each time, and each draft, sent, found where its tab said: the
-// chat's in the shared thread, Aqua's in Aqua's own thread.
-async function checkTabs({ page }) {
+// ask_aqua: one draft typed in the chat and one in today's thread, reached
+// by the chat's "Ask Aqua about this chat", which names the chat over it,
+// and left by "Back to the chat": one box seen each time, each draft kept
+// where it was typed, and each, sent, found there: the chat's in the shared
+// thread, Aqua's in Aqua's own thread.
+async function checkAskAqua({ page }) {
   const boxes = () => page.locator("#aqua-panel-sheet textarea:visible").count();
-  const turn = async (name, selector) => {
-    await tab(page, name).click();
+  const turn = async (button, selector) => {
+    await page.locator(button).click();
     await page.waitForSelector(selector);
     return boxes();
   };
+  const toAqua = () => turn("#aqua-panel-ask-aqua", aquaPane);
+  const toChat = () => turn("#aqua-panel-to-chat", chatPane);
   const chatDraft = "A draft for the people in the thread";
   const aquaDraft = "A draft for Aqua alone";
 
   await openShared(page);
+  const ask = (await page.locator("#aqua-panel-ask-aqua").innerText()).trim();
   await page.locator("#shared-input").fill(chatDraft);
   const counts = [await boxes()];
-  counts.push(await turn("Aqua", aquaTab));
+  counts.push(await toAqua());
+  const about = (await page.locator("#aqua-panel-about").innerText()).replace(/\s+/g, " ").trim();
   await page.locator("#aqua-panel-pane-textarea").fill(aquaDraft);
-  counts.push(await turn("Chat", chatTab));
+  counts.push(await toChat());
   const keptChat = await page.locator("#shared-input").inputValue();
   await page.locator("#shared-composer button[type=submit]").click();
   await threadPosition(page, chatDraft);
 
-  counts.push(await turn("Aqua", aquaTab));
+  counts.push(await toAqua());
   const keptAqua = await page.locator("#aqua-panel-pane-textarea").inputValue();
   await page.locator("#aqua-panel-pane-composer button[type=submit]").click();
   const inAqua = await waitFor(async () => ((await page.locator("#aqua-panel-pane-thread").innerText()).includes(aquaDraft) ? true : null),
     { what: "Aqua's draft in Aqua's thread" }).then(() => true, () => false);
   const aquaText = await page.locator("#aqua-panel-pane-thread").innerText();
 
-  counts.push(await turn("Chat", chatTab));
+  counts.push(await toChat());
   const chatText = await page.locator("#shared-messages").innerText();
   await page.locator("#aqua-panel-close").click();
 
@@ -557,11 +573,12 @@ async function checkTabs({ page }) {
     chat_in_chat: chatText.includes(chatDraft), aqua_in_chat: chatText.includes(aquaDraft),
     aqua_in_aqua: inAqua, chat_in_aqua: aquaText.includes(chatDraft),
   };
-  row("tabs",
+  row("ask_aqua",
     counts.every((n) => n === 1) && keptChat === chatDraft && keptAqua === aquaDraft &&
+      ask === "Ask Aqua about this chat" && about.startsWith(`About ${setup.thread.title}`) && about.endsWith("Back to the chat") &&
       where.chat_in_chat && !where.aqua_in_chat && where.aqua_in_aqua && !where.chat_in_aqua,
-    "a draft typed in each of the panel's tabs stays there as the tabs turn, one box shows each time, and each, sent, lands where its tab said",
-    { counts, kept: { chat: keptChat, aqua: keptAqua }, where });
+    "a draft typed in the chat and one typed to Aqua, asked about this chat, each stay where they were typed as the person goes to Aqua and back, one box shows each time, and each, sent, lands where it was typed",
+    { said: { ask, about }, counts, kept: { chat: keptChat, aqua: keptAqua }, where });
 }
 
 async function main() {
@@ -668,7 +685,7 @@ async function main() {
     row("notice",
       notices.every((n) => n.same_document && n.entry && n.entry.files.length === 1 && n.entry.files[0] === n.file &&
         n.badge && n.badge.visible && n.entry.folder === INBOX && !n.error),
-      "each offer reaches the recipient's open Files page, its Inbox and the topbar's count, without a reload",
+      "each offer reaches the recipient's open Files page, its Inbox and the dock's count, without a reload",
       notices.map((n) => ({
         file: n.file, same_document: n.same_document, files: n.entry?.files, from: n.entry?.from,
         folder: n.entry?.folder, badge: n.badge, error: n.error,
@@ -929,7 +946,7 @@ async function main() {
 
     await checkThreadScroll(sender, recipient);
     await checkChatEscape(sender);
-    await checkTabs(sender);
+    await checkAskAqua(sender);
   } catch (error) {
     console.error(error);
     for (const view of [sender, recipient, outsider]) {

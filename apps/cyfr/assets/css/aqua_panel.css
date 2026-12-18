@@ -1,249 +1,264 @@
 /* SPDX-License-Identifier: Apache-2.0
  * Copyright 2026 CYFR Works Inc.
  *
- * The Aqua panel (PrismWeb.AquaPanelLive): the strip and the list of the
- * person's threads and the one panel. On the desk the strip (`#aqua-strip`)
- * stands at the screen's left edge from the top bar down, whether or not
- * the panel is open, its width the one custom property --thread-list, set
- * only where the strip is drawn: its box from the first paint, its icons
- * once the panel connects; none for a person whose panel has no athanor of
- * their own, whose strip goes at connect, and none in the hand. The list
- * (`#aqua-panel-list`) stands over the canvas beside it while the panel's
- * root says `data-showing="list"`. The
- * desktop's area, a Dashboard page and the dock
- * begin after it (canvas_chrome.css). On the desk the panel
- * (`#aqua-panel-sheet`) is docked: a column at the screen's right edge
- * from under the top bar to the foot, its width --aqua-dock, fixed, and
- * while it is drawn --aqua-docked is that width, where the desktop's area,
- * a Dashboard page and the boxes fixed to the
- * window's right end (canvas_chrome.css, PrismWeb.SystemLayer) end; closed,
- * it takes no room. In the hand it is a sheet from the bottom, with a
- * handle, placed by its hook (js/aqua_panel/) through four custom
- * properties on its style, the values below being where it stands before
- * the hook has drawn it; it shows the list while the panel's root says
- * `data-showing="list"` and the thread picked otherwise, the way back to
- * the list (`back`) and the list's own × drawn only there. The panel wears
- * Aqua's colour on its Aqua tab and the people's on its chat tab
- * (`data-to`). Closed, its floating lines (`#aqua-panel-afloat`) stand
- * where the docked panel stands on the desk, and where the hook places
- * them in the hand, as text on the page with no box. The hand starts under
- * 1024 CSS pixels, the width js/canvas/geometry.js names. */
+ * The frame's left side (PrismWeb.AquaPanelLive): the strip, a door's list
+ * and the one panel.
+ *
+ * On the desk the strip (`#aqua-strip`) stands at the screen's left edge
+ * from top to foot, whether or not the panel is open, its width the one
+ * custom property --thread-list, set only where the strip is drawn: icons
+ * alone, and from 1280 CSS pixels each with its name beside it. It holds
+ * the latest threads and chats, +, and at its foot Aqua's button, Chats,
+ * the tinctures shared with the person and Settings; a person whose panel
+ * has no athanor of their own has the foot's last two alone. Its box
+ * stands from the first paint and its icons come once the panel connects.
+ *
+ * The panel stands beside the strip, one column of the width --aqua-dock:
+ * a door's list (`#aqua-panel-list`) while the root says
+ * `data-showing="list"`, the conversation picked (`#aqua-panel-sheet`)
+ * otherwise. Pinned (`data-pinned`, the person's choice) it has a place of
+ * its own while it shows anything (`data-open`): --aqua-docked is its
+ * width, and the desktop's area begins after it (canvas_chrome.css). Not
+ * pinned it lies over the canvas, which stays where it is. Closed, the
+ * followed thread's new lines float (`#aqua-panel-afloat`) at the strip's
+ * foot, each on a ground of its own.
+ *
+ * In the hand, under 1024 CSS pixels (the width js/canvas/geometry.js
+ * names), the strip's foot is a bar along the screen's bottom, its height
+ * --strip-foot, with no row of threads, and the list and the panel each
+ * take the whole screen over it. */
 
-/* The docked panel's width, and the strip's, on the desk. */
-:root { --aqua-dock: max(300px, min(380px, 30vw)); }
+:root { --aqua-dock: 360px; }
 @media (width >= 1024px) {
   :root:has(#aqua-strip) { --thread-list: 68px; }
-  :root:has(#aqua-panel-sheet) { --aqua-docked: var(--aqua-dock); }
+  :root:has(#aqua-panel-root[data-open][data-pinned]) { --aqua-docked: var(--aqua-dock); }
+}
+@media (width >= 1280px) {
+  :root:has(#aqua-strip) { --thread-list: 208px; }
+}
+@media (width < 1024px) {
+  :root:has(#aqua-strip) { --strip-foot: 56px; }
 }
 
-/* The strip wears the canvas's chrome, as the top bar and the dock do. The
- * CYFR app's list of CYFRs stands at its left: that one is named squares on
- * the app's near-black, this one smaller icons with no name under them, on
- * the top bar's ground, the thread shown on a plate that reaches the canvas. */
+/* The strip wears the canvas's chrome, as the dock does. */
 .aqua-strip {
   --strip-ground: var(--chrome-ground, var(--color-surface-raised));
   --strip-ink: var(--chrome-ink, var(--color-text-primary));
+  --strip-line: color-mix(in srgb, var(--strip-ink) 14%, var(--strip-ground));
   position: fixed;
   z-index: 70;
-  top: 3rem;
+  top: 0;
   bottom: 0;
   left: 0;
   width: var(--thread-list);
   display: flex;
   flex-direction: column;
-  align-items: center;
-  padding: 6px 0 10px;
-  border-right: 1px solid color-mix(in srgb, var(--strip-ink) 16%, var(--strip-ground));
+  padding: 10px 0;
+  border-right: 1px solid var(--strip-line);
   background: var(--strip-ground);
   color: var(--strip-ink);
   font-family: var(--chrome-font, inherit);
+  font-size: 0.875rem;
 }
-/* As tall as its icons, and no taller than the strip leaves it: the hook
+/* As tall as its rows, and no taller than the strip leaves it: the hook
  * takes out what stands past its foot. */
 #aqua-strip-threads { position: relative; width: 100%; min-height: 0; flex: 0 1 auto; display: flex; flex-direction: column; }
-#aqua-strip-threads > li { position: relative; flex-shrink: 0; display: grid; place-items: center; height: 48px; }
+#aqua-strip-threads > li { flex-shrink: 0; }
 #aqua-strip-threads > li[hidden] { display: none; }
-#aqua-strip-threads > li:first-child { height: 57px; padding-bottom: 8px; border-bottom: 1px solid color-mix(in srgb, var(--strip-ink) 16%, var(--strip-ground)); margin-bottom: 4px; }
-#aqua-strip-threads > li:has([aria-current])::before {
+#aqua-strip-threads > li:first-child { padding-bottom: 6px; border-bottom: 1px solid var(--strip-line); margin-bottom: 6px; }
+
+/* One row: an icon and, where there is room, its name. */
+.aqua-strip-row {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  height: 44px;
+  padding: 0 16px;
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.aqua-strip-row::before {
   content: "";
   position: absolute;
-  inset: 0 -1px 0 8px;
-  border-right: 3px solid var(--strip-ink);
-  border-radius: 10px 0 0 10px;
-  background: color-mix(in srgb, var(--strip-ink) 14%, var(--strip-ground));
+  inset: 2px 8px;
+  border-radius: 8px;
 }
-#aqua-strip-threads > li:first-child:has([aria-current])::before { bottom: 8px; }
+.aqua-strip-row:hover::before { background: color-mix(in srgb, var(--strip-ink) 8%, transparent); }
+.aqua-strip-row:is([aria-current], [aria-expanded="true"])::before { background: color-mix(in srgb, var(--strip-ink) 14%, transparent); }
+.aqua-strip-row:focus-visible { outline: none; }
+.aqua-strip-row:focus-visible::before { outline: 2px solid var(--color-border-focus); }
 
 /* White on a dark colour of the thread's own hue, readable whatever the
  * ground; today is the ground's ink and ground the other way round. */
 .aqua-strip-icon {
   position: relative;
-  display: grid;
-  place-items: center;
-  width: 36px;
-  height: 36px;
-  border-radius: 6px;
-  border: 1px solid color-mix(in srgb, var(--strip-ink) 25%, transparent);
-  background: oklch(0.43 0.1 var(--hue, 0));
-  color: white;
-  font-size: 0.75rem;
-  font-weight: 600;
-  line-height: 1;
-}
-.aqua-strip-icon[data-shape="people"] { border-radius: 9999px; }
-.aqua-strip-icon[data-shape="day"] { background: var(--strip-ink); color: var(--strip-ground); }
-.aqua-strip-icon:hover { filter: brightness(1.15); }
-.aqua-strip :focus-visible { outline: 2px solid var(--strip-ink); outline-offset: 2px; }
-.aqua-strip-icon > .aqua-count { position: absolute; right: -9px; bottom: -8px; box-shadow: 0 0 0 2px var(--strip-ground); }
-.aqua-strip-waits,
-.aqua-strip-act[data-waits]::after {
-  position: absolute;
-  top: -6px;
-  right: -6px;
-  width: 16px;
-  height: 16px;
-  border-radius: 9999px;
-  background: #fbbf24;
-  box-shadow: 0 0 0 2px var(--strip-ground);
-  color: #1c1917;
-  font-size: 0.6875rem;
-  font-weight: 800;
-  line-height: 16px;
-  text-align: center;
-}
-.aqua-strip-act[data-waits]::after { content: "!"; }
-.aqua-strip-act[data-new]:not([data-waits])::after {
-  content: "";
-  position: absolute;
-  top: -3px;
-  right: -3px;
-  width: 10px;
-  height: 10px;
-  border-radius: 9999px;
-  background: var(--chrome-accent, var(--color-accent-primary));
-  box-shadow: 0 0 0 2px var(--strip-ground);
-}
-
-/* A thread's whole name beside its icon, under the pointer or the keyboard. */
-.aqua-strip-name {
-  display: none;
-  position: absolute;
-  z-index: 1;
-  left: calc(100% + 4px);
-  top: 50%;
-  translate: 0 -50%;
-  width: max-content;
-  max-width: 20rem;
-  padding: 6px 10px;
-  border: 1px solid var(--color-border-default);
-  border-radius: 8px;
-  background: var(--color-surface-overlay);
-  box-shadow: 0 8px 24px rgb(0 0 0 / 0.45);
-  color: var(--color-text-primary);
-  font-size: 0.75rem;
-  pointer-events: none;
-}
-.aqua-strip-icon:focus-visible + .aqua-strip-name { display: block; }
-@media (hover: hover) { .aqua-strip-icon:hover + .aqua-strip-name { display: block; } }
-
-.aqua-strip-act {
-  position: relative;
   flex-shrink: 0;
   display: grid;
   place-items: center;
   width: 36px;
   height: 36px;
-  margin-top: 6px;
-  border: 1px solid color-mix(in srgb, var(--strip-ink) 35%, transparent);
-  border-radius: 9999px;
-  font-size: 0.75rem;
+  border-radius: 8px;
+  background: oklch(0.43 0.1 var(--hue, 0));
+  color: white;
+  font-size: 0.8125rem;
   font-weight: 600;
+  line-height: 1;
 }
-#aqua-strip-start { border-style: dashed; font-size: 1.125rem; font-weight: 400; }
-#aqua-strip-all { margin-top: auto; }
-.aqua-strip-act:hover,
-.aqua-strip-act[aria-expanded="true"] { background: color-mix(in srgb, var(--strip-ink) 14%, transparent); }
+[data-shape="people"] > .aqua-strip-icon { border-radius: 9999px; }
+[data-shape="day"] > .aqua-strip-icon { background: var(--strip-ink); color: var(--strip-ground); }
+.aqua-strip-start > .aqua-strip-icon,
+.aqua-strip-glyph { background: transparent; color: inherit; }
+.aqua-strip-start > .aqua-strip-icon { border: 1px dashed color-mix(in srgb, var(--strip-ink) 40%, transparent); font-size: 1.125rem; font-weight: 400; }
+.aqua-strip-logo { background: transparent; }
+.aqua-strip-logo > img { width: 36px; height: 36px; border-radius: 8px; }
+.aqua-strip-icon > .aqua-count { position: absolute; right: -8px; top: -6px; box-shadow: 0 0 0 2px var(--strip-ground); }
+.aqua-strip-waits {
+  position: absolute;
+  right: -6px;
+  bottom: -6px;
+  width: 16px;
+  height: 16px;
+  border-radius: 9999px;
+  background: var(--color-status-warning);
+  box-shadow: 0 0 0 2px var(--strip-ground);
+  color: var(--color-surface-base);
+  font-size: 0.75rem;
+  font-weight: 700;
+  line-height: 16px;
+  text-align: center;
+}
 
-#aqua-panel-list {
+/* A row's name: beside its icon where the strip has room, and under the
+ * pointer or the keyboard where it has none. */
+.aqua-strip-name { position: relative; min-width: 0; flex: 1; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+@media (width >= 1024px) and (width < 1280px) {
+  .aqua-strip-name {
+    display: none;
+    position: absolute;
+    z-index: 1;
+    left: calc(100% + 4px);
+    top: 50%;
+    translate: 0 -50%;
+    width: max-content;
+    max-width: 20rem;
+    padding: 6px 10px;
+    border: 1px solid var(--color-border-default);
+    border-radius: 8px;
+    background: var(--color-surface-overlay);
+    box-shadow: 0 8px 24px rgb(0 0 0 / 0.45);
+    color: var(--color-text-primary);
+    font-size: 0.8125rem;
+    pointer-events: none;
+  }
+  .aqua-strip-row:focus-visible > .aqua-strip-name { display: block; }
+  @media (hover: hover) { .aqua-strip-row:hover > .aqua-strip-name { display: block; } }
+}
+
+.aqua-strip-foot { margin-top: auto; padding-top: 8px; border-top: 1px solid var(--strip-line); display: flex; flex-direction: column; }
+.aqua-strip-start { margin-top: 2px; }
+
+/* New work or a new chat, beside +. */
+.aqua-strip-start { anchor-name: --strip-start; }
+.aqua-strip-new {
+  position: fixed;
+  inset: auto auto 12rem calc(var(--thread-list, 0px) + 6px);
+  margin: 0;
+  padding: 4px;
+  border: 1px solid var(--color-border-default);
+  border-radius: 10px;
+  background: var(--color-surface-overlay);
+  box-shadow: 0 12px 32px rgb(0 0 0 / 0.45);
+  color: var(--color-text-primary);
+  font-size: 0.875rem;
+}
+@supports (top: anchor(top)) {
+  .aqua-strip-new { position-anchor: --strip-start; top: anchor(top); bottom: auto; }
+}
+.aqua-strip-new > button { display: block; width: 100%; padding: 8px 12px; border-radius: 7px; text-align: left; white-space: nowrap; }
+.aqua-strip-new > button:hover { background: color-mix(in srgb, var(--color-text-primary) 10%, transparent); }
+
+/* The tinctures shared with the person: drawn while the shell lists any. */
+#shell-shared-button { display: none; }
+:root:has(#shell-shared) #shell-shared-button { display: flex; }
+
+/* The panel's place beside the strip: a door's list or the conversation. */
+#aqua-panel-list,
+.aqua-panel {
   position: fixed;
   z-index: 70;
-  top: 3rem;
+  top: 0;
   bottom: 0;
-  left: var(--thread-list);
-  width: 18rem;
+  left: var(--thread-list, 0px);
+  width: var(--aqua-dock);
   display: flex;
   flex-direction: column;
   overflow: hidden;
   border-right: 1px solid var(--color-border-default);
   background: var(--color-surface-raised);
-  box-shadow: 16px 0 40px rgb(0 0 0 / 0.45);
   color: var(--color-text-primary);
 }
+/* Over the canvas, it casts on it. */
+#aqua-panel-root:not([data-pinned]) :is(#aqua-panel-list, .aqua-panel) { box-shadow: 16px 0 40px rgb(0 0 0 / 0.35); }
+#aqua-panel-root[data-showing="list"] .aqua-panel { display: none; }
 
-#aqua-panel-list-cover { display: none; }
-/* Over the canvas, the list takes the presses beside it and the strip's
- * stand over those, with Aqua's panel under all three. */
-@media (width >= 1024px) {
-  #aqua-panel-root[data-showing="list"] :is(.aqua-strip, #aqua-panel-list) { z-index: 71; }
-  #aqua-panel-root[data-showing="list"] #aqua-panel-list-cover { display: block; position: fixed; z-index: 71; inset: 0; }
-
-  /* With the list away, only what it refuses stands, beside the strip. */
-  #aqua-panel-root:not([data-showing="list"]) #aqua-panel-list {
-    bottom: auto;
-    margin: 8px;
-    border: 1px solid var(--color-border-default);
-    border-radius: 10px;
-  }
-  #aqua-panel-root:not([data-showing="list"]) #aqua-panel-list:not(:has(> #aqua-panel-error)),
-  #aqua-panel-root:not([data-showing="list"]) #aqua-panel-list > :not(#aqua-panel-error) { display: none; }
+/* With the list away, only what it refuses stands, beside the strip. */
+#aqua-panel-root:not([data-showing="list"]) #aqua-panel-list {
+  z-index: 71;
+  bottom: auto;
+  margin: 8px;
+  border: 1px solid var(--color-border-default);
+  border-radius: 10px;
 }
+#aqua-panel-root:not([data-showing="list"]) #aqua-panel-list:not(:has(> #aqua-panel-error)),
+#aqua-panel-root:not([data-showing="list"]) #aqua-panel-list > :not(#aqua-panel-error) { display: none; }
 
-/* The way back to the list, and the list's own close: the hand's alone,
- * where the list is the sheet's and hides the sheet's ×. */
-#aqua-panel-back,
-#aqua-panel-list-close { display: none; }
-
-.aqua-panel {
-  --panel-tint: var(--color-accent-hover);
-  position: fixed;
-  top: 3rem;
-  right: 0;
-  bottom: 0;
-  width: var(--aqua-dock);
-  border: 0 solid color-mix(in srgb, var(--panel-tint) 35%, transparent);
-  border-left-width: 1px;
-}
-
-/* The tab the panel shows wears its colour on the panel's box, its header
- * and its tabs: Aqua's on the Aqua tab, the people's on the chat tab. */
-.aqua-panel[data-to="chat"] { --panel-tint: #38bdf8; }
-.aqua-panel > header { border-bottom-color: color-mix(in srgb, var(--panel-tint) 30%, var(--color-border-default)); }
-.aqua-panel [role="tab"][aria-selected="true"] {
-  color: var(--panel-tint);
-  box-shadow: inset 0 -2px 0 var(--panel-tint);
-}
-
-/* The raised surface, opaque whether or not the person is using the
- * panel, so nothing of the page under it shows through what it says. */
-.aqua-panel { background: var(--color-surface-raised); }
-
-.aqua-panel-orb {
-  width: 18px;
-  height: 18px;
+.aqua-panel-head {
+  display: flex;
   flex-shrink: 0;
-  border-radius: 9999px;
-  background: radial-gradient(circle at 30% 30%, var(--color-accent-hover), var(--color-accent-primary) 70%);
-  box-shadow: 0 0 10px color-mix(in srgb, var(--color-accent-hover) 60%, transparent);
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+  min-height: 48px;
+  padding: 6px 8px 6px 12px;
+}
+.aqua-panel > .aqua-panel-head { padding-left: 6px; border-bottom: 1px solid var(--color-border-default); }
+
+/* One line under the header: what the panel says of where the person is. */
+.aqua-panel-bar {
+  display: flex;
+  flex-shrink: 0;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 8px 12px;
+  border-bottom: 1px solid var(--color-border-default);
+  color: var(--color-text-secondary);
+  font-size: 0.8125rem;
+  text-align: left;
 }
 
-/* The header's controls: a step by day, the menu and close. */
+.aqua-panel-field {
+  border: 1px solid var(--color-border-default);
+  border-radius: 8px;
+  background: transparent;
+  padding: 6px 10px;
+  color: var(--color-text-primary);
+  font-size: 0.875rem;
+}
+.aqua-panel-field::placeholder { color: var(--color-text-muted); }
+.aqua-panel-field:focus-visible { border-color: var(--color-border-focus); outline: none; }
+
+/* The headers' controls: back, +, the menu, pin and close. */
 .aqua-panel-ghost {
   display: grid;
   place-items: center;
-  width: 24px;
-  height: 22px;
+  width: 28px;
+  height: 28px;
   flex-shrink: 0;
-  border-radius: 6px;
+  border-radius: 7px;
   color: var(--color-text-secondary);
 }
 .aqua-panel-ghost:hover { background: var(--color-surface-overlay); color: var(--color-text-primary); }
@@ -255,17 +270,17 @@
 .aqua-panel-menu {
   position: absolute;
   z-index: 3;
-  top: 44px;
+  top: 50px;
   right: 8px;
-  width: 16rem;
+  width: 17rem;
   max-width: calc(100% - 16px);
   padding: 6px;
   border-radius: 10px;
-  border: 1px solid color-mix(in srgb, var(--color-accent-hover) 35%, transparent);
-  background: color-mix(in srgb, var(--color-surface-raised) 98%, transparent);
-  box-shadow: 0 16px 40px rgb(0 0 0 / 0.55);
+  border: 1px solid var(--color-border-default);
+  background: var(--color-surface-overlay);
+  box-shadow: 0 16px 40px rgb(0 0 0 / 0.45);
   color: var(--color-text-primary);
-  font-size: 0.75rem;
+  font-size: 0.8125rem;
 }
 .aqua-panel-menu[hidden] { display: none; }
 .aqua-panel-menu-row {
@@ -273,7 +288,7 @@
   align-items: center;
   justify-content: space-between;
   gap: 0.75rem;
-  min-height: 30px;
+  min-height: 32px;
   padding: 0 6px;
 }
 .aqua-panel-menu-row > :first-child { flex-shrink: 0; color: var(--color-text-muted); }
@@ -291,89 +306,76 @@
 }
 .aqua-panel :is(#aqua-panel-pane-thread, #aqua-panel-pane-textarea):not(:hover)::-webkit-scrollbar-thumb { background: transparent; }
 
-.aqua-panel-handle { display: none; }
-
-/* The closed panel's floating lines: the pane's own lines with no box, no
- * border and no chrome, each letter on a soft shadow, the newest at the
- * foot and the oldest cut at the top. They take no press: the layer is
- * inert. On the desk it stands where the docked panel stands, down to Aqua's
- * icon; in the hand its rectangle is the hook's (`AquaFloat`). */
+/* The closed panel's floating lines: the pane's own lines, each on a
+ * ground of its own with its ink, so it reads over a light canvas and a
+ * dark one alike, the newest at the foot and the oldest cut at the top.
+ * They take no press: the layer is inert. On the desk they stand at the
+ * strip's foot, beside Aqua's button, and give way to a list. */
 .aqua-afloat {
   position: fixed;
   z-index: 70;
-  top: 3rem;
-  right: 0;
-  bottom: var(--canvas-foot);
-  width: var(--aqua-dock);
+  left: var(--thread-list, 0px);
+  bottom: 12px;
+  width: min(var(--aqua-dock), 100vw);
+  max-height: 60dvh;
   display: flex;
   flex-direction: column;
   justify-content: flex-end;
-  gap: 0.75rem;
+  gap: 8px;
   overflow: hidden;
-  padding: 0 0.75rem 0.5rem;
-  color: rgb(255 255 255 / 0.96);
-  text-shadow:
-    0 0 2px rgb(0 0 0 / 0.95),
-    0 1px 3px rgb(0 0 0 / 0.85),
-    0 0 12px rgb(0 0 0 / 0.6);
+  padding: 0 12px;
 }
+#aqua-panel-root[data-showing="list"] .aqua-afloat { display: none; }
 .aqua-afloat > *,
 #aqua-panel-afloat-lines > * { flex-shrink: 0; }
-#aqua-panel-afloat-lines { display: flex; flex-direction: column; gap: 0.75rem; }
-.aqua-afloat * {
-  color: inherit;
+#aqua-panel-afloat-lines { display: flex; flex-direction: column; gap: 8px; }
+#aqua-panel-afloat-lines > *,
+#aqua-panel-afloat-writing:not(:empty):has(*) {
+  padding: 8px 12px;
+  border: 1px solid var(--color-border-default);
+  border-radius: 10px;
+  background: var(--color-surface-overlay);
+  box-shadow: 0 8px 24px rgb(0 0 0 / 0.3);
+  color: var(--color-text-primary);
+}
+/* The ground is the line's: what the pane draws inside it brings none. */
+.aqua-afloat :is(#aqua-panel-afloat-lines > *, #aqua-panel-afloat-writing) * {
   background: transparent;
   border-color: transparent;
   box-shadow: none;
 }
 
 @media (width < 1024px) {
-  /* The list is the sheet's while the panel is open and its root says
-   * `list`, filling the screen as the sheet does at full height; the thread
-   * picked is the sheet's otherwise. */
-  .aqua-strip,
-  #aqua-panel-list { display: none; }
-  #aqua-panel-root[data-showing="list"]:has(#aqua-panel-sheet) #aqua-panel-list {
-    display: flex;
-    inset: 0;
+  /* The strip's foot alone, along the screen's bottom. */
+  .aqua-strip {
+    top: auto;
+    right: 0;
     width: auto;
-    border-right-width: 0;
-    box-shadow: none;
+    height: var(--strip-foot);
+    padding: 0;
+    border-right: 0;
+    border-top: 1px solid var(--strip-line);
   }
-  #aqua-panel-root[data-showing="list"] #aqua-panel-sheet { visibility: hidden; }
-  #aqua-panel-back,
-  #aqua-panel-list-close { display: grid; }
+  #aqua-strip-threads,
+  .aqua-strip-start,
+  .aqua-strip-new { display: none; }
+  .aqua-strip-foot { flex: 1; flex-direction: row; margin: 0; padding: 0; border-top: 0; }
+  .aqua-strip-row { flex: 1; flex-direction: column; justify-content: center; gap: 2px; height: auto; padding: 0; }
+  .aqua-strip-row::before { inset: 4px; }
+  .aqua-strip-icon,
+  .aqua-strip-logo > img { width: 26px; height: 26px; }
+  .aqua-strip-name { flex: none; font-size: 0.75rem; }
 
-  .aqua-panel {
-    --aqua-w: 100vw;
-    --aqua-h: calc((100dvh - 3rem) * 0.75);
-    --aqua-x: 0px;
-    --aqua-y: calc(100dvh - var(--aqua-h));
-    inset: var(--aqua-y) auto auto var(--aqua-x);
-    width: var(--aqua-w);
-    height: var(--aqua-h);
-    border-radius: 20px 20px 0 0;
-    border-width: 1px 0 0 0;
-    box-shadow:
-      0 30px 80px rgb(0 0 0 / 0.65),
-      0 0 0 1px color-mix(in srgb, var(--panel-tint) 20%, transparent);
-  }
-  .aqua-panel-menu { top: 66px; }
-  .aqua-panel-handle {
-    display: flex;
-    justify-content: center;
-    padding: 0.5rem 0 0.25rem;
-    touch-action: none;
-    cursor: row-resize;
-  }
+  /* The list and the panel each take the screen, over the bar. */
+  #aqua-panel-root[data-showing="list"] #aqua-panel-list,
+  .aqua-panel { z-index: 71; inset: 0; width: auto; border-right: 0; box-shadow: none; }
+  .aqua-panel-pin { display: none; }
 
-  .aqua-afloat {
-    --aqua-w: 100vw;
-    --aqua-h: calc((100dvh - 3rem) * 0.75);
-    --aqua-x: 0px;
-    --aqua-y: calc(100dvh - var(--canvas-foot) - var(--aqua-h));
-    inset: var(--aqua-y) auto auto var(--aqua-x);
-    width: var(--aqua-w);
-    height: var(--aqua-h);
-  }
+  /* In the hand the lines are a notice at the screen's top, each cut to
+   * what fits two lines, so the canvas under the hand, the card just
+   * answered among it, stays in sight. The whole of a line is read in the
+   * panel. */
+  .aqua-afloat { left: 0; top: 8px; bottom: auto; width: 100vw; max-height: 7.5rem; justify-content: flex-start; }
+  #aqua-panel-afloat-lines > *,
+  #aqua-panel-afloat-writing { max-height: 3.5rem; overflow: hidden; }
 }

@@ -5,14 +5,12 @@
  * controls and the edges the shell draws around each window and tile,
  * outside the app's frame; the shield and snap preview the `Canvas` hook
  * shows while a gesture runs (js/canvas/windows.js); the dock that floats
- * over the page's foot, its edge, and Aqua's icon above it
- * (PrismWeb.ShellLive); the desktop's area and a Dashboard page's
- * overlay over all of it (PrismWeb.Layouts); and the top bar's ground. Stacking is CanvasLive's:
+ * over the page's foot and its edge; the desktop's area and a Dashboard
+ * page's overlay over all of it (PrismWeb.Layouts). Stacking is CanvasLive's:
  * tiles 20, windows from 30 (to 61), the shield 63, a full app 64, the dock
- * and Aqua's icon 66, the top bar 66, the dock's edge 67, the strip
- * of threads and Aqua's panel 70, the list over the canvas and the top bar
- * while one of its menus is open 71, and Settings over
- * them all 72.
+ * 66, the dock's edge 67, the strip and the panel 70 (71 in the hand, where
+ * the panel covers the strip), Settings over them all 72, and the dock
+ * above it while something waits for the person, 73.
  *
  * Written against a desktop's chrome tokens (Prima.Manifest.Chrome), which
  * the canvas hook sets on the page's root while that desktop is the
@@ -23,7 +21,7 @@
  * data-chrome-controls, data-chrome-title-align and data-chrome-glyphs.
  * Each use falls back to the console's own look (app.css's tokens), so a
  * page with no desktop chrome looks as it always has. The system layer's
- * prompts and the overlays' panels read none of them; Aqua's icon does. */
+ * prompts and the overlays' panels read none of them; the strip does. */
 
 /* Windows and tiles. */
 .canvas-window {
@@ -182,15 +180,13 @@
 .canvas-snap-preview[hidden] { display: none; }
 
 /* What floats over the page's foot: the dock's height and its top, from the
- * screen's foot; Aqua's icon, 8 px above that top whether or not the dock is
- * shown; and the room both take with a margin, which the end of a page and
- * what stands in the same corner keep clear of. */
+ * foot of the desktop's area; and the room it takes with a margin, from the
+ * screen's foot, which the end of a page and what stands in the same corner
+ * keep clear of. */
 :root {
   --canvas-dock-height: 48px;
   --canvas-dock-top: calc(8px + var(--canvas-dock-height));
-  --aqua-icon: 44px;
-  --aqua-icon-bottom: calc(var(--canvas-dock-top) + 8px);
-  --canvas-foot: calc(var(--aqua-icon-bottom) + var(--aqua-icon) + 8px);
+  --canvas-foot: calc(var(--strip-foot, 0px) + var(--canvas-dock-top) + 8px);
 }
 
 /* The dock: the open tinctures in the middle of the foot, as wide as they
@@ -245,28 +241,7 @@
   touch-action: none;
 }
 
-/* Aqua's icon, in the corner above the dock: it names whom the panel sends
- * to and counts what is new. The corner sets no z-index, so the panel
- * inside it stacks with the page. */
-.aqua-corner { position: absolute; right: 8px; bottom: var(--aqua-icon-bottom); }
-.aqua-icon {
-  position: relative;
-  z-index: 66;
-  display: grid;
-  place-items: center;
-  width: var(--aqua-icon);
-  height: var(--aqua-icon);
-  border-radius: 9999px;
-  border: 1px solid var(--color-border-default);
-  background: color-mix(in srgb, var(--chrome-ground, var(--color-surface-raised)) 88%, transparent);
-  box-shadow: 0 8px 24px rgb(0 0 0 / 0.45);
-  backdrop-filter: blur(12px);
-  cursor: pointer;
-}
-.aqua-icon .aqua-panel-orb { width: 22px; height: 22px; }
-.aqua-icon:hover { background: var(--color-surface-overlay); }
-.aqua-icon[aria-expanded="true"] { border-color: color-mix(in srgb, var(--chrome-accent, var(--color-accent-hover)) 60%, transparent); }
-.aqua-icon:focus-visible { outline: 1px solid var(--color-border-focus); outline-offset: 2px; }
+/* A count of what is new: on a thread's icon, on a door, in a list's row. */
 .aqua-count {
   min-width: 18px;
   height: 18px;
@@ -274,42 +249,57 @@
   border-radius: 9999px;
   background: var(--chrome-accent, var(--color-accent-primary));
   color: var(--chrome-ground, white);
-  font-size: 0.6875rem;
+  font-size: 0.75rem;
   line-height: 18px;
   text-align: center;
 }
-/* On the icon, Aqua's count at its top right and the chats' at its top left. */
-.aqua-icon .aqua-count { position: absolute; top: -6px; right: -6px; }
-.aqua-icon .aqua-count-chat { right: auto; left: -6px; }
-/* The chats' new lines: ringed, not filled, so the two read apart
- * (PrismWeb.AquaPanelLive). */
-.aqua-count-chat {
-  background: var(--chrome-ground, var(--color-surface-raised));
-  color: var(--chrome-ink, var(--color-text-primary));
-  box-shadow: inset 0 0 0 1px var(--chrome-accent, var(--color-accent-primary));
-}
-:root[data-chrome-glyphs="square"] .aqua-icon,
-:root[data-chrome-glyphs="pixel"] .aqua-icon { border-radius: 0; }
 
-/* The desktop's area (PrismWeb.Layouts' root): under the top bar,
- * beginning after the strip of threads on the desk (--thread-list,
- * aqua_panel.css) and ending before Aqua's panel while it is docked
- * (--aqua-docked, the same file's). The dock and Aqua's icon are inside it,
- * so they begin after the strip and end before the panel too, and a dock
+/* The desktop's area (PrismWeb.Layouts' root): the screen after the strip
+ * on the desk (--thread-list, aqua_panel.css) and after the panel while it
+ * is pinned and shows anything (--aqua-docked, the same file's), and in the
+ * hand above the bar at the screen's bottom (--strip-foot). The dock is
+ * inside it, so it stands in the middle of what the canvas has, and a dock
  * hidden below the foot is clipped, never scrolled to. */
 .canvas-shell {
   position: absolute;
-  inset: 3rem var(--aqua-docked, 0px) 0 var(--thread-list, 0px);
+  inset: 0 0 var(--strip-foot, 0px) calc(var(--thread-list, 0px) + var(--aqua-docked, 0px));
   overflow: clip;
 }
 
-/* Settings (PrismWeb.Layouts): its window over all of Prism, the top bar,
- * the strip of threads, the dock and Aqua among it, under the command
+/* Settings (PrismWeb.Layouts): its window over all of Prism, the strip,
+ * the panel and the dock among it, under the command
  * palette (80) and the prompts. Prism's own theme, never a desktop's
  * chrome. */
 .settings-overlay { position: fixed; inset: 0; z-index: 72; }
 
+/* While something waits for the person the dock stands over Settings'
+ * window too (72), so a card put away is never out of sight. */
+.canvas-dock[data-canvas-waits] { z-index: 73; }
+
 #canvas-dock-apps { display: flex; align-items: center; gap: 6px; width: max-content; }
+#canvas-dock-waits { display: flex; align-items: center; gap: 6px; flex-shrink: 0; }
+.canvas-dock-scroll:has(.canvas-dock-app) + #canvas-dock-waits {
+  margin-left: 7px;
+  padding-left: 7px;
+  border-left: 1px solid var(--color-border-default);
+}
+.canvas-dock-wait {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 34px;
+  padding: 0 10px;
+  border-radius: 9px;
+  background: color-mix(in srgb, var(--color-status-warning) 14%, transparent);
+  color: var(--color-status-warning);
+  font-size: 0.8125rem;
+  font-weight: 500;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.canvas-dock-wait::before { content: ""; width: 6px; height: 6px; border-radius: 9999px; background: currentColor; }
+.canvas-dock-wait:hover { background: color-mix(in srgb, var(--color-status-warning) 24%, transparent); }
+.canvas-dock-wait:focus-visible { outline: 1px solid var(--color-border-focus); outline-offset: 0; }
 .canvas-dock-app {
   display: flex;
   align-items: center;
@@ -354,27 +344,6 @@
 :root[data-chrome-colours] .canvas-titlebar { background-color: var(--chrome-surface); }
 :root[data-chrome-colours] .canvas-ghost:hover,
 :root[data-chrome-colours] .canvas-dock-app:hover { background: color-mix(in srgb, var(--chrome-ink) 10%, transparent); }
-:root[data-chrome-colours] #topbar > div:first-child {
-  border-color: color-mix(in srgb, var(--chrome-ink) 16%, var(--chrome-ground));
-  background-color: var(--chrome-ground);
-  color: var(--chrome-ink);
-}
-:root[data-chrome-colours] #topbar > div:first-child :where(.text-white, .text-gray-200, .text-gray-300, .text-gray-400) {
-  color: var(--chrome-ink);
-}
-/* The bar's buttons to what the desktop draws, each while it is there. */
-#shell-shared-button,
-#canvas-notice,
-#canvas-notice [data-reason] { display: none; }
-:root:has(#shell-shared) #shell-shared-button,
-:root:has(#system-layer-desktop-notice) #canvas-notice { display: inline-flex; }
-:root:has(#system-layer-desktop-notice[data-reason="not_ready"]) #canvas-notice [data-reason="not_ready"],
-:root:has(#system-layer-desktop-notice[data-reason="not_validated"]) #canvas-notice [data-reason="not_validated"],
-:root:has(#system-layer-desktop-notice[data-reason="gone"]) #canvas-notice [data-reason="gone"] { display: inline; }
-/* A phone's bar has room for one notice in words: the canvas's, while it
- * stands, before that the person administers this CYFR. */
-@media (width < 640px) { :root:has(#system-layer-desktop-notice) #administers { display: none; } }
-#topbar > div:first-child { font-family: var(--chrome-font, inherit); }
 
 /* Where the window's controls stand and how its name sits. */
 :root[data-chrome-controls="left"] .canvas-titlebar { padding: 0 10px 0 6px; }

@@ -1662,7 +1662,7 @@ defmodule PrismWeb.CompendiumLive do
   # Each pull and push subscribes to a fresh random progress topic.
   # Dropping the previous topic's subscription first keeps N operations
   # from leaking N live subscriptions for the socket's lifetime (the
-  # unsub-then-sub idiom the topbar's athanor topics use).
+  # unsub-then-sub idiom athanor topics use).
   defp resubscribe(socket, key, topic) do
     actor = bus_actor(socket)
 

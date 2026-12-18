@@ -3,7 +3,7 @@
 
 defmodule PrismWeb.CommandPaletteLiveComponent do
   @moduledoc """
-  The command palette (⌘⇧K, the topbar's search icon, Settings'
+  The command palette (⌘⇧K, Settings'
   Search row) — fuzzy-search across the mode's pages and, in `dev`, recent
   activity, entries and tinctures. A typed search also lists the
   person's threads whose title holds it (`Aqua.threads/2`'s `title:`,

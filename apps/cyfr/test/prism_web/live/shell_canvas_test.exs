@@ -951,7 +951,7 @@ defmodule PrismWeb.ShellCanvasTest do
       assert row(id).state == "active"
     end
 
-    test "a shown full frame takes the canvas under it out of reach, and only that: the top bar stays",
+    test "a shown full frame takes the canvas under it out of reach, and only that: the strip stays",
          %{conn: conn, ctx: ctx, user: user, athanor: athanor} do
       tincture!(ctx, "app-dash")
 
@@ -969,13 +969,12 @@ defmodule PrismWeb.ShellCanvasTest do
       assert has_element?(view, ~s([data-canvas-place="canvas"][inert]))
 
       # The full frame and its capsule, the dock, the system layer and
-      # Aqua's corner, the one nested panel, stay reachable. The top bar is the page's, outside the
-      # desktop.
+      # the strip, the one nested panel's, stay reachable.
       refute has_element?(view, ~s([data-canvas-place="full"][inert]))
       refute has_element?(view, ~s([inert] button[phx-click="close_active_tincture"]))
 
       for reachable <-
-            ~w(#canvas-dock #system-layer-desktop #aqua-corner #aqua-panel) do
+            ~w(#canvas-dock #system-layer-desktop #aqua-strip #aqua-panel) do
         assert has_element?(view, reachable), reachable
         refute has_element?(view, "[inert] #{reachable}"), reachable
         refute has_element?(view, "#{reachable}[inert]"), reachable
@@ -987,7 +986,7 @@ defmodule PrismWeb.ShellCanvasTest do
       refute has_element?(view, ~s([data-canvas-place="canvas"][inert]))
     end
 
-    # Where it stands, from the top bar's bottom edge to the dock's top
+    # Where it stands, from the screen's top to the dock's top
     # edge, is the canvas proof's to measure (`app_over_canvas`).
     test "a full app opens in the full place, its capsule inside",
          %{conn: conn, ctx: ctx, user: user, athanor: athanor} do
@@ -3431,11 +3430,16 @@ defmodule PrismWeb.ShellCanvasTest do
       refute has_element?(view, "#shell-picker [draggable], #shell-picker [data-share-tincture]")
 
       # Walk 20, D30: the list stood over the page. It is closed until its
-      # button, in the top bar, opens it.
+      # button, at the strip's foot, opens it.
       assert has_element?(view, "nav#shell-shared[popover]")
-      {:ok, page, _html} = live(conn, "/")
-      bar = find_live_child(page, "topbar")
-      assert has_element?(bar, ~s(#shell-shared-button[popovertarget="shell-shared"]), "Shared")
+      strip = find_live_child(view, "aqua-panel")
+
+      assert has_element?(
+               strip,
+               ~s(#aqua-strip-foot #shell-shared-button[popovertarget="shell-shared"]),
+               "Shared"
+             )
+
       assert has_element?(view, item <> ~s([popovertargetaction="hide"]), "keeper, Ada's")
 
       view |> element(item) |> render_click()
@@ -4332,7 +4336,7 @@ defmodule PrismWeb.ShellCanvasTest do
       assert app_frame(view, "app-dash") == dash
       assert row(dash.id).state == "active"
 
-      # A notice behind the top bar's button, offering to try again alone:
+      # A notice behind the dock's button, offering to try again alone:
       # no version is kept.
       assert has_element?(
                view,

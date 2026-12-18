@@ -1,25 +1,17 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 CYFR Works Inc.
 
-// The Aqua panel's hooks (PrismWeb.AquaPanelLive). The placement math is
-// geometry.js's; these only wire the pointer, the keyboard and the window
-// to it and draw the result.
+// The Aqua panel's hooks (PrismWeb.AquaPanelLive). aqua_panel.css places
+// the strip, the list, the panel and its floating lines at every width;
+// these wire the keyboard and the page to them.
 //
-// `AquaPanel`, on the panel (`#aqua-panel-sheet`), mounts each time the
-// panel opens. On the desk it places nothing: aqua_panel.css docks the
-// panel at the screen's right edge, and the page beside it narrows. In the
-// hand it is a sheet whose handle (`data-aqua-handle`) pulls it, under
-// pointer capture, to full height or down to close; the hook draws it
-// through four CSS properties on the panel's own style (`--aqua-x`,
-// `--aqua-y`, `--aqua-w`, `--aqua-h`), which aqua_panel.css places the
-// sheet by and the server's patches leave, and takes them off on the desk.
-// A pull that does not settle (cancelled, its capture lost, the window
-// losing focus or hidden, the socket gone) ends there and the sheet stands
-// at its level. Escape from inside closes the panel and gives focus back to
-// its button, unless it is pressed in a dialog the panel holds, or the
-// thread's menu or the chat's Insert list is open, which it closes alone.
-// In the hand, where the panel covers the page under it, a press on a link
-// to a page closes it too.
+// `AquaPanel`, on the panel (`#aqua-panel-sheet`), mounts each time a
+// conversation opens. Escape from inside closes the panel and gives focus
+// back to Aqua's button, unless it is pressed in a dialog the panel holds,
+// or the thread's menu or the chat's Insert list is open, which it closes
+// alone. In the hand, where the panel covers the page under it, a press on
+// a link to a page closes it too. The server's `aqua:compose` moves the
+// focus into the message box.
 //
 // The thread's menu (`#aqua-panel-pane-menu`, the thread pane's, opened by
 // the header's `data-aqua-menu-toggle`) is an element of the panel, under
@@ -31,29 +23,22 @@
 //
 // `AquaPanelKeys`, on the panel's root, which is drawn open or closed,
 // sends `toggle` on Ctrl+J while no modal prompt is open and Settings does
-// not cover it. While the root says `data-showing="list"` the list is
-// before the person, in the hand the open panel's sheet, on the desk over
-// the canvas, and holds the keyboard (hooks/cover.js). It takes the focus
-// as it comes in: the list itself in the hand, its search on the desk, or
-// its People at the server's `aqua:people`. Escape closes the panel in the
-// hand, the focus back on the button, as the list's × and the sheet's
-// Escape do, and on the desk leaves the list. Left without a pick
-// (`aqua:left`), the focus is the button's that opened it; at a pick, the
-// chosen thread's icon's, which the screen may name a moment later, or
-// All's where the strip does not show it, and in the hand the sheet's.
+// not cover it. While the root says `data-showing="list"` a door's list is
+// before the person. It takes the focus as it comes in: the list itself in
+// the hand, its search on the desk, or its People at the server's
+// `aqua:people`. Escape inside it leaves it (`leave_list`), and in the hand
+// closes the panel. Left without a pick (`aqua:left`), the focus is the
+// door's that opened it; at a pick, the panel's.
 //
-// `AquaStrip`, on the desk's strip of threads (`#aqua-strip`), hides the
-// icons that do not fit whole, the latest staying, and marks All with what
-// waits or is new among them. The strip is one list to the keyboard: Tab
-// enters it at today, and the arrows, Home and End walk what is shown,
-// + and All among it. An icon that moves keeps the focus it held.
+// `AquaStrip`, on the strip (`#aqua-strip`), hides the icons that do not
+// fit whole, the latest staying. The strip is one list to the keyboard:
+// Tab enters it at today, and the arrows, Home and End walk what is shown,
+// + and the foot's buttons among it. An icon that moves keeps the focus it
+// held.
 //
 // `AquaFloat`, on the closed panel's floating lines (`#aqua-panel-afloat`,
 // inert, so the page under it takes every press), mounts each time the
-// panel closes. On the desk aqua_panel.css stands the layer where the
-// docked panel stands; in the hand the hook stands it where geometry.js
-// `afloat` says, at the screen's foot above Aqua's icon (`BUTTON`),
-// and takes its properties off on the desk. Each line the server puts (`[data-afloat-line]`)
+// panel closes. Each line the server puts (`[data-afloat-line]`)
 // stays FLOAT_MS after its last change, which the hook hears as any change
 // of the DOM inside it, then fades out and is taken away; with reduced
 // motion asked for, it is taken away at once. The fade is an animation of
@@ -67,17 +52,15 @@
 // without the fade. Destroyed, as a lost connection destroys it, the hook
 // takes every line away with it: none stays with nothing left to fade it.
 
-import {afloat, area, postureFor, pulled, settled, sheet} from "./geometry.js"
-import {hold, listOpen, settingsOpen} from "../hooks/cover.js"
+import {postureFor} from "./geometry.js"
+import {settingsOpen} from "../hooks/cover.js"
 import {localTimes} from "../system_layer/index.js"
 
-const TOP_BAR = "topbar"
 const BUTTON = "aqua-panel-button"
 const PALETTE = "command-palette"
 const LIST = "aqua-panel-list"
+const SHEET = "aqua-panel-sheet"
 const PEOPLE = "aqua-panel-people"
-const STRIP = "aqua-strip"
-const ALL = "aqua-strip-all"
 const LINE = "[data-afloat-line]"
 const CHAT = "[data-afloat-chat]"
 // The chat's Insert (PrismWeb.SharedThreadLive) while its list is open, and
@@ -90,20 +73,8 @@ const PAGE_LINK = "a[data-phx-link]"
 export const FLOAT_MS = 8000
 const FADE_MS = 600
 
-// A pointer that travels less than this is a click, not a pull.
-const PULL_MIN_PX = 4
-
 export const AquaPanel = {
   mounted() {
-    this.level = "rest"
-    this.gesture = null
-    this.draw()
-
-    this.onResize = () => this.draw()
-    this.onDown = (event) => this.down(event)
-    this.onMove = (event) => this.move(event)
-    this.onUp = (event) => this.up(event)
-    this.onLost = (event) => this.cancel(event)
     this.onClick = (event) => this.click(event)
     this.onOutside = (event) => {
       if (!this.menuOpen() || !event.target || !event.target.closest) return
@@ -124,7 +95,7 @@ export const AquaPanel = {
         this.closeMenu()
         return focusIn(this.el, "[data-aqua-menu-toggle]")
       }
-      // So does the chat's open Insert list, on the chat's tab.
+      // So does the chat's open Insert list.
       const insert = this.el.dataset.to === "chat" && this.el.querySelector(INSERT_OPEN)
       if (insert) {
         insert.click()
@@ -135,46 +106,28 @@ export const AquaPanel = {
     }
 
     // The window losing focus, to a frame (whose presses the page never
-    // hears) or to another window, ends a pull and closes the menu; so does
-    // the page being hidden.
-    this.onBlur = () => this.interrupt()
+    // hears) or to another window, closes the menu; so does the page being
+    // hidden.
+    this.onBlur = () => this.closeMenu()
     this.onVisibility = () => {
-      if (document.visibilityState === "hidden") this.interrupt()
+      if (document.visibilityState === "hidden") this.closeMenu()
     }
 
-    window.addEventListener("resize", this.onResize)
     window.addEventListener("blur", this.onBlur)
     window.addEventListener("pointerdown", this.onOutside, true)
     if (typeof document !== "undefined") document.addEventListener("visibilitychange", this.onVisibility)
     this.el.addEventListener("keydown", this.onKey)
-    this.el.addEventListener("pointerdown", this.onDown)
-    this.el.addEventListener("pointermove", this.onMove)
-    this.el.addEventListener("pointerup", this.onUp)
-    this.el.addEventListener("pointercancel", this.onLost)
-    this.el.addEventListener("lostpointercapture", this.onLost)
     this.el.addEventListener("click", this.onClick)
     this.handleEvent("aqua:close_menu", () => this.closeMenu())
+    this.handleEvent("aqua:compose", () => focusIn(this.el, "#aqua-panel-pane-textarea"))
     this.watchPalette()
   },
 
-  // The socket dropped: a pull under way cannot close the panel, so it
-  // ends.
-  disconnected() {
-    this.cancel()
-  },
-
   destroyed() {
-    this.cancel()
-    window.removeEventListener("resize", this.onResize)
     window.removeEventListener("blur", this.onBlur)
     window.removeEventListener("pointerdown", this.onOutside, true)
     if (typeof document !== "undefined") document.removeEventListener("visibilitychange", this.onVisibility)
     if (this.palette) this.palette.disconnect()
-  },
-
-  interrupt() {
-    this.cancel()
-    this.closeMenu()
   },
 
   click(event) {
@@ -182,22 +135,8 @@ export const AquaPanel = {
     if (!target || !target.closest) return
     if (target.closest("[data-aqua-menu-toggle]")) return this.menuOpen() ? this.closeMenu() : this.openMenu()
     // In the hand the panel covers the page a link in it opens: it gives way.
-    if (target.closest(PAGE_LINK) && this.posture() === "hand" && !event.ctrlKey && !event.metaKey && !event.shiftKey)
+    if (target.closest(PAGE_LINK) && inHand() && !event.ctrlKey && !event.metaKey && !event.shiftKey)
       this.pushEvent("close", {})
-    // A press of the handle switched the level as it ended (`up`): the
-    // click it makes is swallowed wherever it lands, which under the
-    // sheet's pointer capture is the sheet, not the handle. Enter or Space
-    // on the handle, a click no pointer made (`detail` 0), switches it here
-    // even after a tap that made no click.
-    const pressed = this.pulledLast
-    this.pulledLast = false
-    if (!target.closest("[data-aqua-handle]") || (pressed && event.detail !== 0)) return
-    this.switchLevel()
-  },
-
-  switchLevel() {
-    this.level = this.level === "full" ? "rest" : "full"
-    this.draw()
   },
 
   menu() {
@@ -237,88 +176,17 @@ export const AquaPanel = {
       if (palette.dataset.open === "true") this.closeMenu()
     })
     this.palette.observe(palette, {attributes: true, attributeFilter: ["data-open"]})
-  },
-
-  posture() {
-    return postureFor(window.innerWidth)
-  },
-
-  // In the hand the sheet at its level, or `rect` while a pull runs; on the
-  // desk nothing, since the stylesheet docks the panel.
-  draw(rect = null) {
-    if (this.posture() !== "hand") return unplace(this.el)
-    place(this.el, rect ?? sheet(this.level, panelSpace()))
-  },
-
-  down(event) {
-    if (event.button !== 0 || this.gesture || this.posture() !== "hand") return
-    this.pulledLast = false
-    const target = event.target
-    if (!target.closest || !target.closest("[data-aqua-handle]")) return
-
-    event.preventDefault()
-    this.gesture = {y: event.clientY, space: panelSpace(), id: event.pointerId}
-    this.el.setPointerCapture(event.pointerId)
-    // A release outside the panel, or outside the window, still settles it.
-    window.addEventListener("pointerup", this.onUp)
-  },
-
-  move(event) {
-    const g = this.gesture
-    if (!g || event.pointerId !== g.id) return
-    this.draw(pulled(this.level, event.clientY - g.y, g.space))
-  },
-
-  up(event) {
-    const g = this.end(event.pointerId)
-    if (!g) return
-    const dy = event.clientY - g.y
-    this.pulledLast = true
-    if (Math.abs(dy) < PULL_MIN_PX) return this.switchLevel()
-    const level = settled(this.level, dy, g.space)
-    if (level === "closed") {
-      this.draw(sheet("rest", g.space))
-      return this.pushEvent("close", {})
-    }
-    this.level = level
-    this.draw()
-  },
-
-  // A pull that does not settle: the sheet goes back to its level. With an
-  // event, only its own pointer's.
-  cancel(event = null) {
-    if (this.end(event ? event.pointerId : null)) this.draw()
-  },
-
-  // The pull of `pointerId` (any, when null) taken off: its capture and its
-  // window listener go with it.
-  end(pointerId) {
-    const g = this.gesture
-    if (!g || (pointerId !== null && pointerId !== g.id)) return null
-    this.gesture = null
-    window.removeEventListener("pointerup", this.onUp)
-    if (typeof this.el.hasPointerCapture === "function" && this.el.hasPointerCapture(g.id)) {
-      this.el.releasePointerCapture(g.id)
-    }
-    return g
   }
 }
 
 export const AquaFloat = {
   mounted() {
     this.timers = new Map()
-    this.onResize = () => this.draw()
-    window.addEventListener("resize", this.onResize)
     this.watch = new MutationObserver((records) => {
-      let put = false
-      for (const record of records) put = this.changed(record) || put
-      // The icon may have been drawn after the layer mounted: a line put
-      // stands the layer again, before it is painted.
-      if (put) this.draw()
+      for (const record of records) this.changed(record)
     })
     this.watch.observe(this.el, {childList: true, subtree: true, characterData: true, attributes: true})
     this.handleEvent("aqua:afloat_chats", ({chats}) => this.keepChats(chats))
-    this.draw()
     for (const line of this.el.querySelectorAll(LINE)) {
       localTimes(line)
       this.keep(line)
@@ -326,33 +194,23 @@ export const AquaFloat = {
   },
 
   destroyed() {
-    window.removeEventListener("resize", this.onResize)
     this.watch.disconnect()
     for (const timer of this.timers.values()) clearTimeout(timer)
     this.timers.clear()
     for (const line of this.el.querySelectorAll(LINE)) line.remove()
   },
 
-  // In the hand above Aqua's icon; on the desk nothing, since the stylesheet
-  // stands the layer where the docked panel stands.
-  draw() {
-    if (postureFor(window.innerWidth) !== "hand") return unplace(this.el)
-    place(this.el, afloat(panelSpace(), iconTop()))
-  },
-
   // A line put, or changed anywhere inside, stays FLOAT_MS more; a line put
   // has its times written in the reader's zone, which is a change inside it
   // and no line put. A line taken away changes only the list around it,
-  // which is no line. Answers whether a line was put.
+  // which is no line.
   changed(record) {
     const added = record.type === "childList" ? Array.from(record.addedNodes) : []
     for (const node of [record.target, ...added]) {
       const line = lineOf(node)
       if (line) this.keep(line)
     }
-    const put = added.filter((node) => lineOf(node) === node)
-    for (const line of put) localTimes(line)
-    return put.length > 0
+    for (const line of added.filter((node) => lineOf(node) === node)) localTimes(line)
   },
 
   // The server's word: the chats whose lines may float. Every line of any
@@ -395,65 +253,48 @@ export const AquaPanelKeys = {
       if (!isToggle(event) || modalOpen()) return
       event.preventDefault()
       if (settingsOpen()) return
-      const sheet = this.el.querySelector("#aqua-panel-sheet")
-      // Closing from inside the panel gives focus back to its button, as
-      // Escape does; a close from the page leaves focus where it was.
-      if (sheet && sheet.contains(focused())) focusButton()
+      // Closing from inside the panel or a list gives focus back to Aqua's
+      // button, as Escape does; a close from the page leaves focus where
+      // it was.
+      if ([byId(SHEET), byId(LIST)].some((el) => el && el.contains(focused()))) focusButton()
       this.pushEvent("toggle", {})
     }
+    // Escape inside the list leaves it, and nothing beneath it.
+    this.onListKey = (event) => {
+      if (event.key !== "Escape" || event.defaultPrevented || event.isComposing) return
+      if (!event.target?.closest?.(`#${LIST}`) || this.el.dataset?.showing !== "list") return
+      event.preventDefault()
+      if (!inHand()) return this.pushEvent("leave_list", {})
+      focusButton()
+      this.pushEvent("close", {})
+    }
     window.addEventListener("keydown", this.onKey)
-    const list = byId(LIST)
-    if (list) this.release = hold(list, {open: listOpen, first: "input, button", close: () => this.leave()})
+    this.el.addEventListener("keydown", this.onListKey)
     this.handleEvent("aqua:people", () => byId(PEOPLE)?.focus())
-    this.handleEvent("aqua:left", ({to}) => {
-      this.landed = null
-      byId(to)?.focus()
-    })
+    this.handleEvent("aqua:left", ({to}) => byId(to)?.focus())
   },
 
   updated() {
     const showing = this.el.dataset?.showing
     const turned = showing !== this.showing
     this.showing = showing
-    if (turned && showing === "list") return this.enter()
-    if (turned) this.landed = byId(LIST)
-    this.land()
+    if (!turned) return
+    if (showing === "list") return this.enter()
+    // A pick: the focus goes from the list to the panel it opened. A list
+    // left without one names where the focus goes next (`aqua:left`).
+    const at = focused()
+    if (!at || at === document.body || byId(LIST)?.contains(at)) byId(SHEET)?.focus()
   },
 
   destroyed() {
     window.removeEventListener("keydown", this.onKey)
-    this.release?.()
   },
 
   enter() {
-    this.landed = null
     const list = byId(LIST)
-    if (!list || !listOpen()) return
+    if (!list) return
     if (inHand()) list.focus()
     else focusIn(list, 'input[type="search"]')
-  },
-
-  // While the list is open it takes back any focus, so the focus moves
-  // once it has gone (`land`, `aqua:left`).
-  leave() {
-    this.pushEvent(inHand() ? "close" : "leave_list", {})
-  },
-
-  // After a pick the focus goes to the chosen thread and follows it as the
-  // screen turns to it, for as long as it is where this put it, or lost; in
-  // the hand to the sheet, or with the panel closed to its one button.
-  land() {
-    if (!this.landed) return
-    const at = focused()
-    if (at && at !== document.body && at !== this.landed && !(this.landed.id === LIST && this.landed.contains(at))) {
-      this.landed = null
-      return
-    }
-    const icon = byId(STRIP)?.querySelector("[aria-current]")
-    const to = inHand() ? byId("aqua-panel-sheet") || byId(BUTTON) : icon && !icon.closest("[hidden]") ? icon : byId(ALL)
-    if (!to) return
-    this.landed = to
-    to.focus()
   }
 }
 
@@ -485,29 +326,26 @@ export const AquaStrip = {
   },
 
   // Today's icon always stands; after it the first that ends past the foot
-  // of the room the strip leaves them goes, with every one after it.
+  // of the room the strip leaves them goes, with every one after it. The
+  // doors at the foot count what is new behind them, shown or not.
   fit() {
     const threads = this.el.querySelector("ul")
-    const all = this.el.querySelector(`#${ALL}`)
-    if (!threads || !all) return
+    if (!threads) return
     const icons = Array.from(threads.children)
     for (const icon of icons) icon.hidden = false
     const room = threads.clientHeight
     const past = icons.findIndex((icon, i) => i > 0 && icon.offsetTop + icon.offsetHeight > room + 1)
     const hidden = past === -1 ? [] : icons.slice(past)
-    const waits = hidden.some((icon) => icon.dataset.waits)
-    const fresh = hidden.some((icon) => icon.dataset.new)
     const at = focused()
-    if (hidden.some((icon) => icon.contains(at))) all.focus()
+    if (hidden.some((icon) => icon.contains(at))) focusButton()
     for (const icon of hidden) icon.hidden = true
-    all.toggleAttribute("data-waits", waits)
-    all.toggleAttribute("data-new", fresh)
-    all.setAttribute("aria-label", `All your threads${waits ? ", more need you" : fresh ? ", more are new" : ""}`)
   },
 
   // What the arrows walk, in order.
   stops() {
-    return Array.from(this.el.querySelectorAll("button")).filter((button) => !button.closest("[hidden]"))
+    return Array.from(this.el.querySelectorAll("button, a[href]")).filter(
+      (stop) => !stop.closest("[hidden], [popover]:not(:popover-open)")
+    )
   },
 
   walk(event) {
@@ -531,38 +369,6 @@ export function isToggle(event) {
 
 function modalOpen() {
   return typeof document !== "undefined" && document.querySelector("dialog:modal") !== null
-}
-
-// What the sheet and its floating lines may cover in the hand: the screen
-// under the top bar.
-function panelSpace() {
-  const bar = typeof document !== "undefined" && document.getElementById(TOP_BAR)
-  const top = bar ? bar.getBoundingClientRect().bottom : 0
-  return area(window.innerWidth, window.innerHeight, top)
-}
-
-// The four properties aqua_panel.css places the sheet and its floating
-// lines by in the hand.
-const PLACED = ["--aqua-x", "--aqua-y", "--aqua-w", "--aqua-h"]
-
-// `box` drawn on `el` through those properties.
-function place(el, box) {
-  const [x, y, w, h] = PLACED
-  el.style.setProperty(x, `${box.x}px`)
-  el.style.setProperty(y, `${box.y}px`)
-  el.style.setProperty(w, `${box.w}px`)
-  el.style.setProperty(h, `${box.h}px`)
-}
-
-// Those properties taken off `el`, as on the desk.
-function unplace(el) {
-  for (const name of PLACED) el.style.removeProperty(name)
-}
-
-// The top of Aqua's icon, or nothing while none is drawn.
-function iconTop() {
-  const icon = typeof document !== "undefined" && document.getElementById(BUTTON)
-  return icon ? icon.getBoundingClientRect().top : undefined
 }
 
 // The floating line `node` is, or is inside.

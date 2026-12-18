@@ -13,7 +13,7 @@ import {createServer} from "node:http"
 import {BrowserWindow, app} from "electron"
 
 import api from "../../fixtures/worker_api.json"
-import {accountAndSetup, connectTo, signInByPhone} from "../account.js"
+import {accountAndSetup, connectTo, signInByPhone, toLock} from "../account.js"
 import {HOME, atBootstrap, chooserWindow, inputs, js, literal, log, row, run, sleep, waitFor} from "../lib.js"
 
 // ---- the grant: this entry's alone ----
@@ -130,9 +130,15 @@ const draft = (wc) => js(wc, `(() => {
   return {waiting: refs("data-phx-active-refs"), uploaded: refs("data-phx-done-refs"), sent: (${SENT}).length}
 })()`)
 
+// Aqua's composer: Aqua's button shows its list, whose Today opens the
+// panel on today's thread.
 async function openComposer(wc) {
   await waitFor(() => js(wc, `!!document.querySelector("#aqua-panel-button")`), "Aqua's button")
-  await js(wc, `if (!${COMPOSER}) document.querySelector("#aqua-panel-button").click(); true`)
+  if (!(await js(wc, `!!${COMPOSER}`))) {
+    await js(wc, `document.querySelector("#aqua-panel-button").click(); true`)
+    await waitFor(() => js(wc, `!!document.querySelector('#aqua-panel-root[data-showing="list"] #aqua-panel-daily-row')`), "Aqua's list")
+    await js(wc, `document.querySelector("#aqua-panel-daily-row").click(); true`)
+  }
   await waitFor(() => js(wc, `!!${COMPOSER} && !${COMPOSER}.disabled`), "Aqua's composer")
 }
 
@@ -325,19 +331,22 @@ async function mediaPhase() {
   const atClose = (await asks(wc))[closing.at]
   row("composer_closed", atClose.live === 0, "the composer closing stops a recording's track", {atClose})
 
-  // lock: the app's Lock ends a recording with the page that holds it.
+  // lock: the app's Lock ends a recording with the page that holds it. The
+  // Lock is on Settings' first screen, opened over the recording, which is
+  // still under way when the Lock is pressed.
   await openComposer(wc)
-  await recording(wc)
+  const locked = await recording(wc)
   const renderer = wc.getOSProcessId()
+  await toLock(w)
+  const ended = {live_at_lock: (await asks(wc))[locked.at].live}
   await js(wc, `document.querySelector('[data-test="device-lock"]').click(); true`).catch((e) => log(`lock: ${e.message}`))
-  const ended = {}
   try {
     // Sooner than the clip would end by itself.
     ended.closed = await waitFor(() => w.isDestroyed() && !app.getAppMetrics().some((m) => m.pid === renderer), "the recording's page ended", 5000)
   } catch (e) {
     ended.stopped = e.message
   }
-  row("lock", ended.closed === true, "the device's Lock ends a recording: its window closed and its page's process gone", ended)
+  row("lock", ended.live_at_lock === 1 && ended.closed === true, "the device's Lock ends a recording: its window closed and its page's process gone", ended)
 }
 
 run("media", {media: mediaPhase})

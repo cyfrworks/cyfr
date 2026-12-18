@@ -54,18 +54,17 @@ defmodule PrismWeb.SharedThreadLiveTest do
     pane
   end
 
-  # The thread's row in the panel's list, and the chat its pick mounts on
-  # the panel's chat tab.
+  # The thread's row in Chats' list, and the chat its pick mounts in the
+  # panel.
   defp row(thread_id), do: "#aqua-panel-list #shared-thread-#{thread_id}"
   defp chat_id(thread_id), do: "chat-thread-" <> thread_id
 
-  # The person's desktop, its panel open and the thread picked from its
-  # External list: answers the panel, whose layer the chat asks on, and the
-  # thread's pane on its chat tab.
+  # The person's desktop, Chats' list open and the thread picked from it:
+  # answers the panel, whose layer the chat asks on, and the chat.
   defp panel!(conn, user, thread_id) do
     {desktop, _html} = mount_desktop(log_in_user(conn, user))
     panel = child!(desktop, "aqua-panel")
-    panel |> element("#aqua-panel-button") |> render_click()
+    panel |> element("#aqua-strip-chats") |> render_click()
     panel |> element(row(thread_id) <> " button") |> render_click()
     {panel, child!(panel, chat_id(thread_id))}
   end
