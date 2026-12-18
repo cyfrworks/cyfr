@@ -26,10 +26,16 @@ defmodule PrismWeb.NavTest do
     end
   end
 
-  test "Settings and Aqua are pages with no icon" do
-    icons = for {_title, items} <- Nav.sections("dev", true), item <- items, do: item.key
-    keys = Enum.map(Nav.items("dev", true), & &1.key)
-    assert keys -- icons == ~w(aqua settings)
+  test "Settings alone is a page with no icon; Aqua's is the first" do
+    for mode <- ~w(lite dev), administrator? <- [false, true] do
+      icons =
+        for {_title, items} <- Nav.sections(mode, administrator?), item <- items, do: item.key
+
+      keys = Enum.map(Nav.items(mode, administrator?), & &1.key)
+      assert keys -- icons == ~w(settings)
+      assert hd(icons) == "aqua"
+    end
+
     assert Nav.shown?("/aqua", "lite")
   end
 

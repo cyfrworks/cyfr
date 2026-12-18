@@ -138,7 +138,7 @@ defmodule PrismWeb.SettingsLive.PreferencesLive do
         </p>
         <div class="flex items-center gap-3" role="group" aria-label="Dock">
           <.button
-            :for={{hide, words} <- [{false, "Always show"}, {true, "Hide by itself"}]}
+            :for={{hide, words} <- [{false, "Always show"}, {true, "Auto-hide"}]}
             variant={if @dock_autohide == hide, do: "primary", else: "ghost"}
             aria-pressed={to_string(@dock_autohide == hide)}
             phx-click="set_dock"

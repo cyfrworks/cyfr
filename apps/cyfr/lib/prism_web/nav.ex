@@ -13,8 +13,7 @@ defmodule PrismWeb.Nav do
   `lite` is the pages for everyday work; `dev` adds the Developer ones. The
   section `:administrators` is this CYFR's, offered to its administrators
   alone, and each of its pages refuses anyone else at its address too. An
-  item of no section has no icon: Settings itself, and Aqua, which the top
-  bar holds. Keys are the pages' `active_nav` values; the DOM id a surface
+  item of no section has no icon: Settings itself. Keys are the pages' `active_nav` values; the DOM id a surface
   renders is `<prefix>-<key>` with underscores as hyphens. Every page lives
   under `/a/<athanor>`, and `href/2` is the one place a path becomes a
   link. `page?/1` is where a link the assistant proposes is checked against
@@ -44,8 +43,8 @@ defmodule PrismWeb.Nav do
       key: "aqua",
       label: "Aqua",
       path: "/aqua",
-      icon: "user",
-      section: nil,
+      icon: "chat",
+      section: :you,
       modes: @both
     },
     %{
