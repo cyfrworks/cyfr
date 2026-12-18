@@ -29,7 +29,6 @@ import {
   editAct,
   openEdit,
   saveEdit,
-  UNSAVED,
   fold,
   heading,
   overview,
@@ -45,6 +44,13 @@ const SCAFFOLD = new URL("../../../lib/compendium/scaffold.ex", import.meta.url)
 const read = (path) => readFileSync(new URL(path, VERSION), "utf8")
 const manifest = () => JSON.parse(read("cyfr-manifest.json"))
 const page = () => read("src/Overview.tsx")
+const component = (name) => {
+  const source = page()
+  const from = source.search(new RegExp(`\\n(export default )?function ${name}\\(`))
+  assert.ok(from >= 0, name)
+  const to = source.indexOf("\nfunction ", from + 1)
+  return source.slice(from, to < 0 ? undefined : to)
+}
 
 const settle = () => new Promise((resolve) => setImmediate(resolve))
 
@@ -329,7 +335,7 @@ describe("the cards", () => {
       ["Old addresses keep working", "note", "", [], "", "20 min", "", "Dismiss"],
       ["Walk at noon", "", "", [], "", "19 min", "", "Dismiss"]
     ])
-    // Every open card's row offers Dismiss, in that word.
+    // Every open card offers Dismiss, in that word.
     assert.match(page(), /<button type="button" className="btn" onClick=\{\(\) => dismissCard\(cyfr, card\)\.then\(say\)\}>\s*\{card\.dismiss\}/)
     assert.doesNotMatch(page() + read("src/model.ts"), /\bClear\b|clearNote|clears/)
   })
@@ -423,14 +429,40 @@ describe("today's time line", () => {
       ["made", 0, `Ship the site: made ${at("09:00")}`],
       ["made", 11.11, `Write the pages: made ${at("09:05")}`],
       ["made", 22.22, `Pick the theme: made ${at("09:10")}`],
-      ["made", 44.44, `Where should it run?: made ${at("09:20")}`],
-      ["made", 48.89, `What comes over from the old blog?: made ${at("09:22")}`],
-      ["made", 55.56, `Old addresses keep working: made ${at("09:25")}`],
-      ["made", 57.78, `Walk at noon: made ${at("09:26")}`],
+      ["made", 44.44, `2 cards made ${at("09:20")} to ${at("09:22")}: Where should it run?, What comes over from the old blog?`],
+      ["made", 55.56, `2 cards made ${at("09:25")} to ${at("09:26")}: Old addresses keep working, Walk at noon`],
       ["done", 66.67, `Pick the theme: finished ${at("09:30")}`]
     ].sort((a, b) => a[1] - b[1]))
     assert.equal(view.day.said, "7 cards made, 1 finished")
     assert.match(page(), /<section className="sec day" aria-label="Today">/)
+  })
+
+  test("shows every event of the day: cards made in the same minute are one mark with their number, and no mark of one kind lies on another's", () => {
+    const made = (id, title, at) => card(id, 400 + Number(id.slice(1)), {title, made_at: at})
+    const closed = card("c9", 409, {title: "Pay the bill", made_at: "2026-12-05T09:00:00Z", closed_at: "2026-12-05T09:30:00Z", stands: "done", mark: "done"})
+    const dropped = card("c8", 408, {title: "Old plan", made_at: "2026-12-05T09:00:00Z", closed_at: "2026-12-05T09:30:00Z", stands: "dropped", mark: "dropped"})
+    const view = overview(pictured([own(), closed, dropped, made("c1", "First", "2026-12-05T09:30:00Z"), made("c2", "Second", "2026-12-05T09:30:00Z")]), NOW)
+    const here = view.day.marks.filter((m) => m.left === 66.67)
+    assert.deepEqual(here.map((m) => [m.kind, m.count, m.said]).sort(), [
+      ["done", 1, `Pay the bill: finished ${at("09:30")}`],
+      ["dropped", 1, `Old plan: dropped ${at("09:30")}`],
+      ["made", 2, `2 cards made ${at("09:30")}: First, Second`]
+    ])
+    // Every card is in a mark, and the lane's words count them all.
+    assert.equal(view.day.marks.reduce((sum, m) => sum + m.count, 0), 6)
+    assert.equal(view.day.said, "4 cards made, 1 finished, 1 dropped")
+    // No two marks of one kind are nearer than a mark is wide.
+    for (const kind of ["made", "done", "dropped"]) {
+      const lefts = view.day.marks.filter((m) => m.kind === kind).map((m) => m.left)
+      for (let i = 1; i < lefts.length; i++) assert.ok(lefts[i] - lefts[i - 1] >= model.CROWD, kind)
+    }
+    // Each kind has a row of its own, and a mark of several says how many.
+    const css = read("src/index.css")
+    const top = (kind) => css.match(new RegExp(`\\.track\\.marks \\.mark-${kind} \\{\\s*top: (-?\\d+)px;`))[1]
+    const tops = ["made", "done", "dropped"].map((kind) => Number(top(kind)))
+    assert.deepEqual([...tops].sort((a, b) => a - b), tops)
+    assert.ok(tops[1] - tops[0] >= 16 && tops[2] - tops[1] >= 16)
+    assert.match(component("DayLine"), /className=\{mark\.count > 1 \? `mark-\$\{mark\.kind\} many` : `mark-\$\{mark\.kind\}`\}[\s\S]*?\{mark\.count > 1 && mark\.count\}/)
   })
 
   test("marks a dropped card apart, and stands on a day with cards and no job", () => {
@@ -501,31 +533,130 @@ describe("the acts", () => {
   })
 })
 
+describe("an answer on its way", () => {
+  test("is the one shown: no other choice is picked and no other word written until it comes back, and a refused one leaves the draft", () => {
+    const sent = {picked: [0], words: "the short ones"}
+    assert.equal(model.redraft(sent, {picked: [0, 1], words: "the short ones"}, true), sent)
+    assert.equal(model.redraft(sent, {...sent, words: "all of them"}, true), sent)
+    const next = {picked: [0, 1], words: "the short ones"}
+    assert.equal(model.redraft(sent, next, false), next)
+    const form = component("Waiting")
+    assert.match(form, /const setDraft = \(next: Draft\) => setShown\(\(held\) => keepDraft\(card, redraft\(held, next, sending\)\)\);/)
+    assert.match(form, /readOnly=\{sending\}/)
+    assert.doesNotMatch(form.replace(/const setDraft = .*\n/, ""), /setShown\(/)
+  })
+})
+
 describe("an open card's Edit", () => {
-  test("changes its title and text in place: Save sends only what changed on the revision Edit opened on, nothing when nothing changed, and a stale Save stays on the person's words to save again", async () => {
-    const open = overview(pictured(), NOW).open.find((it) => it.title === "Write the pages")
+  const written = () => overview(pictured(), NOW).open.find((it) => it.title === "Write the pages")
+  // The same card as a later picture draws it, at `revision`.
+  const later = (open, revision, fields = {}) => ({...open, revision, ...fields})
+
+  test("changes its title and text in place: Save sends only what changed on the revision Edit opened on, and nothing when nothing changed", async () => {
+    const open = written()
     assert.ok(open.revision > 0)
     const edit = openEdit(open)
-    assert.deepEqual(edit, {card: open.id, read: {title: open.title, text: open.text}, base: open.revision})
+    assert.deepEqual(edit, {card: open.id, read: {title: open.title, text: open.text}, base: open.revision, opened: open.revision, sent: false})
     assert.equal(editAct(edit, edit.read), null)
     const {cyfr, calls, answers} = sdk()
     assert.equal(await saveEdit(cyfr, edit, edit.read), null)
     assert.deepEqual(calls.card, [])
-    answers.push({outcome: "refused", reason: "stale", revision: open.revision + 3}, {outcome: "accepted"})
+    answers.push({outcome: "accepted"})
+    assert.equal(await saveEdit(cyfr, edit, {title: "Write the four pages", text: open.text}), null)
+    assert.deepEqual(calls.card, [[{card: open.id, act: "change", set: {title: "Write the four pages"}, base: open.revision}]])
+  })
+
+  test("a Save refused because the card moved on offers no second Save until the card as it now stands is drawn above the person's words", async () => {
+    const open = written()
+    const edit = openEdit(open)
     const mine = {title: "Write the four pages", text: open.text}
-    assert.equal(await saveEdit(cyfr, edit, mine), UNSAVED)
+    const {cyfr, calls, answers} = sdk()
+    answers.push({outcome: "refused", reason: "stale", revision: open.revision + 3, at: 0}, {outcome: "accepted"})
+    // The refusal says nothing on the card: the Edit's own note does.
+    assert.equal(await saveEdit(cyfr, edit, mine), undefined)
     assert.equal(edit.base, open.revision + 3)
+    // The picture the refusal names has not come: no Save, and why.
+    assert.equal(model.saveable(edit, open), false)
+    assert.equal(model.editNote(edit, open), model.COMING)
+    assert.equal(model.standing(edit, open), null)
+    // An older change than the one refused against does not bring it back.
+    assert.equal(model.saveable(edit, later(open, open.revision + 1)), false)
+    // The card as it now stands is drawn above the words; Save is back.
+    const now = later(open, open.revision + 3, {title: "Write three pages"})
+    assert.deepEqual(model.standing(edit, now), {title: "Write three pages", text: open.text})
+    assert.equal(model.saveable(edit, now), true)
+    assert.equal(model.editNote(edit, now), model.UNSAVED)
     assert.equal(await saveEdit(cyfr, edit, mine), null)
-    assert.deepEqual(calls.card, [
-      [{card: open.id, act: "change", set: {title: "Write the four pages"}, base: open.revision}],
-      [{card: open.id, act: "change", set: {title: "Write the four pages"}, base: open.revision + 3}]
-    ])
-    // Every open card's row offers it beside Dismiss, and its form saves
-    // through the model, one Save at a time.
-    const row = page().slice(page().indexOf("function OpenRow("), page().indexOf("const WORDS"))
-    assert.match(row, /onClick=\{\(\) => setEditing\(\{ edit: openEdit\(card\), title: card\.title, text: card\.text \}\)\}>\s*Edit/)
-    assert.match(row, /if \(!editing \|\| saving\) return;\s*setSaving\(true\);\s*saveEdit\(cyfr, editing\.edit, editing\)/)
-    assert.match(row, /if \(words === null\) setEditing\(null\);/)
+    assert.deepEqual(calls.card.map(([act]) => act.base), [open.revision, open.revision + 3])
+    // One Save at a time: a second press while one is on its way sends nothing.
+    const again = openEdit(open)
+    answers.push({outcome: "accepted"})
+    const first = saveEdit(cyfr, again, mine)
+    assert.equal(await saveEdit(cyfr, again, mine), undefined)
+    assert.equal(await first, null)
+    assert.equal(calls.card.length, 3)
+    const form = component("EditForm")
+    assert.match(form, /\{now && \(\s*<p className="now">\s*Now on the card: <b>\{now\.title\}<\/b>/)
+    assert.match(form, /\{note && <p className="reason">\{note\}<\/p>\}/)
+    assert.match(form, /\{saveable\(open\.edit, card\) && \(\s*<button type="button" className="btn primary" onClick=\{\(\) => saveEdit\(cyfr, open\.edit, open\.values, redraw\)\.then\(saved\)\}>\s*Save/)
+  })
+
+  test("a card that changes while the person types is drawn above their words, which stay", () => {
+    const open = written()
+    const edits = model.keepWords(model.beginEdit(new Map(), open), model.beginEdit(new Map(), open).get(open.id).edit, {title: "x", text: "y"})
+    // Words kept for an Edit that is not the one open are dropped.
+    assert.equal(edits.get(open.id).values.title, open.title)
+    const held = model.beginEdit(new Map(), open)
+    const {edit} = held.get(open.id)
+    const typed = model.keepWords(held, edit, {title: "Write the four pages", text: open.text})
+    assert.deepEqual(typed.get(open.id).values, {title: "Write the four pages", text: open.text})
+    const now = later(open, open.revision + 1, {title: "Replacement from Aqua"})
+    assert.equal(model.editNote(edit, now), model.CHANGED)
+    assert.deepEqual(model.standing(edit, now), {title: "Replacement from Aqua", text: open.text})
+    assert.equal(model.saveable(edit, now), true)
+    assert.equal(model.endEdit(typed, edit).size, 0)
+  })
+
+  test("a card finished while its Edit is open keeps the person's words to copy, says it was finished, and offers no Save", () => {
+    const open = written()
+    const held = model.beginEdit(new Map(), open)
+    const typed = model.keepWords(held, held.get(open.id).edit, {title: "Finish copy for the front page", text: ""})
+    const view = overview(pictured(), NOW)
+    const ids = (cards) => cards.map((it) => it.id)
+    assert.deepEqual(model.leftEdits(typed, ids([...view.waiting, ...view.open])), [])
+    // The card finishes: it is no longer among the open ones.
+    const finished = workspace.picture.map((it) => (it.id === open.id ? {...it, revision: 999, stands: "done", mark: "done", closed_at: "2026-12-05T09:44:00Z"} : it))
+    const after = overview(pictured(finished), NOW)
+    assert.equal(after.open.some((it) => it.id === open.id), false)
+    const [left] = model.leftEdits(typed, ids([...after.waiting, ...after.open]))
+    assert.deepEqual(left.values, {title: "Finish copy for the front page", text: ""})
+    assert.match(model.GONE, /^This card was finished or removed, so your change can't be saved to it\. Your words stay here to copy\.$/)
+    // The page holds the Edits above its rows, so a row that goes takes no words with it.
+    assert.match(page(), /const \[edits, setEdits\] = useState<Edits>\(\(\) => new Map\(\)\);/)
+    assert.match(page(), /const gone = leftEdits\(edits, \[\.\.\.view\.waiting, \.\.\.view\.open\]\.map\(\(card\) => card\.id\)\);/)
+    assert.match(page(), /\{gone\.map\(\(open\) => \(\s*<LeftEdit key=\{open\.edit\.card\} open=\{open\}/)
+    const left_ = component("LeftEdit")
+    assert.match(left_, /<input aria-label="Title" readOnly value=\{open\.values\.title\} \/>\s*<textarea aria-label="Text" rows=\{3\} readOnly value=\{open\.values\.text\} \/>\s*<p className="reason">\{GONE\}<\/p>/)
+    assert.doesNotMatch(left_, /saveEdit|Save/)
+    assert.doesNotMatch(component("OpenRow") + component("Waiting"), /useState<\{ edit/)
+  })
+
+  test("Edit and Dismiss stand on every open card, one that waits for an answer among them, and one count says how many are open", () => {
+    const acts = component("Acts")
+    assert.match(acts, /onClick=\{\(\) => setEdits\(\(all\) => beginEdit\(all, card\)\)\}>\s*Edit/)
+    assert.match(acts, /onClick=\{\(\) => dismissCard\(cyfr, card\)\.then\(say\)\}>\s*\{card\.dismiss\}/)
+    assert.match(component("OpenRow"), /<Acts card=\{card\} setEdits=\{setEdits\} say=\{say\} \/>/)
+    const waiting = component("Waiting")
+    assert.match(waiting, /\{!open && <Acts card=\{card\} setEdits=\{setEdits\} say=\{say\} \/>\}/)
+    assert.match(waiting, /\{open \? \(\s*<EditForm card=\{card\} open=\{open\} setEdits=\{setEdits\} say=\{say\} \/>/)
+    const view = overview(pictured(), NOW)
+    assert.ok(view.waiting.length > 0 && view.open.length > 0)
+    for (const it of [...view.waiting, ...view.open]) assert.match(it.dismiss, /^Dismiss/, it.title)
+    // The heading counts every open card, waiting or not; the list of the
+    // others carries no number of its own to differ from it.
+    assert.equal(view.said[0], `${view.waiting.length + view.open.length} open`)
+    assert.match(page(), /<section className="sec" aria-label="Open">\s*<h2 className="sh">Open<\/h2>/)
+    assert.doesNotMatch(page(), /view\.open\.length \+ view\.openMore/)
   })
 })
 

@@ -375,13 +375,20 @@ export interface Day {
   lanes: { name: string; hue: number; said: string; bars: Bar[] }[];
 }
 
-// A card on the time line: when it was made, finished or dropped, in
-// hundredths of the line.
+// The cards made, finished or dropped at one place of the time line, in
+// hundredths of the line: one card, or `count` of them of one kind whose
+// marks would lie on each other (`CROWD`), drawn as one mark with their
+// number. Each kind has a row of its own, so no mark hides another.
 export interface Mark {
   left: number;
   kind: "made" | "done" | "dropped";
+  count: number;
   said: string;
 }
+
+// How near, in hundredths of the line, two marks of one kind are one mark:
+// a mark's own width on a phone's line.
+export const CROWD = 5;
 
 export interface Bar {
   // Where it starts and how wide it is, in hundredths of the lane.
@@ -673,10 +680,23 @@ function dayLine(
   const width = Math.max(now - from, MINUTE);
   const place = (ms: number) => round(Math.min(100, Math.max(0, ((ms - from) / width) * 100)));
   const words = { made: "made", done: "finished", dropped: "dropped" };
-  const marks = [...moments]
-    .sort((a, b) => a.at - b.at)
-    .map((moment) => ({ left: place(moment.at), kind: moment.kind, said: `${moment.title}: ${words[moment.kind]} ${at(moment.at)}` }));
-  const count = (kind: Mark["kind"]) => marks.filter((mark) => mark.kind === kind).length;
+  // The moments of one kind within CROWD of the first of them are one mark.
+  const crowds: { kind: Mark["kind"]; left: number; held: typeof moments }[] = [];
+  for (const moment of [...moments].sort((a, b) => a.at - b.at)) {
+    const left = place(moment.at);
+    const crowd = [...crowds].reverse().find((held) => held.kind === moment.kind);
+    if (crowd && left - crowd.left < CROWD) crowd.held.push(moment);
+    else crowds.push({ kind: moment.kind, left, held: [moment] });
+  }
+  const marks = crowds.map(({ kind, left, held }): Mark => {
+    const [first, last] = [at(held[0].at), at(held[held.length - 1].at)];
+    const said =
+      held.length === 1
+        ? `${held[0].title}: ${words[kind]} ${first}`
+        : `${held.length} cards ${words[kind]} ${first === last ? first : `${first} to ${last}`}: ${held.map((moment) => moment.title).join(", ")}`;
+    return { left, kind, count: held.length, said };
+  });
+  const count = (kind: Mark["kind"]) => moments.filter((moment) => moment.kind === kind).length;
   // A lane per member, in the order they first worked today.
   const names = unique([...worked].sort((a, b) => a.ran[0] - b.ran[0]).map(({ job }) => job.member));
   return {
@@ -841,15 +861,14 @@ function zoned(at: Date, zone: string | null): { year: number; month: number; da
 
 // The acts on a card.
 
-// What a Save refused `stale` says: another change landed after the one
-// the Edit began on. The Edit stays open on the person's words, now based
-// on the card as it stands, so a second Save replaces it.
-export const UNSAVED = "Not saved: this card changed meanwhile. Save again to replace it with your words.";
+// What a change refused `stale` says: another change landed after the one
+// it began on, and the card is drawn as it stands now.
+export const STALE = "This card changed meanwhile: it shows what stands now";
 
 // What a press says where the person pressed, by the send's answer:
 // nothing once the act stands, since the stream's next picture shows it.
 const CARD_REFUSED = new Map([
-  ["stale", UNSAVED],
+  ["stale", STALE],
   ["invalid_argument", "This card has changed"],
   ["conflict", "This card has changed"],
   ["not_found", "This card is gone"],
@@ -866,17 +885,92 @@ async function sendCard(sdk: Sdk, act: Act, heard: (answer: Sent) => void = () =
   return CARD_REFUSED.get(text(answer.reason)) ?? "Not sent";
 }
 
-// A card's title and text as Edit opened them, and the revision they were
-// read at, which Save names as its base.
+// A card's title and text as Edit opened them, the revision they were read
+// at, which Save names as its base, and what Save sends of them. One Edit
+// sends at most once.
 export interface Edit {
   card: string;
   read: { title: string; text: string };
   base: number;
+  // The revision Edit opened on, which a stale Save's new base leaves alone.
+  opened: number;
+  sent: boolean;
 }
 
 // An Edit of `card`, for the person's press on Edit.
 export function openEdit(card: CardView): Edit {
-  return { card: card.id, read: { title: card.title, text: card.text }, base: card.revision };
+  return { card: card.id, read: { title: card.title, text: card.text }, base: card.revision, opened: card.revision, sent: false };
+}
+
+// An open Edit and the words in it. The page holds its open Edits by their
+// card's id, above the cards it draws and never in a card's own state: a
+// change made on another screen can draw a card again elsewhere, where its
+// Edit finds the person's words, and a Save's answer reaches its Edit
+// wherever the card is drawn by then.
+export interface Editing {
+  edit: Edit;
+  values: { title: string; text: string };
+}
+
+export type Edits = ReadonlyMap<string, Editing>;
+
+// `edits` with an Edit of `card` opened, for the person's press on Edit.
+export function beginEdit(edits: Edits, card: CardView): Edits {
+  const edit = openEdit(card);
+  return new Map(edits).set(card.id, { edit, values: edit.read });
+}
+
+// `edits` with the words the person wrote in `edit`, while it is open.
+export function keepWords(edits: Edits, edit: Edit, values: { title: string; text: string }): Edits {
+  if (edits.get(edit.card)?.edit !== edit) return edits;
+  return new Map(edits).set(edit.card, { edit, values });
+}
+
+// `edits` without `edit`, its words let go: Cancel, Close, or a Save that
+// stands, wherever its card is drawn by then. A later Edit of the same card
+// stays.
+export function endEdit(edits: Edits, edit: Edit): Edits {
+  if (edits.get(edit.card)?.edit !== edit) return edits;
+  const next = new Map(edits);
+  next.delete(edit.card);
+  return next;
+}
+
+// The Edits whose card the page no longer draws open, `open` being the ids
+// of those it does: finished, dismissed or deleted meanwhile. Each stays
+// with the person's words to copy and GONE, and offers no Save.
+export function leftEdits(edits: Edits, open: Iterable<string>): Editing[] {
+  const drawn = new Set(open);
+  return [...edits.values()].filter(({ edit }) => !drawn.has(edit.card));
+}
+
+export const GONE = "This card was finished or removed, so your change can't be saved to it. Your words stay here to copy.";
+
+// What an open Edit says: that a Save was refused `stale` and the card as
+// it now stands is on its way (COMING); that the card changed while the
+// person was typing (CHANGED); that the refused Save's card now stands
+// above the words, a second Save replacing it (UNSAVED); or nothing.
+export const CHANGED = "This card changed while you were typing; it now reads as shown above. Your words stay here until you save or cancel.";
+export const COMING = "Not saved: this card changed while you were typing. The card as it now stands is on its way, and Save comes back once it is shown above.";
+export const UNSAVED = "Not saved: this card changed while you were typing; it now reads as shown above. Save again to replace it with your words.";
+
+export function editNote(edit: Edit, card: CardView): string | null {
+  if (edit.base > card.revision) return COMING;
+  if (card.revision > edit.base) return CHANGED;
+  return edit.base > edit.opened ? UNSAVED : null;
+}
+
+// Whether Save is offered: not while one is on its way, nor until the card
+// as a stale Save's refusal says it stands is drawn above the words.
+export function saveable(edit: Edit, card: CardView): boolean {
+  return !edit.sent && card.revision >= edit.base;
+}
+
+// The card's title and text as they stand now, drawn above an open Edit's
+// words once the card changed after Edit opened, so the person sees what a
+// Save replaces; null while it has not.
+export function standing(edit: Edit, card: CardView): { title: string; text: string } | null {
+  return card.revision > edit.opened ? { title: card.title, text: card.text } : null;
 }
 
 // The change Save makes of `edit`: the fields the person changed from what
@@ -889,14 +983,32 @@ export function editAct(edit: Edit, values: { title: string; text: string }): Ac
   return Object.keys(set).length === 0 ? null : { card: edit.card, act: "change", set, base: edit.base };
 }
 
-// Saves an Edit, for the person's Save: null once the change stands or
-// nothing changed, the words said when it was not taken. A Save refused
-// `stale` leaves the Edit based on the revision that stands (UNSAVED).
-export function saveEdit(sdk: Sdk, edit: Edit, values: { title: string; text: string }): Promise<string | null> {
+// Saves an Edit, for the person's Save. Its answer is null once the change
+// stands or nothing changed, the words said when it was not taken, and
+// undefined when nothing is to be said: a Save pressed while one is on its
+// way or stands, or one refused `stale`, the Edit then based on the
+// revision that stands and its note saying so (`editNote`). `sending`
+// hears when a send leaves and when its answer comes (`edit.sent`).
+export function saveEdit(
+  sdk: Sdk,
+  edit: Edit,
+  values: { title: string; text: string },
+  sending: (on: boolean) => void = () => {},
+): Promise<string | null | undefined> {
+  if (edit.sent) return Promise.resolve(undefined);
   const act = editAct(edit, values);
   if (act === null) return Promise.resolve(null);
-  return sendCard(sdk, act, (answer) => {
+  edit.sent = true;
+  sending(true);
+  // A stale Save's Edit takes the revision that stands as its base.
+  const heard = (answer: Sent) => {
     if (text(answer.reason) === "stale" && typeof answer.revision === "number") edit.base = answer.revision;
+  };
+  return sendCard(sdk, act, heard).then((said) => {
+    // A refused or dropped Save may be pressed again.
+    if (said !== null) edit.sent = false;
+    sending(false);
+    return said === STALE ? undefined : said;
   });
 }
 
@@ -922,6 +1034,15 @@ export function draftOf(card: CardView): Draft {
 export function keepDraft(card: CardView, draft: Draft): Draft {
   drafts.set(card.form, draft);
   return draft;
+}
+
+// The draft a form shows after the person's press or keystroke asks for
+// `next`: from the press that sends an answer until that answer comes back
+// (`sending`) the form shows what was sent and takes no other choice and no
+// other word, so the draft held stays; an answer refused ends the sending
+// with the draft as the person made it.
+export function redraft(held: Draft, next: Draft, sending: boolean): Draft {
+  return sending ? held : next;
 }
 
 // The most an answer's words hold, in code points, as CYFR counts them

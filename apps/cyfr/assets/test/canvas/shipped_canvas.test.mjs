@@ -1388,7 +1388,7 @@ describe("the thread's cards", () => {
 
     // The form drawn reads its draft from the model and keeps each change
     // there, never in a state of its own that a new mount starts blank.
-    assert.match(page(), /const \[draft, setShown\] = useState<Draft>\(\(\) => draftOf\(card\)\);\s*const \[sending, setSending\] = useState\(false\);\s*const setDraft = \(next: Draft\) => setShown\(keepDraft\(card, next\)\);/)
+    assert.match(page(), /const \[draft, setShown\] = useState<Draft>\(\(\) => draftOf\(card\)\);\s*const \[sending, setSending\] = useState\(false\);\s*\/\/ [^\n]*\n\s*const setDraft = \(next: Draft\) => setShown\(\(held\) => keepDraft\(card, redraft\(held, next, sending\)\)\);/)
     assert.doesNotMatch(page(), /useState<Draft>\(BLANK\)/)
 
     const {cyfr, answers} = shell()
@@ -1626,6 +1626,35 @@ describe("the thread's cards", () => {
     askAqua(cyfr)
     assert.deepEqual(calls.settings, [["aqua", null]])
     assert.match(component("Nothing"), /<p>\{emptyWords\(state\.thread\)\}<\/p>\s*\{state\.thread\?\.kind !== "shared" && \(\s*<button type="button" className="chip main" onClick=\{\(\) => askAqua\(cyfr\)\}>\s*Ask Aqua/)
+  })
+
+  test("an empty thread whose cards cannot be read says that, not that nothing is here, until they are read again", () => {
+    const own = {id: "daily", kind: "thread", title: "2026-12-18", status: null, done: 0, of: 0}
+    const empty = bound(EMPTY, {kind: "daily", id: "daily", title: "2026-12-18"})
+    const told = snapshotted(fold(resynced(empty, CARDS), CARDS, own, 1), CARDS)
+    assert.equal(nothingYet(told), true)
+    for (const kind of ["unavailable", "stale", "denied"]) {
+      const lost = delivered(told, CARDS, kind, "2026-12-18T09:30:00Z")
+      assert.equal(nothingYet(lost), false, kind)
+      assert.equal(deliveryNote(lost, [CARDS]).state, kind)
+    }
+    assert.equal(nothingYet(canvasModel.refused(told, CARDS, new Error("Not open to this canvas"))), false)
+    // Read again, with nothing on it still, the quiet line is back.
+    const back = snapshotted(fold(resynced(delivered(told, CARDS, "unavailable", null), CARDS), CARDS, own, 2), CARDS)
+    assert.equal(nothingYet(back), true)
+    // Its section, which says how the stream stands, is what is drawn then.
+    assert.match(component("Thread"), /if \(nothingYet\(state\)\) \{[\s\S]*?<Nothing state=\{state\} \/>[\s\S]*?\}\s*return \(\s*<>\s*<Section\s*widget="cards"\s*fixed\s*state=\{state\}[\s\S]*?refusal=\{refusal\}\s*streams=\{\[CARDS\]\}/)
+  })
+
+  test("an answer on its way is the one shown: no other choice is picked and no other word written until it comes back, and a refused one leaves the draft", () => {
+    const sent = {picked: [0], words: "the short ones"}
+    assert.equal(canvasModel.redraft(sent, {picked: [0, 1], words: "the short ones"}, true), sent)
+    assert.equal(canvasModel.redraft(sent, {...sent, words: "all of them"}, true), sent)
+    const next = {picked: [0, 1], words: "the short ones"}
+    assert.equal(canvasModel.redraft(sent, next, false), next)
+    const form = component("AnswerForm")
+    assert.match(form, /readOnly=\{sending\}/)
+    assert.doesNotMatch(form.replace(/const setDraft = .*\n/, ""), /setShown\(/)
   })
 
   test("a group's Edit and Dismiss come before the cards inside it, and its Dismiss says the cards inside go with it, with no count", () => {
@@ -2385,4 +2414,3 @@ function reactTemplatePackages() {
   }
   return {dependencies: group("dependencies"), devDependencies: group("devDependencies")}
 }
-

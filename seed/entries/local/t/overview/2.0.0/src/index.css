@@ -211,7 +211,7 @@ main {
 }
 
 /* An open card's presses, side by side at its row's end. */
-.r .acts {
+.acts {
   display: flex;
   flex-wrap: wrap;
   justify-content: flex-end;
@@ -223,17 +223,17 @@ main {
   display: block;
 }
 
-.r .edit {
+.edit {
   display: grid;
   gap: 8px;
 }
 
-.r .edit .acts {
+.edit .acts {
   justify-content: flex-start;
 }
 
-.r .edit input,
-.r .edit textarea {
+.edit input,
+.edit textarea {
   font: inherit;
   color: var(--t1);
   background: color-mix(in srgb, var(--base) 55%, transparent);
@@ -244,8 +244,8 @@ main {
   resize: vertical;
 }
 
-.r .edit input:focus-visible,
-.r .edit textarea:focus-visible {
+.edit input:focus-visible,
+.edit textarea:focus-visible {
   outline: 2px solid var(--accent-2);
   outline-offset: 0;
 }
@@ -298,6 +298,28 @@ main {
 
 .r .work {
   color: var(--t1);
+}
+
+/* The card as it now stands, above an Edit's words, and why. */
+.edit .now,
+.edit .reason {
+  margin: 0;
+  font-size: 13px;
+  color: var(--t2);
+  overflow-wrap: anywhere;
+}
+
+.waitrow .edit {
+  flex: 1 1 320px;
+  min-width: 0;
+}
+
+.waitrow > .acts {
+  flex: 1 1 100%;
+}
+
+.sec.left {
+  padding: 10px 16px;
 }
 
 .r .reason {
@@ -572,10 +594,12 @@ input:focus-visible {
   box-shadow: 0 0 0 2px color-mix(in srgb, var(--warn) 70%, transparent);
 }
 
-/* A card on its lane: a ring where it was made, a filled dot where it
-   finished, a faint one where it was dropped. */
+/* A card on its lane: a ring where it was made, above the line; a filled
+   dot where it finished, under it; a faint one where it was dropped,
+   under that. Several at one place are one mark with their number. */
 .track.marks {
   height: 2px;
+  margin: 22px 0 40px;
   border-radius: 1px;
   background: var(--line);
 }
@@ -583,28 +607,54 @@ input:focus-visible {
 .mark-made,
 .mark-done,
 .mark-dropped {
-  width: 12px;
-  height: 12px;
-  border-radius: 50%;
+  box-sizing: border-box;
+  min-width: 14px;
+  height: 14px;
+  padding: 0 3px;
+  border-radius: 7px;
+  font-size: 12px;
+  font-style: normal;
+  font-weight: 600;
+  line-height: 14px;
+  text-align: center;
 }
 
 .track.marks i {
-  top: -5px;
   bottom: auto;
-  margin-left: -6px;
+  transform: translateX(-50%);
+}
+
+.track.marks .mark-made {
+  top: -18px;
+}
+
+.track.marks .mark-done {
+  top: 4px;
+}
+
+.track.marks .mark-dropped {
+  top: 20px;
+}
+
+.track.marks i.many {
+  height: 16px;
+  line-height: 16px;
 }
 
 .mark-made {
   background: var(--base);
   box-shadow: 0 0 0 2px var(--accent-2) inset;
+  color: var(--t1);
 }
 
 .mark-done {
   background: var(--ok);
+  color: var(--base);
 }
 
 .mark-dropped {
   background: var(--t3);
+  color: var(--base);
 }
 
 .axis {

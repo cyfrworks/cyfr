@@ -327,11 +327,13 @@ export function emptyWords(thread: Thread | null): string {
     : "Nothing here yet. Ask Aqua for something and its cards show here.";
 }
 
-// Whether the thread holds nothing to draw, once its cards are told: no
-// card, no job and, on the daily thread, no workspace thread. The page
-// then says `emptyWords` alone, with the way to Aqua.
+// Whether the thread holds nothing to draw, once its cards are told and
+// while they are read: no card, no job and, on the daily thread, no
+// workspace thread. The page then says `emptyWords` alone, with the way to
+// Aqua. A cards stream refused, or one that is stale, unreadable for now or
+// denied, is not nothing: its section stands and says so.
 export function nothingYet(state: State): boolean {
-  if (!told(state, CARDS)) return false;
+  if (!told(state, CARDS) || state.refusals[CARDS] !== undefined || state.delivery[CARDS] !== undefined) return false;
   const view = board(state);
   return view.open.length + view.finished + view.openMore + view.jobs.length + view.jobsMore + view.threads.length + view.threadsMore === 0;
 }
@@ -799,6 +801,15 @@ export function draftOf(card: CardView): Draft {
 export function keepDraft(card: CardView, draft: Draft): Draft {
   drafts.set(card.form, draft);
   return draft;
+}
+
+// The draft a form shows after the person's press or keystroke asks for
+// `next`: from the press that sends an answer until that answer comes back
+// (`sending`) the form shows what was sent and takes no other choice and no
+// other word, so the draft held stays; an answer refused ends the sending
+// with the draft as the person made it.
+export function redraft(held: Draft, next: Draft, sending: boolean): Draft {
+  return sending ? held : next;
 }
 
 // The most an answer's words hold, in code points, as CYFR counts them

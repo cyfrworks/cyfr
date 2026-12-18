@@ -12,6 +12,7 @@ import {
   draftOf,
   emptyWords,
   keepDraft,
+  redraft,
   atWork,
   attentionColumn,
   board,
@@ -537,7 +538,8 @@ function Finished({ cards, count, more = 0, edits, setEdits }: { cards: CardView
 function AnswerForm({ card, say }: { card: CardView; say: (said: string | null) => void }) {
   const [draft, setShown] = useState<Draft>(() => draftOf(card));
   const [sending, setSending] = useState(false);
-  const setDraft = (next: Draft) => setShown(keepDraft(card, next));
+  // While an answer is on its way the draft held stays (`redraft`).
+  const setDraft = (next: Draft) => setShown((held) => keepDraft(card, redraft(held, next, sending)));
   // A press while an answer is on its way sends nothing: the controls
   // stay where they are, so the focus does, and say they are busy.
   const send = (answer: () => Promise<string | null>) => {
@@ -569,6 +571,7 @@ function AnswerForm({ card, say }: { card: CardView; say: (said: string | null) 
         rows={2}
         placeholder={card.choices.length === 0 ? "Your answer" : atOnce ? "Or say it in words" : "Words to add, if you like"}
         value={draft.words}
+        readOnly={sending}
         onChange={(event) => setDraft({ ...draft, words: boundWords(event.target.value) })}
       />
       {(!atOnce || card.choices.length === 0 || draft.words.trim() !== "" || sending) && (

@@ -632,6 +632,15 @@ export function keepDraft(card: CardView, draft: Draft): Draft {
   return draft;
 }
 
+// The draft a form shows after the person's press or keystroke asks for
+// `next`: from the press that sends an answer until that answer comes back
+// (`sending`) the form shows what was sent and takes no other choice and no
+// other word, so the draft held stays; an answer refused ends the sending
+// with the draft as the person made it.
+export function redraft(held: Draft, next: Draft, sending: boolean): Draft {
+  return sending ? held : next;
+}
+
 // The most an answer's words hold, in code points, as CYFR counts them
 // (Prima.Card.words_max/0).
 export const WORDS_MAX = 4_096;

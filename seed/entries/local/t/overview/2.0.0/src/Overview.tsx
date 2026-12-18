@@ -1,26 +1,35 @@
 import { useEffect, useRef, useState } from "react";
 import {
   EMPTY,
+  GONE,
   SAID_MS,
   answerCard,
   askAqua,
+  beginEdit,
   boundWords,
   chooseCard,
   deliveryNote,
   dismissCard,
-  openEdit,
-  saveEdit,
   draftOf,
+  editNote,
   emptyWords,
+  endEdit,
   keepDraft,
+  redraft,
+  keepWords,
+  leftEdits,
   overview,
   pick,
+  saveEdit,
+  saveable,
+  standing,
   start,
   type Ask,
   type CardView,
   type Day,
   type Draft,
-  type Edit,
+  type Editing,
+  type Edits,
   type Member,
 } from "./model";
 
@@ -73,6 +82,11 @@ export default function Overview() {
 
   // Drawn at the stream's time, so a picture just heard reads as now.
   const view = overview(state, Math.max(now, Date.now()));
+  // The open Edits, by card, held here above the rows (`Edits`); one whose
+  // card is no longer open keeps its words above the lists.
+  const [edits, setEdits] = useState<Edits>(() => new Map());
+  const held = { edits, setEdits };
+  const gone = leftEdits(edits, [...view.waiting, ...view.open].map((card) => card.id));
   const note = deliveryNote(state);
   const shared = state.thread?.kind === "shared";
 
@@ -87,11 +101,14 @@ export default function Overview() {
       </header>
       {note && <p className="note">{note}</p>}
       {state.refusal && <p className="refusal">{state.refusal}</p>}
+      {gone.map((open) => (
+        <LeftEdit key={open.edit.card} open={open} close={() => setEdits((all) => endEdit(all, open.edit))} />
+      ))}
       {(view.waiting.length > 0 || view.asks.length > 0) && (
         <section className="sec waiting" aria-label="Needs you">
           <h2 className="sh">Needs you</h2>
           {view.waiting.map((card) => (
-            <Waiting key={card.form} card={card} said={saidOn(card)} say={answered(card, view.waiting)} />
+            <Waiting key={card.form} card={card} said={saidOn(card)} say={answered(card, view.waiting)} {...held} />
           ))}
           {view.asks.map((ask) => (
             <AskRow key={ask.id} ask={ask} />
@@ -120,11 +137,9 @@ export default function Overview() {
         <div className={view.crew.length > 0 ? "cols" : "cols one"}>
           {(view.open.length > 0 || view.openMore > 0) && (
             <section className="sec" aria-label="Open">
-              <h2 className="sh">
-                Open <b className="tabular">{view.open.length + view.openMore}</b>
-              </h2>
+              <h2 className="sh">Open</h2>
               {view.open.map((card) => (
-                <OpenRow key={card.id} card={card} hues={view.hues} said={saidOn(card)} say={answered(card, view.open)} />
+                <OpenRow key={card.id} card={card} hues={view.hues} said={saidOn(card)} say={answered(card, view.open)} {...held} />
               ))}
               {view.openMore > 0 && <p className="more">{view.openMore} more open</p>}
             </section>
@@ -155,12 +170,16 @@ export default function Overview() {
 // long it has waited, its choices, words to write and Send. On a card that
 // asks one, a press on a choice answers with it at once, and Send stands
 // only once words are written (or the card has no choice); on one that
-// asks many, the choices are picked and Send answers. While an answer is
-// on its way the form takes no other.
-function Waiting({ card, said, say }: { card: CardView; said: string | null; say: (text: string | null) => void }) {
+// asks many, the choices are picked and Send answers. From the press until
+// its answer comes the form shows what was sent and takes no other choice
+// and no other word; an answer refused leaves what the person chose. Under
+// it stand Edit and Dismiss, as on every open card.
+function Waiting({ card, said, say, edits, setEdits }: { card: CardView; said: string | null; say: (text: string | null) => void } & EditsHeld) {
   const [draft, setShown] = useState<Draft>(() => draftOf(card));
   const [sending, setSending] = useState(false);
-  const setDraft = (next: Draft) => setShown(keepDraft(card, next));
+  // While an answer is on its way the draft held stays (`redraft`).
+  const setDraft = (next: Draft) => setShown((held) => keepDraft(card, redraft(held, next, sending)));
+  const open = edits.get(card.id) ?? null;
   const sent = (answer: () => Promise<string | null>) => {
     if (sending) return;
     setSending(true);
@@ -174,11 +193,15 @@ function Waiting({ card, said, say }: { card: CardView; said: string | null; say
   const meta = [card.within && `in ${card.within}`, card.made && `asked ${card.made}`, card.age && `waiting ${card.age}`].filter(Boolean);
   return (
     <article className="waitrow" data-card={card.id}>
-      <div className="q">
-        <span className="title">{card.title}</span>
-        {card.text && <p className="text">{card.text}</p>}
-        <span className="meta tabular">{meta.join(" · ")}</span>
-      </div>
+      {open ? (
+        <EditForm card={card} open={open} setEdits={setEdits} say={say} />
+      ) : (
+        <div className="q">
+          <span className="title">{card.title}</span>
+          {card.text && <p className="text">{card.text}</p>}
+          <span className="meta tabular">{meta.join(" · ")}</span>
+        </div>
+      )}
       <div className="a" role="group" aria-label={`Answer ${card.title}`}>
         {card.choices.map(({ label }, index) => (
           <button
@@ -208,6 +231,7 @@ function Waiting({ card, said, say }: { card: CardView; said: string | null; say
           </button>
         )}
       </div>
+      {!open && <Acts card={card} setEdits={setEdits} say={say} />}
       {said !== null && <p className="reason bad">{said}</p>}
     </article>
   );
@@ -235,7 +259,9 @@ function DayLine({ day }: { day: Day }) {
           <span className="who">Cards</span>
           <div className="track marks" role="img" aria-label={`Cards: ${day.said}`}>
             {day.marks.map((mark, index) => (
-              <i key={index} className={`mark-${mark.kind}`} style={{ left: `${mark.left}%` }} title={mark.said} />
+              <i key={index} className={mark.count > 1 ? `mark-${mark.kind} many` : `mark-${mark.kind}`} style={{ left: `${mark.left}%` }} title={mark.said}>
+                {mark.count > 1 && mark.count}
+              </i>
             ))}
           </div>
         </div>
@@ -273,52 +299,115 @@ function DayLine({ day }: { day: Day }) {
   );
 }
 
+// The open Edits the page holds, handed down to the rows it draws.
+interface EditsHeld {
+  edits: Edits;
+  setEdits: (change: (edits: Edits) => Edits) => void;
+}
+
+// Edit and Dismiss, the acts every open card offers.
+function Acts({ card, setEdits, say }: { card: CardView; setEdits: EditsHeld["setEdits"]; say: (text: string | null) => void }) {
+  return (
+    <span className="acts">
+      <button type="button" className="btn" title="Change its title and text" onClick={() => setEdits((all) => beginEdit(all, card))}>
+        Edit
+      </button>
+      <button type="button" className="btn" onClick={() => dismissCard(cyfr, card).then(say)}>
+        {card.dismiss}
+      </button>
+    </span>
+  );
+}
+
+// An open card's Edit: its title and text to change in place. Once the
+// card changed after Edit opened, it is drawn above the words as it now
+// stands, with why; Save is offered only while the card drawn is the one a
+// Save would replace, sends what changed and closes the Edit, and one not
+// taken stays open on the person's words.
+function EditForm({ card, open, setEdits, say }: { card: CardView; open: Editing; setEdits: EditsHeld["setEdits"]; say: (text: string | null) => void }) {
+  const now = standing(open.edit, card);
+  const note = editNote(open.edit, card);
+  const write = (values: { title: string; text: string }) => setEdits((all) => keepWords(all, open.edit, values));
+  const close = () => setEdits((all) => endEdit(all, open.edit));
+  // A Save's sending is its Edit's (`edit.sent`): a new map draws it again.
+  const redraw = () => setEdits((all) => new Map(all));
+  const saved = (reason: string | null | undefined) => {
+    if (reason === undefined) return;
+    if (reason === null) close();
+    say(reason);
+  };
+  return (
+    <div className="edit">
+      {now && (
+        <p className="now">
+          Now on the card: <b>{now.title}</b>
+          {now.text && ` · ${now.text}`}
+        </p>
+      )}
+      <input aria-label="Title" value={open.values.title} onChange={(event) => write({ ...open.values, title: event.target.value })} />
+      <textarea aria-label="Text" rows={3} value={open.values.text} onChange={(event) => write({ ...open.values, text: event.target.value })} />
+      {note && <p className="reason">{note}</p>}
+      <div className="acts">
+        {saveable(open.edit, card) && (
+          <button type="button" className="btn primary" onClick={() => saveEdit(cyfr, open.edit, open.values, redraw).then(saved)}>
+            Save
+          </button>
+        )}
+        <button type="button" className="btn" onClick={close}>
+          Cancel
+        </button>
+      </div>
+    </div>
+  );
+}
+
+// An Edit whose card is no longer open: the person's words, to copy, and
+// why there is no Save; Close lets them go.
+function LeftEdit({ open, close }: { open: Editing; close: () => void }) {
+  return (
+    <section className="sec left" aria-label={`Your edit of ${open.edit.read.title}`}>
+      <div className="edit">
+        <p className="now">
+          Your edit of <b>{open.edit.read.title}</b>
+        </p>
+        <input aria-label="Title" readOnly value={open.values.title} />
+        <textarea aria-label="Text" rows={3} readOnly value={open.values.text} />
+        <p className="reason">{GONE}</p>
+        <div className="acts">
+          <button type="button" className="btn" onClick={close}>
+            Close
+          </button>
+        </div>
+      </div>
+    </section>
+  );
+}
+
 // An open card: its title and how it stands, what holds it and what was
 // answered, who is on it and since when, how long it has been open, and
-// Edit and Dismiss. Edit changes its title and text in place: Save sends
-// what changed and closes it, and a Save not taken stays open on the
-// person's words with why.
+// Edit and Dismiss.
 function OpenRow({
   card,
   hues,
   said,
   say,
+  edits,
+  setEdits,
 }: {
   card: CardView;
   hues: Record<string, number>;
   said: string | null;
   say: (text: string | null) => void;
-}) {
+} & EditsHeld) {
   const picked = card.choices.filter((choice) => choice.picked).map((choice) => choice.label);
   const answer = [...picked.map((label) => `✓ ${label}`), card.words && `“${card.words}”`].filter(Boolean);
   const under = [WORDS[card.kind], card.within && `in ${card.within}`, ...answer].filter(Boolean);
-  const [editing, setEditing] = useState<{ edit: Edit; title: string; text: string } | null>(null);
-  const [saving, setSaving] = useState(false);
-  const save = () => {
-    if (!editing || saving) return;
-    setSaving(true);
-    saveEdit(cyfr, editing.edit, editing).then((words) => {
-      setSaving(false);
-      if (words === null) setEditing(null);
-      say(words);
-    });
-  };
-  if (editing) {
+  const open = edits.get(card.id) ?? null;
+  if (open) {
     return (
       <div className="r open editing" data-card={card.id}>
-        <div className="edit">
-          <input aria-label="Title" value={editing.title} onChange={(event) => setEditing({ ...editing, title: event.target.value })} />
-          <textarea aria-label="Text" rows={3} value={editing.text} onChange={(event) => setEditing({ ...editing, text: event.target.value })} />
-          <div className="acts">
-            <button type="button" className="btn primary" aria-disabled={saving} onClick={save}>
-              {saving ? "Saving…" : "Save"}
-            </button>
-            <button type="button" className="btn" onClick={() => setEditing(null)}>
-              Cancel
-            </button>
-          </div>
-          {said !== null && <p className="reason bad">{said}</p>}
-        </div>
+        <EditForm card={card} open={open} setEdits={setEdits} say={say} />
+        {said !== null && <p className="reason bad">{said}</p>}
       </div>
     );
   }
@@ -343,14 +432,7 @@ function OpenRow({
       <span className="num tabular" title={card.made && `Made ${card.made}`}>
         {card.age && `for ${card.age}`}
       </span>
-      <span className="acts">
-        <button type="button" className="btn" title="Change its title and text" onClick={() => setEditing({ edit: openEdit(card), title: card.title, text: card.text })}>
-          Edit
-        </button>
-        <button type="button" className="btn" onClick={() => dismissCard(cyfr, card).then(say)}>
-          {card.dismiss}
-        </button>
-      </span>
+      <Acts card={card} setEdits={setEdits} say={say} />
       {said !== null && <p className="reason bad">{said}</p>}
     </div>
   );

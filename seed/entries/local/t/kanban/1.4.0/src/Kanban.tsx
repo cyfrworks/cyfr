@@ -21,6 +21,7 @@ import {
   emptyWords,
   endEdit,
   keepDraft,
+  redraft,
   keepWords,
   leftEdits,
   linkWords,
@@ -610,7 +611,8 @@ function Answer({ card }: { card: CardView }) {
 function AnswerForm({ card, say }: { card: CardView; say: (text: string | null) => void }) {
   const [draft, setShown] = useState<Draft>(() => draftOf(card));
   const [sending, setSending] = useState(false);
-  const setDraft = (next: Draft) => setShown(keepDraft(card, next));
+  // While an answer is on its way the draft held stays (`redraft`).
+  const setDraft = (next: Draft) => setShown((held) => keepDraft(card, redraft(held, next, sending)));
   const send = (answer: () => Promise<string | null>) => {
     if (sending) return;
     setSending(true);
@@ -644,17 +646,18 @@ function AnswerForm({ card, say }: { card: CardView; say: (text: string | null) 
         rows={card.choices.length > 0 ? 1 : 2}
         placeholder={card.choices.length === 0 ? "Your answer" : one ? "Or say it in words" : "Words to add, if you like"}
         value={draft.words}
+        readOnly={sending}
         onChange={(event) => setDraft({ ...draft, words: boundWords(event.target.value) })}
       />
-      {sending ? (
-        <span className="muted">Sending…</span>
+      {/* On a card that asks one, Send is for words alone, so it shows once
+          there are some. It stays while it sends, so the focus a press by the
+          keyboard left on it stays too; a choice's own send says so beside it. */}
+      {!one || draft.words.trim() !== "" ? (
+        <button type="button" className="chip action" aria-disabled={sending} onClick={() => send(() => answerCard(cyfr, card, draft))}>
+          {sending ? "Sending…" : "Send"}
+        </button>
       ) : (
-        // On a card that asks one, Send is for words alone, so it shows once there are some.
-        (!one || draft.words.trim() !== "") && (
-          <button type="button" className="chip action" onClick={() => send(() => answerCard(cyfr, card, draft))}>
-            Send
-          </button>
-        )
+        sending && <span className="muted">Sending…</span>
       )}
     </div>
   );

@@ -557,6 +557,19 @@ describe("the family's rules", () => {
     assert.doesNotMatch(page(), /\sdisabled=/)
   })
 
+  test("an answer on its way is the one shown: no other choice is picked and no other word written until it comes back, and a refused one leaves the draft", () => {
+    const sent = {picked: [0], words: "the short ones"}
+    assert.equal(model.redraft(sent, {picked: [0, 1], words: "the short ones"}, true), sent)
+    assert.equal(model.redraft(sent, {...sent, words: "all of them"}, true), sent)
+    const next = {picked: [0, 1], words: "the short ones"}
+    assert.equal(model.redraft(sent, next, false), next)
+    const form = page()
+    assert.match(form, /const setDraft = \(next: Draft\) => setShown\(\(held\) => keepDraft\(card, redraft\(held, next, answering\)\)\);/)
+    assert.match(form, /readOnly=\{answering\}/)
+    // Every change of the draft goes through it.
+    assert.doesNotMatch(form.replace(/const setDraft = .*\n/, ""), /setShown\(/)
+  })
+
   test("the heading's count of what waits opens the waiting question's card, the next press the next one's", () => {
     const body = page().match(/const toWaiting = \(\) => \{([\s\S]*?)\n  \};/)[1]
     assert.match(body, /const card = waiting\[nextWait\.current % waiting\.length\];/)

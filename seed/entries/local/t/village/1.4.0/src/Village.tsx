@@ -20,6 +20,7 @@ import {
   emptyWords,
   endEdit,
   keepDraft,
+  redraft,
   keepWords,
   layout,
   leftEdits,
@@ -616,7 +617,6 @@ function CardBody({
 }) {
   const card = thing.card;
   const [draft, setShown] = useState<Draft>(() => draftOf(card));
-  const setDraft = (next: Draft) => setShown(keepDraft(card, next));
   const open = card.stands === "open";
   // A finished card takes no Edit; one open on it is drawn as left.
   const edit = open ? (editing?.edit ?? null) : null;
@@ -630,6 +630,8 @@ function CardBody({
   // stands shows on the card, which stays open, the focus on it; a refused
   // one is said here.
   const [answering, setAnswering] = useState(false);
+  // While an answer is on its way the draft held stays (`redraft`).
+  const setDraft = (next: Draft) => setShown((held) => keepDraft(card, redraft(held, next, answering)));
   const body = useRef<HTMLDivElement>(null);
   const send = (sent: () => Promise<string | null>) => {
     if (answering) return;

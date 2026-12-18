@@ -481,7 +481,20 @@ describe("a question", () => {
     const form = component("AnswerForm")
     assert.match(form, /onClick=\{\(\) => \(one \? send\(\(\) => chooseCard\(cyfr, card, draft, index\)\) : setDraft\(pick\(draft, index\)\)\)\}/)
     // Send, on such a card, is for words alone.
-    assert.match(form, /\(!one \|\| draft\.words\.trim\(\) !== ""\) && \(/)
+    assert.match(form, /\{!one \|\| draft\.words\.trim\(\) !== "" \? \(\s*<button/)
+  })
+
+  test("an answer on its way is the one shown: no other choice is picked and no other word written until it comes back, and a refused one leaves the draft", () => {
+    const sent = {picked: [0], words: "the short ones"}
+    assert.equal(model.redraft(sent, {picked: [0, 1], words: "the short ones"}, true), sent)
+    assert.equal(model.redraft(sent, {...sent, words: "all of them"}, true), sent)
+    const next = {picked: [0, 1], words: "the short ones"}
+    assert.equal(model.redraft(sent, next, false), next)
+    const form = component("AnswerForm")
+    assert.match(form, /const setDraft = \(next: Draft\) => setShown\(\(held\) => keepDraft\(card, redraft\(held, next, sending\)\)\);/)
+    assert.match(form, /readOnly=\{sending\}/)
+    // Every change of the draft goes through it.
+    assert.doesNotMatch(form.replace(/const setDraft = .*\n/, ""), /setShown\(/)
   })
 
   test("that asks many has its choices picked and let go, and Send answers", () => {
@@ -496,7 +509,11 @@ describe("a question", () => {
     assert.match(form, /if \(said !== null\) setSending\(false\);/)
     assert.match(form, /aria-disabled=\{sending\}/)
     assert.doesNotMatch(form, /\sdisabled=/)
-    assert.match(form, /\{sending \? \(\s*<span className="muted">Sending…<\/span>/)
+    // Send stays where it is while it sends, so the focus a press by the
+    // keyboard left on it stays; only a choice's own send, with no Send
+    // drawn, says so in a line beside it.
+    assert.match(form, /<button type="button" className="chip action" aria-disabled=\{sending\} onClick=\{\(\) => send\(\(\) => answerCard\(cyfr, card, draft\)\)\}>\s*\{sending \? "Sending…" : "Send"\}\s*<\/button>\s*\) : \(\s*sending && <span className="muted">Sending…<\/span>/)
+    assert.doesNotMatch(form, /\{sending \? \(\s*<span/)
   })
 
   test("answered and still open is marked Answered and shows what was answered; any other open card carries no mark", () => {
