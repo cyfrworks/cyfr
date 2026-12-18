@@ -446,10 +446,10 @@ defmodule Cyfr.Bus do
       match: {:prefix, "bus:layouts:"},
       template: "tenant:<athanor_id>:bus:layouts:<user_id>",
       producers: ["Compendium.Providers.Layout", "PrismWeb.SettingsLive.PreferencesLive"],
-      consumers: ["PrismWeb.ShellLive"],
+      consumers: ["PrismWeb.SettingsLive.PreferencesLive", "PrismWeb.ShellLive"],
       reason:
-        "one person's layout was published, or their dock's hiding chosen, on that person's own topic, so their open " <>
-          "shells read it again and no other person's hear it"
+        "one person's layout was published, or their preferences changed, on that person's own topic, so their open " <>
+          "shells and Preferences pages read it again and no other person's hear it"
     },
     %{
       key: :thread,

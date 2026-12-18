@@ -22,7 +22,8 @@ function page({over = false} = {}) {
     querySelector: (selector) =>
       selector === "#settings-close" ? {click: () => (heard.closed += 1)} : {focus: () => (heard.focused += 1)}
   }
-  doc.getElementById = (id) => (id === "settings-overlay" ? el : null)
+  doc.getElementById = (id) =>
+    id === "settings-overlay" ? el : id === "settings-close" ? {click: () => (heard.closed += 1)} : null
   doc.querySelector = () => (over ? {} : null)
   doc.querySelectorAll = () => []
   globalThis.window = win
@@ -161,7 +162,7 @@ test("a focus on what waits in the dock stays there, while one elsewhere outside
 // is drawn.
 function listed({at = "list", wide = true} = {}) {
   const clicks = []
-  const link = {href: "/a/home/aqua", click: () => clicks.push(link.href)}
+  const link = {href: "/a/home/aqua"}
   const el = {
     id: "settings-overlay",
     querySelector: (selector) => {
@@ -177,16 +178,17 @@ function listed({at = "list", wide = true} = {}) {
   globalThis.window = new EventTarget()
   globalThis.document = doc
   globalThis.getComputedStyle = (page) => ({display: page.wide ? "flex" : "none"})
-  const hook = Object.assign(Object.create(SettingsWindow), {el})
+  const js = () => ({navigate: (href, opts) => clicks.push([href, opts])})
+  const hook = Object.assign(Object.create(SettingsWindow), {el, js})
   hook.mounted()
   return {hook, clicks}
 }
 
-test("at Settings' own address a wide window opens the first page of the list, once", () => {
+test("at Settings' own address a wide window opens the first page of the list, once, in that address's place in the history", () => {
   const {hook, clicks} = listed()
-  assert.deepEqual(clicks, ["/a/home/aqua"])
+  assert.deepEqual(clicks, [["/a/home/aqua", {replace: true}]])
   hook.updated()
-  assert.deepEqual(clicks, ["/a/home/aqua"], "the same page is not opened again while the move is on its way")
+  assert.equal(clicks.length, 1, "the same page is not opened again while the move is on its way")
   hook.destroyed()
   delete globalThis.getComputedStyle
 })
@@ -201,4 +203,43 @@ test("a phone keeps the list, and a page that is open stays", () => {
   assert.deepEqual(page.clicks, [])
   page.hook.destroyed()
   delete globalThis.getComputedStyle
+})
+
+// A move between Settings' pages draws the window anew. The hold of the one
+// before it, should its hook not have let go, takes no key and no focus:
+// it lets go by itself, and Escape presses the close the page holds now.
+test("a hold whose window has left the page takes no Escape, and the close pressed is the page's own now", () => {
+  const win = new EventTarget()
+  const doc = new EventTarget()
+  const pressed = []
+  const closeOf = (name) => ({click: () => pressed.push(name)})
+  const window_ = (name, connected) => ({id: "settings-overlay", isConnected: connected, querySelector: () => closeOf(name), querySelectorAll: () => []})
+  const old = window_("old", true)
+  const fresh = window_("new", true)
+  let live = old
+  doc.getElementById = (id) => (id === "settings-overlay" ? live : id === "settings-close" ? closeOf(live === old ? "old" : "new") : null)
+  doc.querySelector = () => null
+  doc.querySelectorAll = () => []
+  globalThis.window = win
+  globalThis.document = doc
+  const mount = (el) => {
+    const hook = Object.assign(Object.create(SettingsWindow), {el, js: () => ({navigate() {}})})
+    hook.mounted()
+    return hook
+  }
+  mount(old)
+  // The page moved: the old window is gone, its hook never told.
+  old.isConnected = false
+  live = fresh
+  mount(fresh)
+  const escape = () => {
+    const event = new Event("keydown", {cancelable: true})
+    Object.defineProperty(event, "key", {value: "Escape"})
+    Object.defineProperty(event, "target", {value: {closest: () => null}})
+    win.dispatchEvent(event)
+  }
+  escape()
+  assert.deepEqual(pressed, ["new"], "one press, of the close that is on the page")
+  escape()
+  assert.deepEqual(pressed, ["new", "new"], "and the hold that left has let go for good")
 })

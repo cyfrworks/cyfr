@@ -40,9 +40,18 @@ const tabbable = (root) =>
 // `beside` selects what is drawn over `el` from outside it (the dock's word
 // of what waits): Tab goes from the last control of `el` on to those and
 // round to its first, Shift+Tab the other way, and a focus there stays.
+// A hold whose element has left the page lets go by itself at the next key
+// or focus and takes neither: a move between Settings' pages draws the
+// window anew, and the one before it must not answer for it.
 export function hold(el, {open, first, close, beside = null}) {
+  const gone = () => {
+    if (el.isConnected !== false) return false
+    release()
+    return true
+  }
   const outside = () => (beside ? Array.from(document.querySelectorAll(beside)).filter(drawn) : [])
   const onTab = (event) => {
+    if (gone()) return
     if (event.key !== "Tab" || event.defaultPrevented || event.altKey || event.ctrlKey || event.metaKey || !open()) return
     if (document.querySelector(OVER)) return
     const out = outside()
@@ -60,22 +69,25 @@ export function hold(el, {open, first, close, beside = null}) {
     to.focus()
   }
   const onKey = (event) => {
+    if (gone()) return
     if (event.key !== "Escape" || event.defaultPrevented || event.isComposing || !open()) return
     if (document.querySelector(OVER) || event.target?.closest?.(".xterm")) return
     event.preventDefault()
     close()
   }
   const onFocus = (event) => {
+    if (gone()) return
     if (!open() || event.target?.closest?.(`#${el.id}, ${PALETTE}, dialog`)) return
     if (beside && outside().includes(event.target)) return
     el.querySelector(first)?.focus()
   }
-  window.addEventListener("keydown", onKey)
-  window.addEventListener("keydown", onTab)
-  document.addEventListener("focusin", onFocus)
-  return () => {
+  function release() {
     window.removeEventListener("keydown", onKey)
     window.removeEventListener("keydown", onTab)
     document.removeEventListener("focusin", onFocus)
   }
+  window.addEventListener("keydown", onKey)
+  window.addEventListener("keydown", onTab)
+  document.addEventListener("focusin", onFocus)
+  return release
 }
