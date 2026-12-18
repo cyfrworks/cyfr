@@ -476,7 +476,193 @@ defmodule PrismWeb.ActivitiesLiveTest do
     :ok
   end
 
-  # A context in the seated athanor under a request of its own.
+  describe "all of it, searched, the app's own calls aside" do
+    test "the list goes on past its newest 50 by Load older, its filters holding", %{conn: conn} do
+      ctx = athanor_context()
+      at = DateTime.add(DateTime.utc_now(), -600, :second)
+
+      written =
+        for i <- 1..55 do
+          other = %{ctx | request_id: Prima.UUID7.request_id()}
+
+          row =
+            decision(other, tool: "execution", action: "run", inserted_at: DateTime.add(at, i))
+
+          :ok = Sanctum.Decisions.open(other, row, %{})
+          row
+        end
+
+      refusal =
+        decision(ctx,
+          tool: "execution",
+          action: "run",
+          admission: :refused,
+          refusal_class: :forbidden,
+          reason: "Not yours.",
+          inserted_at: DateTime.add(at, -60)
+        )
+
+      :ok = Sanctum.Decisions.open(ctx, refusal, %{})
+      oldest = hd(written)
+
+      {view, _html} = mount_athanor(conn, "/activities?source=execution")
+      settled_render(view)
+
+      assert rows(view) == 50
+      refute has_element?(view, ~s(tr[data-call-id="#{oldest.call_id}"]))
+
+      view |> element("button", "Load older") |> render_click()
+      assert rows(view) == 56
+      assert has_element?(view, ~s(tr[data-call-id="#{oldest.call_id}"]))
+      assert has_element?(view, ~s(tr[data-call-id="#{refusal.call_id}"]))
+      refute has_element?(view, "button", "Load older")
+
+      # A refresh keeps what was loaded.
+      render_click(view, "refresh")
+      assert rows(view) == 56
+    end
+
+    test "a search keeps the rows whose operation or refusal holds its words", %{conn: conn} do
+      ctx = athanor_context()
+
+      refusal =
+        decision(ctx,
+          tool: "storage",
+          action: "put",
+          admission: :refused,
+          refusal_class: :forbidden,
+          reason: "The disk is full."
+        )
+
+      run =
+        decision(%{ctx | request_id: Prima.UUID7.request_id()}, tool: "execution", action: "run")
+
+      for row <- [refusal, run], do: :ok = Sanctum.Decisions.open(ctx, row, %{})
+
+      {view, _html} = mount_athanor(conn, "/activities?q=DISK")
+      settled_render(view)
+      assert has_element?(view, ~s(tr[data-call-id="#{refusal.call_id}"]))
+      refute has_element?(view, ~s(tr[data-call-id="#{run.call_id}"]))
+
+      render_change(view, "filter", %{"source" => "", "admission" => "", "q" => "execution.run"})
+      path = assert_patch(view)
+      assert URI.decode_query(URI.parse(path).query) == %{"q" => "execution.run"}
+      settled_render(view)
+      assert has_element?(view, ~s(tr[data-call-id="#{run.call_id}"]))
+      refute has_element?(view, ~s(tr[data-call-id="#{refusal.call_id}"]))
+    end
+
+    test "a read by a program through MCP or by an API key is no call of the app's own, and shows",
+         %{conn: conn} do
+      ctx = athanor_context()
+      mcp_ctx = %{ctx | via: :mcp, request_id: Prima.UUID7.request_id()}
+      api_ctx = %{ctx | via: :api, request_id: Prima.UUID7.request_id()}
+      mcp_read = decision(mcp_ctx, tool: "file", action: "read")
+      api_list = decision(api_ctx, tool: "file", action: "list")
+      :ok = Sanctum.Decisions.open(mcp_ctx, mcp_read, %{input: %{"path" => "notes/plans.md"}})
+      :ok = Sanctum.Decisions.open(api_ctx, api_list, %{input: %{"path" => ""}})
+
+      {view, _html} = mount_athanor(conn, "/activities?time=1h")
+      settled_render(view)
+
+      for row <- [mcp_read, api_list],
+          do: assert(has_element?(view, ~s(tr[data-call-id="#{row.call_id}"])))
+    end
+
+    test "the app's own calls are out of the list and its counts unless asked for", %{
+      conn: conn
+    } do
+      ctx = athanor_context()
+      own = fn fields -> decision(%{ctx | request_id: Prima.UUID7.request_id()}, fields) end
+
+      read = own.(tool: "schedule", action: "list")
+      stream = own.(tool: "stream:cards.changes")
+      made = own.(tool: "schedule", action: "create")
+
+      refused =
+        own.(
+          tool: "schedule",
+          action: "list",
+          admission: :refused,
+          refusal_class: :forbidden,
+          reason: "No."
+        )
+
+      for row <- [read, stream, made, refused], do: :ok = Sanctum.Decisions.open(ctx, row, %{})
+
+      {view, _html} = mount_athanor(conn, "/activities?time=1h")
+      settled_render(view)
+
+      for row <- [made, refused],
+          do: assert(has_element?(view, ~s(tr[data-call-id="#{row.call_id}"])))
+
+      for row <- [read, stream],
+          do: refute(has_element?(view, ~s(tr[data-call-id="#{row.call_id}"])))
+
+      listed = rows(view)
+
+      # System counts what the list shows: every row, the refused among them.
+      {system, _html} = mount_athanor(conn, "/settings/system")
+      settled_render(system)
+      assert has_element?(system, ~s([data-test="stats-total"] dd), "#{listed}")
+      assert has_element?(system, ~s([data-test="stats-refused"] dd), "1")
+
+      {view, _html} = mount_athanor(conn, "/activities?time=1h&all=1")
+      settled_render(view)
+
+      for row <- [read, stream, made, refused],
+          do: assert(has_element?(view, ~s(tr[data-call-id="#{row.call_id}"])))
+    end
+
+    test "an admitted call whose run answered its error case reads as that error first", %{
+      conn: conn
+    } do
+      ctx = athanor_context()
+      call = decision(ctx, tool: "tincture", action: "invoke_protected")
+      :ok = Sanctum.Decisions.open(ctx, call, %{input: %{}})
+
+      answer = %{"err" => %{"refused" => "The person answered no to this call (line_denied)"}}
+
+      :ok =
+        Sanctum.Decisions.close(ctx, call.call_id, %{result: {:ok, answer}, duration_ms: 3})
+
+      # The run the call started, under its admission.
+      record =
+        Opus.Record.new(
+          %{ctx | call_id: call.call_id},
+          "r:local.http:2.0.4",
+          %{"function" => "api#fetch", "args" => %{}},
+          function: "api#fetch"
+        )
+
+      {:ok, _} = Opus.Record.write_started(ctx, record)
+
+      {:ok, _read_threads} =
+        Opus.Record.write_completed(Opus.Record.complete(record, answer), retention_class: "api")
+
+      {view, _html} = mount_athanor(conn, "/activities")
+      settled_render(view)
+
+      row = ~s(tr[data-call-id="#{call.call_id}"])
+      assert has_element?(view, row <> ~s( [data-test="activity-outcome"]), "ended with an error")
+      assert has_element?(view, row, "succeeded")
+
+      view |> element(row) |> render_click()
+
+      assert settled_render(view) =~ "Ended with an error: The person answered no to this call"
+    end
+  end
+
+  # The list's rows.
+  defp rows(view) do
+    view
+    |> render()
+    |> LazyHTML.from_fragment()
+    |> LazyHTML.query("tr[data-call-id]")
+    |> Enum.count()
+  end
+
+  # A context in the seated athanor under a request of its own.  # A context in the seated athanor under a request of its own.
   defp athanor_context do
     %{
       Sanctum.TestContext.local(:prism)

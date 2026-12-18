@@ -29,6 +29,17 @@ defmodule PrismWeb.ActivitiesLive do
   (`CyfrWeb.ContextGuard.check/1`), and none of them is an operation.
   `ExecutionsLive` at `/executions` groups activity by execution for run
   inspection and control.
+
+  The list reads 50 rows at a time, newest first, and "Load older"
+  reads the next ones after the last row shown, under the same filters
+  and time range, so a row reached stays where it was while new ones
+  arrive on top. A search (`?q=`) keeps the rows whose tool, action,
+  refusal or failure class or refusal sentence holds its words. The calls
+  CYFR's own screens make to keep themselves current
+  (`Sanctum.Decisions.background/0`) are left out unless the person asks
+  for them (`?all=1`). A call that started a run which answered its
+  reagent's error case says so before its technical outcome
+  (`Opus.answered_err/2`).
   """
 
   use PrismWeb, :live_view
@@ -43,6 +54,9 @@ defmodule PrismWeb.ActivitiesLive do
   require Logger
 
   @page_size 50
+  # One fewer than a read answers at most (`Arca.DecisionLog.list/2`), the
+  # one more read saying whether older rows remain.
+  @max_shown 499
 
   @impl true
   def mount(_params, _session, socket) do
@@ -69,6 +83,10 @@ defmodule PrismWeb.ActivitiesLive do
      |> assign(:source_filter, nil)
      |> assign(:admission_filter, nil)
      |> assign(:time_filter, nil)
+     |> assign(:search, nil)
+     |> assign(:everything, false)
+     |> assign(:more, false)
+     |> assign(:answered_err, MapSet.new())
      |> assign(:loading, true)
      |> assign(:error, nil)
      |> assign(:linked_id, nil)
@@ -85,6 +103,8 @@ defmodule PrismWeb.ActivitiesLive do
       |> assign(:source_filter, normalize_filter(params["source"]))
       |> assign(:admission_filter, normalize_filter(params["admission"]))
       |> assign(:time_filter, normalize_filter(params["time"]))
+      |> assign(:search, normalize_filter(params["q"]))
+      |> assign(:everything, params["all"] == "1")
       |> focus_request(params["id"])
 
     if connected?(socket) do
@@ -122,13 +142,23 @@ defmodule PrismWeb.ActivitiesLive do
   defp focus_request(socket, _id), do: socket
 
   @impl true
-  def handle_event("filter", %{"source" => source, "admission" => admission}, socket) do
+  def handle_event("filter", %{"source" => source, "admission" => admission} = params, socket) do
     socket =
       socket
       |> assign(:source_filter, normalize_filter(source))
       |> assign(:admission_filter, normalize_filter(admission))
+      |> assign(:search, normalize_filter(params["q"] && String.trim(params["q"])))
+      |> assign(:everything, params["all"] == "1")
 
     {:noreply, push_patch(socket, to: filters_path(socket))}
+  end
+
+  # The next rows after the last one shown, under the same filters.
+  def handle_event("older", _params, socket) do
+    case List.last(socket.assigns.decisions) do
+      %{inserted_at: at, call_id: id} -> {:noreply, fetch_decisions(socket, before: {at, id})}
+      nil -> {:noreply, socket}
+    end
   end
 
   def handle_event("time_filter", %{"time" => time}, socket) do
@@ -221,21 +251,32 @@ defmodule PrismWeb.ActivitiesLive do
   # Data
   # ============================================================================
 
-  defp fetch_decisions(socket) do
+  # The newest rows, as many as are shown (a page at least), or with
+  # `before:` the page after the last shown, appended. One row more than
+  # asked says whether older ones remain.
+  defp fetch_decisions(socket, page \\ []) do
+    # A refresh reads again as many as are shown, within the read's bound.
+    shown =
+      if page == [],
+        do: min(max(length(socket.assigns.decisions), @page_size), @max_shown),
+        else: @page_size
+
     opts =
-      [limit: @page_size]
-      |> put_opt(:tool, socket.assigns.source_filter)
-      |> put_opt(:admission, admission(socket.assigns.admission_filter))
-      |> put_opt(:since, since(socket.assigns.time_filter))
+      [limit: shown + 1]
+      |> Keyword.merge(list_filters(socket.assigns))
+      |> Keyword.merge(page)
 
     with {:ok, ctx} <- reader(socket),
-         {:ok, decisions} <- Sanctum.Decisions.list(ctx, opts) do
-      decisions = Enum.map(decisions, &Map.from_struct/1)
+         {:ok, read} <- Sanctum.Decisions.list(ctx, opts) do
+      {read, more} = Enum.split(Enum.map(read, &Map.from_struct/1), shown)
+      decisions = if page == [], do: read, else: socket.assigns.decisions ++ read
 
       socket
       |> assign(:decisions, decisions)
+      |> assign(:more, more != [])
       |> assign(:leaders, leaders(decisions))
       |> assign(:fan_outs, build_fan_outs(ctx, decisions))
+      |> assign(:answered_err, answered_err(ctx, decisions))
       |> assign(:loading, false)
       |> assign(:error, nil)
     else
@@ -248,6 +289,37 @@ defmodule PrismWeb.ActivitiesLive do
         |> assign(:loading, false)
         |> assign(:error, "Failed to load activity: #{error_message(read_refusal(reason))}")
     end
+  end
+
+  @doc """
+  The read options of the list's filters as `assigns` hold them: the
+  source, the decision, the time range, the search and, unless the person
+  asked for everything, the app's own calls left out. System's figures
+  read the same (`PrismWeb.SettingsLive.SystemLive`).
+  """
+  @spec list_filters(map()) :: keyword()
+  def list_filters(assigns) do
+    []
+    |> put_opt(:tool, assigns[:source_filter])
+    |> Keyword.merge(decided(assigns[:admission_filter]))
+    |> put_opt(:since, since(assigns[:time_filter]))
+    |> put_opt(:search, assigns[:search])
+    |> put_opt(:hide, if(assigns[:everything], do: nil, else: Sanctum.Decisions.background()))
+  end
+
+  @doc """
+  What the list shows of the last hour with no filter but the app's own
+  calls left out, counted: `total`, the `refused` and the `failed` among
+  them, which System and the top bar say, each the list filtered so
+  (`list_filters/1`).
+  """
+  @spec last_hour(Sanctum.Context.t()) ::
+          {:ok,
+           %{total: non_neg_integer(), refused: non_neg_integer(), failed: non_neg_integer()}}
+          | {:error, term()}
+  def last_hour(%Sanctum.Context{} = ctx) do
+    with {:ok, ctx} <- CyfrWeb.ContextGuard.check(ctx),
+         do: Sanctum.Decisions.stats(ctx, list_filters(%{time_filter: "1h"}))
   end
 
   # The caller's context, once it still stands: a long-lived socket's
@@ -333,11 +405,29 @@ defmodule PrismWeb.ActivitiesLive do
   defp put_opt(opts, _key, nil), do: opts
   defp put_opt(opts, key, value), do: Keyword.put(opts, key, value)
 
-  # A filter name outside the vocabulary filters nothing.
-  defp admission(name) when is_binary(name),
-    do: Enum.find(Prima.Decision.admissions(), &(Atom.to_string(&1) == name))
+  # The decision filter: an admission, or `failed`, admitted work that
+  # ended failed. A name outside the vocabulary filters nothing.
+  defp decided("failed"), do: [admission: :admitted, completion: :failed]
 
-  defp admission(_name), do: nil
+  defp decided(name) when is_binary(name) do
+    case Enum.find(Prima.Decision.admissions(), &(Atom.to_string(&1) == name)) do
+      nil -> []
+      admission -> [admission: admission]
+    end
+  end
+
+  defp decided(_name), do: []
+
+  # The page's calls that started a run which answered its reagent's
+  # error case.
+  defp answered_err(ctx, decisions) do
+    ids = for %{call_id: id, admission: :admitted} <- decisions, do: id
+
+    case ids != [] && Opus.answered_err(ctx, ids) do
+      {:ok, answered} -> answered
+      _ -> MapSet.new()
+    end
+  end
 
   # Build a shareable /activities URL from current filter assigns. Filters that
   # are nil/empty are omitted so the canonical "all" URL stays clean.
@@ -346,7 +436,9 @@ defmodule PrismWeb.ActivitiesLive do
       [
         {"source", socket.assigns.source_filter},
         {"admission", socket.assigns.admission_filter},
-        {"time", socket.assigns.time_filter}
+        {"time", socket.assigns.time_filter},
+        {"q", socket.assigns.search},
+        {"all", if(socket.assigns.everything, do: "1")}
       ]
       |> Enum.reject(fn {_k, v} -> v in [nil, ""] end)
 
@@ -397,6 +489,14 @@ defmodule PrismWeb.ActivitiesLive do
   defp completion_status(%{completion: :cancelled}), do: "cancelled"
   defp completion_status(%{completion: :uncertain}), do: "degraded"
   defp completion_status(_decision), do: "unknown"
+
+  # An admitted call that started a run which answered its reagent's
+  # error case: the person's outcome is that error, whatever ended
+  # technically.
+  defp answered_err?(%{admission: :admitted, call_id: id}, answered),
+    do: MapSet.member?(answered, id)
+
+  defp answered_err?(_decision, _answered), do: false
 
   defp completion_label(%{admission: :refused}), do: "—"
   defp completion_label(%{completion: nil}), do: "unknown"
@@ -451,7 +551,28 @@ defmodule PrismWeb.ActivitiesLive do
             <option value="" selected={is_nil(@admission_filter)}>All Decisions</option>
             <option value="admitted" selected={@admission_filter == "admitted"}>admitted</option>
             <option value="refused" selected={@admission_filter == "refused"}>refused</option>
+            <option value="failed" selected={@admission_filter == "failed"}>failed</option>
           </select>
+          <input
+            type="search"
+            name="q"
+            value={@search}
+            placeholder="Search"
+            aria-label="Search activity"
+            phx-debounce="300"
+            maxlength="100"
+            class="bg-gray-800 text-gray-300 text-sm rounded-md border-gray-700 px-3 py-1.5"
+          />
+          <label class="flex items-center gap-2 text-sm text-gray-400">
+            <input type="hidden" name="all" value="0" />
+            <input
+              type="checkbox"
+              name="all"
+              value="1"
+              checked={@everything}
+              class="rounded border-gray-700 bg-gray-800"
+            /> Show the app's own calls
+          </label>
         </form>
         <div class="flex gap-1">
           <.filter_pill
@@ -590,7 +711,20 @@ defmodule PrismWeb.ActivitiesLive do
                 <td class="px-1 py-2 @xs:px-2 @3xl:px-4 text-sm break-words">
                   <span :if={decision.admission == :refused} class="text-gray-600">—</span>
                   <.decision_state
-                    :if={decision.admission != :refused}
+                    :if={answered_err?(decision, @answered_err)}
+                    status="failed"
+                    data-test="activity-outcome"
+                  >
+                    ended with an error
+                  </.decision_state>
+                  <span
+                    :if={answered_err?(decision, @answered_err)}
+                    class="block text-xs text-gray-500"
+                  >
+                    {completion_label(decision)}
+                  </span>
+                  <.decision_state
+                    :if={decision.admission != :refused and !answered_err?(decision, @answered_err)}
                     status={completion_status(decision)}
                   >
                     {completion_label(decision)}
@@ -633,6 +767,12 @@ defmodule PrismWeb.ActivitiesLive do
         </table>
       </div>
 
+      <div :if={!@loading && !@error && @more} class="flex justify-center">
+        <.button size="sm" variant="secondary" phx-click="older" phx-disable-with="Loading older…">
+          Load older
+        </.button>
+      </div>
+
       <.live_component
         module={PrismWeb.SystemLayer}
         id={PrismWeb.SystemLayer.layer_id()}
@@ -644,11 +784,12 @@ defmodule PrismWeb.ActivitiesLive do
 
   # One state cell: the indicator's colour for `status`, the words given.
   attr :status, :string, required: true
+  attr :rest, :global
   slot :inner_block, required: true
 
   defp decision_state(assigns) do
     ~H"""
-    <span class="inline-flex max-w-full items-center gap-2" data-status={@status}>
+    <span class="inline-flex max-w-full items-center gap-2" data-status={@status} {@rest}>
       <span class={["h-2 w-2 rounded-full shrink-0", state_dot(@status)]} />
       <span class="min-w-0 text-xs text-gray-300 [overflow-wrap:anywhere]">
         {render_slot(@inner_block)}
@@ -693,6 +834,7 @@ defmodule PrismWeb.ActivitiesLive do
       |> assign(:has_output, has_output)
       |> assign(:show_error, show_error)
       |> assign(:has_right, has_right)
+      |> assign(:err, PrismWeb.Answer.err_words(f(log, :output)))
 
     ~H"""
     <div class="space-y-4">
@@ -740,6 +882,10 @@ defmodule PrismWeb.ActivitiesLive do
           </dd>
         </div>
       </dl>
+
+      <p :if={@err} class="text-sm text-red-300" data-test="activity-err">
+        Ended with an error: {@err}
+      </p>
 
       <p :if={@tree.unread} class="text-xs text-amber-300" data-test="activity-unread">
         Part of this request could not be read. Try Refresh.

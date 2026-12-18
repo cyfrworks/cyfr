@@ -12787,7 +12787,9 @@ type ExecutionListAnswerExecutionsItem struct {
 	CompletedAt       *string                                 `json:"completed_at"`
 	DurationMs        *Int                                    `json:"duration_ms"`
 	Error             *string                                 `json:"error"`
-	VisitorId         *string                                 `json:"visitor_id"`
+	// err when the reagent gave its result's error case; null until it completed
+	Answered  *ExecutionListAnswerExecutionsItemAnswered `json:"answered"`
+	VisitorId *string                                    `json:"visitor_id"`
 }
 
 // UnmarshalJSON reads a required field's presence and ignores a field it does not name.
@@ -12807,6 +12809,14 @@ type ExecutionListAnswerExecutionsItemStatus string
 // UnmarshalJSON reads only the values the declaration lists.
 func (value *ExecutionListAnswerExecutionsItemStatus) UnmarshalJSON(data []byte) error {
 	return decodeEnum(data, (*string)(value), "running", "completed", "failed", "cancelled")
+}
+
+// ExecutionListAnswerExecutionsItemAnswered is one of "ok", "err".
+type ExecutionListAnswerExecutionsItemAnswered string
+
+// UnmarshalJSON reads only the values the declaration lists.
+func (value *ExecutionListAnswerExecutionsItemAnswered) UnmarshalJSON(data []byte) error {
+	return decodeEnum(data, (*string)(value), "ok", "err")
 }
 
 // ExecutionLogsAnswer is what execution.logs answers.
