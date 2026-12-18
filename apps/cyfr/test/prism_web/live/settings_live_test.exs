@@ -3001,6 +3001,15 @@ defmodule PrismWeb.SettingsLiveTest do
 
       assert section =~ "Memory use"
 
+      # Whose memory this is, and where a person's own is.
+      assert render(view) =~ "Everyone&#39;s memory on this CYFR, by person."
+
+      assert has_element?(
+               view,
+               ~s(#memory-use [data-test="memory-whose"] a[href$="/programs"]),
+               "Programs"
+             )
+
       assert section =~
                "In use: 1000.0 MB / 4.7 GB, of which the work listed below uses 540.0 MB now; " <>
                  "40.0 MB more is kept ready for the next run."
@@ -3505,9 +3514,15 @@ defmodule PrismWeb.SettingsLiveTest do
         {view, html} = build_conn() |> log_in_user(ops) |> mount_athanor("/settings/memory")
         assert wall_lines(view) == lines, inspect(wall)
 
-        # Above the numbers, which come from the same read.
-        [before, _after] = String.split(render(view), ~s(data-test="memory-use"), parts: 2)
-        assert before =~ ~s(data-test="programs-wall"), inspect(wall)
+        # Under the numbers, which come from the same read and are what
+        # the page is opened for; what is past the first sentence is
+        # folded away.
+        [_before, later] = String.split(render(view), ~s(data-test="memory-use"), parts: 2)
+        assert later =~ ~s(data-test="programs-wall"), inspect(wall)
+
+        assert has_element?(view, "#programs-wall-more:not([open])") == length(lines) > 1,
+               inspect(wall)
+
         refute Enum.join(wall_lines(view), " ") =~ ~r/\b(VM|KVM|namespace|wall|keeper|guest)\b/i
         assert html =~ ~s(data-test="programs-wall")
       end
