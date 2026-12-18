@@ -1373,9 +1373,9 @@ test("a silent CYFR that let this computer in before is said in one sentence, th
 })
 
 // A CYFR that refused this computer at its door is asked nothing more by
-// the page itself: it waits for nothing and sets no next ask, so it takes
-// none of that CYFR's joining places; a press asks again. A silent one is
-// asked again by itself.
+// the page itself: it sets no next ask, so it takes none of that CYFR's
+// joining places, and says that a press opens it once a device allows the
+// request. A silent one is asked again by itself and says so.
 test("a CYFR that refused this computer at its door: its page waits for nothing and asks nothing by itself", async () => {
   const PRIVATE = "http://h-xeypbemm44chehc5.localhost:4000"
   const join = {request: "cyfr-join/1/" + "ab".repeat(32), code: "0123456789abcdef", check: "fedcba98", size: 29, path: "M4 4h1v1h-1z", before: true}
@@ -1384,7 +1384,9 @@ test("a CYFR that refused this computer at its door: its page waits for nothing 
     $("address").value = "cyfr://link/1/4000/tcabc"
     $("connect").fire("submit")
     await settled()
-    assert.deepEqual([$("join").hidden, $("silent").hidden, $("waiting").hidden], [false, false, refused], `refused ${refused}`)
+    assert.deepEqual([$("join").hidden, $("silent").hidden, $("waiting").hidden], [false, false, false], `refused ${refused}`)
+    assert.equal($("waiting").textContent, refused ? "Once a device of yours allows it, press this CYFR in the list to open it."
+      : "Waiting to be let in. The CYFR then opens here by itself.", `refused ${refused}: what the page says of opening`)
     assert.equal(went.timers.some((t) => t.ms === 3000), !refused, `refused ${refused}: a next ask`)
   }
 })
