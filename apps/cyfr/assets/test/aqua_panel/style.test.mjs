@@ -43,3 +43,10 @@ test("a person with no athanor of their own has the door's button only while the
   // No rule hides the button of a person who has an athanor.
   assert.doesNotMatch(CSS, /#shell-door-button\s*\{[^}]*display:\s*none/)
 })
+
+test("the floating lines keep the newest in sight, in the hand as on the desk", () => {
+  // The layer cuts what overflows and holds its lines to its foot, so
+  // the oldest go first; no rule turns that round for a phone.
+  assert.match(CSS, /\.aqua-afloat\s*\{[^}]*justify-content:\s*flex-end;[^}]*overflow:\s*hidden;/)
+  assert.doesNotMatch(CSS, /\.aqua-afloat\s*\{[^}]*justify-content:\s*flex-start/)
+})

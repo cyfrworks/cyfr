@@ -379,8 +379,9 @@
   /* In the hand the lines are a notice at the screen's top, each cut to
    * its name and what fits two lines, so the canvas under the hand, the card just
    * answered among it, stays in sight. The whole of a line is read in the
-   * panel. */
-  .aqua-afloat { left: 0; top: 8px; bottom: auto; width: 100vw; max-height: 12.5rem; justify-content: flex-start; }
+   * panel. With more lines than fit, the newest stay and the oldest are
+   * cut, as on the desk. */
+  .aqua-afloat { left: 0; top: 8px; bottom: auto; width: 100vw; max-height: 12.5rem; }
   #aqua-panel-afloat-lines > *,
   #aqua-panel-afloat-writing { max-height: 6rem; overflow: hidden; }
 }
