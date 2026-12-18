@@ -20,7 +20,8 @@ defmodule PrismWeb.AquaLive do
   Three sections, each a `Phoenix.LiveComponent` that owns its reads and
   its writes (`PrismWeb.AquaLive.Section` states the contract): the roster
   (`AgentsComponent`), the pinned page and the notes (`NotesComponent`),
-  and the shipped files (`RestoreComponent`). The page holds what they
+  and the shipped files (`RestoreComponent`), which stand with the
+  soul's Edit prompt under Advanced, folded at the foot of the page. The page holds what they
   share — the provenance of every file in the tree and the model
   catalogue — and loads one section per message, so a child
   LiveView's mount (the topbar, the panel) is answered between them
@@ -1517,12 +1518,36 @@ defmodule PrismWeb.AquaLive do
 
       <.live_component module={NotesComponent} id="aqua-notes-section" context={@context} />
 
-      <.live_component
-        module={RestoreComponent}
-        id="aqua-restore-section"
-        context={@context}
-        loaded={not @loading}
-      />
+      <%!-- Folded at the foot of the page: the soul's prompt, whose editor
+            the roster holds, and the shipped files. --%>
+      <details
+        id="aqua-advanced"
+        phx-mounted={Phoenix.LiveView.JS.ignore_attributes(["open"])}
+        class="rounded-lg border border-gray-800 bg-gray-900/60"
+      >
+        <summary class="cursor-pointer px-4 py-3 text-sm font-medium text-gray-100">
+          Advanced
+        </summary>
+        <div class="space-y-4 border-t border-gray-800 px-4 py-3">
+          <button
+            :if={@agents_read && @agents_read.soul}
+            type="button"
+            phx-click="editor_edit_prompt"
+            phx-target="#aqua-agents"
+            phx-value-name={@agents_read.soul}
+            class="rounded px-2 py-1 text-[11px] text-blue-400 hover:bg-gray-800 hover:text-blue-300"
+          >
+            Edit prompt
+          </button>
+
+          <.live_component
+            module={RestoreComponent}
+            id="aqua-restore-section"
+            context={@context}
+            loaded={not @loading}
+          />
+        </div>
+      </details>
 
       <.live_component
         module={SetUpComponent}

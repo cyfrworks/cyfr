@@ -1829,7 +1829,7 @@ defmodule PrismWeb.AquaLiveTest do
       assert has_element?(view, "#aqua-card-scout-description")
       assert has_element?(view, "#aqua-card-scout-avoid")
       refute has_element?(view, "#aqua-card-scout [phx-click=editor_edit_prompt]")
-      assert has_element?(view, "#aqua-header [phx-click=editor_edit_prompt]", "Edit prompt")
+      assert has_element?(view, "#aqua-advanced [phx-click=editor_edit_prompt]", "Edit prompt")
 
       assert has_element?(
                view,
@@ -5880,12 +5880,48 @@ defmodule PrismWeb.AquaLiveTest do
       Cyfr.Test.Sandbox.end_views()
     end
 
+    # Advanced stands folded at the foot of the page and holds what a
+    # person seldom needs: the soul's Edit prompt, which opens the editor
+    # the roster holds, and the shipped files with both restores.
+    test "Advanced is folded at the foot of the page and holds Edit prompt and the shipped files",
+         %{conn: conn, ctx: ctx} do
+      aqua_shipped!(ctx)
+      {view, _html} = mount_athanor(conn, "/aqua")
+
+      assert has_element?(view, "details#aqua-advanced:not([open]) > summary", "Advanced")
+      assert has_element?(view, "#aqua-notes-section ~ details#aqua-advanced")
+      refute has_element?(view, "details#aqua-advanced ~ #aqua-notes-section")
+
+      settled(
+        fn ->
+          has_element?(view, "#aqua-advanced [phx-click=editor_edit_prompt]", "Edit prompt")
+        end,
+        "Edit prompt under Advanced"
+      )
+
+      refute has_element?(view, "#aqua-header [phx-click=editor_edit_prompt]")
+      assert has_element?(view, "#aqua-advanced #aqua-restore", "Shipped files")
+
+      assert has_element?(
+               view,
+               "#aqua-advanced #aqua-restore button[phx-click=ask_restore_shipped]",
+               "Restore shipped files"
+             )
+
+      assert has_element?(view, "#aqua-advanced #aqua-restore button[phx-click=ask_restore_all]")
+      assert has_element?(view, "#aqua-advanced", "Remove everything this athanor made too")
+
+      refute has_element?(view, ~s(form[phx-submit="editor_save_prompt"]))
+      view |> element("#aqua-advanced [phx-click=editor_edit_prompt]") |> render_click()
+      assert has_element?(view, ~s(#aqua-agents form[phx-submit="editor_save_prompt"]))
+    end
+
     # N19: Edit prompt's Save closes the editor and says the prompt was
-    # saved, beside the button that opened it.
+    # saved, in the page's header.
     test "Edit prompt's Save says the prompt was saved", %{conn: conn, ctx: ctx} do
       aqua_shipped!(ctx)
       {view, _html} = mount_athanor(conn, "/aqua")
-      view |> element("#aqua-header [phx-click=editor_edit_prompt]") |> render_click()
+      view |> element("#aqua-advanced [phx-click=editor_edit_prompt]") |> render_click()
 
       view
       |> form(~s(form[phx-submit="editor_save_prompt"]))

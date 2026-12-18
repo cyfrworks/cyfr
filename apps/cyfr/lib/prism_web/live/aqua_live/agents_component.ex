@@ -4,7 +4,9 @@
 defmodule PrismWeb.AquaLive.AgentsComponent do
   @moduledoc """
   The soul and its crew, drawn as the page's header and the crew's rows;
-  its root lays them into the page's grid. The soul has a prompt and the
+  its root lays them into the page's grid. The soul has a prompt, whose
+  editor this section holds and the page's Advanced opens
+  (`editor_edit_prompt`, sent here from the page), and the
   tools every crew member is offered too, kept on the page of what Aqua
   may use (`PrismWeb.AquaLive.ToolsComponent`), and runs on the crew member whose row bears "Aqua runs on", chosen
   with another row's "Run Aqua on", whose brain, model and options it
@@ -1523,19 +1525,6 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
           Runs on <b class="font-medium text-gray-100">{member_title(@crew, @holder["name"])}</b>
           · {runs_on(@holder, @known)}
         </p>
-        <button
-          :if={@soul}
-          type="button"
-          phx-click="editor_edit_prompt"
-          phx-target={@myself}
-          phx-value-name={@soul["name"]}
-          class={[
-            "rounded px-2 py-1 text-[11px] text-blue-400 hover:bg-gray-800 hover:text-blue-300",
-            is_nil(@holder) && "ml-auto"
-          ]}
-        >
-          Edit prompt
-        </button>
         <.notice said={@said[:prompt_saved]} />
         <div :if={@soul} id="aqua-card-aqua" class="basis-full space-y-1">
           <.member_line
