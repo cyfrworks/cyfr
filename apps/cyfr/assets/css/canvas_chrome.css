@@ -306,6 +306,13 @@
 .canvas-dock-wait::before { content: ""; width: 6px; height: 6px; border-radius: 9999px; background: currentColor; }
 .canvas-dock-wait:hover { background: color-mix(in srgb, var(--color-status-warning) 24%, transparent); }
 .canvas-dock-wait:focus-visible { outline: 1px solid var(--color-border-focus); outline-offset: 0; }
+/* A line with a second control that puts it away: the line's press and
+   its close are two buttons in the one pill. */
+.canvas-dock-wait-closes { padding-right: 4px; cursor: default; }
+.canvas-dock-wait-closes button { height: 100%; border-radius: 6px; cursor: pointer; }
+.canvas-dock-wait-closes button + button { height: 24px; padding: 0 7px; font-size: 1rem; line-height: 1; }
+.canvas-dock-wait-closes button + button:hover { background: color-mix(in srgb, var(--color-status-warning) 24%, transparent); }
+.canvas-dock-wait-closes button:focus-visible { outline: 1px solid var(--color-border-focus); outline-offset: 0; }
 .canvas-dock-app {
   display: flex;
   align-items: center;

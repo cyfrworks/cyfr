@@ -106,7 +106,10 @@ defmodule PrismWeb.CanvasLive do
   requests wait, whose press dispatches `cyfr:bring-back` in the page,
   which every system layer's hook on it hears, so each layer draws again
   what it put away and still waits; a passkey that waits to be added, the
-  way to Devices; and the files offered, the way to Files. While any of
+  way to Devices; the files offered, the way to Files; and a newer
+  version of the canvas their threads are drawn on, whose press
+  (`canvas_newer`) opens Preferences at Canvases and whose second control
+  (`canvas_newer_close`) puts it away for that version. While any of
   them stands the dock never hides, and it draws over Settings' window.
   Before them, "Open tinctures", every
   tincture the person has open whoever opened it (`data-canvas-dock-app`,
@@ -224,7 +227,7 @@ defmodule PrismWeb.CanvasLive do
        streamed: nil,
        tinctures: [],
        autohide: false,
-       waiting: %{answers: 0, offers: 0, passkeys: 0},
+       waiting: %{answers: 0, offers: 0, passkeys: 0, canvas: nil},
        notice: nil,
        athanor_route: nil,
        shared: [],
@@ -739,6 +742,25 @@ defmodule PrismWeb.CanvasLive do
           >
             {@waiting.offers} {if @waiting.offers == 1, do: "offer", else: "offers"}
           </.link>
+          <span :if={@waiting.canvas} class="canvas-dock-wait canvas-dock-wait-closes">
+            <button
+              type="button"
+              id="canvas-newer"
+              phx-click="canvas_newer"
+              title={"#{@waiting.canvas.name} #{@waiting.canvas.version}: update it in Preferences"}
+            >
+              A newer version of this canvas is ready
+            </button>
+            <button
+              type="button"
+              id="canvas-newer-close"
+              phx-click="canvas_newer_close"
+              aria-label="Do not show this again"
+              title="Do not show this again"
+            >
+              <span aria-hidden="true">×</span>
+            </button>
+          </span>
         </div>
       </nav>
     </div>

@@ -9,7 +9,8 @@ defmodule PrismWeb.ShellWaitingTest do
   requests that wait for their answer, read again at the count's press,
   whenever the attention stream says one moved and under a new grant at
   the old one's deadline; the files offered to them; a passkey that waits
-  to be added; and the fallen canvas's notice. While any of them stands
+  to be added; a newer version of the canvas their threads are drawn on;
+  and the fallen canvas's notice. While any of them stands
   the dock stands and does not hide, whatever is open and whatever the
   person chose.
   """
@@ -641,6 +642,137 @@ defmodule PrismWeb.ShellWaitingTest do
       send(view.pid, :waiting_passkeys)
       refute has_element?(view, "#passkeys-waiting")
       refute has_element?(view, "#canvas-dock")
+    end
+  end
+
+  describe "a newer version of the person's canvas" do
+    @line "#canvas-dock-waits #canvas-newer"
+
+    # The canvas `name` held at 1.0.0, its working version, while CYFR
+    # ships it at `shipped`.
+    defp older!(ctx, name, shipped) do
+      canvas!(ctx, name, "1.0.0")
+      working!(ctx, name, "1.0.0")
+      Cyfr.Test.AquaPage.shipped!([{name, shipped, %{"canvas" => %{}}}])
+    end
+
+    defp told!(view) do
+      wait_until(
+        fn -> render(view) && has_element?(view, @line) end,
+        5_000,
+        "the newer canvas told"
+      )
+    end
+
+    defp untold!(view) do
+      wait_until(
+        fn -> render(view) && not has_element?(view, @line) end,
+        5_000,
+        "the newer canvas no longer told"
+      )
+    end
+
+    defp put_away(user) do
+      {:ok, row} = Sanctum.Tenancy.Users.get(Arca.Test.SuiteBoot.instance(), user.user_id)
+      Sanctum.Tenancy.Users.prefs(row)["canvas_newer_closed"]
+    end
+
+    test "is told in the dock, and its press opens Preferences at Canvases",
+         %{conn: conn, ctx: ctx, user: user, athanor: athanor} do
+      older!(ctx, "garden", "1.1.0")
+      layout!(user, athanor, "t:local.garden")
+      view = shell!(conn)
+
+      assert has_element?(view, @stands)
+      assert has_element?(view, @line, "A newer version of this canvas is ready")
+
+      assert has_element?(
+               view,
+               ~s(#canvas-dock-waits #canvas-newer-close[aria-label="Do not show this again"])
+             )
+
+      view |> element("#canvas-newer") |> render_click()
+      assert_push_event(view, "navigate", %{to: to})
+      assert to == "/a/#{route(athanor)}/settings/preferences#canvases"
+    end
+
+    test "is not told of a canvas none of their threads is drawn on, until their layout names it",
+         %{conn: conn, ctx: ctx, user: user, athanor: athanor} do
+      older!(ctx, "garden", "1.1.0")
+      markets!(ctx, user, athanor)
+      view = shell!(conn)
+
+      refute has_element?(view, @line)
+      refute has_element?(view, "#canvas-dock")
+
+      layout!(user, athanor, "t:local.garden")
+      told!(view)
+    end
+
+    test "goes once the newer version is installed",
+         %{conn: conn, ctx: ctx, user: user, athanor: athanor} do
+      older!(ctx, "garden", "1.1.0")
+      layout!(user, athanor, "t:local.garden")
+      view = shell!(conn)
+      assert has_element?(view, @line)
+
+      # The Update on Preferences: the pull of the shipped version, as the person.
+      assert {:ok, _pulled} =
+               PrismWeb.Ops.call_tool(person(user, athanor), "entry.pull", %{
+                 "reference" => "t:local.garden:1.1.0"
+               })
+
+      untold!(view)
+      assert put_away(user) == nil
+    end
+
+    test "put away, is not told again for that version, and is for a later one",
+         %{conn: conn, ctx: ctx, user: user, athanor: athanor} do
+      older!(ctx, "garden", "1.1.0")
+      layout!(user, athanor, "t:local.garden")
+      view = shell!(conn)
+
+      view |> element("#canvas-newer-close") |> render_click()
+      refute has_element?(view, @line)
+      assert put_away(user) == %{"garden" => "1.1.0"}
+
+      # A fresh shell of theirs, on any browser.
+      refute has_element?(shell!(conn), @line)
+
+      Cyfr.Test.AquaPage.shipped!([{"garden", "1.2.0", %{"canvas" => %{}}}])
+      later = shell!(conn)
+      assert has_element?(later, @line <> ~s([title^="garden 1.2.0"]))
+    end
+
+    test "is each person's own: nobody is told of another's canvas, and one's putting away " <>
+           "leaves the other's",
+         %{conn: conn, ctx: ctx, user: user, athanor: athanor} do
+      # Another person, whose own athanor, filled before CYFR ships the
+      # newer version, holds another canvas alone.
+      other = test_user()
+      others = log_in_user(Phoenix.ConnTest.build_conn(), other)
+      theirs = seated_athanor()
+      Process.put(:prism_test_athanor_id, athanor.id)
+      their_ctx = %{ctx | athanor_id: theirs.id}
+      markets!(their_ctx, other, theirs)
+
+      older!(ctx, "garden", "1.1.0")
+      layout!(user, athanor, "t:local.garden")
+
+      mine = shell!(conn)
+      assert has_element?(mine, @line)
+      refute has_element?(shell!(others), @line)
+
+      # Their athanor holds the same canvas as old, and their layout names it.
+      canvas!(their_ctx, "garden", "1.0.0")
+      working!(their_ctx, "garden", "1.0.0")
+      layout!(other, theirs, "t:local.garden")
+      assert has_element?(shell!(others), @line)
+
+      mine |> element("#canvas-newer-close") |> render_click()
+      refute has_element?(mine, @line)
+      assert put_away(other) == nil
+      assert has_element?(shell!(others), @line)
     end
   end
 

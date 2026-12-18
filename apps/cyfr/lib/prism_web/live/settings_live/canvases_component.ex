@@ -90,7 +90,7 @@ defmodule PrismWeb.SettingsLive.CanvasesComponent do
 
       offered? =
         Enum.any?(
-          canvas_offers(ctx, Prism.TinctureRegistry.list_tinctures(ctx)),
+          Prism.CanvasOffers.offers(ctx, Prism.TinctureRegistry.list_tinctures(ctx)),
           &(&1.ref == ref)
         )
 
@@ -151,7 +151,7 @@ defmodule PrismWeb.SettingsLive.CanvasesComponent do
   # The two canvas settings as the person's layout names them, every
   # canvas installed in the athanor, of any publisher, each by its
   # versionless reference, and what CYFR ships that a pull would add
-  # (`canvas_offers/2`); nil when the layout cannot be read.
+  # (`Prism.CanvasOffers.offers/2`); nil when the layout cannot be read.
   defp read_canvases(ctx) do
     case PrismWeb.Ops.call_tool(ctx, "layout.get", %{}) do
       {:ok, %{document: document}} ->
@@ -166,42 +166,11 @@ defmodule PrismWeb.SettingsLive.CanvasesComponent do
           choices: Enum.sort_by(choices, &{&1.name, &1.publisher}),
           daily: document["daily"],
           workspace: document["workspace"],
-          offers: canvas_offers(ctx, tinctures)
+          offers: Prism.CanvasOffers.offers(ctx, tinctures)
         }
 
       {:error, _unread} ->
         nil
-    end
-  end
-
-  # Each canvas CYFR ships (`Compendium.shipped_canvases/1`) that the
-  # athanor holds no tincture of its name for, offered to install, or
-  # holds only older than the shipped version, offered to update: the
-  # newest installed version decides, the athanor's own on the shipped
-  # line among them, so a newer own version is never offered an older
-  # one. Each offer's ref names the version its pull brings.
-  defp canvas_offers(ctx, tinctures) do
-    local = Prima.EntryPath.default_publisher()
-
-    case Compendium.shipped_canvases(ctx.instance) do
-      {:ok, shipped} ->
-        Enum.flat_map(shipped, fn %{name: name, version: version} ->
-          held = Enum.find(tinctures, &(&1.publisher == local and &1.name == name))
-
-          if is_nil(held) or Prima.Semver.strictly_newer?(version, held.version),
-            do: [
-              %{
-                ref: Prima.EntryRef.build("t", local, name, version),
-                name: name,
-                version: version,
-                held: held && held.version
-              }
-            ],
-            else: []
-        end)
-
-      {:error, _unread} ->
-        []
     end
   end
 

@@ -4,7 +4,8 @@
 defmodule Cyfr.Test.AquaPage do
   @moduledoc """
   What the tests of Aqua's pages share: the Aqua page, the page of what
-  Aqua may use, and the canvas settings on Preferences.
+  Aqua may use, and the canvas settings on Preferences, whose shipped
+  canvases the dock's tests ship too.
   """
 
   import Phoenix.LiveViewTest, only: [render: 1]
@@ -22,6 +23,35 @@ defmodule Cyfr.Test.AquaPage do
     # the test left finishing may still write under the path; the runners
     # are stopped after this callback, so the removal tolerates it.
     ExUnit.Callbacks.on_exit(fn -> File.rm_rf(test_path) end)
+
+    :ok
+  end
+
+  @doc "The manifest of local tincture `name` at `version`, `block` beside its entry."
+  @spec tincture(String.t(), String.t(), String.t(), map()) :: map()
+  def tincture(publisher, name, version, block) do
+    %{
+      "name" => name,
+      "version" => version,
+      "publisher" => publisher,
+      "tincture" => Map.put(block, "entry", "index.html")
+    }
+  end
+
+  @doc """
+  A seed of the test's own, the suite's copied, shipping each local
+  tincture `units` names, `{name, version, block}`.
+  """
+  @spec shipped!([{String.t(), String.t(), map()}]) :: :ok
+  def shipped!(units) do
+    Cyfr.Test.SeedBundle.isolate_from!(Application.fetch_env!(:arca, :seed_path))
+
+    for {name, version, block} <- units do
+      Arca.Test.UnitFixtures.seed_entry!("t", "local", name, version,
+        manifest: tincture("local", name, version, block),
+        files: [{"index.html", "<!doctype html><title>#{name}</title>"}]
+      )
+    end
 
     :ok
   end

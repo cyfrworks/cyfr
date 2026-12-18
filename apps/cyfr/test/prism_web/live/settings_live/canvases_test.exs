@@ -7,6 +7,8 @@ defmodule PrismWeb.SettingsLive.CanvasesTest do
   # the LiveView itself.
   use PrismWeb.ConnCase, async: false
 
+  import Cyfr.Test.AquaPage, only: [shipped!: 1, tincture: 4]
+
   setup do
     Cyfr.Test.AquaPage.tree!()
   end
@@ -33,30 +35,6 @@ defmodule PrismWeb.SettingsLive.CanvasesTest do
       )
 
       Prism.TinctureRegistry.reload_athanor(Arca.Test.SuiteBoot.instance(), ctx.athanor_id)
-    end
-
-    defp tincture(publisher, name, version, block) do
-      %{
-        "name" => name,
-        "version" => version,
-        "publisher" => publisher,
-        "tincture" => Map.put(block, "entry", "index.html")
-      }
-    end
-
-    # A seed of the test's own, the suite's copied, shipping each local
-    # tincture `units` names, `{name, version, block}`.
-    defp shipped!(units) do
-      Cyfr.Test.SeedBundle.isolate_from!(Application.fetch_env!(:arca, :seed_path))
-
-      for {name, version, block} <- units do
-        Arca.Test.UnitFixtures.seed_entry!("t", "local", name, version,
-          manifest: tincture("local", name, version, block),
-          files: [{"index.html", "<!doctype html><title>#{name}</title>"}]
-        )
-      end
-
-      :ok
     end
 
     # The athanor's registry rows of local tincture `name`, by version.
