@@ -532,7 +532,9 @@ defmodule PrismWeb.WebhooksLive do
       >
         <:actions>
           <%!-- An open form has its own Cancel, beside its solid button. --%>
-          <.button :if={!@show_form} phx-click="toggle_create">Create webhook</.button>
+          <.button :if={!@show_form} phx-click="toggle_create" data-test="webhook-new">
+            Create webhook
+          </.button>
         </:actions>
       </.page_header>
 
