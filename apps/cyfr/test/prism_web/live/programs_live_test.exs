@@ -65,7 +65,32 @@ defmodule PrismWeb.ProgramsLiveTest do
       })
   end
 
-  defp flash(view, kind), do: :sys.get_state(view.pid).socket.assigns.flash[kind]
+  # What the last press answered, as the page holds it: in a row, a
+  # refusal ("error") or what was done ("info"); else the notice of that
+  # kind, which the page raises only where no row is left to say it in.
+  defp said(view, kind) do
+    assigns = :sys.get_state(view.pid).socket.assigns
+
+    case assigns.answer do
+      %{kind: :refused, lines: lines} when kind == "error" -> Enum.join(lines, " ")
+      %{kind: :said, lines: lines} when kind == "info" -> Enum.join(lines, " ")
+      _elsewhere -> assigns.flash[kind]
+    end
+  end
+
+  # The notices the page raised.
+  defp notices(view), do: :sys.get_state(view.pid).socket.assigns.flash
+
+  # The row an answer is drawn in, by its name; nil when none is drawn.
+  defp answered_in(view) do
+    case :sys.get_state(view.pid).socket.assigns.answer do
+      %{at: name} ->
+        if has_element?(view, ~s(tr[data-answer="#{name}"] [data-test="row-answer"])), do: name
+
+      nil ->
+        nil
+    end
+  end
 
   # A row's Settings, pressed: its panel opens, or closes.
   defp settings!(view, name),
@@ -163,8 +188,21 @@ defmodule PrismWeb.ProgramsLiveTest do
         "the command line, where every process of the program's own session can read it; " <>
         "the safe route is to let the program read it from its environment."
 
-    assert flash(view, "info") == "'github' added (ready)."
-    assert flash(view, "warning") == warning
+    # Said in the new row, its warning a line of its own, and the row is
+    # marked where it stands; no notice.
+    assert said(view, "info") == "'github' added (ready). " <> warning
+    assert answered_in(view) == "github"
+
+    assert view
+           |> element(~s(tr[data-answer="github"] [data-test="row-answer"]))
+           |> render()
+           |> LazyHTML.from_fragment()
+           |> LazyHTML.query("p[role=status]")
+           |> Enum.map(&(&1 |> LazyHTML.text() |> String.replace(~r/\s+/, " ") |> String.trim())) ==
+             ["'github' added (ready).", warning]
+
+    assert has_element?(view, ~s(tr[data-name="github"].made))
+    assert notices(view) == %{}
     assert_received {:control, "sync", _sync, _fields}
 
     html = settings!(view, "github")
@@ -307,7 +345,7 @@ defmodule PrismWeb.ProgramsLiveTest do
     view |> element(selector) |> render_click()
     assert ask_card(view) == nil
     answered(view)
-    flash(view, "info")
+    said(view, "info")
   end
 
   # The scripted service and the controller, which checks its rows again
@@ -714,12 +752,30 @@ defmodule PrismWeb.ProgramsLiveTest do
     view |> form("form#open-claude", %{"terminal_args" => ""}) |> render_submit()
     answered(view)
 
-    assert flash(view, "error") ==
+    assert said(view, "error") ==
              "Failed to open claude: This CYFR is resting. Try again in a moment."
+
+    # Each refusal is said in the row pressed, as a refusal, with no notice.
+    assert answered_in(view) == "claude"
+
+    assert has_element?(
+             view,
+             ~s(tr[data-answer="claude"] [role="alert"]),
+             "Failed to open claude"
+           )
+
+    assert notices(view) == %{}
 
     render_click(view, "toggle_enabled", %{"name" => "claude", "enabled" => "true"})
     answered(view)
-    assert flash(view, "error") == "Failed: This CYFR is resting. Try again in a moment."
+    assert said(view, "error") == "Failed: This CYFR is resting. Try again in a moment."
+    assert has_element?(view, ~s(tr[data-answer="claude"] [role="alert"]), "Failed: This CYFR")
+    refute render(view) =~ "Failed to open claude"
+    assert notices(view) == %{}
+
+    # The next press takes the answer away.
+    settings!(view, "claude")
+    assert answered_in(view) == nil
 
     refute_receive {:control, "sync", _message, _fields}, 200
     refute_received {:session, "open", _message, _fields}
@@ -1094,7 +1150,7 @@ defmodule PrismWeb.ProgramsLiveTest do
     answered(view)
 
     assert_receive {:control, "home", %{"op" => "reset", "home_id" => ^home}, _fields}, 2_000
-    assert flash(view, "info") == "Emptied claude's folder (#{id})."
+    assert said(view, "info") == "Emptied claude's folder (#{id})."
     assert render(view) =~ "Reset folder"
     refute render(view) =~ "Reset home"
   end
@@ -1511,7 +1567,7 @@ defmodule PrismWeb.ProgramsLiveTest do
       send(held, :go)
       answered(view)
 
-      assert flash(view, "info") == "Emptied claude-code's folder (#{row.id})."
+      assert said(view, "info") == "Emptied claude-code's folder (#{row.id})."
       assert cell(view, "claude-code", "version") == "—"
       assert cell(view, "claude-code", "state") == "Not checked"
     end
@@ -1864,8 +1920,9 @@ defmodule PrismWeb.ProgramsLiveTest do
       # The form for a command of one's own opens in it, and closes back to it.
       view |> element(~s(button[data-test="own-program"])) |> render_click()
       assert has_element?(view, "#add-a-program form#add-program")
-      assert has_element?(view, ~s(button[data-test="own-program"]), "Cancel")
-      view |> element(~s(button[data-test="own-program"])) |> render_click()
+      # Open, the form has the one Cancel, beside Add program.
+      refute has_element?(view, ~s(button[data-test="own-program"]))
+      view |> element(~s(form#add-program [data-test="form-cancel"])) |> render_click()
       refute has_element?(view, "form#add-program")
       assert has_element?(view, ~s(#add-a-program [data-test="known-program"]))
     end
@@ -1885,7 +1942,60 @@ defmodule PrismWeb.ProgramsLiveTest do
       {listed, _} = :binary.match(html, ~s(id="programs"))
       assert added < listed
       assert has_element?(view, ~s(#add-a-program[phx-mounted*="focus_first"]))
-      assert has_element?(view, ~s(button[data-test="add-a-program"]), "Close")
+      # Open, the header shows no button: the list has its own Close.
+      refute has_element?(view, ~s(button[data-test="add-a-program"]))
+      assert has_element?(view, ~s(#add-a-program button[data-test="add-close"]), "Close")
+      view |> element(~s(#add-a-program button[data-test="add-close"])) |> render_click()
+      refute has_element?(view, "#add-a-program")
+      assert has_element?(view, ~s(button[data-test="add-a-program"]), "Add a program")
+    end
+
+    test "an open form has one Cancel beside its solid button: the form for a command of one's own, and a row's Edit",
+         %{conn: conn, athanor: athanor} do
+      driven_row!(athanor, "fetch")
+      {view, _html} = mount_athanor(conn, "/programs", athanor)
+      render(view)
+
+      buttons = fn selector ->
+        view
+        |> render()
+        |> LazyHTML.from_fragment()
+        |> LazyHTML.query(selector)
+        |> Enum.map(&(&1 |> LazyHTML.text() |> String.replace(~r/\s+/, " ") |> String.trim()))
+      end
+
+      add_form!(view, "own-program")
+      assert buttons.("form#add-program button") == ["Add program", "Cancel"]
+      # The list's Close is the list's own; the header shows no button.
+      assert buttons.(~s(#add-a-program button[phx-click="toggle_add"])) == ["Close"]
+      refute has_element?(view, ~s(button[data-test="add-a-program"]))
+
+      view |> element(~s(form#add-program [data-test="form-cancel"])) |> render_click()
+      refute has_element?(view, "form#add-program")
+      assert has_element?(view, ~s(#add-a-program button[data-test="own-program"]), "Set up")
+
+      # A row's Edit: Save program and one Cancel, which closes it and sends nothing.
+      view |> element(~s(#add-a-program button[data-test="add-close"])) |> render_click()
+      settings!(view, "fetch")
+      view |> element(~s(button[data-test="edit"])) |> render_click()
+      assert buttons.("form#add-program button") == ["Save program", "Cancel"]
+      refute has_element?(view, "#add-a-program")
+
+      view |> element(~s(form#add-program [data-test="form-cancel"])) |> render_click()
+      refute has_element?(view, "form#add-program")
+      refute has_element?(view, "#add-a-program")
+      refute_receive {:control, _op, _message, _fields}, 100
+    end
+
+    test "every button is in sentence case" do
+      page = File.read!(Path.expand("../../../lib/prism_web/live/programs_live.ex", __DIR__))
+
+      labels =
+        for [_, label] <- Regex.scan(~r{<\.button[^>]*>\s*([A-Z][^<{]*?)\s*</\.button>}s, page),
+            do: label
+
+      assert "Add a program" in labels
+      for label <- labels, do: refute(label =~ ~r/\s[A-Z][a-z]/, label)
     end
 
     test "the form for a command of one's own speaks a person's words",
@@ -2185,7 +2295,7 @@ defmodule PrismWeb.ProgramsLiveTest do
     confirm!(view, user, athanor, "programs.delete")
 
     assert {:error, :not_found} = Arca.ProgramStorage.get(ctx(athanor), "claude")
-    assert flash(view, "info") == "'claude' removed."
+    assert said(view, "info") == "'claude' removed."
   end
 
   test "a program whose stored hosts do not read is saved again from Edit, then removed",
@@ -2219,7 +2329,7 @@ defmodule PrismWeb.ProgramsLiveTest do
              asked(user, athanor, "programs.update")
 
     confirm!(view, user, athanor, "programs.update")
-    assert flash(view, "info") =~ "'claude' saved"
+    assert said(view, "info") =~ "'claude' saved"
 
     assert {:ok, saved} = Arca.ProgramStorage.get(ctx(athanor), "claude")
     assert {saved.id, saved.hosts} == {row.id, ~s(["api.anthropic.com"])}
@@ -2278,7 +2388,7 @@ defmodule PrismWeb.ProgramsLiveTest do
 
     view |> form("form#hosts-fetch", %{"hosts" => "*.example.com"}) |> render_submit()
     answered(view)
-    assert flash(view, "error") =~ ~s(failed: "*.example.com" is not an exact, lowercase hostname)
+    assert said(view, "error") =~ ~s(failed: "*.example.com" is not an exact, lowercase hostname)
 
     assert {:ok, %{hosts: ~s(["api.example.com"])}} =
              Arca.ProgramStorage.get(ctx(athanor), "fetch")
@@ -2370,7 +2480,7 @@ defmodule PrismWeb.ProgramsLiveTest do
 
     confirm!(view, user, athanor, "programs.update")
 
-    assert flash(view, "info") =~ "'claude' saved"
+    assert said(view, "info") =~ "'claude' saved"
     refute has_element?(view, "form#add-program")
 
     assert {:ok, saved} = Arca.ProgramStorage.get(ctx(athanor), "claude")
@@ -2603,7 +2713,7 @@ defmodule PrismWeb.ProgramsLiveTest do
 
     view |> form("form#add-program", %{}) |> render_submit()
 
-    assert flash(view, "info") == "Nothing changed in 'gh'."
+    assert said(view, "info") == "Nothing changed in 'gh'."
     refute has_element?(view, "form#add-program")
     assert {:ok, ^before} = Arca.ProgramStorage.get(ctx(athanor), "gh")
   end
@@ -2681,7 +2791,7 @@ defmodule PrismWeb.ProgramsLiveTest do
     |> element("form#add-program")
     |> render_submit(%{"tool_patterns" => "only.this", "timeout_ms" => "1234"})
 
-    assert flash(view, "info") == "Nothing changed in 'claude'."
+    assert said(view, "info") == "Nothing changed in 'claude'."
 
     assert {:ok, %{talk: "terminal", tool_patterns: nil, timeout_ms: nil}} =
              Arca.ProgramStorage.get(ctx(athanor), row.name)
@@ -3622,7 +3732,7 @@ defmodule PrismWeb.ProgramsLiveTest do
       answered(view)
       assert {:ok, %{tool_patterns: nil}} = Arca.ProgramStorage.get(ctx(a), "gh")
       assert open_confirmations(u, a) == []
-      assert flash(view, "info") =~ "every tool"
+      assert said(view, "info") =~ "every tool"
     end
 
     test "a restart whose program is not ready says so, with the program's words", %{
@@ -3644,7 +3754,7 @@ defmodule PrismWeb.ProgramsLiveTest do
       {view, _} = mount_athanor(conn, "/programs", a)
       render_click(view, "restart", %{"name" => row.name})
       answered(view)
-      assert {sentence, said} = Prima.Refusal.words(flash(view, "error"))
+      assert {sentence, said} = Prima.Refusal.words(said(view, "error"))
       assert sentence =~ "but it is not ready"
       assert said =~ "Peer declined"
       assert_receive {:session, "open", _, _}, 2000
