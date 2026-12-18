@@ -244,6 +244,44 @@ defmodule Cyfr.PlatformSettingsTest do
       for key <- @machine, do: refute(Map.has_key?(by_key, key))
     end
 
+    test "each setting's name, sentence, part and its value as a person reads it, and the parts in order",
+         %{ctx: ctx, instance: instance} do
+      assert {:ok, _} = Settings.set(ctx, "browser_idle_ms", "90500")
+      assert {:ok, listing} = Settings.list(instance)
+
+      assert [%{group: "people", title: "People and chats"} | _] = listing.groups
+      assert List.last(listing.groups) == %{group: "advanced", title: "Advanced"}
+
+      by_key = Map.new(listing.settings, &{&1.key, &1})
+
+      assert %{
+               label: "Signed out after idle",
+               group: "sign_in",
+               unit: "hours",
+               value: 720,
+               shown_value: 30,
+               shown_unit: "days"
+             } = by_key["session_ttl_hours"]
+
+      assert by_key["session_ttl_hours"].help =~ "0 never signs anyone out"
+
+      # No whole number of minutes: it reads in the unit it is stored in.
+      assert %{value: 90_500, shown_value: 90_500, shown_unit: "milliseconds"} =
+               by_key["browser_idle_ms"]
+
+      assert %{unit: nil, shown_value: 10_000, shown_unit: nil, empty: "10,000"} =
+               by_key["max_athanors"]
+
+      assert by_key["session_ttl_hours"].empty == "30"
+      assert by_key["athanor_storage_bytes"].empty == "No limit"
+
+      assert %{unit: "bytes", shown_value: nil, shown_unit: "gigabytes"} =
+               by_key["athanor_storage_bytes"]
+
+      groups = Enum.map(listing.groups, & &1.group)
+      for setting <- listing.settings, do: assert(setting.group in groups)
+    end
+
     test "a stored row of a name that left the settings is ignored: listed nowhere, read by nothing",
          %{instance: instance} do
       level = Logger.level()
@@ -318,6 +356,53 @@ defmodule Cyfr.PlatformSettingsTest do
                      ~r/platform settings could not be read/,
                      fn -> Settings.check_store!(instance) end
       end)
+    end
+  end
+
+  describe "a value in the unit a person reads" do
+    alias Cyfr.Platform.Settings.Roster
+
+    test "is stored multiplied out, and read back divided, exactly", %{ctx: ctx} do
+      for {key, typed, unit, stored} <- [
+            {"session_ttl_hours", "7", "days", 168},
+            {"program_silence_ms", "45", "minutes", 2_700_000},
+            {"webhook_idempotency_ttl_seconds", "48", "hours", 172_800},
+            {"health_ready_cache_ms", "0", "seconds", 0},
+            {"athanor_storage_bytes", "2", "gigabytes", 2_147_483_648},
+            {"clock_skew_seconds", "90", "seconds", 90}
+          ] do
+        assert {:ok, %{value: ^stored}} = Settings.set(ctx, key, typed, unit: unit), key
+        assert Store.effective(ctx.instance, key) == {:ok, stored}
+
+        {:ok, entry} = Roster.fetch(key)
+        assert Settings.shown(entry, stored) == {String.to_integer(typed), entry.shown}
+      end
+    end
+
+    test "written in the stored unit, or with no unit named, is the value itself", %{ctx: ctx} do
+      assert {:ok, %{value: 90_500}} =
+               Settings.set(ctx, "browser_idle_ms", "90500", unit: "milliseconds")
+
+      assert {:ok, %{value: 120_000}} = Settings.set(ctx, "browser_idle_ms", "120000")
+    end
+
+    test "that does not convert exactly is refused, and nothing is written", %{ctx: ctx} do
+      before = revision()
+
+      for typed <- ["1.5", "half", "-2", "", "1e3"] do
+        assert Settings.set(ctx, "session_ttl_hours", typed, unit: "days") ==
+                 {:error, {:invalid, "session_ttl_hours", "must be a whole number of days"}}
+      end
+
+      assert Settings.set(ctx, "session_ttl_hours", "2", unit: "weeks") ==
+               {:error, {:invalid, "session_ttl_hours", "is written in days or hours"}}
+
+      # The range is the validator's still, on the converted value.
+      assert {:error,
+              {:invalid, "browser_idle_ms", "must be a whole number of milliseconds" <> _}} =
+               Settings.set(ctx, "browser_idle_ms", "0", unit: "minutes")
+
+      assert revision() == before
     end
   end
 end

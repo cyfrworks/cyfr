@@ -84,6 +84,52 @@ defmodule Cyfr.Providers.SettingsTest do
     assert set_at == read + 1
     assert Store.effective(instance, "frame_invocation_max") == {:ok, 240}
 
+    # A value written in the unit list shows it in is stored multiplied
+    # out; one that does not convert exactly is refused naming the form.
+    assert {:ok, %{value: 172_800, revision: in_days}} =
+             call(admin, %{
+               "action" => "set",
+               "key" => "session_ttl_hours",
+               "value" => "7200",
+               "unit" => "days",
+               "revision" => set_at
+             })
+
+    # A caller that names no unit writes in the unit the setting stores,
+    # as before there was one to name.
+    assert {:ok, %{value: 48, revision: in_hours}} =
+             call(admin, %{
+               "action" => "set",
+               "key" => "session_ttl_hours",
+               "value" => "48",
+               "revision" => in_days
+             })
+
+    in_days = in_hours
+
+    halved =
+      call(admin, %{
+        "action" => "set",
+        "key" => "session_ttl_hours",
+        "value" => "1.5",
+        "unit" => "days",
+        "revision" => in_days
+      })
+
+    assert {class(halved), Refusals.render(elem(halved, 1))} ==
+             {:invalid_argument, "session_ttl_hours must be a whole number of days"}
+
+    assert {:ok, %{value: 240}} =
+             call(admin, %{
+               "action" => "set",
+               "key" => "frame_invocation_max",
+               "value" => "240",
+               "revision" => in_days
+             })
+
+    read = in_days
+    set_at = in_days + 1
+
     # A second operator who read the same revision is refused, and told why.
     stale =
       call(admin, %{

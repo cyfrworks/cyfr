@@ -364,8 +364,10 @@ defmodule Cyfr.PlatformSettingsRosterTest do
           ] do
         {:ok, entry} = Roster.fetch(key)
 
-        assert {entry.app, entry.type, entry.default, entry.group, entry.stale} ==
-                 {:sanctum, :integer, default, :tenancy, :refuse}
+        assert {entry.app, entry.type, entry.default, entry.stale} ==
+                 {:sanctum, :integer, default, :refuse}
+
+        assert entry.group in [:people, :spaces]
 
         assert entry.doc =~ said
         assert entry.validator.(0) == {:ok, 0}
@@ -388,7 +390,7 @@ defmodule Cyfr.PlatformSettingsRosterTest do
                     max_external_servers_per_athanor) do
         {:ok, entry} = Roster.fetch(key)
 
-        assert {entry.type, entry.default, entry.group} == {:integer, 1_000, :tenancy}
+        assert {entry.type, entry.default, entry.group} == {:integer, 1_000, :spaces}
         assert {entry.app, entry.stale} == {:cyfr, :refuse}
         assert entry.variable == "CYFR_" <> String.upcase(key)
         assert entry.doc =~ "unset, 1,000, and 0 removes the ceiling"
@@ -425,7 +427,7 @@ defmodule Cyfr.PlatformSettingsRosterTest do
       assert {entry.app, entry.variable, entry.type, entry.default} ==
                {:sanctum, "CYFR_MINT_PER_HOUR", :integer, nil}
 
-      assert {entry.group, entry.stale} == {:rate_limits, :refuse}
+      assert {entry.group, entry.stale} == {:people, :refuse}
 
       assert entry.doc =~ "Unset, no bound"
       assert entry.doc =~ "0 is refused"
@@ -1306,6 +1308,92 @@ defmodule Cyfr.PlatformSettingsRosterTest do
       with_env(%{"CYFR_CORS_ALLOWED_ORIGINS" => nil}, fn ->
         assert read_prod_config!()[:cyfr][:cors_allowed_origins] == []
       end)
+    end
+  end
+
+  describe "a setting as a person reads it" do
+    alias Cyfr.Platform.Settings
+
+    defp delimited(number) do
+      number
+      |> Integer.to_string()
+      |> String.reverse()
+      |> String.replace(~r/(\d{3})(?=\d)/, "\\1,")
+      |> String.reverse()
+    end
+
+    test "every setting has a name, a sentence and a part of the page, and every part holds one" do
+      parts = Keyword.keys(Roster.groups())
+
+      for %Entry{} = entry <- Roster.entries() do
+        assert is_binary(entry.label) and entry.label != "", "#{entry.key} has no name"
+        assert is_binary(entry.help) and entry.help != "", "#{entry.key} has no sentence"
+        assert entry.group in parts, "#{entry.key} stands in no part of the page"
+        refute entry.label =~ ~r/athanor|_/, "#{entry.key}'s name is not a person's word"
+        refute entry.help =~ ~r/athanor|CYFR_|unset/i, "#{entry.key}'s sentence is the guide's"
+        PrismWeb.Vocabulary.refute_vocabulary(entry.label <> " " <> entry.help)
+      end
+
+      labels = Enum.map(Roster.entries(), & &1.label)
+      assert labels == Enum.uniq(labels)
+
+      for part <- parts do
+        assert Enum.any?(Roster.entries(), &(&1.group == part)), "the part #{part} is empty"
+      end
+    end
+
+    # The sentence is checked against the declaration it words: an empty
+    # field is the default, written as the page shows it, or no limit
+    # where the default is none; and 0 is said wherever it is a value.
+    test "every sentence says what an empty field does, by the default, and what 0 does where 0 is taken" do
+      for %Entry{type: type} = entry <- Roster.entries(), type != :string do
+        # The field's placeholder is the same answer, in a word or a number.
+        empty = Settings.empty(entry)
+
+        case Settings.shown(entry, entry.default) do
+          {nil, _unit} ->
+            assert entry.help =~ "Empty means no limit", entry.key
+            assert empty == "No limit", entry.key
+
+          {amount, nil} ->
+            assert entry.help =~ "Empty goes back to #{delimited(amount)}.", entry.key
+            assert empty == delimited(amount), entry.key
+
+          {amount, unit} ->
+            assert entry.help =~ "Empty goes back to #{delimited(amount)} #{unit}.", entry.key
+            assert empty == delimited(amount), entry.key
+        end
+
+        if match?({:ok, 0}, entry.validator.(0)) do
+          assert entry.help =~ ~r/(?<![\d,])0(?![\d,])/,
+                 "#{entry.key} takes 0 and does not say it"
+        end
+      end
+
+      {:ok, label} = Roster.fetch("device_label")
+      assert label.help =~ "Empty uses the machine's own name"
+      assert Settings.empty(label) == "The machine's own name"
+      {:ok, mint} = Roster.fetch("mint_per_hour")
+      assert mint.help =~ "0 is not accepted"
+      assert {:error, _} = mint.validator.(0)
+    end
+
+    test "a unit a person reads is one the stored unit converts to, and a count has neither" do
+      for %Entry{} = entry <- Roster.entries() do
+        case {entry.unit, entry.shown} do
+          {nil, nil} ->
+            :ok
+
+          {unit, unit} ->
+            assert Settings.shown(entry, 3) == {3, unit}
+            assert Settings.stored(entry, "3", unit) == {:ok, "3"}
+
+          {unit, shown} ->
+            assert {:ok, stored} = Settings.stored(entry, "3", shown), entry.key
+            assert Settings.shown(entry, stored) == {3, shown}
+            assert Settings.stored(entry, "3", unit) == {:ok, "3"}
+        end
+      end
     end
   end
 end

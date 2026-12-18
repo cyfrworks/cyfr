@@ -63,13 +63,39 @@ defmodule Cyfr.Platform.Settings.Roster do
         the form it must take (`"must be …"`), for a message that names the
         variable. Run at boot and by every later write; never installed
         into Arca.
-      * `group`, `stale` (`:refuse | :serve`).
+      * `group` — the part of the Platform page it stands in, one of
+        `Cyfr.Platform.Settings.Roster.groups/0`.
+      * `stale` (`:refuse | :serve`).
+      * `label` — its name as a person reads it.
+      * `help` — one or two sentences in a person's words: what it bounds,
+        and what zero and an empty field each do where they are a value.
+      * `unit` — what the stored number counts (`:milliseconds`, `:seconds`,
+        `:hours`, `:days`, `:bytes`), or `nil` for a count or text.
+      * `shown` — the unit a person reads and types it in, `unit` itself
+        where they are the same (`Cyfr.Platform.Settings.shown/2`,
+        `stored/3`).
       * `doc` — one sentence saying what the setting bounds or chooses, for
         `configuration-guide.md` (`mix cyfr.gen.configuration_guide`).
     """
 
-    @enforce_keys [:key, :app, :variable, :type, :default, :validator, :group, :stale]
-    defstruct [:key, :app, :variable, :type, :default, :validator, :group, :stale, doc: nil]
+    @enforce_keys [:key, :app, :variable, :type, :default, :validator, :stale]
+    defstruct [
+      :key,
+      :app,
+      :variable,
+      :type,
+      :default,
+      :validator,
+      :group,
+      :stale,
+      :label,
+      :help,
+      :unit,
+      :shown,
+      doc: nil
+    ]
+
+    @type unit :: :milliseconds | :seconds | :minutes | :hours | :days | :bytes | :gigabytes
 
     @type t :: %__MODULE__{
             key: String.t(),
@@ -80,6 +106,10 @@ defmodule Cyfr.Platform.Settings.Roster do
             validator: (term() -> {:ok, term()} | {:error, String.t()}),
             group: atom(),
             stale: :refuse | :serve,
+            label: String.t() | nil,
+            help: String.t() | nil,
+            unit: unit() | nil,
+            shown: unit() | nil,
             doc: String.t() | nil
           }
   end
@@ -363,6 +393,119 @@ defmodule Cyfr.Platform.Settings.Roster do
       "How long a pending confirmation of a sensitive change stays open, in seconds."
   }
 
+  # The parts of the Platform page, in the order it draws them, each with
+  # its heading.
+  @groups [
+    people: "People and chats",
+    spaces: "Each person's space",
+    sign_in: "Signing in and devices",
+    programs: "Aqua and programs",
+    tinctures: "Tinctures and webhooks",
+    records: "Records kept",
+    advanced: "Advanced"
+  ]
+
+  # Each setting as a person reads it, by key: its part, its name, the
+  # unit its stored number counts, the unit a person reads and types, and
+  # its sentence. The sentence says what an empty field does, and what 0
+  # does wherever the validator takes it.
+  @setting_words %{
+    "max_athanors" =>
+      {:people, "People on this CYFR", nil, nil,
+       "The most people who can have a space here at once. 0 means no limit. Empty goes back to 10,000."},
+    "mint_per_hour" =>
+      {:people, "New people per hour", nil, nil,
+       "How many strangers can join in one hour while anyone with the link can join. Empty means no limit. 0 is not accepted."},
+    "max_pairs_per_person" =>
+      {:people, "Chats of two per person", nil, nil,
+       "The most chats with one other person that a person can have open. Empty means no limit, and so does 0."},
+    "max_shared_threads_per_person" =>
+      {:people, "Chats a person can start", nil, nil,
+       "The most open chats one person has started, counted while anyone is still in them. Empty means no limit, and so does 0."},
+    "max_people_per_thread" =>
+      {:people, "People in one chat", nil, nil,
+       "The most people in one chat, invitations included. Empty means no limit, and so does 0."},
+    "athanor_storage_bytes" =>
+      {:spaces, "Storage per person", :bytes, :gigabytes,
+       "How much one person's space can hold, the files CYFR ships in it included. Empty means no limit, and so does 0."},
+    "max_schedules_per_athanor" =>
+      {:spaces, "Schedules per person", nil, nil,
+       "The most schedules one person can have, paused ones included. 0 means no limit. Empty goes back to 1,000."},
+    "max_feeds_per_athanor" =>
+      {:spaces, "Live feeds per person", nil, nil,
+       "The most live feeds one person can have. 0 means no limit. Empty goes back to 1,000."},
+    "max_external_servers_per_athanor" =>
+      {:spaces, "MCP servers per person", nil, nil,
+       "The most MCP servers one person can connect. 0 means no limit. Empty goes back to 1,000."},
+    "session_ttl_hours" =>
+      {:sign_in, "Signed out after idle", :hours, :days,
+       "How long a sign-in lasts with nobody using it. 0 never signs anyone out. Empty goes back to 30 days."},
+    "identity_freshness_seconds" =>
+      {:sign_in, "Account keys read again after", :seconds, :minutes,
+       "How long this CYFR trusts the keys it last read of an account: how long a removed key can still act here. Empty goes back to 5 minutes."},
+    "device_cert_seconds" =>
+      {:sign_in, "A device's certificate lasts", :seconds, :minutes,
+       "How long a device stays trusted before it renews, which it does by itself halfway through. Empty goes back to 60 minutes."},
+    "clock_skew_seconds" =>
+      {:sign_in, "Clock difference allowed", :seconds, :seconds,
+       "How far a device's clock may differ from this CYFR's. Empty goes back to 60 seconds."},
+    "confirmation_seconds" =>
+      {:sign_in, "A confirmation waits for", :seconds, :minutes,
+       "How long a sensitive change waits to be confirmed before it is dropped. Empty goes back to 5 minutes."},
+    "browser_idle_ms" =>
+      {:programs, "Aqua's browser stops after", :milliseconds, :minutes,
+       "How long Aqua's browser runs with nothing to do before it stops. Aqua starts it again when needed. Empty goes back to 30 minutes."},
+    "program_silence_ms" =>
+      {:programs, "A silent program is ended after", :milliseconds, :minutes,
+       "How long a program Aqua runs on may say nothing while it owes an answer. Time spent waiting for a person is not counted. Empty goes back to 30 minutes."},
+    "asset_credential_window_s" =>
+      {:tinctures, "A tincture's file access lasts", :seconds, :minutes,
+       "How long a private tincture's pass to its own files is kept before a new one is made. Empty goes back to 60 minutes."},
+    "frame_credential_deadline_s" =>
+      {:tinctures, "An open tincture's access lasts", :seconds, :minutes,
+       "How long an open tincture's pass lasts. CYFR renews it while the tincture stays open. Empty goes back to 60 minutes."},
+    "frame_invocation_max" =>
+      {:tinctures, "Requests an open tincture may make", nil, nil,
+       "How many requests one open tincture may make in the time set below. Empty goes back to 120."},
+    "frame_invocation_window_ms" =>
+      {:tinctures, "Those requests are counted over", :milliseconds, :seconds,
+       "The time over which an open tincture's requests are counted. Empty goes back to 60 seconds."},
+    "webhook_max_skew_seconds" =>
+      {:tinctures, "A webhook delivery's time may be off by", :seconds, :minutes,
+       "A delivery stamped further from now is refused, so a captured one cannot be sent again later. Empty goes back to 5 minutes."},
+    "webhook_idempotency_ttl_seconds" =>
+      {:tinctures, "A repeated webhook delivery is recognised for", :seconds, :hours,
+       "How long CYFR remembers a delivery, so the same one sent twice runs once. Empty goes back to 24 hours."},
+    "decision_retention_days" =>
+      {:records, "Decisions about the host kept for", :days, :days,
+       "How long the decisions listed at the foot of this page are kept. Each person's own are kept under their own settings. Empty goes back to 365 days."},
+    "memory_retention_days" =>
+      {:records, "Memory record kept for", :days, :days,
+       "How long the Memory page's record of who used what is kept. Empty goes back to 90 days."},
+    "mcp_subscription_max_concurrent" =>
+      {:advanced, "MCP streams per caller", nil, nil,
+       "How many MCP streams one caller may hold open at once. Empty goes back to 8."},
+    "mcp_subscription_max_ms" =>
+      {:advanced, "An MCP stream lasts", :milliseconds, :minutes,
+       "How long one MCP stream stays open before the caller connects again. Empty goes back to 30 minutes."},
+    "opus_events_max_concurrent" =>
+      {:advanced, "Run streams per caller", nil, nil,
+       "How many streams of a run's events one caller may hold open at once. Empty goes back to 8."},
+    "opus_events_max_ms" =>
+      {:advanced, "A run stream lasts", :milliseconds, :minutes,
+       "How long one stream of a run's events stays open before the caller connects again. Empty goes back to 30 minutes."},
+    "health_ready_cache_ms" =>
+      {:advanced, "Readiness check reused for", :milliseconds, :seconds,
+       "How long the readiness address answers from its last check. 0 checks every time. Empty goes back to 5 seconds."},
+    "device_label" =>
+      {:advanced, "This server's name on what it publishes", nil, nil,
+       "The name recorded with the publishing tokens this server makes. Empty uses the machine's own name."}
+  }
+
+  @doc "The parts of the Platform page in order, each with its heading."
+  @spec groups() :: [{atom(), String.t()}]
+  def groups, do: @groups
+
   @doc "Every platform setting, in the order the boot reads them."
   @spec entries() :: [Entry.t()]
   def entries do
@@ -394,7 +537,6 @@ defmodule Cyfr.Platform.Settings.Roster do
         type: :integer,
         default: nil,
         validator: byte_count(0..@max_bytes),
-        group: :tenancy,
         stale: :refuse
       },
 
@@ -409,7 +551,6 @@ defmodule Cyfr.Platform.Settings.Roster do
         type: :integer,
         default: nil,
         validator: whole(Sanctum.Provisioning.mint_per_hour_range(), "athanors"),
-        group: :rate_limits,
         stale: :refuse
       },
 
@@ -418,29 +559,25 @@ defmodule Cyfr.Platform.Settings.Roster do
         :mcp_subscription_max_concurrent,
         "CYFR_MCP_SUBSCRIPTION_MAX_CONCURRENT",
         8,
-        whole(1..1_000_000, "streams"),
-        :streams
+        whole(1..1_000_000, "streams")
       ),
       limit(
         :mcp_subscription_max_ms,
         "CYFR_MCP_SUBSCRIPTION_MAX_MS",
         1_800_000,
-        window(),
-        :streams
+        window()
       ),
       limit(
         :opus_events_max_concurrent,
         "CYFR_OPUS_EVENTS_MAX_CONCURRENT",
         8,
-        whole(1..1_000_000, "streams"),
-        :streams
+        whole(1..1_000_000, "streams")
       ),
       limit(
         :opus_events_max_ms,
         "CYFR_OPUS_EVENTS_MAX_MS",
         1_800_000,
-        window(),
-        :streams
+        window()
       ),
 
       # ——— sessions and webhooks: security windows, refused stale ———
@@ -452,7 +589,6 @@ defmodule Cyfr.Platform.Settings.Roster do
         # 0 is a value: sessions that never idle out.
         default: 720,
         validator: whole(0..876_000, "hours"),
-        group: :sessions,
         stale: :refuse
       },
       %Entry{
@@ -462,7 +598,6 @@ defmodule Cyfr.Platform.Settings.Roster do
         type: :duration_s,
         default: 300,
         validator: whole(1..86_400, "seconds"),
-        group: :webhooks,
         stale: :refuse
       },
       %Entry{
@@ -472,7 +607,6 @@ defmodule Cyfr.Platform.Settings.Roster do
         type: :duration_s,
         default: 86_400,
         validator: whole(1..31_536_000, "seconds"),
-        group: :webhooks,
         stale: :refuse
       },
 
@@ -485,45 +619,39 @@ defmodule Cyfr.Platform.Settings.Roster do
         # Unset is the hostname, which the reader asks for itself.
         default: nil,
         validator: &label/1,
-        group: :registry,
         stale: :serve
       },
       limit(
         :health_ready_cache_ms,
         "CYFR_HEALTH_READY_CACHE_MS",
         5_000,
-        whole(0..86_400_000, "milliseconds"),
-        :health
+        whole(0..86_400_000, "milliseconds")
       ),
       limit(
         :decision_retention_days,
         "CYFR_DECISION_RETENTION_DAYS",
         365,
-        whole(1..36_500, "days"),
-        :retention
+        whole(1..36_500, "days")
       ),
       limit(
         :memory_retention_days,
         "CYFR_MEMORY_RETENTION_DAYS",
         90,
-        whole(1..36_500, "days"),
-        :retention
+        whole(1..36_500, "days")
       ),
       # Read by `Opus.Browser` on each use.
       limit(
         :browser_idle_ms,
         "CYFR_BROWSER_IDLE_MS",
         1_800_000,
-        whole(60_000..86_400_000, "milliseconds"),
-        :backends
+        whole(60_000..86_400_000, "milliseconds")
       ),
       # Read by `Opus.Brain` (`silence_ms/0`).
       limit(
         :program_silence_ms,
         "CYFR_PROGRAM_SILENCE_MS",
         1_800_000,
-        whole(60_000..86_400_000, "milliseconds"),
-        :backends
+        whole(60_000..86_400_000, "milliseconds")
       ),
       # ——— the tincture credentials (read by Sanctum.TinctureAuth) and the per-frame rate (read by the tincture data routes) ———
       tincture(
@@ -554,20 +682,32 @@ defmodule Cyfr.Platform.Settings.Roster do
         :identity_freshness_seconds,
         :duration_s,
         300,
-        whole(1..86_400, "seconds"),
-        :identity
+        whole(1..86_400, "seconds")
       ),
-      identity(:device_cert_seconds, :duration_s, 3_600, whole(1..86_400, "seconds"), :devices),
-      identity(:clock_skew_seconds, :duration_s, 60, whole(1..3_600, "seconds"), :devices),
+      identity(:device_cert_seconds, :duration_s, 3_600, whole(1..86_400, "seconds")),
+      identity(:clock_skew_seconds, :duration_s, 60, whole(1..3_600, "seconds")),
       identity(
         :confirmation_seconds,
         :duration_s,
         300,
-        whole(1..3_600, "seconds"),
-        :confirmation
+        whole(1..3_600, "seconds")
       )
     ]
-    |> Enum.map(&%{&1 | doc: Map.fetch!(@setting_docs, &1.key)})
+    |> Enum.map(&worded/1)
+  end
+
+  defp worded(%Entry{key: key} = entry) do
+    {group, label, unit, shown, help} = Map.fetch!(@setting_words, key)
+
+    %{
+      entry
+      | group: group,
+        label: label,
+        unit: unit,
+        shown: shown,
+        help: help,
+        doc: Map.fetch!(@setting_docs, key)
+    }
   end
 
   # A capacity cap: how many of one kind an owner may hold. `app` is the
@@ -582,12 +722,11 @@ defmodule Cyfr.Platform.Settings.Roster do
       # 0 disables a defaulted cap, so it is a value, not "unset".
       default: default,
       validator: whole(0..1_000_000_000, unit),
-      group: :tenancy,
       stale: :refuse
     }
   end
 
-  defp limit(key, variable, default, validator, group) do
+  defp limit(key, variable, default, validator) do
     %Entry{
       key: Atom.to_string(key),
       app: :cyfr,
@@ -595,7 +734,6 @@ defmodule Cyfr.Platform.Settings.Roster do
       type: :integer,
       default: default,
       validator: validator,
-      group: group,
       stale: :serve
     }
   end
@@ -608,7 +746,6 @@ defmodule Cyfr.Platform.Settings.Roster do
       type: type,
       default: default,
       validator: validator,
-      group: :tinctures,
       stale: :serve
     }
   end
@@ -617,7 +754,7 @@ defmodule Cyfr.Platform.Settings.Roster do
   # `Arca.PlatformSettings.effective/1`. Each refuses a stale value, and
   # none is zero: a window of no time is a misconfiguration, not a way to
   # turn one off.
-  defp identity(key, type, default, validator, group) do
+  defp identity(key, type, default, validator) do
     %Entry{
       key: Atom.to_string(key),
       app: :sanctum,
@@ -625,7 +762,6 @@ defmodule Cyfr.Platform.Settings.Roster do
       type: type,
       default: default,
       validator: validator,
-      group: group,
       stale: :refuse
     }
   end
