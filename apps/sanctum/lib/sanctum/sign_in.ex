@@ -263,7 +263,12 @@ defmodule Sanctum.SignIn do
             optional(:invited_to) => String.t()
           }
           | %{purpose: :sign_in, waiting: String.t()}
-          | %{purpose: :sign_in, user: Users.user(), kid: String.t()}
+          | %{
+              required(:purpose) => :sign_in,
+              required(:user) => Users.user(),
+              required(:kid) => String.t(),
+              optional(:invited_to) => String.t()
+            }
           | %{purpose: :confirm, ref: String.t(), back: String.t() | nil}
           | %{
               purpose: :registry,
@@ -1102,7 +1107,10 @@ defmodule Sanctum.SignIn do
       pair = &Sanctum.DeviceUnlock.pair(instance, &1, device, key, head.head_hash)
 
       with {:ok, user} <- signed_in(instance, identifier, held.admission, head, pair, opts),
-           do: {:ok, %{purpose: :sign_in, user: learned(instance, user), kid: kid}}
+           do:
+             {:ok,
+              %{purpose: :sign_in, user: learned(instance, user), kid: kid}
+              |> Prima.MapUtil.put_present(:invited_to, invited_to(instance, held.admission))}
     else
       refused(:wrong_key)
     end
@@ -1200,9 +1208,10 @@ defmodule Sanctum.SignIn do
   # records for the account, asked by its identifier while this CYFR has no
   # name for the person. Nothing either meets refuses the sign-in, which is
   # made already: the person can still name themselves in Settings.
-  # The chat an invitation's sign-in came in by, where the person lands
-  # (`PrismWeb.LoginLive`): the invitation's thread, whatever became of
-  # it, which the page opens only where the person sits.
+  # The chat an invitation's sign-in came in by, a browser's or a device's,
+  # where the person lands (`PrismWeb.LoginLive.landing/3`): the
+  # invitation's thread, whatever became of it, which opens only where the
+  # person sits.
   defp invited_to(instance, {:invitation, hash}) do
     case Sanctum.Invitations.thread_of(instance, hash) do
       {:ok, thread_id} -> thread_id
