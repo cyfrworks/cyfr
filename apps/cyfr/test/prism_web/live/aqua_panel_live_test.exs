@@ -2955,6 +2955,25 @@ defmodule PrismWeb.AquaPanelLiveTest do
     Cyfr.Test.Sandbox.end_views()
   end
 
+  # Place 39 (walk 22's presses): another screen of the person's moving
+  # their zone moves this one's strip at once, as the canvas's heading
+  # moves, never at the next half-minute's look at the clock.
+  test "the strip turns to the new day as the person's zone moves, with no wait",
+       %{conn: conn, me: me} do
+    :ok = Aqua.put_reading(Arca.Test.SuiteBoot.instance(), me.user_id, %{"time_zone" => @west})
+    {panel, _html} = open_panel(desktop!(conn))
+    before = Aqua.today(me)
+    icon = &"#aqua-strip [aria-label*='#{Calendar.strftime(&1, "%a %-d %b %Y")}']"
+    assert has_element?(panel, icon.(before))
+
+    :ok = Aqua.put_reading(Arca.Test.SuiteBoot.instance(), me.user_id, %{"time_zone" => @east})
+    after_move = Aqua.today(me)
+
+    wait_until(fn -> has_element?(panel, icon.(after_move)) end, 2_000, "the strip's new day")
+    refute has_element?(panel, icon.(before))
+    Cyfr.Test.Sandbox.end_views()
+  end
+
   test "the button follows the person's day backwards: after a change of zone to an earlier date it counts that day's thread",
        %{conn: conn, me: me} do
     :ok = Aqua.put_reading(Arca.Test.SuiteBoot.instance(), me.user_id, %{"time_zone" => @east})

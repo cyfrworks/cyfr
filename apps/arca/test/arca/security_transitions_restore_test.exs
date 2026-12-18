@@ -902,6 +902,31 @@ defmodule Arca.SecurityTransitionsRestoreTest do
       assert bob.api_keys == [] and bob.webhooks == []
     end
 
+    # P10 (walk 22's presses): the checklist lists only what a re-enable,
+    # or for a vault entry a rotation, can switch on again: a key, a
+    # webhook or a vault entry revoked since the restore leaves it.
+    test "names nothing revoked since the restore, of any kind", %{fixture: f} do
+      {1, _} =
+        Arca.Repo.update_all(from(k in Schemas.ApiKey, where: k.id == ^f.key),
+          set: [revoked: true]
+        )
+
+      {1, _} =
+        Arca.Repo.update_all(from(w in Schemas.Webhook, where: w.id == ^f.webhook),
+          set: [enabled: false]
+        )
+
+      {1, _} =
+        Arca.Repo.update_all(from(v in Schemas.VaultEntry, where: v.id == ^f.vault),
+          set: [status: "revoked"]
+        )
+
+      assert {:ok, list} = SecurityTransitions.restore_checklist(server(), f.alice.id)
+      assert list.api_keys == []
+      assert list.webhooks == []
+      refute f.vault in Enum.map(list.vault_entries, & &1.id)
+    end
+
     test "only the system reads a person's checklist" do
       assert {:error, :cross_tenant} =
                SecurityTransitions.restore_checklist(Arca.Test.Actor.in_athanor("ath_x"), "usr_x")
