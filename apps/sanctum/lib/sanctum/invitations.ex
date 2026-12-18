@@ -202,6 +202,7 @@ defmodule Sanctum.Invitations do
     name = name && String.trim_leading(name, "@")
 
     with :ok <- offered(name),
+         :ok <- not_blocked(ctx.instance, name),
          :ok <- issuable(ctx, thread_id),
          {:ok, links} <- links(ctx.instance) do
       bytes = :crypto.strong_rand_bytes(@code_bytes)
@@ -231,6 +232,35 @@ defmodule Sanctum.Invitations do
           {:error, unavailable(reason)}
       end
     end
+  end
+
+  # An invitation for an @name that is blocked would admit nobody while the
+  # block stands, so it is not made: the person here by that name who is
+  # blocked, or a block written by that @name.
+  defp not_blocked(_instance, nil), do: :ok
+
+  defp not_blocked(instance, name) do
+    by_person =
+      case Users.get_by_namespace(instance, name) do
+        {:ok, person} ->
+          person.status == "denied" or
+            Sanctum.Door.admit_person(instance, person) == {:error, :denied}
+
+        _none ->
+          false
+      end
+
+    by_name =
+      case Sanctum.Door.Store.list(instance) do
+        {:ok, entries} -> Enum.any?(entries, &match?(%{effect: "deny", label: ^name}, &1))
+        {:error, _unread} -> false
+      end
+
+    if by_person or by_name,
+      do:
+        {:error,
+         {:invalid_argument, "@#{name} is blocked here: unblock them first, then invite them"}},
+      else: :ok
   end
 
   # The origins an invitation's links open at (the module doc's Issuing):
@@ -285,7 +315,7 @@ defmodule Sanctum.Invitations do
 
         {:error, :redeemed} ->
           {:error,
-           {:invalid_argument, "That invitation was used already, so it cannot be revoked"}}
+           {:invalid_argument, "That invitation was used meanwhile, so it was not cancelled"}}
 
         {:error, :not_found} ->
           {:error, {:not_found, "Invitation", id}}

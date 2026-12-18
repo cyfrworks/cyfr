@@ -795,6 +795,38 @@ defmodule Sanctum.InvitationsTest do
     :ok
   end
 
+  describe "an invitation for a blocked @name" do
+    test "is not made, saying to unblock them first, whether the person is here or was " <>
+           "blocked by their @name" do
+      admin = admin!()
+      zed = person!()
+
+      {:ok, zed} =
+        Users.set_namespace(instance(), zed, "zed-#{System.unique_integer([:positive])}")
+
+      {:ok, _} = Users.deny(instance(), zed)
+
+      sentence = "@#{zed.namespace} is blocked here: unblock them first, then invite them"
+
+      assert {:error, {:invalid_argument, ^sentence}} =
+               Invitations.create(ctx(admin), nil, "@" <> zed.namespace)
+
+      thread = thread!(admin)
+
+      assert {:error, {:invalid_argument, ^sentence}} =
+               Invitations.create(ctx(admin), thread.id, zed.namespace)
+
+      name = "otto-#{System.unique_integer([:positive])}"
+      identifier = "per_" <> Prima.Digest.sha256_hex(name)
+
+      {:ok, _} =
+        Sanctum.Door.Store.deny(instance(), "identifier", identifier, admin.id, label: name)
+
+      assert {:error, {:invalid_argument, "@" <> _}} = Invitations.create(ctx(admin), nil, name)
+      assert Arca.Repo.aggregate(Invitation, :count) == 0
+    end
+  end
+
   describe "list/2" do
     # How many reads of people a list makes, whatever it lists.
     defp people_read(fun) do

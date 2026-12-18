@@ -293,7 +293,7 @@ defmodule PrismWeb.SettingsLive.InvitationLinks do
 
     named =
       case invitation do
-        %{name: name} when is_binary(name) -> "for " <> name
+        %{name: name} when is_binary(name) -> "for @" <> name
         invitation -> "into " <> invitation_place(invitation)
       end
 

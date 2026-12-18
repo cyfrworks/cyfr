@@ -208,6 +208,44 @@ defmodule Arca.SharedThreads do
     end
   end
 
+  @doc """
+  The people `user_id` has a closed pair with and no open one: whom their
+  return opens a private chat with again (`pair/3`). Answers their ids,
+  sorted.
+  """
+  @spec closed_partners(Prima.Actor.t(), String.t()) ::
+          {:ok, [String.t()]} | {:error, :cross_tenant | :database_error | :instance_closed}
+  # arca:unscoped-ok the making: a person's pairs, found by their own pair_of, before any is opened.
+  def closed_partners(%Prima.Actor{scope: :platform} = actor, user_id) when is_binary(user_id) do
+    Arca.Repo.Errors.on_file(actor, "Arca.SharedThreads.closed_partners", fn ->
+      theirs = [user_id <> ":%", "%:" <> user_id]
+
+      pairs =
+        from(t in by_kind("pair"),
+          where: like(t.pair_of, ^hd(theirs)) or like(t.pair_of, ^List.last(theirs)),
+          select: {t.pair_of, is_nil(t.archived_at)}
+        )
+        |> Arca.Repo.all()
+
+      # LIKE's `_` matches any one character: only a pair_of that names
+      # the person exactly is theirs.
+      pairs = Enum.filter(pairs, fn {pair_of, _open} -> user_id in String.split(pair_of, ":") end)
+      open = for {pair_of, true} <- pairs, into: MapSet.new(), do: pair_of
+
+      partners =
+        for {pair_of, false} <- pairs,
+            not MapSet.member?(open, pair_of),
+            other <- String.split(pair_of, ":"),
+            other != user_id,
+            uniq: true,
+            do: other
+
+      {:ok, Enum.sort(partners)}
+    end)
+  end
+
+  def closed_partners(%Prima.Actor{}, _user_id), do: {:error, :cross_tenant}
+
   # Two people have one pair for good: a closed one of theirs is opened
   # again, the one spoken in last where several closed before this rule
   # was kept, its lines as they were.

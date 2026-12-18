@@ -470,8 +470,10 @@ defmodule Sanctum.Providers.Door do
              label: label
            ) do
         {:ok, entry} ->
-          # A block of an @name takes the invitations open for it.
-          {cancelled, withdrawn} = withdrawn(ctx.instance, label)
+          # A block of an @name takes the invitations open for it; a
+          # block of a person takes, in its own transaction, the ones they
+          # made and the ones open for their @name (`Users.deny/2`).
+          by_name = withdrawn(ctx.instance, label)
           Sanctum.Notify.people_changed(ctx.instance)
 
           with {:ok, denied} <- known_users(ctx.instance, kind, value) do
@@ -484,6 +486,11 @@ defmodule Sanctum.Providers.Door do
             # Signed out: the people whose sessions or keys this call ended,
             # never one an earlier deny already took them from.
             signed_out = Enum.count(results, &match?({_user, {:ok, %{ended: n}}} when n > 0, &1))
+
+            of_people =
+              for {_user, {:ok, %{invitations: n}}} <- results, reduce: 0, do: (sum -> sum + n)
+
+            {cancelled, withdrawn} = taken_back(by_name, of_people, label)
 
             done = "Sign-in is denied: #{counted(signed_out)} signed out" <> withdrawn
 
@@ -574,6 +581,7 @@ defmodule Sanctum.Providers.Door do
       when action in ["mark_admin", "clear_admin"] and is_binary(value) do
     with {:ok, user} <- person_for(ctx.instance, value),
          {:ok, shown} <- shown(ctx.instance, user, action, value),
+         :ok <- still_in(ctx.instance, user, action, shown),
          :ok <-
            Authz.confirm(ctx, :platform_admin_marking, %{
              operation: Prima.OperationName.name("door", action),
@@ -596,6 +604,9 @@ defmodule Sanctum.Providers.Door do
              platform_admin: not is_nil(row.platform_admin_at),
              message: marked(action, shown)
            }}
+
+        {:error, :not_active} ->
+          {:error, {:conflict, "#{shown} is blocked, so they were not made an administrator"}}
 
         {:error, reason} ->
           refusal(action, value, reason)
@@ -710,28 +721,59 @@ defmodule Sanctum.Providers.Door do
   defp marked("clear_admin", shown),
     do: "#{shown} is no longer an administrator here and keeps their account."
 
-  # The invitations open for the @name a deny is labelled with, taken
-  # back: how many, and what the deny's answer says of them. None says
-  # nothing more, and a store that did not answer is said, and counts
-  # none (`nil`), since the block stands without it.
-  defp withdrawn(instance, name) when is_binary(name) do
-    case Sanctum.Invitations.revoke_named(instance, name) do
-      {:ok, 0} ->
-        {0, ""}
+  # The mark is given only to someone in this CYFR: one removed or blocked
+  # since the question is refused in words, before it is asked again,
+  # since the mark would let them back.
+  defp still_in(instance, user, "mark_admin", shown) do
+    case Door.admit_person(instance, user) do
+      {:ok, :allowed} ->
+        :ok
 
-      {:ok, 1} ->
-        {1, ", and the invitation for @#{name} taken back"}
-
-      {:ok, n} ->
-        {n, ", and the #{n} invitations for @#{name} taken back"}
+      {:error, :denied} ->
+        {:error, {:conflict, "#{shown} is blocked, so they were not made an administrator"}}
 
       {:error, :unavailable} ->
-        {nil, ", but the invitations for @#{name} could not be read to take back"}
+        {:error, :unavailable}
+
+      {:error, _not_in} ->
+        {:error,
+         {:conflict, "#{shown} is not in this CYFR now, so they were not made an administrator"}}
     end
   end
 
-  # A deny of no @name cancels nothing for one.
-  defp withdrawn(_instance, _name), do: {0, ""}
+  defp still_in(_instance, _user, _action, _shown), do: :ok
+
+  # The invitations open for the @name a deny is labelled with, taken
+  # back (`{:ok, count}`), or `:unread` when the store did not answer: the
+  # block stands without it.
+  defp withdrawn(instance, name) when is_binary(name) do
+    case Sanctum.Invitations.revoke_named(instance, name) do
+      {:ok, n} -> {:ok, n}
+      {:error, :unavailable} -> :unread
+    end
+  end
+
+  # A deny of no @name takes back none by name.
+  defp withdrawn(_instance, _name), do: {:ok, 0}
+
+  # Every invitation a deny took back, by its @name and of the people it
+  # blocked, counted and said beside its answer: none says nothing more,
+  # and a name's store that did not answer is said, counting none (`nil`).
+  defp taken_back(:unread, _of_people, name),
+    do: {nil, ", but the invitations for @#{name} could not be read to take back"}
+
+  defp taken_back({:ok, by_name}, of_people, name) do
+    case by_name + of_people do
+      0 -> {0, ""}
+      1 -> {1, ", and #{their(name, 1)} taken back"}
+      n -> {n, ", and #{their(name, n)} taken back"}
+    end
+  end
+
+  defp their(nil, 1), do: "their invitation"
+  defp their(nil, n), do: "their #{n} invitations"
+  defp their(name, 1), do: "the invitation for @#{name}"
+  defp their(name, n), do: "the #{n} invitations for @#{name}"
 
   defp counted(1), do: "1 person"
   defp counted(count), do: "#{count} people"
