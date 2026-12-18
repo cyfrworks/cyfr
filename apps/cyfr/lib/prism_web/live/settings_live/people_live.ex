@@ -936,14 +936,6 @@ defmodule PrismWeb.SettingsLive.PeopleLive do
   defp pending(invitations), do: Enum.filter(invitations, &(&1[:state] == "pending"))
 
   # The first letter of a name, drawn in its circle.
-  defp initial(nil), do: "?"
-  defp initial(name), do: name |> String.first() |> String.upcase()
-
-  # One of a few colours, the same for a name each time.
-  @tints ~w(bg-violet-700 bg-amber-700 bg-rose-700 bg-teal-700 bg-sky-700 bg-lime-700)
-  defp tint(nil), do: "bg-gray-700"
-  defp tint(name), do: Enum.at(@tints, :erlang.phash2(name, length(@tints)))
-
   attr :id, :string, required: true
   attr :value, :string, default: ""
   attr :label, :string, required: true
@@ -966,22 +958,6 @@ defmodule PrismWeb.SettingsLive.PeopleLive do
         class="min-w-0 flex-1 border-0 bg-transparent py-2 text-read text-text-primary outline-none focus:outline-none focus:ring-0 focus-visible:outline-none"
       />
     </label>
-    """
-  end
-
-  attr :name, :string, default: nil
-
-  defp avatar(assigns) do
-    ~H"""
-    <span
-      aria-hidden="true"
-      class={[
-        "flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-sm font-semibold text-text-primary",
-        tint(@name)
-      ]}
-    >
-      {initial(@name)}
-    </span>
     """
   end
 

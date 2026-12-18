@@ -2546,6 +2546,26 @@ defmodule PrismWeb.SettingsLiveTest do
       assert pressed(view, "system")
     end
 
+    # A choice made on another of the person's screens: this page shows
+    # what is stored, for Appearance and for the Dock alike.
+    test "a change made on another screen is the one this page marks", %{conn: conn} do
+      person = test_user()
+      conn = log_in_user(conn, person)
+      {here, _} = mount_athanor(conn, "/settings/preferences")
+      {there, _} = mount_athanor(conn, "/settings/preferences")
+      dock = &~s(#dock [phx-click="set_dock"][phx-value-hide="#{&1}"][aria-pressed="true"])
+
+      there |> element(~s(#appearance button[phx-value-appearance="dark"])) |> render_click()
+      there |> element(~s(#dock [phx-value-hide="true"])) |> render_click()
+
+      wait_until(fn -> pressed(here, "dark") end, 2_000, "Dark marked on the other screen")
+      refute pressed(here, "system")
+      wait_until(fn -> has_element?(here, dock.(true)) end, 2_000, "Auto-hide marked there")
+
+      there |> element(~s(#appearance button[phx-value-appearance="system"])) |> render_click()
+      wait_until(fn -> pressed(here, "system") end, 2_000, "System marked again")
+    end
+
     # The page as the server first sends it carries the choice, on the
     # desktop's element the stylesheet reads, so no script decides it and
     # the first paint is the chosen one.

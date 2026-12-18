@@ -24,6 +24,17 @@ defmodule PrismWeb.CoreComponents do
   says what it is doing until it ends (`button/1`'s `busy`). The main act
   of a form or a part is its one solid button; Cancel, Close and every
   other act beside it are quiet (`variant="ghost"`).
+
+  Three rules for a page built on these:
+
+    * A page clears a field's refusal when the field is changed or the
+      form is submitted again.
+    * A busy button's state is ended on every outcome, a refusal and a
+      dropped connection among them.
+    * A field's label and its refusal are tied to the field by
+      `form_field/1`, never by raw markup beside it: the label by `for`,
+      and the refusal by the id `input/1` and `textarea/1` name in their
+      `aria-describedby` (`<the control's id>-refusal`).
   """
 
   use Phoenix.Component
@@ -661,6 +672,46 @@ defmodule PrismWeb.CoreComponents do
     do: "border border-border-default bg-surface-overlay text-text-secondary"
 
   # ============================================================================
+  # Avatars
+  # ============================================================================
+
+  # One of a few colours, the same for a name each time: each a fill dark
+  # enough, in light and in dark, for the white initial on it to be read
+  # (`avatar_tints/0`, which a test measures).
+  @avatar_tints ~w(bg-violet-700 bg-amber-700 bg-rose-700 bg-teal-700 bg-sky-700 bg-indigo-700)
+  @avatar_none "bg-purple-700"
+
+  @doc "The fills an avatar takes, a named person's and nobody's."
+  @spec avatar_tints() :: [String.t()]
+  def avatar_tints, do: [@avatar_none | @avatar_tints]
+
+  @doc """
+  A person's avatar: their name's first letter, white, on one of a few
+  colours, the same for a name each time; `?` for nobody named.
+  """
+  attr :name, :string, default: nil
+
+  def avatar(assigns) do
+    ~H"""
+    <span
+      aria-hidden="true"
+      class={[
+        "flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-read font-semibold text-white",
+        avatar_tint(@name)
+      ]}
+    >
+      {avatar_initial(@name)}
+    </span>
+    """
+  end
+
+  defp avatar_initial(nil), do: "?"
+  defp avatar_initial(name), do: name |> String.first() |> String.upcase()
+
+  defp avatar_tint(nil), do: @avatar_none
+  defp avatar_tint(name), do: Enum.at(@avatar_tints, :erlang.phash2(name, length(@avatar_tints)))
+
+  # ============================================================================
   # Cards
   # ============================================================================
 
@@ -1011,6 +1062,7 @@ defmodule PrismWeb.CoreComponents do
         "w-full rounded-lg border border-border-default bg-surface-base px-3 py-2 text-read text-text-primary placeholder:text-text-muted focus:border-border-focus focus:outline-none focus:ring-1 focus:ring-border-focus",
         @class
       ]}
+      aria-describedby={@rest[:id] && @rest[:id] <> "-refusal"}
       {@rest}
     />
     """
@@ -1028,6 +1080,7 @@ defmodule PrismWeb.CoreComponents do
         "w-full rounded-lg border border-border-default bg-surface-base px-3 py-2 text-read text-text-primary placeholder:text-text-muted focus:border-border-focus focus:outline-none focus:ring-1 focus:ring-border-focus",
         @class
       ]}
+      aria-describedby={@rest[:id] && @rest[:id] <> "-refusal"}
       {@rest}
     ></textarea>
     """

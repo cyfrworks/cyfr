@@ -179,9 +179,60 @@ defmodule PrismWeb.LookTest do
     end
   end
 
+  describe "an avatar" do
+    # The luminance of a colour Tailwind writes as `oklch(L% C H)`.
+    defp oklch_luminance(value) do
+      [_, l, c, h] = Regex.run(~r/oklch\(([0-9.]+)% ([0-9.]+) ([0-9.]+)\)/, value)
+      [l, c, h] = Enum.map([l, c, h], &elem(Float.parse(&1), 0))
+      {l, hue} = {l / 100, h * :math.pi() / 180}
+      {a, b} = {c * :math.cos(hue), c * :math.sin(hue)}
+      cube = &(&1 * &1 * &1)
+      lc = cube.(l + 0.3963377774 * a + 0.2158037573 * b)
+      mc = cube.(l - 0.1055613458 * a - 0.0638541728 * b)
+      sc = cube.(l - 0.0894841775 * a - 1.2914855480 * b)
+      clamp = &min(max(&1, 0.0), 1.0)
+      r = clamp.(4.0767416621 * lc - 3.3077115913 * mc + 0.2309699292 * sc)
+      g = clamp.(-1.2684380046 * lc + 2.6097574011 * mc - 0.3413193965 * sc)
+      bl = clamp.(-0.0041960863 * lc - 0.7034186147 * mc + 1.7076147010 * sc)
+      0.2126 * r + 0.7152 * g + 0.0722 * bl
+    end
+
+    test "draws a white initial that is read on every one of its colours, in light and in dark" do
+      ramps = pairs(@css)
+      tints = CoreComponents.avatar_tints()
+      assert length(tints) >= 6
+
+      for "bg-" <> colour <- tints,
+          {mode, value} <- Enum.zip(~w(light dark), Tuple.to_list(ramps["--color-" <> colour])) do
+        ratio = 1.05 / (oklch_luminance(value) + 0.05)
+        assert ratio >= 4.5, "white on #{colour} in #{mode}: #{Float.round(ratio, 2)}"
+      end
+
+      html = render_component(&CoreComponents.avatar/1, name: "ada")
+
+      class =
+        html
+        |> LazyHTML.from_fragment()
+        |> LazyHTML.query("span")
+        |> LazyHTML.attribute("class")
+        |> hd()
+
+      assert class =~ "text-white"
+      refute class =~ "text-text-primary"
+      assert Enum.any?(tints, &(class =~ &1))
+      assert html =~ ">\n  A\n" or String.contains?(html, "A")
+    end
+  end
+
   describe "what every page shares" do
+    # The one exception is exact: an avatar's fills, a person's own colour
+    # that is the same in light and in dark, and the white initial on them.
     test "names its colours by the roles, never by a grey or a hue of Tailwind's" do
+      avatar = ["text-read font-semibold text-white" | CoreComponents.avatar_tints()]
+
       for {file, source} <- shared() do
+        source = Enum.reduce(avatar, source, &String.replace(&2, &1, ""))
+
         found =
           Regex.scan(
             ~r/\b(?:bg|text|border|ring|divide|outline|placeholder|from|to|fill|stroke)-(?:gray|slate|zinc|blue|red|amber|green|emerald|yellow|indigo|purple|sky|orange|rose|teal|violet)-\d{2,3}\b|\b(?:text|bg|border)-white\b/,
@@ -311,6 +362,11 @@ defmodule PrismWeb.LookTest do
 
       assert String.trim(LazyHTML.text(alert)) == "That name is taken."
       refute LazyHTML.text(refused) =~ "Letters and digits."
+
+      # The field names its refusal, so a screen reader says it with the field.
+      assert LazyHTML.attribute(LazyHTML.query(refused, "input#name"), "aria-describedby") == [
+               "name-refusal"
+             ]
 
       fine = render.(nil)
       assert fine |> LazyHTML.query("[role=alert]") |> Enum.count() == 0

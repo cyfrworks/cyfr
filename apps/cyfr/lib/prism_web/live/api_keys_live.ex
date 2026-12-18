@@ -236,7 +236,9 @@ defmodule PrismWeb.ApiKeysLive do
       <.page_header title="API Keys" explain="Keys other programs use to reach this CYFR.">
         <:actions>
           <%!-- An open form has its own Cancel, beside its solid button. --%>
-          <.button :if={!@show_create} phx-click="toggle_create">Create key</.button>
+          <.button :if={!@show_create} phx-click="toggle_create" data-test="api-key-new">
+            Create key
+          </.button>
         </:actions>
       </.page_header>
 

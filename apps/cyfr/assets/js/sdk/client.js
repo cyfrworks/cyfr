@@ -348,8 +348,9 @@ export function createClient({
   // `mode`: their own choice, or their system's where they left it to it),
   // worn by a page that declared both: one whose root's `color-scheme`
   // holds `light` and `dark` has its root set to the one told, at the open
-  // and at each change, so its `light-dark()` colours and its scheme's
-  // media follow with no code of its own. A page that declared one scheme,
+  // and at each change, so its `light-dark()` colours follow with no code
+  // of its own. A `prefers-color-scheme` media query goes on answering the
+  // system's setting, not this one. A page that declared one scheme,
   // or none, is left as it was made. The declaration is read once, before
   // the first setting, which replaces it, and not before the document has
   // parsed: the SDK runs ahead of the page's own stylesheet.

@@ -86,7 +86,7 @@ Nobody watches a key's run, so this first one stops before `r:local.http` reache
 
 > The run stopped at a question: http wanted to reach example.com. Its card went to your screens in CYFR, where you answer it.
 
-Answer the card **Always** and run it again. The **Compendium** page is under **Developer**, the last group of **Settings**.
+Answer the card **Always** and run it again. The **Compendium** page is in the **Developer** group of **Settings**.
 
 **Let someone else in.** Under **Settings → People**, **Invite someone** makes one link, with its QR code: with their @name only they can use it, and left empty the first person to open it gets in. It works once, for seven days, in the CYFR app (**Connect**, then paste the link or show the code) and in a browser at this CYFR's browser address ([devices guide](devices-guide.md#the-link), **Inviting someone**; [identity guide](identity-guide.md#joining-by-an-invitation-link)). With no browser address and no link, until `cyfr access browser` gives it one, a browser opens an invitation link only on this computer, as the link made says.
 
