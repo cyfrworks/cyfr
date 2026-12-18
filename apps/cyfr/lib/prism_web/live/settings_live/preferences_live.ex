@@ -121,7 +121,7 @@ defmodule PrismWeb.SettingsLive.PreferencesLive do
       <.part
         id="dock"
         title="Dock"
-        explain="The dock holds your open tinctures at the foot of the screen. Hidden, it comes back at the bottom edge."
+        explain="Your open tinctures, at the foot of the screen; hidden, it comes back at the bottom edge."
       >
         <.segmented
           name="Dock"
