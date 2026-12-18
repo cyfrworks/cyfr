@@ -83,6 +83,25 @@ type through struct {
 	kept   string
 	route  *link.SOCKS
 	closed bool
+	// refused is that t's CYFR refused this computer at its door: the
+	// request's page asks it nothing more by itself (connectLink's again),
+	// so it takes none of that CYFR's joining places, sockets or requests,
+	// and a press asks it anew.
+	refused bool
+}
+
+// refuse marks t's CYFR as one that refused this computer at its door.
+func (t *through) refuse() {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	t.refused = true
+}
+
+// refusedHere is whether t's CYFR refused this computer at its door.
+func (t *through) refusedHere() bool {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return t.refused
 }
 
 // give is what the link l, given now for t's CYFR, adds: its role and
@@ -172,6 +191,19 @@ type joinAnswer struct {
 	Path    string `json:"path"`
 	Offline bool   `json:"offline,omitempty"`
 	Before  bool   `json:"before,omitempty"`
+	// Refused is that the CYFR refused this computer at its door: the page
+	// waits for nothing and asks nothing by itself (through.refused).
+	Refused bool `json:"refused,omitempty"`
+}
+
+// refusedAt is the request's page of a CYFR at home that refused this
+// computer, under the installation key key, at its door.
+func refusedAt(home, key string) answer {
+	a := joinAt(home, key)
+	if a.Join != nil {
+		a.Join.Refused = true
+	}
+	return a
 }
 
 // joinOf is the join answer for the installation key key.
@@ -219,6 +251,9 @@ func (s *Service) connectLink(run context.Context, epoch uint64, home string, l 
 	if again {
 		if before = s.joiningFor(home, l); before == nil {
 			return answer{Error: stoppedAsking(home)}
+		}
+		if before.refusedHere() {
+			return refusedAt(home, before.key)
 		}
 		a := s.ask(run, epoch, home, from, before)
 		// The chooser's own deadline, which ends run, is no answer of the CYFR's.

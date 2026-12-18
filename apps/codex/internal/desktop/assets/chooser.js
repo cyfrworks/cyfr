@@ -63,8 +63,13 @@ function draw(j){$("qr").replaceChildren(qr(j.size,j.path,"This computer's reque
 // reach or you no longer in it (the link's silence cannot tell which), and
 // whoever runs it can say which and invite you again. Its request stays
 // under it, for a device of your own already in there.
+const WAITING="Waiting to be let in. The CYFR then opens here by itself.",PRESS="Once a device of yours allows it, press this CYFR in the list to open it.";
 const NOOPEN=" does not open for you now",SILENT="It is off or out of reach, or you are no longer in it. Whoever runs it can tell you which, and invite you again.";
-function joined(a){joinHome=a.cyfr;const b=!!a.join.before;$("letin").textContent=b?"The CYFR at":"Let this computer into the CYFR at";$("noopen").textContent=NOOPEN;$("silent").textContent=SILENT;$("noopen").hidden=$("silent").hidden=!b;$("invited").hidden=b;$("joining").textContent=a.cyfr;$("request").textContent=a.join.request;$("code").textContent=a.join.code.replace(/(.{4})(?=.)/g,"$1 ");$("check").textContent=a.join.check;$("relay").hidden=!a.join.offline;draw(a.join);
+function joined(a){joinHome=a.cyfr;const b=!!a.join.before;$("letin").textContent=b?"The CYFR at":"Let this computer into the CYFR at";$("noopen").textContent=NOOPEN;$("silent").textContent=SILENT;$("noopen").hidden=$("silent").hidden=!b;$("invited").hidden=b;$("joining").textContent=a.cyfr;$("request").textContent=a.join.request;$("code").textContent=a.join.code.replace(/(.{4})(?=.)/g,"$1 ");$("check").textContent=a.join.check;$("relay").hidden=!a.join.offline;$("waiting").textContent=a.join.refused?PRESS:WAITING;draw(a.join);
+// A CYFR that refused this computer itself is asked nothing more by the
+// page: a press asks it again (desktop/link.go through.refused), which the
+// page says where the waiting one says it opens by itself.
+if(a.join.refused){joinNo++;return}
 const at=joinAt,no=++joinNo;setTimeout(()=>{if(at===joinAt&&no===joinNo)post("/bootstrap/connect",Object.assign({again:true},at)).then(a=>{if(at===joinAt&&no===joinNo)connected(a)})},3000)}
 function unjoin(){joinAt=null;joinNo++;$("copied").textContent=""}
 // A CYFR open is main's to show, in the app; on a box's screen the page goes

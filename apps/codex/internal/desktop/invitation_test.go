@@ -4,6 +4,7 @@
 package desktop
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"net/http"
@@ -391,6 +392,138 @@ func TestACYFRThatLetThisComputerInBeforeSaysTheOneSentenceWhateverKeepsItShut(t
 			la.ready(home)
 			if got := answered(t, brought); got.Error != refused.Message || got.Join != nil {
 				t.Fatalf("the invitation answered %+v", got)
+			}
+		})
+	}
+}
+
+// A CYFR that refused this computer at its door is asked nothing more by
+// itself: the request's page asks again only where the CYFR said nothing,
+// so it takes none of that CYFR's joining places, sockets or requests, and
+// a press is what asks it again.
+func TestACYFRThatRefusedThisComputerIsAskedNothingMoreByItself(t *testing.T) {
+	refused := &refusal.Error{Class: "forbidden", Message: "This CYFR has not let you in. Whoever runs it can let you in."}
+	la := newLinkedApp(t, t.TempDir())
+	home, _ := la.openLinked(t)
+	if err := la.homes().Update(func(l *shell.HomeList) bool {
+		rec := l.Homes[home]
+		rec.ClientID = "pcl_1"
+		l.Homes[home] = rec
+		return true
+	}); err != nil {
+		t.Fatal(err)
+	}
+	la.sh.Lock("CYFR stopped answering.")
+	la.next(t)
+	hellos := 0
+	openAt = func(*shell.Shell, context.Context) (string, error) { hellos++; return "", refused }
+	kept := map[string]string{"address": home, "kept": "true"}
+	pressed := la.connect(t, "/bootstrap/connect", kept)
+	if m := la.next(t); m.Type != TypeHome {
+		t.Fatalf("main heard %+v", m)
+	}
+	la.ready(home)
+	if got := answered(t, pressed); got.Join == nil || !got.Join.Before || !got.Join.Refused {
+		t.Fatalf("the row answered %+v", got)
+	}
+	la.mu.Lock()
+	asked := len(la.hosts)
+	la.mu.Unlock()
+	for range 3 {
+		page := la.connect(t, "/bootstrap/connect", map[string]string{"address": home, "kept": "true", "again": "true"})
+		select {
+		case m := <-la.sent:
+			la.ready(home)
+			answered(t, page)
+			t.Fatalf("the request's page asked the CYFR again by itself: main heard %+v", m)
+		case got := <-page:
+			if got.Join == nil || !got.Join.Before || !got.Join.Refused || got.Error != "" {
+				t.Fatalf("the request's page answered %+v", got)
+			}
+		}
+	}
+	la.mu.Lock()
+	if len(la.hosts) != asked || hellos != 1 {
+		la.mu.Unlock()
+		t.Fatalf("by itself the app asked the CYFR %d times more, said hello %d times", len(la.hosts)-asked, hellos)
+	}
+	la.mu.Unlock()
+
+	// Let in again, the person's own Connect of an invitation opens it at
+	// once: nothing the page held back stands in its way.
+	openAt = func(*shell.Shell, context.Context) (string, error) { return ticketed, nil }
+	list, _ := la.homes().Load()
+	l, _ := link.ParseLink(list.Homes[home].Link)
+	_, il := linkVector(t, "invite")
+	l.Role, l.Secret = link.Invite, il.Secret
+	brought := la.connect(t, "/bootstrap/connect", paste(l.String()))
+	if m := la.next(t); m.Type != TypeHome {
+		t.Fatalf("main heard %+v", m)
+	}
+	la.ready(home)
+	if got := answered(t, brought); got.Next != "/" {
+		t.Fatalf("the invitation answered %+v", got)
+	}
+}
+
+// A computer never let in waits on its request's page at no cost to the
+// CYFR's bounds: the page's own asks, forty of them, two minutes', are the
+// link's own ask alone while that CYFR's link lets it through nowhere, the
+// request staying shown. Where an invitation open lets it through, the
+// first of them goes on to the CYFR's discovery and a hello once, and that
+// answer ends the waiting: the person let in opens there, and one the CYFR
+// does not let in reads the CYFR's sentence, asked nothing more.
+func TestAComputerWaitingToBeLetInAsksNoMoreThanItsLinkAllows(t *testing.T) {
+	notYet := &refusal.Error{Class: "forbidden", Message: "This CYFR has not let you in. Whoever runs it can let you in."}
+	for name, c := range map[string]struct {
+		through bool
+		letIn   bool
+		hellos  int
+		ends    string
+	}{
+		"nothing open":                    {},
+		"an invitation open, not let in":  {through: true, hellos: 1, ends: notYet.Message},
+		"an invitation open, a person in": {through: true, letIn: true, hellos: 1, ends: "/"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			la := newLinkedApp(t, t.TempDir())
+			text, l := linkVector(t, "")
+			home := l.Public().Address(l.Port)
+			if first := la.post(t, "/bootstrap/connect", paste(text)); first.Join == nil {
+				t.Fatalf("the link answered %+v", first)
+			}
+			la.in.Store(c.through)
+			hellos := 0
+			openAt = func(*shell.Shell, context.Context) (string, error) {
+				hellos++
+				if c.letIn {
+					return ticketed, nil
+				}
+				return "", notYet
+			}
+			ended, asks := "", 0
+			for asks < 40 && ended == "" {
+				asks++
+				page := la.connect(t, "/bootstrap/connect", map[string]string{"address": text, "again": "true"})
+				var got answer
+				select {
+				case m := <-la.sent:
+					if m.Type != TypeHome {
+						t.Fatalf("main heard %+v", m)
+					}
+					la.ready(home)
+					got = answered(t, page)
+				case got = <-page:
+				}
+				if got.Join == nil {
+					ended = cmp.Or(got.Error, got.Next)
+				}
+			}
+			la.mu.Lock()
+			discovered := len(la.hosts)
+			la.mu.Unlock()
+			if ended != c.ends || hellos != c.hellos || discovered != c.hellos || c.ends == "" && asks != 40 {
+				t.Fatalf("after %d asks the page ended %q, with %d discoveries and %d hellos", asks, ended, discovered, hellos)
 			}
 		})
 	}

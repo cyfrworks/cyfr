@@ -920,15 +920,16 @@ defmodule PrismWeb.SettingsLiveTest do
 
     assert sentence ==
              "They can come in again with an invitation, or while anyone may join. Their " <>
-               "private chats open again; somebody in a group gives them back its seat."
+               "private chats open again when they are back; somebody in a group gives them " <>
+               "back its seat."
 
     # Unblocking lets somebody in: its button is no danger.
     refute view |> element("#system-layer [data-test=ask-act]") |> render() =~ "bg-red"
     answer_ask(view)
 
     assert flash_text(view) ==
-             "#{name} is unblocked. Their private chats open again; somebody in a group gives " <>
-               "them back its seat."
+             "#{name} is unblocked. Their private chats open again when they are back; " <>
+               "somebody in a group gives them back its seat."
 
     assert {:ok, :allowed} = Sanctum.Door.admit_person(instance, %{id: person.user_id})
     assert has_element?(view, row)
@@ -1685,7 +1686,7 @@ defmodule PrismWeb.SettingsLiveTest do
     {:ok, %{person: first}} = Sanctum.Newcomer.admit(instance, {:invitation, hash}, invited)
     {:ok, _} = Sanctum.Door.Store.allow(instance, "wildcard", "*", ops.user_id)
     {:ok, %{person: second}} = Sanctum.Newcomer.admit(instance, :open, joined)
-    {:ok, _} = Sanctum.Door.Store.switch_off(instance, ops.user_id)
+    :ok = Sanctum.Door.Store.switch_off(instance)
 
     assert {:error, {:door, :not_allowed}} = Sanctum.Newcomer.admit(instance, :open, refused)
 

@@ -1486,7 +1486,7 @@ defmodule PrismWeb.LoginLiveTest do
       )
 
     {:ok, _denied} = Sanctum.Tenancy.Users.deny(Arca.Test.SuiteBoot.instance(), person)
-    {:ok, _} = Sanctum.Door.Store.switch_off(Arca.Test.SuiteBoot.instance(), first.id)
+    :ok = Sanctum.Door.Store.switch_off(Arca.Test.SuiteBoot.instance())
     newcomer = dir.dir |> DirectoryServer.account!(dir.url) |> passkey!(dir)
 
     said_to_denied = refusal_at_login(conn, denied)

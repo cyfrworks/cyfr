@@ -277,6 +277,22 @@ test("a link's CYFR this computer keeps that lets it in no more shows its reques
   }
 })
 
+// The request's page asks again by itself only while what it is told is
+// the request: an answer that is none, the CYFR's refusal of a computer its
+// link let through, ends its asking, so its own asks never outrun the
+// CYFR's bounds (desktop/link.go connectLink).
+test("the request's page asks no more by itself once an ask is answered with anything but the request", async () => {
+  const PRIVATE = "http://h-xeypbemm44chehc5.localhost:4000"
+  const join = {cyfr: PRIVATE, join: {request: "cyfr-join/1/" + "ab".repeat(32), code: "0123456789abcdef", check: "fedcba98", size: 29, path: "M4 4h1v1h-1z"}}
+  const refused = {cyfr: PRIVATE, error: "This CYFR has not let you in. Whoever runs it can let you in."}
+  const {$, went} = await chooser("", {}, join, APP, {setup: {"/bootstrap/connect": [join, refused]}})
+  $("address").value = "cyfr://link/1/4000/tcabc"
+  $("connect").fire("submit")
+  await settled()
+  assert.equal(await wait(went), 3000, "asked again after three seconds")
+  assert.deepEqual([$("join").hidden, $("notice").textContent, went.timers, went.asked.length], [true, refused.error, [], 2])
+})
+
 test("a reload and the history keep where main said the chooser is, and the address keeps nothing", async () => {
   for (const [hash, byItself] of [[BOX, ["/"]], [APP, []]]) {
     const first = await chooser("", OPEN, OPEN, hash)
@@ -1354,6 +1370,25 @@ test("a silent CYFR that let this computer in before is said in one sentence, th
   // Someone not let in, a person removed among them, is sent for an
   // invitation, in the door's own words.
   assert.match(words(page), /Not in that CYFR, or no longer\? Ask whoever runs it for an invitation, and paste it here\./)
+})
+
+// A CYFR that refused this computer at its door is asked nothing more by
+// the page itself: it sets no next ask, so it takes none of that CYFR's
+// joining places, and says that a press opens it once a device allows the
+// request. A silent one is asked again by itself and says so.
+test("a CYFR that refused this computer at its door: its page waits for nothing and asks nothing by itself", async () => {
+  const PRIVATE = "http://h-xeypbemm44chehc5.localhost:4000"
+  const join = {request: "cyfr-join/1/" + "ab".repeat(32), code: "0123456789abcdef", check: "fedcba98", size: 29, path: "M4 4h1v1h-1z", before: true}
+  for (const refused of [true, false]) {
+    const {$, went} = await chooser("", {}, {cyfr: PRIVATE, join: {...join, refused}})
+    $("address").value = "cyfr://link/1/4000/tcabc"
+    $("connect").fire("submit")
+    await settled()
+    assert.deepEqual([$("join").hidden, $("silent").hidden, $("waiting").hidden], [false, false, false], `refused ${refused}`)
+    assert.equal($("waiting").textContent, refused ? "Once a device of yours allows it, press this CYFR in the list to open it."
+      : "Waiting to be let in. The CYFR then opens here by itself.", `refused ${refused}: what the page says of opening`)
+    assert.equal(went.timers.some((t) => t.ms === 3000), !refused, `refused ${refused}: a next ask`)
+  }
 })
 
 test("a link's request whose relay this computer cannot reach says so beside it", async () => {

@@ -110,7 +110,7 @@ defmodule Sanctum.Providers.AthanorMemberDoorToolsTest do
     assert {:error, :not_allowed} = Sanctum.Door.admit_person(instance(), carol)
 
     # The switch lets anyone with the link in.
-    assert {:ok, %{open: true, allowed: 0}} =
+    assert {:ok, %{open: true}} =
              call(admin, "door", %{"action" => "switch", "open" => true})
 
     assert {:ok, :allowed} = Sanctum.Door.admit_person(instance(), carol)
@@ -573,7 +573,7 @@ defmodule Sanctum.Providers.AthanorMemberDoorToolsTest do
     # the allow of her account, which her admission wrote, admits her again.
     assert removed ==
              "The entry is removed. Their own athanor is reopened and their private chats open " <>
-               "again; somebody in a group gives them back its seat."
+               "again when they are back; somebody in a group gives them back its seat."
 
     assert {:ok, %{status: "active"}} = Users.get(instance(), alice)
     assert {:ok, %{status: "active"}} = Athanors.get(instance(), personal.id)
@@ -696,6 +696,24 @@ defmodule Sanctum.Providers.AthanorMemberDoorToolsTest do
     end
 
     defp removal(id, effect), do: %{"action" => "remove", "id" => id, "effect" => effect}
+
+    # Removed by the tool while anyone may join, Alice stays in by the
+    # switch alone; turning it off puts her out, and signs her out then.
+    test "the switch turned off signs out whoever it puts out, and keeps who holds an allow",
+         %{admin: admin, alice: alice, bob: bob, identifier: identifier} do
+      assert {:ok, %{open: true}} = call(admin, "door", %{"action" => "switch", "open" => true})
+      assert {:ok, %{removed: true}} = call(admin, "door", removal(entry_id(identifier), "allow"))
+      session_for(alice)
+      session_for(bob)
+      assert live_sessions(alice) == 1
+
+      assert {:ok, %{open: false, message: message}} =
+               call(admin, "door", %{"action" => "switch", "open" => false})
+
+      assert message == "Only people with an invitation can join now; everyone here stays."
+      assert live_sessions(alice) == 0
+      assert live_sessions(bob) == 1
+    end
 
     for verb <- ["deny", "remove"] do
       test "a #{verb} counts no sign-out of a session that had already expired",

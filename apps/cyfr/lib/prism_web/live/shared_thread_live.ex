@@ -201,7 +201,7 @@ defmodule PrismWeb.SharedThreadLive do
       {:ok, name} ->
         {:noreply,
          ask(socket, %{
-           title: "Add #{name} to this chat?",
+           title: "Add @#{name} to this chat?",
            sentence: seat_gives(),
            label: "Add to chat",
            event: "add_confirmed",

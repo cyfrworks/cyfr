@@ -341,6 +341,38 @@ defmodule Sanctum.SignInTest do
       assert listed.(una_id)
     end
 
+    # Removed, then back in while anyone may join: the sign-in writes
+    # their own allow, so the switch going off keeps them; one removed
+    # who did not come back holds none and is out.
+    test "a removed person who signs in again while anyone may join stays when the switch " <>
+           "goes off, and one who did not come back stays out",
+         %{dir: dir, account: account} do
+      first = first!(account)
+      una = dir.dir |> DirectoryServer.account!(dir.url) |> passkey!(dir)
+      sol = dir.dir |> DirectoryServer.account!(dir.url) |> passkey!(dir)
+      {:ok, _entry} = Sanctum.Door.Store.allow(instance(), "wildcard", "*", first.id)
+      {request, _url} = minted(:sign_in, @browser)
+      {:ok, %{user: %{id: una_id}}} = answered(answer(request, una), @browser)
+      {request, _url} = minted(:sign_in, @browser)
+      {:ok, %{user: %{id: sol_id}}} = answered(answer(request, sol), @browser)
+      :ok = Sanctum.Door.Store.switch_off(instance())
+
+      {:ok, entries} = Sanctum.Door.Store.list(instance())
+
+      for %{effect: "allow", value: value, id: id} <- entries,
+          value in [una.identifier, sol.identifier] do
+        {:ok, _} = Sanctum.Door.Store.remove(instance(), id, "allow", %{open: false})
+      end
+
+      {:ok, _entry} = Sanctum.Door.Store.allow(instance(), "wildcard", "*", first.id)
+      {request, _url} = minted(:sign_in, @browser)
+      assert {:ok, %{user: %{id: ^una_id}}} = answered(answer(request, una), @browser)
+
+      assert :ok = Sanctum.Door.Store.switch_off(instance())
+      assert {:ok, :allowed} = Sanctum.Door.admit_person(instance(), %{id: una_id})
+      assert {:error, :not_allowed} = Sanctum.Door.admit_person(instance(), %{id: sol_id})
+    end
+
     test "the setup token admits no second account", %{dir: dir, account: account} do
       _first = first!(account)
       stranger = dir.dir |> DirectoryServer.account!(dir.url) |> passkey!(dir)

@@ -396,7 +396,7 @@ defmodule Sanctum.LinkRosterChangesTest do
       assert Link.reach(instance(), hex(key())) == :refused
       {:ok, _switch} = Sanctum.Door.Store.allow(instance(), "wildcard", "*", first.id)
       assert Link.reach(instance(), hex(key())) == :joining
-      {:ok, _allowed} = Sanctum.Door.Store.switch_off(instance(), first.id)
+      :ok = Sanctum.Door.Store.switch_off(instance())
       assert Link.reach(instance(), hex(key())) == :refused
     end
 
@@ -889,7 +889,7 @@ defmodule Sanctum.LinkRosterChangesTest do
       {:ok, _wildcard} = Sanctum.Door.Store.allow(instance(), "wildcard", "*", first.id)
       %{joining: joining, socket: socket, standing: standing} = joining_beside_standing!(first)
 
-      assert {:ok, _allowed} = Sanctum.Door.Store.switch_off(instance(), first.id)
+      assert :ok = Sanctum.Door.Store.switch_off(instance())
 
       ended!(joining, socket)
       nobody_else!(standing)

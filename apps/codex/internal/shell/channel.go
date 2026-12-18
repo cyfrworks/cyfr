@@ -164,11 +164,6 @@ func (d Dialer) Open(ctx context.Context, device Device, key Signer, report func
 	return c, err
 }
 
-// JoiningFull is what a computer joining a CYFR is told when the CYFR
-// takes no more connections from joining computers for now, as the CYFR
-// says it (Prima.Refusal's joining_full).
-const JoiningFull = "Too many people are joining this CYFR at once. Try again in a minute."
-
 // Hello is a device's first connection to a CYFR (Prima.Device's hello):
 // the key it holds (its public half), the account whose log lists it, the
 // holder that keeps it, the name the CYFR lists it by and, for a new
@@ -214,9 +209,10 @@ func (d Dialer) open(ctx context.Context, device Device, key Signer, report func
 	defer cancel()
 	conn, resp, err := websocket.Dial(dialCtx, d.url(), &websocket.DialOptions{HTTPClient: d.Client})
 	if err != nil && resp != nil && resp.StatusCode == http.StatusTooManyRequests {
-		// A computer joining a CYFR past the sockets it takes from joining
-		// computers at once (CyfrWeb.Ingress's bound): a pause, told so.
-		return nil, &refusal.Error{Class: "rate_limited", Message: JoiningFull}
+		// A computer joining a CYFR past one of its bounds on joining
+		// (CyfrWeb.Ingress): a pause, told in the CYFR's own words, too
+		// many joining at once or this computer asking too often.
+		return nil, refusal.Of(resp, "rate_limited", refusal.Busy)
 	}
 	if err != nil {
 		return nil, fmt.Errorf("%w (%w)", ErrUnavailable, err)

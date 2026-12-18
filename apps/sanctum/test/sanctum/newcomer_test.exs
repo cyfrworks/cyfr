@@ -219,8 +219,8 @@ defmodule Sanctum.NewcomerTest do
                  "*" in (metadata[:params] || []) and Process.get(:switched) != true do
               Process.put(:switched, true)
 
-              {:ok, _kept} =
-                Task.async(fn -> Store.switch_off(instance(), first.id) end)
+              :ok =
+                Task.async(fn -> Store.switch_off(instance()) end)
                 |> Task.await(30_000)
             end
           end,
@@ -352,7 +352,7 @@ defmodule Sanctum.NewcomerTest do
                entry(refused.identifier)
 
       assert added_by == wren.id
-      assert {:ok, 0} = Store.switch_off(instance(), first.id)
+      assert :ok = Store.switch_off(instance())
       assert {:ok, :allowed} = Sanctum.Door.admit_person(instance(), wren)
     end
 

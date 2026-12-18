@@ -342,7 +342,8 @@ defmodule PrismWeb.SettingsLive.PeopleLive do
            title: "Unblock #{entry_name(entry)}?",
            sentence:
              "They can come in again with an invitation, or while anyone may join. Their " <>
-               "private chats open again; somebody in a group gives them back its seat.",
+               "private chats open again when they are back; somebody in a group gives them " <>
+               "back its seat.",
            label: "Unblock",
            # Unblocking lets somebody in: no danger.
            safe: true,
@@ -789,7 +790,9 @@ defmodule PrismWeb.SettingsLive.PeopleLive do
     do:
       "#{name} is unblocked." <>
         if(result[:restored],
-          do: " Their private chats open again; somebody in a group gives them back its seat.",
+          do:
+            " Their private chats open again when they are back; somebody in a group gives " <>
+              "them back its seat.",
           else: ""
         )
 
@@ -1053,7 +1056,7 @@ defmodule PrismWeb.SettingsLive.PeopleLive do
                     No longer an administrator
                   </button>
                   <button
-                    :if={not p.admin and not @open and is_binary(p[:allow])}
+                    :if={not p.admin and not @open}
                     type="button"
                     phx-click="ask_remove_person"
                     phx-value-id={p.user_id}
