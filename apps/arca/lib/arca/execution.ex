@@ -8,6 +8,10 @@ defmodule Arca.Execution do
   function here answers is a plain map (`Arca.Data`).
   """
 
+  # An output envelope that says the run answered its error case
+  # (`Opus.Record`'s `persisted_output/1`), matched in its stored text.
+  @answered_err ~s(%"case":"err"%)
+
   import Ecto.Query
 
   alias Arca.Schemas.Execution, as: Row
@@ -501,7 +505,8 @@ defmodule Arca.Execution do
   Lists the recent executions of the actor's athanor, newest first, with
   optional filters, each with what a run's listing reads of it: who
   started it (`origin`) and who (`caller`), and what `execution.retry`'s
-  rule reads (`schedule_id`, `current_attempt`). An actor without
+  rule reads (`schedule_id`, `current_attempt`), and `answered`, `"err"`
+  when its output's envelope says it answered its error case. An actor without
   an athanor is
   `{:error, :no_athanor}`.
 
@@ -618,7 +623,12 @@ defmodule Arca.Execution do
             :caller,
             :turn_id,
             :visitor_id
-          ])
+          ]),
+        # No payload column, but whether the output's envelope says the
+        # run answered its error case (`Opus.Record.answered/1`).
+        select_merge: %{
+          answered: fragment("CASE WHEN ? LIKE ? THEN 'err' END", e.output, ^@answered_err)
+        }
       )
 
     query = Arca.QueryHelpers.where_athanor(query, athanor_id)
@@ -871,6 +881,35 @@ defmodule Arca.Execution do
           |> Arca.QueryHelpers.where_tenant_unless_platform(actor)
           |> Arca.Repo.all()
           |> Map.new()
+      end
+    end)
+  end
+
+  @doc """
+  Which of the admitted calls `call_ids` started a run that completed with
+  its reagent's `result` error case, the case its row's output envelope
+  keeps (`Opus.Record.answered/1`). Same tenant scoping as
+  `list_by_request/3`.
+  """
+  @spec answered_err(Prima.Actor.t(), [String.t()]) ::
+          MapSet.t(String.t()) | {:error, :database_error | :instance_closed}
+  def answered_err(%Prima.Actor{} = actor, call_ids) when is_list(call_ids) do
+    Arca.Repo.Errors.on_file(actor, "Execution.answered_err", fn ->
+      case Enum.filter(call_ids, &is_binary/1) do
+        [] ->
+          MapSet.new()
+
+        ids ->
+          from(e in Row,
+            where:
+              e.call_id in ^ids and e.status == "completed" and
+                like(e.output, ^@answered_err),
+            distinct: true,
+            select: e.call_id
+          )
+          |> Arca.QueryHelpers.where_tenant_unless_platform(actor)
+          |> Arca.Repo.all()
+          |> MapSet.new()
       end
     end)
   end

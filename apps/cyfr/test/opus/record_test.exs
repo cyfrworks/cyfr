@@ -495,7 +495,7 @@ defmodule Opus.RecordTest do
       assert {:ok, %{output: %{"envelope" => "v1"}}} = Record.get(ctx, child.id)
     end
 
-    test "the row's envelope reads nothing of a result: a declined model answer's is the same shape",
+    test "the row's envelope reads nothing of a result but its case: a declined model answer's says err",
          %{ctx: ctx} do
       record =
         reagent_run(ctx,
@@ -516,8 +516,15 @@ defmodule Opus.RecordTest do
       assert Jason.decode!(Arca.Repo.get(Arca.Schemas.Execution, record.id).output) == %{
                "envelope" => "v1",
                "output_hash" => Prima.Digest.sha256(Jason.encode!(declined)),
-               "bytes" => byte_size(Jason.encode!(declined))
+               "bytes" => byte_size(Jason.encode!(declined)),
+               "case" => "err"
              }
+
+      # The run completed; its answer was its error case, which the row
+      # read back says without the bytes.
+      assert {:ok, %{status: :completed} = read} = Record.get(ctx, record.id)
+      assert Record.answered(read) == :err
+      assert Record.answered(Record.complete(record, %{"ok" => 1})) == :ok
     end
 
     test "any other reagent's output is the same shape, under its own class", %{ctx: ctx} do

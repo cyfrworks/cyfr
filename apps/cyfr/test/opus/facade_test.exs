@@ -20,6 +20,7 @@ defmodule Opus.FacadeTest do
 
   @roster [
     admit_child: 5,
+    answered_err: 2,
     authority_for: 2,
     authority_for: 3,
     available?: 0,
