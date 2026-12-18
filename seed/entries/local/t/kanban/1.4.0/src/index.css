@@ -1,0 +1,568 @@
+:root {
+  /* Every colour is a role with a light and a dark value, `light-dark(light, dark)`.
+     Which one is used follows `color-scheme` on this root: the system's
+     setting until CYFR tells a frame the person's choice, which then sets
+     `color-scheme` here to `light` or `dark` and nothing else. */
+  color-scheme: light dark;
+  --base: light-dark(#f5f5fa, #0f0f1a);
+  --raised: light-dark(#ffffff, #1a1a2e);
+  --overlay: light-dark(#eaebf4, #252540);
+  --accent: light-dark(#4f46e5, #6366f1);
+  --accent-2: light-dark(#4338ca, #818cf8);
+  --t1: light-dark(#1b1b2f, #e2e8f0);
+  --t2: light-dark(#4a5068, #94a3b8);
+  --t3: light-dark(#5f657d, #64748b);
+  --line: light-dark(#d5d7e6, #2d2d4a);
+  --ok: light-dark(#166534, #22c55e);
+  --bad: light-dark(#b91c1c, #ef4444);
+  --warn: light-dark(#92400e, #f59e0b);
+  --info: light-dark(#1d4ed8, #3b82f6);
+  /* What is written on a filled accent, and on the warm mark. */
+  --on-accent: light-dark(#ffffff, #ffffff);
+  --on-warn: light-dark(#ffffff, #0f0f1a);
+  /* A raised surface's shadow and the light along its top edge. */
+  --shade: light-dark(rgb(27 27 47 / 0.12), rgb(0 0 0 / 0.35));
+  --sheen: light-dark(rgb(255 255 255 / 0.7), rgb(255 255 255 / 0.04));
+}
+
+html {
+  /* The height a press takes: taller where a finger presses it. */
+  --control: 32px;
+  font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
+  /* What is read is 14px, what is secondary 13px, a label 12px; nothing is
+     smaller. */
+  font-size: 14px;
+  line-height: 1.45;
+  color: var(--t1);
+  background:
+    radial-gradient(900px 600px at 15% 10%, color-mix(in srgb, var(--accent) 16%, transparent), transparent 60%),
+    radial-gradient(700px 500px at 90% 95%, color-mix(in srgb, var(--info) 8%, transparent), transparent 60%),
+    var(--base);
+  background-attachment: fixed;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+  min-height: 100vh;
+}
+
+/* The page takes the whole width the canvas has. It ends clear of the dock
+ * and Aqua's icon, which float over the last 116px of the screen. */
+main {
+  padding: 28px 32px 116px;
+  display: grid;
+  gap: 22px;
+}
+
+/* While a card is dragged, nothing on the page is selected. */
+main.dragging {
+  user-select: none;
+  cursor: grabbing;
+}
+
+.heading {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 4px 14px;
+  min-width: 0;
+}
+
+.heading h1 {
+  margin: 0;
+  min-width: 0;
+  font-size: 22px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  overflow-wrap: anywhere;
+}
+
+.heading p {
+  margin: 0;
+  color: var(--t2);
+}
+
+/* The four columns and Done, one width each, side by side. Every track may
+   shrink below its content, so a long title wraps inside its card and
+   nothing widens the page. A column stands as tall as the tallest beside
+   it, so a card dragged across from the foot of a long column lands in a
+   shorter one. */
+.board {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 12px;
+  align-items: stretch;
+}
+
+/* On a page too narrow for five columns to be read, as beside Aqua's open
+   panel on a small screen, they keep their one row at a width that can be
+   read and the board scrolls sideways within the page. */
+@media (max-width: 999px) {
+  .board {
+    grid-template-columns: repeat(5, minmax(200px, 1fr));
+    overflow-x: auto;
+    padding-bottom: 8px;
+  }
+}
+
+/* On a phone, one column under another, an empty one its heading alone. */
+@media (max-width: 760px) {
+  html {
+    --control: 40px;
+  }
+
+  main {
+    padding: 18px 14px 116px;
+  }
+
+  .board {
+    grid-template-columns: minmax(0, 1fr);
+    overflow-x: visible;
+    padding-bottom: 0;
+  }
+
+  .board .column {
+    min-height: 0;
+  }
+}
+
+/* A column: a raised surface the cards stand in, tall enough when empty to
+   drop a card on. */
+.column {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 8px;
+  align-content: start;
+  min-width: 0;
+  min-height: 132px;
+  padding: 10px;
+  border-radius: 14px;
+  background: color-mix(in srgb, var(--raised) 78%, transparent);
+  box-shadow:
+    0 1px 0 var(--sheen) inset,
+    0 10px 30px var(--shade);
+}
+
+.column.over {
+  box-shadow: 0 0 0 1px var(--accent-2) inset;
+}
+
+/* Done is Aqua's: a quieter surface than the columns the person keeps. */
+.column.done {
+  background: color-mix(in srgb, var(--raised) 40%, transparent);
+}
+
+.column.refuse {
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--bad) 60%, transparent) inset;
+}
+
+.column h2 {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px 8px;
+  margin: 0;
+  padding: 4px 6px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--t3);
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+}
+
+.column h2 b {
+  font-size: 13px;
+  letter-spacing: 0;
+  color: var(--t2);
+}
+
+.column h2 .aside {
+  margin-left: auto;
+  font-weight: 400;
+  text-transform: none;
+  letter-spacing: 0;
+}
+
+.column h2 .drop {
+  color: var(--accent-2);
+}
+
+/* Why a card dragged over Done cannot land there. It is drawn in Done
+   alone, the last of the columns, so it moves no column under the pointer;
+   a column a card can land in says so in its heading. */
+.slot {
+  display: grid;
+  place-items: center;
+  min-height: 64px;
+  margin: 0;
+  padding: 10px;
+  border: 1px dashed color-mix(in srgb, var(--bad) 60%, transparent);
+  border-radius: 10px;
+  color: var(--t2);
+  font-size: 13px;
+  text-align: center;
+}
+
+.muted {
+  color: var(--t3);
+  font-size: 13px;
+}
+
+.tabular {
+  font-variant-numeric: tabular-nums;
+}
+
+.refusal,
+.note,
+.more {
+  margin: 0;
+  color: var(--t2);
+  font-size: 13px;
+}
+
+.refusal {
+  color: var(--warn);
+}
+
+.more {
+  padding: 2px 6px;
+}
+
+/* A board with no card: one line and the way to Aqua, in place of the
+   columns. */
+.empty {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px 14px;
+  color: var(--t2);
+}
+
+.empty p {
+  margin: 0;
+}
+
+.chips {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+/* A press: a pill, quiet unless it is the main act of where it stands. */
+.chip {
+  display: inline-flex;
+  align-items: center;
+  min-height: var(--control);
+  max-width: 100%;
+  padding: 4px 12px;
+  border: 0;
+  border-radius: 999px;
+  font: inherit;
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--t1);
+  background: var(--overlay);
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+
+button.chip {
+  cursor: pointer;
+}
+
+button.chip:hover {
+  background: color-mix(in srgb, var(--overlay) 70%, var(--t3));
+}
+
+button.chip:focus-visible {
+  outline: 2px solid var(--accent-2);
+  outline-offset: 1px;
+}
+
+button.chip:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+/* The one accent: the main act of a form, and a choice to press. */
+.chip.action {
+  color: var(--on-accent);
+  background: var(--accent);
+}
+
+button.chip.action:hover {
+  background: var(--accent-2);
+}
+
+/* A choice of a question that asks many, until it is picked. */
+.chip.action[aria-pressed="false"] {
+  color: var(--t1);
+  background: color-mix(in srgb, var(--accent) 22%, transparent);
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--accent-2) 40%, transparent) inset;
+}
+
+button.chip.action[aria-pressed="false"]:hover {
+  background: color-mix(in srgb, var(--accent) 36%, transparent);
+}
+
+/* What was answered: no press, the picked choice filled and ticked. */
+span.chip {
+  min-height: 0;
+  padding: 3px 10px;
+  color: var(--t3);
+  background: none;
+  box-shadow: 0 0 0 1px var(--line) inset;
+}
+
+span.chip.picked {
+  color: var(--t1);
+  background: color-mix(in srgb, var(--accent) 30%, transparent);
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--accent-2) 55%, transparent) inset;
+}
+
+/* Move takes a finger's drag itself, so the page does not scroll under it. */
+.chip.move {
+  touch-action: none;
+  cursor: grab;
+}
+
+.reason {
+  color: var(--t2);
+  font-size: 13px;
+}
+
+.reason.bad {
+  color: color-mix(in srgb, var(--bad) 75%, var(--t1));
+}
+
+/* A card: one column its own width, so a line that does not wrap shrinks
+   to the card instead of widening it. */
+.item {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 8px;
+  align-content: start;
+  min-width: 0;
+  padding: 12px 14px;
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--overlay) 60%, transparent);
+}
+
+.item.waits {
+  box-shadow: 0 0 0 1px var(--warn) inset;
+}
+
+/* A card on its way to another column stands over the others. */
+.item.lifted {
+  position: relative;
+  z-index: 2;
+  background: var(--overlay);
+  box-shadow:
+    0 0 0 1px var(--accent-2) inset,
+    0 12px 28px var(--shade);
+}
+
+/* Above a card's title: its kind where that tells something, and the card
+   it stands inside. */
+.item .meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 8px;
+  min-width: 0;
+  font-size: 12px;
+  color: var(--t3);
+}
+
+.item .meta .within {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.item .meta .when {
+  margin-left: auto;
+}
+
+/* A card's quiet presses stand out from the card they are on. */
+.item button.chip:not(.action) {
+  background: var(--raised);
+}
+
+.item button.chip:not(.action):hover {
+  background: color-mix(in srgb, var(--raised) 70%, var(--t3));
+}
+
+.item > header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 8px;
+  min-width: 0;
+}
+
+.item .title {
+  min-width: 0;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.mark {
+  font-size: 12px;
+  color: var(--t2);
+  background: var(--raised);
+  border-radius: 999px;
+  padding: 1px 8px;
+}
+
+.mark.waits {
+  color: var(--on-warn);
+  font-weight: 600;
+  background: var(--warn);
+}
+
+.item .text {
+  margin: 0;
+  color: var(--t2);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+/* The words of an answer, quoted. */
+.answer {
+  flex-basis: 100%;
+  color: var(--t2);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.jobs,
+.files {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+
+.jobs b {
+  font-weight: 500;
+}
+
+.files .link,
+.text .link {
+  font: inherit;
+  color: var(--accent-2);
+  background: none;
+  border: 0;
+  padding: 0;
+  cursor: pointer;
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+
+.text .link {
+  text-decoration: underline;
+}
+
+.acts {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+/* The columns a card can move to, under its presses. */
+.choose .label {
+  flex-basis: 100%;
+  font-size: 12px;
+  color: var(--t3);
+}
+
+/* Done's finished cards, folded into one line that Show opens. */
+.finished,
+.closed {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 8px;
+  min-width: 0;
+}
+
+.closed .item {
+  opacity: 0.75;
+}
+
+/* The fold: its count and Show on one line, the titles under them, cut at
+   two lines. */
+.fold {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 6px 10px;
+  min-width: 0;
+  padding: 0 6px;
+}
+
+.fold b {
+  font-weight: 500;
+}
+
+.fold .titles {
+  grid-row: 2;
+  grid-column: 1 / -1;
+  min-width: 0;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+}
+
+.inside {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 6px;
+  min-width: 0;
+}
+
+/* A waiting card's answer form and a card's Edit: its fields, then its presses. */
+.answer-form,
+.edit {
+  display: grid;
+  gap: 8px;
+  justify-items: start;
+  min-width: 0;
+}
+
+.edit p {
+  margin: 0;
+}
+
+.answer-form textarea,
+.edit input,
+.edit textarea {
+  font: inherit;
+  color: var(--t1);
+  background: var(--raised);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  min-height: var(--control);
+  padding: 5px 10px;
+  width: 100%;
+  resize: vertical;
+}
+
+.answer-form textarea:focus-visible,
+.edit input:focus-visible,
+.edit textarea:focus-visible {
+  outline: 2px solid var(--accent-2);
+  outline-offset: -1px;
+}

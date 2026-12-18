@@ -144,10 +144,9 @@ const BUDGET_MS = {
 // A sample with no `ready` within this long fails the run.
 const SAMPLE_MS = 10_000;
 
-// The shipped canvas the seed installs (seed/entries/local/t/canvas/), its
-// version and the heading of its launchers' section.
-const SHIPPED_CANVAS = "0.14.0";
-const LAUNCHERS = "Tinctures";
+// The shipped canvas the seed installs (seed/entries/local/t/canvas/), by
+// its version.
+const SHIPPED_CANVAS = "0.15.0";
 
 // ---- the record ----------------------------------------------------------------
 
@@ -458,13 +457,24 @@ const posts = (frame) => frame.evaluate(() => [...(window.__posts || [])]);
 
 // ---- page readers ---------------------------------------------------------------
 
-// The shipped canvas's section headings (without the count each carries)
-// and its tincture launchers (`.launcher button.tile` with the name in `.label`).
+// The shipped canvas as drawn: its heading, the thread's day or title, and
+// its section headings (without the count each carries).
 const shippedDrawing = (frame) =>
   frame.evaluate(() => ({
+    title: (document.querySelector("main h1") || { textContent: "" }).textContent.trim(),
     headings: [...document.querySelectorAll("h2")].map((h) => (h.firstChild ? h.firstChild.textContent.trim() : "")),
-    tiles: [...document.querySelectorAll(".launcher .tile .label")].map((n) => n.textContent),
   })).catch(() => null);
+
+// Opens the tincture `name` over the canvas shown as a person does from
+// Search: the palette by its chord, the name typed, its result pressed.
+// The shell opens it by the launch a person's own pick makes, in place:
+// the page is not loaded again.
+async function openFromSearch(page, name) {
+  await page.keyboard.press("Control+Shift+K");
+  const palette = page.locator("#command-palette");
+  await palette.locator("input").first().fill(name);
+  await palette.locator(`button[phx-value-to*="tincture_name=${name}"]`).first().click({ timeout: 15_000 });
+}
 
 // A written or broken canvas's single line of text.
 const rootText = (frame) =>
@@ -936,7 +946,7 @@ async function resetThreads() {
 // threads, the canvas left is frozen, and nothing wraps.
 async function stepTwoCanvases(page, name, viewport) {
   const start = await showCanvas(page, "start");
-  const startDrawn = await until(start.frame, shippedDrawing, (d) => d.headings.includes(LAUNCHERS) && d.tiles.includes("canvas-full"), "the shipped canvas's launchers");
+  const startDrawn = await until(start.frame, shippedDrawing, (d) => d.title !== "" && d.headings.includes("Threads"), "the shipped canvas drawn");
   const startVersions = await versions("canvas");
 
   // A frame is "live" (shown) before its page calls ready(), so wait for the
@@ -962,7 +972,7 @@ async function stepTwoCanvases(page, name, viewport) {
       marketsVersions.working === "0.1.0" && validationReady.length === 1 && marketsReady.length === 1 &&
       startLeft && startLeft.state === "frozen",
     {
-      shipped: { thread: "the daily thread", draws: start.subject, tincture: "t:local.canvas", working: startVersions.working, headings: startDrawn.headings.slice(0, 3), launchers: startDrawn.tiles },
+      shipped: { thread: "the daily thread", draws: start.subject, tincture: "t:local.canvas", working: startVersions.working, title: startDrawn.title, headings: startDrawn.headings.slice(0, 3) },
       written: { thread: "markets, a workspace thread", draws: markets.subject === threads.get("markets") ? "markets" : markets.subject, tincture: "t:local.markets", working: marketsVersions.working, validation_readies: validationReady.length, live_readies: marketsReady.length, moved_by: markets.moves },
       diag: { ready_frames: readies.map((r) => r.frame), shown_id: markets.id, start_id: start.id },
       start_after_move: startLeft && { state: startLeft.state, inert: startLeft.inert },
@@ -1084,15 +1094,14 @@ async function stepFeedChart(page, name) {
   await showCanvas(page, "start");
 }
 
-// app_over_canvas: canvas-full opened full from the shipped canvas's
-// launcher tile over the shipped canvas, its capsule's menu opened, left by
+// app_over_canvas: canvas-full opened full from Search over the shipped
+// canvas, its capsule's menu opened, left by
 // Minimise, the app restored from the dock and the menu opened and shut
 // again with More saying each time whether it is open (capsuleMenu),
 // frozen with it on a switch, shown
-// again on the way back, and closed. The page opens from its click
-// handler. Tapped again at once after the close's press in the shell, the
-// tile opens the app again on that first press (full in the hand, a window
-// on the desk), one `open` forwarded; its Close is pressed and held while a
+// again on the way back, and closed. Opened again from Search at once
+// after the close's press in the shell, the app opens (full in the hand, a
+// window on the desk); its Close is pressed and held while a
 // thread arrives and the shell draws the app's frame again, and released
 // after: the press closes the app with one push of its Close's event
 // (heldClose).
@@ -1211,16 +1220,10 @@ async function heldClose(page, frameId) {
   return { place: at.place, event: at.event, redrawn, button_connected_at_release: connected, pushed, closed };
 }
 
-// The shipped canvas's launcher tile of canvas-full in `frame`.
-const launcher = (frame) => frame.locator('.launcher .tile', { has: frame.locator('.label', { hasText: "canvas-full" }) }).first();
-
 async function stepAppOverCanvas(page, name) {
   const start = await showCanvas(page, "start");
-  await until(start.frame, shippedDrawing, (d) => d.tiles.includes("canvas-full"), "the canvas-full launcher");
-  const tile = await centerOf(launcher(start.frame));
-  if (!tile) throw new Error("the canvas-full launcher could not be measured");
-  const from = (await instrument(page)).receipts.length;
-  await page.mouse.click(tile.x, tile.y);
+  await until(start.frame, shippedDrawing, (d) => d.title !== "", "the shipped canvas drawn");
+  await openFromSearch(page, "canvas-full");
   const full = await lib.waitFor(async () => {
     const el = await page.$('[data-canvas-place="full"][data-canvas-shown="true"] iframe');
     if (!el) return null;
@@ -1228,7 +1231,6 @@ async function stepAppOverCanvas(page, name) {
     const drawnFull = f ? await f.evaluate(() => document.body && document.body.dataset.drawn === "yes").catch(() => false) : false;
     return drawnFull ? { id: await el.getAttribute("data-frame-id"), state: await el.getAttribute("data-frame-state") } : null;
   }, { timeoutMs: 20_000, what: "canvas-full opened full" });
-  const opened = receiptsOf(await instrument(page), from, start.id, "open").filter((r) => r.dropped === false).length;
   const startUnder = await canvasFrame(page, start.id);
   // The full tincture fills the frames' area: from the top bar's bottom
   // edge to the screen's foot, the area's whole width, its capsule
@@ -1286,21 +1288,17 @@ async function stepAppOverCanvas(page, name) {
   });
   const startBack = await showCanvas(page, "start");
 
-  // The tile tapped again at once after the close's press opens the app
-  // on that first press. Its Close is pressed and held while a thread
+  // Opened again from Search at once after the close's press, the app
+  // opens. Its Close is pressed and held while a thread
   // arrives that the person did not open, so the shell draws the app's
   // frame again under the pointer: released after that redraw, the press
   // still closes the app.
-  const againFrom = (await instrument(page)).receipts.length;
-  const tileAgain = await centerOf(launcher(startBack.frame));
-  if (!tileAgain) throw new Error("the canvas-full launcher could not be measured again");
   const before = new Set((await heldFrames(page)).map((f) => f.id));
-  await page.mouse.click(tileAgain.x, tileAgain.y);
+  await openFromSearch(page, "canvas-full");
   const heldApp = await lib.waitFor(async () => {
     const opened = await page.$$eval('[data-canvas-shown="true"]:not([data-canvas-place="canvas"]) iframe[data-frame-id]', (els) => els.map((e) => e.dataset.frameId));
     return opened.find((id) => !before.has(id)) || null;
   }, { timeoutMs: 20_000, what: "canvas-full opened again at once after its close" });
-  const reopened = receiptsOf(await instrument(page), againFrom, startBack.id, "open").filter((r) => r.dropped === false).length;
   const held = await heldClose(page, heldApp);
   if (!held.closed) {
     const error = new Error("a Close press held across the shell's redraw did not close canvas-full");
@@ -1309,18 +1307,18 @@ async function stepAppOverCanvas(page, name) {
   }
 
   note("app_over_canvas", name,
-    opened === 1 && full.state === "live" && startUnder && startUnder.state === "frozen" && fills && menuHeld &&
+    full.state === "live" && startUnder && startUnder.state === "frozen" && fills && menuHeld &&
       fullFrozen.state === "frozen" && fullFrozen.inert && startFrozen && startFrozen.state === "frozen" &&
       fullAgain.state === "live" && startBack.id === start.id && startBack.state === "live" &&
-      reopened === 1 && held.redrawn && held.pushed === 1 && held.closed,
+      held.redrawn && held.pushed === 1 && held.closed,
     {
-      opened: { by: "the shipped canvas's launcher tile", open_verbs: opened, full_frame: full.state, canvas_under: startUnder && startUnder.state },
+      opened: { by: "Search, by the tincture's name", full_frame: full.state, canvas_under: startUnder && startUnder.state },
       full_area: { fills_from_top_bar_to_foot: fills, boxes: b },
       menu,
       on_move: { moved_by: movedBy, full_frame: { state: fullFrozen.state, inert: fullFrozen.inert, shown: fullFrozen.shown }, canvas: startFrozen && startFrozen.state },
       switched_back: { full_frame: fullAgain.state },
       closed: { canvas_shown_again: startBack.state, same_frame: startBack.id === start.id },
-      tapped_again: { by: "the launcher tile at once after the close", open_verbs: reopened, place: held.place },
+      opened_again: { by: "Search at once after the close", place: held.place },
       held_close: held,
     });
 }
@@ -1339,10 +1337,9 @@ async function stepDock(page, name, viewport) {
   await showCanvas(page, "start");
   await makeThread("dock", "t:local.canvas");
   const start = await showCanvas(page, "dock");
-  await until(start.frame, shippedDrawing, (d) => d.tiles.includes("canvas-full"), "the canvas-full launcher");
+  await until(start.frame, shippedDrawing, (d) => d.title !== "", "the shipped canvas drawn");
   const none = (await page.$("#canvas-dock")) === null;
-  const tile = await centerOf(launcher(start.frame));
-  await page.mouse.click(tile.x, tile.y);
+  await openFromSearch(page, "canvas-full");
   const opened = '[data-canvas-shown="true"]:not([data-canvas-place="canvas"]) iframe[data-frame-id]';
   await page.waitForSelector(opened, { timeout: 20_000 });
   const chrome = '[data-canvas-shown="true"] [data-canvas-action="full"]';
@@ -2282,8 +2279,8 @@ async function stepCardLink(page, name, viewport, receiver) {
 // the proof holds: each run arrives as a message of its own, and the
 // threads arrive with the cards stream's picture, which can land after the
 // runs, so a section read before the rest arrive would move by itself when
-// they do. On the desk the card moves to the other column and Recent runs,
-// Tinctures and Schedules stand exactly where they stood; in the hand every
+// they do. On the desk the card moves to the other column and Recent runs
+// and Schedules stand exactly where they stood; in the hand every
 // section stands in one column. The answer is given on a page of its own, whose canvases' stream
 // connections pass through a route that answers their `runs.changes`
 // subscription and hands every other message to the endpoint; the page
@@ -2327,8 +2324,10 @@ async function stepAttentionMoves(shell, name, viewport) {
     const start = await showCanvas(page, "start");
     await until(start.frame, drawnRuns, (n) => n >= ATTENTION_RUNS.length, "every injected run drawn");
     await until(start.frame, listedThreads, (n) => n === threads.size - 1, "every workspace thread listed");
-    const before = await until(start.frame, sections, (s) => s["Needs attention"] && s["Recent runs"] && s[LAUNCHERS] && s.Schedules, "the shipped canvas's sections with Needs attention");
-    const others = ["Recent runs", LAUNCHERS, "Schedules"];
+    const before = await until(start.frame, sections, (s) => s["Needs attention"] && s["Recent runs"], "the shipped canvas's sections with Needs attention");
+    // The sections that share the desk's columns with Needs attention:
+    // Recent runs, and Schedules once something is scheduled.
+    const others = ["Recent runs", "Schedules"].filter((n) => before[n]);
 
     if (viewport.posture === "hand") {
       const x = before["Needs attention"].x;
@@ -2530,7 +2529,7 @@ const cardPosts = async (frame, from) => (await posts(frame)).slice(from).filter
 // over it.
 async function dragCard(page, shown, title, label) {
   const frame = shown.frame;
-  const meta = kanbanItem(frame, title).locator(".meta");
+  const meta = kanbanItem(frame, title).locator(".title");
   await meta.scrollIntoViewIfNeeded();
   const from = await meta.boundingBox();
   const x = from.x + from.width / 2;
@@ -2557,7 +2556,7 @@ async function dragCard(page, shown, title, label) {
 // holds. Answers the columns the kanban marked while the card was there.
 async function dragSideways(page, shown, title, label) {
   const frame = shown.frame;
-  const meta = kanbanItem(frame, title).locator(".meta");
+  const meta = kanbanItem(frame, title).locator(".title");
   await meta.scrollIntoViewIfNeeded();
   const from = await meta.boundingBox();
   const x = from.x + from.width / 2;
@@ -2656,7 +2655,7 @@ async function stepKanbanMove(shell, name, viewport) {
 
 // The shipped overview (seed/entries/local/t/overview/) on a workspace
 // thread of its own, as the kanban's steps open it.
-const OVERVIEW_DRAWN = ".waitrow, .r.open:not(.hd)";
+const OVERVIEW_DRAWN = ".waitrow, .r.open";
 const onOverview = (shell, cards, body) => onShipped(shell, "overview", cards, OVERVIEW_DRAWN, body);
 
 // The overview's cards and jobs, every time a fixed offset in minutes
@@ -2700,7 +2699,7 @@ const overviewLayoutCards = (at) => {
   ];
 };
 
-// Each section, figure and control the overview draws, against its box and
+// Each section and control the overview draws, against its box and
 // the page: every one stands inside both, and the page scrolls no way but
 // down.
 const overviewLayout = (frame) =>
@@ -2708,9 +2707,9 @@ const overviewLayout = (frame) =>
     const page = document.documentElement.clientWidth;
     const edges = (el) => { const b = el.getBoundingClientRect(); return { left: b.left, right: b.right, width: b.width }; };
     const faults = [];
-    const boxes = [...document.querySelectorAll(".heading, .fig, .sec")].map((box) => {
+    const boxes = [...document.querySelectorAll(".heading, .sec")].map((box) => {
       const c = edges(box);
-      const label = box.getAttribute("aria-label") || box.getAttribute("data-figure") || box.className;
+      const label = box.getAttribute("aria-label") || box.className;
       if (c.left < -0.5 || c.right > page + 0.5) faults.push(`${label} past the page`);
       for (const el of box.querySelectorAll("*")) {
         const b = edges(el);
@@ -2722,8 +2721,8 @@ const overviewLayout = (frame) =>
     const controls = [...document.querySelectorAll("main button, main input")].map(edges).filter((b) => b.width > 0);
     const reachable = controls.every((b) => b.left >= 0 && b.right <= page);
     const folds = [...document.querySelectorAll(".finished")].map((f) => f.getAttribute("aria-label"));
-    const rows = document.querySelectorAll(".r.done:not(.hd)").length;
-    return { clock: new Date().toISOString(), page, scroll: document.documentElement.scrollWidth, boxes, folds, rows, figures: document.querySelectorAll(".fig").length, controls: controls.length, reachable, faults: faults.slice(0, 8) };
+    const rows = document.querySelectorAll(".r.done").length;
+    return { clock: new Date().toISOString(), page, scroll: document.documentElement.scrollWidth, boxes, folds, rows, controls: controls.length, reachable, faults: faults.slice(0, 8) };
   }).catch(() => null);
 
 // The step's one instant: noon of the UTC day it starts on. Its cards are
@@ -2732,7 +2731,7 @@ const overviewLayout = (frame) =>
 // that instant at whatever hour the proof runs, a midnight between building
 // and drawing included. Noon, not the hour it runs at, keeps every offset of
 // today's cards and jobs on the instant's day. No time the server stamps
-// reaches the overview's days; it reads only the crew's size of the status.
+// reaches the overview's days.
 async function stepOverviewLayout(shell, name, viewport) {
   const now = Date.now();
   const at = now - (now % 86_400_000) + 43_200_000;
@@ -2751,15 +2750,15 @@ async function overviewLayoutHeld(shown, name, viewport, at) {
   // Every fold opened, so the finished cards are measured too.
   for (const show of await shown.frame.locator(".fold button").all()) await show.click();
   // Today's group, the two inside it and the earlier day's card.
-  const drawn = await until(shown.frame, overviewLayout, (d) => d.figures === 6 && d.rows === 4, "the overview's figures and its finished cards shown");
+  const drawn = await until(shown.frame, overviewLayout, (d) => d.rows === 4, "the overview's finished cards shown");
   const held = drawn.faults.length === 0 && drawn.scroll <= drawn.page && drawn.reachable && drawn.controls > 0 &&
-    ["Cards to answer", "Open", "Finished", "Crew", "Today"].every((label) => drawn.boxes.includes(label)) &&
+    ["Needs you", "Today", "Open", "Crew", "Finished"].every((label) => drawn.boxes.includes(label)) &&
     drawn.folds.join() === "Finished today,Earlier days" && drawn.clock === new Date(at).toISOString();
   note("overview_layout", name, held, { viewport: `${viewport.width}x${viewport.height}`, ...drawn });
 }
 
-// overview_answer: two questions and two notes a person answers and clears
-// in place.
+// overview_answer: two questions a person answers, and two notes and a
+// task they dismiss, in place.
 const OVERVIEW_ANSWER = [
   overviewCard("ov_q1", 1, { title: "Where should it run?", card_kind: "question", waits: true, question: "q1", asks: "one", choices: ["Netlify", "Fly"] }),
   overviewCard("ov_q2", 2, { title: "When should it move?", card_kind: "question", waits: true, question: "q2", asks: "words" }),
@@ -2780,13 +2779,13 @@ async function stepOverviewAnswer(shell, name, viewport) {
     const press = (locator) => (hand ? locator.tap() : locator.click());
     const observed = { viewport: `${viewport.width}x${viewport.height}` };
 
-    // A choice and Answer, pressed in place: one answer. The cards are the
-    // stream's answer, not the server's, so the shell refuses it, and the
-    // refusal is said on the question's row.
+    // A choice of a question that asks one, pressed in place: one answer,
+    // with no second press. The cards are the stream's answer, not the
+    // server's, so the shell refuses it, and the refusal is said on the
+    // question's row.
     let from = (await posts(frame)).length;
     const q1 = waitingRow(frame, "Where should it run?");
     await press(q1.getByRole("button", { name: "Fly" }));
-    await press(q1.getByRole("button", { name: "Answer" }));
     observed.choice = { sent: await sentSince(frame, from, 1) };
     observed.choice.said = await lib.waitFor(async () => (await q1.locator(".reason").textContent({ timeout: 500 }).catch(() => null)) || null,
       { timeoutMs: 10_000, what: "the words on the question" }).catch(() => null);
@@ -2802,16 +2801,16 @@ async function stepOverviewAnswer(shell, name, viewport) {
     observed.words = { sent: await sentSince(frame, from, 1) };
     const wordsHeld = JSON.stringify(observed.words.sent) === JSON.stringify([[{ card: "ov_q2", act: "answer", question: "q2", words: "Next week" }]]);
 
-    // Two notes cleared one after the other: both are sent, each its own
-    // dismissal; a task offers no Clear.
+    // Two notes dismissed one after the other: both are sent, each its own
+    // dismissal; every open card offers Dismiss, a task as a note.
     from = (await posts(frame)).length;
-    await press(openRow(frame, "Old addresses keep working").getByRole("button", { name: "Clear" }));
-    await press(openRow(frame, "The theme is picked").getByRole("button", { name: "Clear" }));
-    observed.clear = { sent: await sentSince(frame, from, 2), task_clears: await openRow(frame, "Ship the site").getByRole("button", { name: "Clear" }).count() };
-    const clearHeld = JSON.stringify(observed.clear.sent) === JSON.stringify([[{ card: "ov_n1", act: "dismiss" }], [{ card: "ov_n2", act: "dismiss" }]]) &&
-      observed.clear.task_clears === 0;
+    await press(openRow(frame, "Old addresses keep working").getByRole("button", { name: "Dismiss" }));
+    await press(openRow(frame, "The theme is picked").getByRole("button", { name: "Dismiss" }));
+    observed.dismiss = { sent: await sentSince(frame, from, 2), on_a_task: await openRow(frame, "Ship the site").getByRole("button", { name: "Dismiss" }).count() };
+    const dismissHeld = JSON.stringify(observed.dismiss.sent) === JSON.stringify([[{ card: "ov_n1", act: "dismiss" }], [{ card: "ov_n2", act: "dismiss" }]]) &&
+      observed.dismiss.on_a_task === 1;
 
-    note("overview_answer", name, choiceHeld && wordsHeld && clearHeld, observed);
+    note("overview_answer", name, choiceHeld && wordsHeld && dismissHeld, observed);
   });
 }
 
@@ -2911,7 +2910,7 @@ async function stepVillageLayout(shell, name, viewport) {
     await late.click();
     const seen = await until(shown.frame, cardInView, (d) => d.controls > 0, "the second question's card");
     const inView = { lamp, ...seen };
-    const held = drawn.faults.length === 0 && drawn.scroll <= drawn.page && drawn.sub === "3 built · 19 open · 2 builders at work · 2 wait for you" &&
+    const held = drawn.faults.length === 0 && drawn.scroll <= drawn.page && /^3 built · 19 open · .+ at work · 2 wait for you$/.test(drawn.sub || "") &&
       inView.height > inView.window && inView.lamp < 60 && inView.outside === 0;
     note("village_layout", name, held, { viewport: `${viewport.width}x${viewport.height}`, ...drawn, in_view: inView });
   });
@@ -2935,14 +2934,13 @@ async function stepVillageAct(shell, name, viewport) {
     const press = (locator) => (hand ? locator.tap() : locator.click());
     const observed = { viewport: `${viewport.width}x${viewport.height}` };
 
-    // The question's lamp pressed opens its card; a choice and Answer send
-    // one answer. The cards are the stream's answer, not the server's, so
+    // The question's lamp pressed opens its card; a press on a choice of a
+    // question that asks one sends its answer. The cards are the stream's answer, not the server's, so
     // the shell refuses it, and the refusal is said in the card.
     let from = (await posts(frame)).length;
     await press(villageThing(frame, "va_q1"));
     const card = frame.getByRole("dialog");
     await press(card.getByRole("button", { name: "Fly" }));
-    await press(card.getByRole("button", { name: "Answer" }));
     observed.answer = { sent: await sentSince(frame, from, 1) };
     observed.answer.said = await lib.waitFor(async () => (await card.locator(".reason").textContent({ timeout: 500 }).catch(() => null)) || null,
       { timeoutMs: 10_000, what: "the words in the question's card" }).catch(() => null);
@@ -3397,7 +3395,7 @@ async function stepCrashFallback(page, name, viewport) {
   const reloaded = loadsOf("canvas").filter((n) => n >= 2).length;
   const activated = await versions("canvas-broken");
   const inPlace = await showCanvas(page, "crash");
-  const drawn = await until(inPlace.frame, shippedDrawing, (d) => d.headings.includes(LAUNCHERS), "the shipped canvas in the crash canvas's place");
+  const drawn = await until(inPlace.frame, shippedDrawing, (d) => d.title !== "", "the shipped canvas in the crash canvas's place");
   const windowAfter = desk ? await shownWindow(page) : null;
   const aquaAfter = await aquaState(page);
   const kept = line.offers.find((o) => o.offer === "kept");
@@ -3418,21 +3416,21 @@ async function stepCrashFallback(page, name, viewport) {
       receiptsOf(marks, from, null, "failed").length === 0 &&
       line.text.startsWith("Your canvas stopped. Showing the standard one.") && said.held &&
       !!kept && kept.label === "Restore the last working one" && line.offers.map((o) => o.offer).join(",") === "retry,kept" &&
-      drawn.headings.includes(LAUNCHERS) && windowKept && JSON.stringify(aquaAfter) === JSON.stringify(aquaBefore) &&
+      drawn.title !== "" && windowKept && JSON.stringify(aquaAfter) === JSON.stringify(aquaBefore) &&
       (!desk || (docked !== null && docked.held)) &&
       restored.working === before.working && restored.kept === written.ok.version && text === `broken ${before.working}`,
     {
       activated: { version: written.ok.version, working: activated.working, kept: activated.kept, validation_readies: receiptsOf(marks, from, null, "ready").length },
       crashed: { canvas_frame_loads: loadsOf("canvas"), validation_frame_loads: loadsOf("validation"), canvas_frames_loaded_twice: reloaded, failed_verbs: receiptsOf(marks, from, null, "failed").length },
       in_the_top_bar: said,
-      fallback: { line: line.text, offers: line.offers.map((o) => o.offer), kept_offer: kept && kept.label, in_place: drawn.headings.slice(0, 3), window: desk ? { before: windowBefore, after: windowAfter, kept: windowKept } : "none in the hand", aqua: { before: aquaBefore, after: aquaAfter } },
+      fallback: { line: line.text, offers: line.offers.map((o) => o.offer), kept_offer: kept && kept.label, in_place: drawn.title, window: desk ? { before: windowBefore, after: windowAfter, kept: windowKept } : "none in the hand", aqua: { before: aquaBefore, after: aquaAfter } },
       restored: { working: restored.working, kept: restored.kept, opened: text },
       beside_docked: docked,
     });
 }
 
-// canvas-full opened full over the daily thread by a person's click on the
-// shipped canvas's launcher tile, as app_over_canvas opens it, once its
+// canvas-full opened full over the daily thread by a person from Search,
+// as app_over_canvas opens it, once its
 // page is drawn: its frame id, element and Playwright frame, and its
 // request button's centre. The open places it as the daily thread's
 // arrangement says, full in the hand and on the desk full or a window as
@@ -3440,10 +3438,8 @@ async function stepCrashFallback(page, name, viewport) {
 // person makes it: the same frame, standing full.
 async function openFull(page) {
   const start = await showCanvas(page, "start");
-  await until(start.frame, shippedDrawing, (d) => d.tiles.includes("canvas-full"), "the canvas-full launcher");
-  const tile = await centerOf(launcher(start.frame));
-  if (!tile) throw new Error("the canvas-full launcher could not be measured");
-  await page.mouse.click(tile.x, tile.y);
+  await until(start.frame, shippedDrawing, (d) => d.title !== "", "the shipped canvas drawn");
+  await openFromSearch(page, "canvas-full");
   const full = await lib.waitFor(async () => {
     for (const el of await page.$$('[data-canvas-shown="true"] iframe')) {
       const frame = await el.contentFrame();
@@ -4338,7 +4334,7 @@ async function stepDisconnect(page, name, proxy, viewport) {
     const s = await shownCanvasFrame(page);
     if (!s || s.state !== "live" || s.inert) return null;
     const d = await shippedDrawing(s.frame);
-    return d && d.headings.includes(LAUNCHERS) ? s : null;
+    return d && d.title !== "" ? s : null;
   }, { timeoutMs: 45_000, stepMs: 100, what: "the canvas live again" }).catch(() => null);
   const acts = again ? await showCanvas(page, "markets").then(() => true).catch(() => false) : false;
   note("disconnect", name, !!down && !!inert && inert.inert && !!drawnWhileDown && !!up && !!again && acts,

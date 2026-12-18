@@ -22,14 +22,11 @@ import {
   KIND_WORDS,
   MAX_RUNS,
   MAX_SCHEDULE_RUNS,
-  MONOGRAM_HUES,
   RETRY_MS,
   SAID_MS,
-  SENTENCES,
   STALE,
   LINK_GONE,
   LINK_NOT_OPENED,
-  STEPS,
   STREAMS,
   WIDGETS,
   BLANK,
@@ -38,6 +35,11 @@ import {
   WORDS_MAX,
   answerAct,
   answerCard,
+  emptyWords,
+  dayHeading,
+  choosesAtOnce,
+  chooseCard,
+  askAqua,
   boundWords,
   draftOf,
   keepDraft,
@@ -55,20 +57,16 @@ import {
   entryName,
   entryRef,
   finishedCount,
-  firstSteps,
   fold,
   hidden,
-  hideStep,
-  installed,
+  nothingYet,
   isShown,
-  monogram,
   openEdit,
   openLink,
   editAct,
   pick,
   prose,
   saveEdit,
-  openTincture,
   parseRef,
   postured,
   recentRows,
@@ -79,24 +77,21 @@ import {
   shortReason,
   showFile,
   showRun,
-  showSteps,
   showThread,
   showWidget,
   snapshotted,
   start,
   starter,
   strip,
-  takeStep,
   text,
   today,
   told,
   week
-} from "../../../../../seed/entries/local/t/canvas/0.14.0/src/model.ts"
-import * as canvasModel from "../../../../../seed/entries/local/t/canvas/0.14.0/src/model.ts"
+} from "../../../../../seed/entries/local/t/canvas/0.15.0/src/model.ts"
+import * as canvasModel from "../../../../../seed/entries/local/t/canvas/0.15.0/src/model.ts"
 
-const VERSION = new URL("../../../../../seed/entries/local/t/canvas/0.14.0/", import.meta.url)
+const VERSION = new URL("../../../../../seed/entries/local/t/canvas/0.15.0/", import.meta.url)
 const SCAFFOLD = new URL("../../../lib/compendium/scaffold.ex", import.meta.url)
-const GLOSSARY = new URL("../../../../prima/lib/prima/glossary.ex", import.meta.url)
 
 const manifest = () => JSON.parse(readFileSync(new URL("cyfr-manifest.json", VERSION), "utf8"))
 const page = () => readFileSync(new URL("src/Canvas.tsx", VERSION), "utf8")
@@ -128,7 +123,6 @@ function sdk(thread = null) {
     settings: [],
     card: [],
     show: [],
-    installed: null,
     covered: null,
     posture: null,
     canvas: null
@@ -138,7 +132,7 @@ function sdk(thread = null) {
     canvas: null,
     thread,
     on(event, handler) {
-      assert.ok(["installed", "covered", "posture", "canvas"].includes(event), event)
+      assert.ok(["covered", "posture", "canvas"].includes(event), event)
       calls[event] = handler
       return () => {
         calls[event] = null
@@ -445,12 +439,11 @@ describe("ready()", () => {
     const page = started()
     await settle()
     assert.deepEqual(page.opens.map((open) => [open.name, open.subject]), STREAMS.map((name) => [name, null]))
-    assert.deepEqual(STREAMS, ["runs.changes", "schedules.changes", "schedule_runs.changes", "system.changes", "cards.changes"])
+    assert.deepEqual(STREAMS, ["runs.changes", "schedules.changes", "schedule_runs.changes", "cards.changes"])
 
     page.latest("runs.changes").accept()
     page.latest("schedules.changes").refuse(new Error("schedules.changes is not a stream this canvas may read."))
     page.latest("schedule_runs.changes").accept()
-    page.latest("system.changes").accept()
     await settle()
     assert.equal(page.calls.ready, 0, "ready before the last open settled")
 
@@ -471,7 +464,6 @@ describe("ready()", () => {
     page.latest("runs.changes").refuse(new Error(""))
     page.latest("schedules.changes").refuse("not an error")
     page.latest("schedule_runs.changes").refuse(new Error("Refused."))
-    page.latest("system.changes").refuse(new Error("Refused."))
     page.latest(CARDS).refuse(new Error("Refused."))
     await settle()
     assert.equal(page.calls.ready, 1)
@@ -479,7 +471,6 @@ describe("ready()", () => {
       "runs.changes": "This stream could not be opened.",
       "schedules.changes": "This stream could not be opened.",
       "schedule_runs.changes": "Refused.",
-      "system.changes": "Refused.",
       [CARDS]: "Refused."
     })
     page.stop()
@@ -587,81 +578,7 @@ describe("a stream's first open", () => {
   })
 })
 
-describe("the installed tinctures", () => {
-  test("are not known until the shell tells them, and only a told empty list says none are installed", () => {
-    const frame = started()
-    assert.equal(frame.state().tinctures, null)
-    frame.calls.installed([])
-    assert.deepEqual(frame.state().tinctures, [])
-    frame.stop()
-    assert.match(
-      component("Tinctures"),
-      /\{state\.tinctures === null \? null : state\.tinctures\.length === 0 \? \(\s*<p className="empty">No tinctures are installed yet\./
-    )
-  })
-
-  test("are the shell's list, each with a ref, a name, its emoji or none, and whether it is open", async () => {
-    const page = started()
-    page.calls.installed([
-      {ref: "t:local.notes", name: "Notes", icon: "📝", open: true},
-      {ref: "t:local.vault", name: "vault", icon: null, open: false},
-      {ref: "t:local.odd", name: "odd", icon: "", open: "yes"},
-      {ref: 1, name: "x"},
-      null,
-      "t",
-      {name: "y"}
-    ])
-    assert.deepEqual(page.state().tinctures, [
-      {ref: "t:local.notes", name: "Notes", icon: "📝", open: true},
-      {ref: "t:local.vault", name: "vault", icon: null, open: false},
-      {ref: "t:local.odd", name: "odd", icon: null, open: false}
-    ])
-    page.calls.installed("not a list")
-    assert.deepEqual(page.state().tinctures, [])
-    page.stop()
-    for (const event of ["installed", "covered", "posture", "canvas"]) {
-      assert.equal(page.calls[event], null, `the stopped page still hears ${event}`)
-    }
-  })
-
-  test("a tincture with no emoji gets a monogram, its colour the same for the same name", () => {
-    assert.deepEqual(monogram("vault"), monogram("vault"))
-    assert.equal(monogram("vault").letter, "V")
-    assert.ok(MONOGRAM_HUES.includes(monogram("weather-lookup").hue))
-    assert.equal(monogram("").letter, "?")
-  })
-
-  test("a tap on a tile that opens nothing says so where the person tapped, one never answered says only that; only an open says nothing", async () => {
-    const {cyfr, calls, answers} = shell()
-    const notes = {ref: "t:local.notes", name: "Notes", icon: null, open: false}
-    const said = (answer) => {
-      answers.open.push(answer)
-      return openTincture(cyfr, notes)
-    }
-    assert.equal(await said({outcome: "opened"}), null)
-    // Dropped as too soon after the last spend of the activation: the
-    // shell says so once for every frame, so the canvas draws no line of
-    // its own.
-    assert.equal(await said({outcome: "cancelled", reason: "too_soon"}), null)
-    assert.doesNotMatch(sources().join("\n"), /Tap again in a moment/)
-    // Not acted on for any other reason: the bridge's drop of a tap whose
-    // frame the shell did not hold focused, shown and live, and the
-    // shell's own, which name none.
-    assert.equal(await said({outcome: "cancelled"}), "Not opened: tap again")
-    // No longer listed by the shell.
-    assert.equal(await said({outcome: "refused", reason: "not_found"}), "It is no longer installed")
-    // An open never answered (the SDK's `uncertain`) is told apart: the
-    // shell may have opened the tincture before its answer was lost, so the
-    // tile claims nothing about whether it opened, nor asks for a second tap.
-    assert.equal(await said({outcome: "refused", reason: "uncertain"}), "No answer yet")
-    // Any other refusal opens nothing too.
-    assert.equal(await said({outcome: "refused", reason: "invalid_argument"}), "Not opened: tap again")
-    assert.deepEqual(calls.open, Array(6).fill("t:local.notes"))
-    assert.match(page(), /onClick=\{\(\) => openTincture\(cyfr, tincture\)\.then\(say\)\}/)
-    assert.match(page(), /\{said !== null && <span className="said">\{said\}<\/span>\}/)
-    assert.match(model(), /open\(ref: string, on\?: \{ kind: string; id: string \} \| null\): Promise<Opened>;/)
-  })
-
+describe("a tap's answer", () => {
   test("a tap's answer is said for its moment from the last answer, the same words again included", (t) => {
     t.mock.timers.enable({apis: ["setTimeout"]})
     const shown = []
@@ -689,11 +606,11 @@ describe("the installed tinctures", () => {
     t.mock.timers.tick(SAID_MS * 2)
     assert.deepEqual(shown.slice(3), ["Tap again in a moment", "No answer yet", null])
 
-    // Every tap's answer on the page is said through it: the tile's, a
-    // card's and a card's link's.
+    // Every tap's answer on the page is said through it: a card's and a
+    // card's link's.
     assert.match(page(), /const \[\{ say, stop \}\] = useState\(\(\) => sayer<T>\(setSaid\)\);/)
     assert.match(page(), /useEffect\(\(\) => stop, \[stop\]\);/)
-    assert.equal([...page().matchAll(/= useSaid(?:<Missed>)?\(\)/g)].length, 3)
+    assert.equal([...page().matchAll(/= useSaid(?:<Missed>)?\(\)/g)].length, 2)
     assert.doesNotMatch(page(), /setTimeout/)
   })
 })
@@ -824,9 +741,12 @@ describe("the delivery contract", () => {
       const lists = ["runs.changes", "schedules.changes", CARDS]
       for (const stream of lists) assert.equal(told(p.state(), stream), false, stream)
       assert.equal(today(p.state(), new Date()).sentence, "")
+      assert.equal(nothingYet(p.state()), false)
       for (const stream of lists) p.tell(stream, "snapshot")
       for (const stream of lists) assert.equal(told(p.state(), stream), true, stream)
-      assert.equal(today(p.state(), new Date()).sentence, "No runs yet.")
+      // With no run the day says nothing of runs, told or not.
+      assert.equal(today(p.state(), new Date()).sentence, "")
+      assert.equal(nothingYet(p.state()), true)
       p.tell("runs.changes", "resync")
       assert.equal(told(p.state(), "runs.changes"), true)
       // A list denied is no longer told: its section says so, and nothing says it is empty.
@@ -836,19 +756,16 @@ describe("the delivery contract", () => {
     } finally {
       p.stop()
     }
-    // Each empty sentence, and each count that would say none, waits for its
-    // stream, read in the component that draws it.
+    // The thread's one empty line waits for its cards' picture
+    // (`nothingYet`), and a section with nothing in it is not drawn at all:
+    // no count and no sentence says none.
     const thread = component("Thread")
-    assert.match(thread, /const known = told\(state, CARDS\);/)
+    assert.match(thread, /if \(nothingYet\(state\)\) \{/)
     assert.match(thread, /count=\{known \? `\$\{view\.openCount\} open` : undefined\}/)
-    assert.match(thread, /\? \(\s*known && <p className="empty">\{emptyWords\(state\.thread\)\}<\/p>/)
-    assert.match(thread, /count=\{known \? String\(view\.threads\.length \+ view\.threadsMore\) : undefined\}/)
-    assert.match(thread, /\? \(\s*known && <p className="empty">No workspace threads\./)
-    assert.match(component("Runs"), /\? \(\s*told\(state, "runs\.changes"\) && \(\s*<p className="empty">No runs yet\./)
-    const schedules = component("Schedules")
-    assert.match(schedules, /const known = told\(state, "schedules\.changes"\);/)
-    assert.match(schedules, /count=\{rows\.length > 0 \? String\(rows\.length\) : known \? "none yet" : undefined\}/)
-    assert.match(schedules, /\? \(\s*known && \(\s*<p className="empty">\s*Nothing is scheduled\./)
+    assert.match(thread, /state\.thread\?\.kind === "daily" && view\.threads\.length \+ view\.threadsMore > 0 && \(/)
+    assert.match(component("Runs"), /if \(rows\.length === 0 && !refusal && !deliveryNote\(state, \["runs\.changes"\]\)\) return null;/)
+    assert.match(component("Schedules"), /if \(rows\.length === 0 && !refusal && !deliveryNote\(state, streams\)\) return null;/)
+    assert.doesNotMatch(page(), /className="empty"|none yet|No runs yet|Nothing is scheduled|No workspace threads/)
   })
 
   test("a delivery event's data is no item: unavailable's time and denied's refusal fold into nothing", async () => {
@@ -1081,8 +998,8 @@ describe("what needs attention", () => {
     )
     assert.equal(today(one, now).sentence, "2 of your last 3 runs failed.")
     assert.equal(today(folded(run("a", "completed"), run("b", "completed")), now).sentence, "None of your last 2 runs failed.")
-    assert.equal(today(snapshotted(folded(run("a", "started")), "runs.changes"), now).sentence, "No runs yet.")
-    assert.equal(today(snapshotted(EMPTY, "runs.changes"), now).sentence, "No runs yet.")
+    assert.equal(today(snapshotted(folded(run("a", "started")), "runs.changes"), now).sentence, "")
+    assert.equal(today(snapshotted(EMPTY, "runs.changes"), now).sentence, "")
     assert.equal(today(EMPTY, now).sentence, "")
     assert.match(today(EMPTY, now).date, /30/)
   })
@@ -1252,11 +1169,11 @@ describe("the sections the person hides", () => {
 
   test("are the document's widgets whose entry says on: false, from the open and each canvas event", async () => {
     const shell = sdk()
-    shell.cyfr.canvas = prefs({tinctures: {on: false}, runs: {on: true}})
+    shell.cyfr.canvas = prefs({runs: {on: false}, schedules: {on: true}})
     const states = []
     const stop = start(shell.cyfr, (state) => states.push(state))
-    shell.calls.installed([])
-    assert.deepEqual(hidden(states.at(-1)), ["tinctures"])
+    shell.calls.covered([])
+    assert.deepEqual(hidden(states.at(-1)), ["runs"])
 
     shell.calls.canvas(prefs({attention: {on: false}, schedules: {on: false, rect: {x: 0, y: 0, w: 10, h: 10}}}, 2))
     assert.deepEqual(hidden(states.at(-1)), ["attention", "schedules"])
@@ -1278,17 +1195,17 @@ describe("the sections the person hides", () => {
     shell.answers.prefs.push({outcome: "refused", reason: "invalid_argument", document: {widgets: {}, canvas: {}}, revision: 2})
     assert.equal((await showWidget(shell.cyfr, "runs", true)).outcome, "refused")
     shell.answers.prefs.push({outcome: "cancelled"})
-    assert.equal((await showWidget(shell.cyfr, "tinctures", false)).outcome, "cancelled")
+    assert.equal((await showWidget(shell.cyfr, "schedules", false)).outcome, "cancelled")
     assert.deepEqual(shell.calls.prefs, [
       {widgets: {runs: {on: false}}},
       {widgets: {runs: {on: true}}},
-      {widgets: {tinctures: {on: false}}}
+      {widgets: {schedules: {on: false}}}
     ])
   })
 
   test("a stale write is not written again: one tap, one write, its answer the document now held", async () => {
     const shell = sdk()
-    const current = {widgets: {tinctures: {on: false}}, canvas: {}}
+    const current = {widgets: {schedules: {on: false}}, canvas: {}}
     shell.answers.prefs.push({outcome: "stale", document: current, revision: 7})
     const answer = await showWidget(shell.cyfr, "runs", false)
     assert.deepEqual(answer, {outcome: "stale", document: current, revision: 7})
@@ -1369,7 +1286,7 @@ describe("the thread's cards", () => {
     assert.equal(await dismissCard(cyfr, question), "Nothing was sent")
     assert.equal(await dismissCard(cyfr, question), "No answer came, so it is not known whether your change was saved: check the card before trying again")
 
-    assert.match(page(), /onClick=\{\(\) => answerCard\(cyfr, card, draft\)\.then\(say\)\}>\s*<b>Send<\/b>/)
+    assert.match(page(), /onClick=\{\(\) => send\(answerCard\(cyfr, card, draft\)\)\}>\s*\{sending \? "Sending…" : "Send"\}/)
     // Dismiss, with Edit, is drawn on an open card alone: a finished one
     // takes no act.
     assert.match(
@@ -1439,7 +1356,7 @@ describe("the thread's cards", () => {
 
     // The form drawn reads its draft from the model and keeps each change
     // there, never in a state of its own that a new mount starts blank.
-    assert.match(page(), /const \[draft, setShown\] = useState<Draft>\(\(\) => draftOf\(card\)\);\s*const setDraft = \(next: Draft\) => setShown\(keepDraft\(card, next\)\);/)
+    assert.match(page(), /const \[draft, setShown\] = useState<Draft>\(\(\) => draftOf\(card\)\);\s*const \[sending, setSending\] = useState\(false\);\s*const setDraft = \(next: Draft\) => setShown\(keepDraft\(card, next\)\);/)
     assert.doesNotMatch(page(), /useState<Draft>\(BLANK\)/)
 
     const {cyfr, answers} = shell()
@@ -1497,7 +1414,7 @@ describe("the thread's cards", () => {
 
     // The page offers no Save while one is on its way, ignores a Save that
     // sent nothing, and closes Edit on an acceptance alone.
-    assert.match(page(), /\{saveable\(open\.edit, card\) && \(\s*<button\s+type="button"\s+className="chip action"\s+onClick=\{\(\) => saveEdit\(cyfr, open\.edit, open\.values, redraw\)\.then\(saved\)\}\s*>\s*<b>Save<\/b>/)
+    assert.match(page(), /\{saveable\(open\.edit, card\) && \(\s*<button\s+type="button"\s+className="chip main"\s+onClick=\{\(\) => saveEdit\(cyfr, open\.edit, open\.values, redraw\)\.then\(saved\)\}\s*>\s*Save/)
     assert.match(page(), /if \(reason === undefined\) return;\s*if \(reason === null\) close\(\);\s*say\(reason\);/)
   })
 
@@ -1525,7 +1442,7 @@ describe("the thread's cards", () => {
       [{card: pages.id, act: "change", set: {text: "New text"}, base: pages.revision}]
     ])
 
-    assert.match(page(), /\{!card\.closed && \(\s*<footer className="acts">\s*\{!open && \(\s*<button className="chip" title="Change its title and text" onClick=\{begin\}>\s*Edit/)
+    assert.match(page(), /\{!card\.closed && \(\s*<footer className="acts">\s*\{!open && \(\s*<button className="chip quiet" title="Change its title and text" onClick=\{begin\}>\s*Edit/)
     assert.doesNotMatch(page(), /openChat|Answer in the chat/)
   })
 
@@ -1561,7 +1478,7 @@ describe("the thread's cards", () => {
     assert.deepEqual(view.open.slice(0, 2).map((card) => card.title), ["Where should it run?", "What comes over from the old blog?"])
     // A workspace thread's canvas lists no thread.
     assert.deepEqual(view.threads, [])
-    assert.match(page(), /state\.thread\?\.kind === "daily" && \(/)
+    assert.match(page(), /state\.thread\?\.kind === "daily" && view\.threads\.length \+ view\.threadsMore > 0 && \(/)
   })
 
   test("a file's press shows it", () => {
@@ -1581,7 +1498,54 @@ describe("the thread's cards", () => {
     assert.deepEqual(board(without), board(state))
     const habit = titled(board(state), "Walk at noon")
     assert.equal(habit.kind, "")
-    assert.equal(habit.mark, "Open")
+    // An open card that waits for nothing carries no mark.
+    assert.equal(habit.mark, "")
+  })
+
+  test("a card's mark says Needs you, Answered, Done or Dropped, and nothing on any other open card", () => {
+    const card = (id, fields = {}) => ({kind: "card", id, title: id, card_kind: "question", stands: "open", choices: ["12:00", "13:00"], asks: "one", ...fields})
+    const drawn = board(
+      pictured(workspace, [
+        card("waits", {waits: true, question: "q"}),
+        card("picked", {answer: {picked: ["12:00"], words: ""}}),
+        card("worded", {choices: null, answer: {picked: [], words: "After the call"}}),
+        card("plain", {card_kind: "task", choices: null, asks: null}),
+        card("done", {stands: "done", answer: {picked: ["13:00"], words: ""}}),
+        card("dropped", {stands: "dropped"})
+      ])
+    )
+    const of = (id) => [...drawn.open, ...drawn.closed].find((it) => it.id === id)
+    assert.deepEqual(
+      ["waits", "picked", "worded", "plain", "done", "dropped"].map((id) => of(id).mark),
+      ["Needs you", "Answered", "Answered", "", "Done", "Dropped"]
+    )
+    assert.deepEqual(["waits", "picked", "done"].map((id) => of(id).answered), [false, true, false])
+    // An answered card shows what was answered: the choice picked ticked,
+    // the others kept apart, its words after them.
+    assert.deepEqual(of("picked").choices, [{label: "12:00", picked: true}, {label: "13:00", picked: false}])
+    assert.match(component("CardItem"), /className=\{picked \? "chip picked" : "chip unpicked"\}>\s*\{picked && "✓ "\}/)
+    assert.doesNotMatch(model(), /open: "Open"/)
+  })
+
+  test("a press on a choice of a card that asks one answers with it at once, with the form's words; one that asks many picks, and Send answers", async () => {
+    const one = titled(board(pictured(workspace)), "Where should it run?")
+    const many = titled(board(pictured(workspace)), "What comes over from the old blog?")
+    assert.deepEqual([choosesAtOnce(one), choosesAtOnce(many)], [true, false])
+    const {cyfr, calls, answers} = shell()
+    answers.card.push({outcome: "accepted"}, {outcome: "refused", reason: "conflict"})
+    assert.equal(await chooseCard(cyfr, one, {picked: [], words: " it keeps the addresses "}, 1), null)
+    assert.equal(await chooseCard(cyfr, one, {picked: [0], words: ""}, 2), "This card has changed")
+    assert.deepEqual(calls.card, [
+      [{card: one.id, act: "answer", question: one.question, picked: [1], words: "it keeps the addresses"}],
+      [{card: one.id, act: "answer", question: one.question, picked: [2]}]
+    ])
+    const form = component("AnswerForm")
+    assert.match(form, /onClick=\{\(\) => \(atOnce \? send\(chooseCard\(cyfr, card, draft, index\)\) : setDraft\(pick\(draft, card, index\)\)\)\}/)
+    // While an answer is on its way the form says so and takes no second
+    // press; on a card that asks one, Send stands only for words alone.
+    assert.match(form, /setSending\(true\);\s*answer\.then\(say\)\.finally\(\(\) => setSending\(false\)\);/)
+    assert.equal([...form.matchAll(/disabled=\{sending\}/g)].length, 2)
+    assert.match(form, /\{\(!atOnce \|\| card\.choices\.length === 0 \|\| draft\.words\.trim\(\) !== "" \|\| sending\) && \(/)
   })
 
   test("a thread stands in the words Aqua's panel says it in, and its count says tasks", () => {
@@ -1590,6 +1554,43 @@ describe("the thread's cards", () => {
     assert.deepEqual(["open", "needs_you", "done", "stopped", "error"].map(said), ["Working", "Needs you", "Finished", "Stopped", "Error"])
     const summary = (status) => board(pictured(daily, daily.picture.map((item) => (item.id === workspace.subject ? {...item, status} : item)))).threads[0]
     assert.deepEqual([summary("open").status, summary("done").status, summary("done").count], ["Working", "Finished", "1 of 2 tasks done"])
+  })
+
+  test("a thread with no task has finished nothing: one just opened says nothing of how it stands", () => {
+    const fresh = {id: "thread_new", kind: "thread", title: "Garden plan", status: "done", done: 0, of: 0, at_work: []}
+    const state = snapshotted(fold(resynced(bound(EMPTY, {kind: "workspace", id: "thread_new", title: "Garden plan"}), CARDS), CARDS, fresh, 1), CARDS)
+    assert.deepEqual([board(state).title, board(state).status], ["Garden plan", ""])
+    const onDaily = board(pictured(daily, [...daily.picture, fresh])).threads.find((thread) => thread.id === "thread_new")
+    assert.equal(onDaily.status, "")
+    // Its heading says its title alone, with no empty line under it.
+    assert.match(component("Heading"), /\{said\.some\(Boolean\) && <p>/)
+  })
+
+  test("the daily thread is headed by its day as a person writes it, never by digits", () => {
+    const at = new Date("2026-12-18T10:00:00Z")
+    const day = (title, zone = "UTC") => dayHeading({kind: "daily", id: "daily", title}, at, zone)
+    assert.equal(day("2026-12-05"), "Saturday, December 5")
+    // A title that is no day, and no title, read as today in the person's zone.
+    assert.equal(day("Today"), "Friday, December 18")
+    assert.equal(day("", "Pacific/Kiritimati"), "Saturday, December 19")
+    assert.equal(today(bound(EMPTY, {kind: "daily", id: "daily", title: "2026-12-05"}), at).date, "Saturday, December 5")
+  })
+
+  test("a thread with nothing on it says so in one line with the way to Aqua, once its cards are told", async () => {
+    const own = {id: "daily", kind: "thread", title: "2026-12-18", status: null, done: 0, of: 0}
+    const empty = bound(EMPTY, {kind: "daily", id: "daily", title: "2026-12-18"})
+    assert.equal(nothingYet(fold(resynced(empty, CARDS), CARDS, own, 1)), false, "before the picture is whole")
+    const told = snapshotted(fold(resynced(empty, CARDS), CARDS, own, 1), CARDS)
+    assert.equal(nothingYet(told), true)
+    assert.equal(emptyWords(told.thread), "Nothing here yet. Ask Aqua for something and its cards show here.")
+    assert.equal(nothingYet(pictured(daily)), false)
+    // A workspace thread on the daily thread's canvas is something.
+    const other = {id: "thread_x", kind: "thread", title: "Garden plan", status: "open"}
+    assert.equal(nothingYet(snapshotted(fold(fold(resynced(empty, CARDS), CARDS, own, 1), CARDS, other, 2), CARDS)), false)
+    const {cyfr, calls} = shell()
+    askAqua(cyfr)
+    assert.deepEqual(calls.settings, [["aqua", null]])
+    assert.match(component("Nothing"), /<p>\{emptyWords\(state\.thread\)\}<\/p>\s*\{state\.thread\?\.kind !== "shared" && \(\s*<button type="button" className="chip main" onClick=\{\(\) => askAqua\(cyfr\)\}>\s*Ask Aqua/)
   })
 
   test("a group's Edit and Dismiss come before the cards inside it, and its Dismiss says the cards inside go with it, with no count", () => {
@@ -1776,132 +1777,6 @@ describe("the thread's cards", () => {
   })
 })
 
-describe("the first steps", () => {
-  // The schedules stream's first picture heard whole, as after its snapshot.
-  const heard = (state = EMPTY) => snapshotted(resynced(state, "schedules.changes"), "schedules.changes")
-  // The open named the daily thread and the status was heard whole, no model connected.
-  const daily = {kind: "daily", id: "daily", title: "2026-12-05"}
-  const ready = snapshotted(bound(EMPTY, daily), "system.changes")
-
-  test("are offered at first, both, in order, whatever the canvas holds", () => {
-    const [aqua, canvases] = STEPS
-    assert.deepEqual([aqua.page, aqua.title, canvases.page, canvases.title], ["aqua_setup", "Set up Aqua", "canvases", "Choose a canvas"])
-    assert.equal(aqua.text, "Aqua makes tinctures and reagents for you and runs them.")
-    assert.equal(canvases.text, "Pick the canvas your threads are drawn on, on Aqua's page, or ask Aqua to change it.")
-    assert.deepEqual(firstSteps(ready), {offered: [aqua, canvases], hidden: []})
-
-    // Tinctures, runs and a schedule change nothing: only the person hides a step.
-    const busy = fold(
-      fold(installed(heard(ready), [{ref: "t:local.vault", name: "Vault"}]), "runs.changes", run("models", "completed", {origin: "interactive"}), 1),
-      "schedules.changes",
-      {kind: "changed", schedule_id: "s1", name: "Morning", status: "active"},
-      1
-    )
-    assert.deepEqual(firstSteps(busy), {offered: [aqua, canvases], hidden: []})
-  })
-
-  test("Aqua's setup stays offered while no model is connected, ready members and no seat among it, and leaves once one is connected, hidden or not", async () => {
-    const [aqua, canvases] = STEPS
-    const status = (fields) => ({kind: "changed", health: "ok", crew_ready: 2, crew_total: 2, ...fields})
-    // Until the status is told, Aqua's setup is neither offered nor kept hidden.
-    assert.deepEqual(firstSteps(EMPTY), {offered: [], hidden: []})
-    const hiddenUntold = canvas(bound(EMPTY, daily), {prefs: {document: {canvas: {hide_aqua_setup: true}}, revision: 1}})
-    assert.deepEqual(firstSteps(hiddenUntold), {offered: [canvases], hidden: []})
-    const unseated = snapshotted(fold(bound(EMPTY, daily), "system.changes", status({model_connected: false})), "system.changes")
-    assert.deepEqual(firstSteps(unseated), {offered: [aqua, canvases], hidden: []})
-    // A status denied is no longer told.
-    assert.deepEqual(firstSteps(delivered(unseated, "system.changes", "denied", null)), {offered: [canvases], hidden: []})
-
-    const connected = fold(unseated, "system.changes", status({model_connected: true}))
-    assert.deepEqual(firstSteps(connected), {offered: [canvases], hidden: []})
-    const hiddenAqua = canvas(connected, {prefs: {document: {canvas: {hide_aqua_setup: true}}, revision: 1}})
-    assert.deepEqual(firstSteps(hiddenAqua), {offered: [canvases], hidden: []})
-    assert.deepEqual(firstSteps(fold(hiddenAqua, "system.changes", status({model_connected: false}))), {offered: [canvases], hidden: [aqua]})
-
-    // The page opens the status beside its other streams, and the manifest declares it.
-    const {cyfr, opens} = sdk()
-    const stop = start(cyfr, () => {})
-    await settle()
-    assert.ok(opens.some((open) => open.name === "system.changes"), opens.map((open) => open.name).join())
-    stop()
-    assert.ok(manifest().tincture.canvas.data.includes("system.changes"), manifest().tincture.canvas.data.join())
-  })
-
-  test("Choose a canvas is the daily thread's: a workspace thread's canvas does not offer it", () => {
-    const [aqua, canvases] = STEPS
-    const status = snapshotted(EMPTY, "system.changes")
-    assert.deepEqual(firstSteps(bound(status, {kind: "workspace", id: "thr_1", title: "Move the blog"})), {offered: [aqua], hidden: []})
-    assert.deepEqual(firstSteps(bound(status, daily)), {offered: [aqua, canvases], hidden: []})
-    // Before the open names the thread, it is not offered.
-    assert.deepEqual(firstSteps(status), {offered: [aqua], hidden: []})
-  })
-
-  test("opening a step opens its page and hides nothing: the tap carries one verb", () => {
-    const {cyfr, calls} = shell()
-    const state = canvas(ready, {prefs: {document: {canvas: {}}, revision: 1}})
-    for (const step of firstSteps(state).offered) takeStep(cyfr, step)
-    assert.deepEqual(calls.settings, [["aqua_setup", null], ["canvases", null]])
-    assert.deepEqual(calls.prefs, [])
-    assert.deepEqual(firstSteps(state).offered, STEPS)
-  })
-
-  test("a hidden step is kept in the preferences' canvas, stays hidden when the page opens again, and Getting started offers it again", async () => {
-    const {cyfr, calls, answers} = shell()
-    const told = (document, revision) => canvas(ready, {prefs: {document, revision}})
-    let state = told({widgets: {runs: {on: false}}, canvas: {}}, 1)
-    const [aqua, canvases] = STEPS
-
-    const first = {widgets: {runs: {on: false}}, canvas: {hide_aqua_setup: true}}
-    answers.prefs.push({outcome: "saved", document: first, revision: 2})
-    assert.equal((await hideStep(cyfr, state, aqua)).outcome, "saved")
-    state = told(first, 2)
-    assert.deepEqual(firstSteps(state), {offered: [canvases], hidden: [aqua]})
-
-    const both = {widgets: {runs: {on: false}}, canvas: {hide_aqua_setup: true, hide_canvases: true}}
-    answers.prefs.push({outcome: "saved", document: both, revision: 3})
-    await hideStep(cyfr, state, canvases)
-    state = told(both, 3)
-    assert.deepEqual(firstSteps(state), {offered: [], hidden: [aqua, canvases]})
-
-    // The page opened again, its open carrying that document, keeps both hidden.
-    const reload = {
-      canvas: {prefs: {document: both, revision: 3}},
-      thread: daily,
-      on: () => () => {},
-      ready() {},
-      stream(name, _subject, onEvent) {
-        if (name === "system.changes") onEvent({id: null, event: "snapshot", data: null, revision: null})
-        return Promise.resolve({close() {}, closed: new Promise(() => {}), state: "live"})
-      }
-    }
-    const states = []
-    const stop = start(reload, (s) => states.push(s))
-    await settle()
-    assert.deepEqual(firstSteps(states.at(-1)), {offered: [], hidden: [aqua, canvases]})
-    stop()
-
-    // Getting started: the canvas without the steps' fields, so both are offered again.
-    answers.prefs.push({outcome: "saved", document: {widgets: {runs: {on: false}}, canvas: {}}, revision: 4})
-    await showSteps(cyfr, state)
-    state = told({widgets: {runs: {on: false}}, canvas: {}}, 4)
-    assert.deepEqual(firstSteps(state), {offered: [aqua, canvases], hidden: []})
-
-    // Each write named the whole canvas, never a widget.
-    assert.deepEqual(calls.prefs, [
-      {canvas: {hide_aqua_setup: true}},
-      {canvas: {hide_aqua_setup: true, hide_canvases: true}},
-      {canvas: {}}
-    ])
-
-    // The page draws Getting started from the hidden steps, and every step
-    // control is a tap's.
-    assert.match(page(), /steps\.hidden\.length > 0 && \(/)
-    assert.match(page(), /onClick=\{\(\) => showSteps\(cyfr, state\)\}>\s*<b>Getting started<\/b>/)
-    assert.match(page(), /onClick=\{\(\) => hideStep\(cyfr, state, step\)\}>\s*Hide\s*<\/button>/)
-    assert.match(page(), /onClick=\{\(\) => takeStep\(cyfr, step\)\}/)
-  })
-})
-
 describe("nothing is pressed or written but by the page's own handlers", () => {
   test("no stream event and no word of the shell writes the preferences, opens, acts on a card, shows a file or goes anywhere", async () => {
     const page = started({kind: "workspace", id: workspace.subject, title: "Move the blog"})
@@ -1912,8 +1787,6 @@ describe("nothing is pressed or written but by the page's own handlers", () => {
     page.latest("schedules.changes").send({kind: "changed", schedule_id: "sch_2", name: "Evening", status: "paused"})
     page.latest("runs.changes").send(failedFor("a", "r:local.openai:2.0.0", "setup_required", "needs_setup"))
     page.latest("schedule_runs.changes").send({kind: "failed", schedule_id: "sch_1", occurrence_id: "o1", reason: {class: "timeout", cause: "timed_out"}})
-    page.latest("system.changes").send({kind: "changed", health: "ok", model_connected: false})
-    page.calls.installed([{ref: "t:local.notes", name: "Notes", icon: null, open: false}])
     page.calls.covered([{x: 0, y: 0, width: 10, height: 10}])
     page.calls.posture("hand")
     page.calls.canvas({prefs: {document: {widgets: {runs: {on: false}}, canvas: {}}, revision: 4}})
@@ -1929,15 +1802,17 @@ describe("nothing is pressed or written but by the page's own handlers", () => {
   test("the page calls the SDK only from a tap's handler, and the model presses and writes only in the handlers' calls", () => {
     const taps = [
       ...page().matchAll(
-        /(showWidget|hideStep|showSteps|takeStep|openTincture|showRun|answerCard|dismissCard|saveEdit|showFile|showThread|openLink)\(cyfr/g
+        /(showWidget|askAqua|showRun|answerCard|chooseCard|dismissCard|saveEdit|showFile|showThread|openLink)\(cyfr/g
       )
     ]
-    assert.equal(taps.length, 13)
-    for (const tap of taps) assert.match(page().slice(0, tap.index), /onClick=\{\(\) => $/)
+    assert.equal(taps.length, 11)
+    // An answer's send goes through the form's `send`, which holds the
+    // form while it is on its way.
+    for (const tap of taps) assert.match(page().slice(0, tap.index), /onClick=\{\(\) => (\(atOnce \? )?(send\()?$/)
     assert.doesNotMatch(page(), /cyfr\.(press|prefs|open|settings|grant|card|show)\(/)
 
     let outside = model()
-    for (const handler of ["showWidget", "hideStep", "showSteps", "sendCard"]) {
+    for (const handler of ["showWidget", "sendCard"]) {
       const without = outside.replace(new RegExp(`^(export )?async function ${handler}\\([\\s\\S]*?^\\}$`, "m"), "")
       assert.notEqual(without, outside, handler)
       outside = without
@@ -1980,18 +1855,18 @@ describe("on the SDK itself", () => {
 
       const write = showWidget(shell.api, "runs", false)
       await eventually(() => verbs(shell.heard, "prefs").length === 1)
-      const current = {widgets: {tinctures: {on: false}, schedules: {on: false}}, canvas: {}}
+      const current = {widgets: {attention: {on: false}, schedules: {on: false}}, canvas: {}}
       shell.tell("prefs", {call: 1, outcome: "stale", document: current, revision: 7})
       assert.deepEqual(await write, {outcome: "stale", document: current, revision: 7})
       await eventually(() => hidden(states.at(-1)).length === 2)
-      assert.deepEqual(hidden(states.at(-1)), ["tinctures", "schedules"])
+      assert.deepEqual(hidden(states.at(-1)), ["attention", "schedules"])
       await new Promise((resolve) => setTimeout(resolve, 20)) // sleep-ok: a second write would be posted at once; 20 ms shows none followed
       assert.deepEqual(verbs(shell.heard, "prefs"), [{document: {widgets: {runs: {on: false}}}, call: 1}])
 
       // The person's next tap writes over it.
       const again = showWidget(shell.api, "runs", false)
       await eventually(() => verbs(shell.heard, "prefs").length === 2)
-      const saved = {widgets: {tinctures: {on: false}, schedules: {on: false}, runs: {on: false}}, canvas: {}}
+      const saved = {widgets: {attention: {on: false}, schedules: {on: false}, runs: {on: false}}, canvas: {}}
       shell.tell("prefs", {call: 2, outcome: "saved", document: saved, revision: 8})
       assert.deepEqual(await again, {outcome: "saved", document: saved, revision: 8})
       await eventually(() => hidden(states.at(-1)).length === 3)
@@ -2052,7 +1927,7 @@ describe("a shared thread", () => {
     assert.match(component("Heading"), /if \(state\.thread\?\.kind === "workspace" \|\| state\.thread\?\.kind === "shared"\) \{\s*const view = board\(state\);/)
   })
 
-  test("draws the chat's heading and its cards alone, none of the person's own runs, tinctures, schedules or first steps", () => {
+  test("draws the chat's heading and its cards alone, none of the person's own runs or schedules", () => {
     assert.match(
       page(),
       /if \(state\.thread\?\.kind === "shared"\) \{\s*return \(\s*<main className="stacked">\s*<Heading state=\{state\} now=\{now\} \/>\s*<Thread state=\{state\} \/>\s*<\/main>\s*\);\s*\}/
@@ -2060,12 +1935,12 @@ describe("a shared thread", () => {
   })
 
   test("an empty board there says to ask Aqua for a card, as no card is added by hand and no Aqua writes one unasked", () => {
-    assert.match(page(), /known && <p className="empty">\{emptyWords\(state\.thread\)\}<\/p>/)
+    assert.match(component("Nothing"), /<p>\{emptyWords\(state\.thread\)\}<\/p>\s*\{state\.thread\?\.kind !== "shared" && \(/)
     assert.doesNotMatch(page(), /Aqua writes them here as you talk/)
     assert.equal(canvasModel.emptyWords(bound(EMPTY, SHARED.reply.canvas.thread).thread), "No cards yet. Ask your Aqua to add one.")
-    // A thread of the person's own keeps its words.
-    assert.equal(canvasModel.emptyWords({kind: "workspace", id: "t", title: "T"}), "No cards yet. Aqua writes them here as you talk.")
-    assert.equal(canvasModel.emptyWords({kind: "daily", id: "daily", title: ""}), "No cards yet. Aqua writes them here as you talk.")
+    // A thread of the person's own says where its cards come from.
+    assert.equal(canvasModel.emptyWords({kind: "workspace", id: "t", title: "T"}), "Nothing here yet. Ask Aqua for something and its cards show here.")
+    assert.equal(canvasModel.emptyWords({kind: "daily", id: "daily", title: ""}), "Nothing here yet. Ask Aqua for something and its cards show here.")
   })
 })
 
@@ -2119,7 +1994,7 @@ describe("a change's base", () => {
     assert.equal(canvasModel.saveable(edit, at(card, later)), true)
     // The page offers Save only when saveable.
     const drawnItem = component("CardItem")
-    assert.match(drawnItem, /\{saveable\(open\.edit, card\) && \(\s*<button\s*type="button"\s*className="chip action"\s*onClick=\{\(\) => saveEdit\(cyfr, open\.edit, open\.values, redraw\)\.then\(saved\)\}/)
+    assert.match(drawnItem, /\{saveable\(open\.edit, card\) && \(\s*<button\s*type="button"\s*className="chip main"\s*onClick=\{\(\) => saveEdit\(cyfr, open\.edit, open\.values, redraw\)\.then\(saved\)\}/)
     assert.doesNotMatch(drawnItem, /setSending|!sending/)
   })
 
@@ -2332,23 +2207,63 @@ describe("the desk's layout", () => {
   })
 })
 
+describe("the page's look", () => {
+  const css = () => readFileSync(new URL("src/index.css", VERSION), "utf8")
+  // The roles' block, which opens the stylesheet, and all that follows it.
+  const split = () => {
+    const sheet = css()
+    const from = sheet.indexOf(":root {")
+    const to = sheet.indexOf("\n}\n", from)
+    return {roles: sheet.slice(from, to), rest: sheet.slice(to)}
+  }
+
+  test("every colour is a role with a light and a dark value, switched by color-scheme on the root alone, and none is written in place", () => {
+    const {roles, rest} = split()
+    assert.match(roles, /^  color-scheme: light dark;$/m)
+    const declared = [...roles.matchAll(/^  (--[\w-]+): (.*);$/gm)]
+    const colours = declared.filter(([, name]) => name !== "--control")
+    assert.equal(colours.length, 17)
+    for (const [, name, value] of colours) assert.match(value, /^light-dark\((#[0-9a-f]{6}|rgb\([^)]*\)), (#[0-9a-f]{6}|rgb\([^)]*\))\)$/, name)
+    assert.doesNotMatch(rest, /#[0-9a-fA-F]{3,8}\b|\brgba?\(|\bhsla?\(|color-scheme|prefers-color-scheme/)
+    // Each colour used is a role the block declares.
+    const names = new Set(declared.map(([, name]) => name))
+    for (const [, name] of rest.matchAll(/var\((--[\w-]+)\)/g)) assert.ok(names.has(name) || name === "--inset", name)
+  })
+
+  test("text keeps one scale, 14px read, 13px secondary, 12px a label, the heading alone above it, and a control is at least 32px, 40px on the hand", () => {
+    const sizes = new Set([...css().matchAll(/font-size: (\d+)px/g)].map(([, px]) => Number(px)))
+    assert.deepEqual([...sizes].sort((a, b) => a - b), [12, 13, 14, 22])
+    assert.match(css(), /^  --control: 32px;$/m)
+    assert.match(css(), /main\.stacked \{\s*--control: 40px;/)
+    assert.match(css(), /button\.chip \{\s*min-height: var\(--control\);/)
+  })
+
+  test("a run that ran to its end is drawn plain: only a failure, a stop and a run under way take a colour", () => {
+    assert.doesNotMatch(css(), /\.(dot|strip i)\.ok/)
+    for (const status of ["bad", "warn", "run"]) assert.match(css(), new RegExp(`\\.dot\\.${status} \\{`))
+  })
+})
+
 describe("the manifest", () => {
-  test("is a tincture by its block alone: no type key, at 0.14.0, the canvas's name", () => {
+  test("is a tincture by its block alone: no type key, at 0.15.0, the canvas's name", () => {
     const declared = manifest()
     assert.equal("type" in declared, false)
-    assert.equal(declared.version, "0.14.0")
+    assert.equal(declared.version, "0.15.0")
     assert.equal(declared.name, "canvas")
     assert.equal(declared.publisher, "local")
     assert.equal(typeof declared.tincture, "object")
   })
 
-  test("reads the five streams, and the page's types call no press, grant or request", () => {
+  test("reads the four streams, and the page's types call no press, grant, request or open of a tincture", () => {
     const {canvas: block} = manifest().tincture
     assert.deepEqual(block.data, STREAMS)
     assert.equal(block.chrome, "chrome.css")
     // The SDK's press, grant and request are not among those the page's
     // types let it call: a canvas asks for nothing.
-    assert.doesNotMatch(model(), /\b(press|grant|request)\(|interface (Pressed|Decided)/)
+    assert.doesNotMatch(model(), /\b(press|grant|request)\(|open\(ref|interface (Pressed|Decided)/)
+    // It hears no list of tinctures and reads no status: the door to the
+    // tinctures and the first steps are the shell's.
+    assert.doesNotMatch(model(), /"installed"|system\.changes/)
   })
 
   test("declares the acts answer.words, dismiss and change.words, reading the cards, and no params", () => {
@@ -2358,23 +2273,15 @@ describe("the manifest", () => {
     assert.equal("params" in block, false)
   })
 
-  test("declares a widget for each section, tinctures among them, and each step's field on the canvas as a boolean", () => {
-    assert.deepEqual(WIDGETS, ["attention", "runs", "tinctures", "schedules"])
-    assert.deepEqual(manifest().tincture.canvas.prefs, {
-      widgets: Object.fromEntries(WIDGETS.map((widget) => [widget, {}])),
-      canvas: {fields: Object.fromEntries(STEPS.map((step) => [step.field, {type: "boolean"}]))}
-    })
+  test("declares a widget for each section the person may hide, and no field of its own", () => {
+    assert.deepEqual(WIDGETS, ["attention", "runs", "schedules"])
+    assert.deepEqual(manifest().tincture.canvas.prefs, {widgets: Object.fromEntries(WIDGETS.map((widget) => [widget, {}]))})
   })
 })
 
 describe("the words", () => {
-  test("the tinctures section and the runs section each say their word's sentence, Prima.Glossary's word for word", () => {
-    assert.deepEqual(SENTENCES, {tincture: glossary("tincture"), reagent: glossary("reagent")})
-    assert.match(page(), /<p className="sentence">\{SENTENCES\.tincture\}<\/p>\s*<\/Section>/)
-    assert.match(page(), /<p className="sentence">\{SENTENCES\.reagent\}<\/p>\s*<\/Section>/)
-    assert.match(page(), /tinctures: "Tinctures",/)
-    assert.match(page(), /No tinctures are installed yet\. Ask Aqua to make you one\./)
-    assert.match(page(), /No runs yet\. A run of any reagent shows here as it happens\./)
+  test("the page defines none of CYFR's words and speaks of no bar: a section says what it holds", () => {
+    assert.doesNotMatch(sources().join("\n"), /sealed|manifest declares|guarded call|top bar|First steps|Getting started/)
   })
 
   test("the page, its preview and its manifest say none of the old words for an entry, nor any a person never reads", () => {
@@ -2444,11 +2351,3 @@ function reactTemplatePackages() {
   return {dependencies: group("dependencies"), devDependencies: group("devDependencies")}
 }
 
-// `word`'s plain sentence in Prima.Glossary's @sentences: its quoted parts
-// joined, as `<>` joins them.
-function glossary(word) {
-  const source = readFileSync(GLOSSARY, "utf8")
-  const entry = source.match(new RegExp(`^ {4}${word}:([\\s\\S]*?)(?=^ {4}\\w+:|^ {2}\\})`, "m"))
-  assert.ok(entry, `Prima.Glossary names no ${word}`)
-  return [...entry[1].matchAll(/"([^"]*)"/g)].map((m) => m[1]).join("")
-}

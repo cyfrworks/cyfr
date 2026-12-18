@@ -24,10 +24,17 @@ import {
   LINK_NOT_OPENED,
   MARGIN,
   STALE,
+  NARROW_COLUMNS,
+  SKY,
+  SKY_SHARE,
+  TITLE_COLUMNS,
   answerCard,
   bound,
+  bounded,
   canvas,
+  chooseCard,
   dismissCard,
+  heading,
   fold,
   hueOf,
   labelWidth,
@@ -42,10 +49,10 @@ import {
   snapshotted,
   start,
   village
-} from "../../../../../seed/entries/local/t/village/1.3.0/src/model.ts"
-import * as model from "../../../../../seed/entries/local/t/village/1.3.0/src/model.ts"
+} from "../../../../../seed/entries/local/t/village/1.4.0/src/model.ts"
+import * as model from "../../../../../seed/entries/local/t/village/1.4.0/src/model.ts"
 
-const VERSION = new URL("../../../../../seed/entries/local/t/village/1.3.0/", import.meta.url)
+const VERSION = new URL("../../../../../seed/entries/local/t/village/1.4.0/", import.meta.url)
 const SCAFFOLD = new URL("../../../lib/compendium/scaffold.ex", import.meta.url)
 
 const read = (path) => readFileSync(new URL(path, VERSION), "utf8")
@@ -59,7 +66,7 @@ const settle = () => new Promise((resolve) => setImmediate(resolve))
 // `answers`.
 function sdk() {
   const opens = []
-  const calls = {ready: 0, card: [], openLink: []}
+  const calls = {ready: 0, card: [], openLink: [], settings: []}
   const answers = []
   const cyfr = {
     thread: {kind: "workspace", id: THREAD, title: "Move the blog"},
@@ -85,6 +92,9 @@ function sdk() {
     openLink(card, revision, url) {
       calls.openLink.push([card, revision, url])
       return Promise.resolve(answers.shift() ?? {outcome: "opened"})
+    },
+    settings(page, ref = null) {
+      calls.settings.push([page, ref])
     },
     ready() {
       calls.ready += 1
@@ -124,8 +134,11 @@ const pictured = (items = workspace.picture, thread = {kind: "workspace", id: TH
   const opened = canvas(bound(EMPTY, thread), {appearance: {time_zone: ZONE}})
   return snapshotted(items.reduce((held, it) => fold(held, it, it.revision), resynced(opened)))
 }
-const keyed = (view) => view.things.map((t) => [t.card.key, t.look, t.label])
-const thingOf = (view, key) => view.things.find((t) => t.card.key === key)
+// Each thing by its card's title, which is also what its label says.
+const drawn = (view) => view.things.map((t) => [t.card.title, t.look, t.label])
+const thingOf = (view, title) => view.things.find((t) => t.card.title === title)
+// A day as the heading says it, in the person's locale.
+const day = (iso) => new Date(`${iso}T00:00:00Z`).toLocaleDateString(undefined, {weekday: "long", month: "long", day: "numeric", timeZone: "UTC"})
 
 describe("the stream", () => {
   test("is the thread's cards alone, read by the vector's envelope, opened once; ready() follows its open, a refused one too", async () => {
@@ -163,31 +176,44 @@ describe("the stream", () => {
 describe("what stands", () => {
   test("is each card by its order, an open group as its yard's sign with its cards after it, each by its look and with its state in words", () => {
     const view = village(pictured(), NOW)
-    assert.deepEqual(keyed(view), [
-      ["C1", "sign", "Ship the site"],
-      ["C2", "site", "C2 · building"],
-      ["C3", "house", "C3"],
-      ["C4", "lamp", "C4 · waits for you"],
-      ["C5", "lamp", "C5 · waits for you"],
-      ["C6", "board", "C6 · note"],
-      ["C7", "hut", "C7 · open"]
+    // A thing's label is its card's title, cut to the label's columns, and
+    // never its key.
+    assert.deepEqual(drawn(view), [
+      ["Ship the site", "sign", "Ship the site"],
+      ["Write the pages", "site", "Write the pages"],
+      ["Pick the theme", "house", "Pick the theme"],
+      ["Where should it run?", "lamp", "Where should it run?"],
+      ["What comes over from the old blog?", "lamp", "What comes over fro…"],
+      ["Old addresses keep working", "board", "Old addresses keep …"],
+      ["Walk at noon", "hut", "Walk at noon"]
     ])
+    for (const it of workspace.picture.filter((it) => it.kind === "card")) {
+      assert.ok(it.card_key, it.title)
+      assert.equal(JSON.stringify(view).includes(`"${it.card_key}`), false, `${it.card_key} is drawn nowhere`)
+    }
+    assert.equal(TITLE_COLUMNS, 20)
     const group = wire("Ship the site").id
     assert.deepEqual(view.things.map((t) => t.yards), [[group], [group], [group], [], [], [], []])
     assert.deepEqual(view.things.map((t) => t.tone), ["sign", "open", "built", "waits", "waits", "open", "open"])
     // What a label stands for, said in words for a person who cannot see
     // the picture: never by its colour or its drawing alone.
-    assert.equal(thingOf(view, "C2").said, `C2, task: Write the pages. Being built: Ada since ${at("09:07")}. In Ship the site.`)
-    assert.equal(thingOf(view, "C3").said, `C3, task: Pick the theme. Built ${at("09:30")}. In Ship the site.`)
-    assert.equal(thingOf(view, "C4").said, "C4, question: Where should it run?. Waits for you.")
-    assert.equal(thingOf(view, "C1").said, "C1, group: Ship the site. Open, fenced with the 2 cards inside it.")
+    assert.equal(thingOf(view, "Write the pages").said, `Task: Write the pages. Being built: Ada since ${at("09:07")}. In Ship the site.`)
+    assert.equal(thingOf(view, "Pick the theme").said, `Task: Pick the theme. Built ${at("09:30")}. In Ship the site.`)
+    assert.equal(thingOf(view, "Where should it run?").said, "Question: Where should it run?. Waits for you.")
+    assert.equal(thingOf(view, "Ship the site").said, "Group: Ship the site. Open, fenced with the 2 cards inside it.")
+    // A card with no title is labelled by its kind's word.
+    const untitled = village(pictured([{...OWN, revision: 300}, card("u", 301, {card_key: "C9", title: "", card_kind: "note"})]), NOW)
+    assert.deepEqual(drawn(untitled), [["", "board", "Note"]])
   })
 
-  test("counts every card the stream sent by its own state, open groups and waiting questions among the open, and the builders at work", () => {
+  test("counts every card the stream sent by its own state, open groups and waiting questions among the open, and the crew at work by name; nothing that counts none is said", () => {
     const view = village(pictured(), NOW)
     assert.deepEqual([view.built, view.builtToday, view.open, view.waits, view.atWork], [1, 1, 6, 2, 1])
-    assert.equal(view.sub, "1 built · 6 open · 1 builder at work")
+    assert.equal(view.sub, "1 built · 6 open · Ada at work")
     assert.equal(view.unsent, "")
+    assert.equal(village(pictured([{...OWN, revision: 300, at_work: []}]), NOW).sub, "")
+    assert.equal(village(pictured([{...OWN, revision: 300, at_work: []}, card("o", 301, {title: "Open one"})]), NOW).sub, "1 open")
+    assert.doesNotMatch(read("src/model.ts") + page(), /builders? at work/)
   })
 
   test("a closed group is a hall holding its closed cards at any depth, its number counting them, an open card in it standing after it; each card counts by its own closed_at", () => {
@@ -200,11 +226,12 @@ describe("what stands", () => {
     const deep = card("h_deep", 304, {card_key: "C23", title: "Keep its last backup", mark: "dropped", stands: "dropped", inside: "h_in", closed_at: "2026-12-05T09:10:00Z"})
     const left = card("h_open", 305, {card_key: "C24", title: "Tell the readers", card_kind: "note", stands: "open", inside: "h_in"})
     const view = village(pictured([own, hall, old, inner, deep, left]), NOW)
-    assert.deepEqual(keyed(view), [["C20", "hall", "C20 · 3 inside"], ["C24", "board", "C24 · note"]])
-    const built = thingOf(view, "C20")
-    assert.deepEqual(built.inside.map((c) => [c.key, c.stands, c.closedToday]), [["C21", "done", false], ["C22", "done", true], ["C23", "dropped", true]])
-    assert.match(built.said, /, 3 inside: C21 /)
-    assert.equal(thingOf(view, "C24").card.within, "Move its files")
+    assert.deepEqual(drawn(view), [["Retire the old host", "hall", "Retire the old host"], ["Tell the readers", "board", "Tell the readers"]])
+    const built = thingOf(view, "Retire the old host")
+    assert.equal(built.holds, 3)
+    assert.deepEqual(built.inside.map((c) => [c.title, c.stands, c.closedToday]), [["Turn the old host off", "done", false], ["Move its files", "done", true], ["Keep its last backup", "dropped", true]])
+    assert.match(built.said, /, 3 inside: Turn the old host off, built; /)
+    assert.equal(thingOf(view, "Tell the readers").card.within, "Move its files")
     // Built: the hall, the task inside it and the inner group; today: the
     // hall and the inner group, each by its own day; the dropped is none.
     assert.deepEqual([view.built, view.builtToday, view.open], [3, 2, 1])
@@ -219,9 +246,9 @@ describe("what stands", () => {
     const dropped = card("d", 301, {card_key: "C30", title: "Old theme", mark: "dropped", stands: "dropped", closed_at: "2026-12-05T09:00:00Z"})
     const answered = card("a", 302, {card_key: "C31", title: "Keep the comments?", card_kind: "question", waits: false, choices: ["Yes", "No"], answer: {picked: ["Yes"], words: "for now", at: "2026-12-05T09:32:00Z"}})
     const view = village(pictured([own, dropped, answered]), NOW)
-    assert.deepEqual(keyed(view), [["C30", "rubble", "C30 · dropped"], ["C31", "lamp", "C31 · answered"]])
-    assert.equal(thingOf(view, "C31").lit, true)
-    assert.equal(thingOf(view, "C31").said, "C31, question: Keep the comments?. Answered: Yes, for now.")
+    assert.deepEqual(drawn(view), [["Old theme", "rubble", "Old theme"], ["Keep the comments?", "lamp", "Keep the comments?"]])
+    assert.equal(thingOf(view, "Keep the comments?").lit, true)
+    assert.equal(thingOf(view, "Keep the comments?").said, "Question: Keep the comments?. Answered: Yes, for now.")
     assert.deepEqual([view.built, view.open], [0, 1])
   })
 
@@ -230,7 +257,7 @@ describe("what stands", () => {
     const a = card("la", 301, {card_key: "C40", title: "One", inside: "lb"})
     const b = card("lb", 302, {card_key: "C41", title: "Two", inside: "la"})
     const view = village(pictured([own, a, b]), NOW)
-    assert.deepEqual(view.things.map((t) => t.card.key), ["C40", "C41"])
+    assert.deepEqual(view.things.map((t) => t.card.title), ["One", "Two"])
     assert.equal(view.open, 2)
   })
 
@@ -245,7 +272,7 @@ describe("what stands", () => {
     const ownDaily = {...daily.picture.find((it) => it.id === "daily"), revision: 900, closed_more: 4, open_more: 0}
     const dailyView = village(pictured([...daily.picture, ownDaily], {kind: "daily", id: "daily", title: "Today"}), Date.parse("2026-12-05T09:00:00Z"))
     assert.equal(dailyView.unsent, "4 more finished today are not drawn")
-    assert.equal(dailyView.title, "2026-12-05")
+    assert.equal(dailyView.title, day("2026-12-05"))
     // The daily binding's other threads are no cards of its village.
     assert.equal(dailyView.things.some((t) => t.card.title === "Move the blog"), false)
   })
@@ -260,26 +287,26 @@ describe("the crew", () => {
     const view = village(pictured([...workspace.picture, ...later]), NOW)
     assert.deepEqual(view.crew.map((m) => [m.name, m.state, m.at, m.on]), [
       ["Kai", "at_work", null, "Read the filings"],
-      ["Ada", "at_work", wire("Write the pages").id, "C2 Write the pages"],
-      ["Mira", "asked", wire("Old addresses keep working").id, "C6 Old addresses keep working"],
+      ["Ada", "at_work", wire("Write the pages").id, "Write the pages"],
+      ["Mira", "asked", wire("Old addresses keep working").id, "Old addresses keep working"],
       ["Lin", "free", null, ""]
     ])
     assert.equal(view.atWork, 2)
     assert.deepEqual(view.crew.map((m) => m.said), [
       `Kai, at work on Read the filings since ${at("09:40")}.`,
-      `Ada, at work on C2 Write the pages since ${at("09:07")}.`,
-      "Mira, asked for C6 Old addresses keep working, not started.",
+      `Ada, at work on Write the pages since ${at("09:07")}.`,
+      "Mira, asked for Old addresses keep working, not started.",
       `Lin, free since ${at("09:14")}.`
     ])
     assert.equal(view.aqua, wire("Pick the theme").id)
 
     const scene = layout(view, 1280)
-    const site = scene.things.find((p) => p.thing.card.key === "C2")
+    const site = scene.things.find((p) => p.thing.card.title === "Write the pages")
     assert.deepEqual(site.crew.map(({member}) => member.name), ["Ada"])
     assert.ok(site.crew[0].at.x + site.crew[0].at.width <= site.at.x, "Ada stands before the site")
-    assert.deepEqual(scene.things.find((p) => p.thing.card.key === "C6").crew.map(({member}) => member.name), ["Mira"])
+    assert.deepEqual(scene.things.find((p) => p.thing.card.title === "Old addresses keep working").crew.map(({member}) => member.name), ["Mira"])
     assert.deepEqual(scene.camps.flatMap((c) => c.crew.map(({member}) => member.name)), ["Kai", "Lin"])
-    const house = scene.things.find((p) => p.thing.card.key === "C3")
+    const house = scene.things.find((p) => p.thing.card.title === "Pick the theme")
     assert.deepEqual(house.aqua, {row: house.at.row, x: house.at.x + house.at.width, width: house.aqua.width})
     assert.equal(scene.camps.some((c) => c.aqua), false)
     // By the fire, which stands for no card, a member's label says they are
@@ -367,7 +394,12 @@ describe("the layout", () => {
     assert.equal(view.things[0].label, "A group whose title r…")
     for (const width of [1280, 390]) {
       const scene = layout(view, width)
-      for (const p of scene.things) assert.ok(p.at.width * scene.scale >= Math.min(labelWidth(p.thing.label), (scene.width - 2 * MARGIN - 4 * p.thing.yards.length) * scene.scale), `${width}: ${p.thing.label}`)
+      // A thing's label on the page is its own, cut further on a narrow page.
+      const most = scene.scale === 2 ? NARROW_COLUMNS : TITLE_COLUMNS
+      for (const p of scene.things) {
+        assert.equal(p.label, p.thing.look === "sign" ? p.thing.label : bounded(p.thing.label, most), `${width}: ${p.thing.card.id}`)
+        assert.ok(p.at.width * scene.scale >= Math.min(labelWidth(p.label), (scene.width - 2 * MARGIN - 4 * p.thing.yards.length) * scene.scale), `${width}: ${p.label}`)
+      }
       const long = [...scene.things.flatMap((p) => p.crew), ...scene.camps.flatMap((c) => c.crew)].find(({member}) => member.name.length > 20)
       assert.ok(long.at.width * scene.scale >= labelWidth("A crew member…", true))
       for (const {member, at} of scene.camps.flatMap((c) => c.crew)) assert.ok(at.width * scene.scale >= labelWidth(memberLabel(member, true), true), `${width}: ${member.name} by the fire`)
@@ -396,6 +428,34 @@ describe("the layout", () => {
     assert.equal(layout(view, 390, 160).sky, Math.ceil(160 / 2) + 18)
   })
 
+  test("the scene is as tall as the window: what the streets leave is sky above them and ground below, the foot kept under the last street, and a village taller than the window is its own height", () => {
+    const few = village(pictured(), NOW)
+    const bare = layout(few, 1440)
+    assert.deepEqual([bare.height, bare.ground], [bare.sky + 56 * bare.rows, 0])
+    const filled = layout(few, 1440, 80, {height: 900, foot: 160, heading: 400})
+    assert.equal(filled.scale, 4)
+    assert.equal(filled.height, Math.floor(900 / 4))
+    assert.equal(filled.height, filled.sky + 56 * filled.rows + filled.ground)
+    const spare = filled.height - (SKY + 56 * filled.rows + 40)
+    assert.ok(spare > 0)
+    assert.equal(filled.sky, SKY + Math.round(spare * SKY_SHARE))
+    assert.ok(filled.ground >= 160 / 4, "the strip and the screen's foot lie over ground, under the last street")
+    assert.deepEqual(filled.clear, {width: 100, height: 22})
+    // No tree stands in the foot, where the strip's words are read.
+    assert.equal(filled.foot, 40)
+    assert.match(read("src/paint.ts"), /ty < g \+ scene\.ground - scene\.foot;/)
+    assert.deepEqual(filled.things.map((p) => p.at), bare.things.map((p) => p.at))
+    // Taller than the window: its own height, the foot under it.
+    const tall = layout(many(), 390, 0, {height: 600, foot: 150, heading: 0})
+    assert.equal(tall.height, tall.sky + 56 * tall.rows + 75)
+    assert.ok(tall.height * tall.scale > 600)
+    // The sky's stars keep out of the corner the heading stands over, and
+    // the page stands on the ground's colour to its end.
+    assert.match(read("src/paint.ts"), /if \(sx < scene\.clear\.width && sy < scene\.clear\.height\) continue;/)
+    assert.match(page(), /height: `max\(100vh, \$\{scene\.height \* S\}px\)`/)
+    assert.match(read("src/index.css"), /:root \{[^}]*background: var\(--v-grass\);/)
+  })
+
   test("an empty thread draws the gate, the fire and Aqua by it", () => {
     const scene = layout(village(pictured([{...OWN, revision: 300, at_work: []}]), NOW), 390)
     assert.deepEqual([scene.things.length, scene.camps.length, scene.camps[0].aqua !== null, scene.rows], [0, 1, true, 1])
@@ -407,8 +467,8 @@ describe("the acts", () => {
   test("a question is answered, an open card edited or dismissed, each one act; a refused one is said in its words", async () => {
     const {cyfr, calls, answers} = sdk()
     const view = village(pictured(), NOW)
-    const question = thingOf(view, "C4").card
-    const site = thingOf(view, "C2").card
+    const question = thingOf(view, "Where should it run?").card
+    const site = thingOf(view, "Write the pages").card
     assert.equal(await answerCard(cyfr, question, {picked: [1], words: " soon "}), null)
     assert.equal(await answerCard(cyfr, question, BLANK), "Pick a choice or write an answer first")
     assert.equal(await dismissCard(cyfr, site), null)
@@ -421,7 +481,7 @@ describe("the acts", () => {
     answers.push({outcome: "refused", reason: "rate_limited", at: 0})
     assert.equal(await answerCard(cyfr, question, {picked: [0], words: ""}), "Too many at once: try again in a minute")
     // A finished card is never dismissed from here.
-    assert.equal(await dismissCard(cyfr, thingOf(view, "C3").card), null)
+    assert.equal(await dismissCard(cyfr, thingOf(view, "Pick the theme").card), null)
     assert.deepEqual(calls.card, [
       [{card: question.id, act: "answer", question: wire("Where should it run?").question, picked: [1], words: "soon"}],
       [{card: site.id, act: "dismiss"}],
@@ -429,6 +489,125 @@ describe("the acts", () => {
       [{card: site.id, act: "dismiss"}],
       [{card: question.id, act: "answer", question: wire("Where should it run?").question, picked: [0]}]
     ])
+  })
+})
+
+describe("the family's rules", () => {
+  test("the daily thread is headed by its day as a person writes it, the day its title names or else today's in the person's zone; any other thread by its title", () => {
+    const daily = {kind: "daily", id: "daily", title: "2026-12-18"}
+    assert.equal(heading(daily, "2026-12-18", NOW, ZONE), day("2026-12-18"))
+    assert.equal(heading(daily, "", NOW, ZONE), day("2026-12-18"))
+    // No day named: today's, in the person's zone, not the frame's.
+    const late = Date.parse("2026-12-05T23:30:00Z")
+    assert.equal(heading({...daily, title: "Today"}, "", late, "UTC"), day("2026-12-05"))
+    assert.equal(heading({...daily, title: "Today"}, "", late, "Asia/Singapore"), day("2026-12-06"))
+    assert.doesNotMatch(heading(daily, "2026-12-18", NOW, ZONE), /\d{4}-\d{2}-\d{2}/)
+    assert.equal(heading({kind: "workspace", id: "t", title: "Move the blog"}, "", NOW, ZONE), "Move the blog")
+    assert.equal(heading({kind: "shared", id: "t", title: "Trip"}, "Trip to Lisbon", NOW, ZONE), "Trip to Lisbon")
+    const view = village(pictured([{...vector.bindings.daily.picture.find((it) => it.id === "daily"), revision: 900}], {kind: "daily", id: "daily", title: ""}), NOW)
+    assert.equal(view.title, day("2026-12-05"))
+  })
+
+  test("a card is marked Needs you while it waits, Answered once answered and still open, Done or Dropped once finished, and not at all while it is simply open", () => {
+    const own = {...OWN, revision: 300, at_work: []}
+    const view = village(pictured([
+      own,
+      card("w", 301, {title: "Waits", card_kind: "question", waits: true, question: "q", asks: "one", choices: ["Yes", "No"]}),
+      card("a", 302, {title: "Answered", card_kind: "question", choices: ["Yes", "No"], answer: {picked: ["No"], words: "not yet"}}),
+      card("o", 303, {title: "Open"}),
+      card("n", 304, {title: "Note", card_kind: "note"}),
+      card("d", 305, {title: "Done", stands: "done", mark: "done", closed_at: "2026-12-05T09:00:00Z"}),
+      card("x", 306, {title: "Dropped", stands: "dropped", mark: "dropped", closed_at: "2026-12-05T09:00:00Z"})
+    ]), NOW)
+    assert.deepEqual(view.things.map((t) => [t.card.title, t.card.mark]), [["Waits", "Needs you"], ["Answered", "Answered"], ["Open", ""], ["Note", ""], ["Done", "Done"], ["Dropped", "Dropped"]])
+    const answered = thingOf(view, "Answered").card
+    assert.deepEqual([answered.choices, answered.words], [[{label: "Yes", picked: false}, {label: "No", picked: true}], "not yet"])
+    // The card shows what was answered: the choice picked marked, the words quoted.
+    assert.match(page(), /className=\{picked \? "chip picked" : "chip"\}>\s*\{picked && "✓ "\}/)
+    assert.match(page(), /\{card\.words && <q className="said">\{card\.words\}<\/q>\}/)
+    assert.match(page(), /\{card\.mark && <span className=\{card\.waits \? "mark waits" : "mark"\}>\{card\.mark\}<\/span>\}/)
+    assert.doesNotMatch(page() + read("src/model.ts"), /\bClear\b|(card|inner)\.key\b|card_key/)
+  })
+
+  test("a card that asks one is answered by one press on a choice, with the words the box holds; one that asks many keeps its picks for Send", async () => {
+    const {cyfr, calls, answers} = sdk()
+    const view = village(pictured(), NOW)
+    const one = thingOf(view, "Where should it run?").card
+    assert.equal(one.asks, "one")
+    assert.equal(await chooseCard(cyfr, one, BLANK, 1), null)
+    assert.equal(await chooseCard(cyfr, one, {picked: [0], words: " on Friday "}, 2), null)
+    answers.push({outcome: "refused", reason: "not_found", at: 0})
+    assert.equal(await chooseCard(cyfr, one, BLANK, 0), "This card is gone")
+    assert.deepEqual(calls.card, [
+      [{card: one.id, act: "answer", question: one.question, picked: [1]}],
+      [{card: one.id, act: "answer", question: one.question, picked: [2], words: "on Friday"}],
+      [{card: one.id, act: "answer", question: one.question, picked: [0]}]
+    ])
+    // The page: one press sends on a card that asks one, a press picks on any
+    // other; one answer is on its way at a time, said on the form.
+    assert.match(page(), /onClick=\{\(\) => \(one \? send\(chooseCard\(cyfr, card, draft, index\)\) : setDraft\(pick\(draft, card, index\)\)\)\}/)
+    assert.match(page(), /const one = card\.asks === "one";/)
+    assert.match(page(), /if \(answering\) return;/)
+    assert.match(page(), /\{answering \? "Sending…" : "Send"\}/)
+    // Send stands only where it is needed: once words are typed on a card
+    // that asks one of its choices, always on any other.
+    assert.match(page(), /\{\(!one \|\| card\.choices\.length === 0 \|\| draft\.words\.trim\(\) !== ""\) && \(\s*<div className="a">\s*<button type="button" className="btn primary" disabled=\{answering\} onClick=\{answer\}>/)
+  })
+
+  test("the heading's count of what waits opens the waiting question's card, the next press the next one's", () => {
+    const body = page().match(/const toWaiting = \(\) => \{([\s\S]*?)\n  \};/)[1]
+    assert.match(body, /const card = waiting\[nextWait\.current % waiting\.length\];/)
+    assert.match(body, /setOpened\(\{ thing: card \}\);/)
+    assert.match(page(), /<button type="button" className="go" onClick=\{toWaiting\}>/)
+  })
+
+  test("every colour is a role with a light and a dark value: the stylesheet opens with the family's roles, none is written outside that block, in the painting or on the page, and the scene is painted again when the scheme turns", () => {
+    const css = read("src/index.css")
+    const block = css.match(/^:root \{[\s\S]*?\n\}/)[0]
+    assert.ok(css.startsWith(":root {\n  /* Every colour is a role with a light and a dark value, `light-dark(light, dark)`."))
+    const family = ["base", "raised", "overlay", "accent", "accent-2", "t1", "t2", "t3", "line", "ok", "bad", "warn", "info", "on-accent", "on-warn", "shade", "sheen"]
+    assert.deepEqual([...block.matchAll(/^ {2}--([\w-]+):/gm)].map((m) => m[1]).slice(0, family.length), family)
+    assert.match(block, /color-scheme: light dark;/)
+    // Every role has two values.
+    const declared = [...block.matchAll(/^ {2}(--[\w-]+): (.*);$/gm)]
+    assert.ok(declared.length > 100)
+    for (const [, name, value] of declared) assert.match(value, /^light-dark\((#[0-9a-f]{6}|rgb\([\d. /]+\)), (#[0-9a-f]{6}|rgb\([\d. /]+\))\)$/, name)
+    // No colour outside the block: not in the rest of the stylesheet, the
+    // painting or the page.
+    const colour = /#[0-9a-fA-F]{3,8}\b|\brgba?\(|\bhsla?\(|\boklch\(|:\s*(white|black|red|green|blue|gray|grey|orange|yellow)\b/
+    for (const [name, body] of [["index.css", css.slice(block.length)], ["paint.ts", read("src/paint.ts")], ["Village.tsx", page()]]) {
+      assert.doesNotMatch(body.replace(/&#\w+;/g, ""), colour, name)
+    }
+    // The painting's roles are exactly the stylesheet's `--v-` roles.
+    const painted = [...read("src/paint.ts").match(/export const ROLES = \[([\s\S]*?)\] as const;/)[1].matchAll(/"([\w-]+)"/g)].map((m) => m[1])
+    assert.deepEqual(declared.map(([, name]) => name).filter((name) => name.startsWith("--v-")), painted.map((role) => `--v-${role}`))
+    for (const role of read("src/paint.ts").slice(read("src/paint.ts").indexOf("export type Pen")).matchAll(/"((?:[a-z]+-)*[a-z]+(?:-\d)?(?:-[a-z]+)?)"/g)) {
+      if (["at_work", "house", "site", "hall", "lamp", "board", "rubble", "hut", "sign", "open", "done", "2d"].includes(role[1])) continue
+      assert.ok(painted.includes(role[1]), `${role[1]} is a role`)
+    }
+    // Day and night differ where the scene does: the sky, the ground, the moon that is a sun.
+    for (const role of ["--v-sky-1", "--v-grass", "--v-moon", "--v-hill-far", "--v-road"]) {
+      const [, light, dark] = block.match(new RegExp(`${role}: light-dark\\((.*?), (.*?)\\);`))
+      assert.notEqual(light, dark, role)
+    }
+    // The page reads each role as it stands and paints again when the scheme turns.
+    assert.match(page(), /probe\.style\.color = `var\(--v-\$\{role\}\)`;\s*ink\[role\] = getComputedStyle\(probe\)\.color;/)
+    assert.match(page(), /window\.matchMedia\("\(prefers-color-scheme: light\)"\);\s*scheme\.addEventListener\("change", again\);/)
+    assert.match(page(), /root\.observe\(document\.documentElement, \{ attributes: true, attributeFilter: \["style", "class"\] \}\);/)
+    assert.match(page(), /pen\.fillStyle = ink\[role\];/)
+  })
+
+  test("nothing is smaller than 12px, a label's measure is its font's, and a press is 32px tall, 40px on a phone", () => {
+    const css = read("src/index.css")
+    const sizes = [...css.matchAll(/font(?:-size)?: [^;]*?(\d+(?:\.\d+)?)px/g)].map((m) => Number(m[1]))
+    assert.ok(sizes.length > 10)
+    assert.deepEqual(sizes.filter((size) => size < 12), [])
+    assert.match(css, /:root \{[^}]*font-size: 14px;/)
+    assert.match(css, /\.hud h1 \{[^}]*font-size: 22px;/)
+    assert.match(css, /\.lab \{[^}]*height: 20px;[^}]*padding: 4px 6px;[^}]*font: 600 12px\/1 ui-monospace/)
+    assert.deepEqual(model.LABEL, {column: 7.6, sides: 14, height: 20, square: 12})
+    assert.match(css, /\.btn \{[^}]*min-height: 32px;[^}]*font-size: 13px;/)
+    assert.match(css, /@media \(max-width: 600px\) \{\s*\.btn,\s*\.pop input \{\s*min-height: 40px;/)
   })
 })
 
@@ -443,17 +622,25 @@ describe("a shared thread", () => {
     const items = workspace.picture.map((it) => (it.kind === "thread" ? {...it, id: SHARED.id, title: SHARED.title, at_work: []} : it))
     const view = village(pictured(items, SHARED), NOW)
     assert.equal(view.title, SHARED.title)
-    assert.deepEqual(keyed(view), keyed(village(pictured(), NOW)))
+    assert.deepEqual(drawn(view), drawn(village(pictured(), NOW)))
     assert.equal(village(bound(EMPTY, SHARED), NOW).title, SHARED.title)
   })
 
   test("an empty board there says to ask Aqua for a card, as no card is added by hand and no Aqua writes one unasked", () => {
-    assert.match(page(), /\{empty && <p className="note">\{emptyWords\(state\.thread\)\}<\/p>\}/)
+    assert.match(page(), /\{empty && \(\s*<div className="none">\s*<p>\{emptyWords\(state\.thread\)\}<\/p>\s*\{asksAqua\(state\.thread\) && \(/)
     assert.doesNotMatch(page(), /Aqua writes them here as you talk/)
     assert.equal(model.emptyWords(bound(EMPTY, SHARED).thread), "No cards yet. Ask your Aqua to add one.")
-    // A thread of the person's own keeps its words.
-    assert.equal(model.emptyWords({kind: "workspace", id: "t", title: "T"}), "No cards yet. Aqua writes them here as you talk.")
-    assert.equal(model.emptyWords({kind: "daily", id: "daily", title: ""}), "No cards yet. Aqua writes them here as you talk.")
+    assert.equal(model.asksAqua(bound(EMPTY, SHARED).thread), false)
+    // A thread of the person's own says one calm line and offers Aqua,
+    // whose panel the press opens.
+    for (const thread of [{kind: "workspace", id: "t", title: "T"}, {kind: "daily", id: "daily", title: ""}]) {
+      assert.equal(model.emptyWords(thread), "Nothing here yet. Ask Aqua for something and its cards show here.")
+      assert.equal(model.asksAqua(thread), true)
+    }
+    const {cyfr, calls} = sdk()
+    model.askAqua(cyfr)
+    assert.deepEqual(calls.settings, [["aqua", null]])
+    assert.match(page(), /onClick=\{\(\) => askAqua\(cyfr\)\}>\s*Ask Aqua/)
   })
 })
 
@@ -612,10 +799,10 @@ describe("a card's links", () => {
 })
 
 describe("the manifest", () => {
-  test("is the village at 1.3.0, reading the thread's cards alone, with an answer, a dismissal and a change of a card's words its only acts", () => {
+  test("is the village at 1.4.0, reading the thread's cards alone, with an answer, a dismissal and a change of a card's words its only acts", () => {
     const m = manifest()
     assert.equal(m.name, "village")
-    assert.equal(m.version, "1.3.0")
+    assert.equal(m.version, "1.4.0")
     assert.equal(m.type, undefined)
     const block = m.tincture
     assert.deepEqual(Object.keys(block).sort(), ["build", "canvas", "entry", "icon", "tagline"])
@@ -631,14 +818,16 @@ describe("the manifest", () => {
       assert.equal(block.canvas[key], undefined, key)
     }
     const sdkType = read("src/model.ts").match(/export interface Sdk \{([\s\S]*?)\n\}/)[1]
-    assert.deepEqual([...sdkType.matchAll(/^ {2}(?:readonly )?(\w+)[(:]/gm)].map((m) => m[1]), ["on", "stream", "thread", "card", "links", "openLink", "ready"])
+    assert.deepEqual([...sdkType.matchAll(/^ {2}(?:readonly )?(\w+)[(:]/gm)].map((m) => m[1]), ["on", "stream", "thread", "card", "links", "openLink", "settings", "ready"])
     assert.match(read("src/cyfr.d.ts"), /declare const cyfr: import\("\.\/model"\)\.Sdk;/)
     // The page calls the SDK at its start and in a press's handler; while it
     // draws, it reads a card's text's links alone.
     const calls = [...page().matchAll(/(\w+)\(cyfr\b/g)].map((m) => m[1])
-    assert.deepEqual([...new Set(calls)].sort(), ["answerCard", "dismissCard", "openLink", "saveEdit", "start"])
+    assert.deepEqual([...new Set(calls)].sort(), ["answerCard", "askAqua", "chooseCard", "dismissCard", "openLink", "saveEdit", "start"])
     assert.deepEqual([...new Set([...page().matchAll(/\bcyfr\.(\w+)\(/g)].map((m) => m[1]))], ["links"])
-    assert.doesNotMatch(read("src/model.ts") + read("src/paint.ts") + page(), /\b(request|grant|press|settings)\(/)
+    assert.doesNotMatch(read("src/model.ts") + read("src/paint.ts") + page(), /\b(request|grant|press)\(/)
+    // Its one use of CYFR's own pages is Aqua's panel, from an empty village.
+    assert.deepEqual([...(read("src/model.ts") + page()).matchAll(/\bsettings\(([^)]*)\)/g)].map((m) => m[1]), ["page: string, ref?: string | null", '"aqua"'])
   })
 })
 
@@ -703,7 +892,7 @@ describe("a press no answer came to", () => {
   test("says it is not known whether the change was saved, and to check the card before trying again", async () => {
     const {cyfr, answers} = sdk()
     answers.push({outcome: "refused", reason: "uncertain"})
-    assert.equal(await dismissCard(cyfr, thingOf(village(pictured(), NOW), "C2").card), "No answer came, so it is not known whether your change was saved: check the card before trying again")
+    assert.equal(await dismissCard(cyfr, thingOf(village(pictured(), NOW), "Write the pages").card), "No answer came, so it is not known whether your change was saved: check the card before trying again")
   })
 })
 
