@@ -120,6 +120,7 @@ defmodule Arca.DecisionLog do
   @budget_ms 500
   @default_limit 50
   @max_limit 500
+  @max_search 100
 
   # How many writers an opening runs at once.
   @max_writers 16
@@ -693,7 +694,16 @@ defmodule Arca.DecisionLog do
   @doc """
   The actor's tenant's decisions, newest first. Options: `:limit`
   (default #{@default_limit}, at most #{@max_limit}), `:request_id`,
-  `:admission`, `:refusal_class`, `:tool`, `:user_id` and `:since`.
+  `:admission`, `:refusal_class`, `:tool`, `:user_id` and `:since`;
+  `:completion`, how the admitted work ended; `:before`, `{inserted_at,
+  call_id}` of a row, for the rows older than it in this order (the next
+  page of a list read newest first); `:search`, a text the row's operation
+  (`tool.action`), refusal class, completion class or refusal sentence holds,
+  case ignored, at most #{@max_search} characters of it read; and
+  `:hide`, `%{prefixes: [String.t()], operations: [String.t()]}`, which
+  leaves out every call admitted on the external plane, and not ended
+  failed, whose tool begins with one of `prefixes` or whose `tool.action`
+  is one of `operations`.
   """
   @spec list(Prima.Actor.t(), keyword()) ::
           {:ok, [Decision.t()]} | {:error, :no_athanor | :database_error | :instance_closed}
@@ -715,6 +725,42 @@ defmodule Arca.DecisionLog do
   end
 
   def list(%Prima.Actor{}, opts) when is_list(opts), do: {:error, :no_athanor}
+
+  @doc """
+  How many of the actor's tenant's decisions `list/2`'s filters `opts`
+  hold, all of them and not only a page: `total`, the `refused` among
+  them and the admitted ones whose work `failed`.
+  """
+  @spec stats(Prima.Actor.t(), keyword()) ::
+          {:ok,
+           %{total: non_neg_integer(), refused: non_neg_integer(), failed: non_neg_integer()}}
+          | {:error, :no_athanor | :database_error | :instance_closed}
+  def stats(actor, opts \\ [])
+
+  def stats(%Prima.Actor{athanor_id: id} = actor, opts)
+      when is_binary(id) and id != "" and is_list(opts) do
+    Arca.Repo.Errors.on_file(actor, "DecisionLog.stats", fn ->
+      [total, refused, failed] =
+        Row
+        |> Arca.QueryHelpers.where_tenant(actor)
+        |> filtered(opts)
+        |> select([r], [
+          count(r.call_id),
+          sum(fragment("CASE WHEN ? = 'refused' THEN 1 ELSE 0 END", r.admission)),
+          sum(fragment("CASE WHEN ? = 'failed' THEN 1 ELSE 0 END", r.completion))
+        ])
+        |> Arca.Repo.one()
+
+      {:ok, %{total: total || 0, refused: to_int(refused), failed: to_int(failed)}}
+    end)
+  end
+
+  def stats(%Prima.Actor{}, opts) when is_list(opts), do: {:error, :no_athanor}
+
+  # A sum over no rows is null, and PostgreSQL's is a decimal.
+  defp to_int(nil), do: 0
+  defp to_int(%Decimal{} = d), do: Decimal.to_integer(d)
+  defp to_int(n) when is_integer(n), do: n
 
   @doc """
   Every decision of the actor's tenant made under the ingress request
@@ -802,13 +848,79 @@ defmodule Arca.DecisionLog do
     Enum.reduce(opts, query, fn
       {:request_id, v}, q when is_binary(v) -> where(q, [r], r.request_id == ^v)
       {:admission, v}, q when is_atom(v) -> where(q, [r], r.admission == ^name(v))
+      {:completion, v}, q when is_atom(v) -> where(q, [r], r.completion == ^name(v))
       {:refusal_class, v}, q when is_atom(v) -> where(q, [r], r.refusal_class == ^name(v))
       {:tool, v}, q when is_binary(v) -> where(q, [r], r.tool == ^v)
       {:user_id, v}, q when is_binary(v) -> where(q, [r], r.user_id == ^v)
       {:since, %DateTime{} = v}, q -> where(q, [r], r.inserted_at >= ^v)
+      {:before, {%DateTime{} = at, id}}, q when is_binary(id) -> older(q, at, id)
+      {:search, v}, q when is_binary(v) -> searched(q, v)
+      {:hide, %{} = v}, q -> hidden(q, v)
       _other, q -> q
     end)
   end
+
+  # The rows after `{at, id}` in the list's order, newest first.
+  defp older(q, at, id),
+    do: where(q, [r], r.inserted_at < ^at or (r.inserted_at == ^at and r.call_id < ^id))
+
+  # A text the row's words hold, case ignored: its wildcards are matched
+  # as themselves.
+  defp searched(q, text) do
+    case text |> String.trim() |> String.slice(0, @max_search) do
+      "" ->
+        q
+
+      text ->
+        pattern = "%" <> escape_like(String.downcase(text)) <> "%"
+
+        where(
+          q,
+          [r],
+          fragment(
+            "lower(? || '.' || coalesce(?, '')) LIKE ? ESCAPE '\\'",
+            r.tool,
+            r.action,
+            ^pattern
+          ) or
+            fragment("lower(?) LIKE ? ESCAPE '\\'", r.refusal_class, ^pattern) or
+            fragment("lower(?) LIKE ? ESCAPE '\\'", r.completion_class, ^pattern) or
+            fragment("lower(?) LIKE ? ESCAPE '\\'", r.reason, ^pattern)
+        )
+    end
+  end
+
+  defp escape_like(text),
+    do: String.replace(text, ["\\", "%", "_"], fn char -> "\\" <> char end)
+
+  # Calls admitted on the external plane of the tools and operations
+  # `hide` names are left out; a refusal, a call that failed and a call a
+  # run made stay.
+  defp hidden(q, %{prefixes: prefixes, operations: operations})
+       when is_list(prefixes) and is_list(operations) do
+    named =
+      Enum.reduce(prefixes, dynamic(false), fn prefix, acc ->
+        pattern = escape_like(prefix) <> "%"
+        dynamic([r], ^acc or fragment("? LIKE ? ESCAPE '\\'", r.tool, ^pattern))
+      end)
+
+    named =
+      dynamic(
+        [r],
+        ^named or fragment("(? || '.' || coalesce(?, ''))", r.tool, r.action) in ^operations
+      )
+
+    kept =
+      dynamic(
+        [r],
+        not (r.admission == "admitted" and r.plane == "external" and
+               (is_nil(r.completion) or r.completion != "failed") and ^named)
+      )
+
+    where(q, ^kept)
+  end
+
+  defp hidden(q, _hide), do: q
 
   defp limit(opts) do
     case Keyword.get(opts, :limit, @default_limit) do

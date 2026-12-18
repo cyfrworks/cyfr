@@ -229,6 +229,39 @@ defmodule Sanctum.Decisions do
     do: Arca.DecisionLog.list(Context.actor(ctx), opts)
 
   @doc """
+  How many of the caller's athanor's decisions `list/2`'s options hold:
+  `total`, `refused` and `failed` (`Arca.DecisionLog.stats/2`). A context
+  with no athanor is `{:error, :no_athanor}`.
+  """
+  @spec stats(Context.t(), keyword()) ::
+          {:ok,
+           %{total: non_neg_integer(), refused: non_neg_integer(), failed: non_neg_integer()}}
+          | {:error, :no_athanor | :database_error}
+  def stats(%Context{} = ctx, opts) when is_list(opts),
+    do: Arca.DecisionLog.stats(Context.actor(ctx), opts)
+
+  @doc """
+  The calls CYFR's own screens make to keep themselves current, which a
+  list leaves out unless asked (`list/2`'s `:hide`): a stream opened
+  (`stream:<name>`), a read, an operation declared `kind: :read`, and a
+  canvas the shell opens by itself (`tincture.canvas`), each admitted on
+  the external plane and not ended failed. A call a run makes is on the
+  chain's plane, a refusal is no admission and a failure is no keeping
+  current, so each of them stays. The row holds no fact of who
+  pressed: a read a person asked for themselves, such as a page of theirs
+  opened, is left out too, and a write a screen makes by itself is not.
+  """
+  @spec background() :: %{prefixes: [String.t()], operations: [String.t()]}
+  def background do
+    reads =
+      for %{name: tool, operations: operations} <- Sanctum.Catalog.list_tools(),
+          %{kind: :read, action: action} <- operations,
+          do: tool <> "." <> action
+
+    %{prefixes: ["stream:"], operations: Enum.sort(["tincture.canvas" | reads])}
+  end
+
+  @doc """
   Every decision of the caller's athanor made under the ingress request
   `request_id` (a chain's calls), oldest first, read under the context's
   actor (`Arca.DecisionLog.correlate/2`). A context with no athanor is

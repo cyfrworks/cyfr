@@ -1535,6 +1535,44 @@ defmodule PrismWeb.ShellCanvasTest do
     end
   end
 
+  describe "a row of what was opened" do
+    # What cuts a canvas off leaves a trace: each frame the shell opens is
+    # a row of the person's Activities, the canvas's and a tincture's.
+    test "the canvas and a tincture opened from it each leave a row naming the tincture",
+         %{conn: conn, ctx: ctx, user: user, athanor: athanor} do
+      tincture!(ctx, "app-dash")
+      two_canvases!(ctx, user, athanor)
+      view = shell!(conn)
+      canvas_id = canvas(view).id
+      open!(view, "t:local.app-dash")
+      app_id = app_frame(view, "app-dash").id
+
+      opened =
+        Arca.Repo.all(
+          from(d in Arca.Schemas.DecisionLog,
+            where: d.athanor_id == ^athanor.id and d.tool == "tincture",
+            order_by: [asc: d.inserted_at]
+          )
+        )
+
+      assert [canvas_row] = Enum.filter(opened, &(&1.action == "canvas"))
+      assert [app_row] = Enum.filter(opened, &(&1.action == "open"))
+
+      for row <- [canvas_row, app_row] do
+        assert %{admission: "admitted", completion: "succeeded", user_id: user_id} = row
+        assert user_id == user.user_id
+      end
+
+      inputs =
+        for row <- [canvas_row, app_row],
+            do: Arca.Repo.get(Arca.Schemas.CallLog, row.call_id).input
+
+      assert Enum.at(inputs, 0) =~ canvas_id
+      assert Enum.at(inputs, 1) =~ "t:local.app-dash"
+      assert Enum.at(inputs, 1) =~ app_id
+    end
+  end
+
   describe "switching" do
     test "back to a held canvas whose newer version was written meanwhile validates that version",
          %{conn: conn, ctx: ctx, user: user, athanor: athanor} do

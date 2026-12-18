@@ -740,6 +740,21 @@ defmodule Opus do
     end
   end
 
+  @doc """
+  Which of the admitted calls `call_ids` started a run that answered its
+  reagent's `result` error case (`Arca.Execution.answered_err/2`), read as
+  `count_by_request/2` reads.
+  """
+  @spec answered_err(Context.t(), [String.t()]) :: {:ok, MapSet.t(String.t())} | {:error, term()}
+  def answered_err(%Context{} = ctx, call_ids) when is_list(call_ids) do
+    with {:ok, actor} <- reader(ctx) do
+      case Arca.Execution.answered_err(actor, call_ids) do
+        %MapSet{} = ids -> {:ok, ids}
+        {:error, _} = refusal -> refusal
+      end
+    end
+  end
+
   # The actor a surface's execution read runs under: a context holding
   # `:storage_read` on the external plane, in a resolved athanor. Its scope
   # travels on the actor, so a `:platform` one reads across athanors.

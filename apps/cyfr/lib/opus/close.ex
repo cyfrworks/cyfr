@@ -90,7 +90,9 @@ defmodule Opus.Close do
   form, masked with `secrets`.
 
   The run completes with that result, whatever case it holds: an `err`
-  the reagent returns is its result, never read for a failure. Only a
+  the reagent returns is its result, never read for a failure, and its
+  row keeps that it answered its error case (`Opus.Record.answered/1`),
+  which the pages a person reads say first. Only a
   bound of CYFR's fails it: an output that exceeds the node's
   `max_response_size` or cannot be encoded closes the run failed. Answers the result — `%{status: :completed, output: masked,
   metadata: map, read_threads: [String.t()]}`, `read_threads` the run's

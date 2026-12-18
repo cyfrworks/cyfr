@@ -406,6 +406,96 @@ defmodule Arca.DecisionLogTest do
       assert {:ok, [^only]} = DecisionLog.list(actor, refusal_class: :forbidden)
     end
 
+    test "page past the newest rows by the last one read, ties in call id order", %{actor: actor} do
+      at = ~U[2026-09-03 00:00:00.000000Z]
+
+      rows =
+        for i <- 1..5 do
+          row =
+            admitted(call_id: "call_page_#{i}", inserted_at: DateTime.add(at, div(i, 2), :second))
+
+          :ok = DecisionLog.append(actor, row)
+          row
+        end
+
+      newest_first =
+        rows |> Enum.sort_by(&{&1.inserted_at, &1.call_id}, :desc) |> Enum.map(& &1.call_id)
+
+      assert {:ok, first} = DecisionLog.list(actor, limit: 2)
+      last = List.last(first)
+
+      assert {:ok, second} =
+               DecisionLog.list(actor, limit: 2, before: {last.inserted_at, last.call_id})
+
+      last = List.last(second)
+
+      assert {:ok, third} =
+               DecisionLog.list(actor, limit: 2, before: {last.inserted_at, last.call_id})
+
+      assert Enum.map(first ++ second ++ third, & &1.call_id) == newest_first
+
+      # A filter holds across pages.
+      assert {:ok, []} =
+               DecisionLog.list(actor,
+                 admission: :refused,
+                 before: {last.inserted_at, last.call_id}
+               )
+    end
+
+    test "search a row's operation and refusal, case ignored, its wildcards as themselves", %{
+      actor: actor,
+      other: other
+    } do
+      vault = admitted(tool: "vault", action: "list")
+      refused = refused(tool: "storage", action: "put", reason: "Disk 100% full")
+      plain = admitted(tool: "storage", action: "get")
+      theirs = admitted(tool: "vault", action: "list")
+      for row <- [vault, refused, plain], do: :ok = DecisionLog.append(actor, row)
+      :ok = DecisionLog.append(other, theirs)
+
+      found = fn text ->
+        {:ok, rows} = DecisionLog.list(actor, search: text)
+        rows |> Enum.map(& &1.call_id) |> Enum.sort()
+      end
+
+      assert found.("VAULT") == [vault.call_id]
+      assert found.("forbid") == [refused.call_id]
+      assert found.("100%") == [refused.call_id]
+      assert found.("_") == []
+      assert found.("  ") == Enum.sort([vault.call_id, refused.call_id, plain.call_id])
+    end
+
+    test "leave out the calls `hide` names, admitted on the external plane, unless they failed",
+         %{actor: actor} do
+      stream = admitted(tool: "stream:cards.changes", action: nil)
+      read = admitted(tool: "schedule", action: "list")
+      chain = admitted(tool: "schedule", action: "list", plane: :in_chain)
+      refusal = refused(tool: "schedule", action: "list")
+      failed = admitted(tool: "schedule", action: "list")
+      write = admitted(tool: "schedule", action: "create")
+
+      for row <- [stream, read, chain, refusal, failed, write],
+          do: :ok = DecisionLog.append(actor, row)
+
+      :ok =
+        DecisionLog.finish(actor, failed.call_id, %{
+          completion: :failed,
+          completion_class: :unavailable,
+          completed_at: DateTime.utc_now(),
+          duration_ms: 1
+        })
+
+      hide = %{prefixes: ["stream:"], operations: ["schedule.list"]}
+      assert {:ok, rows} = DecisionLog.list(actor, hide: hide)
+
+      assert rows |> Enum.map(& &1.call_id) |> Enum.sort() ==
+               Enum.sort([chain.call_id, refusal.call_id, failed.call_id, write.call_id])
+
+      # The counts are the list's, every row and not a page.
+      assert {:ok, %{total: 4, refused: 1, failed: 1}} = DecisionLog.stats(actor, hide: hide)
+      assert {:ok, %{total: 6}} = DecisionLog.stats(actor)
+    end
+
     test "refuse an actor with no tenant before any query" do
       actor = %Prima.Actor{instance: Arca.Test.Actor.instance(), athanor_id: nil}
       assert {:error, :no_athanor} = DecisionLog.get(actor, "call_x")
