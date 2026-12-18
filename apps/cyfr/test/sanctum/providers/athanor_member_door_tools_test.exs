@@ -165,9 +165,12 @@ defmodule Sanctum.Providers.AthanorMemberDoorToolsTest do
     {carol, identifier, deny_id}
   end
 
+  # Each person it did not restore by the name people are shown by, never
+  # their id.
   defp not_restored(done, user_id),
     do:
-      "#{done}, but 1 of 1 denied people were not restored and stay denied — #{user_id}: " <>
+      "#{done}, but 1 of 1 denied people were not restored and stay denied — " <>
+        "#{Sanctum.Tenancy.Users.public_name(instance(), user_id)}: " <>
         "This server holds as many athanors as it may — ask its operator"
 
   test "door.remove of a deny answers a restore the athanor cap refuses, in its class, and the person stays denied",
@@ -789,7 +792,10 @@ defmodule Sanctum.Providers.AthanorMemberDoorToolsTest do
       assert live_sessions(alice) == 1
       assert {:error, %Prima.Refusal{message: message}} = result
       assert message =~ "Sign-in is denied"
-      assert message =~ "1 of 1 known people were not ejected — #{alice}"
+      # Named as people are shown, never by their id.
+      shown = Sanctum.Tenancy.Users.public_name(instance(), alice)
+      assert message =~ "1 of 1 known people were not ejected — #{shown}: "
+      refute message =~ alice
     end
 
     test "door.list refuses when the people cannot be read, never an empty list",

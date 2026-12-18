@@ -806,7 +806,7 @@ defmodule Sanctum.InvitationsTest do
 
       {:ok, _} = Users.deny(instance(), zed)
 
-      sentence = "@#{zed.namespace} is blocked here: unblock them first, then invite them"
+      sentence = "@#{zed.namespace} is blocked here. Unblock them first, then invite them."
 
       assert {:error, {:invalid_argument, ^sentence}} =
                Invitations.create(ctx(admin), nil, "@" <> zed.namespace)
@@ -823,6 +823,26 @@ defmodule Sanctum.InvitationsTest do
         Sanctum.Door.Store.deny(instance(), "identifier", identifier, admin.id, label: name)
 
       assert {:error, {:invalid_argument, "@" <> _}} = Invitations.create(ctx(admin), nil, name)
+      assert Arca.Repo.aggregate(Invitation, :count) == 0
+    end
+
+    test "is not made where the blocks could not be read" do
+      ctx = ctx(admin!())
+      Arca.Repo.query!("ALTER TABLE server_allowlist RENAME TO server_allowlist_unavailable")
+
+      answer =
+        try do
+          ExUnit.CaptureLog.capture_log(fn ->
+            send(self(), {:answer, Invitations.create(ctx, nil, "kim")})
+          end)
+
+          receive do: ({:answer, answer} -> answer)
+        after
+          Arca.Repo.query!("ALTER TABLE server_allowlist_unavailable RENAME TO server_allowlist")
+        end
+
+      assert {:error, %{class: :unavailable, message: message}} = answer
+      assert message =~ "could not check whether @kim is blocked"
       assert Arca.Repo.aggregate(Invitation, :count) == 0
     end
   end

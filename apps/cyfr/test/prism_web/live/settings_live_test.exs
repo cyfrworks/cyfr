@@ -1330,6 +1330,68 @@ defmodule PrismWeb.SettingsLiveTest do
       refute error_text(view) =~ deny.id
     end
 
+    # Two changes in a row: never an entry's id, never a raw not-found.
+    test "an Unblock answered first by an unblock and a new block says so without an id",
+         %{conn: conn} do
+      instance = Arca.Test.SuiteBoot.instance()
+      {ops, view} = administrator!(conn)
+      {zed, _row, name} = someone_here!(instance)
+      rook = Sanctum.TestContext.session!(ops.user_id) |> Map.put(:platform_admin, true)
+
+      {:ok, deny} =
+        Sanctum.Providers.Door.handle(rook, %{"action" => "deny", "value" => zed.user_id})
+
+      send(view.pid, :load)
+      render(view)
+      blocked = ~s([data-test="blocked-row"][data-id="#{deny.id}"])
+      view |> element(blocked <> ~s( [data-test="blocked-menu"])) |> render_click()
+      view |> element(blocked <> ~s( [data-test="unblock"])) |> render_click()
+
+      {:ok, _} =
+        Sanctum.Providers.Door.handle(rook, %{
+          "action" => "remove",
+          "id" => deny.id,
+          "effect" => "deny"
+        })
+
+      {:ok, again} =
+        Sanctum.Providers.Door.handle(rook, %{"action" => "deny", "value" => zed.user_id})
+
+      refute again.id == deny.id
+      answer_ask(view)
+
+      assert error_text(view) ==
+               "#{name} was blocked again meanwhile, so they were not unblocked."
+
+      assert {:error, :denied} = Sanctum.Door.admit_person(instance, %{id: zed.user_id})
+    end
+
+    test "a Remove answered first by a removal and a return says a change, never an id",
+         %{conn: conn} do
+      instance = Arca.Test.SuiteBoot.instance()
+      {_ops, view} = administrator!(conn)
+      {zed, _row, name} = someone_here!(instance)
+      send(view.pid, :load)
+      render(view)
+      ask_remove(view, zed)
+
+      {:ok, own} = Sanctum.Tenancy.Users.identifier(instance, zed.user_id)
+      {:ok, entries} = Sanctum.Door.Store.list(instance)
+      allow = Enum.find(entries, &(&1.value == own and &1.effect == "allow"))
+      {:ok, _} = Sanctum.Door.Store.remove(instance, allow.id, "allow")
+      Sanctum.Test.People.admit!(zed.user_id)
+      answer_ask(view)
+
+      text = error_text(view)
+
+      assert text ==
+               "#{name} changed meanwhile, so #{name} was not removed. The page shows them as " <>
+                 "they are now."
+
+      refute text =~ allow.id
+      assert {:ok, :allowed} = Sanctum.Door.admit_person(instance, %{id: zed.user_id})
+    end
+
     test "a Cancel of a place cancelled first, and a Block of someone made an administrator " <>
            "first, say so",
          %{conn: conn} do

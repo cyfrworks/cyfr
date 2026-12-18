@@ -605,8 +605,12 @@ defmodule Sanctum.Providers.Door do
              message: marked(action, shown)
            }}
 
-        {:error, :not_active} ->
+        {:error, reason} when reason in [:not_active, {:door, :denied}] ->
           {:error, {:conflict, "#{shown} is blocked, so they were not made an administrator"}}
+
+        {:error, :not_in} ->
+          {:error,
+           {:conflict, "#{shown} is not in this CYFR now, so they were not made an administrator"}}
 
         {:error, reason} ->
           refusal(action, value, reason)
@@ -722,8 +726,10 @@ defmodule Sanctum.Providers.Door do
     do: "#{shown} is no longer an administrator here and keeps their account."
 
   # The mark is given only to someone in this CYFR: one removed or blocked
-  # since the question is refused in words, before it is asked again,
-  # since the mark would let them back.
+  # since the question is refused in words before the confirmation is
+  # asked, since the mark would let them back. The marking itself checks
+  # again where it writes their allow (`Users.mark_platform_admin/3`), so a
+  # removal that commits after this read is never undone.
   defp still_in(instance, user, "mark_admin", shown) do
     case Door.admit_person(instance, user) do
       {:ok, :allowed} ->
@@ -794,7 +800,10 @@ defmodule Sanctum.Providers.Door do
 
   defp partial([{_user, first} | _] = failed, people, done, left, _result) do
     reasons =
-      Enum.map_join(failed, "; ", fn {user, refusal} -> "#{user.id}: #{refusal.message}" end)
+      Enum.map_join(failed, "; ", fn {user, refusal} ->
+        # Each by the name people are shown by, never their id.
+        "#{Users.public_name(nil, user)}: #{refusal.message}"
+      end)
 
     {:error,
      %{
@@ -985,6 +994,20 @@ defmodule Sanctum.Providers.Door do
 
   defp refusal("remove", _id, :switch),
     do: invalid("That is the switch: turn it off with door.switch, which keeps everyone here")
+
+  # What the removal was asked about, which the store did not answer for:
+  # nothing is removed, and the sentence says CYFR could not check.
+  defp refusal("remove", _id, {:unread, _what}) do
+    refusal = Sanctum.Refusals.classify({:unavailable, "What this entry names"})
+
+    {:error,
+     %{
+       refusal
+       | message:
+           "CYFR could not check whether that changed since you were asked, so nothing was " <>
+             "removed. Try again in a moment"
+     }}
+  end
 
   # What changed since the removal was asked about, said as it is now.
   defp refusal("remove", _id, {:changed, :here, true}),

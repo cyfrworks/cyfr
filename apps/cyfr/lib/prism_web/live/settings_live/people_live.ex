@@ -608,6 +608,13 @@ defmodule PrismWeb.SettingsLive.PeopleLive do
       {:asked, socket} ->
         {:noreply, socket}
 
+      # A person gone meanwhile is said so, never as a record not found.
+      {:error, {:not_found, _what, _id}, socket} ->
+        {:noreply,
+         socket
+         |> load_door()
+         |> put_flash(:error, "The administrators did not change: that person is no longer here.")}
+
       {:error, reason, socket} ->
         {:noreply,
          put_flash(socket, :error, "The administrators did not change: #{error_message(reason)}")}
@@ -685,17 +692,23 @@ defmodule PrismWeb.SettingsLive.PeopleLive do
       act == "cancel" and not Enum.any?(socket.assigns.waiting, &(&1.id == id)) ->
         "#{name}'s place was cancelled meanwhile."
 
-      act == "remove" and admin?(socket, id) ->
+      act == "remove" and admin?(socket, name) ->
         "#{name} is an administrator now, so they were not removed."
 
-      act == "remove" and not here?(socket, id) ->
+      act == "remove" and not here_by_name?(socket, name) ->
         "#{name} was removed meanwhile."
 
       act == "unblock" and not blocked?(socket, name) ->
         "#{name} is not blocked any more: someone unblocked them meanwhile."
 
+      act == "unblock" ->
+        "#{name} was blocked again meanwhile, so they were not unblocked."
+
+      # Two changes in a row, or one this page does not tell apart: said
+      # as a change, never by the entry the question was about.
       true ->
-        error_message(reason)
+        "#{name} changed meanwhile, so #{undone(act, name)}. The page shows them as they " <>
+          "are now."
     end
   end
 
@@ -722,12 +735,15 @@ defmodule PrismWeb.SettingsLive.PeopleLive do
   end
 
   defp undone("cancel", name), do: "#{name}'s place was not cancelled"
+  defp undone("unblock", name), do: "#{name} was not unblocked"
   defp undone(_remove, name), do: "#{name} was not removed"
 
   defp blocked?(socket, name), do: Enum.any?(socket.assigns.blocked, &(entry_name(&1) == name))
 
-  defp admin?(socket, id),
-    do: Enum.any?(socket.assigns.people, &(&1[:allow] == id and &1[:admin]))
+  defp admin?(socket, name),
+    do: Enum.any?(socket.assigns.people, &(shown(&1) == name and &1[:admin]))
+
+  defp here_by_name?(socket, name), do: Enum.any?(socket.assigns.people, &(shown(&1) == name))
 
   # Whether the person the allow `id` lets in is among the people here.
   defp here?(socket, id), do: Enum.any?(socket.assigns.people, &(&1[:allow] == id))
