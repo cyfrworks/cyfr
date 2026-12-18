@@ -36,6 +36,7 @@ defmodule Sanctum.Providers.ConfirmationTest do
   # The entry `pending` answers, as every client of the person reads it,
   # the box's own screen among them (`apps/codex/internal/shell`).
   @pending_vectors Path.expand("../../../../../tests/fixtures/confirmation_pending.json", __DIR__)
+  @words_vectors Path.expand("../../../../../tests/fixtures/confirm_words.json", __DIR__)
 
   setup tags do
     Cyfr.Test.Sandbox.setup!(tags)
@@ -409,22 +410,25 @@ defmodule Sanctum.Providers.ConfirmationTest do
       refute again == id
     end
 
-    # The record and its title go to account pages that say they read
-    # them (`Sanctum.AccountPages`), and to no other: pages that say
-    # nothing are sent what every version reads, and a passkey's answer to
-    # either confirms the record.
-    test "a passkey's request carries the record and its title to pages that read them, and only there",
+    # A passkey's request carries the stored record and its title, as the
+    # vector's request that names its change carries them
+    # (`tests/fixtures/confirm_words.json`), and a passkey's answer to it
+    # confirms the record.
+    test "a passkey's request carries the record it signs and its title, as the vector's does",
          %{session_ctx: session_ctx, user: user} do
-      plain = asked!(session_ctx)
-      %{request: request, url: url} = requested!(session_ctx, plain)
-      assert {request.record, request.title} == {nil, nil}
-      refute Prima.SignIn.fragment(request) =~ "record"
-      assert url =~ "/account/sign#"
-
-      Prima.Test.Env.put_app_env(:sanctum, :account_pages_confirm, ["record", "title"])
+      %{"cases" => cases} = @words_vectors |> File.read!() |> Jason.decode!()
+      named = Enum.find(cases, &(&1["says"] && &1["request"]["title"]))
 
       carried = asked!(session_ctx, "carried-key")
-      %{request: request} = requested!(session_ctx, carried)
+      %{request: request, url: url} = requested!(session_ctx, carried)
+      assert url =~ "/account/sign#"
+
+      assert request |> Prima.SignIn.encode() |> Map.keys() |> Enum.sort() ==
+               named["request"] |> Map.keys() |> Enum.sort()
+
+      assert request.record |> Map.keys() |> Enum.sort() ==
+               named["request"]["record"] |> Map.keys() |> Enum.sort()
+
       row = row!(session_ctx, carried)
       assert request.subject == row.digest
       assert request.title == "Add the credential"

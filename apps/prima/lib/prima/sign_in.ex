@@ -15,9 +15,9 @@ defmodule Prima.SignIn do
 
     * `sign_in` — nothing more.
     * `confirm` — `subject`, the pending confirmation's digest
-      (`Prima.Confirmation.digest/1`); and, to account pages that read
-      them (`Sanctum.AccountPages`), `record`, that confirmation's whole
-      record (`Prima.Confirmation`), whose digest must be `subject`, and
+      (`Prima.Confirmation.digest/1`); and, both optional, `record`, that
+      confirmation's whole record (`Prima.Confirmation`), whose digest
+      must be `subject`, and
       `title`, the words its operation declares for it ("Add the
       program"), from which the page names the change once it found the
       record is the one it signs (`tests/fixtures/confirm_words.json`).

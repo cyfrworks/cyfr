@@ -128,12 +128,5 @@
       }
     }
   ],
-  "comment": "What the account pages' sign page says a confirm request asks (Prima.SignIn, cyfr-sign-in/v1): a request carrying no record, as a CYFR older than the record's carriage sends it, says what every version says; a request carrying the record whose digest is its subject, and its title, names the change: the title, then the preview's resource; a record that is not the one the subject names is refused, invalid_field record, and the page signs nothing. reads is what the pages answer at /account/reads.json, and a CYFR sends record and title only to pages whose answer names both (Sanctum.AccountPages). Every side reads each request, the CYFR (apps/prima), the account pages (apps/cyfr/assets/account) and the account service's vendored pages.",
-  "reads": {
-    "confirm": [
-      "record",
-      "title"
-    ],
-    "protocol": "cyfr-account-pages/v1"
-  }
+  "comment": "What the account pages' sign page says a confirm request asks (Prima.SignIn, cyfr-sign-in/v1): a request carrying no record, as a CYFR older than the record's carriage sends it, says what the pages said before; a request carrying the record whose digest is its subject, and its title, names the change: the title, then the preview's resource; a record that is not the one the subject names is refused, invalid_field record, and the page signs nothing. Every side reads each request: the CYFR that mints it (apps/prima, apps/cyfr's confirmation provider), the account pages (apps/cyfr/assets/account) and the account service's vendored copy, which checks each record's digest against its subject."
 }

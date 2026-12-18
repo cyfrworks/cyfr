@@ -431,9 +431,9 @@ defmodule Cyfr.CrossLanguageDriftTest do
       {"apps/prima/test/prima/operation_name_test.exs", ~w(record)}
     ],
     "confirm_words.json" => [
-      {"apps/cyfr/assets/test/account/pages.test.mjs", ~w(reads cases)},
-      {"apps/prima/test/prima/confirm_words_test.exs", ~w(cases)},
-      {"apps/sanctum/test/sanctum/account_pages_test.exs", ~w(reads)}
+      {"apps/cyfr/assets/test/account/pages.test.mjs", ~w(cases)},
+      {"apps/cyfr/test/sanctum/providers/confirmation_test.exs", ~w(cases)},
+      {"apps/prima/test/prima/confirm_words_test.exs", ~w(cases)}
     ],
     "confirmation_pending.json" => [
       {"apps/codex/internal/shell/shell_test.go", ~w(cases)},

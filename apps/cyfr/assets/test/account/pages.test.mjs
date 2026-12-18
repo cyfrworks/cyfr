@@ -296,8 +296,6 @@ describe("/account/sign", () => {
   // and nothing is signed.
   test("names the change a confirmation signs, only once its record is the one it signs", async () => {
     const words = JSON.parse(readFileSync(new URL("../../../../../tests/fixtures/confirm_words.json", import.meta.url), "utf8"))
-    const shipped = JSON.parse(readFileSync(new URL("../../../priv/static/account/reads.json", import.meta.url), "utf8"))
-    assert.deepEqual(shipped, words.reads, "the pages say they read what the vector's requests carry")
     for (const c of words.cases) {
       const read = readSigned(fragment(c.request), c.request.expires_at - 1)
       if (c.refused) {

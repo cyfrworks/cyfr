@@ -21,8 +21,8 @@ export const MAX_FRAGMENT_BYTES = 32768
 
 const REQUIRED = ["protocol", "purpose", "audience", "challenge", "expires_at", "return"]
 const BY_PURPOSE = {sign_in: [], confirm: ["subject"], registry: ["registry_request"]}
-// What a confirm request carries to pages that read it (reads.json):
-// the confirmation's record, whose digest is its subject, and its title.
+// What a confirm request may carry: the confirmation's record, whose
+// digest is its subject, and its title.
 const OPTIONAL = {sign_in: [], confirm: ["record", "title"], registry: []}
 const MAX_TITLE_BYTES = 255
 

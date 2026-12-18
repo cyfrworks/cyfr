@@ -75,7 +75,6 @@ defmodule Cyfr.TestSeamsTest do
       :worker_watch_enabled
     ],
     sanctum: [
-      :account_pages_confirm,
       :caller_memo_ttl_ms,
       :directory_client,
       :namespace_cache_ttl_ms,

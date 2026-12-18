@@ -502,17 +502,13 @@ defmodule Sanctum.SignIn do
     end
   end
 
-  # What a request carries to the account pages beyond what every version
-  # of them reads: a confirmation's record and its title, to a browser
-  # whose pages read them (`Sanctum.AccountPages`) and within the longest
-  # fragment they read; a device's channel reads the record itself.
+  # A confirmation's record and its title go to the account pages with a
+  # browser's request, within the longest fragment they read
+  # (`tests/fixtures/confirm_words.json`); a device's channel reads the
+  # record itself.
   defp shown(%{record: record} = held, {kind, _token})
        when kind in [:browser, :session] and is_map(record) do
-    shown? =
-      Sanctum.AccountPages.reads_confirm?("record") and
-        Sanctum.AccountPages.reads_confirm?("title")
-
-    if shown? and fits?(held), do: held, else: Map.drop(held, [:record, :title])
+    if fits?(held), do: held, else: Map.drop(held, [:record, :title])
   end
 
   defp shown(held, _binding), do: Map.drop(held, [:record, :title])
