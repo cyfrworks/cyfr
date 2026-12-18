@@ -5,7 +5,7 @@ defmodule PrismWeb.TipsLive do
   @moduledoc """
   Tips: short answers to what the first screen and setup leave out, one
   card each, in every UI mode. Each card's "Show me" is a link to the
-  place it describes, a page of the athanor's, Aqua's page at its canvas
+  place it describes, a page of the athanor's, Preferences at its canvas
   settings among them, so a tip opens nothing a person could not open
   themselves. The page holds words and links only: it reads and stores
   nothing.
@@ -20,7 +20,7 @@ defmodule PrismWeb.TipsLive do
   # linked through `PrismWeb.Nav.href/2`.
   @show_me [
     {"aqua", "/aqua#aqua-programs"},
-    {"canvases", "/aqua?canvases=1"},
+    {"canvases", "/settings/preferences#canvases"},
     {"cards", "/"},
     {"developer", "/activities"},
     {"people", "/settings/people"},
@@ -67,7 +67,7 @@ defmodule PrismWeb.TipsLive do
       <.tip id="canvases" title="Choose your canvases" athanor_route={@athanor_route}>
         <p>
           Each thread opens on a canvas: the daily thread on one you choose, and each workspace
-          thread on the one Aqua named for it, or else on your default. Choose both on Aqua's page,
+          thread on the one Aqua named for it, or else on your default. Choose both in Preferences,
           under <strong>Canvases</strong>, among every canvas installed. Each tincture opens over a
           canvas as a window, a tile at an edge or full, and stays where you leave it.
         </p>

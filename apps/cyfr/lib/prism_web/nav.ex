@@ -54,7 +54,6 @@ defmodule PrismWeb.Nav do
       section: :you,
       words: ~w(assistant model provider brain crew),
       settings: [
-        %{label: "Canvases", at: "?canvases=1", words: ~w(canvas desktop home)},
         %{label: "Keys for Aqua", at: "#aqua-keys", words: ~w(key api provider)},
         %{label: "Programs for Aqua", at: "#aqua-programs", words: ~w(program harness install)}
       ]
@@ -91,7 +90,8 @@ defmodule PrismWeb.Nav do
       words: ~w(look display),
       settings: [
         %{label: "Appearance", at: "#appearance", words: ~w(theme light dark colour color mode)},
-        %{label: "Dock", at: "#dock", words: ~w(auto-hide hide show)}
+        %{label: "Dock", at: "#dock", words: ~w(auto-hide hide show)},
+        %{label: "Canvases", at: "#canvases", words: ~w(canvas desktop home)}
       ]
     },
     %{

@@ -12,6 +12,11 @@ defmodule PrismWeb.SettingsLive.PreferencesLive do
   announced to them as it is kept (`Cyfr.Bus.LayoutPublished`'s `:prefs`).
   The choice made shows itself, on the page and around it, and nothing
   else says it was kept.
+
+  After them stand the person's two canvas settings, the canvas of the
+  daily thread and the default for workspace threads, kept in their
+  layout and read and written by their own component
+  (`PrismWeb.SettingsLive.CanvasesComponent`).
   """
 
   use PrismWeb, :live_view
@@ -22,6 +27,8 @@ defmodule PrismWeb.SettingsLive.PreferencesLive do
   require Logger
 
   import PrismWeb.SettingsLive.Page, only: [page: 1]
+
+  alias PrismWeb.SettingsLive.CanvasesComponent
 
   @impl true
   def mount(_params, _session, socket) do
@@ -130,6 +137,14 @@ defmodule PrismWeb.SettingsLive.PreferencesLive do
           chosen={to_string(@dock_autohide)}
           options={[{"false", "Always show"}, {"true", "Auto-hide"}]}
         />
+      </.part>
+
+      <.part
+        id="canvases"
+        title="Canvases"
+        explain="The canvas each thread opens on. Aqua changes either when you ask it."
+      >
+        <.live_component module={CanvasesComponent} id="canvases-settings" context={@context} />
       </.part>
     </.page>
     """

@@ -210,8 +210,9 @@ defmodule PrismWeb.ShellLive do
 
   ## Keys
 
-  A canvas's `settings` of `canvases` opens Aqua's page at the two
-  settings of the canvases the person's threads run (`/aqua?canvases=1`)
+  A canvas's `settings` of `canvases` opens Preferences at the two
+  settings of the canvases the person's threads run
+  (`/settings/preferences#canvases`)
   as the overlay over the canvas, and `aqua_setup` the Aqua page at its
   programs and keys (`/aqua#aqua-programs`).
 
@@ -2367,10 +2368,13 @@ defmodule PrismWeb.ShellLive do
     socket
   end
 
-  # The two settings of the canvases the person's threads run, on Aqua's
-  # page, opened as the overlay over the canvas like any of Prism's pages.
+  # The two settings of the canvases the person's threads run, in
+  # Preferences, opened as the overlay over the canvas like any of Prism's pages.
   defp settings(socket, "canvases", _ref) do
-    move_page(socket, PrismWeb.Nav.href("/aqua?canvases=1", socket.assigns.athanor_route))
+    move_page(
+      socket,
+      PrismWeb.Nav.href("/settings/preferences#canvases", socket.assigns.athanor_route)
+    )
   end
 
   # The person's threads: the panel on its list, or with a `ref` on the

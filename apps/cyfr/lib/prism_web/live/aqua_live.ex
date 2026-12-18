@@ -144,7 +144,6 @@ defmodule PrismWeb.AquaLive do
       # how it was opened, what each row last said beside its button, the
       # check of every program while it runs, and whether the page leads
       # to the administrator's own setup.
-      |> assign(:canvases_asked, false)
       |> assign(:pack_offer, nil)
       |> assign(:providers, nil)
       |> assign(:agents_read, nil)
@@ -188,7 +187,7 @@ defmodule PrismWeb.AquaLive do
     {:ok, socket}
   end
 
-  # `?canvases=1` opens the canvas settings. `?pack_offer=<row>`, an
+  # `?pack_offer=<row>`, an
   # Aqua's offer's Read its sheet, opens the Scrolls group on that offer's
   # sheet: handed to the group once the page has loaded, or now when it
   # already has.
@@ -196,7 +195,6 @@ defmodule PrismWeb.AquaLive do
   def handle_params(params, _uri, socket) do
     socket =
       socket
-      |> assign(:canvases_asked, params["canvases"] == "1")
       |> assign(:pack_offer, pack_offer(params["pack_offer"]))
 
     {:noreply, if(socket.assigns.loading, do: socket, else: offer_pack(socket))}
@@ -1561,7 +1559,6 @@ defmodule PrismWeb.AquaLive do
           module={AgentsComponent}
           id="aqua-agents"
           context={@context}
-          canvases_asked={@canvases_asked}
           athanor={@athanor}
           provenance={@provenance}
           models_by_provider={@models_by_provider}

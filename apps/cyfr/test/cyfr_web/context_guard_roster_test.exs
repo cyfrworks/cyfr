@@ -46,7 +46,7 @@ defmodule CyfrWeb.ContextGuardRosterTest do
   # Each `handle_event` and `update` that acts on the context runs inside `guard/2`.
   @components ~w(
     AquaLive.AgentsComponent AquaLive.NotesComponent AquaLive.RestoreComponent
-    AquaLive.ScrollsComponent ReportComponent
+    AquaLive.ScrollsComponent SettingsLive.CanvasesComponent ReportComponent
     CommandPaletteLiveComponent SystemLayer CanvasLive SetUpComponent
   )
 
@@ -109,19 +109,20 @@ defmodule CyfrWeb.ContextGuardRosterTest do
     "live/shell_live.ex" => {1, [{"live/shell_live.ex", :deliver}]},
     # A brain's install, answered to the page; each open
     # editor's options; the person's MCP servers asked, each answer sent
-    # to the section as it lands and the batch's end; the judgement of
-    # what a turn would hand; and a shipped canvas's pull, the last two
-    # answered to the agents section itself.
+    # to the section as it lands and the batch's end; and the judgement
+    # of what a turn would hand, answered to the agents section itself.
     "live/aqua_live/agents_component.ex" =>
-      {5,
+      {4,
        [
          {"live/aqua_live.ex", :brain_installed},
          {"live/aqua_live/agents_component.ex", :brain_options},
          {"live/aqua_live/agents_component.ex", :offered},
          {"live/aqua_live/agents_component.ex", :offerings},
-         {"live/aqua_live/agents_component.ex", :judgement},
-         {"live/aqua_live/agents_component.ex", :canvas_pull}
+         {"live/aqua_live/agents_component.ex", :judgement}
        ]},
+    # A shipped canvas's pull, answered to the canvas settings themselves.
+    "live/settings_live/canvases_component.ex" =>
+      {1, [{"live/settings_live/canvases_component.ex", :canvas_pull}]},
     # The one task out at a time, which is a program's listing a press
     # asked for or the start of the terminal Set up asked for; and the
     # page's watched task, which is Check again's checks or a key's List

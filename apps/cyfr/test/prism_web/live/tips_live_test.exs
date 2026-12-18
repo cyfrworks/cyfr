@@ -84,11 +84,12 @@ defmodule PrismWeb.TipsLiveTest do
     assert has_element?(view, "#tip-keys", "then press Enter at the terminal")
   end
 
-  test "the canvases tip shows Aqua's page at the canvas settings, meets tincture and canvas each with its plain sentence, and says Aqua names one workspace thread's canvas",
+  test "the canvases tip shows Preferences at the canvas settings, meets tincture and canvas each with its plain sentence, and says Aqua names one workspace thread's canvas",
        %{conn: conn} do
     {view, _html} = conn |> log_in_user(test_user()) |> mount_athanor("/tips")
 
-    assert List.keyfind(TipsLive.show_me(), "canvases", 0) == {"canvases", "/aqua?canvases=1"}
+    assert List.keyfind(TipsLive.show_me(), "canvases", 0) ==
+             {"canvases", "/settings/preferences#canvases"}
 
     for word <- [:tincture, :canvas] do
       assert has_element?(

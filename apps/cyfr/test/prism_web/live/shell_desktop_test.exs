@@ -1661,13 +1661,13 @@ defmodule PrismWeb.ShellDesktopTest do
       assert dropped(view) == 0
     end
 
-    test "settings of canvases opens Aqua's page at the two canvas settings, the canvas still held",
+    test "settings of canvases opens Preferences at the two canvas settings, the canvas still held",
          %{conn: conn, athanor: athanor} do
       view = shell!(conn)
       main = canvas(view).id
 
       verb!(view, main, :settings, %{"page" => "canvases"})
-      to = "/a/#{Sanctum.Tenancy.Athanors.route_slug(athanor)}/aqua?canvases=1"
+      to = "/a/#{Sanctum.Tenancy.Athanors.route_slug(athanor)}/settings/preferences#canvases"
       assert_push_event(view, "navigate", %{to: ^to})
       assert %{id: ^main, state: :live} = canvas(view)
       assert dropped(view) == 0
