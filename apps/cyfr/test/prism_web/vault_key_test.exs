@@ -38,10 +38,15 @@ defmodule PrismWeb.VaultKeyTest do
       refute Map.has_key?(listed, "provider_hint")
     end
 
-    test "keeps the value as given and checks nothing: the vault refuses" do
-      args = VaultKey.create_args(%{name: "", value: " spaced ", hosts: ""})
+    test "takes the value without the spaces and line ends a paste brings around it, and keeps those inside it" do
+      args = VaultKey.create_args(%{name: "n", value: "  sk-1 with space\n", hosts: "a.example"})
+      assert args["fields"] == %{"API_KEY" => "sk-1 with space"}
+    end
+
+    test "checks nothing: the vault refuses" do
+      args = VaultKey.create_args(%{name: "", value: "   ", hosts: ""})
       assert args["name"] == ""
-      assert args["fields"] == %{"API_KEY" => " spaced "}
+      assert args["fields"] == %{"API_KEY" => ""}
       assert args["destination"]["hosts"] == []
     end
   end
