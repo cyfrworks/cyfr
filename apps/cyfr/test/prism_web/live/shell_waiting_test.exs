@@ -696,6 +696,16 @@ defmodule PrismWeb.ShellWaitingTest do
       assert to == "/a/#{route(athanor)}/settings/preferences#canvases"
     end
 
+    # The person who updated in place and never chose a canvas: their layout
+    # is the shipped default, whose daily thread is drawn on `canvas`.
+    test "is told to a person who never chose a canvas, of the default one their daily thread is drawn on",
+         %{conn: conn, ctx: ctx} do
+      [_, name] = Regex.run(~r/\At:local\.(.+)\z/, Prima.Layout.default().daily)
+      older!(ctx, name, "1.1.0")
+      view = shell!(conn)
+      assert has_element?(view, @line, "A newer version of this canvas is ready")
+    end
+
     test "is not told of a canvas none of their threads is drawn on, until their layout names it",
          %{conn: conn, ctx: ctx, user: user, athanor: athanor} do
       older!(ctx, "garden", "1.1.0")
