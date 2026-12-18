@@ -277,6 +277,22 @@ test("a link's CYFR this computer keeps that lets it in no more shows its reques
   }
 })
 
+// The request's page asks again by itself only while what it is told is
+// the request: an answer that is none, the CYFR's refusal of a computer its
+// link let through, ends its asking, so its own asks never outrun the
+// CYFR's bounds (desktop/link.go connectLink).
+test("the request's page asks no more by itself once an ask is answered with anything but the request", async () => {
+  const PRIVATE = "http://h-xeypbemm44chehc5.localhost:4000"
+  const join = {cyfr: PRIVATE, join: {request: "cyfr-join/1/" + "ab".repeat(32), code: "0123456789abcdef", check: "fedcba98", size: 29, path: "M4 4h1v1h-1z"}}
+  const refused = {cyfr: PRIVATE, error: "This CYFR has not let you in. Whoever runs it can let you in."}
+  const {$, went} = await chooser("", {}, join, APP, {setup: {"/bootstrap/connect": [join, refused]}})
+  $("address").value = "cyfr://link/1/4000/tcabc"
+  $("connect").fire("submit")
+  await settled()
+  assert.equal(await wait(went), 3000, "asked again after three seconds")
+  assert.deepEqual([$("join").hidden, $("notice").textContent, went.timers, went.asked.length], [true, refused.error, [], 2])
+})
+
 test("a reload and the history keep where main said the chooser is, and the address keeps nothing", async () => {
   for (const [hash, byItself] of [[BOX, ["/"]], [APP, []]]) {
     const first = await chooser("", OPEN, OPEN, hash)

@@ -4,6 +4,7 @@
 package desktop
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"net/http"
@@ -462,5 +463,68 @@ func TestACYFRThatRefusedThisComputerIsAskedNothingMoreByItself(t *testing.T) {
 	la.ready(home)
 	if got := answered(t, brought); got.Next != "/" {
 		t.Fatalf("the invitation answered %+v", got)
+	}
+}
+
+// A computer never let in waits on its request's page at no cost to the
+// CYFR's bounds: the page's own asks, forty of them, two minutes', are the
+// link's own ask alone while that CYFR's link lets it through nowhere, the
+// request staying shown. Where an invitation open lets it through, the
+// first of them goes on to the CYFR's discovery and a hello once, and that
+// answer ends the waiting: the person let in opens there, and one the CYFR
+// does not let in reads the CYFR's sentence, asked nothing more.
+func TestAComputerWaitingToBeLetInAsksNoMoreThanItsLinkAllows(t *testing.T) {
+	notYet := &refusal.Error{Class: "forbidden", Message: "This CYFR has not let you in. Whoever runs it can let you in."}
+	for name, c := range map[string]struct {
+		through bool
+		letIn   bool
+		hellos  int
+		ends    string
+	}{
+		"nothing open":                    {},
+		"an invitation open, not let in":  {through: true, hellos: 1, ends: notYet.Message},
+		"an invitation open, a person in": {through: true, letIn: true, hellos: 1, ends: "/"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			la := newLinkedApp(t, t.TempDir())
+			text, l := linkVector(t, "")
+			home := l.Public().Address(l.Port)
+			if first := la.post(t, "/bootstrap/connect", paste(text)); first.Join == nil {
+				t.Fatalf("the link answered %+v", first)
+			}
+			la.in.Store(c.through)
+			hellos := 0
+			openAt = func(*shell.Shell, context.Context) (string, error) {
+				hellos++
+				if c.letIn {
+					return ticketed, nil
+				}
+				return "", notYet
+			}
+			ended, asks := "", 0
+			for asks < 40 && ended == "" {
+				asks++
+				page := la.connect(t, "/bootstrap/connect", map[string]string{"address": text, "again": "true"})
+				var got answer
+				select {
+				case m := <-la.sent:
+					if m.Type != TypeHome {
+						t.Fatalf("main heard %+v", m)
+					}
+					la.ready(home)
+					got = answered(t, page)
+				case got = <-page:
+				}
+				if got.Join == nil {
+					ended = cmp.Or(got.Error, got.Next)
+				}
+			}
+			la.mu.Lock()
+			discovered := len(la.hosts)
+			la.mu.Unlock()
+			if ended != c.ends || hellos != c.hellos || discovered != c.hellos || c.ends == "" && asks != 40 {
+				t.Fatalf("after %d asks the page ended %q, with %d discoveries and %d hellos", asks, ended, discovered, hellos)
+			}
+		})
 	}
 }
