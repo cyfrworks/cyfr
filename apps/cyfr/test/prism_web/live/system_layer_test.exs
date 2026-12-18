@@ -65,6 +65,14 @@ defmodule PrismWeb.SystemLayerTest.Asker do
   def handle_info({:ask, tag, tool, args}, socket),
     do: {:noreply, dispatch(socket, tag, tool, args)}
 
+  # An answer the test dispatched itself under this page's context, as a
+  # page that dispatches off its process hands it back (`answer/6`).
+  def handle_info({:answer, tag, tool, args, result}, socket) do
+    {:asked, socket} = SystemLayer.answer(socket, tag, tool, args, result)
+    send(socket.assigns.test, {:asker, tag, :asked})
+    {:noreply, socket}
+  end
+
   def handle_info({:system_layer, _id, _outcome} = report, socket) do
     case SystemLayer.reported(socket, report) do
       {:repeat, tag, tool, args, socket} -> {:noreply, dispatch(socket, tag, tool, args)}
@@ -1048,6 +1056,89 @@ defmodule PrismWeb.SystemLayerTest do
   end
 
   # ---------------------------------------------------------------------------
+  # Where the proof is given elsewhere than the card
+  # ---------------------------------------------------------------------------
+
+  describe "a page's own request proven elsewhere than its card" do
+    # A page asking for changes (`Asker`), its own context, and the
+    # program definition it asks for through it, marked known or not as
+    # the deciding site marks it.
+    defp asker(conn, athanor) do
+      {:ok, view, _html} =
+        live_isolated(conn, PrismWeb.SystemLayerTest.Asker,
+          session: view_session(%{"athanor_id" => athanor.id, "test" => self()})
+        )
+
+      %{socket: %{assigns: %{context: page}}} = :sys.get_state(view.pid)
+      {view, page}
+    end
+
+    defp install!(view, page, known) do
+      args = %{"name" => "claude-code", "n" => System.unique_integer([:positive])}
+
+      result =
+        Sanctum.Consent.confirm_program_definition(page, %{
+          operation: "programs.create",
+          arguments: args,
+          resource: "claude-code",
+          known: known
+        })
+
+      assert {:error, {:confirmation_required, %{id: id}}} = result
+      send(view.pid, {:answer, :install, "programs.create", args, result})
+      assert_receive {:asker, :install, :asked}, 2_000
+      render(view)
+      render(view)
+      Prima.Confirmation.ref(id)
+    end
+
+    defp card_shown?(view), do: has_element?(view, ~s(#system-layer [data-test="confirmation"]))
+
+    test "in a browser, the person's own press on a change CYFR ships opens the passkey's page " <>
+           "at once and draws no card; a tab the browser refused brings the card back",
+         %{conn: conn} do
+      conn = log_in_user(conn, test_user())
+      {view, page} = asker(conn, seated_athanor())
+
+      ref = install!(view, page, true)
+      assert_push_event(view, "system_layer:hop", %{layer: "system-layer", url: url, ref: ^ref})
+      assert url =~ "/account/sign#"
+      refute card_shown?(view)
+
+      view |> layer() |> render_hook("hop_blocked", %{"ref" => ref})
+      assert card_shown?(view)
+      assert has_element?(view, ~s([data-test="confirm-passkey"][phx-value-ref="#{ref}"]))
+
+      # A change CYFR does not ship is shown first, its one button the proof.
+      other = install!(view, page, false)
+      refute_push_event(view, "system_layer:hop", %{ref: ^other})
+    end
+
+    test "on the CYFR app or a box's screen, the device's own window confirms and the page " <>
+           "draws no card; a change CYFR ships asks for its one step",
+         %{conn: conn} do
+      # The page's session, as the device's unlock made it (`shell?/1`).
+      conn = log_in_user(conn, test_user(), provider: "unlock")
+      {view, page} = asker(conn, seated_athanor())
+
+      ref = install!(view, page, false)
+
+      assert_push_event(view, "system_layer:confirm_here", %{
+        layer: "system-layer",
+        url: "http://127.0.0.1:7340/confirm?ref=" <> ^ref
+      })
+
+      refute card_shown?(view)
+
+      shipped = install!(view, page, true)
+      one = "http://127.0.0.1:7340/confirm?ref=#{shipped}&one=1"
+      assert_push_event(view, "system_layer:confirm_here", %{url: ^one})
+      refute_push_event(view, "system_layer:hop", %{})
+      refute card_shown?(view)
+    end
+  end
+
+  # ---------------------------------------------------------------------------
   # A page's repeat the operation refuses
   # ---------------------------------------------------------------------------
 
@@ -1712,7 +1803,9 @@ defmodule PrismWeb.SystemLayerTest do
                "the API key #{name}"
              )
 
-      assert has_element?(view, ~s([data-test="confirmation-ref"]), ref)
+      # The record's ref is no word of the person's: the card shows who
+      # asked instead.
+      refute has_element?(view, ~s([data-test="confirmation-ref"]))
       refute render(view) =~ id
       end_views()
     end

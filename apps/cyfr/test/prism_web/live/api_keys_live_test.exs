@@ -293,9 +293,9 @@ defmodule PrismWeb.ApiKeysLiveTest do
 
     assert has_element?(view, ~s([data-test="confirmation"][data-ref="#{ref}"]))
 
-    # The reference is the record's public name, which the command line
-    # names too; the challenge its proof answers is never drawn.
-    assert has_element?(view, ~s([data-test="confirmation-ref"]), ref)
+    # The record's public name is no word of the person's, and the
+    # challenge its proof answers is never drawn.
+    refute has_element?(view, ~s([data-test="confirmation-ref"]))
     # arca:unscoped-ok the test reads the one record it made, by its key
     %{challenge: challenge} = Arca.Repo.get!(Arca.Schemas.PendingConfirmation, ref)
     assert byte_size(challenge) > 0

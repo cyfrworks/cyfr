@@ -1314,6 +1314,7 @@ defmodule PrismWeb.SystemLayer do
             |> mark_form(ask.form, prompt.id)
             |> place(prompt)
             |> approve_landed(ref, Map.get(entry, :state) == "confirmed")
+            |> confirm_elsewhere(ref, entry, prompt.id)
 
           {:error, :invalid_prompt} ->
             report(Prompt.confirmation_id(ref), {:refused, :invalid_prompt})
@@ -1328,8 +1329,54 @@ defmodule PrismWeb.SystemLayer do
         |> mark_form(ask.form, panel.prompt_id)
         |> mark_own(panel.prompt_id)
         |> approve_landed(ref, landed)
+        |> confirm_elsewhere(ref, panel.entry, panel.prompt_id)
     end
   end
+
+  # A page's own request where the proof is given elsewhere than its card,
+  # which is then put away and drawn by nothing: on the CYFR app or a box's
+  # screen, the device's own window, opened now (or for a change CYFR ships
+  # that this press asked for, its proof's system prompt alone, the window
+  # showing only where the device has none: `one_step`); in a browser, for
+  # that one step alone, the passkey's page in a tab opened during the
+  # press, the card coming back where the browser refused the tab
+  # (`"hop_blocked"`). A record already confirmed asks nothing more.
+  defp confirm_elsewhere(socket, ref, entry, prompt_id) do
+    one_step = Map.get(entry, :one_step) == true
+
+    cond do
+      Map.get(entry, :state) == "confirmed" ->
+        socket
+
+      PrismWeb.DeviceUnlockController.shell?(socket.assigns[:context]) ->
+        url = PrismWeb.DeviceUnlockController.confirm_url(ref, one_step: one_step)
+
+        socket
+        |> push_layer("system_layer:confirm_here", %{url: url, ref: ref})
+        |> keep_away(prompt_id)
+
+      one_step and "passkey" in (Map.get(entry, :methods) || []) ->
+        socket |> hop(ref) |> keep_away(prompt_id)
+
+      true ->
+        socket
+    end
+  end
+
+  # The card `prompt_id` put away where it stands, shown or in line.
+  defp keep_away(%{assigns: %{current: %{id: id} = prompt}} = socket, id),
+    do: put_away(socket, prompt)
+
+  defp keep_away(socket, prompt_id),
+    do:
+      assign(
+        socket,
+        :queue,
+        Enum.map(socket.assigns.queue, fn
+          %{id: ^prompt_id} = prompt -> Map.put(prompt, :away, true)
+          prompt -> prompt
+        end)
+      )
 
   # A proof that landed before its ask: approved, and reported to the page
   # (or its form sent again) as the `confirmed` fact does.
@@ -1878,6 +1925,19 @@ defmodule PrismWeb.SystemLayer do
 
   # A passkey of the person's account confirms at the account pages, in a
   # new tab, with the record's request this CYFR mints.
+  # The browser refused the tab a one-step proof opened during the press
+  # (`confirm_elsewhere/4`): the card comes back, its one button the proof.
+  def handle_event("hop_blocked", %{"ref" => ref}, socket) when is_binary(ref) do
+    case Map.get(socket.assigns.panels, ref) do
+      %{prompt_id: prompt_id} = panel ->
+        socket = put_panel(socket, ref, Map.put(panel, :tab, false))
+        {:noreply, to_front(socket, prompt_id)}
+
+      nil ->
+        {:noreply, socket}
+    end
+  end
+
   def handle_event("prove_passkey", %{"ref" => ref}, socket) do
     CyfrWeb.ContextGuard.guard(socket, fn socket ->
       case open_panel(socket, ref) do
@@ -2436,7 +2496,7 @@ defmodule PrismWeb.SystemLayer do
         socket
         |> assign(:error, nil)
         |> mark_tab(ref)
-        |> push_layer("system_layer:hop", %{url: url})
+        |> push_layer("system_layer:hop", %{url: url, ref: ref})
 
       {:ok, _no_page} ->
         socket
@@ -3400,7 +3460,6 @@ defmodule PrismWeb.SystemLayer do
   attr :words, :map, default: nil
   attr :asker, :map, default: nil
   attr :asked_by, :string, default: nil
-  attr :reference, :string, default: nil
   attr :id, :string, required: true
   attr :test, :string, required: true
   attr :open, :list, default: @open_details
@@ -3444,10 +3503,6 @@ defmodule PrismWeb.SystemLayer do
         <dt :if={@asked_by} class="text-gray-400">Asked by</dt>
         <dd :if={@asked_by} class="[overflow-wrap:anywhere]" data-test="confirmation-asker">
           {@asked_by}
-        </dd>
-        <dt :if={@reference} class="text-gray-400">Reference</dt>
-        <dd :if={@reference} class="font-mono [overflow-wrap:anywhere]" data-test="confirmation-ref">
-          {@reference}
         </dd>
         <%= for {_name, label, value} <- @open do %>
           <dt class="text-gray-400">{label}</dt>
@@ -3559,7 +3614,6 @@ defmodule PrismWeb.SystemLayer do
         preview={@preview}
         words={@words}
         asked_by={if @kind == :confirmation, do: asked_by(@panel.entry[:asker])}
-        reference={if @kind == :confirmation, do: @panel.ref}
         id={"#{@id}-#{@panel.ref}"}
         test="confirmation-preview"
       />
