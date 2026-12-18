@@ -122,8 +122,9 @@ defmodule PrismWeb.AquaPanelLive do
   the person's zone (`Aqua.today/1`, `Arca.ThreadStorage.day/2`), and kept
   current from their list's announcements; the pane moves the read mark
   while it shows a thread. The panel follows the person's day: at each
-  announcement of a daily thread it reads again the date now in their
-  stored zone, so today moves forwards past midnight and backwards after a
+  announcement of a daily thread, and at each move of the daily cards,
+  a move of the person's zone among them (`Aqua.Reading`), it reads again
+  the date now in their stored zone, so today moves forwards past midnight and backwards after a
   change of zone; with none announced, it reads the date each 30 seconds, as
   the canvas does. Following it makes no thread. While the athanor's
   seeding has not finished the panel says so and offers to try it again
@@ -1716,9 +1717,16 @@ defmodule PrismWeb.AquaPanelLive do
     {:noreply, socket}
   end
 
-  # A card of the daily thread moved: whether one waits is read again.
-  def handle_info(%Cyfr.Bus.Cards{}, %{assigns: %{phase: :ready}} = socket),
-    do: {:noreply, read_waits(socket)}
+  # A card of the daily thread moved, or the person's zone did
+  # (`Aqua.Reading`): whether one waits is read again, and today's date,
+  # so the panel says the day the canvas does, at once.
+  def handle_info(%Cyfr.Bus.Cards{}, %{assigns: %{phase: :ready}} = socket) do
+    socket = read_waits(socket)
+
+    if Aqua.today(socket.assigns.context) == socket.assigns.day,
+      do: {:noreply, socket},
+      else: {:noreply, count_today(socket)}
+  end
 
   def handle_info(%Cyfr.Bus.Cards{}, socket), do: {:noreply, socket}
 

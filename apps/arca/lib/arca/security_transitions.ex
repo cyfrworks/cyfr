@@ -934,8 +934,10 @@ defmodule Arca.SecurityTransitions do
 
   @doc """
   The person's restore checklist: every API key and webhook they created
-  that a declared restore holds suspended, and every vault entry needing
-  re-authentication in their athanor. Each item is a plain map of the
+  that a declared restore holds suspended and that a re-enable can switch
+  on again, so never one revoked since, and every vault entry needing
+  re-authentication in their athanor, which a rotation or a fresh grant
+  makes active again. Each item is a plain map of the
   fields the checklist shows, never a hash, a secret or sealed bytes.
   """
   @spec restore_checklist(Prima.Actor.t(), String.t()) ::
@@ -1225,7 +1227,7 @@ defmodule Arca.SecurityTransitions do
       webhooks:
         Arca.Repo.all(
           from(w in Webhook,
-            where: w.created_by == ^user_id and w.suspended == true,
+            where: w.created_by == ^user_id and w.suspended == true and w.enabled == true,
             order_by: [asc: w.id],
             select: %{id: w.id, name: w.name, athanor_id: w.athanor_id}
           )
