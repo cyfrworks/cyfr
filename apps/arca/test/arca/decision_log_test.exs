@@ -465,17 +465,41 @@ defmodule Arca.DecisionLogTest do
       assert found.("  ") == Enum.sort([vault.call_id, refused.call_id, plain.call_id])
     end
 
-    test "leave out the calls `hide` names, admitted on the external plane, unless they failed",
+    test "leave out the calls a rule of `hide` names by their door, admitted on the external plane, unless they failed",
          %{actor: actor} do
-      stream = admitted(tool: "stream:cards.changes", action: nil)
-      read = admitted(tool: "schedule", action: "list")
-      chain = admitted(tool: "schedule", action: "list", plane: :in_chain)
-      refusal = refused(tool: "schedule", action: "list")
-      failed = admitted(tool: "schedule", action: "list")
-      write = admitted(tool: "schedule", action: "create")
+      # Each decision with its call row, which holds the door it came in by.
+      by = fn decision, door ->
+        :ok =
+          DecisionLog.append(actor, decision,
+            call_log: %{
+              id: decision.call_id,
+              user_id: actor.user_id,
+              timestamp: decision.inserted_at,
+              status: "pending",
+              tool: decision.tool,
+              action: decision.action,
+              via: door,
+              request_id: decision.request_id
+            }
+          )
 
-      for row <- [stream, read, chain, refusal, failed, write],
-          do: :ok = DecisionLog.append(actor, row)
+        decision
+      end
+
+      stream = by.(admitted(tool: "stream:cards.changes", action: nil), "frame")
+      read = by.(admitted(tool: "schedule", action: "list"), "screen")
+      chain = by.(admitted(tool: "schedule", action: "list", plane: :in_chain), "screen")
+      refusal = by.(refused(tool: "schedule", action: "list"), "screen")
+      failed = by.(admitted(tool: "schedule", action: "list"), "screen")
+      write = by.(admitted(tool: "schedule", action: "create"), "screen")
+      # The same read by doors no rule names, and by a frame, whose rule
+      # names its streams alone: a program's, a key's and a tincture's own.
+      program = by.(admitted(tool: "schedule", action: "list"), "mcp")
+      key = by.(admitted(tool: "schedule", action: "list"), "api")
+      tincture = by.(admitted(tool: "schedule", action: "list"), "frame")
+      # A decision with no call row came in by no door a rule names.
+      bare = admitted(tool: "schedule", action: "list")
+      :ok = DecisionLog.append(actor, bare)
 
       :ok =
         DecisionLog.finish(actor, failed.call_id, %{
@@ -485,15 +509,31 @@ defmodule Arca.DecisionLogTest do
           duration_ms: 1
         })
 
-      hide = %{prefixes: ["stream:"], operations: ["schedule.list"]}
+      hide = [
+        %{doors: ["screen", "device"], prefixes: ["stream:"], operations: ["schedule.list"]},
+        %{doors: ["frame"], prefixes: ["stream:"], operations: []}
+      ]
+
       assert {:ok, rows} = DecisionLog.list(actor, hide: hide)
 
       assert rows |> Enum.map(& &1.call_id) |> Enum.sort() ==
-               Enum.sort([chain.call_id, refusal.call_id, failed.call_id, write.call_id])
+               Enum.sort([
+                 chain.call_id,
+                 refusal.call_id,
+                 failed.call_id,
+                 write.call_id,
+                 program.call_id,
+                 key.call_id,
+                 tincture.call_id,
+                 bare.call_id
+               ])
+
+      assert stream.call_id not in Enum.map(rows, & &1.call_id)
+      assert read.call_id not in Enum.map(rows, & &1.call_id)
 
       # The counts are the list's, every row and not a page.
-      assert {:ok, %{total: 4, refused: 1, failed: 1}} = DecisionLog.stats(actor, hide: hide)
-      assert {:ok, %{total: 6}} = DecisionLog.stats(actor)
+      assert {:ok, %{total: 8, refused: 1, failed: 1}} = DecisionLog.stats(actor, hide: hide)
+      assert {:ok, %{total: 10}} = DecisionLog.stats(actor)
     end
 
     test "refuse an actor with no tenant before any query" do

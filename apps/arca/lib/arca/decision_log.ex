@@ -700,10 +700,12 @@ defmodule Arca.DecisionLog do
   page of a list read newest first); `:search`, a text the row's operation
   (`tool.action`), refusal class, completion class or refusal sentence holds,
   case ignored, at most #{@max_search} characters of it read; and
-  `:hide`, `%{prefixes: [String.t()], operations: [String.t()]}`, which
-  leaves out every call admitted on the external plane, and not ended
-  failed, whose tool begins with one of `prefixes` or whose `tool.action`
-  is one of `operations`.
+  `:hide`, a list of `%{doors: [String.t()], prefixes: [String.t()],
+  operations: [String.t()]}`, which leaves out every call admitted on the
+  external plane, and not ended failed, that came in by one of a rule's
+  `doors` (its call row's `via`) and whose tool begins with one of that
+  rule's `prefixes` or whose `tool.action` is one of its `operations`. A
+  call with no call row came in by no door a rule names, and stays.
   """
   @spec list(Prima.Actor.t(), keyword()) ::
           {:ok, [Decision.t()]} | {:error, :no_athanor | :database_error | :instance_closed}
@@ -855,7 +857,7 @@ defmodule Arca.DecisionLog do
       {:since, %DateTime{} = v}, q -> where(q, [r], r.inserted_at >= ^v)
       {:before, {%DateTime{} = at, id}}, q when is_binary(id) -> older(q, at, id)
       {:search, v}, q when is_binary(v) -> searched(q, v)
-      {:hide, %{} = v}, q -> hidden(q, v)
+      {:hide, [_ | _] = v}, q -> hidden(q, v)
       _other, q -> q
     end)
   end
@@ -893,22 +895,31 @@ defmodule Arca.DecisionLog do
   defp escape_like(text),
     do: String.replace(text, ["\\", "%", "_"], fn char -> "\\" <> char end)
 
-  # Calls admitted on the external plane of the tools and operations
-  # `hide` names are left out; a refusal, a call that failed and a call a
-  # run made stay.
-  defp hidden(q, %{prefixes: prefixes, operations: operations})
-       when is_list(prefixes) and is_list(operations) do
+  # Calls admitted on the external plane that a rule of `hide` names, by
+  # the door they came in by and their tool or operation, are left out; a
+  # refusal, a call that failed and a call a run made stay, and so does a
+  # call that came in by another door, whatever it read. The door is the
+  # call's own row's (`call_logs.via`, written with the decision under its
+  # call id), read in the decision's own tenant.
+  defp hidden(q, rules) when is_list(rules) do
     named =
-      Enum.reduce(prefixes, dynamic(false), fn prefix, acc ->
-        pattern = escape_like(prefix) <> "%"
-        dynamic([r], ^acc or fragment("? LIKE ? ESCAPE '\\'", r.tool, ^pattern))
-      end)
+      Enum.reduce(rules, dynamic(false), fn
+        %{doors: doors, prefixes: prefixes, operations: operations}, acc
+        when is_list(doors) and is_list(prefixes) and is_list(operations) ->
+          tools =
+            Enum.reduce(prefixes, dynamic(false), fn prefix, tools ->
+              pattern = escape_like(prefix) <> "%"
+              dynamic([r], ^tools or fragment("? LIKE ? ESCAPE '\\'", r.tool, ^pattern))
+            end)
 
-    named =
-      dynamic(
-        [r],
-        ^named or fragment("(? || '.' || coalesce(?, ''))", r.tool, r.action) in ^operations
-      )
+          dynamic(
+            [r, door: c],
+            ^acc or
+              (fragment("coalesce(?, '')", c.via) in ^doors and
+                 (^tools or
+                    fragment("(? || '.' || coalesce(?, ''))", r.tool, r.action) in ^operations))
+          )
+      end)
 
     kept =
       dynamic(
@@ -917,10 +928,13 @@ defmodule Arca.DecisionLog do
                (is_nil(r.completion) or r.completion != "failed") and ^named)
       )
 
-    where(q, ^kept)
+    q
+    |> join(:left, [r], c in Arca.Schemas.CallLog,
+      as: :door,
+      on: c.id == r.call_id and c.athanor_id == r.athanor_id
+    )
+    |> where(^kept)
   end
-
-  defp hidden(q, _hide), do: q
 
   defp limit(opts) do
     case Keyword.get(opts, :limit, @default_limit) do

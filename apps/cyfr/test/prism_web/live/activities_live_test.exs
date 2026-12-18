@@ -552,6 +552,23 @@ defmodule PrismWeb.ActivitiesLiveTest do
       refute has_element?(view, ~s(tr[data-call-id="#{refusal.call_id}"]))
     end
 
+    test "a read by a program through MCP or by an API key is no call of the app's own, and shows",
+         %{conn: conn} do
+      ctx = athanor_context()
+      mcp_ctx = %{ctx | via: :mcp, request_id: Prima.UUID7.request_id()}
+      api_ctx = %{ctx | via: :api, request_id: Prima.UUID7.request_id()}
+      mcp_read = decision(mcp_ctx, tool: "file", action: "read")
+      api_list = decision(api_ctx, tool: "file", action: "list")
+      :ok = Sanctum.Decisions.open(mcp_ctx, mcp_read, %{input: %{"path" => "notes/plans.md"}})
+      :ok = Sanctum.Decisions.open(api_ctx, api_list, %{input: %{"path" => ""}})
+
+      {view, _html} = mount_athanor(conn, "/activities?time=1h")
+      settled_render(view)
+
+      for row <- [mcp_read, api_list],
+          do: assert(has_element?(view, ~s(tr[data-call-id="#{row.call_id}"])))
+    end
+
     test "the app's own calls are out of the list and its counts unless asked for", %{
       conn: conn
     } do

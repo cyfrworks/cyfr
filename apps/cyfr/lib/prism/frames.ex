@@ -1472,7 +1472,11 @@ defmodule Prism.Frames do
     call_id = Prima.UUID7.generate_id("call")
     fields = [call_id: call_id, plane: :external, tool: "tincture", action: action]
     %{publisher: publisher, name: name, version: version} = frame.reference
-    input = %{"tincture" => "t:#{publisher}.#{name}:#{version}", "frame" => frame.id}
+
+    input = %{
+      "tincture" => Prima.EntryRef.build("t", publisher, name, version),
+      "frame" => frame.id
+    }
 
     case frame do
       %{state: :live} ->

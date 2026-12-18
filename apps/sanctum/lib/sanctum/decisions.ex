@@ -242,23 +242,38 @@ defmodule Sanctum.Decisions do
 
   @doc """
   The calls CYFR's own screens make to keep themselves current, which a
-  list leaves out unless asked (`list/2`'s `:hide`): a stream opened
-  (`stream:<name>`), a read, an operation declared `kind: :read`, and a
-  canvas the shell opens by itself (`tincture.canvas`), each admitted on
-  the external plane and not ended failed. A call a run makes is on the
-  chain's plane, a refusal is no admission and a failure is no keeping
-  current, so each of them stays. The row holds no fact of who
-  pressed: a read a person asked for themselves, such as a page of theirs
-  opened, is left out too, and a write a screen makes by itself is not.
+  list leaves out unless asked (`list/2`'s `:hide`), as rules of the door
+  a call came in by (`Prima.Via`) and what it called. By Prism's own
+  pages and the device channel: a stream opened (`stream:<name>`), an
+  operation declared `kind: :read`, and a canvas the shell opens by itself
+  (`tincture.canvas`). By a frame: a stream opened, which is how a canvas
+  or a tincture keeps its picture; a frame's own reads stay, being what
+  the person's tincture did. Each only where admitted on the external
+  plane and not ended failed. A call by any other door stays whatever it
+  read: a program's through MCP, an API key's, a webhook's, a schedule's,
+  Aqua's. A call a run makes is on the chain's plane, a refusal is no
+  admission and a failure is no keeping current, so each of them stays.
+  The row holds no fact of who pressed: a read a person asked for on a
+  page of Prism's, such as their Vault opened, is left out too, and a
+  write a screen makes by itself is not.
   """
-  @spec background() :: %{prefixes: [String.t()], operations: [String.t()]}
+  @spec background() :: [
+          %{doors: [String.t()], prefixes: [String.t()], operations: [String.t()]}
+        ]
   def background do
     reads =
       for %{name: tool, operations: operations} <- Sanctum.Catalog.list_tools(),
           %{kind: :read, action: action} <- operations,
           do: tool <> "." <> action
 
-    %{prefixes: ["stream:"], operations: Enum.sort(["tincture.canvas" | reads])}
+    [
+      %{
+        doors: ["screen", "device"],
+        prefixes: ["stream:"],
+        operations: Enum.sort(["tincture.canvas" | reads])
+      },
+      %{doors: ["frame"], prefixes: ["stream:"], operations: []}
+    ]
   end
 
   @doc """
