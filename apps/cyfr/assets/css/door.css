@@ -109,7 +109,8 @@
   font-size: 18px;
 }
 .door-icon img { width: 100%; height: 100%; object-fit: cover; }
-.door-name { grid-area: name; overflow: hidden; font-weight: 600; text-overflow: ellipsis; white-space: nowrap; }
+/* A name takes a second line before it is cut. */
+.door-name { grid-area: name; display: -webkit-box; overflow: hidden; font-weight: 600; overflow-wrap: anywhere; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
 .door-words { grid-area: words; display: -webkit-box; overflow: hidden; color: var(--t2); font-size: 13px; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
 .door-new {
   grid-area: new;

@@ -18,8 +18,10 @@ defmodule PrismWeb.ShellLive.Door do
   what opens; the door lists what the shell holds and asks nothing new.
   The search narrows the grid to the items whose name, words or owner
   hold what is typed (`door_search`); the hook empties it when the door
-  closes. An item of the person's own that arrived while they had not
-  opened it is marked New.
+  closes, and tells the shell each time the door is shown (`door_shown`).
+  An item of the person's own that arrived while they had not opened it
+  is marked New. A name too long for its tile wraps to a second line
+  before it is cut, and the tile carries the whole name as its title.
   """
 
   use Phoenix.Component
@@ -114,6 +116,7 @@ defmodule PrismWeb.ShellLive.Door do
             popovertargetaction="hide"
             phx-click={item.press}
             data-door-item={item.key}
+            title={item.name}
           >
             <span class="door-icon" aria-hidden="true">
               <img :if={item.icon_url} src={item.icon_url} alt="" />

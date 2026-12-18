@@ -7,6 +7,8 @@ import {test} from "node:test"
 
 import Door from "../../js/hooks/door.js"
 
+const css = readFileSync(new URL("../../css/door.css", import.meta.url), "utf8")
+
 // The door's popover as LiveView mounts it, with its search field.
 function mount(value = "") {
   const listeners = {}
@@ -36,11 +38,18 @@ test("the palette's ask shows the door", () => {
   assert.equal(el.shown, 1)
 })
 
-test("an opened door has the keyboard in its search", () => {
+test("an opened door has the keyboard in its search and tells the shell it is shown", () => {
   const {field, listeners, pushed} = mount()
   listeners.toggle({newState: "open"})
   assert.equal(field.focused, 1)
-  assert.deepEqual(pushed, [])
+  assert.deepEqual(pushed, [["door_shown", {}]])
+})
+
+test("a name takes a second line before it is cut", () => {
+  const name = css.match(/\.door-name \{([^}]*)\}/)[1]
+  assert.match(name, /-webkit-line-clamp: 2;/)
+  assert.match(name, /overflow-wrap: anywhere;/)
+  assert.doesNotMatch(name, /white-space: nowrap/)
 })
 
 test("a closed door forgets what was typed, on the page and in the shell", () => {
@@ -56,7 +65,6 @@ test("a door closed with nothing typed tells the shell nothing", () => {
   assert.deepEqual(pushed, [])
 })
 
-const css = readFileSync(new URL("../../css/door.css", import.meta.url), "utf8")
 
 test("on a phone the door takes the screen", () => {
   const phone = css.match(/@media \(width < 640px\) \{([\s\S]*)\}\s*$/)

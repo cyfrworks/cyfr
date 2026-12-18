@@ -1871,11 +1871,17 @@ defmodule PrismWeb.ThreadPaneLive do
 
   defp pane_id(socket), do: socket.assigns.dom <> "-pane"
 
-  # The tincture a link's address opens on the desktop
-  # (`Aqua.Intents`' `ui.tincture.focus`), by its name; nil for a page's.
+  # The tincture a link's address opens on the desktop, by its name: the
+  # desktop's own address, plain or under an athanor, naming a publisher
+  # and a tincture (`Aqua.Intents`' `ui.tincture.focus`). Nil for every
+  # other address, a page's that carries such a query among them.
   defp tincture_of(to) do
-    case URI.parse(to) do
-      %URI{query: query} when is_binary(query) -> URI.decode_query(query)["tincture_name"]
+    with %URI{path: path, query: query} when is_binary(query) <- URI.parse(to),
+         true <- Regex.match?(~r{\A(/a/[^/]+)?/?\z}, path || ""),
+         %{"publisher" => publisher, "tincture_name" => name}
+         when publisher != "" and name != "" <- URI.decode_query(query) do
+      name
+    else
       _page -> nil
     end
   end

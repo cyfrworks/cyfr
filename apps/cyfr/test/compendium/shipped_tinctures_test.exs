@@ -56,6 +56,20 @@ defmodule Compendium.ShippedTincturesTest do
     |> Jason.decode!()
   end
 
+  # What the repository's seed holds under `local/t`, each at its newest
+  # version, with whether it is a desktop.
+  defp seeded do
+    for name <- @repo_tinctures |> File.ls!() |> Enum.sort() do
+      version = @repo_tinctures |> Path.join(name) |> File.ls!() |> Enum.sort() |> List.last()
+      {name, version, Map.has_key?(shipped_manifest(name, version)["tincture"], "canvas")}
+    end
+  end
+
+  test "the seed holds these tinctures and no other that is not a desktop" do
+    assert for({name, version, false} <- seeded(), do: {name, version}) == @shipped
+    assert for({name, _version, true} <- seeded(), do: name) == ~w(canvas kanban overview village)
+  end
+
   test "the seed ships each tincture at its one version and no other" do
     for {name, version} <- @shipped do
       assert File.ls!(Path.join(@repo_tinctures, name)) == [version], name

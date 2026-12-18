@@ -201,6 +201,26 @@ defmodule PrismWeb.FocusIntentTest do
     refute pane |> element(~s([id$="-links"])) |> render() =~ ~r/>[^<]*tincture_name=/
   end
 
+  test "a page whose address carries a tincture's name stays a link by its address: the button is for the tincture's own address alone",
+       context do
+    for path <- ["/settings?tincture_name=clock", "/settings?publisher=local&tincture_name=clock"] do
+      {:ok, intent} = Aqua.Intents.validate(%{"kind" => "ui.navigate", "path" => path})
+
+      send(context.pane.pid, %Cyfr.Bus.ThreadEvent{
+        athanor_id: context.thread.athanor_id,
+        thread_id: context.thread.id,
+        kind: :intents,
+        data: %{intents: [intent], user_id: context.user.user_id}
+      })
+
+      _ = render(context.pane)
+    end
+
+    refute has_element?(context.pane, ~s([id$="-links"] a[data-open-tincture]))
+    refute render(context.pane) =~ "Open clock"
+    assert has_element?(context.pane, ~s([id$="-links"] a[href$="/settings?tincture_name=clock"]))
+  end
+
   test "a page Aqua points at stays a link by its address", context do
     {:ok, intent} = Aqua.Intents.validate(%{"kind" => "ui.navigate", "path" => "/settings"})
     offered = offered(context, intent)
