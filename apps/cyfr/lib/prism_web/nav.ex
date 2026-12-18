@@ -59,6 +59,14 @@ defmodule PrismWeb.Nav do
       ]
     },
     %{
+      key: "aqua_tools",
+      label: "What Aqua may use",
+      path: "/aqua/tools",
+      icon: "sliders",
+      section: :you,
+      words: ~w(tools permissions allow approval mcp scrolls browser)
+    },
+    %{
       key: "settings",
       label: "Settings",
       path: "/settings",

@@ -320,6 +320,15 @@
         },
         %{
           verb: "GET",
+          path: "/a/:athanor/aqua/tools",
+          plug: "Phoenix.LiveView.Plug",
+          plug_opts: ":index",
+          auth: "browser_authenticated",
+          live_view: "PrismWeb.AquaToolsLive",
+          pipe_through: ["browser"]
+        },
+        %{
+          verb: "GET",
           path: "/a/:athanor/attachments/:message_id/:filename",
           plug: "PrismWeb.AttachmentController",
           plug_opts: ":show",

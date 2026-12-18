@@ -4,8 +4,8 @@
 defmodule PrismWeb.AquaLive.ScrollsComponent do
   @moduledoc """
   The packs of scrolls, shown as the Scrolls group of what Aqua may use
-  (`PrismWeb.AquaLive.AgentsComponent.group/1`), whose switch and entries,
-  the `aqua.skill_*` keys, are the roster's to write.
+  (`PrismWeb.AquaLive.ToolsComponent.group/1`), whose switch and entries,
+  the `aqua.skill_*` keys, are that section's to write.
 
   It is a view of the athanor's `aqua/scrolls/` (`Aqua.Files.Packs`): one
   card for each pack, `cyfr`, the packs brought in and the person's own.
@@ -689,7 +689,7 @@ defmodule PrismWeb.AquaLive.ScrollsComponent do
     <div id="aqua-scrolls-section" phx-target={@myself}>
       <.section_flash flash={@flash} target={@myself} />
 
-      <PrismWeb.AquaLive.AgentsComponent.group
+      <PrismWeb.AquaLive.ToolsComponent.group
         group={@group}
         tools={@tools}
         target={@target}
@@ -1138,7 +1138,7 @@ defmodule PrismWeb.AquaLive.ScrollsComponent do
             </ul>
           </div>
         </div>
-      </PrismWeb.AquaLive.AgentsComponent.group>
+      </PrismWeb.AquaLive.ToolsComponent.group>
     </div>
     """
   end

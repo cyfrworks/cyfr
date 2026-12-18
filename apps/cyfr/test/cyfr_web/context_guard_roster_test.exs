@@ -21,7 +21,7 @@ defmodule CyfrWeb.ContextGuardRosterTest do
 
   # Routed through the `:athanor` live_session, whose on_mount is the guard.
   @routed ~w(
-    DesktopLive ChatRedirectLive AquaLive FilesLive ActivitiesLive
+    DesktopLive ChatRedirectLive AquaLive AquaToolsLive FilesLive ActivitiesLive
     EnforcementsLive ExecutionsLive CompendiumLive EntryLive RegistryLive
     MyReportsLive BuildsLive VaultLive ApiKeysLive WebhooksLive
     SchedulesLive SettingsLive
@@ -46,7 +46,8 @@ defmodule CyfrWeb.ContextGuardRosterTest do
   # Each `handle_event` and `update` that acts on the context runs inside `guard/2`.
   @components ~w(
     AquaLive.AgentsComponent AquaLive.NotesComponent AquaLive.RestoreComponent
-    AquaLive.ScrollsComponent SettingsLive.CanvasesComponent ReportComponent
+    AquaLive.ScrollsComponent AquaLive.ToolsComponent SettingsLive.CanvasesComponent
+    ReportComponent
     CommandPaletteLiveComponent SystemLayer CanvasLive SetUpComponent
   )
 
@@ -107,18 +108,23 @@ defmodule CyfrWeb.ContextGuardRosterTest do
     "live/shared_thread_live.ex" => {1, [{"live/shared_thread_live.ex", :add}]},
     # A refresh of the tinctures.
     "live/shell_live.ex" => {1, [{"live/shell_live.ex", :deliver}]},
-    # A brain's install, answered to the page; each open
-    # editor's options; the person's MCP servers asked, each answer sent
-    # to the section as it lands and the batch's end; and the judgement
-    # of what a turn would hand, answered to the agents section itself.
+    # A brain's install, answered to the page, and each open editor's
+    # options, answered to the agents section itself.
     "live/aqua_live/agents_component.ex" =>
-      {4,
+      {2,
        [
          {"live/aqua_live.ex", :brain_installed},
-         {"live/aqua_live/agents_component.ex", :brain_options},
-         {"live/aqua_live/agents_component.ex", :offered},
-         {"live/aqua_live/agents_component.ex", :offerings},
-         {"live/aqua_live/agents_component.ex", :judgement}
+         {"live/aqua_live/agents_component.ex", :brain_options}
+       ]},
+    # The person's MCP servers asked, each answer sent to the section as
+    # it lands and the batch's end; and the judgement of what a turn
+    # would hand, answered to the section of what Aqua may use itself.
+    "live/aqua_live/tools_component.ex" =>
+      {2,
+       [
+         {"live/aqua_live/tools_component.ex", :offered},
+         {"live/aqua_live/tools_component.ex", :offerings},
+         {"live/aqua_live/tools_component.ex", :judgement}
        ]},
     # A shipped canvas's pull, answered to the canvas settings themselves.
     "live/settings_live/canvases_component.ex" =>

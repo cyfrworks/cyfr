@@ -959,7 +959,7 @@ defmodule PrismWeb.ProgramsLiveTest do
       |> LazyHTML.query(~s([data-test="back-to-aqua"]))
       |> LazyHTML.attribute("href")
 
-    assert back =~ ~r{/aqua#aqua-may-use$}
+    assert back =~ ~r{/aqua/tools#aqua-may-use$}
   end
 
   # What a program writes may be a credential: the page hands it to the

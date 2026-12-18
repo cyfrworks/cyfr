@@ -266,7 +266,7 @@ defmodule Cyfr.Bus do
       consumers: [
         "PrismWeb.ProgramsLive",
         "PrismWeb.McpServersLive",
-        "PrismWeb.AquaLive",
+        "PrismWeb.AquaToolsLive",
         "PrismWeb.ThreadPaneLive",
         "Emissary.MCP.Subscriptions"
       ],
@@ -279,7 +279,11 @@ defmodule Cyfr.Bus do
       match: {:exact, "bus:connections"},
       template: "tenant:<athanor_id>:bus:connections",
       producers: ["Opus.ToolServers.Provider"],
-      consumers: ["PrismWeb.McpServersLive", "PrismWeb.AquaLive", "Emissary.MCP.Subscriptions"],
+      consumers: [
+        "PrismWeb.McpServersLive",
+        "PrismWeb.AquaToolsLive",
+        "Emissary.MCP.Subscriptions"
+      ],
       reason: "the athanor's connections changed"
     },
     %{
@@ -376,10 +380,10 @@ defmodule Cyfr.Bus do
       match: {:exact, "bus:packs"},
       template: "tenant:<athanor_id>:bus:packs",
       producers: ["Aqua.Files.Packs"],
-      consumers: ["PrismWeb.AquaLive"],
+      consumers: ["PrismWeb.AquaToolsLive"],
       reason:
-        "a pack of scrolls of the athanor changed, after its write committed, so the Aqua " <>
-          "page reads its Scrolls again; it names nothing"
+        "a pack of scrolls of the athanor changed, after its write committed, so the page " <>
+          "of what Aqua may use reads its Scrolls again; it names nothing"
     },
     %{
       key: :system,
@@ -404,6 +408,7 @@ defmodule Cyfr.Bus do
         "PrismWeb.ShellLive",
         "PrismWeb.AquaPanelLive",
         "PrismWeb.AquaLive",
+        "PrismWeb.AquaToolsLive",
         "PrismWeb.ThreadPaneLive",
         "PrismWeb.WaitingPasskeys",
         "Aqua.Runner"
