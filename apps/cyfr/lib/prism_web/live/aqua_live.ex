@@ -26,7 +26,7 @@ defmodule PrismWeb.AquaLive do
   (`RestoreComponent`). The page holds what they share — the provenance
   of every file in the tree and the model catalogue — and loads one
   section per message, so a child
-  LiveView's mount (the topbar, the panel) is answered between them
+  LiveView's mount (the shell, the panel) is answered between them
   rather than after them all.
 
   This is also where a person sets Aqua up. Programs and keys, beside
@@ -298,7 +298,7 @@ defmodule PrismWeb.AquaLive do
   # message its section serves, and `:loaded` is queued last. Queued at
   # once, so a render asked for after this message is served is behind
   # them all — the settled page — while each read is still its own message,
-  # so a child LiveView's mount (the topbar, the panel) is answered between
+  # so a child LiveView's mount (the shell, the panel) is answered between
   # them rather than after them all.
   def handle_info(:load, socket) do
     socket = load_provenance(socket)

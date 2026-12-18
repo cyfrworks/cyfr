@@ -69,8 +69,8 @@ defmodule PrismWeb.ThreadPaneLive do
   owner's read names goes (`thread.deletion`), and exactly that; the host
   leaves a thread the person's list announces removed.
 
-  The pane sits on the panel's Aqua tab beside the External thread the
-  panel picked, when it picked one: the panel hands it `room`, that
+  The pane is told the chat Aqua is asked about, when the person pressed
+  "Ask Aqua about this chat" in one: the panel hands it `room`, that
   thread as `%{"shared_thread_id" => id, "title" => title}` or nil, and
   `paste_to`, the person's External threads in that shape, in the
   session and as `{:room, room, paste_to}` after. Every send beside a
@@ -109,10 +109,23 @@ defmodule PrismWeb.ThreadPaneLive do
   The pane reads a thread's newest posts only, `@window` of them, and has
   no way to earlier ones, which may exist and are shown nowhere here.
 
+  A daily thread reads as one timeline. Each day is its own thread, stored
+  as before; the pane draws the days before the one it shows above it, the
+  oldest first, each under a divider that says its date, `@days` of them
+  that hold a row at a time and no further back than `@timeline` rows, with
+  a control for the days before those, each press of which reaches that
+  much further and says when nothing earlier stands. A day deleted
+  elsewhere leaves the timeline as the person's list announces it. The day shown is the pane's thread, read, followed and
+  marked as any thread is. The newest day before it is followed too, so a
+  turn still running there when the day turned goes on landing its rows
+  where the person reads them, drawn again whole as each lands; older days
+  stand as they were read.
+
   What a turn asks of the browser is its sender's alone, heard by each of
   their panes on the turn's thread: a page the assistant points at is
   offered as a link under the thread (`<dom>-links`), never followed, so
-  the page the person is reading stays, but for one the loop marks `open`
+  the page the person is reading stays, a tincture's as a button, "Open
+  ‹name›", whose one press opens it on the desktop, but for one the loop marks `open`
   (the Schedules form Aqua filled for the person to press Create on,
   `Aqua.Loop`), which is also handed to the host, `{:open_page, href}`,
   whose screen opens it; a thread it shows
@@ -156,6 +169,11 @@ defmodule PrismWeb.ThreadPaneLive do
 
   # How many of a thread's newest rows the pane reads when it opens one.
   @window 500
+
+  # A daily thread's timeline: how many earlier days one step back reads,
+  # and the rows of earlier days after which it reads no further back.
+  @days 7
+  @timeline 300
 
   # The bytes of a value of a canvas's act the chat draws before it cuts.
   @cut 1024
@@ -274,6 +292,7 @@ defmodule PrismWeb.ThreadPaneLive do
       # The number of the pane's latest ask of the catalogue: only its
       # answer and its deadline speak.
       |> assign(:asks, 0)
+      |> assign(:day_before, nil)
       |> stream_configure(:messages, dom_id: &(dom <> "-m-" <> &1.id))
       |> stream(:messages, [])
       |> allow_upload(:attachments,
@@ -375,7 +394,15 @@ defmodule PrismWeb.ThreadPaneLive do
       |> assign(:any_messages, false)
       |> assign(:cards, %{})
       |> assign(:works, %{})
+      |> assign(:titles, %{})
       |> assign(:stop_ends, false)
+      |> assign(:reach, %{days: @days, rows: @timeline})
+      |> assign(:earlier_read, 0)
+      |> assign(:day_ids, [])
+      |> assign(:nothing_earlier, false)
+      |> assign(:day_drawn, false)
+      |> assign(:earlier_days, false)
+      |> follow_day_before(nil)
       |> reset_live()
 
     case {connected?(socket), thread} do
@@ -422,15 +449,93 @@ defmodule PrismWeb.ThreadPaneLive do
 
     rows = with_proposals(rows, ctx, thread.id)
     {shown, requests} = file_replies(rows, ctx)
+    {before, more?, read} = days_before(ctx, thread, socket.assigns.reach)
+
+    earlier =
+      for {day, day_rows} <- before do
+        day_rows = with_proposals(day_rows, ctx, day.id)
+        {day_shown, _requests} = file_replies(day_rows, ctx)
+        {day, day_rows, day_shown}
+      end
+
+    drawn =
+      Enum.flat_map(earlier, fn {day, _rows, day_shown} -> [divider(day) | day_shown] end) ++
+        if(thread.kind == "daily" and shown != [], do: [divider(thread) | shown], else: shown)
+
+    every = Enum.flat_map(earlier, &elem(&1, 1)) ++ rows
 
     socket =
       socket
-      |> hold_cards(rows)
-      |> stream(:messages, shown, reset: true)
+      |> hold_cards(every)
+      |> assign(:titles, Enum.reduce(every, socket.assigns.titles, &card_titles(&2, ctx, &1)))
+      |> stream(:messages, drawn, reset: true)
       |> assign(:requests, requests)
-      |> assign(:any_messages, rows != [])
+      |> assign(:any_messages, rows != [] or earlier != [])
+      |> assign(:earlier_days, more?)
+      |> assign(:earlier_read, read)
+      |> assign(:day_ids, for({day, _rows, _shown} <- earlier, do: day.id))
+      |> assign(:day_drawn, shown != [])
+      |> follow_day_before(List.last(before))
 
     {socket, rows}
+  end
+
+  # The days before a daily thread, the oldest first, each with its rows,
+  # as far back as `reach` goes: `days` days that hold a row the pane
+  # draws, and none further back once `rows` rows are read. A day with no
+  # such row is passed over and counts for nothing. Beside them, whether a
+  # day stands before the last one read, and how many rows were read. Any
+  # other thread has none.
+  defp days_before(ctx, %{kind: "daily", day: %Date{} = day}, reach),
+    do: walk_back(ctx, Sanctum.Context.actor(ctx), day, reach, [], 0)
+
+  defp days_before(_ctx, _thread, _reach), do: {[], false, 0}
+
+  defp walk_back(ctx, actor, from, reach, days, count) do
+    with true <- length(days) < reach.days and count < reach.rows,
+         {:ok, earlier} <- Threads.adjacent_day(actor, from, :before),
+         rows when is_list(rows) <-
+           Threads.latest_messages(actor, earlier.id, @window, kinds: drawn_kinds()) do
+      case rows |> Enum.map(&files_kept(&1, ctx)) |> with_beside(ctx) do
+        [] ->
+          walk_back(ctx, actor, earlier.day, reach, days, count)
+
+        rows ->
+          walk_back(
+            ctx,
+            actor,
+            earlier.day,
+            reach,
+            [{earlier, rows} | days],
+            count + length(rows)
+          )
+      end
+    else
+      false -> {days, match?({:ok, _}, Threads.adjacent_day(actor, from, :before)), count}
+      _none -> {days, false, count}
+    end
+  end
+
+  # A day's divider in the timeline: a row of the stream that is no post.
+  defp divider(%{id: id, day: %Date{} = day}),
+    do: %{id: "day-" <> id, divider: Threads.day_title(day), day: day}
+
+  # The newest day before the one shown is heard too (`day_before`, its
+  # thread), and no other.
+  defp follow_day_before(socket, day) do
+    held = socket.assigns[:day_before]
+    instance = socket.assigns.context.instance
+    next = if day, do: elem(day, 0)
+
+    cond do
+      (held && held.id) == (next && next.id) ->
+        socket
+
+      true ->
+        if held, do: unfollow_thread(instance, held)
+        if next && connected?(socket), do: follow_thread(instance, next)
+        assign(socket, :day_before, next)
+    end
   end
 
   # The rows drawn again: each line's paste names the chats it may go to,
@@ -914,6 +1019,21 @@ defmodule PrismWeb.ThreadPaneLive do
 
   # Said once: the person's own row keeps that they have read it. A write
   # that fails leaves it to be said again at the next mount.
+  # The days before those drawn.
+  # Each press reaches `@days` days and `@timeline` rows past what is
+  # drawn, so it brings earlier rows whenever a day before holds any; one
+  # that brings none says so.
+  def handle_event("earlier_days", _params, socket) do
+    %{reach: reach, earlier_read: read} = socket.assigns
+
+    socket =
+      socket
+      |> assign(:reach, %{days: reach.days + @days, rows: read + @timeline})
+      |> redraw_rows()
+
+    {:noreply, assign(socket, :nothing_earlier, socket.assigns.earlier_read == read)}
+  end
+
   def handle_event("dismiss_reads_notice", _params, socket) do
     keep_reads_notice_seen(socket.assigns.context)
     {:noreply, assign(socket, :reads_notice?, false)}
@@ -925,12 +1045,13 @@ defmodule PrismWeb.ThreadPaneLive do
   # The paste's id is made from the line chosen, so every press of it is
   # one paste: a second press replays the first, lands nothing more, and
   # the owner's answer says the line was already there.
-  def handle_event("paste", %{"id" => msg_id, "to" => to}, socket) do
+  def handle_event("paste", %{"id" => msg_id, "to" => to} = params, socket) do
     case {Enum.find(socket.assigns.paste_to, &(shared_id(&1) == to)), socket.assigns.thread} do
       {%{} = chat, %{} = thread} ->
+        # A line of an earlier day of the timeline is its own thread's.
         result =
           call_tool(socket.assigns.context, "thread.aloud", %{
-            "thread" => thread.id,
+            "thread" => params["thread"] || thread.id,
             "message_ids" => [msg_id],
             "target_thread" => to,
             "client_id" => "pst:" <> msg_id
@@ -1005,6 +1126,15 @@ defmodule PrismWeb.ThreadPaneLive do
      |> seen(landed(kind, data))}
   end
 
+  # A row landed in the day before the one shown: a turn that began there
+  # goes on, and the timeline is drawn again with it.
+  def handle_info(
+        %ThreadEvent{thread_id: id, kind: kind},
+        %{assigns: %{day_before: %{id: id}}} = socket
+      )
+      when kind in @row_events,
+      do: {:noreply, redraw_rows(socket)}
+
   def handle_info(%ThreadEvent{}, socket), do: {:noreply, socket}
 
   # The thread shown as the person's list announces it, read again: a
@@ -1045,9 +1175,13 @@ defmodule PrismWeb.ThreadPaneLive do
   end
 
   def handle_info(%ThreadListed{kind: :removed, id: id}, socket) do
-    if Map.has_key?(socket.assigns.works, id),
-      do: {:noreply, drop_work(socket, id)},
-      else: {:noreply, socket}
+    cond do
+      Map.has_key?(socket.assigns.works, id) -> {:noreply, drop_work(socket, id)}
+      # A day of the timeline was deleted: the days that stand are drawn
+      # again, and the newest of them is the one followed.
+      id in socket.assigns.day_ids -> {:noreply, redraw_rows(socket)}
+      true -> {:noreply, socket}
+    end
   end
 
   def handle_info(%ThreadListed{}, socket), do: {:noreply, socket}
@@ -1328,9 +1462,14 @@ defmodule PrismWeb.ThreadPaneLive do
   defp upsert_message(socket, row) do
     [row] = with_beside([row], socket.assigns.context)
 
-    socket
+    # A day's first row comes under its divider, before it.
+    first? = match?(%{kind: "daily"}, socket.assigns.thread) and not socket.assigns.day_drawn
+
+    if(first?, do: stream_insert(socket, :messages, divider(socket.assigns.thread)), else: socket)
+    |> update(:titles, &card_titles(&1, socket.assigns.context, row))
     |> stream_insert(:messages, row)
     |> assign(:any_messages, true)
+    |> assign(:day_drawn, true)
   end
 
   # Each line with the chat its turn's question was asked beside
@@ -1868,6 +2007,21 @@ defmodule PrismWeb.ThreadPaneLive do
 
   defp pane_id(socket), do: socket.assigns.dom <> "-pane"
 
+  # The tincture a link's address opens on the desktop, by its name: the
+  # desktop's own address, plain or under an athanor, naming a publisher
+  # and a tincture (`Aqua.Intents`' `ui.tincture.focus`). Nil for every
+  # other address, a page's that carries such a query among them.
+  defp tincture_of(to) do
+    with %URI{path: path, query: query} when is_binary(query) <- URI.parse(to),
+         true <- Regex.match?(~r{\A(/a/[^/]+)?/?\z}, path || ""),
+         %{"publisher" => publisher, "tincture_name" => name}
+         when publisher != "" and name != "" <- URI.decode_query(query) do
+      name
+    else
+      _page -> nil
+    end
+  end
+
   # A navigate lands on a page the console serves or nowhere: the link,
   # focused on this pane's athanor, must resolve in the router, and a
   # redirect stub is not a page. The engine checks a path's shape alone;
@@ -2139,6 +2293,23 @@ defmodule PrismWeb.ThreadPaneLive do
           <% end %>
         </div>
 
+        <p
+          :if={@nothing_earlier and not @earlier_days}
+          id={@dom <> "-nothing-earlier"}
+          class="text-center text-[13px] text-text-muted"
+        >
+          Nothing earlier.
+        </p>
+        <button
+          :if={@earlier_days}
+          id={@dom <> "-earlier-days"}
+          type="button"
+          phx-click="earlier_days"
+          class="mx-auto block rounded-lg border border-border-default px-3 py-1 text-[13px] text-text-secondary hover:text-text-primary"
+        >
+          Earlier days
+        </button>
+
         <%!-- A log to assistive tech, but not a live region: the announcer
               above speaks the coherent updates, not every streamed delta. --%>
         <div
@@ -2149,7 +2320,15 @@ defmodule PrismWeb.ThreadPaneLive do
           class="space-y-3"
         >
           <div :for={{dom_id, msg} <- @streams.messages} id={dom_id}>
+            <p
+              :if={is_map_key(msg, :divider)}
+              data-day={msg.day}
+              class="flex items-center gap-3 pt-2 text-xs font-medium text-text-muted before:h-px before:flex-1 before:bg-border-default after:h-px after:flex-1 after:bg-border-default"
+            >
+              {msg.divider}
+            </p>
             <.line
+              :if={not is_map_key(msg, :divider)}
               dom={@dom}
               msg={msg}
               members={@members}
@@ -2157,6 +2336,7 @@ defmodule PrismWeb.ThreadPaneLive do
               athanor_route={@athanor_route}
               children={@children}
               works={@works}
+              titles={@titles}
               paste_to={@paste_to}
               own?={@own?}
             />
@@ -2233,8 +2413,20 @@ defmodule PrismWeb.ThreadPaneLive do
         class="flex flex-col gap-1 border-t border-gray-800 px-3 py-1.5 text-xs text-gray-500"
       >
         <div :for={to <- @links} class="flex min-w-0 items-center gap-2">
-          <span class="shrink-0">Aqua points to</span>
-          <.link navigate={to} class="truncate leading-6 text-blue-400 hover:text-blue-300">
+          <.link
+            :if={tincture_of(to)}
+            navigate={to}
+            data-open-tincture={tincture_of(to)}
+            class="truncate rounded-md bg-blue-600 px-2.5 text-[13px] font-medium leading-7 text-white hover:bg-blue-500"
+          >
+            Open {tincture_of(to)}
+          </.link>
+          <span :if={!tincture_of(to)} class="shrink-0">Aqua points to</span>
+          <.link
+            :if={!tincture_of(to)}
+            navigate={to}
+            class="truncate leading-6 text-blue-400 hover:text-blue-300"
+          >
             {to}
           </.link>
           <button
@@ -2269,9 +2461,9 @@ defmodule PrismWeb.ThreadPaneLive do
       <p
         :if={asked_beside(@room) != nil and not crew?(@thread)}
         id={@dom <> "-read-room"}
-        class="border-t border-gray-800 px-3 py-1 text-xs text-gray-500"
+        class="border-t border-border-default px-3 py-1.5 text-[13px] text-text-secondary"
       >
-        Only you see this. Aqua reads this chat when your question needs it.
+        Only you see this. Aqua reads that chat when your question needs it.
       </p>
 
       <div
@@ -2373,6 +2565,7 @@ defmodule PrismWeb.ThreadPaneLive do
   attr :works, :map, default: %{}
   attr :paste_to, :list, default: []
   attr :own?, :boolean, default: false
+  attr :titles, :map, default: %{}
 
   @doc """
   A row as the pane draws it, the one rule for every row it draws
@@ -2452,7 +2645,7 @@ defmodule PrismWeb.ThreadPaneLive do
           <.message_bubble
             id={@dom <> "-msg-" <> @msg.id}
             role={role_of(@msg)}
-            content={shown_content(@msg, @members, @context)}
+            content={named(shown_content(@msg, @members, @context), @msg, @titles)}
             author={author_label(@msg, @members, @context)}
             attachments={attachments(@msg)}
             attachment_href={&attachment_path(@athanor_route, @msg.id, &1)}
@@ -2472,6 +2665,7 @@ defmodule PrismWeb.ThreadPaneLive do
               type="button"
               phx-click="paste"
               phx-value-id={@msg.id}
+              phx-value-thread={@msg.thread_id}
               phx-value-to={shared_id(chat)}
               class={aloud_button_class()}
             >
@@ -2494,6 +2688,7 @@ defmodule PrismWeb.ThreadPaneLive do
                   type="button"
                   phx-click="paste"
                   phx-value-id={@msg.id}
+                  phx-value-thread={@msg.thread_id}
                   phx-value-to={shared_id(chat)}
                   class={aloud_button_class()}
                 >
@@ -3118,6 +3313,58 @@ defmodule PrismWeb.ThreadPaneLive do
   end
 
   defp shown_content(row), do: row.content
+
+  # A card's key in a line an agent wrote, alone as a word: `C17`. A key
+  # another day's thread carries (`2026-12-18/C17`) is left as written.
+  @card_key ~r/(?<![\w\/])C([1-9][0-9]*)(?![\w])/
+
+  @doc """
+  The titles of the cards `row`'s line names by their keys, read into
+  `titles` (`%{thread_id => %{seq => title}}`) when the line names one it
+  does not hold: a line is drawn with each card's title in place of its
+  key (`line/1`'s `titles`), which no canvas shows. A read that fails
+  leaves the keys as written.
+  """
+  @spec card_titles(map(), Sanctum.Context.t(), map()) :: map()
+  def card_titles(titles, ctx, %{thread_id: thread_id, content: content} = row)
+      when is_binary(thread_id) and is_binary(content) do
+    held = Map.get(titles, thread_id, %{})
+
+    if agent_text?(row) and Enum.any?(card_seqs(content), &(not is_map_key(held, &1))) do
+      case Aqua.card_titles(ctx, thread_id) do
+        %{} = read -> Map.put(titles, thread_id, read)
+        nil -> titles
+      end
+    else
+      titles
+    end
+  end
+
+  def card_titles(titles, _ctx, _row), do: titles
+
+  defp card_seqs(content),
+    do: for([_key, seq] <- Regex.scan(@card_key, content), do: String.to_integer(seq))
+
+  defp agent_text?(row), do: row.kind == "text" and row.sent_by != @person
+
+  # A line an agent wrote, each card it names by its key named by its
+  # title; a key of no card read stays as written.
+  defp named(content, %{thread_id: thread_id} = row, titles) when is_binary(content) do
+    held = Map.get(titles, thread_id, %{})
+
+    if held != %{} and agent_text?(row) do
+      Regex.replace(@card_key, content, fn key, seq ->
+        case held[String.to_integer(seq)] do
+          nil -> key
+          title -> "«" <> title <> "»"
+        end
+      end)
+    else
+      content
+    end
+  end
+
+  defp named(content, _row, _titles), do: content
 
   # The person's own act on a card, as their post reads: what they picked
   # or wrote, that they dismissed it, or what their change set.

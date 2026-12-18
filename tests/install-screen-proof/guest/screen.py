@@ -29,9 +29,8 @@
 # read passes for words not shown.
 # Words are read on the display's grey, on its inverse and on its bright
 # pixels alone, at twice its size and at three times: light text on dark,
-# dark on light and white on colour alike, and a small bold word, Prism's
-# name on its top bar, which twice its size reads as cvFR beside the
-# drawn mark; dark words on a light box on a dark page, the
+# dark on light and white on colour alike, and a small bold word beside a
+# drawn mark, CYFR's name, which twice its size reads as cvFR; dark words on a light box on a dark page, the
 # CYFR app's main button, in that box alone. A key is a uniform
 # grey box in the display's bottom third, its label cropped to its own
 # bright pixels and read alone. Digits, words and Enter read reliably;

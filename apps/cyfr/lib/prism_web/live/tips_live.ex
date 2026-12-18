@@ -74,7 +74,7 @@ defmodule PrismWeb.TipsLive do
         <p data-glossary="tincture">{Prima.Glossary.sentence(:tincture)}</p>
         <p data-glossary="canvas">{Prima.Glossary.sentence(:canvas)}</p>
         <p>
-          Or ask Aqua: press Aqua's icon, at the bottom right (Ctrl+J), and say what you want to see. It
+          Or ask Aqua: press Aqua's button, at the bottom left (Ctrl+J), and say what you want to see. It
           changes either choice,
           names another canvas for one workspace thread, or writes a new version of a canvas,
           which is checked to start before it shows.

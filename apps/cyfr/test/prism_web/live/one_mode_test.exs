@@ -5,8 +5,8 @@ defmodule PrismWeb.OneModeTest do
   @moduledoc """
   One screen: sign-in lands on the desktop, every Dashboard page draws over
   it as an overlay, the desktop is rendered beside the page by the session's
-  root layout rather than routed, the gear and Aqua's one button stand at
-  Aqua's corner, and no mode switch remains.
+  root layout rather than routed, Settings' link stands at the strip's foot
+  on every page, and no mode switch remains.
   """
 
   use PrismWeb.ConnCase, async: false
@@ -52,11 +52,10 @@ defmodule PrismWeb.OneModeTest do
          %{conn: conn, athanor: athanor} do
       {view, _html} = mount_athanor(conn, "/vault")
       assert has_element?(view, "#settings-overlay")
-      # The close and the brand ask the desktop for the canvas it shows
+      # The close asks the desktop for the canvas it shows
       # (`PrismWeb.ShellLive`'s `show_canvas`), whose thread's address the
       # page moves to.
       assert has_element?(view, canvas_asked("#settings-close"))
-      assert has_element?(find_live_child(view, "topbar"), canvas_asked("#brand"))
 
       # The whole list stands beside the page; on a screen that shows one of
       # the two, the bar's link leads back to it.
@@ -72,15 +71,38 @@ defmodule PrismWeb.OneModeTest do
       assert desktop?(html)
     end
 
-    test "the top bar has no mode switch, and its Settings button stands on every page",
-         %{conn: conn} do
+    test "no page has a mode switch, and the Settings link stands at the strip's foot on every page",
+         %{conn: conn, athanor: athanor} do
+      # The strip is the desktop's, which the root layout renders beside
+      # every page: the page as it is served holds it.
       for path <- ["/vault", ""] do
         {view, _html} = mount_athanor(conn, path)
-        bar = find_live_child(view, "topbar")
-        refute has_element?(bar, "#mode-switch"), path
-        refute has_element?(bar, "[data-mode]"), path
-        assert has_element?(bar, ~s(#open-settings[href$="/settings"])), path
+        refute has_element?(view, "#mode-switch"), path
+
+        served =
+          conn
+          |> get("/a/#{route(athanor)}#{path}")
+          |> html_response(200)
+          |> LazyHTML.from_document()
+
+        assert Enum.empty?(LazyHTML.query(served, "#mode-switch")), path
+
+        assert served
+               |> LazyHTML.query("#aqua-strip-foot #open-settings")
+               |> LazyHTML.attribute("href") == ["/a/#{route(athanor)}/settings"],
+               path
       end
+
+      {desktop, _html} = mount_desktop(conn)
+      strip = find_live_child(desktop, "aqua-panel")
+      refute has_element?(strip, "#mode-switch")
+      refute has_element?(strip, "[data-mode]")
+
+      assert has_element?(
+               strip,
+               ~s(#aqua-strip-foot #open-settings[href="/a/#{route(athanor)}/settings"]),
+               "Settings"
+             )
     end
 
     test "the Canvas's old address is gone and the chat's forwards to the desktop",
@@ -95,12 +117,11 @@ defmodule PrismWeb.OneModeTest do
     end
   end
 
-  describe "Aqua's corner" do
-    test "holds the one nested panel, the desktop's own",
+  describe "the desktop's left side" do
+    test "is the one nested panel, the desktop's own",
          %{conn: conn} do
       {view, html} = mount_desktop(conn)
 
-      refute has_element?(view, "#aqua-corner a")
       refute find_live_child(view, "chat-overlay")
       assert find_live_child(view, "aqua-panel")
       assert html =~ ~s(phx-hook="ShellPage")

@@ -685,7 +685,7 @@ describe("the desktop's keys", () => {
   })
 
   test("a key typed in a field or over the canvas stays there", () => {
-    for (const inside of [["input"], ["textarea"], ["#page-layer"], ["#aqua-panel-sheet"], ["#shell-large-view"], ["dialog[open]"]]) {
+    for (const inside of [["input"], ["textarea"], ["#page-layer"], ["#aqua-strip"], ["#aqua-panel-list"], ["#aqua-panel-sheet"], ["#shell-large-view"], ["dialog[open]"]]) {
       assert.equal(desktopKey({key: "Enter", target: el(inside)}), false, inside[0])
     }
     assert.equal(desktopKey({key: "Enter", target: el([], {isContentEditable: true})}), false)

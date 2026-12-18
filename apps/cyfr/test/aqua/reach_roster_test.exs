@@ -52,7 +52,7 @@ defmodule Aqua.ReachRosterTest do
        "a schedule made beside a chat fires its turn beside that chat"},
     {"apps/cyfr/lib/aqua/providers/thread.ex", "act", nil} =>
       {"apps/cyfr/test/prism_web/live/aqua_panel_live_test.exs",
-       "an External thread's Aqua tab is today's daily thread with no box"}
+       "Aqua asked about a chat is today's daily thread, the pane told the chat only then"}
   }
 
   # Each kind of outbox record: the sender whose work delivers it, or none

@@ -47,6 +47,8 @@ defmodule Compendium.FacadeTest do
     # The builds service's report of who used what, which the record of it
     # asks (`Opus.Memory`) through the Compendium domain's root rather
     # than a widened export of its builds client.
+    # The builds that run now, which the Builds page names as it opens.
+    builds_in_flight: 1,
     builds_pool: 1,
     canvas_versions: 2,
     # Whether a build compiles an entry: Builds' picker offers only those

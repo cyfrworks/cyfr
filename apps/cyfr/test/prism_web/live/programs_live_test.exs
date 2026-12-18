@@ -1879,15 +1879,15 @@ defmodule PrismWeb.ProgramsLiveTest do
              "details" =>
                %{
                  "command" => "npx -y @anthropic-ai/claude-code",
-                 "talk" => "brain",
-                 "folder" => "new",
+                 "folder" => "a folder of its own on this CYFR, made now",
                  "hosts" => "every public host",
-                 "home_max_bytes" => "2.0 GB (2048 MiB)",
-                 "environment" => "none"
+                 "home_max_bytes" => "2.0 GB (2048 MiB)"
                } = details
            } = asked(user, athanor, "programs.create")
 
     refute Map.has_key?(details, "memory_bytes")
+    refute Map.has_key?(details, "talk")
+    refute Map.has_key?(details, "environment")
 
     assert has_element?(view, ~s([data-test="confirmation"]))
     confirm!(view, user, athanor, "programs.create")
@@ -2159,11 +2159,9 @@ defmodule PrismWeb.ProgramsLiveTest do
              "details" =>
                %{
                  "command" => "cyfr-browser",
-                 "talk" => "browser",
-                 "folder" => "new",
+                 "folder" => "a folder of its own on this CYFR, made now",
                  "hosts" => "every public host",
-                 "home_max_bytes" => "2.0 GB (2048 MiB)",
-                 "environment" => "none"
+                 "home_max_bytes" => "2.0 GB (2048 MiB)"
                } = details
            } = asked(user, athanor, "programs.create")
 
@@ -2234,7 +2232,12 @@ defmodule PrismWeb.ProgramsLiveTest do
     view |> form("form#add-program", %{}) |> render_submit()
     answered(view)
 
-    assert %{"details" => %{"command" => "cyfr-browser", "folder" => "new"}} =
+    assert %{
+             "details" => %{
+               "command" => "cyfr-browser",
+               "folder" => "a folder of its own on this CYFR, made now"
+             }
+           } =
              asked(user, athanor, "programs.create")
 
     confirm!(view, user, athanor, "programs.create")
@@ -2282,7 +2285,7 @@ defmodule PrismWeb.ProgramsLiveTest do
   test "Remove asks before a program goes, saying its folder goes with it",
        %{conn: conn, athanor: athanor, user: user} do
     controller!()
-    row = driven_row!(athanor)
+    _row = driven_row!(athanor)
     {view, _html} = mount_athanor(conn, "/programs", athanor)
     settings!(view, "claude")
     view |> element(~s([data-test="remove-program"])) |> render_click()
@@ -2294,7 +2297,7 @@ defmodule PrismWeb.ProgramsLiveTest do
     assert %{"details" => %{"folder" => folder} = details} =
              asked(user, athanor, "programs.delete")
 
-    assert folder == row.id
+    assert folder == "its own folder on this CYFR"
     refute Map.has_key?(details, "grants_asking_again")
     assert details["consequences"] == "its sessions, and its folder with everything kept there"
 

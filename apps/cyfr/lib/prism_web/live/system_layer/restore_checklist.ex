@@ -136,7 +136,7 @@ defmodule PrismWeb.SystemLayer.RestoreChecklist do
       aria-labelledby={"#{@id}-title"}
       class={
         [
-          "fixed bottom-[var(--canvas-foot)] right-[calc(1rem+var(--aqua-docked,0px))] z-40 max-h-[70vh] w-full max-w-md overflow-y-auto rounded-lg border border-amber-500 bg-gray-900 p-4 text-sm text-gray-100 shadow-xl",
+          "fixed bottom-[var(--canvas-foot)] right-4 z-40 max-h-[70vh] w-full max-w-md overflow-y-auto rounded-lg border border-amber-500 bg-gray-900 p-4 text-sm text-gray-100 shadow-xl",
           # In Settings' window it stands in the page's own flow, at its foot,
           # so it covers no control of the page at any width.
           "in-[.settings-overlay]:static in-[.settings-overlay]:mx-auto in-[.settings-overlay]:mt-6 in-[.settings-overlay]:max-h-none in-[.settings-overlay]:max-w-5xl in-[.settings-overlay]:shadow-none"

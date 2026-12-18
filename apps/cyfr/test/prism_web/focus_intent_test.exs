@@ -58,8 +58,7 @@ defmodule PrismWeb.FocusIntentTest do
         session:
           view_session(%{
             "athanor_id" => athanor.id,
-            "thread_id" => thread.id,
-            "ui_mode" => "dev"
+            "thread_id" => thread.id
           })
       )
 
@@ -180,5 +179,53 @@ defmodule PrismWeb.FocusIntentTest do
     offered = offered(context, intent)
     assert offered == PrismWeb.Focus.path(Athanors.route_slug(athanor), path)
     assert served_by(URI.parse(offered).path) == PrismWeb.DesktopLive
+  end
+
+  test "a tincture Aqua points at is one press under the chat, by its name, and no address to read",
+       %{pane: pane} = context do
+    {:ok, intent} =
+      Aqua.Intents.validate(%{
+        "kind" => "ui.tincture.focus",
+        "publisher" => "local",
+        "name" => "widget"
+      })
+
+    offered = offered(context, intent)
+
+    assert pane
+           |> element(~s([id$="-links"] a[data-open-tincture="widget"][href="#{offered}"]))
+           |> render() =~ ~r/>\s*Open widget\s*</
+
+    refute render(pane) =~ "Aqua points to"
+    refute pane |> element(~s([id$="-links"])) |> render() =~ ~r/>[^<]*tincture_name=/
+  end
+
+  test "a page whose address carries a tincture's name stays a link by its address: the button is for the tincture's own address alone",
+       context do
+    for path <- ["/settings?tincture_name=clock", "/settings?publisher=local&tincture_name=clock"] do
+      {:ok, intent} = Aqua.Intents.validate(%{"kind" => "ui.navigate", "path" => path})
+
+      send(context.pane.pid, %Cyfr.Bus.ThreadEvent{
+        athanor_id: context.thread.athanor_id,
+        thread_id: context.thread.id,
+        kind: :intents,
+        data: %{intents: [intent], user_id: context.user.user_id}
+      })
+
+      _ = render(context.pane)
+    end
+
+    refute has_element?(context.pane, ~s([id$="-links"] a[data-open-tincture]))
+    refute render(context.pane) =~ "Open clock"
+    assert has_element?(context.pane, ~s([id$="-links"] a[href$="/settings?tincture_name=clock"]))
+  end
+
+  test "a page Aqua points at stays a link by its address", context do
+    {:ok, intent} = Aqua.Intents.validate(%{"kind" => "ui.navigate", "path" => "/settings"})
+    offered = offered(context, intent)
+
+    assert render(context.pane) =~ "Aqua points to"
+    refute has_element?(context.pane, ~s([id$="-links"] a[data-open-tincture]))
+    assert has_element?(context.pane, ~s([id$="-links"] a[href="#{offered}"]), offered)
   end
 end

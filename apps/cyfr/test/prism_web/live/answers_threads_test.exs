@@ -174,7 +174,7 @@ defmodule PrismWeb.AnswersThreadsTest do
     panel = child!(desktop, "aqua-panel")
 
     Cyfr.Test.LeastAnswers.serve(Aqua.Providers.Thread, fn ->
-      panel |> element("#aqua-panel-button") |> render_click()
+      render_hook(panel, "toggle", %{})
     end)
 
     assert %{id: ^answered} = assigns(panel).today

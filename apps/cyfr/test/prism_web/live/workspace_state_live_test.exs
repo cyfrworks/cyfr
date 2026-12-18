@@ -92,14 +92,14 @@ defmodule PrismWeb.WorkspaceStateLiveTest do
   end
 
   # Two desktops of the person, each with the Aqua panel open: the panel
-  # and its pane, which shows today's thread and its pointers.
+  # and its pane, which shows today's thread and its pointers. The panel
+  # mounts its pane once a thread is open, as Ctrl+J opens it.
   defp desktops(conn, user) do
     for device <- [conn, log_in_user(build_conn(), user)] do
       {view, _html} = mount_desktop(device)
       panel = child!(view, "aqua-panel")
 
-      if not has_element?(panel, "#aqua-panel-sheet"),
-        do: panel |> element("#aqua-panel-button") |> render_click()
+      if not has_element?(panel, "#aqua-panel-sheet"), do: render_click(panel, "toggle", %{})
 
       {panel, child!(panel, "aqua-panel-pane")}
     end
