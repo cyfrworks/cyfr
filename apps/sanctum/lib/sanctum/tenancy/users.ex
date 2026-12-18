@@ -181,9 +181,13 @@ defmodule Sanctum.Tenancy.Users do
   # Inside the marking, under the administrators' lock it took first: a
   # deny of the person by their id, written under that same lock
   # (`Sanctum.Door.Store.deny/5`), is read once it committed, and a deny
-  # of their identifier is the row the allow will not overwrite.
+  # of their identifier is the row the allow will not overwrite. A person
+  # the door does not admit now, removed after the question, is refused
+  # (`:not_in`) where their allow would be written, under the lock a
+  # removal takes too, so the mark never brings anyone back.
   defp admin_allowed(instance, %{id: user_id} = user, identifier, by) do
     with {:ok, false} <- Sanctum.Door.Store.denied(instance, user_id, nil),
+         {:ok, true} <- admitted_now(instance, user_id),
          {:ok, _entry} <-
            Sanctum.Door.Store.allow_unless_denied(instance, "identifier", identifier, by,
              note: "administrator",
@@ -192,8 +196,17 @@ defmodule Sanctum.Tenancy.Users do
       :ok
     else
       {:ok, true} -> {:error, {:door, :denied}}
+      :not_in -> {:error, :not_in}
       {:error, :denied} -> {:error, {:door, :denied}}
       {:error, reason} -> {:error, reason}
+    end
+  end
+
+  defp admitted_now(instance, user_id) do
+    case Arca.Doors.admits(server(instance), user_id) do
+      {:ok, true} -> {:ok, true}
+      {:ok, false} -> :not_in
+      {:error, _unread} -> {:error, :unavailable}
     end
   end
 

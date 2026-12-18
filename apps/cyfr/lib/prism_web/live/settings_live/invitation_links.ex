@@ -330,8 +330,16 @@ defmodule PrismWeb.SettingsLive.InvitationLinks do
           {:ok, String.t(), Socket.t()} | {:error, String.t(), Socket.t()}
   def revoke(socket, id) do
     case call_tool(socket, "invitation.revoke", %{"invitation_id" => id}) do
-      {:ok, %{message: message}} -> {:ok, message, load(socket)}
-      {:error, reason} -> {:error, error_message(reason), load(socket)}
+      {:ok, %{message: message}} ->
+        {:ok, message, load(socket)}
+
+      # One gone meanwhile is said so, never as a record not found by its id.
+      {:error, {:not_found, _what, _id}} ->
+        {:error, "That invitation is no longer here, so there was nothing to cancel.",
+         load(socket)}
+
+      {:error, reason} ->
+        {:error, error_message(reason), load(socket)}
     end
   end
 

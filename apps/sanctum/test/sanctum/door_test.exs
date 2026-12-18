@@ -548,6 +548,35 @@ defmodule Sanctum.DoorTest do
       assert {:ok, %{effect: "allow"}} = Store.get(instance(), allow.id)
       assert {:ok, %{effect: "deny"}} = Store.get(instance(), deny.id)
     end
+
+    # A read the store did not answer is no change: nothing is removed, and
+    # the answer says CYFR could not check.
+    #
+    # The standing column only the admission read names: the entry and the
+    # mark are still read, and only whether the person is in is not.
+    test "is refused, removing nothing, where what it showed could not be read" do
+      remote!(62)
+      {:ok, allow} = Store.allow(instance(), "identifier", identifier(62), "ops")
+      Arca.Repo.query!("ALTER TABLE users RENAME COLUMN status TO status_unavailable")
+
+      answer =
+        try do
+          ExUnit.CaptureLog.capture_log(fn ->
+            send(
+              self(),
+              {:answer, remove(%{"id" => allow.id, "effect" => "allow", "resolved" => "here"})}
+            )
+          end)
+
+          receive do: ({:answer, answer} -> answer)
+        after
+          Arca.Repo.query!("ALTER TABLE users RENAME COLUMN status_unavailable TO status")
+        end
+
+      assert {:error, %{class: :unavailable, message: message}} = answer
+      assert message =~ "CYFR could not check whether that changed since you were asked"
+      assert {:ok, %{effect: "allow"}} = Store.get(instance(), allow.id)
+    end
   end
 
   describe "an entry made from a handle" do

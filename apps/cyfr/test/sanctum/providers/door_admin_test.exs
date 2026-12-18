@@ -151,6 +151,21 @@ defmodule Sanctum.Providers.DoorAdminTest do
     assert {:ok, false} = Sanctum.Door.Store.allowed(instance(), "identifier", identifier)
   end
 
+  # A Remove that commits after the question's check and before the mark
+  # is never undone: the marking checks where it writes the allow.
+  test "the marking itself refuses someone removed after the question, and writes no allow",
+       %{ops: ops, mira: mira} do
+    {:ok, identifier} = Users.identifier(instance(), mira.id)
+    {:ok, entries} = Sanctum.Door.Store.list(instance())
+    allow = Enum.find(entries, &(&1.value == identifier and &1.effect == "allow"))
+    {:ok, _} = Sanctum.Door.Store.remove(instance(), allow.id, "allow")
+    {:ok, row} = Users.get(instance(), mira.id)
+
+    assert {:error, :not_in} = Users.mark_platform_admin(instance(), row, ops.id)
+    refute Tenancy.platform_admin?(instance(), mira.id)
+    assert {:ok, false} = Sanctum.Door.Store.allowed(instance(), "identifier", identifier)
+  end
+
   test "under its confirmation another person is marked by their name here and allowed, and the mark comes off again",
        %{admin: admin, ops: ops, mira: mira, n: n} do
     {:ok, identifier} = Users.identifier(instance(), mira.id)
