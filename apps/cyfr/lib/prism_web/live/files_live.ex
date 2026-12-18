@@ -3,10 +3,10 @@
 
 defmodule PrismWeb.FilesLive do
   @moduledoc """
-  The athanor's files, one tree: the folders the storage layout shows a
-  person, each in its tier. `data/` is theirs to fill and clear;
-  `entries/` and `aqua/` hold shaped units whose files are edited in
-  place; `threads/` holds the files of Aqua's threads, read and deleted
+  The person's files, one tree: the folders the storage layout shows a
+  person, each in its tier and, at the top, with one line saying what it
+  holds. `data/` is theirs to fill and clear; `entries/` and `aqua/` hold
+  what their own pages manage, whose files are edited in place; `threads/` holds the files of Aqua's threads, read and deleted
   here and written by their threads; `notes/` is read here and managed on
   its own page. The server's own storage is not a folder at all.
 
@@ -28,18 +28,27 @@ defmodule PrismWeb.FilesLive do
 
   Files picked under `data/` are offered, through `file.offer`, to a
   person picked from those the person sits with in a shared thread
-  (`Sanctum.SharedThreads.people_in_threads_with/1`). The Inbox lists what
+  (`Sanctum.SharedThreads.people_in_threads_with/1`). "Sent to you" lists what
   `file.offers` answers: the offers waiting for the person, each with its
   files' names and sizes and its sender, accepted into the folder the
   answer names unless the person names another, or declined; the files
   accepted here that are still landing, or that could not be delivered;
-  and the offers sent from this athanor, each withdrawn while it waits.
+  and, under "Sent", the offers the person sent, each withdrawn while it waits.
   An offer accepted here stays listed while the page is open, saying what
   its receipts say: still landing, not delivered, or landed, with the
   folder and a way there only once it has landed.
   Nothing of an offered file's bytes reaches the page before it lands.
   The page reads the offers again whenever the person's own topic
   (`Cyfr.Bus.file_offers/1`) says one of theirs moved.
+
+  ## What a press answers
+
+  Each press is answered where it was made (`answer/4`, drawn by
+  `PrismWeb.CoreComponents.row_answer/1`): a refusal in the row or under
+  the form pressed, and what was done beside the thing it was done to,
+  which is marked for a moment (`made/2`). Both go at the next press. A
+  notice says only what has no place left: a file deleted, a held folder
+  removed, a file moved out of the folder in view, an offer declined.
   """
 
   use PrismWeb, :live_view
@@ -80,6 +89,8 @@ defmodule PrismWeb.FilesLive do
      |> assign(:naming, nil)
      |> assign(:relocating, nil)
      |> assign(:accepted, [])
+     |> assign(:answer, nil)
+     |> assign(:made, MapSet.new())
      |> allow_upload(:files,
        accept: :any,
        max_entries: 10,
@@ -165,14 +176,39 @@ defmodule PrismWeb.FilesLive do
     {:noreply, socket}
   end
 
+  # ---- presses ------------------------------------------------------------
+
+  # The page's presses.
+  @events ~w(accept ask_delete cancel_edit cancel_new_folder cancel_relocate cancel_upload clear_selection close close_picker create_folder decline delete edit move navigate new_folder open open_picker relocate remove save send_copy toggle_select upload validate withdraw)
+
+  # A new press: what the last one answered in its place, and what it
+  # marked as just made, are no longer news.
+  @impl true
+  def handle_event(name, params, socket) when name in @events,
+    do: event(name, params, pressed(socket))
+
+  defp pressed(socket), do: assign(socket, answer: nil, made: MapSet.new())
+
+  # What a press answered, said where it was pressed: `at` names the place
+  # (`{:row, path}`, `{:offer, id}`, `{:sent, id}`, or a
+  # form, `:folder`, `:move`, `:upload`, `:open`, `:picker`, `:listing`).
+  defp refused(socket, at, words), do: answer(socket, at, :refused, List.wrap(words))
+  defp said(socket, at, words), do: answer(socket, at, :said, List.wrap(words))
+
+  defp answer(socket, at, kind, lines),
+    do: assign(socket, :answer, %{at: at, kind: kind, lines: lines})
+
+  # The thing just made, saved, moved or sent is marked where it stands.
+  defp made(socket, keys),
+    do: update(socket, :made, &MapSet.union(&1, MapSet.new(List.wrap(keys))))
+
   # ---- navigation ----------------------------------------------------------
 
-  @impl true
-  def handle_event("navigate", %{"path" => path}, socket) do
+  defp event("navigate", %{"path" => path}, socket) do
     {:noreply, push_patch(socket, to: folder_href(socket.assigns.athanor_route, path))}
   end
 
-  def handle_event("open", %{"path" => path}, socket) do
+  defp event("open", %{"path" => path}, socket) do
     case Ops.call_tool(socket, "file.read", %{"path" => path}) do
       {:ok, file} ->
         {:noreply,
@@ -181,41 +217,42 @@ defmodule PrismWeb.FilesLive do
          |> assign(:editing, false)}
 
       {:error, reason} ->
-        {:noreply, put_flash(socket, :error, Ops.error_message(reason))}
+        {:noreply, refused(socket, {:row, path}, Ops.error_message(reason))}
     end
   end
 
-  def handle_event("close", _params, socket) do
+  defp event("close", _params, socket) do
     {:noreply, socket |> assign(:open, nil) |> assign(:editing, false)}
   end
 
   # ---- editing --------------------------------------------------------------
 
-  def handle_event("edit", _params, socket), do: {:noreply, assign(socket, :editing, true)}
+  defp event("edit", _params, socket), do: {:noreply, assign(socket, :editing, true)}
 
-  def handle_event("cancel_edit", _params, socket),
+  defp event("cancel_edit", _params, socket),
     do: {:noreply, assign(socket, :editing, false)}
 
-  def handle_event("save", %{"content" => content}, %{assigns: %{open: %{path: path}}} = socket) do
+  defp event("save", %{"content" => content}, %{assigns: %{open: %{path: path}}} = socket) do
     case Ops.call_tool(socket, "file.write", %{"path" => path, "content" => content}) do
       {:ok, _} ->
         {:noreply,
          socket
          |> assign(:editing, false)
          |> assign(:open, %{socket.assigns.open | content: content, size: byte_size(content)})
-         |> put_flash(:info, "Saved #{path}")
-         |> load()}
+         |> load()
+         |> said(:open, "Saved #{path}")
+         |> made(path)}
 
       {:error, reason} ->
-        {:noreply, put_flash(socket, :error, Ops.error_message(reason))}
+        {:noreply, refused(socket, :open, Ops.error_message(reason))}
     end
   end
 
-  def handle_event("save", _params, socket), do: {:noreply, socket}
+  defp event("save", _params, socket), do: {:noreply, socket}
 
   # A delete is asked first on the system layer's card, which names a
   # folder's as removing all it holds.
-  def handle_event("ask_delete", %{"path" => path}, socket) do
+  defp event("ask_delete", %{"path" => path}, socket) do
     {what, sentence} =
       case socket.assigns.listing do
         %{entries: entries} ->
@@ -240,11 +277,11 @@ defmodule PrismWeb.FilesLive do
      })}
   end
 
-  def handle_event("delete", %{"path" => path}, socket), do: {:noreply, delete(socket, path)}
+  defp event("delete", %{"path" => path}, socket), do: {:noreply, delete(socket, path)}
 
   # A held folder has nothing stored: Remove lets it go, with every held
   # folder under it.
-  def handle_event("remove", %{"path" => path}, socket) do
+  defp event("remove", %{"path" => path}, socket) do
     {:noreply,
      socket
      |> update(:new_folders, &forget(&1, path))
@@ -253,13 +290,13 @@ defmodule PrismWeb.FilesLive do
 
   # ---- folders, rename and move -------------------------------------------
 
-  def handle_event("new_folder", _params, socket),
+  defp event("new_folder", _params, socket),
     do: {:noreply, socket |> assign(:naming, :folder) |> assign(:relocating, nil)}
 
-  def handle_event("cancel_new_folder", _params, socket),
+  defp event("cancel_new_folder", _params, socket),
     do: {:noreply, assign(socket, :naming, nil)}
 
-  def handle_event("create_folder", %{"name" => name}, socket) do
+  defp event("create_folder", %{"name" => name}, socket) do
     name = String.trim(name)
 
     case folder_name(name, socket.assigns) do
@@ -273,32 +310,32 @@ defmodule PrismWeb.FilesLive do
          |> push_patch(to: folder_href(socket.assigns.athanor_route, folder))}
 
       {:error, message} ->
-        {:noreply, put_flash(socket, :error, message)}
+        {:noreply, refused(socket, :folder, message)}
     end
   end
 
-  def handle_event("relocate", %{"path" => path, "mode" => mode}, socket)
-      when mode in ~w(rename move) do
+  defp event("relocate", %{"path" => path, "mode" => mode}, socket)
+       when mode in ~w(rename move) do
     {:noreply, socket |> assign(:relocating, %{path: path, mode: mode}) |> assign(:naming, nil)}
   end
 
-  def handle_event("cancel_relocate", _params, socket),
+  defp event("cancel_relocate", _params, socket),
     do: {:noreply, assign(socket, :relocating, nil)}
 
-  def handle_event("move", params, %{assigns: %{relocating: %{path: path, mode: mode}}} = socket),
+  defp event("move", params, %{assigns: %{relocating: %{path: path, mode: mode}}} = socket),
     do: {:noreply, move(socket, path, destination(path, mode, params))}
 
-  def handle_event("move", _params, socket), do: {:noreply, socket}
+  defp event("move", _params, socket), do: {:noreply, socket}
 
   # ---- uploads --------------------------------------------------------------
 
-  def handle_event("validate", _params, socket),
+  defp event("validate", _params, socket),
     do: {:noreply, assign(socket, :upload_error, nil)}
 
-  def handle_event("cancel_upload", %{"ref" => ref}, socket),
+  defp event("cancel_upload", %{"ref" => ref}, socket),
     do: {:noreply, cancel_upload(socket, :files, ref)}
 
-  def handle_event("upload", _params, socket) do
+  defp event("upload", _params, socket) do
     folder = socket.assigns.path
 
     outcomes =
@@ -320,21 +357,25 @@ defmodule PrismWeb.FilesLive do
     failed =
       for {target, {:error, reason}} <- outcomes, do: "#{target}: #{Ops.error_message(reason)}"
 
-    landed = for {_target, {:ok, _}} <- outcomes, do: 1
+    landed = for {target, {:ok, _}} <- outcomes, do: target
+
+    # The files that landed are marked in the listing; each that did not
+    # is said under the form, with why.
+    socket = socket |> load() |> made(landed)
 
     socket =
       cond do
-        failed != [] -> put_flash(socket, :error, Enum.join(failed, " "))
-        landed != [] -> put_flash(socket, :info, "Uploaded #{length(landed)} file(s)")
+        failed != [] -> refused(socket, :upload, failed)
+        landed != [] -> said(socket, :upload, "Uploaded #{count(landed, "file")}")
         true -> socket
       end
 
-    {:noreply, load(socket)}
+    {:noreply, socket}
   end
 
   # ---- sending a copy -------------------------------------------------------
 
-  def handle_event("toggle_select", %{"path" => path}, socket) do
+  defp event("toggle_select", %{"path" => path}, socket) do
     if offerable?(path) do
       {:noreply,
        update(socket, :selected, fn selected ->
@@ -347,12 +388,12 @@ defmodule PrismWeb.FilesLive do
     end
   end
 
-  def handle_event("clear_selection", _params, socket),
+  defp event("clear_selection", _params, socket),
     do: {:noreply, socket |> assign(:selected, MapSet.new()) |> assign(:picker, nil)}
 
   # Who the person may send to is read when they ask, so the list is as
   # current as the moment they pick from it.
-  def handle_event("open_picker", _params, socket) do
+  defp event("open_picker", _params, socket) do
     ctx = socket.assigns.context
 
     picker =
@@ -367,29 +408,31 @@ defmodule PrismWeb.FilesLive do
     {:noreply, assign(socket, :picker, picker)}
   end
 
-  def handle_event("close_picker", _params, socket), do: {:noreply, assign(socket, :picker, nil)}
+  defp event("close_picker", _params, socket), do: {:noreply, assign(socket, :picker, nil)}
 
-  def handle_event("send_copy", %{"to" => to}, socket) when is_binary(to) and to != "" do
+  defp event("send_copy", %{"to" => to}, socket) when is_binary(to) and to != "" do
     paths = socket.assigns.selected |> MapSet.to_list() |> Enum.sort()
 
     case Ops.call_tool(socket, "file.offer", %{"paths" => paths, "to" => to}) do
-      {:ok, %{files: files}} ->
+      {:ok, %{files: files} = offered} ->
+        # The offer stands under Sent, marked, with what was offered.
         {:noreply,
          socket
          |> assign(:selected, MapSet.new())
          |> assign(:picker, nil)
-         |> put_flash(:info, "Offered a copy of #{count(files, "file")}")
-         |> load_offers()}
+         |> load_offers()
+         |> said(:sent, "Offered a copy of #{count(files, "file")}")
+         |> made({:sent, Map.get(offered, :offer_id)})}
 
       {:error, reason} ->
-        {:noreply, put_flash(socket, :error, Ops.error_message(reason))}
+        {:noreply, refused(socket, :picker, Ops.error_message(reason))}
     end
   end
 
-  def handle_event("send_copy", _params, socket),
-    do: {:noreply, put_flash(socket, :error, "Pick who to send the copy to.")}
+  defp event("send_copy", _params, socket),
+    do: {:noreply, refused(socket, :picker, "Pick who to send the copy to.")}
 
-  def handle_event("accept", %{"offer_id" => offer_id} = params, socket) do
+  defp event("accept", %{"offer_id" => offer_id} = params, socket) do
     args =
       case params |> Map.get("folder", "") |> String.trim() do
         "" -> %{"offer_id" => offer_id}
@@ -403,27 +446,56 @@ defmodule PrismWeb.FilesLive do
         {:noreply,
          socket
          |> update(:accepted, &[card | &1])
-         |> put_flash(:info, accepted_flash(card))
          |> load_offers()
-         |> load()}
+         |> load()
+         # The accepted card says how its delivery stands, and goes on
+         # saying it as that changes; it is marked, and nothing else is said.
+         |> made({:accepted, offer_id})}
 
       {:error, reason} ->
-        {:noreply, socket |> put_flash(:error, Ops.error_message(reason)) |> load_offers()}
+        {:noreply,
+         socket |> load_offers() |> offer_refused(:offer, offer_id, Ops.error_message(reason))}
     end
   end
 
-  def handle_event("decline", %{"offer_id" => offer_id}, socket),
+  defp event("decline", %{"offer_id" => offer_id}, socket),
     do: {:noreply, end_offer(socket, "file.decline", offer_id, "Declined")}
 
-  def handle_event("withdraw", %{"offer_id" => offer_id}, socket),
+  defp event("withdraw", %{"offer_id" => offer_id}, socket),
     do: {:noreply, end_offer(socket, "file.withdraw", offer_id, "Withdrawn")}
 
+  # An offer declined leaves the list, and one withdrawn stays under Sent
+  # as withdrawn: what was done is said in its row while it is listed, and
+  # as a notice once it is not. A refusal likewise.
   defp end_offer(socket, operation, offer_id, done) do
+    part = if operation == "file.withdraw", do: :sent, else: :offer
+
     case Ops.call_tool(socket, operation, %{"offer_id" => offer_id}) do
-      {:ok, _} -> socket |> put_flash(:info, done) |> load_offers()
-      {:error, reason} -> socket |> put_flash(:error, Ops.error_message(reason)) |> load_offers()
+      {:ok, _} ->
+        socket = load_offers(socket)
+
+        if offer_listed?(socket, part, offer_id),
+          do: socket |> said({part, offer_id}, done) |> made({part, offer_id}),
+          else: put_flash(socket, :info, done)
+
+      {:error, reason} ->
+        socket |> load_offers() |> offer_refused(part, offer_id, Ops.error_message(reason))
     end
   end
+
+  defp offer_refused(socket, part, offer_id, words) do
+    if offer_listed?(socket, part, offer_id),
+      do: refused(socket, {part, offer_id}, words),
+      else: put_flash(socket, :error, words)
+  end
+
+  defp offer_listed?(%{assigns: %{offers: %{awaiting: waiting}}}, :offer, id),
+    do: Enum.any?(waiting, &(&1.offer_id == id))
+
+  defp offer_listed?(%{assigns: %{offers: %{sent: sent}}}, :sent, id),
+    do: Enum.any?(sent, &(&1.offer_id == id))
+
+  defp offer_listed?(_socket, _part, _id), do: false
 
   # What the Inbox keeps of an offer accepted here: its files, as the
   # acceptance's own receipts name them and with those already published
@@ -462,10 +534,6 @@ defmodule PrismWeb.FilesLive do
   end
 
   defp delivery([], _folder), do: :landing
-
-  defp accepted_flash(%{delivery: {:landed, folder}}), do: "Accepted into #{folder}"
-  defp accepted_flash(%{delivery: :failed}), do: "Accepted, but it could not be delivered"
-  defp accepted_flash(%{delivery: :landing}), do: "Accepted; it is still landing"
 
   # What the page heard of a card's offer: a failed file fails it; a
   # landed file counts, and the card has landed once every file it lists
@@ -543,12 +611,20 @@ defmodule PrismWeb.FilesLive do
         |> assign(:editing, false)
         |> update(:selected, &MapSet.delete(&1, moved))
         |> update(:new_folders, &forget(&1, moved))
-        |> put_flash(:info, "Moved #{moved} to #{to}")
         |> load()
+        |> moved(moved, to)
 
       {:error, reason} ->
-        put_flash(socket, :error, Ops.error_message(reason))
+        refused(socket, :move, Ops.error_message(reason))
     end
+  end
+
+  # A file renamed, or moved within the folder in view, is marked where it
+  # now stands; one moved out of view is said, there being no row.
+  defp moved(socket, from, to) do
+    if parent(to) == socket.assigns.path,
+      do: socket |> said({:row, to}, "Moved #{from} to #{to}") |> made(to),
+      else: put_flash(socket, :info, "Moved #{from} to #{to}")
   end
 
   # The held folders at or under `path`.
@@ -568,7 +644,9 @@ defmodule PrismWeb.FilesLive do
         |> load()
 
       {:error, reason} ->
-        put_flash(socket, :error, Ops.error_message(reason))
+        if parent(path) == socket.assigns.path,
+          do: refused(socket, {:row, path}, Ops.error_message(reason)),
+          else: put_flash(socket, :error, Ops.error_message(reason))
     end
   end
 
@@ -611,7 +689,7 @@ defmodule PrismWeb.FilesLive do
         socket
         |> assign(:listing, nil)
         |> assign(:loading, false)
-        |> put_flash(:error, Ops.error_message(reason))
+        |> refused(:listing, Ops.error_message(reason))
     end
   end
 
@@ -718,21 +796,29 @@ defmodule PrismWeb.FilesLive do
   # Whose hands a folder is open to: the person's and Aqua's, nobody
   # else's, so the badge never reads as a folder open to others.
   defp tier_label(:open), do: "Aqua can edit"
-  defp tier_label(:shaped), do: "shaped"
+  defp tier_label(:shaped), do: "managed by its page"
   defp tier_label(:removable), do: "read and delete"
   defp tier_label(:read), do: "read-only"
   defp tier_label(_), do: nil
 
-  defp tier_class(:open), do: "bg-gray-800 text-gray-300"
-  defp tier_class(:shaped), do: "bg-amber-900/50 text-amber-300"
-  defp tier_class(:removable), do: "bg-gray-800 text-gray-400"
-  defp tier_class(:read), do: "bg-gray-800 text-gray-400"
-  defp tier_class(_), do: "bg-gray-800 text-gray-400"
+  # What each top folder holds, and whether files are put there, in one
+  # line beside its name.
+  defp folder_line("data"), do: "Files you and Aqua keep. You can add files here."
+
+  defp folder_line("aqua"),
+    do: "Aqua's instructions, crew and scrolls, managed on the Aqua page."
+
+  defp folder_line("entries"),
+    do: "What Aqua built: reagents and tinctures, managed in the Compendium."
+
+  defp folder_line("threads"), do: "Files of your threads. You can read and delete them."
+  defp folder_line("notes"), do: "Aqua's notes. Read and change them on the Aqua page."
+  defp folder_line(_other), do: nil
 
   defp tier_hint(:shaped, "entries" <> _),
     do:
-      "A shaped folder: files live inside an entry's version directory and are edited " <>
-        "in place. Create, pull or reset an entry in"
+      "The files of each reagent and tincture, inside its version's folder, edited in " <>
+        "place. Make, pull or reset one in"
 
   defp tier_hint(:shaped, "aqua/scrolls" <> _),
     do:
@@ -742,8 +828,8 @@ defmodule PrismWeb.FilesLive do
 
   defp tier_hint(:shaped, "aqua" <> _),
     do:
-      "A shaped folder: the soul, its crew and its scrolls, edited in place. Create, " <>
-        "disable or reset them from the Aqua page."
+      "Aqua's instructions, its crew and its scrolls, edited in place. Create, disable or " <>
+        "reset them from the Aqua page."
 
   defp tier_hint(:read, "notes" <> _),
     do: "Aqua's notes, kept out of threads. Read and change them under Notes on the Aqua page."
@@ -774,7 +860,29 @@ defmodule PrismWeb.FilesLive do
   defp sent_status("offered"), do: "waiting"
   defp sent_status(status), do: status
 
+  # Whether the last press answered at `at`.
+  defp answered?(%{at: at}, at), do: true
+  defp answered?(_answer, _at), do: false
+
+  # A field drawn as `input/1` draws one, in the page's own forms.
+  defp field_class,
+    do:
+      "rounded-lg border border-border-default bg-surface-base px-3 py-1.5 font-mono text-note text-text-primary focus:border-border-focus focus:outline-none"
+
   # ---- render ---------------------------------------------------------------
+
+  attr :answer, :any, required: true
+  attr :at, :any, required: true
+  attr :class, :string, default: nil
+
+  # What the last press answered here, if it was pressed here.
+  defp answer_at(assigns) do
+    ~H"""
+    <div :if={answered?(@answer, @at)} class={@class} data-answer-at>
+      <.row_answer answer={@answer} />
+    </div>
+    """
+  end
 
   @impl true
   def render(assigns) do
@@ -782,19 +890,22 @@ defmodule PrismWeb.FilesLive do
 
     ~H"""
     <div class="space-y-6" id="files-page" phx-hook="LocalTimes">
-      <.page_header title="Files" />
+      <.page_header title="Files" explain="Your files on this CYFR, and Aqua's." />
 
-      <nav id="files-crumbs" class="flex items-center gap-1 text-sm text-gray-400 flex-wrap">
+      <nav
+        id="files-crumbs"
+        class="flex flex-wrap items-center gap-1 text-read text-text-secondary"
+      >
         <button
           type="button"
           phx-click="navigate"
           phx-value-path=""
           class="hover:text-text-primary"
         >
-          athanor
+          Your files
         </button>
         <span :for={{name, path} <- @crumbs} class="flex items-center gap-1">
-          <span class="text-gray-600">/</span>
+          <span class="text-text-muted">/</span>
           <button
             type="button"
             phx-click="navigate"
@@ -806,13 +917,17 @@ defmodule PrismWeb.FilesLive do
         </span>
         <span
           :if={@listing && @listing.tier}
-          class={"ml-2 inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-medium #{tier_class(@listing.tier)}"}
+          data-test="files-tier"
+          class="ml-2 inline-flex items-center rounded border border-border-default px-1.5 py-0.5 text-label font-medium text-text-secondary"
         >
           {tier_label(@listing.tier)}
         </span>
       </nav>
 
-      <p :if={@listing && tier_hint(@listing.tier, @path)} class="text-xs text-gray-500">
+      <p
+        :if={@listing && tier_hint(@listing.tier, @path)}
+        class="max-w-prose-line text-note text-text-muted"
+      >
         {tier_hint(@listing.tier, @path)}
         <.link
           :if={@listing.tier == :shaped and String.starts_with?(@path, "entries")}
@@ -822,49 +937,58 @@ defmodule PrismWeb.FilesLive do
         >the Compendium</.link>
       </p>
 
+      <.answer_at answer={@answer} at={:listing} />
+
       <div
         :if={MapSet.size(@selected) > 0}
         id="files-selection"
-        class="flex flex-wrap items-center gap-3 text-sm text-gray-300"
+        class="flex flex-wrap items-center gap-3 text-read text-text-secondary"
       >
         <span>{MapSet.size(@selected)} selected</span>
-        <.button id="files-send-copy" size="sm" phx-click="open_picker">Send a copy</.button>
+        <.button id="files-send-copy" variant="secondary" size="sm" phx-click="open_picker">
+          Send a copy
+        </.button>
         <.button variant="ghost" size="sm" phx-click="clear_selection">Clear</.button>
       </div>
 
-      <.card :if={@picker}>
-        <div id="send-copy" class="space-y-3">
-          <p class="text-sm text-gray-300">
-            Send a copy of {count(MapSet.to_list(@selected), "file")} to someone you share a thread with. The copy is taken now: later edits do not follow it, and nothing lands until they accept it.
-          </p>
-          <p :if={@picker == :error} class="text-sm text-red-300">
+      <.part
+        :if={@picker}
+        id="send-copy"
+        title="Send a copy"
+        explain={"A copy of #{count(MapSet.to_list(@selected), "file")}, taken now, for someone you share a thread with. Nothing lands until they accept it."}
+      >
+        <div class="space-y-3">
+          <.field_refusal :if={@picker == :error}>
             Who you share a thread with could not be read. Try again.
-          </p>
-          <p :if={@picker == []} class="text-sm text-gray-500">
+          </.field_refusal>
+          <p :if={@picker == []} class="text-read text-text-muted">
             You share no thread with anyone yet.
           </p>
           <form
             :if={is_list(@picker) and @picker != []}
             id="send-copy-form"
             phx-submit="send_copy"
-            class="space-y-2"
+            class="space-y-3"
           >
             <label
               :for={person <- @picker}
-              class="flex items-center gap-2 text-sm text-gray-200"
+              class="flex items-center gap-2 text-read text-text-primary"
             >
               <input type="radio" name="to" value={person.user_id} />
               <span>{person.name}</span>
               <span
                 :if={is_binary(person.email) and person.email != person.name}
-                class="text-xs text-gray-500"
+                class="text-note text-text-muted"
               >
                 {person.email}
               </span>
             </label>
+            <.answer_at answer={@answer} at={:picker} />
             <div class="flex gap-2">
               <.button type="submit" size="sm">Send</.button>
-              <.button variant="ghost" size="sm" phx-click="close_picker">Cancel</.button>
+              <.button type="button" variant="ghost" size="sm" phx-click="close_picker">
+                Cancel
+              </.button>
             </div>
           </form>
           <.button
@@ -876,30 +1000,31 @@ defmodule PrismWeb.FilesLive do
             Close
           </.button>
         </div>
-      </.card>
+      </.part>
 
       <.card :if={@relocating}>
-        <form id="files-move" phx-submit="move" class="space-y-2">
-          <label :if={@relocating.mode == "rename"} class="block text-sm text-gray-300">
+        <form id="files-move" phx-submit="move" class="space-y-3">
+          <label :if={@relocating.mode == "rename"} class="block text-read text-text-secondary">
             Rename <span class="font-mono">{@relocating.path}</span>
             to
             <input
               type="text"
               name="name"
               value={Path.basename(@relocating.path)}
-              class="mt-1 block w-full rounded bg-gray-800 border border-gray-700 px-2 py-1 font-mono text-xs text-text-primary"
+              class={["mt-1 block w-full", field_class()]}
             />
           </label>
-          <label :if={@relocating.mode == "move"} class="block text-sm text-gray-300">
+          <label :if={@relocating.mode == "move"} class="block text-read text-text-secondary">
             Move <span class="font-mono">{@relocating.path}</span>
             into the folder
             <input
               type="text"
               name="folder"
               value={parent(@relocating.path)}
-              class="mt-1 block w-full rounded bg-gray-800 border border-gray-700 px-2 py-1 font-mono text-xs text-text-primary"
+              class={["mt-1 block w-full", field_class()]}
             />
           </label>
+          <.answer_at answer={@answer} at={:move} />
           <div class="flex gap-2">
             <.button type="submit" size="sm">
               {if @relocating.mode == "rename", do: "Rename", else: "Move"}
@@ -931,22 +1056,25 @@ defmodule PrismWeb.FilesLive do
               :if={@naming == :folder}
               id="files-folder-form"
               phx-submit="create_folder"
-              class="flex flex-wrap items-center gap-2"
+              class="space-y-2"
             >
-              <input
-                type="text"
-                name="name"
-                aria-label="The new folder's name"
-                class="min-w-0 flex-1 rounded bg-gray-800 border border-gray-700 px-2 py-1 font-mono text-xs text-text-primary"
-              />
-              <.button type="submit" size="sm">Create</.button>
-              <.button type="button" variant="ghost" size="sm" phx-click="cancel_new_folder">
-                Cancel
-              </.button>
+              <div class="flex flex-wrap items-center gap-2">
+                <input
+                  type="text"
+                  name="name"
+                  aria-label="The new folder's name"
+                  class={["min-w-0 flex-1", field_class()]}
+                />
+                <.button type="submit" size="sm">Create</.button>
+                <.button type="button" variant="ghost" size="sm" phx-click="cancel_new_folder">
+                  Cancel
+                </.button>
+              </div>
+              <.answer_at answer={@answer} at={:folder} />
             </form>
           </div>
 
-          <div :if={@loading} class="py-8 text-center text-gray-500">Loading...</div>
+          <div :if={@loading} class="py-8 text-center text-read text-text-muted">Loading...</div>
 
           <div
             :if={!@loading && @listing && entries(@listing, @path, @new_folders) == []}
@@ -960,15 +1088,19 @@ defmodule PrismWeb.FilesLive do
             id="files-entries"
             class="block w-full @xl:table"
           >
-            <tbody class="block divide-y divide-gray-800/50 @xl:table-row-group">
+            <tbody class="block divide-y divide-border-default @xl:table-row-group">
               <%!-- In a narrow listing a row wraps: its actions take a line of their own
                     under the name. A long name breaks in a wide one too, so it never
                     widens the table past the page. --%>
               <tr
                 :for={entry <- entries(@listing, @path, @new_folders)}
-                class="flex flex-wrap items-center hover:bg-gray-800/30 @xl:table-row"
+                data-entry={child(@path, entry.name)}
+                class={[
+                  "flex flex-wrap items-center hover:bg-surface-overlay @xl:table-row",
+                  made_class(MapSet.member?(@made, child(@path, entry.name)))
+                ]}
               >
-                <td :if={in_data?(@path)} class="w-6 pl-3 py-2 @xl:table-cell">
+                <td :if={in_data?(@path)} class="w-6 py-2 pl-3 @xl:table-cell">
                   <input
                     :if={entry.kind == :file}
                     type="checkbox"
@@ -976,32 +1108,45 @@ defmodule PrismWeb.FilesLive do
                     phx-value-path={child(@path, entry.name)}
                     checked={MapSet.member?(@selected, child(@path, entry.name))}
                     aria-label={"Pick #{entry.name}"}
-                    class="rounded border-gray-600 bg-gray-800"
+                    class="rounded border-border-default"
                   />
                 </td>
-                <td class="min-w-0 flex-1 px-3 py-2 text-sm @xl:table-cell">
+                <td class="min-w-0 flex-1 px-3 py-2 text-read @xl:table-cell">
                   <button
                     :if={entry.kind == :dir}
                     type="button"
                     phx-click="navigate"
                     phx-value-path={child(@path, entry.name)}
-                    class="flex items-center gap-2 text-gray-200 hover:text-text-primary"
+                    class="flex items-center gap-2 text-text-primary hover:underline"
                   >
-                    <.icon name="folder" class="h-4 w-4 shrink-0 text-gray-500" />
+                    <.icon name="folder" class="h-4 w-4 shrink-0 text-text-muted" />
                     <span class="font-mono break-all text-left @xl:break-normal @xl:wrap-anywhere">{entry.name}/</span>
                   </button>
+                  <%!-- At the top, what each folder holds and whether files go there. --%>
+                  <p
+                    :if={@path == "" and folder_line(entry.name)}
+                    data-test="folder-line"
+                    class="mt-0.5 pl-6 text-note text-text-secondary"
+                  >
+                    {folder_line(entry.name)}
+                  </p>
                   <button
                     :if={entry.kind == :file}
                     type="button"
                     phx-click="open"
                     phx-value-path={child(@path, entry.name)}
-                    class="flex items-center gap-2 text-gray-300 hover:text-text-primary"
+                    class="flex items-center gap-2 text-text-primary hover:underline"
                   >
-                    <.icon name="document" class="h-4 w-4 shrink-0 text-gray-600" />
+                    <.icon name="document" class="h-4 w-4 shrink-0 text-text-muted" />
                     <span class="font-mono break-all text-left @xl:break-normal @xl:wrap-anywhere">{entry.name}</span>
                   </button>
+                  <.answer_at
+                    answer={@answer}
+                    at={{:row, child(@path, entry.name)}}
+                    class="mt-1 pl-6"
+                  />
                 </td>
-                <td class="px-3 py-2 text-xs text-gray-500 text-right whitespace-nowrap @xl:table-cell">
+                <td class="px-3 py-2 text-right text-note whitespace-nowrap text-text-muted @xl:table-cell">
                   {size_label(entry.size)}
                 </td>
                 <td
@@ -1011,7 +1156,7 @@ defmodule PrismWeb.FilesLive do
                   <a
                     :if={entry.kind == :file}
                     href={download_href(@athanor_route, child(@path, entry.name))}
-                    class="text-xs text-blue-400 hover:text-blue-300 mr-2"
+                    class="mr-2 text-note text-accent-primary hover:underline"
                   >
                     Download
                   </a>
@@ -1021,7 +1166,7 @@ defmodule PrismWeb.FilesLive do
                     phx-click="relocate"
                     phx-value-path={child(@path, entry.name)}
                     phx-value-mode="rename"
-                    class="text-xs text-gray-500 hover:text-text-primary mr-2"
+                    class="mr-2 text-note text-text-secondary hover:text-text-primary"
                   >
                     Rename
                   </button>
@@ -1031,24 +1176,24 @@ defmodule PrismWeb.FilesLive do
                     phx-click="relocate"
                     phx-value-path={child(@path, entry.name)}
                     phx-value-mode="move"
-                    class="text-xs text-gray-500 hover:text-text-primary mr-2"
+                    class="mr-2 text-note text-text-secondary hover:text-text-primary"
                   >
                     Move
                   </button>
                   <%!-- The store's own answer to a delete, read by the listing: a row it refuses offers none and says why, but a top folder, which is no file to delete, says nothing. --%>
-                  <button
+                  <.button
                     :if={not Map.get(entry, :held, false) and is_nil(entry.delete_refused)}
-                    type="button"
+                    variant="danger"
+                    size="sm"
                     phx-click="ask_delete"
                     phx-value-path={child(@path, entry.name)}
-                    class="text-xs text-gray-500 hover:text-red-300"
                   >
                     Delete
-                  </button>
+                  </.button>
                   <span
                     :if={Map.get(entry, :delete_refused) && @path != ""}
                     data-delete-refused={child(@path, entry.name)}
-                    class="text-xs text-gray-500"
+                    class="text-note text-text-muted"
                   >
                     {entry.delete_refused}
                   </span>
@@ -1057,7 +1202,7 @@ defmodule PrismWeb.FilesLive do
                     type="button"
                     phx-click="remove"
                     phx-value-path={child(@path, entry.name)}
-                    class="text-xs text-gray-500 hover:text-red-300"
+                    class="text-note text-text-secondary hover:text-text-primary"
                   >
                     Remove
                   </button>
@@ -1066,7 +1211,7 @@ defmodule PrismWeb.FilesLive do
             </tbody>
           </table>
 
-          <p :if={@listing && @listing.truncated} class="px-3 py-2 text-xs text-gray-500">
+          <p :if={@listing && @listing.truncated} class="px-3 py-2 text-note text-text-muted">
             Only the first entries are shown.
           </p>
 
@@ -1075,53 +1220,60 @@ defmodule PrismWeb.FilesLive do
             id="files-upload"
             phx-submit="upload"
             phx-change="validate"
-            class="mt-4 border-t border-gray-800 pt-4 space-y-2"
+            class="mt-4 space-y-2 border-t border-border-default pt-4"
           >
-            <p class="break-all text-xs text-gray-500 uppercase">Upload into {@path}/</p>
+            <p class="break-all text-label font-medium text-text-secondary">
+              Upload into {@path}/
+            </p>
             <%!-- The browser's own file box says "No file chosen" once LiveView has read
                   the choice, so the page says what is chosen; Upload stands before
                   anything a choice adds, so it never moves under the pointer. --%>
             <div class="flex flex-wrap items-center gap-2">
-              <label class="inline-flex cursor-pointer items-center rounded-lg bg-gray-700 px-2 py-0.5 text-xs font-medium text-gray-200 hover:bg-gray-600 has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-gray-500">
+              <label class="inline-flex cursor-pointer items-center rounded-lg border border-border-default px-3 py-1.5 text-note font-medium text-text-primary hover:bg-surface-overlay has-[:focus-visible]:border-border-focus">
                 Choose files <.live_file_input upload={@uploads.files} class="sr-only" />
               </label>
-              <.button type="submit" variant="ghost" class="text-xs px-2 py-0.5">Upload</.button>
+              <.button type="submit" size="sm" phx-disable-with="Uploading…">Upload</.button>
             </div>
-            <p class="text-xs text-gray-400" data-test="upload-chosen">
+            <p class="text-note text-text-secondary" data-test="upload-chosen">
               {chosen(@uploads.files.entries)}
             </p>
-            <div :for={entry <- @uploads.files.entries} class="text-xs text-gray-400 flex gap-2">
+            <div
+              :for={entry <- @uploads.files.entries}
+              class="flex gap-2 text-note text-text-secondary"
+            >
               <span class="font-mono">{entry.client_name}</span>
               <.upload_refusal upload={@uploads.files} entry={entry} />
               <button
                 type="button"
                 phx-click="cancel_upload"
                 phx-value-ref={entry.ref}
-                class="text-gray-500 hover:text-gray-300"
+                aria-label={"Do not upload #{entry.client_name}"}
+                class="text-text-muted hover:text-text-primary"
               >
                 ×
               </button>
             </div>
             <.upload_refusal upload={@uploads.files} />
+            <.answer_at answer={@answer} at={:upload} />
           </form>
         </.card>
 
         <.card :if={@open} class="@3xl:col-span-3">
           <div id="files-open" class="space-y-3">
             <div class="flex items-center justify-between gap-2">
-              <span class="min-w-0 font-mono text-sm text-gray-200 truncate">{@open.path}</span>
-              <div class="flex items-center gap-1 shrink-0">
-                <span class="text-xs text-gray-500">{size_label(@open.size)}</span>
+              <span class="min-w-0 truncate font-mono text-read text-text-primary">{@open.path}</span>
+              <div class="flex shrink-0 items-center gap-1">
+                <span class="text-note text-text-muted">{size_label(@open.size)}</span>
                 <a
                   href={download_href(@athanor_route, @open.path)}
-                  class="rounded px-2 py-1 text-[11px] text-blue-400 hover:bg-gray-800 hover:text-blue-300"
+                  class="rounded px-2 py-1 text-note text-accent-primary hover:underline"
                 >
                   Download
                 </a>
                 <.button
                   :if={@open.encoding == "utf8" and !@editing and writable?(@listing)}
                   variant="ghost"
-                  class="text-xs px-2 py-0.5"
+                  size="sm"
                   phx-click="edit"
                 >
                   Edit
@@ -1129,7 +1281,7 @@ defmodule PrismWeb.FilesLive do
                 <button
                   type="button"
                   phx-click="close"
-                  class="text-gray-500 hover:text-gray-300 px-1"
+                  class="px-1 text-text-muted hover:text-text-primary"
                   aria-label="Close"
                 >
                   ×
@@ -1137,20 +1289,17 @@ defmodule PrismWeb.FilesLive do
               </div>
             </div>
 
+            <.answer_at answer={@answer} at={:open} />
+
             <form :if={@editing} id="files-editor" phx-submit="save" class="space-y-2">
               <textarea
                 name="content"
                 rows="24"
-                class="w-full rounded-lg bg-gray-800 border border-gray-700 px-4 py-2 font-mono text-xs text-text-primary focus:border-blue-500 focus:ring-1 focus:ring-blue-500"
+                class={["w-full", field_class()]}
               >{@open.content}</textarea>
               <div class="flex gap-2">
-                <.button type="submit" class="text-xs px-2 py-0.5">Save</.button>
-                <.button
-                  type="button"
-                  variant="ghost"
-                  class="text-xs px-2 py-0.5"
-                  phx-click="cancel_edit"
-                >
+                <.button type="submit" size="sm" phx-disable-with="Saving…">Save</.button>
+                <.button type="button" variant="ghost" size="sm" phx-click="cancel_edit">
                   Cancel
                 </.button>
               </div>
@@ -1158,7 +1307,7 @@ defmodule PrismWeb.FilesLive do
 
             <pre
               :if={!@editing and @open.encoding == "utf8"}
-              class="whitespace-pre-wrap break-words font-mono text-xs text-gray-300 bg-gray-950/60 rounded p-3 max-h-[70vh] overflow-auto"
+              class="max-h-[70vh] overflow-auto rounded bg-surface-base p-3 font-mono text-note break-words whitespace-pre-wrap text-text-secondary"
             >{@open.content}</pre>
 
             <img
@@ -1171,7 +1320,7 @@ defmodule PrismWeb.FilesLive do
 
             <p
               :if={@open.encoding == "base64" and is_nil(@open.picture)}
-              class="text-xs text-gray-500"
+              class="text-note text-text-muted"
             >
               Binary content — download it to open.
             </p>
@@ -1179,23 +1328,18 @@ defmodule PrismWeb.FilesLive do
         </.card>
       </div>
 
-      <.card>
-        <div id="files-offers" class="space-y-5">
-          <section class="space-y-3">
-            <div>
-              <h2 class="text-sm font-medium text-gray-200">Inbox</h2>
-              <p class="text-xs text-gray-500">
-                Copies people sent you. Nothing lands in this athanor until you accept it.
-              </p>
-            </div>
-
-            <p :if={is_nil(@offers)} class="text-sm text-gray-500">Loading...</p>
-            <p :if={@offers == :error} class="text-sm text-red-300">
-              Your offers could not be read.
-            </p>
+      <div id="files-offers" class="space-y-6">
+        <.part
+          id="files-sent-to-you"
+          title="Sent to you"
+          explain="Copies people sent you. Nothing lands here until you accept it."
+        >
+          <div class="space-y-3">
+            <p :if={is_nil(@offers)} class="text-read text-text-muted">Loading...</p>
+            <.field_refusal :if={@offers == :error}>Your offers could not be read.</.field_refusal>
             <p
               :if={is_map(@offers) and @offers.awaiting == [] and @offers.receipts == []}
-              class="text-sm text-gray-500"
+              class="text-read text-text-muted"
             >
               Nothing is waiting for you.
             </p>
@@ -1203,15 +1347,17 @@ defmodule PrismWeb.FilesLive do
             <div
               :for={offer <- if(is_map(@offers), do: @offers.awaiting, else: [])}
               id={"offer-#{offer.offer_id}"}
-              class="space-y-2 rounded-lg border border-gray-800 p-3"
+              class="space-y-2 rounded-lg border border-border-default p-3"
             >
-              <div class="flex flex-wrap items-center justify-between gap-2 text-sm">
-                <span class="text-gray-200">From {person(@people, offer.sender)}</span>
-                <span class="text-xs text-gray-500">
+              <div class="flex flex-wrap items-center justify-between gap-2 text-read">
+                <span class="text-text-primary" data-test="offer-who">
+                  From {person(@people, offer.sender)}
+                </span>
+                <span class="text-note text-text-muted">
                   until <.local_time at={offer.expires_at} />
                 </span>
               </div>
-              <ul class="space-y-0.5 text-xs text-gray-400">
+              <ul class="space-y-0.5 text-note text-text-secondary">
                 <li :for={file <- offer.files} class="flex justify-between gap-2">
                   <span class="font-mono">{file.filename}</span>
                   <span>{size_label(file.size)}</span>
@@ -1229,9 +1375,9 @@ defmodule PrismWeb.FilesLive do
                     name="folder"
                     value={offer.folder}
                     aria-label="The folder under data/ to accept into"
-                    class="min-w-0 flex-1 rounded bg-gray-800 border border-gray-700 px-2 py-1 font-mono text-xs text-text-primary"
+                    class={["min-w-0 flex-1", field_class()]}
                   />
-                  <.button type="submit" size="sm">Accept</.button>
+                  <.button type="submit" size="sm" phx-disable-with="Accepting…">Accept</.button>
                 </form>
                 <.button
                   variant="ghost"
@@ -1242,29 +1388,33 @@ defmodule PrismWeb.FilesLive do
                   Decline
                 </.button>
               </div>
+              <.answer_at answer={@answer} at={{:offer, offer.offer_id}} />
             </div>
 
             <div
               :for={offer <- @accepted}
               id={"accepted-#{offer.offer_id}"}
-              class="space-y-2 rounded-lg border border-gray-800 p-3"
+              class={[
+                "space-y-2 rounded-lg border border-border-default p-3",
+                made_class(MapSet.member?(@made, {:accepted, offer.offer_id}))
+              ]}
             >
-              <div class="flex flex-wrap items-center justify-between gap-2 text-sm">
-                <span :if={offer.delivery == :landing} class="text-gray-200">
-                  From {offer.from}, accepted. It is still landing: it waits for space in this athanor, or for the next retry.
+              <div class="flex flex-wrap items-center justify-between gap-2 text-read">
+                <span :if={offer.delivery == :landing} class="text-text-primary">
+                  From {offer.from}, accepted. It is still landing: it waits for space here, or for the next retry.
                 </span>
-                <span :if={offer.delivery == :failed} class="text-red-300">
+                <span :if={offer.delivery == :failed} class="text-status-error">
                   From {offer.from}, accepted, but it could not be delivered. Ask them to send it again.
                 </span>
-                <span :if={match?({:landed, _}, offer.delivery)} class="text-gray-200">
+                <span :if={match?({:landed, _}, offer.delivery)} class="text-text-primary">
                   From {offer.from}, landed in
                   <span class="font-mono">{elem(offer.delivery, 1)}</span>
                 </span>
-                <span :if={match?({:landed_under, _}, offer.delivery)} class="text-gray-200">
+                <span :if={match?({:landed_under, _}, offer.delivery)} class="text-text-primary">
                   From {offer.from}, landed in a folder under
                   <span class="font-mono">{elem(offer.delivery, 1)}/</span>
                 </span>
-                <span :if={match?({:unlisted, _}, offer.delivery)} class="text-gray-200">
+                <span :if={match?({:unlisted, _}, offer.delivery)} class="text-text-primary">
                   From {offer.from}, accepted. Its delivery is no longer listed; look in
                   <span class="font-mono">{elem(offer.delivery, 1)}/</span> for it.
                 </span>
@@ -1278,7 +1428,7 @@ defmodule PrismWeb.FilesLive do
                   Open
                 </.button>
               </div>
-              <ul class="space-y-0.5 text-xs text-gray-400">
+              <ul class="space-y-0.5 text-note text-text-secondary">
                 <li :for={file <- offer.files} class="flex justify-between gap-2">
                   <span class="font-mono">{file.filename}</span>
                   <span>{size_label(file.size)}</span>
@@ -1288,36 +1438,45 @@ defmodule PrismWeb.FilesLive do
 
             <ul
               :if={is_map(@offers) and @offers.receipts != []}
-              class="space-y-1 text-sm text-gray-300"
+              class="space-y-1 text-read text-text-secondary"
             >
               <li :for={receipt <- @offers.receipts} data-receipt={receipt.offer_id}>
                 <span class="font-mono">{receipt.filename}</span>
                 from {person(@people, receipt.sender)}
-                <span :if={receipt.status == "failed"} class="text-red-300">
+                <span :if={receipt.status == "failed"} class="text-status-error">
                   could not be delivered. Ask them to send it again.
                 </span>
-                <span :if={receipt.status != "failed"} class="text-gray-500">
-                  is still landing: it waits for space in this athanor, or for the next retry.
+                <span :if={receipt.status != "failed"} class="text-text-muted">
+                  is still landing: it waits for space here, or for the next retry.
                 </span>
               </li>
             </ul>
-          </section>
+          </div>
+        </.part>
 
-          <section :if={is_map(@offers)} class="space-y-3">
-            <h2 class="text-sm font-medium text-gray-200">Sent from this athanor</h2>
-            <p :if={@offers.sent == []} class="text-sm text-gray-500">
-              You have sent no copies from this athanor.
+        <.part :if={is_map(@offers)} id="files-sent" title="Sent">
+          <div class="space-y-3">
+            <.answer_at answer={@answer} at={:sent} />
+            <p :if={@offers.sent == []} class="text-read text-text-muted">
+              You have sent no copies.
             </p>
             <div
               :for={offer <- @offers.sent}
               id={"sent-#{offer.offer_id}"}
-              class="space-y-2 rounded-lg border border-gray-800 p-3"
+              class={[
+                "space-y-2 rounded-lg border border-border-default p-3",
+                made_class(MapSet.member?(@made, {:sent, offer.offer_id}))
+              ]}
             >
-              <div class="flex flex-wrap items-center justify-between gap-2 text-sm">
-                <span class="text-gray-200">To {person(@people, offer.recipient)}</span>
-                <span class="text-xs text-gray-400">{sent_status(offer.status)}</span>
+              <div class="flex flex-wrap items-center justify-between gap-2 text-read">
+                <span class="text-text-primary" data-test="offer-who">
+                  To {person(@people, offer.recipient)}
+                </span>
+                <span class="text-note text-text-secondary" data-test="sent-status">
+                  {sent_status(offer.status)}
+                </span>
               </div>
-              <ul class="space-y-0.5 text-xs text-gray-400">
+              <ul class="space-y-0.5 text-note text-text-secondary">
                 <li :for={file <- offer.files} class="flex justify-between gap-2">
                   <span class="font-mono">{file.filename}</span>
                   <span>{size_label(file.size)}</span>
@@ -1332,10 +1491,11 @@ defmodule PrismWeb.FilesLive do
               >
                 Withdraw
               </.button>
+              <.answer_at answer={@answer} at={{:sent, offer.offer_id}} />
             </div>
-          </section>
-        </div>
-      </.card>
+          </div>
+        </.part>
+      </div>
 
       <.live_component
         module={PrismWeb.SystemLayer}

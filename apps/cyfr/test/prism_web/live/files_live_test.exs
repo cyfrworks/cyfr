@@ -96,6 +96,163 @@ defmodule PrismWeb.FilesLiveTest do
     assert html =~ "Read and change them under Notes on the Aqua page."
   end
 
+  # What a person reads on the page, without its paths, scripts or attributes.
+  defp read(view) do
+    view
+    |> render()
+    |> LazyHTML.from_document()
+    |> LazyHTML.query("#files-page")
+    |> LazyHTML.text()
+    |> String.replace(~r/\s+/, " ")
+  end
+
+  defp answer_in(view, selector),
+    do: has_element?(view, selector <> ~s( [data-test="row-answer"]))
+
+  test "the page says in one sentence what it holds, and its top is the person's files", %{
+    conn: conn
+  } do
+    {view, _html} = mount_athanor(conn, "/files")
+    assert read(view) =~ "Your files on this CYFR, and Aqua's."
+    assert has_element?(view, "#files-crumbs button[phx-value-path='']", "Your files")
+  end
+
+  test "each top folder says in one line what it holds and whether files go there", %{conn: conn} do
+    {view, _html} = mount_athanor(conn, "/files")
+
+    lines =
+      for folder <- ~w(data aqua entries threads notes), into: %{} do
+        line =
+          view
+          |> element(~s(#files-entries tr[data-entry="#{folder}"] [data-test="folder-line"]))
+          |> render()
+          |> LazyHTML.from_fragment()
+          |> LazyHTML.text()
+          |> String.trim()
+
+        {folder, line}
+      end
+
+    assert lines["data"] == "Files you and Aqua keep. You can add files here."
+    assert lines["aqua"] =~ "Aqua's instructions, crew and scrolls"
+    assert lines["entries"] =~ "reagents and tinctures"
+    assert lines["threads"] =~ "read and delete"
+    assert lines["notes"] =~ "Aqua's notes"
+
+    # Only the top says them: inside a folder a row is its name.
+    {inside, _html} = mount_athanor(conn, "/files?p=aqua")
+    refute has_element?(inside, ~s([data-test="folder-line"]))
+  end
+
+  test "nothing a person reads on the page says athanor, shaped, soul or units", %{
+    conn: conn,
+    ctx: ctx
+  } do
+    :ok = Arca.put(Sanctum.Context.actor(ctx), ["data", "a.txt"], "x")
+
+    for place <- ["", "data", "aqua", "aqua/scrolls", "entries", "threads", "notes"] do
+      {view, _html} = mount_athanor(conn, "/files?p=" <> place)
+      settled(view)
+      text = read(view)
+
+      for word <- ~w(athanor shaped soul units Inbox) do
+        refute text =~ ~r/\b#{word}\b/i, "#{place}/ says #{word}"
+      end
+
+      assert text =~ "Sent to you"
+      assert text =~ "Nothing lands here until you accept it."
+      assert text =~ "You have sent no copies."
+    end
+  end
+
+  test "a press is answered where it was made: a folder's name under its form, a save beside " <>
+         "the file and its row marked, an upload under its form, and the next press clears it",
+       %{conn: conn, ctx: ctx} do
+    :ok = Arca.put(Sanctum.Context.actor(ctx), ["data", "note.txt"], "one")
+    {view, _html} = mount_athanor(conn, "/files?p=data")
+
+    # A folder's name refused: under its field, with no notice.
+    view |> element("#files-new-folder") |> render_click()
+    view |> form("#files-folder-form", %{"name" => "../up"}) |> render_submit()
+    assert has_element?(view, "#files-folder-form [role=alert]", "cannot name a folder")
+    refute has_element?(view, "#flash-error")
+    view |> element("#files-folder-form button", "Cancel") |> render_click()
+    refute render(view) =~ "cannot name a folder"
+
+    # A save: said beside the open file, its row marked, no notice.
+    view |> element("#files-entries button", "note.txt") |> render_click()
+    view |> element("#files-open button", "Edit") |> render_click()
+    view |> form("#files-editor", %{"content" => "two"}) |> render_submit()
+    assert has_element?(view, "#files-open [role=status]", "Saved data/note.txt")
+    assert has_element?(view, ~s(#files-entries tr.made[data-entry="data/note.txt"]))
+    refute has_element?(view, "#flash-info")
+
+    # An upload: its files marked in the listing and said under its form.
+    view
+    |> file_input("#files-upload", :files, [%{name: "up.txt", content: "x", type: "text/plain"}])
+    |> render_upload("up.txt")
+
+    view |> element("#files-upload") |> render_submit()
+    assert has_element?(view, "#files-upload [role=status]", "Uploaded 1 file")
+    assert has_element?(view, ~s(#files-entries tr.made[data-entry="data/up.txt"]))
+    refute has_element?(view, ~s(#files-entries tr.made[data-entry="data/note.txt"]))
+    refute has_element?(view, "#files-open [role=status]")
+    refute has_element?(view, "#flash-info")
+  end
+
+  test "a rename refused is said under its form, and a file renamed is marked where it stands",
+       %{conn: conn, ctx: ctx} do
+    actor = Sanctum.Context.actor(ctx)
+    :ok = Arca.put(actor, ["data", "a.txt"], "a")
+    :ok = Arca.put(actor, ["data", "b.txt"], "b")
+    {view, _html} = mount_athanor(conn, "/files?p=data")
+
+    view
+    |> element("#files-entries button[phx-value-path='data/a.txt']", "Rename")
+    |> render_click()
+
+    view |> form("#files-move", %{"name" => "b.txt"}) |> render_submit()
+    assert has_element?(view, "#files-move [role=alert]")
+    refute has_element?(view, "#flash-error")
+    assert {:ok, "a"} = Arca.get(actor, ["data", "a.txt"])
+
+    view |> form("#files-move", %{"name" => "c.txt"}) |> render_submit()
+    assert has_element?(view, ~s(#files-entries tr.made[data-entry="data/c.txt"]))
+    assert answer_in(view, ~s(#files-entries tr[data-entry="data/c.txt"]))
+    refute has_element?(view, "#flash-info")
+    assert {:ok, "a"} = Arca.get(actor, ["data", "c.txt"])
+  end
+
+  test "each open form has one Cancel, beside its solid button", %{conn: conn, ctx: ctx} do
+    :ok = Arca.put(Sanctum.Context.actor(ctx), ["data", "a.txt"], "a")
+    {view, _html} = mount_athanor(conn, "/files?p=data")
+
+    cancels = fn form ->
+      view
+      |> element(form)
+      |> render()
+      |> LazyHTML.from_fragment()
+      |> LazyHTML.query("button")
+      |> Enum.map(&(&1 |> LazyHTML.text() |> String.trim()))
+      |> Enum.count(&(&1 == "Cancel"))
+    end
+
+    view |> element("#files-new-folder") |> render_click()
+    assert cancels.("#files-folder-form") == 1
+    refute has_element?(view, "#files-new-folder")
+
+    view
+    |> element("#files-entries button[phx-value-path='data/a.txt']", "Rename")
+    |> render_click()
+
+    assert cancels.("#files-move") == 1
+
+    view |> element("#files-entries button", "a.txt") |> render_click()
+    view |> element("#files-open button", "Edit") |> render_click()
+    assert cancels.("#files-editor") == 1
+    refute has_element?(view, "#files-open button", "Edit")
+  end
+
   test "data/ takes an upload, opens, edits, downloads and deletes a file", %{
     conn: conn,
     ctx: ctx,
@@ -331,8 +488,11 @@ defmodule PrismWeb.FilesLiveTest do
     # row is a wrapping flex line and the actions cell is a whole line; from
     # 36rem up both are table parts again. The browser's hit test on them is
     # the canvas proof's (aqua_docked).
-    assert page |> LazyHTML.query("#files-entries tr") |> LazyHTML.attribute("class") ==
-             ["flex flex-wrap items-center hover:bg-gray-800/30 @xl:table-row"]
+    assert page
+           |> LazyHTML.query("#files-entries tr")
+           |> LazyHTML.attribute("class")
+           |> Enum.map(&String.trim/1) ==
+             ["flex flex-wrap items-center hover:bg-surface-overlay @xl:table-row"]
 
     assert page
            |> LazyHTML.query("#files-entries td[data-row-actions]")
@@ -369,10 +529,10 @@ defmodule PrismWeb.FilesLiveTest do
     assert response.resp_body == "Not found"
   end
 
-  test "a shaped folder says so, and a shipped unit offers no delete and says the store's reason",
+  test "a folder its own page manages says so, and what comes with CYFR offers no delete and says the store's reason",
        %{conn: conn, ctx: ctx} do
     {view, html} = mount_athanor(conn, "/files?p=entries")
-    assert html =~ ~r/>\s*shaped\s*</
+    assert html =~ ~r/>\s*managed by its page\s*</
 
     # The page it sends a person to is a link: the lite view's menu and
     # Search leave the Compendium out.
@@ -383,7 +543,7 @@ defmodule PrismWeb.FilesLiveTest do
            )
 
     {view, html} = mount_athanor(conn, "/files?p=aqua")
-    assert html =~ ~r/>\s*shaped\s*</
+    assert html =~ ~r/>\s*managed by its page\s*</
     assert html =~ "Aqua page"
     assert html =~ "scrolls/"
     assert html =~ "aqua.md"
@@ -635,6 +795,11 @@ defmodule PrismWeb.FilesLiveTest do
       settled(view)
       assert has_element?(view, "#sent-#{offer_id}", "Rita Recipient")
       assert has_element?(view, "#sent-#{offer_id} button", "Withdraw")
+
+      # The offer is said under Sent and marked there, with no notice.
+      assert has_element?(view, "#files-sent [role=status]", "Offered a copy of 2 files")
+      assert has_element?(view, "#sent-#{offer_id}.made")
+      refute has_element?(view, "#flash-info")
 
       # The recipient accepts, in an athanor of theirs; the sender hears it.
       assert {:ok, %{folder: _}} = call(recipient.ctx, "accept", %{"offer_id" => offer_id})

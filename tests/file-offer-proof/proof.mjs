@@ -174,7 +174,7 @@ function shown(view) {
       inbox: [...offers.querySelectorAll('[id^="offer-"]')].map((el) => ({
         id: el.id.slice("offer-".length),
         files: files(el),
-        from: text(el.querySelector("div > span")),
+        from: text(el.querySelector('[data-test="offer-who"]')),
         folder: el.querySelector('input[name="folder"]')?.value ?? null,
       })),
       receipts: [...offers.querySelectorAll("[data-receipt]")].map((el) => ({
@@ -183,12 +183,12 @@ function shown(view) {
       sent: [...offers.querySelectorAll('[id^="sent-"]')].map((el) => ({
         id: el.id.slice("sent-".length),
         files: files(el),
-        to: text(el.querySelector("div > span")),
-        status: text(el.querySelector("div > span.text-xs")),
+        to: text(el.querySelector('[data-test="offer-who"]')),
+        status: text(el.querySelector('[data-test="sent-status"]')),
         withdraw: !!el.querySelector('[phx-click="withdraw"]'),
       })),
       nothing_waiting: /Nothing is waiting for you\./.test(offers.textContent),
-      nothing_sent: /You have sent no copies from this athanor\./.test(offers.textContent),
+      nothing_sent: /You have sent no copies\./.test(offers.textContent),
       unreadable: /could not be read/.test(offers.textContent),
       badge: badge ? { text: text(badge), visible: visible(badge) } : null,
       listing: [...document.querySelectorAll("#files-entries tr")].map((tr) => text(tr.querySelector("td span.font-mono"))),
@@ -196,17 +196,37 @@ function shown(view) {
   });
 }
 
-// The flash the page answers an action with, matching `pattern` (and of
-// `kind`, info or error, when one is named); then dismissed, as a person
-// clicks it away.
+// What the page answers an action with, matching `pattern` (and of `kind`,
+// info or error, when one is named): said where the press was made (a
+// row's answer, `[data-test="row-answer"]`), or, where nothing is left to
+// say it beside, as a notice, which is then dismissed as a person clicks
+// it away.
 async function flash(view, pattern, what, kind = null) {
   const found = await waitFor(async () => {
-    const flashes = await view.page.evaluate(() => [...document.querySelectorAll('[id^="flash-"]')]
-      .map((el) => ({ kind: el.id.slice("flash-".length), text: el.querySelector("span")?.textContent.trim() ?? "" })));
-    return flashes.find((f) => pattern.test(f.text) && (kind === null || f.kind === kind)) ?? null;
+    const said = await view.page.evaluate(() => {
+      const text = (el) => (el ? el.textContent.replace(/\s+/g, " ").trim() : "");
+      const inPlace = [...document.querySelectorAll('#files-page [data-test="row-answer"]')].flatMap((el) =>
+        [...el.querySelectorAll('[role="alert"], [role="status"]')].map((line) => ({
+          kind: el.getAttribute("data-kind") === "refused" ? "error" : "info", text: text(line), notice: false,
+        })));
+      const notices = [...document.querySelectorAll('[id^="flash-"]')]
+        .map((el) => ({ kind: el.id.slice("flash-".length), text: text(el.querySelector("span")), notice: true }));
+      return [...inPlace, ...notices];
+    });
+    return said.find((f) => pattern.test(f.text) && (kind === null || f.kind === kind)) ?? null;
   }, { what });
-  await view.page.locator(`#flash-${found.kind}`).click({ timeout: 5_000 }).catch(() => {});
+  if (found.notice) await view.page.locator(`#flash-${found.kind}`).click({ timeout: 5_000 }).catch(() => {});
   return found;
+}
+
+// The folder an accepted offer's own card says it landed in.
+async function landedIn(view, offerId, what) {
+  return waitFor(() => view.page.evaluate((id) => {
+    const card = document.querySelector(`#accepted-${CSS.escape(id)}`);
+    const said = card ? card.textContent.replace(/\s+/g, " ").trim() : "";
+    const folder = card?.querySelector("span.font-mono")?.textContent.trim() ?? null;
+    return / landed in /.test(said) && folder ? { text: `Accepted into ${folder}`, card: said } : null;
+  }, offerId), { what });
 }
 
 // Tick `paths` in the listing, open the picker, and read who it offers.
@@ -760,7 +780,8 @@ async function main() {
     // first's.
     const beforeAccept = snapshotsHold(await facts(), offers, ["alpha.txt", "beta.txt"]);
     await recipient.page.locator(`#accept-${alphaOffer} button[type="submit"]`).click();
-    const acceptedSaid = await flash(recipient, /^Accepted into /, "the recipient's acceptance");
+    // The accepted card itself says where it landed; no notice repeats it.
+    const acceptedSaid = await landedIn(recipient, alphaOffer, "the recipient's acceptance");
     const afterAccept = await waitFor(async () => {
       const seen = await shown(recipient);
       return !seen.inbox.some((o) => o.id === alphaOffer) && seen.badge?.text === "1 offer" ? seen : null;
