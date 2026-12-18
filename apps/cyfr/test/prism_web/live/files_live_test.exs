@@ -391,7 +391,7 @@ defmodule PrismWeb.FilesLiveTest do
     # A unit the server ships is never offered a delete the store refuses:
     # its row says why in Delete's place.
     assert delete_row(view, "aqua/aqua.md") ==
-             {false, "'aqua/aqua.md' ships with the server and cannot be deleted"}
+             {false, "'aqua/aqua.md' comes with CYFR and cannot be deleted"}
 
     # The packs are folders of aqua/scrolls/; CYFR's own ships and refuses to go.
     {view, html} = mount_athanor(conn, "/files?p=aqua/scrolls")
@@ -405,7 +405,7 @@ defmodule PrismWeb.FilesLiveTest do
     refute html =~ ".cyfr-pack.json"
 
     assert delete_row(view, "aqua/scrolls/cyfr") ==
-             {false, "'aqua/scrolls/cyfr' ships with the server and cannot be deleted"}
+             {false, "'aqua/scrolls/cyfr' comes with CYFR and cannot be deleted"}
 
     # A pack of the person's own beside it is theirs to delete.
     {:ok, _} =

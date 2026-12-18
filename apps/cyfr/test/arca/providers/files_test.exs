@@ -348,7 +348,7 @@ defmodule Arca.Providers.FilesTest do
 
     delete = &Sanctum.Gate.call_external("file", ctx, %{"action" => "delete", "path" => &1})
 
-    shipped = "'aqua/aqua.md' ships with the server and cannot be deleted"
+    shipped = "'aqua/aqua.md' comes with CYFR and cannot be deleted"
     assert %{"aqua.md" => ^shipped} = list.("aqua")
     assert {:error, {:invalid_argument, ^shipped}} = delete.("aqua/aqua.md")
 
