@@ -24,6 +24,11 @@ defmodule PrismWeb.SystemLayer.RestoreChecklist do
 
   The checklist holds nothing secret: names, labels, a key's display
   prefix and ids.
+
+  Over the desktop it floats in a corner; in Settings' window it stands in
+  the page's own flow, at its foot, so it covers no control of the page.
+  Folded, it stays folded on the next page until what it lists changes or
+  the person opens it (`js/hooks/restore_fold.js`, keyed by `fold_key/1`).
   """
 
   use Phoenix.Component
@@ -100,6 +105,18 @@ defmodule PrismWeb.SystemLayer.RestoreChecklist do
   attr :myself, :any, required: true
   attr :button_class, :any, required: true
 
+  # What the checklist lists, named for its fold (`js/hooks/restore_fold.js`):
+  # a list that changes is another key, and opens again.
+  defp fold_key(checklist) do
+    listed =
+      Enum.flat_map(@lists, fn list -> Enum.map(Map.get(checklist, list, []), & &1.id) end)
+
+    [to_string(checklist[:people]) | Enum.sort(listed)]
+    |> Enum.join(" ")
+    |> Prima.Digest.sha256_hex()
+    |> binary_part(0, 16)
+  end
+
   @doc "The checklist, drawn while it lists anything."
   def checklist(assigns) do
     checklist = assigns.checklist
@@ -108,7 +125,8 @@ defmodule PrismWeb.SystemLayer.RestoreChecklist do
       assign(assigns,
         credentials:
           Enum.map(checklist.api_keys, &{"key.reenable", &1}) ++
-            Enum.map(checklist.webhooks, &{"webhook.reenable", &1})
+            Enum.map(checklist.webhooks, &{"webhook.reenable", &1}),
+        fold_key: fold_key(checklist)
       )
 
     ~H"""
@@ -116,11 +134,20 @@ defmodule PrismWeb.SystemLayer.RestoreChecklist do
       id={@id}
       data-test="restore-checklist"
       aria-labelledby={"#{@id}-title"}
-      class="fixed bottom-[var(--canvas-foot)] right-[calc(1rem+var(--aqua-docked,0px))] z-40 max-h-[70vh] w-full max-w-md overflow-y-auto rounded-lg border border-amber-500 bg-gray-900 p-4 text-sm text-gray-100 shadow-xl"
+      class={
+        [
+          "fixed bottom-[var(--canvas-foot)] right-[calc(1rem+var(--aqua-docked,0px))] z-40 max-h-[70vh] w-full max-w-md overflow-y-auto rounded-lg border border-amber-500 bg-gray-900 p-4 text-sm text-gray-100 shadow-xl",
+          # In Settings' window it stands in the page's own flow, at its foot,
+          # so it covers no control of the page at any width.
+          "in-[.settings-overlay]:static in-[.settings-overlay]:mx-auto in-[.settings-overlay]:mt-6 in-[.settings-overlay]:max-h-none in-[.settings-overlay]:max-w-5xl in-[.settings-overlay]:shadow-none"
+        ]
+      }
     >
       <details
         id={"#{@id}-details"}
         open
+        phx-hook="RestoreFold"
+        data-fold-key={@fold_key}
         phx-mounted={Phoenix.LiveView.JS.ignore_attributes(["open"])}
         class="space-y-3"
       >

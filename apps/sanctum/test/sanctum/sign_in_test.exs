@@ -312,6 +312,35 @@ defmodule Sanctum.SignInTest do
                answered(answer(request, stranger), @browser)
     end
 
+    # Back in after a block, the private chat it closed is in both lists
+    # again, with its lines, with nothing to press.
+    test "a person who signs in again after a block has their private chats open again, for both",
+         %{dir: dir, account: account} do
+      first = first!(account)
+      una = dir.dir |> DirectoryServer.account!(dir.url) |> passkey!(dir)
+      {:ok, _entry} = Sanctum.Door.Store.allow(instance(), "wildcard", "*", first.id)
+      {request, _url} = minted(:sign_in, @browser)
+      {:ok, %{user: %{id: una_id}}} = answered(answer(request, una), @browser)
+
+      {:ok, %{id: pair}} = Sanctum.SharedThreads.pair(instance(), first.id, una_id)
+      {:ok, row} = Sanctum.Tenancy.Users.get(instance(), una_id)
+      {:ok, denied} = Sanctum.Tenancy.Users.deny(instance(), row)
+      {:ok, _} = Sanctum.Tenancy.Users.allow(instance(), denied)
+
+      listed = fn who ->
+        {:ok, threads} = Sanctum.SharedThreads.list(instance(), who)
+        Enum.any?(threads, &(&1.id == pair and &1.status == "active"))
+      end
+
+      refute listed.(first.id)
+
+      {request, _url} = minted(:sign_in, @browser)
+      assert {:ok, %{user: %{id: ^una_id}}} = answered(answer(request, una), @browser)
+
+      assert listed.(first.id)
+      assert listed.(una_id)
+    end
+
     test "the setup token admits no second account", %{dir: dir, account: account} do
       _first = first!(account)
       stranger = dir.dir |> DirectoryServer.account!(dir.url) |> passkey!(dir)

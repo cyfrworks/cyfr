@@ -181,7 +181,7 @@ defmodule PrismWeb.SettingsLiveTest do
     # page's script runs).
     defp revoke_ask(name) do
       %{title: title} =
-        asked = owner_ask("invitation.revoke", "for " <> name, "Cancel the invitation")
+        asked = owner_ask("invitation.revoke", "for @" <> name, "Cancel the invitation")
 
       %{
         asked
@@ -321,7 +321,7 @@ defmodule PrismWeb.SettingsLiveTest do
       assert Arca.Repo.get!(Arca.Schemas.Invitation, id).revoked_at == nil
       # The owner's answer is what the page says of it.
       assert answer_ask(again) =~
-               "The invitation for uj-wren is cancelled: its link admits no one."
+               "The invitation for @uj-wren is cancelled: its link admits no one."
 
       refute has_element?(again, ~s(#invited [data-test="invited-row"]), "@uj-wren")
       refute has_element?(again, revoke)
@@ -451,7 +451,7 @@ defmodule PrismWeb.SettingsLiveTest do
       )
 
       html = answer_ask(view)
-      assert html =~ "was used already"
+      assert html =~ "That invitation was used meanwhile, so it was not cancelled"
       refute html =~ "Could not revoke:"
       refute has_element?(view, revoke)
     end
@@ -1231,6 +1231,230 @@ defmodule PrismWeb.SettingsLiveTest do
       assert view |> element(~s([data-test="door-switch-toggle"])) |> render() =~
                ~s(aria-checked="true")
     end
+
+    # Every question of the page against what another administrator can do
+    # first: the yes does nothing and says what changed, of whom, never by
+    # an entry's id.
+    defp someone_here!(instance) do
+      zed = test_user()
+      record_namespace!(zed)
+      Sanctum.Test.People.admit!(zed.user_id)
+      {:ok, row} = Sanctum.Tenancy.Users.get(instance, zed.user_id)
+      {zed, row, "@" <> zed.namespace}
+    end
+
+    defp ask_remove(view, zed) do
+      row = ~s([data-test="person"][data-id="#{zed.user_id}"])
+      view |> element(row <> ~s( [data-test="person-menu"])) |> render_click()
+      view |> element(row <> ~s( [data-test="person-remove"])) |> render_click()
+    end
+
+    test "a Remove another administrator answered first by a block, a removal or the mark " <>
+           "says so, and removes nothing",
+         %{conn: conn} do
+      instance = Arca.Test.SuiteBoot.instance()
+      {ops, view} = administrator!(conn)
+      rook = Sanctum.TestContext.session!(ops.user_id) |> Map.put(:platform_admin, true)
+
+      # Blocked meanwhile.
+      {zed, _row, name} = someone_here!(instance)
+      send(view.pid, :load)
+      render(view)
+      ask_remove(view, zed)
+
+      {:ok, _} =
+        Sanctum.Providers.Door.handle(rook, %{"action" => "deny", "value" => zed.user_id})
+
+      answer_ask(view)
+      assert error_text(view) == "#{name} was blocked meanwhile, so they were not removed."
+
+      # Removed meanwhile.
+      {ida, _row, name} = someone_here!(instance)
+      send(view.pid, :load)
+      render(view)
+      ask_remove(view, ida)
+      {:ok, own} = Sanctum.Tenancy.Users.identifier(instance, ida.user_id)
+      {:ok, entries} = Sanctum.Door.Store.list(instance)
+      allow = Enum.find(entries, &(&1.value == own and &1.effect == "allow"))
+
+      {:ok, _} =
+        Sanctum.Providers.Door.handle(rook, %{
+          "action" => "remove",
+          "id" => allow.id,
+          "effect" => "allow"
+        })
+
+      answer_ask(view)
+      assert error_text(view) == "#{name} was removed meanwhile."
+
+      # Made an administrator meanwhile.
+      {kit, row, name} = someone_here!(instance)
+      send(view.pid, :load)
+      render(view)
+      ask_remove(view, kit)
+      {:ok, _} = Sanctum.Tenancy.Users.mark_platform_admin(instance, row, ops.user_id)
+      answer_ask(view)
+      assert error_text(view) == "#{name} is an administrator now, so they were not removed."
+      assert {:ok, :allowed} = Sanctum.Door.admit_person(instance, %{id: kit.user_id})
+    end
+
+    test "an Unblock another administrator answered first says so, never an entry's id",
+         %{conn: conn} do
+      instance = Arca.Test.SuiteBoot.instance()
+      {ops, view} = administrator!(conn)
+      {zed, _row, name} = someone_here!(instance)
+      rook = Sanctum.TestContext.session!(ops.user_id) |> Map.put(:platform_admin, true)
+
+      {:ok, deny} =
+        Sanctum.Providers.Door.handle(rook, %{"action" => "deny", "value" => zed.user_id})
+
+      send(view.pid, :load)
+      render(view)
+
+      blocked = ~s([data-test="blocked-row"][data-id="#{deny.id}"])
+      view |> element(blocked <> ~s( [data-test="blocked-menu"])) |> render_click()
+      view |> element(blocked <> ~s( [data-test="unblock"])) |> render_click()
+
+      {:ok, _} =
+        Sanctum.Providers.Door.handle(rook, %{
+          "action" => "remove",
+          "id" => deny.id,
+          "effect" => "deny"
+        })
+
+      answer_ask(view)
+
+      assert error_text(view) ==
+               "#{name} is not blocked any more: someone unblocked them meanwhile."
+
+      refute error_text(view) =~ deny.id
+    end
+
+    # Two changes in a row: never an entry's id, never a raw not-found.
+    test "an Unblock answered first by an unblock and a new block says so without an id",
+         %{conn: conn} do
+      instance = Arca.Test.SuiteBoot.instance()
+      {ops, view} = administrator!(conn)
+      {zed, _row, name} = someone_here!(instance)
+      rook = Sanctum.TestContext.session!(ops.user_id) |> Map.put(:platform_admin, true)
+
+      {:ok, deny} =
+        Sanctum.Providers.Door.handle(rook, %{"action" => "deny", "value" => zed.user_id})
+
+      send(view.pid, :load)
+      render(view)
+      blocked = ~s([data-test="blocked-row"][data-id="#{deny.id}"])
+      view |> element(blocked <> ~s( [data-test="blocked-menu"])) |> render_click()
+      view |> element(blocked <> ~s( [data-test="unblock"])) |> render_click()
+
+      {:ok, _} =
+        Sanctum.Providers.Door.handle(rook, %{
+          "action" => "remove",
+          "id" => deny.id,
+          "effect" => "deny"
+        })
+
+      {:ok, again} =
+        Sanctum.Providers.Door.handle(rook, %{"action" => "deny", "value" => zed.user_id})
+
+      refute again.id == deny.id
+      answer_ask(view)
+
+      assert error_text(view) ==
+               "#{name} was blocked again meanwhile, so they were not unblocked."
+
+      assert {:error, :denied} = Sanctum.Door.admit_person(instance, %{id: zed.user_id})
+    end
+
+    test "a Remove answered first by a removal and a return says a change, never an id",
+         %{conn: conn} do
+      instance = Arca.Test.SuiteBoot.instance()
+      {_ops, view} = administrator!(conn)
+      {zed, _row, name} = someone_here!(instance)
+      send(view.pid, :load)
+      render(view)
+      ask_remove(view, zed)
+
+      {:ok, own} = Sanctum.Tenancy.Users.identifier(instance, zed.user_id)
+      {:ok, entries} = Sanctum.Door.Store.list(instance)
+      allow = Enum.find(entries, &(&1.value == own and &1.effect == "allow"))
+      {:ok, _} = Sanctum.Door.Store.remove(instance, allow.id, "allow")
+      Sanctum.Test.People.admit!(zed.user_id)
+      answer_ask(view)
+
+      text = error_text(view)
+
+      assert text ==
+               "#{name} changed meanwhile, so #{name} was not removed. The page shows them as " <>
+                 "they are now."
+
+      refute text =~ allow.id
+      assert {:ok, :allowed} = Sanctum.Door.admit_person(instance, %{id: zed.user_id})
+    end
+
+    test "a Cancel of a place cancelled first, and a Block of someone made an administrator " <>
+           "first, say so",
+         %{conn: conn} do
+      instance = Arca.Test.SuiteBoot.instance()
+      {ops, view} = administrator!(conn)
+      id = "per_" <> Prima.Digest.sha256_hex("gone-#{System.unique_integer([:positive])}")
+
+      {:ok, allow} =
+        Sanctum.Door.Store.allow(instance, "identifier", id, ops.user_id, label: "gil")
+
+      send(view.pid, :load)
+      render(view)
+
+      view
+      |> element(~s([data-test="waiting-cancel"][phx-value-id="#{allow.id}"]))
+      |> render_click()
+
+      {:ok, _} = Sanctum.Door.Store.remove(instance, allow.id, "allow")
+      answer_ask(view)
+      assert error_text(view) == "@gil's place was cancelled meanwhile."
+
+      {kit, row, name} = someone_here!(instance)
+      send(view.pid, :load)
+      render(view)
+      person = ~s([data-test="person"][data-id="#{kit.user_id}"])
+      view |> element(person <> ~s( [data-test="person-menu"])) |> render_click()
+      view |> element(person <> ~s( [data-test="person-block"])) |> render_click()
+      {:ok, _} = Sanctum.Tenancy.Users.mark_platform_admin(instance, row, ops.user_id)
+      answer_ask(view)
+      assert error_text(view) == "#{name} is an administrator now, so they were not blocked."
+    end
+  end
+
+  # A block, however it is pressed, takes every open invitation for the
+  # person's @name and the ones they made, and says so.
+  test "a block from a person's row withdraws the invitations open for their @name and those " <>
+         "they made, and says so",
+       %{conn: conn} do
+    instance = Arca.Test.SuiteBoot.instance()
+    ops = test_user()
+    {:ok, _} = Sanctum.TestContext.ensure_platform(ops.user_id)
+    otto = test_user()
+    record_namespace!(otto)
+    Sanctum.Test.People.admit!(otto.user_id)
+    admin = Sanctum.TestContext.session!(ops.user_id) |> Map.put(:platform_admin, true)
+    {:ok, %{invitation: for_otto}} = Sanctum.Invitations.create(admin, nil, otto.namespace)
+    {:ok, thread} = Sanctum.SharedThreads.create(instance, otto.user_id, "Otto's")
+
+    {:ok, %{invitation: by_otto}} =
+      Sanctum.Invitations.create(Sanctum.TestContext.session!(otto.user_id), thread.id)
+
+    {view, _html} = conn |> log_in_user(ops) |> mount_athanor("/settings/people")
+    row = ~s([data-test="person"][data-id="#{otto.user_id}"])
+    view |> element(row <> ~s( [data-test="person-menu"])) |> render_click()
+    view |> element(row <> ~s( [data-test="person-block"])) |> render_click()
+    answer_ask(view)
+
+    assert flash_text(view) == "@#{otto.namespace} is blocked. Their 2 invitations are cancelled."
+
+    for %{id: id} <- [for_otto, by_otto],
+        do: assert(%DateTime{} = Arca.Repo.get!(Arca.Schemas.Invitation, id).revoked_at)
+
+    refute has_element?(view, ~s(#invited [data-test="invited-row"]), "@" <> otto.namespace)
   end
 
   test "the link just made goes from People once it is cancelled elsewhere, and a made time " <>

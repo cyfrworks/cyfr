@@ -1259,9 +1259,9 @@ thread's invitation for the name, whose link the add answers.
 |--------|----------|--------------|
 | `list` | — | The people let in (each with their name, the administrator's mark and their own allow's id), the allows waiting for someone who has not come, the denies, and whether the switch is on |
 | `switch` | `open`, optional `resolved` | `true`: anyone with this CYFR's link can join; `false`: only people with an invitation, everyone `*` alone let in given an allow of their own first, in the same transaction |
-| `deny` | `value` | Block a person (`usr_…`), an identifier or an @name, someone never here too: ends their sessions, keys and apps here, archives their athanor, takes their seats in group chats and closes their private chats, which open again if they come back; a block by @name takes back the invitations open for that @name |
+| `deny` | `value` | Block a person (`usr_…`), an identifier or an @name, someone never here too: ends their sessions, keys and apps here, archives their athanor, takes their seats in group chats and closes their private chats, which open again for both when they sign in again; every block takes back the invitations open for the person's @name and those they made |
 | `remove` | `id`, `effect`, optional `resolved`, `open` | Remove a person's own allow, an allow waiting, or a deny (unblock); never the switch |
-| `mark_admin`, `clear_admin` | `person` | Give or take the platform administrator's mark, never the last one |
+| `mark_admin`, `clear_admin` | `person` | Give or take the platform administrator's mark, never the last one; the mark is refused for someone blocked or no longer in this CYFR, checked where it writes their allow |
 
 ### Invitations (`invitation` tool)
 
@@ -1271,7 +1271,7 @@ after seven days, and its code is shown only when it is made.
 
 | Action | Key args | What it does |
 |--------|----------|--------------|
-| `create` | optional `thread_id`, `name` | Make an invitation. With `thread_id`, a shared thread you sit in while it is active (never a pair), it seats its newcomer there; without, it names no thread, and only the platform administrator makes one (**Settings → People**, under **Invite someone**, **Create link**). `name` is the @name of the one person who can use it; without one, the first to open it gets in. Answers the invitation and its code once, with `invitation_url`, this CYFR's link with `/invite#<code>` that the CYFR app opens, else its browser address's; `browser_url`, the browser address's beside the app's link; `unheld: true` where the registry answers that nobody has the @name yet; and `local_only: true` while CYFR's address is this computer's alone, so the link opens nowhere else |
+| `create` | optional `thread_id`, `name` | Make an invitation. With `thread_id`, a shared thread you sit in while it is active (never a pair), it seats its newcomer there; without, it names no thread, and only the platform administrator makes one (**Settings → People**, under **Invite someone**, **Create link**). `name` is the @name of the one person who can use it, refused while that @name is blocked here; without one, the first to open it gets in. Answers the invitation and its code once, with `invitation_url`, this CYFR's link with `/invite#<code>` that the CYFR app opens, else its browser address's; `browser_url`, the browser address's beside the app's link; `unheld: true` where the registry answers that nobody has the @name yet; and `local_only: true` while CYFR's address is this computer's alone, so the link opens nowhere else |
 | `list` | optional `pending` | The invitations you made, or every one for the platform administrator, newest first (with `pending: true`, only those still to be used): each with its `state` (`pending`, `redeemed`, `revoked`, `expired`), when it was made (`made_at`), its expiry, the `name` it is for, once used who came in by it and when (`used_by`, `used_at`), and the `thread_id` and, to a viewer seated there, `thread_title` it names |
 | `revoke` | `invitation_id` | Close a pending invitation, as its issuer or the platform administrator |
 

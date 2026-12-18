@@ -16,7 +16,9 @@ defmodule Aqua.Reading do
   preferences stand.
 
   A write that moves the zone is told to the person's screens
-  (`Cyfr.Bus.ReadingChanged`), each of which then says the day it reads:
+  (`Cyfr.Bus.ReadingChanged`), and as a reset on their athanor's daily
+  cards (`Cyfr.Providers.Cards`), whose picture names the day by its
+  daily thread, so each of their screens then says the day it reads:
   one person has one day everywhere, the one of the screen they opened
   last.
 
@@ -63,8 +65,11 @@ defmodule Aqua.Reading do
     end
   end
 
-  # A write that moved the zone is told; the write stands whether or not
-  # the telling reached anyone.
+  # A write that moved the zone is told: to the person's screens, and as
+  # a reset on their athanor's daily cards, whose picture names the day by
+  # its daily thread and is read again in the new zone, by every canvas
+  # bound to it and by Aqua's panel. The write stands whether or not the
+  # telling reached anyone.
   defp moved(instance, user_id, stored, kept) do
     with %{"time_zone" => zone} <- kept,
          false <- zone == stored["time_zone"] do
@@ -74,9 +79,23 @@ defmodule Aqua.Reading do
           Cyfr.Bus.reading(user_id),
           ReadingChanged.new(user_id, zone)
         )
+
+      _reset = daily_reset(instance, user_id)
     end
 
     :ok
+  end
+
+  defp daily_reset(instance, user_id) do
+    with {:ok, %{id: athanor_id}} <- Sanctum.Tenancy.Athanors.get_by_owner(instance, user_id) do
+      actor = Prima.Actor.in_athanor(instance, athanor_id)
+
+      Cyfr.Bus.broadcast(
+        actor,
+        Cyfr.Bus.cards(actor, "daily"),
+        Cyfr.Bus.Cards.new(actor, :reset, %{id: "daily"})
+      )
+    end
   end
 
   @doc "The language stored in `prefs`, a person's preferences, or nil for none."

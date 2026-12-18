@@ -223,7 +223,8 @@ defmodule Sanctum.Door.Store do
   when it is another thing now: `here:` whether a person holds the
   identifier an allow names (`:here`: someone waiting came in, or the
   other way), and `open:` whether anyone with the link may join
-  (`:open`).
+  (`:open`). A read of either the store does not answer removes nothing
+  (`{:unread, what}`).
   """
   @spec remove(Prima.Instance.t(), String.t(), String.t(), map()) ::
           {:ok, entry()}
@@ -231,6 +232,7 @@ defmodule Sanctum.Door.Store do
              :not_found
              | :changed
              | {:changed, :here | :open}
+             | {:unread, :here | :open}
              | :platform_admin
              | :switch
              | :unavailable
@@ -268,24 +270,45 @@ defmodule Sanctum.Door.Store do
          do: still(:open, which, fn -> open?(which.instance) end)
   end
 
-  # What the remover was shown, read again here: the same, or what changed.
+  # What the remover was shown, read again here: the same, or what changed;
+  # a read the store did not answer removes nothing (`{:unread, what}`),
+  # never taken for a change.
   defp still(what, which, read) do
     case Map.fetch(which, what) do
-      :error -> :ok
-      {:ok, shown} -> if read.() == shown, do: :ok, else: {:error, {:changed, what}}
+      :error ->
+        :ok
+
+      {:ok, shown} ->
+        case read.() do
+          {:ok, ^shown} -> :ok
+          {:ok, _other} -> {:error, {:changed, what}}
+          :unread -> {:error, {:unread, what}}
+        end
     end
   end
 
-  # Whether a person holds the identifier an allow names: one waiting has
-  # not come in.
+  # Whether the person holding the identifier an allow names is in: one
+  # waiting has not come in, and one blocked or removed meanwhile is out.
   defp here?(instance, %{kind: "identifier", value: identifier}) do
-    match?({:ok, _person}, Arca.PersonIdentities.lookup_identifier(actor(instance), identifier))
+    with {:ok, %{user_id: user_id}} <-
+           Arca.PersonIdentities.lookup_identifier(actor(instance), identifier),
+         {:ok, admitted?} <- Doors.admits(actor(instance), user_id) do
+      {:ok, admitted?}
+    else
+      {:error, :not_found} -> {:ok, false}
+      _unread -> :unread
+    end
   end
 
-  defp here?(_instance, _entry), do: false
+  defp here?(_instance, _entry), do: {:ok, false}
 
   defp open?(instance) do
-    match?({:ok, %{effect: "allow", status: "allowed"}}, find(instance, "wildcard", "*"))
+    case find(instance, "wildcard", "*") do
+      {:ok, %{effect: "allow", status: "allowed"}} -> {:ok, true}
+      {:ok, _entry} -> {:ok, false}
+      {:error, :not_found} -> {:ok, false}
+      {:error, _unread} -> :unread
+    end
   end
 
   defp unmarked(%{effect: "allow", kind: "identifier", value: value}, marked?),

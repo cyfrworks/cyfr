@@ -18,6 +18,7 @@ import WorkspaceStream from "./hooks/workspace_stream"
 import Sheet from "./hooks/sheet"
 import SettingsWindow from "./hooks/settings_window"
 import InvitationQr from "./hooks/invitation_qr"
+import RestoreFold from "./hooks/restore_fold"
 import Canvas from "./canvas/index"
 import SystemLayer, {LocalTimes, Menu} from "./system_layer/index"
 import {completeUnlock} from "./device_unlock"
@@ -44,6 +45,7 @@ Hooks.AquaPanel = AquaPanel
 Hooks.Sheet = Sheet
 Hooks.SettingsWindow = SettingsWindow
 Hooks.InvitationQr = InvitationQr
+Hooks.RestoreFold = RestoreFold
 Hooks.AquaPanelKeys = AquaPanelKeys
 Hooks.AquaStrip = AquaStrip
 Hooks.AquaFloat = AquaFloat

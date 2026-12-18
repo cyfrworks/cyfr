@@ -471,6 +471,58 @@ defmodule PrismWeb.SystemLayerRestoreTest do
       Cyfr.Test.Sandbox.end_views()
     end
 
+    # P9 (walk 22's presses): in Settings' window the checklist stands in
+    # the page's own flow, at its foot, and covers no control of the page;
+    # over the desktop it floats in its corner.
+    test "stands in the page's flow in Settings' window, and floats over the desktop alone",
+         %{view: view} do
+      [classes] =
+        view
+        |> element(~s([data-test="restore-checklist"]))
+        |> render()
+        |> LazyHTML.from_fragment()
+        |> LazyHTML.attribute("class")
+
+      classes = String.split(classes)
+      assert "fixed" in classes
+      assert "in-[.settings-overlay]:static" in classes
+      refute Enum.any?(classes, &String.starts_with?(&1, "in-[.settings-overlay]:fixed"))
+      Cyfr.Test.Sandbox.end_views()
+    end
+
+    # P17 (walk 22's presses): the fold is kept across pages by what the
+    # checklist lists (`js/hooks/restore_fold.js`): a list that changes is
+    # named anew, and opens again.
+    test "names what it lists for its fold, anew as the list changes",
+         %{view: view, user: user, athanor: athanor, ids: ids} do
+      fold = fn ->
+        [key] =
+          view
+          |> element(~s([data-test="restore-checklist"] details))
+          |> render()
+          |> LazyHTML.from_fragment()
+          |> LazyHTML.attribute("data-fold-key")
+
+        key
+      end
+
+      before = fold.()
+
+      assert has_element?(
+               view,
+               ~s([data-test="restore-checklist"] details[phx-hook="RestoreFold"])
+             )
+
+      elsewhere = %{Sanctum.TestContext.local() | athanor_id: athanor.id, user_id: user.user_id}
+      args = %{"action" => "reenable", "key_id" => ids.key}
+
+      {:ok, _reenabled} =
+        Sanctum.TestContext.confirming(elsewhere, &Sanctum.Provider.handle("key", &1, args))
+
+      wait_until(fn -> fold.() != before end, 2_000, "the list named anew")
+      Cyfr.Test.Sandbox.end_views()
+    end
+
     test "a dismissed re-enable cancels its record and changes nothing",
          %{view: view, user: user, ids: ids} do
       reenable!(view, "webhook.reenable", ids.webhook)

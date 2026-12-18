@@ -202,6 +202,7 @@ defmodule Sanctum.Invitations do
     name = name && String.trim_leading(name, "@")
 
     with :ok <- offered(name),
+         :ok <- not_blocked(ctx.instance, name),
          :ok <- issuable(ctx, thread_id),
          {:ok, links} <- links(ctx.instance) do
       bytes = :crypto.strong_rand_bytes(@code_bytes)
@@ -230,6 +231,62 @@ defmodule Sanctum.Invitations do
         {:error, reason} ->
           {:error, unavailable(reason)}
       end
+    end
+  end
+
+  # An invitation for an @name that is blocked would admit nobody while the
+  # block stands, so it is not made: the person here by that name who is
+  # blocked, or a block written by that @name.
+  defp not_blocked(_instance, nil), do: :ok
+
+  defp not_blocked(instance, name) do
+    with {:ok, by_person} <- blocked_person(instance, name),
+         {:ok, by_name} <- blocked_name(instance, name) do
+      if by_person or by_name,
+        do:
+          {:error,
+           {:invalid_argument, "@#{name} is blocked here. Unblock them first, then invite them."}},
+        else: :ok
+    else
+      # Unread, no invitation is made: one that may name a blocked @name
+      # waits for a read that answers.
+      :unread ->
+        refusal = Sanctum.Refusals.classify({:unavailable, "The blocks"})
+
+        {:error,
+         %{
+           refusal
+           | message:
+               "CYFR could not check whether @#{name} is blocked just now, so no link was " <>
+                 "made. Try again in a moment."
+         }}
+    end
+  end
+
+  defp blocked_person(instance, name) do
+    case Users.get_by_namespace(instance, name) do
+      {:ok, %{status: "denied"}} ->
+        {:ok, true}
+
+      {:ok, person} ->
+        case Sanctum.Door.admit_person(instance, person) do
+          {:error, :denied} -> {:ok, true}
+          {:error, :unavailable} -> :unread
+          _admitted_or_not -> {:ok, false}
+        end
+
+      {:error, :not_found} ->
+        {:ok, false}
+
+      {:error, _unread} ->
+        :unread
+    end
+  end
+
+  defp blocked_name(instance, name) do
+    case Sanctum.Door.Store.list(instance) do
+      {:ok, entries} -> {:ok, Enum.any?(entries, &match?(%{effect: "deny", label: ^name}, &1))}
+      {:error, _unread} -> :unread
     end
   end
 
@@ -285,7 +342,7 @@ defmodule Sanctum.Invitations do
 
         {:error, :redeemed} ->
           {:error,
-           {:invalid_argument, "That invitation was used already, so it cannot be revoked"}}
+           {:invalid_argument, "That invitation was used meanwhile, so it was not cancelled"}}
 
         {:error, :not_found} ->
           {:error, {:not_found, "Invitation", id}}

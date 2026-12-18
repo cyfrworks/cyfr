@@ -114,6 +114,24 @@ defmodule Aqua.ReadingTest do
     assert_receive %Cyfr.Bus.ReadingChanged{time_zone: "Europe/Paris"}
   end
 
+  # Place 39 (walk 22's presses): the daily picture names the day by its
+  # daily thread, so a moved zone is a reset on the person's daily cards,
+  # which every canvas bound to it, and Aqua's panel, read again at once.
+  test "a report that moves the zone resets the person's daily cards, and no other", %{
+    user: user
+  } do
+    {:ok, %{id: athanor_id}} = Sanctum.Tenancy.Athanors.get_by_owner(Instances.a(), user.id)
+    actor = Prima.Actor.in_athanor(Instances.a(), athanor_id)
+    :ok = Cyfr.Bus.subscribe(actor, Cyfr.Bus.cards(actor, "daily"))
+    report = %{"time_zone" => "Asia/Tokyo", "locale" => "ja-JP"}
+
+    assert :ok = Aqua.put_reading(Instances.a(), user.id, report)
+    assert_receive %Cyfr.Bus.Cards{kind: :reset, id: "daily"}
+
+    assert :ok = Aqua.put_reading(Instances.a(), user.id, %{report | "locale" => "en-GB"})
+    refute_receive %Cyfr.Bus.Cards{}, 100
+  end
+
   test "a report that differs in one value writes both of its values, so another device's write between its read and its own leaves this report's pair",
        %{user: user} do
     assert :ok =

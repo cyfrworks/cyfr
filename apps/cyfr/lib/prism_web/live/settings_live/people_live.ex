@@ -318,14 +318,18 @@ defmodule PrismWeb.SettingsLive.PeopleLive do
     )
   end
 
-  def handle_event("door_block", %{"person" => user_id}, socket),
-    do:
-      door_call(
-        socket,
-        "door.deny",
-        %{"value" => user_id, "resolved" => user_id},
-        &blocked(named(socket, user_id), &1)
-      )
+  def handle_event("door_block", %{"person" => user_id}, socket) do
+    name = named(socket, user_id)
+
+    door_call(
+      socket,
+      "door.deny",
+      %{"value" => user_id, "resolved" => user_id},
+      &blocked(name, &1),
+      & &1,
+      &not_blocked(user_id, name, &1, &2)
+    )
+  end
 
   def handle_event("ask_unblock", %{"id" => id}, socket) do
     case Enum.find(socket.assigns.blocked, &(&1.id == id)) do
@@ -604,6 +608,13 @@ defmodule PrismWeb.SettingsLive.PeopleLive do
       {:asked, socket} ->
         {:noreply, socket}
 
+      # A person gone meanwhile is said so, never as a record not found.
+      {:error, {:not_found, _what, _id}, socket} ->
+        {:noreply,
+         socket
+         |> load_door()
+         |> put_flash(:error, "The administrators did not change: that person is no longer here.")}
+
       {:error, reason, socket} ->
         {:noreply,
          put_flash(socket, :error, "The administrators did not change: #{error_message(reason)}")}
@@ -648,45 +659,94 @@ defmodule PrismWeb.SettingsLive.PeopleLive do
 
   defp refused(_socket, reason), do: error_message(reason)
 
-  # A Remove or a Cancel of a place refused for what changed since its
-  # question, said of whom and what is so, from the page read again: the
-  # switch where it is no longer what the question showed, else whom the
-  # entry names, who came in or left.
-  defp not_removed(%{"act" => act, "name" => name, "open" => shown, "id" => id}, socket, reason)
-       when act in ["remove", "cancel"] do
+  # A Remove, a Cancel of a place or an Unblock refused for what another
+  # administrator changed since its question, said of whom and what is so,
+  # from the page read again, never by an entry's id: the switch where it
+  # is no longer what the question showed, else what became of the person.
+  defp not_removed(%{"act" => act, "name" => name, "id" => id} = params, socket, reason)
+       when act in ["remove", "cancel", "unblock"] do
+    shown = params["open"]
+
     cond do
-      not conflict?(reason) ->
+      # A store that did not answer says so in its own words.
+      not changed?(reason) ->
         error_message(reason)
 
-      socket.assigns.open != shown ->
+      act == "remove" and blocked?(socket, name) ->
+        "#{name} was blocked meanwhile, so they were not removed."
+
+      act == "cancel" and blocked?(socket, name) ->
+        "#{name} was blocked meanwhile, so their place was not cancelled."
+
+      is_boolean(shown) and socket.assigns.open != shown ->
         now =
           if socket.assigns.open,
             do: "Anyone with this CYFR's link can join now",
             else: "Only people with an invitation can join now"
 
-        if act == "cancel",
-          do: "#{now}, so #{name}'s place was not cancelled.",
-          else: "#{now}, so #{name} was not removed."
+        "#{now}, so #{undone(act, name)}."
 
       act == "cancel" and here?(socket, id) ->
         "#{name} joined meanwhile, so their place was not cancelled."
 
-      act == "remove" and not here?(socket, id) ->
-        "#{name} has left meanwhile, so there was no one to remove."
+      act == "cancel" and not Enum.any?(socket.assigns.waiting, &(&1.id == id)) ->
+        "#{name}'s place was cancelled meanwhile."
 
+      act == "remove" and admin?(socket, name) ->
+        "#{name} is an administrator now, so they were not removed."
+
+      act == "remove" and not here_by_name?(socket, name) ->
+        "#{name} was removed meanwhile."
+
+      act == "unblock" and not blocked?(socket, name) ->
+        "#{name} is not blocked any more: someone unblocked them meanwhile."
+
+      act == "unblock" ->
+        "#{name} was blocked again meanwhile, so they were not unblocked."
+
+      # Two changes in a row, or one this page does not tell apart: said
+      # as a change, never by the entry the question was about.
       true ->
-        error_message(reason)
+        "#{name} changed meanwhile, so #{undone(act, name)}. The page shows them as they " <>
+          "are now."
     end
   end
 
   defp not_removed(_params, _socket, reason), do: error_message(reason)
 
+  # A Block refused for what another administrator changed since its
+  # question: the person made an administrator meanwhile, whom no block
+  # reaches.
+  defp not_blocked(user_id, name, socket, reason) do
+    if changed?(reason) and
+         Enum.any?(socket.assigns.people, &(&1.user_id == user_id and &1[:admin])),
+       do: "#{name} is an administrator now, so they were not blocked.",
+       else: error_message(reason)
+  end
+
+  # A refusal for what is so now, not for a store that did not answer.
+  defp changed?(reason) do
+    case reason do
+      {class, _} when class in [:conflict, :invalid_argument] -> true
+      {:not_found, _what, _id} -> true
+      %{class: class} -> class in [:conflict, :not_found, :invalid_argument]
+      _other -> false
+    end
+  end
+
+  defp undone("cancel", name), do: "#{name}'s place was not cancelled"
+  defp undone("unblock", name), do: "#{name} was not unblocked"
+  defp undone(_remove, name), do: "#{name} was not removed"
+
+  defp blocked?(socket, name), do: Enum.any?(socket.assigns.blocked, &(entry_name(&1) == name))
+
+  defp admin?(socket, name),
+    do: Enum.any?(socket.assigns.people, &(shown(&1) == name and &1[:admin]))
+
+  defp here_by_name?(socket, name), do: Enum.any?(socket.assigns.people, &(shown(&1) == name))
+
   # Whether the person the allow `id` lets in is among the people here.
   defp here?(socket, id), do: Enum.any?(socket.assigns.people, &(&1[:allow] == id))
-
-  defp conflict?({:conflict, _sentence}), do: true
-  defp conflict?(%{class: :conflict}), do: true
-  defp conflict?(_reason), do: false
 
   # A removal's question carries what it showed beside the entry: whether
   # anyone could join (`door.remove`'s `open`), which the yes is refused

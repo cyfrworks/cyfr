@@ -181,9 +181,13 @@ defmodule Sanctum.Tenancy.Users do
   # Inside the marking, under the administrators' lock it took first: a
   # deny of the person by their id, written under that same lock
   # (`Sanctum.Door.Store.deny/5`), is read once it committed, and a deny
-  # of their identifier is the row the allow will not overwrite.
+  # of their identifier is the row the allow will not overwrite. A person
+  # the door does not admit now, removed after the question, is refused
+  # (`:not_in`) where their allow would be written, under the lock a
+  # removal takes too, so the mark never brings anyone back.
   defp admin_allowed(instance, %{id: user_id} = user, identifier, by) do
     with {:ok, false} <- Sanctum.Door.Store.denied(instance, user_id, nil),
+         {:ok, true} <- admitted_now(instance, user_id),
          {:ok, _entry} <-
            Sanctum.Door.Store.allow_unless_denied(instance, "identifier", identifier, by,
              note: "administrator",
@@ -192,8 +196,17 @@ defmodule Sanctum.Tenancy.Users do
       :ok
     else
       {:ok, true} -> {:error, {:door, :denied}}
+      :not_in -> {:error, :not_in}
       {:error, :denied} -> {:error, {:door, :denied}}
       {:error, reason} -> {:error, reason}
+    end
+  end
+
+  defp admitted_now(instance, user_id) do
+    case Arca.Doors.admits(server(instance), user_id) do
+      {:ok, true} -> {:ok, true}
+      {:ok, false} -> :not_in
+      {:error, _unread} -> {:error, :unavailable}
     end
   end
 
@@ -309,7 +322,8 @@ defmodule Sanctum.Tenancy.Users do
   Answers the person as the denial left them, with `ended`, how many of
   their live sessions and API keys this call ended: none for a person an
   earlier denial already took them from, and none for a session that had
-  already expired.
+  already expired; and with `invitations`, how many open invitations the
+  denial withdrew: those they made and those open for their @name.
   """
   @spec deny(Prima.Instance.t(), user()) :: {:ok, user()} | {:error, term()}
   def deny(instance, %{id: user_id} = user) do
@@ -332,7 +346,11 @@ defmodule Sanctum.Tenancy.Users do
       })
 
       ended = change.live_sessions_ended + length(change.revoked_api_key_ids)
-      {:ok, Map.put(standing(user, change.user), :ended, ended)}
+
+      {:ok,
+       user
+       |> standing(change.user)
+       |> Map.merge(%{ended: ended, invitations: length(change.revoked_invitation_ids)})}
     end
   end
 

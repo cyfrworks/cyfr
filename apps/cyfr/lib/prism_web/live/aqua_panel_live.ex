@@ -122,8 +122,9 @@ defmodule PrismWeb.AquaPanelLive do
   the person's zone (`Aqua.today/1`, `Arca.ThreadStorage.day/2`), and kept
   current from their list's announcements; the pane moves the read mark
   while it shows a thread. The panel follows the person's day: at each
-  announcement of a daily thread it reads again the date now in their
-  stored zone, so today moves forwards past midnight and backwards after a
+  announcement of a daily thread, and at each move of the daily cards,
+  a move of the person's zone among them (`Aqua.Reading`), it reads again
+  the date now in their stored zone, so today moves forwards past midnight and backwards after a
   change of zone; with none announced, it reads the date each 30 seconds, as
   the canvas does. Following it makes no thread. While the athanor's
   seeding has not finished the panel says so and offers to try it again
@@ -1716,9 +1717,11 @@ defmodule PrismWeb.AquaPanelLive do
     {:noreply, socket}
   end
 
-  # A card of the daily thread moved: whether one waits is read again.
+  # A card of the daily thread moved, or the person's zone did
+  # (`Aqua.Reading`): whether one waits is read again, and today's date,
+  # so the panel says the day the canvas does, at once.
   def handle_info(%Cyfr.Bus.Cards{}, %{assigns: %{phase: :ready}} = socket),
-    do: {:noreply, read_waits(socket)}
+    do: {:noreply, socket |> read_waits() |> turn_day()}
 
   def handle_info(%Cyfr.Bus.Cards{}, socket), do: {:noreply, socket}
 
@@ -1733,10 +1736,7 @@ defmodule PrismWeb.AquaPanelLive do
   # The day may have turned with nothing announced.
   def handle_info(:day, socket) do
     Process.send_after(self(), :day, @day_ms)
-
-    if Aqua.today(socket.assigns.context) == socket.assigns.day,
-      do: {:noreply, socket},
-      else: {:noreply, count_today(socket)}
+    {:noreply, turn_day(socket)}
   end
 
   # The athanor moved: its seeding ended or it was renamed; read it again.
@@ -1818,6 +1818,23 @@ defmodule PrismWeb.AquaPanelLive do
   # announced thread is another day's, today's is read as it stands. A
   # zone changed elsewhere, or midnight passed while the page stayed, moves
   # today either way. Nothing here makes a thread.
+  # The day turned, as the clock or a moved zone reads it: today's thread
+  # is read, and a closed panel follows it from its read mark, as it does
+  # when the thread is announced first (`follow_day/3`), so whichever comes
+  # first its lines float.
+  defp turn_day(socket) do
+    if Aqua.today(socket.assigns.context) == socket.assigns.day do
+      socket
+    else
+      socket = count_today(socket)
+
+      case socket.assigns.today do
+        %{} = today -> catch_up(socket, today)
+        nil -> socket
+      end
+    end
+  end
+
   defp follow_day(socket, id, unread) do
     day = Aqua.today(socket.assigns.context)
 
