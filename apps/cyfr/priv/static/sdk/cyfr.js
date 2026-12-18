@@ -41,9 +41,10 @@
     "request",
     "show",
     "card",
-    "key"
+    "key",
+    "denied"
   ]);
-  var CANVAS_VERBS = Object.freeze(["failed", "prefs", "settings", "show", "card"]);
+  var CANVAS_VERBS = Object.freeze(["failed", "prefs", "settings", "show", "card", "denied"]);
   var KEY_DIRECTIONS = Object.freeze(["previous", "next"]);
   var SUBJECT_KINDS = Object.freeze(["run", "thread", "schedule", "entry", "file"]);
   var OPEN_OUTCOMES = Object.freeze(["opened", "refused", "cancelled"]);
@@ -534,7 +535,7 @@
   var unreadable = () => new CyfrError("The endpoint's answer could not be read.", "invalid_answer");
   var unreachable = () => new CyfrError("The endpoint could not be reached.", "unavailable");
   var noFrame = () => new CyfrError("This page is not a frame the shell opened.", "no_frame");
-  var refusedOpen = (error) => error === null ? unreachable() : NO_ANSWER_CLASSES.includes(error.class) ? new CyfrError(error.message, "unavailable") : new CyfrError(error.message, error.class, error.stage);
+  var refusedOpen = (error) => error === null ? unreachable() : NO_ANSWER_CLASSES.includes(error.class) || PAUSE_CLASSES.includes(error.class) ? new CyfrError(error.message, "unavailable") : new CyfrError(error.message, error.class, error.stage);
   var SOCKET_SCHEMES = Object.freeze({ "http:": "ws:", "https:": "wss:" });
   function createClient({
     win,
@@ -553,6 +554,7 @@
     let readyCalled = false;
     let failure = null;
     let prompt = null;
+    let toldDenied = false;
     const pushed = /* @__PURE__ */ new Map();
     const queued = [];
     const latest = /* @__PURE__ */ new Map();
@@ -1091,6 +1093,10 @@
         withheld.add(subscription);
         return;
       }
+      if (event.event === "denied" && canvas !== null && !toldDenied) {
+        toldDenied = true;
+        verb("denied");
+      }
       try {
         subscription.onEvent(event);
       } catch (_error) {
@@ -1236,7 +1242,8 @@
        *   promise rejects `cancelled`. A refusal rejects with a CyfrError of
        *   its class. An open that got no answer (the connection could not
        *   open, or broke or closed before an answer, or the endpoint could not
-       *   answer) rejects `unavailable`, and may succeed if opened again later;
+       *   answer) or was paused (`rate_limited`) rejects `unavailable`, and may
+       *   succeed if opened again later;
        *   opened again after any other refusal, it meets the same refusal
        *   until something changes.
        */

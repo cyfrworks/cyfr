@@ -2391,11 +2391,11 @@ defmodule Cyfr.DocsDriftTest do
   end
 
   # A canvas's own calls, and what `installed` carries of each tincture;
-  # `failed` is the SDK's own report, never a call. A card's link is opened
+  # `failed` and `denied` are the SDK's own reports, never a call. A card's link is opened
   # by the shell's `open`, naming the card instead of a tincture.
   defp tincture_list("canvas") do
     calls =
-      for verb <- Prima.TinctureWire.canvas_verbs() -- [:failed],
+      for verb <- Prima.TinctureWire.canvas_verbs() -- [:failed, :denied],
           do:
             "| `cyfr.#{verb}(#{Map.fetch!(@sdk_verb_args, verb)})` | the shell's port, `#{verb}` |"
 
@@ -2533,14 +2533,14 @@ defmodule Cyfr.DocsDriftTest do
       |> Enum.sort()
 
     # `failed` is the SDK's own report of a page that fails before it is
-    # ready and `key` its own forward of the person's key press, neither a
-    # call; `on` hears what the shell sends a canvas; `links` finds a text's
+    # ready, `denied` its own report of a canvas's denied stream, and `key`
+    # its own forward of the person's key press, none of them a call; `on` hears what the shell sends a canvas; `links` finds a text's
     # links for the page to draw, sending nothing; `put` and `tell` are the
     # stream connection's own messages beside its subscriptions.
     wire =
       Enum.map(Prima.TinctureWire.kinds(), &elem(Map.fetch!(@sdk_requests, &1), 0)) ++
         [elem(@sdk_stream, 0)] ++
-        Enum.map(Prima.TinctureWire.verbs() -- [:failed, :key], &Atom.to_string/1) ++
+        Enum.map(Prima.TinctureWire.verbs() -- [:failed, :key, :denied], &Atom.to_string/1) ++
         ["on", "links"] ++ Enum.map(@sdk_connection, &elem(&1, 0))
 
     assert methods == Enum.sort(wire),

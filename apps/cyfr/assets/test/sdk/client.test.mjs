@@ -1489,6 +1489,38 @@ describe("a canvas's stream is denied only by its frame's newest credential", ()
     handle.close()
   })
 
+  test("a denial the page hears is told the shell once, naming nothing, whatever stream it was", async () => {
+    const {api, sockets, heard} = await shownCanvas(({sub}) => picture(sub))
+    const events = []
+    const handles = []
+    for (let i = 0; i < 2; i++) handles.push(await api.stream(PICTURED.name, PICTURED.subject, (event) => events.push(event.event)))
+    await eventually(() => events.filter((event) => event === "snapshot").length === 2)
+
+    for (const sub of [1, 2]) sockets[0].say({...DENIALS[0], sub})
+    await Promise.all(handles.map((handle) => handle.closed))
+    await settled({api, heard})
+
+    const told = heard.filter(({verb}) => verb === "denied")
+    assert.deepEqual(told, [{v: 1, verb: "denied", frame: CANVAS, args: {}}])
+  })
+
+  test("a denial while the canvas is hidden is told the shell once it is shown, as the page hears it", async () => {
+    const {api, sockets, heard, shell} = await shownCanvas(({sub}) => picture(sub))
+    const handle = await api.stream(PICTURED.name, PICTURED.subject, () => {})
+    await eventually(() => handle.state === "live")
+
+    shell.postMessage(toFrameMessage("state", CANVAS, {state: "frozen"}))
+    await tick()
+    sockets[0].say({...DENIALS[0], sub: 1})
+    await handle.closed
+    await settled({api, heard})
+    assert.equal(heard.filter(({verb}) => verb === "denied").length, 0)
+
+    shell.postMessage(toFrameMessage("state", CANVAS, {state: "live"}))
+    await settled({api, heard})
+    assert.equal(heard.filter(({verb}) => verb === "denied").length, 1)
+  })
+
   for (const denial of DENIALS) {
     test(`refused under the newest credential (${denial.error.message}), it is denied and never asked for again`, async () => {
       const {api, sent, sockets, shell, endpoint} = await shownCanvas(({sub}) => picture(sub))

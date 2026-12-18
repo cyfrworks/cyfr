@@ -39,12 +39,13 @@ export const VERBS = Object.freeze([
   "request",
   "show",
   "card",
-  "key"
+  "key",
+  "denied"
 ])
 
 // The verbs only a canvas sends: from any other frame the SDK sends none
 // of them, and the shell drops them.
-export const CANVAS_VERBS = Object.freeze(["failed", "prefs", "settings", "show", "card"])
+export const CANVAS_VERBS = Object.freeze(["failed", "prefs", "settings", "show", "card", "denied"])
 
 // Where a `key` moves: to the previous thread or the next.
 export const KEY_DIRECTIONS = Object.freeze(["previous", "next"])

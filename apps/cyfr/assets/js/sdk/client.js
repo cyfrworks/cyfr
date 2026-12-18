@@ -118,13 +118,14 @@ const noFrame = () => new CyfrError("This page is not a frame the shell opened."
 
 // How a subscription the endpoint ended before it opened rejects: as its
 // refusal, but as `unavailable` with no stage, keeping the endpoint's
-// sentence, when it got no answer, so it may open if asked for again later.
+// sentence, when it got no answer or was paused (`PAUSE_CLASSES`), so it
+// may open if asked for again later.
 // A read replays safely; an invoke or an action is not read this way, since
 // a server error's class says what became of its run.
 const refusedOpen = (error) =>
   error === null
     ? unreachable()
-    : NO_ANSWER_CLASSES.includes(error.class)
+    : NO_ANSWER_CLASSES.includes(error.class) || PAUSE_CLASSES.includes(error.class)
       ? new CyfrError(error.message, "unavailable")
       : new CyfrError(error.message, error.class, error.stage)
 
@@ -219,6 +220,8 @@ export function createClient({
   // The resolver of the one credential prompt this frame has asked for and
   // the shell has not yet closed.
   let prompt = null
+  // Whether this canvas told the shell a stream of it was denied: once.
+  let toldDenied = false
   // The handlers of the invokes with `onEvent` that have not settled, by
   // their event token.
   const pushed = new Map()
@@ -960,13 +963,19 @@ export function createClient({
   // shown, and its fresh picture, a resync, replaces what was dropped,
   // where holding would keep an unbounded backlog the resync supersedes.
   // A stream's last word, its denial or refusal, is held and told once
-  // shown.
+  // shown. A canvas's first denial the page hears is told the shell too
+  // (`denied`), which may open the canvas again; the page asks nothing by
+  // it.
   function hear(subscription, event) {
     if (canvas !== null && latest.get("state") === "frozen") {
       if (subscription.state === "over") subscription.last = event
       else subscription.missed = true
       withheld.add(subscription)
       return
+    }
+    if (event.event === "denied" && canvas !== null && !toldDenied) {
+      toldDenied = true
+      verb("denied")
     }
     try {
       subscription.onEvent(event)
@@ -1131,7 +1140,8 @@ export function createClient({
      *   promise rejects `cancelled`. A refusal rejects with a CyfrError of
      *   its class. An open that got no answer (the connection could not
      *   open, or broke or closed before an answer, or the endpoint could not
-     *   answer) rejects `unavailable`, and may succeed if opened again later;
+     *   answer) or was paused (`rate_limited`) rejects `unavailable`, and may
+     *   succeed if opened again later;
      *   opened again after any other refusal, it meets the same refusal
      *   until something changes.
      */

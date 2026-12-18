@@ -1,5 +1,5 @@
 {
-  "comment": "The vectors pinning Prima.TinctureWire: the requests a tincture's frame posts to the endpoint, each with the frame credential as a bearer in the authorization header and a JSON body carrying v, the wire version; one request a public tincture's page posts with no bearer, naming the tincture as public, as a page in Aqua's browser posts an invoke that hears its run's events, with the event token the SDK minted for it as ev; the answer each is given; one refusal, the projection of a Prima.Refusal a frame may read; a frame's invoke answered as the stream of lines it is (`streams`): each case's `body` the stream's text, its `events` the run's events as its execution stream carries them, durable rows and deltas under them, in order, and its `answer` the last line, a result or a refusal; the stream connection's messages (`connection`): what a frame sends over it and what the endpoint answers, how the page's handler hears each answer, the messages the endpoint refuses, and the codes it closes with, those after which the SDK opens nothing again among them; how the SDK rejects a subscription that opens no stream, for each answer it can get (`stream_rejections`: no connection, or a refusal of a class in `no_answer_classes`, is unavailable, anything else its refusal); a message of each shell verb the frame posts over its MessagePort (`shell`, `failed`, `show` and `card` among them, which the shell takes from a canvas alone, `request`, which it takes from an app's frame alone, and `key`, which it takes from any frame; each `card` send with `told`, whether Aqua is told of it, false for a send of params changes alone, Prima.TinctureWire.told?/1), and the messages the wire refuses, each for the reason `why` gives (`shell_invalid`); and a canvas's part of the wire (`canvas`): the stages a failure names, the shell's handshake replies, the shell's messages to a canvas and a canvas open's paths, its own comment saying who builds and reads each. A shared thread's canvas (`shared`): its handshake, which carries no prefs, and its `cards.changes` items; and a scope's state and tells (`state`): each `put` with each answer, a `tell`, items of `frame.state` and `frame.told`, and pictures' `snapshot` with its revision, an empty picture's among them, each part with its own comment. Prima's test (apps/prima/test/prima/tincture_wire_test.exs) reads every section; the console's API error test (apps/cyfr/test/cyfr_web/controllers/api_error_test.exs) reads `stream_rejections`' `no_answer_classes`, exactly the classes answered with a server error; the SDK's JavaScript tests (apps/cyfr/assets/test/sdk/, through its support.mjs, wire.test.mjs among them) the console bridge's (apps/cyfr/assets/test/canvas/hook.test.mjs) and the shipped canvas's (apps/cyfr/assets/test/canvas/shipped_canvas.test.mjs) read the sections their side holds: every body decodes and encodes back to itself, every answer reads back, every stream reads back as its events and its answer, and is heard through invoke's onEvent, every connection message the frame sends is the one its encoder writes and every answer is heard as its events, every close code is the SDK's and a connection closed with one not final opens its canvas's streams again, every message decodes and every refused one is refused, every valid handshake reply is the one Prism builds and no refused one is, and every path is the one built. `stream_events` holds stream payloads as a canvas reads them, by stream: `runs.changes`, each run naming its reference and the function it called, a run a person started still running (no `ended_at`, no `error`, `origin` `interactive`, not `retryable`) and one a schedule started that ended failed (its `ended_at`, its error's `class` and `cause`, `origin` `schedule`, `retryable`), each time ISO 8601 UTC; the runs stream's owner's test (apps/cyfr/test/opus/providers/feed_test.exs) builds each from a run's payload and finds it in the stream's shape and projection, and the shipped canvas's test folds them as it folds a run; `threads.changes` a shared thread (its `unread` a count of the messages someone else posted after the person last had it open, its `archived` whether the person archived it for themselves, false here) and a daily thread, the person's with their Aqua (titled with its date, its `unread` a count of the posts past its read mark the person did not send, not archived), each `last_activity` ISO 8601 UTC; the threads stream's owner's test (apps/cyfr/test/aqua/streams_test.exs) builds each from a listing's payload and reads it back as a canvas reads it, in the stream's shape and projection.",
+  "comment": "The vectors pinning Prima.TinctureWire: the requests a tincture's frame posts to the endpoint, each with the frame credential as a bearer in the authorization header and a JSON body carrying v, the wire version; one request a public tincture's page posts with no bearer, naming the tincture as public, as a page in Aqua's browser posts an invoke that hears its run's events, with the event token the SDK minted for it as ev; the answer each is given; one refusal, the projection of a Prima.Refusal a frame may read; a frame's invoke answered as the stream of lines it is (`streams`): each case's `body` the stream's text, its `events` the run's events as its execution stream carries them, durable rows and deltas under them, in order, and its `answer` the last line, a result or a refusal; the stream connection's messages (`connection`): what a frame sends over it and what the endpoint answers, how the page's handler hears each answer, the messages the endpoint refuses, and the codes it closes with, those after which the SDK opens nothing again among them; how the SDK rejects a subscription that opens no stream, for each answer it can get (`stream_rejections`: no connection, or a refusal of a class in `no_answer_classes` or `pause_classes`, is unavailable, anything else its refusal); a message of each shell verb the frame posts over its MessagePort (`shell`, `failed`, `show`, `card` and `denied` among them, which the shell takes from a canvas alone, `request`, which it takes from an app's frame alone, and `key`, which it takes from any frame; each `card` send with `told`, whether Aqua is told of it, false for a send of params changes alone, Prima.TinctureWire.told?/1), and the messages the wire refuses, each for the reason `why` gives (`shell_invalid`); and a canvas's part of the wire (`canvas`): the stages a failure names, the shell's handshake replies, the shell's messages to a canvas and a canvas open's paths, its own comment saying who builds and reads each. A shared thread's canvas (`shared`): its handshake, which carries no prefs, and its `cards.changes` items; and a scope's state and tells (`state`): each `put` with each answer, a `tell`, items of `frame.state` and `frame.told`, and pictures' `snapshot` with its revision, an empty picture's among them, each part with its own comment. Prima's test (apps/prima/test/prima/tincture_wire_test.exs) reads every section; the console's API error test (apps/cyfr/test/cyfr_web/controllers/api_error_test.exs) reads `stream_rejections`' `no_answer_classes`, exactly the classes answered with a server error, and `pause_classes`, exactly those answered 429; the SDK's JavaScript tests (apps/cyfr/assets/test/sdk/, through its support.mjs, wire.test.mjs among them) the console bridge's (apps/cyfr/assets/test/canvas/hook.test.mjs) and the shipped canvas's (apps/cyfr/assets/test/canvas/shipped_canvas.test.mjs) read the sections their side holds: every body decodes and encodes back to itself, every answer reads back, every stream reads back as its events and its answer, and is heard through invoke's onEvent, every connection message the frame sends is the one its encoder writes and every answer is heard as its events, every close code is the SDK's and a connection closed with one not final opens its canvas's streams again, every message decodes and every refused one is refused, every valid handshake reply is the one Prism builds and no refused one is, and every path is the one built. `stream_events` holds stream payloads as a canvas reads them, by stream: `runs.changes`, each run naming its reference and the function it called, a run a person started still running (no `ended_at`, no `error`, `origin` `interactive`, not `retryable`) and one a schedule started that ended failed (its `ended_at`, its error's `class` and `cause`, `origin` `schedule`, `retryable`), each time ISO 8601 UTC; the runs stream's owner's test (apps/cyfr/test/opus/providers/feed_test.exs) builds each from a run's payload and finds it in the stream's shape and projection, and the shipped canvas's test folds them as it folds a run; `threads.changes` a shared thread (its `unread` a count of the messages someone else posted after the person last had it open, its `archived` whether the person archived it for themselves, false here) and a daily thread, the person's with their Aqua (titled with its date, its `unread` a count of the posts past its read mark the person did not send, not archived), each `last_activity` ISO 8601 UTC; the threads stream's owner's test (apps/cyfr/test/aqua/streams_test.exs) builds each from a listing's payload and reads it back as a canvas reads it, in the stream's shape and projection.",
   "version": 1,
   "bearer_header": "authorization",
   "routes": {
@@ -494,7 +494,7 @@
     ]
   },
   "stream_rejections": {
-    "comment": "How the SDK rejects a subscription that opens no stream, for each answer it can get, `why` naming the rejection. One that got no answer on it, `answer` null (the connection could not open, or broke or closed before an answer), or a refusal whose class is one of `no_answer_classes` (those a request is answered with a server error for, apps/cyfr/test/cyfr_web/controllers/api_error_test.exs), rejects as `unavailable` with no stage, keeping the endpoint's sentence when it sent one, so the page may open it again later; any other refusal, an `ended` carrying `error` before `subscribed`, rejects as that refusal, its class, sentence and stage. A page opening it again meets that refusal again until something changes. `pause_classes` are the classes a request is answered 429 Too Many Requests for (apps/cyfr/test/cyfr_web/controllers/api_error_test.exs): a canvas's stream that opened once and is refused or ended with one is not denied but waits and opens again, as one that got no answer does (the SDK's client test). The SDK's client test answers each and holds the rejection to `rejects`, and the shipped canvas's test (apps/cyfr/assets/test/canvas/shipped_canvas.test.mjs) holds the page to opening again on each `unavailable` and showing every other refusal.",
+    "comment": "How the SDK rejects a subscription that opens no stream, for each answer it can get, `why` naming the rejection. One that got no answer on it, `answer` null (the connection could not open, or broke or closed before an answer), or a refusal whose class is one of `no_answer_classes` (those a request is answered with a server error for, apps/cyfr/test/cyfr_web/controllers/api_error_test.exs) or of `pause_classes` (below), rejects as `unavailable` with no stage, keeping the endpoint's sentence when it sent one, so the page may open it again later; any other refusal, an `ended` carrying `error` before `subscribed`, rejects as that refusal, its class, sentence and stage. A page opening it again meets that refusal again until something changes. `pause_classes` are the classes a request is answered 429 Too Many Requests for (apps/cyfr/test/cyfr_web/controllers/api_error_test.exs): an open refused with one rejects as `unavailable`, and a canvas's stream that opened once and is refused or ended with one is not denied but waits and opens again, as one that got no answer does (the SDK's client test). The SDK's client test answers each and holds the rejection to `rejects`, and the shipped canvas's test (apps/cyfr/assets/test/canvas/shipped_canvas.test.mjs) holds the page to opening again on each `unavailable` and showing every other refusal.",
     "pause_classes": [
       "rate_limited"
     ],
@@ -599,9 +599,8 @@
           }
         },
         "rejects": {
-          "class": "rate_limited",
-          "message": "Too many open streams — close one and retry",
-          "stage": "admission"
+          "class": "unavailable",
+          "message": "Too many open streams — close one and retry"
         }
       },
       {
@@ -671,9 +670,8 @@
           }
         },
         "rejects": {
-          "class": "rate_limited",
-          "message": "Too many requests; retry in 3 s.",
-          "stage": "admission"
+          "class": "unavailable",
+          "message": "Too many requests; retry in 3 s."
         }
       }
     ]
@@ -1239,9 +1237,29 @@
           "direction": "next"
         }
       }
+    },
+    {
+      "verb": "denied",
+      "message": {
+        "v": 1,
+        "verb": "denied",
+        "frame": "frm_01a09fee2e4f",
+        "args": {}
+      }
     }
   ],
   "shell_invalid": [
+    {
+      "why": "denied carrying what was denied, which the shell does not take from a frame",
+      "message": {
+        "v": 1,
+        "verb": "denied",
+        "frame": "frm_01a09fee2e4f",
+        "args": {
+          "stream": "cards.changes"
+        }
+      }
+    },
     {
       "why": "an unknown verb",
       "message": {
@@ -2520,7 +2538,8 @@
       "prefs",
       "settings",
       "show",
-      "card"
+      "card",
+      "denied"
     ],
     "handshake": {
       "valid": [
