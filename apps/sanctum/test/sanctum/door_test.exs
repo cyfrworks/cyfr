@@ -6,7 +6,8 @@ defmodule Sanctum.DoorTest do
   The door judges people (`Sanctum.Door`): a person of an account, and a
   newcomer, by `*` or an allow naming their identifier, unless a deny names
   them; a refusal leaves nothing behind, and an old request admits
-  nobody; the switch turned off keeps everyone `*` alone let in; a
+  nobody; the switch turned off keeps everyone `*` alone let in and lets
+  nobody removed back; a
   person with no identity row names no account and stands on nothing; a
   deny naming the platform administrator is refused where it is written;
   and a store that cannot answer admits no one and denies no one.
@@ -330,13 +331,13 @@ defmodule Sanctum.DoorTest do
   describe "the switch" do
     test "turned off gives everyone * alone let in an allow of their own in the same " <>
            "transaction, so nobody who is in is put out; it is never removed as an entry" do
-      carol = remote!(50)
-      {:ok, carol} = Sanctum.Tenancy.Users.set_namespace(instance(), carol, "carol")
       dave = remote!(51)
       {:ok, _} = Store.allow(instance(), "identifier", identifier(51), "ops", label: "dave")
       erin = remote!(52)
       {:ok, _} = Store.deny(instance(), "person", erin.id, "ops")
       {:ok, wildcard} = Store.allow(instance(), "wildcard", "*", "ops")
+      carol = remote!(50)
+      {:ok, carol} = Sanctum.Tenancy.Users.set_namespace(instance(), carol, "carol")
 
       assert {:error, :switch} = Store.remove(instance(), wildcard.id, "allow")
       assert {:ok, true} = Store.wildcard(instance())
@@ -357,6 +358,22 @@ defmodule Sanctum.DoorTest do
                )
 
       assert {:error, :not_found} = Store.switch_off(instance(), "ops")
+    end
+
+    # Removed while it was off, then the switch on and off again: never
+    # come back, they are not let in again. A removal happens only while
+    # the switch is off, so the one removed was made before it went on.
+    test "turned off gives nobody removed before it went on their place back" do
+      chk = remote!(53)
+      {:ok, allow} = Store.allow(instance(), "identifier", identifier(53), "ops", label: "chk")
+      {:ok, _} = Store.remove(instance(), allow.id, "allow", %{open: false})
+      {:ok, _} = Store.allow(instance(), "wildcard", "*", "ops")
+      assert {:ok, :allowed} = Door.admit_person(instance(), chk)
+
+      assert {:ok, 0} = Store.switch_off(instance(), "ops")
+      assert {:error, :not_allowed} = Door.admit_person(instance(), chk)
+      assert {:ok, entries} = Store.list(instance())
+      refute Enum.any?(entries, &(&1.value == identifier(53)))
     end
 
     test "the people here are read with their own allow, and an allow whose person never " <>

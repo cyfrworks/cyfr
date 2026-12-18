@@ -433,11 +433,20 @@ defmodule Arca.Doors do
     do: {:error, :not_platform}
 
   @doc """
-  Turn the switch off (`Sanctum.Door`): in one transaction, an allow of
-  their own for every person `*` alone admits (`admitted_people/0`), added
-  by `added_by` and labelled with the name each holds here, then `*`
-  removed. Nobody who is in is put out by it. Answers how many allows it
-  wrote, or `{:error, :not_found}` when the switch is off already.
+  Turn the switch off (`Sanctum.Door`): in one transaction, `*` removed,
+  then an allow of their own for every person `*` alone admits
+  (`admitted_people/0`) who came in while it was on, added by `added_by`
+  and labelled with the name each holds here. Nobody who is in is put out
+  by it.
+
+  Every admission writes the allow of the account it admits, a return
+  while `*` is on among them (`own_allow/2`), so a person `*` alone admits
+  is one who came in before that rule, or one removed. The two are told
+  apart by when the person was made against when `*` was written: a
+  removal happens only while the switch is off, so someone removed was
+  here before the switch went on, and someone who came in by it was made
+  after. Answers how many allows it wrote, or `{:error, :not_found}` when
+  the switch is off already.
   """
   @spec switch_off(Prima.Actor.t(), String.t() | nil) ::
           {:ok, non_neg_integer()} | {:error, :not_found | :not_owner} | refusal()
@@ -445,40 +454,67 @@ defmodule Arca.Doors do
     Arca.Repo.owned(actor.instance, "Arca.Doors.switch_off", fn ->
       case Arca.Repo.delete_all(
              from(e in ServerAllowlistEntry,
-               where: e.kind == "wildcard" and e.value == "*" and e.effect == "allow"
+               where: e.kind == "wildcard" and e.value == "*" and e.effect == "allow",
+               select: e.created_at
              )
            ) do
-        {0, _none} -> {:error, :not_found}
-        _removed -> {:ok, own_allows(actor, added_by)}
+        {0, _none} ->
+          {:error, :not_found}
+
+        {_removed, [on_since | _]} ->
+          people = from([person: u] in on_switch_alone(), where: u.created_at >= ^on_since)
+
+          {:ok, own_allows(actor, people, added_by, "here when the switch went off")}
       end
     end)
   end
 
   def switch_off(%Prima.Actor{}, _added_by), do: {:error, :not_platform}
 
-  # Inside the switch-off's transaction: every person whom no denial or
-  # deny keeps out and no allow of their own admits stood on `*` alone,
-  # and gets that allow.
-  defp own_allows(actor, added_by) do
+  @doc """
+  Write the person `user_id` an allow of their own where they stand and
+  none admits them, as `*` lets them in (`Sanctum.SignIn`): every
+  admission writes the allow of the account it admits, so the switch going
+  off keeps them. In one transaction, so a block that committed first
+  leaves nothing to write. Answers whether it wrote one.
+  """
+  @spec own_allow(Prima.Actor.t(), String.t()) :: {:ok, boolean()} | refusal()
+  def own_allow(%Prima.Actor{scope: :platform} = actor, user_id) when is_binary(user_id) do
+    Arca.Repo.owned(actor.instance, "Arca.Doors.own_allow", fn ->
+      people = from([person: u] in on_switch_alone(), where: u.id == ^user_id)
+      {:ok, own_allows(actor, people, user_id, "came back while anyone could join") == 1}
+    end)
+  end
+
+  def own_allow(%Prima.Actor{}, user_id) when is_binary(user_id), do: {:error, :not_platform}
+
+  # The people `*` alone admits: whom no denial or deny keeps out and no
+  # allow of their own admits.
+  defp on_switch_alone do
+    from([identity: i] in standing_people(),
+      where:
+        not exists(
+          from(a in ServerAllowlistEntry,
+            where:
+              a.kind == "identifier" and a.effect == "allow" and a.status == "allowed" and
+                a.value == parent_as(:identity).identifier
+          )
+        )
+    )
+  end
+
+  # Inside the caller's transaction: an allow of their own for each of
+  # `people`.
+  defp own_allows(actor, people, added_by, note) do
     people =
-      from([person: u, identity: i] in standing_people(),
-        where:
-          not exists(
-            from(a in ServerAllowlistEntry,
-              where:
-                a.kind == "identifier" and a.effect == "allow" and a.status == "allowed" and
-                  a.value == parent_as(:identity).identifier
-            )
-          ),
-        select: {i.identifier, u.namespace}
-      )
+      from([person: u, identity: i] in people, select: {i.identifier, u.namespace})
       |> Arca.Repo.all()
 
     for {identifier, name} <- people do
       {:ok, _entry} =
         allow_unless_denied(actor, {"identifier", identifier}, %{
           added_by: added_by,
-          note: "here when the switch went off",
+          note: note,
           label: if(name in [nil, ""], do: nil, else: name)
         })
     end

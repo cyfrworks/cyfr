@@ -8,9 +8,11 @@ defmodule Sanctum.Providers.Door do
 
   Someone comes in because they were invited (`Sanctum.Invitations`) or
   because the switch is on: anyone with this CYFR's link can join. Every
-  admission writes the allow of the account it admits, so `switch` off
-  first writes one for everyone `*` alone let in, in the same transaction,
-  and nobody who is in is put out (`Sanctum.Door.Store.switch_off/2`).
+  admission writes the allow of the account it admits, a return while the
+  switch is on among them, so `switch` off writes one, in the same
+  transaction, for everyone `*` alone let in, and nobody who is in is put
+  out; nobody removed who has not come back since is let in again by it
+  (`Sanctum.Door.Store.switch_off/2`).
   Nobody asks at the door: there are no requests.
 
   `list` is the People page's one read: the people the door admits, each
@@ -231,8 +233,8 @@ defmodule Sanctum.Providers.Door do
                 "apps here; they leave their group chats and their private chats close. They " <>
                 "come back only with an invitation, or while anyone may join, and their " <>
                 "private chats open again then. Unblocking someone lets them in again where an " <>
-                "allow or the switch admits them; their private chats open again, and somebody " <>
-                "in a group gives them back its seat."
+                "allow or the switch admits them; their private chats open again when they are " <>
+                "back, and somebody in a group gives them back its seat."
           },
           answers: [
             Arg.new(
@@ -439,8 +441,8 @@ defmodule Sanctum.Providers.Door do
     end
   end
 
-  # Off, everyone `*` alone let in gets an allow of their own first, in
-  # the same transaction, so nobody who is in is put out.
+  # Off, everyone `*` alone let in gets an allow of their own, in the
+  # same transaction, so nobody who is in is put out.
   def handle(%Context{} = ctx, %{"action" => "switch", "open" => false}) do
     case Store.switch_off(ctx.instance, ctx.user_id) do
       {:ok, allowed} ->
@@ -684,8 +686,8 @@ defmodule Sanctum.Providers.Door do
     Map.merge(result, %{
       restored: length(restored),
       note:
-        "Their own athanor is reopened and their private chats open again; somebody in a " <>
-          "group gives them back its seat"
+        "Their own athanor is reopened and their private chats open again when they are " <>
+          "back; somebody in a group gives them back its seat"
     })
   end
 

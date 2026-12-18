@@ -58,10 +58,10 @@ defmodule Arca.SecurityTransitions do
   other paired clients and their shares as they stand: an invitation
   brings them back, their installations through a fresh hello. A person the door admits again by
   the time it holds their lock is left as they are. A removal never meets
-  a platform administrator: their allow is never removed
-  (`Sanctum.Door.Store.remove/3` refuses it), the switch going off writes
-  one for everyone it alone let in, and a deny of one is refused where it
-  is written, so the door never stops admitting one.
+  a platform administrator: the allow written where they are made or
+  marked is never removed (`Sanctum.Door.Store.remove/3` refuses it), and
+  a deny of one is refused where it is written, so the door never stops
+  admitting one.
 
   A declared restore (`restore/2`) consumes the marker `cyfr restore`
   writes (`mark_restore/2`): it raises every person's and athanor's

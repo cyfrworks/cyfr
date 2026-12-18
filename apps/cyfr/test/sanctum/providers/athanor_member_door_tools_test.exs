@@ -573,7 +573,7 @@ defmodule Sanctum.Providers.AthanorMemberDoorToolsTest do
     # the allow of her account, which her admission wrote, admits her again.
     assert removed ==
              "The entry is removed. Their own athanor is reopened and their private chats open " <>
-               "again; somebody in a group gives them back its seat."
+               "again when they are back; somebody in a group gives them back its seat."
 
     assert {:ok, %{status: "active"}} = Users.get(instance(), alice)
     assert {:ok, %{status: "active"}} = Athanors.get(instance(), personal.id)
