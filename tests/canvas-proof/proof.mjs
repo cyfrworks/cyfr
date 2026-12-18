@@ -2609,14 +2609,21 @@ async function stepKanbanMove(shell, name, viewport) {
     const pointerHeld = observed.pointer.over.join() === "Next" &&
       JSON.stringify(observed.pointer.sent) === JSON.stringify([[{ card: "kb_walk", act: "change", set: { params: { streak: 4, column: "next" } }, base: 101 }]]);
 
-    // Sideways: New's last card, dragged straight across to Next's track
-    // below everything Next holds, lands in Next: a column stands the
-    // board's whole height, not only as tall as its cards.
-    from = (await posts(frame)).length;
-    observed.sideways = await dragSideways(page, shown, "Tell the readers", "Next");
-    observed.sideways.sent = await sentSince(frame, from, 1);
-    const sidewaysHeld = observed.sideways.below_its_cards_by > 0 && observed.sideways.over.join() === "Next" &&
-      JSON.stringify(observed.sideways.sent) === JSON.stringify([[{ card: "kb_last", act: "change", set: { params: { column: "next" } }, base: 120 }]]);
+    // Sideways, where the columns stand side by side (in the hand they
+    // stand one under another, and no card goes sideways): New's last
+    // card, dragged straight across to Next's track below everything Next
+    // holds, lands in Next: a column stands the board's whole height, not
+    // only as tall as its cards.
+    let sidewaysHeld = true;
+    if (viewport.posture === "hand") {
+      observed.sideways = "the columns stand one under another in the hand";
+    } else {
+      from = (await posts(frame)).length;
+      observed.sideways = await dragSideways(page, shown, "Tell the readers", "Next");
+      observed.sideways.sent = await sentSince(frame, from, 1);
+      sidewaysHeld = observed.sideways.below_its_cards_by > 0 && observed.sideways.over.join() === "Next" &&
+        JSON.stringify(observed.sideways.sent) === JSON.stringify([[{ card: "kb_last", act: "change", set: { params: { column: "next" } }, base: 120 }]]);
+    }
 
     // Done: a card let go over it is not moved, and says why.
     from = (await posts(frame)).length;
@@ -2906,8 +2913,10 @@ async function stepVillageLayout(shell, name, viewport) {
     // The waiting question's card opened, so its choices are measured too.
     await shown.frame.locator('.thing[data-card="vl_ask"]').click();
     const drawn = await until(shown.frame, villageLayout, (d) => d.things === 21 && d.crew === 3 && d.controls > 0, "the village's things, its crew and the question's card");
-    // The second question's lamp scrolled to the window's top and pressed:
-    // its card opens where the window shows it, every control in sight.
+    // The first card closed, which may lie over its neighbours, the second
+    // question's lamp is scrolled to the window's top and pressed: its
+    // card opens where the window shows it, every control in sight.
+    await shown.frame.locator('.pop button[aria-label="Close"]').click();
     const late = shown.frame.locator('.thing[data-card="vl_late"]');
     const lamp = await late.evaluate((el) => {
       window.scrollBy(0, el.getBoundingClientRect().top - 12);
