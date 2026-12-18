@@ -1348,7 +1348,13 @@ defmodule Cyfr.PlatformSettingsRosterTest do
     test "every sentence says what an empty field does, by the default, and what 0 does where 0 is taken" do
       for %Entry{type: type} = entry <- Roster.entries(), type != :string do
         # The field's placeholder is the same answer, in a word or a number.
-        empty = Settings.empty(entry)
+        {_amount, read_in} = Settings.shown(entry, entry.default)
+        empty = Settings.empty(entry, read_in)
+
+        # Beside a value read in its stored unit, the default in that unit.
+        if is_integer(entry.default) and entry.unit != read_in do
+          assert Settings.empty(entry, entry.unit) == delimited(entry.default), entry.key
+        end
 
         case Settings.shown(entry, entry.default) do
           {nil, _unit} ->
@@ -1372,7 +1378,7 @@ defmodule Cyfr.PlatformSettingsRosterTest do
 
       {:ok, label} = Roster.fetch("device_label")
       assert label.help =~ "Empty uses the machine's own name"
-      assert Settings.empty(label) == "The machine's own name"
+      assert Settings.empty(label, nil) == "The machine's own name"
       {:ok, mint} = Roster.fetch("mint_per_hour")
       assert mint.help =~ "0 is not accepted"
       assert {:error, _} = mint.validator.(0)

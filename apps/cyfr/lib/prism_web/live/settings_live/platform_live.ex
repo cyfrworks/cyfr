@@ -14,7 +14,10 @@ defmodule PrismWeb.SettingsLive.PlatformLive do
   from what was drawn are sent, in the page's order, each against the
   store revision the one before it answered, the first against the
   revision the form was drawn at, so another administrator's save since is
-  not overwritten. An emptied field is a reset. Each row says in its place
+  not overwritten. While a draft stands the form is not drawn again for a
+  change made elsewhere: the draft goes against the revision, and in the
+  unit, it was typed under, the owner refuses it as stale, and the page
+  then shows what is stored, its drafts gone. An emptied field is a reset. Each row says in its place
   whether it was saved or why not; once one is refused the rest are not
   sent, and say so, the refusal under its field (`form_field/1`), where it
   stands until that field is changed or the form is sent again; a save another administrator's write came before
@@ -56,6 +59,8 @@ defmodule PrismWeb.SettingsLive.PlatformLive do
      # what the last press answered in each row.
      |> assign(:typed, %{})
      |> assign(:answers, %{})
+     # A change from elsewhere was heard while a draft stood, and not read.
+     |> assign(:moved, false)
      |> assign(:own_names, false)
      |> assign(:host_decisions, [])
      |> assign(:host_decision, nil)}
@@ -75,7 +80,8 @@ defmodule PrismWeb.SettingsLive.PlatformLive do
   def handle_event("own_names", _params, socket),
     do: {:noreply, update(socket, :own_names, &(not &1))}
 
-  # A field changed: a refusal of what it held before is no longer about it.
+  # A field changed: a refusal of what it held before is no longer about
+  # it. With the last draft gone, a change heard while one stood is read.
   def handle_event("settings_changed", params, socket) do
     typed = typed(socket.assigns.platform_settings, params)
     was = socket.assigns.typed
@@ -85,61 +91,96 @@ defmodule PrismWeb.SettingsLive.PlatformLive do
         answer.kind == :refused and typed[key] != was[key]
       end)
 
-    {:noreply, assign(socket, typed: typed, answers: answers)}
+    socket = assign(socket, typed: typed, answers: answers)
+
+    if typed == %{} and socket.assigns.moved,
+      do: {:noreply, load_settings(socket)},
+      else: {:noreply, socket}
   end
 
   def handle_event("settings_save", params, socket) do
     settings = socket.assigns.platform_settings
     typed = typed(settings, params)
     units = Map.get(params, "unit", %{})
+    drawn = drawn(params)
 
-    {answers, _revision} =
+    {answers, ended} =
       for %{key: key} = setting <- settings,
           Map.has_key?(typed, key),
-          reduce: {%{}, drawn(params)} do
-        {answers, :refused} ->
-          {Map.put(answers, key, %{kind: :refused, lines: [@not_sent]}), :refused}
+          reduce: {%{}, {:at, drawn}} do
+        {answers, {:refused, _at} = ended} ->
+          {Map.put(answers, key, %{kind: :refused, lines: [@not_sent]}), ended}
 
-        {answers, revision} ->
+        {answers, :moved} ->
+          {Map.put(answers, key, %{kind: :refused, lines: [@moved]}), :moved}
+
+        {answers, {:at, revision}} ->
           case write(socket, setting, typed[key], units[key], revision) do
             {:ok, %{revision: next}} ->
-              {Map.put(answers, key, %{kind: :said, lines: [saved(typed[key])]}), next}
+              {Map.put(answers, key, %{kind: :said, lines: [saved(typed[key])]}), {:at, next}}
 
             {:error, reason} ->
-              {Map.put(answers, key, %{kind: :refused, lines: [refusal(setting, reason)]}),
-               :refused}
+              line = refusal(setting, reason)
+              ended = if moved?(reason), do: :moved, else: {:refused, revision}
+              {Map.put(answers, key, %{kind: :refused, lines: [line]}), ended}
           end
       end
 
-    # What was saved is the value in force now; what was not keeps the
-    # person's words in its field.
-    kept = Map.filter(typed, fn {key, _text} -> answers[key].kind == :refused end)
-    {:noreply, socket |> load_settings() |> assign(typed: kept, answers: answers)}
+    case ended do
+      # Another write came first: nothing of this page's drafts stands
+      # against what is stored now, so they go, and the fields show it.
+      :moved ->
+        {:noreply, socket |> load_settings() |> assign(typed: %{}, answers: answers)}
+
+      # What was saved is the value in force now; what was not keeps the
+      # person's words in its field, still against the revision this
+      # page's own writes reached, never one it has only heard of.
+      {_how, revision} ->
+        kept = Map.filter(typed, fn {key, _text} -> answers[key].kind == :refused end)
+
+        {:noreply,
+         socket |> load_settings() |> standing(kept, revision) |> assign(:answers, answers)}
+    end
   end
 
   def handle_event("setting_reset", %{"key" => key} = params, socket) do
     setting = Enum.find(socket.assigns.platform_settings, &(&1.key == key))
+    said = fn kind, line -> %{key => %{kind: kind, lines: [line]}} end
 
-    answer =
-      case setting && reset(socket, key, drawn(params)) do
-        {:ok, _reset} -> %{kind: :said, lines: ["Back to its default."]}
-        {:error, reason} -> %{kind: :refused, lines: [refusal(setting, reason)]}
-        nil -> %{kind: :refused, lines: ["That setting is no longer here."]}
-      end
+    case setting && reset(socket, key, drawn(params)) do
+      {:ok, %{revision: revision}} ->
+        kept = Map.delete(socket.assigns.typed, key)
 
-    {:noreply,
-     socket
-     |> load_settings()
-     |> update(:typed, &Map.delete(&1, key))
-     |> assign(:answers, %{key => answer})}
+        {:noreply,
+         socket
+         |> load_settings()
+         |> standing(kept, revision)
+         |> assign(:answers, said.(:said, "Back to its default."))}
+
+      {:error, reason} ->
+        socket = assign(socket, :answers, said.(:refused, refusal(setting, reason)))
+
+        if moved?(reason),
+          do: {:noreply, socket |> load_settings() |> assign(:typed, %{})},
+          else: {:noreply, socket}
+
+      nil ->
+        {:noreply, assign(socket, :answers, said.(:refused, "That setting is no longer here."))}
+    end
   end
 
   @impl true
   def handle_info(:load, socket),
     do: {:noreply, socket |> load_settings() |> load_host_decisions() |> assign(:loading, false)}
 
+  # A change from elsewhere is read at once while the page holds no draft.
+  # While it holds one, the form stays as it was drawn, its revision and
+  # each field's unit with it: a draft is sent against the revision and in
+  # the unit it was typed under, and the owner refuses it as stale.
   def handle_info(%Cyfr.Bus.SettingsChanged{kind: :changed}, socket) do
-    {:noreply, load_settings(socket)}
+    if socket.assigns.typed == %{},
+      do: {:noreply, load_settings(socket)},
+      else: {:noreply, assign(socket, :moved, true)}
   end
 
   def handle_info(msg, socket) do
@@ -157,6 +198,20 @@ defmodule PrismWeb.SettingsLive.PlatformLive do
   end
 
   defp drawn(_params), do: nil
+
+  # The drafts left standing after this page's own write, sent next
+  # against the revision that write reached: the listing just read may
+  # already hold a later one, another administrator's, which a draft
+  # typed before it must not be saved over.
+  defp standing(socket, kept, _revision) when kept == %{}, do: assign(socket, :typed, %{})
+
+  defp standing(socket, kept, revision) when is_integer(revision),
+    do: assign(socket, typed: kept, settings_revision: revision)
+
+  defp standing(socket, kept, _no_revision), do: assign(socket, :typed, kept)
+
+  # The owner's refusal of a write another came before, by its class.
+  defp moved?(reason), do: Sanctum.Refusals.classify(reason).class in [:conflict, :stale]
 
   # The fields whose words differ from what the page drew, by key: the
   # only ones a save sends. A pinned setting has no field.
@@ -202,7 +257,7 @@ defmodule PrismWeb.SettingsLive.PlatformLive do
     message = error_message(reason)
 
     cond do
-      Sanctum.Refusals.classify(reason).class in [:conflict, :stale] ->
+      moved?(reason) ->
         @moved
 
       String.starts_with?(message, key <> " ") ->
@@ -224,6 +279,7 @@ defmodule PrismWeb.SettingsLive.PlatformLive do
         |> assign(:platform_settings, Enum.sort_by(settings, &place[&1.group]))
         |> assign(:setting_groups, groups)
         |> assign(:settings_revision, listing.revision)
+        |> assign(:moved, false)
 
       # Nothing read now is current: no revision is kept to save against.
       unread ->

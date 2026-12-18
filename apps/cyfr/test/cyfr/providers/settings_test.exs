@@ -111,13 +111,13 @@ defmodule Cyfr.Providers.SettingsTest do
       call(admin, %{
         "action" => "set",
         "key" => "session_ttl_hours",
-        "value" => "1.5",
+        "value" => "0.01",
         "unit" => "days",
         "revision" => in_days
       })
 
     assert {class(halved), Refusals.render(elem(halved, 1))} ==
-             {:invalid_argument, "session_ttl_hours must be a whole number of days"}
+             {:invalid_argument, "session_ttl_hours must come to a whole number of hours"}
 
     assert {:ok, %{value: 240}} =
              call(admin, %{

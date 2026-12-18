@@ -368,7 +368,7 @@ defmodule Cyfr.PlatformSettingsTest do
             {"program_silence_ms", "45", "minutes", 2_700_000},
             {"webhook_idempotency_ttl_seconds", "48", "hours", 172_800},
             {"health_ready_cache_ms", "0", "seconds", 0},
-            {"athanor_storage_bytes", "2", "gigabytes", 2_147_483_648},
+            {"athanor_storage_bytes", "2", "gigabytes", 2_000_000_000},
             {"clock_skew_seconds", "90", "seconds", 90}
           ] do
         assert {:ok, %{value: ^stored}} = Settings.set(ctx, key, typed, unit: unit), key
@@ -386,12 +386,54 @@ defmodule Cyfr.PlatformSettingsTest do
       assert {:ok, %{value: 120_000}} = Settings.set(ctx, "browser_idle_ms", "120000")
     end
 
+    test "a decimal that comes to a whole stored number is taken, exactly", %{ctx: ctx} do
+      for {key, typed, unit, stored} <- [
+            {"session_ttl_hours", "0.5", "days", 12},
+            {"session_ttl_hours", "1.25", "days", 30},
+            {"program_silence_ms", "1.5", "minutes", 90_000},
+            {"athanor_storage_bytes", "0.5", "gigabytes", 500_000_000},
+            {"session_ttl_hours", " +4 ", "days", 96}
+          ] do
+        assert {:ok, %{value: ^stored}} = Settings.set(ctx, key, typed, unit: unit), typed
+        assert Store.effective(ctx.instance, key) == {:ok, stored}
+      end
+    end
+
+    # A gigabyte is 1,000,000,000 bytes, and a stored count that is no
+    # whole number of them reads in bytes, with the default beside it in
+    # the unit the value is read in.
+    test "a stored value that is no whole number of the shown unit reads in its stored unit, its placeholder with it",
+         %{ctx: ctx, instance: instance} do
+      assert {:ok, _} = Settings.set(ctx, "athanor_storage_bytes", "1073741824")
+      assert {:ok, _} = Settings.set(ctx, "session_ttl_hours", "49")
+      assert {:ok, %{settings: settings}} = Settings.list(instance)
+      by_key = Map.new(settings, &{&1.key, &1})
+
+      assert %{shown_value: 1_073_741_824, shown_unit: "bytes"} = by_key["athanor_storage_bytes"]
+
+      # 30 days is what an emptied field goes back to: 720 beside "hours".
+      assert %{shown_value: 49, shown_unit: "hours", empty: "720"} = by_key["session_ttl_hours"]
+
+      assert {:ok, _} = Settings.set(ctx, "session_ttl_hours", "48")
+      assert {:ok, %{settings: settings}} = Settings.list(instance)
+
+      assert %{shown_value: 2, shown_unit: "days", empty: "30"} =
+               Enum.find(settings, &(&1.key == "session_ttl_hours"))
+    end
+
     test "that does not convert exactly is refused, and nothing is written", %{ctx: ctx} do
       before = revision()
 
-      for typed <- ["1.5", "half", "-2", "", "1e3"] do
+      for typed <- ["half", "-2", "", "1e3", "1.", ".5", "1.5.2"] do
         assert Settings.set(ctx, "session_ttl_hours", typed, unit: "days") ==
-                 {:error, {:invalid, "session_ttl_hours", "must be a whole number of days"}}
+                 {:error, {:invalid, "session_ttl_hours", "must be a number of days"}},
+               typed
+      end
+
+      for typed <- ["0.01", "1.3", "0.33"] do
+        assert Settings.set(ctx, "session_ttl_hours", typed, unit: "days") ==
+                 {:error, {:invalid, "session_ttl_hours", "must come to a whole number of hours"}},
+               typed
       end
 
       assert Settings.set(ctx, "session_ttl_hours", "2", unit: "weeks") ==

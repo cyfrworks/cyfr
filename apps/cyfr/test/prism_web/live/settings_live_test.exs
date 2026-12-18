@@ -2448,7 +2448,7 @@ defmodule PrismWeb.SettingsLiveTest do
 
       save(view, %{
         "max_people_per_thread" => "12",
-        "session_ttl_hours" => "1.5",
+        "session_ttl_hours" => "0.01",
         "mcp_subscription_max_concurrent" => "9"
       })
 
@@ -2456,7 +2456,7 @@ defmodule PrismWeb.SettingsLiveTest do
       assert answer(view, "max_people_per_thread") =~ "Saved."
 
       refused = answer(view, "session_ttl_hours")
-      assert refused =~ "Not saved: it must be a whole number of days."
+      assert refused =~ "Not saved: it must come to a whole number of hours."
 
       # The refusal stands under its field, tied to it as its label is.
       assert has_element?(view, "#setting-session_ttl_hours-refusal[role=alert]")
@@ -2484,7 +2484,7 @@ defmodule PrismWeb.SettingsLiveTest do
                {:error, :not_found}
 
       # What was not saved keeps the person's words, and Save is still there.
-      assert has_element?(view, "input[name='value[session_ttl_hours]'][value='1.5']")
+      assert has_element?(view, "input[name='value[session_ttl_hours]'][value='0.01']")
       assert has_element?(view, "input[name='value[mcp_subscription_max_concurrent]'][value='9']")
       assert has_element?(view, ~s([data-test="settings-changed-count"]), "2 changed")
 
@@ -2576,6 +2576,97 @@ defmodule PrismWeb.SettingsLiveTest do
         assert answer(a, "frame_invocation_max") =~
                  "the settings changed since this page was drawn"
       end
+    end
+
+    # The form as the browser holds it, not a payload kept from before: a
+    # draft typed before another administrator's save is refused as stale
+    # though the page has heard of that save since, and the page then
+    # shows what is stored, its drafts gone.
+    test "a draft typed before another administrator's save is refused, never saved over it, and the fields then show what is stored",
+         %{instance: instance} do
+      [{a, _}, {b, _}] = for _ <- 1..2, do: administrator_at_platform()
+      field = "input[name='value[max_athanors]']"
+
+      a |> form("#platform-settings", %{"value" => %{"max_athanors" => "999"}}) |> render_change()
+      drawn = settings_revision!(a)
+
+      save(b, %{"max_athanors" => "888"})
+      assert Arca.PlatformSettings.effective(instance, "max_athanors") == {:ok, 888}
+
+      # A's page has heard B's save, and its form is still the one the
+      # draft was typed in.
+      render(a)
+      assert settings_revision!(a) == drawn
+      assert has_element?(a, field <> "[value='999']")
+
+      save(a, %{"max_athanors" => "999"})
+
+      assert Arca.PlatformSettings.effective(instance, "max_athanors") == {:ok, 888}
+
+      assert answer(a, "max_athanors") =~
+               "Not saved: the settings changed since this page was drawn. They are shown " <>
+                 "as they are now; make your change again."
+
+      assert has_element?(a, field <> "[value='888']")
+      refute has_element?(a, ~s([data-test="settings-save"]))
+      assert settings_revision!(a) == drawn + 1
+
+      # Made again on the page as it is now, the change is saved.
+      save(a, %{"max_athanors" => "999"})
+      assert Arca.PlatformSettings.effective(instance, "max_athanors") == {:ok, 999}
+    end
+
+    test "a draft is sent in the unit it was typed under: 5 typed as days is never saved as 5 hours",
+         %{instance: instance} do
+      {a, _} = administrator_at_platform()
+      row = "#row-session_ttl_hours"
+
+      a
+      |> form("#platform-settings", %{"value" => %{"session_ttl_hours" => "5"}})
+      |> render_change()
+
+      assert has_element?(a, row <> ~s( [data-test="setting-unit"]), "days")
+
+      # Another administrator stores 49 hours, which is no whole number of days.
+      {:ok, _} =
+        Cyfr.Platform.Settings.set(Sanctum.system_context(instance), "session_ttl_hours", "49")
+
+      render(a)
+      assert has_element?(a, row <> ~s( [data-test="setting-unit"]), "days")
+      assert has_element?(a, row <> " input[name='unit[session_ttl_hours]'][value='days']")
+
+      save(a, %{"session_ttl_hours" => "5"})
+
+      assert Arca.PlatformSettings.effective(instance, "session_ttl_hours") == {:ok, 49}
+      assert answer(a, "session_ttl_hours") =~ "the settings changed since this page was drawn"
+
+      # What is stored, in the unit it reads in, with the default beside it in that unit.
+      assert has_element?(
+               a,
+               row <> " input[name='value[session_ttl_hours]'][value='49'][placeholder='720']"
+             )
+
+      assert has_element?(a, row <> ~s( [data-test="setting-unit"]), "hours")
+    end
+
+    test "a draft left standing by a refusal is still held to the revision this page's own writes reached",
+         %{instance: instance} do
+      {a, _} = administrator_at_platform()
+
+      # One saved, one refused for its value: the refused draft stands.
+      save(a, %{"max_people_per_thread" => "12", "session_ttl_hours" => "0.01"})
+      assert Arca.PlatformSettings.effective(instance, "max_people_per_thread") == {:ok, 12}
+      reached = settings_revision!(a)
+
+      {:ok, _} =
+        Cyfr.Platform.Settings.set(Sanctum.system_context(instance), "session_ttl_hours", "49")
+
+      render(a)
+      assert settings_revision!(a) == reached
+
+      save(a, %{"session_ttl_hours" => "3"})
+      assert Arca.PlatformSettings.effective(instance, "session_ttl_hours") == {:ok, 49}
+      assert answer(a, "session_ttl_hours") =~ "the settings changed since this page was drawn"
     end
   end
 

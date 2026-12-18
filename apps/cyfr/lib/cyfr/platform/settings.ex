@@ -99,7 +99,7 @@ defmodule Cyfr.Platform.Settings do
     {:seconds, :minutes} => 60,
     {:seconds, :hours} => 3_600,
     {:hours, :days} => 24,
-    {:bytes, :gigabytes} => 1_073_741_824
+    {:bytes, :gigabytes} => 1_000_000_000
   }
 
   # ---------------------------------------------------------------------------
@@ -180,7 +180,7 @@ defmodule Cyfr.Platform.Settings do
       unit: unit_name(entry.unit),
       shown_value: shown_value,
       shown_unit: unit_name(shown_unit),
-      empty: empty(entry),
+      empty: empty(entry, shown_unit),
       stale: Atom.to_string(entry.stale),
       variable: entry.variable,
       doc: entry.doc,
@@ -211,17 +211,22 @@ defmodule Cyfr.Platform.Settings do
   end
 
   @doc """
-  What `entry` is with no value set, as a field's placeholder says it: its
-  default as a person reads it (`shown/2`, thousands apart: "10,000"),
-  "No limit" for a number with none, and the machine's own name for the
-  one text.
+  What `entry` is with no value set, as a field's placeholder says it
+  beside a value shown in `unit`: its default in that unit (thousands
+  apart: "10,000"), so in the stored unit where the value in force reads
+  in it; "No limit" for a number with none, and the machine's own name
+  for the one text.
   """
-  @spec empty(Entry.t()) :: String.t()
-  def empty(%Entry{type: :string, default: nil}), do: "The machine's own name"
-  def empty(%Entry{default: nil}), do: "No limit"
+  @spec empty(Entry.t(), Entry.unit() | nil) :: String.t()
+  def empty(%Entry{type: :string, default: nil}, _unit), do: "The machine's own name"
+  def empty(%Entry{default: nil}, _unit), do: "No limit"
 
-  def empty(%Entry{default: default} = entry) do
-    {amount, _unit} = shown(entry, default)
+  def empty(%Entry{default: default} = entry, unit) do
+    amount =
+      case shown(entry, default) do
+        {amount, ^unit} -> amount
+        {_amount, _another} -> default
+      end
 
     amount
     |> Integer.to_string()
@@ -232,10 +237,12 @@ defmodule Cyfr.Platform.Settings do
 
   @doc """
   What `entry` stores for `raw` written in `unit`, the inverse of
-  `shown/2`: `raw` itself in the unit the entry stores, and a whole number
-  of its `shown` unit multiplied out. Anything else written in the `shown`
-  unit is refused `{:invalid, key, form}` with the form it must take:
-  nothing is rounded. Any other unit is no unit of the entry's.
+  `shown/2`: `raw` itself in the unit the entry stores, and a number of
+  its `shown` unit multiplied out, a decimal among them where it comes to
+  a whole number of the stored unit ("0.5" days is 12 hours). Anything
+  else written in the `shown` unit is refused `{:invalid, key, form}`
+  with the form it must take: nothing is rounded. Any other unit is no
+  unit of the entry's.
   """
   @spec stored(Entry.t(), term(), Entry.unit() | String.t() | nil) ::
           {:ok, term()} | {:error, {:invalid, String.t(), String.t()}}
@@ -244,9 +251,12 @@ defmodule Cyfr.Platform.Settings do
   def stored(%Entry{key: key, unit: unit, shown: shown}, raw, shown) do
     factor = Map.fetch!(@factors, {unit, shown})
 
-    case whole(raw) do
-      {:ok, amount} -> {:ok, amount * factor}
-      :error -> {:error, {:invalid, key, "must be a whole number of #{shown}"}}
+    with {:ok, {digits, scale}} <- decimal(raw),
+         0 <- rem(digits * factor, scale) do
+      {:ok, div(digits * factor, scale)}
+    else
+      :error -> {:error, {:invalid, key, "must be a number of #{shown}"}}
+      _left_over -> {:error, {:invalid, key, "must come to a whole number of #{unit}"}}
     end
   end
 
@@ -258,16 +268,19 @@ defmodule Cyfr.Platform.Settings do
     {:error, {:invalid, key, "is written in #{units}"}}
   end
 
-  defp whole(amount) when is_integer(amount) and amount >= 0, do: {:ok, amount}
+  # A number as it is written, exactly: its digits as one whole number and
+  # the power of ten they are over ("0.5" is 5 over 10).
+  defp decimal(amount) when is_integer(amount) and amount >= 0, do: {:ok, {amount, 1}}
 
-  defp whole(text) when is_binary(text) do
-    case Integer.parse(String.trim(text)) do
-      {amount, ""} when amount >= 0 -> {:ok, amount}
-      _not_whole -> :error
+  defp decimal(text) when is_binary(text) do
+    case Regex.run(~r/\A\+?(\d+)(?:\.(\d+))?\z/, String.trim(text)) do
+      [_, whole] -> {:ok, {String.to_integer(whole), 1}}
+      [_, whole, part] -> {:ok, {String.to_integer(whole <> part), 10 ** String.length(part)}}
+      nil -> :error
     end
   end
 
-  defp whole(_other), do: :error
+  defp decimal(_other), do: :error
 
   defp unit_name(nil), do: nil
   defp unit_name(unit), do: Atom.to_string(unit)
