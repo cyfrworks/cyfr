@@ -503,7 +503,7 @@ defmodule Sanctum.Providers.Door do
             # The entry is written (the door is shut) but a person's sessions,
             # keys or rows may survive — say so rather than report a clean
             # eject, and say what did happen beside it.
-            partial(failed, denied, done, "known people were not ejected", rendered)
+            partial(ctx.instance, failed, denied, done, "known people were not ejected", rendered)
           else
             {:error, :unavailable} ->
               unread(
@@ -555,6 +555,7 @@ defmodule Sanctum.Providers.Door do
           with :ok <- signed_out(walked),
                {:ok, done, standing} <- removal_said(instance, entry, walked.signed_out) do
             partial(
+              instance,
               failed,
               restored,
               String.trim_trailing(done, "."),
@@ -796,13 +797,13 @@ defmodule Sanctum.Providers.Door do
   # when every person moved, else one refusal of the first failure's class
   # whose sentence says the write stands and names each person who did not
   # move with their own refusal's sentence.
-  defp partial([], _people, _done, _left, result), do: {:ok, result}
+  defp partial(_instance, [], _people, _done, _left, result), do: {:ok, result}
 
-  defp partial([{_user, first} | _] = failed, people, done, left, _result) do
+  defp partial(instance, [{_user, first} | _] = failed, people, done, left, _result) do
     reasons =
       Enum.map_join(failed, "; ", fn {user, refusal} ->
         # Each by the name people are shown by, never their id.
-        "#{Users.public_name(nil, user)}: #{refusal.message}"
+        "#{Users.public_name(instance, user)}: #{refusal.message}"
       end)
 
     {:error,
