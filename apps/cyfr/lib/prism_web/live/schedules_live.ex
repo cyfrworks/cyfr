@@ -3,20 +3,48 @@
 
 defmodule PrismWeb.SchedulesLive do
   @moduledoc """
-  Cron schedules: list, create, edit, pause, resume and delete through
-  the `schedule` tool. Over the list, which is newest first and paged, one
+  Schedules: list, create, edit, pause, resume and delete through the
+  `schedule` tool. Over the list, which is newest first and paged, one
   line says what runs next of all of them (`schedule.list` ordered by
   `next_run`), read with the list.
 
-  New Schedule and a row's Edit open one form: Edit prefills it with the
-  schedule and saves through `schedule.update`, sending what it runs (the
-  reference) only when it changed, since naming it is binding the
-  schedule again, which the tool authorizes as at create. The
-  save names the definition the form was opened with: a schedule changed
-  since is refused, and the form shows it as it is now. A
-  change of kind, a reagent's schedule made a line for Aqua or back, is
-  the same form's Runs choice. A refusal shows in the form in the tool's
-  own words, and the form keeps what was typed.
+  A row is four parts, one drawing at every width: the schedule's name with
+  what it runs under it ("Ask Aqua: ‹line›" with its thread, or a
+  reagent's name and version); when it runs; its next run with its
+  results, and Paused when it is; and one Manage. Manage opens the row on
+  its acts (Edit, Pause or Resume, Delete), its last error with the run it
+  names, and Details: the reference, the cron, who set it, what becomes of
+  runs it missed and its last success. The row a focus link names
+  (`?id=sched_…`) is marked and stands open.
+
+  A time of day is worded on the person's own clock (`when_words/3`): the
+  cron a preset sends is read in UTC and is the same for everyone, and the
+  words are computed from it each time the list is read or the form
+  opened, from the next time it fires and the zone the person's
+  preferences hold (`Cyfr.Day.local/3`), so they follow a clock change;
+  where the day differs there, the words name the person's day. With no
+  zone known they say UTC.
+
+  New schedule and a row's Edit open one form, in the order a person
+  answers: its name; what runs, Ask Aqua first, or a reagent with its
+  function and arguments; when; and what becomes of runs CYFR was off
+  for, which is changed here alone. Edit prefills it with the schedule and
+  saves through `schedule.update`, sending what it runs (the reference)
+  only when it changed, since naming it is binding the schedule again,
+  which the tool authorizes as at create. The save names the definition
+  the form was opened with: a schedule changed since is refused, and the
+  form shows it as it is now. A change of kind, a reagent's schedule made
+  a line for Aqua or back, is the same form's choice. A refusal shows in
+  the form, a missing name under its field and the tool's in its own
+  words under the form, which names it as what describes it; either goes
+  when its field, or any field, is changed and when the form is sent
+  again; and the form keeps what was typed. The page makes no call off
+  its events, so no press is left waiting.
+
+  A press is answered where it was made: a schedule made, saved, paused or
+  resumed is marked where it stands, and a refusal of a row's act is said
+  in that row (`row_answer/1`); both go at the next press. A notice is
+  raised only where no row is left to say it in.
 
   A reagent's schedule calls one of its functions: its input is the call
   document (`Prima.Call`), the function the form names and its arguments,
@@ -27,39 +55,37 @@ defmodule PrismWeb.SchedulesLive do
   A run a schedule starts records the `schedule` origin.
 
   Aqua asks for a schedule of a reagent here: its `schedule.create` from
-  a turn opens this page's New Schedule form, filled in, through a link
-  under the person's chat (`Aqua.Loop`), and the person's own Create makes
-  it. The query `?new` opens the form with what it names: `name`,
+  a turn opens this page's form, filled in, through a link under the
+  person's chat (`Aqua.Loop`), and the person's own Create makes it. The
+  query `?new` opens the form with what it names: `name`,
   `cron_expression`, `reference`, `function`, `args`, `missed_runs` and
-  `catch_up_limit`, and the form it opened closes back to the bare page.
+  `catch_up_limit`, on the reagent when it names one and on Ask Aqua
+  otherwise, and the form it opened closes back to the bare page.
 
   A schedule may instead hold a line for Aqua: each time it runs, Aqua is
   sent the line in the person's daily thread, under the schedule's name,
   and uses the tools it is offered (`Aqua.ScheduleTurns`). The person
   makes one here, signed in, and Aqua or a crew member may make one from
   a turn of theirs, which fires in that turn's workspace thread when it
-  worked under one. Each row names who set it (the person, or that agent)
-  and, for a line for Aqua, where it fires: the daily thread, or the
-  workspace thread by its title. A schedule set for one time reads as
-  Once; editing it keeps it once unless its time is changed. The newest
-  25 show first, and Show more adds 25 older ones at a time, so every
-  live schedule can be reached and stopped: the tool says whether more
-  remain. A row's missed-runs form saves against the definition the row
-  was drawn with, so a change made since is refused and the row drawn
-  again as it is. Delete and a feed's Remove ask in their operation's
-  words (`Sanctum.Catalog.words/1`) with the name the owner reads for the
-  live row (`Sanctum.Catalog.describe/3`), and the press acts on the row
-  the owner bound, by its id; what went is said by the name the owner
-  answers. A list that could not be read says so, in the tool's words,
-  never that there is none.
+  worked under one. A schedule set for one time reads as Once; editing it
+  keeps it once unless its time is changed. The newest 25 show first, and
+  Show more adds 25 older ones at a time, so every live schedule can be
+  reached and stopped: the tool says whether more remain. Delete and a
+  feed's Remove ask in their operation's words (`Sanctum.Catalog.words/1`)
+  with the name the owner reads for the live row
+  (`Sanctum.Catalog.describe/3`), and the press acts on the row the owner
+  bound, by its id; what went is said by the name the owner answers. A
+  list that could not be read says so, in the tool's words, never that
+  there is none.
 
-  Below the schedules, the athanor's feeds (`feed.list`): each feed's name,
-  binding id, reagent, function, interval, the time of its last
-  accepted result and its actions' labels, removed through `feed.remove`.
-  The page never shows a feed's arguments or a result's content. It reads
-  them again when a result is published (`Cyfr.Bus.FeedPublished`) and
-  when a run ends. A feed's fire is a scheduled fire to the telemetry and
-  the tray, which name it by its binding id.
+  Below the schedules, while there are any, the athanor's feeds
+  (`feed.list`): each feed's name, binding id, reagent, function,
+  interval, the time of its last accepted result and its actions' labels,
+  removed through `feed.remove`. The page never shows a feed's arguments
+  or a result's content. It reads them again when a result is published
+  (`Cyfr.Bus.FeedPublished`) and when a run ends. A feed's fire is a
+  scheduled fire to the telemetry and the tray, which name it by its
+  binding id.
   """
 
   use PrismWeb, :live_view
@@ -75,7 +101,7 @@ defmodule PrismWeb.SchedulesLive do
 
   @empty_form %{
     "name" => "",
-    "target" => "reagent",
+    "target" => "aqua",
     "line" => "",
     "reference" => "",
     "function" => "",
@@ -89,23 +115,26 @@ defmodule PrismWeb.SchedulesLive do
   @page 25
   @tool_page 1000
 
-  # A cron expression is read in UTC; a preset that names a time of day
-  # says so.
+  # The presets, by the cron each sends, which is read in UTC. One that
+  # names a time of day is worded on the person's clock (`when_words/3`),
+  # from what it is: daily, on weekdays, weekly on Sunday, or monthly on
+  # the 1st, at an hour of UTC. The others read the same everywhere.
   @cron_presets [
-    {"Every minute", "* * * * *"},
-    {"Every 5 minutes", "*/5 * * * *"},
-    {"Every 15 minutes", "*/15 * * * *"},
-    {"Every 30 minutes", "*/30 * * * *"},
-    {"Every hour", "0 * * * *"},
-    {"Every 6 hours", "0 */6 * * *"},
-    {"Every 12 hours", "0 */12 * * *"},
-    {"Daily at midnight UTC", "0 0 * * *"},
-    {"Daily at 9am UTC", "0 9 * * *"},
-    {"Weekdays at 9am UTC", "0 9 * * 1-5"},
-    {"Weekly (Sunday midnight UTC)", "0 0 * * 0"},
-    {"Monthly (1st at midnight UTC)", "0 0 1 * *"},
-    {"Custom", "custom"}
+    {"* * * * *", "Every minute"},
+    {"*/5 * * * *", "Every 5 minutes"},
+    {"*/15 * * * *", "Every 15 minutes"},
+    {"*/30 * * * *", "Every 30 minutes"},
+    {"0 * * * *", "Every hour"},
+    {"0 */6 * * *", "Every 6 hours"},
+    {"0 */12 * * *", "Every 12 hours"},
+    {"0 0 * * *", {:daily, 0}},
+    {"0 9 * * *", {:daily, 9}},
+    {"0 9 * * 1-5", {:weekdays, 9}},
+    {"0 0 * * 0", {:weekly, 0}},
+    {"0 0 1 * *", {:monthly, 0}}
   ]
+  @preset_crons Enum.map(@cron_presets, &elem(&1, 0))
+  @days ~w(Monday Tuesday Wednesday Thursday Friday Saturday Sunday)
 
   @impl true
   def mount(_params, _session, socket) do
@@ -143,15 +172,32 @@ defmodule PrismWeb.SchedulesLive do
       |> assign(:form_error, nil)
       |> assign(:focused_id, nil)
       |> assign(:offered, false)
+      # The row Manage opened; what the last press answered in a row,
+      # `%{at: id, kind: :refused | :said, lines: [words]}`; and the row
+      # just made or changed, marked where it stands. The last two go at
+      # the next press.
+      |> assign(:managing, nil)
+      |> assign(:answer, nil)
+      |> assign(:made, nil)
+      |> assign(:missing, [])
+      |> worded()
 
     {:ok, socket}
   end
 
   @impl true
   def handle_event("toggle_create", _params, socket) do
+    socket = pressed(socket)
+
     if socket.assigns.show_create,
       do: {:noreply, close_form(socket)},
-      else: {:noreply, socket |> fetch_reagents() |> assign(:show_create, true)}
+      else: {:noreply, socket |> fetch_reagents() |> worded() |> assign(:show_create, true)}
+  end
+
+  # A row's Manage, which opens the row on its acts and closes it again.
+  def handle_event("manage", %{"id" => id}, socket) do
+    socket = pressed(socket)
+    {:noreply, assign(socket, :managing, if(socket.assigns.managing == id, do: nil, else: id))}
   end
 
   # The next older schedules, after the ones shown.
@@ -165,7 +211,7 @@ defmodule PrismWeb.SchedulesLive do
         {:noreply, socket}
 
       sched ->
-        {:noreply, socket |> fetch_reagents() |> open_edit(sched)}
+        {:noreply, socket |> pressed() |> fetch_reagents() |> worded() |> open_edit(sched)}
     end
   end
 
@@ -176,61 +222,48 @@ defmodule PrismWeb.SchedulesLive do
     held = socket.assigns.form.params
     form = Map.merge(held, Map.take(params, Map.keys(@empty_form)))
 
+    # A field changed takes its own refusal with it, and the form's.
+    changed = List.first(params["_target"] || [])
+
+    missing =
+      if changed == "name", do: socket.assigns.missing -- [:name], else: socket.assigns.missing
+
     {:noreply,
      assign(socket,
        form: to_form(form),
+       missing: missing,
+       form_error: if(changed, do: nil, else: socket.assigns.form_error),
        cron_preset: Map.get(params, "cron_preset", socket.assigns.cron_preset),
        cron_custom: Map.get(params, "cron_custom", socket.assigns.cron_custom)
      )}
   end
 
-  # A create sends what the form holds; the tool's own preflight refuses
-  # what it cannot make (no time, an empty line), in its words.
-  def handle_event("create", %{"name" => name, "target" => "aqua"} = params, socket) do
-    socket = keep_form(socket, params)
+  # A create sends what the form holds. A missing name is refused under
+  # its field; the tool's own preflight refuses what it cannot make (no
+  # time, an empty line), in its words.
+  def handle_event("create", params, socket) do
+    socket = socket |> pressed() |> assign(:form_error, nil) |> keep_form(params)
 
-    args =
-      params
-      |> missed_input()
-      |> Map.merge(%{
-        "name" => name,
-        "reference" => @aqua_line,
-        "input" => %{"line" => params["line"] || ""}
-      })
-      |> timed(cron_of(socket, params))
-
-    {:noreply, create_schedule(socket, args)}
-  end
-
-  def handle_event("create", %{"name" => name, "reference" => ref} = params, socket) do
-    socket = keep_form(socket, params)
-
-    case create_input(params) do
-      {:ok, input_args} ->
-        args =
-          params
-          |> missed_input()
-          |> Map.merge(input_args)
-          |> Map.merge(%{"name" => name, "reference" => ref})
-          |> timed(cron_of(socket, params))
-
-        {:noreply, create_schedule(socket, args)}
-
-      {:error, reason} ->
-        {:noreply, refuse(socket, reason)}
+    case create_args(socket, params) do
+      {:missing, fields} -> {:noreply, assign(socket, :missing, fields)}
+      {:ok, args} -> {:noreply, create_schedule(socket, args)}
+      {:error, reason} -> {:noreply, refuse(socket, reason)}
     end
   end
 
   # The edited schedule saved through `schedule.update`; the schedule is
   # the one the form was opened for, never one the submission names.
   def handle_event("save", params, %{assigns: %{editing: %{} = sched}} = socket) do
-    socket = keep_form(socket, params)
+    socket = socket |> pressed() |> assign(:form_error, nil) |> keep_form(params)
 
-    with {:ok, args} <- update_args(sched, params, cron_of(socket, params)),
+    with [] <- missing(params),
+         {:ok, args} <- update_args(sched, params, cron_of(socket, params)),
          {:ok, _} <- call_tool(socket, "schedule.update", args) do
+      # The saved schedule is marked where it stands.
       {:noreply,
-       socket |> close_form() |> fetch_schedules() |> put_flash(:info, "Schedule saved")}
+       socket |> close_form() |> assign(:made, f(sched, :schedule_id)) |> fetch_schedules()}
     else
+      [_ | _] = fields -> {:noreply, assign(socket, :missing, fields)}
       {:error, :schedule_changed} -> {:noreply, reopen(socket, sched)}
       {:error, reason} -> {:noreply, refuse(socket, reason)}
     end
@@ -238,59 +271,12 @@ defmodule PrismWeb.SchedulesLive do
 
   def handle_event("save", _params, socket), do: {:noreply, socket}
 
-  # A schedule's missed-run policy, changed in its row, against the
-  # definition the row was drawn with. The tool decides what a limit may
-  # be; the page only reads the number it was given.
-  def handle_event("missed_runs", %{"schedule_id" => id} = params, socket) do
-    args =
-      params
-      |> missed_input()
-      |> Map.merge(%{
-        "schedule_id" => id,
-        "definition" => params["definition"]
-      })
-
-    case call_tool(socket, "schedule.update", args) do
-      {:ok, _} ->
-        {:noreply, socket |> fetch_schedules() |> put_flash(:info, "Missed runs saved")}
-
-      {:error, :schedule_changed} ->
-        {:noreply,
-         socket
-         |> fetch_schedules()
-         |> put_flash(
-           :error,
-           "This schedule changed since the page read it. Its row now shows it as it is; make your change again."
-         )}
-
-      {:error, reason} ->
-        {:noreply, put_flash(socket, :error, "Failed: #{error_message(reason)}")}
-    end
-  end
-
-  def handle_event("pause", %{"id" => id}, socket) do
-    case call_tool(socket, "schedule.pause", %{"schedule_id" => id}) do
-      {:ok, _} ->
-        {:noreply, fetch_schedules(socket)}
-
-      {:error, reason} ->
-        {:noreply, put_flash(socket, :error, "Failed: #{error_message(reason)}")}
-    end
-  end
-
-  def handle_event("resume", %{"id" => id}, socket) do
-    case call_tool(socket, "schedule.resume", %{"schedule_id" => id}) do
-      {:ok, _} ->
-        {:noreply, fetch_schedules(socket)}
-
-      {:error, reason} ->
-        {:noreply, put_flash(socket, :error, "Failed: #{error_message(reason)}")}
-    end
-  end
+  def handle_event("pause", %{"id" => id}, socket), do: {:noreply, stand(socket, "pause", id)}
+  def handle_event("resume", %{"id" => id}, socket), do: {:noreply, stand(socket, "resume", id)}
 
   def handle_event("ask_delete", %{"id" => id}, socket) do
     {:noreply,
-     ask_owner(socket, "schedule.delete", %{"schedule_id" => id}, "schedule",
+     ask_owner(pressed(socket), id, "schedule.delete", %{"schedule_id" => id}, "schedule",
        label: "Delete schedule",
        event: "delete"
      )}
@@ -298,7 +284,7 @@ defmodule PrismWeb.SchedulesLive do
 
   def handle_event("ask_remove_feed", %{"id" => id}, socket) do
     {:noreply,
-     ask_owner(socket, "feed.remove", %{"binding" => id}, "feed",
+     ask_owner(pressed(socket), nil, "feed.remove", %{"binding" => id}, "feed",
        label: "Remove feed",
        event: "remove_feed"
      )}
@@ -321,7 +307,8 @@ defmodule PrismWeb.SchedulesLive do
          )}
 
       {:error, reason} ->
-        {:noreply, put_flash(socket, :error, "Failed: #{error_message(reason)}")}
+        {:noreply,
+         socket |> fetch_schedules() |> row_refused(id, "Failed: #{error_message(reason)}")}
     end
   end
 
@@ -341,7 +328,7 @@ defmodule PrismWeb.SchedulesLive do
   end
 
   def handle_event("refresh", _params, socket) do
-    {:noreply, socket |> fetch_schedules() |> fetch_feeds()}
+    {:noreply, socket |> pressed() |> fetch_schedules() |> fetch_feeds()}
   end
 
   @impl true
@@ -352,9 +339,12 @@ defmodule PrismWeb.SchedulesLive do
     # no detail row to open — a schedule IS its row — so focus marks the
     # row instead of expanding it. Unlike the pages with a click-driven
     # expansion, nothing else sets this, so an absent key clears it.
+    focused = focused_id(params["id"])
+
     {:noreply,
      socket
-     |> assign(:focused_id, focused_id(params["id"]))
+     |> assign(:focused_id, focused)
+     |> assign(:managing, focused || socket.assigns.managing)
      |> open_new(params)}
   end
 
@@ -369,11 +359,18 @@ defmodule PrismWeb.SchedulesLive do
     preset =
       cond do
         cron == "" -> ""
-        Enum.any?(@cron_presets, &(elem(&1, 1) == cron)) -> cron
+        cron in @preset_crons -> cron
         true -> "custom"
       end
 
-    form = Map.merge(@empty_form, Map.take(params, Map.keys(@empty_form) -- ["target", "line"]))
+    # Aqua's offer names a reagent, and the form opens on it; one that
+    # names none opens as New schedule does, on Ask Aqua.
+    target = if (params["reference"] || "") == "", do: "aqua", else: "reagent"
+
+    form =
+      @empty_form
+      |> Map.merge(Map.take(params, Map.keys(@empty_form) -- ["target", "line"]))
+      |> Map.put("target", target)
 
     socket =
       assign(socket,
@@ -381,6 +378,7 @@ defmodule PrismWeb.SchedulesLive do
         offered: true,
         editing: nil,
         form_error: nil,
+        missing: [],
         cron_preset: preset,
         cron_custom: cron,
         form: to_form(form)
@@ -398,6 +396,7 @@ defmodule PrismWeb.SchedulesLive do
   def handle_info(:load, socket) do
     {:noreply,
      socket
+     |> worded()
      |> fetch_schedules()
      |> fetch_feeds()
      |> fetch_reagents()
@@ -434,11 +433,12 @@ defmodule PrismWeb.SchedulesLive do
 
   defp create_schedule(socket, args) do
     case call_tool(socket, "schedule.create", args) do
-      {:ok, _} ->
+      {:ok, made} ->
+        # The new schedule is marked where it stands, on top of the list.
         socket
         |> close_form()
+        |> assign(:made, f(made, :schedule_id))
         |> fetch_schedules()
-        |> put_flash(:info, "Schedule created")
 
       {:error, reason} ->
         refuse(socket, reason)
@@ -462,6 +462,7 @@ defmodule PrismWeb.SchedulesLive do
       show_create: false,
       editing: nil,
       form_error: nil,
+      missing: [],
       cron_preset: "",
       cron_custom: "",
       form: to_form(@empty_form)
@@ -471,12 +472,13 @@ defmodule PrismWeb.SchedulesLive do
   # The form opened for `sched` as listed, its time as a preset or custom.
   defp open_edit(socket, sched) do
     cron = f(sched, :cron_expression)
-    preset = if Enum.any?(@cron_presets, &(elem(&1, 1) == cron)), do: cron, else: "custom"
+    preset = if cron in @preset_crons, do: cron, else: "custom"
 
     assign(socket,
       show_create: true,
       editing: sched,
       form_error: nil,
+      missing: [],
       cron_preset: preset,
       cron_custom: cron,
       form: to_form(edit_params(sched))
@@ -507,7 +509,7 @@ defmodule PrismWeb.SchedulesLive do
   # the name its owner reads for the live row (`detail`), and pressed with
   # the arguments the owner bound. A row the owner cannot describe is told
   # as it refused, and nothing is asked.
-  defp ask_owner(socket, operation, args, detail, opts) do
+  defp ask_owner(socket, row, operation, args, detail, opts) do
     case Sanctum.Catalog.describe(socket.assigns.context, operation, args) do
       {:ok, %{details: %{^detail => name}, takes: takes}} when is_binary(name) ->
         words = Sanctum.Catalog.words(operation)
@@ -521,9 +523,64 @@ defmodule PrismWeb.SchedulesLive do
         })
 
       {:error, reason} ->
-        put_flash(socket, :error, "Failed: #{error_message(reason)}")
+        row_refused(socket, row, "Failed: #{error_message(reason)}")
     end
   end
+
+  # Pause or Resume: the row then stands as it is now, marked; a refusal
+  # is said in it.
+  defp stand(socket, act, id) do
+    socket = pressed(socket)
+
+    case call_tool(socket, "schedule." <> act, %{"schedule_id" => id}) do
+      {:ok, _} -> socket |> assign(:made, id) |> fetch_schedules()
+      {:error, reason} -> row_refused(socket, id, "Failed: #{error_message(reason)}")
+    end
+  end
+
+  # A new press: what the last one answered in a row is no longer news.
+  defp pressed(socket), do: assign(socket, answer: nil, made: nil, missing: [])
+
+  # A refusal of a row's act is said in that row, where the press was
+  # made; of a row no longer listed, or of a feed's, as a notice, there
+  # being no row to say it in.
+  defp row_refused(socket, id, words) do
+    if is_binary(id) and Enum.any?(socket.assigns.schedules, &(f(&1, :schedule_id) == id)),
+      do: assign(socket, :answer, %{at: id, kind: :refused, lines: [words]}),
+      else: put_flash(socket, :error, words)
+  end
+
+  # What a create sends: the name, what runs, when, and what becomes of
+  # missed runs; or the fields the page itself refuses as missing.
+  defp create_args(socket, params) do
+    base =
+      params
+      |> missed_input()
+      |> Map.put("name", params["name"] || "")
+
+    case {missing(params), params["target"]} do
+      {[_ | _] = fields, _target} ->
+        {:missing, fields}
+
+      {[], "aqua"} ->
+        {:ok,
+         base
+         |> Map.merge(%{"reference" => @aqua_line, "input" => %{"line" => params["line"] || ""}})
+         |> timed(cron_of(socket, params))}
+
+      {[], _reagent} ->
+        with {:ok, input_args} <- create_input(params) do
+          {:ok,
+           base
+           |> Map.merge(input_args)
+           |> Map.put("reference", params["reference"] || "")
+           |> timed(cron_of(socket, params))}
+        end
+    end
+  end
+
+  # The fields a form may not leave empty, said under each by the page.
+  defp missing(params), do: if(String.trim(params["name"] || "") == "", do: [:name], else: [])
 
   # A refusal, the page's or the tool's, in the form's one line.
   defp refuse(socket, reason), do: assign(socket, :form_error, error_message(reason))
@@ -661,6 +718,7 @@ defmodule PrismWeb.SchedulesLive do
     {rows, more?, unread} = list_schedules(socket, 0, socket.assigns.shown, [])
 
     socket
+    |> worded()
     |> assign(:schedules, rows)
     |> assign(:more?, more?)
     |> assign(:schedules_unread, unread)
@@ -775,227 +833,366 @@ defmodule PrismWeb.SchedulesLive do
     end
   end
 
-  # A cell of the schedules' table, as `CoreComponents.table/1` draws one:
-  # under its column's label (`data-label`) while rows stack, a table cell
-  # from the page's @5xl width.
-  defp cell,
-    do:
-      "block px-4 py-1 [overflow-wrap:anywhere] [&_button]:[overflow-wrap:normal] " <>
-        "before:block before:text-xs before:font-normal before:uppercase before:tracking-wider " <>
-        "before:text-gray-500 before:content-[attr(data-label)] " <>
-        "@5xl:table-cell @5xl:py-3 @5xl:before:content-none"
+  # A reagent as a person reads it: its name and version, "http 2.0.4",
+  # with its publisher before the name when that is not this CYFR's own.
+  # The whole reference stands under a row's Details. What does not read
+  # as a reference is drawn as it is.
+  defp reagent_words(ref) when is_binary(ref) do
+    case Prima.EntryRef.parse(ref) do
+      {:ok, %Prima.EntryRef{namespace: namespace, name: name, version: version}} ->
+        named = if namespace == "local", do: name, else: namespace <> "." <> name
+        if version in [nil, ""], do: named, else: named <> " " <> version
 
-  defp status_badge_color("active"), do: "green"
-  defp status_badge_color("paused"), do: "yellow"
-  defp status_badge_color(_), do: "gray"
-
-  # A schedule's time as the form's Frequency shows it: a preset's name
-  # and its cron, a custom cron alone, and one set for one time as Once.
-  defp cron_label(%{once: true} = sched), do: "Once — " <> f(sched, :cron_expression)
-
-  defp cron_label(sched) do
-    expr = f(sched, :cron_expression)
-
-    case Enum.find(@cron_presets, fn {_label, val} -> val == expr end) do
-      {label, _} -> "#{label} — #{expr}"
-      nil -> expr
+      {:error, _unread} ->
+        ref
     end
   end
 
+  defp reagent_words(_none), do: "-"
+
+  # ————— when a schedule runs, in the person's words —————
+
+  # The presets' words as the person reads them now, by cron, and whether
+  # their zone is known: read again with the list and as the form opens,
+  # so they follow the person's zone and its clock changes.
+  defp worded(socket) do
+    now = DateTime.utc_now()
+    to_local = local_clock(socket.assigns[:context])
+
+    socket
+    |> assign(:whens, for(cron <- @preset_crons, do: {cron, when_words(cron, now, to_local)}))
+    |> assign(:zoned, to_local.(now) != nil)
+  end
+
+  defp local_clock(%{instance: instance, user_id: user_id}),
+    do: &Cyfr.Day.local(instance, user_id, &1)
+
+  defp local_clock(_none), do: fn _at -> nil end
+
+  @doc """
+  A preset's words for the person, or nil for a cron that is no preset.
+
+  A preset that names no time of day reads the same everywhere. One that
+  does is worded from the next time it fires at or after `now`, read on
+  the person's clock by `to_local` (an instant of UTC to the same instant
+  in their zone, or nil when their zone is not known): the hour is theirs
+  at that firing, so the words move with a clock change, and where their
+  date differs from UTC's then, the days named are theirs (a weekday
+  preset reads "Tuesday to Saturday", the monthly one "The last day of
+  every month"). With no zone known the hour is said in UTC.
+  """
+  @spec when_words(String.t(), DateTime.t(), (DateTime.t() -> DateTime.t() | nil)) ::
+          String.t() | nil
+  def when_words(cron, %DateTime{} = now, to_local) when is_function(to_local, 1) do
+    case List.keyfind(@cron_presets, cron, 0) do
+      nil ->
+        nil
+
+      {_cron, words} when is_binary(words) ->
+        words
+
+      {_cron, {kind, hour}} ->
+        fires = next_fire(kind, hour, now)
+
+        case to_local.(fires) do
+          %DateTime{} = local ->
+            shift = Date.diff(DateTime.to_date(local), DateTime.to_date(fires))
+            in_words(kind, clock(local), shift, local)
+
+          nil ->
+            in_words(kind, clock(fires) <> " UTC", 0, fires)
+        end
+    end
+  end
+
+  # The next instant, at or after `now`, a preset of `kind` fires at `hour` UTC.
+  defp next_fire(kind, hour, now) do
+    at = fn date -> DateTime.new!(date, Time.new!(hour, 0, 0), "Etc/UTC") end
+    today = DateTime.to_date(now)
+    from = if DateTime.compare(at.(today), now) == :lt, do: Date.add(today, 1), else: today
+
+    date =
+      case kind do
+        :daily -> from
+        :weekdays -> Enum.find(Date.range(from, Date.add(from, 6)), &(Date.day_of_week(&1) <= 5))
+        :weekly -> Enum.find(Date.range(from, Date.add(from, 6)), &(Date.day_of_week(&1) == 7))
+        :monthly -> if from.day == 1, do: from, else: from |> Date.end_of_month() |> Date.add(1)
+      end
+
+    at.(date)
+  end
+
+  defp in_words(:daily, clock, _shift, _fires), do: "Every day at #{clock}"
+  defp in_words(:weekdays, clock, 0, _fires), do: "Weekdays at #{clock}"
+  defp in_words(:weekdays, clock, 1, _fires), do: "Tuesday to Saturday at #{clock}"
+  defp in_words(:weekdays, clock, _earlier, _fires), do: "Sunday to Thursday at #{clock}"
+
+  defp in_words(:weekly, clock, _shift, fires),
+    do: "Every #{Enum.at(@days, Date.day_of_week(fires) - 1)} at #{clock}"
+
+  defp in_words(:monthly, clock, 0, _fires), do: "The 1st of every month at #{clock}"
+  defp in_words(:monthly, clock, 1, _fires), do: "The 2nd of every month at #{clock}"
+  defp in_words(:monthly, clock, _earlier, _fires), do: "The last day of every month at #{clock}"
+
+  # An instant's time of day as a person says it: "8:00 AM".
+  defp clock(%DateTime{hour: hour, minute: minute}) do
+    twelve = if rem(hour, 12) == 0, do: 12, else: rem(hour, 12)
+    half = if hour < 12, do: "AM", else: "PM"
+    "#{twelve}:#{String.pad_leading(Integer.to_string(minute), 2, "0")} #{half}"
+  end
+
+  # What a row says of when its schedule runs: a preset's words, or nil
+  # for one set for one time or by a cron of its own.
+  defp preset_words(whens, sched) do
+    case {sched, List.keyfind(whens, f(sched, :cron_expression), 0)} do
+      {%{once: true}, _preset} -> nil
+      {_sched, {_cron, words}} -> words
+      {_sched, nil} -> nil
+    end
+  end
+
+  defp once?(sched), do: match?(%{once: true}, sched)
+
+  # What becomes of runs CYFR was off for, among a row's details.
+  defp missed_words(sched) do
+    case {f(sched, :missed_runs), f(sched, :catch_up_limit)} do
+      {"catch_up", limit} when is_integer(limit) -> "catches up on up to #{limit}"
+      {"catch_up", _none} -> "catches up"
+      _skip -> "skipped"
+    end
+  end
+
+  defp managing?(assigns, id), do: assigns.managing == id
+
+  defp runs_words(count) when count == 1, do: "1 run"
+  defp runs_words(count), do: "#{count} runs"
+
+  defp errors_words(count) when count == 1, do: "1 error"
+  defp errors_words(count), do: "#{count} errors"
+
+  # A select drawn as `input/1` draws a field.
+  defp select_class,
+    do:
+      "w-full rounded-lg border border-border-default bg-surface-base px-4 py-2 text-read text-text-primary focus:border-border-focus focus:outline-none"
+
   @impl true
   def render(assigns) do
-    assigns = assign(assigns, cron_presets: @cron_presets, aqua_line: @aqua_line)
+    assigns = assign(assigns, aqua_line: @aqua_line)
 
     ~H"""
     <div id="schedules-page" class="space-y-6" phx-hook="LocalTimes">
-      <.page_header title="Cron Schedules">
+      <.page_header title="Schedules" explain="Things CYFR runs for you at set times.">
         <:actions>
-          <.button variant="secondary" size="sm" phx-click="refresh">Refresh</.button>
-          <.button variant={if @show_create, do: "ghost", else: "primary"} phx-click="toggle_create">
-            {if @show_create, do: "Cancel", else: "New Schedule"}
-          </.button>
+          <.button variant="ghost" size="sm" phx-click="refresh">Refresh</.button>
+          <%!-- An open form has its own Cancel, beside its solid button. --%>
+          <.button :if={!@show_create} phx-click="toggle_create">New schedule</.button>
         </:actions>
       </.page_header>
 
-      <!-- Create form -->
-      <div :if={@show_create}>
-        <.card>
-          <.form
-            for={@form}
-            id="schedule-form"
-            phx-change="change"
-            phx-submit={if @editing, do: "save", else: "create"}
-            class="space-y-4 p-4"
+      <%!-- The one form, for a new schedule and for a row's Edit: its name,
+           what runs, when, and what becomes of runs CYFR was off for. --%>
+      <.part
+        :if={@show_create}
+        id="schedule-edit"
+        title={if @editing, do: "Edit #{f(@editing, :name)}", else: "A new schedule"}
+      >
+        <.form
+          for={@form}
+          id="schedule-form"
+          phx-change="change"
+          phx-submit={if @editing, do: "save", else: "create"}
+          aria-describedby={@form_error && "schedule-form-error"}
+          class="max-w-xl space-y-5"
+        >
+          <span :if={@editing} class="sr-only" data-test="schedule-editing">
+            Edit {f(@editing, :name)}
+          </span>
+          <.form_field
+            label="Name"
+            for="schedule-name"
+            refusal={:name in @missing && "Give the schedule a name."}
           >
-            <h3
-              :if={@editing}
-              class="text-sm font-medium text-text-primary"
-              data-test="schedule-editing"
+            <.input
+              id="schedule-name"
+              name="name"
+              value={@form[:name].value}
+              placeholder="morning-summary"
+            />
+          </.form_field>
+
+          <.form_field label="What runs" for="schedule-target">
+            <select
+              id="schedule-target"
+              name="target"
+              data-test="schedule-target"
+              class={select_class()}
             >
-              Edit {f(@editing, :name)}
-            </h3>
-            <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
-              <div>
-                <label class="block text-xs font-medium text-gray-400 mb-1">Name</label>
-                <.input name="name" value={@form[:name].value} placeholder="my-schedule" required />
-              </div>
-              <div>
-                <label class="block text-xs font-medium text-gray-400 mb-1">Frequency</label>
-                <select
-                  name="cron_preset"
-                  required
-                  class="w-full rounded-lg bg-gray-800 border border-gray-700 px-4 py-2 text-sm text-text-primary focus:border-blue-500 focus:ring-1 focus:ring-blue-500"
-                >
-                  <option value="" disabled selected={@cron_preset == ""}>
-                    Select a schedule...
-                  </option>
-                  <%= for {label, value} <- @cron_presets do %>
-                    <option value={value} selected={@cron_preset == value}>
-                      {label}{if value != "custom", do: " — #{value}", else: ""}
-                    </option>
-                  <% end %>
-                </select>
-              </div>
-              <div :if={@cron_preset == "custom"}>
-                <label class="block text-xs font-medium text-gray-400 mb-1">
-                  Custom Cron Expression
-                </label>
-                <.input
-                  name="cron_custom"
-                  value={@cron_custom}
-                  placeholder="*/5 * * * *"
-                  required
-                  class="font-mono"
-                />
-                <p class="mt-1 text-xs text-gray-500">
-                  Format: minute hour day-of-month month day-of-week, read in UTC
-                </p>
-              </div>
-              <div>
-                <label class="block text-xs font-medium text-gray-400 mb-1">Runs</label>
-                <select
-                  name="target"
-                  data-test="schedule-target"
-                  class="w-full rounded-lg bg-gray-800 border border-gray-700 px-4 py-2 text-sm text-text-primary focus:border-blue-500 focus:ring-1 focus:ring-blue-500"
-                >
-                  <option value="reagent" selected={@form[:target].value != "aqua"}>
-                    A reagent
-                  </option>
-                  <option value="aqua" selected={@form[:target].value == "aqua"}>
-                    A line for Aqua
-                  </option>
-                </select>
-              </div>
-              <div :if={@form[:target].value == "aqua"} class="md:col-span-2">
-                <label class="block text-xs font-medium text-gray-400 mb-1">Line for Aqua</label>
-                <textarea
-                  name="line"
-                  required
-                  rows="3"
-                  data-test="schedule-line"
-                  placeholder="Summarise what is unread"
-                  class="w-full rounded-lg bg-gray-800 border border-gray-700 px-4 py-2 text-sm text-text-primary focus:border-blue-500 focus:ring-1 focus:ring-blue-500"
-                >{@form[:line].value}</textarea>
-                <p class="mt-1 text-xs text-gray-500">
-                  Each time it runs, Aqua is sent this line in your daily thread, under the schedule's name. It can use every tool it is offered; what needs you signed in, such as writing a scroll, it cannot do. What needs your answer stops and waits on your screens; Aqua may go on without it.
-                </p>
-              </div>
-              <div :if={@form[:target].value != "aqua"}>
-                <label class="block text-xs font-medium text-gray-400 mb-1">Reagent</label>
-                <%= if @reagents != [] do %>
-                  <select
-                    name="reference"
-                    required
-                    class="w-full rounded-lg bg-gray-800 border border-gray-700 px-4 py-2 text-sm text-text-primary focus:border-blue-500 focus:ring-1 focus:ring-blue-500"
-                  >
-                    <option value="" disabled selected={@form[:reference].value == ""}>
-                      Select a reagent...
-                    </option>
-                    <%= for ref <- reagent_options(@reagents, @form[:reference].value) do %>
-                      <option value={ref} selected={@form[:reference].value == ref}>{ref}</option>
-                    <% end %>
-                  </select>
-                <% else %>
-                  <.input
-                    name="reference"
-                    value={@form[:reference].value}
-                    phx-debounce="blur"
-                    placeholder="r:local.http:2.0.4"
-                    required
-                    class="font-mono"
-                  />
-                  <p class="mt-1 text-xs text-gray-500">
-                    No registered reagents found. Enter a reference manually.
-                  </p>
-                <% end %>
-              </div>
-              <div :if={@form[:target].value != "aqua"}>
-                <label class="block text-xs font-medium text-gray-400 mb-1">Function</label>
-                <.input
-                  name="function"
-                  value={@form[:function].value}
-                  required
-                  placeholder="api#read"
-                  class="font-mono"
-                />
-              </div>
-              <div :if={@form[:target].value != "aqua"}>
-                <label class="block text-xs font-medium text-gray-400 mb-1">
-                  Arguments (a JSON object, optional)
-                </label>
-                <.input
-                  name="args"
-                  value={@form[:args].value}
-                  placeholder='{"url":"https://example.com"}'
-                  class="font-mono"
-                />
-              </div>
-              <div>
-                <label class="block text-xs font-medium text-gray-400 mb-1">Missed runs</label>
-                <div class="flex gap-2">
-                  <select
-                    name="missed_runs"
-                    class="rounded-lg bg-gray-800 border border-gray-700 px-4 py-2 text-sm text-text-primary focus:border-blue-500 focus:ring-1 focus:ring-blue-500"
-                  >
-                    <option value="skip" selected={@form[:missed_runs].value != "catch_up"}>
-                      Skip
-                    </option>
-                    <option value="catch_up" selected={@form[:missed_runs].value == "catch_up"}>
-                      Catch up
-                    </option>
-                  </select>
-                  <.input
-                    name="catch_up_limit"
-                    type="number"
-                    value={@form[:catch_up_limit].value}
-                    placeholder="how many"
-                  />
-                </div>
-                <p class="mt-1 text-xs text-gray-500">
-                  What becomes of runs the server missed while it was down: skip them, or catch up on up to this many, oldest first.
-                </p>
-              </div>
-            </div>
+              <option value="aqua" selected={@form[:target].value != "reagent"}>Ask Aqua</option>
+              <option value="reagent" selected={@form[:target].value == "reagent"}>
+                Run a reagent
+              </option>
+            </select>
+          </.form_field>
+
+          <.form_field
+            :if={@form[:target].value != "reagent"}
+            label="What to ask"
+            for="schedule-line"
+            hint="Each time it runs, Aqua is sent this line in your daily thread. What needs your answer stops and waits on your screens; Aqua may go on without it."
+          >
+            <textarea
+              id="schedule-line"
+              name="line"
+              rows="3"
+              data-test="schedule-line"
+              placeholder="Summarise what is unread"
+              class={select_class()}
+            >{@form[:line].value}</textarea>
+          </.form_field>
+
+          <.form_field
+            :if={@form[:target].value == "reagent"}
+            label="Reagent"
+            for="schedule-reference"
+            hint={if @reagents == [], do: "No reagent could be listed. Type its reference."}
+          >
+            <select
+              :if={@reagents != []}
+              id="schedule-reference"
+              name="reference"
+              class={select_class()}
+            >
+              <option value="" disabled selected={@form[:reference].value == ""}>
+                Choose a reagent…
+              </option>
+              <option
+                :for={ref <- reagent_options(@reagents, @form[:reference].value)}
+                value={ref}
+                selected={@form[:reference].value == ref}
+              >
+                {reagent_words(ref)}
+              </option>
+            </select>
+            <.input
+              :if={@reagents == []}
+              id="schedule-reference"
+              name="reference"
+              value={@form[:reference].value}
+              phx-debounce="blur"
+              placeholder="r:local.http:2.0.4"
+              class="font-mono"
+            />
+          </.form_field>
+          <.form_field
+            :if={@form[:target].value == "reagent"}
+            label="Function"
+            for="schedule-function"
+          >
+            <.input
+              id="schedule-function"
+              name="function"
+              value={@form[:function].value}
+              placeholder="api#read"
+              class="font-mono"
+            />
+          </.form_field>
+          <.form_field
+            :if={@form[:target].value == "reagent"}
+            label="Arguments"
+            for="schedule-args"
+            hint="A JSON object. Leave empty for none."
+          >
+            <.input
+              id="schedule-args"
+              name="args"
+              value={@form[:args].value}
+              placeholder='{"url":"https://example.com"}'
+              class="font-mono"
+            />
+          </.form_field>
+
+          <.form_field label="When" for="schedule-when">
+            <select id="schedule-when" name="cron_preset" class={select_class()}>
+              <option value="" disabled selected={@cron_preset == ""}>Choose when…</option>
+              <option
+                :for={{cron, words} <- @whens}
+                value={cron}
+                selected={@cron_preset == cron}
+                data-cron={cron}
+              >
+                {words}
+              </option>
+              <option value="custom" selected={@cron_preset == "custom"}>
+                Custom, by a cron expression
+              </option>
+            </select>
             <p
-              :if={@form_error}
-              role="alert"
-              data-test="schedule-form-error"
-              class="text-sm text-red-400"
+              :if={@cron_preset not in ["", "custom"]}
+              class="text-note text-text-muted"
+              data-test="schedule-cron"
             >
-              {@form_error}
+              As a cron expression, read in UTC: <code>{@cron_preset}</code>
             </p>
-            <div class="flex justify-end gap-2">
-              <.button variant="ghost" type="button" phx-click="toggle_create">Cancel</.button>
-              <.button variant="primary" type="submit">
-                {if @editing, do: "Save", else: "Create Schedule"}
-              </.button>
+            <p class="max-w-prose-line text-note text-text-muted" data-test="schedule-zone">
+              {if @zoned,
+                do: "A schedule runs at the same moment everywhere; the times shown are yours.",
+                else: "A schedule runs at the same moment everywhere; the times shown are in UTC."}
+            </p>
+          </.form_field>
+          <.form_field
+            :if={@cron_preset == "custom"}
+            label="Cron expression"
+            for="schedule-cron-custom"
+            hint="Format: minute hour day-of-month month day-of-week, read in UTC"
+          >
+            <.input
+              id="schedule-cron-custom"
+              name="cron_custom"
+              value={@cron_custom}
+              placeholder="*/5 * * * *"
+              class="font-mono"
+            />
+          </.form_field>
+
+          <.form_field
+            label="If CYFR was off at the time"
+            for="schedule-missed"
+            hint="Skip the runs it missed, or catch up on them when it is back, oldest first."
+          >
+            <div class="flex flex-wrap gap-2">
+              <select id="schedule-missed" name="missed_runs" class={[select_class(), "w-auto"]}>
+                <option value="skip" selected={@form[:missed_runs].value != "catch_up"}>Skip</option>
+                <option value="catch_up" selected={@form[:missed_runs].value == "catch_up"}>
+                  Catch up
+                </option>
+              </select>
+              <.input
+                :if={@form[:missed_runs].value == "catch_up"}
+                id="schedule-catch-up"
+                name="catch_up_limit"
+                type="number"
+                value={@form[:catch_up_limit].value}
+                placeholder="how many at most"
+                aria-label="How many runs at most"
+                class="w-44"
+              />
             </div>
-          </.form>
-        </.card>
-      </div>
+          </.form_field>
+
+          <.field_refusal :if={@form_error} id="schedule-form-error">
+            <span data-test="schedule-form-error">{@form_error}</span>
+          </.field_refusal>
+          <div class="flex flex-wrap items-center gap-2">
+            <.button type="submit" phx-disable-with="Working…">
+              {if @editing, do: "Save", else: "Create schedule"}
+            </.button>
+            <.button variant="ghost" type="button" phx-click="toggle_create">Cancel</.button>
+          </div>
+        </.form>
+      </.part>
 
       <.card>
-        <div :if={@loading} class="py-8 text-center text-gray-500">Loading...</div>
+        <div :if={@loading} class="py-8 text-center text-read text-text-muted">Loading...</div>
         <%!-- What runs next of all the schedules, whichever page holds it. --%>
         <p :if={!@loading && @next} id="schedule-next" class="pb-3 text-read text-text-secondary">
           Runs next: <span class="font-medium text-text-primary">{f(@next, :name)}</span>,
@@ -1003,225 +1200,209 @@ defmodule PrismWeb.SchedulesLive do
         </p>
         <p
           :if={@schedules_unread}
-          class="py-4 text-sm text-red-400"
+          class="py-4 text-read text-status-error"
           data-test="schedules-unread"
           role="alert"
         >
           {if @schedules == [], do: "The schedules", else: "The rest of the schedules"} could not be read: {@schedules_unread}
         </p>
         <div :if={!@loading && @schedules == [] && !@schedules_unread} class="py-8">
-          <.empty_state message="No schedules found" />
+          <.empty_state message="No schedules yet" />
         </div>
-        <%!-- The shared table's way (`CoreComponents.table/1`): a table only
-              while the page (its main, a size container) holds its nine
-              columns, from @5xl; narrower, the heading is hidden from sight
-              only and each row stacks its cells, each under its column's
-              label, so every cell, Missed Runs' form and the row's actions
-              among them, is in view with no sideways scroll. Words wrap, a
-              name or reference cut short in the table is whole on hover, and
-              a cell's controls wrap rather than push past it. --%>
-        <div :if={!@loading && @schedules != []} id="schedule-rows">
-          <table class="block w-full divide-y divide-gray-800 @5xl:table @5xl:min-w-full @5xl:table-fixed">
-            <thead class="sr-only @5xl:not-sr-only">
-              <tr>
-                <th class="w-[13%] px-4 py-3 text-left text-xs font-medium uppercase tracking-wider text-gray-500">
-                  Name
-                </th>
-                <th class="w-[15%] px-4 py-3 text-left text-xs font-medium uppercase tracking-wider text-gray-500">
-                  Reference
-                </th>
-                <th class="w-[12%] px-4 py-3 text-left text-xs font-medium uppercase tracking-wider text-gray-500">
-                  Schedule
-                </th>
-                <th class="w-[16%] px-4 py-3 text-left text-xs font-medium uppercase tracking-wider text-gray-500">
-                  Missed Runs
-                </th>
-                <th class="w-[8%] px-4 py-3 text-left text-xs font-medium uppercase tracking-wider text-gray-500">
-                  Status
-                </th>
-                <th class="w-[10%] px-4 py-3 text-left text-xs font-medium uppercase tracking-wider text-gray-500">
-                  Next Run
-                </th>
-                <th class="w-[10%] px-4 py-3 text-left text-xs font-medium uppercase tracking-wider text-gray-500">
-                  Last Success
-                </th>
-                <th class="w-[6%] px-4 py-3 text-left text-xs font-medium uppercase tracking-wider text-gray-500">
-                  Results
-                </th>
-                <th class="w-[10%] px-4 py-3 text-right text-xs font-medium uppercase tracking-wider text-gray-500">
-                </th>
-              </tr>
-            </thead>
-            <tbody class="block divide-y divide-gray-800 @5xl:table-row-group">
-              <%= for sched <- @schedules do %>
-                <tr class={[
-                  "block py-2 @5xl:table-row @5xl:py-0",
-                  if(f(sched, :schedule_id) == @focused_id,
-                    do: "bg-gray-800/80",
-                    else: "hover:bg-gray-800/50"
-                  )
-                ]}>
-                  <td
-                    data-label="Name"
-                    class={[cell(), "text-sm text-text-primary font-medium @5xl:truncate"]}
+        <%!-- A row is four parts at every width: side by side while the page
+             (its main, a size container) holds them, from @3xl, and one
+             under the other when narrower, the name first. Words wrap, so
+             nothing scrolls sideways. --%>
+        <ul
+          :if={!@loading && @schedules != []}
+          id="schedule-rows"
+          class="divide-y divide-border-default"
+        >
+          <li
+            :for={sched <- @schedules}
+            id={"schedule-" <> f(sched, :schedule_id)}
+            data-schedule={f(sched, :schedule_id)}
+            data-focused={f(sched, :schedule_id) == @focused_id}
+            class={[
+              "space-y-3 py-4",
+              f(sched, :schedule_id) == @focused_id && "rounded-lg bg-surface-overlay px-3",
+              made_class(@made == f(sched, :schedule_id))
+            ]}
+          >
+            <div class="grid items-start gap-x-6 gap-y-2 @3xl:grid-cols-[minmax(0,3fr)_minmax(0,2fr)_minmax(0,2fr)_auto]">
+              <div class="min-w-0 space-y-0.5 [overflow-wrap:anywhere]" data-part="name">
+                <div class="text-read font-medium text-text-primary" data-test="schedule-name">
+                  {f(sched, :name)}
+                </div>
+                <div class="text-note text-text-secondary" data-test="schedule-runs">
+                  {if f(sched, :reference) == @aqua_line,
+                    do: "Ask Aqua: " <> line_of(sched),
+                    else: reagent_words(f(sched, :reference))}
+                </div>
+                <div
+                  :if={room_label(sched, @rooms)}
+                  class="text-note text-text-muted"
+                  data-test="schedule-room"
+                >
+                  {room_label(sched, @rooms)}
+                </div>
+              </div>
+              <div
+                class="min-w-0 text-read text-text-primary"
+                data-part="when"
+                data-test="schedule-when"
+              >
+                <span :if={once?(sched)}>Once</span>
+                <span :if={preset_words(@whens, sched)}>{preset_words(@whens, sched)}</span>
+                <code
+                  :if={!once?(sched) and is_nil(preset_words(@whens, sched))}
+                  class="text-note"
+                  title="A cron expression, read in UTC"
+                >
+                  {f(sched, :cron_expression)}
+                </code>
+              </div>
+              <div class="min-w-0 space-y-0.5 text-note text-text-secondary" data-part="next">
+                <div data-test="schedule-next-run">
+                  Next <.ago at={f(sched, :next_run_at)} exact />
+                </div>
+                <div data-test="schedule-results">
+                  {runs_words(f(sched, :run_count) || 0)},
+                  <span class={(f(sched, :error_count) || 0) > 0 && "text-status-error"}>
+                    {errors_words(f(sched, :error_count) || 0)}
+                  </span>
+                </div>
+                <div
+                  :if={f(sched, :status) == "paused"}
+                  class="font-medium text-status-warning"
+                  data-test="schedule-status"
+                >
+                  Paused
+                </div>
+              </div>
+              <div data-part="manage">
+                <.button
+                  variant="secondary"
+                  size="sm"
+                  phx-click="manage"
+                  phx-value-id={f(sched, :schedule_id)}
+                  aria-expanded={to_string(managing?(assigns, f(sched, :schedule_id)))}
+                  aria-controls={"schedule-manage-" <> f(sched, :schedule_id)}
+                  data-test="schedule-manage"
+                >
+                  Manage
+                </.button>
+              </div>
+            </div>
+
+            <div
+              :if={@answer && @answer.at == f(sched, :schedule_id)}
+              data-answer={f(sched, :schedule_id)}
+            >
+              <.row_answer answer={@answer} />
+            </div>
+
+            <%!-- The row's acts are drawn closed until Manage opens them. --%>
+            <div
+              hidden={not managing?(assigns, f(sched, :schedule_id))}
+              id={"schedule-manage-" <> f(sched, :schedule_id)}
+              data-test="schedule-manage-panel"
+              class="space-y-3 rounded-lg bg-surface-base p-3"
+            >
+              <div class="flex flex-wrap gap-2">
+                <.button
+                  variant="ghost"
+                  size="sm"
+                  phx-click="edit"
+                  phx-value-id={f(sched, :schedule_id)}
+                  data-test="schedule-edit"
+                >
+                  Edit
+                </.button>
+                <.button
+                  :if={f(sched, :status) == "active"}
+                  variant="ghost"
+                  size="sm"
+                  phx-click="pause"
+                  phx-value-id={f(sched, :schedule_id)}
+                >
+                  Pause
+                </.button>
+                <.button
+                  :if={f(sched, :status) == "paused"}
+                  variant="ghost"
+                  size="sm"
+                  phx-click="resume"
+                  phx-value-id={f(sched, :schedule_id)}
+                >
+                  Resume
+                </.button>
+                <.button
+                  variant="danger"
+                  size="sm"
+                  phx-click="ask_delete"
+                  phx-value-id={f(sched, :schedule_id)}
+                >
+                  Delete
+                </.button>
+              </div>
+              <p
+                :if={f(sched, :last_error)}
+                class="text-note text-status-error [overflow-wrap:anywhere]"
+                data-test="schedule-last-error"
+              >
+                <.said_line id={"said-#{f(sched, :schedule_id)}"} line={f(sched, :last_error)} />
+                <.link
+                  :if={f(sched, :last_execution_id)}
+                  navigate={
+                    PrismWeb.Focus.path(
+                      @athanor_route,
+                      "/executions?id=" <> f(sched, :last_execution_id)
+                    )
+                  }
+                  class="ml-1 underline"
+                >
+                  Open the run
+                </.link>
+              </p>
+              <.details_fold id={"schedule-details-" <> f(sched, :schedule_id)}>
+                <dl
+                  class="grid grid-cols-[auto_minmax(0,1fr)] gap-x-4 gap-y-1 text-note text-text-secondary"
+                  data-test="schedule-details"
+                >
+                  <dt :if={f(sched, :reference) != @aqua_line} class="text-text-muted">Runs</dt>
+                  <dd
+                    :if={f(sched, :reference) != @aqua_line}
+                    class="font-mono [overflow-wrap:anywhere]"
+                    data-test="schedule-reference"
                   >
-                    <span title={f(sched, :name)}>{f(sched, :name)}</span>
-                    <span
-                      class="block text-xs font-normal text-gray-500 truncate"
-                      data-test="schedule-maker"
-                      title={maker_label(sched)}
-                    >
-                      {maker_label(sched)}
-                    </span>
-                    <span
-                      :if={room_label(sched, @rooms)}
-                      class="block text-xs font-normal text-gray-500 truncate"
-                      title={room_label(sched, @rooms)}
-                      data-test="schedule-room"
-                    >
-                      {room_label(sched, @rooms)}
-                    </span>
-                  </td>
-                  <td
-                    data-label="Reference"
-                    class={[cell(), "text-sm text-gray-300 @5xl:truncate @5xl:max-w-0"]}
+                    {f(sched, :reference)}
+                  </dd>
+                  <%!-- The cron stands here unless the row itself shows it. --%>
+                  <dt :if={once?(sched) or preset_words(@whens, sched)} class="text-text-muted">
+                    Cron, in UTC
+                  </dt>
+                  <dd
+                    :if={once?(sched) or preset_words(@whens, sched)}
+                    class="font-mono"
+                    data-test="schedule-cron-expression"
                   >
-                    <span
-                      :if={f(sched, :reference) == @aqua_line}
-                      class="text-xs text-blue-400"
-                      title={line_of(sched)}
-                    >
-                      Aqua: {line_of(sched)}
-                    </span>
-                    <span
-                      :if={f(sched, :reference) != @aqua_line}
-                      class="font-mono text-xs text-blue-400"
-                      title={f(sched, :reference)}
-                    >
-                      {f(sched, :reference)}
-                    </span>
-                  </td>
-                  <td data-label="Schedule" class={[cell(), "text-sm"]}>
-                    <span class="text-gray-300">{cron_label(sched)}</span>
-                  </td>
-                  <td data-label="Missed Runs" class={[cell(), "text-sm"]}>
-                    <form
-                      id={"missed-#{f(sched, :schedule_id)}"}
-                      phx-submit="missed_runs"
-                      class="flex flex-wrap items-center gap-1"
-                    >
-                      <input type="hidden" name="schedule_id" value={f(sched, :schedule_id)} />
-                      <input type="hidden" name="definition" value={f(sched, :definition)} />
-                      <%!-- Each field is keyed by the definition it was drawn
-                      with: a row drawn again from a change made elsewhere
-                      replaces them whole, so a value typed into one, which
-                      the browser would keep, never goes out against a
-                      definition it was not drawn with. --%>
-                      <select
-                        id={"missed-runs-#{f(sched, :schedule_id)}-#{f(sched, :definition)}"}
-                        name="missed_runs"
-                        class="rounded bg-gray-800 border border-gray-700 px-2 py-1 text-xs text-text-primary"
-                      >
-                        <option value="skip" selected={f(sched, :missed_runs) != "catch_up"}>
-                          Skip
-                        </option>
-                        <option value="catch_up" selected={f(sched, :missed_runs) == "catch_up"}>
-                          Catch up
-                        </option>
-                      </select>
-                      <input
-                        id={"catch-up-#{f(sched, :schedule_id)}-#{f(sched, :definition)}"}
-                        name="catch_up_limit"
-                        type="number"
-                        min="1"
-                        value={f(sched, :catch_up_limit)}
-                        class="w-14 rounded bg-gray-800 border border-gray-700 px-2 py-1 text-xs text-text-primary"
-                      />
-                      <.button variant="ghost" type="submit" class="text-xs px-2 py-1">Save</.button>
-                    </form>
-                  </td>
-                  <td data-label="Status" class={[cell(), "text-sm"]}>
-                    <.badge color={status_badge_color(f(sched, :status))}>
-                      {f(sched, :status)}
-                    </.badge>
-                  </td>
-                  <td data-label="Next Run" class={[cell(), "text-sm"]}>
-                    <span class="text-xs text-gray-400">
-                      <.ago at={f(sched, :next_run_at)} exact />
-                    </span>
-                  </td>
-                  <td data-label="Last Success" class={[cell(), "text-sm"]}>
-                    <span class="text-xs text-gray-400">
-                      <.ago at={f(sched, :last_run_at)} exact />
-                    </span>
-                  </td>
-                  <td data-label="Results" class={[cell(), "text-sm text-gray-300"]}>
-                    <span data-test="schedule-results">
-                      Successes {f(sched, :run_count) || 0} ·
-                      <span class={(f(sched, :error_count) || 0) > 0 && "text-red-400"}>
-                        errors {f(sched, :error_count) || 0}
-                      </span>
-                    </span>
-                    <p :if={f(sched, :last_error)} class="mt-1 text-xs text-red-400 break-words">
-                      <.said_line id={"said-#{f(sched, :schedule_id)}"} line={f(sched, :last_error)} />
-                      <.link
-                        :if={f(sched, :last_execution_id)}
-                        navigate={
-                          PrismWeb.Focus.path(
-                            @athanor_route,
-                            "/executions?id=" <> f(sched, :last_execution_id)
-                          )
-                        }
-                        class="ml-1 underline text-red-300 hover:text-red-200"
-                      >
-                        Open the run
-                      </.link>
-                    </p>
-                  </td>
-                  <td class={[cell(), "text-sm text-right"]}>
-                    <div class="flex flex-wrap items-center gap-1 @5xl:justify-end">
-                      <.button
-                        variant="ghost"
-                        class="text-xs px-2 py-1"
-                        phx-click="edit"
-                        phx-value-id={f(sched, :schedule_id)}
-                        data-test="schedule-edit"
-                      >
-                        Edit
-                      </.button>
-                      <.button
-                        :if={f(sched, :status) == "active"}
-                        variant="ghost"
-                        class="text-xs px-2 py-1"
-                        phx-click="pause"
-                        phx-value-id={f(sched, :schedule_id)}
-                      >
-                        Pause
-                      </.button>
-                      <.button
-                        :if={f(sched, :status) == "paused"}
-                        variant="ghost"
-                        class="text-xs px-2 py-1"
-                        phx-click="resume"
-                        phx-value-id={f(sched, :schedule_id)}
-                      >
-                        Resume
-                      </.button>
-                      <.button
-                        variant="danger"
-                        class="text-xs px-2 py-1"
-                        phx-click="ask_delete"
-                        phx-value-id={f(sched, :schedule_id)}
-                      >
-                        Delete
-                      </.button>
-                    </div>
-                  </td>
-                </tr>
-              <% end %>
-            </tbody>
-          </table>
-        </div>
+                    {f(sched, :cron_expression)}
+                  </dd>
+                  <dd class="col-span-2 [overflow-wrap:anywhere]" data-test="schedule-maker">
+                    {maker_label(sched)}
+                  </dd>
+                  <dt class="text-text-muted">Missed runs</dt>
+                  <dd data-test="schedule-missed">{missed_words(sched)}</dd>
+                  <dt class="text-text-muted">Last success</dt>
+                  <dd data-test="schedule-last-success">
+                    <.ago at={f(sched, :last_run_at)} exact />
+                  </dd>
+                </dl>
+              </.details_fold>
+            </div>
+          </li>
+        </ul>
         <div :if={!@loading && @more?} class="pt-4 text-center">
           <.button variant="ghost" phx-click="show_more" data-test="schedules-more">
             Show more schedules
@@ -1229,90 +1410,57 @@ defmodule PrismWeb.SchedulesLive do
         </div>
       </.card>
 
-      <section id="feeds" class="space-y-3">
-        <h2 class="text-sm font-semibold uppercase tracking-wider text-gray-400">Feeds</h2>
-        <.card>
-          <p
-            :if={@feeds_unread}
-            class="py-4 text-sm text-red-400"
-            data-test="feeds-unread"
-            role="alert"
+      <%!-- The feeds, while there are any, or while they could not be read. --%>
+      <.part
+        :if={@feeds != [] or @feeds_unread}
+        id="feeds"
+        title="Feeds"
+        explain="What a canvas asked CYFR to fetch at an interval."
+      >
+        <p
+          :if={@feeds_unread}
+          class="py-2 text-read text-status-error"
+          data-test="feeds-unread"
+          role="alert"
+        >
+          The feeds could not be read: {@feeds_unread}
+        </p>
+        <ul :if={@feeds != []} class="divide-y divide-border-default">
+          <li
+            :for={feed <- @feeds}
+            id={"feed-#{f(feed, :binding)}"}
+            class="grid items-start gap-x-6 gap-y-1 py-3 @3xl:grid-cols-[minmax(0,2fr)_minmax(0,2fr)_minmax(0,2fr)_auto]"
           >
-            The feeds could not be read: {@feeds_unread}
-          </p>
-          <div :if={!@loading && @feeds == [] && !@feeds_unread} class="py-8">
-            <.empty_state message="No feeds" />
-          </div>
-          <div :if={@feeds != []} class="overflow-x-auto">
-            <table class="min-w-full divide-y divide-gray-800 table-fixed">
-              <thead>
-                <tr>
-                  <th class="w-[14%] px-4 py-3 text-left text-xs font-medium uppercase tracking-wider text-gray-500">
-                    Name
-                  </th>
-                  <th class="w-[18%] px-4 py-3 text-left text-xs font-medium uppercase tracking-wider text-gray-500">
-                    Binding
-                  </th>
-                  <th class="w-[18%] px-4 py-3 text-left text-xs font-medium uppercase tracking-wider text-gray-500">
-                    Reagent
-                  </th>
-                  <th class="w-[10%] px-4 py-3 text-left text-xs font-medium uppercase tracking-wider text-gray-500">
-                    Function
-                  </th>
-                  <th class="w-[10%] px-4 py-3 text-left text-xs font-medium uppercase tracking-wider text-gray-500">
-                    Interval
-                  </th>
-                  <th class="w-[10%] px-4 py-3 text-left text-xs font-medium uppercase tracking-wider text-gray-500">
-                    Last Result
-                  </th>
-                  <th class="w-[12%] px-4 py-3 text-left text-xs font-medium uppercase tracking-wider text-gray-500">
-                    Actions
-                  </th>
-                  <th class="w-[8%] px-4 py-3 text-right text-xs font-medium uppercase tracking-wider text-gray-500">
-                  </th>
-                </tr>
-              </thead>
-              <tbody class="divide-y divide-gray-800">
-                <%= for feed <- @feeds do %>
-                  <tr id={"feed-#{f(feed, :binding)}"} class="hover:bg-gray-800/50">
-                    <td class="px-4 py-3 text-sm text-text-primary font-medium truncate">
-                      <span title={f(feed, :label)}>{f(feed, :feed)}</span>
-                    </td>
-                    <td class="px-4 py-3 text-sm truncate max-w-0">
-                      <span class="font-mono text-xs text-gray-400">{f(feed, :binding)}</span>
-                    </td>
-                    <td class="px-4 py-3 text-sm truncate max-w-0">
-                      <span class="font-mono text-xs text-blue-400">{f(feed, :reference)}</span>
-                    </td>
-                    <td class="px-4 py-3 text-sm text-gray-300 truncate">{f(feed, :function)}</td>
-                    <td class="px-4 py-3 text-sm text-gray-300 whitespace-nowrap">
-                      {interval_label(f(feed, :interval_minutes))}
-                    </td>
-                    <td class="px-4 py-3 text-sm whitespace-nowrap">
-                      <span class="text-xs text-gray-400">
-                        <.ago at={f(feed, :at)} exact />
-                      </span>
-                    </td>
-                    <td class="px-4 py-3 text-sm text-gray-300 truncate">
-                      {action_labels(f(feed, :actions))}
-                    </td>
-                    <td class="px-4 py-3 text-sm text-right">
-                      <.button
-                        variant="danger"
-                        class="text-xs px-2 py-1"
-                        phx-click="ask_remove_feed"
-                        phx-value-id={f(feed, :binding)}
-                      >
-                        Remove
-                      </.button>
-                    </td>
-                  </tr>
-                <% end %>
-              </tbody>
-            </table>
-          </div>
-        </.card>
-      </section>
+            <div class="min-w-0 [overflow-wrap:anywhere]">
+              <div class="text-read font-medium text-text-primary" title={f(feed, :label)}>
+                {f(feed, :feed)}
+              </div>
+              <div class="font-mono text-note text-text-muted">{f(feed, :binding)}</div>
+            </div>
+            <div class="min-w-0 text-note text-text-secondary [overflow-wrap:anywhere]">
+              <div title={f(feed, :reference)}>{reagent_words(f(feed, :reference))}</div>
+              <div class="font-mono text-text-muted">{f(feed, :function)}</div>
+            </div>
+            <div class="min-w-0 text-note text-text-secondary">
+              <div>{interval_label(f(feed, :interval_minutes))}</div>
+              <div>Last result <.ago at={f(feed, :at)} exact /></div>
+              <div :if={action_labels(f(feed, :actions)) != ""}>
+                {action_labels(f(feed, :actions))}
+              </div>
+            </div>
+            <div>
+              <.button
+                variant="danger"
+                size="sm"
+                phx-click="ask_remove_feed"
+                phx-value-id={f(feed, :binding)}
+              >
+                Remove
+              </.button>
+            </div>
+          </li>
+        </ul>
+      </.part>
       <.live_component module={SystemLayer} id={SystemLayer.layer_id()} context={@context} />
     </div>
     """
