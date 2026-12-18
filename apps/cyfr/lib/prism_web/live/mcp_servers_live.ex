@@ -483,7 +483,7 @@ defmodule PrismWeb.McpServersLive do
   defp add_refused(socket, name, words), do: row_refused(socket, name, words)
 
   defp edit_refused(%{assigns: %{editing: %{name: name}}} = socket, name, words),
-    do: assign(socket, :form_error, words)
+    do: assign(socket, :form_error, refusal(words))
 
   defp edit_refused(socket, name, words), do: row_refused(socket, name, words)
 
@@ -692,7 +692,7 @@ defmodule PrismWeb.McpServersLive do
   page's connection Edit and the Programs page's form for a program whose
   talk is mcp.
   """
-  @spec reach(map(), map()) :: {:ok, map()} | {:error, String.t()}
+  @spec reach(map(), map()) :: {:ok, map()} | {:error, {String.t(), String.t()}}
   def reach(params, read) do
     shown = reach_prefill(read)
 
@@ -705,11 +705,35 @@ defmodule PrismWeb.McpServersLive do
         case setting(key, typed) do
           {:ok, nil} -> {:cont, {:ok, reach}}
           {:ok, value} -> {:cont, {:ok, Map.put(reach, key, value)}}
-          {:error, message} -> {:halt, {:error, message}}
+          {:error, message} -> {:halt, {:error, {key, message}}}
         end
       end
     end)
   end
+
+  @doc """
+  A form's refusal as the form holds it: about one of the reach fields,
+  `{field, words}`, drawn under that field (`reach_fields/1`); about no
+  single field, the words, the form's own. A refusal the owner answered
+  is about the field it names.
+  """
+  @spec refusal(String.t()) :: String.t() | {String.t(), String.t()}
+  def refusal(words) do
+    case Enum.find(@reach, &String.contains?(words, &1)) do
+      nil -> words
+      field -> {field, words}
+    end
+  end
+
+  @doc "The words of a refusal about the reach field `field`, nil when it is about another."
+  @spec refused(term(), String.t()) :: String.t() | nil
+  def refused({field, words}, field), do: words
+  def refused(_refusal, _field), do: nil
+
+  @doc "The words of a refusal that is the form's own, nil when it stands under a field."
+  @spec own_refusal(term()) :: String.t() | nil
+  def own_refusal(words) when is_binary(words), do: words
+  def own_refusal(_none_or_a_field), do: nil
 
   defp lines(text) do
     (text || "")
@@ -771,7 +795,12 @@ defmodule PrismWeb.McpServersLive do
 
   attr :prefill, :map, required: true
 
-  @doc "The form's fields for `reach/1`."
+  @doc """
+  The form's fields for `reach/2`, a refusal about one of them under it
+  (`refused`, as `refusal/1` holds it).
+  """
+  attr :refused, :any, default: nil
+
   def reach_fields(assigns) do
     ~H"""
     <div class="space-y-3" data-test="reach">
@@ -792,12 +821,17 @@ defmodule PrismWeb.McpServersLive do
       <.form_field
         label="Tools it offers (one name or pattern per line; empty, every tool)"
         for="reach-tool-patterns"
+        refusal={refused(@refused, "tool_patterns")}
       >
         <textarea
           id="reach-tool-patterns"
           name="tool_patterns"
           rows="3"
-          aria-describedby="tool-patterns-rule"
+          aria-describedby={
+            if refused(@refused, "tool_patterns"),
+              do: "reach-tool-patterns-refusal tool-patterns-rule",
+              else: "tool-patterns-rule"
+          }
           class="w-full rounded-lg bg-surface-base border border-border-default px-4 py-2 text-read text-text-primary placeholder:text-text-muted focus:border-border-focus focus:outline-none font-mono"
         >{@prefill["tool_patterns"]}</textarea>
         <p
@@ -809,7 +843,11 @@ defmodule PrismWeb.McpServersLive do
           <code class="font-mono">*</code> anywhere else is refused.
         </p>
       </.form_field>
-      <.form_field label="Timeout (milliseconds; empty, the default)" for="reach-timeout">
+      <.form_field
+        label="Timeout (milliseconds; empty, the default)"
+        for="reach-timeout"
+        refusal={refused(@refused, "timeout_ms")}
+      >
         <.input
           id="reach-timeout"
           name="timeout_ms"
@@ -1069,7 +1107,7 @@ defmodule PrismWeb.McpServersLive do
         id="edit-connection"
         phx-change="fill_edit"
         phx-submit="save_connection"
-        aria-describedby={@form_error && "mcp-edit-refusal"}
+        aria-describedby={own_refusal(@form_error) && "mcp-edit-refusal"}
         class="space-y-4"
       >
         <p class="text-read text-text-secondary" data-test="editing">
@@ -1099,8 +1137,10 @@ defmodule PrismWeb.McpServersLive do
             whose destination covers this address (create one on the Vault page).
           </p>
         </.form_field>
-        <.reach_fields prefill={@prefill} />
-        <.field_refusal :if={@form_error} id="mcp-edit-refusal">{@form_error}</.field_refusal>
+        <.reach_fields prefill={@prefill} refused={@form_error} />
+        <.field_refusal :if={own_refusal(@form_error)} id="mcp-edit-refusal">
+          {own_refusal(@form_error)}
+        </.field_refusal>
         <div class="flex flex-wrap items-center gap-2">
           <.button type="submit" disabled={@working != nil}>Save</.button>
           <.button type="button" variant="ghost" phx-click="cancel_edit" data-test="edit-cancel">

@@ -911,12 +911,17 @@ defmodule PrismWeb.McpServersLiveTest do
              {false, ["search", "issues.*"], nil,
               %{"X-Hub" => "hub-literal-0123", "Authorization" => "vault:local-key"}}
 
-    # A timeout that is not a whole number is refused in the form.
     view |> element(~s(button[data-test="edit"])) |> render_click()
     view |> form("#edit-connection", %{"timeout_ms" => "soon"}) |> render_submit()
 
-    assert view |> element("form#edit-connection #mcp-edit-refusal[role=alert]") |> render() =~
-             "Timeout is a whole number of milliseconds"
+    # A timeout that is not a whole number is refused under its own field,
+    # and nothing stands under the whole form.
+    assert view
+           |> element("form#edit-connection input#reach-timeout ~ #reach-timeout-refusal")
+           |> render() =~ "Timeout is a whole number of milliseconds"
+
+    refute has_element?(view, "#mcp-edit-refusal")
+    refute has_element?(view, "form#edit-connection[aria-describedby]")
 
     assert {:ok, ^saved} = Arca.ConnectionStorage.get(ctx(athanor), "relay")
   end
@@ -1384,7 +1389,7 @@ defmodule PrismWeb.McpServersLiveTest do
       refute has_element?(view, ~s(button[data-test="add-mcp-server"]))
       refute has_element?(view, "form#edit-connection [role=alert]")
 
-      view |> form("form#edit-connection", %{"timeout_ms" => "soon"}) |> render_submit()
+      view |> form("form#edit-connection", %{"headers" => "no colon"}) |> render_submit()
       assert has_element?(view, "form#edit-connection #mcp-edit-refusal[role=alert]")
       assert has_element?(view, ~s(form#edit-connection[aria-describedby="mcp-edit-refusal"]))
 
@@ -1399,7 +1404,7 @@ defmodule PrismWeb.McpServersLiveTest do
       view |> element(~s(button[data-test="edit"])) |> render_click()
       refute has_element?(view, "form#add-mcp-server")
       refute has_element?(view, "form#edit-connection [role=alert]")
-      refute has_element?(view, ~s(form#edit-connection input[name="timeout_ms"][value="soon"]))
+      refute render(view) =~ "no colon"
 
       view |> element(~s(form#edit-connection [data-test="edit-cancel"])) |> render_click()
       assert has_element?(view, ~s(button[data-test="add-mcp-server"]))
@@ -1426,9 +1431,9 @@ defmodule PrismWeb.McpServersLiveTest do
       # An Edit's refusal goes as a field changes, what was typed kept.
       edit!(view, "relay")
       view |> form("form#edit-connection", %{"timeout_ms" => "soon"}) |> render_submit()
-      assert has_element?(view, "#mcp-edit-refusal")
+      assert has_element?(view, "#reach-timeout-refusal[role=alert]")
       view |> form("form#edit-connection", %{"timeout_ms" => "2000"}) |> render_change()
-      refute has_element?(view, "#mcp-edit-refusal")
+      refute has_element?(view, "form#edit-connection [role=alert]")
       assert has_element?(view, ~s(form#edit-connection input[name="timeout_ms"][value="2000"]))
     end
   end
