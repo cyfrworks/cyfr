@@ -287,14 +287,11 @@ defmodule PrismWeb.SystemLayerRestoreTest do
       Cyfr.Test.Sandbox.end_views()
     end
 
-    test "ends before Aqua's docked panel, which would cover its right end", %{view: view} do
-      # Fixed to the window's right end, it keeps clear the column the
-      # panel takes while docked (--aqua-docked, aqua_panel.css), which is
-      # no width while the panel is closed and in the hand.
-      assert has_element?(
-               view,
-               ~s{[data-test="restore-checklist"][class~="right-[calc(1rem+var(--aqua-docked,0px))]"]}
-             )
+    test "stands at the window's right end, the strip and the panel being at its left", %{
+      view: view
+    } do
+      assert has_element?(view, ~s{[data-test="restore-checklist"][class~="right-4"]})
+      refute has_element?(view, ~s{[data-test="restore-checklist"][class*="--aqua-docked"]})
 
       Cyfr.Test.Sandbox.end_views()
     end

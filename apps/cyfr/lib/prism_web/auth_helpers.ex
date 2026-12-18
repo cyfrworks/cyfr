@@ -14,9 +14,9 @@ defmodule PrismWeb.AuthHelpers do
   @doc """
   The canonical disposition for a session refusal — one decision table
   for every surface. How a surface renders it stays local: a LiveView
-  gate redirects, a binary endpoint answers a status, and the topbar —
-  a nested layout LiveView that renders on every page and cannot
-  meaningfully redirect — degrades to its signed-out shape.
+  gate redirects, a binary endpoint answers a status, and a nested
+  LiveView that renders on every page and cannot meaningfully redirect
+  degrades to its signed-out shape.
 
     * `:sign_in` — no session, or one denied or revoked since it was
       minted: back through the door.

@@ -18,7 +18,7 @@ import {shownTime} from "../local_time.js"
  * leave them and the prompt is shown above it again. Focus moves into the
  * prompt and returns to where it was when the prompt closes; Tab and
  * Shift+Tab wrap inside it. Escape puts every prompt away, as its × does;
- * only the server closes a prompt. The top bar's count of what waits
+ * only the server closes a prompt. The dock's count of what waits
  * brings back what was put away: its press dispatches `cyfr:bring-back`,
  * which every layer's hook on the page hears on the window and hands to
  * its layer (`bring_back`). No frame hears it. What a layer put away is
@@ -279,7 +279,7 @@ export default {
       // A key typed into a prompt is the prompt's alone.
       if (event.stopPropagation) event.stopPropagation()
     }
-    // The top bar's press: what this layer put away comes back.
+    // The dock's count pressed: what this layer put away comes back.
     this.onBringBack = () => this.pushEventTo(this.el, "bring_back", {})
     this.onEscalated = () => {
       const doc = globalThis.document

@@ -78,6 +78,18 @@ defmodule PrismWeb.ThreadPaneLiveTest do
 
   defp route(athanor), do: Athanors.route_slug(athanor)
 
+  # A person with an athanor of their own, signed in: a daily thread draws
+  # the days before it, and the suite's shared athanor holds other tests'.
+  defp alone do
+    user = test_user()
+    athanor = Sanctum.Test.People.athanor!(user.user_id)
+    conn = log_in_user(build_conn(), user, athanor_id: athanor.id)
+    ctx = %{Sanctum.TestContext.local(:prism) | user_id: user.user_id, athanor_id: athanor.id}
+    %{conn: conn, own: athanor, ctx: ctx, actor: Sanctum.Context.actor(ctx)}
+  end
+
+  defp said(content), do: %{author: Prima.Author.agent(), sent_by: "aqua", content: content}
+
   # An External thread as the panel hands it to the pane, as its `room` or
   # among the chats a line may be pasted onto (`paste_to`).
   defp room(id, title), do: %{"shared_thread_id" => id, "title" => title}
@@ -393,14 +405,14 @@ defmodule PrismWeb.ThreadPaneLiveTest do
     Cyfr.Test.Sandbox.end_views()
   end
 
-  test "beside a room there is no box to tick: the pane says Aqua reads this chat when the question needs it, and with no room says nothing of it",
+  test "beside a room there is no box to tick: the pane says Aqua reads that chat when the question needs it, and with no room says nothing of it",
        %{conn: conn, athanor: athanor, thread: thread} do
     plans = room("sthr_beside", "Plans")
     pane = open_pane(conn, athanor, thread, %{"room" => plans, "paste_to" => [plans]})
     said = ~s(p[id$="-read-room"])
 
     refute has_element?(pane, ~s(input[type="checkbox"]))
-    assert has_element?(pane, said, "Aqua reads this chat when your question needs it.")
+    assert has_element?(pane, said, "Aqua reads that chat when your question needs it.")
 
     send(pane.pid, {:room, nil, [plans]})
     refute has_element?(pane, said)
@@ -1154,10 +1166,10 @@ defmodule PrismWeb.ThreadPaneLiveTest do
   end
 
   test "a thread holding only a turn's own rows opens as an empty thread",
-       %{conn: conn, athanor: athanor, here: here} do
-    actor = Sanctum.Context.actor(here)
+       _context do
+    %{conn: conn, own: own, actor: actor} = alone()
     {:ok, thread} = Arca.Test.Days.thread(actor)
-    assert has_element?(open_pane(conn, athanor, thread), @empty_state)
+    assert has_element?(open_pane(conn, own, thread), @empty_state)
 
     for kind <- ~w(tool_call tool_result compaction) do
       {:ok, _} =
@@ -1169,7 +1181,208 @@ defmodule PrismWeb.ThreadPaneLiveTest do
         })
     end
 
-    assert has_element?(open_pane(conn, athanor, thread), @empty_state)
+    assert has_element?(open_pane(conn, own, thread), @empty_state)
+  end
+
+  describe "a daily thread as one timeline" do
+    setup do
+      %{conn: conn, own: own, ctx: ctx, actor: actor} = alone()
+
+      days =
+        for n <- 1..3 do
+          {:ok, thread} = Arca.Test.Days.thread(actor)
+          {:ok, post} = Threads.append(actor, thread.id, said("day #{n}"))
+          %{thread: thread, post: post}
+        end
+
+      %{alone: conn, own: own, ctx: ctx, actor: actor, days: days}
+    end
+
+    test "the days before the one shown stand above it, the oldest first, each under its date",
+         %{alone: conn, own: own, days: [first, second, third]} do
+      pane = open_pane(conn, own, third.thread)
+      html = render(pane)
+
+      for day <- [first, second, third] do
+        assert has_element?(
+                 pane,
+                 ~s(p[data-day="#{day.thread.day}"]),
+                 Threads.day_title(day.thread.day)
+               )
+
+        assert has_element?(pane, ~s([id$="-m-#{day.post.id}"]))
+      end
+
+      at = fn id -> html |> :binary.match(id) |> elem(0) end
+
+      assert [
+               "day-" <> first.thread.id,
+               first.post.id,
+               "day-" <> second.thread.id,
+               second.post.id,
+               "day-" <> third.thread.id,
+               third.post.id
+             ]
+             |> Enum.map(at)
+             |> then(&(&1 == Enum.sort(&1)))
+    end
+
+    test "a day is shown from itself back: no later day stands under it",
+         %{alone: conn, own: own, days: [first, second, third]} do
+      pane = open_pane(conn, own, second.thread)
+
+      assert has_element?(pane, ~s([id$="-m-#{first.post.id}"]))
+      assert has_element?(pane, ~s([id$="-m-#{second.post.id}"]))
+      refute has_element?(pane, ~s([id$="-m-#{third.post.id}"]))
+    end
+
+    test "a workspace thread draws no day and no divider",
+         %{alone: conn, own: own, ctx: ctx, actor: actor, days: [_first, _second, third]} do
+      {:ok, %{workspace: workspace}} =
+        Arca.TurnStorage.open_workspace(actor, %{
+          daily_id: third.thread.id,
+          id: Prima.UUID7.generate_id("thread"),
+          title: "Moon report",
+          opening: %{
+            id: Prima.UUID7.generate_id("msg"),
+            author: ctx.user_id,
+            sent_by: "person",
+            content: "write the moon report",
+            payload: %{"ask" => "write the moon report"}
+          },
+          pointer: %{
+            author: Prima.Author.agent(),
+            sent_by: "aqua",
+            content: "Moon report",
+            payload: %{"workspace" => "w", "title" => "Moon report"}
+          },
+          files: fn _thread, _message -> {:ok, []} end,
+          person_id: ctx.user_id,
+          origin: :interactive
+        })
+
+      pane = open_pane(conn, own, workspace)
+      assert render(pane) =~ "write the moon report"
+      refute has_element?(pane, "p[data-day]")
+    end
+
+    test "a row that lands in the day before the one shown is drawn there, with nothing pressed",
+         %{alone: conn, own: own, ctx: ctx, days: [_first, second, third]} do
+      pane = open_pane(conn, own, third.thread)
+      {:ok, late} = Aqua.Tape.append(ctx, second.thread.id, said("landed after midnight"))
+
+      Prima.Test.Wait.wait_until(
+        fn -> has_element?(pane, ~s([id$="-m-#{late.id}"])) end,
+        2_000,
+        "the earlier day's new row is drawn"
+      )
+
+      html = render(pane)
+      at = fn id -> html |> :binary.match(id) |> elem(0) end
+      assert at.(late.id) < at.("day-" <> third.thread.id)
+    end
+
+    test "a day's first row comes under its divider",
+         %{alone: conn, own: own, ctx: ctx, actor: actor} do
+      {:ok, today} = Arca.Test.Days.thread(actor)
+      pane = open_pane(conn, own, today)
+      refute has_element?(pane, ~s(p[data-day="#{today.day}"]))
+
+      {:ok, row} = Aqua.Tape.append(ctx, today.id, said("the day's first"))
+
+      Prima.Test.Wait.wait_until(
+        fn -> has_element?(pane, ~s([id$="-m-#{row.id}"])) end,
+        2_000,
+        "the day's first row is drawn"
+      )
+
+      assert has_element?(pane, ~s(p[data-day="#{today.day}"]))
+    end
+
+    test "every press of Earlier days brings earlier rows, past a day that fills the reach, and the last says nothing earlier stands",
+         %{alone: conn, own: own, actor: actor, days: [first, second, third]} do
+      # The day between holds as many rows as one reach reads.
+      for n <- 2..300,
+          do: {:ok, _post} = Threads.append(actor, second.thread.id, said("row #{n}"))
+
+      pane = open_pane(conn, own, third.thread)
+      assert has_element?(pane, ~s([id$="-m-#{second.post.id}"]))
+      refute has_element?(pane, ~s([id$="-m-#{first.post.id}"]))
+
+      pane |> element(~s(button[id$="-earlier-days"])) |> render_click()
+      assert has_element?(pane, ~s([id$="-m-#{first.post.id}"]))
+      refute has_element?(pane, ~s(button[id$="-earlier-days"]))
+      refute has_element?(pane, ~s([id$="-nothing-earlier"]))
+    end
+
+    test "a press that finds only days with nothing to draw says nothing earlier stands" do
+      %{conn: conn, own: own, actor: actor} = alone()
+      # A day opened and never written in, then a day that fills the reach.
+      {:ok, _empty} = Arca.Test.Days.thread(actor)
+      {:ok, full} = Arca.Test.Days.thread(actor)
+      for n <- 1..300, do: {:ok, _post} = Threads.append(actor, full.id, said("row #{n}"))
+      {:ok, shown} = Arca.Test.Days.thread(actor)
+
+      pane = open_pane(conn, own, shown)
+      refute has_element?(pane, ~s([id$="-nothing-earlier"]))
+
+      pane |> element(~s(button[id$="-earlier-days"])) |> render_click()
+      refute has_element?(pane, ~s(button[id$="-earlier-days"]))
+      assert has_element?(pane, ~s([id$="-nothing-earlier"]), "Nothing earlier.")
+    end
+
+    test "a day deleted elsewhere leaves the timeline, and the newest day that stands is the one followed",
+         %{alone: conn, own: own, ctx: ctx, days: [first, second, third]} do
+      pane = open_pane(conn, own, third.thread)
+      assert has_element?(pane, ~s([id$="-m-#{second.post.id}"]))
+
+      {:ok, _} = Cyfr.Test.Deletion.delete_thread(ctx, second.thread.id)
+
+      Prima.Test.Wait.wait_until(
+        fn -> not has_element?(pane, ~s([id$="-m-#{second.post.id}"])) end,
+        2_000,
+        "the deleted day's row is gone"
+      )
+
+      refute has_element?(pane, ~s(p[data-day="#{second.thread.day}"]))
+      assert has_element?(pane, ~s([id$="-m-#{first.post.id}"]))
+
+      held = fn thread ->
+        actor = Sanctum.Context.actor(ctx)
+
+        Cyfr.PubSub
+        |> Registry.keys(pane.pid)
+        |> Enum.member?(Cyfr.Bus.thread(actor, thread.id))
+      end
+
+      refute held.(second.thread)
+      assert held.(first.thread)
+
+      {:ok, late} = Aqua.Tape.append(ctx, first.thread.id, said("landed in the first day"))
+
+      Prima.Test.Wait.wait_until(
+        fn -> has_element?(pane, ~s([id$="-m-#{late.id}"])) end,
+        2_000,
+        "a row of the day now followed is drawn"
+      )
+    end
+
+    test "Earlier days reads the days before those drawn",
+         %{alone: conn, own: own, actor: actor, days: [first | _]} do
+      # More days than one step back reads.
+      for n <- 1..8 do
+        {:ok, thread} = Arca.Test.Days.thread(actor)
+        {:ok, _post} = Threads.append(actor, thread.id, said("later #{n}"))
+      end
+
+      {:ok, shown} = Arca.Test.Days.thread(actor)
+      pane = open_pane(conn, own, shown)
+      refute has_element?(pane, ~s([id$="-m-#{first.post.id}"]))
+
+      pane |> element(~s(button[id$="-earlier-days"])) |> render_click()
+      assert has_element?(pane, ~s([id$="-m-#{first.post.id}"]))
+      refute has_element?(pane, ~s(button[id$="-earlier-days"]))
+    end
   end
 
   describe "a model list that cannot be read" do
@@ -1889,13 +2102,13 @@ defmodule PrismWeb.ThreadPaneLiveTest do
 
     # Every text class the pane draws is `text-xs` or larger, and its small
     # targets carry `min-h-6`: the line's author and its paste onto a
-    # shared thread; the line that says Aqua reads the thread beside it is
-    # `text-xs`. Nothing is sized inline.
+    # shared thread; the line that says Aqua reads the chat it is asked
+    # about is 13 px. Nothing is sized inline.
     refute html =~ @under_12px
     refute html =~ @inline_style
     assert has_element?(pane, "span.text-xs", "You")
     assert has_element?(pane, "button.min-h-6.text-xs", "Paste to Plans")
-    assert has_element?(pane, ~s(p[id$="-read-room"].text-xs))
+    assert has_element?(pane, ~s(p[id$="-read-room"][class~="text-[13px]"]))
   end
 
   test "at 720×720 every state the pane draws holds the same size classes", %{
@@ -4732,6 +4945,44 @@ defmodule PrismWeb.ThreadPaneLiveTest do
       Sanctum.TestContext.ready!(athanor.id)
       Cyfr.Test.Sandbox.stop_work_on_exit()
       :ok
+    end
+
+    test "a line of Aqua's names a card by its title where it wrote the card's key, as it lands " <>
+           "and opened again; a key of no card, and a person's own line, stay as written",
+         %{conn: conn, athanor: athanor, here: here} do
+      {:ok, today} = Aqua.Day.current(here)
+      [%{key: key}] = aqua_cards!(here, today, [%{"title" => "Buy coffee"}])
+      pane = open_pane(conn, athanor, today)
+
+      {:ok, aquas} =
+        Aqua.Tape.append(here, today.id, %{
+          author: Prima.Author.agent(),
+          sent_by: "aqua",
+          content: "#{key} is open; C999999 names no card."
+        })
+
+      {:ok, own} =
+        Aqua.Tape.append(here, today.id, %{
+          author: here.user_id,
+          sent_by: "person",
+          content: "What about #{key}?"
+        })
+
+      named =
+        ~s([id$="-m-#{aquas.id}"] [data-raw-content="«Buy coffee» is open; C999999 names no card."])
+
+      own_line = ~s([id$="-m-#{own.id}"])
+      as_written = "What about #{key}?"
+
+      Prima.Test.Wait.wait_until(
+        fn -> has_element?(pane, named) and has_element?(pane, own_line, as_written) end,
+        2_000,
+        "both lines are drawn"
+      )
+
+      again = open_pane(conn, athanor, today)
+      assert has_element?(again, named)
+      assert has_element?(again, own_line, as_written)
     end
 
     test "draws none: no card, no change of Aqua's and no form, a waiting card and a group " <>

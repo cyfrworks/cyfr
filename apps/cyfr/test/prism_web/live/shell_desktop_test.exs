@@ -1686,7 +1686,8 @@ defmodule PrismWeb.ShellDesktopTest do
         "the panel open"
       )
 
-      assert has_element?(panel, ~s(#aqua-panel-root[data-showing="list"]))
+      # With no chat picked, the name `chat` opens Chats' list.
+      assert has_element?(panel, ~s(#aqua-panel-root[data-showing="list"][data-door="chats"]))
       refute_push_event(view, "navigate", _)
       assert %{id: ^main, state: :live} = canvas(view)
     end

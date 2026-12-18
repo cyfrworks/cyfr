@@ -951,7 +951,7 @@ defmodule PrismWeb.ShellCanvasTest do
       assert row(id).state == "active"
     end
 
-    test "a shown full frame takes the canvas under it out of reach, and only that: the top bar stays",
+    test "a shown full frame takes the canvas under it out of reach, and only that: the strip stays",
          %{conn: conn, ctx: ctx, user: user, athanor: athanor} do
       tincture!(ctx, "app-dash")
 
@@ -969,13 +969,12 @@ defmodule PrismWeb.ShellCanvasTest do
       assert has_element?(view, ~s([data-canvas-place="canvas"][inert]))
 
       # The full frame and its capsule, the dock, the system layer and
-      # Aqua's corner, the one nested panel, stay reachable. The top bar is the page's, outside the
-      # desktop.
+      # the strip, the one nested panel's, stay reachable.
       refute has_element?(view, ~s([data-canvas-place="full"][inert]))
       refute has_element?(view, ~s([inert] button[phx-click="close_active_tincture"]))
 
       for reachable <-
-            ~w(#canvas-dock #system-layer-desktop #aqua-corner #aqua-panel) do
+            ~w(#canvas-dock #system-layer-desktop #aqua-strip #aqua-panel) do
         assert has_element?(view, reachable), reachable
         refute has_element?(view, "[inert] #{reachable}"), reachable
         refute has_element?(view, "#{reachable}[inert]"), reachable
@@ -987,7 +986,7 @@ defmodule PrismWeb.ShellCanvasTest do
       refute has_element?(view, ~s([data-canvas-place="canvas"][inert]))
     end
 
-    # Where it stands, from the top bar's bottom edge to the dock's top
+    # Where it stands, from the screen's top to the dock's top
     # edge, is the canvas proof's to measure (`app_over_canvas`).
     test "a full app opens in the full place, its capsule inside",
          %{conn: conn, ctx: ctx, user: user, athanor: athanor} do
@@ -2659,7 +2658,7 @@ defmodule PrismWeb.ShellCanvasTest do
       render_click(view, "frame_minimise", %{"frame" => id})
       item = ~s(#canvas-dock-apps [data-canvas-dock-app="#{id}"])
       assert has_element?(view, item)
-      assert has_element?(view, "#shell-shared", "keeper, Ada's")
+      assert has_element?(view, ~s(#shell-door [data-door-item="#{share.id}"]), "keeper")
       stale_identity.(true)
 
       {:ok, _revoked} =
@@ -2675,7 +2674,8 @@ defmodule PrismWeb.ShellCanvasTest do
       assert Frames.active(frames(view)) == nil
 
       assert {has_element?(view, item, "keeper, Ada's"),
-              has_element?(view, "#shell-shared", "keeper, Ada's")} == {false, false}
+              has_element?(view, ~s(#shell-door [data-door-item="#{share.id}"]))} ==
+               {false, false}
     end
 
     # Review 1135, 4: the dock is drawn from the open tinctures alone.
@@ -2854,11 +2854,12 @@ defmodule PrismWeb.ShellCanvasTest do
     end
 
     # R45 and the stale list: Shared with you was read once, at mount.
-    test "Shared with you follows a share revoked and made while the shell is open",
+    test "the door follows a share revoked and made while the shell is open",
          %{conn: conn, ada_person: ada_person, everyone: share} do
       view = shell!(conn)
-      listed = ~s(#shell-shared [data-shared-visit="#{share.id}"])
-      assert has_element?(view, listed, "keeper, Ada's")
+      listed = ~s(#shell-door [data-door-item="#{share.id}"])
+      assert has_element?(view, listed, "keeper")
+      assert has_element?(view, "#shell-door[data-door-shared]")
 
       {:ok, _revoked} =
         Sanctum.Shares.revoke(ada_person, share.id, Map.take(share, [:audience, :thread_id]))
@@ -2866,25 +2867,25 @@ defmodule PrismWeb.ShellCanvasTest do
       # The revocation's announcement reached the shell before this read.
       render(view)
       refute has_element?(view, listed)
+      # Nothing shared: the root no longer says so, and a person with no
+      # athanor of their own has no button to it (aqua_panel.css).
+      refute has_element?(view, "#shell-door[data-door-shared]")
 
       again = tincture_share!(ada_person, "keeper", %{audience: "everyone"})
       render(view)
 
-      assert has_element?(
-               view,
-               ~s(#shell-shared [data-shared-visit="#{again.id}"]),
-               "keeper, Ada's"
-             )
+      assert has_element?(view, ~s(#shell-door [data-door-item="#{again.id}"]), "keeper")
+      assert has_element?(view, "#shell-door[data-door-shared]")
     end
 
-    test "Shared with you loses a share to a thread once the person's seat there ends",
+    test "the door loses a share to a thread once the person's seat there ends",
          %{conn: conn, user: user, ada: ada, ada_person: ada_person} do
       instance = Arca.Test.SuiteBoot.instance()
       third = test_user()
       thread = Cyfr.Test.ShareFixtures.thread!([ada.user_id, user.user_id, third.user_id], "Trio")
       share = tincture_share!(ada_person, "keeper", %{audience: "thread", thread_id: thread.id})
       view = shell!(conn)
-      listed = ~s(#shell-shared [data-shared-visit="#{share.id}"])
+      listed = ~s(#shell-door [data-door-item="#{share.id}"])
       assert has_element?(view, listed)
 
       :ok = Sanctum.SharedThreads.remove(instance, ada.user_id, thread.id, user_id: user.user_id)
@@ -3514,23 +3515,34 @@ defmodule PrismWeb.ShellCanvasTest do
       assert %{key: {:full, ^share_id}, visible: true} = Frames.active(frames(view))
     end
 
-    test "the list names each tincture shared with the person, the owner's, and opens its " <>
-           "visit; the picker's own tincture carries no drag's mark",
+    test "the strip's Tinctures button is the door's, which holds what is shared; the " <>
+           "picker's own tincture carries no drag's mark",
          %{conn: conn, everyone: share} do
       view = shell!(conn)
       share_id = share.id
-      item = ~s(#shell-shared button[data-shared-visit="#{share_id}"])
+      item = ~s(#shell-door [data-door-item="#{share_id}"])
 
       assert has_element?(view, ~s(#shell-picker button[phx-click="select_tincture"]))
       refute has_element?(view, "#shell-picker [draggable], #shell-picker [data-share-tincture]")
 
-      # Walk 20, D30: the list stood over the page. It is closed until its
-      # button, in the top bar, opens it.
-      assert has_element?(view, "nav#shell-shared[popover]")
-      {:ok, page, _html} = live(conn, "/")
-      bar = find_live_child(page, "topbar")
-      assert has_element?(bar, ~s(#shell-shared-button[popovertarget="shell-shared"]), "Shared")
-      assert has_element?(view, item <> ~s([popovertargetaction="hide"]), "keeper, Ada's")
+      # The door is the browser's popover, closed until a button that names
+      # it is pressed: the strip's, at its foot. The list Shared with you,
+      # which it replaces, is gone.
+      assert has_element?(view, "#shell-door[popover][data-door-shared]")
+      refute has_element?(view, "#shell-shared")
+      strip = find_live_child(view, "aqua-panel")
+
+      assert has_element?(
+               strip,
+               ~s(#aqua-strip-foot button#shell-door-button[popovertarget="shell-door"]),
+               "Tinctures"
+             )
+
+      # A person with an athanor of their own has the button whatever is shared.
+      refute has_element?(strip, "#shell-door-button[data-shared-only]")
+      refute has_element?(strip, "#shell-shared-button")
+
+      assert has_element?(view, item <> ~s([popovertargetaction="hide"]), "keeper")
 
       view |> element(item) |> render_click()
       assert %{share: ^share_id, visible: true} = Frames.active(frames(view))
@@ -4721,7 +4733,7 @@ defmodule PrismWeb.ShellCanvasTest do
       assert app_frame(view, "app-dash") == dash
       assert row(dash.id).state == "active"
 
-      # A notice behind the top bar's button, offering to try again alone:
+      # A notice behind the dock's button, offering to try again alone:
       # no version is kept.
       assert has_element?(
                view,

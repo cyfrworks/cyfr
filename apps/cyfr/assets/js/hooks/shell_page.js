@@ -60,16 +60,15 @@
 // field or on a control (a button, a link: Enter on the dock's Aqua is
 // the button's, never also the picker's launch), with a modifier held, or
 // anywhere inside what stands over the
-// desktop (the page's layer: a Dashboard page, the top bar, the palette;
-// Aqua's panel; the shell's large view; an open dialog)
+// desktop (the page's layer: a Dashboard page, the palette; the strip of
+// threads, the list and the panel; the shell's large view; an open dialog)
 // stays there, so no key typed in a form launches or closes an app; and
-// while Settings or the list of threads is over the desktop none is the
-// desktop's.
+// while Settings is over the desktop none is the desktop's.
 
 import {covered} from "./cover.js"
 
 const KEYS = new Set(["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown", "Enter", "Escape"])
-const OVER = "#page-layer, #aqua-panel-sheet, #shell-large-view, dialog[open]"
+const OVER = "#page-layer, #aqua-strip, #aqua-panel-list, #aqua-panel-sheet, #shell-large-view, dialog[open]"
 
 // Whether a key event is the desktop's to hear.
 export function desktopKey(event) {

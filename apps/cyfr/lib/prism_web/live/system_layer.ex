@@ -106,8 +106,8 @@ defmodule PrismWeb.SystemLayer do
   starts, which puts each of those cards away again as it is drawn,
   whenever that is; another tab or device still draws them. The tab
   keeps no entry a card selected: a card drawn again selects only what
-  `PrismWeb.SystemLayer.Question.selected/1` says. The top bar's count of what waits
-  (`PrismWeb.TopbarLive`) brings them back: its press is one event every layer's hook on the page hears
+  `PrismWeb.SystemLayer.Question.selected/1` says. The dock's count of what waits
+  (`PrismWeb.CanvasLive`) brings them back: its press is one event every layer's hook on the page hears
   (`bring_back`), and each layer draws again what it put away and still
   waits, a listening one reading what waits afresh. No frame brings a
   card back or learns that one waits. A page that asks again for a change
@@ -288,7 +288,7 @@ defmodule PrismWeb.SystemLayer do
   its deadline leaves its question waiting, announced as both), a vault
   entry's or a share's change (its listener hears both, facts with no
   material), each open of the stream (a reconnect, the grant's deadline),
-  the top bar's press, and an answer refused because the entry chosen no
+  the press of the dock's count, and an answer refused because the entry chosen no
   longer fits. Each card it holds is read again in place, keeping its
   place in the line and its put-away mark, so a card put away stays away
   on that screen while its question waits, its attempt's end included; a
@@ -332,8 +332,8 @@ defmodule PrismWeb.SystemLayer do
   When the person's canvas falls back to the shipped one (`Prism.Fallback`),
   the view places a notice with `send_update(
   PrismWeb.SystemLayer, id: id, notice: %{id: id, fallback: fallback,
-  standard: standard})`, and takes it away with `notice: nil`. The top bar says in a few words what
-  happened while it is there (`PrismWeb.TopbarLive`), and a press there opens
+  standard: standard})`, and takes it away with `notice: nil`. The dock says in a few words what
+  happened while it is there (`PrismWeb.CanvasLive`), and a press there opens
   it, so it lies over nothing the person did not ask it to. Its sentence
   names the fallback's reason: the canvas did not start (`:not_ready`), its
   new version could not be used (`:not_validated`), or it stopped
@@ -1804,7 +1804,7 @@ defmodule PrismWeb.SystemLayer do
     end)
   end
 
-  # The top bar's press: every card put away here comes back while its
+  # The press of the dock's count: every card put away here comes back while its
   # record still waits, and a listening layer reads again what waits.
   def handle_event("bring_back", _params, socket) do
     CyfrWeb.ContextGuard.guard(socket, &{:noreply, bring_back(&1)})
@@ -2479,8 +2479,8 @@ defmodule PrismWeb.SystemLayer do
   # A page change, reload or reconnect starts a new layer, which draws
   # again what waits. What the tab put away is applied to each card as it
   # is drawn (`from_tab/2`), those held now and those a later read draws:
-  # put away again, deciding nothing, and drawn only by the top bar's
-  # press.
+  # put away again, deciding nothing, and drawn only by the press
+  # of the dock's count.
   defp hold_away(socket, refs) do
     socket = assign(socket, :tab, %{away: refs})
 
@@ -3271,7 +3271,7 @@ defmodule PrismWeb.SystemLayer do
   attr :error, :string, default: nil
   attr :myself, :any, required: true
 
-  # The fallback's notice, which the browser opens under the top bar at the
+  # The fallback's notice, which the browser opens above the dock at the
   # press of its button there (`#canvas-notice`), and closes at a press
   # away, the button or Escape.
   defp notice(assigns) do
@@ -3292,7 +3292,7 @@ defmodule PrismWeb.SystemLayer do
       data-test="fallback-notice"
       data-notice-id={@notice.id}
       data-reason={@notice.fallback.reason}
-      class="pointer-events-auto fixed inset-auto right-2 top-[3.25rem] m-0 w-max max-w-[min(22rem,calc(100vw-1rem))] rounded-lg border border-gray-700 bg-gray-900 p-3 text-sm text-gray-200 shadow-xl"
+      class="pointer-events-auto fixed inset-auto right-2 bottom-[var(--canvas-foot)] m-0 w-max max-w-[min(22rem,calc(100vw-1rem))] rounded-lg border border-gray-700 bg-gray-900 p-3 text-sm text-gray-200 shadow-xl"
     >
       <p :if={is_nil(@error)}>{@sentence}</p>
       <p :if={@error} role="alert" class="text-red-300">{@error}</p>

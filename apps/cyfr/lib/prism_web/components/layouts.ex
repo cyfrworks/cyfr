@@ -8,15 +8,15 @@ defmodule PrismWeb.Layouts do
   Two root skeletons and the app layout. `root` is the bare document the
   sign-in pages and the console's other pages render in. `desktop` is the
   `:athanor` session's: the person's desktop (`PrismWeb.ShellLive`) as a
-  LiveView of its own, filling the screen under the top bar, beside the
+  LiveView of its own, filling the screen, beside the
   page's LiveView, which a move between the session's pages replaces while
   the desktop and its frames stay as they are.
 
-  The app layout is the page's layer over the desktop: the top bar (the
-  chrome — brand, the Settings button, the person), the command palette,
-  the flash, and the page. A Dashboard page stands in Settings' one window,
-  which covers all of Prism, the top bar included, under a header of its
-  own: the breadcrumb, a passkey that waits to be added, and the close. The
+  The app layout is the page's layer over the desktop: the command palette,
+  the flash, and the page. It draws no bar: what opens things stands on
+  the strip at the screen's left (`PrismWeb.AquaPanelLive`). A Dashboard
+  page stands in Settings' one window, which covers all of Prism, the
+  strip included, under a header of its own: the breadcrumb and the close. The
   page keeps a readable width in its middle. While it is open nothing under
   it takes the pointer or the keyboard, and Escape closes it (the
   `SettingsWindow` hook, `js/hooks/settings_window.js`).

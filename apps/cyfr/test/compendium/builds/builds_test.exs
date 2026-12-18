@@ -1090,6 +1090,53 @@ defmodule Compendium.BuildsTest do
       refute Arca.exists?(Sanctum.Context.actor(ctx), @tincture_unit ++ ["dist", "index.html"])
     end
 
+    test "is among its athanor's builds in flight while it runs, and no other athanor's; ended, it is gone",
+         %{ctx: ctx} do
+      elsewhere = %{ctx | athanor_id: "ath_elsewhere"}
+      assert Builds.in_flight(ctx) == []
+
+      ScriptedBuilder.script([
+        {:stream,
+         [
+           {:hold, self()},
+           {:result, tincture_result(%{"index.html" => "<html><body></body></html>"})}
+         ]}
+      ])
+
+      build = Task.async(fn -> Builds.compile(ctx, @tincture) end)
+      assert_receive {:scripted_builder, :holding, handler}, 5_000
+
+      assert [%{build_id: build_id, reference: @tincture}] = Builds.in_flight(ctx)
+      assert is_binary(build_id)
+      assert Builds.in_flight(elsewhere) == []
+      assert Compendium.builds_in_flight(ctx) == Builds.in_flight(ctx)
+
+      send(handler, :continue)
+      assert {:ok, %{status: "compiled"}} = Task.await(build, 30_000)
+      assert Builds.in_flight(ctx) == []
+      ScriptedBuilder.await_builds()
+    end
+
+    test "whose process is killed while the builder works is in flight no longer", %{ctx: ctx} do
+      ScriptedBuilder.script([{:stream, [{:hold, self()}]}])
+      test = self()
+
+      {:ok, runner} =
+        Task.start(fn ->
+          send(test, :running)
+          Builds.compile(ctx, @tincture)
+        end)
+
+      assert_receive :running, 5_000
+      assert_receive {:scripted_builder, :holding, _handler}, 5_000
+      assert [%{reference: @tincture}] = Builds.in_flight(ctx)
+
+      Process.exit(runner, :kill)
+      assert_receive {:scripted_builder, :disconnected}, 5_000
+
+      wait_until(fn -> Builds.in_flight(ctx) == [] end, 5_000, "the killed build to be gone")
+    end
+
     test "without its lockfile is refused before the builder is asked", %{ctx: ctx} do
       :ok = Arca.delete(Sanctum.Context.actor(ctx), @tincture_unit ++ ["package-lock.json"])
 

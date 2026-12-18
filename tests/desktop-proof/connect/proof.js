@@ -16,7 +16,7 @@ import {app, nativeImage} from "electron"
 import {atChooser} from "../../../apps/codex/desktop/src/states.js"
 import invitationQr from "../../fixtures/invitation_qr.json"
 import vector from "../../fixtures/link_code.json"
-import {connectTo, makeAccount, passkeyPage, prismAt, setUp, signInPage, signInWays, unlock} from "../account.js"
+import {connectTo, makeAccount, passkeyPage, prismAt, setUp, signInPage, signInWays, toLock, unlock} from "../account.js"
 import {fromCause, processLoss} from "../bound.mjs"
 import {DIRECTORY, HOME, LOOPBACK, NAME, PHASE, accountShown, appWindows, arm, rail, childOfFrame, atBootstrap, atHome, bare, childOfThis,
   chooserWindow, closedAs, closedOut, content, decided, decisions, fault, footShown, frontLength, history, inputs, js, judged, literal, load, log,
@@ -404,10 +404,13 @@ async function connectPhase() {
     "a key asked for in Prism opens this device's own window at once, no card drawn: a wrong passphrase is refused and asked again, the right one confirms it",
     {card, asked, wrong, keyAfterWrong, child: confirm.isDestroyed() ? "closed" : bare(confirm.webContents.getURL())})
 
-  // lock: the device's Lock in Prism's top bar locks the app: its session
-  // ends through the device's channel, with no sign-out of the app's, and the
-  // app shows its locked page alone.
-  const locks = () => closedOut(w, "the device's Lock", () => js(w.webContents, `document.querySelector('[data-test="device-lock"]').click(); 1`))
+  // lock: the device's Lock, on Settings' first screen, locks the app: its
+  // session ends through the device's channel, with no sign-out of the app's,
+  // and the app shows its locked page alone.
+  const locks = async () => {
+    await toLock(w)
+    return closedOut(w, "the device's Lock", () => js(w.webContents, `document.querySelector('[data-test="device-lock"]').click(); 1`))
+  }
   let out = await locks()
   row("lock", closedAs(out, `Unlock CYFR as @${NAME}`),
     "the device's Lock closes Prism, the session that opened a page opens nothing, and the app asks for its six words", out)
@@ -448,6 +451,9 @@ async function connectPhase() {
   await judged("offline_lock",
     "a lock while the CYFR cannot be reached closes Prism at once and shows the locked app, and the session ends with the channel",
     async () => {
+      // Settings is opened while the CYFR answers: its Lock is the shell's own
+      // address, which needs nothing of the CYFR.
+      await toLock(w)
       const cookie = await sessionCookie(w)
       const before = await opens(cookie)
       const from = await frontLength()

@@ -4,39 +4,10 @@
 <div id="page-layer" class="pointer-events-none absolute inset-0 flex flex-col">
   <% mode = Prism.Mode.mode(assigns[:ui_mode]) %>
   <% overlay? = assigns[:overlay] != false %>
-  <!-- The chrome: brand, Settings, the person — and in dev the live indicators. -->
-  <%!-- The bar draws under Aqua's list and panel, so a sheet that fills a
-        phone's screen covers it whole; while one of its menus is open the
-        bar draws above them (`PrismWeb.CanvasLive`'s order). The mode it
-        is drawn in stands on it (`data-mode`), so one changed on the page
-        hides the bar's developer counters at once. --%>
-  <div
-    id="chrome-top"
-    data-mode={mode}
-    inert={overlay?}
-    class="pointer-events-auto relative z-[66] has-[[data-topbar-menu]]:z-[71] shrink-0"
-  >
-    {live_render(@socket, PrismWeb.TopbarLive,
-      id: "topbar",
-      session:
-        Map.merge(
-          %{
-            "athanor_id" => assigns[:athanor] && @athanor.id,
-            "ui_mode" => mode,
-            "settings" => overlay?,
-            "entry" => assigns[:request_entry],
-            "peer" => assigns[:request_peer]
-          },
-          CyfrWeb.ContextGuard.view_session(@instance)
-        )
-    )}
-  </div>
-
   <div class="pointer-events-auto">
     <.flash_group flash={@flash} />
   </div>
-  <!-- The command palette (⌘⇧K, the topbar's search icon, Settings'
-       Search row). The companion JS hook listens for the shortcut and
+  <!-- The command palette (⌘⇧K, Settings' Search row). The companion JS hook listens for the shortcut and
        pushes toggle/close into this component. -->
   <div class="pointer-events-auto">
     <.live_component
@@ -64,10 +35,9 @@
     class="settings-overlay @container pointer-events-auto overflow-hidden bg-gray-950 text-gray-200"
   >
     <.focus_wrap id="settings-window" class="flex h-full min-w-0 flex-col">
-      <%!-- The one bar while Settings is open. The close asks the desktop
-            for the canvas it shows, whose thread's address the page moves to
-            (`PrismWeb.ShellLive`, `show_canvas`). What the top bar tells of
-            a waiting passkey it draws here (`PrismWeb.TopbarLive`). --%>
+      <%!-- Settings' own bar. The close asks the desktop for the canvas it
+            shows, whose thread's address the page moves to
+            (`PrismWeb.ShellLive`, `show_canvas`). --%>
       <header class="flex h-14 shrink-0 items-center gap-3 border-b border-gray-800 px-4 @2xl:px-7">
         <% here = Nav.item(assigns[:active_nav]) %>
         <nav id="settings-crumbs" aria-label="Breadcrumb" class="min-w-0 text-base font-medium">
@@ -93,12 +63,11 @@
             </li>
           </ol>
         </nav>
-        <div id="settings-notices" phx-update="ignore" class="ml-auto shrink-0"></div>
         <button
           id="settings-close"
           type="button"
           phx-click={JS.push("show_canvas", target: "#shell-page")}
-          class="shrink-0 rounded-md px-2.5 py-1 text-lg leading-none text-gray-400 hover:bg-gray-800 hover:text-gray-200"
+          class="ml-auto shrink-0 rounded-md px-2.5 py-1 text-lg leading-none text-gray-400 hover:bg-gray-800 hover:text-gray-200"
           aria-label="Back to the canvas"
           title="Back to the canvas (Esc)"
         >

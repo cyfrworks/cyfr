@@ -40,8 +40,9 @@ defmodule PrismWeb.ShellLive do
 
   @moduledoc """
   The Prism shell, the person's screen: the canvas of each of their
-  threads, the tinctures opened over them, the system layer, Aqua's panel and, when no canvas runs, the tincture picker. It
-  fills the screen under the top bar.
+  threads, the tinctures opened over them, the system layer, the strip
+  and the panel and, when no canvas runs, the tincture picker. It fills
+  the screen after the strip, and after the panel while it is pinned.
 
   It is no route's page. The `:athanor` session's root layout renders it
   as a LiveView of its own (`PrismWeb.Layouts`, `desktop`) beside the
@@ -52,10 +53,11 @@ defmodule PrismWeb.ShellLive do
   establishes the session itself (`CyfrWeb.ContextGuard`) and focuses on
   the person's own athanor (`PrismWeb.Focus` with no athanor named).
 
-  Above the dock, in the corner (`#aqua-corner`), is Aqua's panel
-  (`PrismWeb.AquaPanelLive`) with its floating icon: CYFR's one panel, which holds the person's threads, as a strip of icons at the
-  screen's left edge and as a list, and, for the thread picked, its Aqua tab and, for a shared
-  thread, its chat tab. The panel is this view's nested LiveView, so it
+  At the screen's left edge is the frame's left side
+  (`PrismWeb.AquaPanelLive`): the strip of the person's threads and
+  chats, with Aqua's button, Chats and Settings at its foot, the two
+  doors' lists, and the one panel that holds what is picked, a
+  thread of the person's own or a chat. It is this view's nested LiveView, so it
   too stays while the pages change. It gets no frame's port, and no
   message body enters a frame.
 
@@ -179,7 +181,7 @@ defmodule PrismWeb.ShellLive do
   a shared pick or `previous` no longer seated or closed is let go, the
   screen showing `previous` when it still stands and the daily thread
   otherwise, and `previous` no longer names it.
-  A Dashboard page's close and the brand in the top bar push
+  A Dashboard page's close pushes
   `show_canvas` to this view: the thread picked is asked as a press in
   Aqua's panel asks it, so the page closes onto its canvas at its
   address, and a reload shows that thread.
@@ -218,8 +220,8 @@ defmodule PrismWeb.ShellLive do
   pick is. An address's `ref` is answered with the pick's own address in
   its place, so a reload replays no pick the person has left. A
   canvas's `settings` of `aqua` and of `chat` send the panel
-  `{:open, :aqua, ref}` and `{:open, :chat, ref}`; the panel's tab is
-  its own, and this view never reads it.
+  `{:open, :aqua, ref}` and `{:open, :chat, ref}`; what the panel then
+  shows is its own, and this view never reads it.
 
   A canvas frame is a page like any tincture's: its messages over the
   port its bridge hands it are the shell verbs of `Prima.TinctureWire`,
@@ -270,8 +272,8 @@ defmodule PrismWeb.ShellLive do
   for the person's UI mode (`PrismWeb.Nav`) as the overlay over the
   desktop: the view pushes `navigate` to its own hook (`ShellPage`, on
   `#shell-page`), which moves the page's LiveView there, so the canvas
-  that asked keeps running under it; `chat` opens Aqua's panel in place
-  on its chat tab and `aqua` on its Aqua tab, each at the thread a `ref`
+  that asked keeps running under it; `chat` opens the panel in place
+  on a chat and `aqua` on Aqua, each at the thread a `ref`
   names when the person's own seat reads it there (a shared thread they
   sit in, a thread of their own), and a Dashboard page ignores a `ref` but
   Executions, which opens at the run it names in either UI mode. A
@@ -308,7 +310,7 @@ defmodule PrismWeb.ShellLive do
   (`Sanctum.Shares.offered/1`, read at its connected mount and again at
   every share's change, `Cyfr.Bus.shares/0`, and every change of a
   shared thread they sit in), each "‹tincture›, ‹owner›'s", its press
-  opening the visit, in a list the top bar's Shared opens: a share revoked leaves the list at once. A window of
+  opening the visit, in a list the strip's Shared opens: a share revoked leaves the list at once. A window of
   the person's own tincture offers Share (`share_tincture`), which opens
   the sharing sheet on the desktop's layer; only the person's confirm of
   the sheet makes a share.
@@ -444,6 +446,14 @@ defmodule PrismWeb.ShellLive do
   publication that only arranges keeps it, so saving a gesture never
   opens the failed canvas again.
 
+  ## What waits
+
+  The view counts what waits for the person
+  (`PrismWeb.ShellLive.Waiting`): their confirmations, questions and
+  frames' requests, the files offered to them and the passkeys that wait
+  to be added. The dock tells each (`PrismWeb.CanvasLive`), and its
+  count's press reads the count again (`count_answers`).
+
   ## The picker
 
   The picker is preview-first: a large 16:9 preview stage with vertical
@@ -509,7 +519,7 @@ defmodule PrismWeb.ShellLive do
   element of its own), which hands this view a key typed on the desktop as
   `keynav`, Escape naming the window shown (the element's `data-frame`) as
   a Close press does, and keeps every key typed into a field or inside what stands
-  over the desktop (a Dashboard page, the top bar, Aqua's panel) for
+  over the desktop (a Dashboard page, the strip, the panel) for
   that, so no key typed there launches or closes an app. The system layer
   (`PrismWeb.SystemLayer`) is mounted above them.
 
@@ -535,8 +545,8 @@ defmodule PrismWeb.ShellLive do
   resumed under a new deadline when it is shown again, while the person's
   session or key stands.
 
-  A full frame fills the apps' area under the top bar, and
-  the canvas makes every layer under it `inert`. The top bar, the dock,
+  A full frame fills the apps' area, and
+  the canvas makes every layer under it `inert`. The strip, the dock,
   the full frame and its capsule, the system layer and the assistant's
   panel stay reachable.
 
@@ -643,6 +653,7 @@ defmodule PrismWeb.ShellLive do
       |> assign(:covered, false)
       |> assign(:shared_tinctures, [])
       |> assign(:dock_autohide, false)
+      |> PrismWeb.ShellLive.Waiting.init()
       |> assign(:door_query, "")
       |> assign(:door_new, MapSet.new())
       |> assign(:door_shared, [])
@@ -695,6 +706,7 @@ defmodule PrismWeb.ShellLive do
         |> load_tinctures()
         |> load_shared()
         |> load_dock()
+        |> PrismWeb.ShellLive.Waiting.start()
         |> load_door()
       else
         socket
@@ -962,6 +974,10 @@ defmodule PrismWeb.ShellLive do
       _refused -> {:noreply, assign(socket, :link_admitted, nil)}
     end
   end
+
+  # The dock's count of what waits, pressed.
+  def handle_event("count_answers", _params, socket),
+    do: {:noreply, PrismWeb.ShellLive.Waiting.count(socket)}
 
   def handle_event("canvas_link_dismiss", _params, socket),
     do: {:noreply, assign(socket, link_drawn: nil, link_admitted: nil)}
@@ -2469,8 +2485,8 @@ defmodule PrismWeb.ShellLive do
     do: PrismWeb.ThreadPaneLive.attachment_path(socket.assigns.athanor_route, post, stored_name)
 
   # Aqua's panel, CYFR's own on the desktop, which opens in place, the
-  # canvas running under it: `aqua` on its Aqua tab and `chat` on its chat
-  # tab, on the thread shown, or at the thread `ref` names, which the
+  # canvas running under it: `aqua` on Aqua and `chat` on the chat,
+  # on the thread shown, or at the thread `ref` names, which the
   # panel picks (`{:show_thread, ref}`), read under the person's own
   # seat. The panel's tab is its own: this view never reads it.
   defp settings(%{assigns: %{aqua_panel: pid}} = socket, tab, ref)
@@ -4875,15 +4891,28 @@ defmodule PrismWeb.ShellLive do
     end
   end
 
-  # Other tray traffic on the athanor's topic is for the topbar, not the shell.
+  # A passkey's news moves the dock's count; other traffic on the
+  # athanor's topic is not the shell's.
+  def handle_info(%Cyfr.Bus.Notify{kind: :passkey_waiting} = news, socket) do
+    {:ok, socket} = PrismWeb.ShellLive.Waiting.heard(news, socket)
+    {:noreply, socket}
+  end
+
   def handle_info(%Cyfr.Bus.Notify{}, socket), do: {:noreply, socket}
 
   def handle_info(%Cyfr.Bus.FileListed{} = listed, socket),
     do: {:noreply, playground_changed(socket, listed)}
 
+  # What moves a count of what waits for the person, which the dock tells.
   def handle_info(msg, socket) do
-    Prima.LoggerContext.unexpected(__MODULE__, msg, :debug)
-    {:noreply, socket}
+    case PrismWeb.ShellLive.Waiting.heard(msg, socket) do
+      {:ok, socket} ->
+        {:noreply, socket}
+
+      :pass ->
+        Prima.LoggerContext.unexpected(__MODULE__, msg, :debug)
+        {:noreply, socket}
+    end
   end
 
   # Every frame credential this view minted is revoked as it ends — the
@@ -4968,6 +4997,9 @@ defmodule PrismWeb.ShellLive do
         tinctures={@tinctures}
         arrangement={@arrangement}
         autohide={@dock_autohide}
+        waiting={@waiting}
+        notice={@noticed && @noticed.fallback.reason}
+        athanor_route={@athanor_route}
         shared={@shared_tinctures}
         browser={browser_window(assigns)}
         playground={playground_window(assigns)}
@@ -5015,33 +5047,6 @@ defmodule PrismWeb.ShellLive do
           &times;
         </button>
       </div>
-      <%!-- The tinctures shared with the person. The browser opens the list
-           over the page at the press of the top bar's button, and closes it
-           at a press away, Escape, the button or an item's press, which
-           opens the visit as its item in the dock does. A press into a
-           frame, which the page never hears, closes it too
-           (`canvas/windows.js`). --%>
-      <nav
-        :if={@shared_tinctures != []}
-        id="shell-shared"
-        popover
-        aria-label="Shared with you"
-        class="fixed inset-auto right-2 top-[3.25rem] m-0 max-h-[calc(100dvh-4.5rem)] w-max max-w-[min(20rem,calc(100vw-1rem))] overflow-y-auto rounded-lg border border-gray-700 bg-gray-900 py-1 text-sm text-gray-300 shadow-xl"
-      >
-        <p class="px-3 py-1.5 text-xs text-gray-500">Shared with you</p>
-        <button
-          :for={shared <- @shared_tinctures}
-          type="button"
-          popovertarget="shell-shared"
-          popovertargetaction="hide"
-          phx-click={Phoenix.LiveView.JS.push("open_visit", value: %{share: shared.id, from: "dock"})}
-          data-shared-visit={shared.id}
-          class="block w-full truncate px-3 py-2 text-left hover:bg-gray-800 hover:text-white focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-blue-300"
-        >
-          {shared.name}, {shared.owner_name}'s
-        </button>
-      </nav>
-
       <PrismWeb.ShellLive.Door.door
         tinctures={@tinctures}
         shared={@door_shared}
@@ -5049,26 +5054,22 @@ defmodule PrismWeb.ShellLive do
         query={@door_query}
       />
 
-      <%!-- Aqua's panel and its floating icon, above the dock and outside it
-           (whose backdrop filter would make it the containing block of the
-           panel's fixed boxes). The panel is a nested view of the desktop,
-           so a move between pages leaves it as it is; its container adds no
-           box, so its icon stands in this corner. --%>
-      <div id="aqua-corner" class="aqua-corner">
-        {live_render(@socket, PrismWeb.AquaPanelLive,
-          id: "aqua-panel",
-          container: {:div, class: "contents"},
-          session:
-            Map.merge(
-              %{
-                "ui_mode" => Prism.Mode.mode(assigns[:ui_mode]),
-                "entry" => @request_entry,
-                "peer" => @request_peer
-              },
-              CyfrWeb.ContextGuard.view_session(@instance)
-            )
-        )}
-      </div>
+      <%!-- The strip, the lists and the panel: a nested view of the
+           desktop, so a move between pages leaves it as it is. Its
+           container adds no box: everything in it is fixed to the window. --%>
+      {live_render(@socket, PrismWeb.AquaPanelLive,
+        id: "aqua-panel",
+        container: {:div, class: "contents"},
+        session:
+          Map.merge(
+            %{
+              "ui_mode" => Prism.Mode.mode(assigns[:ui_mode]),
+              "entry" => @request_entry,
+              "peer" => @request_peer
+            },
+            CyfrWeb.ContextGuard.view_session(@instance)
+          )
+      )}
 
       <%!-- The shell's own hook, on an empty element of its own (the page
            locks the element an event is pushed from until its reply, and a

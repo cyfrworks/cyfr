@@ -753,6 +753,53 @@ defmodule PrismWeb.SchedulesLiveTest do
     end
   end
 
+  describe "what runs next of all" do
+    test "is named over the list, whatever page holds it, a paused schedule never; with no schedule nothing is",
+         %{view: view, ctx: ctx} do
+      actor = Sanctum.Context.actor(ctx)
+      refute has_element?(view, "#schedule-next")
+
+      # The first made runs soonest of the active ones; the 25 made after
+      # it are a page of newer ones that run later. A paused one would run
+      # sooner still.
+      rows =
+        [{"soonest", 600}, {"paused-sooner", 300}] ++ for(i <- 1..25, do: {"later-#{i}", 86_400})
+
+      for {name, ahead} <- rows do
+        {:ok, _} =
+          Arca.CronSchedule.create(actor, %{
+            user_id: actor.user_id,
+            athanor_id: actor.athanor_id,
+            name: name,
+            cron_expression: "0 * * * *",
+            reference: "r:local.schedule-target:0.1.0",
+            resolved_reference: "r:local.schedule-target:0.1.0",
+            input: "{}",
+            next_run_at: DateTime.add(DateTime.utc_now(), ahead, :second),
+            cap: 0
+          })
+      end
+
+      {:ok, paused} = Arca.CronSchedule.get_by_id_or_name(actor, "paused-sooner")
+      {:ok, _} = Arca.CronSchedule.update(actor, paused.id, %{status: "paused"})
+
+      send(view.pid, :load)
+      render(view)
+
+      # The newest page shown holds neither.
+      shown = view |> element("#schedule-rows") |> render()
+      assert shown =~ "later-25"
+      refute shown =~ "soonest"
+      refute shown =~ "paused-sooner"
+
+      line = view |> element("#schedule-next") |> render()
+      assert line =~ "Runs next:"
+      assert line =~ "soonest"
+      refute line =~ "paused-sooner"
+      refute line =~ "later-"
+    end
+  end
+
   describe "a list that could not be read" do
     test "says so for the schedules and the feeds, never that there are none",
          %{view: view} do

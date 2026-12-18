@@ -144,9 +144,14 @@ defmodule PrismWeb.ToolSeamTest do
     # `user.put_prefs` tool and there should not be one.
     {"apps/cyfr/lib/prism_web/live/settings_live/preferences_live.ex",
      "Sanctum.Tenancy.Users.put_prefs"},
-    # That an administrator closed the top bar's word that they are one: it
-    # decides only whether the bar draws it again.
-    {"apps/cyfr/lib/prism_web/live/topbar_live.ex", "Sanctum.Tenancy.Users.put_prefs"},
+    # That an administrator closed the People page's word that they are one:
+    # it decides only whether the page draws it again.
+    {"apps/cyfr/lib/prism_web/live/settings_live/people_live.ex",
+     "Sanctum.Tenancy.Users.put_prefs"},
+    # Whether the panel keeps a place of its own beside the strip or lies
+    # over the canvas: a preference of the same kind, written to the
+    # session's own person, with nothing taken from the event.
+    {"apps/cyfr/lib/prism_web/live/aqua_panel_live.ex", "Sanctum.Tenancy.Users.put_prefs"},
     # The same kind of preference: that the pane has shown this person the
     # line about what Aqua reads in shared threads, which decides only
     # whether the line is drawn again. Written to the session's own person,

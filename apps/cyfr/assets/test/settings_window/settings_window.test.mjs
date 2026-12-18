@@ -24,6 +24,7 @@ function page({over = false} = {}) {
   }
   doc.getElementById = (id) => (id === "settings-overlay" ? el : null)
   doc.querySelector = () => (over ? {} : null)
+  doc.querySelectorAll = () => []
   globalThis.window = win
   globalThis.document = doc
   const hook = Object.assign(Object.create(SettingsWindow), {el})
@@ -74,7 +75,7 @@ test("under Settings the desktop and Aqua hear no key, and a focus that lands th
 
   const pushed = []
   const aqua = Object.assign(Object.create(AquaPanelKeys), {
-    el: {dataset: {}, querySelector: () => null}, pushEvent: (event) => pushed.push(event), handleEvent() {}
+    el: {dataset: {}, addEventListener() {}}, pushEvent: (event) => pushed.push(event), handleEvent() {}
   })
   aqua.mounted()
   const toggle = new Event("keydown", {cancelable: true})
@@ -87,4 +88,69 @@ test("under Settings the desktop and Aqua hear no key, and a focus that lands th
   assert.equal(heard.focused, 0)
   focus(inside("#canvas-dock"))
   assert.equal(heard.focused, 1)
+})
+
+// Settings with three controls and the dock's two words of what waits drawn
+// over it from outside: what holds the focus, and a Tab pressed there.
+function tabs({waits = 2} = {}) {
+  const win = new EventTarget()
+  const doc = new EventTarget()
+  const control = (name) => ({name, getAttribute: () => null, getClientRects: () => [{}], focus: () => (doc.activeElement = at[name])})
+  const at = {}
+  for (const name of ["crumb", "close", "legal", "sentinel", "waiting", "offers"]) at[name] = control(name)
+  at.sentinel.getAttribute = (attr) => (attr === "aria-hidden" ? "true" : null)
+  const outside = [at.waiting, at.offers].slice(0, waits)
+  const el = {id: "settings-overlay", querySelector: () => at.crumb, querySelectorAll: () => [at.sentinel, at.crumb, at.close, at.legal]}
+  doc.getElementById = (id) => (id === "settings-overlay" ? el : null)
+  doc.querySelector = () => null
+  doc.querySelectorAll = (selector) => (selector.includes("#canvas-dock-waits") ? outside : [])
+  doc.activeElement = null
+  globalThis.window = win
+  globalThis.document = doc
+  const hook = Object.assign(Object.create(SettingsWindow), {el})
+  hook.mounted()
+  const tab = (from, shiftKey = false) => {
+    at[from].focus()
+    const event = new Event("keydown", {cancelable: true})
+    Object.defineProperty(event, "key", {value: "Tab"})
+    Object.defineProperty(event, "shiftKey", {value: shiftKey})
+    win.dispatchEvent(event)
+    return event.defaultPrevented ? doc.activeElement.name : "the browser's"
+  }
+  const focusin = (name) => {
+    at[name].focus()
+    const event = new Event("focusin")
+    Object.defineProperty(event, "target", {value: Object.assign(at[name], {closest: () => null})})
+    doc.dispatchEvent(event)
+    return doc.activeElement.name
+  }
+  return {hook, tab, focusin}
+}
+
+test("Tab goes from Settings' last control to what waits in the dock and round to its first, and Shift+Tab the other way", () => {
+  const {hook, tab} = tabs()
+  assert.equal(tab("legal"), "waiting")
+  assert.equal(tab("waiting"), "offers")
+  assert.equal(tab("offers"), "crumb")
+  assert.equal(tab("crumb", true), "offers")
+  assert.equal(tab("offers", true), "waiting")
+  assert.equal(tab("waiting", true), "legal")
+  // Inside Settings the browser moves the focus.
+  assert.equal(tab("crumb"), "the browser's")
+  assert.equal(tab("close", true), "the browser's")
+  hook.destroyed()
+})
+
+test("with nothing waiting Tab is the browser's, and the focus wrap's", () => {
+  const {hook, tab} = tabs({waits: 0})
+  assert.equal(tab("legal"), "the browser's")
+  assert.equal(tab("crumb", true), "the browser's")
+  hook.destroyed()
+})
+
+test("a focus on what waits in the dock stays there, while one elsewhere outside comes back", () => {
+  const {hook, focusin} = tabs({waits: 1})
+  assert.equal(focusin("waiting"), "waiting")
+  assert.equal(focusin("offers"), "crumb")
+  hook.destroyed()
 })

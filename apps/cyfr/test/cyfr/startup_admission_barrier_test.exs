@@ -73,6 +73,7 @@ defmodule Cyfr.StartupAdmissionBarrierTest do
     {Sanctum.Gate.Supervisor, [Sanctum.RunningTasks, Sanctum.Gate.TaskSupervisor]},
     {Compendium.Supervisor,
      [
+       Compendium.Builds.InFlight,
        Compendium.Builds.TaskSupervisor,
        Compendium.ProvisioningSupervisor,
        Compendium.ProjectionReconciler
@@ -231,6 +232,7 @@ defmodule Cyfr.StartupAdmissionBarrierTest do
     Compendium.ProjectionReconciler,
     Compendium.ProvisioningSupervisor,
     Compendium.Builds.TaskSupervisor,
+    Compendium.Builds.InFlight,
     Sanctum.Gate.TaskSupervisor,
     Sanctum.RunningTasks,
     CyfrWeb.SSE.Registry,
