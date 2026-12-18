@@ -403,11 +403,12 @@ setup_in_the_app_before_the_group() {
   # Done, the app opens the CYFR it set up, which cannot read the person's
   # account yet: its node trusts the run's authority only once told, after its
   # start (account_trust). The app says so beside Open CYFR, which then opens
-  # it signed in, that person its first: Prism's Lock is in its top bar.
+  # it signed in, that person its first: Prism's Lock is on its Settings'
+  # first screen, for a screen its shell unlocked alone.
   screen_shows "Open CYFR" 960 || { guest_screenshot setup-app-stuck.png || true; fail "the app's setup did not end within 960 s (setup-app-stuck.png)"; }
   account_trust setup
   screen_press "Open CYFR" || fail "Open CYFR was not on the display ($GUEST_DIR/screen-press.txt)"
-  check "the CYFR the app set up opens in it, signed in, with nothing more asked" screen_shows "Lock" 120
+  check "the CYFR the app set up opens in it, signed in, with nothing more asked" screen_reaches_lock 120
   guest_screenshot setup-app-done.png || fail "the setup's end was not captured"
   check "CYFR answers on port 4000, from ~/setup-here's stack" guest_root \
     "curl -s -o /dev/null --max-time 5 http://localhost:4000/ && [ \"\$(docker inspect -f '{{index .Config.Labels \"com.docker.compose.project.working_dir\"}}' cyfr)\" = /home/proof/setup-here ]"
@@ -735,6 +736,7 @@ sys.exit(0 if handle["identifier"] == holder.get("identifier") == log["identifie
   check "the home serves it$(uncaptured unlocked)" cookie_is in unlocked
 
   step "Prism's Lock"
+  screen_to_lock 30 || fail "Prism's Settings did not show its Lock ($GUEST_DIR/screen-press.txt)"
   screen_press Lock || fail "the screen did not press Prism's Lock ($GUEST_DIR/screen-press.txt)"
   shell_page_until lock-prism 'CYFR is locked' 20
   check "Prism's Lock locked the screen, which says so" grep -q 'Locked\.' "$GUEST_DIR/shell-lock-prism.html"
@@ -762,7 +764,10 @@ sys.exit(0 if handle["identifier"] == holder.get("identifier") == log["identifie
 screen_hides_first() {
   local ports took
   step "Prism's Lock with CYFR silent: the screen is hidden first"
-  # Prism is open on the session the step before unlocked (relocked).
+  # Prism is open on the session the step before unlocked (relocked). Its
+  # Settings is opened while CYFR answers: the Lock there is the shell's own
+  # address.
+  screen_to_lock 30 || fail "Prism's Settings did not show its Lock ($GUEST_DIR/screen-press.txt)"
   ports=$(guest_root_out "ss -tnpH state established '( dport = :4000 )' | grep '\"cyfr\",' | awk '{print \$3}' | sed 's/.*://'" | tr '\n' ' ')
   check "the shell holds its connection to CYFR (local ports $ports)" test -n "${ports// /}"
   guest_root "for p in $ports; do for c in INPUT OUTPUT; do for d in sport dport; do
@@ -809,7 +814,7 @@ screen_video() {
     guest_root "python3 -I /root/box.py canvas /root/proof-key /root/proof-video >/root/proof-video/reference"
   # The daily thread is the one shown, under the API Keys page the key was
   # made on, which holds back the canvas's prompts while it stands over it.
-  # That page is in Settings' window, which covers Prism's top bar too:
+  # That page is in Settings' window, which covers Prism's strip too:
   # Escape closes it, as its own close does.
   guest_chord esc || fail "QMP did not send the key"
   sleep 8

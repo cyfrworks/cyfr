@@ -8,8 +8,7 @@ import {AquaFloat, AquaPanel, AquaPanelKeys, AquaStrip, FLOAT_MS, isToggle} from
 import {desktopKey} from "../../js/hooks/shell_page.js"
 import {shownTime} from "../../js/local_time.js"
 
-// A window of `width` by `height`, with no document: no top bar and no
-// button, so the area is the whole viewport.
+// A window of `width` by `height`, with no document.
 let windowListeners
 function screen(width, height) {
   windowListeners = {}
@@ -23,29 +22,24 @@ function screen(width, height) {
 beforeEach(() => screen(1280, 800))
 afterEach(() => delete globalThis.window)
 
-// The panel as the server renders it: its data attributes, its style the
-// hook writes, its listeners, its pointer capture, and the thread's menu
-// (hidden) with the header's toggle.
+// The panel as the server renders it: its data attributes, its listeners,
+// its message box, and the thread's menu (hidden) with the header's toggle.
 function panel(dataset = {}) {
-  const props = {}
   const listeners = {}
-  let captured = null
+  const box = {focused: false, focus() { this.focused = true }}
   const menu = {hidden: true}
   const toggle = {attributes: {}, focused: false, setAttribute(k, v) { this.attributes[k] = v }, focus() { this.focused = true }}
   // The chat's Insert, its list open or not.
   const insert = {open: false, clicks: 0, focused: false, click() { this.clicks++ }, focus() { this.focused = true }}
   const el = {
     dataset: {...dataset},
-    style: {setProperty: (name, value) => (props[name] = value), removeProperty: (name) => delete props[name]},
     addEventListener: (type, fn) => (listeners[type] = fn),
     querySelector: (selector) =>
       selector === "#aqua-panel-pane-menu" ? menu
         : selector === "[data-aqua-menu-toggle]" ? toggle
+        : selector === "#aqua-panel-pane-textarea" ? box
         : selector === '#shared-insert[aria-expanded="true"]' && insert.open ? insert
-        : null,
-    setPointerCapture: (id) => (captured = id),
-    hasPointerCapture: (id) => captured === id,
-    releasePointerCapture: () => (captured = null)
+        : null
   }
   const pushed = []
   const handlers = {}
@@ -57,17 +51,9 @@ function panel(dataset = {}) {
   })
   hook.mounted()
 
-  const drawn = () => ({
-    x: parseInt(props["--aqua-x"], 10),
-    y: parseInt(props["--aqua-y"], 10),
-    w: parseInt(props["--aqua-w"], 10),
-    h: parseInt(props["--aqua-h"], 10)
-  })
-  // The properties the hook has drawn on the panel's style, by name.
-  const placed = () => Object.keys(props).sort()
-  const fire = (type, event) => listeners[type]({pointerId: 1, button: 0, preventDefault() {}, type, ...event})
+  const fire = (type, event) => listeners[type]({preventDefault() {}, type, ...event})
   const serve = (event, payload = {}) => handlers[event](payload)
-  return {el, hook, pushed, drawn, placed, fire, serve, menu, toggle, insert, captured: () => captured}
+  return {el, hook, pushed, fire, serve, menu, toggle, insert, box}
 }
 
 const TOGGLE = {closest: (selector) => (selector.includes("[data-aqua-menu-toggle]") ? {} : null)}
@@ -79,55 +65,6 @@ const OUTSIDE = {closest: () => null}
 function target(...matches) {
   return {closest: (selector) => (selector.split(", ").some((s) => matches.includes(s)) ? {dataset: {}} : null)}
 }
-
-// The header and an edge where the floating panel was dragged and resized
-// from, and the hand's handle.
-const HEADER = target("header")
-const EDGE = target("[data-aqua-edge]")
-const HANDLE = target("[data-aqua-handle]")
-
-function gesture(p, on, from, to, end = "pointerup") {
-  p.fire("pointerdown", {target: on, clientX: from[0], clientY: from[1]})
-  p.fire("pointermove", {clientX: to[0], clientY: to[1]})
-  p.fire(end, {clientX: to[0], clientY: to[1]})
-}
-
-describe("on the desk", () => {
-  const PLACED = ["--aqua-h", "--aqua-w", "--aqua-x", "--aqua-y"]
-
-  test("the hook places nothing: the stylesheet docks the panel", () => {
-    assert.deepEqual(panel().placed(), [])
-  })
-
-  test("a press and a travel on its header, its edge or its handle neither moves, sizes nor sends anything", () => {
-    const p = panel()
-    for (const on of [HEADER, EDGE, HANDLE]) gesture(p, on, [1000, 120], [700, 400])
-    assert.equal(p.captured(), null)
-    assert.deepEqual(p.placed(), [])
-    assert.deepEqual(p.pushed, [])
-  })
-
-  test("a window narrowed into the hand draws the sheet, and widened back to the desk takes it off", () => {
-    const p = panel()
-    window.innerWidth = 1023
-    windowListeners.resize()
-    assert.deepEqual(p.placed(), PLACED)
-    assert.deepEqual(p.drawn(), {x: 0, y: 200, w: 1023, h: 600})
-    window.innerWidth = 1024
-    windowListeners.resize()
-    assert.deepEqual(p.placed(), [])
-  })
-
-  test("it is never marked see-through, on the desk with the pointer away or in the hand", () => {
-    const p = panel()
-    const marks = [p.el.dataset.aquaIdle]
-
-    window.innerWidth = 390
-    windowListeners.resize()
-    marks.push(p.el.dataset.aquaIdle)
-    assert.deepEqual(marks, [undefined, undefined])
-  })
-})
 
 describe("a press on a link to one of CYFR's pages", () => {
   const PAGE = target("a[data-phx-link]")
@@ -147,7 +84,7 @@ describe("a press on a link to one of CYFR's pages", () => {
     assert.deepEqual(p.pushed, [])
   })
 
-  test("on the desk leaves it open, docked beside the page", () => {
+  test("on the desk leaves it open, beside the page", () => {
     const p = panel()
     p.fire("click", {target: PAGE, detail: 1})
     assert.deepEqual(p.pushed, [])
@@ -273,129 +210,12 @@ describe("the thread's menu", () => {
   })
 })
 
-describe("an interrupted pull", () => {
-  beforeEach(() => screen(390, 800))
-
-  // A pull under way, 145 up from where it started.
-  function pulling() {
+describe("the server's compose", () => {
+  test("moves the focus into the message box", () => {
     const p = panel()
-    p.fire("pointerdown", {target: HANDLE, clientX: 195, clientY: 205})
-    p.fire("pointermove", {clientX: 195, clientY: 60})
-    assert.equal(p.captured(), 1)
-    assert.deepEqual(p.drawn(), {x: 0, y: 55, w: 390, h: 745})
-    return p
-  }
-
-  // The sheet is back at rest, nothing sent, and the next pull settles.
-  function recovered(p) {
-    assert.equal(p.captured(), null)
-    assert.deepEqual(p.drawn(), {x: 0, y: 200, w: 390, h: 600})
-    assert.deepEqual(p.pushed, [])
-    p.fire("pointerdown", {target: HANDLE, pointerId: 2, clientX: 195, clientY: 205})
-    p.fire("pointermove", {pointerId: 2, clientX: 195, clientY: 60})
-    p.fire("pointerup", {pointerId: 2, clientX: 195, clientY: 60})
-    assert.deepEqual(p.drawn(), {x: 0, y: 0, w: 390, h: 800})
-  }
-
-  for (const [name, interrupt] of [
-    ["is cancelled", (p) => p.fire("pointercancel", {})],
-    ["loses its capture", (p) => p.fire("lostpointercapture", {})],
-    ["loses the window's focus", () => windowListeners.blur()],
-    ["has its socket drop", (p) => p.hook.disconnected()]
-  ]) {
-    test(`ends when it ${name}`, () => {
-      const p = pulling()
-      interrupt(p)
-      recovered(p)
-    })
-  }
-
-  test("ends when the page is hidden", () => {
-    let onVisibility = null
-    globalThis.document = {
-      visibilityState: "visible",
-      getElementById: () => null,
-      addEventListener: (type, fn) => type === "visibilitychange" && (onVisibility = fn),
-      removeEventListener() {}
-    }
-    try {
-      const p = pulling()
-      onVisibility()
-      assert.equal(p.captured(), 1, "visible again is no interruption")
-      globalThis.document.visibilityState = "hidden"
-      onVisibility()
-      recovered(p)
-    } finally {
-      delete globalThis.document
-    }
-  })
-
-  test("a cancel of another pointer leaves it running", () => {
-    const p = pulling()
-    p.fire("pointercancel", {pointerId: 9})
-    assert.equal(p.captured(), 1)
-  })
-
-  test("a release anywhere, outside the window included, settles it", () => {
-    const p = pulling()
-    windowListeners.pointerup({pointerId: 1, clientX: 195, clientY: 60})
-    assert.equal(p.captured(), null)
-    assert.deepEqual(p.drawn(), {x: 0, y: 0, w: 390, h: 800})
-    assert.equal(windowListeners.pointerup, undefined, "the release listener goes with the pull")
-  })
-})
-
-describe("in the hand", () => {
-  beforeEach(() => screen(390, 800))
-
-  test("a sheet at three-quarters height from the bottom, which its header and edges do not move", () => {
-    const p = panel()
-    assert.deepEqual(p.drawn(), {x: 0, y: 200, w: 390, h: 600})
-    gesture(p, HEADER, [200, 220], [100, 100])
-    gesture(p, EDGE, [380, 790], [200, 500])
-    assert.deepEqual(p.drawn(), {x: 0, y: 200, w: 390, h: 600})
-    assert.deepEqual(p.pushed, [])
-  })
-
-  test("its handle pulls it to full height and back", () => {
-    const p = panel()
-    gesture(p, HANDLE, [195, 205], [195, 60])
-    assert.deepEqual(p.drawn(), {x: 0, y: 0, w: 390, h: 800})
-    gesture(p, HANDLE, [195, 5], [195, 200])
-    assert.deepEqual(p.drawn(), {x: 0, y: 200, w: 390, h: 600})
-    assert.deepEqual(p.pushed, [])
-  })
-
-  test("pulled down, it closes", () => {
-    const p = panel()
-    gesture(p, HANDLE, [195, 205], [195, 500])
-    assert.deepEqual(p.pushed, [{event: "close", payload: {}}])
-  })
-
-  // N22: a press of Change height switches the sheet once, between rest
-  // and full, whether the browser sends the press's click to the sheet
-  // that captured the pointer (a mouse) or to the handle (a touch); Enter
-  // or Space on the handle, a click with no press, switches it too.
-  test("a press of its handle switches it between rest and full, once", () => {
-    const p = panel()
-    const press = (clickOn) => {
-      p.fire("pointerdown", {target: HANDLE, clientX: 195, clientY: 205})
-      p.fire("pointerup", {target: HANDLE, clientX: 195, clientY: 206})
-      p.fire("click", {target: clickOn})
-    }
-    press(OUTSIDE)
-    assert.deepEqual(p.drawn(), {x: 0, y: 0, w: 390, h: 800})
-    press(HANDLE)
-    assert.deepEqual(p.drawn(), {x: 0, y: 200, w: 390, h: 600})
-    p.fire("click", {target: HANDLE, detail: 0})
-    assert.deepEqual(p.drawn(), {x: 0, y: 0, w: 390, h: 800})
-    // A tap that makes no click leaves Enter its own switch.
-    p.fire("pointerdown", {target: HANDLE, clientX: 195, clientY: 5})
-    p.fire("pointerup", {target: HANDLE, clientX: 195, clientY: 5})
-    assert.deepEqual(p.drawn(), {x: 0, y: 200, w: 390, h: 600})
-    p.fire("click", {target: HANDLE, detail: 0})
-    assert.deepEqual(p.drawn(), {x: 0, y: 0, w: 390, h: 800})
-    assert.equal(p.captured(), null)
+    assert.equal(p.box.focused, false)
+    p.serve("aqua:compose")
+    assert.equal(p.box.focused, true)
     assert.deepEqual(p.pushed, [])
   })
 })
@@ -416,7 +236,7 @@ describe("Ctrl+J", () => {
   test("sends toggle and keeps the browser's own binding off it", () => {
     const pushed = []
     const hook = Object.create(AquaPanelKeys)
-    Object.assign(hook, {el: {querySelector: () => null}, pushEvent: (event) => pushed.push(event), handleEvent() {}})
+    Object.assign(hook, {el: {addEventListener() {}}, pushEvent: (event) => pushed.push(event), handleEvent() {}})
     hook.mounted()
     let prevented = false
     windowListeners.keydown(key({ctrlKey: true, preventDefault: () => (prevented = true)}))
@@ -429,12 +249,12 @@ describe("Ctrl+J", () => {
 })
 
 // The page with the panel's root showing `showing`: the list with its
-// search and People in it, the strip with its two buttons and one icon, the
-// open panel's sheet unless `open` is false, and the one button, each
-// taking the focus as the browser gives it.
+// search and People in it, the strip with + and one icon, the open panel's
+// sheet unless `open` is false, and the one button, each taking the focus
+// as the browser gives it.
 describe("the list of threads, before the person", () => {
   function before(about) {
-    const {showing, over = false} = about
+    const {showing} = about
     let {open = true} = about
     const pushed = []
     const handlers = {}
@@ -444,32 +264,27 @@ describe("the list of threads, before the person", () => {
     const part = (id, inside = []) =>
       (parts[id] = {
         id,
-        inside: [id, ...inside],
         contains: (node) => [id, ...inside].includes(node?.id),
         closest: (asked) => (asked.split(", ").some((s) => parts[s.slice(1)]?.contains(parts[id])) ? {} : null),
         focus() {
           focused.push(id)
           doc.activeElement = this
-          heard.focusin?.({target: this})
         }
       })
     const doc = {
       body: {},
       activeElement: null,
-      querySelector: () => (over ? {} : null),
-      getElementById: (id) => (id === "aqua-panel-sheet" && !open ? null : parts[id] ?? null),
-      addEventListener: (type, fn) => (heard[type] = fn),
-      removeEventListener: (type) => delete heard[type]
+      querySelector: () => null,
+      getElementById: (id) => (id === "aqua-panel-sheet" && !open ? null : parts[id] ?? null)
     }
     globalThis.document = doc
-    for (const id of ["search", "aqua-panel-people", "aqua-strip-start", "aqua-strip-all", "icon", "aqua-panel-sheet", "aqua-panel-button", "elsewhere"]) part(id)
+    for (const id of ["search", "aqua-panel-people", "aqua-strip-start", "icon", "message", "aqua-panel-button", "elsewhere"]) part(id)
     const list = part("aqua-panel-list", ["search", "aqua-panel-people"])
-    const strip = part("aqua-strip", ["aqua-strip-start", "aqua-strip-all", "icon"])
-    const root = (parts["aqua-panel-root"] = {dataset: {showing}, querySelector: () => doc.getElementById("aqua-panel-sheet")})
-    list.querySelector = () => parts.search
-    list.getClientRects = () => (window.innerWidth >= 1024 || (root.dataset.showing === "list" && open) ? [{}] : [])
-    let shown = parts.icon
-    strip.querySelector = () => shown
+    part("aqua-strip", ["aqua-strip-start", "icon", "aqua-panel-button"])
+    part("aqua-panel-sheet", ["message"])
+    const root = (parts["aqua-panel-root"] = {dataset: {showing}, addEventListener: (type, fn) => (heard[type] = fn)})
+    list.getClientRects = () => [{}]
+    list.querySelector = (selector) => (selector === 'input[type="search"]' ? parts.search : null)
     const hook = Object.assign(Object.create(AquaPanelKeys), {
       el: root,
       pushEvent: (event) => pushed.push(event),
@@ -481,122 +296,122 @@ describe("the list of threads, before the person", () => {
       at: () => doc.activeElement?.id,
       close: () => {
         open = false
-        doc.activeElement = doc.body
+        // A focus inside what closes is lost; one on the strip stays.
+        if (doc.activeElement?.id !== "aqua-panel-button") doc.activeElement = doc.body
         root.dataset.showing = "thread"
         hook.updated()
       },
       turn: (to) => ((root.dataset.showing = to), hook.updated()),
-      show: (icon) => ((shown = icon), hook.updated()),
       serve: (event, payload = {}) => handlers[event](payload),
+      // A key pressed where the focus is: the root hears what is pressed
+      // inside it, the window all of it.
       key: (key, more = {}) => {
         const event = {key, target: doc.activeElement, preventDefault() { this.defaultPrevented = true }, ...more}
+        if (event.target !== parts.elsewhere) heard.keydown(event)
         windowListeners.keydown(event)
-        windowListeners.held?.(event)
         return event.defaultPrevented === true
       }
     }
   }
 
-  // Two of the hook's listeners hear the window's keys: its own and the
-  // hold's, which comes second.
-  beforeEach(() => listeners(1280))
-  function listeners(width) {
-    screen(width, 800)
-    window.addEventListener = (type, fn) => (windowListeners[windowListeners[type] ? "held" : type] = fn)
-    window.removeEventListener = (type, fn) => {
-      for (const name of [type, "held"]) if (windowListeners[name] === fn) delete windowListeners[name]
-    }
-  }
   afterEach(() => delete globalThis.document)
 
   test("on the desk its search takes the focus as it comes, and People at the server's word", () => {
     const b = before({showing: "thread"})
     b.turn("list")
-    assert.equal(b.at(), "search")
+    b.hook.updated()
+    assert.deepEqual(b.focused, ["search"], "only as it comes in")
     b.serve("aqua:people")
     assert.equal(b.at(), "aqua-panel-people")
     b.hook.destroyed()
-    assert.deepEqual(Object.keys(windowListeners).filter((k) => ["keydown", "held"].includes(k)), [])
+    assert.equal(windowListeners.keydown, undefined)
   })
 
-  test("it holds the keyboard: a focus that strays comes back, and no key is the desktop's", () => {
+  test("it does not hold the keyboard: a focus that goes elsewhere stays, and a key on the page is the desktop's", () => {
     const b = before({showing: "list"})
-    for (const id of ["aqua-panel-sheet", "elsewhere", "aqua-strip-all"]) {
+    for (const id of ["aqua-panel-sheet", "elsewhere", "aqua-strip-start"]) {
       b.parts[id].focus()
-      assert.equal(b.at(), "search", id)
+      assert.equal(b.at(), id)
     }
-    assert.equal(desktopKey({key: "Escape", target: b.parts["aqua-panel-people"]}), false)
-    b.turn("thread")
-    b.parts.elsewhere.focus()
-    assert.equal(b.at(), "elsewhere")
-    assert.equal(desktopKey({key: "Escape", target: {closest: () => null}}), true)
+    assert.equal(desktopKey({key: "Escape", target: b.parts.elsewhere}), true)
+    for (const id of ["aqua-panel-people", "icon"]) {
+      assert.equal(desktopKey({key: "Escape", target: b.parts[id]}), false, id)
+    }
     b.hook.destroyed()
   })
 
-  test("Escape leaves it on the desk, and closes the panel in the hand with the focus on the one button", () => {
+  test("Escape inside it leaves it on the desk, and closes the panel in the hand", () => {
     const b = before({showing: "list"})
+    b.parts.search.focus()
     assert.equal(b.key("Escape"), true)
     assert.deepEqual(b.pushed, ["leave_list"])
     b.hook.destroyed()
-    listeners(390)
+    screen(390, 800)
     const hand = before({showing: "list"})
+    hand.parts["aqua-panel-list"].focus()
     assert.equal(hand.key("Escape"), true)
     assert.deepEqual(hand.pushed, ["close"])
+    hand.hook.destroyed()
+  })
+
+  test("in the hand, closed by Escape, it leaves the focus on the one button", () => {
+    screen(390, 800)
+    const hand = before({showing: "list"})
+    hand.parts["aqua-panel-list"].focus()
+    hand.key("Escape")
     hand.close()
     assert.equal(hand.at(), "aqua-panel-button")
     hand.hook.destroyed()
   })
 
-  test("an Escape something else took, or with the list away, is not its own", () => {
-    for (const [about, width, more] of [
-      [{showing: "list", over: true}, 1280, {}],
-      [{showing: "list"}, 1280, {defaultPrevented: true}],
-      [{showing: "list"}, 1280, {isComposing: true}],
-      [{showing: "thread"}, 1280, {}],
-      [{showing: "thread"}, 390, {}],
-      [{showing: "list", open: false}, 390, {}]
+  test("an Escape something else took, pressed outside it, or with the list away, is not its own", () => {
+    for (const [about, width, on, more] of [
+      [{showing: "list"}, 1280, "search", {defaultPrevented: true}],
+      [{showing: "list"}, 1280, "search", {isComposing: true}],
+      [{showing: "list"}, 1280, "aqua-strip-start", {}],
+      [{showing: "list"}, 390, "aqua-panel-button", {}],
+      [{showing: "thread"}, 1280, "search", {}],
+      [{showing: "thread"}, 390, "aqua-panel-list", {}]
     ]) {
-      listeners(width)
+      screen(width, 800)
       const b = before(about)
+      b.doc.activeElement = b.parts[on]
       b.key("Escape", more)
-      assert.deepEqual(b.pushed, [], JSON.stringify([about, width, more]))
+      assert.deepEqual(b.pushed, [], JSON.stringify([about, width, on, more]))
       b.hook.destroyed()
     }
   })
 
   test("left without a pick, the focus is the button's that opened it", () => {
-    for (const to of ["aqua-strip-start", "aqua-strip-all"]) {
+    for (const to of ["aqua-panel-button", "aqua-strip-start"]) {
       const b = before({showing: "thread"})
       b.turn("list")
       b.turn("thread")
       b.serve("aqua:left", {to})
       assert.equal(b.at(), to)
-      b.show(b.parts.icon)
+      b.hook.updated()
       assert.equal(b.at(), to)
       b.hook.destroyed()
     }
   })
 
-  test("at a pick the focus goes to the thread shown and follows it as the screen turns, until it is moved", () => {
+  test("at a pick the focus goes from the list to the panel it opened, unless it was moved", () => {
     const b = before({showing: "thread"})
-    const other = {...b.parts.icon, id: "other", closest: () => null}
-    b.parts.other = other
     b.turn("list")
-    b.doc.activeElement = b.doc.body
     b.turn("thread")
-    assert.equal(b.at(), "icon")
-    b.show(other)
-    assert.equal(b.at(), "other")
-    b.show({closest: () => ({})})
-    assert.equal(b.at(), "aqua-strip-all")
+    assert.equal(b.at(), "aqua-panel-sheet")
+    b.parts.message.focus()
+    b.hook.updated()
+    assert.equal(b.at(), "message", "only as the list goes")
+    b.turn("list")
     b.parts.elsewhere.focus()
-    b.show(other)
+    b.turn("thread")
     assert.equal(b.at(), "elsewhere")
     b.hook.destroyed()
   })
 
-  test("in the hand the way back brings it in with the focus, and a pick gives it to the sheet", () => {
-    listeners(390)
+  test("in the hand the list itself takes the focus as it comes, and a pick gives it to the panel", () => {
+    screen(390, 800)
     const b = before({showing: "thread"})
     b.turn("list")
     b.hook.updated()
@@ -606,62 +421,71 @@ describe("the list of threads, before the person", () => {
     b.hook.destroyed()
   })
 
-  test("in the hand Ctrl+J closes the panel with the focus on the one button", () => {
-    listeners(390)
-    const b = before({showing: "list"})
-    b.key("j", {ctrlKey: true, altKey: false, shiftKey: false, metaKey: false})
-    assert.deepEqual(b.pushed, ["toggle"])
-    b.close()
+  test("Ctrl+J pressed inside the panel gives the focus back to its button, and from the page leaves it", () => {
+    const toggle = {ctrlKey: true, altKey: false, shiftKey: false, metaKey: false}
+    const b = before({showing: "thread"})
+    b.parts.elsewhere.focus()
+    b.key("j", toggle)
+    assert.equal(b.at(), "elsewhere")
+    b.parts.message.focus()
+    b.key("j", toggle)
     assert.equal(b.at(), "aqua-panel-button")
+    assert.deepEqual(b.pushed, ["toggle", "toggle"])
     b.hook.destroyed()
   })
 })
 
 describe("the strip of threads", () => {
-  // `n` icons of 48 px under `room` px, the first today's, with + and All.
-  function strip(n, room, marks = {}) {
+  // `n` icons of 48 px under `room` px, the first today's, with + and the
+  // foot's Aqua, Chats and Settings.
+  function strip(n, room) {
     const listeners = {}
-    const doc = (globalThis.document = {activeElement: null, getElementById: (id) => (id === "aqua-strip-all" ? all : null)})
+    const doc = (globalThis.document = {activeElement: null, getElementById: (id) => (id === "aqua-panel-button" ? aqua : null)})
     const button = (li = null) => {
       const b = {closest: () => (li?.hidden ? li : null), focus: () => (doc.activeElement = b)}
       return b
     }
     const icons = Array.from({length: n}, (_, i) => {
-      const li = {hidden: false, offsetTop: i * 48, offsetHeight: 48, dataset: marks[i] ?? {}}
+      const li = {hidden: false, offsetTop: i * 48, offsetHeight: 48}
       li.button = button(li)
       li.contains = (node) => node === li.button
       return li
     })
-    const start = button()
-    const all = {...button(), attributes: {}, toggleAttribute(k, v) { this.attributes[k] = v }, setAttribute(k, v) { this.attributes[k] = v }}
-    all.focus = () => (doc.activeElement = all)
-    const buttons = () => [...icons.map((li) => li.button), start, all]
+    const [start, aqua, chats, settings] = [button(), button(), button(), button()]
+    // The door's button stands in the foot, undrawn for a person with no
+    // athanor of their own while nothing is shared with them.
+    const shared = Object.assign(button(), {getClientRects: () => (shared.drawn ? [{}] : [])})
+    const stops = () => [...icons.map((li) => li.button), start, aqua, chats, shared, settings]
     const el = {
       addEventListener: (type, fn) => (listeners[type] = fn),
-      contains: (node) => buttons().includes(node),
-      querySelector: (s) => (s === "ul" ? {clientHeight: room, children: icons} : all),
-      querySelectorAll: buttons
+      contains: (node) => stops().includes(node),
+      querySelector: (s) => (s === "ul" ? {clientHeight: room, children: icons} : null),
+      querySelectorAll: (s) => (s === "button, a[href]" ? stops() : [])
     }
     const hook = Object.assign(Object.create(AquaStrip), {el})
     hook.mounted()
-    const press = (key) => listeners.keydown({key, target: doc.activeElement, preventDefault() {}})
+    const press = (key, more = {}) => {
+      const event = {key, target: doc.activeElement, preventDefault() { this.defaultPrevented = true }, ...more}
+      listeners.keydown(event)
+      return event.defaultPrevented === true
+    }
     const resize = (to) => ((room = to), hook.fit())
-    return {hook, icons, start, all, press, doc, resize, shown: () => icons.filter((li) => !li.hidden).length}
+    return {hook, icons, start, aqua, chats, shared, settings, press, doc, resize, shown: () => icons.filter((li) => !li.hidden).length}
   }
 
   afterEach(() => delete globalThis.document)
 
-  test("shows as many icons as fit whole, today's always, and All says what is among the rest", () => {
-    const s = strip(6, 200, {5: {waits: "true"}})
-    assert.equal(s.shown(), 4)
-    assert.deepEqual(s.all.attributes, {"data-waits": true, "data-new": false, "aria-label": "All your threads, more need you"})
-    const fits = strip(4, 192, {3: {waits: "true", new: "true"}})
-    assert.equal(fits.shown(), 4)
-    assert.deepEqual(fits.all.attributes, {"data-waits": false, "data-new": false, "aria-label": "All your threads"})
+  test("shows as many icons as fit whole, today's always", () => {
+    assert.equal(strip(6, 200).shown(), 4)
+    assert.equal(strip(4, 192).shown(), 4)
     assert.equal(strip(3, 10).shown(), 1)
+    const s = strip(6, 100)
+    assert.equal(s.shown(), 2)
+    s.resize(300)
+    assert.equal(s.shown(), 6)
   })
 
-  test("the arrows, Home and End walk what is shown, + and All among it, and stop at the ends", () => {
+  test("the arrows, Home and End walk what is shown, + and the foot among it, and stop at the ends", () => {
     const s = strip(6, 100)
     s.icons[0].button.focus()
     s.press("ArrowUp")
@@ -670,13 +494,32 @@ describe("the strip of threads", () => {
     assert.equal(s.doc.activeElement, s.icons[1].button)
     s.press("ArrowDown")
     assert.equal(s.doc.activeElement, s.start)
-    s.press("End")
-    assert.equal(s.doc.activeElement, s.all)
+    s.press("ArrowDown")
+    assert.equal(s.doc.activeElement, s.aqua)
+    assert.equal(s.press("End"), true)
+    assert.equal(s.doc.activeElement, s.settings)
+    s.press("ArrowDown")
+    assert.equal(s.doc.activeElement, s.settings)
     s.press("Home")
+    assert.equal(s.doc.activeElement, s.icons[0].button)
+    assert.equal(s.press("ArrowDown", {shiftKey: true}), false)
+    assert.equal(s.press("a"), false)
     assert.equal(s.doc.activeElement, s.icons[0].button)
   })
 
-  test("an icon the patch moved keeps the focus, one it took past the foot leaves it to All, and one gone elsewhere stays there, as when a resize hides it", () => {
+  test("the arrows pass a button that is not drawn, and stop on it once it is", () => {
+    const s = strip(2, 200)
+    s.chats.focus()
+    s.press("ArrowDown")
+    assert.equal(s.doc.activeElement, s.settings)
+    s.press("ArrowUp")
+    assert.equal(s.doc.activeElement, s.chats)
+    s.shared.drawn = true
+    s.press("ArrowDown")
+    assert.equal(s.doc.activeElement, s.shared)
+  })
+
+  test("an icon the patch moved keeps the focus, one it took past the foot leaves it to Aqua's button, and one gone elsewhere stays there, as when a resize hides it", () => {
     const s = strip(3, 144)
     const held = s.icons[2].button
     held.focus()
@@ -694,11 +537,11 @@ describe("the strip of threads", () => {
     s.doc.activeElement = null
     s.icons[2].offsetTop = 192
     s.hook.updated()
-    assert.equal(s.doc.activeElement, s.all)
+    assert.equal(s.doc.activeElement, s.aqua)
     const short = strip(3, 144)
     short.icons[2].button.focus()
     short.resize(100)
-    assert.equal(short.doc.activeElement, short.all)
+    assert.equal(short.doc.activeElement, short.aqua)
   })
 })
 
@@ -758,33 +601,24 @@ describe("the closed panel's floating lines", () => {
   // The layer, holding the lines put in it until each is removed; the
   // server's events reach it through `serve`.
   function floating(dataset = {}, {lines = [], reduced = false} = {}) {
-    const props = {}
     const handlers = {}
     held = [...lines]
     window.matchMedia = (query) => ({matches: reduced && query.includes("reduce")})
     const el = {
       dataset: {...dataset},
-      style: {setProperty: (name, value) => (props[name] = value), removeProperty: (name) => delete props[name]},
       querySelectorAll: (selector) =>
         selector === "[data-afloat-chat]" ? held.filter((l) => l.dataset.afloatChat) : held.slice()
     }
     const hook = Object.create(AquaFloat)
     Object.assign(hook, {el, handleEvent: (event, fn) => (handlers[event] = fn)})
     hook.mounted()
-    const drawn = () => ({
-      x: parseInt(props["--aqua-x"], 10),
-      y: parseInt(props["--aqua-y"], 10),
-      w: parseInt(props["--aqua-w"], 10),
-      h: parseInt(props["--aqua-h"], 10)
-    })
     const put = (l) => {
       held.push(l)
       watcher.callback([{type: "childList", target: LIST, addedNodes: [l]}])
     }
     const change = (node, type = "characterData") => watcher.callback([{type, target: node, addedNodes: []}])
     const serve = (event, payload) => handlers[event](payload)
-    const placed = () => Object.keys(props).sort()
-    return {hook, el, drawn, placed, put, change, serve}
+    return {hook, el, put, change, serve}
   }
 
   // A time as the server writes it, in UTC, for the page to write again.
@@ -937,34 +771,5 @@ describe("the closed panel's floating lines", () => {
     assert.equal(faded.removed, true)
     assert.equal(taken.removed, true)
     assert.equal(f.hook.timers.size, 0)
-  })
-
-  test("on the desk the hook places nothing: the stylesheet stands it where the docked panel stands", () => {
-    const button = {getBoundingClientRect: () => ({left: 1200, right: 1240, top: 760, bottom: 790})}
-    globalThis.document = {getElementById: (id) => (id === "aqua-panel-button" ? button : null)}
-    const f = floating()
-    assert.deepEqual(f.placed(), [])
-    f.put(line())
-    assert.deepEqual(f.placed(), [])
-  })
-
-  test("in the hand it stands at the screen's foot, above Aqua's icon", () => {
-    screen(390, 800)
-    const icon = {getBoundingClientRect: () => ({top: 748, bottom: 792})}
-    globalThis.document = {getElementById: (id) => (id === "aqua-panel-button" ? icon : null)}
-    assert.deepEqual(floating().drawn(), {x: 0, y: 148, w: 390, h: 600})
-  })
-
-  test("a line put stands it again: an icon drawn after it mounted is stood on", () => {
-    screen(390, 800)
-    let icon = null
-    globalThis.document = {getElementById: (id) => (id === "aqua-panel-button" ? icon : null)}
-    const f = floating()
-    assert.deepEqual(f.drawn(), {x: 0, y: 200, w: 390, h: 600}, "no icon yet: on the screen's foot")
-    icon = {getBoundingClientRect: () => ({top: 748, bottom: 792})}
-    f.change(line(), "characterData")
-    assert.deepEqual(f.drawn(), {x: 0, y: 200, w: 390, h: 600}, "a line changed does not move it")
-    f.put(line())
-    assert.deepEqual(f.drawn(), {x: 0, y: 148, w: 390, h: 600})
   })
 })

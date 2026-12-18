@@ -693,7 +693,6 @@
 57.6	apps/cyfr/test/prism_web/live/thread_pane_live_test.exs
 1.5	apps/cyfr/test/prism_web/live/thread_pane_removed_file_test.exs
 7.2	apps/cyfr/test/prism_web/live/tips_live_test.exs
-5.8	apps/cyfr/test/prism_web/live/topbar_live_test.exs
 33.3	apps/cyfr/test/prism_web/live/vault_live_test.exs
 4.2	apps/cyfr/test/prism_web/live/webhooks_live_test.exs
 2.1	apps/cyfr/test/prism_web/live_event_catchall_test.exs

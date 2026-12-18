@@ -85,13 +85,12 @@ defmodule PrismWeb.AuthenticatedMountTest do
     assert :sys.get_state(view.pid).socket.assigns.athanor.id == seated_athanor().id
   end
 
-  test "lite shows no Developer icon and no live indicators; dev shows both", %{conn: conn} do
+  test "lite shows no Developer icon; dev shows it", %{conn: conn} do
     user = test_user()
     conn = log_in_user(conn, user)
 
     # Lite is the default for a person who is not the administrator.
     {view, html} = mount_athanor(conn, "/settings")
-    bar = find_live_child(view, "topbar")
 
     for key <- ~w(vault schedules webhooks api-keys programs),
         do: assert(has_element?(view, "#settings-icon-" <> key), key)
@@ -100,9 +99,6 @@ defmodule PrismWeb.AuthenticatedMountTest do
         do: refute(has_element?(view, "#settings-icon-" <> key), key)
 
     refute html =~ ">Tinctures<"
-    refute render(bar) =~ ~s(id="live-indicators")
-    assert has_element?(bar, "#open-settings")
-    assert has_element?(bar, "#open-palette")
 
     {:ok, row} = Sanctum.Tenancy.Users.get(Arca.Test.SuiteBoot.instance(), user.user_id)
 
@@ -113,8 +109,6 @@ defmodule PrismWeb.AuthenticatedMountTest do
 
     for key <- ~w(vault webhooks executions enforcements builds registry),
         do: assert(has_element?(view, "#settings-icon-" <> key), key)
-
-    assert render(find_live_child(view, "topbar")) =~ ~s(id="live-indicators")
   end
 
   test "a signed-in page keeps the camera and microphone to itself and refuses screen capture",

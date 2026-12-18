@@ -1807,7 +1807,7 @@ defmodule PrismWeb.SystemLayerTest do
     end
 
     test "× puts it away deciding nothing: the record still waits, the layer's next read of " <>
-           "what waits passes over it, and the top bar's press draws it again",
+           "what waits passes over it, and the dock's press draws it again",
          %{view: view, ctx: ctx} do
       ref = asked_elsewhere!(view, ctx, "put-away")
       prompt_id = Prompt.confirmation_id(ref)
@@ -1825,7 +1825,7 @@ defmodule PrismWeb.SystemLayerTest do
 
       assert open_prompt(view) == nil
 
-      # The top bar's press, which every layer's hook on the page hands on.
+      # The dock's press, which every layer's hook on the page hands on.
       view |> layer() |> render_click("bring_back", %{})
       assert open_prompt(view) == prompt_id
       assert render(view) =~ ~s(data-status="pending")
@@ -1996,7 +1996,7 @@ defmodule PrismWeb.SystemLayerTest do
     end
 
     test "put away in this tab, it is put away again when the hook hands its ref to a new layer; " <>
-           "the top bar's press draws it",
+           "the dock's press draws it",
          %{conn: conn} do
       user = test_user()
       conn = log_in_user(conn, user)

@@ -226,9 +226,8 @@ defmodule PrismWeb.CompendiumLiveTest do
 
   # The page reads what the athanor holds beside its own process: held in
   # its query, the read leaves the page answering, with Loading... until
-  # the read lands, and the top bar nested in it, whose mount waits on the
-  # page, mounts.
-  test "the top bar mounts and the page answers while its read of the entries is held", %{
+  # the read lands.
+  test "the page answers while its read of the entries is held", %{
     conn: conn
   } do
     test = self()
@@ -261,7 +260,6 @@ defmodule PrismWeb.CompendiumLiveTest do
     assert_receive {:read_held, reader}, @listed_ms
     refute reader == view.pid
 
-    assert has_element?(find_live_child(view, "topbar"), "#topbar-user")
     assert render(view) =~ "Loading..."
 
     send(reader, :release)

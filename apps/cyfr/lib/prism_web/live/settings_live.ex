@@ -5,7 +5,11 @@ defmodule PrismWeb.SettingsLive do
   @moduledoc """
   Settings: the window that holds every one of Prism's pages as an icon,
   over the canvas. On top a row that opens the search (the command palette,
-  which finds threads and tinctures as well as pages), then the icons in
+  which finds threads and tinctures as well as pages) and, beside it on a
+  device unlocked by its shell, the CYFR app and a box's screen, Lock, a
+  top-level navigation to the shell's `/lock`: a form from an https CYFR
+  to that plain-http loopback would carry `Origin: null`, which the shell
+  refuses, and meet Chrome's insecure-form interstitial. Then the icons in
   their groups (`PrismWeb.Nav.sections/2`): the
   administrators' group for an administrator alone, the Developer one in
   `dev`. An icon opens its page in the same window, whose breadcrumb leads
@@ -35,19 +39,29 @@ defmodule PrismWeb.SettingsLive do
   def render(assigns) do
     ~H"""
     <div id="settings" class="space-y-6">
-      <button
-        type="button"
-        id="settings-search"
-        phx-click={JS.push("toggle", target: "#command-palette")}
-        class="flex w-full items-center gap-3 rounded-lg border border-gray-800 bg-gray-900 px-3 py-2 text-sm text-gray-400 hover:border-gray-700 hover:text-gray-200"
-      >
-        <.icon name="search" class="h-4 w-4" /> Search
-        <%!-- The client marks a Mac on the page's root (platform.js). --%>
-        <span class="ml-auto text-xs text-gray-500">
-          <span class="[html[data-mac]_&]:hidden">Ctrl+Shift+K</span>
-          <span class="hidden [html[data-mac]_&]:inline">⌘⇧K</span>
-        </span>
-      </button>
+      <div class="flex items-stretch gap-2">
+        <button
+          type="button"
+          id="settings-search"
+          phx-click={JS.push("toggle", target: "#command-palette")}
+          class="flex min-w-0 flex-1 items-center gap-3 rounded-lg border border-gray-800 bg-gray-900 px-3 py-2 text-sm text-gray-400 hover:border-gray-700 hover:text-gray-200"
+        >
+          <.icon name="search" class="h-4 w-4" /> Search
+          <%!-- The client marks a Mac on the page's root (platform.js). --%>
+          <span class="ml-auto text-xs text-gray-500">
+            <span class="[html[data-mac]_&]:hidden">Ctrl+Shift+K</span>
+            <span class="hidden [html[data-mac]_&]:inline">⌘⇧K</span>
+          </span>
+        </button>
+        <a
+          :if={PrismWeb.DeviceUnlockController.shell?(@context)}
+          href={PrismWeb.DeviceUnlockController.lock_url()}
+          data-test="device-lock"
+          class="flex shrink-0 items-center gap-2 rounded-lg border border-gray-800 bg-gray-900 px-3 py-2 text-sm text-gray-200 hover:border-gray-700 hover:text-white"
+        >
+          <.icon name="lock" class="h-4 w-4" /> Lock
+        </a>
+      </div>
 
       <section
         :for={{title, items} <- Nav.sections(assigns[:ui_mode], @context.platform_admin)}

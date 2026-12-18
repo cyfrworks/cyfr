@@ -15,8 +15,8 @@ defmodule PrismWeb.CanvasLive do
   it is the shown thread's), narrowed by the tiles beside it; its tiles
   at their edge and share; its windows at their geometry; and the active
   `full` frame over the whole apps' area, with its capsule inside it.
-  The apps' area runs from the top bar's bottom edge to the screen's foot;
-  the dock and Aqua's icon float over it. Geometry and shares are
+  The apps' area is the desktop's, from the screen's top to its foot;
+  the dock floats over it. Geometry and shares are
   hundredths of a percent of the apps' area. While a full frame is shown
   every other layer is `inert`, so no key reaches a control it covers; the
   full frame and its capsule stay reachable.
@@ -26,14 +26,13 @@ defmodule PrismWeb.CanvasLive do
   stacking order, whatever the layout's orders are (at most 32 apps, so up
   to 61); a workspace thread's browser view (62); a thread's playground
   window (63); a full app (64); the
-  canvas's own controls, 66 to 69 (the dock and Aqua's icon
+  canvas's own controls, 66 to 69 (the dock
   66, the dock's edge 67,
-  the layout note 68, the connection notice 69); the top bar (66); the
-  strip of threads and the panel (70, `PrismWeb.AquaPanelLive`), so a sheet
-  that fills a phone's screen covers the bar; the list of threads over the
-  canvas, and the top bar while one of its menus is open (71), over the
-  panels; Settings, over all of these
-  (72, `PrismWeb.Layouts`); the command palette (80); and
+  the layout note 68, the connection notice 69); the
+  strip and the panel (70, `PrismWeb.AquaPanelLive`; 71 in the hand,
+  where a list or the panel covers the strip's bar); Settings, over all of these
+  (72, `PrismWeb.Layouts`); the dock while something waits for the
+  person, over Settings too (73); the command palette (80); and
   the system layer's prompts, which the
   browser draws in its top layer above every z-index. Raising an app
   restyles its wrapper and never moves it. A window or tile raised above a
@@ -100,7 +99,16 @@ defmodule PrismWeb.CanvasLive do
 
   The dock (`#canvas-dock`) floats over the foot of the canvas and takes no
   room of the apps' area. It stands
-  while anything is open and holds nothing else: "Open tinctures", every
+  while anything is open or waits. After the open tinctures it tells what
+  waits for the person (`waiting`, `PrismWeb.ShellLive.Waiting`): the
+  fallen canvas's notice in a few words (`notice`, its press opening what
+  the system layer says of it), how many confirmations, questions and
+  requests wait, whose press dispatches `cyfr:bring-back` in the page,
+  which every system layer's hook on it hears, so each layer draws again
+  what it put away and still waits; a passkey that waits to be added, the
+  way to Devices; and the files offered, the way to Files. While any of
+  them stands the dock never hides, and it draws over Settings' window.
+  Before them, "Open tinctures", every
   tincture the person has open whoever opened it (`data-canvas-dock-app`,
   the active one marked, a minimised one dimmed, another person's named
   with its owner): the apps of the thread shown (a click raises one,
@@ -216,6 +224,9 @@ defmodule PrismWeb.CanvasLive do
        streamed: nil,
        tinctures: [],
        autohide: false,
+       waiting: %{answers: 0, offers: 0, passkeys: 0},
+       notice: nil,
+       athanor_route: nil,
        shared: [],
        browser: nil,
        playground: nil,
@@ -321,8 +332,10 @@ defmodule PrismWeb.CanvasLive do
     # The dock stands while it holds anything. Its edge is the strip the
     # pointer finds a hidden dock by, and the swipes of the hand, whose
     # threads it moves between with nothing open too.
+    waits = PrismWeb.ShellLive.Waiting.any?(assigns.waiting) or assigns.notice != nil
+
     dock =
-      assigns.dock_apps != [] or minimised_view?(assigns.browser) or
+      waits or assigns.dock_apps != [] or minimised_view?(assigns.browser) or
         minimised_view?(assigns.playground)
 
     # What fills the screen has the whole of it, whatever the person chose:
@@ -332,11 +345,14 @@ defmodule PrismWeb.CanvasLive do
         (assigns.posture == "hand" and
            Enum.any?([assigns.browser, assigns.playground], &standing_view?/1))
 
-    hides = assigns.autohide or filled
+    # While something waits the dock shows itself, whatever fills the
+    # screen and whatever the person chose.
+    hides = not waits and (assigns.autohide or filled)
 
     assigns =
       assign(assigns,
         dock: dock,
+        waits: waits,
         dock_hides: hides,
         dock_edge: (dock and hides) or (assigns.posture == "hand" and visible != nil)
       )
@@ -632,6 +648,7 @@ defmodule PrismWeb.CanvasLive do
         id="canvas-dock"
         aria-label="Open tinctures"
         data-canvas-autohide={@dock_hides && "true"}
+        data-canvas-waits={@waits && "true"}
         phx-mounted={JS.ignore_attributes(["data-canvas-raised"])}
         class="canvas-dock pointer-events-auto"
       >
@@ -680,10 +697,57 @@ defmodule PrismWeb.CanvasLive do
             </button>
           </div>
         </div>
+        <%!-- What waits for the person, after the open tinctures. The
+             count's press is one event every system layer's hook on the
+             page hears, so each draws again what it put away. --%>
+        <div :if={@waits} id="canvas-dock-waits" role="group" aria-label="Waiting for you">
+          <button
+            :if={@notice}
+            id="canvas-notice"
+            type="button"
+            popovertarget="system-layer-desktop-notice"
+            title="Your canvas: what happened, and what you can do"
+            class="canvas-dock-wait"
+          >
+            {notice_words(@notice)}
+          </button>
+          <button
+            :if={@waiting.answers > 0}
+            type="button"
+            id="answers-waiting"
+            phx-click={JS.dispatch("cyfr:bring-back") |> JS.push("count_answers")}
+            title="Waiting for your answer: open it again"
+            class="canvas-dock-wait"
+          >
+            {@waiting.answers} waiting
+          </button>
+          <.link
+            :if={@waiting.passkeys > 0}
+            navigate={PrismWeb.Focus.path(@athanor_route, "/settings/devices")}
+            id="passkeys-waiting"
+            title="A browser asks to add a passkey to your account"
+            class="canvas-dock-wait"
+          >
+            Passkey waiting
+          </.link>
+          <.link
+            :if={@waiting.offers > 0}
+            navigate={PrismWeb.Focus.path(@athanor_route, "/files")}
+            id="file-offers"
+            title="Files offered to you"
+            class="canvas-dock-wait"
+          >
+            {@waiting.offers} {if @waiting.offers == 1, do: "offer", else: "offers"}
+          </.link>
+        </div>
       </nav>
     </div>
     """
   end
+
+  defp notice_words(:not_ready), do: "Canvas did not start"
+  defp notice_words(:not_validated), do: "New canvas not used"
+  defp notice_words(:gone), do: "Canvas stopped"
 
   attr :frame, :map, required: true
   attr :card, :map, default: nil

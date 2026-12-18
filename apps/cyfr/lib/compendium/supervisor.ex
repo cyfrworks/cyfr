@@ -3,8 +3,9 @@
 
 defmodule Compendium.Supervisor do
   @moduledoc """
-  The entry domain's processes: the builds' and the athanor fills'
-  task supervisors and the projection reconciler.
+  The entry domain's processes: the registry of the builds in flight, the
+  builds' and the athanor fills' task supervisors and the projection
+  reconciler.
   `one_for_one`, because none of them holds a reference into another: each
   restarts alone.
   """
@@ -23,6 +24,11 @@ defmodule Compendium.Supervisor do
         # after it. After the catalog, the bus and the bookkeeping they write
         # through, so a shutdown ends the builds before them; a build it ends
         # publishes nothing. 30 s: the longest build step it lets finish.
+        # The builds in flight, each named by the process that runs it
+        # (`Compendium.Builds.in_flight/1`): a build's process ending, however
+        # it ends, takes its name away. Before the builds, so it stands
+        # while any of them runs.
+        {Registry, keys: :duplicate, name: Compendium.Builds.InFlight},
         Supervisor.child_spec({Task.Supervisor, name: Compendium.Builds.TaskSupervisor},
           shutdown: 30_000
         ),

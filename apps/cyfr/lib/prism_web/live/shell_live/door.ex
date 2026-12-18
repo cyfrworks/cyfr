@@ -10,7 +10,9 @@ defmodule PrismWeb.ShellLive.Door do
   the browser's: any button whose `popovertarget` names it opens it, and
   the palette's "Tinctures" asks the same of its hook (`show_door`,
   `assets/js/hooks/door.js`). A press away, Escape, Close or an item's
-  press closes it. A canvas is no item: the shell opens a canvas for a
+  press closes it. While anything is shared with the person its root says
+  so (`data-door-shared`), which is what shows the strip's button to a
+  person with no athanor of their own. A canvas is no item: the shell opens a canvas for a
   thread.
 
   An item of the person's own pushes `door_open` and one shared with them
@@ -87,7 +89,14 @@ defmodule PrismWeb.ShellLive.Door do
       |> assign(:none, assigns.tinctures == [] and assigns.shared == [])
 
     ~H"""
-    <div id="shell-door" popover phx-hook="Door" aria-label="Tinctures" class="door">
+    <div
+      id="shell-door"
+      popover
+      phx-hook="Door"
+      aria-label="Tinctures"
+      data-door-shared={@shared != []}
+      class="door"
+    >
       <header>
         <form id="shell-door-search" phx-change="door_search" phx-submit="door_search">
           <input

@@ -134,7 +134,7 @@ defmodule Cyfr.Bus do
       consumers: [
         "PrismWeb.ExecutionsLive",
         "PrismWeb.SchedulesLive",
-        "PrismWeb.TopbarLive",
+        "PrismWeb.SettingsLive.SystemLive",
         "stream:runs.changes"
       ],
       reason: "an execution's lifecycle, for the athanor's own dashboards and canvases"
@@ -148,8 +148,7 @@ defmodule Cyfr.Bus do
       producers: ["Cyfr.TelemetryBridge"],
       consumers: [
         "PrismWeb.ActivitiesLive",
-        "PrismWeb.SettingsLive.SystemLive",
-        "PrismWeb.TopbarLive"
+        "PrismWeb.SettingsLive.SystemLive"
       ],
       reason: "an /mcp request of the athanor was answered, so its call log grew"
     },
@@ -184,8 +183,8 @@ defmodule Cyfr.Bus do
       match: {:exact, "bus:builds"},
       template: "tenant:<athanor_id>:bus:builds",
       producers: ["Cyfr.TelemetryBridge"],
-      consumers: ["PrismWeb.TopbarLive"],
-      reason: "every build of the athanor, for the in-flight indicator"
+      consumers: ["PrismWeb.BuildsLive"],
+      reason: "every build of the athanor, for the Builds page's line of those in flight"
     },
     %{
       key: :schedule_runs,
@@ -196,7 +195,7 @@ defmodule Cyfr.Bus do
       producers: ["Cyfr.TelemetryBridge"],
       consumers: [
         "PrismWeb.ActivitiesLive",
-        "PrismWeb.TopbarLive",
+        "PrismWeb.SettingsLive.SystemLive",
         "stream:schedule_runs.changes"
       ],
       reason: "a schedule of the athanor fired or failed, for its dashboards and canvases"
@@ -208,7 +207,7 @@ defmodule Cyfr.Bus do
       match: {:exact, "bus:feed_runs"},
       template: "tenant:<athanor_id>:bus:feed_runs",
       producers: ["Cyfr.TelemetryBridge"],
-      consumers: ["PrismWeb.ActivitiesLive", "PrismWeb.TopbarLive"],
+      consumers: ["PrismWeb.ActivitiesLive", "PrismWeb.SettingsLive.SystemLive"],
       reason: "a feed of the athanor fired or failed, apart from its schedules' firings"
     },
     %{
@@ -220,7 +219,7 @@ defmodule Cyfr.Bus do
       producers: ["Cyfr.TelemetryBridge", "Compendium.ProjectionReconciler"],
       consumers: [
         "PrismWeb.ActivitiesLive",
-        "PrismWeb.TopbarLive",
+        "PrismWeb.SettingsLive.SystemLive",
         "Prism.TinctureRegistry",
         "PrismWeb.ShellLive"
       ],
@@ -733,7 +732,7 @@ defmodule Cyfr.Bus do
       match: {:exact, "platform:notify"},
       template: "platform:notify",
       producers: ["Cyfr.TelemetryBridge"],
-      consumers: ["PrismWeb.SettingsLive.PeopleLive", "PrismWeb.TopbarLive"],
+      consumers: ["PrismWeb.SettingsLive.PeopleLive"],
       reason: "the audience is the operator, outside any athanor"
     },
     %{
@@ -851,7 +850,7 @@ defmodule Cyfr.Bus do
       match: {:prefix, "arca:file_offers:"},
       template: "arca:file_offers:<user_id>",
       producers: ["Cyfr.TelemetryBridge"],
-      consumers: ["PrismWeb.FilesLive", "PrismWeb.TopbarLive"],
+      consumers: ["PrismWeb.FilesLive", "PrismWeb.ShellLive.Waiting"],
       reason:
         "an offer crosses athanors and is addressed to a person, not an athanor: each " <>
           "person it concerns hears its transitions on their own topic, and a page reads " <>
