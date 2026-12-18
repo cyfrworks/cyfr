@@ -48,10 +48,16 @@ defmodule PrismWeb.DeviceUnlockController do
   @spec lock_url() :: String.t()
   def lock_url, do: @shell_origin <> "/lock"
 
-  @doc "Where a box's screen confirms the pending change `ref`: its shell's page."
-  @spec confirm_url(String.t()) :: String.t()
-  def confirm_url(ref) when is_binary(ref),
-    do: @shell_origin <> "/confirm?" <> URI.encode_query(%{"ref" => ref})
+  @doc """
+  Where a box's screen or the CYFR app confirms the pending change `ref`:
+  its shell's page. With `one_step: true`, the page asks to be its proof's
+  system prompt alone; the shell reads from the CYFR's record whether it is.
+  """
+  @spec confirm_url(String.t(), keyword()) :: String.t()
+  def confirm_url(ref, opts \\ []) when is_binary(ref) do
+    query = if opts[:one_step] == true, do: [{"ref", ref}, {"one", "1"}], else: [{"ref", ref}]
+    @shell_origin <> "/confirm?" <> URI.encode_query(query)
+  end
 
   @doc "Where a box's screen approves the waiting passkey `ref`: its shell's page."
   @spec passkey_url(String.t()) :: String.t()

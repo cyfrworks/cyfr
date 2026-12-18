@@ -359,6 +359,16 @@ defmodule Compendium do
   defdelegate desktop_request(ctx, operation, args), to: Compendium.Desktop, as: :request
 
   @doc """
+  The builds of the context's athanor that run now
+  (`Compendium.Builds.in_flight/1`): what the Builds page names as it
+  opens and as each build starts and stops.
+  """
+  @spec builds_in_flight(Sanctum.Context.t()) :: [
+          %{build_id: String.t(), reference: String.t() | nil}
+        ]
+  defdelegate builds_in_flight(ctx), to: Compendium.Builds, as: :in_flight
+
+  @doc """
   The builds service's report of who used what after `after_rev`, for
   CYFR's record of it (`Compendium.Builds.Client.pool/1`).
   """

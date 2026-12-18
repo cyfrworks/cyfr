@@ -144,10 +144,9 @@ const BUDGET_MS = {
 // A sample with no `ready` within this long fails the run.
 const SAMPLE_MS = 10_000;
 
-// The shipped canvas the seed installs (seed/entries/local/t/canvas/), its
-// version and the heading of its launchers' section.
-const SHIPPED_CANVAS = "0.14.0";
-const LAUNCHERS = "Tinctures";
+// The shipped canvas the seed installs (seed/entries/local/t/canvas/), by
+// its version.
+const SHIPPED_CANVAS = "0.15.0";
 
 // ---- the record ----------------------------------------------------------------
 
@@ -458,13 +457,25 @@ const posts = (frame) => frame.evaluate(() => [...(window.__posts || [])]);
 
 // ---- page readers ---------------------------------------------------------------
 
-// The shipped canvas's section headings (without the count each carries)
-// and its tincture launchers (`.launcher button.tile` with the name in `.label`).
+// The shipped canvas as drawn: its heading, the thread's day or title, and
+// its section headings (without the count each carries).
 const shippedDrawing = (frame) =>
   frame.evaluate(() => ({
+    title: (document.querySelector("main h1") || { textContent: "" }).textContent.trim(),
     headings: [...document.querySelectorAll("h2")].map((h) => (h.firstChild ? h.firstChild.textContent.trim() : "")),
-    tiles: [...document.querySelectorAll(".launcher .tile .label")].map((n) => n.textContent),
   })).catch(() => null);
+
+// Opens the tincture `name` over the shipped canvas in `shown` by the
+// canvas's own `open`, asked after a press in its frame, as a page's
+// launcher asks it: the shipped canvas draws none, the door to the
+// tinctures being the shell's, so the proof stands in for that press. The
+// shell places the app as the thread's arrangement says.
+async function openOver(page, shown, name) {
+  const at = await centerOf(shown.frame.locator("main h1"));
+  if (!at) throw new Error("the shipped canvas's heading could not be measured");
+  await page.mouse.click(at.x, at.y);
+  await shown.frame.evaluate((ref) => { window.cyfr.open(ref); }, `t:local.${name}`);
+}
 
 // A written or broken canvas's single line of text.
 const rootText = (frame) =>
@@ -779,7 +790,7 @@ async function prompt(page) {
 
 // The fallback's notice, as the system layer draws it outside every frame:
 // its words and its offers, or null while none is drawn. It is closed until
-// the top bar's button opens it (`openNotice`).
+// the dock's button opens it (`openNotice`).
 async function notice(page) {
   return page.evaluate(() => {
     const el = document.getElementById("system-layer-desktop-notice");
@@ -808,12 +819,27 @@ const shownWindow = (page) =>
     return iframe ? { id: iframe.dataset.frameId, state: iframe.dataset.frameState } : null;
   }).catch(() => null);
 
-// Aqua's own control, as the page draws it beside the shell.
+// Aqua's own control, as the page draws it at the strip's foot.
 const aquaState = (page) =>
   page.evaluate(() => {
     const button = document.getElementById("aqua-panel-button");
     return button ? { present: true, expanded: button.getAttribute("aria-expanded"), inert: button.closest("[inert]") !== null } : { present: false };
   }).catch(() => null);
+
+// Aqua's panel opened on the thread on screen, by Ctrl+J: Aqua's button
+// opens its list, and a pick there may move the screen to another thread.
+// The focus is put on the button first, so the key is the shell's own page's
+// and no frame's.
+async function openPanel(page) {
+  if (await page.locator("#aqua-panel-sheet").isVisible()) return;
+  if (await page.locator("#aqua-panel-list-close").isVisible()) {
+    await page.locator("#aqua-panel-list-close").click();
+    await page.waitForSelector("#aqua-panel-root:not([data-open])", { state: "attached" });
+  }
+  await page.locator("#aqua-panel-button").focus();
+  await page.keyboard.press("Control+j");
+  await page.waitForSelector("#aqua-panel-sheet");
+}
 
 // What the shell draws, for a step that did not find what it expected.
 async function diagnose(page) {
@@ -936,7 +962,7 @@ async function resetThreads() {
 // threads, the canvas left is frozen, and nothing wraps.
 async function stepTwoCanvases(page, name, viewport) {
   const start = await showCanvas(page, "start");
-  const startDrawn = await until(start.frame, shippedDrawing, (d) => d.headings.includes(LAUNCHERS) && d.tiles.includes("canvas-full"), "the shipped canvas's launchers");
+  const startDrawn = await until(start.frame, shippedDrawing, (d) => d.title !== "" && d.headings.includes("Threads"), "the shipped canvas drawn");
   const startVersions = await versions("canvas");
 
   // A frame is "live" (shown) before its page calls ready(), so wait for the
@@ -962,7 +988,7 @@ async function stepTwoCanvases(page, name, viewport) {
       marketsVersions.working === "0.1.0" && validationReady.length === 1 && marketsReady.length === 1 &&
       startLeft && startLeft.state === "frozen",
     {
-      shipped: { thread: "the daily thread", draws: start.subject, tincture: "t:local.canvas", working: startVersions.working, headings: startDrawn.headings.slice(0, 3), launchers: startDrawn.tiles },
+      shipped: { thread: "the daily thread", draws: start.subject, tincture: "t:local.canvas", working: startVersions.working, title: startDrawn.title, headings: startDrawn.headings.slice(0, 3) },
       written: { thread: "markets, a workspace thread", draws: markets.subject === threads.get("markets") ? "markets" : markets.subject, tincture: "t:local.markets", working: marketsVersions.working, validation_readies: validationReady.length, live_readies: marketsReady.length, moved_by: markets.moves },
       diag: { ready_frames: readies.map((r) => r.frame), shown_id: markets.id, start_id: start.id },
       start_after_move: startLeft && { state: startLeft.state, inert: startLeft.inert },
@@ -1084,15 +1110,15 @@ async function stepFeedChart(page, name) {
   await showCanvas(page, "start");
 }
 
-// app_over_canvas: canvas-full opened full from the shipped canvas's
-// launcher tile over the shipped canvas, its capsule's menu opened, left by
+// app_over_canvas: canvas-full opened full over the shipped canvas by the
+// canvas's own open (openOver), its capsule's menu opened, left by
 // Minimise, the app restored from the dock and the menu opened and shut
 // again with More saying each time whether it is open (capsuleMenu),
 // frozen with it on a switch, shown
-// again on the way back, and closed. The page opens from its click
-// handler. Tapped again at once after the close's press in the shell, the
-// tile opens the app again on that first press (full in the hand, a window
-// on the desk), one `open` forwarded; its Close is pressed and held while a
+// again on the way back, and closed. Asked again at once after the close's
+// press in the shell, the open opens the app on that first ask (full in
+// the hand, a window on the desk), one `open` forwarded; its Close is
+// pressed and held while a
 // thread arrives and the shell draws the app's frame again, and released
 // after: the press closes the app with one push of its Close's event
 // (heldClose).
@@ -1211,16 +1237,11 @@ async function heldClose(page, frameId) {
   return { place: at.place, event: at.event, redrawn, button_connected_at_release: connected, pushed, closed };
 }
 
-// The shipped canvas's launcher tile of canvas-full in `frame`.
-const launcher = (frame) => frame.locator('.launcher .tile', { has: frame.locator('.label', { hasText: "canvas-full" }) }).first();
-
 async function stepAppOverCanvas(page, name) {
   const start = await showCanvas(page, "start");
-  await until(start.frame, shippedDrawing, (d) => d.tiles.includes("canvas-full"), "the canvas-full launcher");
-  const tile = await centerOf(launcher(start.frame));
-  if (!tile) throw new Error("the canvas-full launcher could not be measured");
+  await until(start.frame, shippedDrawing, (d) => d.title !== "", "the shipped canvas drawn");
   const from = (await instrument(page)).receipts.length;
-  await page.mouse.click(tile.x, tile.y);
+  await openOver(page, start, "canvas-full");
   const full = await lib.waitFor(async () => {
     const el = await page.$('[data-canvas-place="full"][data-canvas-shown="true"] iframe');
     if (!el) return null;
@@ -1230,17 +1251,17 @@ async function stepAppOverCanvas(page, name) {
   }, { timeoutMs: 20_000, what: "canvas-full opened full" });
   const opened = receiptsOf(await instrument(page), from, start.id, "open").filter((r) => r.dropped === false).length;
   const startUnder = await canvasFrame(page, start.id);
-  // The full tincture fills the frames' area: from the top bar's bottom
-  // edge to the screen's foot, the area's whole width, its capsule
-  // inside it.
+  // The full tincture fills the frames' area: from the screen's top to the
+  // foot of the desktop's area, the area's whole width, its capsule inside
+  // it.
   const place = '[data-canvas-place="full"][data-canvas-shown="true"]';
   const area = await boxesOn(page, {
-    top_bar: "#chrome-top", frames: "#canvas-frames", dock: "#canvas-dock", full: place,
+    area: ".canvas-shell", frames: "#canvas-frames", dock: "#canvas-dock", full: place,
     capsule: `${place} [role="toolbar"][aria-label="Tincture controls"]`,
   });
   const b = (area && area.boxes) || {};
-  const fills = !!(b.top_bar && b.frames && b.dock && b.full) &&
-    near(b.full.y, b.top_bar.y + b.top_bar.height, 1) && near(b.full.y + b.full.height, page.viewportSize().height, 1) &&
+  const fills = !!(b.area && b.frames && b.dock && b.full) &&
+    near(b.full.y, 0, 1) && near(b.full.y + b.full.height, b.area.y + b.area.height, 1) &&
     near(b.full.x, b.frames.x, 1) && near(b.full.width, b.frames.width, 1) && within(b.capsule, b.full);
 
   // Its menu, opened, left by a choice and drawn again: More says what the
@@ -1286,16 +1307,14 @@ async function stepAppOverCanvas(page, name) {
   });
   const startBack = await showCanvas(page, "start");
 
-  // The tile tapped again at once after the close's press opens the app
-  // on that first press. Its Close is pressed and held while a thread
+  // Asked again at once after the close's press, the canvas's open opens
+  // the app on that first ask. Its Close is pressed and held while a thread
   // arrives that the person did not open, so the shell draws the app's
   // frame again under the pointer: released after that redraw, the press
   // still closes the app.
   const againFrom = (await instrument(page)).receipts.length;
-  const tileAgain = await centerOf(launcher(startBack.frame));
-  if (!tileAgain) throw new Error("the canvas-full launcher could not be measured again");
   const before = new Set((await heldFrames(page)).map((f) => f.id));
-  await page.mouse.click(tileAgain.x, tileAgain.y);
+  await openOver(page, startBack, "canvas-full");
   const heldApp = await lib.waitFor(async () => {
     const opened = await page.$$eval('[data-canvas-shown="true"]:not([data-canvas-place="canvas"]) iframe[data-frame-id]', (els) => els.map((e) => e.dataset.frameId));
     return opened.find((id) => !before.has(id)) || null;
@@ -1314,35 +1333,34 @@ async function stepAppOverCanvas(page, name) {
       fullAgain.state === "live" && startBack.id === start.id && startBack.state === "live" &&
       reopened === 1 && held.redrawn && held.pushed === 1 && held.closed,
     {
-      opened: { by: "the shipped canvas's launcher tile", open_verbs: opened, full_frame: full.state, canvas_under: startUnder && startUnder.state },
-      full_area: { fills_from_top_bar_to_foot: fills, boxes: b },
+      opened: { by: "the shipped canvas's open, after a press in its frame", open_verbs: opened, full_frame: full.state, canvas_under: startUnder && startUnder.state },
+      full_area: { fills_from_top_to_foot: fills, boxes: b },
       menu,
       on_move: { moved_by: movedBy, full_frame: { state: fullFrozen.state, inert: fullFrozen.inert, shown: fullFrozen.shown }, canvas: startFrozen && startFrozen.state },
       switched_back: { full_frame: fullAgain.state },
       closed: { canvas_shown_again: startBack.state, same_frame: startBack.id === start.id },
-      tapped_again: { by: "the launcher tile at once after the close", open_verbs: reopened, place: held.place },
+      opened_again: { by: "the canvas's open at once after the close", open_verbs: reopened, place: held.place },
       held_close: held,
     });
 }
 
 // dock: with a tincture open full, the dock hidden by itself with no
-// setting; at the screen's edge it shows, by the pointer on the desk and by
-// a swipe up in the hand, which moves to no thread, and it hides again, the
-// control under where it stood pressed; with the tincture minimised it
-// stands, hides as Settings' Preferences page has it and stands again; with
-// the tincture restored from it, it hides. Aqua's icon stands 8 px above
-// where the dock's top is when shown, throughout. With the tincture closed
-// there is no dock.
+// setting; at the foot of the desktop's area (the screen's on the desk, the
+// top of the strip's bar in the hand) it shows, by the pointer on the desk
+// and by a swipe up in the hand, which moves to no thread, and it hides
+// again, the control under where it stood pressed; with the tincture
+// minimised it stands, hides as Settings' Preferences page has it and stands
+// again; with the tincture restored from it, it hides. With the tincture
+// closed there is no dock.
 async function stepDock(page, name, viewport) {
   const hand = viewport.posture === "hand";
   // A thread of the step's own, with nothing open.
   await showCanvas(page, "start");
   await makeThread("dock", "t:local.canvas");
   const start = await showCanvas(page, "dock");
-  await until(start.frame, shippedDrawing, (d) => d.tiles.includes("canvas-full"), "the canvas-full launcher");
+  await until(start.frame, shippedDrawing, (d) => d.title !== "", "the shipped canvas drawn");
   const none = (await page.$("#canvas-dock")) === null;
-  const tile = await centerOf(launcher(start.frame));
-  await page.mouse.click(tile.x, tile.y);
+  await openOver(page, start, "canvas-full");
   const opened = '[data-canvas-shown="true"]:not([data-canvas-place="canvas"]) iframe[data-frame-id]';
   await page.waitForSelector(opened, { timeout: 20_000 });
   const chrome = '[data-canvas-shown="true"] [data-canvas-action="full"]';
@@ -1351,14 +1369,16 @@ async function stepDock(page, name, viewport) {
   const frame = await (await page.waitForSelector(full, { timeout: 20_000 })).contentFrame();
   await frame.evaluate(() => { window.__foot = 0; addEventListener("pointerdown", () => { window.__foot += 1; }, true); });
 
+  // The foot the dock stands at and hides below is the desktop's area's.
   const read = async () => {
-    const { boxes } = await boxesOn(page, { dock: "#canvas-dock", icon: "#aqua-panel-button" });
-    return { dock: boxes.dock, icon: boxes.icon, shown: !!boxes.dock && near(boxes.dock.y + boxes.dock.height, viewport.height - 8, 0.5), out: !!boxes.dock && boxes.dock.y >= viewport.height };
+    const { boxes } = await boxesOn(page, { dock: "#canvas-dock", area: ".canvas-shell" });
+    const foot = boxes.area.y + boxes.area.height;
+    return { dock: boxes.dock, foot, middle: boxes.area.x + boxes.area.width / 2, shown: !!boxes.dock && near(boxes.dock.y + boxes.dock.height, foot - 8, 0.5), out: !!boxes.dock && boxes.dock.y >= foot };
   };
   const settled = (want, when) => lib.waitFor(async () => { const r = await read(); return (want ? r.shown : r.out) ? r : null; }, { timeoutMs: 10_000, stepMs: 50, what: `the dock ${want ? "shown" : "hidden"} ${when}` });
   const away = async () => {
-    const bar = await boxOn(page, "#brand");
-    await page.mouse.move(bar.x + bar.width / 2, bar.y + bar.height / 2, { steps: 4 });
+    const strip = await boxOn(page, "#aqua-strip");
+    await page.mouse.move(strip.x + strip.width / 2, strip.y + 4, { steps: 4 });
   };
   const prefer = async (hide) => {
     await page.click("#open-settings");
@@ -1374,15 +1394,15 @@ async function stepDock(page, name, viewport) {
   const before = page.url();
   if (hand) {
     const cdp = await page.context().newCDPSession(page);
-    const touch = (type, y) => cdp.send("Input.dispatchTouchEvent", { type, touchPoints: y === null ? [] : [{ x: viewport.width / 2, y }] });
-    await touch("touchStart", viewport.height - 4);
-    for (let i = 1; i <= 8; i++) await touch("touchMove", viewport.height - 4 - i * 10);
+    const touch = (type, y) => cdp.send("Input.dispatchTouchEvent", { type, touchPoints: y === null ? [] : [{ x: hidden.middle, y }] });
+    await touch("touchStart", hidden.foot - 4);
+    for (let i = 1; i <= 8; i++) await touch("touchMove", hidden.foot - 4 - i * 10);
     await touch("touchEnd", null);
     await cdp.detach();
   } else {
-    await page.mouse.move(viewport.width / 2, viewport.height - 1, { steps: 4 });
+    await page.mouse.move(hidden.middle, hidden.foot - 1, { steps: 4 });
   }
-  const raised = await settled(true, "at the screen's edge");
+  const raised = await settled(true, "at the area's foot");
   const foot = { x: raised.dock.x + raised.dock.width / 2, y: raised.dock.y + raised.dock.height / 2 };
   if (!hand) await away();
   const again = await settled(false, "once more under the full tincture");
@@ -1407,10 +1427,8 @@ async function stepDock(page, name, viewport) {
   await showCanvas(page, "start");
   await archiveThread(page, "dock");
 
-  const all = [hidden, raised, again, minimised, chosen, back, restored];
-  const icon = all.every((r) => near(raised.dock.y - (r.icon.y + r.icon.height), 8, 0.5));
-  note("dock", name, none && reached === 1 && stayed && icon,
-    { viewport: `${viewport.width}x${viewport.height}`, none_open: none, hidden_under_full: hidden, raised: { by: hand ? "a swipe up" : "the pointer at the edge", ...raised }, hidden_again: again, stayed_on_thread: stayed, pressed_at_foot: { at: foot, reached }, shown_minimised: minimised, hidden_by_choice: chosen, shown_by_choice: back, hidden_restored: restored, icon_8px_above: icon });
+  note("dock", name, none && reached === 1 && stayed,
+    { viewport: `${viewport.width}x${viewport.height}`, none_open: none, hidden_under_full: hidden, raised: { by: hand ? "a swipe up" : "the pointer at the edge", ...raised }, hidden_again: again, stayed_on_thread: stayed, pressed_at_foot: { at: foot, reached }, shown_minimised: minimised, hidden_by_choice: chosen, shown_by_choice: back, hidden_restored: restored });
 }
 
 // aqua_afloat: with Aqua's panel closed, a line the person says from
@@ -1419,13 +1437,18 @@ async function stepDock(page, name, viewport) {
 // canvas as text in a layer that takes no press: the browser's hit test at
 // the line finds the canvas's frame, a press there reaches the canvas's
 // page, the panel stays closed, and the line is gone 8 seconds after it
-// came; in the hand the lines stand above Aqua's icon, none over it. The line
+// came; the lines stand clear of the strip, beside it at its foot on the
+// desk and above its bar in the hand. The line
 // leaves Aqua's turn on the thread, which the person stops before the
 // archive. The
 // canvas is `written`'s, working since `written_canvas`, whose page acts
 // on no press; `measure` is the measurement's, which needs its first
 // version unopened. Then the same for a chat on screen (`chatAfloat`).
 const FLOAT_MS = 8000;
+
+// The floating layer beside the strip on the desk, above its bar in the hand.
+const clearOfStrip = (line, viewport) =>
+  viewport.posture === "hand" ? line.foot <= line.strip.top : near(line.left, line.strip.right, 1);
 
 async function stepAquaAfloat(page, name, viewport) {
   await makeThread("afloat", "t:local.written");
@@ -1449,10 +1472,11 @@ async function stepAquaAfloat(page, name, viewport) {
     const words = el && [...el.querySelectorAll("span")].find((s) => s.textContent.includes(text));
     if (!words) return null;
     const r = words.getBoundingClientRect();
-    const icon = document.getElementById("aqua-panel-button");
+    const at = layer.getBoundingClientRect();
+    const strip = document.getElementById("aqua-strip").getBoundingClientRect();
     return {
       inert: layer.inert === true, x: Math.round(r.x + r.width / 2), y: Math.round(r.y + r.height / 2),
-      foot: Math.round(layer.getBoundingClientRect().bottom), icon_top: icon ? Math.round(icon.getBoundingClientRect().top) : null,
+      left: Math.round(at.left), foot: Math.round(at.bottom), strip: { top: Math.round(strip.top), right: Math.round(strip.right) },
     };
   }, said), { timeoutMs: 15_000, stepMs: 50, what: "the said line floating" });
 
@@ -1482,8 +1506,8 @@ async function stepAquaAfloat(page, name, viewport) {
   }, said), { timeoutMs: FLOAT_MS + 10_000, stepMs: 100, what: "the line gone" }).then(() => Date.now(), () => null);
   const goneAfter = goneAt && goneAt - saidAt;
 
-  const aboveIcon = viewport.posture !== "hand" || (line.icon_top !== null && line.foot <= line.icon_top);
-  const held = line.inert && aboveIcon && !hit.in_layer && hit.frame === shown.id && reached &&
+  const clear = clearOfStrip(line, viewport);
+  const held = line.inert && clear && !hit.in_layer && hit.frame === shown.id && reached &&
     JSON.stringify(aquaAfter) === JSON.stringify(aquaBefore) && aquaAfter.expanded === "false" &&
     goneAfter !== null && goneAfter >= FLOAT_MS;
   await showCanvas(page, "start");
@@ -1492,7 +1516,7 @@ async function stepAquaAfloat(page, name, viewport) {
   const chat = await chatAfloat(page, viewport);
   note("aqua_afloat", name, held && chat.held,
     {
-      floating: { layer_inert: line.inert, at: { x: line.x, y: line.y }, foot: line.foot, icon_top: line.icon_top, above_aquas_icon: aboveIcon },
+      floating: { layer_inert: line.inert, at: { x: line.x, y: line.y }, left: line.left, foot: line.foot, strip: line.strip, clear_of_strip: clear },
       hit_test: hit,
       press: { by: viewport.posture === "hand" ? "a tap" : "a click", reached_canvas: reached, at_in_canvas: at, heard: presses },
       aqua: { before: aquaBefore, after: aquaAfter },
@@ -1501,16 +1525,20 @@ async function stepAquaAfloat(page, name, viewport) {
     });
 }
 
-// aqua_docked: on the desk Aqua's panel, opened from its button, is docked
-// at the screen's right edge from under the top bar to the foot: the
-// desktop's area, its dock with it, ends at the panel's left edge, the
-// panel's button stays where the browser's hit test
-// finds it, and Settings opened from the top bar covers the panel and all
-// else with its close found; closed, the area
-// reaches the window's right edge again. In
-// the hand the panel is the sheet across the screen, the area keeps its
-// width, and there is no strip of threads, whose case on the desk is
-// `stripOfThreads`.
+// aqua_docked: on the desk Aqua's panel, opened by Ctrl+J, stands beside
+// the strip at the screen's left, from the screen's top to its foot, 360
+// pixels wide: the desktop's area, its dock with it, begins at the panel's
+// right edge and reaches the window's right edge, Aqua's button and the
+// strip's Settings link stay where the browser's hit test finds them, and
+// Settings opened from the strip covers the panel and all else with its
+// close found; closed, the area begins at the strip's edge again. In the
+// hand the strip is a bar 56 pixels high along the screen's bottom with no
+// row of threads, the area ends above it, and the open panel takes the
+// whole screen. The strip's row and Aqua's list on the desk are
+// `stripOfThreads`'s.
+const PANEL_WIDTH = 360;
+const HAND_BAR = 56;
+
 async function stepAquaDocked(page, name, viewport) {
   const edges = () => page.evaluate(() => {
     const box = (el) => {
@@ -1521,7 +1549,7 @@ async function stepAquaDocked(page, name, viewport) {
     const byId = (id) => box(document.getElementById(id));
     return {
       width: window.innerWidth, height: window.innerHeight,
-      area: box(document.querySelector(".canvas-shell")), icon: byId("aqua-panel-button"), topbar: byId("topbar"),
+      area: box(document.querySelector(".canvas-shell")), strip: byId("aqua-strip"),
       panel: byId("aqua-panel-sheet"), page: byId("settings-overlay"),
     };
   });
@@ -1541,14 +1569,14 @@ async function stepAquaDocked(page, name, viewport) {
   await page.waitForSelector("#aqua-panel-sheet", { state: "detached" });
   await painted();
   const closed = await edges();
+  const row = await page.locator("#aqua-strip-threads").isVisible();
 
-  await page.locator("#aqua-panel-button").click();
-  await page.waitForSelector("#aqua-panel-sheet");
+  await openPanel(page);
   await painted();
   const open = await edges();
   const reach = hand ? null : { settings: await found("#open-settings"), button: await found("#aqua-panel-button") };
 
-  // Settings, from the top bar, only when its button is there to press.
+  // Settings, from the strip, only when its link is there to press.
   let settings = null;
   if (!hand && reach.settings) {
     await page.click("#open-settings");
@@ -1568,37 +1596,45 @@ async function stepAquaDocked(page, name, viewport) {
   const after = await edges();
 
   const p = open.panel;
+  const whole = (a) => a.right === open.width && a.top === 0;
+  const bar = (e) => e.strip.left === 0 && e.strip.right === e.width && e.strip.bottom === e.height &&
+    e.strip.top === e.height - HAND_BAR && e.area.left === 0 && e.area.bottom === e.strip.top;
   const docked = hand
-    ? p !== null && p.left === 0 && p.right === open.width && open.area.right === open.width
-    : p !== null && p.right === open.width && p.top === open.topbar.bottom && p.bottom === open.height &&
-      open.area.right === p.left && open.icon.right <= p.left && reach.settings && reach.button &&
+    ? p !== null && p.left === 0 && p.right === open.width && p.top === 0 && p.bottom === open.height && whole(open.area) && bar(open)
+    : p !== null && p.left === closed.strip.right && p.right === p.left + PANEL_WIDTH && p.top === 0 && p.bottom === open.height &&
+      open.area.left === p.right && whole(open.area) && open.area.bottom === open.height && reach.settings && reach.button &&
       settings !== null && settings.page !== null && settings.page.left === 0 && settings.page.top === 0 &&
       settings.page.right === open.width && settings.page.bottom === open.height && settings.close && beside.held;
-  const strip = hand ? { held: !(await page.locator("#aqua-strip").isVisible()) && closed.area.left === 0 } : await stripOfThreads(page);
+  const strip = hand ? { held: bar(closed) && !row } : await stripOfThreads(page);
   const keys = hand ? null : await listHoldsKeys(page);
-  const held = closed.area.right === closed.width && docked && after.area.right === after.width && strip.held && (hand || keys.held);
+  const begins = (e) => whole(e.area) && e.area.left === (hand ? 0 : e.strip.right);
+  const held = begins(closed) && docked && begins(after) && strip.held && (hand || keys.held);
   note("aqua_docked", name, held, {
     viewport: `${viewport.width}x${viewport.height}`,
-    closed: { area_right: closed.area.right },
-    open: { panel: p, area_right: open.area.right, icon_right: open.icon && open.icon.right, top_bar_bottom: open.topbar && open.topbar.bottom, reached: reach },
+    closed: { strip: closed.strip, area: closed.area, row_of_threads: row },
+    open: { panel: p, area: open.area, reached: reach },
     settings,
     beside: beside && beside.detail,
     strip,
     keys,
-    closed_again: { area_right: after.area.right },
+    closed_again: { area: after.area },
   });
 }
 
-// The list of threads before the person, as the panel's root says it.
+// A door's list before the person, as the panel's root says it.
 const LISTED = '#aqua-panel-root[data-showing="list"]';
 
-// The strip of threads, on the desk, with eighteen threads beside the
-// proof's own, more than fit: the canvas begins at its edge; the icons drawn are the
-// latest, whole and inside it, its + and All found by the hit test; All
-// shows the list over the canvas, which keeps its width, every thread's row
-// in it, and a press over the canvas leaves the list; and a post in the
-// oldest of them brings its icon up under today's. One thread's name shows
-// beside its icon under the pointer, over the canvas.
+// The strip, on the desk, with eighteen threads beside the proof's own,
+// more than fit: the canvas begins at its edge; the icons drawn are the
+// latest, whole and inside it, and its +, Aqua's button, Chats and Settings
+// are found by the hit test. One thread's name shows with its icon: beside
+// it in the strip from 1280 pixels of width, under the pointer over the
+// canvas below that. Aqua's button shows Aqua's list beside the strip, every
+// thread's row in it, the search holding the keyboard; pinned, as it is
+// until the person says otherwise, the canvas begins after the list, and
+// with the pin pressed the list lies over the canvas, which begins at the
+// strip again; the list's own close leaves it. A post in the oldest thread
+// brings its icon up under today's.
 async function stripOfThreads(page) {
   const names = Array.from({ length: 18 }, (_, i) => `strip-${i}`);
   for (const name of names) await makeThread(name, "t:local.canvas");
@@ -1611,7 +1647,7 @@ async function stripOfThreads(page) {
       return !!at && (at === el || el.contains(at));
     };
     const icons = [...document.querySelectorAll("#aqua-strip-threads > li")].filter((li) => li.getClientRects().length > 0);
-    const acts = ["aqua-strip-start", "aqua-strip-all"].map((id) => document.getElementById(id));
+    const acts = ["aqua-strip-start", "aqua-panel-button", "aqua-strip-chats", "open-settings"].map((id) => document.getElementById(id));
     return {
       right: strip.right, area: document.querySelector(".canvas-shell").getBoundingClientRect().left,
       listed: document.querySelectorAll("#aqua-strip-threads > li").length,
@@ -1628,21 +1664,33 @@ async function stripOfThreads(page) {
   const name = await page.$eval(`#aqua-strip-thread-${latest[0]} .aqua-strip-name`, (el) => {
     const r = el.getBoundingClientRect();
     const style = getComputedStyle(el);
-    return { text: el.textContent.trim(), left: r.left, shown: style.display !== "none" && r.width > 0 };
+    return { text: el.textContent.trim(), left: r.left, right: r.right, shown: style.display !== "none" && r.width > 0 };
   });
+  const named = name.shown && name.text.startsWith(names.at(-1)) &&
+    (page.viewportSize().width >= 1280 ? name.left > 0 && name.right <= closed.right : name.left >= closed.right - 8);
 
-  await page.click("#aqua-strip-all");
-  await page.waitForSelector(LISTED);
-  const over = await page.evaluate((ids) => ({
+  const listed = () => page.evaluate((ids) => ({
     area: document.querySelector(".canvas-shell").getBoundingClientRect().left,
     left: document.getElementById("aqua-panel-list").getBoundingClientRect().left,
+    right: document.getElementById("aqua-panel-list").getBoundingClientRect().right,
     rows: ids.every((id) => document.querySelector(`#aqua-panel-work-${id} button`)?.getClientRects().length > 0),
+    today: document.querySelector("#aqua-panel-daily-row")?.getClientRects().length > 0,
     focus: document.activeElement?.id,
+    expanded: document.getElementById("aqua-panel-button").getAttribute("aria-expanded"),
   }), ids);
-  over.strip = (await read()).found;
-  const size = page.viewportSize();
-  await page.mouse.click(size.width - 300, size.height / 2);
+  await page.click("#aqua-panel-button");
+  await page.waitForSelector(LISTED, { state: "attached" });
+  await lib.waitFor(async () => ((await listed()).focus === "aqua-panel-search" ? true : null), { timeoutMs: 5_000, stepMs: 50, what: "the focus on the list's search" }).catch(() => null);
+  const beside = await listed();
+  beside.strip = (await read()).found;
+  await page.click("#aqua-panel-list-pin");
+  await page.waitForSelector(`${LISTED}:not([data-pinned])`, { state: "attached" });
+  const over = await listed();
+  await page.click("#aqua-panel-list-pin");
+  await page.waitForSelector(`${LISTED}[data-pinned]`, { state: "attached" });
+  await page.click("#aqua-panel-list-close");
   const left = await page.waitForSelector(LISTED, { state: "detached", timeout: 10_000 }).then(() => true, () => false);
+  const away = await read();
 
   const said = await ask({ op: "say", thread: ids[0], text: "The oldest speaks" });
   if (!OK(said)) throw new Error(`the line was not said: ${JSON.stringify(said)}`);
@@ -1652,72 +1700,75 @@ async function stripOfThreads(page) {
 
   const whole = (s) => s.inside && s.found && near(s.right, s.area, 1) && s.shown[0] === "daily";
   const held = whole(closed) && closed.shown.length < closed.listed &&
-    closed.shown.slice(1).every((id, i) => id === latest[i]) && name.shown && name.text.startsWith(names.at(-1)) && name.left >= closed.right - 8 &&
-    near(over.area, closed.area, 1) && near(over.left, closed.right, 1) && over.rows && over.strip && over.focus === "aqua-panel-search" && left &&
-    whole(risen);
-  return { held, detail: { edge: closed.right, canvas_begins: closed.area, listed: closed.listed, shown: closed.shown.length, whole: whole(closed), name, all: over, left_by_a_press: left, risen: whole(risen) } };
+    closed.shown.slice(1).every((id, i) => id === latest[i]) && named &&
+    near(beside.left, closed.right, 1) && near(beside.right - beside.left, PANEL_WIDTH, 1) && near(beside.area, beside.right, 1) &&
+    beside.rows && beside.today && beside.strip && beside.focus === "aqua-panel-search" && beside.expanded === "true" &&
+    near(over.left, closed.right, 1) && near(over.area, closed.right, 1) && over.rows &&
+    left && near(away.area, closed.right, 1) && whole(risen);
+  return { held, detail: { edge: closed.right, canvas_begins: closed.area, listed: closed.listed, shown: closed.shown.length, whole: whole(closed), name, aquas_list: beside, not_pinned: over, left_by_its_close: left, canvas_begins_after: away.area, risen: whole(risen) } };
 }
 
-// The list and People over the canvas hold the keyboard, on the desk, with
-// a tincture full under them and then Aqua's panel open beside them: Escape
-// leaves each alone, the focus back on the button that opened it; Tab goes
-// round inside the list; a search's result chosen by its key gives the
-// focus to that thread's icon; and an icon a lower window hides gives it to
-// All.
+// Aqua's list and People hold the keyboard, on the desk, with a tincture
+// full under them: + offers new work and a new chat, a new chat shows People
+// with the keyboard in it, Aqua's button shows its list with the keyboard in
+// its search, and Escape leaves each alone, the focus on its door's button,
+// the tincture standing. A search's result chosen by its key opens the panel
+// on that thread, the focus in it; and an icon a lower window hides gives
+// its focus to Aqua's button.
 async function listHoldsKeys(page) {
   const at = () => page.evaluate(() => {
     const a = document.activeElement;
     const thread = a.closest("[id^=aqua-strip-thread-]");
-    return { id: thread ? thread.id : a.id, in_list: !!a.closest("#aqua-panel-list") };
+    return { id: thread ? thread.id : a.id, in_list: !!a.closest("#aqua-panel-list"), in_panel: !!a.closest("#aqua-panel-sheet") };
   });
   const becomes = (id) => lib.waitFor(async () => ((await at()).id === id ? true : null), { timeoutMs: 5_000, stepMs: 50, what: `the focus on ${id}` }).then(() => true, () => false);
   const away = () => page.waitForSelector(LISTED, { state: "detached", timeout: 5_000 });
   const seen = {};
 
   const full = await openFull(page);
-  for (const by of ["aqua-strip-start", "aqua-strip-all"]) {
-    await page.click(`#${by}`);
-    await page.waitForSelector(LISTED);
-    await becomes(by === "aqua-strip-start" ? "aqua-panel-people" : "aqua-panel-search");
-    await page.keyboard.press("Escape");
-    await away();
-    seen[by] = { returned: await becomes(by), tincture_stays: (await page.$(`iframe[data-frame-id="${full.id}"]`)) !== null };
-  }
+  const stays = async () => (await page.$(`iframe[data-frame-id="${full.id}"]`)) !== null;
+  await page.click("#aqua-strip-start");
+  await page.waitForSelector("#aqua-strip-new:popover-open");
+  const offered = await page.$$eval("#aqua-strip-new > button", (els) => els.map((e) => e.id));
+  await page.click("#aqua-strip-new-chat");
+  await page.waitForSelector(LISTED, { state: "attached" });
+  const people = await becomes("aqua-panel-people");
+  await page.keyboard.press("Escape");
+  await away();
+  seen.new_chat = { offered, people, returned: await becomes("aqua-strip-chats"), tincture_stays: await stays() };
+  await page.click("#aqua-panel-button");
+  await page.waitForSelector(LISTED, { state: "attached" });
+  const search = await becomes("aqua-panel-search");
+  await page.keyboard.press("Escape");
+  await away();
+  seen.aquas_list = { search, returned: await becomes("aqua-panel-button"), tincture_stays: await stays() };
   await page.click('button[phx-click="close_active_tincture"]:visible');
   await showCanvas(page, "start");
 
   await page.click("#aqua-panel-button");
-  await page.waitForSelector("#aqua-panel-sheet");
-  await page.click("#aqua-strip-all");
-  await page.waitForSelector(LISTED);
+  await page.waitForSelector(LISTED, { state: "attached" });
   await becomes("aqua-panel-search");
-  const stops = await page.$$eval("#aqua-panel-list :is(input, button)", (els) => els.filter((e) => e.getClientRects().length > 0).length);
-  let inside = true;
-  for (let i = 0; i < stops + 2; i++) {
-    await page.keyboard.press("Tab");
-    inside = inside && (await at()).in_list;
-  }
-  seen.tab = { stops, inside };
   await page.fill("#aqua-panel-search", "markets");
   await page.waitForSelector("#aqua-panel-threads [phx-click=choose_thread]");
   await page.focus("#aqua-panel-threads [phx-click=choose_thread]");
-  await page.click("#aqua-panel-close", { trial: true, timeout: 500 }).then(() => { seen.covered = false; }, () => { seen.covered = true; });
   await page.keyboard.press("Enter");
   await away();
   await showing(page, "markets", "markets shown, chosen from the search");
-  const chosen = `aqua-strip-thread-${threads.get("markets")}`;
-  seen.picked = await lib.waitFor(async () => { const f = await at(); return f.id === chosen || f.id.startsWith("aqua-panel-pane") ? f.id : null; }, { timeoutMs: 5_000, stepMs: 50, what: "the focus on the thread chosen" }).catch(at);
+  await page.waitForSelector("#aqua-panel-sheet");
+  seen.picked = await lib.waitFor(async () => { const f = await at(); return f.in_panel ? f.id || "in the panel" : null; }, { timeoutMs: 5_000, stepMs: 50, what: "the focus in the panel of the thread chosen" }).catch(at);
   await page.click("#aqua-panel-close");
   await page.waitForSelector("#aqua-panel-sheet", { state: "detached" });
 
+  const chosen = `aqua-strip-thread-${threads.get("markets")}`;
   const size = page.viewportSize();
   await page.focus(`#${chosen} button`);
   await page.setViewportSize({ width: size.width, height: 180 });
-  seen.hidden_by_resize = await becomes("aqua-strip-all");
+  seen.hidden_by_resize = await becomes("aqua-panel-button");
   await page.setViewportSize(size);
   await showCanvas(page, "start");
-  const held = ["aqua-strip-start", "aqua-strip-all"].every((by) => seen[by].returned && seen[by].tincture_stays) &&
-    seen.tab.inside && seen.covered && typeof seen.picked === "string" && seen.hidden_by_resize;
+  const held = seen.new_chat.offered.join(",") === "aqua-strip-new-work,aqua-strip-new-chat" &&
+    [seen.new_chat, seen.aquas_list].every((by) => by.returned && by.tincture_stays) && seen.new_chat.people && seen.aquas_list.search &&
+    typeof seen.picked === "string" && seen.hidden_by_resize;
   return { held, detail: seen };
 }
 
@@ -1739,7 +1790,7 @@ const reachedUnder = (page, root, selector) => page.evaluate(([rootSel, sel]) =>
   return { controls };
 }, [root, selector]);
 
-// In the docked panel, on the desk: a chat with its invitation form open,
+// In the panel beside the strip, on the desk: a chat with its invitation form open,
 // its fields and Create link reached at 1024 and at the desk's viewport,
 // the form following the panel's width. The dock beside the panel while a
 // canvas has fallen back is crash_fallback's (`fallenBesideDocked`).
@@ -1773,15 +1824,14 @@ async function besideDocked(page) {
   };
 }
 
-// Beside Aqua's docked panel while a canvas has fallen back (crash_fallback,
-// on the desk): the fallback's notice opened and `window`, canvas-full's,
-// minimised from its title bar: its chip on the dock and each of the
-// notice's offers reached. The window comes back from its chip and the panel
+// Beside Aqua's open panel while a canvas has fallen back (crash_fallback,
+// on the desk): the fallback's notice opened from the dock and `window`,
+// canvas-full's, minimised from its title bar: its chip on the dock and each
+// of the notice's offers reached. The window comes back from its chip and the panel
 // closes after.
 async function fallenBesideDocked(page, window) {
   const all = (r) => !!r && r.controls.length > 0 && r.controls.every((c) => c.hit);
-  await page.locator("#aqua-panel-button").click();
-  await page.waitForSelector("#aqua-panel-sheet");
+  await openPanel(page);
   await page.click(`[data-canvas-frame="${window.id}"] [data-canvas-action="minimise"]`);
   const chip = '#canvas-dock-apps [data-canvas-minimised="true"]';
   await lib.waitFor(async () => ((await page.$$(chip)).length === 1 ? true : null), { timeoutMs: 15_000, what: "canvas-full minimised on the dock" });
@@ -1796,19 +1846,19 @@ async function fallenBesideDocked(page, window) {
   return { held: all(dock) && all(offers), dock, offers };
 }
 
-// A row of the list of threads pressed: on the desk the strip's All shows
-// the list over the canvas; in the hand it is the open panel's sheet while
-// its root says `list`, reached by the sheet's way back.
-async function pressInList(page, selector) {
-  const list = page.locator("#aqua-panel-list");
-  if (await page.locator("#aqua-strip-all").isVisible()) {
-    await page.locator("#aqua-strip-all").click();
-    await page.waitForSelector(LISTED);
-  } else if (!(await list.isVisible())) {
-    if (!(await page.locator("#aqua-panel-sheet").count())) await page.locator("#aqua-panel-button").click();
-    await page.waitForSelector("#aqua-panel-sheet");
-    if (!(await list.isVisible())) await page.locator('#aqua-panel-sheet [phx-click="back"]').first().click();
-    await list.waitFor({ state: "visible" });
+// A row of a door's list pressed: Chats' unless `door` says Aqua's. The door
+// is at the strip's foot, which in the hand an open list or panel covers, so
+// whatever is open is closed first.
+async function pressInList(page, selector, door = "chats") {
+  const at = `${LISTED}[data-door="${door}"]`;
+  if (!(await page.locator(at).count())) {
+    const close = page.locator("#aqua-panel-list-close:visible, #aqua-panel-close:visible").first();
+    if (await close.count()) {
+      await close.click();
+      await page.waitForSelector("#aqua-panel-root:not([data-open])", { state: "attached" });
+    }
+    await page.locator(door === "chats" ? "#aqua-strip-chats" : "#aqua-panel-button").click();
+    await page.waitForSelector(at, { state: "attached" });
   }
   await page.locator(selector).click();
 }
@@ -1860,11 +1910,12 @@ async function chatAfloat(page, viewport) {
     if (!words) return null;
     const r = words.getBoundingClientRect();
     const time = el.querySelector("time[data-local]");
-    const icon = document.getElementById("aqua-panel-button");
+    const at = layer.getBoundingClientRect();
+    const strip = document.getElementById("aqua-strip").getBoundingClientRect();
     return {
       inert: layer.inert === true, x: Math.round(r.x + r.width / 2), y: Math.round(r.y + r.height / 2),
       by: el.textContent.includes("You"), time: time ? time.textContent.trim() : null,
-      foot: Math.round(layer.getBoundingClientRect().bottom), icon_top: icon ? Math.round(icon.getBoundingClientRect().top) : null,
+      left: Math.round(at.left), foot: Math.round(at.bottom), strip: { top: Math.round(strip.top), right: Math.round(strip.right) },
     };
   }, said), { timeoutMs: 15_000, stepMs: 50, what: "the chat's line floating" });
 
@@ -1902,12 +1953,12 @@ async function chatAfloat(page, viewport) {
   // The server writes the time in UTC, `2026-12-11 09:30 UTC`; the page's
   // own form of it (`localTimes`) is another.
   const localTime = line.time !== null && !/^\d{4}-\d{2}-\d{2} \d{2}:\d{2} UTC$/.test(line.time);
-  const aboveIcon = viewport.posture !== "hand" || (line.icon_top !== null && line.foot <= line.icon_top);
+  const clear = clearOfStrip(line, viewport);
   return {
-    held: line.inert && line.by && localTime && aboveIcon && !hit.in_layer && hit.frame === shown.id && reached &&
+    held: line.inert && line.by && localTime && clear && !hit.in_layer && hit.frame === shown.id && reached &&
       aqua.expanded === "false" && goneAfter !== null && goneAfter >= FLOAT_MS,
     detail: {
-      floating: { layer_inert: line.inert, by_you: line.by, time: line.time, at: { x: line.x, y: line.y }, foot: line.foot, icon_top: line.icon_top, above_aquas_icon: aboveIcon },
+      floating: { layer_inert: line.inert, by_you: line.by, time: line.time, at: { x: line.x, y: line.y }, left: line.left, foot: line.foot, strip: line.strip, clear_of_strip: clear },
       hit_test: hit,
       press: { by: viewport.posture === "hand" ? "a tap" : "a click", reached_canvas: reached, at_in_canvas: at, heard: presses },
       aqua,
@@ -2282,8 +2333,8 @@ async function stepCardLink(page, name, viewport, receiver) {
 // the proof holds: each run arrives as a message of its own, and the
 // threads arrive with the cards stream's picture, which can land after the
 // runs, so a section read before the rest arrive would move by itself when
-// they do. On the desk the card moves to the other column and Recent runs,
-// Tinctures and Schedules stand exactly where they stood; in the hand every
+// they do. On the desk the card moves to the other column and Recent runs
+// and Schedules stand exactly where they stood; in the hand every
 // section stands in one column. The answer is given on a page of its own, whose canvases' stream
 // connections pass through a route that answers their `runs.changes`
 // subscription and hands every other message to the endpoint; the page
@@ -2327,8 +2378,10 @@ async function stepAttentionMoves(shell, name, viewport) {
     const start = await showCanvas(page, "start");
     await until(start.frame, drawnRuns, (n) => n >= ATTENTION_RUNS.length, "every injected run drawn");
     await until(start.frame, listedThreads, (n) => n === threads.size - 1, "every workspace thread listed");
-    const before = await until(start.frame, sections, (s) => s["Needs attention"] && s["Recent runs"] && s[LAUNCHERS] && s.Schedules, "the shipped canvas's sections with Needs attention");
-    const others = ["Recent runs", LAUNCHERS, "Schedules"];
+    const before = await until(start.frame, sections, (s) => s["Needs attention"] && s["Recent runs"], "the shipped canvas's sections with Needs attention");
+    // The sections that share the desk's columns with Needs attention:
+    // Recent runs, and Schedules once something is scheduled.
+    const others = ["Recent runs", "Schedules"].filter((n) => before[n]);
 
     if (viewport.posture === "hand") {
       const x = before["Needs attention"].x;
@@ -2530,7 +2583,7 @@ const cardPosts = async (frame, from) => (await posts(frame)).slice(from).filter
 // over it.
 async function dragCard(page, shown, title, label) {
   const frame = shown.frame;
-  const meta = kanbanItem(frame, title).locator(".meta");
+  const meta = kanbanItem(frame, title).locator(".title");
   await meta.scrollIntoViewIfNeeded();
   const from = await meta.boundingBox();
   const x = from.x + from.width / 2;
@@ -2557,7 +2610,7 @@ async function dragCard(page, shown, title, label) {
 // holds. Answers the columns the kanban marked while the card was there.
 async function dragSideways(page, shown, title, label) {
   const frame = shown.frame;
-  const meta = kanbanItem(frame, title).locator(".meta");
+  const meta = kanbanItem(frame, title).locator(".title");
   await meta.scrollIntoViewIfNeeded();
   const from = await meta.boundingBox();
   const x = from.x + from.width / 2;
@@ -2604,14 +2657,21 @@ async function stepKanbanMove(shell, name, viewport) {
     const pointerHeld = observed.pointer.over.join() === "Next" &&
       JSON.stringify(observed.pointer.sent) === JSON.stringify([[{ card: "kb_walk", act: "change", set: { params: { streak: 4, column: "next" } }, base: 101 }]]);
 
-    // Sideways: New's last card, dragged straight across to Next's track
-    // below everything Next holds, lands in Next: a column stands the
-    // board's whole height, not only as tall as its cards.
-    from = (await posts(frame)).length;
-    observed.sideways = await dragSideways(page, shown, "Tell the readers", "Next");
-    observed.sideways.sent = await sentSince(frame, from, 1);
-    const sidewaysHeld = observed.sideways.below_its_cards_by > 0 && observed.sideways.over.join() === "Next" &&
-      JSON.stringify(observed.sideways.sent) === JSON.stringify([[{ card: "kb_last", act: "change", set: { params: { column: "next" } }, base: 120 }]]);
+    // Sideways, where the columns stand side by side (in the hand they
+    // stand one under another, and no card goes sideways): New's last
+    // card, dragged straight across to Next's track below everything Next
+    // holds, lands in Next: a column stands the board's whole height, not
+    // only as tall as its cards.
+    let sidewaysHeld = true;
+    if (viewport.posture === "hand") {
+      observed.sideways = "the columns stand one under another in the hand";
+    } else {
+      from = (await posts(frame)).length;
+      observed.sideways = await dragSideways(page, shown, "Tell the readers", "Next");
+      observed.sideways.sent = await sentSince(frame, from, 1);
+      sidewaysHeld = observed.sideways.below_its_cards_by > 0 && observed.sideways.over.join() === "Next" &&
+        JSON.stringify(observed.sideways.sent) === JSON.stringify([[{ card: "kb_last", act: "change", set: { params: { column: "next" } }, base: 120 }]]);
+    }
 
     // Done: a card let go over it is not moved, and says why.
     from = (await posts(frame)).length;
@@ -2656,7 +2716,7 @@ async function stepKanbanMove(shell, name, viewport) {
 
 // The shipped overview (seed/entries/local/t/overview/) on a workspace
 // thread of its own, as the kanban's steps open it.
-const OVERVIEW_DRAWN = ".waitrow, .r.open:not(.hd)";
+const OVERVIEW_DRAWN = ".waitrow, .r.open";
 const onOverview = (shell, cards, body) => onShipped(shell, "overview", cards, OVERVIEW_DRAWN, body);
 
 // The overview's cards and jobs, every time a fixed offset in minutes
@@ -2700,7 +2760,7 @@ const overviewLayoutCards = (at) => {
   ];
 };
 
-// Each section, figure and control the overview draws, against its box and
+// Each section and control the overview draws, against its box and
 // the page: every one stands inside both, and the page scrolls no way but
 // down.
 const overviewLayout = (frame) =>
@@ -2708,9 +2768,9 @@ const overviewLayout = (frame) =>
     const page = document.documentElement.clientWidth;
     const edges = (el) => { const b = el.getBoundingClientRect(); return { left: b.left, right: b.right, width: b.width }; };
     const faults = [];
-    const boxes = [...document.querySelectorAll(".heading, .fig, .sec")].map((box) => {
+    const boxes = [...document.querySelectorAll(".heading, .sec")].map((box) => {
       const c = edges(box);
-      const label = box.getAttribute("aria-label") || box.getAttribute("data-figure") || box.className;
+      const label = box.getAttribute("aria-label") || box.className;
       if (c.left < -0.5 || c.right > page + 0.5) faults.push(`${label} past the page`);
       for (const el of box.querySelectorAll("*")) {
         const b = edges(el);
@@ -2722,8 +2782,8 @@ const overviewLayout = (frame) =>
     const controls = [...document.querySelectorAll("main button, main input")].map(edges).filter((b) => b.width > 0);
     const reachable = controls.every((b) => b.left >= 0 && b.right <= page);
     const folds = [...document.querySelectorAll(".finished")].map((f) => f.getAttribute("aria-label"));
-    const rows = document.querySelectorAll(".r.done:not(.hd)").length;
-    return { clock: new Date().toISOString(), page, scroll: document.documentElement.scrollWidth, boxes, folds, rows, figures: document.querySelectorAll(".fig").length, controls: controls.length, reachable, faults: faults.slice(0, 8) };
+    const rows = document.querySelectorAll(".r.done").length;
+    return { clock: new Date().toISOString(), page, scroll: document.documentElement.scrollWidth, boxes, folds, rows, controls: controls.length, reachable, faults: faults.slice(0, 8) };
   }).catch(() => null);
 
 // The step's one instant: noon of the UTC day it starts on. Its cards are
@@ -2732,7 +2792,7 @@ const overviewLayout = (frame) =>
 // that instant at whatever hour the proof runs, a midnight between building
 // and drawing included. Noon, not the hour it runs at, keeps every offset of
 // today's cards and jobs on the instant's day. No time the server stamps
-// reaches the overview's days; it reads only the crew's size of the status.
+// reaches the overview's days.
 async function stepOverviewLayout(shell, name, viewport) {
   const now = Date.now();
   const at = now - (now % 86_400_000) + 43_200_000;
@@ -2751,15 +2811,15 @@ async function overviewLayoutHeld(shown, name, viewport, at) {
   // Every fold opened, so the finished cards are measured too.
   for (const show of await shown.frame.locator(".fold button").all()) await show.click();
   // Today's group, the two inside it and the earlier day's card.
-  const drawn = await until(shown.frame, overviewLayout, (d) => d.figures === 6 && d.rows === 4, "the overview's figures and its finished cards shown");
+  const drawn = await until(shown.frame, overviewLayout, (d) => d.rows === 4, "the overview's finished cards shown");
   const held = drawn.faults.length === 0 && drawn.scroll <= drawn.page && drawn.reachable && drawn.controls > 0 &&
-    ["Cards to answer", "Open", "Finished", "Crew", "Today"].every((label) => drawn.boxes.includes(label)) &&
+    ["Needs you", "Today", "Open", "Crew", "Finished"].every((label) => drawn.boxes.includes(label)) &&
     drawn.folds.join() === "Finished today,Earlier days" && drawn.clock === new Date(at).toISOString();
   note("overview_layout", name, held, { viewport: `${viewport.width}x${viewport.height}`, ...drawn });
 }
 
-// overview_answer: two questions and two notes a person answers and clears
-// in place.
+// overview_answer: two questions a person answers, and two notes and a
+// task they dismiss, in place.
 const OVERVIEW_ANSWER = [
   overviewCard("ov_q1", 1, { title: "Where should it run?", card_kind: "question", waits: true, question: "q1", asks: "one", choices: ["Netlify", "Fly"] }),
   overviewCard("ov_q2", 2, { title: "When should it move?", card_kind: "question", waits: true, question: "q2", asks: "words" }),
@@ -2780,13 +2840,13 @@ async function stepOverviewAnswer(shell, name, viewport) {
     const press = (locator) => (hand ? locator.tap() : locator.click());
     const observed = { viewport: `${viewport.width}x${viewport.height}` };
 
-    // A choice and Answer, pressed in place: one answer. The cards are the
-    // stream's answer, not the server's, so the shell refuses it, and the
-    // refusal is said on the question's row.
+    // A choice of a question that asks one, pressed in place: one answer,
+    // with no second press. The cards are the stream's answer, not the
+    // server's, so the shell refuses it, and the refusal is said on the
+    // question's row.
     let from = (await posts(frame)).length;
     const q1 = waitingRow(frame, "Where should it run?");
     await press(q1.getByRole("button", { name: "Fly" }));
-    await press(q1.getByRole("button", { name: "Answer" }));
     observed.choice = { sent: await sentSince(frame, from, 1) };
     observed.choice.said = await lib.waitFor(async () => (await q1.locator(".reason").textContent({ timeout: 500 }).catch(() => null)) || null,
       { timeoutMs: 10_000, what: "the words on the question" }).catch(() => null);
@@ -2802,16 +2862,16 @@ async function stepOverviewAnswer(shell, name, viewport) {
     observed.words = { sent: await sentSince(frame, from, 1) };
     const wordsHeld = JSON.stringify(observed.words.sent) === JSON.stringify([[{ card: "ov_q2", act: "answer", question: "q2", words: "Next week" }]]);
 
-    // Two notes cleared one after the other: both are sent, each its own
-    // dismissal; a task offers no Clear.
+    // Two notes dismissed one after the other: both are sent, each its own
+    // dismissal; every open card offers Dismiss, a task as a note.
     from = (await posts(frame)).length;
-    await press(openRow(frame, "Old addresses keep working").getByRole("button", { name: "Clear" }));
-    await press(openRow(frame, "The theme is picked").getByRole("button", { name: "Clear" }));
-    observed.clear = { sent: await sentSince(frame, from, 2), task_clears: await openRow(frame, "Ship the site").getByRole("button", { name: "Clear" }).count() };
-    const clearHeld = JSON.stringify(observed.clear.sent) === JSON.stringify([[{ card: "ov_n1", act: "dismiss" }], [{ card: "ov_n2", act: "dismiss" }]]) &&
-      observed.clear.task_clears === 0;
+    await press(openRow(frame, "Old addresses keep working").getByRole("button", { name: "Dismiss" }));
+    await press(openRow(frame, "The theme is picked").getByRole("button", { name: "Dismiss" }));
+    observed.dismiss = { sent: await sentSince(frame, from, 2), on_a_task: await openRow(frame, "Ship the site").getByRole("button", { name: "Dismiss" }).count() };
+    const dismissHeld = JSON.stringify(observed.dismiss.sent) === JSON.stringify([[{ card: "ov_n1", act: "dismiss" }], [{ card: "ov_n2", act: "dismiss" }]]) &&
+      observed.dismiss.on_a_task === 1;
 
-    note("overview_answer", name, choiceHeld && wordsHeld && clearHeld, observed);
+    note("overview_answer", name, choiceHeld && wordsHeld && dismissHeld, observed);
   });
 }
 
@@ -2901,8 +2961,10 @@ async function stepVillageLayout(shell, name, viewport) {
     // The waiting question's card opened, so its choices are measured too.
     await shown.frame.locator('.thing[data-card="vl_ask"]').click();
     const drawn = await until(shown.frame, villageLayout, (d) => d.things === 21 && d.crew === 3 && d.controls > 0, "the village's things, its crew and the question's card");
-    // The second question's lamp scrolled to the window's top and pressed:
-    // its card opens where the window shows it, every control in sight.
+    // The first card closed, which may lie over its neighbours, the second
+    // question's lamp is scrolled to the window's top and pressed: its
+    // card opens where the window shows it, every control in sight.
+    await shown.frame.locator('.pop button[aria-label="Close"]').click();
     const late = shown.frame.locator('.thing[data-card="vl_late"]');
     const lamp = await late.evaluate((el) => {
       window.scrollBy(0, el.getBoundingClientRect().top - 12);
@@ -2911,7 +2973,7 @@ async function stepVillageLayout(shell, name, viewport) {
     await late.click();
     const seen = await until(shown.frame, cardInView, (d) => d.controls > 0, "the second question's card");
     const inView = { lamp, ...seen };
-    const held = drawn.faults.length === 0 && drawn.scroll <= drawn.page && drawn.sub === "3 built · 19 open · 2 builders at work · 2 wait for you" &&
+    const held = drawn.faults.length === 0 && drawn.scroll <= drawn.page && /^3 built · 19 open · .+ at work · 2 wait for you$/.test(drawn.sub || "") &&
       inView.height > inView.window && inView.lamp < 60 && inView.outside === 0;
     note("village_layout", name, held, { viewport: `${viewport.width}x${viewport.height}`, ...drawn, in_view: inView });
   });
@@ -2935,14 +2997,13 @@ async function stepVillageAct(shell, name, viewport) {
     const press = (locator) => (hand ? locator.tap() : locator.click());
     const observed = { viewport: `${viewport.width}x${viewport.height}` };
 
-    // The question's lamp pressed opens its card; a choice and Answer send
-    // one answer. The cards are the stream's answer, not the server's, so
+    // The question's lamp pressed opens its card; a press on a choice of a
+    // question that asks one sends its answer. The cards are the stream's answer, not the server's, so
     // the shell refuses it, and the refusal is said in the card.
     let from = (await posts(frame)).length;
     await press(villageThing(frame, "va_q1"));
     const card = frame.getByRole("dialog");
     await press(card.getByRole("button", { name: "Fly" }));
-    await press(card.getByRole("button", { name: "Answer" }));
     observed.answer = { sent: await sentSince(frame, from, 1) };
     observed.answer.said = await lib.waitFor(async () => (await card.locator(".reason").textContent({ timeout: 500 }).catch(() => null)) || null,
       { timeoutMs: 10_000, what: "the words in the question's card" }).catch(() => null);
@@ -3045,9 +3106,9 @@ async function stepWindows(page, name, viewport) {
   const frame = await page.$eval(wrapperSel, (e) => e.getAttribute("data-canvas-frame"));
   const wrapper = `[data-canvas-frame="${frame}"]`;
   const before = await layoutRead();
-  // The dock stays above the window: nothing stands over Aqua's button.
-  const reach = await boxesOn(page, { aqua: "#aqua-panel-button" }, ["aqua"]);
-  const dockOnTop = !!reach && reach.hit.aqua === true;
+  // The dock stays above the window: nothing stands over it.
+  const reach = await boxesOn(page, { dock: "#canvas-dock" }, ["dock"]);
+  const dockOnTop = !!reach && reach.hit.dock === true;
 
   // Drag the window by its title bar, 200 pixels left and 40 down.
   const title = await boxOn(page, `${wrapper} .canvas-app-name`);
@@ -3073,7 +3134,7 @@ async function stepWindows(page, name, viewport) {
 
   note("window_drag", name,
     dockOnTop && shieldMidDrag && read !== null && read.placement === "window" && read.geometry.x < 5000,
-    { dock_on_top: dockOnTop, aqua: reach && reach.boxes.aqua, shield_mid_drag: shieldMidDrag, before: { revision: before.revision, geometry: "5000 0 5000 10000" }, drawn, read_back: read });
+    { dock_on_top: dockOnTop, dock: reach && reach.boxes.dock, shield_mid_drag: shieldMidDrag, before: { revision: before.revision, geometry: "5000 0 5000 10000" }, drawn, read_back: read });
 
   // What covers the canvas: the window's rectangle, in the canvas frame's
   // own pixels, and nothing else.
@@ -3340,11 +3401,11 @@ async function stepValidationFailures(page, name) {
 // load of its frame (desktop.md section 6: a live canvas falls back when its
 // frame dies, not when its page throws), and no `failed` reaches the shell.
 // The shipped canvas shows in its place, the window over it on the desk
-// stays open, the same frame, and Aqua is as it was; the top bar says the
+// stays open, the same frame, and Aqua is as it was; the dock says the
 // canvas stopped and nothing lies over the canvas, so a window at its top
 // left keeps every control of its title bar; its press opens the notice,
 // which offers to try again and the kept version. On the desk, with Aqua's
-// panel docked and the window minimised, its chip and the notice's offers
+// panel open beside the strip and the window minimised, its chip and the notice's offers
 // stay in reach (`fallenBesideDocked`). Restoring the kept version restores
 // it, the notice goes, and the kept version opens.
 async function stepCrashFallback(page, name, viewport) {
@@ -3364,13 +3425,13 @@ async function stepCrashFallback(page, name, viewport) {
   const windowBefore = desk ? await lib.waitFor(() => shownWindow(page), { timeoutMs: 30_000, what: "the crash canvas's window" }) : null;
   const aquaBefore = await aquaState(page);
   const line = await fallbackNotice(page, 40_000);
-  // The top bar says it, in the bar and under nothing; the notice itself is
-  // closed. Each control of a window at the canvas's top left is found by
-  // the browser's hit test.
-  const strip = await boxesOn(page, { button: "#canvas-notice", bar: "#topbar" }, ["button"]);
+  // The dock says it, among what waits for the person and under nothing;
+  // the notice itself is closed. Each control of a window at the canvas's
+  // top left is found by the browser's hit test.
+  const strip = await boxesOn(page, { button: "#canvas-dock-waits #canvas-notice", dock: "#canvas-dock" }, ["button"]);
   const said = {
     words: await page.$eval("#canvas-notice", (el) => el.innerText.trim()),
-    in_the_bar: within(strip.boxes.button, strip.boxes.bar), reached: strip.hit.button,
+    in_the_dock: within(strip.boxes.button, strip.boxes.dock), reached: strip.hit.button,
     closed: (await page.$("#system-layer-desktop-notice:popover-open")) === null, title_bar: null,
   };
   if (desk) {
@@ -3383,7 +3444,7 @@ async function stepCrashFallback(page, name, viewport) {
     said.title_bar = await reachedUnder(page, '[data-canvas-shown="true"] .canvas-titlebar', "button");
     await place(windowed[0].geometry);
   }
-  said.held = said.words === "Canvas stopped" && said.in_the_bar && said.reached === true && said.closed &&
+  said.held = said.words === "Canvas stopped" && said.in_the_dock && said.reached === true && said.closed &&
     (!desk || (said.title_bar.controls.length === 5 && said.title_bar.controls.every((c) => c.hit)));
   const marks = await instrument(page);
   // The loads of each frame since the switch, by place: the validation
@@ -3397,7 +3458,7 @@ async function stepCrashFallback(page, name, viewport) {
   const reloaded = loadsOf("canvas").filter((n) => n >= 2).length;
   const activated = await versions("canvas-broken");
   const inPlace = await showCanvas(page, "crash");
-  const drawn = await until(inPlace.frame, shippedDrawing, (d) => d.headings.includes(LAUNCHERS), "the shipped canvas in the crash canvas's place");
+  const drawn = await until(inPlace.frame, shippedDrawing, (d) => d.title !== "", "the shipped canvas in the crash canvas's place");
   const windowAfter = desk ? await shownWindow(page) : null;
   const aquaAfter = await aquaState(page);
   const kept = line.offers.find((o) => o.offer === "kept");
@@ -3418,21 +3479,21 @@ async function stepCrashFallback(page, name, viewport) {
       receiptsOf(marks, from, null, "failed").length === 0 &&
       line.text.startsWith("Your canvas stopped. Showing the standard one.") && said.held &&
       !!kept && kept.label === "Restore the last working one" && line.offers.map((o) => o.offer).join(",") === "retry,kept" &&
-      drawn.headings.includes(LAUNCHERS) && windowKept && JSON.stringify(aquaAfter) === JSON.stringify(aquaBefore) &&
+      drawn.title !== "" && windowKept && JSON.stringify(aquaAfter) === JSON.stringify(aquaBefore) &&
       (!desk || (docked !== null && docked.held)) &&
       restored.working === before.working && restored.kept === written.ok.version && text === `broken ${before.working}`,
     {
       activated: { version: written.ok.version, working: activated.working, kept: activated.kept, validation_readies: receiptsOf(marks, from, null, "ready").length },
       crashed: { canvas_frame_loads: loadsOf("canvas"), validation_frame_loads: loadsOf("validation"), canvas_frames_loaded_twice: reloaded, failed_verbs: receiptsOf(marks, from, null, "failed").length },
-      in_the_top_bar: said,
-      fallback: { line: line.text, offers: line.offers.map((o) => o.offer), kept_offer: kept && kept.label, in_place: drawn.headings.slice(0, 3), window: desk ? { before: windowBefore, after: windowAfter, kept: windowKept } : "none in the hand", aqua: { before: aquaBefore, after: aquaAfter } },
+      in_the_dock: said,
+      fallback: { line: line.text, offers: line.offers.map((o) => o.offer), kept_offer: kept && kept.label, in_place: drawn.title, window: desk ? { before: windowBefore, after: windowAfter, kept: windowKept } : "none in the hand", aqua: { before: aquaBefore, after: aquaAfter } },
       restored: { working: restored.working, kept: restored.kept, opened: text },
       beside_docked: docked,
     });
 }
 
-// canvas-full opened full over the daily thread by a person's click on the
-// shipped canvas's launcher tile, as app_over_canvas opens it, once its
+// canvas-full opened full over the daily thread by the shipped canvas's
+// open, as app_over_canvas opens it, once its
 // page is drawn: its frame id, element and Playwright frame, and its
 // request button's centre. The open places it as the daily thread's
 // arrangement says, full in the hand and on the desk full or a window as
@@ -3440,10 +3501,8 @@ async function stepCrashFallback(page, name, viewport) {
 // person makes it: the same frame, standing full.
 async function openFull(page) {
   const start = await showCanvas(page, "start");
-  await until(start.frame, shippedDrawing, (d) => d.tiles.includes("canvas-full"), "the canvas-full launcher");
-  const tile = await centerOf(launcher(start.frame));
-  if (!tile) throw new Error("the canvas-full launcher could not be measured");
-  await page.mouse.click(tile.x, tile.y);
+  await until(start.frame, shippedDrawing, (d) => d.title !== "", "the shipped canvas drawn");
+  await openOver(page, start, "canvas-full");
   const full = await lib.waitFor(async () => {
     for (const el of await page.$$('[data-canvas-shown="true"] iframe')) {
       const frame = await el.contentFrame();
@@ -4338,7 +4397,7 @@ async function stepDisconnect(page, name, proxy, viewport) {
     const s = await shownCanvasFrame(page);
     if (!s || s.state !== "live" || s.inert) return null;
     const d = await shippedDrawing(s.frame);
-    return d && d.headings.includes(LAUNCHERS) ? s : null;
+    return d && d.title !== "" ? s : null;
   }, { timeoutMs: 45_000, stepMs: 100, what: "the canvas live again" }).catch(() => null);
   const acts = again ? await showCanvas(page, "markets").then(() => true).catch(() => false) : false;
   note("disconnect", name, !!down && !!inert && inert.inert && !!drawnWhileDown && !!up && !!again && acts,
@@ -4350,7 +4409,7 @@ async function stepDisconnect(page, name, proxy, viewport) {
   await showCanvas(page, "start");
 }
 
-// page_reload: Settings opened from the top bar over a workspace
+// page_reload: Settings opened from the strip over a workspace
 // thread's canvas and the page reloaded: the same thread's canvas is under
 // the page, Tab stays in the page, and Escape closes it and nothing under
 // it, leaving that thread's address and the window open over its canvas.

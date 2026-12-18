@@ -621,6 +621,88 @@ defmodule Sanctum.Consent.AuthzTest do
       assert record(session_ctx, id).state == "consumed"
     end
 
+    # The review's F1, F2 and R (slice C's first round): no record is ever
+    # handed to a request that did not open it, whoever asks the identical
+    # change after the person, and whatever became of the person's record.
+    test "a holder of the session's token asking the identical change after the person gets a " <>
+           "record of its own, and never completes the one the person proves",
+         %{session: session, athanor: athanor} do
+      establish = fn ->
+        {:ok, ctx} =
+          Sanctum.Caller.establish(SuiteBoot.instance(), session.token,
+            focus: athanor.id,
+            refresh: false,
+            entry: :loopback,
+            via: :screen
+          )
+
+        ctx
+      end
+
+      person = establish.()
+      thief = establish.()
+      person_id = opened!(person)
+      thief_id = opened!(thief)
+      refute thief_id == person_id
+      Sanctum.TestContext.prove!(person, person_id)
+
+      assert {:error, {:confirmation_required, %{id: ^thief_id}}} =
+               Authz.confirm(%{thief | confirmation_id: thief_id}, :credential_entry, change())
+
+      assert Authz.confirm(%{person | confirmation_id: person_id}, :credential_entry, change()) ==
+               :ok
+
+      assert record(person, thief_id).state == "pending"
+    end
+
+    test "a frame's approved request, run as the page's session through the screen, opens a " <>
+           "record of its own beside the page's proven one",
+         %{session_ctx: page} do
+      id = opened!(page)
+      Sanctum.TestContext.prove!(page, id)
+
+      request_run = %{
+        page
+        | frame_thread: "thr_review",
+          frame_ref: %{publisher: "acme", name: "app", version: "1.0.0"},
+          via: :screen
+      }
+
+      assert {:error, {:confirmation_required, %{id: own}}} =
+               Authz.check(request_run, :credential_entry, change())
+
+      refute own == id
+      assert record(page, id).state == "confirmed"
+    end
+
+    test "a proven record whose change was refused after its check is handed to nobody: the " <>
+           "next identical ask opens a record of its own",
+         %{session_ctx: page} do
+      id = opened!(page)
+      Sanctum.TestContext.prove!(page, id)
+      assert Authz.check(%{page | confirmation_id: id}, :credential_entry, change()) == :ok
+
+      assert {:error, {:confirmation_required, %{id: next}}} =
+               Authz.check(page, :credential_entry, change())
+
+      refute next == id
+    end
+
+    # A page that hears a record confirmed reads who asked through which
+    # door: a page's request is a session's through the screen, and Aqua's
+    # turn on that session is not.
+    test "the asker names the door a session asked through",
+         %{session_ctx: session_ctx} do
+      page = opened!(session_ctx)
+      turn = opened!(%{session_ctx | via: :assistant})
+
+      assert %{"kind" => "session", "via" => "screen"} =
+               Jason.decode!(record(session_ctx, page).asker)
+
+      assert %{"kind" => "session", "via" => "assistant"} =
+               Jason.decode!(record(session_ctx, turn).asker)
+    end
+
     test "a repeat before the proof for another change asks anew",
          %{session_ctx: session_ctx} do
       id = opened!(session_ctx)

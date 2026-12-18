@@ -64,7 +64,7 @@ defmodule Sanctum.Providers.Key do
             title: "Make the API key",
             sentence: "Whoever holds it acts as you, within its scope, until you revoke it.",
             labels: %{
-              "scope" => "Scope",
+              "scope" => "What it may do",
               "tools" => "Reagents it may run"
             }
           }

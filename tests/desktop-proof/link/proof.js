@@ -123,10 +123,7 @@ async function linkPhase() {
   const unlisted = await installs()
   await js(w.webContents, `(() => { const i = document.querySelector('[data-test="pairing-install-entry"]'); i.value = ${literal(first.request)};
     i.dispatchEvent(new Event("input", {bubbles: true})); document.querySelector('[data-test="pairing-install"]').requestSubmit(); return 1 })()`)
-  // A card's buttons take no press until a moment after it is drawn
-  // (system_layer/state.js): a script's click waits until it is pressable.
-  await waitFor(() => js(w.webContents, `!!document.querySelector('[data-test="confirm-device"]:not([aria-disabled="true"])')`), "Confirm on this device")
-  await js(w.webContents, `document.querySelector('[data-test="confirm-device"]').click(); 1`)
+  // The device confirms itself: its own window opens, no card drawn.
   const confirm = await waitFor(() => appWindows().find((x) => childOfFrame(x) && x.webContents.getURL().startsWith(LOOPBACK + "/confirm")),
     "the device's confirmation window")
   await waitFor(() => js(confirm.webContents, `!!document.querySelector('form[action="/confirm/decide"]')`), "the confirmation page")
@@ -218,8 +215,6 @@ async function linkPhase() {
     let e = [...document.querySelectorAll('[data-test="device-name"]')].find((x) => x.textContent.trim() === ${literal(invitedInstall)})
     while (e && !e.querySelector?.('[data-test="pairing-remove"]')) e = e.parentElement
     e.querySelector('[data-test="pairing-remove"]').click(); return 1 })()`)
-  await waitFor(() => js(w.webContents, `!!document.querySelector('[data-test="confirm-device"]:not([aria-disabled="true"])')`), "Confirm on this device")
-  await js(w.webContents, `document.querySelector('[data-test="confirm-device"]').click(); 1`)
   const confirmRemove = await waitFor(() => appWindows().find((x) => childOfFrame(x) && x.webContents.getURL().startsWith(LOOPBACK + "/confirm")),
     "the device's confirmation window")
   await waitFor(() => js(confirmRemove.webContents, `!!document.querySelector('form[action="/confirm/decide"]')`), "the confirmation page")

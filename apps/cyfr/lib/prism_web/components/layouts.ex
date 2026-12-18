@@ -8,15 +8,15 @@ defmodule PrismWeb.Layouts do
   Two root skeletons and the app layout. `root` is the bare document the
   sign-in pages and the console's other pages render in. `desktop` is the
   `:athanor` session's: the person's desktop (`PrismWeb.ShellLive`) as a
-  LiveView of its own, filling the screen under the top bar, beside the
+  LiveView of its own, filling the screen, beside the
   page's LiveView, which a move between the session's pages replaces while
   the desktop and its frames stay as they are.
 
-  The app layout is the page's layer over the desktop: the top bar (the
-  chrome — brand, the Settings button, the person), the command palette,
-  the flash, and the page. A page of Settings stands in Settings' one
-  window, which covers all of Prism, the top bar included, under a bar of
-  its own: a passkey that waits to be added, and the close. The window
+  The app layout is the page's layer over the desktop: the command palette,
+  the flash, and the page. It draws no bar: what opens things stands on
+  the strip at the screen's left (`PrismWeb.AquaPanelLive`). A page of
+  Settings stands in Settings' one window, which covers all of Prism, the
+  strip included, under a bar of its own, which holds the close. The window
   holds the list of every page at its left (`settings_list/1`, the pages
   of `PrismWeb.Nav` in their groups, the search on top) and the open page
   at its right, kept to a readable width, so a person moves from page to
@@ -58,14 +58,19 @@ defmodule PrismWeb.Layouts do
   end
 
   @doc """
-  The list of Settings' pages, in their groups, the search on top. The
-  open page is marked; the first of the list is named for the window's
+  The list of Settings' pages, in their groups, the search on top and,
+  beside it on a device unlocked by its shell (the CYFR app and a box's
+  screen), Lock: a top-level navigation to the shell's `/lock`, since a
+  form from an https CYFR to that plain-http loopback would carry `Origin:
+  null`, which the shell refuses, and meet Chrome's insecure-form
+  interstitial. The open page is marked; the first of the list is named for the window's
   hook, which opens it where Settings' own address would show an empty
   page beside the list.
   """
   attr :here, :map, default: nil
   attr :athanor_route, :string, default: nil
   attr :administrator?, :boolean, default: false
+  attr :lock?, :boolean, default: false, doc: "whether this device has a Lock to offer"
 
   def settings_list(assigns) do
     ~H"""
@@ -89,6 +94,14 @@ defmodule PrismWeb.Layouts do
             <span class="hidden [html[data-mac]_&]:inline">⌘⇧K</span>
           </span>
         </button>
+        <a
+          :if={@lock?}
+          href={PrismWeb.DeviceUnlockController.lock_url()}
+          data-test="device-lock"
+          class="flex shrink-0 items-center gap-2 rounded-lg border border-border-default bg-surface-base px-3 py-1.5 text-read text-text-primary hover:bg-surface-overlay"
+        >
+          <.icon name="lock" class="h-4 w-4" /> Lock
+        </a>
       </div>
       <div class="min-h-0 flex-1 overflow-y-auto px-2 pb-4">
         <section

@@ -102,7 +102,7 @@ defmodule PrismWeb.FilesLive do
   The offers of a `file.offers` inbox still waiting for the person:
   offered and not yet past their expiry, one entry per offer carrying its
   files, in the order the inbox lists them. The Files page lists these and
-  the topbar counts them.
+  the dock counts them.
   """
   @spec awaiting([map()]) :: [map()]
   def awaiting(inbox) when is_list(inbox) do

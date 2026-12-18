@@ -403,11 +403,12 @@ setup_in_the_app_before_the_group() {
   # Done, the app opens the CYFR it set up, which cannot read the person's
   # account yet: its node trusts the run's authority only once told, after its
   # start (account_trust). The app says so beside Open CYFR, which then opens
-  # it signed in, that person its first: Prism's Lock is in its top bar.
+  # it signed in, that person its first: Prism's Lock is on its Settings'
+  # first screen, for a screen its shell unlocked alone.
   screen_shows "Open CYFR" 960 || { guest_screenshot setup-app-stuck.png || true; fail "the app's setup did not end within 960 s (setup-app-stuck.png)"; }
   account_trust setup
   screen_press "Open CYFR" || fail "Open CYFR was not on the display ($GUEST_DIR/screen-press.txt)"
-  check "the CYFR the app set up opens in it, signed in, with nothing more asked" screen_shows "Lock" 120
+  check "the CYFR the app set up opens in it, signed in, with nothing more asked" screen_reaches_lock 120
   guest_screenshot setup-app-done.png || fail "the setup's end was not captured"
   check "CYFR answers on port 4000, from ~/setup-here's stack" guest_root \
     "curl -s -o /dev/null --max-time 5 http://localhost:4000/ && [ \"\$(docker inspect -f '{{index .Config.Labels \"com.docker.compose.project.working_dir\"}}' cyfr)\" = /home/proof/setup-here ]"
@@ -735,6 +736,7 @@ sys.exit(0 if handle["identifier"] == holder.get("identifier") == log["identifie
   check "the home serves it$(uncaptured unlocked)" cookie_is in unlocked
 
   step "Prism's Lock"
+  screen_to_lock 30 || fail "Prism's Settings did not show its Lock ($GUEST_DIR/screen-press.txt)"
   screen_press Lock || fail "the screen did not press Prism's Lock ($GUEST_DIR/screen-press.txt)"
   shell_page_until lock-prism 'CYFR is locked' 20
   check "Prism's Lock locked the screen, which says so" grep -q 'Locked\.' "$GUEST_DIR/shell-lock-prism.html"
@@ -762,7 +764,10 @@ sys.exit(0 if handle["identifier"] == holder.get("identifier") == log["identifie
 screen_hides_first() {
   local ports took
   step "Prism's Lock with CYFR silent: the screen is hidden first"
-  # Prism is open on the session the step before unlocked (relocked).
+  # Prism is open on the session the step before unlocked (relocked). Its
+  # Settings is opened while CYFR answers: the Lock there is the shell's own
+  # address.
+  screen_to_lock 30 || fail "Prism's Settings did not show its Lock ($GUEST_DIR/screen-press.txt)"
   ports=$(guest_root_out "ss -tnpH state established '( dport = :4000 )' | grep '\"cyfr\",' | awk '{print \$3}' | sed 's/.*://'" | tr '\n' ' ')
   check "the shell holds its connection to CYFR (local ports $ports)" test -n "${ports// /}"
   guest_root "for p in $ports; do for c in INPUT OUTPUT; do for d in sport dport; do
@@ -809,7 +814,7 @@ screen_video() {
     guest_root "python3 -I /root/box.py canvas /root/proof-key /root/proof-video >/root/proof-video/reference"
   # The daily thread is the one shown, under the API Keys page the key was
   # made on, which holds back the canvas's prompts while it stands over it.
-  # That page is in Settings' window, which covers Prism's top bar too:
+  # That page is in Settings' window, which covers Prism's strip too:
   # Escape closes it, as its own close does.
   guest_chord esc || fail "QMP did not send the key"
   sleep 8
@@ -821,9 +826,10 @@ screen_video() {
 }
 
 # A sensitive change confirmed on this screen: an API key made in Prism,
-# which asks a fresh confirmation. Prism's Confirm on this device opens the
-# shell's own page, which asks the change CYFR holds in its operation's
-# words ("Make the API key proof-key?"); its
+# which asks a fresh confirmation. The screen confirms itself, so Prism
+# draws no card and opens the shell's own page at once, which asks the
+# change CYFR holds in its operation's words ("Make the API key
+# proof-key?"); its
 # Cancel signs nothing, a wrong PIN confirms nothing, and the PIN again
 # confirms it, after which the key is made. The home's record of the
 # confirmation (its database, read as root) says which client gave it.
@@ -840,22 +846,20 @@ screen_confirms() {
   sleep 3
   screen_press 'API Keys' last || fail "the search listed no API Keys result to press ($GUEST_DIR/screen-press.txt)"
   sleep 8
-  check "the search's API Keys result opens the API Keys page, its Create Key shown" screen_shows 'Create Key' 10
+  check "the search's API Keys result opens the API Keys page, its Create key shown" screen_shows 'Create key' 10
   check "screenshot screen-api-keys.png" guest_screenshot screen-api-keys.png
-  # Create Key opens the form; Tab reaches its name, and Enter there
-  # submits it, which asks the fresh confirmation.
-  screen_press 'Create Key' || fail "the screen did not press Create Key ($GUEST_DIR/screen-press.txt)"
+  # Create key opens the form, and the header's button goes; Tab reaches
+  # the form's name, and Enter there submits it, which asks the fresh
+  # confirmation.
+  screen_press 'Create key' || fail "the screen did not press Create key ($GUEST_DIR/screen-press.txt)"
   sleep 3
+  since=$(guest_ssh 'date +%s')
   printf '\tproof-key\n' | guest_keys || fail "QMP did not type the key's name"
   sleep 6
   check "screenshot screen-confirm-asked.png" guest_screenshot screen-confirm-asked.png
-  since=$(guest_ssh 'date +%s')
-  # The sheet's Confirm on this device, pressed; the page it opens shows
-  # that it was that link.
-  screen_press 'Confirm on this device' || fail "the screen did not press Prism's Confirm on this device ($GUEST_DIR/screen-press.txt)"
   confirm_page_until confirm-drawn "$since" 60
-  check "Confirm on this device opened the screen's own page, which asks for the key CYFR is asked to make in its words" \
-    sh -c 'grep -q "Confirm on this device" "$1" && grep -qF "Make the API key proof-key?" "$1"' sh "$GUEST_DIR/shell-confirm-drawn.html"
+  check "Create key opened the screen's own page by itself, which asks for the key CYFR is asked to make in its words" \
+    sh -c 'grep -q "action=\"/confirm/decide\"" "$1" && grep -qF "Make the API key proof-key?" "$1"' sh "$GUEST_DIR/shell-confirm-drawn.html"
   check "screenshot screen-confirm-drawn.png" guest_screenshot screen-confirm-drawn.png
   ref=$CONFIRM_REF
   [ -n "$ref" ] || return 0
@@ -872,20 +876,24 @@ screen_confirms() {
   check "the home holds the change still pending, confirmed by no client" \
     json_is "$GUEST_DIR/confirmation-cancelled.json" '{"state": "pending", "confirmed_client_id": null, "proof": null}'
   # The answered window closes by itself, and Prism, which still asks,
-  # is on the screen again, its Confirm on this device a press away.
+  # is on the screen again, its key's form as it was: pressing what asked
+  # once more opens the screen's own page again for the request that
+  # waits (the system layer's on_outcome :waiting).
   sleep 6
   check "screenshot screen-confirm-cancelled.png" guest_screenshot screen-confirm-cancelled.png
 
   step "a wrong PIN, then the PIN again, confirm it on this screen"
   since=$(guest_ssh 'date +%s')
-  screen_press 'Confirm on this device' || fail "the screen did not press Prism's Confirm on this device ($GUEST_DIR/screen-press.txt)"
+  # The one Create key on the screen now is the form's own.
+  screen_press 'Create key' || fail "the screen did not press the form's Create key again ($GUEST_DIR/screen-press.txt)"
   confirm_page_until confirm-again "$since" 60
-  check "Confirm on this device draws it again" grep -qF "Make the API key proof-key?" "$GUEST_DIR/shell-confirm-again.html"
+  check "Create key pressed again opens the screen's own page for the same request" \
+    sh -c 'grep -qF "Make the API key proof-key?" "$1" && grep -qF "$2" "$1"' sh "$GUEST_DIR/shell-confirm-again.html" "$ref"
   check "a wrong PIN, 000000, is tapped into the confirmation and its Confirm tapped" confirm_tapped 000000
   sleep 6
   confirm_page confirm-wrong
   check "a wrong PIN confirms nothing: the screen says so and still asks" \
-    sh -c 'grep -q "That is not this device" "$1" && grep -q "Confirm on this device" "$1"' sh "$GUEST_DIR/shell-confirm-wrong.html"
+    sh -c 'grep -q "That is not this device" "$1" && grep -q "action=\"/confirm/decide\"" "$1"' sh "$GUEST_DIR/shell-confirm-wrong.html"
   confirmation_state wrong "$ref"
   check "the home still holds it pending" json_is "$GUEST_DIR/confirmation-wrong.json" '{"state": "pending", "confirmed_client_id": null}'
   # The PIN makes the key, which Prism shows once, in a card the person
@@ -928,7 +936,7 @@ confirm_page_until() {
       sed -n 's/.*[?&]ref=\([A-Za-z0-9_-]*\).*/\1/p' | tail -n 1)
     if [ -n "$CONFIRM_REF" ]; then
       confirm_page "$1"
-      grep -q 'Confirm on this device' "$GUEST_DIR/shell-$1.html" && return 0
+      grep -q 'action="/confirm/decide"' "$GUEST_DIR/shell-$1.html" && return 0
     fi
     [ "$SECONDS" -lt "$closes" ] || return 1
     sleep 3

@@ -644,7 +644,27 @@
       }
       for (const entry of handlers.get(told2)) deliver(told2, entry, value);
     }
+    let bothSchemes = null;
+    let schemeWaits = false;
+    function wearScheme() {
+      const doc = win.document;
+      const root = doc && doc.documentElement;
+      const mode = desktop && desktop.appearance && desktop.appearance.mode;
+      if (!root || typeof win.getComputedStyle !== "function") return;
+      if (mode !== "light" && mode !== "dark") return;
+      if (doc.readyState === "loading") {
+        if (!schemeWaits) doc.addEventListener("DOMContentLoaded", wearScheme, { once: true });
+        schemeWaits = true;
+        return;
+      }
+      if (bothSchemes === null) {
+        const declared = String(win.getComputedStyle(root).colorScheme || "").split(/\s+/);
+        bothSchemes = declared.includes("light") && declared.includes("dark");
+      }
+      if (bothSchemes) root.style.colorScheme = mode;
+    }
     function tellDesktop() {
+      wearScheme();
       const value = desktopValue();
       latest.set("canvas", value);
       for (const entry of handlers.get("canvas")) deliver("canvas", entry, value);

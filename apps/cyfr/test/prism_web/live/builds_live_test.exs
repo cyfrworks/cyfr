@@ -4,9 +4,13 @@
 defmodule PrismWeb.BuildsLiveTest do
   @moduledoc """
   The Builds page's compile form: it offers only what a build compiles,
-  keeps the entry chosen, and shows a refusal in Output.
+  keeps the entry chosen, and shows a refusal in Output. Over it the page
+  names the athanor's builds in flight, read as it opens and as each
+  starts and stops.
   """
   use PrismWeb.ConnCase, async: false
+
+  alias Cyfr.Test.ScriptedBuilder
 
   setup %{conn: conn} do
     # A validation spends the caller's budget of ten a minute, and every
@@ -16,6 +20,93 @@ defmodule PrismWeb.BuildsLiveTest do
     conn = log_in_user(conn, test_user())
     {view, _html} = mount_athanor(conn, "/builds")
     {:ok, conn: conn, view: view}
+  end
+
+  # A tincture from a built template in the person's athanor, and its
+  # build held by the scripted builds service until `:continue` is sent to
+  # the handler: `{the build's task, the handler}`.
+  defp held_build!(ctx, name) do
+    {:ok, _} = Compendium.Scaffold.create(ctx, name, "t", "0.1.0", template: "vite")
+    reference = "t:local.#{name}:0.1.0"
+
+    ScriptedBuilder.script([
+      {:stream,
+       [
+         {:hold, self()},
+         {:result,
+          %{
+            language: :javascript,
+            target_type: :tincture,
+            outputs: %{"index.html" => "<html><head></head><body></body></html>"},
+            diagnostics: []
+          }}
+       ]}
+    ])
+
+    build = Task.async(fn -> Compendium.Builds.compile(ctx, reference) end)
+    assert_receive {:scripted_builder, :holding, handler}, 5_000
+    {build, handler}
+  end
+
+  defp gone?(view, reference) do
+    not has_element?(view, "#builds-in-flight", reference)
+  end
+
+  test "a page opened while a build runs names it, one started after beside it, and each goes as it ends",
+       %{conn: conn, view: view} do
+    Cyfr.Test.Sandbox.stop_work_on_exit()
+    ScriptedBuilder.start!()
+    ctx = :sys.get_state(view.pid).socket.assigns.context
+    refute has_element?(view, "#builds-in-flight")
+
+    {first, first_handler} = held_build!(ctx, "first-app")
+
+    # Opened after the build's start was announced: the page reads what
+    # runs, hearing nothing of it.
+    {opened, _html} = mount_athanor(conn, "/builds")
+    assert words(opened) == "Building now: t:local.first-app:0.1.0"
+
+    {second, second_handler} = held_build!(ctx, "second-app")
+
+    Prima.Test.Wait.wait_until(
+      fn -> not gone?(opened, "t:local.second-app:0.1.0") end,
+      5_000,
+      "the build started under the open page to be named"
+    )
+
+    assert words(opened) == "Building now: t:local.first-app:0.1.0, t:local.second-app:0.1.0"
+
+    send(first_handler, :continue)
+    Task.await(first, 30_000)
+
+    Prima.Test.Wait.wait_until(
+      fn -> gone?(opened, "t:local.first-app:0.1.0") end,
+      5_000,
+      "the ended build to leave the page"
+    )
+
+    assert words(opened) == "Building now: t:local.second-app:0.1.0"
+
+    send(second_handler, :continue)
+    Task.await(second, 30_000)
+
+    Prima.Test.Wait.wait_until(
+      fn -> not has_element?(opened, "#builds-in-flight") end,
+      5_000,
+      "the last build's end to leave none named"
+    )
+
+    ScriptedBuilder.await_builds()
+  end
+
+  defp words(view) do
+    view
+    |> element("#builds-in-flight")
+    |> render()
+    |> LazyHTML.from_fragment()
+    |> LazyHTML.text()
+    |> String.split()
+    |> Enum.join(" ")
   end
 
   @plain "t:local.plain-app:0.1.0"

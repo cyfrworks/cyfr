@@ -73,6 +73,7 @@ defmodule Cyfr.StartupAdmissionBarrierTest do
     {Sanctum.Gate.Supervisor, [Sanctum.RunningTasks, Sanctum.Gate.TaskSupervisor]},
     {Compendium.Supervisor,
      [
+       Compendium.Builds.InFlight,
        Compendium.Builds.TaskSupervisor,
        Compendium.ProvisioningSupervisor,
        Compendium.ProjectionReconciler
@@ -157,7 +158,15 @@ defmodule Cyfr.StartupAdmissionBarrierTest do
     Aqua.RunnerTree => {:rest_for_one, {10, 60}}
   }
 
-  @web [Emissary.Web.TaskSupervisor, CyfrWeb.LiveInstances, CyfrWeb.Endpoint]
+  # The askers of fresh confirmations (`PrismWeb.SystemLayer.Askers`), a
+  # registry the console's views register in, start with the web tier,
+  # before the endpoint that serves those views.
+  @web [
+    Emissary.Web.TaskSupervisor,
+    CyfrWeb.LiveInstances,
+    PrismWeb.SystemLayer.Askers,
+    CyfrWeb.Endpoint
+  ]
 
   # The order a stop of the whole tree stops every lasting child in: the
   # web tier, the seed offer, the console, the schedule pair, then the
@@ -166,6 +175,7 @@ defmodule Cyfr.StartupAdmissionBarrierTest do
   # foundations.
   @stop_order [
     CyfrWeb.Endpoint,
+    PrismWeb.SystemLayer.Askers,
     CyfrWeb.LiveInstances,
     Emissary.Web.TaskSupervisor,
     Cyfr.SeedOffer,
@@ -222,6 +232,7 @@ defmodule Cyfr.StartupAdmissionBarrierTest do
     Compendium.ProjectionReconciler,
     Compendium.ProvisioningSupervisor,
     Compendium.Builds.TaskSupervisor,
+    Compendium.Builds.InFlight,
     Sanctum.Gate.TaskSupervisor,
     Sanctum.RunningTasks,
     CyfrWeb.SSE.Registry,

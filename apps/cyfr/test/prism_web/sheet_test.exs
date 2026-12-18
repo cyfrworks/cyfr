@@ -45,7 +45,7 @@ defmodule PrismWeb.SheetTest do
     end
   end
 
-  test "a sheet stands clear of the top bar and of the screen's foot, a wide one too" do
+  test "a sheet stands clear of the screen's top and foot, a wide one too" do
     for size <- ~w(default wide) do
       html = sheet(size)
       [class] = html |> LazyHTML.query("dialog#a-sheet") |> LazyHTML.attribute("class")

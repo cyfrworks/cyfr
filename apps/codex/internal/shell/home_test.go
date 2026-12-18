@@ -610,9 +610,16 @@ func (h *fakeHome) intent(op string, args, binding map[string]any) (any, any) {
 		if rec == nil {
 			return map[string]any{"confirmations": []any{}}, nil
 		}
+		asker := rec["asker"]
+		if asker == nil {
+			asker = map[string]any{"name": "Prism"}
+		}
 		entry := map[string]any{"ref": ref, "operation": rec["operation"], "action": rec["operation"],
-			"preview": rec["preview"], "asker": map[string]any{"name": "Prism"}, "state": "pending",
+			"preview": rec["preview"], "asker": asker, "state": "pending",
 			"expires_at": "2026-12-15T12:00:00Z", "methods": []any{"device"}, "words": rec["words"]}
+		if one, ok := rec["one_step"]; ok {
+			entry["one_step"] = one
+		}
 		return map[string]any{"confirmations": []any{entry}}, nil
 	case "pairing.waiting":
 		ref, _ := args["ref"].(string)

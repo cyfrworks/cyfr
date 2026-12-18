@@ -86,21 +86,17 @@ defmodule PrismWeb.AuthenticatedMountTest do
   end
 
   # One mode: what `dev` alone showed, a person who chose nothing is shown.
-  test "everybody is shown the Developer pages and the live indicators", %{conn: conn} do
+  test "everybody is shown the Developer pages", %{conn: conn} do
     user = test_user()
     conn = log_in_user(conn, user)
 
     {view, html} = mount_athanor(conn, "/settings")
-    bar = find_live_child(view, "topbar")
 
     for key <-
           ~w(vault schedules webhooks api-keys programs executions enforcements builds registry),
         do: assert(has_element?(view, "#settings-icon-" <> key), key)
 
     refute html =~ ">Tinctures<"
-    assert render(bar) =~ ~s(id="live-indicators")
-    assert has_element?(bar, "#open-settings")
-    assert has_element?(bar, "#open-palette")
   end
 
   test "a signed-in page keeps the camera and microphone to itself and refuses screen capture",

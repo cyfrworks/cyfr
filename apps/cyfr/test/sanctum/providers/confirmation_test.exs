@@ -31,9 +31,12 @@ defmodule Sanctum.Providers.ConfirmationTest do
   alias Sanctum.TestContext
   alias Sanctum.TestContext.Authenticator
 
+  import Ecto.Query, only: [from: 2]
+
   # The entry `pending` answers, as every client of the person reads it,
   # the box's own screen among them (`apps/codex/internal/shell`).
   @pending_vectors Path.expand("../../../../../tests/fixtures/confirmation_pending.json", __DIR__)
+  @words_vectors Path.expand("../../../../../tests/fixtures/confirm_words.json", __DIR__)
 
   setup tags do
     Cyfr.Test.Sandbox.setup!(tags)
@@ -407,6 +410,39 @@ defmodule Sanctum.Providers.ConfirmationTest do
       refute again == id
     end
 
+    # A passkey's request carries the stored record and its title, as the
+    # vector's request that names its change carries them
+    # (`tests/fixtures/confirm_words.json`), and a passkey's answer to it
+    # confirms the record.
+    test "a passkey's request carries the record it signs and its title, as the vector's does",
+         %{session_ctx: session_ctx, user: user} do
+      %{"cases" => cases} = @words_vectors |> File.read!() |> Jason.decode!()
+      named = Enum.find(cases, &(&1["says"] && &1["request"]["title"]))
+
+      carried = asked!(session_ctx, "carried-key")
+      %{request: request, url: url} = requested!(session_ctx, carried)
+      assert url =~ "/account/sign#"
+
+      assert request |> Prima.SignIn.encode() |> Map.keys() |> Enum.sort() ==
+               named["request"] |> Map.keys() |> Enum.sort()
+
+      assert request.record |> Map.keys() |> Enum.sort() ==
+               named["request"]["record"] |> Map.keys() |> Enum.sort()
+
+      row = row!(session_ctx, carried)
+      assert request.subject == row.digest
+      assert request.title == "Add the credential"
+      assert request.record["id"] == ref(carried)
+      assert request.record["preview"]["resource"] == "carried-key"
+      {:ok, record} = Prima.Confirmation.decode(request.record)
+      assert Prima.Confirmation.digest(record) == row.digest
+
+      fragment = answered(request, user.id)
+
+      assert {:ok, %{state: "confirmed"}} =
+               call(session_ctx, "confirm", %{"ref" => ref(carried), "answer" => fragment})
+    end
+
     test "an answer confirms once, only its own record, only under the session it was bound to",
          %{session_ctx: session_ctx, user: user, athanor: athanor} do
       id = asked!(session_ctx)
@@ -515,6 +551,82 @@ defmodule Sanctum.Providers.ConfirmationTest do
   # ---------------------------------------------------------------------------
   # Cancel and another person
   # ---------------------------------------------------------------------------
+
+  describe "the one step" do
+    # A program definition asked for under `ctx`, its preview marked known
+    # as the deciding site marks a change CYFR ships, or not.
+    defp program_asked!(ctx, known, operation \\ "programs.create") do
+      change = %{
+        operation: operation,
+        arguments: %{"name" => "claude-code", "n" => System.unique_integer([:positive])},
+        resource: "claude-code",
+        known: known
+      }
+
+      assert {:error, {:confirmation_required, %{id: id}}} =
+               Sanctum.Consent.confirm_program_definition(ctx, change)
+
+      ref(id)
+    end
+
+    defp one_step(ctx, ref) do
+      {:ok, %{confirmations: [entry]}} = call(ctx, "pending", %{"request" => ref})
+      entry.one_step
+    end
+
+    test "is this client's own press on a change CYFR ships, and nothing else",
+         %{session_ctx: page, user: user, athanor: athanor} do
+      known = program_asked!(page, true)
+      plain = program_asked!(page, false)
+
+      # The session that asked, reading the record it asked for.
+      assert one_step(page, known)
+      refute one_step(page, plain)
+
+      # Another session of the person: not its own press.
+      refute one_step(session_ctx(user, athanor), known)
+
+      # A device of the person whose unlock did not make the asking
+      # session: not its own press.
+      %{ctx: device, client_id: client_id} = Sanctum.Test.Devices.paired!(user.id)
+      refute one_step(device, known)
+
+      # The app's page, a session this device's unlock made, asks: the
+      # device reads it as its own press. (An unlock reserves its session
+      # and the redemption names the client; here the row is named so.)
+      {:ok, unlocked} = TestContext.create_session(page)
+      hash = :crypto.hash(:sha256, unlocked.token)
+
+      {1, _} =
+        Arca.Repo.update_all(
+          from(s in Arca.Schemas.Session, where: s.token_hash == ^hash),
+          set: [client_id: client_id]
+        )
+
+      {:ok, app_page} =
+        Sanctum.Caller.establish(instance(), unlocked.token,
+          focus: athanor.id,
+          refresh: false,
+          entry: :loopback,
+          via: :screen
+        )
+
+      in_app = program_asked!(app_page, true)
+      assert one_step(device, in_app)
+      refute one_step(page, in_app)
+
+      # Only an add is the one step, however its preview reads.
+      refute one_step(page, program_asked!(page, true, "programs.update"))
+
+      # A session that no longer stands makes no step of its own.
+      {1, _} = Arca.Repo.delete_all(from(s in Arca.Schemas.Session, where: s.token_hash == ^hash))
+      refute one_step(device, in_app)
+
+      # Once confirmed, it waits for its asker alone: no step is left.
+      TestContext.prove!(page, known)
+      refute one_step(page, known)
+    end
+  end
 
   describe "cancel and another person" do
     test "cancel ends a record once, by its ref", %{session_ctx: session_ctx} do

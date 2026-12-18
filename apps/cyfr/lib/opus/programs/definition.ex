@@ -306,6 +306,24 @@ defmodule Opus.Programs.Definition do
   @spec brain(String.t()) :: brain() | nil
   def brain(name) when is_binary(name), do: Enum.find(@brains, &(&1.name == name))
 
+  @doc """
+  The `config` a program row of the brain named `name` is made with, as
+  CYFR ships it: how CYFR talks to it, its command, no environment, and a
+  kept folder; nil for a name that is no brain's. Set up installs it
+  (`PrismWeb.SetUpComponent`), and an add whose config is exactly this one
+  is a change CYFR ships (`Opus.Programs.Operations`).
+  """
+  @spec brain_config(String.t()) :: map() | nil
+  def brain_config(name) when is_binary(name) do
+    case brain(name) do
+      %{command: command} ->
+        %{"talk" => "brain", "command" => command, "env" => %{}, "home" => "kept"}
+
+      nil ->
+        nil
+    end
+  end
+
   @typedoc "One program a sync defines, its environment as stored (templates unresolved)."
   @type program :: %{
           name: String.t(),

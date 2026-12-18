@@ -586,26 +586,29 @@ defmodule PrismWeb.SettingsDevicesTest do
       key
     end
 
-    # The top bar says one waits on any page, Settings open or closed, and
-    # says it no more once its time has ended.
-    test "shows in the top bar as it is offered, opens Devices, and goes as it expires",
+    # The dock says one waits on any page, Settings open or closed (the
+    # desktop stands beside every page, and its dock draws over Settings),
+    # and says it no more once its time has ended.
+    test "shows in the dock as it is offered, opens Devices, and goes as it expires",
          %{conn: conn} do
       person = test_user()
       identifier = Sanctum.TestContext.account!(person.user_id).identifier
       conn = log_in_user(conn, person)
-      {desktop, _html} = mount_athanor(conn, "")
+      {desktop, _html} = mount_desktop(conn)
       {devices, _html} = mount_athanor(conn, "/settings/devices")
-      bar = find_live_child(desktop, "topbar")
-      refute has_element?(bar, "#passkeys-waiting")
+      refute has_element?(desktop, "#passkeys-waiting")
 
       key = offered!(identifier)
-      notice = ~s(#passkeys-waiting[href$="/settings/devices"])
+      notice = ~s(#canvas-dock #passkeys-waiting[href$="/settings/devices"])
 
-      # Settings covers the top bar, which says it in Settings' own header.
-      header = devices |> find_live_child("topbar") |> element("#passkeys-waiting-portal")
-      wait_until(fn -> render(header) =~ "Passkey waiting" end, 5_000, "the notice in the header")
-      refute has_element?(find_live_child(devices, "topbar"), "#passkeys-waiting")
-      wait_until(fn -> has_element?(bar, notice) end, 5_000, "the notice in the top bar")
+      wait_until(
+        fn -> has_element?(desktop, notice, "Passkey waiting") end,
+        5_000,
+        "the notice in the dock"
+      )
+
+      # The page itself carries no second copy of it.
+      refute has_element?(devices, "#passkeys-waiting")
       code = Prima.SignIn.NewPasskey.code(key)
 
       wait_until(
@@ -621,25 +624,24 @@ defmodule PrismWeb.SettingsDevicesTest do
             Sanctum.CyfrCache.match(instance, {:sign_in_new_passkey, identifier, :_}),
           do: Sanctum.CyfrCache.invalidate(instance, held)
 
-      for view <- [bar, devices], do: send(view.pid, :waiting_passkeys)
-      refute has_element?(bar, "#passkeys-waiting")
+      for view <- [desktop, devices], do: send(view.pid, :waiting_passkeys)
+      refute has_element?(desktop, "#passkeys-waiting")
       refute has_element?(devices, ~s([data-test="pairing-waiting"]))
       Cyfr.Test.Sandbox.end_views()
     end
 
     # What a device says once its person approved or refused it takes the
     # notice off every open page of theirs, with no sign-in and no wait.
-    test "goes from the top bar and from Devices as a device decides it", %{conn: conn} do
+    test "goes from the dock and from Devices as a device decides it", %{conn: conn} do
       person = test_user()
       identifier = Sanctum.TestContext.account!(person.user_id).identifier
       conn = log_in_user(conn, person)
-      {desktop, _html} = mount_athanor(conn, "")
+      {desktop, _html} = mount_desktop(conn)
       {devices, _html} = mount_athanor(conn, "/settings/devices")
-      bar = find_live_child(desktop, "topbar")
       waiting = ~s([data-test="pairing-waiting"])
 
       offered!(identifier)
-      wait_until(fn -> has_element?(bar, "#passkeys-waiting") end, 5_000, "the notice")
+      wait_until(fn -> has_element?(desktop, "#passkeys-waiting") end, 5_000, "the notice")
       wait_until(fn -> has_element?(devices, waiting) end, 5_000, "the passkey on Devices")
 
       ctx = :sys.get_state(devices.pid).socket.assigns.context
@@ -648,7 +650,12 @@ defmodule PrismWeb.SettingsDevicesTest do
       assert {:ok, %{ref: ^ref}} =
                Sanctum.Gate.call_external("pairing", ctx, %{"action" => "settle", "ref" => ref})
 
-      wait_until(fn -> not has_element?(bar, "#passkeys-waiting") end, 5_000, "the notice gone")
+      wait_until(
+        fn -> not has_element?(desktop, "#passkeys-waiting") end,
+        5_000,
+        "the notice gone"
+      )
+
       wait_until(fn -> not has_element?(devices, waiting) end, 5_000, "the passkey gone")
       Cyfr.Test.Sandbox.end_views()
     end
