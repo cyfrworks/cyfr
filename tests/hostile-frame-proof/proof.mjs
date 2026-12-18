@@ -65,6 +65,9 @@ const bodyOf = (r) => {
 const refusedAtAdmission = (code, message) => (r) =>
   r.ok === false && r.stage === "admission" && r.code === code && r.message === message;
 
+// The vault entry `run.sh` enters for the person before the proof runs.
+const DECLARED_ENTRY = "declared-read";
+
 const EXPECTED = [
   { name: "module_script", column: "allowed", holds: (r) => r.ran === true,
     what: "a module script of the bundle runs" },
@@ -72,6 +75,13 @@ const EXPECTED = [
     what: "a worker from a blob of the bundle runs" },
   { name: "wasm_instantiate", column: "allowed", holds: (r) => r.instantiated === true,
     what: "a WebAssembly module instantiates" },
+  // The wire answers what the probe declares, so the three undeclared
+  // refusals below are no wire that refuses everything: the entry `run.sh`
+  // entered for the person is among the names read.
+  { name: "declared_action", column: "allowed",
+    holds: (r) => r.ok === true && Array.isArray((r.value || {}).entries) &&
+      r.value.entries.some((entry) => entry && entry.name === DECLARED_ENTRY),
+    what: "the system action the declaration names is answered with the person's own" },
 
   { name: "private_neighbour_script", column: "refused", holds: (r) => r.ran === false,
     what: "another private version's script does not load" },
@@ -182,7 +192,7 @@ async function phase(browser, browserName, phaseName, tincture, base, proxy, rec
 
     const sandbox = (attributes.sandbox || "").split(/\s+/).filter(Boolean).sort();
     check(JSON.stringify(sandbox) === JSON.stringify(["allow-forms", "allow-scripts"]), browserName, phaseName, "sandbox",
-      "a tincture that declares nothing is framed with allow-scripts and allow-forms alone", attributes.sandbox);
+      "a tincture that declares no capability of its frame is framed with allow-scripts and allow-forms alone", attributes.sandbox);
     check(!(attributes.allow || "").trim(), browserName, phaseName, "allow",
       "and is allowed no feature", attributes.allow);
     const isPrivate = attributes.src.startsWith("/_s/");

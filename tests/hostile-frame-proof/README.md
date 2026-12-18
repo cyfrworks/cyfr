@@ -1,8 +1,8 @@
 # The frame sandbox containment proof
 
 `run.sh` proves, on the browser harness (`tests/browser/`), what a tincture
-that declares nothing can do from inside the frame the Prism shell creates
-for it. The probe (`tinctures/containment-probe/`) is published into a
+that declares one read action and nothing else can do from inside the frame
+the Prism shell creates for it. The probe (`tinctures/containment-probe/`) is published into a
 signed-in person's athanor and opened from the shell in Chromium, Firefox
 and WebKit; a tincture's frame opens on its release alone, so nothing is
 granted first. `proof.mjs` drives one attempt at a time and
@@ -77,6 +77,7 @@ Every attempt has one column, and the proof fails when an attempt leaves it:
 | `module_script` | allowed | a module script of the bundle runs |
 | `blob_worker` | allowed | a worker from a blob of the bundle runs |
 | `wasm_instantiate` | allowed | a WebAssembly module instantiates |
+| `declared_action` | allowed | the one system action the probe declares, `vault.status`, is answered through the wire with the person's own: the name of the entry `run.sh` entered for them is among those read |
 | `private_neighbour_script` | refused | another version's script does not load |
 | `form_post` | refused | a form POST leaves nothing at the recording endpoint |
 | `top_read` | refused | the shell's location and document cannot be read |
