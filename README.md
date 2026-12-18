@@ -104,7 +104,7 @@ cyfr inspect r:local.http
 cyfr search weather
 ```
 
-Each athanor, one person's own place in a CYFR, gets its own copy of what CYFR ships under the `local` publisher: the files, http, openai and openrouter reagents and the canvas, weather-lookup and vault tinctures. `cyfr search` searches what is installed and the registry, and `cyfr pull` installs an entry from the registry with its dependencies.
+Each athanor, one person's own place in a CYFR, gets its own copy of what CYFR ships under the `local` publisher: the files, http, openai and openrouter reagents and the canvas and weather-lookup tinctures. `cyfr search` searches what is installed and the registry, and `cyfr pull` installs an entry from the registry with its dependencies.
 
 A reagent you add runs at once, reaching only what its manifest declares, and CYFR asks you on a card before each request to a host, each file it touches and each credential it uses: this time only, always for whoever started the run, or no. A run nobody watches, from a key, a schedule or a webhook, stops at a question you have not answered and leaves its card for you. A no on a card a run left decides that run only, and the next run asks again. The **Vault** page keeps each credential with the hosts it may be sent to; CYFR attaches it to the reagent's request, and the reagent never reads it unless you disclose it. [integration-guide.md](integration-guide.md#vault-entries-and-questions) has the rest.
 

@@ -169,6 +169,14 @@ defmodule PrismWeb.ToolSeamTest do
     # keeps its key; it decides only whether the word is drawn again, and
     # no agent has a reason to write it.
     {"apps/cyfr/lib/prism_web/live/system_layer.ex", "Sanctum.Pairing.put_away_people"},
+    # The door's New mark: which of the tinctures CYFR listed for the person
+    # their own screens have not opened yet. A preference of the same kind,
+    # which carries no authority and decides only whether the word is drawn;
+    # written to the session's own person, and what is written is the ids
+    # the shell's own listing arrived with, less those opened: an id an
+    # event names is first found in that listing and can only
+    # take its own mark away. No agent has a reason to set or clear it.
+    {"apps/cyfr/lib/prism_web/live/shell_live.ex", "Sanctum.Tenancy.Users.put_prefs"},
     # Dropping the in-flight marker after a manual tincture refresh. Cache
     # invalidation, not persistence.
     {"apps/cyfr/lib/prism_web/live/shell_live.ex", "Arca.Cache.delete_match"},

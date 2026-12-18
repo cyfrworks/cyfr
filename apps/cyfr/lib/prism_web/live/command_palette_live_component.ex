@@ -87,6 +87,11 @@ defmodule PrismWeb.CommandPaletteLiveComponent do
   def handle_event("pick", %{"to" => "canvas"}, socket),
     do: {:noreply, socket |> close() |> push_event("show_canvas", %{})}
 
+  # `door` is the door to every tincture the person may open, the
+  # desktop's own (`PrismWeb.ShellLive.Door`), which its hook shows.
+  def handle_event("pick", %{"to" => "door"}, socket),
+    do: {:noreply, socket |> close() |> push_event("show_door", %{})}
+
   # Every other target is a page path; `Nav.href/2` decides whether the focus
   # prefix goes on it. `@athanor_route` is already in assigns —
   # `Focus.route_of/1` re-read it from the DB on every pick.
@@ -140,12 +145,13 @@ defmodule PrismWeb.CommandPaletteLiveComponent do
 
         Prism.Mode.dev?(mode) ->
           nav_items(mode, ctx.platform_admin) ++
+            [door_item()] ++
             context_actions(socket.assigns[:active_context]) ++
             recent_request_items(ctx) ++
             tincture_items(ctx)
 
         true ->
-          nav_items(mode, ctx.platform_admin) ++ tincture_items(ctx)
+          nav_items(mode, ctx.platform_admin) ++ [door_item()] ++ tincture_items(ctx)
       end
 
     socket
@@ -334,6 +340,17 @@ defmodule PrismWeb.CommandPaletteLiveComponent do
   end
 
   defp context_actions(_), do: []
+
+  defp door_item do
+    %{
+      kind: :action,
+      label: "Tinctures",
+      hint: "everything you can open",
+      to: "door",
+      icon: "cube",
+      keywords: "tinctures apps open door shared"
+    }
+  end
 
   # The Activities page opened at the request a row belongs to; a row that
   # names none opens the list.
