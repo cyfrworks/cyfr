@@ -460,14 +460,15 @@ export default {
     // A confirmation's key ceremony, at the account pages in a new tab; a
     // tab the browser refused brings the card back, its button the proof.
     on("system_layer:hop", ({url, ref}) => {
-      if (!openTab(globalThis, url) && typeof this.pushEventTo === "function") {
-        this.pushEventTo(this.el, "hop_blocked", {ref})
-      }
+      if (!openTab(globalThis, url)) this.notOpened(ref)
     })
 
     // A confirmation given on this device: its own window, which reads the
-    // change from the CYFR's record.
-    on("system_layer:confirm_here", ({url}) => openDevice(globalThis, url))
+    // change from the CYFR's record; one the device refused brings the
+    // card back.
+    on("system_layer:confirm_here", ({url, ref}) => {
+      if (!openDevice(globalThis, url)) this.notOpened(ref)
+    })
 
     // A change confirmed: the form that typed it, which still holds what
     // was typed, is submitted again.
@@ -477,6 +478,12 @@ export default {
     // that prompt ends.
     on("system_layer:mark", ({form, prompt}) => markForm(this.marks, form, prompt))
     on("system_layer:clear", ({prompt, form}) => clearMarked(globalThis.document, this.marks, prompt, form))
+  },
+
+  // The tab or window a confirmation's proof opens was refused: the
+  // layer draws the record's card again, its one button the proof.
+  notOpened(ref) {
+    if (typeof this.pushEventTo === "function") this.pushEventTo(this.el, "not_opened", {ref})
   },
 
   // A reconnect is a new page process: every request this page was waiting
@@ -862,8 +869,15 @@ export function openTab(win, url) {
 // The device's own confirmation page, at its shell's loopback, in the
 // window of its own the CYFR app opens for it.
 export function openDevice(win, url) {
-  if (!win || typeof win.open !== "function" || !deviceUrl(url)) return
-  win.open(url, "_blank", "noopener")
+  if (!win || typeof win.open !== "function" || !deviceUrl(url)) return false
+  const opened = win.open(url, "_blank")
+  if (!opened) return false
+  try {
+    opened.opener = null
+  } catch (_crossOrigin) {
+    // Already another origin's: it holds no reference to use.
+  }
+  return true
 }
 
 function deviceUrl(url) {

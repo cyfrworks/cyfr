@@ -574,8 +574,11 @@ defmodule Cyfr.Application do
         shutdown: 30_000
       ),
       # The console's sockets and views by the opening they serve
-      # (`CyfrWeb.LiveInstances`), before the endpoint that registers them.
+      # (`CyfrWeb.LiveInstances`), and the live processes that asked for a
+      # fresh confirmation, by its record (`PrismWeb.SystemLayer`'s
+      # askers), before the endpoint whose views register in them.
       CyfrWeb.LiveInstances,
+      {Registry, keys: :duplicate, name: PrismWeb.SystemLayer.Askers},
       CyfrWeb.Endpoint
     ]
   end
@@ -739,15 +742,11 @@ defmodule Cyfr.Application do
       # holds, before a fire can reach a stopping tree.
       Supervisor.child_spec(Opus.Schedules.Scheduler, shutdown: 10_000),
       # The console's: the tincture registry, the requests its shells hold
-      # (`Cyfr.Requests`), the changes its pages asked for, and the task supervisor its pages start their
+      # (`Cyfr.Requests`), and the task supervisor its pages start their
       # asynchronous work on. 5 s: each registry's stop, which holds no
       # work in flight; 30 s: the longest page task it lets finish.
       Supervisor.child_spec(Prism.TinctureRegistry, shutdown: 5_000),
       Supervisor.child_spec(Cyfr.Requests, shutdown: 5_000),
-      # The changes the pages asked for that wait on a confirmation
-      # (`PrismWeb.SystemLayer.Asked`). 5 s: its stop, which holds no work
-      # in flight.
-      Supervisor.child_spec(PrismWeb.SystemLayer.Asked, shutdown: 5_000),
       Supervisor.child_spec({Task.Supervisor, name: Prism.TaskSupervisor}, shutdown: 30_000),
       # The table of free-space readings the openings' storage reserve
       # monitors share (`Cyfr.StorageReserve.Readings`). Each monitor reads

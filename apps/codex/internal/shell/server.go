@@ -48,11 +48,16 @@ const Origin = "http://" + Listen
 // that confirmation from the home over the channel and draws it, and GET
 // /passkey?ref= reads that passkey request the same way and draws it with
 // the code this shell derives from its key, both of which authorize
-// nothing; no GET changes anything. Every page is no-store under
-// a policy that runs no script but the fixed ones below, loads
-// nothing, submits forms only here and to the home, is framed by nothing
-// and sends no referrer to another origin. The shell signs nothing a page
-// sends: it signs only the challenges it fetched itself, after the PIN.
+// nothing. No GET changes anything by itself; one draws a page that asks
+// for a change: GET /confirm?ref=&one=1, for a record the home says is this
+// device's own press on a change CYFR ships (oneStep), draws a page whose
+// script posts its own Confirm, which asks the system's prompt, naming the
+// change, and signs nothing until that prompt is answered. Every page is
+// no-store under a policy that runs no script but the fixed ones below,
+// loads nothing, submits forms only here and to the home, is framed by
+// nothing and sends no referrer to another origin. The shell signs
+// nothing a page sends: it signs only the challenges it fetched itself,
+// after the PIN or the system's prompt.
 //
 // Host and Origin stop only web pages: any program on this machine can
 // send both. What acts as the person, a ticket and the recovery code, goes

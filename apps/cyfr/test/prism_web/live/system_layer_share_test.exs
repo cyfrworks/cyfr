@@ -519,6 +519,32 @@ defmodule PrismWeb.SystemLayerShareTest do
       assert lines(ctx, plans) == []
     end
 
+    # The review's L, its second way in: a repeat of the layer's own
+    # change that the operation refuses ends its record, so the proof it
+    # used never stays behind confirmed for nobody.
+    test "a share's repeat refused after its proof cancels its record",
+         %{ctx: ctx, view: view, threads: threads} do
+      entry = key!(ctx)
+      show!(view, Share.prompt(%{id: entry.id, name: entry.name}, threads, :setup))
+      wait_until(fn -> has_element?(view, @sheet) end, 3_000, "the sheet")
+      view |> form(@sheet, %{"audience" => "everyone"}) |> render_submit()
+      assert {:ok, [%{ref: ref}]} = pending(ctx)
+
+      # The same share made meanwhile: the repeat is refused before it
+      # spends the proof.
+      _made = Arca.Test.Shares.share!(Sanctum.Context.actor(ctx), entry.id)
+      Sanctum.TestContext.prove!(ctx, ref)
+
+      wait_until(
+        fn ->
+          {:ok, row} = Arca.PendingConfirmations.get(Sanctum.Context.actor(ctx), ref)
+          row.state == "cancelled"
+        end,
+        3_000,
+        "the record cancelled"
+      )
+    end
+
     test "while a share's proof waits, the audience and both caps cannot be changed",
          %{ctx: ctx, view: view, threads: threads} do
       owner_sheet!(ctx, view, threads)

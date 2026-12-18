@@ -174,9 +174,8 @@ defmodule Prima.Confirmation do
   ## The secret and the ref
 
   The home answers the `confirmation_required` signal with a secret, 256
-  bits spelled `cnf_` and 43 base64url characters, which it derives under
-  a key of its own from the record's `challenge` and the credential and
-  door that asked, to that request alone: only that request's client repeats the change, by
+  random bits spelled `cnf_` and 43 base64url characters, to the request
+  that asked alone: only that request's client repeats the change, by
   presenting it. The record is named everywhere else by its `ref/1`, the
   unpadded base64url SHA-256 of `cyfr-confirmation-ref/v1` followed by
   the secret, prefixed `cnr_`. The record's `id` is that ref, so the

@@ -7,7 +7,7 @@ import {test} from "node:test"
 
 import {
   APP_AGENT, LOOPBACK, ONE_STEP, SWITCHES, accountDone, accountLoad, accountOpens, confirmationShown, contentNavigation, contentOpen, documentHeaders, grants, homeMessage,
-  isName, oneStepPage, printed, railPress, screenProject, unlistedSwitch, updatePress
+  isName, oneStepPage, ordinaryConfirmation, printed, railPress, screenProject, unlistedSwitch, updatePress
 } from "../src/policy.js"
 
 const signIn = JSON.parse(readFileSync(new URL("../../../../tests/fixtures/app_sign_in.json", import.meta.url)))
@@ -408,4 +408,10 @@ test("a confirmation's one step keeps its window hidden while its page is the on
   }
   assert.equal(oneStepPage(one.title), true)
   assert.equal(oneStepPage("CYFR"), false)
+  // A one step whose page did not load is shown as the ordinary page of the
+  // same record; nothing but the device's own confirmation page is one.
+  assert.equal(ordinaryConfirmation(`${LOOPBACK}/confirm?ref=cnr_a&${one.query}=${one.value}`), `${LOOPBACK}/confirm?ref=cnr_a`)
+  assert.equal(confirmationShown(ordinaryConfirmation(`${LOOPBACK}/confirm?ref=cnr_a&${one.query}=${one.value}`)), true)
+  assert.equal(ordinaryConfirmation(`${LOOPBACK}/passkey?ref=pk_1`), null)
+  assert.equal(ordinaryConfirmation("https://elsewhere.example/confirm?ref=cnr_a&one=1"), null)
 })

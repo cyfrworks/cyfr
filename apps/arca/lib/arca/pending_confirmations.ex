@@ -43,8 +43,7 @@ defmodule Arca.PendingConfirmations do
     * `open/2` writes a new record for every request and never answers one
       that stands: two identical requests, by one credential or two, open
       two records, each under its own secret, and one never proven
-      expires. A deciding site that answers a repeat with the record it
-      already opened reads it first (`waiting/2`). One opener holds at most eight open records in an athanor:
+      expires. One opener holds at most eight open records in an athanor:
       at the bound, its oldest is voided as the new one is written, so
       whoever holds a credential cannot flood its person's pending list.
       The count is read in the open's own transaction, whose write lock
@@ -122,7 +121,7 @@ defmodule Arca.PendingConfirmations do
   it (a non-empty name of at most 255 bytes), `attrs[:asker]` a name for
   the client that asked (a map the deciding site built, stored as JSON
   and read into by no one here). Every call writes a new record; none
-  answers one that stands (`waiting/2` reads those). A ref already stored is `:conflict`; a malformed
+  answers one that stands. A ref already stored is `:conflict`; a malformed
   attribute `{:invalid, _}`.
 
   The answer is the new record, with `:voided` the refs of the opener's
@@ -309,47 +308,6 @@ defmodule Arca.PendingConfirmations do
   end
 
   def get(%Prima.Actor{}, _ref), do: {:error, :no_athanor}
-
-  @doc """
-  The open, unexpired records that answer exactly the change `expected`
-  names (`t:expected/0`: its person, operation, argument digest, preview
-  and opener), newest first: the records a repeat of that change by the
-  credential that opened them waits on. The caller tells which of them
-  its own request opened (`Sanctum.Consent.Authz`); this store compares
-  and reads nothing more into them.
-  """
-  @spec waiting(Prima.Actor.t(), expected()) ::
-          {:ok, [row()]} | {:error, :no_athanor | :database_error | :instance_closed}
-  def waiting(%Prima.Actor{athanor_id: athanor_id} = actor, expected)
-      when is_binary(athanor_id) and athanor_id != "" and is_map(expected) do
-    Arca.Repo.Errors.on_file(actor, "Arca.PendingConfirmations.waiting", fn ->
-      now = Arca.ServerMetaStorage.now!()
-      user_id = Map.get(expected, :user_id)
-      operation = Map.get(expected, :operation)
-      args_digest = Map.get(expected, :args_digest)
-      opener = Map.get(expected, :opener)
-
-      if Enum.all?([user_id, operation, args_digest], &is_binary/1) and opener?(opener) do
-        PendingConfirmation
-        |> QueryHelpers.where_tenant(actor)
-        |> where(
-          [c],
-          c.user_id == ^user_id and c.operation == ^operation and
-            c.args_digest == ^args_digest and c.opener == ^opener and c.state in ^@open and
-            c.expires_at > ^now
-        )
-        |> order_by([c], desc: c.opened_at, desc: c.ref)
-        |> Arca.Repo.all()
-        |> Enum.filter(&(matches(&1, expected) == :ok))
-        |> then(&{:ok, &1})
-      else
-        {:ok, []}
-      end
-    end)
-    |> Arca.Data.project()
-  end
-
-  def waiting(%Prima.Actor{}, _expected), do: {:error, :no_athanor}
 
   @doc "The person's open, unexpired records in the actor's athanor, oldest first."
   @spec list_open(Prima.Actor.t(), String.t()) ::

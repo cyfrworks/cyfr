@@ -359,10 +359,10 @@ defmodule Sanctum.Providers.ConfirmationTest do
       refute Map.has_key?(record.preview, "words")
     end
 
-    test "two requests open two records, each listed with its own ref",
+    test "two identical requests open two records, each listed with its own ref",
          %{session_ctx: session_ctx} do
       first = asked!(session_ctx)
-      second = asked!(session_ctx, "other-key")
+      second = asked!(session_ctx)
       refute first == second
 
       {:ok, %{confirmations: records}} = call(session_ctx, "pending", %{})
@@ -555,9 +555,9 @@ defmodule Sanctum.Providers.ConfirmationTest do
   describe "the one step" do
     # A program definition asked for under `ctx`, its preview marked known
     # as the deciding site marks a change CYFR ships, or not.
-    defp program_asked!(ctx, known) do
+    defp program_asked!(ctx, known, operation \\ "programs.create") do
       change = %{
-        operation: "programs.create",
+        operation: operation,
         arguments: %{"name" => "claude-code", "n" => System.unique_integer([:positive])},
         resource: "claude-code",
         known: known
@@ -614,6 +614,13 @@ defmodule Sanctum.Providers.ConfirmationTest do
       in_app = program_asked!(app_page, true)
       assert one_step(device, in_app)
       refute one_step(page, in_app)
+
+      # Only an add is the one step, however its preview reads.
+      refute one_step(page, program_asked!(page, true, "programs.update"))
+
+      # A session that no longer stands makes no step of its own.
+      {1, _} = Arca.Repo.delete_all(from(s in Arca.Schemas.Session, where: s.token_hash == ^hash))
+      refute one_step(device, in_app)
 
       # Once confirmed, it waits for its asker alone: no step is left.
       TestContext.prove!(page, known)

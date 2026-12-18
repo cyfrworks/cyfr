@@ -1382,11 +1382,13 @@ defmodule Opus.Programs.Operations do
   # An add is a change CYFR ships when its arguments are exactly the
   # program CYFR installs under that name (`Definition.brain_config/1`),
   # nothing more and not a byte otherwise, asked for on Prism's own
-  # screen: its record's preview says so (`known`), which the person's own
-  # press may confirm in one step. Anything else, a program whose command
-  # the person typed, Aqua's turn, a frame, a key or another device among
-  # it, is shown before its proof as every change is.
-  defp shipped?(%{via: :screen}, args) do
+  # screen by the person's own press: its record's preview says so
+  # (`known`), which that press may confirm in one step. Anything else, a
+  # program whose command the person typed, Aqua's turn, a key, another
+  # device, or a frame's request the person approved (run under the page's
+  # session, through the screen, naming the frame: `PrismWeb.SystemLayer`'s
+  # `request_run`), is shown before its proof as every change is.
+  defp shipped?(%{via: :screen, frame_ref: nil, frame_thread: nil}, args) do
     case Map.delete(args, "action") do
       %{"name" => name, "config" => config} = asked
       when map_size(asked) == 2 and is_binary(name) ->

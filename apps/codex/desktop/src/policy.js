@@ -183,6 +183,18 @@ export function confirmationShown(address) {
 /** Whether a confirmation window's page, titled `title`, is a one step's. */
 export const oneStepPage = (title) => title === ONE_STEP.title
 
+/**
+ * The ordinary confirmation page for a one step's address: the same
+ * record, its change shown, with one Confirm. A hidden one step whose page
+ * did not load is shown as this, so a person is never left with nothing.
+ */
+export function ordinaryConfirmation(address) {
+  const u = parse(address)
+  if (!u || u.origin !== LOOPBACK || u.pathname !== "/confirm") return null
+  u.searchParams.delete(ONE_STEP.query)
+  return u.toString()
+}
+
 // Whether the document at `by` is one of the device's pages cyfr serves
 // beside the chooser's, the rail's and Update CYFR's.
 const devicePage = (by) => {

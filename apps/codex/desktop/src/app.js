@@ -27,7 +27,7 @@ import {BaseWindow, BrowserWindow, Menu, WebContentsView, app, dialog, nativeThe
 
 import {RUN_HEADER, lines, readFromCyfr, toCyfr} from "./process.js"
 import {ACCOUNT_STORE, APP_AGENT, LOCALHOST_IS_IPV4, LOOPBACK, accountLoad, confirmationShown, documentHeaders, grants, linkRoute,
-  oneStepPage, parse, printed, screenProject, unlistedSwitch} from "./policy.js"
+  oneStepPage, ordinaryConfirmation, parse, printed, screenProject, unlistedSwitch} from "./policy.js"
 import {ABORTED, DEPARTURE_MS, atChooser, initial, routeOf, step} from "./states.js"
 
 const READY_WITHIN_MS = 20_000
@@ -581,6 +581,27 @@ export function startApp({cyfr, keyStore = process.platform === "darwin" || proc
     return {failed: closingLoad(end), lost: end}
   }
 
+  // A one step's window, hidden while its page is the one step's: its
+  // page failed or lost, it loads the ordinary page for the same record,
+  // shown, once; after that its two ends are any confirmation window's.
+  function oneStepEnds(w, address) {
+    const ordinary = confirmationEnds(w)
+    let fallen = false
+    const fall = (then) => () => {
+      if (w.isDestroyed()) return
+      const shown = ordinaryConfirmation(address)
+      if (fallen || !shown) return then()
+      fallen = true
+      w.loadURL(shown).catch(() => {})
+      w.show()
+      w.focus()
+    }
+    return {
+      failed: (code, url) => (fallen ? ordinary.failed(code, url) : closingLoad(fall(() => ordinary.lost()))(code)),
+      lost: () => (fallen ? ordinary.lost() : setImmediate(fall(() => ordinary.lost())))
+    }
+  }
+
   // A view or window of the content's own (`which`: the content or a
   // confirmation window) asks step about each of its loads; so does the
   // rail's ("rail"). A confirmation window's first load is of the address
@@ -760,7 +781,7 @@ export function startApp({cyfr, keyStore = process.platform === "darwin" || proc
         children.delete(opened)
         if (asking === opened) asking = null
       })
-      ends(opened.webContents, confirmationEnds(opened))
+      ends(opened.webContents, opened.isVisible() ? confirmationEnds(opened) : oneStepEnds(opened, first))
       confine(opened.webContents, "child", first)
     })
     // The chooser's document is the one a commit at the chooser's address

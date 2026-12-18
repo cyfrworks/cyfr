@@ -72,11 +72,11 @@ defmodule PrismWeb.SystemLayerDocumentTest do
     do: view |> element("#" <> layer) |> render() |> LazyHTML.from_fragment() |> LazyHTML.text()
 
   # The Vault drop: an entry asked for on Vault, the page left, the
-  # request confirmed from the desktop page. The value lived in Vault's
-  # form alone, so nothing can be saved: the desktop page says so and
-  # where to add it again, and the record is cancelled, never left
+  # request confirmed from the desktop page. The secret and the value
+  # went with Vault's page, so nothing can be saved: the desktop page says
+  # so, naming the change, and the record is cancelled, never left
   # confirmed for nobody.
-  test "a Vault entry confirmed after its page was left says nothing was saved, and where to add it",
+  test "a Vault entry confirmed after its page was left says nothing was changed, naming it",
        %{conn: conn, ctx: ctx} do
     {vault, _html} = mount_athanor(conn, "/vault")
     render_click(vault, "show_add", %{"mode" => "fields"})
@@ -113,7 +113,8 @@ defmodule PrismWeb.SystemLayerDocumentTest do
     wait_until(
       fn ->
         prompt_text(page, SystemLayer.layer_id()) =~
-          "Confirmed, but nothing was saved because its page was closed: add it again from Vault."
+          "Confirmed, but the page that asked to add the credential left-behind was closed, " <>
+            "so nothing was changed. Ask for it again."
       end,
       2_000,
       "the desktop page saying nothing was saved"

@@ -23,6 +23,13 @@ defmodule PrismWeb.SystemLayerTest.Relay do
     {:noreply, socket}
   end
 
+  # Something the test runs in the view's own process, as the shell does
+  # what it holds there (a frame's request, `Cyfr.Requests.open/3`).
+  def forward({:run, fun}, socket) when is_function(fun, 1) do
+    fun.(socket)
+    {:noreply, socket}
+  end
+
   def forward(message, socket) do
     send(socket.assigns.test, {:host, message})
     {:noreply, socket}
@@ -335,8 +342,17 @@ defmodule PrismWeb.SystemLayerTest do
                "destination" => %{"hosts" => ["api.example.com"]}
              })
 
-    ref = Prima.Confirmation.ref(id)
+    ref = asking!(id)
     wait_until(fn -> open_prompt(view) == Prompt.confirmation_id(ref) end, 2_000, "opened")
+    ref
+  end
+
+  # The page of another client of the person, which holds the secret `id`
+  # its request was answered, as a page that asked does while it lives
+  # (`PrismWeb.SystemLayer`'s askers): the test process stands for it.
+  defp asking!(id) do
+    ref = Prima.Confirmation.ref(id)
+    {:ok, _owner} = Registry.register(PrismWeb.SystemLayer.Askers, ref, nil)
     ref
   end
 
@@ -1105,7 +1121,7 @@ defmodule PrismWeb.SystemLayerTest do
       assert url =~ "/account/sign#"
       refute card_shown?(view)
 
-      view |> layer() |> render_hook("hop_blocked", %{"ref" => ref})
+      view |> layer() |> render_hook("not_opened", %{"ref" => ref})
       assert card_shown?(view)
       assert has_element?(view, ~s([data-test="confirm-passkey"][phx-value-ref="#{ref}"]))
 
@@ -1135,6 +1151,223 @@ defmodule PrismWeb.SystemLayerTest do
       assert_push_event(view, "system_layer:confirm_here", %{url: ^one})
       refute_push_event(view, "system_layer:hop", %{})
       refute card_shown?(view)
+    end
+  end
+
+  # ---------------------------------------------------------------------------
+  # A change the layer asked for, its page gone or its repeat refused
+  # ---------------------------------------------------------------------------
+
+  describe "the layer's own change" do
+    # A person, their athanor and a way to mount a page holding the layer.
+    defp layer_pages(%{conn: conn}) do
+      user = test_user()
+      conn = log_in_user(conn, user)
+      athanor = seated_athanor()
+
+      mount = fn ->
+        {:ok, view, _html} =
+          live_isolated(conn, Host,
+            session: view_session(%{"athanor_id" => athanor.id, "test" => self()})
+          )
+
+        view
+      end
+
+      %{mount: mount, ctx: person_context(user, athanor)}
+    end
+
+    setup :layer_pages
+
+    # A credential the layer asks for under the prompt `id`: its secret.
+    defp credential_asked!(view, id, name) do
+      prompt(view, credential(id, name))
+
+      view
+      |> form("#system-layer-credential", %{
+        "secret" => "sk-layer-change",
+        "destination_hosts" => "api.example.com"
+      })
+      |> render_submit()
+
+      held_secret(view)
+    end
+
+    defp state_of(ctx, ref) do
+      {:ok, row} = Arca.PendingConfirmations.get(Context.actor(ctx), ref)
+      row.state
+    end
+
+    # The review's L: a credential the layer asked for, its page gone
+    # before the proof. Another page of the person that hears the record
+    # confirmed finds nobody who asked for it, cancels it and says so,
+    # naming the change; nothing is saved, and the record is not left
+    # confirmed for nobody.
+    test "proven after its page was gone is cancelled by the page that hears it, which says so",
+         %{mount: mount, ctx: ctx} do
+      name = "layer-left-#{System.unique_integer([:positive])}"
+      first = mount.()
+      ref = first |> credential_asked!("ra", name) |> Prima.Confirmation.ref()
+      other = mount.()
+
+      Process.flag(:trap_exit, true)
+      watched = Process.monitor(first.pid)
+      GenServer.stop(first.pid, {:shutdown, :left})
+      assert_receive {:DOWN, ^watched, :process, _, _}, 2_000
+
+      Sanctum.TestContext.prove!(ctx, ref)
+
+      wait_until(
+        fn ->
+          render(other) =~
+            "Confirmed, but the page that asked to add the credential #{name} was closed, " <>
+              "so nothing was changed. Ask for it again."
+        end,
+        2_000,
+        "the other page saying nothing was changed"
+      )
+
+      wait_until(fn -> state_of(ctx, ref) == "cancelled" end, 2_000, "the record cancelled")
+      {:ok, entries} = Sanctum.Vault.list(ctx)
+      refute Enum.any?(entries, &(&1.name == name))
+    end
+
+    # While the page that asked lives, another page that hears its record
+    # confirmed leaves it to that page, which makes the change.
+    test "proven while its page lives is made by that page, and no other page cancels it",
+         %{mount: mount, ctx: ctx} do
+      name = "layer-lives-#{System.unique_integer([:positive])}"
+      asking = mount.()
+      ref = asking |> credential_asked!("rl", name) |> Prima.Confirmation.ref()
+      other = mount.()
+
+      Sanctum.TestContext.prove!(ctx, ref)
+
+      assert_push_event(
+        asking,
+        "system_layer:resubmit",
+        %{form: "system-layer-credential"},
+        2_000
+      )
+
+      asking
+      |> form("#system-layer-credential", %{
+        "secret" => "sk-layer-change",
+        "destination_hosts" => "api.example.com"
+      })
+      |> render_submit()
+
+      wait_until(fn -> state_of(ctx, ref) == "consumed" end, 2_000, "the change made")
+      refute render(other) =~ "was closed, so nothing was changed"
+    end
+  end
+
+  # ---------------------------------------------------------------------------
+  # A frame's request never the one step
+  # ---------------------------------------------------------------------------
+
+  describe "a frame's request the person approves" do
+    # A programs controller against the scripted backends service, its
+    # control plane put back however the test ends.
+    defp backends! do
+      on_exit(fn ->
+        Arca.ControlPlane.forget_generation(Arca.Test.SuiteBoot.instance())
+        Arca.ControlPlane.record(Arca.Test.SuiteBoot.instance(), :unclaimed)
+      end)
+
+      root = :crypto.strong_rand_bytes(32)
+      fake = Cyfr.Test.ScriptedBackends.start(self(), root)
+
+      Cyfr.Test.ScriptedBackends.supervise_controller(
+        url: fake.url,
+        root: root,
+        tick_ms: 3_600_000
+      )
+
+      assert_receive {:control, "reconcile", _reconcile, _fields}, 2_000
+      fake
+    end
+
+    # The review's F2 relative: an approved frame's request runs under the
+    # page's own session, through the screen, naming the frame
+    # (`request_run`). Adding exactly the brain CYFR ships that way is
+    # asked as any change is: its record is not `known`, so no client
+    # takes it in one step.
+    test "to add a program exactly as CYFR ships it opens a record that is not the one step",
+         %{conn: conn} do
+      _fake = backends!()
+      conn = log_in_user(conn, test_user())
+      athanor = seated_athanor()
+
+      {:ok, view, _html} =
+        live_isolated(conn, Host,
+          session: view_session(%{"athanor_id" => athanor.id, "test" => self()})
+        )
+
+      %{socket: %{assigns: %{context: page}}} = :sys.get_state(view.pid)
+
+      args = %{
+        "name" => "claude-code",
+        "config" => Opus.Programs.Definition.brain_config("claude-code")
+      }
+
+      request = Prima.UUID7.request_id()
+      test = self()
+
+      send(
+        view.pid,
+        {:run,
+         fn socket ->
+           send(
+             test,
+             {:opened, Cyfr.Requests.open(socket.assigns.context, request, "programs.create")}
+           )
+         end}
+      )
+
+      assert_receive {:opened, :ok}, 2_000
+
+      {:ok, preview} =
+        Sanctum.Consent.Authz.request_preview(page, "programs.create", args, "claude-code")
+
+      prompt(view, %{
+        id: "frame-request",
+        kind: :request,
+        action: :approval,
+        subject: %{
+          operation: "programs.create",
+          args: args,
+          preview: Prima.Confirmation.Preview.encode(preview),
+          asker: %{name: "Planner", ref: "t:local.planner"},
+          request: request,
+          frame_thread: :unbound,
+          frame_ref: %{publisher: "local", name: "planner", version: "1.0.0"},
+          bound: [],
+          described: %{}
+        }
+      })
+
+      view |> layer() |> render_hook("request_approve", %{"id" => "frame-request"})
+
+      wait_until(
+        fn ->
+          match?(
+            {:ok, [_]},
+            Arca.PendingConfirmations.list_open(Context.actor(page), page.user_id)
+          )
+        end,
+        2_000,
+        "the frame's request asking for its confirmation"
+      )
+
+      {:ok, [record]} = Arca.PendingConfirmations.list_open(Context.actor(page), page.user_id)
+      assert record.operation == "programs.create"
+      refute Map.has_key?(Jason.decode!(record.preview), "known")
+
+      {:ok, %{confirmations: [entry]}} =
+        PrismWeb.Ops.call_tool(page, "confirmation.pending", %{"request" => record.ref})
+
+      refute entry.one_step
     end
   end
 
@@ -1346,6 +1579,23 @@ defmodule PrismWeb.SystemLayerTest do
         if elem(entry, 0) == PrismWeb.SystemLayer and elem(entry, 1) == "system-layer",
           do: get_in(elem(entry, 2), [:panels, ref, :status])
       end)
+    end
+
+    # A change the page asked for, proven and completed, is asked for
+    # again by the same page in the same session: its record was spent,
+    # so a new one is opened, which waits for a proof of its own.
+    test "a change completed and asked for again opens a new record that needs a new proof",
+         %{view: view, ctx: ctx} do
+      args = %{"name" => "asked-twice-#{System.unique_integer([:positive])}"}
+      first = asked!(view, ctx, :key, "key.create", args)
+      Sanctum.TestContext.prove!(ctx, first)
+      assert_receive {:asker, :key, {:ok, _made}}, 3_000
+      assert record_state(ctx, first) == "consumed"
+
+      send(view.pid, {:ask, :key, "key.create", args})
+      assert_receive {:asker, :key, :asked}, 2_000
+      assert [%{ref: second, state: "pending"}] = open_records(ctx)
+      refute second == first
     end
 
     test "the record is cancelled, the prompt shows the refusal, the secret leaves the page, " <>
@@ -1865,9 +2115,11 @@ defmodule PrismWeb.SystemLayerTest do
         "destination" => %{"hosts" => ["api.example.com"]}
       }
 
-      # Another session of the person asks; it alone holds the secret.
+      # Another session of the person asks; its page alone holds the secret.
       assert {:error, {:confirmation_required, %{id: id}}} =
                PrismWeb.Ops.call_tool(other, "vault.create", args)
+
+      asking!(id)
 
       ref = Prima.Confirmation.ref(id)
       prompt_id = Prompt.confirmation_id(ref)
@@ -1952,7 +2204,7 @@ defmodule PrismWeb.SystemLayerTest do
                  "destination" => %{"hosts" => ["api.example.com"]}
                })
 
-      ref = Prima.Confirmation.ref(id)
+      ref = asking!(id)
       prompt_id = Prompt.confirmation_id(ref)
       wait_until(fn -> open_prompt(view) == prompt_id end, 2_000, "opened")
 
@@ -2058,7 +2310,10 @@ defmodule PrismWeb.SystemLayerTest do
       end_views()
     end
 
-    test "is not shown as the layer mounts once it is confirmed: it asks nothing more of the person",
+    # A confirmed record whose asking page is gone: the page that opens
+    # finds nobody to repeat it, cancels it and says so (the review's N2,
+    # by #4923's third ruling).
+    test "once it is confirmed and its page gone, the layer that mounts cancels it and says so",
          %{conn: conn} do
       user = test_user()
       conn = log_in_user(conn, user)
@@ -2083,8 +2338,10 @@ defmodule PrismWeb.SystemLayerTest do
           session: view_session(%{"athanor_id" => athanor.id, "test" => self()})
         )
 
-      assert open_prompt(view) == nil
-      refute render(view) =~ Prompt.confirmation_id(ref)
+      assert open_prompt(view) == Prompt.confirmation_id(ref)
+      assert render(view) =~ "was closed, so nothing was changed. Ask for it again."
+      {:ok, row} = Arca.PendingConfirmations.get(Context.actor(other), ref)
+      assert row.state == "cancelled"
       end_views()
     end
 

@@ -412,14 +412,20 @@ defmodule Sanctum.Providers.Confirmation do
     }
   end
 
-  # Whether this client's own press asked for the record: a change CYFR
-  # ships, asked for on its own screen (`known` in the stored preview),
-  # still waiting, and opened by this very client's session, this
-  # browser's own or the one this device's unlock made. Read from the
+  # Whether this client's own press asked for the record: a program's add
+  # CYFR ships, asked for on its own screen (`programs.create`, `known` in
+  # the stored preview), still waiting, and opened by this very client's
+  # session, this browser's own or the one this device's unlock made,
+  # which still stands (its row unexpired and the device's). Read from the
   # stored record alone, and false for anything else, so such a client
   # shows the change in one step, its proof's own prompt, and every other
   # record the ordinary way.
-  defp one_step?(ctx, %{state: "pending", preview: preview, opener: "session:" <> hex}) do
+  defp one_step?(ctx, %{
+         state: "pending",
+         operation: "programs.create",
+         preview: preview,
+         opener: "session:" <> hex
+       }) do
     with {:ok, %{"known" => true}} <- Jason.decode(preview),
          {:ok, hash} <- Base.decode16(hex, case: :lower) do
       own_session?(ctx, hash)

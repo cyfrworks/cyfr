@@ -738,7 +738,7 @@ describe("two layers on one page", () => {
 
       assert.deepEqual(opened, [[url, "_blank", undefined]])
       assert.equal(tab.opener, null)
-      assert.deepEqual(pushed.filter(({event}) => event === "hop_blocked"), [])
+      assert.deepEqual(pushed.filter(({event}) => event === "not_opened"), [])
     } finally {
       globalThis.open = open
     }
@@ -752,8 +752,8 @@ describe("two layers on one page", () => {
     try {
       layer("system-layer")
       push("system_layer:hop", {layer: "system-layer", url: "https://cyfr.run/account/sign#eyJh", ref: "cnr_a"})
-      assert.deepEqual(pushed.filter(({event}) => event === "hop_blocked"), [
-        {target: "system-layer", event: "hop_blocked", payload: {ref: "cnr_a"}}
+      assert.deepEqual(pushed.filter(({event}) => event === "not_opened"), [
+        {target: "system-layer", event: "not_opened", payload: {ref: "cnr_a"}}
       ])
     } finally {
       globalThis.open = open
@@ -765,15 +765,34 @@ describe("two layers on one page", () => {
   test("a confirmation given on this device opens its shell's page alone", () => {
     const opened = []
     const open = globalThis.open
-    globalThis.open = (url, target, features) => opened.push([url, target, features])
+    const window = {opener: "this page"}
+    globalThis.open = (url, target, features) => {
+      opened.push([url, target, features])
+      return window
+    }
     try {
       layer("system-layer")
       const one = "http://127.0.0.1:7340/confirm?ref=cnr_a&one=1"
-      push("system_layer:confirm_here", {layer: "system-layer", url: one})
-      push("system_layer:confirm_here", {layer: "elsewhere", url: one})
-      push("system_layer:confirm_here", {layer: "system-layer", url: "https://elsewhere.example/confirm?ref=cnr_a"})
-      push("system_layer:confirm_here", {layer: "system-layer", url: "http://127.0.0.1:7340/lock"})
-      assert.deepEqual(opened, [[one, "_blank", "noopener"]])
+      push("system_layer:confirm_here", {layer: "system-layer", url: one, ref: "cnr_a"})
+      push("system_layer:confirm_here", {layer: "elsewhere", url: one, ref: "cnr_a"})
+      assert.deepEqual(opened, [[one, "_blank", undefined]])
+      assert.equal(window.opener, null)
+      assert.deepEqual(pushed.filter(({event}) => event === "not_opened"), [])
+    } finally {
+      globalThis.open = open
+    }
+  })
+
+  // A window the device refused, or an address that is no shell page of
+  // this device's, opens nothing: the layer is told, and draws the card.
+  test("a device's window that does not open tells its layer, naming the record", () => {
+    const open = globalThis.open
+    globalThis.open = () => null
+    try {
+      layer("system-layer")
+      push("system_layer:confirm_here", {layer: "system-layer", url: "http://127.0.0.1:7340/confirm?ref=cnr_a", ref: "cnr_a"})
+      push("system_layer:confirm_here", {layer: "system-layer", url: "http://127.0.0.1:7340/lock", ref: "cnr_b"})
+      assert.deepEqual(pushed.filter(({event}) => event === "not_opened").map(({payload}) => payload.ref), ["cnr_a", "cnr_b"])
     } finally {
       globalThis.open = open
     }
