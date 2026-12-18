@@ -671,11 +671,19 @@ defmodule PrismWeb.SettingsLiveTest do
     # I12: no provider's name stands for how the person signed in.
     refute has_element?(account, "dt", "Provider")
 
-    {:ok, %Cyfr.Platform.Settings.Roster.Entry{doc: doc}} =
+    {:ok, %Cyfr.Platform.Settings.Roster.Entry{help: help}} =
       Cyfr.Platform.Settings.Roster.fetch("max_athanors")
 
     {platform, _html} = mount_athanor(conn, "/settings/platform")
-    assert has_element?(platform, ~s([data-test="setting-doc"]), doc)
+
+    assert has_element?(
+             platform,
+             ~s(#row-max_athanors [data-test="setting-help"]),
+             help
+           )
+
+    assert has_element?(platform, "#row-max_athanors label", "People on this CYFR")
+    PrismWeb.Vocabulary.refute_vocabulary(platform |> element("#platform-settings") |> render())
 
     {view, _html} = mount_athanor(conn, "/settings/people")
     row = ~s([data-test="person"][data-id="#{mira.user_id}"])
@@ -1634,7 +1642,7 @@ defmodule PrismWeb.SettingsLiveTest do
            "setting to save",
          %{conn: conn} do
       {view, _html} = mount_athanor(conn, "/settings/platform")
-      assert has_element?(view, "#settings-revision", ~r/Store revision \d+/)
+      assert has_element?(view, "#platform-settings input[name=revision]")
       Arca.Repo.query!("ALTER TABLE platform_settings RENAME TO platform_settings_unavailable")
       read_again(view)
 
@@ -1644,9 +1652,9 @@ defmodule PrismWeb.SettingsLiveTest do
                "The platform settings could not be read"
              )
 
-      refute has_element?(view, "#settings-revision", ~r/Store revision \d+/)
-      refute has_element?(view, ~s([data-test="setting-doc"]))
-      refute has_element?(view, ~s(form[phx-submit="setting_save"]))
+      refute has_element?(view, "#platform-settings")
+      refute has_element?(view, ~s([data-test="setting"]))
+      refute has_element?(view, ~s([data-test="settings-save"]))
     end
 
     test "the host's decisions that could not be read say so, never that there are none",
@@ -1852,134 +1860,279 @@ defmodule PrismWeb.SettingsLiveTest do
     gone.(invited_row, "@" <> kit, "the invitation the block took back", views)
   end
 
-  test "the platform settings card is the operator's, saves against its revision, and shows a pin read-only",
-       %{conn: conn} do
-    pinned = Application.get_env(:cyfr, :deployment_pinned)
-
-    on_exit(fn ->
-      if pinned,
-        do: Application.put_env(:cyfr, :deployment_pinned, pinned),
-        else: Application.delete_env(:cyfr, :deployment_pinned)
-    end)
-
-    Application.put_env(:cyfr, :deployment_pinned, [{"max_athanors", 5}])
-
-    person = test_user()
-    {_view, html} = conn |> log_in_user(person) |> mount_athanor("/settings/platform")
-    refute html =~ "Platform settings"
-
-    ops = test_user()
-    {:ok, _} = Sanctum.TestContext.ensure_platform(ops.user_id)
-    {view, html} = build_conn() |> log_in_user(ops) |> mount_athanor("/settings/platform")
-
-    assert html =~ "Platform settings"
-    assert html =~ "reaches new and refreshed work at once"
-    # What acts on the whole machine is the operator's: no row offers it.
-    refute has_element?(view, "#setting-log_level")
-    refute has_element?(view, "#setting-mcp_rate_limit_max")
-
-    # A pinned key is the environment's: no form, and the card says so.
-    refute has_element?(view, "#setting-max_athanors")
-    assert html =~ "set in this server&#39;s environment"
-
-    view |> form("#setting-frame_invocation_max", %{"value" => "240"}) |> render_submit()
-
-    assert Arca.PlatformSettings.effective(Arca.Test.SuiteBoot.instance(), "frame_invocation_max") ==
-             {:ok, 240}
-
-    assert render(view) =~ "frame_invocation_max saved."
-
-    # A stored value is the administrator's, never named the operator's.
-    row = view |> element("tbody tr", "frame_invocation_max") |> render()
-    assert row =~ "administrator"
-    refute row =~ "operator"
-
-    # A value under the floor is refused with its range, and nothing moves.
-    view |> form("#setting-frame_invocation_max", %{"value" => "0"}) |> render_submit()
-    assert render(view) =~ "from 1 to 1000000000"
-
-    assert Arca.PlatformSettings.effective(Arca.Test.SuiteBoot.instance(), "frame_invocation_max") ==
-             {:ok, 240}
-
-    # A write this card has not heard of since it listed refuses its next
-    # change, and the card lists again, so the one after goes through.
-    {:ok, %{revision: revision}} = Arca.PlatformSettings.all(Arca.Test.SuiteBoot.instance())
-
-    {:ok, _} =
-      Arca.PlatformSettings.put(
-        Arca.Test.SuiteBoot.instance(),
-        "device_label",
-        "elsewhere",
-        revision,
-        "other"
-      )
-
-    reset = "button[phx-click=setting_reset][phx-value-key=frame_invocation_max]"
-    view |> element(reset) |> render_click()
-    assert render(view) =~ "changed since they were read"
-
-    assert Arca.PlatformSettings.effective(Arca.Test.SuiteBoot.instance(), "frame_invocation_max") ==
-             {:ok, 240}
-
-    view |> element(reset) |> render_click()
-
-    assert Arca.PlatformSettings.get(Arca.Test.SuiteBoot.instance(), "frame_invocation_max") ==
-             {:error, :not_found}
-  end
-
-  # A form drawn before another administrator's save carries the revision
-  # it was drawn at, and its save or reset is refused: the other save stands.
-  for act <- ["setting_save", "setting_reset"] do
-    test "a #{act} from a card drawn before another administrator's save leaves that save" do
+  describe "the platform settings" do
+    setup do
+      pinned = Application.get_env(:cyfr, :deployment_pinned)
       instance = Arca.Test.SuiteBoot.instance()
-      on_exit(fn -> Arca.PlatformSettings.invalidate(instance, :all) end)
 
-      [a, b] =
-        for _ <- 1..2 do
-          ops = test_user()
-          {:ok, _} = Sanctum.TestContext.ensure_platform(ops.user_id)
-          {view, _} = build_conn() |> log_in_user(ops) |> mount_athanor("/settings/platform")
-          view
-        end
+      on_exit(fn ->
+        Arca.PlatformSettings.invalidate(instance, :all)
 
-      a |> form("#setting-frame_invocation_max", %{"value" => "241"}) |> render_submit()
+        if pinned,
+          do: Application.put_env(:cyfr, :deployment_pinned, pinned),
+          else: Application.delete_env(:cyfr, :deployment_pinned)
+      end)
 
-      wait_until(
-        fn -> has_element?(b, "#setting-frame_invocation_max input[value='241']") end,
-        2_000,
-        "241 shown on the second card"
-      )
+      {:ok, instance: instance}
+    end
 
-      # What A's card holds now is what its next press sends.
-      drawn = settings_revision!(a)
+    defp administrator_at_platform do
+      ops = test_user()
+      {:ok, _} = Sanctum.TestContext.ensure_platform(ops.user_id)
+      build_conn() |> log_in_user(ops) |> mount_athanor("/settings/platform")
+    end
 
-      event =
-        case unquote(act) do
-          "setting_save" -> %{"key" => "frame_invocation_max", "value" => "200"}
-          "setting_reset" -> %{"key" => "frame_invocation_max"}
-        end
-        |> Map.put("revision", Integer.to_string(drawn))
+    defp save(view, values),
+      do: view |> form("#platform-settings", %{"value" => values}) |> render_submit()
 
-      b |> form("#setting-frame_invocation_max", %{"value" => "242"}) |> render_submit()
-      assert Arca.PlatformSettings.effective(instance, "frame_invocation_max") == {:ok, 242}
+    defp answer(view, key),
+      do: view |> element(~s(#row-#{key} [data-test="row-answer"])) |> render()
 
-      wait_until(fn -> settings_revision!(a) != drawn end, 2_000, "A's card heard B's save")
+    defp settings_revision!(view) do
+      [revision] =
+        view
+        |> element("#platform-settings input[name=revision]")
+        |> render()
+        |> LazyHTML.from_fragment()
+        |> LazyHTML.attribute("value")
 
-      case unquote(act) do
-        "setting_save" -> render_submit(a, "setting_save", event)
-        "setting_reset" -> render_click(a, "setting_reset", event)
+      String.to_integer(revision)
+    end
+
+    test "are the administrator's, each by a person's name in its part, a pin read-only, and no machine setting among them",
+         %{conn: conn} do
+      Application.put_env(:cyfr, :deployment_pinned, [{"max_athanors", 5}])
+
+      person = test_user()
+      {view, html} = conn |> log_in_user(person) |> mount_athanor("/settings/platform")
+      refute html =~ "People and chats"
+      refute has_element?(view, "#platform-settings")
+
+      {view, html} = administrator_at_platform()
+
+      for {part, title} <- Cyfr.Platform.Settings.Roster.groups() do
+        heading = if part == :advanced, do: "summary", else: "h3"
+        assert has_element?(view, "#settings-#{part} #{heading}", title)
       end
 
-      assert Arca.PlatformSettings.effective(instance, "frame_invocation_max") == {:ok, 242}
-      assert render(a) =~ "changed since they were read"
+      assert html =~ "A change applies to new work at once"
+      refute html =~ "Store revision"
+
+      # A name and a sentence a person reads; the key and the variable
+      # only once the page's one switch shows them, for every row at once.
+      row = view |> element("#row-session_ttl_hours") |> render()
+      assert row =~ "Signed out after idle"
+      assert row =~ "0 never signs anyone out"
+
+      assert has_element?(
+               view,
+               "#row-session_ttl_hours input[name='value[session_ttl_hours]'][value='30']"
+             )
+
+      assert has_element?(view, ~s(#row-session_ttl_hours [data-test="setting-unit"]), "days")
+
+      refute html =~ "CYFR_SESSION_TTL_HOURS"
+      refute has_element?(view, "#platform-settings details:not(#settings-advanced)")
+      refute has_element?(view, ~s([data-test="setting-own-name"]))
+
+      switch = element(view, ~s([data-test="settings-own-names"]))
+      assert render(switch) =~ "Show each setting&#39;s own name"
+      render_click(switch)
+
+      assert has_element?(
+               view,
+               ~s(#row-session_ttl_hours [data-test="setting-own-name"]),
+               "session_ttl_hours · CYFR_SESSION_TTL_HOURS · in hours"
+             )
+
+      names = view |> render() |> LazyHTML.from_fragment()
+      shown = LazyHTML.query(names, ~s([data-test="setting-own-name"]))
+      assert Enum.count(shown) == Enum.count(LazyHTML.query(names, ~s([data-test="setting"])))
+
+      render_click(switch)
+      refute has_element?(view, ~s([data-test="setting-own-name"]))
+
+      # An empty field says what empty is: no limit, or the default as the
+      # page shows it.
+      assert has_element?(
+               view,
+               "input[name='value[max_people_per_thread]'][placeholder='No limit']"
+             )
+
+      assert has_element?(view, "input[name='value[session_ttl_hours]'][placeholder='30']")
+      assert has_element?(view, "input[name='value[max_feeds_per_athanor]'][placeholder='1,000']")
+
+      # What acts on the whole machine is the operator's: no row offers it.
+      refute has_element?(view, "#row-log_level")
+      refute has_element?(view, "#row-mcp_rate_limit_max")
+
+      # A pinned key is the environment's: its value, and no field.
+      assert has_element?(
+               view,
+               ~s(#row-max_athanors [data-test="setting-pinned"]),
+               "Set on the server"
+             )
+
+      assert has_element?(view, ~s(#row-max_athanors [data-test="setting-value"]), "5")
+      refute has_element?(view, "input[name='value[max_athanors]']")
     end
-  end
 
-  defp settings_revision!(view) do
-    [_, revision] =
-      Regex.run(~r/Store revision (\d+)/, view |> element("#settings-revision") |> render())
+    test "one Save sends only the fields that changed, in the unit shown, and each row says what became of it",
+         %{instance: instance} do
+      {view, _html} = administrator_at_platform()
+      drawn = settings_revision!(view)
+      {:ok, %{settings: rows_before}} = Arca.PlatformSettings.all(instance)
 
-    String.to_integer(revision)
+      # Nothing changed: no Save is offered, and a submit writes nothing,
+      # so no setting on its default becomes an administrator's.
+      refute has_element?(view, ~s([data-test="settings-save"]))
+      save(view, %{})
+      assert settings_revision!(view) == drawn
+
+      assert {:ok, %{settings: ^rows_before, revision: ^drawn}} =
+               Arca.PlatformSettings.all(instance)
+
+      view
+      |> form("#platform-settings", %{"value" => %{"session_ttl_hours" => "7"}})
+      |> render_change()
+
+      assert has_element?(view, ~s([data-test="settings-save"]), "Save changes")
+      assert has_element?(view, ~s([data-test="settings-changed-count"]), "1 changed")
+
+      save(view, %{"session_ttl_hours" => "7", "frame_invocation_max" => "240"})
+
+      assert Arca.PlatformSettings.effective(instance, "session_ttl_hours") == {:ok, 168}
+      assert Arca.PlatformSettings.effective(instance, "frame_invocation_max") == {:ok, 240}
+      assert {:ok, %{settings: rows}} = Arca.PlatformSettings.all(instance)
+
+      assert Enum.sort(Enum.map(rows -- rows_before, & &1.key)) ==
+               ~w(frame_invocation_max session_ttl_hours)
+
+      for key <- ~w(session_ttl_hours frame_invocation_max) do
+        assert answer(view, key) =~ "Saved."
+        assert has_element?(view, ~s(#row-#{key} [data-test="setting-changed"]), "Changed")
+      end
+
+      refute has_element?(view, ~s([data-test="settings-save"]))
+      refute render(view) =~ "frame_invocation_max saved"
+
+      # A stored value that is the default's own is no change to show,
+      # and can still be taken back.
+      save(view, %{"session_ttl_hours" => "30"})
+      assert {:ok, %{value: 720}} = Arca.PlatformSettings.get(instance, "session_ttl_hours")
+      refute has_element?(view, ~s(#row-session_ttl_hours [data-test="setting-changed"]))
+      assert has_element?(view, ~s(#row-session_ttl_hours [data-test="setting-reset"]))
+
+      # An emptied field is the default again.
+      save(view, %{"frame_invocation_max" => ""})
+      assert Arca.PlatformSettings.get(instance, "frame_invocation_max") == {:error, :not_found}
+      assert answer(view, "frame_invocation_max") =~ "Back to its default."
+      assert has_element?(view, "input[name='value[frame_invocation_max]'][value='120']")
+    end
+
+    test "a refused change says why under its field, the changes after it are not sent and say so, and the ones before it are saved",
+         %{instance: instance} do
+      {view, _html} = administrator_at_platform()
+
+      save(view, %{
+        "max_people_per_thread" => "12",
+        "session_ttl_hours" => "1.5",
+        "mcp_subscription_max_concurrent" => "9"
+      })
+
+      assert Arca.PlatformSettings.effective(instance, "max_people_per_thread") == {:ok, 12}
+      assert answer(view, "max_people_per_thread") =~ "Saved."
+
+      refused = answer(view, "session_ttl_hours")
+      assert refused =~ ~s(data-kind="refused")
+      assert refused =~ "Not saved: it must be a whole number of days."
+      assert Arca.PlatformSettings.get(instance, "session_ttl_hours") == {:error, :not_found}
+
+      assert answer(view, "mcp_subscription_max_concurrent") =~
+               "Not saved: a change before it was refused."
+
+      assert Arca.PlatformSettings.get(instance, "mcp_subscription_max_concurrent") ==
+               {:error, :not_found}
+
+      # What was not saved keeps the person's words, and Save is still there.
+      assert has_element?(view, "input[name='value[session_ttl_hours]'][value='1.5']")
+      assert has_element?(view, "input[name='value[mcp_subscription_max_concurrent]'][value='9']")
+      assert has_element?(view, ~s([data-test="settings-changed-count"]), "2 changed")
+
+      # A value under the floor is refused with its range.
+      save(view, %{"session_ttl_hours" => "30", "frame_invocation_max" => "0"})
+      assert answer(view, "frame_invocation_max") =~ "from 1 to 1000000000"
+      assert Arca.PlatformSettings.get(instance, "frame_invocation_max") == {:error, :not_found}
+    end
+
+    test "Back to default from a page that has not heard of another write is refused, and goes through once it has listed again",
+         %{instance: instance} do
+      {view, _html} = administrator_at_platform()
+      save(view, %{"frame_invocation_max" => "240"})
+      # The page has heard its own save before another write is made.
+      render(view)
+      {:ok, %{revision: revision}} = Arca.PlatformSettings.all(instance)
+
+      {:ok, _} =
+        Arca.PlatformSettings.put(instance, "device_label", "elsewhere", revision, "other")
+
+      reset = "button[phx-click=setting_reset][phx-value-key=frame_invocation_max]"
+      view |> element(reset) |> render_click()
+      moved = answer(view, "frame_invocation_max")
+
+      assert moved =~
+               "Not saved: the settings changed since this page was drawn. They are shown as " <>
+                 "they are now; make your change again."
+
+      refute moved =~ "list them again"
+      assert Arca.PlatformSettings.effective(instance, "frame_invocation_max") == {:ok, 240}
+
+      view |> element(reset) |> render_click()
+      assert Arca.PlatformSettings.get(instance, "frame_invocation_max") == {:error, :not_found}
+      assert answer(view, "frame_invocation_max") =~ "Back to its default."
+    end
+
+    # A form drawn before another administrator's save carries the revision
+    # it was drawn at, and its save or reset is refused: the other save stands.
+    for act <- ["settings_save", "setting_reset"] do
+      test "a #{act} from a page drawn before another administrator's save leaves that save",
+           %{instance: instance} do
+        [{a, _}, {b, _}] = for _ <- 1..2, do: administrator_at_platform()
+
+        save(a, %{"frame_invocation_max" => "241"})
+
+        wait_until(
+          fn -> has_element?(b, "input[name='value[frame_invocation_max]'][value='241']") end,
+          2_000,
+          "241 shown on the second page"
+        )
+
+        # What A's page holds now is what its next press sends.
+        drawn = settings_revision!(a)
+
+        event =
+          case unquote(act) do
+            "settings_save" -> %{"value" => %{"frame_invocation_max" => "200"}}
+            "setting_reset" -> %{"key" => "frame_invocation_max"}
+          end
+          |> Map.put("revision", Integer.to_string(drawn))
+
+        save(b, %{"frame_invocation_max" => "242"})
+        assert Arca.PlatformSettings.effective(instance, "frame_invocation_max") == {:ok, 242}
+
+        wait_until(fn -> settings_revision!(a) != drawn end, 2_000, "A's page heard B's save")
+
+        case unquote(act) do
+          "settings_save" -> render_submit(a, "settings_save", event)
+          "setting_reset" -> render_click(a, "setting_reset", event)
+        end
+
+        assert Arca.PlatformSettings.effective(instance, "frame_invocation_max") == {:ok, 242}
+
+        assert answer(a, "frame_invocation_max") =~
+                 "the settings changed since this page was drawn"
+      end
+    end
   end
 
   describe "Appearance" do

@@ -103,14 +103,14 @@ defmodule Cyfr.PlatformSettingsTwoCyfrsTest do
     # The broadcast is sent before `set/4` answers, so a message to either
     # page is in its mailbox; `render/1` is served after it.
     assert revision!(view_a) == revision + 1
-    assert view_a |> element("tbody tr", @key) |> render() =~ "77"
+    assert has_element?(view_a, "input#setting-#{@key}[value='77']")
     assert revision!(view_b) == revision
-    refute view_b |> element("tbody tr", @key) |> render() =~ "77"
+    refute has_element?(view_b, "input#setting-#{@key}[value='77']")
 
     {:ok, _} = Cyfr.Platform.Settings.set(context(b), @key, "55", revision: quiet)
 
     assert revision!(view_b) == quiet + 1
-    assert view_b |> element("tbody tr", @key) |> render() =~ "55"
+    assert has_element?(view_b, "input#setting-#{@key}[value='55']")
     assert revision!(view_a) == revision + 1
   end
 
@@ -255,8 +255,13 @@ defmodule Cyfr.PlatformSettingsTwoCyfrsTest do
   defp address(:b, _b), do: Instances.origin(:b)
 
   defp revision!(view) do
-    text = view |> element("#settings-revision") |> render()
-    [_, revision] = Regex.run(~r/Store revision (\d+)/, text)
+    [revision] =
+      view
+      |> element("#platform-settings input[name=revision]")
+      |> render()
+      |> LazyHTML.from_fragment()
+      |> LazyHTML.attribute("value")
+
     String.to_integer(revision)
   end
 

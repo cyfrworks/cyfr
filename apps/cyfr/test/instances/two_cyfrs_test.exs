@@ -234,9 +234,8 @@ defmodule Cyfr.Instances.TwoCyfrsTest do
       view_b = settings_page!(:b, cookie(b, token))
       refute has_element?(view_b, "#host-decisions")
 
-      render_hook(view_b, "setting_save", %{
-        "key" => @setting,
-        "value" => "66",
+      render_hook(view_b, "settings_save", %{
+        "value" => %{@setting => "66"},
         "revision" => Integer.to_string(revision(b))
       })
 
@@ -712,25 +711,34 @@ defmodule Cyfr.Instances.TwoCyfrsTest do
     view
   end
 
-  # The setting saved on `view`'s card, against the revision the card shows.
+  # The setting saved on `view`'s page, against the revision its form carries.
   defp save!(view, value) do
-    render_hook(view, "setting_save", %{
-      "key" => @setting,
-      "value" => value,
+    render_hook(view, "settings_save", %{
+      "value" => %{@setting => value},
       "revision" => Integer.to_string(revision!(view))
     })
   end
 
   defp revision!(view) do
-    text = view |> element("#settings-revision") |> render()
-    [_, revision] = Regex.run(~r/Store revision (\d+)/, text)
+    [revision] =
+      view
+      |> element("#platform-settings input[name=revision]")
+      |> render()
+      |> LazyHTML.from_fragment()
+      |> LazyHTML.attribute("value")
+
     String.to_integer(revision)
   end
 
-  # The value the page's form for the setting shows.
+  # The value the page's field for the setting shows.
   defp setting_shown(view) do
-    html = view |> element("#setting-" <> @setting) |> render()
-    [_, value] = Regex.run(~r/name="value"[^>]*value="([^"]*)"/, html)
+    [value] =
+      view
+      |> element("input#setting-" <> @setting)
+      |> render()
+      |> LazyHTML.from_fragment()
+      |> LazyHTML.attribute("value")
+
     value
   end
 

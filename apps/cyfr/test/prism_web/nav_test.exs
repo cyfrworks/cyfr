@@ -71,6 +71,17 @@ defmodule PrismWeb.NavTest do
     end
   end
 
+  # Search finds a setting by its key, at its part of the Platform page.
+  test "every platform setting's key is a word of its part of the Platform page" do
+    %{settings: parts} = Enum.find(Nav.items(true), &(&1.key == "platform"))
+
+    for entry <- Cyfr.Platform.Settings.Roster.entries() do
+      part = Enum.find(parts, &(&1.at == "#settings-#{entry.group}"))
+      assert part, "Platform has no place for the part #{entry.group}"
+      assert entry.key in part.words, "#{entry.key} is not found at #{part.label}"
+    end
+  end
+
   test "every nav destination is a routed page" do
     # Settings' icons and the palette derive from Nav; a nav
     # item whose path the router does not serve is a dead link on
