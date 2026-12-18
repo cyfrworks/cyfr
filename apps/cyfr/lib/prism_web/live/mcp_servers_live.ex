@@ -81,10 +81,15 @@ defmodule PrismWeb.McpServersLive do
      |> assign(:show_add, false)
      |> assign(:expanded_name, nil)
      |> assign(:detail, nil)
-     |> assign(:form_error, nil)
-     # The fields of Add a press left empty, each refused under itself.
+     # One form stands open at a time, each with its own state. Add's:
+     # what was typed (`add_prefill`), the fields a press left empty, each
+     # refused under itself (`missing`), and the refusal of the whole form
+     # (`add_error`). An Edit's: `prefill` and `form_error`.
+     |> assign(:add_prefill, %{})
      |> assign(:missing, [])
+     |> assign(:add_error, nil)
      |> assign(:prefill, %{})
+     |> assign(:form_error, nil)
      # The connection an open Edit replaces: %{name, epoch, config}, its
      # config as `connections.get` answered it.
      |> assign(:editing, nil)
@@ -121,16 +126,45 @@ defmodule PrismWeb.McpServersLive do
      socket
      |> pressed()
      |> assign(:show_add, !socket.assigns.show_add)
-     |> assign(:form_error, nil)
-     |> assign(:missing, [])
-     |> assign(:editing, nil)}
+     |> add_cleared()
+     |> edit_closed()}
   end
+
+  # What is typed into Add is kept, and a field changed loses its refusal:
+  # one left empty is no longer missing once it holds something, and the
+  # form's own refusal goes.
+  def handle_event("fill_add", params, socket) do
+    typed = Map.take(params, ~w(name target))
+
+    missing =
+      Enum.reject(socket.assigns.missing, &(trimmed(typed, Atom.to_string(&1)) != ""))
+
+    {:noreply,
+     socket
+     |> assign(:add_prefill, Map.merge(socket.assigns.add_prefill, typed))
+     |> assign(:missing, missing)
+     |> assign(:add_error, nil)}
+  end
+
+  # What is typed into an Edit is kept, and its refusal goes as a field
+  # changes.
+  def handle_event("fill_edit", params, %{assigns: %{editing: %{}}} = socket) do
+    typed = Map.take(params, ~w(url headers console tool_patterns timeout_ms))
+
+    {:noreply,
+     socket
+     |> assign(:prefill, Map.merge(socket.assigns.prefill, typed))
+     |> assign(:form_error, nil)}
+  end
+
+  def handle_event("fill_edit", _params, socket), do: {:noreply, socket}
 
   # A URL makes a connection; anything else a program whose talk is mcp.
   def handle_event("add", params, socket) do
     socket = pressed(socket)
     name = trimmed(params, "name")
     target = trimmed(params, "target")
+    socket = assign(socket, add_prefill: %{"name" => name, "target" => target}, add_error: nil)
 
     # An empty field is refused under itself, what was typed in the other kept.
     case for {field, ""} <- [name: name, target: target], do: field do
@@ -141,11 +175,7 @@ defmodule PrismWeb.McpServersLive do
         {:noreply, call(socket, working({:create, name}), {:create, name}, tool, args)}
 
       missing ->
-        {:noreply,
-         socket
-         |> assign(:missing, missing)
-         |> assign(:form_error, nil)
-         |> assign(:prefill, %{"name" => name, "target" => target})}
+        {:noreply, assign(socket, :missing, missing)}
     end
   end
 
@@ -153,7 +183,7 @@ defmodule PrismWeb.McpServersLive do
     socket = pressed(socket)
 
     if socket.assigns.expanded_name == name,
-      do: {:noreply, assign(socket, expanded_name: nil, detail: nil, editing: nil)},
+      do: {:noreply, socket |> assign(expanded_name: nil, detail: nil) |> edit_closed()},
       else: {:noreply, expand(socket, name)}
   end
 
@@ -165,8 +195,11 @@ defmodule PrismWeb.McpServersLive do
       %{name: ^name, epoch: epoch} = detail ->
         config = Map.put(config(detail), "url", detail[:url] || config(detail)["url"])
 
+        # An Edit opened closes Add: one form at a time.
         {:noreply,
          socket
+         |> assign(:show_add, false)
+         |> add_cleared()
          |> assign(:form_error, nil)
          |> assign(:editing, %{name: name, id: detail[:id], epoch: epoch, config: config})
          |> assign(
@@ -187,7 +220,7 @@ defmodule PrismWeb.McpServersLive do
 
   # An Edit's own Cancel: its form closes, nothing sent.
   def handle_event("cancel_edit", _params, socket) do
-    {:noreply, socket |> pressed() |> assign(editing: nil, form_error: nil, prefill: %{})}
+    {:noreply, socket |> pressed() |> edit_closed()}
   end
 
   # Every member the form does not show is kept as it was read, and so is
@@ -210,7 +243,7 @@ defmodule PrismWeb.McpServersLive do
       if Map.put(config, "headers", Map.new(headers)) == read do
         {:noreply,
          socket
-         |> assign(:editing, nil)
+         |> edit_closed()
          |> row_said(name, ["Nothing changed in '#{name}'."])}
       else
         args = %{
@@ -315,7 +348,9 @@ defmodule PrismWeb.McpServersLive do
         &{:noreply, called(&1, call, outcome)}
       )
 
-  # Only the node's shutdown stops a call (`run_to_end/2`).
+  # Only the node's shutdown stops a call (`run_to_end/2`), and an answer
+  # is taken only through the guard, with the focus it was started under:
+  # a stopped call carries none, so nothing is changed for it.
   def handle_async(:call, {:exit, _reason}, socket), do: {:noreply, socket}
 
   # The person confirmed a change the page asked for: it is made again,
@@ -385,7 +420,7 @@ defmodule PrismWeb.McpServersLive do
       case SystemLayer.answer(socket, answer, tool, args, result) do
         {:ok, value, socket} -> answered(socket, answer, {:ok, value})
         {:error, reason, socket} -> answered(socket, answer, {:error, reason})
-        {:asked, socket} -> assign(socket, :form_error, nil)
+        {:asked, socket} -> assign(socket, form_error: nil, add_error: nil)
       end
     else
       answered(socket, answer, result)
@@ -400,17 +435,17 @@ defmodule PrismWeb.McpServersLive do
     |> done(name, "added", result)
   end
 
-  defp answered(socket, {:create, _name}, {:error, reason}),
-    do: assign(socket, :form_error, "Failed to add: #{error_message(reason)}")
+  defp answered(socket, {:create, name}, {:error, reason}),
+    do: add_refused(socket, name, "Failed to add: #{error_message(reason)}")
 
   defp answered(socket, {:update, name}, {:ok, result}) do
     socket
-    |> assign(editing: nil, form_error: nil, prefill: %{})
+    |> edit_closed()
     |> done(name, "saved", result)
   end
 
-  defp answered(socket, {:update, _name}, {:error, reason}),
-    do: assign(socket, :form_error, "Failed to save: #{error_message(reason)}")
+  defp answered(socket, {:update, name}, {:error, reason}),
+    do: edit_refused(socket, name, "Failed to save: #{error_message(reason)}")
 
   defp answered(socket, {:delete, _name}, {:ok, %{deleted: name}}) do
     socket
@@ -439,8 +474,22 @@ defmodule PrismWeb.McpServersLive do
   defp answered(socket, {:refresh, name}, {:error, reason}),
     do: row_refused(socket, name, "Refresh failed: #{error_message(reason)}")
 
-  defp add_cleared(%{assigns: %{editing: %{}}} = socket), do: socket
-  defp add_cleared(socket), do: assign(socket, form_error: nil, prefill: %{})
+  # A form's refusal is said under that form while it stands: Add's under
+  # Add, a save's under the Edit of the row it saved. Closed since, it is
+  # said in the row, or in a notice where no such row is listed.
+  defp add_refused(%{assigns: %{show_add: true}} = socket, _name, words),
+    do: assign(socket, :add_error, words)
+
+  defp add_refused(socket, name, words), do: row_refused(socket, name, words)
+
+  defp edit_refused(%{assigns: %{editing: %{name: name}}} = socket, name, words),
+    do: assign(socket, :form_error, words)
+
+  defp edit_refused(socket, name, words), do: row_refused(socket, name, words)
+
+  # Add's own state let go, and an Edit's.
+  defp add_cleared(socket), do: assign(socket, add_prefill: %{}, missing: [], add_error: nil)
+  defp edit_closed(socket), do: assign(socket, editing: nil, form_error: nil, prefill: %{})
 
   # A row added or saved is marked where it stands, and what its answer
   # says beyond that is said in the row: a connect refused, why; what the
@@ -532,7 +581,8 @@ defmodule PrismWeb.McpServersLive do
 
   defp expand(socket, name) do
     socket
-    |> assign(expanded_name: name, editing: nil, form_error: nil)
+    |> assign(:expanded_name, name)
+    |> edit_closed()
     |> assign(:detail, detail(socket, socket.assigns.rows, name))
   end
 
@@ -582,7 +632,7 @@ defmodule PrismWeb.McpServersLive do
     case socket.assigns do
       %{editing: %{name: ^name, epoch: epoch}, working: nil} when epoch != listed_epoch ->
         socket
-        |> assign(editing: nil, form_error: nil, prefill: %{})
+        |> edit_closed()
         |> row_said(name, ["'#{name}' changed, so its Edit is closed."])
 
       _same_or_settling ->
@@ -725,9 +775,10 @@ defmodule PrismWeb.McpServersLive do
   def reach_fields(assigns) do
     ~H"""
     <div class="space-y-3" data-test="reach">
-      <label class="flex items-center gap-2 text-read text-text-secondary">
+      <label for="reach-console" class="flex items-center gap-2 text-read text-text-secondary">
         <input type="hidden" name="console" value="false" />
         <input
+          id="reach-console"
           type="checkbox"
           name="console"
           value="true"
@@ -738,11 +789,12 @@ defmodule PrismWeb.McpServersLive do
           Its tools may be called from the command line (<code class="text-text-secondary">cyfr call</code>)
         </span>
       </label>
-      <div>
-        <label class="block text-label font-medium text-text-secondary mb-1">
-          Tools it offers (one name or pattern per line; empty, every tool)
-        </label>
+      <.form_field
+        label="Tools it offers (one name or pattern per line; empty, every tool)"
+        for="reach-tool-patterns"
+      >
         <textarea
+          id="reach-tool-patterns"
           name="tool_patterns"
           rows="3"
           aria-describedby="tool-patterns-rule"
@@ -756,18 +808,16 @@ defmodule PrismWeb.McpServersLive do
           Each line is <code class="font-mono">*</code>, a tool's exact name, or a prefix that ends in <code class="font-mono">.*</code>, like <code class="font-mono">issues.*</code>. A
           <code class="font-mono">*</code> anywhere else is refused.
         </p>
-      </div>
-      <div>
-        <label class="block text-label font-medium text-text-secondary mb-1">
-          Timeout (milliseconds; empty, the default)
-        </label>
+      </.form_field>
+      <.form_field label="Timeout (milliseconds; empty, the default)" for="reach-timeout">
         <.input
+          id="reach-timeout"
           name="timeout_ms"
           value={@prefill["timeout_ms"]}
           placeholder="30000"
           class="max-w-xs font-mono"
         />
-      </div>
+      </.form_field>
     </div>
     """
   end
@@ -782,8 +832,9 @@ defmodule PrismWeb.McpServersLive do
            holds the way to where a server is switched on. --%>
       <.page_header title="MCP servers">
         <:actions>
-          <%!-- An open form has its own Cancel, beside its solid button. --%>
-          <.button :if={!@show_add} phx-click="toggle_add" data-test="add-mcp-server">
+          <%!-- One form at a time: with Add or a row's Edit open the header
+               offers nothing, each having its own Cancel. --%>
+          <.button :if={!@show_add and !@editing} phx-click="toggle_add" data-test="add-mcp-server">
             Add an MCP server
           </.button>
         </:actions>
@@ -809,7 +860,9 @@ defmodule PrismWeb.McpServersLive do
       <.card :if={@show_add}>
         <form
           id="add-mcp-server"
+          phx-change="fill_add"
           phx-submit="add"
+          aria-describedby={@add_error && "mcp-add-refusal"}
           class="space-y-4"
           phx-mounted={Phoenix.LiveView.JS.focus_first()}
         >
@@ -821,7 +874,7 @@ defmodule PrismWeb.McpServersLive do
             <.input
               id="mcp-name"
               name="name"
-              value={@prefill["name"]}
+              value={@add_prefill["name"]}
               placeholder="notion"
               class="max-w-xs font-mono"
             />
@@ -835,7 +888,7 @@ defmodule PrismWeb.McpServersLive do
               <.input
                 id="mcp-target"
                 name="target"
-                value={@prefill["target"]}
+                value={@add_prefill["target"]}
                 placeholder="https://mcp.example.com/mcp, or npx -y @modelcontextprotocol/server-github"
                 class="font-mono"
               />
@@ -846,9 +899,7 @@ defmodule PrismWeb.McpServersLive do
               is a server elsewhere; its headers are set with Edit once it is added. Anything else is a command CYFR runs as a program, whose settings are on the Programs page.
             </p>
           </div>
-          <.field_refusal :if={@form_error && !@editing} id="mcp-add-refusal">
-            {@form_error}
-          </.field_refusal>
+          <.field_refusal :if={@add_error} id="mcp-add-refusal">{@add_error}</.field_refusal>
           <div class="flex flex-wrap items-center gap-2">
             <.button type="submit" busy={@working != nil} busy_label={@working}>Add</.button>
             <.button type="button" variant="ghost" phx-click="toggle_add" data-test="add-cancel">
@@ -1016,7 +1067,9 @@ defmodule PrismWeb.McpServersLive do
       <form
         :if={@row[:kind] == :connection && @editing && @editing.name == @row[:name]}
         id="edit-connection"
+        phx-change="fill_edit"
         phx-submit="save_connection"
+        aria-describedby={@form_error && "mcp-edit-refusal"}
         class="space-y-4"
       >
         <p class="text-read text-text-secondary" data-test="editing">
@@ -1024,15 +1077,18 @@ defmodule PrismWeb.McpServersLive do
           <code class="text-text-secondary">[set]</code>
           keeps its stored value unless you type a new one.
         </p>
-        <div>
-          <label class="block text-label font-medium text-text-secondary mb-1">Address</label>
-          <.input name="url" required value={@prefill["url"]} class="font-mono" />
-        </div>
-        <div>
-          <label class="block text-label font-medium text-text-secondary mb-1">
-            Headers (Name: value per line)
-          </label>
+        <.form_field label="Address" for="edit-connection-url">
+          <.input
+            id="edit-connection-url"
+            name="url"
+            required
+            value={@prefill["url"]}
+            class="font-mono"
+          />
+        </.form_field>
+        <.form_field label="Headers (Name: value per line)" for="edit-connection-headers">
           <textarea
+            id="edit-connection-headers"
             name="headers"
             rows="4"
             class="w-full rounded-lg bg-surface-base border border-border-default px-4 py-2 text-read text-text-primary placeholder:text-text-muted focus:border-border-focus focus:outline-none font-mono"
@@ -1042,7 +1098,7 @@ defmodule PrismWeb.McpServersLive do
             or <code class="text-text-muted">Bearer vault:ENTRY</code>, a single-field entry
             whose destination covers this address (create one on the Vault page).
           </p>
-        </div>
+        </.form_field>
         <.reach_fields prefill={@prefill} />
         <.field_refusal :if={@form_error} id="mcp-edit-refusal">{@form_error}</.field_refusal>
         <div class="flex flex-wrap items-center gap-2">
