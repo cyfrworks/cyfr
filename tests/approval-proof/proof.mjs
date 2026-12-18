@@ -645,14 +645,16 @@ async function createOnVault(page, spec) {
   const panel = `${LAYER} [data-test="confirmation"][data-own="true"]`;
   const confirmation = await page.waitForSelector(panel, { timeout: 30_000 })
     .then((el) => el.innerText()).catch(() => "");
-  // What the card says the change it asks about is, under its Details:
-  // where the key may be sent, the field it is stored as and whether
-  // reagents may read it, each by its label.
-  const said = await page.locator(`${panel} [data-test="prompt-details"]`).first().evaluate((details) =>
-    Object.fromEntries([...details.querySelectorAll("dt")].map((dt) => [
+  // What the card says the change it asks about is, open and not under
+  // its Details: the key by its name, who asked, where it may be sent,
+  // the field it is stored as and whether reagents may read it, each by
+  // its label. The place it is in is the card's own line, read by the
+  // steps that own it.
+  const said = await page.locator(`${panel} [data-test="confirmation-facts"]`).first().evaluate((facts) =>
+    Object.fromEntries([...facts.querySelectorAll("dt")].map((dt) => [
       dt.textContent.replace(/\s+/g, " ").trim(),
       ((dt.nextElementSibling || { textContent: "" }).textContent || "").replace(/\s+/g, " ").trim(),
-    ]))).catch(() => ({}));
+    ]).filter(([label]) => label !== "In"))).catch(() => ({}));
   const proven = await proveHere(page, panel);
   const created = await page.locator("#vault-entries li.made").first().waitFor({ timeout: 30_000 })
     .then(() => true).catch(() => false);
@@ -660,7 +662,10 @@ async function createOnVault(page, spec) {
   return {
     suggested, label: spec.provider, sent, created, cleared, proven, confirmation: confirmation.replace(/\s+/g, " "),
     said, refused,
-    said_whole: same(said, { "May be sent to": spec.host, "Stored as": spec.field, "Reagents may read it": "no" }),
+    said_whole: same(said, {
+      Concerning: spec.name, "Asked by": "a browser signed in with a passkey",
+      "May be sent to": spec.host, "Stored as": spec.field, "Reagents may read it": "no",
+    }),
   };
 }
 

@@ -836,6 +836,20 @@ defmodule PrismWeb.SystemLayerTest do
       assert html =~ ~s(data-status="waiting")
       assert html =~ ~s(data-own="true")
       assert has_element?(view, ~s([data-test="confirmation-preview"]), name)
+
+      # Where the key may be sent, what it is stored as and whether
+      # reagents may read it are read before it is confirmed, not under
+      # Details.
+      for {label, value} <- [
+            {"May be sent to", "api.example.com"},
+            {"Stored as", PrismWeb.VaultKey.default_field()},
+            {"Reagents may read it", "no"}
+          ] do
+        assert has_element?(view, ~s([data-test="confirmation-facts"] dt), label)
+        assert has_element?(view, ~s([data-test="confirmation-facts"] dd), value)
+        refute has_element?(view, ~s([data-test="prompt-details"] dt), label)
+      end
+
       refute html =~ id
       refute log =~ id
       refute html =~ secret
