@@ -2065,14 +2065,12 @@ defmodule PrismWeb.SystemLayer do
         assign(socket, :error, "Name the host the credential may be sent to.")
 
       true ->
+        # A key of one value, built where every page builds one; what the
+        # prompt's form says of its destination and disclosure is laid over.
         args =
-          %{
-            "name" => subject.name,
-            "kind" => "api_key",
-            "fields" => %{subject.field => secret},
-            "destination" => destination,
-            "disclose" => disclose_param(params)
-          }
+          %{name: subject.name, value: secret, hosts: destination["hosts"], field: subject.field}
+          |> PrismWeb.VaultKey.create_args()
+          |> Map.merge(%{"destination" => destination, "disclose" => disclose_param(params)})
 
         case layer_call(socket, prompt, :resubmit, "vault.create", args) do
           {:asked, socket} -> socket
