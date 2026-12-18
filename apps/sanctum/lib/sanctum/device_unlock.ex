@@ -106,6 +106,7 @@ defmodule Sanctum.DeviceUnlock do
 
   @ticket_bytes 32
   @lifetime_ms 60_000
+  @landing_ms 5 * 60_000
 
   @typedoc """
   What a hello names (the module doc): the device's key, the account it is
@@ -256,16 +257,27 @@ defmodule Sanctum.DeviceUnlock do
         ) :: {:ok, admitted()} | {:error, term()}
   def admit(instance, "pcl_" <> _ = client_id, answer, entry, peer) do
     with {:ok, answer} <- device_answer(answer),
-         {:ok, %{purpose: :sign_in, user: user, kid: kid}} <-
+         {:ok, %{purpose: :sign_in, user: user, kid: kid} = signed} <-
            Sanctum.SignIn.answer(instance, answer, {:channel, client_id},
              entry: entry,
              peer: peer
-           ) do
-      paired(instance, user.id, kid)
+           ),
+         {:ok, admitted} <- paired(instance, user.id, kid) do
+      landing(instance, admitted.client_id, signed[:invited_to])
+      {:ok, admitted}
     end
   end
 
   def admit(_instance, _client_id, _answer, _entry, _peer), do: {:error, :answer_refused}
+
+  # The chat the invitation a device came in by names, kept for the first
+  # session its next unlock opens, which lands there where the person sits
+  # (`redeem/4`), as a browser's sign-in by that invitation lands. The
+  # unlock follows the admission at once.
+  defp landing(_instance, _client_id, nil), do: :ok
+
+  defp landing(instance, client_id, thread_id),
+    do: Sanctum.CyfrCache.put(instance, {:device_landing, client_id}, thread_id, @landing_ms)
 
   defp device_answer(%Prima.SignIn.DeviceAnswer{} = answer), do: {:ok, answer}
 
@@ -481,7 +493,8 @@ defmodule Sanctum.DeviceUnlock do
           via: via,
           expectation: expectation,
           deadline: ctx.credential_deadline
-        },
+        }
+        |> Prima.MapUtil.put_present(:invited_to, landed(ctx.instance, ctx.client_id)),
         @lifetime_ms
       )
 
@@ -491,6 +504,15 @@ defmodule Sanctum.DeviceUnlock do
          session_id: session_id,
          expires_at: now + @lifetime_ms
        }}
+    end
+  end
+
+  # The chat the device's admission kept for its first session (landing/3),
+  # taken by that session's ticket alone.
+  defp landed(instance, client_id) do
+    case Sanctum.CyfrCache.take(instance, {:device_landing, client_id}) do
+      {:ok, thread_id} -> thread_id
+      :miss -> nil
     end
   end
 
@@ -552,14 +574,23 @@ defmodule Sanctum.DeviceUnlock do
   @doc """
   Spend a ticket once, at the `entry` that redeems it, through the tunnel
   peer `peer` on the tunnel entry, and activate its session (the module
-  doc): `%{token, expires_at}`. Refusals: `:invalid_ticket` (malformed,
+  doc): `%{token, expires_at, user_id}`, and `invited_to`, the chat the
+  invitation the device came in by names, for its first session (where it
+  lands, `PrismWeb.LoginLive.landing/3`). Refusals: `:invalid_ticket` (malformed,
   spent, expired, held by another member, minted on another entry or
   through another installation, which spends it too, or its reservation
   retired by a lock or the channel's end), `:not_standing`,
   `:stale_generation`, `:unauthenticated`, `:not_owner` and `:unavailable`.
   """
   @spec redeem(Prima.Instance.t(), term(), Sanctum.entry() | nil, Sanctum.ClientIp.peer() | nil) ::
-          {:ok, %{token: String.t(), expires_at: DateTime.t()}} | {:error, atom()}
+          {:ok,
+           %{
+             required(:token) => String.t(),
+             required(:expires_at) => DateTime.t(),
+             required(:user_id) => String.t(),
+             optional(:invited_to) => String.t()
+           }}
+          | {:error, atom()}
   def redeem(instance, ticket, entry, peer) do
     with {:ok, raw} <- ticket_bytes(ticket),
          digest = ticket_digest(raw),
@@ -567,8 +598,17 @@ defmodule Sanctum.DeviceUnlock do
          :ok <- same_entry(held, entry),
          :ok <- redeemed_via(held, Sanctum.Link.via(instance, entry, peer)) do
       case Sanctum.Session.create_unlocked(instance, held) do
-        {:error, :reservation_retired} -> {:error, :invalid_ticket}
-        result -> result
+        {:ok, made} ->
+          {:ok,
+           made
+           |> Map.put(:user_id, held.user_id)
+           |> Prima.MapUtil.put_present(:invited_to, held[:invited_to])}
+
+        {:error, :reservation_retired} ->
+          {:error, :invalid_ticket}
+
+        refusal ->
+          refusal
       end
     end
   end

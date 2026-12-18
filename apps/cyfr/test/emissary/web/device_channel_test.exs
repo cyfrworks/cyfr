@@ -2434,6 +2434,55 @@ defmodule Emissary.Web.DeviceChannelTest do
       assert device_clients() == []
     end
 
+    # Whoever comes in by a chat's invitation in the app lands in that
+    # chat, as a browser's sign-in by it does (`PrismWeb.LoginLive.landing/3`):
+    # the first session the device's next unlock opens is the chat's page,
+    # where the person sits, and every later one CYFR's.
+    test "a device that comes in by a chat's invitation opens its first session on that chat",
+         %{account: account, key: key, ctx: ctx, tunnel_key: tunnel_key} do
+      instance = Arca.Test.SuiteBoot.instance()
+      {:ok, thread} = Sanctum.SharedThreads.create(instance, ctx.user_id, "Orders")
+      {:ok, %{code: code}} = Sanctum.Invitations.create(ctx, thread.id)
+
+      {state, request} =
+        asked(hello_message(account, key, {:invitation, code}), tunneled(hex(tunnel_key)))
+
+      {_state, device} = admitted(state, request, key)
+      assert landings(device) == [chat_of(account, thread.id), "/"]
+    end
+
+    # Somebody already in, who sits in the chat, opens the app by that
+    # chat's invitation, spent by them: the app opens on the chat by the
+    # same rule; an invitation of no chat opens on CYFR, and stays unused.
+    test "a person in the chat who opens the app by its spent invitation lands in the chat; " <>
+           "an invitation of no chat lands on CYFR, unused",
+         %{account: account, dir: dir, key: key, ctx: ctx, tunnel_key: tunnel_key} do
+      instance = Arca.Test.SuiteBoot.instance()
+      account = DirectoryServer.add_passkey!(dir.dir, account)
+      {:ok, thread} = Sanctum.SharedThreads.create(instance, ctx.user_id, "Orders")
+      {:ok, %{code: chat_code}} = Sanctum.Invitations.create(ctx, thread.id)
+      {:ok, hash} = Sanctum.Invitations.code_hash(chat_code)
+      peer = hex(tunnel_key)
+      assert {:ok, _signed_in} = page_sign_in(account, {:invitation, hash}, peer)
+
+      {state, request} =
+        asked(hello_message(account, key, {:invitation, chat_code}), tunneled(peer))
+
+      {_state, device} = admitted(state, request, key)
+      assert landings(device) == [chat_of(account, thread.id), "/"]
+
+      {:ok, %{invitation: open, code: open_code}} = Sanctum.Invitations.create(ctx, nil)
+      account = DirectoryServer.add_device!(dir.dir, account)
+      other = List.last(account.devices)
+
+      {state, request} =
+        asked(hello_message(account, other, {:invitation, open_code}), tunneled(peer))
+
+      {_state, device} = admitted(state, request, other)
+      assert landings(device) == ["/", "/"]
+      assert %{redeemed_by: nil} = Arca.Repo.get!(Arca.Schemas.Invitation, open.id)
+    end
+
     # Decided (#4406): the device road admits no one the page's road at the
     # same entry refuses. A browser invitation's code through the tunnel
     # with the peer of an installation standing on its install row is
@@ -3419,6 +3468,24 @@ defmodule Emissary.Web.DeviceChannelTest do
     {:ok, %{invitation: invitation, code: code}} = Sanctum.Invitations.create(ctx, nil, nil)
 
     %{first: first, ctx: ctx, invitation: invitation, code: code, tunnel_key: tunnel_key}
+  end
+
+  # Where each of a device's next two sessions lands: each unlocked on a
+  # connection of its own, its ticket spent as the device's browser spends
+  # it (`PrismWeb.DeviceUnlockController`).
+  defp landings(device) do
+    for _session <- 1..2 do
+      {_state, ticket, _session_id} = unlock!(proven(device), device)
+      redirected_to(post(build_conn(), "/auth/device/complete", %{"ticket" => ticket}), 302)
+    end
+  end
+
+  # The page of the chat `thread_id` in the athanor of `account`'s person.
+  defp chat_of(account, thread_id) do
+    instance = Arca.Test.SuiteBoot.instance()
+    {:ok, %{id: user_id}} = Sanctum.Tenancy.Users.get_by_identifier(instance, account.identifier)
+    {:ok, athanor} = Sanctum.Tenancy.Athanors.get_by_owner(instance, user_id)
+    PrismWeb.DesktopLive.chat_path(Sanctum.Tenancy.Athanors.route_slug(athanor), thread_id)
   end
 
   defp admin_of(user_id),

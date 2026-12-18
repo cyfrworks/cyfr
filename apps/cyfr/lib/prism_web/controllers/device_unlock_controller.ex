@@ -72,14 +72,19 @@ defmodule PrismWeb.DeviceUnlockController do
   def redeem(conn, %{"ticket" => ticket}) when is_binary(ticket) do
     conn = private_headers(conn)
 
+    instance = CyfrWeb.Ingress.instance!(conn)
+
     case Sanctum.DeviceUnlock.redeem(
-           CyfrWeb.Ingress.instance!(conn),
+           instance,
            ticket,
            Sanctum.ClientIp.ingress(conn),
            Sanctum.ClientIp.peer(conn)
          ) do
-      {:ok, %{token: token}} ->
-        SignInResponse.respond(conn, :proceed, session: {:token, token})
+      # The first session of a device that came in by a chat's invitation
+      # opens on that chat, as a browser's sign-in by it does.
+      {:ok, %{token: token} = made} ->
+        to = PrismWeb.LoginLive.landing(instance, made.user_id, made[:invited_to])
+        SignInResponse.respond(conn, :proceed, session: {:token, token}, to: to)
 
       {:error, reason} when reason in [:unavailable, :not_owner] ->
         refused(conn, 503, "This CYFR could not open your session just now. Unlock again.")

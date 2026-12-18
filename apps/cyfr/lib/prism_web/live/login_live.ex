@@ -241,7 +241,7 @@ defmodule PrismWeb.LoginLive do
         token,
         socket.assigns.browser_binding,
         socket.assigns.entry,
-        landing(socket.assigns.instance, done)
+        landing(socket.assigns.instance, done.user.id, done[:invited_to])
       )
 
     redirect(socket, to: ~p"/auth/passkey/complete/#{ticket}")
@@ -545,9 +545,17 @@ defmodule PrismWeb.LoginLive do
     ticket
   end
 
-  # Where a sign-in lands: the chat its invitation named, open before the
-  # person, where they sit in it; else CYFR (`nil`).
-  defp landing(instance, %{invited_to: thread_id, user: %{id: user_id}}) do
+  @doc """
+  Where a sign-in by an invitation lands, a browser's here or a device's
+  (`PrismWeb.DeviceUnlockController`): the chat `thread_id` the invitation
+  named, open before the person `user_id`, where they sit in it; else CYFR
+  (`nil`). It is this CYFR's page, never a link's text or the app's, and
+  `CyfrWeb.SafeRedirect.post_login/2` holds it to one of `/a/`.
+  """
+  @spec landing(Prima.Instance.t(), String.t(), String.t() | nil) :: String.t() | nil
+  def landing(_instance, _user_id, nil), do: nil
+
+  def landing(instance, user_id, thread_id) do
     with {:ok, _seated} <- Sanctum.SharedThreads.get(instance, user_id, thread_id),
          {:ok, athanor} <- Sanctum.Tenancy.Athanors.get_by_owner(instance, user_id) do
       PrismWeb.DesktopLive.chat_path(Sanctum.Tenancy.Athanors.route_slug(athanor), thread_id)
@@ -555,8 +563,6 @@ defmodule PrismWeb.LoginLive do
       _elsewhere -> nil
     end
   end
-
-  defp landing(_instance, _done), do: nil
 
   # Whether anyone is here yet: a CYFR with no person is set up by its
   # first person, through the setup link. A store that cannot answer shows
