@@ -1151,6 +1151,14 @@ defmodule PrismWeb.SystemLayerTest do
       assert_push_event(view, "system_layer:confirm_here", %{url: ^one})
       refute_push_event(view, "system_layer:hop", %{})
       refute card_shown?(view)
+
+      # The device refused to open its window: the card comes back, saying
+      # why, its button the way to open the window again.
+      view |> layer() |> render_hook("not_opened", %{"ref" => shipped})
+      assert card_shown?(view)
+
+      assert view |> element(~s([data-test="confirmation-status"])) |> render() =~
+               "confirmation window could not be opened. Confirm on this device opens it again."
     end
   end
 
@@ -1259,6 +1267,50 @@ defmodule PrismWeb.SystemLayerTest do
 
       wait_until(fn -> state_of(ctx, ref) == "consumed" end, 2_000, "the change made")
       refute render(other) =~ "was closed, so nothing was changed"
+    end
+
+    # The review's D (round 2): another page that handles the proof only
+    # after the page that asked made the change and let go finds nobody
+    # registered, but its cancel is refused, since the record was used: it
+    # says nothing of a page left behind, and its card follows the record.
+    test "proven, made, then heard late by another page, which does not say nothing was changed",
+         %{mount: mount, ctx: ctx} do
+      name = "layer-late-#{System.unique_integer([:positive])}"
+      asking = mount.()
+      ref = asking |> credential_asked!("rd", name) |> Prima.Confirmation.ref()
+      other = mount.()
+      wait_until(fn -> render(other) =~ name end, 2_000, "the other page drawing the record")
+      :ok = :sys.suspend(other.pid)
+
+      Sanctum.TestContext.prove!(ctx, ref)
+
+      assert_push_event(
+        asking,
+        "system_layer:resubmit",
+        %{form: "system-layer-credential"},
+        2_000
+      )
+
+      asking
+      |> form("#system-layer-credential", %{
+        "secret" => "sk-layer-change",
+        "destination_hosts" => "api.example.com"
+      })
+      |> render_submit()
+
+      wait_until(fn -> state_of(ctx, ref) == "consumed" end, 2_000, "the change made")
+      :ok = :sys.resume(other.pid)
+
+      wait_until(
+        fn -> not (render(other) =~ ~s(data-ref="#{ref}")) end,
+        2_000,
+        "the other page's card for the record gone"
+      )
+
+      refute render(other) =~ "was closed, so nothing was changed"
+      assert state_of(ctx, ref) == "consumed"
+      {:ok, entries} = Sanctum.Vault.list(ctx)
+      assert Enum.any?(entries, &(&1.name == name))
     end
   end
 
@@ -1392,7 +1444,7 @@ defmodule PrismWeb.SystemLayerTest do
           session: view_session(%{"athanor_id" => athanor.id, "test" => self()})
         )
 
-      %{view: view, ctx: person_context(user, athanor), user: user}
+      %{view: view, ctx: person_context(user, athanor), user: user, signed: conn}
     end
 
     # A key of the person's own athanor shared with a thread they sit in
@@ -1612,6 +1664,42 @@ defmodule PrismWeb.SystemLayerTest do
       refute html =~ "could not be withdrawn"
       refute html =~ "Approved. Completing the change."
       refute html =~ "Cancelled. Nothing was changed."
+    end
+
+    # The review's D, at a refused repeat: the page that asked cancels its
+    # record before it lets go of it, and another page that hears the
+    # proof only after that finds the record ended. It says nothing of a
+    # page left behind: its own cancel was refused, and its card follows
+    # the record's own end.
+    test "another page that hears the proof only after the refusal says nothing of a page left",
+         %{view: view, ctx: ctx, signed: signed} do
+      {:ok, other, _html} =
+        live_isolated(signed, Host,
+          session: view_session(%{"athanor_id" => ctx.athanor_id, "test" => self()})
+        )
+
+      %{tag: tag, ref: ref} = made = asked_widening!(view, ctx)
+
+      wait_until(
+        fn -> render(other) =~ ~s(data-ref="#{ref}") end,
+        2_000,
+        "the other page drawing the record"
+      )
+
+      :ok = :sys.suspend(other.pid)
+      proven_with!(view, ctx, ref, fn -> moved!(ctx, made) end)
+
+      assert_receive {:asker, ^tag, {:error, {:conflict, _sentence}}}, 3_000
+      wait_until(fn -> record_state(ctx, ref) == "cancelled" end, 2_000, "the record cancelled")
+      :ok = :sys.resume(other.pid)
+
+      wait_until(
+        fn -> not (render(other) =~ ~s(data-ref="#{ref}")) end,
+        2_000,
+        "the other page's card for the record gone"
+      )
+
+      refute render(other) =~ "was closed, so nothing was changed"
     end
 
     test "a held request cancelled where the page never heard of it: the next ask is refused " <>

@@ -698,9 +698,12 @@ defmodule PrismWeb.SystemLayer do
          outcome,
          unwithdrawn \\ fn _ -> {:refused, :withdraw_failed} end
        ) do
+    # Cancelled while this page still stands registered as its asker, so
+    # no other page takes the record as left before it ends (`left?/1`).
+    cancelled = Ops.call_tool(socket, "confirmation.cancel", %{"ref" => held.ref})
     socket_after = drop_ask(socket, Prompt.confirmation_id(held.ref))
 
-    case Ops.call_tool(socket, "confirmation.cancel", %{"ref" => held.ref}) do
+    case cancelled do
       {:ok, _} ->
         outcome(held, outcome)
         {:released, socket_after}
@@ -1266,14 +1269,17 @@ defmodule PrismWeb.SystemLayer do
   defp fact(socket, _ref, _panel, _kind), do: socket
 
   # A confirmed record a page asked for and nobody who asked for it lives
-  # to repeat (`left?/1`): drawn, and ended saying so (`follow_left/3`).
+  # to repeat (`left?/1`), found as the layer opens: drawn only once its
+  # cancel landed, saying so (`follow_left/3`). A cancel refused (its
+  # asker made the change between the list and the look) draws nothing:
+  # the record ended, and its card would say what is not so.
   defp left_confirmed(socket, %{ref: ref} = entry) do
-    if left?(entry) do
+    if left?(entry) and cancelled_left?(socket, ref) do
       socket = open_entry(socket, entry)
 
       case Map.get(socket.assigns.panels, ref) do
         nil -> socket
-        panel -> follow_left(socket, ref, panel)
+        panel -> said_left(socket, ref, panel)
       end
     else
       socket
@@ -1283,8 +1289,10 @@ defmodule PrismWeb.SystemLayer do
   # Whether a confirmed record was asked for by a page, a person's session
   # through Prism's screen (its stored asker), and no process that asked
   # for it lives (`asking/1`): its secret went with its page, and nothing
-  # will repeat it. A record any other client asked for (a device, a key,
-  # a frame's credential, Aqua's turn) is its client's to finish.
+  # will repeat it. An API key's, a paired device's or a frame's record
+  # is another kind of asker's; the door (`via`) tells a page's record from
+  # one Aqua's turn asked on the same session, which nobody repeats and a
+  # page must not take for its own.
   defp left?(%{ref: ref, asker: %{"kind" => "session", "via" => "screen"}}),
     do: Registry.lookup(@askers, ref) == []
 
@@ -1293,11 +1301,25 @@ defmodule PrismWeb.SystemLayer do
   # A confirmation given after the page that asked was gone cannot finish:
   # the secret, and what the change needed or makes to be shown once,
   # lived in that page. So its record is cancelled, never left confirmed
-  # for nobody, and the card, this layer's from now on, says so.
+  # for nobody, and the card, this layer's from now on, says so; only when
+  # the cancel landed, since one refused means the record already ended
+  # (its asker made the change and let go before this page looked), and
+  # the card is then left to that record's own next fact.
   defp follow_left(socket, ref, panel) do
-    _cancelled = Ops.call_tool(socket.assigns.context, "confirmation.cancel", %{"ref" => ref})
-    put_panel(socket, ref, %{panel | own: true, origin: :left, status: {:ended, :left}})
+    if cancelled_left?(socket, ref),
+      do: said_left(socket, ref, panel),
+      else: set_status(socket, ref, :confirmed)
   end
+
+  defp cancelled_left?(socket, ref),
+    do:
+      match?(
+        {:ok, _},
+        Ops.call_tool(socket.assigns.context, "confirmation.cancel", %{"ref" => ref})
+      )
+
+  defp said_left(socket, ref, panel),
+    do: put_panel(socket, ref, %{panel | own: true, origin: :left, status: {:ended, :left}})
 
   # A page's own request: its prompt, marked as this client's, or the
   # prompt the stream opened for it first, marked now. A proof can land
@@ -1965,7 +1987,13 @@ defmodule PrismWeb.SystemLayer do
   def handle_event("not_opened", %{"ref" => ref}, socket) when is_binary(ref) do
     case Map.get(socket.assigns.panels, ref) do
       %{prompt_id: prompt_id} = panel ->
-        socket = put_panel(socket, ref, Map.put(panel, :tab, false))
+        # A tab is what a passkey's hop marked (`mark_tab/2`); anything
+        # else this page opened is the device's own window.
+        unopened = if panel.tab, do: :tab, else: :window
+
+        socket =
+          put_panel(socket, ref, panel |> Map.put(:tab, false) |> Map.put(:unopened, unopened))
+
         {:noreply, to_front(socket, prompt_id)}
 
       nil ->
@@ -3999,6 +4027,14 @@ defmodule PrismWeb.SystemLayer do
 
   defp status(%{status: status, tab: true}) when status in [:pending, :waiting],
     do: "Waiting for your passkey: its step opened in a new tab."
+
+  # The surface the proof was to open in did not open (`"not_opened"`).
+  defp status(%{status: status, unopened: :window}) when status in [:pending, :waiting],
+    do:
+      "This device's confirmation window could not be opened. Confirm on this device opens it again."
+
+  defp status(%{status: status, unopened: :tab}) when status in [:pending, :waiting],
+    do: "The browser did not open the passkey's page. Confirm with a passkey opens it again."
 
   defp status(%{status: :pending}), do: "Waiting for a proof."
   defp status(%{status: :confirmed}), do: "Confirmed. The client that asked completes the change."
