@@ -110,7 +110,13 @@ defmodule PrismWeb.SystemLayer do
   (`PrismWeb.TopbarLive`) brings them back: its press is one event every layer's hook on the page hears
   (`bring_back`), and each layer draws again what it put away and still
   waits, a listening one reading what waits afresh. No frame brings a
-  card back or learns that one waits.
+  card back or learns that one waits. A page that asks again for a change
+  whose record still waits, as the person presses what asked for it again,
+  draws its card again in front, put away or not (`call/5`'s repeat
+  answered with the same secret); once the record ran out, the page holds
+  no secret and the press asks afresh. A card put away whose record runs
+  out goes unread, its outcome reported as any expiry's; one on the
+  screen stays to say it expired.
 
   What a confirmation dispatches, through `PrismWeb.Ops.call_tool/3`:
 
@@ -1183,14 +1189,17 @@ defmodule PrismWeb.SystemLayer do
        when kind in [:cancelled, :voided, :expired] do
     socket = set_status(socket, ref, {:ended, kind})
 
-    case panel.origin do
-      :page ->
-        report(panel.prompt_id, {:refused, kind})
-        clear_forms(socket, panel)
+    socket =
+      case panel.origin do
+        :page ->
+          report(panel.prompt_id, {:refused, kind})
+          clear_forms(socket, panel)
 
-      :layer ->
-        confirmation_ended(socket, ref, kind)
-    end
+        :layer ->
+          confirmation_ended(socket, ref, kind)
+      end
+
+    if kind == :expired, do: unseen(socket, panel), else: socket
   end
 
   defp fact(socket, ref, %{own: false} = panel, kind)
@@ -1282,6 +1291,12 @@ defmodule PrismWeb.SystemLayer do
 
       panel when outcome == :completed ->
         socket |> clear_forms(panel) |> drop_panel(ref) |> close_prompt(panel.prompt_id)
+
+      # The page asked again for a change whose record still waits: the
+      # person pressed what asked for it, so its card is drawn again, put
+      # away or not.
+      panel when outcome == :waiting ->
+        socket |> set_status(ref, outcome) |> to_front(panel.prompt_id)
 
       _panel ->
         set_status(socket, ref, outcome)
@@ -1391,19 +1406,29 @@ defmodule PrismWeb.SystemLayer do
     case Map.get(socket.assigns.panels, ref) do
       %{own: true, origin: :page, status: status} = panel when status in [:pending, :waiting] ->
         report(panel.prompt_id, {:refused, :expired})
-        socket |> set_status(ref, {:ended, :expired}) |> clear_forms(panel)
+        socket |> set_status(ref, {:ended, :expired}) |> clear_forms(panel) |> unseen(panel)
 
-      %{own: true, origin: :layer, status: status} when status in [:pending, :waiting] ->
+      %{own: true, origin: :layer, status: status} = panel when status in [:pending, :waiting] ->
         socket
         |> set_status(ref, {:ended, :expired})
         |> confirmation_ended(ref, :expired)
+        |> unseen(panel)
 
-      %{own: false, status: status} when status in [:pending, :confirmed] ->
-        set_status(socket, ref, {:ended, :expired})
+      %{own: false, status: status} = panel when status in [:pending, :confirmed] ->
+        socket |> set_status(ref, {:ended, :expired}) |> unseen(panel)
 
       _settled ->
         socket
     end
+  end
+
+  # A card put away whose record ran out goes, unread: nobody is shown
+  # that a request they were not looking at expired. One on the screen
+  # stays to say so.
+  defp unseen(socket, %{prompt_id: prompt_id}) do
+    if Enum.any?(socket.assigns.queue, &(&1.id == prompt_id and away?(&1))),
+      do: socket |> forget(prompt_id) |> remove_prompt(prompt_id),
+      else: socket
   end
 
   defp drop_panel(socket, ref),
@@ -2114,21 +2139,23 @@ defmodule PrismWeb.SystemLayer do
   # Let go of every secret and panel `prompt_id` holds; `cancel: true`
   # also cancels a request still waiting for its proof.
   defp drop_prompt_asks(socket, prompt_id, opts \\ []) do
-    {gone, kept} =
-      Enum.split_with(socket.assigns.held, fn {_ref, held} -> held.prompt_id == prompt_id end)
-
     if Keyword.get(opts, :cancel, false) do
-      for {ref, _held} <- gone, waiting?(socket, ref) do
+      for {ref, %{prompt_id: ^prompt_id}} <- socket.assigns.held, waiting?(socket, ref) do
         Ops.call_tool(socket.assigns.context, "confirmation.cancel", %{"ref" => ref})
       end
     end
 
-    panels =
-      socket.assigns.panels
-      |> Enum.reject(fn {_ref, panel} -> panel.prompt_id == prompt_id end)
-      |> Map.new()
+    forget(socket, prompt_id)
+  end
 
-    assign(socket, held: Map.new(kept), panels: panels)
+  # Let go of every secret and panel `prompt_id` holds, reading nothing.
+  defp forget(socket, prompt_id) do
+    held = Map.reject(socket.assigns.held, fn {_ref, held} -> held.prompt_id == prompt_id end)
+
+    panels =
+      Map.reject(socket.assigns.panels, fn {_ref, panel} -> panel.prompt_id == prompt_id end)
+
+    assign(socket, held: held, panels: panels)
   end
 
   defp waiting?(socket, ref),

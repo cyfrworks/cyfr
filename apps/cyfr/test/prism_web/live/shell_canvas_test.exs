@@ -1573,6 +1573,104 @@ defmodule PrismWeb.ShellCanvasTest do
     end
   end
 
+  describe "a canvas opened again" do
+    # The frame credential row of frame `frame_id` run out, as one whose
+    # renewal came late.
+    defp ran_out!(frame_id) do
+      {1, _} =
+        Arca.Repo.update_all(
+          from(f in Arca.Schemas.FrameCredential, where: f.frame_id == ^frame_id),
+          set: [deadline: DateTime.add(DateTime.utc_now(), -1)]
+        )
+    end
+
+    test "a shown canvas whose renewal finds its credential run out is opened again, by itself",
+         %{conn: conn, ctx: ctx, user: user, athanor: athanor} do
+      two_canvases!(ctx, user, athanor)
+      view = shell!(conn)
+      %{id: main_id, deadline: deadline} = canvas(view)
+      handshake!(view, main_id)
+      ran_out!(main_id)
+
+      assert %{^main_id => {timer, token}} = assigns(view).renewals
+      Process.cancel_timer(timer)
+      send(view.pid, {:frame_renewal, main_id, deadline, token})
+      _ = render(view)
+
+      assert %{id: again, state: :live} = canvas(view)
+      refute again == main_id
+      assert row(main_id).state == "revoked"
+      assert row(again).state == "active"
+    end
+
+    test "a canvas whose credential lives shorter than a renewal's wait is opened again once a minute, " <>
+           "not at every renewal",
+         %{conn: conn, ctx: ctx, user: user, athanor: athanor} do
+      Cyfr.Test.Settings.put("frame_credential_deadline_s", 10)
+      two_canvases!(ctx, user, athanor)
+      view = shell!(conn)
+
+      %{id: first, deadline: first_deadline} = canvas(view)
+      handshake!(view, first)
+      assert %{^first => {timer, token}} = assigns(view).renewals
+      # The renewal is armed past the credential's own deadline.
+      assert Process.read_timer(timer) >
+               DateTime.diff(first_deadline, DateTime.utc_now(), :millisecond)
+
+      ran_out!(first)
+      Process.cancel_timer(timer)
+      send(view.pid, {:frame_renewal, first, first_deadline, token})
+      _ = render(view)
+      assert %{id: second, deadline: second_deadline, state: :live} = canvas(view)
+      refute second == first
+
+      handshake!(view, second)
+      assert %{^second => {timer, token}} = assigns(view).renewals
+      ran_out!(second)
+      Process.cancel_timer(timer)
+      send(view.pid, {:frame_renewal, second, second_deadline, token})
+      _ = render(view)
+
+      # Inside the minute the canvas stays the one it is.
+      assert %{id: ^second} = canvas(view)
+    end
+
+    test "a canvas of the person's own thread whose stream was denied is opened again once; " <>
+           "denied again inside the minute, it stays",
+         %{conn: conn, ctx: ctx, user: user, athanor: athanor} do
+      two_canvases!(ctx, user, athanor)
+      view = shell!(conn)
+      main_id = canvas(view).id
+
+      canvas_verb!(view, main_id, :denied)
+      assert %{id: again, state: :live} = canvas(view)
+      refute again == main_id
+      assert row(main_id).state == "revoked"
+
+      # The frame let go names nothing the shell holds: its message is dropped.
+      canvas_verb!(view, main_id, :denied)
+      assert canvas(view).id == again
+
+      canvas_verb!(view, again, :denied)
+      assert %{id: ^again, state: :live} = canvas(view)
+      assert row(again).state == "active"
+    end
+
+    test "a denial from a canvas the shell holds hidden opens nothing",
+         %{conn: conn, ctx: ctx, user: user, athanor: athanor} do
+      work = two_canvases!(ctx, user, athanor)
+      view = shell!(conn)
+      main_id = canvas(view).id
+
+      Cyfr.Test.ShellAddress.address(view, %{"canvas" => work})
+      assert %{state: :frozen} = canvas(view)
+
+      canvas_verb!(view, main_id, :denied)
+      assert %{id: ^main_id, state: :frozen} = canvas(view)
+      assert assigns(view).reopened == %{}
+    end
+  end
+
   describe "switching" do
     test "back to a held canvas whose newer version was written meanwhile validates that version",
          %{conn: conn, ctx: ctx, user: user, athanor: athanor} do

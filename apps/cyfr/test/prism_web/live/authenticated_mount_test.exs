@@ -15,7 +15,7 @@ defmodule PrismWeb.AuthenticatedMountTest do
     conn = log_in_user(conn, user)
 
     {view, _html} = mount_athanor(conn, "/settings")
-    assert has_element?(view, "#settings-person", "@" <> user.namespace)
+    assert has_element?(view, "#settings-icon-account")
 
     {account, _html} = mount_athanor(conn, "/settings/account")
     assert render(account) =~ user.email

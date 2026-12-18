@@ -201,14 +201,17 @@ defmodule Prima.TinctureWire do
       that key press, in every frame, and the shell's page acts as the same
       keys pressed on it do: with a tincture active it tiles it to that
       side, and otherwise moves to the previous or the next thread;
+    * `denied` — a canvas's stream was denied (its SDK's `denied`, told
+      the page once per frame), and nothing else: no arguments. It asks
+      for nothing; what the shell does is read from its own state;
     * `ready`, `close` — no arguments.
 
   No verb lets a frame place, size or raise itself or another: `key`
   asks the shell for the person's own chord, which tiles the active
   tincture or moves threads, and which frame is shown is otherwise the
   shell's and the person's. Which verbs the shell acts on is the shell's,
-  by the frame's kind: `failed`, `prefs`, `settings`, `show` and `card`
-  only from a canvas (`canvas_verbs/0`), `request` only from an
+  by the frame's kind: `failed`, `prefs`, `settings`, `show`, `card` and
+  `denied` only from a canvas (`canvas_verbs/0`), `request` only from an
   app, and `key` from any frame. A canvas runs no operation and asks the
   person for none.
 
@@ -315,8 +318,8 @@ defmodule Prima.TinctureWire do
   @idle_ms 60_000
   @close_codes %{unreadable: 4400, too_big: 1009, replaced: 4409, idle: 1000, closing: 1001}
 
-  @verbs ~w(open close title ready credential failed prefs settings request show card key)a
-  @canvas_verbs ~w(failed prefs settings show card)a
+  @verbs ~w(open close title ready credential failed prefs settings request show card key denied)a
+  @canvas_verbs ~w(failed prefs settings show card denied)a
   @stages ~w(load runtime)
   @key_directions ~w(previous next)
 
@@ -393,6 +396,7 @@ defmodule Prima.TinctureWire do
           | :show
           | :card
           | :key
+          | :denied
 
   @typedoc "The tincture a page at its address names in place of a bearer."
   @type public_identity :: %{athanor: String.t(), publisher: String.t(), name: String.t()}
@@ -452,7 +456,8 @@ defmodule Prima.TinctureWire do
 
   @doc """
   The shell verbs the shell takes from a canvas alone, `failed`, `prefs`,
-  `settings`, `show` and `card`: from any other frame it drops them.
+  `settings`, `show`, `card` and `denied`: from any other frame it drops
+  them.
   """
   @spec canvas_verbs() :: [verb()]
   def canvas_verbs, do: @canvas_verbs

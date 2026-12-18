@@ -39,12 +39,13 @@ export const VERBS = Object.freeze([
   "request",
   "show",
   "card",
-  "key"
+  "key",
+  "denied"
 ])
 
 // The verbs only a canvas sends: from any other frame the SDK sends none
 // of them, and the shell drops them.
-export const CANVAS_VERBS = Object.freeze(["failed", "prefs", "settings", "show", "card"])
+export const CANVAS_VERBS = Object.freeze(["failed", "prefs", "settings", "show", "card", "denied"])
 
 // Where a `key` moves: to the previous thread or the next.
 export const KEY_DIRECTIONS = Object.freeze(["previous", "next"])
@@ -527,6 +528,13 @@ export const NO_ANSWER_CLASSES = Object.freeze([
   "uncertain",
   "unavailable"
 ])
+
+// The refusal classes that are a pause, those a request is answered with
+// 429 Too Many Requests for: a limit that opens again by itself (a
+// frame's request rate, a connection that fell behind). A canvas's stream
+// that opened once and is refused with one waits and opens again, as one
+// that got no answer does; it is never denied for it.
+export const PAUSE_CLASSES = Object.freeze(["rate_limited"])
 
 // The messages a frame sends over its stream connection: a subscription,
 // numbered by the frame, under the newest frame credential; and its end.

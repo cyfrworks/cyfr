@@ -5,8 +5,8 @@ defmodule PrismWeb.SettingsLive do
   @moduledoc """
   Settings: the window that holds every one of Prism's pages as an icon,
   over the canvas. On top a row that opens the search (the command palette,
-  which finds threads and tinctures as well as pages) and the person's own
-  card, then the icons in their groups (`PrismWeb.Nav.sections/2`): the
+  which finds threads and tinctures as well as pages), then the icons in
+  their groups (`PrismWeb.Nav.sections/2`): the
   administrators' group for an administrator alone, the Developer one in
   `dev`. An icon opens its page in the same window, whose breadcrumb leads
   back here (`PrismWeb.Layouts`).
@@ -48,22 +48,6 @@ defmodule PrismWeb.SettingsLive do
           <span class="hidden [html[data-mac]_&]:inline">⌘⇧K</span>
         </span>
       </button>
-
-      <.link
-        id="settings-person"
-        navigate={Nav.href("/settings/account", @athanor_route)}
-        class="flex items-center gap-3 rounded-xl bg-gray-900 p-4 hover:bg-gray-800"
-      >
-        <span class="flex h-12 w-12 shrink-0 items-center justify-center rounded-full bg-gray-800 text-gray-300">
-          <.icon name="user" class="h-6 w-6" />
-        </span>
-        <span class="min-w-0">
-          <span class="block truncate text-base font-medium text-white">
-            {if @context.namespace, do: "@" <> @context.namespace, else: "Finish getting your @name"}
-          </span>
-          <span class="block text-xs text-gray-400">Your account on this CYFR</span>
-        </span>
-      </.link>
 
       <section
         :for={{title, items} <- Nav.sections(assigns[:ui_mode], @context.platform_admin)}

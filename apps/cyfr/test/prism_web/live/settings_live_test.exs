@@ -35,14 +35,16 @@ defmodule PrismWeb.SettingsLiveTest do
       {view, _html} = conn |> log_in_user(person) |> mount_athanor("/settings")
 
       assert icons(view) ==
-               ~w(account devices preferences files schedules vault api_keys webhooks programs
-                  mcp_servers system tips legal)
+               ~w(aqua account devices preferences files schedules vault api_keys webhooks
+                  programs mcp_servers system tips legal)
 
-      assert has_element?(view, "#settings-person", "@" <> person.namespace)
+      # No card of the person's own: the Account icon is theirs.
+      refute has_element?(view, "#settings-person")
+      refute render(view) =~ "Your account on this CYFR"
       assert has_element?(view, ~s(#settings-search[phx-click*="command-palette"]))
       refute has_element?(view, "#settings-all")
 
-      # Aqua's page is the top bar's.
+      # The top bar keeps its word for Aqua's page too.
       assert has_element?(find_live_child(view, "topbar"), "#aqua-link")
 
       {:ok, row} = Sanctum.Tenancy.Users.get(Arca.Test.SuiteBoot.instance(), person.user_id)
@@ -614,7 +616,8 @@ defmodule PrismWeb.SettingsLiveTest do
 
     assert has_element?(view, press.(false) <> ~s([aria-pressed="true"]), "Always show")
 
-    view |> element(press.(true), "Hide by itself") |> render_click()
+    view |> element(press.(true), "Auto-hide") |> render_click()
+    refute render(view) =~ "Hide by itself"
     assert has_element?(view, press.(true) <> ~s([aria-pressed="true"]))
     assert kept.() == {:ok, true}
 

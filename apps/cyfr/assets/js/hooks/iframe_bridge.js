@@ -28,7 +28,7 @@ import {
 // What a canvas's frame may send the shell, by its open's mode: a
 // validation frame only whether it came up.
 const FROM_CANVAS = Object.freeze({
-  live: Object.freeze(["ready", "failed", "card", "open", "prefs", "settings", "show", "key"]),
+  live: Object.freeze(["ready", "failed", "card", "open", "prefs", "settings", "show", "key", "denied"]),
   validation: Object.freeze(["ready", "failed"])
 })
 
@@ -355,9 +355,9 @@ const IframeBridge = {
   // Whether a verb this frame posted reaches the view, which it can only
   // while the socket is up: of an app's frame, every verb but a send of
   // acts while it acts, a request, key or credential only while it is
-  // also shown; of a canvas's, those its mode sends, `ready` and `failed`
-  // whether it is shown or hidden, and the rest only on the shown, acting
-  // frame.
+  // also shown; of a canvas's, those its mode sends, `ready`, `failed` and
+  // `denied` whether it is shown or hidden (the view reads its own state of
+  // the frame), and the rest only on the shown, acting frame.
   _forwards(verb) {
     if (!this._standing.connected) return false
     if (!this._canvas) {
@@ -365,7 +365,8 @@ const IframeBridge = {
       return !APP_SHOWN.includes(verb) || this._shown()
     }
     if (!(FROM_CANVAS[this._mode] || []).includes(verb)) return false
-    return verb === "ready" || verb === "failed" || (acting(this._standing) && this._shown())
+    if (verb === "ready" || verb === "failed" || verb === "denied") return true
+    return acting(this._standing) && this._shown()
   },
 
   // The frame is drawn for the person: its wrapper shown, and neither it

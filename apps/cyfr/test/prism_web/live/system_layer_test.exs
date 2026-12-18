@@ -1515,6 +1515,100 @@ defmodule PrismWeb.SystemLayerTest do
   end
 
   # ---------------------------------------------------------------------------
+  # A card the page's own press asked for
+  # ---------------------------------------------------------------------------
+
+  describe "a card the page's own press asked for" do
+    setup :asking_person
+
+    # A widening of a share's audience, the page's change that needs a
+    # proof: its tag and its arguments, as its button dispatches it.
+    defp widening!(ctx) do
+      made = made_share!(ctx)
+
+      args = %{
+        "share_id" => made.share.id,
+        "audience" => "everyone",
+        "expected" => %{"audience" => "thread", "thread_id" => made.first.id}
+      }
+
+      {{:audience, made.share.id}, "share.set_audience", args}
+    end
+
+    defp put_away!(view) do
+      view |> element(~s([data-test="prompt-close"])) |> render_click()
+      assert open_prompt(view) == nil
+    end
+
+    defp pressed_again!(view, {tag, tool, args}) do
+      send(view.pid, {:ask, tag, tool, args})
+      assert_receive {:asker, ^tag, :asked}, 2_000
+      render(view)
+    end
+
+    test "put away, it is drawn again when the press that asked for it is pressed again, " <>
+           "with no second record",
+         %{view: view, ctx: ctx} do
+      {tag, tool, args} = change = widening!(ctx)
+      ref = asked!(view, ctx, tag, tool, args)
+      assert open_prompt(view) == Prompt.confirmation_id(ref)
+
+      put_away!(view)
+      pressed_again!(view, change)
+
+      assert open_prompt(view) == Prompt.confirmation_id(ref)
+      assert render(view) =~ ~s(data-status="waiting")
+      assert [%{ref: ^ref}] = open_records(ctx)
+    end
+
+    test "put away and run out, it goes unread, and the press asks afresh",
+         %{view: view, ctx: ctx} do
+      {tag, tool, args} = change = widening!(ctx)
+      ref = asked!(view, ctx, tag, tool, args)
+      prompt_id = Prompt.confirmation_id(ref)
+      put_away!(view)
+
+      # Its record's time runs out, and the layer's own timer says so.
+      past = DateTime.add(DateTime.utc_now(), -1)
+
+      from(p in Arca.Schemas.PendingConfirmation,
+        where: p.athanor_id == ^ctx.athanor_id and p.ref == ^ref
+      )
+      |> Arca.Repo.update_all(set: [expires_at: past])
+
+      Phoenix.LiveView.send_update(view.pid, PrismWeb.SystemLayer,
+        id: "system-layer",
+        expire: ref
+      )
+
+      # Nothing of it is held to be brought back or read: neither the
+      # page's ask, which its expiry let go, nor the layer's card.
+      wait_until(fn -> not (page_state(view) =~ prompt_id) end, 2_000, "the card gone")
+      view |> layer() |> render_click("bring_back", %{})
+      assert open_prompt(view) == nil
+      refute render(view) =~ "expired"
+
+      # The press asks for a fresh record, and its card is drawn.
+      pressed_again!(view, change)
+      assert [fresh] = Enum.reject(open_records(ctx), &(&1.ref == ref))
+      assert open_prompt(view) == Prompt.confirmation_id(fresh.ref)
+    end
+
+    test "run out while it is on the screen, it says so", %{view: view, ctx: ctx} do
+      {tag, tool, args} = widening!(ctx)
+      ref = asked!(view, ctx, tag, tool, args)
+
+      Phoenix.LiveView.send_update(view.pid, PrismWeb.SystemLayer,
+        id: "system-layer",
+        expire: ref
+      )
+
+      wait_until(fn -> render(view) =~ ~s(data-status="expired") end, 2_000, "said expired")
+      assert open_prompt(view) == Prompt.confirmation_id(ref)
+    end
+  end
+
+  # ---------------------------------------------------------------------------
   # Where a credential goes, and the sharing sheet's shape
   # ---------------------------------------------------------------------------
 

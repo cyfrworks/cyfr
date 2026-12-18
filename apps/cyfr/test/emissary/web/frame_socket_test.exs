@@ -570,6 +570,18 @@ defmodule Emissary.Web.FrameSocketTest do
 
     assert %{"type" => "ended", "error" => %{"class" => "unauthenticated"}} = answer(socket, 1)
     wait_until(fn -> listeners(source) == 0 end, @answer_ms)
+
+    # The end is recorded, under the frame's person, as the connection's
+    # refusal: Activities says what ended the frame's streams.
+    assert [%{user_id: user_id, reason: reason}] =
+             Arca.Repo.all(
+               from(d in Arca.Schemas.DecisionLog,
+                 where: d.tool == "tincture" and d.admission == "refused"
+               )
+             )
+
+    assert user_id == source.user_id
+    assert reason =~ "revoked"
   end
 
   test "a connection that falls too far behind ends every subscription with the overflow refusal, never by dropping",
