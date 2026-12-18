@@ -143,10 +143,12 @@ defmodule CyfrWeb.Ingress do
   a seat a live joining socket's alone: a request not upgraded gives its
   seat back as it is answered, and a socket its seat as its device is
   admitted or it ends. Past either bound a newcomer is refused 429
-  before it is upgraded (`:joining_full`). A socket that stays unproven past its challenge's
+  before it is upgraded: past all of them as too many joining at once
+  (`:joining_full`), past its own as asking too often
+  (`:asking_too_often`). A socket that stays unproven past its challenge's
   lifetime, or its hello's request, is closed by the channel. And a
   joining peer's requests are bounded, 30 a minute, the rest refused
-  429 alike.
+  429 as its own (`:asking_too_often`).
 
   A served peer's socket upgrade then meets the origin check above, as on
   every listener: its `Origin` is the private address or none, and a
@@ -667,8 +669,8 @@ defmodule CyfrWeb.Ingress do
         if conn.state != :upgraded, do: Sanctum.Link.unseat(instance, peer)
         conn
 
-      {:refused, :joining_full} ->
-        CyfrWeb.ApiError.halt(conn, 429, :joining_full, nil)
+      {:refused, bound} when bound in [:joining_full, :asking_too_often] ->
+        CyfrWeb.ApiError.halt(conn, 429, bound, nil)
 
       true ->
         serve_tunnel(conn, instance, peer, module, opts, sockets)
@@ -700,7 +702,7 @@ defmodule CyfrWeb.Ingress do
          60_000
        ) == :ok,
        do: joining_path(conn, path, instance, peer),
-       else: {:refused, :joining_full}
+       else: {:refused, :asking_too_often}
   end
 
   defp joining_path(%Plug.Conn{method: method}, ["login"], _instance, _peer)
@@ -710,7 +712,7 @@ defmodule CyfrWeb.Ingress do
   defp joining_path(_conn, ["device", "websocket"], instance, peer) do
     case Sanctum.Link.joining_socket(instance, peer, @joining_sockets, @joining_sockets_per_peer) do
       :ok -> :seated
-      {:error, :joining_full} -> {:refused, :joining_full}
+      {:error, bound} -> {:refused, bound}
     end
   end
 

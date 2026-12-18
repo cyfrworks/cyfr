@@ -272,7 +272,7 @@ defmodule Sanctum.LinkTest do
       [a, b, c] = [hex(key()), hex(key()), hex(key())]
       assert {_a1, :ok} = seat.(a, idle)
       assert {_a2, :ok} = seat.(a, idle)
-      assert {_a3, {:error, :joining_full}} = seat.(a, idle)
+      assert {_a3, {:error, :asking_too_often}} = seat.(a, idle)
       assert {b1, :ok} = seat.(b, idle)
       assert {_b2, {:error, :joining_full}} = seat.(b, idle)
 
