@@ -412,8 +412,15 @@ defmodule PrismWeb.SettingsDevicesTest do
                  "Your passkey still signs you in here on it."
 
       # No paragraph stands over the list: what it said is beside each act.
+      # The list's one sentence says what the list is for, and what an
+      # installation is; the page calls it nothing else.
       assert Enum.empty?(LazyHTML.query(doc, ~s([data-test="devices-scope"])))
-      refute html =~ "installation"
+
+      assert doc |> LazyHTML.query("#devices-list") |> LazyHTML.text() =~
+               "Only installations on this list can connect to this CYFR through its link; " <>
+                 "an installation is the CYFR app on one device."
+
+      refute html =~ ~r/cop(y|ies) of the (CYFR )?app/
 
       refute html =~ "Revoke"
       PrismWeb.Vocabulary.refute_vocabulary(html)

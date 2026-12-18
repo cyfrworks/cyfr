@@ -333,7 +333,7 @@ defmodule PrismWeb.SettingsLive.DevicesLive do
   # brings it back; of one removed, what keeps it out.
   defp scope(%{source: "install", standing: "removed"}),
     do:
-      "Removed from this CYFR: this copy of the CYFR app cannot connect until you allow it " <>
+      "Removed from this CYFR: this installation cannot connect until you allow it " <>
         "again and then allow its request."
 
   defp scope(%{standing: "removed"}),
@@ -347,12 +347,12 @@ defmodule PrismWeb.SettingsLive.DevicesLive do
         "with it again brings it back."
 
   defp scope(%{source: "install"}),
-    do: "Keeps this copy of the CYFR app out of this CYFR until you allow it again."
+    do: "Keeps this installation out of this CYFR until you allow it again."
 
   defp scope(_device),
     do: "Keeps this device out of this CYFR until you allow it again."
 
-  # How a copy of the CYFR app reaches this CYFR, among its details.
+  # How an installation reaches this CYFR, among its details.
   defp reach(%{source: "install"}),
     do: "Connects to this CYFR through its link, from any network."
 
@@ -507,7 +507,7 @@ defmodule PrismWeb.SettingsLive.DevicesLive do
         data-test="pairing-install-check"
       >
         <p class="max-w-prose-line">
-          That code names one copy of the CYFR app asking now. Its check is <span
+          That code names one installation asking now. Its check is <span
             class="font-mono"
             data-test="pairing-install-check-value"
           >{@install.check}</span>.
@@ -519,7 +519,7 @@ defmodule PrismWeb.SettingsLive.DevicesLive do
           phx-value-request={@install.request}
           data-test="pairing-install-approve"
         >
-          Allow this copy of the app
+          Allow this installation
         </.button>
       </div>
     </.part>
@@ -557,7 +557,13 @@ defmodule PrismWeb.SettingsLive.DevicesLive do
       </div>
     </.card>
 
-    <.card>
+    <%!-- The list's one sentence says what the list is for, and what an
+         installation is where the word first stands. --%>
+    <.part
+      id="devices-list"
+      title="Your devices and passkeys"
+      explain="Only installations on this list can connect to this CYFR through its link; an installation is the CYFR app on one device."
+    >
       <section class="space-y-3" aria-label="Your devices and passkeys" data-test="devices">
         <div
           :for={sentence <- [refusal(@keys), refusal(@clients)]}
@@ -661,7 +667,7 @@ defmodule PrismWeb.SettingsLive.DevicesLive do
           </li>
         </ul>
       </section>
-    </.card>
+    </.part>
     """
   end
 
