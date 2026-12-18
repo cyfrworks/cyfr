@@ -168,6 +168,67 @@ defmodule PrismWeb.McpServersLiveTest do
     end)
   end
 
+  test "an empty name or address is refused under its own field, what was typed kept, and nothing is asked",
+       %{conn: conn, athanor: athanor, user: user} do
+    {view, _html} = mount_athanor(conn, "/mcp-servers", athanor)
+    view |> element(~s(button[data-test="add-mcp-server"])) |> render_click()
+    refute has_element?(view, "form#add-mcp-server [role=alert]")
+    # The page refuses by itself, where the field is; the browser's own bubble does not.
+    refute has_element?(view, "form#add-mcp-server [required]")
+
+    view
+    |> form("form#add-mcp-server", %{"name" => " ", "target" => "npx -y x"})
+    |> render_submit()
+
+    assert has_element?(
+             view,
+             ~s(form#add-mcp-server input#mcp-name ~ #mcp-name-refusal[role="alert"]),
+             "Give the server a name."
+           )
+
+    refute has_element?(view, "#mcp-target-refusal")
+    assert has_element?(view, ~s(form#add-mcp-server input[name="target"][value="npx -y x"]))
+
+    view |> form("form#add-mcp-server", %{"name" => "notion", "target" => ""}) |> render_submit()
+    refute has_element?(view, "#mcp-name-refusal")
+
+    assert has_element?(
+             view,
+             ~s(form#add-mcp-server #mcp-target-refusal[role="alert"]),
+             "Give its address, or the command that runs it."
+           )
+
+    assert open_confirmations(user, athanor) == []
+    refute has_element?(view, ~s(tr[data-name="notion"]))
+
+    # Closed and opened again, the form refuses nothing.
+    view |> element(~s(button[data-test="add-mcp-server"])) |> render_click()
+    view |> element(~s(button[data-test="add-mcp-server"])) |> render_click()
+    refute has_element?(view, "form#add-mcp-server [role=alert]")
+  end
+
+  test "the Add press says what it is doing", %{conn: conn, athanor: athanor} do
+    {view, _html} = mount_athanor(conn, "/mcp-servers", athanor)
+    view |> element(~s(button[data-test="add-mcp-server"])) |> render_click()
+    idle = view |> element(~s(form#add-mcp-server button[type="submit"])) |> render()
+    assert idle =~ "Add"
+    refute idle =~ "data-busy"
+
+    html =
+      view
+      |> form("form#add-mcp-server", %{"name" => "remote", "target" => "https://127.0.0.1:9/mcp"})
+      |> render_submit()
+
+    # Until its answer comes the button is busy and says so in the page's words.
+    busy =
+      html
+      |> LazyHTML.from_fragment()
+      |> LazyHTML.query(~s(form#add-mcp-server button[type="submit"][data-busy]))
+
+    assert String.trim(LazyHTML.text(busy)) == "Adding remote…"
+    assert LazyHTML.attribute(busy, "disabled") == [""]
+  end
+
   test "a URL added makes a connection and a command a program whose talk is mcp, both listed; " <>
          "the program links to its row on Programs and offers no form for its command",
        %{conn: conn, athanor: athanor, user: user} do
@@ -193,6 +254,12 @@ defmodule PrismWeb.McpServersLiveTest do
            )
 
     assert has_element?(view, ~s([data-test="mcp-off-for-aqua"] a[href$="/aqua"]), "Aqua page")
+
+    # It is the page's one sentence, the first thing under its title.
+    assert has_element?(
+             view,
+             ~s(#mcp-servers-page > div:first-child + p[data-explain][data-test="mcp-off-for-aqua"])
+           )
 
     add!(view, "remote", "https://127.0.0.1:9/mcp")
     answered(view)
@@ -325,7 +392,7 @@ defmodule PrismWeb.McpServersLiveTest do
 
     answered(view)
 
-    error = view |> element("form#edit-connection div.text-red-400") |> render()
+    error = view |> element("form#edit-connection #mcp-edit-refusal[role=alert]") |> render()
     assert error =~ "Failed to save: Header"
 
     assert error =~
@@ -749,7 +816,7 @@ defmodule PrismWeb.McpServersLiveTest do
     view |> element(~s(button[data-test="edit"])) |> render_click()
     view |> form("#edit-connection", %{"timeout_ms" => "soon"}) |> render_submit()
 
-    assert view |> element("form#edit-connection div.text-red-400") |> render() =~
+    assert view |> element("form#edit-connection #mcp-edit-refusal[role=alert]") |> render() =~
              "Timeout is a whole number of milliseconds"
 
     assert {:ok, ^saved} = Arca.ConnectionStorage.get(ctx(athanor), "relay")

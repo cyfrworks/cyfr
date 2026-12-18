@@ -116,7 +116,7 @@ defmodule Cyfr.DocsDriftTest do
 
     section = readme_section("## External MCP Servers")
 
-    assert page =~ ~r/>\s*URL or command\s*</
+    assert page =~ ~s(label="URL or command")
     assert section =~ "under **URL or command**, its URL"
     assert page =~ ~r/>\s*Headers \(Name: value per line\)\s*</
     assert section =~ "one `Name: value` per line"

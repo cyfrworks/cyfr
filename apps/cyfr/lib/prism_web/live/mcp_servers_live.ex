@@ -76,6 +76,8 @@ defmodule PrismWeb.McpServersLive do
      |> assign(:expanded_name, nil)
      |> assign(:detail, nil)
      |> assign(:form_error, nil)
+     # The fields of Add a press left empty, each refused under itself.
+     |> assign(:missing, [])
      |> assign(:prefill, %{})
      # The connection an open Edit replaces: %{name, epoch, config}, its
      # config as `connections.get` answered it.
@@ -108,6 +110,7 @@ defmodule PrismWeb.McpServersLive do
      socket
      |> assign(:show_add, !socket.assigns.show_add)
      |> assign(:form_error, nil)
+     |> assign(:missing, [])
      |> assign(:editing, nil)}
   end
 
@@ -116,12 +119,20 @@ defmodule PrismWeb.McpServersLive do
     name = trimmed(params, "name")
     target = trimmed(params, "target")
 
-    if name == "" or target == "" do
-      {:noreply, assign(socket, :form_error, "Name and a URL or a command are required.")}
-    else
-      {tool, config} = added(target)
-      args = %{"name" => name, "config" => config}
-      {:noreply, call(socket, working({:create, name}), {:create, name}, tool, args)}
+    # An empty field is refused under itself, what was typed in the other kept.
+    case for {field, ""} <- [name: name, target: target], do: field do
+      [] ->
+        {tool, config} = added(target)
+        args = %{"name" => name, "config" => config}
+        socket = assign(socket, :missing, [])
+        {:noreply, call(socket, working({:create, name}), {:create, name}, tool, args)}
+
+      missing ->
+        {:noreply,
+         socket
+         |> assign(:missing, missing)
+         |> assign(:form_error, nil)
+         |> assign(:prefill, %{"name" => name, "target" => target})}
     end
   end
 
@@ -664,36 +675,40 @@ defmodule PrismWeb.McpServersLive do
   def reach_fields(assigns) do
     ~H"""
     <div class="space-y-3" data-test="reach">
-      <label class="flex items-center gap-2 text-sm text-gray-300">
+      <label class="flex items-center gap-2 text-read text-text-secondary">
         <input type="hidden" name="console" value="false" />
         <input
           type="checkbox"
           name="console"
           value="true"
           checked={@prefill["console"] == "true"}
-          class="rounded border-gray-700 bg-gray-800"
+          class="rounded border-border-default bg-surface-base"
         />
         <span>
-          Its tools may be called from the command line (<code class="text-gray-400">cyfr call</code>)
+          Its tools may be called from the command line (<code class="text-text-secondary">cyfr call</code>)
         </span>
       </label>
       <div>
-        <label class="block text-xs text-gray-500 uppercase mb-1">
+        <label class="block text-label font-medium text-text-secondary mb-1">
           Tools it offers (one name or pattern per line; empty, every tool)
         </label>
         <textarea
           name="tool_patterns"
           rows="3"
           aria-describedby="tool-patterns-rule"
-          class="w-full rounded-lg bg-gray-800 border border-gray-700 px-4 py-2 text-sm text-text-primary placeholder-gray-500 focus:border-blue-500 focus:ring-1 focus:ring-blue-500 font-mono"
+          class="w-full rounded-lg bg-surface-base border border-border-default px-4 py-2 text-read text-text-primary placeholder:text-text-muted focus:border-border-focus focus:outline-none font-mono"
         >{@prefill["tool_patterns"]}</textarea>
-        <p id="tool-patterns-rule" data-test="tool-patterns-rule" class="mt-1 text-xs text-gray-500">
+        <p
+          id="tool-patterns-rule"
+          data-test="tool-patterns-rule"
+          class="mt-1 text-note text-text-muted"
+        >
           Each line is <code class="font-mono">*</code>, a tool's exact name, or a prefix that ends in <code class="font-mono">.*</code>, like <code class="font-mono">issues.*</code>. A
           <code class="font-mono">*</code> anywhere else is refused.
         </p>
       </div>
       <div>
-        <label class="block text-xs text-gray-500 uppercase mb-1">
+        <label class="block text-label font-medium text-text-secondary mb-1">
           Timeout (milliseconds; empty, the default)
         </label>
         <.input
@@ -713,6 +728,8 @@ defmodule PrismWeb.McpServersLive do
   def render(assigns) do
     ~H"""
     <div id="mcp-servers-page" class="space-y-6">
+      <%!-- The page's one sentence stands under the header, not in it: it
+           holds the way to where a server is switched on. --%>
       <.page_header title="MCP servers">
         <:actions>
           <.button
@@ -725,14 +742,18 @@ defmodule PrismWeb.McpServersLive do
         </:actions>
       </.page_header>
 
-      <p class="text-sm text-gray-400" data-test="mcp-off-for-aqua">
+      <p
+        data-explain
+        data-test="mcp-off-for-aqua"
+        class="-mt-4 max-w-prose-line text-read text-text-secondary"
+      >
         A server you add is off for Aqua until you switch it on, under What Aqua may use on the <.link
           navigate={PrismWeb.Focus.path(@athanor_route, "/aqua")}
-          class="text-blue-400 hover:underline"
+          class="text-accent-primary hover:underline"
         >Aqua page</.link>.
       </p>
 
-      <p :if={@working} role="status" data-test="mcp-working" class="text-sm text-gray-300">
+      <p :if={@working} role="status" data-test="mcp-working" class="text-read text-text-secondary">
         {@working}
       </p>
 
@@ -745,39 +766,49 @@ defmodule PrismWeb.McpServersLive do
           class="space-y-4"
           phx-mounted={Phoenix.LiveView.JS.focus_first()}
         >
-          <div>
-            <label class="block text-xs text-gray-500 uppercase mb-1">Name</label>
+          <.form_field
+            label="Name"
+            for="mcp-name"
+            refusal={:name in @missing && "Give the server a name."}
+          >
             <.input
+              id="mcp-name"
               name="name"
-              required
               value={@prefill["name"]}
               placeholder="notion"
               class="max-w-xs font-mono"
             />
-          </div>
+          </.form_field>
           <div>
-            <label class="block text-xs text-gray-500 uppercase mb-1">URL or command</label>
-            <.input
-              name="target"
-              required
-              value={@prefill["target"]}
-              placeholder="https://mcp.example.com/mcp, or npx -y @modelcontextprotocol/server-github"
-              class="font-mono"
-            />
-            <p class="text-xs text-gray-600 mt-1">
-              An address that starts with <code class="text-gray-500">http://</code>
-              or <code class="text-gray-500">https://</code>
+            <.form_field
+              label="URL or command"
+              for="mcp-target"
+              refusal={:target in @missing && "Give its address, or the command that runs it."}
+            >
+              <.input
+                id="mcp-target"
+                name="target"
+                value={@prefill["target"]}
+                placeholder="https://mcp.example.com/mcp, or npx -y @modelcontextprotocol/server-github"
+                class="font-mono"
+              />
+            </.form_field>
+            <p class="mt-1 max-w-prose-line text-note text-text-muted">
+              An address that starts with <code>http://</code>
+              or <code>https://</code>
               is a server elsewhere; its headers are set with Edit once it is added. Anything else is a command CYFR runs as a program, whose settings are on the Programs page.
             </p>
           </div>
-          <div :if={@form_error && !@editing} class="text-sm text-red-400">{@form_error}</div>
-          <.button type="submit" disabled={@working != nil}>Add</.button>
+          <.field_refusal :if={@form_error && !@editing} id="mcp-add-refusal">
+            {@form_error}
+          </.field_refusal>
+          <.button type="submit" busy={@working != nil} busy_label={@working}>Add</.button>
         </form>
       </.card>
 
       <.card>
-        <div :if={@loading} class="py-8 text-center text-gray-500">Loading...</div>
-        <p :if={!@loading && @unread} class="py-4 text-sm text-gray-300" data-test="unread">
+        <div :if={@loading} class="py-8 text-center text-text-muted">Loading...</div>
+        <p :if={!@loading && @unread} class="py-4 text-read text-text-secondary" data-test="unread">
           The MCP servers could not all be read. Try again shortly.
         </p>
         <div :if={!@loading && !@unread && @rows == []} class="py-8">
@@ -791,18 +822,18 @@ defmodule PrismWeb.McpServersLive do
                tools, Settings beside them, and its Settings flow under it,
                so nothing scrolls sideways. --%>
           <table
-            class="block w-full divide-y divide-gray-800 @2xl:table @2xl:min-w-full"
+            class="block w-full divide-y divide-border-default @2xl:table @2xl:min-w-full"
             id="mcp-servers"
           >
             <thead class="hidden @2xl:table-header-group">
               <tr>
-                <th class="px-4 py-3 text-left text-xs font-medium text-gray-500">MCP server</th>
-                <th class="px-4 py-3 text-left text-xs font-medium text-gray-500">State</th>
-                <th class="px-4 py-3 text-left text-xs font-medium text-gray-500">Tools</th>
+                <th class="px-4 py-3 text-left text-note font-medium text-text-muted">MCP server</th>
+                <th class="px-4 py-3 text-left text-note font-medium text-text-muted">State</th>
+                <th class="px-4 py-3 text-left text-note font-medium text-text-muted">Tools</th>
                 <th class="px-4 py-3"><span class="sr-only">Actions</span></th>
               </tr>
             </thead>
-            <tbody class="block divide-y divide-gray-800 @2xl:table-row-group">
+            <tbody class="block divide-y divide-border-default @2xl:table-row-group">
               <%= for row <- @rows do %>
                 <tr
                   class="grid grid-cols-[minmax(0,1fr)_auto] gap-x-3 py-2 @2xl:table-row @2xl:py-0"
@@ -810,14 +841,14 @@ defmodule PrismWeb.McpServersLive do
                   data-name={row[:name]}
                   data-kind={row[:kind]}
                 >
-                  <td class="col-start-1 row-start-1 min-w-0 px-4 py-1 text-sm @2xl:py-3">
-                    <span class="font-medium text-gray-100 break-words">{row[:name]}</span>
-                    <span class="block text-xs text-gray-500 break-all" data-test="where">
+                  <td class="col-start-1 row-start-1 min-w-0 px-4 py-1 text-read @2xl:py-3">
+                    <span class="font-medium text-text-primary break-words">{row[:name]}</span>
+                    <span class="block text-note text-text-muted break-all" data-test="where">
                       {where(row)}
                     </span>
                   </td>
                   <td
-                    class="col-start-1 row-start-2 inline-block px-4 py-1 text-sm @2xl:table-cell @2xl:py-3"
+                    class="col-start-1 row-start-2 inline-block px-4 py-1 text-read @2xl:table-cell @2xl:py-3"
                     data-test="status"
                   >
                     <.badge :if={row[:enabled] == false} color="gray">disabled</.badge>
@@ -826,7 +857,7 @@ defmodule PrismWeb.McpServersLive do
                     </.badge>
                   </td>
                   <td
-                    class="col-start-1 row-start-3 px-4 pb-1 text-xs text-gray-400 before:mr-1 before:text-gray-500 before:content-['Tools'] @2xl:py-3 @2xl:text-sm @2xl:before:content-none"
+                    class="col-start-1 row-start-3 px-4 pb-1 text-note text-text-secondary before:mr-1 before:text-text-muted before:content-['Tools'] @2xl:py-3 @2xl:text-read @2xl:before:content-none"
                     data-test="tool-count"
                   >
                     {row[:tool_count] || "—"}
@@ -846,7 +877,7 @@ defmodule PrismWeb.McpServersLive do
                 </tr>
                 <tr
                   :if={@expanded_name == row[:name]}
-                  class="block bg-gray-900/60 @2xl:table-row"
+                  class="block bg-surface-raised @2xl:table-row"
                   data-settings={row[:name]}
                 >
                   <td colspan="4" class="block min-w-0 px-4 py-4 @2xl:table-cell">
@@ -883,30 +914,35 @@ defmodule PrismWeb.McpServersLive do
   defp row_settings(assigns) do
     ~H"""
     <div class="space-y-4">
-      <div :for={warning <- (@detail && @detail[:warnings]) || []} class="text-sm text-yellow-300">
+      <div
+        :for={warning <- (@detail && @detail[:warnings]) || []}
+        class="text-read text-status-warning"
+      >
         {warning}
       </div>
       <div :if={@detail && (@detail[:tools] || []) != []} class="space-y-2" data-test="tools">
-        <h4 class="text-sm font-medium text-gray-400 mb-2">
+        <h4 class="text-read font-medium text-text-secondary mb-2">
           Tools ({length(@detail[:tools] || [])})
         </h4>
         <div class="space-y-1">
           <div
             :for={tool <- @detail[:tools] || []}
-            class="flex min-w-0 items-baseline gap-2 text-sm px-2 py-1 rounded bg-gray-800/50"
+            class="flex min-w-0 items-baseline gap-2 text-read px-2 py-1 rounded bg-surface-base/50"
           >
-            <span class="max-w-full shrink-0 font-mono text-blue-400 wrap-anywhere">{tool["name"]}</span>
-            <span class="text-gray-500 text-xs truncate">{tool["description"]}</span>
+            <span class="max-w-full shrink-0 font-mono text-accent-primary wrap-anywhere">{tool[
+              "name"
+            ]}</span>
+            <span class="text-text-muted text-note truncate">{tool["description"]}</span>
           </div>
         </div>
       </div>
-      <p :if={@row[:kind] == :program} class="text-sm text-gray-300">
+      <p :if={@row[:kind] == :program} class="text-read text-text-secondary">
         A program CYFR runs from a command. Its command, folder, hosts and environment are set on the Programs page.
         <.link
           navigate={
             PrismWeb.Focus.path(@athanor_route, "/programs?name=" <> URI.encode_www_form(@row[:name]))
           }
-          class="text-blue-400 hover:text-blue-300"
+          class="text-accent-primary hover:text-accent-primary"
           data-test="programs-link"
         >
           Open it on the Programs page
@@ -918,36 +954,37 @@ defmodule PrismWeb.McpServersLive do
         phx-submit="save_connection"
         class="space-y-4"
       >
-        <p class="text-sm text-gray-300" data-test="editing">
+        <p class="text-read text-text-secondary" data-test="editing">
           Replace the address and headers of <span class="font-mono">{@editing.name}</span>. A header shown as
-          <code class="text-gray-400">[set]</code> keeps its stored value unless you type a new one.
+          <code class="text-text-secondary">[set]</code>
+          keeps its stored value unless you type a new one.
         </p>
         <div>
-          <label class="block text-xs text-gray-500 uppercase mb-1">Address</label>
+          <label class="block text-label font-medium text-text-secondary mb-1">Address</label>
           <.input name="url" required value={@prefill["url"]} class="font-mono" />
         </div>
         <div>
-          <label class="block text-xs text-gray-500 uppercase mb-1">
+          <label class="block text-label font-medium text-text-secondary mb-1">
             Headers (Name: value per line)
           </label>
           <textarea
             name="headers"
             rows="4"
-            class="w-full rounded-lg bg-gray-800 border border-gray-700 px-4 py-2 text-sm text-text-primary placeholder-gray-500 focus:border-blue-500 focus:ring-1 focus:ring-blue-500 font-mono"
+            class="w-full rounded-lg bg-surface-base border border-border-default px-4 py-2 text-read text-text-primary placeholder:text-text-muted focus:border-border-focus focus:outline-none font-mono"
           >{@prefill["headers"]}</textarea>
-          <p class="text-xs text-gray-600 mt-1">
-            A value may be <code class="text-gray-500">vault:ENTRY</code>
-            or <code class="text-gray-500">Bearer vault:ENTRY</code>, a single-field entry
+          <p class="text-note text-text-muted mt-1">
+            A value may be <code class="text-text-muted">vault:ENTRY</code>
+            or <code class="text-text-muted">Bearer vault:ENTRY</code>, a single-field entry
             whose destination covers this address (create one on the Vault page).
           </p>
         </div>
         <.reach_fields prefill={@prefill} />
-        <div :if={@form_error} class="text-sm text-red-400">{@form_error}</div>
+        <.field_refusal :if={@form_error} id="mcp-edit-refusal">{@form_error}</.field_refusal>
         <.button type="submit" disabled={@working != nil}>Save</.button>
       </form>
       <div
         :if={@row[:kind] == :connection}
-        class="flex flex-wrap gap-2 pt-2 border-t border-gray-800"
+        class="flex flex-wrap gap-2 pt-2 border-t border-border-default"
       >
         <.button
           variant="ghost"
