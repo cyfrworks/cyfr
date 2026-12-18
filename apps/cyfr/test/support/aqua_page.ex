@@ -16,18 +16,12 @@ defmodule Cyfr.Test.AquaPage do
   @spec tree!() :: :ok
   def tree! do
     test_path = Path.join(System.tmp_dir!(), "aqua_live_#{:rand.uniform(1_000_000)}")
-    original = Application.get_env(:arca, :test_storage)
-    Application.put_env(:arca, :test_storage, {:local, test_path})
+    Prima.Test.Env.put_app_env(:arca, :test_storage, {:local, test_path})
 
-    ExUnit.Callbacks.on_exit(fn ->
-      # A turn the test left finishing may still write under the path; the
-      # runners are stopped after this callback, so the removal tolerates it.
-      File.rm_rf(test_path)
-
-      if original,
-        do: Application.put_env(:arca, :test_storage, original),
-        else: Application.delete_env(:arca, :test_storage)
-    end)
+    # Registered after the setting's restore, so it runs before it. A turn
+    # the test left finishing may still write under the path; the runners
+    # are stopped after this callback, so the removal tolerates it.
+    ExUnit.Callbacks.on_exit(fn -> File.rm_rf(test_path) end)
 
     :ok
   end
