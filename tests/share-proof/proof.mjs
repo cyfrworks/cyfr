@@ -595,12 +595,13 @@ async function diagnose(page, name) {
 
 // The rows of a person's "Shared with you", by share id, each whole: all
 // it says, and its parts by name, the destination, whose it is and the
-// person's own use. The page renders the section empty when it connects
-// and fills it once it has read: the read waits for what the page says
-// after that, a row, that there are none, or that it could not read.
+// person's own use. The page draws the part only when it holds something,
+// once it has read: the read waits for what the page says after that, a
+// row, that it could not read, or that it has read (`data-vault`) and
+// draws none.
 async function sharedWithYou(page) {
   await page.waitForSelector(
-    ["row", "none", "unread"].map((part) => `[data-test="shared-with-you"] [data-test="shared-with-you-${part}"]`).join(", "),
+    '[data-test="shared-with-you-row"], [data-test="shared-with-you-unread"], [data-vault="read"]',
     { timeout: 30_000 });
   return page.$$eval('[data-test="shared-with-you-row"]', (els) => els.map((el) => {
     const text = (sel) => ((el.querySelector(sel) || { textContent: "" }).textContent || "").replace(/\s+/g, " ").trim();
@@ -615,7 +616,7 @@ async function sharedWithYou(page) {
 }
 
 // One "Shared with you" row as the person reads it, whole: the source's
-// provider and kind, where it goes (its canonical destination as the
+// provider, where it goes (its canonical destination as the
 // request implied it, in one line), the owner, and the person's own use.
 // A share's caps are its owner's, and the row says nothing of them.
 function withYouRow(spec, shareId, implied, use) {
@@ -625,18 +626,18 @@ function withYouRow(spec, shareId, implied, use) {
   const by = `Shared by ${OWNER}`;
   const useText = `Your use: ${use}`;
   return {
-    id: shareId, text: `${spec.provider} · api_key ${destination} ${by} ${useText}`, destination, by, use: useText,
+    id: shareId, text: `${spec.provider} ${destination} ${by} ${useText}`, destination, by, use: useText,
   };
 }
 
 // The rows of the administrator's "Shared by you", by share id, with each
-// row's status and its one line. The page renders the section empty when
-// it connects and fills it once it has read: the read waits for what the
-// page says after that, a row, that there are none, or that it could not
-// read.
+// row's status and its one line. The page draws the part only when it
+// holds something, once it has read: the read waits for what the page says
+// after that, a row, that it could not read, or that it has read
+// (`data-vault`) and draws none.
 async function sharedByYou(page) {
   await page.waitForSelector(
-    ["row", "none", "unread"].map((part) => `[data-test="shared-by-you"] [data-test="shared-by-you-${part}"]`).join(", "),
+    '[data-test="shared-by-you-row"], [data-test="shared-by-you-unread"], [data-vault="read"]',
     { timeout: 30_000 });
   return page.$$eval('[data-test="shared-by-you-row"]', (els) => els.map((el) => ({
     id: el.getAttribute("data-id"),
@@ -655,7 +656,8 @@ async function entryIds(page, vault, count) {
   await page.waitForFunction((n) => document.querySelectorAll('[data-test="entry-name"]').length >= n, count,
     { timeout: 30_000 }).catch(() => null);
   const shown = await page.$$eval('[data-test="entry-name"]', (els) => els.map((el) => [
-    (el.querySelector("span.font-medium") || { textContent: "" }).textContent.trim(), el.getAttribute("data-id"),
+    (el.querySelector('[data-test="entry-title"]') || { textContent: "" }).textContent.trim(),
+    el.getAttribute("data-id"),
   ]));
   return Object.fromEntries(shown);
 }
@@ -711,6 +713,7 @@ async function createKey(page, vault, spec) {
   const form = "#vault-create-form";
   await page.waitForSelector(form, { timeout: 30_000 });
   await page.locator(`${form} input[name="name"]`).fill(spec.name);
+  await page.locator(`${form} #vault-create-advanced > summary`).click();
   await page.locator(`${form} select[name="kind"]`).selectOption("api_key");
   await page.locator(`${form} input[name="provider_hint"]`).fill(spec.provider);
   await page.locator(`${form} textarea[name="fields"]`).fill(`${FIELD}=${spec.key}`);
@@ -722,7 +725,8 @@ async function createKey(page, vault, spec) {
   const disclosed = await page.locator(`${form} input[name="disclose"]`).isChecked();
   await page.locator(`${form} button[type="submit"]`).click();
   const confirmation = await proveOwn(page);
-  const created = await told(page, "Entry created.");
+  const created = await page.locator("#vault-entries li.made").first().waitFor({ timeout: 30_000 })
+    .then(() => true).catch(() => false);
   const diagnosed = created ? [] : await diagnose(page, `create-${spec.provider}`);
   return {
     form: formFields, disclosed, created, confirmation, diagnosed, key_on_page: holdsKey(await page.content()),
@@ -735,6 +739,7 @@ async function createKey(page, vault, spec) {
 // typed, its credential_sharing record proven with the passkey.
 async function shareKey(page, vault, entryId, spec) {
   await open(page, vault);
+  await page.locator(`[data-test="entry-manage"][phx-value-id="${entryId}"]`).click({ timeout: 30_000 });
   await page.locator(`[data-test="entry-share"][phx-value-id="${entryId}"]`).click({ timeout: 30_000 });
   const sheet = `${layer}[open] form#system-layer-share`;
   const asked = await page.waitForSelector(sheet, { timeout: 30_000 }).then(() => true).catch(() => false);
@@ -1281,7 +1286,10 @@ async function main() {
     const after = await claimOf(mail.share, MAIL, 1, MAIL_NEED);
     await open(anaPage, pagePath(ana.segment, "/vault"));
     const afterRevoke = await sharedWithYou(anaPage);
-    const nothing = await told(anaPage, "No one shares a key with you.", 10_000);
+    // With nothing shared with her the page, once read, draws no such part.
+    const nothing = afterRevoke.length === 0 &&
+      await anaPage.locator('[data-vault="read"]').first().waitFor({ timeout: 10_000 })
+        .then(() => anaPage.locator("#vault-shared-with-you").count()).then((n) => n === 0).catch(() => false);
     // The claim before is admitted and the one after refused as not
     // offered; Company Mail is used once by Ana, its share revoked, and her
     // vault offers nothing.

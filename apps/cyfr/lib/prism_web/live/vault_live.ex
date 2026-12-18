@@ -24,16 +24,22 @@ defmodule PrismWeb.VaultLive do
   `/vault?need=<reagent reference>` opens the create form with the key
   the reagent declares it needs (`Prima.Manifest.Needs.required_credential/1`)
   as plain hints beside the empty fields: its reason, field names and hosts.
-  Nothing is filled in from it and nothing of it is stored; a reference
-  that names no reagent, or does not resolve, opens the plain form. Aqua's
+  Nothing is filled in from it; of it, only the name of the field the
+  reagent reads is used, as the field a key typed with no field name of
+  its own is stored under. A reference that names no reagent, or does not
+  resolve, opens the plain form. Aqua's
   page is the one that links here with a need (its Add key and Change
   key), so a form opened with one offers the way to Aqua.
 
-  The create form makes an entry of whatever the person names, whether
-  or not an entry is installed: a name, its kind (`API key` or `Bundle
-  of fields`; an OAuth entry is made through the OAuth form), an optional
-  label, its fields as `FIELD=value` lines under any name the person
-  types, and where its material may go. What a need is offered is decided
+  The create form makes a key of three fields, whether or not an entry
+  is installed: its name, its one value, and where it may be sent
+  (`PrismWeb.VaultKey.create_args/1`). Under Advanced stand what few need:
+  an optional label, the name of the key's field, its kind (`API key` or
+  `Bundle of fields`; an OAuth entry is made through the OAuth form),
+  several fields as `FIELD=value` lines in place of the one value, the
+  rest of its destination and whether reagents may read it. A form that
+  reads no key says so under itself. A key just added is marked where it
+  stands in the list. What a need is offered is decided
   by its hosts against the entry's destination; the label only ranks an
   entry for a need of that provider and names the default an entry
   becomes.
@@ -43,8 +49,13 @@ defmodule PrismWeb.VaultLive do
   a reagent may read it. Neither is prefilled: the person types the
   destination, and disclosure is off until they turn it on
   (`PrismWeb.SystemLayer.destination_params/1`). Each entry's row shows
-  where it goes and whether reagents may read it, and Change
-  destination moves both through `vault.rebind`, which asks a fresh
+  its name, where it goes, whether reagents may read it and what uses
+  it, and one Manage, which opens the row on its acts (replace, rename,
+  change destination, share, make default, revoke, delete) and on its
+  Details, where its identifier, kind and field names are; the row is
+  open while one of its acts is under way. The parts on sharing and on
+  the providers' OAuth apps are drawn only when they hold something. Change
+  destination moves where it goes and who reads it through `vault.rebind`, which asks a fresh
   confirmation when it widens what the entry admits: an attach-only
   entry's value is never handed to a reagent, and CYFR attaches it to
   requests bound for the entry's destination. Each entry the athanor uses
@@ -167,6 +178,9 @@ defmodule PrismWeb.VaultLive do
       |> assign(:rebinding, nil)
       |> assign(:renaming, nil)
       |> assign(:show_add, nil)
+      |> assign(:managing, nil)
+      |> assign(:made, nil)
+      |> assign(:create_refusal, nil)
       |> assign(:pending_grant, nil)
       |> assign(:grant_at, nil)
       |> assign(:rotating, nil)
@@ -237,6 +251,7 @@ defmodule PrismWeb.VaultLive do
     {:noreply,
      assign(socket,
        show_add: shown,
+       create_refusal: nil,
        client_provider: if(shown == "client", do: params["provider"]),
        client_needed: if(shown == "client", do: socket.assigns.client_needed)
      )}
@@ -324,51 +339,51 @@ defmodule PrismWeb.VaultLive do
     end
   end
 
-  # The entry is what the form names: its kind one the form makes, its
-  # label the one typed, none when left empty.
-  def handle_event("create", %{"name" => name, "fields" => fields_text} = params, socket) do
-    with {:ok, kind} <- form_kind(params["kind"]),
-         {:ok, fields} <- parse_fields(fields_text) do
-      args =
-        %{
-          "name" => name,
-          "kind" => kind,
-          "fields" => fields,
-          "destination" => SystemLayer.destination_params(params),
-          "disclose" => SystemLayer.disclose_param(params)
-        }
-        |> Prima.MapUtil.put_present("provider_hint", String.trim(params["provider_hint"] || ""))
+  # A row's Manage, which opens the row on its acts and closes it again.
+  def handle_event("manage", %{"id" => id}, socket) do
+    {:noreply, assign(socket, :managing, if(socket.assigns.managing == id, do: nil, else: id))}
+  end
 
+  # A key is what the form names. Three fields make one: its name, its
+  # value and where it may be sent, built by `PrismWeb.VaultKey`; what the
+  # form's Advanced holds is laid over that. Several fields typed there,
+  # one FIELD=value per line, are the key's fields in place of the one
+  # value, of the kind chosen.
+  def handle_event("create", %{"name" => name} = params, socket) do
+    with {:ok, kind} <- form_kind(params["kind"]),
+         {:ok, args} <- create_args(kind, name, params, socket.assigns.need_hint) do
       case SystemLayer.call(socket, :create, "vault.create", args, form: create_form()) do
-        {:ok, _, socket} ->
+        {:ok, answer, socket} ->
           {:noreply,
            socket
            |> fetch_entries()
-           |> assign(show_add: nil)
-           |> put_flash(:info, "Entry created.")}
+           |> assign(show_add: nil, create_refusal: nil)
+           |> made(answer)}
 
         {:asked, socket} ->
-          {:noreply, socket}
+          {:noreply, assign(socket, :create_refusal, nil)}
 
         {:error, reason, socket} ->
-          {:noreply, put_flash(socket, :error, "Create failed: #{fmt(reason)}")}
+          {:noreply, assign(socket, :create_refusal, "Not added: #{fmt(reason)}")}
       end
     else
       :not_a_kind ->
         {:noreply,
-         unreadable(
+         create_refused(socket, "Choose whether it holds an API key or a bundle of fields")}
+
+      :no_key ->
+        {:noreply, create_refused(socket, "Paste the key")}
+
+      :both ->
+        {:noreply,
+         create_refused(
            socket,
-           :create,
-           "Choose whether the entry is an API key or a bundle of fields"
+           "Paste the key, or type its fields under Advanced, not both"
          )}
 
       {:error, number} ->
         {:noreply,
-         unreadable(
-           socket,
-           :create,
-           bad_line(number, fields_placeholder(socket.assigns.need_hint))
-         )}
+         create_refused(socket, bad_line(number, fields_placeholder(socket.assigns.need_hint)))}
     end
   end
 
@@ -765,6 +780,83 @@ defmodule PrismWeb.VaultLive do
   # The forms that carry typed material, each kept as typed by the browser
   # (`phx-update="ignore"`) so it can be submitted again once its
   # confirmation is given.
+  # The arguments `vault.create` is asked with. With no line under
+  # "Several fields" the key is one value (`PrismWeb.VaultKey.create_args/1`),
+  # stored under the field typed, else the first field the need that opened
+  # the form reads, else the vault's own; the destination and disclosure
+  # the form submitted are laid over it, which changes nothing while
+  # Advanced is untouched. With lines there, they are the fields, as typed.
+  defp create_args(kind, name, params, need) do
+    advanced = %{
+      "destination" => SystemLayer.destination_params(params),
+      "disclose" => SystemLayer.disclose_param(params)
+    }
+
+    hint = String.trim(params["provider_hint"] || "")
+    value = String.trim(params["value"] || "")
+
+    case {String.trim(params["fields"] || ""), value} do
+      {"", ""} ->
+        :no_key
+
+      {"", value} ->
+        field =
+          case String.trim(params["field"] || "") do
+            "" -> key_field(need)
+            typed -> typed
+          end
+
+        {:ok,
+         %{
+           name: name,
+           value: value,
+           hosts: params["destination_hosts"] || "",
+           field: field,
+           provider_hint: hint
+         }
+         |> PrismWeb.VaultKey.create_args()
+         |> Map.merge(advanced)
+         |> Map.put("kind", kind)}
+
+      {_lines, ""} ->
+        with {:ok, fields} <- parse_fields(params["fields"]) do
+          {:ok,
+           %{"name" => name, "kind" => kind, "fields" => fields}
+           |> Map.merge(advanced)
+           |> Prima.MapUtil.put_present("provider_hint", hint)}
+        end
+
+      {_lines, _value} ->
+        :both
+    end
+  end
+
+  # A create that reads no key dispatches nothing: the proof held for it
+  # is let go (`unreadable/3`), and why is said under the form.
+  defp create_refused(socket, message) do
+    case SystemLayer.release(socket, :create, :form_unreadable) do
+      {:cancel_failed, socket} ->
+        assign(
+          socket,
+          :create_refusal,
+          message <> ". The approval could not be withdrawn; it ends when it expires."
+        )
+
+      {_released_or_none, socket} ->
+        assign(socket, :create_refusal, message)
+    end
+  end
+
+  # The key just added is marked where it stands; one the answer does not
+  # name is said instead.
+  defp made(socket, answer) do
+    case answer do
+      %{entry: %{id: id}} when is_binary(id) -> assign(socket, :made, id)
+      %{"entry" => %{"id" => id}} when is_binary(id) -> assign(socket, :made, id)
+      _unnamed -> put_flash(socket, :info, "Key added.")
+    end
+  end
+
   defp rotate_form(entry_id), do: "vault-rotate-form-" <> entry_id
   defp create_form, do: "vault-create-form"
 
@@ -1374,9 +1466,9 @@ defmodule PrismWeb.VaultLive do
   defp status_label(%{status: "needs_reauth"}), do: "enter it again"
   defp status_label(entry), do: entry.status
 
-  defp status_class("active"), do: "text-emerald-500"
-  defp status_class("needs_reauth"), do: "text-amber-500"
-  defp status_class(_), do: "text-red-500"
+  defp status_class("active"), do: "text-status-success"
+  defp status_class("needs_reauth"), do: "text-status-warning"
+  defp status_class(_), do: "text-status-error"
 
   # ---------------------------------------------------------------------------
   # Render
@@ -1385,144 +1477,197 @@ defmodule PrismWeb.VaultLive do
   @impl true
   def render(assigns) do
     ~H"""
-    <div class="space-y-6">
-      <.page_header title="Vault">
+    <%!-- `data-vault` says once the page has read what it lists: a part
+          that holds nothing is not drawn, so its absence alone says nothing
+          while the read is on its way. --%>
+    <div class="space-y-6" data-vault={if @loading, do: "reading", else: "read"}>
+      <.page_header title="Vault" explain="Keys CYFR uses to reach other services.">
         <:actions>
           <.button variant="ghost" phx-click="show_add" phx-value-mode="oauth">
-            Authorize OAuth
+            {if @show_add == "oauth", do: "Cancel", else: "Sign in with OAuth"}
           </.button>
-          <.button phx-click="show_add" phx-value-mode="fields">
-            Add entry
+          <.button
+            variant={if @show_add == "fields", do: "ghost", else: "primary"}
+            phx-click="show_add"
+            phx-value-mode="fields"
+          >
+            {if @show_add == "fields", do: "Cancel", else: "Add a key"}
           </.button>
         </:actions>
       </.page_header>
 
-      <!-- Add: sealed fields -->
-      <.card :if={@show_add == "fields"}>
+      <%!-- A key: its name, its value, where it may be sent. What few
+            need is under Advanced. --%>
+      <.part
+        :if={@show_add == "fields"}
+        id="vault-add"
+        title="Add a key"
+        explain="CYFR keeps it sealed and sends it only where you say."
+      >
         <%!-- Aqua's Add key and Change key open the form with a need; the
               page tracks no history, so the link says where it goes. --%>
         <.link
           :if={@from_aqua}
           navigate={PrismWeb.Focus.path(assigns[:athanor_route], "/aqua")}
           data-test="go-to-aqua"
-          class="mb-4 inline-block text-sm text-blue-400 hover:underline"
+          class="mb-4 inline-block text-note text-accent-primary hover:underline"
         >
           Go to Aqua
         </.link>
-        <form
-          id={create_form()}
-          phx-update="ignore"
-          phx-submit="create"
-          class="space-y-4"
-        >
-          <p :if={@need_hint} class="text-sm text-gray-300" data-test="need-hint">
+        <form id={create_form()} phx-update="ignore" phx-submit="create" class="max-w-xl space-y-4">
+          <p :if={@need_hint} class="text-read text-text-secondary" data-test="need-hint">
             {@need_hint.reference} asks for a key{if @need_hint.reason, do: ": " <> @need_hint.reason}
           </p>
-          <div class="grid grid-cols-2 gap-4">
-            <div>
-              <label class="block text-xs text-gray-500 uppercase mb-1">Name</label>
-              <.input
-                name="name"
-                required
-                placeholder={if @need_hint, do: "My #{@need_hint.name} key", else: "My xAI key"}
-              />
-            </div>
-            <div>
-              <label class="block text-xs text-gray-500 uppercase mb-1">Kind</label>
-              <select
-                name="kind"
-                required
-                class="w-full rounded-lg bg-gray-800 border border-gray-700 px-4 py-2 text-sm text-text-primary"
-              >
-                <option :for={{kind, words} <- form_kinds()} value={kind}>{words}</option>
-              </select>
-            </div>
-          </div>
-          <div>
-            <label class="block text-xs text-gray-500 uppercase mb-1">Label (optional)</label>
-            <input
-              type="text"
-              name="provider_hint"
-              placeholder="example.com"
-              class="w-full rounded-lg bg-gray-800 border border-gray-700 px-4 py-2 text-sm text-text-primary placeholder-gray-500 focus:border-blue-500 focus:ring-1 focus:ring-blue-500"
-            />
-          </div>
-          <div>
-            <label class="block text-xs text-gray-500 uppercase mb-1">
-              Fields — one FIELD=value per line, sealed at rest
-            </label>
-            <.textarea
-              name="fields"
-              rows="4"
+          <.form_field label="Name" for="vault-create-name">
+            <.input
+              id="vault-create-name"
+              name="name"
               required
-              placeholder={fields_placeholder(@need_hint)}
-              class="font-mono"
+              placeholder={if @need_hint, do: "My #{@need_hint.name} key", else: "My xAI key"}
             />
-            <p
-              :if={@need_hint && @need_hint.fields != []}
-              class="mt-1 text-xs text-gray-400"
-              data-test="need-hint"
-            >
-              It reads the {if match?([_], @need_hint.fields), do: "field", else: "fields"} {Enum.join(
-                @need_hint.fields,
-                ", "
-              )}.
-            </p>
+          </.form_field>
+          <.form_field
+            label="Key"
+            for="vault-create-value"
+            hint="Paste it here. It is sealed and never shown again."
+          >
+            <.input id="vault-create-value" name="value" type="password" />
+          </.form_field>
+          <.hosts_field id="vault-create-hosts" hosts={@need_hint && @need_hint.hosts} />
+          <.details_fold id="vault-create-advanced" summary="Advanced">
+            <div class="space-y-4">
+              <.form_field
+                label="Label"
+                for="vault-create-label"
+                hint="A provider's name, such as example.com. The first key with a label is that provider's default."
+              >
+                <.input id="vault-create-label" name="provider_hint" placeholder="example.com" />
+              </.form_field>
+              <.form_field
+                label="The key's field name"
+                for="vault-create-field"
+                hint="The name a reagent reads the key by."
+              >
+                <.input
+                  id="vault-create-field"
+                  name="field"
+                  placeholder={key_field(@need_hint)}
+                  class="font-mono"
+                />
+                <p
+                  :if={@need_hint && @need_hint.fields != []}
+                  class="text-note text-text-muted"
+                  data-test="need-hint"
+                >
+                  It reads the {if match?([_], @need_hint.fields), do: "field", else: "fields"} {Enum.join(
+                    @need_hint.fields,
+                    ", "
+                  )}.
+                </p>
+              </.form_field>
+              <.form_field label="What it holds" for="vault-create-kind">
+                <select id="vault-create-kind" name="kind" class={select_class()}>
+                  <option :for={{kind, words} <- form_kinds()} value={kind}>{words}</option>
+                </select>
+              </.form_field>
+              <.form_field
+                label="Several fields"
+                for="vault-create-fields"
+                hint="One FIELD=value per line, in place of the key above."
+              >
+                <.textarea
+                  id="vault-create-fields"
+                  name="fields"
+                  rows="3"
+                  placeholder={fields_placeholder(@need_hint)}
+                  class="font-mono"
+                />
+              </.form_field>
+              <.destination_more prefix="create" share />
+            </div>
+          </.details_fold>
+          <div class="flex flex-wrap items-center gap-2">
+            <.button type="submit" phx-disable-with="Adding…">Add key</.button>
+            <.button type="button" variant="ghost" phx-click="show_add" phx-value-mode="fields">
+              Cancel
+            </.button>
           </div>
-          <.destination_inputs prefix="create" share hosts={@need_hint && @need_hint.hosts} />
-          <.button type="submit">Create entry</.button>
         </form>
-      </.card>
+        <.field_refusal :if={@create_refusal} id="vault-create-refusal" class="mt-3">
+          {@create_refusal}
+        </.field_refusal>
+      </.part>
 
-      <!-- Add: OAuth grant, and its answer under Start authorization -->
-      <.card :if={@show_add == "oauth" or (@grant_at == :new and @pending_grant != nil)}>
+      <%!-- A sign-in with OAuth, and its answer under Start --%>
+      <.part
+        :if={@show_add == "oauth" or (@grant_at == :new and @pending_grant != nil)}
+        id="vault-oauth"
+        title="Sign in with OAuth"
+        explain="A sign-in at a provider, kept in the Vault and renewed by CYFR."
+      >
         <.grant_answer
           :if={@show_add != "oauth"}
           at="new"
           pending_grant={@pending_grant}
           redirect_uri={@redirect_uri}
         />
-        <form :if={@show_add == "oauth"} phx-submit="authorize_new" class="space-y-4">
-          <div class="grid grid-cols-2 gap-4">
-            <div>
-              <label class="block text-xs text-gray-500 uppercase mb-1">Name</label>
-              <.input name="name" required placeholder="My Google" />
-            </div>
-            <div>
-              <label class="block text-xs text-gray-500 uppercase mb-1">Provider</label>
-              <.input name="provider" required list="vault-oauth-presets" placeholder="google" />
-              <datalist id="vault-oauth-presets">
-                <option :for={preset <- @presets} value={preset}></option>
-              </datalist>
-            </div>
-          </div>
-          <div>
-            <label class="block text-xs text-gray-500 uppercase mb-1">
-              Scopes — one per line
-            </label>
-            <.textarea name="scopes" rows="2" class="font-mono" />
-          </div>
-          <details>
-            <summary class="text-xs text-gray-500 cursor-pointer" data-test="oauth-endpoints">
+        <form :if={@show_add == "oauth"} phx-submit="authorize_new" class="max-w-xl space-y-4">
+          <.form_field label="Name" for="vault-oauth-name">
+            <.input id="vault-oauth-name" name="name" required placeholder="My Google" />
+          </.form_field>
+          <.form_field label="Provider" for="vault-oauth-provider">
+            <.input
+              id="vault-oauth-provider"
+              name="provider"
+              required
+              list="vault-oauth-presets"
+              placeholder="google"
+            />
+            <datalist id="vault-oauth-presets">
+              <option :for={preset <- @presets} value={preset}></option>
+            </datalist>
+          </.form_field>
+          <.form_field label="Scopes" for="vault-oauth-scopes" hint="One per line.">
+            <.textarea id="vault-oauth-scopes" name="scopes" rows="2" class="font-mono" />
+          </.form_field>
+          <.hosts_field id="vault-oauth-hosts" />
+          <details class="text-note text-text-secondary">
+            <summary
+              class="cursor-pointer select-none text-text-muted hover:text-text-primary"
+              data-test="oauth-endpoints"
+            >
               {endpoints_words(@presets)}
             </summary>
-            <div class="grid grid-cols-2 gap-4 mt-2">
-              <div>
-                <label class="block text-xs text-gray-500 uppercase mb-1">Authorize URL</label>
-                <.input name="authorize_url" placeholder="https://…" />
-              </div>
-              <div>
-                <label class="block text-xs text-gray-500 uppercase mb-1">Token URL</label>
-                <.input name="token_url" placeholder="https://…" />
-              </div>
+            <div class="mt-3 grid gap-4 sm:grid-cols-2">
+              <.form_field label="Authorize URL" for="vault-oauth-authorize">
+                <.input id="vault-oauth-authorize" name="authorize_url" placeholder="https://…" />
+              </.form_field>
+              <.form_field label="Token URL" for="vault-oauth-token">
+                <.input id="vault-oauth-token" name="token_url" placeholder="https://…" />
+              </.form_field>
             </div>
           </details>
-          <.destination_inputs prefix="oauth" />
-          <p class="text-xs text-gray-500">
-            An OAuth entry is authorized through the provider's OAuth client, set under OAuth
-            client credentials below.
+          <.details_fold id="vault-oauth-advanced" summary="Advanced">
+            <.destination_more prefix="oauth" />
+          </.details_fold>
+          <p class="max-w-prose-line text-note text-text-muted">
+            The sign-in goes through the provider's own app, which you set once for each provider.
+            <button
+              type="button"
+              phx-click="show_add"
+              phx-value-mode="client"
+              class="text-accent-primary hover:underline"
+              data-test="oauth-clients-open"
+            >
+              Set a provider's app
+            </button>
           </p>
-          <.button type="submit">Start authorization</.button>
+          <div class="flex flex-wrap items-center gap-2">
+            <.button type="submit" phx-disable-with="Starting…">Start sign-in</.button>
+            <.button type="button" variant="ghost" phx-click="show_add" phx-value-mode="oauth">
+              Cancel
+            </.button>
+          </div>
           <.grant_answer
             :if={@grant_at == :new}
             at="new"
@@ -1530,48 +1675,224 @@ defmodule PrismWeb.VaultLive do
             redirect_uri={@redirect_uri}
           />
         </form>
-      </.card>
+      </.part>
 
-      <!-- Entries list -->
-      <.card>
-        <div :if={@loading} class="py-8 text-center text-gray-500">Loading...</div>
+      <%!-- The keys --%>
+      <section class="rounded-lg border border-border-default bg-surface-raised">
+        <div :if={@loading} class="px-5 py-8 text-center text-read text-text-muted">Loading...</div>
         <p
           :if={!@loading && @entries_error}
           role="alert"
-          class="py-4 text-sm text-red-400"
+          class="px-5 py-4 text-read text-status-error"
           data-test="entries-unread"
         >
-          Your entries could not be read: {@entries_error}
+          Your keys could not be read: {@entries_error}
         </p>
-        <div :if={!@loading && is_nil(@entries_error) && @entries == []} class="py-8">
-          <.empty_state message="No vault entries yet" />
+        <div :if={!@loading && is_nil(@entries_error) && @entries == []} class="px-5 py-8">
+          <.empty_state message="No keys yet" />
         </div>
         <p
           :if={!@loading && uses_unread?(@entries)}
           role="alert"
-          class="mb-2 text-sm text-amber-400"
+          class="px-5 pt-4 text-note text-status-warning"
           data-test="entry-uses-unread"
         >
-          What uses these entries could not be read right now.
+          What uses these keys could not be read right now.
         </p>
-        <.table :if={!@loading && @entries != []} id="vault-entries" rows={@entries}>
-          <:col :let={entry} label="Name">
-            <div class="space-y-1" data-test="entry-name" data-id={entry.id}>
-              <span :if={!renaming?(@renaming, entry)} class="font-medium">{entry.name}</span>
+        <ul
+          :if={!@loading && @entries != []}
+          id="vault-entries"
+          class="divide-y divide-border-default"
+        >
+          <li
+            :for={entry <- @entries}
+            id={"vault-entry-" <> entry.id}
+            class={["space-y-3 px-5 py-4", made_class(@made == entry.id)]}
+            data-test="entry-name"
+            data-id={entry.id}
+          >
+            <div class="grid items-start gap-x-6 gap-y-2 lg:grid-cols-[minmax(0,2fr)_minmax(0,3fr)_minmax(0,3fr)_auto]">
+              <div class="min-w-0 space-y-1">
+                <div class="text-read font-medium text-text-primary" data-test="entry-title">
+                  {entry.name}
+                </div>
+                <div
+                  :if={default?(@defaults, entry.provider_hint, %{vault_entry_id: entry.id})}
+                  class="text-note text-status-success"
+                  data-test="entry-default"
+                >
+                  default for {entry.provider_hint}
+                </div>
+                <div
+                  :if={entry.status != "active"}
+                  class={["text-note font-medium", status_class(entry.status)]}
+                  data-test="entry-status"
+                >
+                  {status_label(entry)}
+                </div>
+              </div>
+              <div class="min-w-0 space-y-1">
+                <div class="text-label text-text-muted">Goes to</div>
+                <div class="text-read text-text-primary" data-test="entry-destination">
+                  {destination_line(entry.destination)}
+                </div>
+                <div class="text-note text-text-muted" data-test="entry-disclosure">
+                  {disclosure_words(entry)}
+                </div>
+              </div>
+              <div class="min-w-0 space-y-1">
+                <div class="text-label text-text-muted">Used by</div>
+                <div
+                  :for={use <- entry.used_by || []}
+                  class="text-read text-text-secondary"
+                  data-test="entry-use"
+                >
+                  Used by {use_words(use, @caller_names)}
+                </div>
+                <div
+                  :if={entry.used_by == []}
+                  class="text-read text-text-muted"
+                  data-test="entry-unused"
+                >
+                  Nothing uses it yet.
+                </div>
+                <div
+                  :if={readers_named(@used_by, entry.name) not in [[], :unread]}
+                  class="text-note text-status-warning"
+                >
+                  {used_by_line(readers_named(@used_by, entry.name))}
+                </div>
+                <div
+                  :if={readers_named(@used_by, entry.name) == :unread}
+                  class="text-note text-status-warning"
+                  data-test="entry-readers-unread"
+                >
+                  {readers_unknown()}
+                </div>
+              </div>
+              <div>
+                <.button
+                  variant="secondary"
+                  size="sm"
+                  phx-click="manage"
+                  phx-value-id={entry.id}
+                  aria-expanded={to_string(managing?(assigns, entry))}
+                  aria-controls={"vault-manage-" <> entry.id}
+                  data-test="entry-manage"
+                >
+                  Manage
+                </.button>
+              </div>
+            </div>
+
+            <%!-- The row's acts are drawn closed until Manage opens them. --%>
+            <div
+              hidden={not managing?(assigns, entry)}
+              id={"vault-manage-" <> entry.id}
+              class="space-y-4 rounded-lg bg-surface-overlay/50 p-4"
+              data-test="entry-manage-panel"
+            >
+              <div class="flex flex-wrap gap-2">
+                <.button
+                  :if={entry.kind != "oauth" and entry.status != "revoked"}
+                  variant="ghost"
+                  size="sm"
+                  phx-click="show_rotate"
+                  phx-value-id={entry.id}
+                  data-test="entry-rotate"
+                >
+                  Replace key
+                </.button>
+                <.button
+                  :if={entry.kind == "oauth" and entry.status != "revoked"}
+                  variant="ghost"
+                  size="sm"
+                  phx-click="reauthorize"
+                  phx-value-id={entry.id}
+                >
+                  Sign in again
+                </.button>
+                <.button
+                  :if={entry.status != "revoked"}
+                  variant="ghost"
+                  size="sm"
+                  phx-click="show_rename"
+                  phx-value-id={entry.id}
+                  data-test="entry-rename"
+                >
+                  Rename
+                </.button>
+                <.button
+                  :if={entry.status != "revoked"}
+                  variant="ghost"
+                  size="sm"
+                  phx-click="show_rebind"
+                  phx-value-id={entry.id}
+                  data-test="entry-rebind"
+                >
+                  Change destination
+                </.button>
+                <.button
+                  :if={@own and Share.shareable?(entry)}
+                  variant="ghost"
+                  size="sm"
+                  phx-click="share"
+                  phx-value-id={entry.id}
+                  data-test="entry-share"
+                >
+                  Share
+                </.button>
+                <.button
+                  :if={
+                    entry.status == "active" and entry.provider_hint not in [nil, ""] and
+                      not default?(@defaults, entry.provider_hint, %{vault_entry_id: entry.id})
+                  }
+                  variant="ghost"
+                  size="sm"
+                  phx-click="set_default"
+                  phx-value-id={entry.id}
+                  phx-value-provider={entry.provider_hint}
+                  data-test="entry-make-default"
+                >
+                  Make default
+                </.button>
+                <.button
+                  :if={entry.status != "revoked"}
+                  variant="ghost"
+                  size="sm"
+                  phx-click="ask_revoke"
+                  phx-value-id={entry.id}
+                >
+                  Revoke
+                </.button>
+                <.button variant="danger" size="sm" phx-click="ask_delete" phx-value-id={entry.id}>
+                  Delete
+                </.button>
+              </div>
+
+              <.grant_answer
+                :if={@grant_at == entry.id}
+                at={entry.id}
+                pending_grant={@pending_grant}
+                client_needed={@client_needed}
+                redirect_uri={@redirect_uri}
+              />
+
               <form
                 :if={renaming?(@renaming, entry)}
                 id={"vault-rename-form-" <> entry.id}
                 phx-update="ignore"
                 phx-submit="rename"
-                class="flex items-center gap-2"
+                class="flex flex-wrap items-center gap-2"
                 data-test="rename-form"
               >
                 <input type="hidden" name="entry_id" value={entry.id} />
-                <.input name="name" required value={entry.name} />
-                <.button type="submit">Save</.button>
+                <.input name="name" required value={entry.name} aria-label="Name" />
+                <.button type="submit" size="sm">Save</.button>
                 <.button
                   type="button"
                   variant="ghost"
+                  size="sm"
                   phx-click="show_rename"
                   phx-value-id={entry.id}
                 >
@@ -1580,7 +1901,7 @@ defmodule PrismWeb.VaultLive do
               </form>
               <div
                 :if={renaming?(@renaming, entry) and @renaming.readers not in [[], :unread]}
-                class="text-xs text-amber-400/90"
+                class="text-note text-status-warning"
                 data-test="rename-readers"
               >
                 {rename_readers(@renaming.readers)}
@@ -1588,204 +1909,123 @@ defmodule PrismWeb.VaultLive do
               <div
                 :if={renaming?(@renaming, entry) and @renaming.readers == :unread}
                 role="alert"
-                class="text-xs text-amber-400/90"
+                class="text-note text-status-warning"
                 data-test="rename-readers-unread"
               >
                 {readers_unread()}
               </div>
+
               <form
                 :if={@rotating == entry.id and entry.status != "revoked"}
                 id={rotate_form(entry.id)}
                 phx-update="ignore"
                 phx-submit="rotate"
-                class="space-y-2 whitespace-normal pt-1"
+                class="max-w-xl space-y-2"
               >
                 <input type="hidden" name="entry_id" value={entry.id} />
                 <input type="hidden" name="payload_rev" value={entry.payload_rev} />
-                <label class="block text-xs text-gray-500 mb-1">
-                  New material for {entry.name} — every field, one FIELD=value per line
+                <label
+                  for={rotate_form(entry.id) <> "-fields"}
+                  class="block text-label font-medium text-text-secondary"
+                >
+                  The new value of {entry.name}: every field, one FIELD=value per line
                   ({Enum.join(entry.field_names || [], ", ")})
                 </label>
                 <.textarea
+                  id={rotate_form(entry.id) <> "-fields"}
                   name="fields"
                   rows="3"
                   required
                   phx-mounted={JS.focus()}
-                  class="min-w-64 font-mono"
+                  class="font-mono"
                 />
-                <p class="text-xs text-gray-500">
-                  Rotation replaces material only — what uses this entry goes on using it.
+                <p class="text-note text-text-muted">
+                  Only the value changes: what uses this key goes on using it.
                 </p>
-                <.button type="submit">Rotate material</.button>
+                <div class="flex flex-wrap items-center gap-2">
+                  <.button type="submit" size="sm" phx-disable-with="Replacing…">Replace key</.button>
+                  <.button
+                    type="button"
+                    variant="ghost"
+                    size="sm"
+                    phx-click="show_rotate"
+                    phx-value-id={entry.id}
+                  >
+                    Cancel
+                  </.button>
+                </div>
               </form>
-              <div class="text-xs text-gray-500 font-mono break-all">{entry.id}</div>
-              <div
-                :for={use <- entry.used_by || []}
-                class="text-xs text-gray-400"
-                data-test="entry-use"
-              >
-                Used by {use_words(use, @caller_names)}
-              </div>
-              <div :if={entry.used_by == []} class="text-xs text-gray-500" data-test="entry-unused">
-                Nothing uses it yet.
-              </div>
-              <div
-                :if={readers_named(@used_by, entry.name) not in [[], :unread]}
-                class="text-xs text-amber-400/90"
-              >
-                {used_by_line(readers_named(@used_by, entry.name))}
-              </div>
-              <div
-                :if={readers_named(@used_by, entry.name) == :unread}
-                class="text-xs text-amber-400/90"
-                data-test="entry-readers-unread"
-              >
-                {readers_unknown()}
-              </div>
-            </div>
-          </:col>
-          <:col :let={entry} label="Kind">
-            <span class="font-mono text-xs">{entry.kind}</span>
-            <span :if={entry.provider_hint not in [nil, ""]} class="text-xs text-gray-500">
-              · {entry.provider_hint}
-            </span>
-            <div
-              :if={default?(@defaults, entry.provider_hint, %{vault_entry_id: entry.id})}
-              class="text-xs text-emerald-400"
-              data-test="entry-default"
-            >
-              default for {entry.provider_hint}
-            </div>
-            <.button
-              :if={
-                entry.status == "active" and entry.provider_hint not in [nil, ""] and
-                  not default?(@defaults, entry.provider_hint, %{vault_entry_id: entry.id})
-              }
-              variant="ghost"
-              phx-click="set_default"
-              phx-value-id={entry.id}
-              phx-value-provider={entry.provider_hint}
-              data-test="entry-make-default"
-            >
-              Make default
-            </.button>
-          </:col>
-          <:col :let={entry} label="Holds">
-            <span class="font-mono text-xs text-gray-400">
-              {Enum.join(entry.field_names || [], ", ")}
-            </span>
-            <span :if={entry.kind == "oauth"} class="text-xs text-gray-500">
-              {Enum.join(entry.oauth_scopes || [], " ")}
-            </span>
-          </:col>
-          <:col :let={entry} label="Goes to">
-            <div class="font-mono text-xs break-all" data-test="entry-destination">
-              {destination_line(entry.destination)}
-            </div>
-            <div
-              class="text-xs text-gray-500"
-              data-test="entry-disclosure"
-            >
-              {if entry.attach_only == false,
-                do: "disclosed: reagents read it",
-                else:
-                  "attach-only: never handed to a reagent; CYFR attaches it to requests " <>
-                    "bound for its destination"}
-            </div>
-          </:col>
-          <:col :let={entry} label="Status">
-            <span
-              class={["text-xs font-medium", status_class(entry.status)]}
-              data-test="entry-status"
-            >
-              {status_label(entry)}
-            </span>
-          </:col>
-          <:col :let={entry} label="Actions">
-            <.grant_answer
-              :if={@grant_at == entry.id}
-              at={entry.id}
-              pending_grant={@pending_grant}
-              client_needed={@client_needed}
-              redirect_uri={@redirect_uri}
-            />
-            <div class="flex flex-wrap gap-1">
-              <.button
-                :if={@own and Share.shareable?(entry)}
-                variant="ghost"
-                phx-click="share"
-                phx-value-id={entry.id}
-                data-test="entry-share"
-              >
-                Share
-              </.button>
-              <.button
-                :if={entry.kind != "oauth" and entry.status != "revoked"}
-                variant="ghost"
-                phx-click="show_rotate"
-                phx-value-id={entry.id}
-              >
-                Rotate
-              </.button>
-              <.button
-                :if={entry.kind == "oauth" and entry.status != "revoked"}
-                variant="ghost"
-                phx-click="reauthorize"
-                phx-value-id={entry.id}
-              >
-                Re-authorize
-              </.button>
-              <.button
-                :if={entry.status != "revoked"}
-                variant="ghost"
-                phx-click="show_rename"
-                phx-value-id={entry.id}
-                data-test="entry-rename"
-              >
-                Rename
-              </.button>
-              <.button
-                :if={entry.status != "revoked"}
-                variant="ghost"
-                phx-click="show_rebind"
-                phx-value-id={entry.id}
-                data-test="entry-rebind"
-              >
-                Change destination
-              </.button>
-              <.button
-                :if={entry.status != "revoked"}
-                variant="ghost"
-                phx-click="ask_revoke"
-                phx-value-id={entry.id}
-              >
-                Revoke
-              </.button>
-              <.button
-                variant="ghost"
-                phx-click="ask_delete"
-                phx-value-id={entry.id}
-              >
-                Delete
-              </.button>
-            </div>
-          </:col>
-        </.table>
-      </.card>
 
-      <.card :if={@own}>
-        <section data-test="shared-by-you" class="space-y-2">
-          <h3 class="text-sm font-medium text-gray-400">Shared by you</h3>
-          <p class="text-xs text-gray-500">
-            Keys and tinctures of yours that others on this CYFR may use. No one sees a key but
-            whoever runs the machine this CYFR runs on: CYFR attaches it to their requests bound
-            for its destination. Today's use counts everyone's requests; a day ends at midnight
-            UTC. An empty cap is no limit, and 0 admits no use.
-          </p>
+              <%!-- Where a key may go, and whether reagents read it --%>
+              <form
+                :if={@rebinding == entry.id and entry.status != "revoked"}
+                id={"vault-rebind-form-" <> entry.id}
+                phx-update="ignore"
+                phx-submit="rebind"
+                class="max-w-xl space-y-4"
+                data-test="rebind-form"
+              >
+                <input type="hidden" name="entry_id" value={entry.id} />
+                <p class="text-read text-text-secondary">
+                  Where {entry.name} may go. A use it no longer fits asks again after the change.
+                </p>
+                <.hosts_field id={"vault-rebind-hosts-" <> entry.id} destination={entry.destination} />
+                <.destination_more
+                  prefix="rebind"
+                  share={entry.kind in Prima.CredentialKinds.shareable()}
+                  destination={entry.destination}
+                  disclosed={entry.attach_only == false}
+                />
+                <div class="flex flex-wrap items-center gap-2">
+                  <.button type="submit" size="sm" phx-disable-with="Changing…">
+                    Change destination
+                  </.button>
+                  <.button
+                    type="button"
+                    variant="ghost"
+                    size="sm"
+                    phx-click="show_rebind"
+                    phx-value-id={entry.id}
+                  >
+                    Cancel
+                  </.button>
+                </div>
+              </form>
+
+              <.details_fold id={"vault-details-" <> entry.id}>
+                <dl
+                  class="grid gap-x-4 gap-y-1 sm:grid-cols-[auto_minmax(0,1fr)]"
+                  data-test="entry-details"
+                >
+                  <dt class="text-text-muted">Id</dt>
+                  <dd class="font-mono [overflow-wrap:anywhere]">{entry.id}</dd>
+                  <dt class="text-text-muted">Kind</dt>
+                  <dd>
+                    {entry.kind}{if entry.provider_hint not in [nil, ""],
+                      do: " · " <> entry.provider_hint}
+                  </dd>
+                  <dt class="text-text-muted">Holds</dt>
+                  <dd class="font-mono">{Enum.join(entry.field_names || [], ", ")}</dd>
+                  <dt :if={entry.kind == "oauth"} class="text-text-muted">Scopes</dt>
+                  <dd :if={entry.kind == "oauth"}>{Enum.join(entry.oauth_scopes || [], " ")}</dd>
+                </dl>
+              </.details_fold>
+            </div>
+          </li>
+        </ul>
+      </section>
+
+      <.part
+        :if={@own and (@shares != [] or @shares_error != nil or @threads == :unread)}
+        id="vault-shared-by-you"
+        title="Shared by you"
+        explain="Keys and tinctures of yours that others on this CYFR may use. No one sees a key but whoever runs the machine this CYFR runs on."
+      >
+        <div data-test="shared-by-you" class="space-y-2">
           <p
             :if={@shares_error}
             role="alert"
-            class="text-xs text-red-400"
+            class="text-note text-status-error"
             data-test="shared-by-you-unread"
           >
             Your shares could not be read: {@shares_error}
@@ -1793,22 +2033,15 @@ defmodule PrismWeb.VaultLive do
           <p
             :if={@threads == :unread}
             role="alert"
-            class="text-xs text-red-400"
+            class="text-note text-status-error"
             data-test="chats-unread"
           >
             {chats_unread()}
           </p>
-          <div
-            :if={!@loading && is_nil(@shares_error) && @shares == []}
-            class="text-xs text-gray-500"
-            data-test="shared-by-you-none"
-          >
-            You share no key or tincture.
-          </div>
-          <ul :if={@shares != []} class="divide-y divide-gray-800">
+          <ul :if={@shares != []} class="divide-y divide-border-default">
             <li
               :for={share <- @shares}
-              class="space-y-2 py-2 text-sm"
+              class="space-y-2 py-3 text-read"
               data-test="shared-by-you-row"
               data-id={share.id}
               data-status={share.status}
@@ -1818,6 +2051,7 @@ defmodule PrismWeb.VaultLive do
                 <.button
                   :if={share.status == "active"}
                   variant="ghost"
+                  size="sm"
                   phx-click="ask_share_revoke"
                   phx-value-id={share.id}
                   data-test="share-revoke"
@@ -1836,12 +2070,9 @@ defmodule PrismWeb.VaultLive do
                   <input type="hidden" name="share_id" value={share.id} />
                   <input type="hidden" name="expected_audience" value={share.audience} />
                   <input type="hidden" name="expected_thread_id" value={share.thread_id || ""} />
-                  <label class="block min-w-0 text-xs text-gray-500">
+                  <label class="block min-w-0 text-label text-text-secondary">
                     Shared with
-                    <select
-                      name="audience"
-                      class="mt-1 block max-w-full rounded-lg bg-gray-800 border border-gray-700 px-2 py-1 text-sm text-text-primary"
-                    >
+                    <select name="audience" class={["mt-1 block max-w-full", select_class()]}>
                       <option
                         :if={share.audience == "thread" and left?(share, @threads)}
                         value={
@@ -1868,18 +2099,18 @@ defmodule PrismWeb.VaultLive do
                       </option>
                     </select>
                   </label>
-                  <.button type="submit" variant="ghost" data-test="share-audience-save">
+                  <.button type="submit" variant="ghost" size="sm" data-test="share-audience-save">
                     Change
                   </.button>
                 </form>
                 <form
                   id={"share-caps-" <> share.id}
                   phx-submit="share_caps"
-                  class="flex items-end gap-2"
+                  class="flex flex-wrap items-end gap-2"
                   data-test="share-caps-form"
                 >
                   <input type="hidden" name="share_id" value={share.id} />
-                  <label class="block text-xs text-gray-500">
+                  <label class="block text-label text-text-secondary">
                     Each person, per day
                     <input
                       type="number"
@@ -1887,10 +2118,10 @@ defmodule PrismWeb.VaultLive do
                       min="0"
                       step="1"
                       value={cap_input(share.person_daily)}
-                      class="mt-1 block w-28 rounded-md border border-gray-600 bg-transparent px-2 py-1 text-sm"
+                      class={["mt-1 block w-28", select_class()]}
                     />
                   </label>
-                  <label class="block text-xs text-gray-500">
+                  <label class="block text-label text-text-secondary">
                     Everyone together, per day
                     <input
                       type="number"
@@ -1898,104 +2129,79 @@ defmodule PrismWeb.VaultLive do
                       min="0"
                       step="1"
                       value={cap_input(share.total_daily)}
-                      class="mt-1 block w-28 rounded-md border border-gray-600 bg-transparent px-2 py-1 text-sm"
+                      class={["mt-1 block w-28", select_class()]}
                     />
                   </label>
-                  <.button type="submit" variant="ghost" data-test="share-caps-save">
+                  <.button type="submit" variant="ghost" size="sm" data-test="share-caps-save">
                     Save caps
                   </.button>
                 </form>
               </div>
             </li>
           </ul>
-        </section>
-      </.card>
-
-      <.card :if={@own}>
-        <section data-test="shared-with-you" class="space-y-2">
-          <h3 class="text-sm font-medium text-gray-400">Shared with you</h3>
-          <p class="text-xs text-gray-500">
-            Keys others on this CYFR share with you, which you may use in what you run. You
-            never see a key: CYFR attaches it to your requests bound for its destination. Your use today
-            counts your own requests alone.
+          <p :if={@shares != []} class="max-w-prose-line text-note text-text-muted">
+            Today's use counts everyone's requests; a day ends at midnight UTC. An empty cap is
+            no limit, and 0 admits no use.
           </p>
+        </div>
+      </.part>
+
+      <.part
+        :if={@own and (@shared_with_you != [] or @shared_with_you_error != nil)}
+        id="vault-shared-with-you"
+        title="Shared with you"
+        explain="Keys others on this CYFR share with you, which you may use in what you run. You never see a key."
+      >
+        <div data-test="shared-with-you" class="space-y-2">
           <p
             :if={@shared_with_you_error}
             role="alert"
-            class="text-xs text-red-400"
+            class="text-note text-status-error"
             data-test="shared-with-you-unread"
           >
             What is shared with you could not be read: {@shared_with_you_error}
           </p>
-          <div
-            :if={!@loading && is_nil(@shared_with_you_error) && @shared_with_you == []}
-            class="text-xs text-gray-500"
-            data-test="shared-with-you-none"
-          >
-            No one shares a key with you.
-          </div>
-          <ul :if={@shared_with_you != []} class="divide-y divide-gray-800">
+          <ul :if={@shared_with_you != []} class="divide-y divide-border-default">
             <li
               :for={offer <- @shared_with_you}
-              class="space-y-1 py-2 text-sm"
+              class="space-y-1 py-3 text-read"
               data-test="shared-with-you-row"
               data-id={offer.id}
             >
-              <div>
-                <span class="font-medium">{shared_provider(offer)}</span>
-                <span class="text-xs text-gray-500">· {offer.kind}</span>
-              </div>
-              <div class="font-mono text-xs" data-test="shared-destination">
+              <div class="font-medium text-text-primary">{shared_provider(offer)}</div>
+              <div class="text-read text-text-secondary" data-test="shared-destination">
                 {destination_line(offer.destination)}
               </div>
-              <div class="text-xs text-gray-400" data-test="shared-by">Shared by {offer.owner}</div>
-              <div class="text-xs text-gray-500" data-test="shared-use">
+              <div class="text-note text-text-secondary" data-test="shared-by">
+                Shared by {offer.owner}
+              </div>
+              <div class="text-note text-text-muted" data-test="shared-use">
                 Your use: {used_today(offer.used_today)}
               </div>
             </li>
           </ul>
-        </section>
-      </.card>
-
-      <!-- Rebind form: where an entry may go, and whether reagents read it -->
-      <.card :if={rebound(@entries, @rebinding)}>
-        <% entry = rebound(@entries, @rebinding) %>
-        <form
-          id={"vault-rebind-form-" <> entry.id}
-          phx-update="ignore"
-          phx-submit="rebind"
-          class="space-y-4"
-          data-test="rebind-form"
-        >
-          <input type="hidden" name="entry_id" value={entry.id} />
-          <p class="text-sm">
-            Where {entry.name} may go. A use it no longer fits asks again after the change.
-          </p>
-          <.destination_inputs
-            prefix="rebind"
-            share={entry.kind in Prima.CredentialKinds.shareable()}
-            destination={entry.destination}
-            disclosed={entry.attach_only == false}
-          />
-          <.button type="submit">Change destination</.button>
-        </form>
-      </.card>
-
-      <!-- OAuth client credentials: the operator's app per provider -->
-      <.card>
-        <div class="flex items-center justify-between mb-2">
-          <h3 class="text-sm font-medium text-gray-400">OAuth client credentials</h3>
-          <.button variant="ghost" phx-click="show_add" phx-value-mode="client">
-            {if @show_add == "client", do: "Cancel", else: "Set client"}
-          </.button>
         </div>
-        <p class="text-xs text-gray-500 mb-3">
-          The OAuth app (client id and secret) an OAuth vault entry is authorized through, one
-          per provider. Stored sealed in this athanor; only the provider name is ever shown.
-        </p>
-        <p :if={@redirect_uri} class="text-xs text-gray-500 mb-3" data-test="client-redirect-uri">
+      </.part>
+
+      <%!-- A provider's own app, through which a sign-in is made --%>
+      <.part
+        :if={@clients != [] or @clients_error != nil or @show_add == "client"}
+        id="vault-clients"
+        title="Providers' apps for sign-in"
+        explain="The app at each provider (its client id and secret) that a sign-in with OAuth goes through. Only the provider's name is ever shown."
+      >
+        <:actions>
+          <.button variant="ghost" size="sm" phx-click="show_add" phx-value-mode="client">
+            {if @show_add == "client", do: "Cancel", else: "Set an app"}
+          </.button>
+        </:actions>
+        <p
+          :if={@redirect_uri}
+          class="mb-3 max-w-prose-line text-note text-text-muted"
+          data-test="client-redirect-uri"
+        >
           Register this return address with the provider's OAuth app:
-          <span class="font-mono text-gray-300">{@redirect_uri}</span>
+          <span class="font-mono text-text-secondary [overflow-wrap:anywhere]">{@redirect_uri}</span>
           <span :if={is_nil(Sanctum.browser_address(@context.instance))}>
             CYFR has no browser address, so the provider returns to this address on the machine
             that runs CYFR, and connecting finishes only in a browser on that machine.
@@ -2007,32 +2213,33 @@ defmodule PrismWeb.VaultLive do
           id={client_form()}
           phx-update="ignore"
           phx-submit="set_client"
-          class="space-y-3 mb-4"
+          class="mb-4 max-w-xl space-y-4"
         >
-          <div class="grid grid-cols-3 gap-3">
-            <div>
-              <label class="block text-xs text-gray-500 uppercase mb-1">Provider</label>
-              <.input
-                name="provider"
-                required
-                placeholder="google"
-                value={@client_provider}
-                list="vault-oauth-presets"
-              />
-            </div>
-            <div>
-              <label class="block text-xs text-gray-500 uppercase mb-1">Client id</label>
-              <.input name="client_id" required placeholder="…apps.googleusercontent.com" />
-            </div>
-            <div>
-              <label class="block text-xs text-gray-500 uppercase mb-1">Client secret</label>
-              <.input id="vault-client-secret" name="client_secret" type="password" required />
-            </div>
-          </div>
+          <.form_field label="Provider" for="vault-client-provider">
+            <.input
+              id="vault-client-provider"
+              name="provider"
+              required
+              placeholder="google"
+              value={@client_provider}
+              list="vault-oauth-presets"
+            />
+          </.form_field>
+          <.form_field label="Client id" for="vault-client-id">
+            <.input
+              id="vault-client-id"
+              name="client_id"
+              required
+              placeholder="…apps.googleusercontent.com"
+            />
+          </.form_field>
+          <.form_field label="Client secret" for="vault-client-secret">
+            <.input id="vault-client-secret" name="client_secret" type="password" required />
+          </.form_field>
           <%!-- The secret is required until the public choice, which takes the
                requirement off and puts it back when unticked: the form's own
                markup decides, the owner refuses an empty one all the same. --%>
-          <label class="flex items-center gap-2 text-xs text-gray-400">
+          <label class="flex items-center gap-2 text-note text-text-secondary">
             <input
               type="checkbox"
               name="public_client"
@@ -2041,28 +2248,28 @@ defmodule PrismWeb.VaultLive do
               phx-click={JS.toggle_attribute({"required", "required"}, to: "#vault-client-secret")}
             /> A public client: it has no secret, and any stored secret is removed
           </label>
-          <.button type="submit">Store client credentials</.button>
+          <.button type="submit" phx-disable-with="Storing…">Store the app</.button>
         </form>
 
-        <p :if={@clients_error} role="alert" class="text-xs text-red-400" data-test="clients-unread">
+        <p
+          :if={@clients_error}
+          role="alert"
+          class="text-note text-status-error"
+          data-test="clients-unread"
+        >
           The sign-in apps could not be read: {@clients_error}
         </p>
-        <div :if={is_nil(@clients_error) && @clients == []} class="text-xs text-gray-500">
-          No client credentials stored.
-        </div>
-        <ul :if={@clients != []} class="divide-y divide-gray-800">
-          <li
-            :for={c <- @clients}
-            class="flex items-center justify-between py-2 text-sm"
-          >
+        <ul :if={@clients != []} class="divide-y divide-border-default">
+          <li :for={c <- @clients} class="flex items-center justify-between py-2 text-read">
             <span>
-              <span class="font-medium text-gray-200">{c[:provider]}</span>
-              <span class="ml-2 text-xs text-gray-500" data-test="client-set-by">
+              <span class="font-medium text-text-primary">{c[:provider]}</span>
+              <span class="ml-2 text-note text-text-muted" data-test="client-set-by">
                 set by {set_by(@context, c[:created_by])}
               </span>
             </span>
             <.button
               variant="ghost"
+              size="sm"
               phx-click="ask_delete_client"
               phx-value-provider={c[:provider]}
               phx-value-id={c[:id]}
@@ -2071,12 +2278,32 @@ defmodule PrismWeb.VaultLive do
             </.button>
           </li>
         </ul>
-      </.card>
+      </.part>
 
       <.live_component module={SystemLayer} id={SystemLayer.layer_id()} context={@context} />
     </div>
     """
   end
+
+  defp select_class,
+    do:
+      "rounded-lg border border-border-default bg-surface-base px-3 py-2 text-read text-text-primary"
+
+  # A row is open while Manage was pressed on it or one of its acts is
+  # under way, so an act asked for stands where it was asked.
+  defp managing?(assigns, %{id: id} = entry) do
+    assigns.managing == id or assigns.rotating == id or assigns.rebinding == id or
+      assigns.grant_at == id or renaming?(assigns.renaming, entry)
+  end
+
+  # What becomes of the key's value, in a person's words.
+  defp disclosure_words(%{attach_only: false}), do: "Reagents can read it."
+  defp disclosure_words(_attached), do: "CYFR sends it there itself; no reagent reads it."
+
+  # The field a new key's value is stored under when none is typed: the
+  # first one the need that opened the form reads, or the vault's own.
+  defp key_field(%{fields: [field | _]}), do: field
+  defp key_field(_no_need), do: PrismWeb.VaultKey.default_field()
 
   # A grant's answer, where it was asked: the provider's consent to open,
   # or a refusal for want of an OAuth client with the way to set one.
@@ -2088,8 +2315,8 @@ defmodule PrismWeb.VaultLive do
   defp grant_answer(assigns) do
     ~H"""
     <div :if={@pending_grant} class="mt-3 space-y-2" data-test="oauth-pending" data-at={@at}>
-      <p class="text-sm">
-        Continue in your browser to finish authorizing. This page updates when the
+      <p class="text-read text-text-secondary">
+        Continue in your browser to finish signing in. This page updates when the
         provider redirects back.
       </p>
       <div class="flex items-center gap-3">
@@ -2097,7 +2324,7 @@ defmodule PrismWeb.VaultLive do
           href={@pending_grant}
           target="_blank"
           rel="noopener noreferrer"
-          class="inline-flex items-center rounded-md bg-indigo-600 px-3 py-2 text-sm font-semibold text-white hover:bg-indigo-500"
+          class="inline-flex items-center rounded-lg bg-accent-primary px-4 py-2 text-read font-medium text-on-accent hover:bg-accent-hover"
         >
           Open provider consent
         </a>
@@ -2107,7 +2334,7 @@ defmodule PrismWeb.VaultLive do
     <div
       :if={@client_needed}
       role="alert"
-      class="mt-3 space-y-2 text-sm"
+      class="mt-3 space-y-2 text-read text-text-secondary"
       data-test="oauth-client-needed"
       data-at={@at}
     >
@@ -2115,7 +2342,11 @@ defmodule PrismWeb.VaultLive do
         No OAuth client is set for {@client_needed.provider}. Create one in {@client_needed.provider}'s developer console, register this return address with it,
         then set its client id and secret here.
       </p>
-      <p :if={@redirect_uri} class="font-mono text-xs break-all" data-test="oauth-redirect-uri">
+      <p
+        :if={@redirect_uri}
+        class="font-mono text-note [overflow-wrap:anywhere]"
+        data-test="oauth-redirect-uri"
+      >
         {@redirect_uri}
       </p>
       <.button
@@ -2132,19 +2363,47 @@ defmodule PrismWeb.VaultLive do
     """
   end
 
-  # The destination and disclosure an entry names, asked of the person: a
-  # new entry's prefilled with nothing and disclosure off until it is
-  # turned on; a rebind's with what the entry holds. Methods and paths are
-  # what sharing needs (`shareable?/1`), so a kind that can be shared asks
-  # them as that.
+  # Where a key may be sent: its hosts, the one thing of a destination
+  # every form asks in plain sight. A need's hosts are hinted beside the
+  # empty field (`need_hint/2`), never filled in.
+  attr :id, :string, required: true
+  attr :destination, :map, default: %{}
+  attr :hosts, :list, default: nil
+
+  defp hosts_field(assigns) do
+    assigns =
+      assign(assigns, :to, if(is_map(assigns.destination), do: assigns.destination, else: %{}))
+
+    ~H"""
+    <.form_field
+      label="Where it may be sent"
+      for={@id}
+      hint="A host, such as api.example.com or *.example.com. CYFR sends the key nowhere else."
+    >
+      <.input
+        id={@id}
+        name="destination_hosts"
+        required
+        placeholder={hosts_placeholder(@hosts)}
+        value={Enum.join(Map.get(@to, "hosts", []), " ")}
+      />
+      <p :if={@hosts not in [nil, []]} class="text-note text-text-muted" data-test="need-hint">
+        The reagent sends the key to {Enum.join(@hosts, ", ")}: type that here.
+      </p>
+    </.form_field>
+    """
+  end
+
+  # The rest of a destination, and disclosure: a new key's prefilled with
+  # nothing and disclosure off until it is turned on; a change's with what
+  # the key holds. Methods and paths are what sharing needs
+  # (`shareable?/1`), so a kind that can be shared asks them as that.
   attr :prefix, :string, required: true
   attr :share, :boolean, default: false
   attr :destination, :map, default: %{}
   attr :disclosed, :boolean, default: false
-  # A need's hosts, hinted beside the empty hosts field (`need_hint/2`).
-  attr :hosts, :list, default: nil
 
-  defp destination_inputs(assigns) do
+  defp destination_more(assigns) do
     assigns =
       assign(assigns,
         to: if(is_map(assigns.destination), do: assigns.destination, else: %{}),
@@ -2152,57 +2411,44 @@ defmodule PrismWeb.VaultLive do
       )
 
     ~H"""
-    <fieldset class="space-y-2" data-test={"#{@prefix}-destination"}>
-      <legend class="text-xs text-gray-500 uppercase">Where its material may go</legend>
-      <div>
-        <label class="block text-xs text-gray-500 mb-1">
-          Hosts — for example api.example.com, or *.example.com
-        </label>
-        <.input
-          name="destination_hosts"
-          required
-          placeholder={hosts_placeholder(@hosts)}
-          value={Enum.join(Map.get(@to, "hosts", []), " ")}
-        />
-        <p :if={@hosts not in [nil, []]} class="mt-1 text-xs text-gray-400" data-test="need-hint">
-          The reagent sends the key to {Enum.join(@hosts, ", ")}: type that here.
-        </p>
-      </div>
-      <div class="grid grid-cols-2 gap-4">
-        <div>
-          <label class="block text-xs text-gray-500 mb-1">Scheme</label>
+    <fieldset class="space-y-4" data-test={"#{@prefix}-destination"}>
+      <div class="grid gap-4 sm:grid-cols-2">
+        <.form_field label="Scheme" for={"vault-#{@prefix}-scheme"}>
           <select
+            id={"vault-#{@prefix}-scheme"}
             name="destination_scheme"
-            class="w-full rounded-lg bg-gray-800 border border-gray-700 px-4 py-2 text-sm text-text-primary"
+            class={["w-full", select_class()]}
           >
             <option value="https">https</option>
             <option value="http" selected={Map.get(@to, "scheme") == "http"}>http</option>
           </select>
-        </div>
-        <div>
-          <label class="block text-xs text-gray-500 mb-1">Port (optional)</label>
-          <.input name="destination_port" placeholder="443" value={Map.get(@to, "port")} />
-        </div>
-      </div>
-      <div class="grid grid-cols-2 gap-4">
-        <div>
-          <label class="block text-xs text-gray-500 mb-1">Methods{@extra}</label>
+        </.form_field>
+        <.form_field label="Port (optional)" for={"vault-#{@prefix}-port"}>
           <.input
+            id={"vault-#{@prefix}-port"}
+            name="destination_port"
+            placeholder="443"
+            value={Map.get(@to, "port")}
+          />
+        </.form_field>
+        <.form_field label={"Methods" <> @extra} for={"vault-#{@prefix}-methods"}>
+          <.input
+            id={"vault-#{@prefix}-methods"}
             name="destination_methods"
             placeholder="GET POST"
             value={Enum.join(Map.get(@to, "methods", []), " ")}
           />
-        </div>
-        <div>
-          <label class="block text-xs text-gray-500 mb-1">Path prefixes{@extra}</label>
+        </.form_field>
+        <.form_field label={"Path prefixes" <> @extra} for={"vault-#{@prefix}-paths"}>
           <.input
+            id={"vault-#{@prefix}-paths"}
             name="destination_paths"
             placeholder="/v1/"
             value={Enum.join(Map.get(@to, "paths", []), " ")}
           />
-        </div>
+        </.form_field>
       </div>
-      <label class="flex items-start gap-2 text-sm">
+      <label class="flex items-start gap-2 text-read text-text-secondary">
         <input
           type="checkbox"
           name="disclose"
@@ -2210,10 +2456,10 @@ defmodule PrismWeb.VaultLive do
           checked={@disclosed}
           data-test={"#{@prefix}-disclose"}
         />
-        <span>
-          Let reagents read the value itself. Left off, the value is never handed to a
-          reagent: CYFR attaches it to requests bound for the entry's destination, and a
-          reagent asking for it is refused.
+        <span class="max-w-prose-line">
+          Let reagents read the value itself. Left off, no reagent is ever handed it: CYFR
+          sends it with requests bound for where the key goes, and a reagent asking for it is
+          refused.
         </span>
       </label>
     </fieldset>
@@ -2242,10 +2488,6 @@ defmodule PrismWeb.VaultLive do
 
   defp readers_unknown,
     do: "Which programs and connections read this entry by its name could not be read."
-
-  # The entry whose destination is being changed; one revoked meanwhile has
-  # no form left open.
-  defp rebound(entries, id), do: Enum.find(entries, &(&1.id == id and &1.status != "revoked"))
 
   defp renaming?(_renaming, %{status: "revoked"}), do: false
   defp renaming?(%{id: id}, %{id: id}), do: true

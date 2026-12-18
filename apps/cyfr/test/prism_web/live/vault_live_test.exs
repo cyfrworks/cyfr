@@ -80,8 +80,8 @@ defmodule PrismWeb.VaultLiveTest do
     fields
   end
 
-  @not_a_kind "Choose whether the entry is an API key or a bundle of fields"
-  @uses_unread "What uses these entries could not be read right now."
+  @not_a_kind "Choose whether it holds an API key or a bundle of fields"
+  @uses_unread "What uses these keys could not be read right now."
 
   describe "GET /vault (unauthenticated)" do
     test "redirects to login", %{conn: conn} do
@@ -223,22 +223,22 @@ defmodule PrismWeb.VaultLiveTest do
     html = render(view)
     assert html =~ "https://api.example.com · /v1/"
     assert html =~ "https://db.example.com:8443"
-    assert has_element?(view, ~s([data-test="entry-disclosure"]), "never handed to a reagent")
+    assert has_element?(view, ~s([data-test="entry-disclosure"]), "no reagent reads it")
 
     # An attach-only entry's row, and the form's disclosure choice, say what
     # happens to the value instead: CYFR attaches it.
     assert has_element?(
              view,
              ~s([data-test="entry-disclosure"]),
-             "CYFR attaches it to requests bound for its destination"
+             "CYFR sends it there itself"
            )
 
     render_click(view, "show_add", %{"mode" => "fields"})
 
-    assert view |> element("#vault-create-form") |> render() =~
-             "CYFR attaches it to requests bound for the entry&#39;s destination"
+    assert hd(texts(view, "#vault-create-form")) =~
+             "CYFR sends it with requests bound for where the key goes"
 
-    assert has_element?(view, ~s([data-test="entry-disclosure"]), "disclosed: reagents read it")
+    assert has_element?(view, ~s([data-test="entry-disclosure"]), "Reagents can read it.")
     Cyfr.Test.Sandbox.end_views()
   end
 
@@ -281,8 +281,8 @@ defmodule PrismWeb.VaultLiveTest do
 
     assert texts(view, ~s(#vault-create-form [data-test="need-hint"])) == [
              "r:local.hinted:2.0.4 asks for a key: to call the OpenRouter API with your key",
-             "It reads the field OPENROUTER_API_KEY.",
-             "The reagent sends the key to openrouter.ai: type that here."
+             "The reagent sends the key to openrouter.ai: type that here.",
+             "It reads the field OPENROUTER_API_KEY."
            ]
 
     # A hint is no value: every field is empty, and disclosure is off.
@@ -367,8 +367,8 @@ defmodule PrismWeb.VaultLiveTest do
 
     assert texts(view, ~s(#vault-create-form [data-test="need-hint"])) == [
              "r:local.hinted:2.0.5 asks for a key: to call it with your key",
-             "It reads the field NEW_API_KEY.",
-             "The reagent sends the key to new.example: type that here."
+             "The reagent sends the key to new.example: type that here.",
+             "It reads the field NEW_API_KEY."
            ]
 
     Cyfr.Test.Sandbox.end_views()
@@ -436,9 +436,9 @@ defmodule PrismWeb.VaultLiveTest do
 
       # Every input the form asks for, and nothing a need decides.
       assert has_element?(view, ~s(#vault-create-form input[name="name"][required]))
-      assert has_element?(view, ~s(#vault-create-form select[name="kind"][required]))
+      assert has_element?(view, ~s(#vault-create-form select[name="kind"]))
       assert kind_options(view) == [{"api_key", "API key"}, {"bundle", "Bundle of fields"}]
-      assert has_element?(view, ~s(#vault-create-form textarea[name="fields"][required]))
+      assert has_element?(view, ~s(#vault-create-form textarea[name="fields"]))
       refute has_element?(view, ~s(#vault-create-form [name="need"]))
 
       key =
@@ -463,7 +463,10 @@ defmodule PrismWeb.VaultLiveTest do
       assert Map.take(bundle, [:kind, :provider_hint, :field_names, :status]) ==
                %{kind: "bundle", provider_hint: "", field_names: ["KEY", "URL"], status: "active"}
 
-      assert render(view) =~ "Entry created."
+      # The key just added is marked where it stands; no notice says it too.
+      assert has_element?(view, ~s(#vault-entries li.made[data-id="#{bundle.id}"]))
+      refute has_element?(view, ~s(#vault-entries li.made[data-id="#{key.id}"]))
+      refute render(view) =~ "Key added."
     end
 
     test "the label is optional, and an entry made with one is its label's default",
@@ -520,7 +523,7 @@ defmodule PrismWeb.VaultLiveTest do
 
       assert entry.field_names == ["API key"]
       assert material!(ctx, entry.id) == %{"API key" => key}
-      assert has_element?(view, "td", "API key")
+      assert has_element?(view, ~s([data-test="entry-details"] dd), "API key")
     end
 
     test "a kind the form does not make is refused, and nothing is asked", %{conn: conn} do
@@ -590,7 +593,293 @@ defmodule PrismWeb.VaultLiveTest do
       assert {:ok, [entry]} = Sanctum.Vault.list(ctx)
       assert {entry.name, entry.kind, entry.provider_hint} == {typed["name"], "api_key", ""}
       assert open_records(ctx) == []
-      assert render(view) =~ "Entry created."
+      assert has_element?(view, ~s(#vault-entries li.made[data-id="#{entry.id}"]))
+    end
+  end
+
+  describe "a key in three fields" do
+    # What the vault holds of an entry that its name does not decide.
+    defp stored(ctx, entry) do
+      entry
+      |> Map.take([:kind, :provider_hint, :field_names, :destination, :attach_only, :status])
+      |> Map.put(:material, material!(ctx, entry.id))
+    end
+
+    defp named(prefix), do: "#{prefix}-#{System.unique_integer([:positive])}"
+
+    setup %{conn: conn} do
+      user = test_user()
+      conn = log_in_user(conn, user)
+      {view, _html} = mount_athanor(conn, "/vault")
+      {:ok, view: view, ctx: seated_ctx(user), conn: conn}
+    end
+
+    test "its name, the key and where it may be sent store an API key of one field, sealed, " <>
+           "sent over https to its host and read by no reagent",
+         %{view: view, ctx: ctx} do
+      render_click(view, "show_add", %{"mode" => "fields"})
+
+      # Three fields stand in plain sight; the rest is under Advanced.
+      plain = ~s(#vault-create-form > div > label, #vault-create-form > div > div > label)
+      assert texts(view, plain) |> Enum.take(3) == ["Name", "Key", "Where it may be sent"]
+      assert has_element?(view, ~s(#vault-create-form input[name="value"][type="password"]))
+      assert has_element?(view, ~s|#vault-create-advanced:not([open]) select[name="kind"]|)
+
+      for field <- ~w(provider_hint field fields destination_scheme destination_port
+                      destination_methods destination_paths disclose) do
+        assert has_element?(view, ~s(#vault-create-advanced [name="#{field}"])), field
+      end
+
+      entry =
+        create_confirmed!(view, ctx, %{
+          "name" => named("three"),
+          "value" => " sk-three ",
+          "destination_hosts" => "API.x.ai"
+        })
+
+      assert stored(ctx, entry) == %{
+               kind: "api_key",
+               provider_hint: "",
+               field_names: ["API_KEY"],
+               destination: %{"hosts" => ["api.x.ai"], "scheme" => "https"},
+               attach_only: true,
+               status: "active",
+               material: %{"API_KEY" => "sk-three"}
+             }
+    end
+
+    # What each form sent, before and now: the old form's nine fields and
+    # the new form's, as the vault holds what came of each.
+    test "what the three fields and Advanced send is what the nine fields sent",
+         %{view: view, ctx: ctx} do
+      pairs = [
+        {"a plain key", %{"kind" => "api_key", "fields" => "API_KEY=sk-1"}, %{"value" => "sk-1"}},
+        {"a key with a label",
+         %{"kind" => "api_key", "fields" => "API_KEY=sk-2", "provider_hint" => "x.example"},
+         %{"value" => "sk-2", "provider_hint" => "x.example"}},
+        {"a field of another name", %{"kind" => "api_key", "fields" => "TOKEN=sk-3"},
+         %{"value" => "sk-3", "field" => "TOKEN"}},
+        {"http, a port, methods and paths",
+         %{
+           "kind" => "api_key",
+           "fields" => "API_KEY=sk-4",
+           "destination_scheme" => "http",
+           "destination_port" => "8080",
+           "destination_methods" => "get post",
+           "destination_paths" => "/v1/"
+         },
+         %{
+           "value" => "sk-4",
+           "destination_scheme" => "http",
+           "destination_port" => "8080",
+           "destination_methods" => "get post",
+           "destination_paths" => "/v1/"
+         }},
+        {"a key reagents may read",
+         %{"kind" => "api_key", "fields" => "API_KEY=sk-5", "disclose" => "true"},
+         %{"value" => "sk-5", "disclose" => "true"}}
+      ]
+
+      for {what, before, now} <- pairs do
+        typed = fn fields ->
+          Map.merge(%{"name" => named("pair"), "destination_hosts" => "api.pair.example"}, fields)
+        end
+
+        old = create_confirmed!(view, ctx, typed.(before))
+        new = create_confirmed!(view, ctx, typed.(now))
+        assert stored(ctx, new) == stored(ctx, old), what
+      end
+
+      # Several fields, typed under Advanced, are a bundle's as before.
+      bundle =
+        create_confirmed!(view, ctx, %{
+          "name" => named("bundle"),
+          "kind" => "bundle",
+          "fields" => "URL=https://b.example\nKEY=k",
+          "destination_hosts" => "b.example"
+        })
+
+      assert %{kind: "bundle", field_names: ["KEY", "URL"]} = stored(ctx, bundle)
+      assert stored(ctx, bundle).material == %{"URL" => "https://b.example", "KEY" => "k"}
+    end
+
+    test "opened for a reagent's need, the key is stored under the field that reagent reads",
+         %{conn: conn, ctx: ctx} do
+      :ok = hinted!(ctx, "2.0.6", "NEEDED_API_KEY", "needed.example")
+      {view, _html} = mount_athanor(conn, "/vault?need=r:local.hinted:2.0.6")
+
+      assert has_element?(
+               view,
+               ~s(#vault-create-form input[name="field"][placeholder="NEEDED_API_KEY"])
+             )
+
+      entry =
+        create_confirmed!(view, ctx, %{
+          "name" => named("needed"),
+          "value" => "sk-need",
+          "destination_hosts" => "needed.example"
+        })
+
+      assert stored(ctx, entry).material == %{"NEEDED_API_KEY" => "sk-need"}
+    end
+
+    test "a form with no key, or with a key and fields both, is refused under the form and " <>
+           "nothing is asked",
+         %{view: view, ctx: ctx} do
+      render_click(view, "show_add", %{"mode" => "fields"})
+      typed = %{"name" => named("none"), "destination_hosts" => "api.example.com"}
+
+      view |> form("#vault-create-form", typed) |> render_submit()
+      assert texts(view, "#vault-create-refusal[role=alert]") == ["Paste the key"]
+
+      view
+      |> form("#vault-create-form", Map.merge(typed, %{"value" => "v", "fields" => "A=b"}))
+      |> render_submit()
+
+      assert texts(view, "#vault-create-refusal") ==
+               ["Paste the key, or type its fields under Advanced, not both"]
+
+      assert open_records(ctx) == []
+      assert {:ok, []} = Sanctum.Vault.list(ctx)
+      assert :sys.get_state(view.pid).socket.assigns.flash == %{}
+
+      # Cancel closes the form, and the refusal goes with it.
+      view
+      |> element(~s(#vault-create-form button[phx-click="show_add"]), "Cancel")
+      |> render_click()
+
+      refute has_element?(view, "#vault-create-form")
+      render_click(view, "show_add", %{"mode" => "fields"})
+      refute has_element?(view, "#vault-create-refusal")
+    end
+
+    test "the page says which way its keys go, and its one solid button adds one",
+         %{view: view} do
+      assert texts(view, "[data-explain]") == ["Keys CYFR uses to reach other services."]
+      solid = "button.bg-accent-primary"
+      assert texts(view, solid) == ["Add a key"]
+
+      render_click(view, "show_add", %{"mode" => "fields"})
+      assert texts(view, solid) == ["Add key"]
+
+      assert has_element?(
+               view,
+               ~s(#vault-create-form button[type="submit"][phx-disable-with="Adding…"])
+             )
+
+      # The page's words, with each form open, are a person's.
+      PrismWeb.Vocabulary.refute_vocabulary(render(view))
+      render_click(view, "show_add", %{"mode" => "oauth"})
+      PrismWeb.Vocabulary.refute_vocabulary(render(view))
+    end
+  end
+
+  describe "a key's row" do
+    setup %{conn: conn} do
+      user = test_user()
+      conn = log_in_user(conn, user)
+      ctx = seated_ctx(user)
+      {view, _html} = mount_athanor(conn, "/vault")
+
+      entry =
+        create_confirmed!(view, ctx, %{
+          "name" => "row key",
+          "value" => "sk-row",
+          "provider_hint" => "row.example",
+          "destination_hosts" => "api.row.example"
+        })
+
+      {:ok, view: view, ctx: ctx, entry: entry}
+    end
+
+    test "shows its name, where it goes and what uses it; its identifier, kind and field " <>
+           "are under Details",
+         %{view: view, entry: entry} do
+      row = ~s(#vault-entries li[data-id="#{entry.id}"])
+      [shown] = texts(view, row <> " > div:first-child")
+      assert shown =~ "row key"
+      assert shown =~ "https://api.row.example"
+      assert shown =~ "no reagent reads it"
+      assert shown =~ "Nothing uses it yet."
+      refute shown =~ "vlt_"
+      refute shown =~ "api_key"
+      refute shown =~ "API_KEY"
+      # An active key says nothing of its status.
+      refute has_element?(view, row <> ~s( [data-test="entry-status"]))
+
+      details = row <> ~s( details [data-test="entry-details"] dd)
+      assert texts(view, details) == [entry.id, "api_key · row.example", "API_KEY"]
+      assert has_element?(view, row <> " details:not([open])", "Details")
+    end
+
+    test "has one Manage, which opens its acts and closes them again", %{view: view, entry: entry} do
+      row = ~s(#vault-entries li[data-id="#{entry.id}"])
+      panel = "#vault-manage-" <> entry.id
+      manage = row <> ~s( [data-test="entry-manage"])
+
+      # Closed, the row's one button in sight is Manage.
+      assert has_element?(view, panel <> "[hidden]")
+      assert texts(view, row <> " > div:first-child button") == ["Manage"]
+      assert has_element?(view, manage <> ~s([aria-expanded="false"]))
+
+      view |> element(manage) |> render_click()
+      refute has_element?(view, panel <> "[hidden]")
+
+      assert has_element?(
+               view,
+               manage <> ~s([aria-expanded="true"][aria-controls="vault-manage-#{entry.id}"])
+             )
+
+      assert texts(view, panel <> " > div:first-child button") ==
+               ["Replace key", "Rename", "Change destination", "Revoke", "Delete"]
+
+      view |> element(manage) |> render_click()
+      assert has_element?(view, panel <> "[hidden]")
+    end
+
+    test "each act of Manage still does what it did", %{view: view, ctx: ctx, entry: entry} do
+      panel = "#vault-manage-" <> entry.id
+
+      view
+      |> element(~s([data-test="entry-manage"][phx-value-id="#{entry.id}"]))
+      |> render_click()
+
+      # Rename, in the row.
+      view |> element(panel <> ~s( [data-test="entry-rename"])) |> render_click()
+      view |> form("#vault-rename-form-" <> entry.id, %{"name" => "row key 2"}) |> render_submit()
+      assert {:ok, [%{name: "row key 2"}]} = Sanctum.Vault.list(ctx)
+
+      # Replace key: its form opens in the row, and an act under way keeps
+      # the row open.
+      view
+      |> element(~s([data-test="entry-manage"][phx-value-id="#{entry.id}"]))
+      |> render_click()
+
+      assert has_element?(view, panel <> "[hidden]")
+      view |> element(panel <> ~s( [data-test="entry-rotate"])) |> render_click()
+      refute has_element?(view, panel <> "[hidden]")
+      assert has_element?(view, panel <> " #vault-rotate-form-" <> entry.id)
+
+      # Change destination: its form is the row's too, holding what the key holds.
+      view |> element(panel <> ~s( [data-test="entry-rebind"])) |> render_click()
+
+      assert has_element?(
+               view,
+               panel <>
+                 ~s( form[data-test="rebind-form"] input[name="destination_hosts"][value="api.row.example"])
+             )
+
+      # Revoke and Delete ask first, in the vault's words.
+      view |> element(panel <> ~s( button[phx-click="ask_revoke"])) |> render_click()
+      assert ask_card(view).label == "Revoke entry"
+      answer_ask(view)
+      assert {:ok, [%{status: "revoked"}]} = Sanctum.Vault.list(ctx)
+      assert texts(view, ~s(li[data-id="#{entry.id}"] [data-test="entry-status"])) == ["revoked"]
+
+      view |> element(panel <> ~s( button[phx-click="ask_delete"])) |> render_click()
+      answer_ask(view)
+      assert {:ok, []} = Sanctum.Vault.list(ctx)
+      assert has_element?(view, "p", "No keys yet")
     end
   end
 
@@ -828,7 +1117,7 @@ defmodule PrismWeb.VaultLiveTest do
 
       assert texts(view, ~s([data-test="entry-status"])) == ["revoked"]
       for form <- forms, do: refute(has_element?(view, form), form)
-      assert texts(view, ~s(button[phx-value-id="#{id}"])) == ["Delete"]
+      assert texts(view, ~s(button[phx-value-id="#{id}"])) == ["Manage", "Delete"]
     end
 
     test "a row nothing binds says so", %{conn: conn} do
@@ -865,8 +1154,7 @@ defmodule PrismWeb.VaultLiveTest do
 
       assert has_element?(view, ~s([data-test="entries-unread"]), "could not be read")
       assert has_element?(view, ~s([data-test="clients-unread"]), "could not be read")
-      refute html =~ "No vault entries yet"
-      refute html =~ "No client credentials stored"
+      refute html =~ "No keys yet"
     end
 
     test "revoking an entry is asked with what the vault reads it takes, and says what it took",
@@ -959,8 +1247,10 @@ defmodule PrismWeb.VaultLiveTest do
     user = test_user()
     conn = log_in_user(conn, user)
     {view, html} = mount_athanor(conn, "/vault")
-    assert html =~ "OAuth client credentials"
-    assert html =~ "No client credentials stored"
+    # A part that holds nothing is not drawn: the way in is the sign-in's form.
+    refute html =~ ~s(id="vault-clients")
+    render_click(view, "show_add", %{"mode" => "oauth"})
+    assert has_element?(view, ~s([data-test="oauth-clients-open"][phx-value-mode="client"]))
 
     render_click(view, "show_add", %{"mode" => "client"})
 
@@ -1009,7 +1299,7 @@ defmodule PrismWeb.VaultLiveTest do
     refute flash =~ "cnf_"
     refute flash =~ @client_secret
     rendered = render(view)
-    assert rendered =~ "No client credentials stored"
+    refute has_element?(view, "#vault-clients li")
     refute rendered =~ "cnf_"
     refute rendered =~ @client_secret
 
@@ -1036,7 +1326,7 @@ defmodule PrismWeb.VaultLiveTest do
 
     rendered = render(view)
     assert rendered =~ "google"
-    refute rendered =~ "No client credentials stored"
+    assert has_element?(view, "#vault-clients li", "google")
     refute rendered =~ @client_secret
     refute rendered =~ "abc.apps.googleusercontent.com"
 
@@ -1066,7 +1356,7 @@ defmodule PrismWeb.VaultLiveTest do
 
     answer_ask(view)
     html = render(view)
-    assert html =~ "No client credentials stored"
+    refute has_element?(view, "#vault-clients")
     assert html =~ "Done. Provider: google."
 
     assert {:error, _} =
@@ -1097,6 +1387,7 @@ defmodule PrismWeb.VaultLiveTest do
        %{conn: conn} do
     conn = log_in_user(conn, test_user())
     {view, _html} = mount_athanor(conn, "/vault")
+    render_click(view, "show_add", %{"mode" => "client"})
     local = Sanctum.Vault.OAuthGrant.redirect_uri(Arca.Test.SuiteBoot.instance())
     assert local =~ ~r{\Ahttp://localhost:\d+/}
 
@@ -1108,6 +1399,7 @@ defmodule PrismWeb.VaultLiveTest do
 
     Cyfr.Test.SanctumValues.browser!({:domain, "https://cyfr.example.com"})
     {view, _html} = mount_athanor(conn, "/vault")
+    render_click(view, "show_add", %{"mode" => "client"})
     browser = Sanctum.Vault.OAuthGrant.redirect_uri(Arca.Test.SuiteBoot.instance())
     assert browser =~ ~r{\Ahttps://cyfr\.example\.com/}
 
@@ -1609,7 +1901,7 @@ defmodule PrismWeb.VaultLiveTest do
       answer_ask(view)
       html = render(view)
       Cyfr.Test.Sandbox.end_views()
-      assert html =~ "No client credentials stored"
+      refute html =~ ~s(id="vault-clients")
     end
   end
 
@@ -1741,25 +2033,8 @@ defmodule PrismWeb.VaultLiveTest do
       refute has_element?(view, share_button(disclosed))
       refute has_element?(view, share_button(open_ended))
 
-      assert has_element?(
-               view,
-               ~s([data-test="shared-by-you-none"]),
-               "You share no key or tincture."
-             )
-
-      # Keys and tinctures are both shared here, and the machine's
-      # operator is the one who can read a key (`legal_live.ex`).
-      assert has_element?(
-               view,
-               ~s([data-test="shared-by-you"] p),
-               "Keys and tinctures of yours that others on this CYFR may use."
-             )
-
-      assert has_element?(
-               view,
-               ~s([data-test="shared-by-you"] p),
-               "No one sees a key but whoever runs the machine this CYFR runs on"
-             )
+      # A person who shares nothing is shown no part about sharing.
+      refute has_element?(view, "#vault-shared-by-you")
 
       view |> element(share_button(market)) |> render_click()
       render(view)
@@ -2117,13 +2392,8 @@ defmodule PrismWeb.VaultLiveTest do
         )
 
       wait_until(fn -> not has_element?(view, with_you(share)) end, 2_000, "the row gone")
-      assert has_element?(view, ~s([data-test="shared-with-you-none"]), "No one shares a key")
-
-      assert has_element?(
-               view,
-               ~s([data-test="shared-with-you"] p),
-               "Keys others on this CYFR share with you, which you may use in what you run."
-             )
+      # With nothing shared with the person the part is not drawn.
+      refute has_element?(view, "#vault-shared-with-you")
 
       Cyfr.Test.Sandbox.end_views()
     end
@@ -2146,7 +2416,7 @@ defmodule PrismWeb.VaultLiveTest do
         end)
 
       assert has_element?(view, ~s([data-test="shared-with-you-unread"]), "could not be read")
-      refute has_element?(view, ~s([data-test="shared-with-you-none"]))
+      assert has_element?(view, "#vault-shared-with-you")
       refute has_element?(view, with_you(share))
       Cyfr.Test.Sandbox.end_views()
     end
@@ -2727,8 +2997,16 @@ defmodule PrismWeb.VaultLiveTest do
 
       render_click(view, "show_add", %{"mode" => "fields"})
 
-      assert texts(view, ~s([data-test="create-destination"] label)) |> Enum.take(5) == [
-               "Hosts — for example api.example.com, or *.example.com",
+      # Where it may be sent is asked in plain sight; the rest of a
+      # destination is under Advanced.
+      assert texts(view, ~s(#vault-create-form label[for="vault-create-hosts"])) ==
+               ["Where it may be sent"]
+
+      assert texts(
+               view,
+               ~s(#vault-create-advanced [data-test="create-destination"] label)
+             )
+             |> Enum.take(4) == [
                "Scheme",
                "Port (optional)",
                "Methods — needed to share it",
@@ -2738,7 +3016,7 @@ defmodule PrismWeb.VaultLiveTest do
       # An OAuth entry is never shared: its form keeps them optional.
       render_click(view, "show_add", %{"mode" => "oauth"})
 
-      assert texts(view, ~s([data-test="oauth-destination"] label)) |> Enum.slice(3, 2) ==
+      assert texts(view, ~s([data-test="oauth-destination"] label)) |> Enum.slice(2, 2) ==
                ["Methods (optional)", "Path prefixes (optional)"]
 
       refute has_element?(view, share_button(open_ended))
@@ -2829,15 +3107,46 @@ defmodule PrismWeb.VaultLiveTest do
       Cyfr.Test.Sandbox.end_views()
     end
 
-    test "no column stays over a row's status and actions while the table scrolls sideways" do
+    test "the parts about sharing are drawn only when they hold something" do
+      %{terry: terry, alice: alice, traders: traders} = traders!()
+      market = key!(terry, "market key", @market)
+      {view, _} = vault!(terry)
+      {theirs, _} = vault!(alice)
+
+      for page <- [view, theirs],
+          part <- ~w(#vault-shared-by-you #vault-shared-with-you #vault-clients) do
+        refute has_element?(page, part), part
+      end
+
+      share = share!(terry, market, %{"audience" => "thread", "thread_id" => traders.id})
+      wait_until(fn -> has_element?(view, by_you(share)) end, 2_000, "the share listed")
+      wait_until(fn -> has_element?(theirs, with_you(share)) end, 2_000, "the offer listed")
+
+      # Keys and tinctures are both shared here, and the machine's
+      # operator is the one who can read a key (`legal_live.ex`).
+      assert texts(view, "#vault-shared-by-you [data-explain]") == [
+               "Keys and tinctures of yours that others on this CYFR may use. No one sees a " <>
+                 "key but whoever runs the machine this CYFR runs on."
+             ]
+
+      assert texts(theirs, "#vault-shared-with-you [data-explain]") == [
+               "Keys others on this CYFR share with you, which you may use in what you run. " <>
+                 "You never see a key."
+             ]
+
+      refute has_element?(view, "#vault-shared-with-you")
+      refute has_element?(theirs, "#vault-shared-by-you")
+      Cyfr.Test.Sandbox.end_views()
+    end
+
+    test "a key is a row of a list, not of a table: nothing scrolls sideways and nothing sticks" do
       %{terry: terry} = traders!()
-      _market = key!(terry, "market key", @market)
+      market = key!(terry, "market key", @market)
       {view, _} = vault!(terry)
 
-      assert texts(view, "table th") ==
-               ["Name", "Kind", "Holds", "Goes to", "Status", "Actions"]
-
-      assert texts(view, "table .sticky") == []
+      assert texts(view, "table th") == []
+      assert has_element?(view, ~s(ul#vault-entries > li[data-id="#{market.id}"]))
+      assert texts(view, "#vault-entries .sticky") == []
       Cyfr.Test.Sandbox.end_views()
     end
 
@@ -2848,7 +3157,7 @@ defmodule PrismWeb.VaultLiveTest do
       {view, _} = vault!(terry)
 
       render_click(view, "show_rotate", %{"id" => market.id})
-      row = ~s(table td [data-test="entry-name"][data-id="#{market.id}"])
+      row = ~s(#vault-entries [data-test="entry-name"][data-id="#{market.id}"])
       rotate = "#vault-rotate-form-" <> market.id
       assert has_element?(view, row <> " " <> rotate)
       # Focus lands on the form's own field: a focus with no target is the
@@ -2935,7 +3244,10 @@ defmodule PrismWeb.VaultLiveTest do
       assert names_of(terry) == ["other key", "quotes key"]
       refute has_element?(view, form)
 
-      assert texts(view, ~s([data-test="entry-name"][data-id="#{market.id}"] span.font-medium)) ==
+      assert texts(
+               view,
+               ~s([data-test="entry-name"][data-id="#{market.id}"] [data-test="entry-title"])
+             ) ==
                ["quotes key"]
 
       assert render(view) =~ "Renamed."

@@ -583,20 +583,21 @@ async function typedAway(page) {
 }
 
 // Each entry's id by its name, as the Vault page lists them: a row of its
-// entries' table shows the name and, beneath it, the id.
+// keys shows the name and carries the id.
 async function vaultIds(page) {
   await open(page, pagePath("/vault"));
-  await page.waitForSelector("table tbody tr div.font-mono", { timeout: 30_000 });
-  const listed = await page.$$eval("table tbody tr", (trs) => trs.map((tr) => [
-    (tr.querySelector("td span.font-medium") || { textContent: "" }).textContent.trim(),
-    (tr.querySelector("td div.font-mono") || { textContent: "" }).textContent.trim(),
+  await page.waitForSelector('#vault-entries [data-test="entry-name"]', { timeout: 30_000 });
+  const listed = await page.$$eval('#vault-entries [data-test="entry-name"]', (rows) => rows.map((row) => [
+    (row.querySelector('[data-test="entry-title"]') || { textContent: "" }).textContent.trim(),
+    row.getAttribute("data-id") || "",
   ]).filter(([name, id]) => name && /^vlt_/.test(id)));
   return Object.fromEntries(listed);
 }
 
-// An entry made on the Vault page's form: its name, the kind "API key",
-// its provider as the label (left empty where it has none), its one field
-// as FIELD=value and its host, the save confirmed with the passkey. The
+// An entry made on the Vault page's form: its name and its host, and under
+// the form's Advanced the kind "API key", its provider as the label (left
+// empty where it has none) and its one field as FIELD=value, the save
+// confirmed with the passkey. The key just added is marked in the list. The
 // labels the form suggests, the installed entries' providers, are
 // recorded beside it. Keep complete confirmation text for material
 // detection: a raw length bound can cut a known value into an
@@ -608,6 +609,7 @@ async function createOnVault(page, spec) {
   await form.waitFor({ timeout: 30_000 });
   const suggested = await page.locator("datalist#vault-create-labels option")
     .evaluateAll((options) => options.map((o) => o.value)).catch(() => []);
+  await form.locator("#vault-create-advanced > summary").click();
   await form.locator('select[name="kind"]').selectOption({ label: "API key" });
   await form.locator('input[name="provider_hint"]').fill(spec.provider);
   await form.locator('input[name="name"]').fill(spec.name);
@@ -620,7 +622,8 @@ async function createOnVault(page, spec) {
   const confirmation = await page.waitForSelector(panel, { timeout: 30_000 })
     .then((el) => el.innerText()).catch(() => "");
   const proven = await proveHere(page, panel);
-  const created = await told(page, "Entry created.");
+  const created = await page.locator("#vault-entries li.made").first().waitFor({ timeout: 30_000 })
+    .then(() => true).catch(() => false);
   const cleared = await typedAway(page);
   return {
     suggested, label: spec.provider, sent, created, cleared, proven, confirmation: confirmation.replace(/\s+/g, " "),
@@ -1134,6 +1137,7 @@ async function main() {
     // revocation
     // -----------------------------------------------------------------------
     await open(page, pagePath("/vault"));
+    await page.locator(`[data-test="entry-manage"][phx-value-id="${ids[WORK.name]}"]`).click({ timeout: 30_000 });
     await page.locator(`button[phx-click="ask_revoke"][phx-value-id="${ids[WORK.name]}"]`).click({ timeout: 30_000 });
     await answerAsk(page);
     // The one reagent whose standing answer names it asks its line again.
