@@ -240,6 +240,11 @@
   pointer-events: auto;
   touch-action: none;
 }
+/* A touch browser gives a finger's press to the nearest thing that answers
+ * a press, and the hand's bar stands right under the edge: a style of its
+ * own while pressed makes the edge such a thing, so a swipe begun on it is
+ * the edge's and not a button's below. */
+.canvas-dock-edge:active { outline-color: transparent; }
 
 /* A count of what is new: on a thread's icon, on a door, in a list's row. */
 .aqua-count {
