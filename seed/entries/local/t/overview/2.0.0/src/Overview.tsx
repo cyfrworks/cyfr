@@ -158,15 +158,15 @@ function Waiting({ card, said, say }: { card: CardView; said: string | null; say
   const [draft, setShown] = useState<Draft>(() => draftOf(card));
   const [sending, setSending] = useState(false);
   const setDraft = (next: Draft) => setShown(keepDraft(card, next));
-  const sent = (answer: Promise<string | null>) => {
+  const sent = (answer: () => Promise<string | null>) => {
     if (sending) return;
     setSending(true);
-    answer.then((text) => {
+    answer().then((text) => {
       setSending(false);
       say(text);
     });
   };
-  const send = () => sent(answerCard(cyfr, card, draft));
+  const send = () => sent(() => answerCard(cyfr, card, draft));
   const one = card.asks === "one";
   const meta = [card.within && `in ${card.within}`, card.made && `asked ${card.made}`, card.age && `waiting ${card.age}`].filter(Boolean);
   return (
@@ -181,10 +181,10 @@ function Waiting({ card, said, say }: { card: CardView; said: string | null; say
           <button
             key={index}
             type="button"
-            disabled={sending}
+            aria-disabled={sending}
             aria-pressed={one ? undefined : draft.picked.includes(index)}
-            className={draft.picked.includes(index) ? "btn choice picked" : "btn choice"}
-            onClick={() => (one ? sent(chooseCard(cyfr, card, draft, index)) : setDraft(pick(draft, card, index)))}
+            className={one ? "btn primary" : draft.picked.includes(index) ? "btn choice picked" : "btn choice"}
+            onClick={() => (one ? sent(() => chooseCard(cyfr, card, draft, index)) : setDraft(pick(draft, card, index)))}
           >
             {label}
           </button>
@@ -193,14 +193,14 @@ function Waiting({ card, said, say }: { card: CardView; said: string | null; say
           aria-label="Your answer in words"
           placeholder={card.choices.length === 0 ? "Your answer" : one ? "Or say it in words" : "Words to add, if you like"}
           value={draft.words}
-          disabled={sending}
+          readOnly={sending}
           onChange={(event) => setDraft({ ...draft, words: boundWords(event.target.value) })}
           onKeyDown={(event) => {
             if (event.key === "Enter") send();
           }}
         />
         {(!one || card.choices.length === 0 || draft.words.trim() !== "" || sending) && (
-          <button type="button" className="btn primary" disabled={sending} onClick={send}>
+          <button type="button" className="btn primary" aria-disabled={sending} onClick={send}>
             {sending ? "Sending…" : "Send"}
           </button>
         )}

@@ -545,13 +545,16 @@ describe("the family's rules", () => {
     ])
     // The page: one press sends on a card that asks one, a press picks on any
     // other; one answer is on its way at a time, said on the form.
-    assert.match(page(), /onClick=\{\(\) => \(one \? send\(chooseCard\(cyfr, card, draft, index\)\) : setDraft\(pick\(draft, card, index\)\)\)\}/)
+    assert.match(page(), /onClick=\{\(\) => \(one \? send\(\(\) => chooseCard\(cyfr, card, draft, index\)\) : setDraft\(pick\(draft, card, index\)\)\)\}/)
     assert.match(page(), /const one = card\.asks === "one";/)
     assert.match(page(), /if \(answering\) return;/)
     assert.match(page(), /\{answering \? "Sending…" : "Send"\}/)
     // Send stands only where it is needed: once words are typed on a card
     // that asks one of its choices, always on any other.
-    assert.match(page(), /\{\(!one \|\| card\.choices\.length === 0 \|\| draft\.words\.trim\(\) !== ""\) && \(\s*<div className="a">\s*<button type="button" className="btn primary" disabled=\{answering\} onClick=\{answer\}>/)
+    assert.match(page(), /\{\(!one \|\| card\.choices\.length === 0 \|\| draft\.words\.trim\(\) !== ""\) && \(\s*<div className="a">\s*<button type="button" className="btn primary" aria-disabled=\{answering\} onClick=\{answer\}>/)
+    // A control that sends stays enabled while an answer is on its way, so
+    // the focus stays in the card and Escape still closes it.
+    assert.doesNotMatch(page(), /\sdisabled=/)
   })
 
   test("the heading's count of what waits opens the waiting question's card, the next press the next one's", () => {

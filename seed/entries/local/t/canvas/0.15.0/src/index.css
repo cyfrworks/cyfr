@@ -315,7 +315,7 @@ button.chip:focus-visible,
   outline-offset: 2px;
 }
 
-button.chip:disabled {
+button.chip[aria-disabled="true"] {
   opacity: 0.55;
   cursor: default;
 }
@@ -331,7 +331,8 @@ button.chip.main:hover {
   background: var(--accent-2);
 }
 
-/* A choice of a question: a press answers with it, or picks it. */
+/* A choice of a question that asks many: a press picks it or lets it go.
+   One of a question that asks one answers at a press, so it is filled. */
 button.chip.choice {
   font-weight: 500;
   background: color-mix(in srgb, var(--accent) 22%, transparent);

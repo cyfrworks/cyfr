@@ -494,7 +494,8 @@ describe("a question", () => {
     const form = component("AnswerForm")
     assert.match(form, /const send = \(answer: \(\) => Promise<string \| null>\) => \{\s*if \(sending\) return;\s*setSending\(true\);/)
     assert.match(form, /if \(said !== null\) setSending\(false\);/)
-    assert.match(form, /disabled=\{sending\}/)
+    assert.match(form, /aria-disabled=\{sending\}/)
+    assert.doesNotMatch(form, /\sdisabled=/)
     assert.match(form, /\{sending \? \(\s*<span className="muted">Sending…<\/span>/)
   })
 

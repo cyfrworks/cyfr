@@ -537,9 +537,12 @@ function AnswerForm({ card, say }: { card: CardView; say: (said: string | null) 
   const [draft, setShown] = useState<Draft>(() => draftOf(card));
   const [sending, setSending] = useState(false);
   const setDraft = (next: Draft) => setShown(keepDraft(card, next));
-  const send = (answer: Promise<string | null>) => {
+  // A press while an answer is on its way sends nothing: the controls
+  // stay where they are, so the focus does, and say they are busy.
+  const send = (answer: () => Promise<string | null>) => {
+    if (sending) return;
     setSending(true);
-    answer.then(say).finally(() => setSending(false));
+    answer().then(say).finally(() => setSending(false));
   };
   const atOnce = choosesAtOnce(card);
   return (
@@ -550,10 +553,10 @@ function AnswerForm({ card, say }: { card: CardView; say: (said: string | null) 
             <button
               key={index}
               type="button"
-              disabled={sending}
+              aria-disabled={sending}
               aria-pressed={atOnce ? undefined : draft.picked.includes(index)}
-              className={draft.picked.includes(index) ? "chip choice picked" : "chip choice"}
-              onClick={() => (atOnce ? send(chooseCard(cyfr, card, draft, index)) : setDraft(pick(draft, card, index)))}
+              className={atOnce ? "chip main" : draft.picked.includes(index) ? "chip choice picked" : "chip choice"}
+              onClick={() => (atOnce ? send(() => chooseCard(cyfr, card, draft, index)) : setDraft(pick(draft, card, index)))}
             >
               {label}
             </button>
@@ -568,7 +571,7 @@ function AnswerForm({ card, say }: { card: CardView; say: (said: string | null) 
         onChange={(event) => setDraft({ ...draft, words: boundWords(event.target.value) })}
       />
       {(!atOnce || card.choices.length === 0 || draft.words.trim() !== "" || sending) && (
-        <button type="button" className="chip main" disabled={sending} onClick={() => send(answerCard(cyfr, card, draft))}>
+        <button type="button" className="chip main" aria-disabled={sending} onClick={() => send(() => answerCard(cyfr, card, draft))}>
           {sending ? "Sending…" : "Send"}
         </button>
       )}

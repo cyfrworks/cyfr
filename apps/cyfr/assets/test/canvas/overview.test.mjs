@@ -471,10 +471,14 @@ describe("the acts", () => {
     // The page sends a choice of a card that asks one at once, picks on any
     // other, and takes no second press while an answer is on its way.
     const form = page().slice(page().indexOf("function Waiting("), page().indexOf("function AskRow("))
-    assert.match(form, /onClick=\{\(\) => \(one \? sent\(chooseCard\(cyfr, card, draft, index\)\) : setDraft\(pick\(draft, card, index\)\)\)\}/)
+    assert.match(form, /onClick=\{\(\) => \(one \? sent\(\(\) => chooseCard\(cyfr, card, draft, index\)\) : setDraft\(pick\(draft, card, index\)\)\)\}/)
     assert.match(form, /if \(sending\) return;/)
     assert.match(form, /\{sending \? "Sending…" : "Send"\}/)
-    assert.equal([...form.matchAll(/disabled=\{sending\}/g)].length, 3)
+    // Its buttons say they are busy and stay enabled, and its box is read
+    // only, so the focus stays where the press was made.
+    assert.equal([...form.matchAll(/aria-disabled=\{sending\}/g)].length, 2)
+    assert.match(form, /readOnly=\{sending\}/)
+    assert.doesNotMatch(form, /\sdisabled=/)
     // On a card that asks one, Send stands only once words are written, or
     // where the card has no choice to press.
     assert.match(form, /\{\(!one \|\| card\.choices\.length === 0 \|\| draft\.words\.trim\(\) !== "" \|\| sending\) && \(\s*<button type="button" className="btn primary"/)

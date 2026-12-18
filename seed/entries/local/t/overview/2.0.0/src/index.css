@@ -304,7 +304,7 @@ main {
   background: color-mix(in srgb, var(--accent) 22%, var(--overlay));
 }
 
-.btn:disabled {
+.btn[aria-disabled="true"] {
   opacity: 0.6;
   cursor: default;
 }

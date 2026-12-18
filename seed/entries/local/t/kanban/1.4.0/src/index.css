@@ -285,7 +285,7 @@ button.chip:focus-visible {
   outline-offset: 1px;
 }
 
-button.chip:disabled {
+button.chip[aria-disabled="true"] {
   opacity: 0.5;
   cursor: default;
 }

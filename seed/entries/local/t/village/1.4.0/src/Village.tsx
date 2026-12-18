@@ -626,20 +626,21 @@ function CardBody({
   const titleInput = useRef<HTMLInputElement>(null);
 
   // One answer on its way at a time: the form says so and takes no second
-  // press. One that stands shows on the card, which stays open, the focus
-  // on it; a refused one is said here.
+  // press, its controls staying where they are so the focus does. One that
+  // stands shows on the card, which stays open, the focus on it; a refused
+  // one is said here.
   const [answering, setAnswering] = useState(false);
   const body = useRef<HTMLDivElement>(null);
-  const send = (sent: Promise<string | null>) => {
+  const send = (sent: () => Promise<string | null>) => {
     if (answering) return;
     setAnswering(true);
-    sent.then((words) => {
+    sent().then((words) => {
       setAnswering(false);
       if (words === null) body.current?.closest<HTMLElement>(".pop")?.focus();
       else say(words);
     });
   };
-  const answer = () => send(answerCard(cyfr, card, draft));
+  const answer = () => send(() => answerCard(cyfr, card, draft));
   const dismiss = () =>
     dismissCard(cyfr, card).then((words) => {
       if (words === null) dismissed();
@@ -766,10 +767,10 @@ function CardBody({
                 <button
                   key={index}
                   type="button"
-                  disabled={answering}
+                  aria-disabled={answering}
                   aria-pressed={one ? undefined : draft.picked.includes(index)}
                   className={draft.picked.includes(index) ? "btn picked" : one ? "btn primary" : "btn"}
-                  onClick={() => (one ? send(chooseCard(cyfr, card, draft, index)) : setDraft(pick(draft, card, index)))}
+                  onClick={() => (one ? send(() => chooseCard(cyfr, card, draft, index)) : setDraft(pick(draft, card, index)))}
                 >
                   {label}
                 </button>
@@ -778,9 +779,9 @@ function CardBody({
           )}
           <input
             aria-label="Your answer in words"
-            placeholder={card.choices.length > 0 ? (one ? "or say it in words" : "Words to add, if you like") : "Your answer"}
+            placeholder={card.choices.length > 0 ? (one ? "Or say it in words" : "Words to add, if you like") : "Your answer"}
             value={draft.words}
-            disabled={answering}
+            readOnly={answering}
             onChange={(event) => setDraft({ ...draft, words: boundWords(event.target.value) })}
             onKeyDown={(event) => {
               if (event.key === "Enter") answer();
@@ -788,7 +789,7 @@ function CardBody({
           />
           {(!one || card.choices.length === 0 || draft.words.trim() !== "") && (
             <div className="a">
-              <button type="button" className="btn primary" disabled={answering} onClick={answer}>
+              <button type="button" className="btn primary" aria-disabled={answering} onClick={answer}>
                 {answering ? "Sending…" : "Send"}
               </button>
             </div>

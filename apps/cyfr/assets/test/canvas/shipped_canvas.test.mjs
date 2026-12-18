@@ -1286,7 +1286,7 @@ describe("the thread's cards", () => {
     assert.equal(await dismissCard(cyfr, question), "Nothing was sent")
     assert.equal(await dismissCard(cyfr, question), "No answer came, so it is not known whether your change was saved: check the card before trying again")
 
-    assert.match(page(), /onClick=\{\(\) => send\(answerCard\(cyfr, card, draft\)\)\}>\s*\{sending \? "Sending…" : "Send"\}/)
+    assert.match(page(), /onClick=\{\(\) => send\(\(\) => answerCard\(cyfr, card, draft\)\)\}>\s*\{sending \? "Sending…" : "Send"\}/)
     // Dismiss, with Edit, is drawn on an open card alone: a finished one
     // takes no act.
     assert.match(
@@ -1540,11 +1540,14 @@ describe("the thread's cards", () => {
       [{card: one.id, act: "answer", question: one.question, picked: [2]}]
     ])
     const form = component("AnswerForm")
-    assert.match(form, /onClick=\{\(\) => \(atOnce \? send\(chooseCard\(cyfr, card, draft, index\)\) : setDraft\(pick\(draft, card, index\)\)\)\}/)
+    assert.match(form, /onClick=\{\(\) => \(atOnce \? send\(\(\) => chooseCard\(cyfr, card, draft, index\)\) : setDraft\(pick\(draft, card, index\)\)\)\}/)
     // While an answer is on its way the form says so and takes no second
     // press; on a card that asks one, Send stands only for words alone.
-    assert.match(form, /setSending\(true\);\s*answer\.then\(say\)\.finally\(\(\) => setSending\(false\)\);/)
-    assert.equal([...form.matchAll(/disabled=\{sending\}/g)].length, 2)
+    assert.match(form, /if \(sending\) return;\s*setSending\(true\);\s*answer\(\)\.then\(say\)\.finally\(\(\) => setSending\(false\)\);/)
+    // Its controls say they are busy and stay enabled, so the focus stays
+    // on the one pressed.
+    assert.equal([...form.matchAll(/aria-disabled=\{sending\}/g)].length, 2)
+    assert.doesNotMatch(form, /\sdisabled=/)
     assert.match(form, /\{\(!atOnce \|\| card\.choices\.length === 0 \|\| draft\.words\.trim\(\) !== "" \|\| sending\) && \(/)
   })
 
@@ -1808,7 +1811,7 @@ describe("nothing is pressed or written but by the page's own handlers", () => {
     assert.equal(taps.length, 11)
     // An answer's send goes through the form's `send`, which holds the
     // form while it is on its way.
-    for (const tap of taps) assert.match(page().slice(0, tap.index), /onClick=\{\(\) => (\(atOnce \? )?(send\()?$/)
+    for (const tap of taps) assert.match(page().slice(0, tap.index), /onClick=\{\(\) => (\(atOnce \? )?(send\(\(\) => )?$/)
     assert.doesNotMatch(page(), /cyfr\.(press|prefs|open|settings|grant|card|show)\(/)
 
     let outside = model()

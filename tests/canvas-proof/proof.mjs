@@ -465,15 +465,16 @@ const shippedDrawing = (frame) =>
     headings: [...document.querySelectorAll("h2")].map((h) => (h.firstChild ? h.firstChild.textContent.trim() : "")),
   })).catch(() => null);
 
-// Opens the tincture `name` over the canvas shown as a person does from
-// Search: the palette by its chord, the name typed, its result pressed.
-// The shell opens it by the launch a person's own pick makes, in place:
-// the page is not loaded again.
-async function openFromSearch(page, name) {
-  await page.keyboard.press("Control+Shift+K");
-  const palette = page.locator("#command-palette");
-  await palette.locator("input").first().fill(name);
-  await palette.locator(`button[phx-value-to*="tincture_name=${name}"]`).first().click({ timeout: 15_000 });
+// Opens the tincture `name` over the shipped canvas in `shown` by the
+// canvas's own `open`, asked after a press in its frame, as a page's
+// launcher asks it: the shipped canvas draws none, the door to the
+// tinctures being the shell's, so the proof stands in for that press. The
+// shell places the app as the thread's arrangement says.
+async function openOver(page, shown, name) {
+  const at = await centerOf(shown.frame.locator("main h1"));
+  if (!at) throw new Error("the shipped canvas's heading could not be measured");
+  await page.mouse.click(at.x, at.y);
+  await shown.frame.evaluate((ref) => { window.cyfr.open(ref); }, `t:local.${name}`);
 }
 
 // A written or broken canvas's single line of text.
@@ -1094,14 +1095,15 @@ async function stepFeedChart(page, name) {
   await showCanvas(page, "start");
 }
 
-// app_over_canvas: canvas-full opened full from Search over the shipped
-// canvas, its capsule's menu opened, left by
+// app_over_canvas: canvas-full opened full over the shipped canvas by the
+// canvas's own open (openOver), its capsule's menu opened, left by
 // Minimise, the app restored from the dock and the menu opened and shut
 // again with More saying each time whether it is open (capsuleMenu),
 // frozen with it on a switch, shown
-// again on the way back, and closed. Opened again from Search at once
-// after the close's press in the shell, the app opens (full in the hand, a
-// window on the desk); its Close is pressed and held while a
+// again on the way back, and closed. Asked again at once after the close's
+// press in the shell, the open opens the app on that first ask (full in
+// the hand, a window on the desk), one `open` forwarded; its Close is
+// pressed and held while a
 // thread arrives and the shell draws the app's frame again, and released
 // after: the press closes the app with one push of its Close's event
 // (heldClose).
@@ -1223,7 +1225,8 @@ async function heldClose(page, frameId) {
 async function stepAppOverCanvas(page, name) {
   const start = await showCanvas(page, "start");
   await until(start.frame, shippedDrawing, (d) => d.title !== "", "the shipped canvas drawn");
-  await openFromSearch(page, "canvas-full");
+  const from = (await instrument(page)).receipts.length;
+  await openOver(page, start, "canvas-full");
   const full = await lib.waitFor(async () => {
     const el = await page.$('[data-canvas-place="full"][data-canvas-shown="true"] iframe');
     if (!el) return null;
@@ -1231,6 +1234,7 @@ async function stepAppOverCanvas(page, name) {
     const drawnFull = f ? await f.evaluate(() => document.body && document.body.dataset.drawn === "yes").catch(() => false) : false;
     return drawnFull ? { id: await el.getAttribute("data-frame-id"), state: await el.getAttribute("data-frame-state") } : null;
   }, { timeoutMs: 20_000, what: "canvas-full opened full" });
+  const opened = receiptsOf(await instrument(page), from, start.id, "open").filter((r) => r.dropped === false).length;
   const startUnder = await canvasFrame(page, start.id);
   // The full tincture fills the frames' area: from the top bar's bottom
   // edge to the screen's foot, the area's whole width, its capsule
@@ -1288,17 +1292,19 @@ async function stepAppOverCanvas(page, name) {
   });
   const startBack = await showCanvas(page, "start");
 
-  // Opened again from Search at once after the close's press, the app
-  // opens. Its Close is pressed and held while a thread
+  // Asked again at once after the close's press, the canvas's open opens
+  // the app on that first ask. Its Close is pressed and held while a thread
   // arrives that the person did not open, so the shell draws the app's
   // frame again under the pointer: released after that redraw, the press
   // still closes the app.
+  const againFrom = (await instrument(page)).receipts.length;
   const before = new Set((await heldFrames(page)).map((f) => f.id));
-  await openFromSearch(page, "canvas-full");
+  await openOver(page, startBack, "canvas-full");
   const heldApp = await lib.waitFor(async () => {
     const opened = await page.$$eval('[data-canvas-shown="true"]:not([data-canvas-place="canvas"]) iframe[data-frame-id]', (els) => els.map((e) => e.dataset.frameId));
     return opened.find((id) => !before.has(id)) || null;
   }, { timeoutMs: 20_000, what: "canvas-full opened again at once after its close" });
+  const reopened = receiptsOf(await instrument(page), againFrom, startBack.id, "open").filter((r) => r.dropped === false).length;
   const held = await heldClose(page, heldApp);
   if (!held.closed) {
     const error = new Error("a Close press held across the shell's redraw did not close canvas-full");
@@ -1307,18 +1313,18 @@ async function stepAppOverCanvas(page, name) {
   }
 
   note("app_over_canvas", name,
-    full.state === "live" && startUnder && startUnder.state === "frozen" && fills && menuHeld &&
+    opened === 1 && full.state === "live" && startUnder && startUnder.state === "frozen" && fills && menuHeld &&
       fullFrozen.state === "frozen" && fullFrozen.inert && startFrozen && startFrozen.state === "frozen" &&
       fullAgain.state === "live" && startBack.id === start.id && startBack.state === "live" &&
-      held.redrawn && held.pushed === 1 && held.closed,
+      reopened === 1 && held.redrawn && held.pushed === 1 && held.closed,
     {
-      opened: { by: "Search, by the tincture's name", full_frame: full.state, canvas_under: startUnder && startUnder.state },
+      opened: { by: "the shipped canvas's open, after a press in its frame", open_verbs: opened, full_frame: full.state, canvas_under: startUnder && startUnder.state },
       full_area: { fills_from_top_bar_to_foot: fills, boxes: b },
       menu,
       on_move: { moved_by: movedBy, full_frame: { state: fullFrozen.state, inert: fullFrozen.inert, shown: fullFrozen.shown }, canvas: startFrozen && startFrozen.state },
       switched_back: { full_frame: fullAgain.state },
       closed: { canvas_shown_again: startBack.state, same_frame: startBack.id === start.id },
-      opened_again: { by: "Search at once after the close", place: held.place },
+      opened_again: { by: "the canvas's open at once after the close", open_verbs: reopened, place: held.place },
       held_close: held,
     });
 }
@@ -1339,7 +1345,7 @@ async function stepDock(page, name, viewport) {
   const start = await showCanvas(page, "dock");
   await until(start.frame, shippedDrawing, (d) => d.title !== "", "the shipped canvas drawn");
   const none = (await page.$("#canvas-dock")) === null;
-  await openFromSearch(page, "canvas-full");
+  await openOver(page, start, "canvas-full");
   const opened = '[data-canvas-shown="true"]:not([data-canvas-place="canvas"]) iframe[data-frame-id]';
   await page.waitForSelector(opened, { timeout: 20_000 });
   const chrome = '[data-canvas-shown="true"] [data-canvas-action="full"]';
@@ -3429,8 +3435,8 @@ async function stepCrashFallback(page, name, viewport) {
     });
 }
 
-// canvas-full opened full over the daily thread by a person from Search,
-// as app_over_canvas opens it, once its
+// canvas-full opened full over the daily thread by the shipped canvas's
+// open, as app_over_canvas opens it, once its
 // page is drawn: its frame id, element and Playwright frame, and its
 // request button's centre. The open places it as the daily thread's
 // arrangement says, full in the hand and on the desk full or a window as
@@ -3439,7 +3445,7 @@ async function stepCrashFallback(page, name, viewport) {
 async function openFull(page) {
   const start = await showCanvas(page, "start");
   await until(start.frame, shippedDrawing, (d) => d.title !== "", "the shipped canvas drawn");
-  await openFromSearch(page, "canvas-full");
+  await openOver(page, start, "canvas-full");
   const full = await lib.waitFor(async () => {
     for (const el of await page.$$('[data-canvas-shown="true"] iframe')) {
       const frame = await el.contentFrame();

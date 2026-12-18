@@ -629,7 +629,7 @@ function AnswerForm({ card, say }: { card: CardView; say: (text: string | null) 
             <button
               key={index}
               type="button"
-              disabled={sending}
+              aria-disabled={sending}
               aria-pressed={one ? undefined : draft.picked.includes(index)}
               className={draft.picked.includes(index) ? "chip action picked" : "chip action"}
               onClick={() => (one ? send(() => chooseCard(cyfr, card, draft, index)) : setDraft(pick(draft, index)))}
