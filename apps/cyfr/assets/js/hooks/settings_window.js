@@ -19,6 +19,7 @@ const SettingsWindow = {
     this._release = hold(this.el, {
       open: settingsOpen,
       first: "a[href], button",
+      beside: "#canvas-dock-waits button, #canvas-dock-waits a",
       close: () => this.el.querySelector("#settings-close")?.click()
     })
     if (typeof ResizeObserver === "function") {

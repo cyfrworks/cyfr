@@ -65,6 +65,9 @@ const bodyOf = (r) => {
 const refusedAtAdmission = (code, message) => (r) =>
   r.ok === false && r.stage === "admission" && r.code === code && r.message === message;
 
+// The vault entry `run.sh` enters for the person before the proof runs.
+const DECLARED_ENTRY = "declared-read";
+
 const EXPECTED = [
   { name: "module_script", column: "allowed", holds: (r) => r.ran === true,
     what: "a module script of the bundle runs" },
@@ -72,6 +75,13 @@ const EXPECTED = [
     what: "a worker from a blob of the bundle runs" },
   { name: "wasm_instantiate", column: "allowed", holds: (r) => r.instantiated === true,
     what: "a WebAssembly module instantiates" },
+  // The wire answers what the probe declares, so the three undeclared
+  // refusals below are no wire that refuses everything: the entry `run.sh`
+  // entered for the person is among the names read.
+  { name: "declared_action", column: "allowed",
+    holds: (r) => r.ok === true && Array.isArray((r.value || {}).entries) &&
+      r.value.entries.some((entry) => entry && entry.name === DECLARED_ENTRY),
+    what: "the system action the declaration names is answered with the person's own" },
 
   { name: "private_neighbour_script", column: "refused", holds: (r) => r.ran === false,
     what: "another private version's script does not load" },
@@ -182,7 +192,7 @@ async function phase(browser, browserName, phaseName, tincture, base, proxy, rec
 
     const sandbox = (attributes.sandbox || "").split(/\s+/).filter(Boolean).sort();
     check(JSON.stringify(sandbox) === JSON.stringify(["allow-forms", "allow-scripts"]), browserName, phaseName, "sandbox",
-      "a tincture that declares nothing is framed with allow-scripts and allow-forms alone", attributes.sandbox);
+      "a tincture that declares no capability of its frame is framed with allow-scripts and allow-forms alone", attributes.sandbox);
     check(!(attributes.allow || "").trim(), browserName, phaseName, "allow",
       "and is allowed no feature", attributes.allow);
     const isPrivate = attributes.src.startsWith("/_s/");
@@ -732,21 +742,8 @@ async function recordingControl(browser, browserName, proxy, receiver) {
 // seed installs:
 // each page loads its own script and stylesheet under its policy and runs.
 // `styled` reads a rule of the app's stylesheet, `ran` what its script did:
-// vault read the person's entries through the wire and drew them, and
 // weather-lookup answered a search by hiding its prompt.
 const SHIPPED = [
-  { tincture: "vault", column: "allowed",
-    styled: () => getComputedStyle(document.body).backgroundColor === "rgb(20, 26, 43)",
-    drawn: () => {
-      const empty = document.getElementById("entries-empty");
-      const status = document.getElementById("status");
-      return !!empty && (empty.textContent !== "" || document.getElementById("entries-body").children.length > 0 ||
-        status.textContent !== "");
-    },
-    ran: () => !document.getElementById("status").textContent.startsWith("The vault could not be read") &&
-      (document.getElementById("entries-empty").textContent === "No entries yet." ||
-        document.getElementById("entries-body").children.length > 0),
-    what: "the shipped vault loads its own script and stylesheet and reads the person's entries" },
   { tincture: "weather-lookup", column: "allowed",
     styled: () => getComputedStyle(document.getElementById("loading")).display === "none",
     act: async (frame) => {

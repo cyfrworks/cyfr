@@ -1350,7 +1350,7 @@ defmodule PrismWeb.SystemLayerQuestionTest do
     end
 
     # The × in the card's header puts it away as Escape does: what the
-    # reagent asks still waits, answered nowhere, and the top bar's press
+    # reagent asks still waits, answered nowhere, and the dock's press
     # draws the card again. Its footer's "Don't allow" is that answer, once.
     test "× puts the card away answering nothing; Don't allow answers once", setup do
       view = screen!(setup)
@@ -1437,7 +1437,7 @@ defmodule PrismWeb.SystemLayerQuestionTest do
 
       assert open_prompt(view) == nil
 
-      # The top bar's press draws it again, as the store holds it now.
+      # The dock's press draws it again, as the store holds it now.
       view |> with_target("#system-layer") |> render_click("bring_back", %{})
       shows!(view, id)
       assert has_element?(view, ~s([data-test="question"][data-state="left"]))
@@ -1919,7 +1919,7 @@ defmodule PrismWeb.SystemLayerQuestionTest do
       end_views()
     end
 
-    test "a card put away and brought back by the top bar still selects nothing; a new selection works",
+    test "a card put away and brought back by the dock's press still selects nothing; a new selection works",
          setup do
       gone = key_entry!(setup.ctx, "gone")
       kept = key_entry!(setup.ctx, "kept")
@@ -2204,7 +2204,7 @@ defmodule PrismWeb.SystemLayerQuestionTest do
       end_views()
     end
 
-    test "after a first read that failed, the top bar's first press draws the card put away",
+    test "after a first read that failed, the dock's first press draws the card put away",
          setup do
       _entry = key_entry!(setup.ctx, "mine")
       {old_view, _run, ref} = ask_for_key!(setup, "mine")

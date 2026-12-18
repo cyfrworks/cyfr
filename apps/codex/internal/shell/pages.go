@@ -55,7 +55,7 @@ var pages = template.Must(template.New("page").Funcs(template.FuncMap{"handles":
 <html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width">
 {{if or .Waiting .Unwatched .Unreached .Signing}}<meta http-equiv="refresh" content="{{if .Silent}}15{{else}}2{{end}};url=/">{{end}}
 {{if .Reread}}<meta http-equiv="refresh" content="{{.Reread}}">{{end}}
-<title>CYFR</title><style>{{.Style}}</style>
+<title>{{if .One}}CYFR one step{{else}}CYFR{{end}}</title><style>{{.Style}}</style>
 <main{{if .Proof}} data-proof="{{.Proof}}"{{end}}{{if .To}} data-to="{{.To}}"{{end}}>
 {{if and .Notice (not .Marked)}}<p class="notice" role="status">{{handles .Notice}}</p>{{end}}
 {{if .Unwatched}}
@@ -77,6 +77,8 @@ var pages = template.Must(template.New("page").Funcs(template.FuncMap{"handles":
 {{else if .Waiting}}
 <h1>CYFR is starting</h1>
 <p>If it does not start, run <code>cyfr up</code>. Ctrl+Alt+F2 opens a terminal.</p>
+{{else if eq .Answer "confirmed"}}
+<h1>Confirmed</h1><script>{{.Now}}</script>
 {{else if eq .Answer "answered"}}
 <h1>Done</h1><script>{{.Close}}</script>
 {{else if eq .Answer "ended"}}
@@ -128,10 +130,14 @@ var pages = template.Must(template.New("page").Funcs(template.FuncMap{"handles":
 {{else if and (eq .Page "confirm") (not .Confirm)}}
 <h1>A confirmation is open</h1>
 <p>It is shown in the window that asked for it.</p>
+{{else if and (eq .Page "confirm") .One}}
+<form id="one" method="post" action="/confirm/decide">{{template "proof"}}
+<input type="hidden" name="ref" value="{{.Confirm.Ref}}"><input type="hidden" name="one" value="1">
+<input type="hidden" name="decision" value="confirm"></form><script>{{.OneScript}}</script>
 {{else if eq .Page "confirm"}}
-<h1>Confirm on this device</h1>
-<p><b>{{.Confirm.Question}}</b></p>
-<dl>{{range .Fields}}<dt>{{index . 0}}</dt><dd>{{index . 1}}</dd>{{end}}</dl>
+<h1>{{.Confirm.Question}}</h1>
+{{with .Confirm.Words}}{{if .Sentence}}<p>{{.Sentence}}</p>{{end}}{{end}}
+<dl>{{range .Fields}}<dt>{{index . 0}}</dt><dd>{{index . 1}}</dd>{{end}}{{with .Confirm.Asked}}<dt>Asked by</dt><dd>{{.}}</dd>{{end}}</dl>
 <form class="decide" method="post" action="/confirm/decide">{{template "proof"}}
 <input type="hidden" name="ref" value="{{.Confirm.Ref}}">
 {{if not .Store}}{{template "again" .}}{{end}}

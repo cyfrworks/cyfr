@@ -35,7 +35,7 @@ defmodule Compendium.Provider do
 
   # The probe's answer is memoized per registry: it is an outbound
   # probe with 3s connect + 3s read timeouts, and system.status is called
-  # from the dev topbar on page loads. What configuration alone decides is
+  # from the System page on page loads. What configuration alone decides is
   # answered afresh.
   @registry_health_ttl_ms 30_000
 

@@ -1440,7 +1440,7 @@ defmodule PrismWeb.RegistryLiveTest do
 
       assert has_element?(view, "#report-modal [data-sheet] button[type=submit]")
 
-      # Clear of the shell's top bar and of the screen's foot.
+      # Clear of the screen's top and of its foot.
       assert has_element?(view, "#report-modal.pt-16.pb-4")
     end
 

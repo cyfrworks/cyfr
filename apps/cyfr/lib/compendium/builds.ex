@@ -101,6 +101,7 @@ defmodule Compendium.Builds do
   alias Sanctum.Context
 
   @supervisor Compendium.Builds.TaskSupervisor
+  @in_flight Compendium.Builds.InFlight
   @budget_ms 270_000
   @build_id ~r/^[A-Za-z0-9_-]{1,64}$/
 
@@ -194,6 +195,20 @@ defmodule Compendium.Builds do
       end)
     end
   end
+
+  @doc """
+  The builds of the context's athanor that run now, each
+  `%{build_id, reference}`, a staged build's reference nil when it names
+  none: every build this server runs, however it was started. A build
+  whose process ended is not among them.
+  """
+  @spec in_flight(Context.t()) :: [%{build_id: String.t(), reference: String.t() | nil}]
+  def in_flight(%Context{} = ctx) do
+    for {_pid, build} <- Registry.lookup(@in_flight, flight_key(ctx)), do: build
+  end
+
+  defp flight_key(%Context{instance: instance, athanor_id: athanor_id}),
+    do: {instance, athanor_id}
 
   @doc "A started build's row, as `build.status` answers it."
   @spec status(Context.t(), String.t()) :: {:ok, map()} | {:error, term()}
@@ -442,6 +457,12 @@ defmodule Compendium.Builds do
 
     build = Map.put(build, :meta, meta)
 
+    # Named while it runs, by the process that runs it, before its start is
+    # announced and until just before its stop is: whoever hears either
+    # reads the builds in flight as they then stand.
+    in_flight = %{build_id: build_id, reference: reference}
+    {:ok, _owner} = Registry.register(@in_flight, flight_key(ctx), in_flight)
+
     :telemetry.execute(
       [:cyfr, :locus, :build, :start],
       %{system_time: System.system_time()},
@@ -450,7 +471,13 @@ defmodule Compendium.Builds do
 
     started = System.monotonic_time()
 
-    outcome = fun.(build)
+    # A build that raises under a caller that outlives it is in flight no longer.
+    outcome =
+      try do
+        fun.(build)
+      after
+        Registry.unregister_match(@in_flight, flight_key(ctx), in_flight)
+      end
 
     duration_ms =
       System.convert_time_unit(System.monotonic_time() - started, :native, :millisecond)

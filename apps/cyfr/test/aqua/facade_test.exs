@@ -26,6 +26,7 @@ defmodule Aqua.FacadeTest do
     brain_options: 2,
     bring_in_pack: 4,
     browser_turned_off: 0,
+    card_titles: 2,
     cards_counts: 2,
     copy_scroll: 3,
     describe_note_result: 1,

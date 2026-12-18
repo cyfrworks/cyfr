@@ -313,6 +313,14 @@ defmodule Aqua do
   @spec cards_counts(Context.t(), String.t()) :: Aqua.Prompt.cards() | nil
   defdelegate cards_counts(ctx, thread_id), to: Aqua.Providers.Card, as: :counts
 
+  @doc """
+  The title of each card of `thread_id`'s own, by the `seq` its key names
+  (`Prima.Card.key/1`): what a screen names a card by where a line names
+  it by its key. nil when the cards cannot be read.
+  """
+  @spec card_titles(Context.t(), String.t()) :: %{pos_integer() => String.t()} | nil
+  defdelegate card_titles(ctx, thread_id), to: Aqua.Providers.Card, as: :titles
+
   @doc "What a person reads while their browser setting is off. See `Aqua.Providers.Browser.turned_off/0`."
   @spec browser_turned_off() :: String.t()
   defdelegate browser_turned_off(), to: Aqua.Providers.Browser, as: :turned_off

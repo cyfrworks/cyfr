@@ -166,11 +166,10 @@ defmodule Opus.Programs.Operations do
   @program_labels %{
     "command" => "Command",
     "consequences" => "What goes",
-    "environment" => "Environment",
-    "folder" => "Folder",
+    "environment" => "Settings it is given",
+    "folder" => "Keeps its files in",
     "home_max_bytes" => "Folder size limit",
     "hosts" => "Hosts it may reach",
-    "talk" => "How CYFR talks to it",
     "tool_patterns" => "Tools it may offer"
   }
 
@@ -952,7 +951,7 @@ defmodule Opus.Programs.Operations do
     with :ok <- talk_given(args, :create),
          {:ok, name, attrs} <- program_args(ctx, args),
          {:ok, cap} <- program_cap(ctx),
-         :ok <- confirm_change(ctx, name, nil, attrs) do
+         :ok <- confirm_change(ctx, name, nil, attrs, shipped?(ctx, args)) do
       case Arca.ProgramStorage.insert(actor(ctx), Map.merge(attrs, %{name: name, cap: cap})) do
         {:ok, row} ->
           {:ok, ctx |> connect(row) |> with_warnings(row)}
@@ -1370,10 +1369,37 @@ defmodule Opus.Programs.Operations do
   # its digest (`Sanctum.ToolServerDigest.definition/1`), every value of
   # its record and each literal's value with it. Enabling and disabling are
   # the one exception (`handle_enable_disable/3`).
-  defp confirm_change(ctx, name, nil, attrs) do
+  defp confirm_change(ctx, name, nil, attrs, shipped?) do
     row = Map.merge(%{id: "new", enabled: true}, attrs)
-    confirmed(ctx, definition_change("programs.create", name, row))
+
+    with {:ok, change} <- definition_change("programs.create", name, row) do
+      confirmed(ctx, {:ok, if(shipped?, do: Map.put(change, :known, true), else: change)})
+    else
+      unrecorded -> confirmed(ctx, unrecorded)
+    end
   end
+
+  # An add is a change CYFR ships when its arguments are exactly the
+  # program CYFR installs under that name (`Definition.brain_config/1`),
+  # nothing more and not a byte otherwise, asked for on Prism's own
+  # screen by the person's own press: its record's preview says so
+  # (`known`), which that press may confirm in one step. Anything else, a
+  # program whose command the person typed, Aqua's turn, a key, another
+  # device, or a frame's request the person approved (run under the page's
+  # session, through the screen, naming the frame: `PrismWeb.SystemLayer`'s
+  # `request_run`), is shown before its proof as every change is.
+  defp shipped?(%{via: :screen, frame_ref: nil, frame_thread: nil}, args) do
+    case Map.delete(args, "action") do
+      %{"name" => name, "config" => config} = asked
+      when map_size(asked) == 2 and is_binary(name) ->
+        config == Definition.brain_config(name)
+
+      _more ->
+        false
+    end
+  end
+
+  defp shipped?(_ctx, _args), do: false
 
   defp confirm_change(ctx, name, stored, nil),
     do: confirmed(ctx, definition_change("programs.delete", name, stored))
@@ -1437,18 +1463,18 @@ defmodule Opus.Programs.Operations do
     with {:ok, record} <- Sanctum.ToolServerDigest.recorded(row) do
       kept? = record["folder"] == "kept"
 
-      shown = %{
-        "command" => record["address"],
-        "environment" => environment(record["env"]),
-        "talk" => row.talk,
-        "folder" => if(kept?, do: row.id, else: "scratch"),
-        "hosts" => record["hosts"] || "every public host",
-        "home_max_bytes" =>
-          if(kept?,
-            do: bound(record["home_max_bytes"], "no bound beyond the folders' volume"),
-            else: "scratch folder"
-          )
-      }
+      shown =
+        %{
+          "command" => record["address"],
+          "folder" => folder(kept?, row.id),
+          "hosts" => record["hosts"] || "every public host",
+          "home_max_bytes" =>
+            if(kept?,
+              do: bound(record["home_max_bytes"], "no limit of its own"),
+              else: "none: its folder is not kept"
+            )
+        }
+        |> put_present("environment", environment(record["env"]))
 
       shown = with_tools(shown, row)
 
@@ -1461,7 +1487,12 @@ defmodule Opus.Programs.Operations do
          operation: operation,
          arguments:
            shown
-           |> Map.merge(%{"name" => name, "config" => stored_definition(row), "row" => row.id})
+           |> Map.merge(%{
+             "name" => name,
+             "talk" => row.talk,
+             "config" => stored_definition(row),
+             "row" => row.id
+           })
            |> put_present("home_max_bytes", exact(record["home_max_bytes"]))
            |> put_present("epoch", Map.get(row, :epoch)),
          resource: name,
@@ -1514,7 +1545,14 @@ defmodule Opus.Programs.Operations do
     |> Map.reject(fn {_key, value} -> is_nil(value) end)
   end
 
-  defp environment([]), do: "none"
+  # Where a program keeps its files, in a person's words: a kept folder of
+  # its own on this CYFR, made with the program when it is added, or none
+  # kept at all. The row the folder is bound to is an argument of its own.
+  defp folder(true, "new"), do: "a folder of its own on this CYFR, made now"
+  defp folder(true, _row_id), do: "its own folder on this CYFR"
+  defp folder(false, _row_id), do: "a scratch folder that does not outlive its sessions"
+
+  defp environment([]), do: nil
 
   defp environment(variables) do
     Enum.map(variables, fn

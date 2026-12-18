@@ -388,19 +388,16 @@ defmodule PrismWeb.ConnCase do
 
   @doc """
   Render the settled page: data-heavy views paint a frame and load in a
-  `:load` message, and the topbar child does the same — a render call is
-  served after those messages, so what this returns is the page a person
-  actually sees, and no load is still mid-query when the test exits (a
-  LiveView killed mid-query poisons the shared SQLite sandbox connection
-  for the next test).
+  `:load` message, which may queue the reads it needs behind itself. A
+  render call is served after the messages queued before it, so the second
+  of two is behind the load and what it queued: what this returns is the
+  page a person actually sees, and no load is still mid-query when the test
+  exits (a LiveView killed mid-query poisons the shared SQLite sandbox
+  connection for the next test).
   """
   def settled_render(view) do
-    html = Phoenix.LiveViewTest.render(view)
-
-    case Phoenix.LiveViewTest.find_live_child(view, "topbar") do
-      nil -> html
-      child -> Phoenix.LiveViewTest.render(child) && Phoenix.LiveViewTest.render(view)
-    end
+    Phoenix.LiveViewTest.render(view)
+    Phoenix.LiveViewTest.render(view)
   end
 
   @doc """

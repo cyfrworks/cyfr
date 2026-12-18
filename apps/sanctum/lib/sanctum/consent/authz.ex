@@ -133,7 +133,8 @@ defmodule Sanctum.Consent.Authz do
           required(:operation) => String.t(),
           required(:arguments) => map(),
           optional(:resource) => String.t(),
-          optional(:details) => %{optional(String.t()) => String.t() | [String.t()]}
+          optional(:details) => %{optional(String.t()) => String.t() | [String.t()]},
+          optional(:known) => boolean()
         }
 
   @type refusal ::
@@ -430,7 +431,7 @@ defmodule Sanctum.Consent.Authz do
   defp change(instance, %{operation: operation, arguments: arguments} = change)
        when is_binary(operation) and is_map(arguments) do
     with {:ok, _named} <- Prima.OperationName.parse(operation),
-         [] <- Map.keys(change) -- [:operation, :arguments, :resource, :details],
+         [] <- Map.keys(change) -- [:operation, :arguments, :resource, :details, :known],
          {:ok, digest} <- args_digest(instance, arguments) do
       {:ok, Map.put(change, :args_digest, digest)}
     else
@@ -486,7 +487,8 @@ defmodule Sanctum.Consent.Authz do
              athanor: athanor,
              operation: change.operation,
              resource: Map.get(change, :resource),
-             details: Map.get(change, :details)
+             details: Map.get(change, :details),
+             known: Map.get(change, :known) == true
            ) do
         {:ok, preview} -> {:ok, preview}
         {:error, _malformed} -> {:error, :invalid_request}
@@ -816,8 +818,9 @@ defmodule Sanctum.Consent.Authz do
   # in the order `opener/1` reads it: a paired client's name, a frame's
   # tincture, an API key's name or else a
   # session's sign-in provider, with the session's creation time, from its
-  # own row, or the address asked at for a context no stored credential
-  # backs. A hint
+  # own row, and the door it asked through (`via`: a page's is `screen`,
+  # which a page that hears the record confirmed reads), or the address
+  # asked at for a context no stored credential backs. A hint
   # for the person reading the record: a name that cannot be read is left
   # out, never a refusal.
   defp asker(%Context{auth_method: :device, client_id: id})
@@ -831,17 +834,20 @@ defmodule Sanctum.Consent.Authz do
        when is_binary(id) and id != "",
        do: named_asker("key", key_name(ctx, id))
 
-  defp asker(%Context{instance: instance, session_token_hash: hash})
+  defp asker(%Context{instance: instance, session_token_hash: hash, via: via})
        when is_binary(hash) and hash != "" do
-    case Arca.SessionStorage.get_session(instance, hash) do
-      {:ok, %{provider: provider, inserted_at: %DateTime{} = since}} ->
-        "session"
-        |> named_asker(provider)
-        |> Map.put("since", DateTime.to_iso8601(since))
+    asker =
+      case Arca.SessionStorage.get_session(instance, hash) do
+        {:ok, %{provider: provider, inserted_at: %DateTime{} = since}} ->
+          "session"
+          |> named_asker(provider)
+          |> Map.put("since", DateTime.to_iso8601(since))
 
-      _unread ->
-        named_asker("session", nil)
-    end
+        _unread ->
+          named_asker("session", nil)
+      end
+
+    Map.put(asker, "via", Atom.to_string(via))
   end
 
   defp asker(%Context{} = ctx), do: named_asker("unbound", asked_at(ctx))

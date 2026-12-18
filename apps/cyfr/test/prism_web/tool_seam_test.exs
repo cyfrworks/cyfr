@@ -144,9 +144,14 @@ defmodule PrismWeb.ToolSeamTest do
     # `user.put_prefs` tool and there should not be one.
     {"apps/cyfr/lib/prism_web/live/settings_live/preferences_live.ex",
      "Sanctum.Tenancy.Users.put_prefs"},
-    # That an administrator closed the top bar's word that they are one: it
-    # decides only whether the bar draws it again.
-    {"apps/cyfr/lib/prism_web/live/topbar_live.ex", "Sanctum.Tenancy.Users.put_prefs"},
+    # That an administrator closed the People page's word that they are one:
+    # it decides only whether the page draws it again.
+    {"apps/cyfr/lib/prism_web/live/settings_live/people_live.ex",
+     "Sanctum.Tenancy.Users.put_prefs"},
+    # Whether the panel keeps a place of its own beside the strip or lies
+    # over the canvas: a preference of the same kind, written to the
+    # session's own person, with nothing taken from the event.
+    {"apps/cyfr/lib/prism_web/live/aqua_panel_live.ex", "Sanctum.Tenancy.Users.put_prefs"},
     # The same kind of preference: that the pane has shown this person the
     # line about what Aqua reads in shared threads, which decides only
     # whether the line is drawn again. Written to the session's own person,
@@ -164,6 +169,14 @@ defmodule PrismWeb.ToolSeamTest do
     # keeps its key; it decides only whether the word is drawn again, and
     # no agent has a reason to write it.
     {"apps/cyfr/lib/prism_web/live/system_layer.ex", "Sanctum.Pairing.put_away_people"},
+    # The door's New mark: which of the tinctures CYFR listed for the person
+    # their own screens have not opened yet. A preference of the same kind,
+    # which carries no authority and decides only whether the word is drawn;
+    # written to the session's own person, and what is written is the ids
+    # the shell's own listing arrived with, less those opened: an id an
+    # event names is first found in that listing and can only
+    # take its own mark away. No agent has a reason to set or clear it.
+    {"apps/cyfr/lib/prism_web/live/shell_live.ex", "Sanctum.Tenancy.Users.put_prefs"},
     # Dropping the in-flight marker after a manual tincture refresh. Cache
     # invalidation, not persistence.
     {"apps/cyfr/lib/prism_web/live/shell_live.ex", "Arca.Cache.delete_match"},

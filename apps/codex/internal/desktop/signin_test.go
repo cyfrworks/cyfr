@@ -1512,7 +1512,7 @@ func TestASignInThatCouldNotBeKeptNamesNobody(t *testing.T) {
 	}
 }
 
-// Lock in Prism's top bar locks the app: its account's key is erased, not that
+// Lock on Prism's Settings locks the app: its account's key is erased, not that
 // CYFR's session alone ended.
 func TestPrismsLockLocksTheApp(t *testing.T) {
 	accounts := accounttest.New(t)

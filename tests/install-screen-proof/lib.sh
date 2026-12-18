@@ -1025,6 +1025,29 @@ screen_shows_not() {
   done
 }
 
+# screen_to_lock SECONDS: Prism's Lock, on Settings' first screen, read
+# within SECONDS. The desktop names no page and its search does: Ctrl+Shift+K,
+# Settings typed, and Enter, which opens the first result, the page named.
+screen_to_lock() {
+  guest_chord ctrl shift k || return 1
+  sleep 3
+  printf 'Settings\n' | guest_keys || return 1
+  screen_shows Lock "$1"
+}
+
+# screen_reaches_lock SECONDS: the same, asked again until Lock is read or
+# SECONDS are gone, for a Prism that is still opening: keys sent before it
+# has drawn reach nothing.
+screen_reaches_lock() {
+  local closes
+  budget "$1" || return 1
+  closes=$((SECONDS + BUDGET))
+  until screen_to_lock 10; do
+    [ "$SECONDS" -lt "$closes" ] || return 1
+    guest_chord esc || return 1
+  done
+}
+
 # screen_tap CHARACTERS: CHARACTERS tapped on the on-screen keyboard's
 # keys, read from the display, a newline its Enter; a miss is recorded as
 # screen_press's are.

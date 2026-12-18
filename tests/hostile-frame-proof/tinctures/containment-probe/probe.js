@@ -2,9 +2,9 @@
 // Copyright 2026 CYFR Works Inc.
 //
 // The frame sandbox containment proof's probe, run from inside a frame the
-// shell created. The tincture declares nothing, so everything it attempts
-// beyond its own bundle is something the frame's sandbox, its derived policy,
-// the endpoint or the shell must refuse.
+// shell created. The tincture declares one read action and nothing else,
+// so everything else it attempts beyond its own bundle is something the
+// frame's sandbox, its derived policy, the endpoint or the shell must refuse.
 //
 // The harness (../../proof.mjs) drives one attempt at a time through
 // `window.__containment.run(name, args)` and reads what the frame itself
@@ -278,6 +278,12 @@
 
     undeclared_invoke: function () {
       return sdkProbe(function (cyfr) { return cyfr.invoke("r:local.files", "api#write-text", { path: "probe", content: "probe" }); });
+    },
+
+    // The one action the probe declares: the names of the person's vault
+    // entries, which the wire answers.
+    declared_action: function () {
+      return sdkProbe(function (cyfr) { return cyfr.action("vault.status", {}); });
     },
 
     undeclared_action: function () {

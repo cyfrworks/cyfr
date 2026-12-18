@@ -59,9 +59,6 @@ defmodule PrismWeb.SettingsLiveTest do
       refute has_element?(view, "#settings-all")
       # Where both fit, the first page of the list is the one opened.
       assert has_element?(view, ~s(#settings-list[data-first="settings-icon-aqua"]))
-
-      # The top bar keeps its word for Aqua's page too.
-      assert has_element?(find_live_child(view, "topbar"), "#aqua-link")
     end
 
     test "the list stays beside each page it opens, the open one marked, with the way back for a phone",
@@ -109,6 +106,83 @@ defmodule PrismWeb.SettingsLiveTest do
         refute has_element?(view, "#settings section"), key
       end
     end
+
+    test "offers one Lock beside the search, on every page of Settings, on a device unlocked by its shell, and in no browser",
+         %{conn: conn} do
+      person = test_user()
+      {view, _html} = conn |> log_in_user(person) |> mount_athanor("/settings")
+      assert has_element?(view, "#settings-search")
+      refute has_element?(view, ~s([data-test="device-lock"]))
+
+      %{account: account, dir: dir} = Sanctum.Test.DirectoryServer.member!(person.user_id)
+      Prima.Test.Env.put_app_env(:sanctum, :directory_url, dir.url)
+
+      {:ok, _} =
+        Sanctum.Door.Store.allow(
+          Arca.Test.SuiteBoot.instance(),
+          "identifier",
+          account.identifier,
+          nil
+        )
+
+      device = Sanctum.Test.Devices.admitted!(account, hd(account.devices))
+      ctx = Cyfr.Test.ProtectedDevice.connected!(device)
+      answer = Cyfr.Test.ProtectedDevice.unlocked!(ctx, device.key)
+      shell = post(build_conn(), "/auth/device/complete", %{"ticket" => answer.ticket})
+      assert redirected_to(shell, 302)
+      {:ok, athanor} = Sanctum.Tenancy.Athanors.get(ctx.instance, ctx.athanor_id)
+      {view, _html} = mount_athanor(shell, "/settings", athanor)
+
+      # A navigation to the shell's own /lock, in the search's row on top of
+      # the list: on the list a phone shows, and beside every page.
+      lock =
+        ~s(#settings-list-head #settings-search + a[data-test="device-lock"]) <>
+          ~s([href="#{PrismWeb.DeviceUnlockController.lock_url()}"])
+
+      assert has_element?(view, lock, "Lock")
+
+      {page, _html} = mount_athanor(shell, "/settings/account", athanor)
+      assert has_element?(page, lock, "Lock")
+
+      # One Lock, wherever Settings stands.
+      for shown <- [view, page] do
+        assert shown
+               |> render()
+               |> LazyHTML.from_fragment()
+               |> LazyHTML.query(~s([data-test="device-lock"]))
+               |> Enum.count() == 1
+      end
+    end
+  end
+
+  test "People tells each administrator they administer this CYFR until they close it, and " <>
+         "nobody else",
+       %{conn: conn} do
+    notice = ~s(#administers a[href$="/settings/setup"])
+
+    for _administrator <- 1..2 do
+      ops = test_user()
+      {:ok, _} = Sanctum.TestContext.ensure_platform(ops.user_id)
+      conn = log_in_user(conn, ops)
+      {view, _html} = mount_athanor(conn, "/settings/people")
+      assert has_element?(view, "#administers", "You administer this CYFR.")
+      assert has_element?(view, notice, "Set it up for the people you let in")
+      # At the page's top, before what it lists.
+      assert has_element?(view, "#administers ~ * #invite-cyfr")
+
+      # A look at the setup page leaves it: only its × takes it away.
+      {_setup, _html} = mount_athanor(conn, "/settings/setup")
+      {view, _html} = mount_athanor(conn, "/settings/people")
+      assert has_element?(view, notice)
+      view |> element("#administers-close") |> render_click()
+      refute has_element?(view, "#administers")
+      assert has_element?(view, "#invite-cyfr")
+      {view, _html} = mount_athanor(conn, "/settings/people")
+      refute has_element?(view, "#administers")
+    end
+
+    {view, _html} = conn |> log_in_user(test_user()) |> mount_athanor("/settings/people")
+    refute has_element?(view, "#administers")
   end
 
   test "the people and the switch are shown to a platform admin and to nobody else; the " <>
@@ -749,6 +823,230 @@ defmodule PrismWeb.SettingsLiveTest do
     refute has_element?(view, row <> ~s( [data-test="person-remove"]))
     assert has_element?(view, row <> ~s( [data-test="person-block"]))
     assert has_element?(view, row <> ~s( [data-test="person-open-words"]), "block them instead")
+  end
+
+  describe "System's Running now" do
+    setup %{conn: conn} do
+      person = test_user()
+      conn = log_in_user(conn, person)
+      athanor = seated_athanor()
+      ctx = %{Sanctum.TestContext.local(:prism) | athanor_id: athanor.id}
+      {:ok, conn: conn, athanor: athanor, ctx: ctx}
+    end
+
+    defp figure(view, name),
+      do: view |> element(~s(#running-now [data-test="#{name}"])) |> render() |> words()
+
+    test "tells anyone signed in the version and how much runs, each with the way to its page",
+         %{conn: conn} do
+      {view, _html} = mount_athanor(conn, "/settings/system")
+
+      assert view |> element(~s([data-test="version"])) |> render() |> words() ==
+               Prima.Version.current()
+
+      assert has_element?(view, "#running-now h3", "Running now")
+      assert figure(view, "running") == "0"
+      assert figure(view, "in-flight") == "0"
+
+      assert has_element?(
+               view,
+               ~s(#running-now a[href$="/executions?status=running"]),
+               "Executions"
+             )
+
+      assert has_element?(view, ~s(#running-now a[href$="/activities"]), "Activities")
+    end
+
+    test "reads the requests in flight again as a request is announced",
+         %{conn: conn, ctx: ctx} do
+      {view, _html} = mount_athanor(conn, "/settings/system")
+      assert figure(view, "in-flight") == "0"
+
+      ctx = %{ctx | request_id: Prima.UUID7.request_id()}
+
+      call =
+        Prima.Decision.new(
+          call_id: Prima.UUID7.generate_id("call"),
+          request_id: ctx.request_id,
+          user_id: ctx.user_id,
+          athanor_id: ctx.athanor_id,
+          plane: :external,
+          tool: "execution",
+          action: "run",
+          inserted_at: DateTime.utc_now(),
+          admission: :admitted
+        )
+
+      :ok = Sanctum.Decisions.open(ctx, call, %{input: %{}})
+      # Nothing announced it yet.
+      assert figure(view, "in-flight") == "0"
+
+      actor = Sanctum.Context.actor(ctx)
+
+      :ok =
+        Cyfr.Bus.broadcast(actor, Cyfr.Bus.requests(actor), Cyfr.Bus.Request.new(actor, :logged))
+
+      wait_until(
+        fn -> figure(view, "in-flight") == "1" end,
+        5_000,
+        "the request to show in flight"
+      )
+
+      assert figure(view, "running") == "0"
+    end
+
+    test "reads the executions running again as an execution is announced",
+         %{conn: conn, ctx: ctx} do
+      {view, _html} = mount_athanor(conn, "/settings/system")
+      assert figure(view, "running") == "0"
+      actor = Sanctum.Context.actor(ctx)
+
+      {:ok, %{execution: run}} =
+        Arca.Execution.admit(
+          Arca.Test.SuiteBoot.instance(),
+          %{
+            id: "exec_system_#{System.unique_integer([:positive])}",
+            reference: "r:local.system-hand:0.1.0",
+            function: "api#run",
+            user_id: ctx.user_id,
+            athanor_id: ctx.athanor_id,
+            origin: :interactive
+          },
+          reservation: %{budget_id: "bgt_#{System.unique_integer([:positive])}", cap: 4},
+          grant: Cyfr.Test.AttemptFixtures.grant(ctx.athanor_id),
+          verify: &Sanctum.ExecutionStanding.verify(Arca.Test.SuiteBoot.instance(), &1)
+        )
+
+      announce = fn kind ->
+        :ok =
+          Cyfr.Bus.broadcast(
+            actor,
+            Cyfr.Bus.executions(actor),
+            Cyfr.Bus.Execution.new(actor, kind)
+          )
+      end
+
+      announce.(:started)
+      wait_until(fn -> figure(view, "running") == "1" end, 5_000, "the run to show running")
+
+      {1, _, _, []} =
+        Arca.Execution.mark_failed_if_running(
+          Arca.Test.SuiteBoot.instance(),
+          run.id,
+          %{error_message: "ended"},
+          Cyfr.Test.AttemptFixtures.standing(ctx.athanor_id)
+        )
+
+      announce.(:failed)
+      wait_until(fn -> figure(view, "running") == "0" end, 5_000, "the run's end to show")
+    end
+
+    # A call of the athanor's admitted and not yet ended: one request in
+    # flight once something announces it.
+    defp open_call!(ctx, tool, action) do
+      ctx = %{ctx | request_id: Prima.UUID7.request_id()}
+
+      call =
+        Prima.Decision.new(
+          call_id: Prima.UUID7.generate_id("call"),
+          request_id: ctx.request_id,
+          user_id: ctx.user_id,
+          athanor_id: ctx.athanor_id,
+          plane: :external,
+          tool: tool,
+          action: action,
+          inserted_at: DateTime.utc_now(),
+          admission: :admitted
+        )
+
+      :ok = Sanctum.Decisions.open(ctx, call, %{input: %{}})
+      {ctx, call}
+    end
+
+    for kind <- ["schedule", "feed"] do
+      test "counts a #{kind}'s fire in flight as it is announced, on the page already open",
+           %{conn: conn, athanor: athanor} do
+        {view, _html} = mount_athanor(conn, "/settings/system")
+        assert figure(view, "in-flight") == "0"
+
+        ctx = %{Sanctum.TestContext.local(:schedule) | athanor_id: athanor.id}
+        {_ctx, _fire} = open_call!(ctx, "schedule", "fire")
+        # Nothing announced it yet.
+        assert figure(view, "in-flight") == "0"
+
+        :telemetry.execute([:cyfr, :schedules, :fired], %{}, %{
+          instance: Arca.Test.SuiteBoot.instance(),
+          athanor_id: athanor.id,
+          schedule_id: "sch_or_feed_1",
+          kind: unquote(kind),
+          occurrence_id: "occ_1",
+          execution_id: "exec_1"
+        })
+
+        wait_until(
+          fn -> figure(view, "in-flight") == "1" end,
+          5_000,
+          "the fire's request to show in flight"
+        )
+      end
+    end
+
+    test "counts a tincture's call in flight from its start to its stop, on the page already open",
+         %{conn: conn, ctx: ctx} do
+      {view, _html} = mount_athanor(conn, "/settings/system")
+      assert figure(view, "in-flight") == "0"
+
+      {ctx, call} = open_call!(ctx, "tincture", "invoke")
+      actor = Sanctum.Context.actor(ctx)
+
+      announce = fn kind ->
+        :ok =
+          Cyfr.Bus.broadcast(
+            actor,
+            Cyfr.Bus.tinctures(actor),
+            Cyfr.Bus.Tinctures.new(actor, kind, %{request_id: ctx.request_id})
+          )
+      end
+
+      announce.(:invoke_started)
+      wait_until(fn -> figure(view, "in-flight") == "1" end, 5_000, "the call to show in flight")
+
+      :ok = Sanctum.Decisions.close(ctx, call.call_id, %{result: {:ok, %{}}, duration_ms: 1})
+      announce.(:invoke_stopped)
+      wait_until(fn -> figure(view, "in-flight") == "0" end, 5_000, "the call's end to show")
+    end
+
+    test "says a list that could not be read could not be, never that nothing runs",
+         %{conn: conn, ctx: ctx} do
+      {view, _html} = mount_athanor(conn, "/settings/system")
+      actor = Sanctum.Context.actor(ctx)
+      tables = ~w(executions call_logs)
+
+      {_result, _log} =
+        ExUnit.CaptureLog.with_log(fn ->
+          for table <- tables,
+              do: Arca.Repo.query!("ALTER TABLE #{table} RENAME TO #{table}_unavailable")
+
+          try do
+            send(view.pid, Cyfr.Bus.Execution.new(actor, :started))
+            send(view.pid, Cyfr.Bus.Request.new(actor, :logged))
+            :sys.get_state(view.pid)
+          after
+            for table <- tables,
+                do: Arca.Repo.query!("ALTER TABLE #{table}_unavailable RENAME TO #{table}")
+          end
+        end)
+
+      assert figure(view, "running") == "Could not be read"
+      assert figure(view, "in-flight") == "Could not be read"
+
+      # Read again once the lists answer.
+      send(view.pid, Cyfr.Bus.Execution.new(actor, :failed))
+      send(view.pid, Cyfr.Bus.Request.new(actor, :logged))
+      :sys.get_state(view.pid)
+      assert figure(view, "running") == "0"
+      assert figure(view, "in-flight") == "0"
+    end
   end
 
   test "the request card names the page where a failed request with no execution is read", %{

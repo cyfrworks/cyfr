@@ -111,7 +111,7 @@ defmodule PrismWeb.FlashDismissTest do
     assert shown(view) == []
   end
 
-  test "the desktop's error and a page's have their own ids and places, clear of the top bar",
+  test "the desktop's error and a page's have their own ids and places, clear of Settings' header",
        %{conn: conn} do
     {:ok, view, _html} = live_isolated(conn, BothView)
     doc = view |> render() |> LazyHTML.from_fragment()
