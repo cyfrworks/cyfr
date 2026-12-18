@@ -3,11 +3,10 @@
 
 defmodule PrismWeb.SettingsLiveTest do
   @moduledoc """
-  Settings: the window of icons, whose breadcrumb leads back to it from
-  every page, and Settings' own pages. The People, Platform, Memory and
-  Setup pages are the administrator's and refuse anyone else at their
-  addresses too; the lite/dev preference is every person's
-  own. The person's name and their account's identifier are shown, and
+  Settings: the window with the list of every page at its left, the open
+  page at its right, and Settings' own pages. The People, Platform, Memory
+  and Setup pages are the administrator's and refuse anyone else at their
+  addresses too; how Prism looks, light or dark, is every person's own. The person's name and their account's identifier are shown, and
   every key of their account is listed, a passkey by its maker and a
   device by its name, with the person's sessions here under each, each
   signed out on its own at once.
@@ -23,58 +22,76 @@ defmodule PrismWeb.SettingsLiveTest do
   @administrators ~w(people platform memory setup)
 
   defp icons(view) do
-    for item <- PrismWeb.Nav.items("dev", true),
+    for item <- PrismWeb.Nav.items(true),
         has_element?(view, "#" <> PrismWeb.Nav.dom_id("settings-icon", item.key)),
         do: item.key
   end
 
   describe "the window" do
-    test "holds each page of the person's mode as an icon, the administrators' and the developer's for neither",
+    test "lists every page at its left, the Developer ones for everybody, the administrators' for an administrator alone",
          %{conn: conn} do
       person = test_user()
       {view, _html} = conn |> log_in_user(person) |> mount_athanor("/settings")
 
       assert icons(view) ==
                ~w(aqua account devices preferences files schedules vault api_keys webhooks
-                  programs mcp_servers system tips legal)
+                  programs mcp_servers activities executions enforcements compendium builds
+                  registry reports system tips legal)
 
-      # No card of the person's own: the Account icon is theirs.
+      # The Developer pages stand in a group of their own, the last but About.
+      assert has_element?(
+               view,
+               ~s(#settings-list section[aria-label="Developer"] #settings-icon-executions)
+             )
+
+      # No card of the person's own: the Account page is theirs.
       refute has_element?(view, "#settings-person")
       refute render(view) =~ "Your account on this CYFR"
-      assert has_element?(view, ~s(#settings-search[phx-click*="command-palette"]))
+      # The search stands on top of the list.
+      assert has_element?(
+               view,
+               ~s(#settings-list-head #settings-search[phx-click*="command-palette"])
+             )
+
+      # Settings' own address is the list: there is no way back to show, and
+      # the window says so for a screen that shows one of the two.
+      assert has_element?(view, ~s(#settings-window[data-at="list"]))
       refute has_element?(view, "#settings-all")
-
-      {:ok, row} = Sanctum.Tenancy.Users.get(Arca.Test.SuiteBoot.instance(), person.user_id)
-
-      {:ok, _} =
-        Sanctum.Tenancy.Users.put_prefs(Arca.Test.SuiteBoot.instance(), row, %{"mode" => "dev"})
-
-      {view, _html} = build_conn() |> log_in_user(person) |> mount_athanor("/settings")
-      assert "executions" in icons(view)
-      assert "reports" in icons(view)
-      assert Enum.filter(icons(view), &(&1 in @administrators)) == []
+      # Where both fit, the first page of the list is the one opened.
+      assert has_element?(view, ~s(#settings-list[data-first="settings-icon-aqua"]))
     end
 
-    test "an icon opens its page in the same window, and the breadcrumb leads back to all",
+    test "the list stays beside each page it opens, the open one marked, with the way back for a phone",
          %{conn: conn} do
       ops = test_user()
       {:ok, _} = Sanctum.TestContext.ensure_platform(ops.user_id)
       conn = log_in_user(conn, ops)
       {view, _html} = mount_athanor(conn, "/settings")
       assert Enum.filter(icons(view), &(&1 in @administrators)) == @administrators
+      all = icons(view)
 
-      for key <- icons(view) do
+      for key <- all do
         {view, _html} = mount_athanor(conn, "/settings")
         icon = view |> element("#" <> PrismWeb.Nav.dom_id("settings-icon", key))
         {:ok, page, _html} = icon |> render_click() |> follow_redirect(conn)
-        label = PrismWeb.Nav.item(key).label
+        id = PrismWeb.Nav.dom_id("settings-icon", key)
 
-        assert has_element?(page, "#settings-overlay #settings-crumbs [aria-current]", label), key
+        assert has_element?(page, ~s(#settings-window[data-at="page"])), key
+        # Every page is one press away from every other: the whole list is
+        # still there, and says which page is open.
+        assert icons(page) == all, key
+        assert has_element?(page, ~s(#settings-list ##{id}[aria-current="page"])), key
 
-        {:ok, all, _html} =
+        assert page
+               |> render()
+               |> LazyHTML.from_fragment()
+               |> LazyHTML.query(~s(#settings-list [aria-current="page"]))
+               |> Enum.count() == 1
+
+        {:ok, list, _html} =
           page |> element("#settings-all") |> render_click() |> follow_redirect(conn)
 
-        assert has_element?(all, "#settings-icon-" <> String.replace(key, "_", "-")), key
+        assert has_element?(list, ~s(#settings-window[data-at="list"])), key
         Cyfr.Test.Sandbox.end_views()
       end
     end
@@ -90,7 +107,7 @@ defmodule PrismWeb.SettingsLiveTest do
       end
     end
 
-    test "offers Lock beside the search on a device unlocked by its shell, and in no browser",
+    test "offers one Lock beside the search, on every page of Settings, on a device unlocked by its shell, and in no browser",
          %{conn: conn} do
       person = test_user()
       {view, _html} = conn |> log_in_user(person) |> mount_athanor("/settings")
@@ -116,17 +133,25 @@ defmodule PrismWeb.SettingsLiveTest do
       {:ok, athanor} = Sanctum.Tenancy.Athanors.get(ctx.instance, ctx.athanor_id)
       {view, _html} = mount_athanor(shell, "/settings", athanor)
 
-      # A navigation to the shell's own /lock, in the search's row.
-      assert has_element?(
-               view,
-               ~s(#settings-search + a[data-test="device-lock"]) <>
-                 ~s([href="#{PrismWeb.DeviceUnlockController.lock_url()}"]),
-               "Lock"
-             )
+      # A navigation to the shell's own /lock, in the search's row on top of
+      # the list: on the list a phone shows, and beside every page.
+      lock =
+        ~s(#settings-list-head #settings-search + a[data-test="device-lock"]) <>
+          ~s([href="#{PrismWeb.DeviceUnlockController.lock_url()}"])
 
-      # Settings' first screen alone: a page of it offers none.
+      assert has_element?(view, lock, "Lock")
+
       {page, _html} = mount_athanor(shell, "/settings/account", athanor)
-      refute has_element?(page, ~s([data-test="device-lock"]))
+      assert has_element?(page, lock, "Lock")
+
+      # One Lock, wherever Settings stands.
+      for shown <- [view, page] do
+        assert shown
+               |> render()
+               |> LazyHTML.from_fragment()
+               |> LazyHTML.query(~s([data-test="device-lock"]))
+               |> Enum.count() == 1
+      end
     end
   end
 
@@ -691,7 +716,7 @@ defmodule PrismWeb.SettingsLiveTest do
     assert kept.() == :error
   end
 
-  test "the pages say in words what Mode, the request card, a setting and the sign-in are, and Remove asks first",
+  test "the pages say in words what the request card, a setting and the sign-in are, tell of no Mode, and Remove asks first",
        %{conn: conn} do
     ops = test_user()
     {:ok, _} = Sanctum.TestContext.ensure_platform(ops.user_id)
@@ -703,9 +728,9 @@ defmodule PrismWeb.SettingsLiveTest do
 
     conn = log_in_user(conn, ops)
     {preferences, _html} = mount_athanor(conn, "/settings/preferences")
-    words = "Executions, where each run's failure says why"
-    assert has_element?(preferences, ~s(#mode-words [data-test="mode-dev"]), words)
-    assert has_element?(preferences, ~s(#mode-words [data-test="mode-lite"]), "everyday work")
+    # One mode: Preferences offers none, and says nothing of two.
+    refute has_element?(preferences, "[phx-click=set_mode]")
+    refute render(preferences) =~ ~r/\blite\b/
 
     {system, _html} = mount_athanor(conn, "/settings/system")
     assert has_element?(system, "#request-stats h3", "Your requests, last hour")
@@ -743,7 +768,7 @@ defmodule PrismWeb.SettingsLiveTest do
     assert flash_text(view) == "@#{mira.namespace} is removed and signed out everywhere."
 
     for html <- [
-          preferences |> element("#mode-words") |> render(),
+          preferences |> element("#settings-body") |> render(),
           system |> element("#request-stats") |> render(),
           platform |> element("#host-decisions") |> render()
         ],
@@ -2255,17 +2280,92 @@ defmodule PrismWeb.SettingsLiveTest do
     String.to_integer(revision)
   end
 
-  test "the mode preference is written to the person's row", %{conn: conn} do
-    person = test_user()
-    {view, _} = conn |> log_in_user(person) |> mount_athanor("/settings/preferences")
+  describe "Appearance" do
+    defp appearance(person) do
+      {:ok, user} = Sanctum.Tenancy.Users.get(Arca.Test.SuiteBoot.instance(), person.user_id)
+      Sanctum.Tenancy.Users.prefs(user)["appearance"]
+    end
 
-    view |> element("button[phx-click=set_mode][phx-value-mode=lite]") |> render_click()
-    {:ok, user} = Sanctum.Tenancy.Users.get(Arca.Test.SuiteBoot.instance(), person.user_id)
-    assert Sanctum.Tenancy.Users.prefs(user)["mode"] == "lite"
+    defp pressed(view, choice),
+      do:
+        has_element?(
+          view,
+          ~s(#appearance button[phx-value-appearance="#{choice}"][aria-pressed="true"])
+        )
 
-    view |> element("button[phx-click=set_mode][phx-value-mode=dev]") |> render_click()
-    {:ok, user} = Sanctum.Tenancy.Users.get(Arca.Test.SuiteBoot.instance(), person.user_id)
-    assert Sanctum.Tenancy.Users.prefs(user)["mode"] == "dev"
+    test "starts on System, and Light or Dark is kept with the person's preferences",
+         %{conn: conn} do
+      person = test_user()
+      {view, _} = conn |> log_in_user(person) |> mount_athanor("/settings/preferences")
+      assert pressed(view, "system")
+      assert appearance(person) == nil
+
+      for choice <- ~w(light dark) do
+        view
+        |> element(~s(#appearance button[phx-value-appearance="#{choice}"]))
+        |> render_click()
+
+        assert appearance(person) == choice
+        # The choice made shows itself, and nothing else says it was kept.
+        assert pressed(view, choice)
+        refute has_element?(view, "#flash-info")
+      end
+
+      view |> element(~s(#appearance button[phx-value-appearance="system"])) |> render_click()
+      assert appearance(person) == nil
+      assert pressed(view, "system")
+    end
+
+    # A choice made on another of the person's screens: this page shows
+    # what is stored, for Appearance and for the Dock alike.
+    test "a change made on another screen is the one this page marks", %{conn: conn} do
+      person = test_user()
+      conn = log_in_user(conn, person)
+      {here, _} = mount_athanor(conn, "/settings/preferences")
+      {there, _} = mount_athanor(conn, "/settings/preferences")
+      dock = &~s(#dock [phx-click="set_dock"][phx-value-hide="#{&1}"][aria-pressed="true"])
+
+      there |> element(~s(#appearance button[phx-value-appearance="dark"])) |> render_click()
+      there |> element(~s(#dock [phx-value-hide="true"])) |> render_click()
+
+      wait_until(fn -> pressed(here, "dark") end, 2_000, "Dark marked on the other screen")
+      refute pressed(here, "system")
+      wait_until(fn -> has_element?(here, dock.(true)) end, 2_000, "Auto-hide marked there")
+
+      there |> element(~s(#appearance button[phx-value-appearance="system"])) |> render_click()
+      wait_until(fn -> pressed(here, "system") end, 2_000, "System marked again")
+    end
+
+    # The page as the server first sends it carries the choice, on the
+    # desktop's element the stylesheet reads, so no script decides it and
+    # the first paint is the chosen one.
+    test "the chosen one is on the page as the server first sends it, and System writes nothing",
+         %{conn: conn} do
+      person = test_user()
+      conn = log_in_user(conn, person)
+      path = athanor_path("/settings/preferences")
+
+      shell = fn ->
+        conn
+        |> get(path)
+        |> html_response(200)
+        |> LazyHTML.from_document()
+        |> LazyHTML.query("#shell")
+      end
+
+      assert LazyHTML.attribute(shell.(), "data-theme") == []
+
+      {:ok, row} = Sanctum.Tenancy.Users.get(Arca.Test.SuiteBoot.instance(), person.user_id)
+
+      for choice <- ~w(light dark) do
+        {:ok, _} =
+          Sanctum.Tenancy.Users.put_prefs(Arca.Test.SuiteBoot.instance(), row, %{
+            "appearance" => choice
+          })
+
+        assert LazyHTML.attribute(shell.(), "data-theme") == [choice]
+      end
+    end
   end
 
   # ---------------------------------------------------------------------------

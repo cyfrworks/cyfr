@@ -222,17 +222,22 @@ defmodule Cyfr.DocsDriftTest do
   # Settings holds the pages of the person's Mode
   # (`PrismWeb.Nav.items/2`), which differ: Lite's has no icon for
   # some pages that still open at their address.
-  test "README says Settings holds the pages of the person's Mode, never every page" do
+  test "README says Settings lists every page at its left, and tells of no Mode" do
     doc = SourceTree.read(@readme)
 
     [prism] =
       Regex.run(~r/^## Prism\n(.*?)(?=^## )/ms, doc, capture: :all_but_first) ||
         flunk("README.md has no ## Prism section")
 
-    assert prism =~ "with every page your **Mode** offers as an icon",
-           "README's Prism section does not say Settings follows the Mode"
+    assert prism =~ "with every page listed at its left",
+           "README's Prism section does not say Settings lists every page"
 
-    assert PrismWeb.Nav.items("lite") != PrismWeb.Nav.items("dev")
+    refute doc =~ "**Mode**", "README tells of a Mode, and there is one mode"
+
+    # About follows Developer in Settings' list (`PrismWeb.Nav`).
+    assert doc =~ "in the **Developer** group of **Settings**"
+    refute doc =~ "the last group"
+    assert PrismWeb.Nav.sections(false) |> List.last() |> elem(0) == "About"
   end
 
   # What README's first run says as it stops: the http reagent, reaching

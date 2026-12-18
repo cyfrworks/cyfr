@@ -766,7 +766,7 @@ defmodule PrismWeb.ShellCanvasTest do
                  [%{"name" => "runs.changes", "subject" => nil}],
                  %{
                    "prefs" => %{"document" => Prima.CanvasPrefs.empty(), "revision" => 0},
-                   "appearance" => Prism.Appearance.block(%{}),
+                   "appearance" => Prism.Appearance.block(%{}, "dark"),
                    "person" => %{"name" => reply["canvas"]["person"]["name"]},
                    "thread" => %{"kind" => "daily", "id" => "daily", "title" => "Today"}
                  }

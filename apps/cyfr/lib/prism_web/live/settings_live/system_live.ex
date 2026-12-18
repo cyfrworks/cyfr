@@ -178,19 +178,19 @@ defmodule PrismWeb.SettingsLive.SystemLive do
         <div class="grid grid-cols-2 gap-4">
           <div>
             <dt class="text-xs text-gray-500 uppercase">Version</dt>
-            <dd data-test="version" class="text-sm text-white mt-1 font-mono whitespace-nowrap">
+            <dd data-test="version" class="text-sm text-text-primary mt-1 font-mono whitespace-nowrap">
               {f(@system_status, :version) || "-"}
             </dd>
           </div>
           <div>
             <dt class="text-xs text-gray-500 uppercase">Uptime</dt>
-            <dd class="text-2xl font-bold text-white mt-1">
+            <dd class="text-2xl font-bold text-text-primary mt-1">
               {format_uptime(f(@system_status, :uptime_seconds))}
             </dd>
           </div>
           <div>
             <dt class="text-xs text-gray-500 uppercase">MCP Protocol</dt>
-            <dd class="text-sm text-white mt-1 font-mono">
+            <dd class="text-sm text-text-primary mt-1 font-mono">
               {f(@mcp, :protocol_version) || "-"}
             </dd>
             <dd class="text-xs text-gray-500 mt-0.5">
@@ -231,7 +231,7 @@ defmodule PrismWeb.SettingsLive.SystemLive do
           <div class="grid grid-cols-3 gap-4">
             <.link navigate={activities(assigns[:athanor_route], [])} data-test="stats-total">
               <dt class="text-xs text-gray-500 uppercase">Requests</dt>
-              <dd class="text-2xl font-bold text-white mt-1">{@log_stats.total}</dd>
+              <dd class="text-2xl font-bold text-text-primary mt-1">{@log_stats.total}</dd>
             </.link>
             <.link
               navigate={activities(assigns[:athanor_route], admission: "refused")}
@@ -257,28 +257,28 @@ defmodule PrismWeb.SettingsLive.SystemLive do
 
       <.card>
         <section id="running-now">
-          <h3 class="text-sm font-medium text-gray-400 mb-4">Running now</h3>
+          <h3 class="text-read font-medium text-text-secondary mb-4">Running now</h3>
           <div class="grid grid-cols-2 gap-4">
             <div>
-              <dt class="text-xs text-gray-500 uppercase">Executions running</dt>
-              <dd data-test="running" class="text-2xl font-bold text-white mt-1">
+              <dt class="text-label text-text-muted uppercase">Executions running</dt>
+              <dd data-test="running" class="text-2xl font-bold text-text-primary mt-1">
                 {counted(@running)}
               </dd>
               <.link
                 navigate={PrismWeb.Focus.path(assigns[:athanor_route], "/executions?status=running")}
-                class="text-xs text-gray-400 underline"
+                class="text-label text-text-secondary underline"
               >
                 Executions
               </.link>
             </div>
             <div>
-              <dt class="text-xs text-gray-500 uppercase">Requests in flight</dt>
-              <dd data-test="in-flight" class="text-2xl font-bold text-white mt-1">
+              <dt class="text-label text-text-muted uppercase">Requests in flight</dt>
+              <dd data-test="in-flight" class="text-2xl font-bold text-text-primary mt-1">
                 {counted(@in_flight)}
               </dd>
               <.link
                 navigate={PrismWeb.Focus.path(assigns[:athanor_route], "/activities")}
-                class="text-xs text-gray-400 underline"
+                class="text-label text-text-secondary underline"
               >
                 Activities
               </.link>

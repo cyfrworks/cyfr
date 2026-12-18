@@ -11,38 +11,268 @@
 @import "./door.css";
 
 /* =============================================================================
- * Design tokens.
+ * Colour. Every colour a page draws with has a light and a dark value,
+ * `light-dark(light, dark)`, and which one shows follows `color-scheme` on
+ * the page's root: the system's setting, or the person's own choice
+ * (Settings, Preferences, Appearance), which the desktop writes on its own
+ * element (`PrismWeb.ShellLive`, `#shell[data-theme]`) in the page as the
+ * server sends it, so the first paint is already the chosen one.
+ * ============================================================================= */
+:root {
+  color-scheme: light dark;
+}
+:root:has(#shell[data-theme="light"]) {
+  color-scheme: light;
+}
+:root:has(#shell[data-theme="dark"]) {
+  color-scheme: dark;
+}
+
+/* The roles. The pages name their colours by these. The app's own pages
+ * copy this block (apps/codex/internal/desktop/assets/tokens.css), and the
+ * canvases CYFR ships copy its values. */
+@theme {
+  --color-surface-base: light-dark(#f5f5fa, #0f0f1a);
+  --color-surface-raised: light-dark(#ffffff, #1a1a2e);
+  --color-surface-overlay: light-dark(#eaebf4, #252540);
+
+  --color-accent-primary: light-dark(#4f46e5, #6366f1);
+  --color-accent-hover: light-dark(#4338ca, #818cf8);
+  --color-accent-muted: light-dark(#6366f1, #4f46e5);
+  --color-on-accent: light-dark(#ffffff, #ffffff);
+
+  --color-text-primary: light-dark(#1b1b2f, #e2e8f0);
+  --color-text-secondary: light-dark(#4a5068, #94a3b8);
+  --color-text-muted: light-dark(#5f657d, #8491a6);
+
+  --color-border-default: light-dark(#d5d7e6, #2d2d4a);
+  --color-border-focus: light-dark(#4f46e5, #6366f1);
+
+  --color-status-success: light-dark(#166534, #22c55e);
+  --color-status-error: light-dark(#b91c1c, #ef4444);
+  --color-status-warning: light-dark(#92400e, #f59e0b);
+  --color-status-info: light-dark(#1d4ed8, #3b82f6);
+}
+
+/* The ramps. A page not yet moved to the roles draws with Tailwind's greys
+ * and hues, written for a dark ground. Each keeps Tailwind's own value in
+ * dark and takes a light one here: a grey its place among the roles' light
+ * surfaces, lines and inks (950 the ground, 900 a raised surface, 800 an
+ * overlay, 700 a line, 500 to 100 the inks), and a hue the shade that does
+ * on a light ground what its own does on a dark one (50 to 400, text, take
+ * 950 to 600; 500 to 700, fills under white words, take 600 to 800; 800
+ * to 950, tinted grounds and their lines, take 200 to 50). The values are
+ * Tailwind 4.3.5's, the version config/config.exs pins. */
+@theme {
+  --color-gray-50: light-dark(#0f0f1a, oklch(98.5% 0.002 247.839));
+  --color-gray-100: light-dark(#1b1b2f, oklch(96.7% 0.003 264.542));
+  --color-gray-200: light-dark(#23233a, oklch(92.8% 0.006 264.531));
+  --color-gray-300: light-dark(#33384f, oklch(87.2% 0.01 258.338));
+  --color-gray-400: light-dark(#4a5068, oklch(70.7% 0.022 261.325));
+  --color-gray-500: light-dark(#5f657d, oklch(55.1% 0.027 264.364));
+  --color-gray-600: light-dark(#8b90a8, oklch(44.6% 0.03 256.802));
+  --color-gray-700: light-dark(#d5d7e6, oklch(37.3% 0.034 259.733));
+  --color-gray-800: light-dark(#eaebf4, oklch(27.8% 0.033 256.848));
+  --color-gray-900: light-dark(#ffffff, oklch(21% 0.034 264.665));
+  --color-gray-950: light-dark(#f5f5fa, oklch(13% 0.028 261.692));
+
+  --color-slate-50: light-dark(#0f0f1a, oklch(98.4% 0.003 247.858));
+  --color-slate-100: light-dark(#1b1b2f, oklch(96.8% 0.007 247.896));
+  --color-slate-200: light-dark(#23233a, oklch(92.9% 0.013 255.508));
+  --color-slate-300: light-dark(#33384f, oklch(86.9% 0.022 252.894));
+  --color-slate-400: light-dark(#4a5068, oklch(70.4% 0.04 256.788));
+  --color-slate-500: light-dark(#5f657d, oklch(55.4% 0.046 257.417));
+  --color-slate-600: light-dark(#8b90a8, oklch(44.6% 0.043 257.281));
+  --color-slate-700: light-dark(#d5d7e6, oklch(37.2% 0.044 257.287));
+  --color-slate-800: light-dark(#eaebf4, oklch(27.9% 0.041 260.031));
+  --color-slate-900: light-dark(#ffffff, oklch(20.8% 0.042 265.755));
+  --color-slate-950: light-dark(#f5f5fa, oklch(12.9% 0.042 264.695));
+
+  --color-blue-50: light-dark(oklch(28.2% 0.091 267.935), oklch(97% 0.014 254.604));
+  --color-blue-100: light-dark(oklch(37.9% 0.146 265.522), oklch(93.2% 0.032 255.585));
+  --color-blue-200: light-dark(oklch(42.4% 0.199 265.638), oklch(88.2% 0.059 254.128));
+  --color-blue-300: light-dark(oklch(48.8% 0.243 264.376), oklch(80.9% 0.105 251.813));
+  --color-blue-400: light-dark(oklch(54.6% 0.245 262.881), oklch(70.7% 0.165 254.624));
+  --color-blue-500: light-dark(oklch(54.6% 0.245 262.881), oklch(62.3% 0.214 259.815));
+  --color-blue-600: light-dark(oklch(48.8% 0.243 264.376), oklch(54.6% 0.245 262.881));
+  --color-blue-700: light-dark(oklch(42.4% 0.199 265.638), oklch(48.8% 0.243 264.376));
+  --color-blue-800: light-dark(oklch(88.2% 0.059 254.128), oklch(42.4% 0.199 265.638));
+  --color-blue-900: light-dark(oklch(93.2% 0.032 255.585), oklch(37.9% 0.146 265.522));
+  --color-blue-950: light-dark(oklch(97% 0.014 254.604), oklch(28.2% 0.091 267.935));
+
+  --color-red-50: light-dark(oklch(25.8% 0.092 26.042), oklch(97.1% 0.013 17.38));
+  --color-red-100: light-dark(oklch(39.6% 0.141 25.723), oklch(93.6% 0.032 17.717));
+  --color-red-200: light-dark(oklch(44.4% 0.177 26.899), oklch(88.5% 0.062 18.334));
+  --color-red-300: light-dark(oklch(50.5% 0.213 27.518), oklch(80.8% 0.114 19.571));
+  --color-red-400: light-dark(oklch(57.7% 0.245 27.325), oklch(70.4% 0.191 22.216));
+  --color-red-500: light-dark(oklch(57.7% 0.245 27.325), oklch(63.7% 0.237 25.331));
+  --color-red-600: light-dark(oklch(50.5% 0.213 27.518), oklch(57.7% 0.245 27.325));
+  --color-red-700: light-dark(oklch(44.4% 0.177 26.899), oklch(50.5% 0.213 27.518));
+  --color-red-800: light-dark(oklch(88.5% 0.062 18.334), oklch(44.4% 0.177 26.899));
+  --color-red-900: light-dark(oklch(93.6% 0.032 17.717), oklch(39.6% 0.141 25.723));
+  --color-red-950: light-dark(oklch(97.1% 0.013 17.38), oklch(25.8% 0.092 26.042));
+
+  --color-amber-50: light-dark(oklch(27.9% 0.077 45.635), oklch(98.7% 0.022 95.277));
+  --color-amber-100: light-dark(oklch(41.4% 0.112 45.904), oklch(96.2% 0.059 95.617));
+  --color-amber-200: light-dark(oklch(47.3% 0.137 46.201), oklch(92.4% 0.12 95.746));
+  --color-amber-300: light-dark(oklch(55.5% 0.163 48.998), oklch(87.9% 0.169 91.605));
+  --color-amber-400: light-dark(oklch(66.6% 0.179 58.318), oklch(82.8% 0.189 84.429));
+  --color-amber-500: light-dark(oklch(66.6% 0.179 58.318), oklch(76.9% 0.188 70.08));
+  --color-amber-600: light-dark(oklch(55.5% 0.163 48.998), oklch(66.6% 0.179 58.318));
+  --color-amber-700: light-dark(oklch(47.3% 0.137 46.201), oklch(55.5% 0.163 48.998));
+  --color-amber-800: light-dark(oklch(92.4% 0.12 95.746), oklch(47.3% 0.137 46.201));
+  --color-amber-900: light-dark(oklch(96.2% 0.059 95.617), oklch(41.4% 0.112 45.904));
+  --color-amber-950: light-dark(oklch(98.7% 0.022 95.277), oklch(27.9% 0.077 45.635));
+
+  --color-green-50: light-dark(oklch(26.6% 0.065 152.934), oklch(98.2% 0.018 155.826));
+  --color-green-100: light-dark(oklch(39.3% 0.095 152.535), oklch(96.2% 0.044 156.743));
+  --color-green-200: light-dark(oklch(44.8% 0.119 151.328), oklch(92.5% 0.084 155.995));
+  --color-green-300: light-dark(oklch(52.7% 0.154 150.069), oklch(87.1% 0.15 154.449));
+  --color-green-400: light-dark(oklch(62.7% 0.194 149.214), oklch(79.2% 0.209 151.711));
+  --color-green-500: light-dark(oklch(62.7% 0.194 149.214), oklch(72.3% 0.219 149.579));
+  --color-green-600: light-dark(oklch(52.7% 0.154 150.069), oklch(62.7% 0.194 149.214));
+  --color-green-700: light-dark(oklch(44.8% 0.119 151.328), oklch(52.7% 0.154 150.069));
+  --color-green-800: light-dark(oklch(92.5% 0.084 155.995), oklch(44.8% 0.119 151.328));
+  --color-green-900: light-dark(oklch(96.2% 0.044 156.743), oklch(39.3% 0.095 152.535));
+  --color-green-950: light-dark(oklch(98.2% 0.018 155.826), oklch(26.6% 0.065 152.934));
+
+  --color-emerald-50: light-dark(oklch(26.2% 0.051 172.552), oklch(97.9% 0.021 166.113));
+  --color-emerald-100: light-dark(oklch(37.8% 0.077 168.94), oklch(95% 0.052 163.051));
+  --color-emerald-200: light-dark(oklch(43.2% 0.095 166.913), oklch(90.5% 0.093 164.15));
+  --color-emerald-300: light-dark(oklch(50.8% 0.118 165.612), oklch(84.5% 0.143 164.978));
+  --color-emerald-400: light-dark(oklch(59.6% 0.145 163.225), oklch(76.5% 0.177 163.223));
+  --color-emerald-500: light-dark(oklch(59.6% 0.145 163.225), oklch(69.6% 0.17 162.48));
+  --color-emerald-600: light-dark(oklch(50.8% 0.118 165.612), oklch(59.6% 0.145 163.225));
+  --color-emerald-700: light-dark(oklch(43.2% 0.095 166.913), oklch(50.8% 0.118 165.612));
+  --color-emerald-800: light-dark(oklch(90.5% 0.093 164.15), oklch(43.2% 0.095 166.913));
+  --color-emerald-900: light-dark(oklch(95% 0.052 163.051), oklch(37.8% 0.077 168.94));
+  --color-emerald-950: light-dark(oklch(97.9% 0.021 166.113), oklch(26.2% 0.051 172.552));
+
+  --color-yellow-50: light-dark(oklch(28.6% 0.066 53.813), oklch(98.7% 0.026 102.212));
+  --color-yellow-100: light-dark(oklch(42.1% 0.095 57.708), oklch(97.3% 0.071 103.193));
+  --color-yellow-200: light-dark(oklch(47.6% 0.114 61.907), oklch(94.5% 0.129 101.54));
+  --color-yellow-300: light-dark(oklch(55.4% 0.135 66.442), oklch(90.5% 0.182 98.111));
+  --color-yellow-400: light-dark(oklch(68.1% 0.162 75.834), oklch(85.2% 0.199 91.936));
+  --color-yellow-500: light-dark(oklch(68.1% 0.162 75.834), oklch(79.5% 0.184 86.047));
+  --color-yellow-600: light-dark(oklch(55.4% 0.135 66.442), oklch(68.1% 0.162 75.834));
+  --color-yellow-700: light-dark(oklch(47.6% 0.114 61.907), oklch(55.4% 0.135 66.442));
+  --color-yellow-800: light-dark(oklch(94.5% 0.129 101.54), oklch(47.6% 0.114 61.907));
+  --color-yellow-900: light-dark(oklch(97.3% 0.071 103.193), oklch(42.1% 0.095 57.708));
+  --color-yellow-950: light-dark(oklch(98.7% 0.026 102.212), oklch(28.6% 0.066 53.813));
+
+  --color-indigo-50: light-dark(oklch(25.7% 0.09 281.288), oklch(96.2% 0.018 272.314));
+  --color-indigo-100: light-dark(oklch(35.9% 0.144 278.697), oklch(93% 0.034 272.788));
+  --color-indigo-200: light-dark(oklch(39.8% 0.195 277.366), oklch(87% 0.065 274.039));
+  --color-indigo-300: light-dark(oklch(45.7% 0.24 277.023), oklch(78.5% 0.115 274.713));
+  --color-indigo-400: light-dark(oklch(51.1% 0.262 276.966), oklch(67.3% 0.182 276.935));
+  --color-indigo-500: light-dark(oklch(51.1% 0.262 276.966), oklch(58.5% 0.233 277.117));
+  --color-indigo-600: light-dark(oklch(45.7% 0.24 277.023), oklch(51.1% 0.262 276.966));
+  --color-indigo-700: light-dark(oklch(39.8% 0.195 277.366), oklch(45.7% 0.24 277.023));
+  --color-indigo-800: light-dark(oklch(87% 0.065 274.039), oklch(39.8% 0.195 277.366));
+  --color-indigo-900: light-dark(oklch(93% 0.034 272.788), oklch(35.9% 0.144 278.697));
+  --color-indigo-950: light-dark(oklch(96.2% 0.018 272.314), oklch(25.7% 0.09 281.288));
+
+  --color-purple-50: light-dark(oklch(29.1% 0.149 302.717), oklch(97.7% 0.014 308.299));
+  --color-purple-100: light-dark(oklch(38.1% 0.176 304.987), oklch(94.6% 0.033 307.174));
+  --color-purple-200: light-dark(oklch(43.8% 0.218 303.724), oklch(90.2% 0.063 306.703));
+  --color-purple-300: light-dark(oklch(49.6% 0.265 301.924), oklch(82.7% 0.119 306.383));
+  --color-purple-400: light-dark(oklch(55.8% 0.288 302.321), oklch(71.4% 0.203 305.504));
+  --color-purple-500: light-dark(oklch(55.8% 0.288 302.321), oklch(62.7% 0.265 303.9));
+  --color-purple-600: light-dark(oklch(49.6% 0.265 301.924), oklch(55.8% 0.288 302.321));
+  --color-purple-700: light-dark(oklch(43.8% 0.218 303.724), oklch(49.6% 0.265 301.924));
+  --color-purple-800: light-dark(oklch(90.2% 0.063 306.703), oklch(43.8% 0.218 303.724));
+  --color-purple-900: light-dark(oklch(94.6% 0.033 307.174), oklch(38.1% 0.176 304.987));
+  --color-purple-950: light-dark(oklch(97.7% 0.014 308.299), oklch(29.1% 0.149 302.717));
+
+  --color-sky-50: light-dark(oklch(29.3% 0.066 243.157), oklch(97.7% 0.013 236.62));
+  --color-sky-100: light-dark(oklch(39.1% 0.09 240.876), oklch(95.1% 0.026 236.824));
+  --color-sky-200: light-dark(oklch(44.3% 0.11 240.79), oklch(90.1% 0.058 230.902));
+  --color-sky-300: light-dark(oklch(50% 0.134 242.749), oklch(82.8% 0.111 230.318));
+  --color-sky-400: light-dark(oklch(58.8% 0.158 241.966), oklch(74.6% 0.16 232.661));
+  --color-sky-500: light-dark(oklch(58.8% 0.158 241.966), oklch(68.5% 0.169 237.323));
+  --color-sky-600: light-dark(oklch(50% 0.134 242.749), oklch(58.8% 0.158 241.966));
+  --color-sky-700: light-dark(oklch(44.3% 0.11 240.79), oklch(50% 0.134 242.749));
+  --color-sky-800: light-dark(oklch(90.1% 0.058 230.902), oklch(44.3% 0.11 240.79));
+  --color-sky-900: light-dark(oklch(95.1% 0.026 236.824), oklch(39.1% 0.09 240.876));
+  --color-sky-950: light-dark(oklch(97.7% 0.013 236.62), oklch(29.3% 0.066 243.157));
+
+  --color-orange-50: light-dark(oklch(26.6% 0.079 36.259), oklch(98% 0.016 73.684));
+  --color-orange-100: light-dark(oklch(40.8% 0.123 38.172), oklch(95.4% 0.038 75.164));
+  --color-orange-200: light-dark(oklch(47% 0.157 37.304), oklch(90.1% 0.076 70.697));
+  --color-orange-300: light-dark(oklch(55.3% 0.195 38.402), oklch(83.7% 0.128 66.29));
+  --color-orange-400: light-dark(oklch(64.6% 0.222 41.116), oklch(75% 0.183 55.934));
+  --color-orange-500: light-dark(oklch(64.6% 0.222 41.116), oklch(70.5% 0.213 47.604));
+  --color-orange-600: light-dark(oklch(55.3% 0.195 38.402), oklch(64.6% 0.222 41.116));
+  --color-orange-700: light-dark(oklch(47% 0.157 37.304), oklch(55.3% 0.195 38.402));
+  --color-orange-800: light-dark(oklch(90.1% 0.076 70.697), oklch(47% 0.157 37.304));
+  --color-orange-900: light-dark(oklch(95.4% 0.038 75.164), oklch(40.8% 0.123 38.172));
+  --color-orange-950: light-dark(oklch(98% 0.016 73.684), oklch(26.6% 0.079 36.259));
+
+  --color-rose-50: light-dark(oklch(27.1% 0.105 12.094), oklch(96.9% 0.015 12.422));
+  --color-rose-100: light-dark(oklch(41% 0.159 10.272), oklch(94.1% 0.03 12.58));
+  --color-rose-200: light-dark(oklch(45.5% 0.188 13.697), oklch(89.2% 0.058 10.001));
+  --color-rose-300: light-dark(oklch(51.4% 0.222 16.935), oklch(81% 0.117 11.638));
+  --color-rose-400: light-dark(oklch(58.6% 0.253 17.585), oklch(71.2% 0.194 13.428));
+  --color-rose-500: light-dark(oklch(58.6% 0.253 17.585), oklch(64.5% 0.246 16.439));
+  --color-rose-600: light-dark(oklch(51.4% 0.222 16.935), oklch(58.6% 0.253 17.585));
+  --color-rose-700: light-dark(oklch(45.5% 0.188 13.697), oklch(51.4% 0.222 16.935));
+  --color-rose-800: light-dark(oklch(89.2% 0.058 10.001), oklch(45.5% 0.188 13.697));
+  --color-rose-900: light-dark(oklch(94.1% 0.03 12.58), oklch(41% 0.159 10.272));
+  --color-rose-950: light-dark(oklch(96.9% 0.015 12.422), oklch(27.1% 0.105 12.094));
+
+  --color-teal-50: light-dark(oklch(27.7% 0.046 192.524), oklch(98.4% 0.014 180.72));
+  --color-teal-100: light-dark(oklch(38.6% 0.063 188.416), oklch(95.3% 0.051 180.801));
+  --color-teal-200: light-dark(oklch(43.7% 0.078 188.216), oklch(91% 0.096 180.426));
+  --color-teal-300: light-dark(oklch(51.1% 0.096 186.391), oklch(85.5% 0.138 181.071));
+  --color-teal-400: light-dark(oklch(60% 0.118 184.704), oklch(77.7% 0.152 181.912));
+  --color-teal-500: light-dark(oklch(60% 0.118 184.704), oklch(70.4% 0.14 182.503));
+  --color-teal-600: light-dark(oklch(51.1% 0.096 186.391), oklch(60% 0.118 184.704));
+  --color-teal-700: light-dark(oklch(43.7% 0.078 188.216), oklch(51.1% 0.096 186.391));
+  --color-teal-800: light-dark(oklch(91% 0.096 180.426), oklch(43.7% 0.078 188.216));
+  --color-teal-900: light-dark(oklch(95.3% 0.051 180.801), oklch(38.6% 0.063 188.416));
+  --color-teal-950: light-dark(oklch(98.4% 0.014 180.72), oklch(27.7% 0.046 192.524));
+
+  --color-violet-50: light-dark(oklch(28.3% 0.141 291.089), oklch(96.9% 0.016 293.756));
+  --color-violet-100: light-dark(oklch(38% 0.189 293.745), oklch(94.3% 0.029 294.588));
+  --color-violet-200: light-dark(oklch(43.2% 0.232 292.759), oklch(89.4% 0.057 293.283));
+  --color-violet-300: light-dark(oklch(49.1% 0.27 292.581), oklch(81.1% 0.111 293.571));
+  --color-violet-400: light-dark(oklch(54.1% 0.281 293.009), oklch(70.2% 0.183 293.541));
+  --color-violet-500: light-dark(oklch(54.1% 0.281 293.009), oklch(60.6% 0.25 292.717));
+  --color-violet-600: light-dark(oklch(49.1% 0.27 292.581), oklch(54.1% 0.281 293.009));
+  --color-violet-700: light-dark(oklch(43.2% 0.232 292.759), oklch(49.1% 0.27 292.581));
+  --color-violet-800: light-dark(oklch(89.4% 0.057 293.283), oklch(43.2% 0.232 292.759));
+  --color-violet-900: light-dark(oklch(94.3% 0.029 294.588), oklch(38% 0.189 293.745));
+  --color-violet-950: light-dark(oklch(96.9% 0.016 293.756), oklch(28.3% 0.141 291.089));
+
+}
+
+/* =============================================================================
+ * Text. One scale, used by these names: what is read, what is secondary, a
+ * label, and nothing smaller; a part's heading and a page's title above
+ * them. An explanation's line ends at about 75 characters (`max-w-prose-line`).
  * ============================================================================= */
 @theme {
-  --color-surface-base: #0f0f1a;
-  --color-surface-raised: #1a1a2e;
-  --color-surface-overlay: #252540;
+  --text-title: 1.25rem;
+  --text-title--line-height: 1.75rem;
+  --text-heading: 0.9375rem;
+  --text-heading--line-height: 1.375rem;
+  --text-read: 0.875rem;
+  --text-read--line-height: 1.375rem;
+  --text-note: 0.8125rem;
+  --text-note--line-height: 1.25rem;
+  --text-label: 0.75rem;
+  --text-label--line-height: 1rem;
 
-  --color-accent-primary: #6366f1;
-  --color-accent-hover: #818cf8;
-  --color-accent-muted: #4f46e5;
-
-  --color-text-primary: #e2e8f0;
-  --color-text-secondary: #94a3b8;
-  --color-text-muted: #64748b;
-
-  --color-border-default: #2d2d4a;
-  --color-border-focus: #6366f1;
-
-  --color-status-success: #22c55e;
-  --color-status-error: #ef4444;
-  --color-status-warning: #f59e0b;
-  --color-status-info: #3b82f6;
+  --container-prose-line: 75ch;
 }
 
 @source "../js";
 @source "../../lib/prism_web.ex";
 @source "../../lib/prism_web";
 
-/* Dark-theme scrollbar */
 * {
   scrollbar-width: thin;
-  scrollbar-color: rgba(100, 116, 139, 0.4) transparent;
+  scrollbar-color: color-mix(in srgb, var(--color-text-muted) 45%, transparent) transparent;
 }
 ::-webkit-scrollbar {
   width: 8px;
@@ -52,11 +282,11 @@
   background: transparent;
 }
 ::-webkit-scrollbar-thumb {
-  background: rgba(100, 116, 139, 0.4);
+  background: color-mix(in srgb, var(--color-text-muted) 45%, transparent);
   border-radius: 4px;
 }
 ::-webkit-scrollbar-thumb:hover {
-  background: rgba(100, 116, 139, 0.6);
+  background: color-mix(in srgb, var(--color-text-muted) 65%, transparent);
 }
 ::-webkit-scrollbar-corner {
   background: transparent;
@@ -66,51 +296,118 @@
 @custom-variant phx-submit-loading (.phx-submit-loading&, .phx-submit-loading &);
 @custom-variant phx-change-loading (.phx-change-loading&, .phx-change-loading &);
 
-/* Prose overrides for dark-theme code blocks */
-.prose pre {
-  border: 1px solid rgb(55 65 81);
-  background-color: rgb(17 24 39) !important;
+/* =============================================================================
+ * Settings' window: the list of pages at the left, the open page at the
+ * right (`PrismWeb.Layouts`). Narrower than the two fit, the window shows
+ * one of them: the list at Settings' own address, the page at a page's.
+ * ============================================================================= */
+.settings-list,
+.settings-page {
+  display: none;
+}
+.settings-window[data-at="list"] .settings-list,
+.settings-window[data-at="page"] .settings-page {
+  display: flex;
+}
+.settings-window[data-at="list"] .settings-list {
+  flex: 1 1 auto;
+}
+@container (min-width: 48rem) {
+  .settings-window .settings-list,
+  .settings-window .settings-page {
+    display: flex;
+  }
+  .settings-window[data-at="list"] .settings-list,
+  .settings-window .settings-list {
+    flex: 0 0 15rem;
+  }
+  .settings-back {
+    display: none;
+  }
+}
+/* A page not yet rewritten keeps its own paragraphs: none runs wider than
+ * a line is read. */
+.settings-page main p {
+  max-width: 75ch;
 }
 
-.prose code {
-  color: rgb(209 213 219);
+/* A press at work: the button a click or a form's submit is still out for
+ * turns its spinner, as one the server says is busy does (`button/1`). */
+.btn-spinner {
+  display: none;
+}
+.phx-click-loading > .btn-spinner,
+.phx-submit-loading .btn[type="submit"] > .btn-spinner,
+.btn[data-busy] > .btn-spinner {
+  display: inline-block;
+}
+
+/* A thing just made shows itself, marked for a moment (`made_class/1`). */
+@keyframes made {
+  from {
+    background-color: color-mix(in srgb, var(--color-accent-primary) 22%, transparent);
+  }
+  to {
+    background-color: transparent;
+  }
+}
+.made {
+  animation: made 2.4s ease-out 1;
+}
+@media (prefers-reduced-motion: reduce) {
+  .made {
+    animation-duration: 0.01s;
+    outline: 2px solid var(--color-accent-primary);
+  }
+}
+
+/* Code keeps its dark ground in both appearances, as the terminal does:
+ * the highlighter's colours are written for it. */
+.prose pre {
+  border: 1px solid var(--color-border-default);
+  background-color: #0d1117 !important;
+  color: #c9d1d9;
+  border-radius: 0.5rem;
+  padding: 1em;
+  margin: 0.75em 0;
+  overflow-x: auto;
+  font-size: 0.875em;
+  line-height: 1.6;
 }
 
 .prose :where(code):not(:where(pre *)) {
-  background-color: rgb(31 41 55);
+  color: var(--color-text-primary);
+  background-color: var(--color-surface-overlay);
   padding: 0.125rem 0.375rem;
   border-radius: 0.25rem;
   font-size: 0.85em;
 }
 
-/* Table styles for dark theme */
 .prose table {
   border-collapse: collapse;
 }
 
 .prose th, .prose td {
-  border: 1px solid rgb(55 65 81);
+  border: 1px solid var(--color-border-default);
   padding: 0.5rem 0.75rem;
 }
 
 .prose th {
-  background-color: rgb(31 41 55);
+  background-color: var(--color-surface-overlay);
 }
 
-/* Dark-theme prose variable overrides */
 .prose {
-  --tw-prose-body: rgb(209 213 219);
-  --tw-prose-headings: rgb(243 244 246);
-  --tw-prose-links: rgb(96 165 250);
-  --tw-prose-bold: rgb(229 231 235);
-  --tw-prose-bullets: rgb(107 114 128);
-  --tw-prose-hr: rgb(55 65 81);
-  --tw-prose-quotes: rgb(156 163 175);
-  --tw-prose-quote-borders: rgb(55 65 81);
+  --tw-prose-body: var(--color-text-primary);
+  --tw-prose-headings: var(--color-text-primary);
+  --tw-prose-links: var(--color-accent-hover);
+  --tw-prose-bold: var(--color-text-primary);
+  --tw-prose-bullets: var(--color-text-muted);
+  --tw-prose-hr: var(--color-border-default);
+  --tw-prose-quotes: var(--color-text-secondary);
+  --tw-prose-quote-borders: var(--color-border-default);
   line-height: 1.625;
 }
 
-/* Explicit element styles for dark theme */
 .prose h1 { font-size: 1.5em; margin-top: 1.25em; margin-bottom: 0.5em; font-weight: 700; }
 .prose h2 { font-size: 1.25em; margin-top: 1.25em; margin-bottom: 0.5em; font-weight: 600; }
 .prose h3 { font-size: 1.1em; margin-top: 1em; margin-bottom: 0.4em; font-weight: 600; }
@@ -120,17 +417,7 @@
 .prose ol { list-style-type: decimal; }
 .prose li { margin-top: 0.25em; margin-bottom: 0.25em; }
 .prose a { color: var(--tw-prose-links); text-decoration: underline; }
-.prose a:hover { color: rgb(147 197 253); }
+.prose a:hover { color: var(--color-accent-primary); }
 .prose strong { color: var(--tw-prose-bold); }
 .prose blockquote { border-left: 3px solid var(--tw-prose-quote-borders); padding-left: 1em; color: var(--tw-prose-quotes); font-style: italic; }
 .prose hr { border-color: var(--tw-prose-hr); margin: 1.5em 0; }
-
-/* Improve existing pre — rounder, darker bg matching github-dark theme */
-.prose pre {
-  border-radius: 0.5rem;
-  padding: 1em;
-  margin: 0.75em 0;
-  overflow-x: auto;
-  font-size: 0.875em;
-  line-height: 1.6;
-}

@@ -1304,7 +1304,7 @@ defmodule PrismWeb.CompendiumLive do
           <button
             phx-click="filter_kind"
             phx-value-kind=""
-            class={"inline-flex items-center px-3 py-1.5 rounded-full text-sm font-medium transition-colors #{if is_nil(@kind_filter), do: "bg-gray-700 text-white", else: "bg-gray-800 text-gray-400 hover:text-gray-300"}"}
+            class={"inline-flex items-center px-3 py-1.5 rounded-full text-sm font-medium transition-colors #{if is_nil(@kind_filter), do: "bg-gray-700 text-text-primary", else: "bg-gray-800 text-gray-400 hover:text-gray-300"}"}
           >
             All
           </button>
@@ -1338,7 +1338,7 @@ defmodule PrismWeb.CompendiumLive do
       <div :if={!@loading && @entries != []} class="space-y-6">
         <section :for={{kind, groups} <- @sorted_groups} data-kind={kind}>
           <div class="flex items-center gap-2 mb-1">
-            <h3 class="text-sm font-semibold text-white">{kind_label(kind)}</h3>
+            <h3 class="text-sm font-semibold text-text-primary">{kind_label(kind)}</h3>
             <span class={"inline-flex items-center px-2 py-0.5 rounded text-xs font-medium #{kind_badge_color(kind)}"}>
               {length(groups)}
             </span>
@@ -1462,7 +1462,7 @@ defmodule PrismWeb.CompendiumLive do
                                     <% ver_ref = entry_ref(ver) %>
                                     <tr class="hover:bg-gray-800/30">
                                       <td class="px-3 py-2 text-sm">
-                                        <span class="font-mono text-white">
+                                        <span class="font-mono text-text-primary">
                                           {entry_field(ver, :version)}
                                         </span>
                                         <span

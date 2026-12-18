@@ -57,6 +57,10 @@ defmodule PrismWeb.OneModeTest do
       # page moves to.
       assert has_element?(view, canvas_asked("#settings-close"))
 
+      # The whole list stands beside the page; on a screen that shows one of
+      # the two, the bar's link leads back to it.
+      assert has_element?(view, "#settings-list #settings-icon-vault[aria-current=page]")
+
       assert has_element?(
                view,
                ~s(#settings-all[href="/a/#{route(athanor)}/settings"]),
@@ -125,15 +129,13 @@ defmodule PrismWeb.OneModeTest do
   end
 
   describe "the nav" do
-    test "names no chat, no Canvas and no Tinctures page; the desktop is shown in every UI mode" do
-      for mode <- ~w(lite dev) do
-        for item <- PrismWeb.Nav.items(mode) do
-          refute item.key in ~w(chat canvas tinctures), mode
-          refute item.path in ~w(/chat /canvas /tinctures), mode
-        end
-
-        assert PrismWeb.Nav.shown?("/?publisher=acme&tincture_name=widget", mode)
+    test "names no chat, no Canvas and no Tinctures page; the desktop is shown" do
+      for item <- PrismWeb.Nav.items(true) do
+        refute item.key in ~w(chat canvas tinctures)
+        refute item.path in ~w(/chat /canvas /tinctures)
       end
+
+      assert PrismWeb.Nav.shown?("/?publisher=acme&tincture_name=widget")
 
       assert PrismWeb.Nav.href("/settings", "@alice") == "/a/@alice/settings"
       assert PrismWeb.Nav.page?("/a/@alice?publisher=acme&tincture_name=widget")

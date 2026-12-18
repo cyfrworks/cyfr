@@ -609,7 +609,7 @@ defmodule PrismWeb.ActivitiesLive do
             type="button"
             phx-click="toggle_expand"
             phx-value-id={@expanded_id}
-            class="text-xs text-gray-400 hover:text-white"
+            class="text-xs text-gray-400 hover:text-text-primary"
           >
             Close
           </button>
@@ -842,7 +842,7 @@ defmodule PrismWeb.ActivitiesLive do
       <dl class="grid grid-cols-2 md:grid-cols-4 gap-3 text-sm">
         <div class="min-w-0">
           <dt class="text-xs text-gray-500 uppercase">Request ID</dt>
-          <dd class="text-white mt-0.5 font-mono text-xs flex items-center gap-1.5">
+          <dd class="text-text-primary mt-0.5 font-mono text-xs flex items-center gap-1.5">
             <span class="truncate" title={@tree.request_id}>
               {@tree.request_id || "—"}
             </span>
@@ -858,7 +858,7 @@ defmodule PrismWeb.ActivitiesLive do
         </div>
         <div :if={@decision} class="min-w-0">
           <dt class="text-xs text-gray-500 uppercase">Call ID</dt>
-          <dd class="text-white mt-0.5 font-mono text-xs flex items-center gap-1.5">
+          <dd class="text-text-primary mt-0.5 font-mono text-xs flex items-center gap-1.5">
             <span class="truncate" title={@decision.call_id}>{@decision.call_id}</span>
             <button
               phx-click={JS.dispatch("phx:clipboard", detail: %{text: @decision.call_id})}
@@ -871,11 +871,13 @@ defmodule PrismWeb.ActivitiesLive do
         </div>
         <div :if={@decision} class="min-w-0">
           <dt class="text-xs text-gray-500 uppercase">Routed To</dt>
-          <dd class="text-white mt-0.5 font-mono text-xs truncate">{f(@log, :routed_to) || "—"}</dd>
+          <dd class="text-text-primary mt-0.5 font-mono text-xs truncate">
+            {f(@log, :routed_to) || "—"}
+          </dd>
         </div>
         <div :if={@decision} class="min-w-0">
           <dt class="text-xs text-gray-500 uppercase">When</dt>
-          <dd class="text-white mt-0.5 text-xs break-words">
+          <dd class="text-text-primary mt-0.5 text-xs break-words">
             <.local_time at={Prima.Time.iso8601(@decision.inserted_at)} /><span :if={
               !@decision.inserted_at
             }>—</span>

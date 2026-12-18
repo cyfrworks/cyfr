@@ -213,7 +213,7 @@ defmodule PrismWeb.SetupLive do
               type="button"
               phx-click="create"
               data-test="setup-create"
-              class="w-full px-4 py-3 bg-gray-800 hover:bg-gray-700 text-white rounded-lg border border-gray-700 transition-colors cursor-pointer"
+              class="w-full px-4 py-3 bg-gray-800 hover:bg-gray-700 text-text-primary rounded-lg border border-gray-700 transition-colors cursor-pointer"
             >
               Get your @name
             </button>

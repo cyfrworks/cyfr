@@ -345,7 +345,7 @@ defmodule PrismWeb.ShellLive do
 
   A canvas frame's handshake carries the person's preferences for that
   canvas, reduced to the version's schema, with their revision; the
-  screen's appearance (`Prism.Appearance.block/1`, from what the browser
+  screen's appearance (`Prism.Appearance.block/2`, from what the browser
   reported at connect); and the person's display name. The appearance's
   zone is the person's: when another of their screens moves it
   (`Cyfr.Bus.ReadingChanged`), the view takes the new one and has every
@@ -640,7 +640,10 @@ defmodule PrismWeb.ShellLive do
       |> assign(:canvases, [])
       |> assign(:focused_index, 0)
       |> assign(:current_preview_index, 0)
-      |> assign(:appearance, Prism.Appearance.block(%{}))
+      |> assign(:theme, nil)
+      |> assign(:scheme, nil)
+      |> assign(:report, %{})
+      |> assign(:appearance, Prism.Appearance.block(%{}, Prism.Appearance.mode(nil, nil)))
       |> assign(:person, %{"name" => nil})
       |> assign(:prefs_held, %{})
       |> assign(:chrome, nil)
@@ -701,15 +704,20 @@ defmodule PrismWeb.ShellLive do
 
         socket
         |> assign(:covered, covered_at?(params["_path"]))
-        |> assign(:appearance, Prism.Appearance.block(params))
+        |> assign(:report, params)
+        |> assign(:scheme, params["scheme"])
         |> assign(:person, %{"name" => Prism.Appearance.person_name(ctx.instance, ctx.user_id)})
         |> load_tinctures()
         |> load_shared()
-        |> load_dock()
+        |> load_prefs()
         |> PrismWeb.ShellLive.Waiting.start()
         |> load_door()
+        |> then(&assign(&1, :appearance, appearance(&1)))
+        |> then(&push_event(&1, "theme", %{theme: &1.assigns.theme}))
       else
-        socket
+        # The page as the server first sends it already carries the
+        # person's choice of light or dark, so it never paints the other.
+        load_prefs(socket)
       end
 
     {:ok, socket, layout: false}
@@ -779,6 +787,12 @@ defmodule PrismWeb.ShellLive do
   # rejoin, read as the join's is (`covered_at?/1`).
   def handle_event("page_shown", %{"path" => path}, socket) when is_binary(path),
     do: {:noreply, assign(socket, :covered, covered_at?(path))}
+
+  # What the person's system shows moved between light and dark while the
+  # page is open (the desktop's own hook): where they left the choice to
+  # the system, the canvases are told.
+  def handle_event("scheme", %{"scheme" => scheme}, socket) when scheme in ["light", "dark"],
+    do: {:noreply, socket |> assign(:scheme, scheme) |> appear()}
 
   # The thread this screen shows, asked by a page's close or the brand:
   # the pick asked as a press in Aqua's panel asks it (`shown_asked/2`),
@@ -1444,13 +1458,17 @@ defmodule PrismWeb.ShellLive do
       else: socket |> assign(:chrome, chrome) |> push_event("chrome", %{chrome: chrome})
   end
 
-  defp worn_chrome(%{assigns: %{frames: frames, fallbacks: fallbacks}}) do
+  defp worn_chrome(%{assigns: %{frames: frames, fallbacks: fallbacks}} = socket) do
     with subject when is_binary(subject) <- Frames.visible_canvas(frames),
          false <- Map.has_key?(fallbacks, subject),
          %{state: :live, visible: true, asset: asset, chrome: %{} = tokens, reference: version}
          when is_binary(asset) <-
            Frames.get(frames, {:canvas, subject}) do
-      Prism.Appearance.chrome(tokens, &Frames.asset_path(asset, version, String.split(&1, "/")))
+      Prism.Appearance.chrome(
+        tokens,
+        &Frames.asset_path(asset, version, String.split(&1, "/")),
+        socket.assigns.appearance["mode"]
+      )
     else
       _default -> nil
     end
@@ -2119,15 +2137,41 @@ defmodule PrismWeb.ShellLive do
     end
   end
 
-  # Whether the person's dock hides by itself (`users.prefs`'
-  # `dock_autohide`); a row that cannot be read leaves it shown.
-  defp load_dock(%{assigns: %{context: ctx}} = socket) do
-    case Sanctum.Tenancy.Users.get(ctx.instance, ctx.user_id) do
+  # How Prism shows itself to the person (`users.prefs`): whether their
+  # dock hides by itself (`dock_autohide`) and their choice of light or
+  # dark (`Prism.Appearance.choice/1`). A row that cannot be read leaves
+  # what the screen shows.
+  defp load_prefs(%{assigns: %{context: ctx}} = socket) do
+    case is_binary(ctx.user_id) && Sanctum.Tenancy.Users.get(ctx.instance, ctx.user_id) do
       {:ok, user} ->
-        assign(socket, :dock_autohide, Sanctum.Tenancy.Users.prefs(user)["dock_autohide"] == true)
+        prefs = Sanctum.Tenancy.Users.prefs(user)
+
+        socket
+        |> assign(:dock_autohide, prefs["dock_autohide"] == true)
+        |> assign(:theme, Prism.Appearance.choice(prefs))
 
       _unread ->
         socket
+    end
+  end
+
+  # The screen's appearance as its mode now stands: the person's choice,
+  # else what their browser says the system shows.
+  defp appearance(%{assigns: %{theme: theme, scheme: scheme, report: report}}),
+    do: Prism.Appearance.block(report, Prism.Appearance.mode(theme, scheme))
+
+  # The appearance moved while the screen is open: the canvases are told,
+  # and the visible one's chrome is worn again for it.
+  defp appear(socket) do
+    appearance = appearance(socket)
+
+    if appearance == socket.assigns.appearance do
+      socket
+    else
+      socket
+      |> assign(:appearance, appearance)
+      |> push_event("canvas_appearance", %{appearance: appearance})
+      |> wear_chrome()
     end
   end
 
@@ -2517,15 +2561,12 @@ defmodule PrismWeb.ShellLive do
     )
   end
 
-  # One of Prism's own pages, by its key in the Dashboard's list for the
-  # person's UI mode: it opens as the overlay over the desktop, the page's
+  # One of Prism's own pages, by its key in Settings' list: it opens as the overlay over the desktop, the page's
   # LiveView moved there by this view's hook, so the canvas keeps running.
   # A page opens at its top: no other Dashboard page takes a record to
   # open at.
   defp settings(socket, page, _ref) do
-    mode = Prism.Mode.mode(socket.assigns[:ui_mode])
-
-    items = PrismWeb.Nav.items(mode, socket.assigns.context.platform_admin)
+    items = PrismWeb.Nav.items(socket.assigns.context.platform_admin)
 
     case Enum.find(items, &(&1.key == page)) do
       %{} = item ->
@@ -4702,6 +4743,7 @@ defmodule PrismWeb.ShellLive do
 
       {:noreply,
        socket
+       |> update(:report, &Map.put(&1, "time_zone", zone))
        |> assign(:appearance, appearance)
        |> push_event("canvas_appearance", %{appearance: appearance})}
     else
@@ -4709,10 +4751,15 @@ defmodule PrismWeb.ShellLive do
     end
   end
 
-  # The person chose, on any of their screens, whether the dock hides.
-  def handle_info(%Cyfr.Bus.LayoutPublished{user_id: user_id, kind: :dock}, socket) do
+  # The person changed, on any of their screens, how Prism shows itself.
+  def handle_info(%Cyfr.Bus.LayoutPublished{user_id: user_id, kind: :prefs}, socket) do
     if user_id == socket.assigns.context.user_id,
-      do: {:noreply, load_dock(socket)},
+      do:
+        {:noreply,
+         socket
+         |> load_prefs()
+         |> appear()
+         |> then(&push_event(&1, "theme", %{theme: &1.assigns.theme}))},
       else: {:noreply, socket}
   end
 
@@ -4985,7 +5032,7 @@ defmodule PrismWeb.ShellLive do
   @impl true
   def render(assigns) do
     ~H"""
-    <div id="shell" class="h-full relative bg-surface-base">
+    <div id="shell" data-theme={@theme} class="h-full relative bg-surface-base">
       <%!-- The canvas layer comes first: an element whose presence varies
            drawn before it would have the page's patch move it, and every
            frame it holds would reload. --%>
@@ -5063,7 +5110,6 @@ defmodule PrismWeb.ShellLive do
         session:
           Map.merge(
             %{
-              "ui_mode" => Prism.Mode.mode(assigns[:ui_mode]),
               "entry" => @request_entry,
               "peer" => @request_peer
             },

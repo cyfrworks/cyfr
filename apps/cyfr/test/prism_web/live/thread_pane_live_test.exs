@@ -1871,7 +1871,7 @@ defmodule PrismWeb.ThreadPaneLiveTest do
   test "what the pane pushes names the pane it is for, and a page it points at is a link, never pushed",
        %{conn: conn, user: user, athanor: athanor, thread: thread} do
     # The pages these navigate to are dev's, the mode the host names.
-    pane = open_pane(conn, athanor, thread, %{"ui_mode" => "dev"})
+    pane = open_pane(conn, athanor, thread, %{})
     pane_id = pane.id <> "-pane"
     intents = [%{kind: "copy_clipboard", text: "friday"}, %{kind: "navigate", to: "/activities"}]
 
@@ -1974,7 +1974,7 @@ defmodule PrismWeb.ThreadPaneLiveTest do
     thread: thread
   } do
     # The pages these navigate to are dev's, the mode the host names.
-    pane = open_pane(conn, athanor, thread, %{"ui_mode" => "dev"})
+    pane = open_pane(conn, athanor, thread, %{})
 
     intents = [
       %{kind: "navigate", to: "/etc/passwd"},

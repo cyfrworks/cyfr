@@ -789,13 +789,18 @@ defmodule PrismWeb.FilesLive do
           type="button"
           phx-click="navigate"
           phx-value-path=""
-          class="hover:text-white"
+          class="hover:text-text-primary"
         >
           athanor
         </button>
         <span :for={{name, path} <- @crumbs} class="flex items-center gap-1">
           <span class="text-gray-600">/</span>
-          <button type="button" phx-click="navigate" phx-value-path={path} class="hover:text-white">
+          <button
+            type="button"
+            phx-click="navigate"
+            phx-value-path={path}
+            class="hover:text-text-primary"
+          >
             {name}
           </button>
         </span>
@@ -882,7 +887,7 @@ defmodule PrismWeb.FilesLive do
               type="text"
               name="name"
               value={Path.basename(@relocating.path)}
-              class="mt-1 block w-full rounded bg-gray-800 border border-gray-700 px-2 py-1 font-mono text-xs text-white"
+              class="mt-1 block w-full rounded bg-gray-800 border border-gray-700 px-2 py-1 font-mono text-xs text-text-primary"
             />
           </label>
           <label :if={@relocating.mode == "move"} class="block text-sm text-gray-300">
@@ -892,7 +897,7 @@ defmodule PrismWeb.FilesLive do
               type="text"
               name="folder"
               value={parent(@relocating.path)}
-              class="mt-1 block w-full rounded bg-gray-800 border border-gray-700 px-2 py-1 font-mono text-xs text-white"
+              class="mt-1 block w-full rounded bg-gray-800 border border-gray-700 px-2 py-1 font-mono text-xs text-text-primary"
             />
           </label>
           <div class="flex gap-2">
@@ -932,7 +937,7 @@ defmodule PrismWeb.FilesLive do
                 type="text"
                 name="name"
                 aria-label="The new folder's name"
-                class="min-w-0 flex-1 rounded bg-gray-800 border border-gray-700 px-2 py-1 font-mono text-xs text-white"
+                class="min-w-0 flex-1 rounded bg-gray-800 border border-gray-700 px-2 py-1 font-mono text-xs text-text-primary"
               />
               <.button type="submit" size="sm">Create</.button>
               <.button type="button" variant="ghost" size="sm" phx-click="cancel_new_folder">
@@ -980,7 +985,7 @@ defmodule PrismWeb.FilesLive do
                     type="button"
                     phx-click="navigate"
                     phx-value-path={child(@path, entry.name)}
-                    class="flex items-center gap-2 text-gray-200 hover:text-white"
+                    class="flex items-center gap-2 text-gray-200 hover:text-text-primary"
                   >
                     <.icon name="folder" class="h-4 w-4 shrink-0 text-gray-500" />
                     <span class="font-mono break-all text-left @xl:break-normal @xl:wrap-anywhere">{entry.name}/</span>
@@ -990,7 +995,7 @@ defmodule PrismWeb.FilesLive do
                     type="button"
                     phx-click="open"
                     phx-value-path={child(@path, entry.name)}
-                    class="flex items-center gap-2 text-gray-300 hover:text-white"
+                    class="flex items-center gap-2 text-gray-300 hover:text-text-primary"
                   >
                     <.icon name="document" class="h-4 w-4 shrink-0 text-gray-600" />
                     <span class="font-mono break-all text-left @xl:break-normal @xl:wrap-anywhere">{entry.name}</span>
@@ -1016,7 +1021,7 @@ defmodule PrismWeb.FilesLive do
                     phx-click="relocate"
                     phx-value-path={child(@path, entry.name)}
                     phx-value-mode="rename"
-                    class="text-xs text-gray-500 hover:text-white mr-2"
+                    class="text-xs text-gray-500 hover:text-text-primary mr-2"
                   >
                     Rename
                   </button>
@@ -1026,7 +1031,7 @@ defmodule PrismWeb.FilesLive do
                     phx-click="relocate"
                     phx-value-path={child(@path, entry.name)}
                     phx-value-mode="move"
-                    class="text-xs text-gray-500 hover:text-white mr-2"
+                    class="text-xs text-gray-500 hover:text-text-primary mr-2"
                   >
                     Move
                   </button>
@@ -1136,7 +1141,7 @@ defmodule PrismWeb.FilesLive do
               <textarea
                 name="content"
                 rows="24"
-                class="w-full rounded-lg bg-gray-800 border border-gray-700 px-4 py-2 font-mono text-xs text-white focus:border-blue-500 focus:ring-1 focus:ring-blue-500"
+                class="w-full rounded-lg bg-gray-800 border border-gray-700 px-4 py-2 font-mono text-xs text-text-primary focus:border-blue-500 focus:ring-1 focus:ring-blue-500"
               >{@open.content}</textarea>
               <div class="flex gap-2">
                 <.button type="submit" class="text-xs px-2 py-0.5">Save</.button>
@@ -1224,7 +1229,7 @@ defmodule PrismWeb.FilesLive do
                     name="folder"
                     value={offer.folder}
                     aria-label="The folder under data/ to accept into"
-                    class="min-w-0 flex-1 rounded bg-gray-800 border border-gray-700 px-2 py-1 font-mono text-xs text-white"
+                    class="min-w-0 flex-1 rounded bg-gray-800 border border-gray-700 px-2 py-1 font-mono text-xs text-text-primary"
                   />
                   <.button type="submit" size="sm">Accept</.button>
                 </form>

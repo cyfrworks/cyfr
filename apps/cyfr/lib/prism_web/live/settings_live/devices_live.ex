@@ -366,7 +366,7 @@ defmodule PrismWeb.SettingsLive.DevicesLive do
         class="space-y-2 text-sm"
         data-test="pairing-install"
       >
-        <label for="pairing-install-entry" class="font-medium text-white">
+        <label for="pairing-install-entry" class="font-medium text-text-primary">
           Allow the CYFR app on another of your devices
         </label>
         <p class="text-xs text-gray-400" data-test="pairing-install-help">
@@ -389,7 +389,7 @@ defmodule PrismWeb.SettingsLive.DevicesLive do
             value={@entry}
             autocomplete="off"
             spellcheck="false"
-            class="min-w-0 flex-1 rounded-lg border border-gray-700 bg-gray-800 px-3 py-1.5 font-mono text-sm text-white"
+            class="min-w-0 flex-1 rounded-lg border border-gray-700 bg-gray-800 px-3 py-1.5 font-mono text-sm text-text-primary"
             data-test="pairing-install-entry"
           />
           <.button type="submit" data-test="pairing-install-submit">Continue</.button>
@@ -423,7 +423,7 @@ defmodule PrismWeb.SettingsLive.DevicesLive do
     </p>
     <.card :for={passkey <- listed(@waiting)}>
       <div class="space-y-1 text-sm" data-test="pairing-waiting" data-ref={passkey.ref}>
-        <p class="font-medium text-white">A browser asks to add a passkey</p>
+        <p class="font-medium text-text-primary">A browser asks to add a passkey</p>
         <p>
           Its code is <span class="font-mono" data-test="pairing-waiting-code">{passkey.code}</span>.
           Approve it only if a browser in front of you shows this same code. If you did
@@ -484,18 +484,18 @@ defmodule PrismWeb.SettingsLive.DevicesLive do
           >
             <div class="flex flex-wrap items-start justify-between gap-2">
               <p :if={row.key}>
-                <span class="font-medium text-white" data-test="device-name">
+                <span class="font-medium text-text-primary" data-test="device-name">
                   {key_title(row.key)}, added <.local_time at={row.key.added_at} />
                 </span>
                 <span class="font-mono text-gray-400">{row.key.code}</span>
               </p>
-              <p :if={!row.key} class="font-medium text-white" data-test="device-name">
+              <p :if={!row.key} class="font-medium text-text-primary" data-test="device-name">
                 {name(hd(row.clients))}
               </p>
               <a
                 :if={row.key && @account_page}
                 href={@account_page}
-                class="text-xs text-gray-400 underline hover:text-white"
+                class="text-xs text-gray-400 underline hover:text-text-primary"
                 data-test="device-account"
               >
                 Remove from your account

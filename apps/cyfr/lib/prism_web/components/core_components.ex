@@ -6,7 +6,35 @@ defmodule PrismWeb.CoreComponents do
   Shared UI components for Prism.
 
   Provides buttons, tables, badges, modals, forms, flash messages,
-  icons, and navigation helpers.
+  icons, and navigation helpers. They draw with the roles and the text
+  scale of `assets/css/app.css` alone, so each reads in light and in dark.
+
+  ## How a page speaks
+
+  A page explains itself in one sentence under its title
+  (`page_header/1`'s `explain`), and a part of it may carry one line under
+  its heading (`part/1`'s `explain`); nothing else on a page explains.
+
+  A press is answered in one way. What it made shows itself where it now
+  stands, marked for a moment (`made_class/1`). Where there is nothing to see,
+  a notice says so in the one place notices stand, and goes by itself
+  (`flash/1`, put with `put_flash/3`). A refusal that is about a field
+  stands under that field (`form_field/1`'s `refusal`, or `field_refusal/1`), and
+  goes when the field is changed. A press that takes more than a moment
+  says what it is doing until it ends (`button/1`'s `busy`). The main act
+  of a form or a part is its one solid button; Cancel, Close and every
+  other act beside it are quiet (`variant="ghost"`).
+
+  Three rules for a page built on these:
+
+    * A page clears a field's refusal when the field is changed or the
+      form is submitted again.
+    * A busy button's state is ended on every outcome, a refusal and a
+      dropped connection among them.
+    * A field's label and its refusal are tied to the field by
+      `form_field/1`, never by raw markup beside it: the label by `for`,
+      and the refusal by the id `input/1` and `textarea/1` name in their
+      `aria-describedby` (`<the control's id>-refusal`).
   """
 
   use Phoenix.Component
@@ -28,6 +56,8 @@ defmodule PrismWeb.CoreComponents do
   attr :id, :string, default: nil, doc: "the element's id, `flash-<kind>` when none"
 
   def flash(assigns) do
+    assigns = assign(assigns, :said, (assigns.id || "flash-#{assigns.kind}") <> "-said")
+
     ~H"""
     <div
       id={@id || "flash-#{@kind}"}
@@ -35,21 +65,31 @@ defmodule PrismWeb.CoreComponents do
       data-kind={@kind}
       phx-click={dismiss(@kind, @message)}
       class={[
-        "rounded-lg px-4 py-3 text-sm flex items-center justify-between cursor-pointer transition-opacity duration-500 shadow-lg wrap-anywhere",
-        @kind == :info && "bg-blue-900/80 text-blue-300 border border-blue-800",
-        @kind == :error && "bg-red-900/80 text-red-300 border border-red-800",
-        @kind == :warning && "bg-yellow-900/80 text-yellow-300 border border-yellow-800"
+        "flex cursor-pointer items-start gap-3 rounded-lg border bg-surface-raised px-4 py-3 text-read text-text-primary shadow-lg transition-opacity duration-500 wrap-anywhere",
+        @kind == :info && "border-border-default",
+        @kind == :error && "border-status-error/50",
+        @kind == :warning && "border-status-warning/50"
       ]}
       role="alert"
     >
-      <span><.said_line id={(@id || "flash-#{@kind}") <> "-said"} line={@message} /></span>
+      <span class="min-w-0 flex-1"><.said_line id={@said} line={@message} /></span>
+      <%!-- The mark of its kind, drawn before the words it follows. --%>
+      <span
+        aria-hidden="true"
+        class={[
+          "-order-1 mt-1.5 h-2 w-2 shrink-0 rounded-full",
+          @kind == :info && "bg-status-success",
+          @kind == :error && "bg-status-error",
+          @kind == :warning && "bg-status-warning"
+        ]}
+      />
       <%!-- The keyboard's way to the dismissal, which the flash's own
            click sends too. --%>
       <button
         type="button"
         aria-label="Dismiss"
         phx-click={dismiss(@kind, @message)}
-        class="text-xs opacity-60 ml-3 rounded px-1"
+        class="shrink-0 rounded px-1 text-read text-text-muted hover:text-text-primary"
       >
         &times;
       </button>
@@ -111,7 +151,7 @@ defmodule PrismWeb.CoreComponents do
         hidden
         phx-disconnected={JS.remove_attribute("hidden")}
         phx-connected={JS.set_attribute({"hidden", ""})}
-        class="rounded-lg px-4 py-3 text-sm shadow-lg bg-red-900/80 text-red-300 border border-red-800"
+        class="rounded-lg border border-status-error/50 bg-surface-raised px-4 py-3 text-read text-text-primary shadow-lg"
         role="alert"
         data-test="connection-lost"
       >
@@ -534,46 +574,69 @@ defmodule PrismWeb.CoreComponents do
   # Buttons
   # ============================================================================
 
+  @doc """
+  A button. The main act of a form or a part is `primary`, the one solid
+  button there; `ghost` is quiet, for Cancel, Close and each act beside
+  the main one; `secondary` is a quiet one with an edge, where a row of
+  acts needs them told apart from text; `danger` is an act that removes.
+
+  `busy` is a press still being worked on, for as long as the server says
+  so: the button turns a spinner, says `busy_label` in place of its words
+  ("Checking the code…") and takes no second press. Between a press and
+  the server's answer every button turns the spinner by itself.
+  """
   attr :type, :string, default: "button"
-  attr :variant, :string, default: "primary"
+  attr :variant, :string, default: "primary", values: ~w(primary secondary ghost danger)
   attr :size, :string, default: "md"
   attr :class, :string, default: ""
-  attr :rest, :global, include: ~w(disabled)
+  attr :busy, :boolean, default: false
+  attr :busy_label, :string, default: nil, doc: "what the press is doing, while `busy`"
+  attr :rest, :global, include: ~w(disabled form name value)
   slot :inner_block, required: true
 
   def button(assigns) do
+    assigns =
+      assigns
+      |> assign(:disabled, assigns.busy or assigns.rest[:disabled] in [true, "true", ""])
+      |> update(:rest, &Map.delete(&1, :disabled))
+
     ~H"""
     <button
       type={@type}
+      disabled={@disabled}
+      data-busy={@busy}
+      aria-busy={@busy && "true"}
       class={[
-        "inline-flex items-center justify-center gap-2 rounded-lg font-medium transition-colors focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-offset-gray-900",
+        "btn inline-flex items-center justify-center gap-2 rounded-lg font-medium transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-border-focus disabled:cursor-default disabled:opacity-60",
         button_size_class(@size),
         button_variant_class(@variant),
         @class
       ]}
       {@rest}
     >
-      {render_slot(@inner_block)}
+      <span
+        aria-hidden="true"
+        class="btn-spinner h-3.5 w-3.5 shrink-0 animate-spin rounded-full border-2 border-current border-t-transparent"
+      />{if @busy && @busy_label, do: @busy_label, else: render_slot(@inner_block)}
     </button>
     """
   end
 
-  defp button_size_class("sm"), do: "px-3 py-1.5 text-xs"
-  defp button_size_class(_), do: "px-4 py-2 text-sm"
+  defp button_size_class("sm"), do: "px-3 py-1.5 text-note"
+  defp button_size_class(_), do: "px-4 py-2 text-read"
 
   defp button_variant_class("primary"),
-    do: "bg-blue-600 text-white hover:bg-blue-500 focus:ring-blue-500"
+    do: "bg-accent-primary text-on-accent hover:bg-accent-muted"
 
   defp button_variant_class("secondary"),
-    do: "bg-gray-700 text-gray-200 hover:bg-gray-600 focus:ring-gray-500"
+    do:
+      "border border-border-default bg-surface-overlay text-text-primary hover:bg-border-default"
 
   defp button_variant_class("danger"),
-    do: "bg-red-600 text-white hover:bg-red-500 focus:ring-red-500"
+    do: "border border-status-error/50 text-status-error hover:bg-status-error/10"
 
   defp button_variant_class("ghost"),
-    do: "text-gray-400 hover:text-white hover:bg-gray-800 focus:ring-gray-500"
-
-  defp button_variant_class(_), do: button_variant_class("primary")
+    do: "text-text-secondary hover:bg-surface-overlay hover:text-text-primary"
 
   # ============================================================================
   # Badges
@@ -585,7 +648,7 @@ defmodule PrismWeb.CoreComponents do
   def badge(assigns) do
     ~H"""
     <span class={[
-      "inline-flex items-center [overflow-wrap:normal] rounded-full px-2.5 py-0.5 text-xs font-medium",
+      "inline-flex items-center [overflow-wrap:normal] rounded-full px-2.5 py-0.5 text-label font-medium",
       badge_color_class(@color)
     ]}>
       {render_slot(@inner_block)}
@@ -593,14 +656,60 @@ defmodule PrismWeb.CoreComponents do
     """
   end
 
-  defp badge_color_class("green"), do: "bg-green-900/50 text-green-300 border border-green-800"
-  defp badge_color_class("red"), do: "bg-red-900/50 text-red-300 border border-red-800"
+  defp badge_color_class("green"),
+    do: "border border-status-success/30 bg-status-success/10 text-status-success"
+
+  defp badge_color_class("red"),
+    do: "border border-status-error/30 bg-status-error/10 text-status-error"
 
   defp badge_color_class("yellow"),
-    do: "bg-yellow-900/50 text-yellow-300 border border-yellow-800"
+    do: "border border-status-warning/30 bg-status-warning/10 text-status-warning"
 
-  defp badge_color_class("blue"), do: "bg-blue-900/50 text-blue-300 border border-blue-800"
-  defp badge_color_class(_), do: "bg-gray-800 text-gray-300 border border-gray-700"
+  defp badge_color_class("blue"),
+    do: "border border-status-info/30 bg-status-info/10 text-status-info"
+
+  defp badge_color_class(_),
+    do: "border border-border-default bg-surface-overlay text-text-secondary"
+
+  # ============================================================================
+  # Avatars
+  # ============================================================================
+
+  # One of a few colours, the same for a name each time: each a fill dark
+  # enough, in light and in dark, for the white initial on it to be read
+  # (`avatar_tints/0`, which a test measures).
+  @avatar_tints ~w(bg-violet-700 bg-amber-700 bg-rose-700 bg-teal-700 bg-sky-700 bg-indigo-700)
+  @avatar_none "bg-purple-700"
+
+  @doc "The fills an avatar takes, a named person's and nobody's."
+  @spec avatar_tints() :: [String.t()]
+  def avatar_tints, do: [@avatar_none | @avatar_tints]
+
+  @doc """
+  A person's avatar: their name's first letter, white, on one of a few
+  colours, the same for a name each time; `?` for nobody named.
+  """
+  attr :name, :string, default: nil
+
+  def avatar(assigns) do
+    ~H"""
+    <span
+      aria-hidden="true"
+      class={[
+        "flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-read font-semibold text-white",
+        avatar_tint(@name)
+      ]}
+    >
+      {avatar_initial(@name)}
+    </span>
+    """
+  end
+
+  defp avatar_initial(nil), do: "?"
+  defp avatar_initial(name), do: name |> String.first() |> String.upcase()
+
+  defp avatar_tint(nil), do: @avatar_none
+  defp avatar_tint(name), do: Enum.at(@avatar_tints, :erlang.phash2(name, length(@avatar_tints)))
 
   # ============================================================================
   # Cards
@@ -611,9 +720,46 @@ defmodule PrismWeb.CoreComponents do
 
   def card(assigns) do
     ~H"""
-    <div class={["rounded-lg border border-gray-800 bg-gray-900 p-6", @class]}>
+    <div class={["rounded-lg border border-border-default bg-surface-raised p-5", @class]}>
       {render_slot(@inner_block)}
     </div>
+    """
+  end
+
+  @doc """
+  A part of a page: its heading, at most one line under it that says what
+  the part is for (`explain`), the acts that belong to the whole part, and
+  what it holds.
+  """
+  attr :title, :string, required: true
+  attr :explain, :string, default: nil
+  attr :id, :string, default: nil
+  attr :class, :string, default: ""
+  slot :actions
+  slot :inner_block, required: true
+
+  def part(assigns) do
+    ~H"""
+    <section
+      id={@id}
+      aria-label={@title}
+      class={["rounded-lg border border-border-default bg-surface-raised p-5", @class]}
+    >
+      <div class="flex flex-wrap items-start justify-between gap-x-4 gap-y-2">
+        <div class="min-w-0">
+          <h3 class="text-heading font-semibold text-text-primary">{@title}</h3>
+          <p :if={@explain} data-explain class="mt-1 max-w-prose-line text-note text-text-secondary">
+            {@explain}
+          </p>
+        </div>
+        <div :if={@actions != []} class="flex shrink-0 items-center gap-2">
+          {render_slot(@actions)}
+        </div>
+      </div>
+      <div class="mt-4">
+        {render_slot(@inner_block)}
+      </div>
+    </section>
     """
   end
 
@@ -641,22 +787,22 @@ defmodule PrismWeb.CoreComponents do
 
   def table(assigns) do
     ~H"""
-    <table class="block w-full divide-y divide-gray-800 @3xl:table @3xl:min-w-full">
+    <table class="block w-full divide-y divide-border-default @3xl:table @3xl:min-w-full">
       <thead class="sr-only @3xl:not-sr-only">
         <tr>
           <th
             :for={col <- @col}
-            class="px-4 py-3 text-left text-xs font-medium uppercase tracking-wider text-gray-500"
+            class="px-4 py-3 text-left text-label font-medium text-text-muted"
           >
             {col[:label]}
           </th>
         </tr>
       </thead>
-      <tbody class="block divide-y divide-gray-800 @3xl:table-row-group">
+      <tbody class="block divide-y divide-border-default @3xl:table-row-group">
         <tr
           :for={row <- @rows}
           class={[
-            "block py-2 hover:bg-gray-800/50 transition-colors @3xl:table-row @3xl:py-0",
+            "block py-2 hover:bg-surface-overlay/50 transition-colors @3xl:table-row @3xl:py-0",
             @row_click && "cursor-pointer"
           ]}
           phx-click={@row_click && @row_click.(row)}
@@ -664,7 +810,7 @@ defmodule PrismWeb.CoreComponents do
           <td
             :for={col <- @col}
             data-label={col[:label]}
-            class="block px-4 py-1 text-sm text-gray-300 [overflow-wrap:anywhere] [&_button]:[overflow-wrap:normal] before:block before:text-xs before:uppercase before:tracking-wider before:text-gray-500 before:content-[attr(data-label)] @3xl:table-cell @3xl:py-3 @3xl:before:content-none"
+            class="block px-4 py-1 text-read text-text-primary [overflow-wrap:anywhere] [&_button]:[overflow-wrap:normal] before:block before:text-label before:text-text-muted before:content-[attr(data-label)] @3xl:table-cell @3xl:py-3 @3xl:before:content-none"
           >
             {render_slot(col, row)}
           </td>
@@ -715,13 +861,13 @@ defmodule PrismWeb.CoreComponents do
     >
       <.focus_wrap id={@id <> "-wrap"} class="flex h-full items-center justify-center">
         <div
-          class="fixed inset-0 bg-black/60"
+          class="fixed inset-0 bg-black/50"
           phx-click={@on_cancel}
         />
         <div
           data-sheet
           class={[
-            "relative z-10 w-full rounded-lg bg-gray-900 border border-gray-800 shadow-xl",
+            "relative z-10 w-full rounded-lg border border-border-default bg-surface-raised text-text-primary shadow-xl",
             @size == "wide" && "max-w-2xl max-h-[min(80vh,100%)] flex flex-col",
             @size == "default" && "max-w-lg max-h-full overflow-y-auto p-6"
           ]}
@@ -746,7 +892,7 @@ defmodule PrismWeb.CoreComponents do
         "h-2 w-2 rounded-full",
         status_dot_class(@status)
       ]} />
-      <span class="text-sm">{@status}</span>
+      <span class="text-read">{@status}</span>
     </span>
     """
   end
@@ -760,17 +906,17 @@ defmodule PrismWeb.CoreComponents do
   # Red         — terminal failure (failed, error)
   # Amber       — non-error termination or warning (cancelled, degraded)
   # Gray        — unknown
-  defp status_dot_class("running"), do: "bg-green-400 animate-pulse"
-  defp status_dot_class("pending"), do: "bg-green-400 animate-pulse"
-  defp status_dot_class("completed"), do: "bg-green-400"
-  defp status_dot_class("success"), do: "bg-green-400"
-  defp status_dot_class("ok"), do: "bg-green-400"
-  defp status_dot_class("healthy"), do: "bg-green-400"
-  defp status_dot_class("failed"), do: "bg-red-400"
-  defp status_dot_class("error"), do: "bg-red-400"
-  defp status_dot_class("cancelled"), do: "bg-amber-400"
-  defp status_dot_class("degraded"), do: "bg-amber-400"
-  defp status_dot_class(_), do: "bg-gray-400"
+  defp status_dot_class("running"), do: "bg-status-success animate-pulse"
+  defp status_dot_class("pending"), do: "bg-status-success animate-pulse"
+  defp status_dot_class("completed"), do: "bg-status-success"
+  defp status_dot_class("success"), do: "bg-status-success"
+  defp status_dot_class("ok"), do: "bg-status-success"
+  defp status_dot_class("healthy"), do: "bg-status-success"
+  defp status_dot_class("failed"), do: "bg-status-error"
+  defp status_dot_class("error"), do: "bg-status-error"
+  defp status_dot_class("cancelled"), do: "bg-status-warning"
+  defp status_dot_class("degraded"), do: "bg-status-warning"
+  defp status_dot_class(_), do: "bg-text-muted"
 
   # ============================================================================
   # Empty State
@@ -781,8 +927,8 @@ defmodule PrismWeb.CoreComponents do
 
   def empty_state(assigns) do
     ~H"""
-    <div class="flex flex-col items-center justify-center py-12 text-gray-500">
-      <p class="text-sm">{@message}</p>
+    <div class="flex flex-col items-center justify-center py-12 text-text-muted">
+      <p class="text-read">{@message}</p>
       {render_slot(@inner_block)}
     </div>
     """
@@ -800,9 +946,9 @@ defmodule PrismWeb.CoreComponents do
 
   def live_loading(assigns) do
     ~H"""
-    <div class={["flex items-center justify-center gap-2 py-8 text-sm text-gray-500", @class]}>
+    <div class={["flex items-center justify-center gap-2 py-8 text-read text-text-muted", @class]}>
       <span
-        class="inline-block h-3 w-3 animate-spin rounded-full border-2 border-gray-600 border-t-blue-400"
+        class="inline-block h-3 w-3 animate-spin rounded-full border-2 border-border-default border-t-accent-primary"
         aria-hidden="true"
       />
       <span>{@message}</span>
@@ -816,7 +962,10 @@ defmodule PrismWeb.CoreComponents do
 
   def live_empty(assigns) do
     ~H"""
-    <div class={["flex flex-col items-center justify-center gap-2 py-8 text-sm text-gray-500", @class]}>
+    <div class={[
+      "flex flex-col items-center justify-center gap-2 py-8 text-read text-text-muted",
+      @class
+    ]}>
       <span>{@message}</span>
       {render_slot(@inner_block)}
     </div>
@@ -830,7 +979,7 @@ defmodule PrismWeb.CoreComponents do
   def live_error(assigns) do
     ~H"""
     <div class={[
-      "flex flex-col items-center justify-center gap-2 py-8 text-sm text-red-400",
+      "flex flex-col items-center justify-center gap-2 py-8 text-read text-status-error",
       @class
     ]}>
       <span>{@message}</span>
@@ -843,14 +992,24 @@ defmodule PrismWeb.CoreComponents do
   # Page Header
   # ============================================================================
 
+  @doc """
+  A page's title, the one sentence that says what the page is for
+  (`explain`), and the acts that belong to the whole page.
+  """
   attr :title, :string, required: true
+  attr :explain, :string, default: nil
   slot :actions
 
   def page_header(assigns) do
     ~H"""
-    <div class="flex items-center justify-between">
-      <h2 class="text-lg font-semibold text-white">{@title}</h2>
-      <div :if={@actions != []} class="flex items-center gap-2">
+    <div class="flex flex-wrap items-start justify-between gap-x-4 gap-y-3">
+      <div class="min-w-0">
+        <h2 class="text-title font-semibold text-text-primary">{@title}</h2>
+        <p :if={@explain} data-explain class="mt-1 max-w-prose-line text-read text-text-secondary">
+          {@explain}
+        </p>
+      </div>
+      <div :if={@actions != []} class="flex shrink-0 items-center gap-2">
         {render_slot(@actions)}
       </div>
     </div>
@@ -863,7 +1022,7 @@ defmodule PrismWeb.CoreComponents do
 
   attr :label, :string, required: true
   attr :active, :boolean, default: false
-  attr :active_class, :string, default: "bg-gray-700 text-white"
+  attr :active_class, :string, default: "bg-accent-primary/15 text-text-primary"
   attr :class, :string, default: ""
   attr :rest, :global
 
@@ -871,8 +1030,11 @@ defmodule PrismWeb.CoreComponents do
     ~H"""
     <button
       class={[
-        "px-3 py-1.5 rounded-full text-xs font-medium transition-colors",
-        if(@active, do: @active_class, else: "bg-gray-800 text-gray-400 hover:text-gray-300"),
+        "px-3 py-1.5 rounded-full text-label font-medium transition-colors",
+        if(@active,
+          do: @active_class,
+          else: "bg-surface-overlay text-text-secondary hover:text-text-primary"
+        ),
         @class
       ]}
       {@rest}
@@ -897,9 +1059,10 @@ defmodule PrismWeb.CoreComponents do
     <input
       type={@type}
       class={[
-        "w-full rounded-lg bg-gray-800 border border-gray-700 px-4 py-2 text-sm text-white placeholder-gray-500 focus:border-blue-500 focus:ring-1 focus:ring-blue-500",
+        "w-full rounded-lg border border-border-default bg-surface-base px-3 py-2 text-read text-text-primary placeholder:text-text-muted focus:border-border-focus focus:outline-none focus:ring-1 focus:ring-border-focus",
         @class
       ]}
+      aria-describedby={@rest[:id] && @rest[:id] <> "-refusal"}
       {@rest}
     />
     """
@@ -914,13 +1077,103 @@ defmodule PrismWeb.CoreComponents do
     ~H"""
     <textarea
       class={[
-        "w-full rounded-lg bg-gray-800 border border-gray-700 px-4 py-2 text-sm text-white placeholder-gray-500 focus:border-blue-500 focus:ring-1 focus:ring-blue-500",
+        "w-full rounded-lg border border-border-default bg-surface-base px-3 py-2 text-read text-text-primary placeholder:text-text-muted focus:border-border-focus focus:outline-none focus:ring-1 focus:ring-border-focus",
         @class
       ]}
+      aria-describedby={@rest[:id] && @rest[:id] <> "-refusal"}
       {@rest}
     ></textarea>
     """
   end
+
+  @doc """
+  A field of a form: its label, the control, at most one line of help
+  under it, and, when the press was refused for what this field holds,
+  the refusal under it (`refusal`), which the form clears as the field
+  changes. `for` is the control's id.
+  """
+  attr :label, :string, required: true
+  attr :for, :string, default: nil
+  attr :hint, :string, default: nil
+  attr :refusal, :string, default: nil
+  attr :class, :string, default: ""
+  slot :inner_block, required: true
+
+  def form_field(assigns) do
+    ~H"""
+    <div class={["space-y-1.5", @class]}>
+      <label for={@for} class="block text-label font-medium text-text-secondary">{@label}</label>
+      {render_slot(@inner_block)}
+      <p :if={@hint && !@refusal} class="max-w-prose-line text-note text-text-muted">{@hint}</p>
+      <.field_refusal :if={@refusal} id={@for && @for <> "-refusal"}>{@refusal}</.field_refusal>
+    </div>
+    """
+  end
+
+  @doc """
+  One of a few, chosen by a press: the chosen one shows itself, which is
+  the press's whole answer. Each option is `{value, words}`; a press sends
+  `event` with the value under `param`.
+  """
+  attr :name, :string, required: true, doc: "what is chosen, for a screen reader"
+  attr :event, :string, required: true
+  attr :param, :string, required: true
+  attr :chosen, :string, required: true
+  attr :options, :list, required: true
+
+  def segmented(assigns) do
+    ~H"""
+    <div
+      role="group"
+      aria-label={@name}
+      class="inline-flex max-w-full flex-wrap gap-0.5 rounded-lg border border-border-default bg-surface-base p-0.5"
+    >
+      <button
+        :for={{value, words} <- @options}
+        type="button"
+        aria-pressed={to_string(@chosen == value)}
+        phx-click={@event}
+        {%{"phx-value-" <> @param => value}}
+        class={[
+          "rounded-md px-3 py-1.5 text-read transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-border-focus",
+          if(@chosen == value,
+            do: "bg-accent-primary font-medium text-on-accent",
+            else: "text-text-secondary hover:bg-surface-overlay hover:text-text-primary"
+          )
+        ]}
+      >
+        {words}
+      </button>
+    </div>
+    """
+  end
+
+  @doc "Why a press was refused, under the field it is about."
+  attr :id, :string, default: nil
+  attr :class, :string, default: nil
+  slot :inner_block, required: true
+
+  def field_refusal(assigns) do
+    ~H"""
+    <p
+      id={@id}
+      role="alert"
+      data-refusal
+      class={["max-w-prose-line text-note text-status-error", @class]}
+    >
+      {render_slot(@inner_block)}
+    </p>
+    """
+  end
+
+  @doc """
+  The class of a thing just made, which marks it for a moment where it
+  now stands: `class={made_class(@made == row.id)}`. A page holds what it last
+  made and drops it at the next press, so the mark is drawn once.
+  """
+  @spec made_class(boolean()) :: String.t() | nil
+  def made_class(true), do: "made"
+  def made_class(_not_made), do: nil
 
   # ============================================================================
   # Times
@@ -1036,7 +1289,12 @@ defmodule PrismWeb.CoreComponents do
     assigns = assign(assigns, :errors, errors)
 
     ~H"""
-    <span :for={error <- @errors} role="alert" data-test="upload-refusal" class="text-xs text-red-300">
+    <span
+      :for={error <- @errors}
+      role="alert"
+      data-test="upload-refusal"
+      class="text-note text-status-error"
+    >
       {refusal_words(error)}
     </span>
     """

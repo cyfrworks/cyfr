@@ -254,6 +254,7 @@ launch.
 | `no_passkey` | with no passkey on this computer the page ends, the sign-in says no passkey was used, and nothing is added | the sign-in's words; the account's log |
 | `passkey` | a passkey adds this computer's key to its account and signs the app in as it, nothing pressed on the page, and the CYFR opens with nothing more asked | the account's log at the directory, one key longer; the rail's account; every address the app's pages went to |
 | `matched_code` | a browser's passkey is approved here: the app and the device's own window show the browser's code, and with the passphrase the passkey is added | the code in each; the account's log, without that key before and with it after |
+| `rail_mode` | **Light** or **Dark** chosen under **Preferences** shows on the rail beside the page too, and **System** gives both back to the system | the rail's page: what main told it and the scheme it draws in, after each choice |
 | `recovery` | signed out, the recovery code typed on the app's own page signs the same account in with a key made fresh, the page saying "Signing you in…" and its field emptied in the turn it is sent, no page of the account service's opened, and its CYFR is listed as before and opens by itself | the log, one key longer; the page as the code is sent; the account service's front, by the requests that name the app; the rail; every address the app's pages went to |
 | `named_alone` | in the whole launch the app's name in a user agent reached the account service alone | each front's requests, by agent |
 

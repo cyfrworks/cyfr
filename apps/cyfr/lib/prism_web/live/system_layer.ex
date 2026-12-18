@@ -3189,7 +3189,7 @@ defmodule PrismWeb.SystemLayer do
               aria-label={@away_label}
               title={@away_label}
               data-test="prompt-close"
-              class="-m-2 flex h-11 w-11 shrink-0 items-center justify-center rounded-md text-gray-300 hover:bg-gray-800 hover:text-white focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-300"
+              class="-m-2 flex h-11 w-11 shrink-0 items-center justify-center rounded-md text-gray-300 hover:bg-gray-800 hover:text-text-primary focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-300"
             >
               <span aria-hidden="true" class="text-2xl leading-none">×</span>
             </button>
@@ -3599,7 +3599,7 @@ defmodule PrismWeb.SystemLayer do
         phx-mounted={JS.ignore_attributes(["open"])}
         data-test="prompt-details"
       >
-        <summary class="cursor-pointer rounded py-1 text-sm text-gray-300 hover:text-white focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-300">
+        <summary class="cursor-pointer rounded py-1 text-sm text-gray-300 hover:text-text-primary focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-300">
           Details
         </summary>
         <dl class="mt-1 grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 text-sm">

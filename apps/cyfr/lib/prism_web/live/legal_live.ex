@@ -112,7 +112,7 @@ defmodule PrismWeb.LegalLive do
     ~H"""
     <div class="space-y-6">
       <div>
-        <h2 class="text-lg font-semibold text-white">Legal</h2>
+        <h2 class="text-lg font-semibold text-text-primary">Legal</h2>
         <p class="text-sm text-gray-400 mt-1">
           Policy text published by {@publisher || "the registry"}. Lawyer-drafted final copy
           replaces placeholders before public launch.
@@ -145,7 +145,7 @@ defmodule PrismWeb.LegalLive do
         id="who-reads"
         class="rounded-lg border border-gray-800 bg-gray-900/60 p-4 text-sm text-gray-300"
       >
-        <h3 class="text-base font-semibold text-white mb-2">Who can read what on this CYFR</h3>
+        <h3 class="text-base font-semibold text-text-primary mb-2">Who can read what on this CYFR</h3>
         <p>
           Whoever runs the machine this CYFR runs on can read what it keeps there: your files,
           your vault's values and your messages among them. The people of a thread see its
@@ -159,7 +159,7 @@ defmodule PrismWeb.LegalLive do
 
       <div :if={!@loading && !@error}>
         <%!-- A policy that opens with its own heading is named once, by it. --%>
-        <h3 :if={!own_heading?(@markdown)} class="text-base font-semibold text-white mb-3">
+        <h3 :if={!own_heading?(@markdown)} class="text-base font-semibold text-text-primary mb-3">
           {@title}
         </h3>
         <div
@@ -184,10 +184,10 @@ defmodule PrismWeb.LegalLive do
   end
 
   defp tab_class(true),
-    do: "bg-gray-800 text-white border-gray-700"
+    do: "bg-gray-800 text-text-primary border-gray-700"
 
   defp tab_class(false),
-    do: "text-gray-400 hover:text-white border-gray-800 hover:border-gray-700"
+    do: "text-gray-400 hover:text-text-primary border-gray-800 hover:border-gray-700"
 
   defp normalize_tab(name) when is_binary(name) do
     case Enum.find(@tabs, fn {n, _} -> n == name end) do

@@ -443,7 +443,7 @@ defmodule PrismWeb.EntryLive do
           >
             &larr; Back to the Compendium
           </a>
-          <h2 class="text-lg font-semibold text-white mt-1">{@ref}</h2>
+          <h2 class="text-lg font-semibold text-text-primary mt-1">{@ref}</h2>
           <p :if={@kind == "r"} class="mt-1 text-sm text-gray-400" data-glossary="reagent">
             {Prima.Glossary.sentence(:reagent)}
           </p>
@@ -460,7 +460,7 @@ defmodule PrismWeb.EntryLive do
             type="button"
             phx-click="share"
             data-test="entry-share"
-            class="px-3 py-1.5 text-xs rounded border border-gray-700 bg-gray-800 text-gray-300 hover:bg-gray-700 hover:text-white"
+            class="px-3 py-1.5 text-xs rounded border border-gray-700 bg-gray-800 text-gray-300 hover:bg-gray-700 hover:text-text-primary"
           >
             Share
           </button>
@@ -482,25 +482,25 @@ defmodule PrismWeb.EntryLive do
           <dl class="grid grid-cols-2 md:grid-cols-4 gap-4">
             <div>
               <dt class="text-xs text-gray-500 uppercase">Name</dt>
-              <dd class="text-sm text-white mt-1">
+              <dd class="text-sm text-text-primary mt-1">
                 {@entry["name"] || "-"}
               </dd>
             </div>
             <div>
               <dt class="text-xs text-gray-500 uppercase">Version</dt>
-              <dd class="text-sm text-white mt-1">
+              <dd class="text-sm text-text-primary mt-1">
                 {@entry["version"] || "-"}
               </dd>
             </div>
             <div>
               <dt class="text-xs text-gray-500 uppercase">Category</dt>
-              <dd class="text-sm text-white mt-1">
+              <dd class="text-sm text-text-primary mt-1">
                 {@entry["category"] || "-"}
               </dd>
             </div>
             <div>
               <dt class="text-xs text-gray-500 uppercase">Language</dt>
-              <dd class="text-sm text-white mt-1">
+              <dd class="text-sm text-text-primary mt-1">
                 {@entry["language"] || "-"}
               </dd>
             </div>
@@ -528,7 +528,7 @@ defmodule PrismWeb.EntryLive do
               Function
               <select
                 name="function"
-                class="mt-1 block w-full rounded-lg bg-gray-800 border border-gray-700 px-3 py-2 font-mono text-sm text-white"
+                class="mt-1 block w-full rounded-lg bg-gray-800 border border-gray-700 px-3 py-2 font-mono text-sm text-text-primary"
               >
                 <option
                   :for={function <- runnable(@entry)}
@@ -543,7 +543,7 @@ defmodule PrismWeb.EntryLive do
               name="args"
               rows="4"
               placeholder="Arguments as a JSON object keyed by parameter name (optional), such as {&quot;city&quot;: &quot;Lisbon&quot;}"
-              class="w-full rounded-lg bg-gray-800 border border-gray-700 px-4 py-2 font-mono text-sm text-white placeholder-gray-500 focus:border-blue-500 focus:ring-1 focus:ring-blue-500"
+              class="w-full rounded-lg bg-gray-800 border border-gray-700 px-4 py-2 font-mono text-sm text-text-primary placeholder-gray-500 focus:border-blue-500 focus:ring-1 focus:ring-blue-500"
             >{@args}</textarea>
             <.button type="submit" disabled={@running}>
               {if @running, do: "Running…", else: "Run"}
@@ -647,7 +647,7 @@ defmodule PrismWeb.EntryLive do
         data-test="permission"
         data-action={action.name}
       >
-        <p class="text-sm text-white">{@permissions.name} wants to {action.title}</p>
+        <p class="text-sm text-text-primary">{@permissions.name} wants to {action.title}</p>
         <.answers
           answers={for a <- @permissions.answers, a.line == ask_line(action), do: a}
           declared={action}
@@ -661,17 +661,17 @@ defmodule PrismWeb.EntryLive do
         >
           <input type="hidden" name="line" value={ask_line(action)} />
           <input type="hidden" name="declaration_digest" value={Asks.digest(action)} />
-          <select name="effect" class="rounded bg-gray-800 px-2 py-1 text-white">
+          <select name="effect" class="rounded bg-gray-800 px-2 py-1 text-text-primary">
             <option value="allow">Allow</option>
             <option value="deny">Deny</option>
           </select>
-          <select name="caller" class="rounded bg-gray-800 px-2 py-1 text-white">
+          <select name="caller" class="rounded bg-gray-800 px-2 py-1 text-text-primary">
             <option value="any">when anyone starts it</option>
             <option :for={caller <- @permissions.callers} value={caller}>
               {when_words(caller, @permissions.names)}
             </option>
           </select>
-          <select name="lasts" class="rounded bg-gray-800 px-2 py-1 text-white">
+          <select name="lasts" class="rounded bg-gray-800 px-2 py-1 text-text-primary">
             <option value="always">always</option>
             <option value="hour">for an hour</option>
           </select>
@@ -685,7 +685,7 @@ defmodule PrismWeb.EntryLive do
         data-test="permission-line"
         data-line={line}
       >
-        <p class="text-sm text-white">{@permissions.name} wants to {reach_words(line)}</p>
+        <p class="text-sm text-text-primary">{@permissions.name} wants to {reach_words(line)}</p>
         <.answers
           answers={answers}
           declared={nil}
@@ -846,7 +846,7 @@ defmodule PrismWeb.EntryLive do
         data-test="function"
         data-name={function["name"]}
       >
-        <p class="font-mono text-sm text-white break-all">{signature(function)}</p>
+        <p class="font-mono text-sm text-text-primary break-all">{signature(function)}</p>
         <p :if={function["docs"] not in [nil, ""]} class="text-sm text-gray-300 whitespace-pre-wrap">
           {function["docs"]}
         </p>

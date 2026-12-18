@@ -877,7 +877,7 @@ defmodule PrismWeb.AquaLive.ScrollsComponent do
               placeholder="pack-name"
               pattern="[A-Za-z0-9][A-Za-z0-9_-]*"
               required
-              class="w-full rounded border border-gray-700 bg-gray-900 px-2 py-1 font-mono text-xs text-white placeholder-gray-600 focus:border-blue-500"
+              class="w-full rounded border border-gray-700 bg-gray-900 px-2 py-1 font-mono text-xs text-text-primary placeholder-gray-600 focus:border-blue-500"
             />
             <input
               :if={@editor.scroll == nil}
@@ -886,7 +886,7 @@ defmodule PrismWeb.AquaLive.ScrollsComponent do
               placeholder={if @editor.pack == nil, do: "its-first-scroll", else: "scroll-name"}
               pattern="[A-Za-z0-9][A-Za-z0-9_-]*"
               required
-              class="w-full rounded border border-gray-700 bg-gray-900 px-2 py-1 font-mono text-xs text-white placeholder-gray-600 focus:border-blue-500"
+              class="w-full rounded border border-gray-700 bg-gray-900 px-2 py-1 font-mono text-xs text-text-primary placeholder-gray-600 focus:border-blue-500"
             />
             <span :if={@editor.scroll} class="block font-mono text-xs text-gray-200">
               {@editor.pack}:{@editor.scroll}
@@ -1045,7 +1045,7 @@ defmodule PrismWeb.AquaLive.ScrollsComponent do
                     phx-target={@myself}
                     phx-value-pack={pack.name}
                     phx-value-folder={scroll.folder}
-                    class="text-left text-xs text-gray-300 hover:text-white"
+                    class="text-left text-xs text-gray-300 hover:text-text-primary"
                   >
                     <span class="font-mono">{scroll.name}</span>
                     <span :if={scroll.description != ""} class="ml-2 text-gray-500">{scroll.description}</span>

@@ -497,7 +497,10 @@ defmodule PrismWeb.WebhooksLive do
     <div id="webhooks-page" class="space-y-6" phx-hook="LocalTimes">
       <.page_header title="Webhooks">
         <:actions>
-          <.button phx-click="toggle_create">
+          <.button
+            variant={if @show_form && is_nil(@editing_name), do: "ghost", else: "primary"}
+            phx-click="toggle_create"
+          >
             {if @show_form && is_nil(@editing_name), do: "Cancel", else: "Create Webhook"}
           </.button>
         </:actions>
@@ -657,7 +660,7 @@ defmodule PrismWeb.WebhooksLive do
             <textarea
               name="args_template"
               rows="6"
-              class="w-full rounded-lg bg-gray-800 border border-gray-700 px-4 py-2 text-sm text-white font-mono focus:border-blue-500 focus:ring-1 focus:ring-blue-500"
+              class="w-full rounded-lg bg-gray-800 border border-gray-700 px-4 py-2 text-sm text-text-primary font-mono focus:border-blue-500 focus:ring-1 focus:ring-blue-500"
               phx-debounce="250"
             >{@form_args_template}</textarea>
           </div>

@@ -29,12 +29,6 @@ defmodule PrismWeb.CommandPaletteTest do
     user = test_user()
     conn = log_in_user(conn, user)
 
-    # The developer's lookups, entries among them, are offered in dev.
-    {:ok, row} = Sanctum.Tenancy.Users.get(Arca.Test.SuiteBoot.instance(), user.user_id)
-
-    {:ok, _} =
-      Sanctum.Tenancy.Users.put_prefs(Arca.Test.SuiteBoot.instance(), row, %{"mode" => "dev"})
-
     athanor = seated_athanor()
     ctx = %{Sanctum.TestContext.local() | user_id: user.user_id, athanor_id: athanor.id}
 
@@ -55,20 +49,85 @@ defmodule PrismWeb.CommandPaletteTest do
              ~s(#command-palette [phx-value-to="/compendium/r:local.palette-probe:0.1.0"])
            )
 
-    assert has_element?(view, ~s(#command-palette input[placeholder^="Search pages, entries"]))
-  end
-
-  test "Search's own line names what the lite view searches, and no entry", %{conn: conn} do
-    conn = log_in_user(conn, test_user())
-    seated_athanor()
-
-    {view, _html} = mount_athanor(conn, "/settings")
-    view |> with_target("#command-palette") |> render_click("toggle", %{})
-
     assert has_element?(
              view,
-             ~s|#command-palette input[placeholder="Search pages, tinctures, threads…  (Esc to close)"]|
+             ~s|#command-palette input[placeholder="Search settings, tinctures, threads…  (Esc to close)"]|
            )
+  end
+
+  # What a person types for a setting finds it, on the page that holds it:
+  # the words are theirs, not the page's name.
+  describe "the search finds settings" do
+    setup %{conn: conn} do
+      conn = log_in_user(conn, test_user())
+      {view, _html} = mount_athanor(conn, "/settings")
+      view |> with_target("#command-palette") |> render_click("toggle", %{})
+      {:ok, view: view}
+    end
+
+    defp typed(view, text) do
+      view |> with_target("#command-palette") |> render_keyup("search", %{"value" => text})
+
+      view
+      |> render()
+      |> LazyHTML.from_fragment()
+      |> LazyHTML.query("#command-palette button[phx-click=pick]")
+      |> LazyHTML.attribute("phx-value-to")
+    end
+
+    test "\"dock\" finds Preferences' Dock, opened at its place", %{view: view} do
+      assert typed(view, "dock") == ["/settings/preferences#dock"]
+      assert has_element?(view, "#command-palette button[phx-click=pick]", "Preferences")
+      assert typed(view, "auto-hide") == ["/settings/preferences#dock"]
+      assert typed(view, "dark") == ["/settings/preferences#appearance"]
+    end
+
+    test "\"key\" finds the Vault and API Keys", %{view: view} do
+      found = typed(view, "key")
+      assert "/vault" in found
+      assert "/api-keys" in found
+    end
+
+    # A word is matched from its start: "lock" is no part of "block", which
+    # People is found by. This device has no lock, so there is none to find.
+    test "\"lock\" finds no page for the \"block\" in its words" do
+      admin = test_user()
+      {:ok, _} = Sanctum.TestContext.ensure_platform(admin.user_id)
+      {view, _html} = build_conn() |> log_in_user(admin) |> mount_athanor("/settings")
+      view |> with_target("#command-palette") |> render_click("toggle", %{})
+
+      assert "/settings/people" in typed(view, "block")
+      assert typed(view, "lock") == []
+    end
+
+    # Lock is where a device's own shell unlocked it, and nowhere else: a
+    # browser has none to find.
+    test "\"lock\" finds Lock on a device its own shell unlocked, and the pick goes to the shell's lock" do
+      conn = log_in_user(build_conn(), test_user(), provider: "unlock")
+      {view, _html} = mount_athanor(conn, "/settings")
+      view |> with_target("#command-palette") |> render_click("toggle", %{})
+
+      assert typed(view, "lock") == ["lock"]
+      assert has_element?(view, "#command-palette button[phx-click=pick]", "Lock")
+
+      assert {:error, {:redirect, %{to: to}}} =
+               view |> element(~s(#command-palette button[phx-value-to="lock"])) |> render_click()
+
+      assert to == PrismWeb.DeviceUnlockController.lock_url()
+    end
+
+    test "a pick of Lock from a browser, which has none, goes nowhere", %{view: view} do
+      view |> with_target("#command-palette") |> render_click("pick", %{"to" => "lock"})
+      refute has_element?(view, "#command-palette input")
+    end
+
+    test "it lists no call of the app's own, typed or not", %{view: view} do
+      for text <- ["", "call", "request", "list"] do
+        refute Enum.any?(typed(view, text), &String.starts_with?(&1, "/activities?")), text
+      end
+
+      refute has_element?(view, "#command-palette button[phx-click=pick]", "Request")
+    end
   end
 
   test "a tincture is offered in the Canvas mode, focused, and nothing names /tinctures",
@@ -250,15 +309,12 @@ defmodule PrismWeb.CommandPaletteTest do
     end
   end
 
-  # Walk 20, D16: a request picked opened the whole list.
-  test "a request picked opens that request, from the recent ones and from the page at it",
+  # The page a person is at offers its own request; the search lists no
+  # other call, the app's own among them.
+  test "the page at a request offers that request, and the search lists no other call",
        %{conn: conn} do
     user = test_user()
     conn = log_in_user(conn, user)
-    {:ok, row} = Sanctum.Tenancy.Users.get(Arca.Test.SuiteBoot.instance(), user.user_id)
-
-    {:ok, _} =
-      Sanctum.Tenancy.Users.put_prefs(Arca.Test.SuiteBoot.instance(), row, %{"mode" => "dev"})
 
     ctx = %{
       Sanctum.TestContext.local(:prism)
@@ -276,8 +332,6 @@ defmodule PrismWeb.CommandPaletteTest do
         plane: :external,
         tool: "palette",
         action: "pick",
-        # Newer than the calls the page itself makes, which the palette's
-        # few recent ones would otherwise be.
         inserted_at: DateTime.add(DateTime.utc_now(), 60),
         admission: :admitted
       )
@@ -287,14 +341,15 @@ defmodule PrismWeb.CommandPaletteTest do
 
     {view, _html} = mount_athanor(conn, "/settings")
     view |> with_target("#command-palette") |> render_click("toggle", %{})
-    assert has_element?(view, item, "palette / pick")
-
-    assert {:error, {:live_redirect, %{to: to}}} = view |> element(item) |> render_click()
-    assert to =~ ~r{/activities\?id=#{ctx.request_id}\z}
+    refute has_element?(view, item)
+    refute has_element?(view, "#command-palette", "palette / pick")
 
     {view, _html} = mount_athanor(conn, "/activities?id=#{ctx.request_id}")
     view |> with_target("#command-palette") |> render_click("toggle", %{})
     assert has_element?(view, item, "Open this request")
+
+    assert {:error, {:live_redirect, %{to: to}}} = view |> element(item) |> render_click()
+    assert to =~ ~r{/activities\?id=#{ctx.request_id}\z}
   end
 
   # An entry row as the registry writes one, `inserted_at` naming how new
@@ -339,11 +394,6 @@ defmodule PrismWeb.CommandPaletteTest do
        %{conn: conn} do
     user = test_user()
     conn = log_in_user(conn, user)
-    {:ok, row} = Sanctum.Tenancy.Users.get(Arca.Test.SuiteBoot.instance(), user.user_id)
-
-    {:ok, _} =
-      Sanctum.Tenancy.Users.put_prefs(Arca.Test.SuiteBoot.instance(), row, %{"mode" => "dev"})
-
     athanor = seated_athanor()
     ctx = %{Sanctum.TestContext.local() | user_id: user.user_id, athanor_id: athanor.id}
 
@@ -395,11 +445,6 @@ defmodule PrismWeb.CommandPaletteTest do
   test "an entry whose publisher has dots is found by its whole reference", %{conn: conn} do
     user = test_user()
     conn = log_in_user(conn, user)
-    {:ok, row} = Sanctum.Tenancy.Users.get(Arca.Test.SuiteBoot.instance(), user.user_id)
-
-    {:ok, _} =
-      Sanctum.Tenancy.Users.put_prefs(Arca.Test.SuiteBoot.instance(), row, %{"mode" => "dev"})
-
     athanor = seated_athanor()
     ctx = %{Sanctum.TestContext.local() | user_id: user.user_id, athanor_id: athanor.id}
 
@@ -426,11 +471,6 @@ defmodule PrismWeb.CommandPaletteTest do
        %{conn: conn} do
     user = test_user()
     conn = log_in_user(conn, user)
-    {:ok, row} = Sanctum.Tenancy.Users.get(Arca.Test.SuiteBoot.instance(), user.user_id)
-
-    {:ok, _} =
-      Sanctum.Tenancy.Users.put_prefs(Arca.Test.SuiteBoot.instance(), row, %{"mode" => "dev"})
-
     athanor = seated_athanor()
     ctx = %{Sanctum.TestContext.local() | user_id: user.user_id, athanor_id: athanor.id}
 
@@ -459,11 +499,6 @@ defmodule PrismWeb.CommandPaletteTest do
        %{conn: conn} do
     user = test_user()
     conn = log_in_user(conn, user)
-    {:ok, row} = Sanctum.Tenancy.Users.get(Arca.Test.SuiteBoot.instance(), user.user_id)
-
-    {:ok, _} =
-      Sanctum.Tenancy.Users.put_prefs(Arca.Test.SuiteBoot.instance(), row, %{"mode" => "dev"})
-
     athanor = seated_athanor()
     ctx = %{Sanctum.TestContext.local() | user_id: user.user_id, athanor_id: athanor.id}
 
@@ -503,11 +538,6 @@ defmodule PrismWeb.CommandPaletteTest do
        %{conn: conn} do
     user = test_user()
     conn = log_in_user(conn, user)
-    {:ok, row} = Sanctum.Tenancy.Users.get(Arca.Test.SuiteBoot.instance(), user.user_id)
-
-    {:ok, _} =
-      Sanctum.Tenancy.Users.put_prefs(Arca.Test.SuiteBoot.instance(), row, %{"mode" => "dev"})
-
     {view, _html} = mount_athanor(conn, "/?publisher=local&tincture_name=palette-x")
     view |> with_target("#command-palette") |> render_click("toggle", %{})
 

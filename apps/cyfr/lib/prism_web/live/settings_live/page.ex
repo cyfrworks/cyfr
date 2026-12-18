@@ -17,6 +17,7 @@ defmodule PrismWeb.SettingsLive.Page do
   alias PrismWeb.SystemLayer
 
   attr :title, :string, required: true
+  attr :explain, :string, default: nil, doc: "the one sentence that says what the page is for"
   attr :context, Sanctum.Context, required: true
   attr :loading, :boolean, default: false
 
@@ -30,14 +31,21 @@ defmodule PrismWeb.SettingsLive.Page do
   def page(assigns) do
     ~H"""
     <div id="settings" class="space-y-6" phx-hook="LocalTimes">
-      <.page_header title={@title}>
+      <.page_header title={@title} explain={@explain}>
         <:actions>{render_slot(@actions)}</:actions>
       </.page_header>
 
-      <p :if={@refused} role="alert" class="text-sm text-gray-300" data-test="administrators-only">
+      <p
+        :if={@refused}
+        role="alert"
+        class="text-read text-text-secondary"
+        data-test="administrators-only"
+      >
         Only an administrator of this CYFR can open this page.
       </p>
-      <div :if={@loading and not @refused} class="text-center text-gray-500 py-12">Loading...</div>
+      <div :if={@loading and not @refused} class="py-12 text-center text-read text-text-muted">
+        Loading…
+      </div>
       <%!-- A link to one of the page's sections lands once they are drawn. The
             id makes the body a new element, never the loading line changed. --%>
       <div

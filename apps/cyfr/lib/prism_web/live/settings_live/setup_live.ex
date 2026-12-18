@@ -308,17 +308,17 @@ defmodule PrismWeb.SettingsLive.SetupLive do
             <dl class="mt-2 space-y-1 text-xs" data-test="setup-reach-now">
               <div class="flex gap-2">
                 <dt class="text-gray-500">Kind</dt>
-                <dd class="text-white" data-test="setup-reach-kind">{@browser_kind}</dd>
+                <dd class="text-text-primary" data-test="setup-reach-kind">{@browser_kind}</dd>
               </div>
               <div :if={@private_address} class="flex gap-2">
                 <dt class="text-gray-500">On the machine that runs it</dt>
-                <dd class="text-white font-mono break-all" data-test="setup-reach-private">
+                <dd class="text-text-primary font-mono break-all" data-test="setup-reach-private">
                   {@private_address}
                 </dd>
               </div>
               <div class="flex gap-2">
                 <dt class="text-gray-500">Browser address</dt>
-                <dd class="text-white font-mono break-all" data-test="setup-reach-browser">
+                <dd class="text-text-primary font-mono break-all" data-test="setup-reach-browser">
                   {@browser_address || "None"}
                 </dd>
               </div>

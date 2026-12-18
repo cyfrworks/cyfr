@@ -53,6 +53,14 @@
 // thread) can reach the entry before the rejoin is told, so the entry is
 // read when the socket drops.
 //
+// It tells the shell when the system moves between light and dark
+// (`scheme`), which the socket's connect told it first (app.js). The shell
+// tells it the person's own choice of the two (`theme`: `light`, `dark`, or
+// null for the system's), and the page's theme-color then declares the
+// ground of that mode in place of the system's, so what stands around the
+// page, a browser's bar or the CYFR app's rail, shows the mode the page
+// does (`themeColors`).
+//
 // The picker's keys are the desktop's: an arrow, Enter or Escape typed on
 // the desktop is handed to the shell as `keynav`, Escape naming the window
 // the shell shows (this element's `data-frame`) as a Close press names
@@ -66,6 +74,18 @@
 // while Settings is over the desktop none is the desktop's.
 
 import {covered} from "./cover.js"
+
+// The page's theme-color declarations, each for one setting of the system
+// (its `media`), given the ground of the person's `theme`, or each its own
+// again where they left it to the system. `grounds` is the system's own
+// two, kept as the page first declared them.
+export function themeColors(metas, theme, grounds) {
+  for (const meta of metas) {
+    const own = grounds.get(meta)
+    const chosen = theme && [...grounds.entries()].find(([m]) => m.media.includes(theme))?.[1]
+    meta.content = chosen || own
+  }
+}
 
 const KEYS = new Set(["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown", "Enter", "Escape"])
 const OVER = "#page-layer, #aqua-strip, #aqua-panel-list, #aqua-panel-sheet, #shell-large-view, dialog[open]"
@@ -181,6 +201,16 @@ function hold(canvas) {
 const ShellPage = {
   mounted() {
     const held = heldOf(history.state)
+
+    // The system's light or dark, as it moves while the page is open: the
+    // shell tells its canvases where the person left the choice to it.
+    const metas = [...(globalThis.document?.querySelectorAll?.('meta[name="theme-color"][media]') ?? [])]
+    const grounds = new Map(metas.map((meta) => [meta, meta.content]))
+    this.handleEvent("theme", ({theme}) => themeColors(metas, theme, grounds))
+
+    this._light = window.matchMedia?.("(prefers-color-scheme: light)")
+    this._onScheme = (e) => this.pushEvent("scheme", {scheme: e.matches ? "light" : "dark"})
+    this._light?.addEventListener("change", this._onScheme)
 
     // Each `navigate` of the shell's names its number (`move`), which the
     // hook keeps, one it does not follow too, and hands back with each
@@ -356,6 +386,7 @@ const ShellPage = {
   },
 
   destroyed() {
+    this._light?.removeEventListener("change", this._onScheme)
     if (this._onMoved) window.removeEventListener("phx:page-loading-stop", this._onMoved)
     if (this._onNavigate) window.removeEventListener("phx:navigate", this._onNavigate)
     if (this._onKey) window.removeEventListener("keydown", this._onKey)

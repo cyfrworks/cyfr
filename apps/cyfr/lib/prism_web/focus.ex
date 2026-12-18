@@ -16,8 +16,7 @@ defmodule PrismWeb.Focus do
   It runs after `CyfrWeb.ContextGuard`, which established the caller; a
   narrowed context goes back through the guard (`refocus/2`), so what
   the page holds is the context the guard keeps current. It also assigns
-  what the layout reads of the person: their publisher namespace and
-  their lite/dev preference.
+  what the layout reads of the person: their publisher namespace.
   """
 
   import Phoenix.LiveView
@@ -76,24 +75,9 @@ defmodule PrismWeb.Focus do
     |> assign(:athanor_route, Athanors.route_slug(athanor))
   end
 
-  # What the layout reads of the person: the publisher namespace, and the
-  # lite/dev preference that decides which views it offers (`Prism.Mode`).
-  defp person_assigns(socket) do
-    ctx = socket.assigns.context
-
-    socket
-    |> assign(:personal_namespace_slug, ctx.namespace)
-    |> assign(:ui_mode, ui_mode(ctx))
-  end
-
-  defp ui_mode(%Context{user_id: user_id} = ctx) when is_binary(user_id) do
-    case Sanctum.Tenancy.Users.get(ctx.instance, user_id) do
-      {:ok, user} -> Prism.Mode.mode(Sanctum.Tenancy.Users.prefs(user)["mode"], ctx)
-      _ -> Prism.Mode.default(ctx)
-    end
-  end
-
-  defp ui_mode(ctx), do: Prism.Mode.default(ctx)
+  # What the layout reads of the person: the publisher namespace.
+  defp person_assigns(socket),
+    do: assign(socket, :personal_namespace_slug, socket.assigns.context.namespace)
 
   @doc "The route segment of the athanor a context works in, or nil."
   @spec route_of(Context.t()) :: String.t() | nil

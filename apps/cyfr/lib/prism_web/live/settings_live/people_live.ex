@@ -111,6 +111,7 @@ defmodule PrismWeb.SettingsLive.PeopleLive do
      # The invitation just made, shown once
      # (`PrismWeb.SettingsLive.InvitationLinks.made/1`).
      |> assign(:new_invitation, nil)
+     |> assign(:invitation_refusal, nil)
      # What is typed into the invitation form, which the form draws back
      # as its input's value: LiveView puts a changed input it had locked
      # back as the page drew it once the input has lost focus, so an
@@ -161,6 +162,7 @@ defmodule PrismWeb.SettingsLive.PeopleLive do
         {:noreply,
          socket
          |> assign(:new_invitation, InvitationLinks.made(answer))
+         |> assign(:invitation_refusal, nil)
          |> assign(:invitation_typed, %{"name" => ""})
          |> update(:invitation_form, &(&1 + 1))
          |> load_invitations()}
@@ -169,13 +171,21 @@ defmodule PrismWeb.SettingsLive.PeopleLive do
         {:noreply,
          socket
          |> assign(:invitation_typed, Map.take(params, ["name"]))
-         |> put_flash(:error, "Could not create the link: #{error_message(reason)}")}
+         |> assign(
+           :invitation_refusal,
+           "Could not create the link: #{error_message(reason)}"
+         )}
     end
   end
 
-  # What is typed into the invitation form, read as it is typed.
-  def handle_event("invitation_form_changed", params, socket),
-    do: {:noreply, assign(socket, :invitation_typed, Map.take(params, ["name"]))}
+  # What is typed into the invitation form, read as it is typed: a refusal
+  # of what it held before is no longer about it.
+  def handle_event("invitation_form_changed", params, socket) do
+    {:noreply,
+     socket
+     |> assign(:invitation_typed, Map.take(params, ["name"]))
+     |> assign(:invitation_refusal, nil)}
+  end
 
   def handle_event("ask_invitation_revoke", %{"id" => id}, socket),
     do: {:noreply, InvitationLinks.ask_revoke(socket, id)}
@@ -851,14 +861,6 @@ defmodule PrismWeb.SettingsLive.PeopleLive do
   defp pending(invitations), do: Enum.filter(invitations, &(&1[:state] == "pending"))
 
   # The first letter of a name, drawn in its circle.
-  defp initial(nil), do: "?"
-  defp initial(name), do: name |> String.first() |> String.upcase()
-
-  # One of a few colours, the same for a name each time.
-  @tints ~w(bg-violet-700 bg-amber-700 bg-rose-700 bg-teal-700 bg-sky-700 bg-lime-700)
-  defp tint(nil), do: "bg-gray-700"
-  defp tint(name), do: Enum.at(@tints, :erlang.phash2(name, length(@tints)))
-
   attr :id, :string, required: true
   attr :value, :string, default: ""
   attr :label, :string, required: true
@@ -878,25 +880,9 @@ defmodule PrismWeb.SettingsLive.PeopleLive do
         aria-label={@label}
         autocomplete="off"
         spellcheck="false"
-        class="min-w-0 flex-1 border-0 bg-transparent py-2 text-sm text-white outline-none focus:outline-none focus:ring-0 focus-visible:outline-none"
+        class="min-w-0 flex-1 border-0 bg-transparent py-2 text-sm text-text-primary outline-none focus:outline-none focus:ring-0 focus-visible:outline-none"
       />
     </label>
-    """
-  end
-
-  attr :name, :string, default: nil
-
-  defp avatar(assigns) do
-    ~H"""
-    <span
-      aria-hidden="true"
-      class={[
-        "flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-sm font-semibold text-white",
-        tint(@name)
-      ]}
-    >
-      {initial(@name)}
-    </span>
     """
   end
 
@@ -912,7 +898,7 @@ defmodule PrismWeb.SettingsLive.PeopleLive do
       <p
         :if={@administers}
         id="administers"
-        class="flex items-center gap-3 rounded-lg border border-gray-800 px-4 py-3 text-sm text-gray-200"
+        class="flex items-center gap-3 rounded-lg border border-border-default px-4 py-3 text-read text-text-primary"
       >
         <span class="min-w-0 flex-1">
           You administer this CYFR.
@@ -927,7 +913,7 @@ defmodule PrismWeb.SettingsLive.PeopleLive do
           type="button"
           id="administers-close"
           phx-click="administers_close"
-          class="shrink-0 rounded px-2 py-1 text-gray-400 hover:bg-gray-800 hover:text-gray-200"
+          class="shrink-0 rounded px-2 py-1 text-text-secondary hover:bg-surface-overlay hover:text-text-primary"
           aria-label="Do not show this again"
           title="Do not show this again"
         >
@@ -952,7 +938,14 @@ defmodule PrismWeb.SettingsLive.PeopleLive do
               Create link
             </.button>
           </form>
-          <p class="mt-2 text-xs text-gray-400" data-test="invitation-name-words">
+          <.field_refusal :if={@invitation_refusal} id="invitation-refusal" class="mt-2">
+            {@invitation_refusal}
+          </.field_refusal>
+          <p
+            :if={!@invitation_refusal}
+            class="mt-2 text-note text-text-secondary"
+            data-test="invitation-name-words"
+          >
             With an @name, only that person can use the link. Leave it empty and the first
             person to open it gets in.
           </p>
@@ -963,7 +956,7 @@ defmodule PrismWeb.SettingsLive.PeopleLive do
             :if={@new_invitation}
             id={"invitation-new-#{@new_invitation.id}"}
             made={@new_invitation}
-            class="mt-4"
+            class="mt-4 made"
           />
         </section>
 
@@ -1069,7 +1062,7 @@ defmodule PrismWeb.SettingsLive.PeopleLive do
                   aria-haspopup="menu"
                   aria-controls={"person-actions-" <> p.user_id}
                   data-test="person-menu"
-                  class="rounded px-2 py-1 text-gray-400 hover:bg-gray-800 hover:text-white"
+                  class="rounded px-2 py-1 text-gray-400 hover:bg-gray-800 hover:text-text-primary"
                 >
                   ⋯
                 </button>
@@ -1201,7 +1194,7 @@ defmodule PrismWeb.SettingsLive.PeopleLive do
                   aria-haspopup="menu"
                   aria-controls={"blocked-actions-" <> b.id}
                   data-test="blocked-menu"
-                  class="rounded px-2 py-1 text-gray-400 hover:bg-gray-800 hover:text-white"
+                  class="rounded px-2 py-1 text-gray-400 hover:bg-gray-800 hover:text-text-primary"
                 >
                   ⋯
                 </button>
@@ -1281,7 +1274,7 @@ defmodule PrismWeb.SettingsLive.PeopleLive do
              under Devices. --%>
       <.card :if={@installs != {:ok, []}}>
         <section id="installs" data-test="installs">
-          <h3 class="text-sm font-medium text-white mb-1">Installations of the CYFR app</h3>
+          <h3 class="text-sm font-medium text-text-primary mb-1">Installations of the CYFR app</h3>
           <p class="text-xs text-gray-400 mb-2">
             Each person's CYFR app here, and how it connects now.
           </p>

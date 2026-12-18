@@ -58,8 +58,7 @@ defmodule PrismWeb.FocusIntentTest do
         session:
           view_session(%{
             "athanor_id" => athanor.id,
-            "thread_id" => thread.id,
-            "ui_mode" => "dev"
+            "thread_id" => thread.id
           })
       )
 

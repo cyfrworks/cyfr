@@ -9,9 +9,13 @@ defmodule Prism.Appearance do
   ## What a desktop is told
 
   A desktop's handshake carries the screen's appearance (`block/1`): its
-  `mode`, Prism's one theme, `dark`; its `accent`, the console's own
-  accent colour (`--color-accent-primary` in `assets/css/app.css`, which a
-  test holds to `accent/0`); and the `locale`, `time_zone` and
+  `mode`, `light` or `dark` as the person's screen shows Prism: their own
+  choice (`choice/1`, Preferences' Appearance, kept in `users.prefs`'
+  `appearance`), or, where they left it to the system, what their browser
+  says the system shows (`scheme`), dark where it says nothing that
+  reads; its `accent`, the console's own accent colour in that mode
+  (`--color-accent-primary` in `assets/css/app.css`, which a test holds to
+  `accent/1`); and the `locale`, `time_zone` and
   `safe_areas` the person's browser reports when the view connects
   (`assets/js/app.js`), each held to the wire's grammar
   (`Prima.TinctureWire`) and its default where the report holds none
@@ -25,8 +29,8 @@ defmodule Prism.Appearance do
   card. While that desktop is the visible canvas the shell has the canvas
   hook apply them (`chrome/2`) as Prism's own variables on the page's
   root, and Prism's default theme stands otherwise. The colours applied
-  are the dark set where the desktop declares one, Prism's mode, and its
-  light set where it declares only that. A texture or a font is named by
+  are the desktop's set for Prism's mode, and its other set where it
+  declares only that one: a desktop made dark stays dark. A texture or a font is named by
   its path in the version, served under the frame's asset credential;
   nothing of the file itself, and no CSS the version wrote, reaches the
   page. The system layer's prompts take none of it.
@@ -34,8 +38,8 @@ defmodule Prism.Appearance do
 
   alias Prima.TinctureWire
 
-  @mode "dark"
-  @accent "#6366f1"
+  @modes ~w(light dark)
+  @accents %{"light" => "#4f46e5", "dark" => "#6366f1"}
   @locale "en"
   @time_zone "UTC"
   @sides ~w(top right bottom left)
@@ -46,21 +50,44 @@ defmodule Prism.Appearance do
   @typedoc "A desktop's chrome as the canvas hook applies it, or nil for Prism's default."
   @type chrome :: %{String.t() => term()} | nil
 
+  @doc "What Preferences' Appearance offers: the system's setting, or one of the two."
+  @spec choices() :: [String.t()]
+  def choices, do: ["system" | @modes]
+
   @doc """
-  The appearance block from what the person's browser reported when the
-  view connected (`report`, the connect parameters, string-keyed):
-  `locale`, `time_zone` and `safe_areas` (`top`, `right`, `bottom`,
-  `left`, whole CSS pixels), each its default (`en`, `UTC`, 0) where the
-  report holds none the wire takes.
+  The person's own choice of light or dark as their preferences hold it
+  (`users.prefs`), or nil where they left it to the system.
   """
-  @spec block(map()) :: block()
-  def block(report) when is_map(report) do
+  @spec choice(map()) :: String.t() | nil
+  def choice(%{"appearance" => mode}) when mode in @modes, do: mode
+  def choice(_prefs), do: nil
+
+  @doc "The mode a screen shows: the person's `choice`, else the browser's `scheme`, else dark."
+  @spec mode(String.t() | nil, term()) :: String.t()
+  def mode(choice, _scheme) when choice in @modes, do: choice
+  def mode(_choice, scheme) when scheme in @modes, do: scheme
+  def mode(_choice, _scheme), do: "dark"
+
+  @doc "The console's accent colour in `mode`."
+  @spec accent(String.t()) :: String.t()
+  def accent(mode) when mode in @modes, do: Map.fetch!(@accents, mode)
+
+  @doc """
+  The appearance block for a screen in `mode` (`mode/2`), from what the
+  person's browser reported when the view connected (`report`, the
+  connect parameters, string-keyed): `locale`, `time_zone` and
+  `safe_areas` (`top`, `right`, `bottom`, `left`, whole CSS pixels), each
+  its default (`en`, `UTC`, 0) where the report holds none the wire
+  takes.
+  """
+  @spec block(map(), String.t()) :: block()
+  def block(report, mode) when is_map(report) and mode in @modes do
     locale = Map.get(report, "locale")
     zone = Map.get(report, "time_zone")
 
     %{
-      "mode" => @mode,
-      "accent" => @accent,
+      "mode" => mode,
+      "accent" => accent(mode),
       "locale" => if(TinctureWire.locale?(locale), do: locale, else: @locale),
       "time_zone" => if(TinctureWire.time_zone?(zone), do: zone, else: @time_zone),
       "safe_areas" => safe_areas(Map.get(report, "safe_areas"))
@@ -107,20 +134,22 @@ defmodule Prism.Appearance do
   The chrome `tokens` (`Prima.Manifest.Chrome.tokens/0`, as the version's
   card holds them) as the canvas hook applies them, `url` turning a path
   in the version into the address it is served at: `colours` (`ground`,
-  `surface`, `ink`, `accent`) for Prism's mode, `lengths` (`radius`,
+  `surface`, `ink`, `accent`) for `mode`, `lengths` (`radius`,
   `border`, `edge`, `title-height`, whole pixels), `keywords`
   (`controls`, `title-align`, `glyphs`), `font` (`family` and `src`, or
   absent for the system font) and `textures` (`title`, `shelf`), each
   only where the declaration holds it. Tokens that declare nothing apply
   nothing: nil.
   """
-  @spec chrome(map() | nil, (String.t() -> String.t())) :: chrome()
-  def chrome(nil, _url), do: nil
+  @spec chrome(map() | nil, (String.t() -> String.t()), String.t()) :: chrome()
+  def chrome(nil, _url, _mode), do: nil
 
-  def chrome(%{} = tokens, url) when is_function(url, 1) do
+  def chrome(%{} = tokens, url, mode) when is_function(url, 1) and mode in @modes do
+    [other] = @modes -- [mode]
+
     applied =
       %{}
-      |> present("colours", tokens["dark"] || tokens["light"])
+      |> present("colours", tokens[mode] || tokens[other])
       |> present("lengths", Map.take(tokens, ~w(radius border edge title-height)))
       |> present("keywords", Map.take(tokens, ~w(controls title-align glyphs)))
       |> present("font", font(tokens, url))

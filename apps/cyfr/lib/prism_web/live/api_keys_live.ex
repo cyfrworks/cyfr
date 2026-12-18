@@ -220,7 +220,7 @@ defmodule PrismWeb.ApiKeysLive do
     <div id="api-keys-page" class="space-y-6" phx-hook="LocalTimes">
       <.page_header title="API Keys">
         <:actions>
-          <.button phx-click="toggle_create">
+          <.button variant={if @show_create, do: "ghost", else: "primary"} phx-click="toggle_create">
             {if @show_create, do: "Cancel", else: "Create Key"}
           </.button>
         </:actions>

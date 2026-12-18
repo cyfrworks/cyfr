@@ -14,15 +14,19 @@ defmodule PrismWeb.Layouts do
 
   The app layout is the page's layer over the desktop: the command palette,
   the flash, and the page. It draws no bar: what opens things stands on
-  the strip at the screen's left (`PrismWeb.AquaPanelLive`). A Dashboard
-  page stands in Settings' one window, which covers all of Prism, the
-  strip included, under a header of its own: the breadcrumb and the close. The
-  page keeps a readable width in its middle. While it is open nothing under
-  it takes the pointer or the keyboard, and Escape closes it (the
-  `SettingsWindow` hook, `js/hooks/settings_window.js`).
-  `/settings` is the window of icons (`PrismWeb.SettingsLive`), an icon
-  opens its page in the same window, and so does a link from anywhere
-  else; a breadcrumb over the page leads back to all of them, and a close
+  the strip at the screen's left (`PrismWeb.AquaPanelLive`). A page of
+  Settings stands in Settings' one window, which covers all of Prism, the
+  strip included, under a bar of its own, which holds the close. The window
+  holds the list of every page at its left (`settings_list/1`, the pages
+  of `PrismWeb.Nav` in their groups, the search on top) and the open page
+  at its right, kept to a readable width, so a person moves from page to
+  page without going back. Where the two do not fit beside each other,
+  on a phone, the window shows one of them: the list at `/settings`
+  (`PrismWeb.SettingsLive`) and the page at a page's address, with a way
+  back to the list in the bar. Where they do fit, `/settings` has no page
+  of its own and opens the first of the list. While the window is open
+  nothing under it takes the pointer or the keyboard, and Escape closes
+  it (the `SettingsWindow` hook, `js/hooks/settings_window.js`); a close
   returns to the desktop (`PrismWeb.DesktopLive`).
   Only the command palette and the prompts stand above it. A page that
   draws nothing over the desktop (`overlay: false`, the desktop's own
@@ -53,6 +57,84 @@ defmodule PrismWeb.Layouts do
     |> Plug.Conn.put_private(:phoenix_live_view, nil)
   end
 
+  @doc """
+  The list of Settings' pages, in their groups, the search on top and,
+  beside it on a device unlocked by its shell (the CYFR app and a box's
+  screen), Lock: a top-level navigation to the shell's `/lock`, since a
+  form from an https CYFR to that plain-http loopback would carry `Origin:
+  null`, which the shell refuses, and meet Chrome's insecure-form
+  interstitial. The open page is marked; the first of the list is named for the window's
+  hook, which opens it where Settings' own address would show an empty
+  page beside the list.
+  """
+  attr :here, :map, default: nil
+  attr :athanor_route, :string, default: nil
+  attr :administrator?, :boolean, default: false
+  attr :lock?, :boolean, default: false, doc: "whether this device has a Lock to offer"
+
+  def settings_list(assigns) do
+    ~H"""
+    <nav
+      id="settings-list"
+      aria-label="Settings"
+      data-first={Nav.dom_id("settings-icon", Nav.first().key)}
+      class="settings-list min-h-0 flex-col border-r border-border-default bg-surface-raised"
+    >
+      <div id="settings-list-head" class="flex shrink-0 items-center gap-2 p-3">
+        <button
+          type="button"
+          id="settings-search"
+          phx-click={JS.push("toggle", target: "#command-palette")}
+          class="flex min-w-0 flex-1 items-center gap-2 rounded-lg border border-border-default bg-surface-base px-3 py-1.5 text-read text-text-muted hover:text-text-primary"
+        >
+          <.icon name="search" class="h-4 w-4 shrink-0" /> Search
+          <%!-- The client marks a Mac on the page's root (platform.js). --%>
+          <span class="ml-auto text-label text-text-muted">
+            <span class="[html[data-mac]_&]:hidden">Ctrl+Shift+K</span>
+            <span class="hidden [html[data-mac]_&]:inline">⌘⇧K</span>
+          </span>
+        </button>
+        <a
+          :if={@lock?}
+          href={PrismWeb.DeviceUnlockController.lock_url()}
+          data-test="device-lock"
+          class="flex shrink-0 items-center gap-2 rounded-lg border border-border-default bg-surface-base px-3 py-1.5 text-read text-text-primary hover:bg-surface-overlay"
+        >
+          <.icon name="lock" class="h-4 w-4" /> Lock
+        </a>
+      </div>
+      <div class="min-h-0 flex-1 overflow-y-auto px-2 pb-4">
+        <section
+          :for={{title, items} <- Nav.sections(@administrator?)}
+          aria-label={title}
+          class="mt-3 first:mt-0"
+        >
+          <h2 class="px-2 pb-1 text-label font-medium text-text-muted">{title}</h2>
+          <ul>
+            <li :for={item <- items}>
+              <.link
+                id={Nav.dom_id("settings-icon", item.key)}
+                navigate={Nav.href(item, @athanor_route)}
+                aria-current={@here && @here.key == item.key && "page"}
+                class={[
+                  "flex items-center gap-2.5 rounded-md px-2 py-1.5 text-read",
+                  if(@here && @here.key == item.key,
+                    do: "bg-accent-primary text-on-accent",
+                    else: "text-text-primary hover:bg-surface-overlay"
+                  )
+                ]}
+              >
+                <.icon name={item.icon} class="h-4 w-4 shrink-0" />
+                <span class="truncate">{item.label}</span>
+              </.link>
+            </li>
+          </ul>
+        </section>
+      </div>
+    </nav>
+    """
+  end
+
   @doc "The document's head, one for both root skeletons."
   attr :page_title, :string, default: nil
 
@@ -68,7 +150,12 @@ defmodule PrismWeb.Layouts do
       <link rel="icon" type="image/jpeg" href={~p"/images/logo.jpg"} />
       <link rel="apple-touch-icon" href={~p"/images/logo.jpg"} />
       <link rel="manifest" href="/manifest.webmanifest" />
-      <meta name="theme-color" content="#030712" />
+      <%!-- The ground of the mode the page shows: the system's by these two,
+            and the person's own choice once the desktop's hook has it
+            (`shell_page.js`), which a browser's bar and the CYFR app's rail
+            beside the page then show with it. --%>
+      <meta name="theme-color" media="(prefers-color-scheme: light)" content="#f5f5fa" />
+      <meta name="theme-color" media="(prefers-color-scheme: dark)" content="#0f0f1a" />
       <meta property="og:image" content={~p"/images/logo.jpg"} />
       <link phx-track-static rel="stylesheet" href={~p"/assets/app.css"} />
       <script defer phx-track-static type="text/javascript" src={~p"/assets/app.js"}>

@@ -606,7 +606,7 @@ defmodule PrismWeb.SystemLayer.Question do
           phx-mounted={JS.ignore_attributes(["open"])}
           data-test="question-details"
         >
-          <summary class="cursor-pointer rounded py-2 pr-24 text-sm text-gray-300 hover:text-white focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-300">
+          <summary class="cursor-pointer rounded py-2 pr-24 text-sm text-gray-300 hover:text-text-primary focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-300">
             Details
           </summary>
           <div class="space-y-3 pt-1">
@@ -749,7 +749,7 @@ defmodule PrismWeb.SystemLayer.Question do
           class={[
             "flex w-full min-h-11 items-center gap-2 rounded-md border px-3 py-2 text-left text-sm",
             if(identity(entry) == @chosen,
-              do: "border-blue-400 text-white",
+              do: "border-blue-400 text-text-primary",
               else: "border-gray-600 text-gray-200 hover:border-gray-400"
             )
           ]}

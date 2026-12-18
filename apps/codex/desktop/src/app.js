@@ -51,7 +51,18 @@ const FOOT = 48
 // What the window shows where no page has painted yet: the app's pages'
 // ground, the console's surface-base (internal/desktop/assets/tokens.css,
 // which tokens.test.mjs holds this to).
-const GROUND = "#0f0f1a"
+// The ground a window shows before its page has drawn: the pages' own, in
+// light and in dark (tokens.css --color-surface-base).
+const GROUND = {light: "#f5f5fa", dark: "#0f0f1a"}
+// Light or dark, as a page's theme-color says it: a light ground or a dark
+// one; `system` for a page that declares none, or a colour that is none.
+export function schemeOf(color) {
+  const hex = /^#([0-9a-f]{6})/i.exec(color || "")?.[1]
+  if (!hex) return "system"
+  const [r, g, b] = [0, 2, 4].map((i) => parseInt(hex.slice(i, i + 2), 16))
+  return 0.2126 * r + 0.7152 * g + 0.0722 * b > 127 ? "light" : "dark"
+}
+const ground = () => (nativeTheme.shouldUseDarkColors ? GROUND.dark : GROUND.light)
 // The input events by which a person acts in a page (Electron's
 // input-event types): a press, a touch or a key, never the page's own focus.
 const PERSON_INPUT = new Set(["mouseDown", "touchStart", "gestureTapDown", "rawKeyDown", "keyDown"])
@@ -444,7 +455,7 @@ export function startApp({cyfr, keyStore = process.platform === "darwin" || proc
   function ensureFrame() {
     if (frame && !frame.isDestroyed()) return frame
     const f = new BaseWindow({width: 1280, height: 860, minWidth: 360, minHeight: 480, show: false, title: "CYFR", autoHideMenuBar: true,
-      backgroundColor: GROUND, ...(screen ? {frame: false} : {})})
+      backgroundColor: ground(), ...(screen ? {frame: false} : {})})
     frame = f
     keyboardHeld = null
     f.on("focus", keyboardBack)
@@ -502,6 +513,20 @@ export function startApp({cyfr, keyStore = process.platform === "darwin" || proc
   const asList = () => !!screen || listed
   const drawnAs = () => (asList() ? "list" : "foot")
   let railAs = null // what the rail's page was told it is
+  // Whether the page beside the rail shows light or dark, where it says:
+  // a CYFR's page declares the ground of the mode it shows (its
+  // theme-color), its person's own choice or the system's, and the rail is
+  // told it in its address's fragment, as it is told what it is drawn as.
+  // With no page that says, the rail is as the system is.
+  let railScheme = "system"
+  const railAddress = (url) => `${url}&as=${railAs}&scheme=${railScheme}`
+  function contentScheme(v, color) {
+    if (content !== v) return
+    const scheme = schemeOf(color)
+    if (scheme === railScheme) return
+    railScheme = scheme
+    if (rail && railURL && !rail.webContents.isDestroyed()) rail.webContents.loadURL(railAddress(railURL)).catch(() => {})
+  }
   // Where the content is: the window's content area beside the list, or
   // above the foot.
   function contentRect() {
@@ -519,7 +544,7 @@ export function startApp({cyfr, keyStore = process.platform === "darwin" || proc
       // Its own address, read token and all: a change that comes before
       // the page's first load committed replaces that load, and must give
       // the page what that load would have.
-      rail.webContents.loadURL(`${railURL}&as=${railAs}`).catch(() => {})
+      rail.webContents.loadURL(railAddress(railURL)).catch(() => {})
     }
     if (content) content.setBounds(contentRect())
     if (accountView) accountView.setBounds(contentRect())
@@ -543,7 +568,7 @@ export function startApp({cyfr, keyStore = process.platform === "darwin" || proc
   // is there, which the app's window may have taken since.
   function window(ses, options, endsOf) {
     const w = new BrowserWindow({
-      width: 1280, height: 860, title: "CYFR", autoHideMenuBar: true, backgroundColor: GROUND, ...(screen ? {frame: false} : {}), ...options,
+      width: 1280, height: 860, title: "CYFR", autoHideMenuBar: true, backgroundColor: ground(), ...(screen ? {frame: false} : {}), ...options,
       webPreferences: {...SECURE, session: ses}
     })
     w.webContents.on("will-attach-webview", (event) => event.preventDefault())
@@ -680,7 +705,7 @@ export function startApp({cyfr, keyStore = process.platform === "darwin" || proc
       frame.contentView.addChildView(rail)
       layout()
     }
-    rail.webContents.loadURL(`${url}&as=${railAs}`).catch(() => {})
+    rail.webContents.loadURL(railAddress(url)).catch(() => {})
   }
 
   // Update CYFR's window over the content, in the app's own session,
@@ -727,6 +752,7 @@ export function startApp({cyfr, keyStore = process.platform === "darwin" || proc
     }
     content = v
     const contents = v.webContents
+    contents.on("did-change-theme-color", (_event, color) => contentScheme(v, color))
     contents.on("focus", () => {
       if (content === v) keyboardHeld = "content"
     })
@@ -936,7 +962,7 @@ export function startApp({cyfr, keyStore = process.platform === "darwin" || proc
   // Main's own page, saying `text` alone: no script, nothing it can load.
   function sentence(text) {
     const page = "<!doctype html><meta charset=utf-8><meta http-equiv=Content-Security-Policy content=\"default-src 'none'; style-src 'unsafe-inline'\">" +
-      "<title>CYFR</title><style>body{background:#0b1418;color:#e8f1f2;font:1.1rem system-ui,sans-serif;margin:2rem}</style>" +
+      "<title>CYFR</title><style>:root{color-scheme:light dark}body{font:1.1rem system-ui,sans-serif;margin:2rem}</style>" +
       `<h1>CYFR</h1><p>${text.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`)}</p>`
     return "data:text/html;charset=utf-8," + encodeURIComponent(page)
   }
@@ -952,6 +978,7 @@ export function startApp({cyfr, keyStore = process.platform === "darwin" || proc
   // The content's view taken from the window and destroyed.
   function dropContent() {
     const v = content
+    if (v) contentScheme(v, null)
     content = null
     if (!v) return
     closed(v.webContents)
@@ -1165,10 +1192,17 @@ export function startApp({cyfr, keyStore = process.platform === "darwin" || proc
   app.whenReady().then(() => {
     // No menu: its accelerators would close the window or cover the
     // on-screen keyboard (full screen).
-    if (screen) Menu.setApplicationMenu(null)
-    // The app's pages are dark whatever the system's are, and the account
-    // service's, its dialogs and its windows' frames are so beside them.
-    else nativeTheme.themeSource = "dark"
+    // The app's pages, the account service's, its dialogs and its windows'
+    // frames all follow the system, light or dark. A box's screen has no
+    // system setting to follow (its session is the compositor alone), and
+    // the device's own pages there are dark (internal/shell/pages.go): the
+    // screen is dark, so the rail, the chooser and those pages are one
+    // scheme, and a CYFR's page beside the rail still shows its person's
+    // own choice, the rail with it (contentScheme).
+    if (screen) {
+      Menu.setApplicationMenu(null)
+      nativeTheme.themeSource = "dark"
+    }
     // The passkeys Safari uses, through the system's own sheet. macOS gives
     // them to an app signed for the account service's domain
     // (scripts/mac-sign.mjs PASSKEY_DOMAIN) and refuses any other at once,

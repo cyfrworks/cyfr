@@ -344,7 +344,38 @@ export function createClient({
     for (const entry of handlers.get(told)) deliver(told, entry, value)
   }
 
+  // Light or dark, as the person's screen shows CYFR (the appearance's
+  // `mode`: their own choice, or their system's where they left it to it),
+  // worn by a page that declared both: one whose root's `color-scheme`
+  // holds `light` and `dark` has its root set to the one told, at the open
+  // and at each change, so its `light-dark()` colours follow with no code
+  // of its own. A `prefers-color-scheme` media query goes on answering the
+  // system's setting, not this one. A page that declared one scheme,
+  // or none, is left as it was made. The declaration is read once, before
+  // the first setting, which replaces it, and not before the document has
+  // parsed: the SDK runs ahead of the page's own stylesheet.
+  let bothSchemes = null
+  let schemeWaits = false
+  function wearScheme() {
+    const doc = win.document
+    const root = doc && doc.documentElement
+    const mode = desktop && desktop.appearance && desktop.appearance.mode
+    if (!root || typeof win.getComputedStyle !== "function") return
+    if (mode !== "light" && mode !== "dark") return
+    if (doc.readyState === "loading") {
+      if (!schemeWaits) doc.addEventListener("DOMContentLoaded", wearScheme, {once: true})
+      schemeWaits = true
+      return
+    }
+    if (bothSchemes === null) {
+      const declared = String(win.getComputedStyle(root).colorScheme || "").split(/\s+/)
+      bothSchemes = declared.includes("light") && declared.includes("dark")
+    }
+    if (bothSchemes) root.style.colorScheme = mode
+  }
+
   function tellDesktop() {
+    wearScheme()
     const value = desktopValue()
     latest.set("canvas", value)
     for (const entry of handlers.get("canvas")) deliver("canvas", entry, value)

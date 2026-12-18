@@ -9,9 +9,9 @@ defmodule Cyfr.Bus.LayoutPublished do
   written, at its own `revision` (`Arca.ThreadArrangements`), and the
   layout did not change. Broadcast after the write committed. The
   document itself does not travel: a subscriber reads it again under its
-  own context. `:dock` says instead that the person chose whether their
-  dock hides by itself (`users.prefs`' `dock_autohide`), and names no
-  revision.
+  own context. `:prefs` says instead that the person changed how Prism
+  shows itself to them (`users.prefs`: whether the dock hides by itself,
+  light or dark), and names no revision.
 
   `instance` is the opening of the CYFR the message is about; `Cyfr.Bus`
   sets it as it publishes, from the actor or the instance it is given.
@@ -19,13 +19,13 @@ defmodule Cyfr.Bus.LayoutPublished do
 
   alias Cyfr.Bus.Payload
 
-  @kinds [:published, :dock]
+  @kinds [:published, :prefs]
   @fields [:thread]
 
   @enforce_keys [:athanor_id, :kind, :user_id, :revision]
   defstruct [:instance, :athanor_id, :kind, :user_id, :revision | @fields]
 
-  @type kind :: :published | :dock
+  @type kind :: :published | :prefs
 
   @type t :: %__MODULE__{
           instance: Prima.Instance.t() | nil,
@@ -43,17 +43,17 @@ defmodule Cyfr.Bus.LayoutPublished do
   @doc """
   The payload for `actor`'s athanor: `user_id`'s layout published at
   `revision`, or with `thread`, that workspace thread's arrangement
-  written at `revision`, or with `:dock` for the revision, their choice of
-  whether the dock hides.
+  written at `revision`, or with `:prefs` for the revision, their
+  preferences changed.
   """
-  @spec new(Prima.Actor.t(), String.t(), pos_integer() | :dock, String.t() | nil) :: t()
+  @spec new(Prima.Actor.t(), String.t(), pos_integer() | :prefs, String.t() | nil) :: t()
   def new(actor, user_id, revision, thread \\ nil)
 
-  def new(%Prima.Actor{} = actor, user_id, :dock, nil)
+  def new(%Prima.Actor{} = actor, user_id, :prefs, nil)
       when is_binary(user_id) and user_id != "" do
     Payload.build(__MODULE__, @fields, %{}, %{
       athanor_id: Payload.athanor!(actor),
-      kind: Payload.kind!(__MODULE__, :dock, @kinds),
+      kind: Payload.kind!(__MODULE__, :prefs, @kinds),
       user_id: user_id,
       revision: nil
     })

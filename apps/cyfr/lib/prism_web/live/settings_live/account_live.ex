@@ -132,17 +132,17 @@ defmodule PrismWeb.SettingsLive.AccountLive do
         <dl class="grid grid-cols-2 gap-4">
           <div>
             <dt class="text-xs text-gray-500 uppercase">Namespace</dt>
-            <dd class="text-sm text-white mt-1">
+            <dd class="text-sm text-text-primary mt-1">
               {assigns[:personal_namespace_slug] || "(not claimed)"}
             </dd>
           </div>
           <div>
             <dt class="text-xs text-gray-500 uppercase">Email</dt>
-            <dd class="text-sm text-white mt-1">{@context.email || "-"}</dd>
+            <dd class="text-sm text-text-primary mt-1">{@context.email || "-"}</dd>
           </div>
           <div>
             <dt class="text-xs text-gray-500 uppercase">Signed in with</dt>
-            <dd class="text-sm text-white mt-1" data-test="auth-method">
+            <dd class="text-sm text-text-primary mt-1" data-test="auth-method">
               {signed_in_with(@context.auth_method)}
             </dd>
           </div>

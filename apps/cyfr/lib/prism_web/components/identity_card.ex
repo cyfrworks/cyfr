@@ -28,7 +28,7 @@ defmodule PrismWeb.IdentityCard do
     ~H"""
     <section data-test="identity" class="space-y-2">
       <h3 class="text-sm font-medium text-gray-400">Your @name</h3>
-      <p :if={@name} data-test="identity-name" class="text-lg text-white">@{@name}</p>
+      <p :if={@name} data-test="identity-name" class="text-lg text-text-primary">@{@name}</p>
       <form
         :if={is_nil(@name)}
         phx-submit="identity_name"
@@ -46,7 +46,7 @@ defmodule PrismWeb.IdentityCard do
             autocomplete="off"
             spellcheck="false"
             data-test="identity-name-input"
-            class="flex-1 rounded-lg bg-gray-800 border border-gray-700 px-3 py-1.5 text-sm text-white"
+            class="flex-1 rounded-lg bg-gray-800 border border-gray-700 px-3 py-1.5 text-sm text-text-primary"
           />
           <button
             type="submit"

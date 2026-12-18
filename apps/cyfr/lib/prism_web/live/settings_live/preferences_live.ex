@@ -4,12 +4,16 @@
 defmodule PrismWeb.SettingsLive.PreferencesLive do
   @moduledoc """
   Settings' Preferences page: how Prism shows itself to the person, kept
-  on their own row (`users.prefs`): the Mode, lite or dev, which decides
-  which of Prism's pages Settings offers and nothing of what a person may
-  do; and whether the dock hides by itself (`dock_autohide`, true or
-  absent). The dock is the desktop's, on this screen and each other one of
-  the person's, so a change is announced to them as it is kept
-  (`Cyfr.Bus.LayoutPublished`'s `:dock`).
+  on their own row (`users.prefs`): light or dark, or as their system has
+  it (`appearance`, `light` or `dark`, absent for the system's; read by
+  `Prism.Appearance.choice/1`), and whether the dock hides by itself
+  (`dock_autohide`, true or absent). Both are the desktop's to show, on
+  this screen and each other one of the person's, so a change is
+  announced to them as it is kept (`Cyfr.Bus.LayoutPublished`'s `:prefs`).
+  The choice made shows itself, on the page and around it, and nothing
+  else says it was kept. The page hears that announcement too, and shows
+  what is stored then: a choice made on another of the person's screens
+  is the one this page marks.
   """
 
   use PrismWeb, :live_view
@@ -27,59 +31,75 @@ defmodule PrismWeb.SettingsLive.PreferencesLive do
      socket
      |> assign(:page_title, "Preferences")
      |> assign(:active_nav, "preferences")
-     |> assign(:mode, Prism.Mode.default(socket.assigns.context))
+     |> assign(:appearance, nil)
      |> assign(:dock_autohide, false)
-     |> load_prefs()}
+     |> load_prefs()
+     |> hear()}
   end
 
-  @impl true
-  def handle_event("set_mode", %{"mode" => mode}, socket) when mode in ["lite", "dev"] do
+  defp hear(socket) do
     ctx = socket.assigns.context
 
-    case Sanctum.Tenancy.Users.get(ctx.instance, ctx.user_id) do
-      {:ok, user} ->
-        # Show storage errors without closing the page.
-        case Sanctum.Tenancy.Users.put_prefs(ctx.instance, user, %{"mode" => mode}) do
-          {:ok, _} ->
-            {:noreply,
-             socket
-             |> assign(:mode, mode)
-             |> assign(:ui_mode, mode)
-             |> put_flash(:info, "Mode saved.")}
+    if connected?(socket) and is_binary(ctx.user_id) do
+      actor = Sanctum.Context.actor(ctx)
+      Cyfr.Bus.subscribe(actor, Cyfr.Bus.layouts(actor, ctx.user_id))
+    end
 
-          {:error, reason} ->
-            Logger.warning("[PreferencesLive] could not save mode: #{inspect(reason)}")
-            {:noreply, put_flash(socket, :error, "Couldn't save that just now.")}
-        end
+    socket
+  end
 
-      _ ->
-        {:noreply, put_flash(socket, :error, "Could not save the preference.")}
+  # The person's preferences changed, here or on another of their screens.
+  @impl true
+  def handle_info(%Cyfr.Bus.LayoutPublished{user_id: user_id, kind: :prefs}, socket) do
+    if user_id == socket.assigns.context.user_id,
+      do: CyfrWeb.ContextGuard.guard(socket, &{:noreply, load_prefs(&1)}),
+      else: {:noreply, socket}
+  end
+
+  def handle_info(_other, socket), do: {:noreply, socket}
+
+  @impl true
+  def handle_event("set_appearance", %{"appearance" => choice}, socket)
+      when choice in ["system", "light", "dark"] do
+    kept = if choice == "system", do: nil, else: choice
+
+    case keep(socket, %{"appearance" => kept}) do
+      :ok -> {:noreply, assign(socket, :appearance, kept)}
+      :error -> {:noreply, put_flash(socket, :error, "Couldn't save that just now.")}
     end
   end
 
   def handle_event("set_dock", %{"hide" => hide}, socket) when hide in ["true", "false"] do
-    ctx = socket.assigns.context
     on = hide == "true"
 
+    case keep(socket, %{"dock_autohide" => on || nil}) do
+      :ok -> {:noreply, assign(socket, :dock_autohide, on)}
+      :error -> {:noreply, put_flash(socket, :error, "Couldn't save that just now.")}
+    end
+  end
+
+  # A preference kept on the person's row, and announced to their screens.
+  defp keep(socket, patch) do
+    ctx = socket.assigns.context
+
     with {:ok, user} <- Sanctum.Tenancy.Users.get(ctx.instance, ctx.user_id),
-         {:ok, _user} <-
-           Sanctum.Tenancy.Users.put_prefs(ctx.instance, user, %{"dock_autohide" => on || nil}) do
-      announce_dock(ctx)
-      {:noreply, assign(socket, :dock_autohide, on)}
+         {:ok, _user} <- Sanctum.Tenancy.Users.put_prefs(ctx.instance, user, patch) do
+      announce(ctx)
+      :ok
     else
-      _unwritten -> {:noreply, put_flash(socket, :error, "Couldn't save that just now.")}
+      _unwritten -> :error
     end
   end
 
   # One that does not go out leaves the choice kept; a desktop reads it as
   # it next opens.
-  defp announce_dock(ctx) do
+  defp announce(ctx) do
     actor = Sanctum.Context.actor(ctx)
-    payload = Cyfr.Bus.LayoutPublished.new(actor, ctx.user_id, :dock)
+    payload = Cyfr.Bus.LayoutPublished.new(actor, ctx.user_id, :prefs)
 
     with {:error, reason} <-
            Cyfr.Bus.broadcast(actor, Cyfr.Bus.layouts(actor, ctx.user_id), payload) do
-      Logger.warning("[PreferencesLive] the dock's change was not announced: #{inspect(reason)}")
+      Logger.warning("[PreferencesLive] the change was not announced: #{inspect(reason)}")
     end
   end
 
@@ -91,7 +111,7 @@ defmodule PrismWeb.SettingsLive.PreferencesLive do
         prefs = Sanctum.Tenancy.Users.prefs(user)
 
         assign(socket,
-          mode: Prism.Mode.mode(prefs["mode"], ctx),
+          appearance: Prism.Appearance.choice(prefs),
           dock_autohide: prefs["dock_autohide"] == true
         )
 
@@ -103,51 +123,38 @@ defmodule PrismWeb.SettingsLive.PreferencesLive do
   @impl true
   def render(assigns) do
     ~H"""
-    <.page title="Preferences" context={@context}>
-      <.card>
-        <h3 class="text-sm font-medium text-gray-400 mb-4">Mode</h3>
-        <p id="mode-words" class="text-xs text-gray-500 mb-3">
-          <span data-test="mode-lite">
-            <strong>lite</strong> shows the pages for everyday work.
-          </span>
-          <span data-test="mode-dev">
-            <strong>dev</strong>
-            adds the Developer pages, for building and looking closer: Executions, where
-            each run's failure says why, the Compendium, Builds, Reports and more.
-          </span>
-          What you may do is the same in both.
-        </p>
-        <div class="flex items-center gap-3">
-          <.button
-            :for={m <- ["lite", "dev"]}
-            variant={if @mode == m, do: "primary", else: "ghost"}
-            phx-click="set_mode"
-            phx-value-mode={m}
-          >
-            {m}
-          </.button>
-        </div>
-      </.card>
+    <.page
+      title="Preferences"
+      explain="How CYFR looks and behaves for you, on every screen you use it on."
+      context={@context}
+    >
+      <.part
+        id="appearance"
+        title="Appearance"
+        explain="Light or dark. System follows what this device is set to."
+      >
+        <.segmented
+          name="Appearance"
+          event="set_appearance"
+          param="appearance"
+          chosen={@appearance || "system"}
+          options={[{"system", "System"}, {"light", "Light"}, {"dark", "Dark"}]}
+        />
+      </.part>
 
-      <.card>
-        <h3 class="text-sm font-medium text-gray-400 mb-4">Dock</h3>
-        <p class="text-xs text-gray-500 mb-3">
-          The dock holds the tinctures you have open, at the foot of the screen. One that hides
-          comes back while the pointer is at the bottom edge; on a phone, swipe up from there.
-          It always hides while a tincture fills the screen.
-        </p>
-        <div class="flex items-center gap-3" role="group" aria-label="Dock">
-          <.button
-            :for={{hide, words} <- [{false, "Always show"}, {true, "Auto-hide"}]}
-            variant={if @dock_autohide == hide, do: "primary", else: "ghost"}
-            aria-pressed={to_string(@dock_autohide == hide)}
-            phx-click="set_dock"
-            phx-value-hide={to_string(hide)}
-          >
-            {words}
-          </.button>
-        </div>
-      </.card>
+      <.part
+        id="dock"
+        title="Dock"
+        explain="The dock holds your open tinctures at the foot of the screen. Hidden, it comes back at the bottom edge."
+      >
+        <.segmented
+          name="Dock"
+          event="set_dock"
+          param="hide"
+          chosen={to_string(@dock_autohide)}
+          options={[{"false", "Always show"}, {"true", "Auto-hide"}]}
+        />
+      </.part>
     </.page>
     """
   end

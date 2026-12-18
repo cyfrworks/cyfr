@@ -74,7 +74,7 @@ async function rail(answers, {token = "r", as = "list"} = {}) {
   await settled()
   const labelOf = (a) => a.children[1]
   const changed = (hash) => onWindow.hashchange({newURL: "http://127.0.0.1:7340/rail/" + hash})
-  return {ids, went, kept, reads: () => reads, asked: () => asked, as: () => root.dataset.as,
+  return {ids, went, kept, reads: () => reads, asked: () => asked, as: () => root.dataset.as, scheme: () => root.dataset.scheme,
     // main's change of the address's fragment alone.
     fragment(hash) {
       location.hash = hash
@@ -202,6 +202,13 @@ test("the rail is drawn as main says, the list or the foot, never as its shape s
   await new Promise((resolve) => setImmediate(resolve))
   assert.deepEqual([out.as(), out.kept.read, out.reads(), out.rows()], ["list", "t", reads, rows],
     "the token it holds, given again with what it is drawn as, draws nothing anew and reads nothing more")
+  // Light or dark, as the page beside it shows: told the same way.
+  assert.equal(out.scheme(), undefined, "told nothing, it is as the system is")
+  out.fragment("#as=list&scheme=light")
+  assert.deepEqual([out.as(), out.scheme()], ["list", "light"])
+  out.fragment("#as=list&scheme=system")
+  assert.equal(out.scheme(), "system")
+  assert.match(asset("tokens.css"), /html\[data-scheme=light\]\{color-scheme:light\}\s*html\[data-scheme=dark\]\{color-scheme:dark\}/)
   assert.doesNotMatch(style, /@media[^{]*(aspect-ratio|width|height)/, "no rule from its shape")
   assert.match(style, /\[data-as=foot\] nav\{display:none\}/)
 })

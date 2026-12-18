@@ -3019,8 +3019,9 @@ defmodule PrismWeb.SystemLayerQuestionTest do
       end
     end
 
-    # The road the line names, walked by a person who starts in lite.
-    test "a person in lite takes an Always back by the road the line names", setup do
+    # The road the line names, walked by a person who administers nothing
+    # and chose nothing: Settings lists the Compendium for everybody.
+    test "a person takes an Always back by the road the line names", setup do
       view = screen!(setup)
       {_run, ref} = Q.open!(setup.ctx, setup.reagent)
       shows!(view, Prompt.question_id(ref))
@@ -3028,15 +3029,8 @@ defmodule PrismWeb.SystemLayerQuestionTest do
       assert_receive {:answered, ^ref}
       assert [_standing] = Q.standing(setup.ctx)
 
-      # No administrator: this person starts in lite, whose Settings has none.
-      menu = ~s(a[href$="/compendium"])
       {settings, _html} = mount_athanor(setup.conn, "/settings")
-      refute has_element?(settings, menu)
-      {preferences, _html} = mount_athanor(setup.conn, "/settings/preferences")
-      preferences |> element("button[phx-click=set_mode][phx-value-mode=dev]") |> render_click()
-
-      {in_dev, _html} = mount_athanor(setup.conn, "/settings")
-      assert has_element?(in_dev, menu, "Compendium")
+      assert has_element?(settings, ~s(#settings-list a[href$="/compendium"]), "Compendium")
 
       {compendium, _html} = mount_athanor(setup.conn, "/compendium")
       row = "tr[phx-click]"

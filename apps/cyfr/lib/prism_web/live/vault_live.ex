@@ -1432,7 +1432,7 @@ defmodule PrismWeb.VaultLive do
               <select
                 name="kind"
                 required
-                class="w-full rounded-lg bg-gray-800 border border-gray-700 px-4 py-2 text-sm text-white"
+                class="w-full rounded-lg bg-gray-800 border border-gray-700 px-4 py-2 text-sm text-text-primary"
               >
                 <option :for={{kind, words} <- form_kinds()} value={kind}>{words}</option>
               </select>
@@ -1444,7 +1444,7 @@ defmodule PrismWeb.VaultLive do
               type="text"
               name="provider_hint"
               placeholder="example.com"
-              class="w-full rounded-lg bg-gray-800 border border-gray-700 px-4 py-2 text-sm text-white placeholder-gray-500 focus:border-blue-500 focus:ring-1 focus:ring-blue-500"
+              class="w-full rounded-lg bg-gray-800 border border-gray-700 px-4 py-2 text-sm text-text-primary placeholder-gray-500 focus:border-blue-500 focus:ring-1 focus:ring-blue-500"
             />
           </div>
           <div>
@@ -1840,7 +1840,7 @@ defmodule PrismWeb.VaultLive do
                     Shared with
                     <select
                       name="audience"
-                      class="mt-1 block max-w-full rounded-lg bg-gray-800 border border-gray-700 px-2 py-1 text-sm text-white"
+                      class="mt-1 block max-w-full rounded-lg bg-gray-800 border border-gray-700 px-2 py-1 text-sm text-text-primary"
                     >
                       <option
                         :if={share.audience == "thread" and left?(share, @threads)}
@@ -2173,7 +2173,7 @@ defmodule PrismWeb.VaultLive do
           <label class="block text-xs text-gray-500 mb-1">Scheme</label>
           <select
             name="destination_scheme"
-            class="w-full rounded-lg bg-gray-800 border border-gray-700 px-4 py-2 text-sm text-white"
+            class="w-full rounded-lg bg-gray-800 border border-gray-700 px-4 py-2 text-sm text-text-primary"
           >
             <option value="https">https</option>
             <option value="http" selected={Map.get(@to, "scheme") == "http"}>http</option>

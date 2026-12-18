@@ -685,7 +685,7 @@ defmodule PrismWeb.McpServersLive do
           name="tool_patterns"
           rows="3"
           aria-describedby="tool-patterns-rule"
-          class="w-full rounded-lg bg-gray-800 border border-gray-700 px-4 py-2 text-sm text-white placeholder-gray-500 focus:border-blue-500 focus:ring-1 focus:ring-blue-500 font-mono"
+          class="w-full rounded-lg bg-gray-800 border border-gray-700 px-4 py-2 text-sm text-text-primary placeholder-gray-500 focus:border-blue-500 focus:ring-1 focus:ring-blue-500 font-mono"
         >{@prefill["tool_patterns"]}</textarea>
         <p id="tool-patterns-rule" data-test="tool-patterns-rule" class="mt-1 text-xs text-gray-500">
           Each line is <code class="font-mono">*</code>, a tool's exact name, or a prefix that ends in <code class="font-mono">.*</code>, like <code class="font-mono">issues.*</code>. A
@@ -715,7 +715,11 @@ defmodule PrismWeb.McpServersLive do
     <div id="mcp-servers-page" class="space-y-6">
       <.page_header title="MCP servers">
         <:actions>
-          <.button phx-click="toggle_add" data-test="add-mcp-server">
+          <.button
+            variant={if @show_add, do: "ghost", else: "primary"}
+            phx-click="toggle_add"
+            data-test="add-mcp-server"
+          >
             {if @show_add, do: "Close", else: "Add an MCP server"}
           </.button>
         </:actions>
@@ -929,7 +933,7 @@ defmodule PrismWeb.McpServersLive do
           <textarea
             name="headers"
             rows="4"
-            class="w-full rounded-lg bg-gray-800 border border-gray-700 px-4 py-2 text-sm text-white placeholder-gray-500 focus:border-blue-500 focus:ring-1 focus:ring-blue-500 font-mono"
+            class="w-full rounded-lg bg-gray-800 border border-gray-700 px-4 py-2 text-sm text-text-primary placeholder-gray-500 focus:border-blue-500 focus:ring-1 focus:ring-blue-500 font-mono"
           >{@prefill["headers"]}</textarea>
           <p class="text-xs text-gray-600 mt-1">
             A value may be <code class="text-gray-500">vault:ENTRY</code>

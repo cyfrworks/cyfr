@@ -64,16 +64,10 @@ defmodule PrismWeb.ShellLiveVisibilityTest do
     refute offers_publishing?(html)
   end
 
-  # What a person reads of a tincture on the desktop says tincture, in lite
-  # as in dev, with the word's plain sentence where they first meet it: the
-  # picker.
-  test "in lite the desktop's picker and its notices say tincture, with its sentence, and a Launch asks nothing",
-       %{conn: conn, ctx: ctx, user: user} do
-    {:ok, row} = Sanctum.Tenancy.Users.get(Arca.Test.SuiteBoot.instance(), user.user_id)
-
-    {:ok, _} =
-      Sanctum.Tenancy.Users.put_prefs(Arca.Test.SuiteBoot.instance(), row, %{"mode" => "lite"})
-
+  # What a person reads of a tincture on the desktop says tincture, with
+  # the word's plain sentence where they first meet it: the picker.
+  test "the desktop's picker and its notices say tincture, with its sentence, and a Launch asks nothing",
+       %{conn: conn, ctx: ctx} do
     Arca.Test.UnitFixtures.tenant_entry!(ctx, "t", "local", "visibility-two", "1.0.0",
       manifest: %{
         "name" => "visibility-two",

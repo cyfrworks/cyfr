@@ -631,7 +631,9 @@ defmodule PrismWeb.LoginLive do
                 sign-in comes back here, and its check's line and outcome
                 stand alone. --%>
           <div :if={!@set_up and !@checking} data-test="not-set-up" class="space-y-3">
-            <h2 class="text-lg font-medium text-white text-center">This CYFR is not set up yet</h2>
+            <h2 class="text-lg font-medium text-text-primary text-center">
+              This CYFR is not set up yet
+            </h2>
             <p class="text-sm text-gray-300 leading-relaxed">
               Open its setup link, or press Open CYFR in the CYFR app that set it up. Whoever does
               becomes its administrator.
@@ -710,7 +712,7 @@ defmodule PrismWeb.LoginLive do
           </div>
 
           <div :if={@confirmed} role="status" data-test="confirmed" class="space-y-2 text-center">
-            <h2 class="text-lg font-medium text-white">Confirmed</h2>
+            <h2 class="text-lg font-medium text-text-primary">Confirmed</h2>
             <p class="text-sm text-gray-300">
               This tab closes by itself. If it stays open, close it.
             </p>
@@ -750,10 +752,10 @@ defmodule PrismWeb.LoginLive do
               data-test="passkey-waiting"
               class="rounded-lg border border-indigo-700 px-4 py-3 text-sm text-gray-300 space-y-2"
             >
-              <p class="font-medium text-white">Approve this browser's passkey</p>
+              <p class="font-medium text-text-primary">Approve this browser's passkey</p>
               <p>
                 In the CYFR app or on your CYFR box's screen, open Settings, Devices, and approve the code
-                <span class="font-mono text-white" data-test="passkey-code">{@waiting}</span>
+                <span class="font-mono text-text-primary" data-test="passkey-code">{@waiting}</span>
                 within five minutes. Then sign in below. With neither, sign in below with your
                 recovery code.
               </p>
@@ -778,7 +780,7 @@ defmodule PrismWeb.LoginLive do
               type="button"
               phx-click="create"
               data-test="create-account"
-              class="w-full px-4 py-3 bg-gray-800 hover:bg-gray-700 text-white rounded-lg border border-gray-700 transition-colors cursor-pointer"
+              class="w-full px-4 py-3 bg-gray-800 hover:bg-gray-700 text-text-primary rounded-lg border border-gray-700 transition-colors cursor-pointer"
             >
               Get your @name
             </button>

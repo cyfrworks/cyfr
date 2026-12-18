@@ -420,7 +420,7 @@ defmodule PrismWeb.AquaLive.NotesComponent do
                 phx-click="note_open"
                 phx-target={@myself}
                 phx-value-name={note.name}
-                class="min-w-0 flex-1 truncate text-left text-xs text-gray-300 hover:text-white font-mono"
+                class="min-w-0 flex-1 truncate text-left text-xs text-gray-300 hover:text-text-primary font-mono"
               >
                 {note.name}
               </button>

@@ -118,11 +118,17 @@ Hooks.ScrollBottom = {
 
 // What the person's browser says of how they read the screen, which the
 // shell tells a desktop in its handshake (`Prism.Appearance`): the
-// language, the time zone and the safe-area insets, read when the socket
-// connects and held to their grammar on the server.
+// language, the time zone, the safe-area insets and whether the system
+// shows light or dark (which decides the mode where the person left it to
+// the system), read when the socket connects and held to their grammar on
+// the server.
 function appearance() {
   const {locale, timeZone} = Intl.DateTimeFormat().resolvedOptions()
-  return {locale: navigator.language || locale, time_zone: timeZone, safe_areas: safeAreas()}
+  return {locale: navigator.language || locale, time_zone: timeZone, safe_areas: safeAreas(), scheme: scheme()}
+}
+
+function scheme() {
+  return window.matchMedia("(prefers-color-scheme: light)").matches ? "light" : "dark"
 }
 
 function safeAreas() {

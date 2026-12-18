@@ -811,7 +811,7 @@ defmodule PrismWeb.RegistryLive do
     <div id="registry-page" class="space-y-6" phx-hook="LocalTimes">
       <div class="flex items-start justify-between gap-4">
         <div>
-          <h2 class="text-lg font-semibold text-white">My Registry</h2>
+          <h2 class="text-lg font-semibold text-text-primary">My Registry</h2>
           <p class="text-sm text-gray-400 mt-1">
             Entries you've published to the registry. Deprecate marks a version as deprecated at the registry, with your reason; people can still install it, and nothing warns them when they do. Yank takes a version out of search, so that only someone who names that version can still install it.
           </p>
@@ -845,7 +845,7 @@ defmodule PrismWeb.RegistryLive do
       </p>
 
       <.card>
-        <h3 class="text-sm font-semibold text-white">Publisher namespaces</h3>
+        <h3 class="text-sm font-semibold text-text-primary">Publisher namespaces</h3>
         <p class="text-xs text-gray-400 mt-1">
           A publisher namespace is named after a domain you control. Claiming it shows you the DNS record to add, and claiming it again shows the same record. Once the record is published, verifying it makes the namespace yours and gives this CYFR its first push token.
         </p>
@@ -859,7 +859,7 @@ defmodule PrismWeb.RegistryLive do
               name="slug"
               required
               placeholder="example.com"
-              class="w-full mt-1 rounded-lg bg-gray-800 border border-gray-700 px-3 py-2 text-sm text-white focus:border-blue-600 focus:ring-1 focus:ring-blue-600"
+              class="w-full mt-1 rounded-lg bg-gray-800 border border-gray-700 px-3 py-2 text-sm text-text-primary focus:border-blue-600 focus:ring-1 focus:ring-blue-600"
             />
             <button
               type="submit"
@@ -876,7 +876,7 @@ defmodule PrismWeb.RegistryLive do
               name="slug"
               required
               placeholder="example.com"
-              class="w-full mt-1 rounded-lg bg-gray-800 border border-gray-700 px-3 py-2 text-sm text-white focus:border-blue-600 focus:ring-1 focus:ring-blue-600"
+              class="w-full mt-1 rounded-lg bg-gray-800 border border-gray-700 px-3 py-2 text-sm text-text-primary focus:border-blue-600 focus:ring-1 focus:ring-blue-600"
             />
             <button
               type="submit"
@@ -895,7 +895,7 @@ defmodule PrismWeb.RegistryLive do
         <p class="text-xs text-green-200">
           Your new push token for <span class="font-mono">{@issued.namespace}</span>. Copy it now — it won't be shown again.
         </p>
-        <code class="block break-all font-mono text-xs text-white">{@issued.token}</code>
+        <code class="block break-all font-mono text-xs text-text-primary">{@issued.token}</code>
         <button
           type="button"
           phx-click="dismiss-issued"
@@ -1001,7 +1001,7 @@ defmodule PrismWeb.RegistryLive do
 
         <div :if={@held} id="registry-held" class="mt-6">
           <.card>
-            <h3 class="text-sm font-semibold text-white">Your name and push tokens</h3>
+            <h3 class="text-sm font-semibold text-text-primary">Your name and push tokens</h3>
             <p :if={@name} class="text-sm text-gray-300 mt-2">
               Your name at the registry: <span class="font-mono">{@name}</span>
             </p>
@@ -1029,7 +1029,7 @@ defmodule PrismWeb.RegistryLive do
 
         <.card :if={@managing} class="mt-6">
           <div class="flex items-start justify-between gap-4">
-            <h3 class="text-sm font-semibold text-white">
+            <h3 class="text-sm font-semibold text-text-primary">
               Manage <span class="font-mono">{@managing}</span>
             </h3>
             <button
@@ -1079,7 +1079,7 @@ defmodule PrismWeb.RegistryLive do
                 name="label"
                 maxlength="64"
                 placeholder="e.g. build server"
-                class="w-full mt-1 rounded-lg bg-gray-800 border border-gray-700 px-3 py-2 text-sm text-white focus:border-blue-600 focus:ring-1 focus:ring-blue-600"
+                class="w-full mt-1 rounded-lg bg-gray-800 border border-gray-700 px-3 py-2 text-sm text-text-primary focus:border-blue-600 focus:ring-1 focus:ring-blue-600"
               />
             </div>
             <button
@@ -1111,7 +1111,7 @@ defmodule PrismWeb.RegistryLive do
                   <input type="hidden" name="handle" value={member["handle"]} />
                   <select
                     name="role"
-                    class="rounded bg-gray-800 border border-gray-700 px-2 py-1 text-xs text-white"
+                    class="rounded bg-gray-800 border border-gray-700 px-2 py-1 text-xs text-text-primary"
                   >
                     <option
                       :for={role <- ~w(admin member)}
@@ -1149,12 +1149,12 @@ defmodule PrismWeb.RegistryLive do
                   name="handle"
                   required
                   placeholder="their personal namespace"
-                  class="w-full mt-1 rounded-lg bg-gray-800 border border-gray-700 px-3 py-2 text-sm text-white focus:border-blue-600 focus:ring-1 focus:ring-blue-600"
+                  class="w-full mt-1 rounded-lg bg-gray-800 border border-gray-700 px-3 py-2 text-sm text-text-primary focus:border-blue-600 focus:ring-1 focus:ring-blue-600"
                 />
               </div>
               <select
                 name="role"
-                class="rounded bg-gray-800 border border-gray-700 px-2 py-2 text-xs text-white"
+                class="rounded bg-gray-800 border border-gray-700 px-2 py-2 text-xs text-text-primary"
               >
                 <option value="member">{role_label("member")}</option>
                 <option value="admin">{role_label("admin")}</option>
@@ -1170,7 +1170,7 @@ defmodule PrismWeb.RegistryLive do
       </div>
 
       <.card>
-        <h3 class="text-sm font-semibold text-white">Report a namespace</h3>
+        <h3 class="text-sm font-semibold text-text-primary">Report a namespace</h3>
         <form
           id="report-namespace"
           phx-submit="report-namespace"
@@ -1185,7 +1185,7 @@ defmodule PrismWeb.RegistryLive do
               name="slug"
               required
               placeholder="example.com"
-              class="w-full mt-1 rounded-lg bg-gray-800 border border-gray-700 px-3 py-2 text-sm text-white focus:border-blue-600 focus:ring-1 focus:ring-blue-600"
+              class="w-full mt-1 rounded-lg bg-gray-800 border border-gray-700 px-3 py-2 text-sm text-text-primary focus:border-blue-600 focus:ring-1 focus:ring-blue-600"
             />
           </div>
           <button
@@ -1203,7 +1203,7 @@ defmodule PrismWeb.RegistryLive do
       >
         <div class="space-y-4">
           <div>
-            <h3 class="text-base font-semibold text-white">Yank entry</h3>
+            <h3 class="text-base font-semibold text-text-primary">Yank entry</h3>
             <p class="text-sm text-gray-400 mt-1">
               <span class="font-mono text-gray-300">{@yank_pending}</span>
             </p>
@@ -1230,7 +1230,7 @@ defmodule PrismWeb.RegistryLive do
                 name="reason"
                 rows="3"
                 placeholder="e.g. accidental publish, broken build"
-                class="w-full mt-1 rounded-lg bg-gray-800 border border-gray-700 px-3 py-2 text-sm text-white focus:border-red-600 focus:ring-1 focus:ring-red-600"
+                class="w-full mt-1 rounded-lg bg-gray-800 border border-gray-700 px-3 py-2 text-sm text-text-primary focus:border-red-600 focus:ring-1 focus:ring-red-600"
                 autofocus
               ></textarea>
             </div>
@@ -1263,7 +1263,7 @@ defmodule PrismWeb.RegistryLive do
       >
         <div class="space-y-4">
           <div>
-            <h3 class="text-base font-semibold text-white">Appeal this takedown</h3>
+            <h3 class="text-base font-semibold text-text-primary">Appeal this takedown</h3>
             <p class="text-sm text-gray-400 mt-1">
               <span class="font-mono text-gray-300">{@appeal_pending}</span>
             </p>
@@ -1288,7 +1288,7 @@ defmodule PrismWeb.RegistryLive do
                 rows="5"
                 maxlength="4000"
                 placeholder="Why should this takedown be reversed? (max 4000 characters)"
-                class="w-full mt-1 rounded-lg bg-gray-800 border border-gray-700 px-3 py-2 text-sm text-white focus:border-blue-600 focus:ring-1 focus:ring-blue-600"
+                class="w-full mt-1 rounded-lg bg-gray-800 border border-gray-700 px-3 py-2 text-sm text-text-primary focus:border-blue-600 focus:ring-1 focus:ring-blue-600"
               >{@appeal_argument}</textarea>
             </div>
             <div class="flex justify-end gap-2">
@@ -1319,7 +1319,7 @@ defmodule PrismWeb.RegistryLive do
       >
         <div class="space-y-4">
           <div>
-            <h3 class="text-base font-semibold text-white">Deprecate entry</h3>
+            <h3 class="text-base font-semibold text-text-primary">Deprecate entry</h3>
             <p class="text-sm text-gray-400 mt-1">
               <span class="font-mono text-gray-300">{@deprecate_pending}</span>
             </p>
@@ -1346,7 +1346,7 @@ defmodule PrismWeb.RegistryLive do
                 required
                 rows="3"
                 placeholder="e.g. superseded by v2, security fix in 1.1.0"
-                class="w-full mt-1 rounded-lg bg-gray-800 border border-gray-700 px-3 py-2 text-sm text-white focus:border-yellow-600 focus:ring-1 focus:ring-yellow-600"
+                class="w-full mt-1 rounded-lg bg-gray-800 border border-gray-700 px-3 py-2 text-sm text-text-primary focus:border-yellow-600 focus:ring-1 focus:ring-yellow-600"
                 autofocus
               ></textarea>
             </div>

@@ -375,11 +375,15 @@ defmodule CyfrWeb.ContextGuardTest do
 
       Arca.Repo.query!("ALTER TABLE sessions RENAME TO sessions_unavailable")
 
-      html = view |> element("button[phx-click=set_mode][phx-value-mode=lite]") |> render_click()
+      html =
+        view
+        |> element("button[phx-click=set_appearance][phx-value-appearance=light]")
+        |> render_click()
+
       assert html =~ "Try again shortly"
 
       {:ok, row} = Sanctum.Tenancy.Users.get(instance(), user.user_id)
-      refute Sanctum.Tenancy.Users.prefs(row)["mode"] == "lite"
+      refute Sanctum.Tenancy.Users.prefs(row)["appearance"] == "light"
     end
 
     test "a component's action is refused, and the page lets go", %{conn: conn} do
@@ -472,7 +476,9 @@ defmodule CyfrWeb.ContextGuardTest do
 
       {html, log} =
         ExUnit.CaptureLog.with_log(fn ->
-          view |> element("button[phx-click=set_mode][phx-value-mode=lite]") |> render_click()
+          view
+          |> element("button[phx-click=set_appearance][phx-value-appearance=light]")
+          |> render_click()
         end)
 
       assert log =~ "freshness bound"
@@ -483,7 +489,7 @@ defmodule CyfrWeb.ContextGuardTest do
       assert Process.alive?(view.pid)
       assert session_stands?(hash)
       {:ok, row} = Sanctum.Tenancy.Users.get(instance(), user.user_id)
-      refute Sanctum.Tenancy.Users.prefs(row)["mode"] == "lite"
+      refute Sanctum.Tenancy.Users.prefs(row)["appearance"] == "light"
     end
 
     test "a mount has no page to stay on: it says why where it lands, and the session stands",

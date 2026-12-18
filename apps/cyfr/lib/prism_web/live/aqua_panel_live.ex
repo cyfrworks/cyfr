@@ -255,7 +255,6 @@ defmodule PrismWeb.AquaPanelLive do
       |> assign(:unread, 0)
       |> assign(:all, nil)
       |> assign(:pane, nil)
-      |> assign(:ui_mode, session["ui_mode"])
       |> assign(:daily_waits, false)
       |> assign(:screen, "daily")
       |> assign(:tab, "thread")
@@ -2808,7 +2807,6 @@ defmodule PrismWeb.AquaPanelLive do
                 %{
                   "athanor_id" => @athanor.id,
                   "thread_id" => @thread && @thread.id,
-                  "ui_mode" => @ui_mode,
                   "room" => @room,
                   "paste_to" => @paste_to,
                   "in_sight" => @in_sight,

@@ -650,12 +650,6 @@ defmodule PrismWeb.AquaPanelLiveTest do
 
   test "a navigate from the panel never moves the page: it is a link, nothing is pushed, and the panel keeps its thread",
        %{conn: conn, user: user, mine: mine, me: me, team: team} do
-    # The page it points to is dev's, which a person chooses.
-    {:ok, row} = Sanctum.Tenancy.Users.get(Arca.Test.SuiteBoot.instance(), user.user_id)
-
-    {:ok, _} =
-      Sanctum.Tenancy.Users.put_prefs(Arca.Test.SuiteBoot.instance(), row, %{"mode" => "dev"})
-
     view = desktop!(conn)
     panel = beside!(view, team)
     Cyfr.Test.ScriptedWorker.script([model_reply("ok")])
@@ -1888,9 +1882,7 @@ defmodule PrismWeb.AquaPanelLiveTest do
       })
 
     assert {:error, {:redirect, %{to: "/login"}}} =
-             live_isolated(stale, PrismWeb.AquaPanelLive,
-               session: view_session(%{"ui_mode" => "dev"})
-             )
+             live_isolated(stale, PrismWeb.AquaPanelLive, session: view_session(%{}))
   end
 
   # The pane's empty state as a person reads it, its whitespace folded.

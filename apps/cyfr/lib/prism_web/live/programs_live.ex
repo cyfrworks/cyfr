@@ -1299,7 +1299,12 @@ defmodule PrismWeb.ProgramsLive do
     <div id="programs-page" class="space-y-6" phx-hook="LocalTimes">
       <.page_header title="Programs">
         <:actions>
-          <.button phx-click="toggle_add" phx-value-form="add" data-test="add-a-program">
+          <.button
+            variant={if @show_add in ~w(add program) and !@editing, do: "ghost", else: "primary"}
+            phx-click="toggle_add"
+            phx-value-form="add"
+            data-test="add-a-program"
+          >
             {if @show_add in ~w(add program) and !@editing,
               do: "Close",
               else: "Add a program"}
@@ -1942,7 +1947,7 @@ defmodule PrismWeb.ProgramsLive do
           name="talk"
           data-test="talk"
           disabled={@editing != nil}
-          class="w-full rounded-lg bg-gray-800 border border-gray-700 px-4 py-2 text-sm text-white"
+          class="w-full rounded-lg bg-gray-800 border border-gray-700 px-4 py-2 text-sm text-text-primary"
         >
           <option value="mcp" selected={@prefill["talk"] in [nil, "mcp"]}>
             MCP server: CYFR offers its tools, named &lt;name&gt;:&lt;tool&gt;
@@ -1978,7 +1983,7 @@ defmodule PrismWeb.ProgramsLive do
         <label class="block text-xs text-gray-500 uppercase mb-1">Folder</label>
         <select
           name="home"
-          class="w-full rounded-lg bg-gray-800 border border-gray-700 px-4 py-2 text-sm text-white"
+          class="w-full rounded-lg bg-gray-800 border border-gray-700 px-4 py-2 text-sm text-text-primary"
         >
           <option value="kept" selected={@prefill["home"] == "kept"}>
             kept: its own folder, kept between runs and removed with it
@@ -2020,7 +2025,7 @@ defmodule PrismWeb.ProgramsLive do
         name="env"
         rows="3"
         placeholder="GITHUB_PERSONAL_ACCESS_TOKEN=vault:github-token"
-        class="w-full rounded-lg bg-gray-800 border border-gray-700 px-4 py-2 text-sm text-white placeholder-gray-500 focus:border-blue-500 focus:ring-1 focus:ring-blue-500 font-mono"
+        class="w-full rounded-lg bg-gray-800 border border-gray-700 px-4 py-2 text-sm text-text-primary placeholder-gray-500 focus:border-blue-500 focus:ring-1 focus:ring-blue-500 font-mono"
       >{@prefill["env"]}</textarea>
       <p class="text-xs text-gray-600 mt-1">
         A value is <code class="text-gray-500">vault:ENTRY</code>, a single-field

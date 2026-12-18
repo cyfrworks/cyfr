@@ -827,7 +827,11 @@ defmodule PrismWeb.SchedulesLive do
             phx-submit={if @editing, do: "save", else: "create"}
             class="space-y-4 p-4"
           >
-            <h3 :if={@editing} class="text-sm font-medium text-white" data-test="schedule-editing">
+            <h3
+              :if={@editing}
+              class="text-sm font-medium text-text-primary"
+              data-test="schedule-editing"
+            >
               Edit {f(@editing, :name)}
             </h3>
             <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
@@ -840,7 +844,7 @@ defmodule PrismWeb.SchedulesLive do
                 <select
                   name="cron_preset"
                   required
-                  class="w-full rounded-lg bg-gray-800 border border-gray-700 px-4 py-2 text-sm text-white focus:border-blue-500 focus:ring-1 focus:ring-blue-500"
+                  class="w-full rounded-lg bg-gray-800 border border-gray-700 px-4 py-2 text-sm text-text-primary focus:border-blue-500 focus:ring-1 focus:ring-blue-500"
                 >
                   <option value="" disabled selected={@cron_preset == ""}>
                     Select a schedule...
@@ -872,7 +876,7 @@ defmodule PrismWeb.SchedulesLive do
                 <select
                   name="target"
                   data-test="schedule-target"
-                  class="w-full rounded-lg bg-gray-800 border border-gray-700 px-4 py-2 text-sm text-white focus:border-blue-500 focus:ring-1 focus:ring-blue-500"
+                  class="w-full rounded-lg bg-gray-800 border border-gray-700 px-4 py-2 text-sm text-text-primary focus:border-blue-500 focus:ring-1 focus:ring-blue-500"
                 >
                   <option value="reagent" selected={@form[:target].value != "aqua"}>
                     A reagent
@@ -890,7 +894,7 @@ defmodule PrismWeb.SchedulesLive do
                   rows="3"
                   data-test="schedule-line"
                   placeholder="Summarise what is unread"
-                  class="w-full rounded-lg bg-gray-800 border border-gray-700 px-4 py-2 text-sm text-white focus:border-blue-500 focus:ring-1 focus:ring-blue-500"
+                  class="w-full rounded-lg bg-gray-800 border border-gray-700 px-4 py-2 text-sm text-text-primary focus:border-blue-500 focus:ring-1 focus:ring-blue-500"
                 >{@form[:line].value}</textarea>
                 <p class="mt-1 text-xs text-gray-500">
                   Each time it runs, Aqua is sent this line in your daily thread, under the schedule's name. It can use every tool it is offered; what needs you signed in, such as writing a scroll, it cannot do. What needs your answer stops and waits on your screens; Aqua may go on without it.
@@ -902,7 +906,7 @@ defmodule PrismWeb.SchedulesLive do
                   <select
                     name="reference"
                     required
-                    class="w-full rounded-lg bg-gray-800 border border-gray-700 px-4 py-2 text-sm text-white focus:border-blue-500 focus:ring-1 focus:ring-blue-500"
+                    class="w-full rounded-lg bg-gray-800 border border-gray-700 px-4 py-2 text-sm text-text-primary focus:border-blue-500 focus:ring-1 focus:ring-blue-500"
                   >
                     <option value="" disabled selected={@form[:reference].value == ""}>
                       Select a reagent...
@@ -951,7 +955,7 @@ defmodule PrismWeb.SchedulesLive do
                 <div class="flex gap-2">
                   <select
                     name="missed_runs"
-                    class="rounded-lg bg-gray-800 border border-gray-700 px-4 py-2 text-sm text-white focus:border-blue-500 focus:ring-1 focus:ring-blue-500"
+                    class="rounded-lg bg-gray-800 border border-gray-700 px-4 py-2 text-sm text-text-primary focus:border-blue-500 focus:ring-1 focus:ring-blue-500"
                   >
                     <option value="skip" selected={@form[:missed_runs].value != "catch_up"}>
                       Skip
@@ -993,8 +997,8 @@ defmodule PrismWeb.SchedulesLive do
       <.card>
         <div :if={@loading} class="py-8 text-center text-gray-500">Loading...</div>
         <%!-- What runs next of all the schedules, whichever page holds it. --%>
-        <p :if={!@loading && @next} id="schedule-next" class="pb-3 text-sm text-gray-300">
-          Runs next: <span class="font-medium text-gray-100">{f(@next, :name)}</span>,
+        <p :if={!@loading && @next} id="schedule-next" class="pb-3 text-read text-text-secondary">
+          Runs next: <span class="font-medium text-text-primary">{f(@next, :name)}</span>,
           <.ago at={f(@next, :next_run_at)} exact />
         </p>
         <p
@@ -1059,7 +1063,7 @@ defmodule PrismWeb.SchedulesLive do
                 ]}>
                   <td
                     data-label="Name"
-                    class={[cell(), "text-sm text-white font-medium @5xl:truncate"]}
+                    class={[cell(), "text-sm text-text-primary font-medium @5xl:truncate"]}
                   >
                     <span title={f(sched, :name)}>{f(sched, :name)}</span>
                     <span
@@ -1116,7 +1120,7 @@ defmodule PrismWeb.SchedulesLive do
                       <select
                         id={"missed-runs-#{f(sched, :schedule_id)}-#{f(sched, :definition)}"}
                         name="missed_runs"
-                        class="rounded bg-gray-800 border border-gray-700 px-2 py-1 text-xs text-white"
+                        class="rounded bg-gray-800 border border-gray-700 px-2 py-1 text-xs text-text-primary"
                       >
                         <option value="skip" selected={f(sched, :missed_runs) != "catch_up"}>
                           Skip
@@ -1131,7 +1135,7 @@ defmodule PrismWeb.SchedulesLive do
                         type="number"
                         min="1"
                         value={f(sched, :catch_up_limit)}
-                        class="w-14 rounded bg-gray-800 border border-gray-700 px-2 py-1 text-xs text-white"
+                        class="w-14 rounded bg-gray-800 border border-gray-700 px-2 py-1 text-xs text-text-primary"
                       />
                       <.button variant="ghost" type="submit" class="text-xs px-2 py-1">Save</.button>
                     </form>
@@ -1271,7 +1275,7 @@ defmodule PrismWeb.SchedulesLive do
               <tbody class="divide-y divide-gray-800">
                 <%= for feed <- @feeds do %>
                   <tr id={"feed-#{f(feed, :binding)}"} class="hover:bg-gray-800/50">
-                    <td class="px-4 py-3 text-sm text-white font-medium truncate">
+                    <td class="px-4 py-3 text-sm text-text-primary font-medium truncate">
                       <span title={f(feed, :label)}>{f(feed, :feed)}</span>
                     </td>
                     <td class="px-4 py-3 text-sm truncate max-w-0">

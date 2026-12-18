@@ -329,6 +329,25 @@ async function accountPhase() {
     "a browser's passkey is approved here: the app and the device's own window show the browser's code, and with the passphrase it is on the account",
     {waiting, listed, shownThere, before: listedBefore.includes(waiting), added})
 
+  // rail_mode: light or dark is the person's own under Preferences, and the
+  // rail beside the page shows the one the page does: the page declares the
+  // ground of its mode (its theme-color), main hears it and tells the rail.
+  // Left to the system again, both are as the system is.
+  await judged("rail_mode", "Light or Dark chosen under Preferences shows on the rail beside the page too, and System gives both back to the system", async () => {
+    await js(prism.webContents, `document.querySelector("#settings-icon-preferences").click(); 1`)
+    await waitFor(() => js(prism.webContents, `!!document.querySelector("#appearance button")`), "Preferences' Appearance")
+    const railIs = () => js(rail().webContents, `[document.documentElement.dataset.scheme || "", getComputedStyle(document.documentElement).colorScheme]`)
+    const choose = async (choice, told) => {
+      await js(prism.webContents, `document.querySelector('#appearance button[phx-value-appearance="${choice}"]').click(); 1`)
+      return waitFor(async () => { const is = await railIs(); return is[0] === told ? is : null }, `the rail told ${told}`)
+    }
+    const light = await choose("light", "light")
+    const dark = await choose("dark", "dark")
+    const systems = await js(prism.webContents, `matchMedia("(prefers-color-scheme: light)").matches ? "light" : "dark"`)
+    const system = await choose("system", systems)
+    return [light[1] === "light" && dark[1] === "dark" && system[1] === systems, {light, dark, system, systems}]
+  })
+
   // recovery: signed out, the recovery code typed on the app's own page
   // signs in the same account with a key made fresh under new words, the
   // page saying "Signing you in…" and its field emptied as it is sent, and no

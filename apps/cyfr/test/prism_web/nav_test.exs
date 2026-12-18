@@ -6,73 +6,81 @@ defmodule PrismWeb.NavTest do
 
   alias PrismWeb.Nav
 
-  test "lite is the everyday pages, dev adds the Developer ones, each in its group" do
-    titles = fn mode, administrator? ->
-      mode |> Nav.sections(administrator?) |> Enum.map(&elem(&1, 0))
-    end
+  test "one mode: everybody is offered the Developer pages, in the group before About" do
+    titles = fn administrator? -> administrator? |> Nav.sections() |> Enum.map(&elem(&1, 0)) end
 
-    assert titles.("lite", false) == ["You", "Connections", "About"]
-    assert titles.("dev", false) == ["You", "Connections", "Developer", "About"]
-    assert titles.("dev", true) == ["You", "Connections", "This CYFR", "Developer", "About"]
+    assert titles.(false) == ["You", "Connections", "Developer", "About"]
+    assert titles.(true) == ["You", "Connections", "This CYFR", "Developer", "About"]
 
-    developer = Enum.map(Nav.items("dev"), & &1.key) -- Enum.map(Nav.items("lite"), & &1.key)
-    assert developer == ~w(activities executions enforcements compendium builds registry reports)
+    {"Developer", developer} = List.keyfind(Nav.sections(false), "Developer", 0)
+
+    assert Enum.map(developer, & &1.key) ==
+             ~w(activities executions enforcements compendium builds registry reports)
   end
 
   test "the administrators' pages are offered to an administrator alone" do
-    for mode <- ~w(lite dev) do
-      assert Enum.map(Nav.items(mode, true), & &1.key) -- Enum.map(Nav.items(mode), & &1.key) ==
-               ~w(people platform memory setup)
-    end
+    assert Enum.map(Nav.items(true), & &1.key) -- Enum.map(Nav.items(), & &1.key) ==
+             ~w(people platform memory setup)
   end
 
-  test "Settings alone is a page with no icon; Aqua's is the first" do
-    for mode <- ~w(lite dev), administrator? <- [false, true] do
-      icons =
-        for {_title, items} <- Nav.sections(mode, administrator?), item <- items, do: item.key
+  test "Settings alone is a page of no group; Aqua's is the first" do
+    for administrator? <- [false, true] do
+      listed = for {_title, items} <- Nav.sections(administrator?), item <- items, do: item.key
 
-      keys = Enum.map(Nav.items(mode, administrator?), & &1.key)
-      assert keys -- icons == ~w(settings)
-      assert hd(icons) == "aqua"
+      keys = Enum.map(Nav.items(administrator?), & &1.key)
+      assert keys -- listed == ~w(settings)
+      assert hd(listed) == "aqua"
     end
 
-    assert Nav.shown?("/aqua", "lite")
+    assert Nav.first().key == "aqua"
+    assert Nav.shown?("/aqua")
   end
 
-  test "a mode shows its pages, a record under one and the desktop, and nothing else" do
-    assert Nav.shown?("/vault", "lite")
-    refute Nav.shown?("/settings/people", "lite")
-    refute Nav.shown?("/settings/people#allowlist", "dev")
-    assert Nav.shown?("/settings/people", "lite", true)
-    assert Nav.shown?("/schedules/sched_abc?tab=runs", "lite")
-    refute Nav.shown?("/executions", "lite")
-    assert Nav.shown?("/api-keys", "lite")
-    assert Nav.shown?("/executions/exec_abc", "dev")
+  test "a person is shown the pages, a record under one and the desktop, and nothing else" do
+    assert Nav.shown?("/vault")
+    refute Nav.shown?("/settings/people")
+    refute Nav.shown?("/settings/people#allowlist")
+    assert Nav.shown?("/settings/people", true)
+    assert Nav.shown?("/schedules/sched_abc?tab=runs")
+    assert Nav.shown?("/executions")
+    assert Nav.shown?("/api-keys")
+    assert Nav.shown?("/executions/exec_abc")
 
-    for mode <- ~w(lite dev) do
-      assert Nav.shown?("/", mode)
-      assert Nav.shown?("/?publisher=acme&tincture_name=widget", mode)
-      refute Nav.shown?("/tinctures", mode)
-      refute Nav.shown?("/canvas", mode)
-      refute Nav.shown?("/chat", mode)
-    end
+    assert Nav.shown?("/")
+    assert Nav.shown?("/?publisher=acme&tincture_name=widget")
+    refute Nav.shown?("/tinctures")
+    refute Nav.shown?("/canvas")
+    refute Nav.shown?("/chat")
   end
 
-  test "an unknown mode is the default, lite, and an id spells its key with hyphens" do
-    assert Nav.items(nil) == Nav.items("lite")
+  test "an id spells its key with hyphens" do
     assert Nav.dom_id("settings-icon", "api_keys") == "settings-icon-api-keys"
+  end
+
+  # A setting opens its page at the setting's place: the page's own path,
+  # then a fragment or a query the router still serves the page at.
+  test "every setting a page holds opens that page" do
+    settings =
+      for item <- Nav.items(true), setting <- Map.get(item, :settings, []), do: {item, setting}
+
+    assert {"preferences", "Dock"} in Enum.map(settings, fn {item, s} -> {item.key, s.label} end)
+
+    for {item, setting} <- settings do
+      assert String.starts_with?(setting.at, ["#", "?"]), setting.label
+      assert Nav.page?(Nav.href(item.path <> setting.at, "home")), setting.label
+    end
   end
 
   test "every nav destination is a routed page" do
     # Settings' icons and the palette derive from Nav; a nav
     # item whose path the router does not serve is a dead link on
-    # both. Dev mode, for an administrator, is the full set.
+    # both. An administrator's is the full set.
     route_paths =
       Cyfr.Boundaries.routes()
       |> Enum.map(& &1.path)
       |> MapSet.new()
 
-    for item <- Nav.items("dev", true) do
+    for item <- Nav.items(true) do
       expected = "/a/:athanor" <> item.path
 
       assert MapSet.member?(route_paths, expected),
@@ -81,7 +89,7 @@ defmodule PrismWeb.NavTest do
   end
 
   test "every link is focused on the athanor, a bare path and a query string alike" do
-    aqua = Enum.find(Nav.items("lite"), &(&1.key == "aqua"))
+    aqua = Enum.find(Nav.items(), &(&1.key == "aqua"))
     assert Nav.href(aqua, "home") == "/a/home/aqua"
 
     # A bare path decides the same way — the palette and an intent hand
@@ -92,7 +100,7 @@ defmodule PrismWeb.NavTest do
     assert Nav.href("/?publisher=p&tincture_name=n", "home") ==
              "/a/home/?publisher=p&tincture_name=n"
 
-    refute Enum.any?(Nav.items("dev"), &(&1.key == "chat"))
+    refute Enum.any?(Nav.items(), &(&1.key == "chat"))
   end
 
   # The one place a navigate the assistant proposes meets the router: a
@@ -115,9 +123,8 @@ defmodule PrismWeb.NavTest do
 
     assert Nav.page?(focus |> String.replace(":athanor", "home"))
 
-    for mode <- ~w(dev lite), item <- Nav.items(mode, true) do
-      assert Nav.page?(Nav.href(item, "home")),
-             "#{mode} nav offers #{item.path}, the router does not"
+    for item <- Nav.items(true) do
+      assert Nav.page?(Nav.href(item, "home")), "nav offers #{item.path}, the router does not"
     end
 
     assert Nav.page?(Nav.href("/executions?id=exec_a", "home"))
