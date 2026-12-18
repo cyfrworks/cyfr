@@ -2513,72 +2513,74 @@ defmodule PrismWeb.SettingsLiveTest do
       |> Enum.map(&(&1 |> LazyHTML.text() |> String.replace(~r/\s+/, " ") |> String.trim()))
     end
 
-    test "How this CYFR is reached shows the browser address's kind and both addresses, " <>
-           "and changes nothing" do
+    test "How people reach this CYFR says who can come in, shows both addresses, and changes nothing" do
       admin = person!(true)
+      instance = Arca.Test.SuiteBoot.instance()
+      state = ~s([data-test="setup-reach"] [data-test="setup-state"])
+
       Cyfr.Test.SanctumValues.browser!({:tailnet, "https://cyfr.tail1234.ts.net"})
       {view, _html} = mount_athanor(admin.conn, "/settings/setup", admin.own)
 
       # With a browser address, a link opens anywhere, and the form says nothing of this computer.
       refute has_element?(view, ~s([data-test="invitation-form-local"]))
 
+      assert texts(view, state) == ["Your devices on Tailscale"]
+      assert has_element?(view, state <> ~s([data-done="true"]))
+
       assert texts(view, ~s([data-test="setup-reach-now"] dt)) ==
-               ["Kind", "On the machine that runs it", "Browser address"]
+               ["On this computer", "From other computers"]
 
       assert texts(view, ~s([data-test="setup-reach-now"] dd)) ==
-               [
-                 "tailnet",
-                 Sanctum.private_address(Arca.Test.SuiteBoot.instance()),
-                 "https://cyfr.tail1234.ts.net"
-               ]
+               [Sanctum.private_address(instance), "https://cyfr.tail1234.ts.net"]
 
-      refute has_element?(view, ~s([data-test="setup-reach"] button))
+      refute has_element?(view, ~s|[data-test="setup-reach"] button:not([data-copy])|)
       refute has_element?(view, ~s([data-test="setup-reach"] form))
 
       assert texts(view, ~s([data-test="setup-reach-how"])) == [
-               "People come in from a browser at its browser address, where an invitation " <>
-                 "link opens. This CYFR's link, the CYFR app's way in, is not connected. On the " <>
-                 "machine that runs CYFR, the CYFR app's Ways in, or cyfr access, changes how it " <>
-                 "is reached."
+               "People open it in a browser at its address. The CYFR app's link to it is " <>
+                 "not connected."
              ]
 
-      # With no browser address the kind is none and the address says so.
+      # The command that changes it is folded away, with a Copy.
+      assert has_element?(view, "#setup-reach-change:not([open])", "cyfr access")
+
+      assert has_element?(
+               view,
+               ~s(#setup-reach-change [data-copy][aria-label="Copy cyfr access"])
+             )
+
+      # With no browser address nobody else can come in, and the step says so first.
       Cyfr.Test.SanctumValues.browser!(nil)
       {view, _html} = mount_athanor(admin.conn, "/settings/setup", admin.own)
 
+      assert texts(view, state) == ["Only this computer"]
+      assert has_element?(view, state <> ~s([data-done="false"]))
+
       assert texts(view, ~s([data-test="setup-reach-now"] dd)) ==
-               ["none", Sanctum.private_address(Arca.Test.SuiteBoot.instance()), "None"]
+               [Sanctum.private_address(instance), "No address yet"]
 
-      assert texts(view, ~s([data-test="setup-reach-how"])) == [
-               "No one on another computer can come in yet: this CYFR has no browser address, " <>
-                 "and its link is not connected. A browser needs a browser address: cyfr access " <>
-                 "gives it one. On the machine that runs CYFR, the CYFR app's Ways in, or " <>
-                 "cyfr access, changes how it is reached."
-             ]
+      assert texts(view, ~s([data-test="setup-reach-how"])) ==
+               ["No one on another computer can come in yet."]
 
+      refute render(view) =~ "Kind"
       PrismWeb.Vocabulary.refute_vocabulary(view |> element(~s([data-test="setup"])) |> render())
 
       # With the link connected, the usual case since the first run turns
       # it on, people come in with the CYFR app by it, from anywhere.
-      :ok = Sanctum.Link.channel_open(Arca.Test.SuiteBoot.instance(), "cyfr://link/1/4000/setup")
+      :ok = Sanctum.Link.channel_open(instance, "cyfr://link/1/4000/setup")
       {view, _html} = mount_athanor(admin.conn, "/settings/setup", admin.own)
+      assert has_element?(view, state <> ~s([data-done="true"]))
 
       assert texts(view, ~s([data-test="setup-reach-how"])) == [
-               "People come in with the CYFR app by this CYFR's link: send them a link from " <>
-                 "the invitation form, which they paste in their CYFR app, under Connect to " <>
-                 "CYFR Server. A browser needs a browser address: cyfr access " <>
-                 "gives it one. On the machine that runs CYFR, the CYFR app's Ways in, or cyfr " <>
-                 "access, changes how it is reached."
+               "People come in with the CYFR app: send them an invitation link, which they " <>
+                 "paste under Connect to CYFR Server. A browser needs an address of its own."
              ]
 
       Cyfr.Test.SanctumValues.browser!({:tailnet, "https://cyfr.tail1234.ts.net"})
       {view, _html} = mount_athanor(admin.conn, "/settings/setup", admin.own)
 
-      assert texts(view, ~s([data-test="setup-reach-how"])) == [
-               "People come in from a browser at its browser address, where an invitation " <>
-                 "link opens, and with the CYFR app by this CYFR's link. On the machine that " <>
-                 "runs CYFR, the CYFR app's Ways in, or cyfr access, changes how it is reached."
-             ]
+      assert texts(view, ~s([data-test="setup-reach-how"])) ==
+               ["People open it in a browser at its address, or with the CYFR app."]
 
       PrismWeb.Vocabulary.refute_vocabulary(view |> element(~s([data-test="setup"])) |> render())
     end
@@ -2603,83 +2605,123 @@ defmodule PrismWeb.SettingsLiveTest do
       refute setup =~ "cyfr backup"
       refute setup =~ "cyfr access"
 
+      # Nor is it told of the CYFR app's link, which a hosted CYFR has none of.
+      assert texts(view, ~s([data-test="setup-reach-how"])) ==
+               ["People open it in a browser at its address."]
+
       assert texts(view, ~s([data-test="setup-backup-hosted"])) == [
                "Your CYFR is hosted, so its host keeps the copies: ask them how often one is " <>
                  "made, and how to have one put back."
              ]
     end
 
-    test "opens for an administrator, and says each step" do
+    test "opens for an administrator, and says each step in one sentence, the rest folded away" do
       admin = person!(true)
       {view, _html} = mount_athanor(admin.conn, "/settings/setup", admin.own)
 
       assert has_element?(view, ~s([data-test="setup"]))
+      assert has_element?(view, "[data-explain]", "What to do before other people come in")
 
-      assert texts(view, ~s([data-test="setup"] ol > li > span:first-of-type)) == [
-               "Share a key with everyone.",
-               "Let people in.",
-               "How this CYFR is reached.",
-               "What only administrators can do."
+      assert texts(view, ~s([data-test="setup"] > li [data-test="setup-title"])) == [
+               "1. How people reach this CYFR",
+               "2. Invite people",
+               "3. Share a key (optional)",
+               "4. A second administrator",
+               "5. Keep a copy"
              ]
 
-      [share, let_in, reach, administrators] =
-        texts(view, ~s([data-test="setup"] ol > li > p:first-of-type))
+      [_reach, let_in, share, administrators, copy] =
+        texts(view, ~s([data-test="setup"] > li [data-test="setup-says"]))
 
+      assert let_in =~ "An invitation link lets one new person in, once."
+      assert let_in =~ "anyone with this CYFR's link"
       assert share =~ "what each new person's Aqua uses when it fits"
-      assert share =~ "daily cap per person filled in"
-      assert let_in =~ "invitation link"
-      assert let_in =~ "Anyone with this CYFR"
-      assert reach =~ "cyfr access"
-      assert reach =~ "Ways in"
-      assert reach =~ "A browser needs a browser address"
-      assert administrators =~ "second administrator"
-      assert administrators =~ "cyfr backup"
+      assert share =~ "a daily cap per person before you confirm"
+      assert administrators =~ "Make a second one"
+      assert copy =~ "the database, the files stored on this machine"
+      assert copy =~ "keep it as safe as CYFR itself"
+
       # Inviting is not theirs alone: anyone here invites into a chat.
-      refute administrators =~ "invite people"
-      assert administrators =~ "Anyone here can invite someone into a chat they are in."
+      [more] = texts(view, ~s([data-test="setup-administrators-more"]))
+      refute more =~ "invite people"
+      assert more =~ "Anyone here can invite someone into a chat they are in."
+      assert has_element?(view, "#setup-administrators-more:not([open])")
 
-      assert administrators =~
-               "A running CYFR stops for the snapshot and starts again afterwards."
+      # The commands are folded away, each with a Copy.
+      [how] = texts(view, ~s([data-test="setup-backup-how"]))
+      assert how =~ "A running CYFR stops for the snapshot and starts again afterwards."
+      assert how =~ "Files kept in S3 storage are not in it"
+      refute how =~ "everything"
+      assert has_element?(view, "#setup-backup-how:not([open])")
 
-      assert administrators =~ "the database, the files stored on that machine"
-      assert administrators =~ "Files kept in S3 storage are not in it"
-      refute administrators =~ "everything"
+      for command <- ["cyfr backup", "cyfr restore"] do
+        assert has_element?(view, ~s(#setup-backup-how [data-copy][aria-label="Copy #{command}"]))
+      end
+
       assert has_element?(view, ~s([data-test="setup"] a[href$="/settings/people#people-here"]))
       assert has_element?(view, ~s([data-test="setup"] a[href$="/settings/people#invite-cyfr"]))
       assert has_element?(view, ~s([data-test="setup"] a[href$="/settings/people#door-switch"]))
+
       PrismWeb.Vocabulary.refute_vocabulary(view |> element(~s([data-test="setup"])) |> render())
 
-      # No key yet: the first step says where one is connected.
+      # No key yet: the step says where one is connected, and is marked neither way.
       assert has_element?(view, ~s([data-test="setup-no-key"]), "Connect one on your Aqua page.")
-
+      refute has_element?(view, ~s([data-test="setup-share"] [data-test="setup-state"]))
       Cyfr.Test.Sandbox.end_views()
     end
 
-    test "each step says it is done once its store says so, and not before" do
+    test "each step says what is true once its store says so, inviting never done while nobody can reach this CYFR, and the next step to do has the one solid button" do
       admin = person!(true)
       Sanctum.Test.People.admit!(admin.user.user_id)
       Cyfr.Test.SanctumValues.browser!(nil)
 
-      done = fn view, step ->
-        has_element?(view, ~s([data-test="#{step}"] [data-test="setup-done"]))
+      state = fn view, step ->
+        ~s([data-test="#{step}"] [data-test="setup-state"]) |> then(&texts(view, &1))
       end
 
-      steps = ~w(setup-share setup-let-in setup-reach setup-administrators)
+      done = fn view, step ->
+        has_element?(view, ~s([data-test="#{step}"] [data-test="setup-state"][data-done="true"]))
+      end
+
+      solid = fn view -> texts(view, ~s([data-test="setup"] a[data-solid="true"])) end
+      steps = ~w(setup-reach setup-let-in setup-share setup-administrators)
+
       {view, _html} = mount_athanor(admin.conn, "/settings/setup", admin.own)
       render(view)
-      for step <- steps, do: refute(done.(view, step), step)
 
+      for step <- steps, do: refute(done.(view, step), step)
+      assert state.(view, "setup-administrators") == ["Only you"]
+      # Reaching it is the first thing to do, and has no button here.
+      assert solid.(view) == []
+
+      # An invitation made while nobody can reach this CYFR lets nobody in.
       {people, _html} = mount_athanor(admin.conn, "/settings/people", admin.own)
       people |> form("#invitation-form") |> render_submit()
 
+      {view, _html} = mount_athanor(admin.conn, "/settings/setup", admin.own)
+      render(view)
+      refute done.(view, "setup-let-in")
+      assert state.(view, "setup-let-in") == ["Nobody can reach this CYFR yet"]
+
       Cyfr.Test.SanctumValues.browser!({:tailnet, "https://cyfr.tail1234.ts.net"})
+      {view, _html} = mount_athanor(admin.conn, "/settings/setup", admin.own)
+      render(view)
+      assert done.(view, "setup-let-in")
+      assert state.(view, "setup-let-in") == ["1 invitation waiting"]
+      assert solid.(view) == ["Choose someone"]
+
       second = test_user()
       {:ok, _} = Sanctum.TestContext.ensure_platform(second.user_id)
       Sanctum.Test.People.admit!(second.user_id)
+
       {view, _html} = mount_athanor(admin.conn, "/settings/setup", admin.own)
       render(view)
+
       for step <- steps -- ["setup-share"], do: assert(done.(view, step), step)
+      assert state.(view, "setup-let-in") == ["1 other person here, 1 invitation waiting"]
+      assert state.(view, "setup-administrators") == ["2 administrators"]
       refute done.(view, "setup-share")
+      assert solid.(view) == []
       Cyfr.Test.Sandbox.end_views()
     end
 

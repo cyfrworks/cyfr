@@ -132,10 +132,10 @@ defmodule Cyfr.PlatformSettingsTwoCyfrsTest do
     assert has_element?(
              setup_b,
              ~s([data-test="setup-reach-how"]),
-             "People come in from a browser at its browser address, where an invitation link opens."
+             "People open it in a browser at its address."
            )
 
-    refute has_element?(setup_b, ~s([data-test="setup-reach-how"]), "by this CYFR's link")
+    refute has_element?(setup_b, ~s([data-test="setup-reach-how"]), "CYFR app")
     refute has_element?(setup_b, ~s([data-test="setup-reach-how"]), "not connected")
 
     # A thread's invitation at B is its browser address's too.

@@ -8,18 +8,21 @@ defmodule PrismWeb.SettingsLive.SetupLive do
   the administrator's mark when it opens (never the session's remembered
   capability).
 
-  Each step says whether it is done, as the stores read now: a key shared
-  with everyone, an invitation made, a browser address, a second
-  administrator. The first lists the person's own keys the store would
-  share, the newest first (`vault.list`, `share.list`), and opens the
-  system layer's sharing sheet for one at the setup's preset
-  (`PrismWeb.SystemLayer.Share`); the others link to the People page, say
-  how people come in by what this CYFR has now (a browser address, its
-  link connected) and what `cyfr access` and `cyfr backup` do.
+  Five steps, each a title, what is true of it now as the stores read
+  (`setup-state`, marked done or not), one sentence and at most one
+  button; what few need is folded under Details. In order: how people
+  reach this CYFR (a browser address, its link connected); inviting
+  people, never said done while nobody on another computer can reach it;
+  sharing a key with everyone, which is optional, listing the person's
+  own keys the store would share, the newest first (`vault.list`,
+  `share.list`), and opening the system layer's sharing sheet for one at
+  the setup's preset (`PrismWeb.SystemLayer.Share`); a second
+  administrator; and keeping a copy. The first step still to do that has
+  a button has the page's one solid button.
 
-  Its controls carry `setup`, `setup-done`, `setup-key`,
-  `setup-key-share`, `setup-no-key`, `setup-not-own`, `setup-unread` and
-  `setup-reach-how`.
+  Its controls carry `setup`, `setup-state`, `setup-key`,
+  `setup-key-share`, `setup-no-key`, `setup-not-own`, `setup-unread`,
+  `setup-reach-how` and `setup-reach-now`.
   """
 
   use PrismWeb, :live_view
@@ -44,7 +47,9 @@ defmodule PrismWeb.SettingsLive.SetupLive do
      |> assign(:active_nav, "setup")
      |> assign(:setup, administrator?(socket))
      |> assign(:setup_keys, {:listed, []})
-     |> assign(:done, MapSet.new())}
+     |> assign(:invited, 0)
+     |> assign(:people, 1)
+     |> assign(:administrators, 1)}
   end
 
   # Whether the person may use the administrator's setup: they carry the
@@ -92,7 +97,7 @@ defmodule PrismWeb.SettingsLive.SetupLive do
 
   @impl true
   def handle_info(:load, socket),
-    do: {:noreply, socket |> load_setup_keys() |> load_done()}
+    do: {:noreply, socket |> load_setup_keys() |> load_counts()}
 
   def handle_info(msg, socket) do
     Prima.LoggerContext.unexpected(__MODULE__, msg, :debug)
@@ -135,227 +140,354 @@ defmodule PrismWeb.SettingsLive.SetupLive do
   defp listed({:listed, keys}), do: keys
   defp listed(_not_listed), do: []
 
-  # The steps done, each as its own store says now; one that cannot be
-  # read is not said to be done.
-  defp load_done(%{assigns: %{setup: true, context: ctx}} = socket) do
-    invited? = match?({:ok, %{invitations: [_ | _]}}, call_tool(socket, "invitation.list", %{}))
-
-    second? =
-      case call_tool(socket, "door.list", %{}) do
-        {:ok, %{people: people}} -> Enum.count(people, & &1.admin) > 1
-        _unread -> false
+  # What the steps count, each as its own store says now; one that cannot
+  # be read counts nothing, so its step is not said to be done.
+  defp load_counts(%{assigns: %{setup: true}} = socket) do
+    invited =
+      case call_tool(socket, "invitation.list", %{}) do
+        {:ok, %{invitations: invitations}} -> length(invitations)
+        _unread -> 0
       end
 
-    done =
-      for {step, true} <- [
-            let_in: invited?,
-            reach: Sanctum.browser_address(ctx.instance) != nil,
-            administrators: second?
-          ],
-          into: MapSet.new(),
-          do: step
+    {people, administrators} =
+      case call_tool(socket, "door.list", %{}) do
+        {:ok, %{people: people}} -> {length(people), Enum.count(people, & &1.admin)}
+        _unread -> {1, 1}
+      end
 
-    assign(socket, :done, done)
+    assign(socket, invited: invited, people: people, administrators: administrators)
   end
 
-  defp load_done(socket), do: socket
+  defp load_counts(socket), do: socket
 
   @impl true
   def render(assigns) do
     ~H"""
     <.page
       title="Set up this CYFR"
+      explain="What to do before other people come in, in order. Each step opens a control this CYFR already has."
       context={@context}
       refused={not (@setup and @context.platform_admin)}
     >
       <.setup_panel
         instance={@context.instance}
         keys={@setup_keys}
-        done={@done}
+        invited={@invited}
+        people={@people}
+        administrators={@administrators}
         athanor_route={assigns[:athanor_route]}
       />
     </.page>
     """
   end
 
-  attr :done, :boolean, required: true
+  # How this CYFR is reached, in a person's words, by the kind of browser
+  # address it has.
+  defp reach_words(:none), do: "Only this computer"
+  defp reach_words(:tailnet), do: "Your devices on Tailscale"
+  defp reach_words(:domain), do: "Anyone on the internet"
+  defp reach_words(:proxy), do: "Through your own proxy"
 
-  defp done(assigns) do
+  defp count(1, one, _many), do: "1 " <> one
+  defp count(n, _one, many), do: "#{n} " <> many
+
+  # What is true of inviting now. Nobody is said to be let in while no one
+  # on another computer can reach this CYFR.
+  defp invite_state(false, _people, _invited), do: {false, "Nobody can reach this CYFR yet"}
+
+  defp invite_state(true, people, invited) when people > 1 and invited > 0,
+    do:
+      {true,
+       count(people - 1, "other person here", "other people here") <>
+         ", " <> count(invited, "invitation waiting", "invitations waiting")}
+
+  defp invite_state(true, people, _invited) when people > 1,
+    do: {true, count(people - 1, "other person here", "other people here")}
+
+  defp invite_state(true, _people, invited) when invited > 0,
+    do: {true, count(invited, "invitation waiting", "invitations waiting")}
+
+  defp invite_state(true, _people, _invited), do: {false, "Nobody invited yet"}
+
+  attr :test, :string, required: true
+  attr :title, :string, required: true
+  attr :done, :boolean, default: false
+  attr :state, :string, default: nil
+  slot :inner_block, required: true, doc: "the step's one sentence"
+  slot :act
+  slot :more
+
+  # One step: its title, what is true of it now, its one sentence, its one
+  # button and, under it, what few need.
+  defp step(assigns) do
     ~H"""
-    <span :if={@done} class="ml-2 text-xs text-green-400" data-test="setup-done">✓ Done</span>
+    <li
+      data-test={@test}
+      class="rounded-lg border border-border-default bg-surface-raised p-5"
+    >
+      <div class="flex flex-wrap items-start justify-between gap-x-4 gap-y-3">
+        <div class="min-w-0 space-y-1">
+          <h3 class="flex flex-wrap items-center gap-x-3 gap-y-1 text-heading font-semibold text-text-primary">
+            <span data-test="setup-title">{@title}</span>
+            <span :if={@state} data-test="setup-state" data-done={to_string(@done)}>
+              <.badge color={if @done, do: "green", else: "gray"}>{@state}</.badge>
+            </span>
+          </h3>
+          <p class="max-w-prose-line text-read text-text-secondary" data-test="setup-says">
+            {render_slot(@inner_block)}
+          </p>
+        </div>
+        <div :if={@act != []} class="flex shrink-0 items-center gap-2">{render_slot(@act)}</div>
+      </div>
+      <div :if={@more != []} class="mt-3 space-y-3">{render_slot(@more)}</div>
+    </li>
+    """
+  end
+
+  attr :to, :string, required: true
+  attr :solid, :boolean, required: true
+  slot :inner_block, required: true
+
+  # A step's button, which opens its control on another page: the solid
+  # one where the step is the next to do.
+  defp step_link(assigns) do
+    ~H"""
+    <.link navigate={@to} data-solid={to_string(@solid)}>
+      <.button variant={if @solid, do: "primary", else: "secondary"} tabindex="-1">
+        {render_slot(@inner_block)}
+      </.button>
+    </.link>
+    """
+  end
+
+  attr :command, :string, required: true
+
+  defp command(assigns) do
+    ~H"""
+    <span class="inline-flex items-center gap-2">
+      <code>{@command}</code>
+      <.copy_button text={@command} what={@command} />
+    </span>
     """
   end
 
   attr :instance, Prima.Instance, required: true
   attr :keys, :any, required: true
-  attr :done, :any, required: true
+  attr :invited, :integer, required: true
+  attr :people, :integer, required: true
+  attr :administrators, :integer, required: true
   attr :athanor_route, :any, default: nil
 
   # The administrator's setup: a guided order over controls that exist,
-  # each step saying what it does and opening its control. How this CYFR
-  # is reached says how people come in by what it has now (a browser
-  # address, the link connected), shows its addresses and changes none of
-  # them.
+  # each step saying what is true now and opening its control. How this
+  # CYFR is reached shows its addresses and changes none of them.
   defp setup_panel(assigns) do
+    instance = assigns.instance
+    browser_address = Sanctum.browser_address(instance)
+    server_link = Sanctum.Link.link(instance)
+    reachable = browser_address != nil or server_link != nil
+    {invited?, invite_state} = invite_state(reachable, assigns.people, assigns.invited)
+    second? = assigns.administrators > 1
+
     assigns =
       assign(assigns,
-        browser_kind: Sanctum.browser(assigns.instance),
-        private_address: Sanctum.private_address(assigns.instance),
-        browser_address: Sanctum.browser_address(assigns.instance),
-        server_link: Sanctum.Link.link(assigns.instance)
+        browser_kind: Sanctum.browser(instance),
+        private_address: Sanctum.private_address(instance),
+        browser_address: browser_address,
+        server_link: server_link,
+        reachable: reachable,
+        invited?: invited?,
+        invite_state: invite_state,
+        second?: second?,
+        shared?: Enum.any?(listed(assigns.keys), & &1.shared),
+        # The first step still to do that has a button of its own.
+        next:
+          cond do
+            not reachable -> nil
+            not invited? -> :let_in
+            not second? -> :administrators
+            true -> nil
+          end
       )
 
     ~H"""
-    <.card>
-      <section id="setup" data-test="setup" class="space-y-4">
-        <p class="text-xs text-gray-400">
-          For the people you let in. Each step opens a control this CYFR already has.
-        </p>
-
-        <ol class="space-y-4 text-sm list-decimal list-inside">
-          <li data-test="setup-share">
-            <span class="font-medium">Share a key with everyone.</span>
-            <.done done={Enum.any?(listed(@keys), & &1.shared)} />
-            <p class="text-xs text-gray-400 mt-1">
-              A key you share with everyone is what each new person's Aqua uses when it fits,
-              so they can start without a key of their own. They never see it. The sheet opens
-              with a daily cap per person filled in; change it before you confirm.
+    <ol id="setup" data-test="setup" class="space-y-4">
+      <.step
+        test="setup-reach"
+        title="1. How people reach this CYFR"
+        done={@reachable}
+        state={if @reachable, do: reach_words(@browser_kind), else: "Only this computer"}
+      >
+        <span data-test="setup-reach-how">
+          <%= cond do %>
+            <% @browser_address && @server_link -> %>
+              People open it in a browser at its address, or with the CYFR app.
+            <% @browser_address && is_nil(@private_address) -> %>
+              People open it in a browser at its address.
+            <% @browser_address -> %>
+              People open it in a browser at its address. The CYFR app's link to it is not
+              connected.
+            <% @server_link -> %>
+              People come in with the CYFR app: send them an invitation link, which they
+              paste under Connect to CYFR Server. A browser needs an address of its own.
+            <% true -> %>
+              No one on another computer can come in yet.
+          <% end %>
+        </span>
+        <:more>
+          <dl class="space-y-1 text-note" data-test="setup-reach-now">
+            <div :if={@private_address} class="flex flex-wrap gap-x-2">
+              <dt class="text-text-muted">On this computer</dt>
+              <dd class="text-text-primary [overflow-wrap:anywhere]" data-test="setup-reach-private">
+                {@private_address}
+              </dd>
+            </div>
+            <div class="flex flex-wrap gap-x-2">
+              <dt class="text-text-muted">From other computers</dt>
+              <dd class="text-text-primary [overflow-wrap:anywhere]" data-test="setup-reach-browser">
+                {@browser_address || "No address yet"}
+              </dd>
+            </div>
+          </dl>
+          <.details_fold
+            :if={@private_address}
+            id="setup-reach-change"
+            summary="Change how it is reached"
+          >
+            <p class="max-w-prose-line" data-test="setup-reach-change">
+              On the machine that runs CYFR, open the CYFR app's Ways in, or run
+              <.command command="cyfr access" />
             </p>
-            <ul :if={listed(@keys) != []} class="mt-2 space-y-1">
-              <li :for={key <- listed(@keys)} class="flex items-center gap-3" data-test="setup-key">
-                <span>{key.name}</span>
-                <span :if={key.shared} class="text-xs text-gray-400">Shared with everyone</span>
-                <.button
-                  :if={!key.shared}
-                  variant="ghost"
-                  phx-click="setup_share"
-                  phx-value-id={key.id}
-                  data-test="setup-key-share"
-                >
-                  Share with everyone
-                </.button>
-              </li>
-            </ul>
-            <p
-              :if={@keys == {:listed, []}}
-              class="text-xs text-gray-400 mt-2"
-              data-test="setup-no-key"
+          </.details_fold>
+        </:more>
+      </.step>
+
+      <.step test="setup-let-in" title="2. Invite people" done={@invited?} state={@invite_state}>
+        An invitation link lets one new person in, once. You can also let anyone with this
+        CYFR's link join.
+        <:act>
+          <.step_link
+            to={PrismWeb.Focus.path(@athanor_route, "/settings/people#invite-cyfr")}
+            solid={@next == :let_in}
+          >
+            Invite someone
+          </.step_link>
+        </:act>
+        <:more>
+          <.link
+            navigate={PrismWeb.Focus.path(@athanor_route, "/settings/people#door-switch")}
+            class="text-note text-text-secondary underline hover:text-text-primary"
+          >
+            Choose who may join
+          </.link>
+        </:more>
+      </.step>
+
+      <.step
+        test="setup-share"
+        title="3. Share a key (optional)"
+        done={@shared?}
+        state={@shared? && "Shared with everyone"}
+      >
+        A key you share with everyone is what each new person's Aqua uses when it fits, so
+        they can start without a key of their own. They never see it, and you set a daily cap
+        per person before you confirm.
+        <:more>
+          <ul :if={listed(@keys) != []} class="space-y-2">
+            <li
+              :for={key <- listed(@keys)}
+              class="flex flex-wrap items-center gap-3 text-read"
+              data-test="setup-key"
             >
-              You have no key that can be shared.
-              <.link
-                navigate={PrismWeb.Focus.path(@athanor_route, "/aqua#aqua-keys")}
-                class="text-blue-400 hover:underline"
+              <span>{key.name}</span>
+              <span :if={key.shared} class="text-note text-text-secondary">Shared with everyone</span>
+              <.button
+                :if={!key.shared}
+                variant="secondary"
+                size="sm"
+                phx-click="setup_share"
+                phx-value-id={key.id}
+                data-test="setup-key-share"
               >
-                Connect one on your Aqua page.
-              </.link>
-            </p>
-            <p :if={@keys == :not_own} class="text-xs text-gray-400 mt-2" data-test="setup-not-own">
-              Keys are shared from your own athanor. Open this page there to share one.
-            </p>
-            <p :if={@keys == :unread} class="text-xs text-gray-400 mt-2" data-test="setup-unread">
-              Your keys could not be read just now. Open this again shortly.
-            </p>
-          </li>
+                Share with everyone
+              </.button>
+            </li>
+          </ul>
+          <p
+            :if={@keys == {:listed, []}}
+            class="text-note text-text-secondary"
+            data-test="setup-no-key"
+          >
+            You have no key that can be shared.
+            <.link
+              navigate={PrismWeb.Focus.path(@athanor_route, "/aqua#aqua-keys")}
+              class="underline hover:text-text-primary"
+            >
+              Connect one on your Aqua page.
+            </.link>
+          </p>
+          <p :if={@keys == :not_own} class="text-note text-text-secondary" data-test="setup-not-own">
+            Keys are shared from your own space. Open this page there to share one.
+          </p>
+          <p :if={@keys == :unread} class="text-note text-text-secondary" data-test="setup-unread">
+            Your keys could not be read just now. Open this again shortly.
+          </p>
+        </:more>
+      </.step>
 
-          <li data-test="setup-let-in">
-            <span class="font-medium">Let people in.</span>
-            <.done done={MapSet.member?(@done, :let_in)} />
-            <p class="text-xs text-gray-400 mt-1">
-              Make an
-              <.link
-                navigate={PrismWeb.Focus.path(@athanor_route, "/settings/people#invite-cyfr")}
-                class="text-blue-400 hover:underline"
-              >invitation link</.link>
-              and send it: it lets one new person in, once. Or turn on <.link
-                navigate={PrismWeb.Focus.path(@athanor_route, "/settings/people#door-switch")}
-                class="text-blue-400 hover:underline"
-              >Anyone with this CYFR's link can join</.link>.
-              Blocking someone keeps them out.
+      <.step
+        test="setup-administrators"
+        title="4. A second administrator"
+        done={@second?}
+        state={if @second?, do: "#{@administrators} administrators", else: "Only you"}
+      >
+        Administrators decide who is here and change this CYFR's settings. Make a second one
+        so it is never left without.
+        <:act>
+          <.step_link
+            to={PrismWeb.Focus.path(@athanor_route, "/settings/people#people-here")}
+            solid={@next == :administrators}
+          >
+            Choose someone
+          </.step_link>
+        </:act>
+        <:more>
+          <.details_fold id="setup-administrators-more" summary="What only administrators can do">
+            <p class="max-w-prose-line" data-test="setup-administrators-more">
+              They block and remove people, open this CYFR to anyone with its link and change
+              its settings. Anyone here can invite someone into a chat they are in.
             </p>
-          </li>
+          </.details_fold>
+        </:more>
+      </.step>
 
-          <li data-test="setup-reach">
-            <span class="font-medium">How this CYFR is reached.</span>
-            <.done done={MapSet.member?(@done, :reach)} />
-            <p class="text-xs text-gray-400 mt-1" data-test="setup-reach-how">
-              <%= cond do %>
-                <% is_nil(@private_address) -> %>
-                  People come in from a browser at its browser address, where an invitation
-                  link opens.
-                <% @browser_address && @server_link -> %>
-                  People come in from a browser at its browser address, where an invitation
-                  link opens, and with the CYFR app by this CYFR's link.
-                <% @browser_address -> %>
-                  People come in from a browser at its browser address, where an invitation
-                  link opens. This CYFR's link, the CYFR app's way in, is not connected.
-                <% @server_link -> %>
-                  People come in with the CYFR app by this CYFR's link: send them a link from
-                  the <.link
-                    navigate={PrismWeb.Focus.path(@athanor_route, "/settings/people#invite-cyfr")}
-                    class="text-blue-400 hover:underline"
-                  >invitation form</.link>, which they paste in their CYFR app, under Connect to CYFR Server.
-                  A browser needs a browser address: <code>cyfr access</code> gives it one.
-                <% true -> %>
-                  No one on another computer can come in yet: this CYFR has no browser address,
-                  and its link is not connected. A browser needs a browser address:
-                  <code>cyfr access</code> gives it one.
-              <% end %>
-              <span :if={@private_address}>
-                On the machine that runs CYFR, the CYFR app's Ways in, or <code>cyfr access</code>,
-                changes how it is reached.
-              </span>
-            </p>
-            <dl class="mt-2 space-y-1 text-xs" data-test="setup-reach-now">
-              <div class="flex gap-2">
-                <dt class="text-gray-500">Kind</dt>
-                <dd class="text-text-primary" data-test="setup-reach-kind">{@browser_kind}</dd>
-              </div>
-              <div :if={@private_address} class="flex gap-2">
-                <dt class="text-gray-500">On the machine that runs it</dt>
-                <dd class="text-text-primary font-mono break-all" data-test="setup-reach-private">
-                  {@private_address}
-                </dd>
-              </div>
-              <div class="flex gap-2">
-                <dt class="text-gray-500">Browser address</dt>
-                <dd class="text-text-primary font-mono break-all" data-test="setup-reach-browser">
-                  {@browser_address || "None"}
-                </dd>
-              </div>
-            </dl>
-          </li>
-
-          <li data-test="setup-administrators">
-            <span class="font-medium">What only administrators can do.</span>
-            <.done done={MapSet.member?(@done, :administrators)} />
-            <p class="text-xs text-gray-400 mt-1" data-test="setup-administrators">
-              Administrators decide who is here: they block and remove people, open this CYFR
-              to anyone with its link and change its settings. Anyone here can invite someone
-              into a chat they are in.
-              <.link
-                navigate={PrismWeb.Focus.path(@athanor_route, "/settings/people#people-here")}
-                class="text-blue-400 hover:underline"
-              >Make a second
-              administrator</.link>
-              so this CYFR is never left without one.
-              <span :if={is_nil(@private_address)} data-test="setup-backup-hosted">
-                Your CYFR is hosted, so its host keeps the copies: ask them how often one is made,
-                and how to have one put back.
-              </span>
-              <span :if={@private_address} data-test="setup-backup-machine">
-                To keep a copy, run <code>cyfr backup</code>
-                on the machine that runs CYFR: it takes a snapshot of the
-                database, the files stored on that machine, the keyring and the configuration, which
-                <code>cyfr restore</code>
-                puts back. A running CYFR stops for the snapshot and starts again afterwards.
-                Files kept in S3 storage are not in it, and a
-                snapshot holds the keyring, so keep it as safe as CYFR itself.
-              </span>
-            </p>
-          </li>
-        </ol>
-      </section>
-    </.card>
+      <.step test="setup-backup" title="5. Keep a copy">
+        <span :if={is_nil(@private_address)} data-test="setup-backup-hosted">
+          Your CYFR is hosted, so its host keeps the copies: ask them how often one is made,
+          and how to have one put back.
+        </span>
+        <span :if={@private_address} data-test="setup-backup-machine">
+          A copy holds the database, the files stored on this machine, the keys CYFR encrypts
+          with and the configuration, so keep it as safe as CYFR itself.
+        </span>
+        <:more :if={@private_address}>
+          <.details_fold id="setup-backup-how" summary="How to make one and put it back">
+            <div class="max-w-prose-line space-y-2" data-test="setup-backup-how">
+              <p>
+                On the machine that runs CYFR, run <.command command="cyfr backup" />
+              </p>
+              <p>
+                A running CYFR stops for the snapshot and starts again afterwards. Files kept
+                in S3 storage are not in it.
+              </p>
+              <p>
+                To put a copy back, run <.command command="cyfr restore" />
+              </p>
+            </div>
+          </.details_fold>
+        </:more>
+      </.step>
+    </ol>
     """
   end
 end
