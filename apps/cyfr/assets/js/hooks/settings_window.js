@@ -23,7 +23,8 @@ const SettingsWindow = {
       open: settingsOpen,
       first: "a[href], button",
       beside: "#canvas-dock-waits button, #canvas-dock-waits a",
-      close: () => this.el.querySelector("#settings-close")?.click()
+      // The close as the page holds it now, never one kept from a draw before.
+      close: () => document.getElementById("settings-close")?.click()
     })
     if (typeof ResizeObserver === "function") {
       this._sized = new ResizeObserver(() => this.first())

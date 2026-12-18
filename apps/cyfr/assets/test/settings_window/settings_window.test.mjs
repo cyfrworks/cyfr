@@ -22,7 +22,8 @@ function page({over = false} = {}) {
     querySelector: (selector) =>
       selector === "#settings-close" ? {click: () => (heard.closed += 1)} : {focus: () => (heard.focused += 1)}
   }
-  doc.getElementById = (id) => (id === "settings-overlay" ? el : null)
+  doc.getElementById = (id) =>
+    id === "settings-overlay" ? el : id === "settings-close" ? {click: () => (heard.closed += 1)} : null
   doc.querySelector = () => (over ? {} : null)
   doc.querySelectorAll = () => []
   globalThis.window = win
@@ -202,4 +203,43 @@ test("a phone keeps the list, and a page that is open stays", () => {
   assert.deepEqual(page.clicks, [])
   page.hook.destroyed()
   delete globalThis.getComputedStyle
+})
+
+// A move between Settings' pages draws the window anew. The hold of the one
+// before it, should its hook not have let go, takes no key and no focus:
+// it lets go by itself, and Escape presses the close the page holds now.
+test("a hold whose window has left the page takes no Escape, and the close pressed is the page's own now", () => {
+  const win = new EventTarget()
+  const doc = new EventTarget()
+  const pressed = []
+  const closeOf = (name) => ({click: () => pressed.push(name)})
+  const window_ = (name, connected) => ({id: "settings-overlay", isConnected: connected, querySelector: () => closeOf(name), querySelectorAll: () => []})
+  const old = window_("old", true)
+  const fresh = window_("new", true)
+  let live = old
+  doc.getElementById = (id) => (id === "settings-overlay" ? live : id === "settings-close" ? closeOf(live === old ? "old" : "new") : null)
+  doc.querySelector = () => null
+  doc.querySelectorAll = () => []
+  globalThis.window = win
+  globalThis.document = doc
+  const mount = (el) => {
+    const hook = Object.assign(Object.create(SettingsWindow), {el, js: () => ({navigate() {}})})
+    hook.mounted()
+    return hook
+  }
+  mount(old)
+  // The page moved: the old window is gone, its hook never told.
+  old.isConnected = false
+  live = fresh
+  mount(fresh)
+  const escape = () => {
+    const event = new Event("keydown", {cancelable: true})
+    Object.defineProperty(event, "key", {value: "Escape"})
+    Object.defineProperty(event, "target", {value: {closest: () => null}})
+    win.dispatchEvent(event)
+  }
+  escape()
+  assert.deepEqual(pressed, ["new"], "one press, of the close that is on the page")
+  escape()
+  assert.deepEqual(pressed, ["new", "new"], "and the hold that left has let go for good")
 })
