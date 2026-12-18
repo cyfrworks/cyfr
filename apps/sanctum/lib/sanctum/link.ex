@@ -445,13 +445,14 @@ defmodule Sanctum.Link do
   Seat the calling process, a request of the joining peer `peer` about to
   be upgraded to a socket, among the joining surface's sockets
   (`CyfrWeb.Ingress`): `:ok` while this CYFR's joining peers hold at most
-  `sockets` seats and this peer at most `per_peer`, or
-  `{:error, :joining_full}`, which seats nothing. A seat is the process's
+  `sockets` seats and this peer at most `per_peer`, or, seating nothing,
+  `{:error, :asking_too_often}` past the peer's own and
+  `{:error, :joining_full}` past all of them. A seat is the process's
   until it is given back (`unseat/2`, `admitted/2`) or the process ends,
   and a drop of the peer ends it (`track/3`'s registry).
   """
   @spec joining_socket(Prima.Instance.t(), ClientIp.peer(), pos_integer(), pos_integer()) ::
-          :ok | {:error, :joining_full}
+          :ok | {:error, :joining_full | :asking_too_often}
   def joining_socket(instance, peer, sockets, per_peer) do
     held = {instance.activation, :joining}
     {:ok, _owner} = Registry.register(@peers, {instance.id, peer}, held)
@@ -464,11 +465,17 @@ defmodule Sanctum.Link do
 
     own = Registry.count_match(@peers, {id, peer}, {:_, :joining})
 
-    if all <= sockets and own <= per_peer do
-      :ok
-    else
-      Registry.unregister_match(@peers, {id, peer}, held)
-      {:error, :joining_full}
+    cond do
+      own > per_peer ->
+        Registry.unregister_match(@peers, {id, peer}, held)
+        {:error, :asking_too_often}
+
+      all > sockets ->
+        Registry.unregister_match(@peers, {id, peer}, held)
+        {:error, :joining_full}
+
+      true ->
+        :ok
     end
   end
 

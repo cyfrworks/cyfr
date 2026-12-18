@@ -7,6 +7,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
@@ -605,19 +606,27 @@ func TestACertifiedDeviceGivenAnInvitationsCodeSaysHelloUnderItAndKeepsItsClient
 	}
 }
 
-// A CYFR that takes no more sockets from joining computers for now answers
-// the device channel's upgrade 429: the hello is told so, a pause, and
-// the invitation's code is kept for the next one.
-func TestAJoiningSocketRefused429IsToldSoAndKeepsTheCode(t *testing.T) {
-	full := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		w.WriteHeader(http.StatusTooManyRequests)
-	}))
-	t.Cleanup(full.Close)
-	d := Dialer{Address: full.URL, Client: full.Client()}
-	_, err := d.Hello(t.Context(), Hello{Admission: map[string]any{"invitation": "x"}}, nil, nil, nil, nil)
-	var refused *refusal.Error
-	if !errors.As(err, &refused) || refused.Message != JoiningFull || !refused.Pause() {
-		t.Fatalf("the hello answered %v", err)
+// A CYFR past one of its bounds on joining answers the device channel's
+// upgrade 429 with its own refusal: the hello is told the CYFR's sentence,
+// too many joining at once or this computer asking too often, a pause; a
+// 429 with no refusal this app reads is told as a bound all the same.
+func TestAJoiningSocketRefused429IsToldInTheCYFRsWords(t *testing.T) {
+	for body, said := range map[string]string{
+		`{"code":"rate_limited","message":"This computer asked this CYFR too often just now. Try again in a minute."}`: "This computer asked this CYFR too often just now. Try again in a minute.",
+		``: refusal.Busy,
+	} {
+		full := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusTooManyRequests)
+			io.WriteString(w, body)
+		}))
+		t.Cleanup(full.Close)
+		d := Dialer{Address: full.URL, Client: full.Client()}
+		_, err := d.Hello(t.Context(), Hello{Admission: map[string]any{"invitation": "x"}}, nil, nil, nil, nil)
+		var refused *refusal.Error
+		if !errors.As(err, &refused) || refused.Message != said || !refused.Pause() {
+			t.Fatalf("the hello answered %v", err)
+		}
 	}
 }
 

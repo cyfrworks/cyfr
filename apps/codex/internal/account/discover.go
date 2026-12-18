@@ -14,6 +14,8 @@ import (
 	"time"
 
 	"golang.org/x/net/html"
+
+	"github.com/cyfr/codex/internal/refusal"
 )
 
 // Discovered is the directory a CYFR names, on its sign-in page or, a
@@ -115,6 +117,11 @@ func Discover(ctx context.Context, client *http.Client, home string) (Discovered
 		return Discovered{}, fmt.Errorf("%w (%w)", ErrUnreachable, err)
 	}
 	defer resp.Body.Close()
+	// A CYFR's bound on joining answers 429 with its own refusal: a CYFR,
+	// told in its words and when to try again, never a wrong address.
+	if resp.StatusCode == http.StatusTooManyRequests {
+		return Discovered{}, refusal.Of(resp, "rate_limited", refusal.Busy)
+	}
 	// A server's failure is a proxy's in front of a CYFR that is not
 	// answering yet, as the shell's reading of it counts one.
 	if resp.StatusCode >= 500 {

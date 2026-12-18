@@ -1256,6 +1256,14 @@ func TestAConnectThatReadsNoCYFRSaysWhichCase(t *testing.T) {
 		w.WriteHeader(http.StatusBadGateway)
 	}))
 	t.Cleanup(starting.Close)
+	// A CYFR past one of its bounds on joining, which answers its own
+	// refusal: a CYFR, told in its words, never as a wrong address.
+	bound := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusTooManyRequests)
+		io.WriteString(w, `{"code":"rate_limited","message":"This computer asked this CYFR too often just now. Try again in a minute."}`)
+	}))
+	t.Cleanup(bound.Close)
 	// A dial that finds no such name, as the system's resolver says it.
 	unnamed := &http.Transport{DialContext: func(_ context.Context, network, address string) (net.Conn, error) {
 		host, _, _ := net.SplitHostPort(address)
@@ -1273,10 +1281,12 @@ func TestAConnectThatReadsNoCYFRSaysWhichCase(t *testing.T) {
 		{"no resolver", "cyfr.example.com", &http.Transport{DialContext: offline.DialContext},
 			"https://cyfr.example.com did not answer. Check the address and this computer's connection."},
 		{"starting", starting.URL, starting.Client().Transport, starting.URL + " did not answer. Check the address and this computer's connection."},
+		{"a bound", bound.URL, bound.Client().Transport, "This computer asked this CYFR too often just now. Try again in a minute."},
 	} {
 		a := newApp(t, t.TempDir(), &http.Client{Transport: c.transport})
 		a.Discover = account.Discover
-		if got := a.post(t, "/bootstrap/connect", map[string]string{"address": c.address}); got != (answer{Error: c.want, Retry: c.name != "not a CYFR"}) {
+		retry := c.name != "not a CYFR" && c.name != "a bound"
+		if got := a.post(t, "/bootstrap/connect", map[string]string{"address": c.address}); got != (answer{Error: c.want, Retry: retry}) {
 			t.Errorf("%s: answered %+v, want %q", c.name, got, c.want)
 		}
 		a.quiet(t)

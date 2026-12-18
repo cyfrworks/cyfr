@@ -548,7 +548,7 @@ defmodule CyfrWeb.IngressTunnelTest do
     end
 
     test "its sockets past two for one peer, or eight among every joining peer, are refused " <>
-           "429 before they are upgraded",
+           "429 before they are upgraded, a peer's own told apart",
          %{tunnel: tunnel, call: call} do
       upgrade = fn peer -> call.(:get, "/device/websocket", tunnel, [peer_header(peer)]) end
       peers = for _n <- 1..5, do: hex(key())
@@ -570,17 +570,21 @@ defmodule CyfrWeb.IngressTunnelTest do
       assert Jason.decode!(full.resp_body) == refusal(:joining_full)
       assert refusal(:joining_full)["message"] =~ "Too many people are joining this CYFR"
 
-      assert upgrade.(hd(peers)).status == 429
+      # One peer past its own two is told so, never as other people.
+      own = upgrade.(hd(peers))
+      assert own.status == 429
+      assert Jason.decode!(own.resp_body) == refusal(:asking_too_often)
     end
 
-    test "a joining peer's requests past thirty a minute are refused 429",
+    test "a joining peer's requests past thirty a minute are refused 429, as its own asks",
          %{peer: peer, tunnel: tunnel, call: call} do
       for _n <- 1..30,
           do: assert(call.(:get, "/login", tunnel, [peer_header(peer)]).status == 200)
 
       refused = call.(:get, "/login", tunnel, [peer_header(peer)])
       assert refused.status == 429
-      assert Jason.decode!(refused.resp_body) == refusal(:joining_full)
+      assert Jason.decode!(refused.resp_body) == refusal(:asking_too_often)
+      assert refusal(:asking_too_often)["message"] =~ "This computer asked this CYFR too often"
     end
   end
 

@@ -921,7 +921,11 @@ func unanswered(home string, err error) string {
 	var name *net.DNSError
 	var dial *net.OpError
 	var cert *tls.CertificateVerificationError
+	var refused *refusal.Error
 	switch {
+	// A CYFR's own refusal, a bound's among them, in its words.
+	case errors.As(err, &refused):
+		return refused.Message
 	case !errors.Is(err, account.ErrUnreachable):
 		return fmt.Sprintf("Something answers at %s, but not as a CYFR. Check the address, its port included.", home)
 	// A name looked up and not found is the address's; one whose lookup
@@ -1187,7 +1191,8 @@ func (s *Service) gone(sel *shell.Selection, home string) {
 // this computer in before refused the hello of a press that brought no
 // invitation: the one sentence, it does not open for you now, with this
 // computer's request under it, as that CYFR's silence is said
-// (through.unanswered). A pause is no such refusal.
+// (through.unanswered), but asked nothing more by itself (refusedAt). A
+// pause is no such refusal.
 func (s *Service) notOpenNow(home string, via *through, brought bool, err error) (answer, bool) {
 	var refused *refusal.Error
 	if via == nil || brought || !errors.As(err, &refused) || refused.Pause() {
@@ -1196,7 +1201,8 @@ func (s *Service) notOpenNow(home string, via *through, brought bool, err error)
 	if before, _ := s.admitted(home); !before {
 		return answer{}, false
 	}
-	return joinAt(home, via.key), true
+	via.refuse()
+	return refusedAt(home, via.key), true
 }
 
 // notOpened is the answer where the CYFR at home did not open under the

@@ -1508,6 +1508,13 @@ defmodule Prima.Refusal do
   defp row(:joining_full),
     do: {:rate_limited, "Too many people are joining this CYFR at once. Try again in a minute."}
 
+  # One joining computer's own bounds there, its requests a minute and its
+  # sockets at once (`CyfrWeb.Ingress`): its own asks, never told as other
+  # people's.
+  defp row(:asking_too_often),
+    do:
+      {:rate_limited, "This computer asked this CYFR too often just now. Try again in a minute."}
+
   defp row(:install_listed),
     do: {:conflict, "That installation of the CYFR app is already on this CYFR's device list."}
 
