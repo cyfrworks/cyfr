@@ -4,7 +4,8 @@
 defmodule PrismWeb.BuildsLiveTest do
   @moduledoc """
   The Builds page's compile form: it offers only what a build compiles,
-  keeps the entry chosen, and shows a refusal in Output.
+  keeps the entry chosen, and shows a refusal in Output. Over it the page
+  names the athanor's builds in flight, as each is announced.
   """
   use PrismWeb.ConnCase, async: false
 
@@ -16,6 +17,48 @@ defmodule PrismWeb.BuildsLiveTest do
     conn = log_in_user(conn, test_user())
     {view, _html} = mount_athanor(conn, "/builds")
     {:ok, conn: conn, view: view}
+  end
+
+  test "names the builds in flight as each is announced, whoever started it, and no ended one",
+       %{view: view} do
+    actor = Sanctum.Context.actor(:sys.get_state(view.pid).socket.assigns.context)
+
+    announce = fn kind, id, reference ->
+      :ok =
+        Cyfr.Bus.broadcast(
+          actor,
+          Cyfr.Bus.builds(actor),
+          Cyfr.Bus.Build.new(actor, kind, %{build_id: id, reference: reference})
+        )
+
+      :sys.get_state(view.pid)
+    end
+
+    refute has_element?(view, "#builds-in-flight")
+
+    announce.(:started, "bld_1", "t:local.first:0.1.0")
+    assert words(view) == "Building now: t:local.first:0.1.0"
+
+    # Announced again, a build is named once; one with no reference by its id.
+    announce.(:started, "bld_1", "t:local.first:0.1.0")
+    announce.(:started, "bld_2", nil)
+    assert words(view) == "Building now: bld_2, t:local.first:0.1.0"
+
+    announce.(:stopped, "bld_1", "t:local.first:0.1.0")
+    assert words(view) == "Building now: bld_2"
+
+    announce.(:stopped, "bld_2", nil)
+    refute has_element?(view, "#builds-in-flight")
+  end
+
+  defp words(view) do
+    view
+    |> element("#builds-in-flight")
+    |> render()
+    |> LazyHTML.from_fragment()
+    |> LazyHTML.text()
+    |> String.split()
+    |> Enum.join(" ")
   end
 
   @plain "t:local.plain-app:0.1.0"

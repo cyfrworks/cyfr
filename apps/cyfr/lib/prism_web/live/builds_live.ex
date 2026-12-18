@@ -10,8 +10,16 @@ defmodule PrismWeb.BuildsLive do
 
   @impl true
   def mount(_params, _session, socket) do
+    # Every build of the athanor, whoever started it: the ones in flight
+    # are named on the page as each is announced.
+    if connected?(socket) do
+      actor = Sanctum.Context.actor(socket.assigns.context)
+      Cyfr.Bus.subscribe(actor, Cyfr.Bus.builds(actor))
+    end
+
     socket =
       socket
+      |> assign(:in_flight, [])
       |> assign(:page_title, "Builds")
       |> assign(:active_nav, "builds")
       |> assign(:toolchains, [])
@@ -187,6 +195,17 @@ defmodule PrismWeb.BuildsLive do
     end
   end
 
+  def handle_info(%Cyfr.Bus.Build{kind: :started} = build, socket) do
+    entry = %{build_id: build.build_id, reference: build.reference}
+    in_flight = Enum.uniq_by([entry | socket.assigns.in_flight], & &1.build_id)
+    {:noreply, assign(socket, :in_flight, in_flight)}
+  end
+
+  def handle_info(%Cyfr.Bus.Build{kind: :stopped, build_id: id}, socket),
+    do: {:noreply, update(socket, :in_flight, &Enum.reject(&1, fn b -> b.build_id == id end))}
+
+  def handle_info(%Cyfr.Bus.Build{}, socket), do: {:noreply, socket}
+
   def handle_info(msg, socket) do
     Prima.LoggerContext.unexpected(__MODULE__, msg, :debug)
     {:noreply, socket}
@@ -267,6 +286,10 @@ defmodule PrismWeb.BuildsLive do
     ~H"""
     <div class="space-y-6">
       <.page_header title="Builds" />
+
+      <p :if={@in_flight != []} id="builds-in-flight" class="text-sm text-gray-300">
+        Building now: {Enum.map_join(@in_flight, ", ", &(&1.reference || &1.build_id))}
+      </p>
 
       <div :if={@loading} class="text-center text-gray-500 py-12">Loading...</div>
 

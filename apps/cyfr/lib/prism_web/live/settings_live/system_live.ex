@@ -6,7 +6,11 @@ defmodule PrismWeb.SettingsLive.SystemLive do
   Settings' System page: this CYFR's version, uptime and services, as
   anyone signed in reads them (`system.status`), and the calls made in the
   person's own athanor in the last hour (`call_log.stats`), read again as
-  each call is announced.
+  each call is announced. Under them what runs there now: how many
+  executions are running (`execution.list`) and how many requests are in
+  flight (`call_log.list`), each read again as one is announced and each
+  with the way to its page. A list the tool refused says it could not be
+  read, never that nothing runs.
   """
 
   use PrismWeb, :live_view
@@ -16,11 +20,16 @@ defmodule PrismWeb.SettingsLive.SystemLive do
 
   import PrismWeb.SettingsLive.Page, only: [page: 1]
 
+  # The most of each list read to count it: a list at its limit may stand
+  # for more.
+  @running_limit 20
+
   @impl true
   def mount(_params, _session, socket) do
     if connected?(socket) do
       actor = Sanctum.Context.actor(socket.assigns.context)
       Cyfr.Bus.subscribe(actor, Cyfr.Bus.requests(actor))
+      Cyfr.Bus.subscribe(actor, Cyfr.Bus.executions(actor))
       # Paint first: the system's status probes the registry.
       send(self(), :load)
     end
@@ -31,16 +40,27 @@ defmodule PrismWeb.SettingsLive.SystemLive do
      |> assign(:active_nav, "system")
      |> assign(:loading, true)
      |> assign(:system_status, nil)
+     |> assign(:running, nil)
+     |> assign(:in_flight, nil)
      |> assign(:log_stats, %{total: 0, errors: 0, avg_duration_ms: 0, error_rate: 0.0})}
   end
 
   @impl true
   def handle_info(:load, socket),
-    do: {:noreply, socket |> load_system_status() |> load_log_stats() |> assign(:loading, false)}
+    do:
+      {:noreply,
+       socket
+       |> load_system_status()
+       |> load_log_stats()
+       |> load_running()
+       |> load_in_flight()
+       |> assign(:loading, false)}
 
   def handle_info(%Cyfr.Bus.Request{}, socket) do
-    {:noreply, load_log_stats(socket)}
+    {:noreply, socket |> load_log_stats() |> load_in_flight()}
   end
+
+  def handle_info(%Cyfr.Bus.Execution{}, socket), do: {:noreply, load_running(socket)}
 
   def handle_info(msg, socket) do
     Prima.LoggerContext.unexpected(__MODULE__, msg, :debug)
@@ -68,6 +88,26 @@ defmodule PrismWeb.SettingsLive.SystemLive do
         socket
     end
   end
+
+  # How many executions run now, or `:unread` when the list was refused.
+  defp load_running(socket) do
+    case call_tool(socket, "execution.list", %{"status" => "running", "limit" => @running_limit}) do
+      {:ok, %{executions: list}} when is_list(list) -> assign(socket, :running, length(list))
+      _refused -> assign(socket, :running, :unread)
+    end
+  end
+
+  defp load_in_flight(socket) do
+    case call_tool(socket, "call_log.list", %{"status" => "pending", "limit" => @running_limit}) do
+      {:ok, %{logs: logs}} when is_list(logs) -> assign(socket, :in_flight, length(logs))
+      _refused -> assign(socket, :in_flight, :unread)
+    end
+  end
+
+  defp counted(:unread), do: "Could not be read"
+  defp counted(nil), do: "-"
+  defp counted(count) when count >= @running_limit, do: "#{count} or more"
+  defp counted(count), do: "#{count}"
 
   defp services_map(nil), do: %{}
   defp services_map(services) when is_map(services), do: services
@@ -186,6 +226,38 @@ defmodule PrismWeb.SettingsLive.SystemLive do
             <div>
               <dt class="text-xs text-gray-500 uppercase">Average time</dt>
               <dd class="text-2xl font-bold text-white mt-1">{@log_stats.avg_duration_ms}ms</dd>
+            </div>
+          </div>
+        </section>
+      </.card>
+
+      <.card>
+        <section id="running-now">
+          <h3 class="text-sm font-medium text-gray-400 mb-4">Running now</h3>
+          <div class="grid grid-cols-2 gap-4">
+            <div>
+              <dt class="text-xs text-gray-500 uppercase">Executions running</dt>
+              <dd data-test="running" class="text-2xl font-bold text-white mt-1">
+                {counted(@running)}
+              </dd>
+              <.link
+                navigate={PrismWeb.Focus.path(assigns[:athanor_route], "/executions?status=running")}
+                class="text-xs text-gray-400 underline"
+              >
+                Executions
+              </.link>
+            </div>
+            <div>
+              <dt class="text-xs text-gray-500 uppercase">Requests in flight</dt>
+              <dd data-test="in-flight" class="text-2xl font-bold text-white mt-1">
+                {counted(@in_flight)}
+              </dd>
+              <.link
+                navigate={PrismWeb.Focus.path(assigns[:athanor_route], "/activities")}
+                class="text-xs text-gray-400 underline"
+              >
+                Activities
+              </.link>
             </div>
           </div>
         </section>
