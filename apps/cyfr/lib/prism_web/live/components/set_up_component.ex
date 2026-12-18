@@ -88,8 +88,9 @@ defmodule PrismWeb.SetUpComponent do
   def update(%{refused: {:install, sentence}}, socket),
     do: {:ok, assign(socket, :install, {:refused, sentence})}
 
-  # The row's add waits on the person's confirmation: Install may be
-  # pressed again, since a confirmation put away is not reported.
+  # The row's add waits on the person's confirmation: Install pressed
+  # again draws its card again, put away or not, or asks afresh once it
+  # ran out (`PrismWeb.SystemLayer.call/5`).
   def update(%{asked: name}, %{assigns: %{program: %{name: name}}} = socket),
     do: {:ok, assign(socket, :install, :asked)}
 
