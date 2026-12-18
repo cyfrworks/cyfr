@@ -1720,13 +1720,8 @@ defmodule PrismWeb.AquaPanelLive do
   # A card of the daily thread moved, or the person's zone did
   # (`Aqua.Reading`): whether one waits is read again, and today's date,
   # so the panel says the day the canvas does, at once.
-  def handle_info(%Cyfr.Bus.Cards{}, %{assigns: %{phase: :ready}} = socket) do
-    socket = read_waits(socket)
-
-    if Aqua.today(socket.assigns.context) == socket.assigns.day,
-      do: {:noreply, socket},
-      else: {:noreply, count_today(socket)}
-  end
+  def handle_info(%Cyfr.Bus.Cards{}, %{assigns: %{phase: :ready}} = socket),
+    do: {:noreply, socket |> read_waits() |> turn_day()}
 
   def handle_info(%Cyfr.Bus.Cards{}, socket), do: {:noreply, socket}
 
@@ -1741,10 +1736,7 @@ defmodule PrismWeb.AquaPanelLive do
   # The day may have turned with nothing announced.
   def handle_info(:day, socket) do
     Process.send_after(self(), :day, @day_ms)
-
-    if Aqua.today(socket.assigns.context) == socket.assigns.day,
-      do: {:noreply, socket},
-      else: {:noreply, count_today(socket)}
+    {:noreply, turn_day(socket)}
   end
 
   # The athanor moved: its seeding ended or it was renamed; read it again.
@@ -1826,6 +1818,23 @@ defmodule PrismWeb.AquaPanelLive do
   # announced thread is another day's, today's is read as it stands. A
   # zone changed elsewhere, or midnight passed while the page stayed, moves
   # today either way. Nothing here makes a thread.
+  # The day turned, as the clock or a moved zone reads it: today's thread
+  # is read, and a closed panel follows it from its read mark, as it does
+  # when the thread is announced first (`follow_day/3`), so whichever comes
+  # first its lines float.
+  defp turn_day(socket) do
+    if Aqua.today(socket.assigns.context) == socket.assigns.day do
+      socket
+    else
+      socket = count_today(socket)
+
+      case socket.assigns.today do
+        %{} = today -> catch_up(socket, today)
+        nil -> socket
+      end
+    end
+  end
+
   defp follow_day(socket, id, unread) do
     day = Aqua.today(socket.assigns.context)
 
