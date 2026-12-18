@@ -771,7 +771,9 @@ async function shareKey(page, vault, entryId, spec) {
   const capped = await says(spec.person_daily !== "" ? CAPPED : UNCAPPED);
   await page.locator(`${layer} [data-test="share-submit"]`).click();
   const confirmation = await proveOwn(page);
-  const shared = await told(page, "Shared.");
+  // The share made is marked where it stands among the person's shares.
+  const shared = await page.locator('[data-test="shared-by-you-row"].made').first()
+    .waitFor({ timeout: 30_000 }).then(() => true).catch(() => false);
   return { asked, shown, chosen, capped, shared, confirmation, key_on_page: holdsKey(await page.content()) };
 }
 

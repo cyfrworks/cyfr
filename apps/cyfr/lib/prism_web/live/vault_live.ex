@@ -26,7 +26,8 @@ defmodule PrismWeb.VaultLive do
   as plain hints beside the empty fields: its reason, field names and hosts.
   Nothing is filled in from it; of it, only the name of the field the
   reagent reads is used, as the field a key typed with no field name of
-  its own is stored under. A reference that names no reagent, or does not
+  its own is stored under, which the form says in plain sight beside its
+  fold before anything is confirmed. A reference that names no reagent, or does not
   resolve, opens the plain form. Aqua's
   page is the one that links here with a need (its Add key and Change
   key), so a form opened with one offers the way to Aqua.
@@ -53,7 +54,14 @@ defmodule PrismWeb.VaultLive do
   it, and one Manage, which opens the row on its acts (replace, rename,
   change destination, share, make default, revoke, delete) and on its
   Details, where its identifier, kind and field names are; the row is
-  open while one of its acts is under way. The parts on sharing and on
+  open while one of its acts is under way. Each act is answered where it
+  was pressed, until the next press: a refusal under the row's acts (a
+  share's under its row, the providers' apps' and the sign-in's under
+  their forms), a key or share changed marked where it stands, and what a
+  revoke took said in the row; a notice says only what has no place left
+  on the page, a key deleted or an app removed. While a form is open the
+  header offers nothing, and the form's one Cancel closes it. A key of one
+  field is replaced by its new value alone. The parts on sharing and on
   the providers' OAuth apps are drawn only when they hold something. Change
   destination moves where it goes and who reads it through `vault.rebind`, which asks a fresh
   confirmation when it widens what the entry admits: an attach-only
@@ -181,6 +189,8 @@ defmodule PrismWeb.VaultLive do
       |> assign(:managing, nil)
       |> assign(:made, nil)
       |> assign(:create_refusal, nil)
+      |> assign(:answer, nil)
+      |> assign(:shares_before_sheet, MapSet.new())
       |> assign(:pending_grant, nil)
       |> assign(:grant_at, nil)
       |> assign(:rotating, nil)
@@ -188,8 +198,13 @@ defmodule PrismWeb.VaultLive do
       |> assign(:from_aqua, false)
       |> assign(:loading, true)
 
-    {:ok, socket}
+    # What the last press was answered with, in its place, and the mark of
+    # what it made or changed, stand until the next press.
+    {:ok, attach_hook(socket, :answered, :handle_event, &next_press/3)}
   end
+
+  defp next_press(_event, _params, socket),
+    do: {:cont, socket |> clear_flash() |> assign(answer: nil, made: nil)}
 
   @impl true
   def handle_params(params, _uri, socket) do
@@ -291,13 +306,13 @@ defmodule PrismWeb.VaultLive do
            client_needed: nil,
            client_provider: nil
          )
-         |> put_flash(:info, client_stored(args["provider"], waited))}
+         |> said(:clients, client_stored(args["provider"], waited))}
 
       {:asked, socket} ->
         {:noreply, socket}
 
       {:error, reason, socket} ->
-        {:noreply, put_flash(socket, :error, "Could not store: #{fmt(reason)}")}
+        {:noreply, refused(socket, :clients, "Could not store: #{fmt(reason)}")}
     end
   end
 
@@ -322,7 +337,7 @@ defmodule PrismWeb.VaultLive do
          })}
 
       {:error, reason} ->
-        {:noreply, socket |> fetch_clients() |> put_flash(:error, fmt(reason))}
+        {:noreply, socket |> fetch_clients() |> refused(:clients, fmt(reason))}
     end
   end
 
@@ -332,10 +347,11 @@ defmodule PrismWeb.VaultLive do
         {:noreply,
          socket
          |> fetch_clients()
+         # The app's row is gone: there is nowhere on the page to say it.
          |> put_flash(:info, done(socket, "oauth.delete_client", args, answer))}
 
       {:error, reason} ->
-        {:noreply, socket |> fetch_clients() |> put_flash(:error, fmt(reason))}
+        {:noreply, socket |> fetch_clients() |> refused(:clients, fmt(reason))}
     end
   end
 
@@ -434,51 +450,31 @@ defmodule PrismWeb.VaultLive do
     {:noreply, assign(socket, :rotating, if(socket.assigns.rotating == id, do: nil, else: id))}
   end
 
+  # A key of one field is replaced by its new value alone, stored under
+  # the field the vault holds for it; one of several by every field, as
+  # FIELD=value lines.
+  def handle_event("rotate", %{"entry_id" => id, "value" => value} = params, socket) do
+    held = for %{id: ^id, field_names: [name]} <- socket.assigns.entries, do: name
+
+    case {held, String.trim(value)} do
+      {[_field], ""} ->
+        {:noreply, unreadable(socket, {:rotate, id}, "Paste the new key")}
+
+      {[field], new} ->
+        rotate(socket, id, {:ok, %{field => new}}, params["payload_rev"])
+
+      {_none_or_several, _value} ->
+        {:noreply,
+         unreadable(socket, {:rotate, id}, "Rotate failed: this key holds several fields")}
+    end
+  end
+
   def handle_event(
         "rotate",
         %{"entry_id" => id, "fields" => fields_text, "payload_rev" => rev},
         socket
-      ) do
-    with {:ok, fields} <- parse_fields(fields_text),
-         {rev_int, ""} <- Integer.parse(rev) do
-      args = %{
-        "id" => id,
-        "fields" => fields,
-        "expected_payload_rev" => rev_int
-      }
-
-      case SystemLayer.call(socket, {:rotate, id}, "vault.rotate", args, form: rotate_form(id)) do
-        {:ok, _, socket} ->
-          # What a brain listed under the old value says nothing of the
-          # new one: the next page that shows the catalogue asks again.
-          with %{instance: instance, athanor_id: athanor_id} when is_binary(athanor_id) <-
-                 socket.assigns[:context],
-               do: PrismWeb.ModelCatalog.forget(instance, athanor_id)
-
-          {:noreply,
-           socket
-           |> fetch_entries()
-           |> assign(:rotating, nil)
-           |> put_flash(:info, "Material rotated.")}
-
-        {:asked, socket} ->
-          {:noreply, socket}
-
-        {:error, reason, socket} ->
-          {:noreply, put_flash(socket, :error, "Rotate failed: #{fmt(reason)}")}
-      end
-    else
-      {:error, number} ->
-        held =
-          for %{id: ^id, field_names: [_ | _] = names} <- socket.assigns.entries, do: names
-
-        example = fields_placeholder(%{fields: List.flatten(held)})
-        {:noreply, unreadable(socket, {:rotate, id}, bad_line(number, example))}
-
-      _ ->
-        {:noreply, unreadable(socket, {:rotate, id}, "Rotate failed: bad payload revision")}
-    end
-  end
+      ),
+      do: rotate(socket, id, parse_fields(fields_text), rev)
 
   # The readers named in the form are read as it opens, so a program or
   # connection made since the page loaded is named.
@@ -504,8 +500,8 @@ defmodule PrismWeb.VaultLive do
         {:noreply,
          socket
          |> assign(:renaming, %{id: id, readers: :unread})
-         |> put_flash(
-           :error,
+         |> refused(
+           id,
            "Not renamed: who reads this entry by its name could not be read. Try again shortly."
          )}
 
@@ -516,8 +512,8 @@ defmodule PrismWeb.VaultLive do
         {:noreply,
          socket
          |> assign(:renaming, %{id: id, readers: readers})
-         |> put_flash(
-           :error,
+         |> refused(
+           id,
            "Not renamed: who reads this entry changed. Check the list and save again."
          )}
     end
@@ -527,11 +523,10 @@ defmodule PrismWeb.VaultLive do
   def handle_event("set_default", %{"id" => id, "provider" => provider}, socket) do
     case call_tool(socket, "vault.set_default", %{"provider_hint" => provider, "entry_id" => id}) do
       {:ok, _} ->
-        {:noreply,
-         socket |> fetch_entries() |> put_flash(:info, "Now the default for #{provider}.")}
+        {:noreply, socket |> fetch_entries() |> changed(id)}
 
       {:error, reason} ->
-        {:noreply, put_flash(socket, :error, "Not made the default: #{fmt(reason)}")}
+        {:noreply, refused(socket, id, "Not made the default: #{fmt(reason)}")}
     end
   end
 
@@ -554,10 +549,10 @@ defmodule PrismWeb.VaultLive do
          socket
          |> fetch_entries()
          |> fetch_shares()
-         |> put_flash(:info, done(socket, operation, args, answer))}
+         |> took(id, done(socket, operation, args, answer))}
 
       {:error, reason} ->
-        {:noreply, socket |> fetch_entries() |> put_flash(:error, fmt(reason))}
+        {:noreply, socket |> fetch_entries() |> refused(id, fmt(reason))}
     end
   end
 
@@ -609,7 +604,7 @@ defmodule PrismWeb.VaultLive do
         share_call(socket, {:share_audience, id}, "share.set_audience", args)
 
       socket.assigns.threads == :unread ->
-        {:noreply, put_flash(socket, :error, @chats_unread)}
+        {:noreply, refused(socket, {:share, id}, @chats_unread)}
 
       true ->
         case Share.audience(chosen, socket.assigns.threads) do
@@ -618,7 +613,7 @@ defmodule PrismWeb.VaultLive do
             share_call(socket, {:share_audience, id}, "share.set_audience", args)
 
           {:error, sentence} ->
-            {:noreply, put_flash(socket, :error, sentence)}
+            {:noreply, refused(socket, {:share, id}, sentence)}
         end
     end
   end
@@ -632,14 +627,14 @@ defmodule PrismWeb.VaultLive do
         share_call(socket, {:share_caps, id}, "share.set_caps", Map.put(caps, "share_id", id))
 
       {:error, sentence} ->
-        {:noreply, put_flash(socket, :error, sentence)}
+        {:noreply, refused(socket, {:share, id}, sentence)}
     end
   end
 
-  def handle_event("share_caps", %{"share_id" => _id}, socket),
+  def handle_event("share_caps", %{"share_id" => id}, socket),
     do:
       {:noreply,
-       put_flash(socket, :error, "Name both daily caps: a number, or empty for no limit.")}
+       refused(socket, {:share, id}, "Name both daily caps: a number, or empty for no limit.")}
 
   # ---------------------------------------------------------------------------
   # PubSub — the callback landing an OAuth grant refreshes the list
@@ -660,8 +655,18 @@ defmodule PrismWeb.VaultLive do
   # The sharing sheet made its share: the person's shares are read again.
   # Any other outcome leaves the page as it was; the sheet says a refusal.
   @impl PrismWeb.SystemLayer.Hook
-  def system_layer_report("share-" <> _entry_id, :confirmed, socket),
-    do: {:noreply, socket |> fetch_shares() |> put_flash(:info, "Shared.")}
+  def system_layer_report("share-" <> _entry_id, :confirmed, socket) do
+    # The shares the page held as the sheet opened: a share's own
+    # announcement may have brought the new one in before this report.
+    before = socket.assigns.shares_before_sheet
+    socket = fetch_shares(socket)
+
+    # The share made is marked where it stands among the person's shares.
+    case Enum.reject(socket.assigns.shares, &MapSet.member?(before, &1.id)) do
+      [%{id: id} | _] -> {:noreply, assign(socket, :made, id)}
+      [] -> {:noreply, put_flash(socket, :info, "Shared.")}
+    end
+  end
 
   def system_layer_report("share-" <> _entry_id, _outcome, socket), do: {:noreply, socket}
 
@@ -737,7 +742,55 @@ defmodule PrismWeb.VaultLive do
          )}
 
       {:error, reason, socket} ->
-        {:noreply, put_flash(socket, :error, "Authorization failed: #{fmt(reason)}")}
+        {:noreply,
+         refused(
+           socket,
+           if(at == :new, do: :oauth, else: at),
+           "Authorization failed: #{fmt(reason)}"
+         )}
+    end
+  end
+
+  # A key's value replaced, with the fields read from its form.
+  defp rotate(socket, id, read, rev) do
+    with {:ok, fields} <- read,
+         {rev_int, ""} <- Integer.parse(rev || "") do
+      args = %{
+        "id" => id,
+        "fields" => fields,
+        "expected_payload_rev" => rev_int
+      }
+
+      case SystemLayer.call(socket, {:rotate, id}, "vault.rotate", args, form: rotate_form(id)) do
+        {:ok, _, socket} ->
+          # What a brain listed under the old value says nothing of the
+          # new one: the next page that shows the catalogue asks again.
+          with %{instance: instance, athanor_id: athanor_id} when is_binary(athanor_id) <-
+                 socket.assigns[:context],
+               do: PrismWeb.ModelCatalog.forget(instance, athanor_id)
+
+          {:noreply,
+           socket
+           |> fetch_entries()
+           |> assign(:rotating, nil)
+           |> changed(id)}
+
+        {:asked, socket} ->
+          {:noreply, socket}
+
+        {:error, reason, socket} ->
+          {:noreply, refused(socket, id, "Rotate failed: #{fmt(reason)}")}
+      end
+    else
+      {:error, number} ->
+        held =
+          for %{id: ^id, field_names: [_ | _] = names} <- socket.assigns.entries, do: names
+
+        example = fields_placeholder(%{fields: List.flatten(held)})
+        {:noreply, unreadable(socket, {:rotate, id}, bad_line(number, example))}
+
+      _ ->
+        {:noreply, unreadable(socket, {:rotate, id}, "Rotate failed: bad payload revision")}
     end
   end
 
@@ -748,13 +801,13 @@ defmodule PrismWeb.VaultLive do
          socket
          |> fetch_entries()
          |> assign(:rebinding, nil)
-         |> put_flash(:info, "Destination changed.")}
+         |> changed(id)}
 
       {:asked, socket} ->
         {:noreply, socket}
 
       {:error, reason, socket} ->
-        {:noreply, put_flash(socket, :error, "Not changed: #{fmt(reason)}")}
+        {:noreply, refused(socket, id, "Not changed: #{fmt(reason)}")}
     end
   end
 
@@ -793,13 +846,15 @@ defmodule PrismWeb.VaultLive do
     }
 
     hint = String.trim(params["provider_hint"] || "")
-    value = String.trim(params["value"] || "")
+    # The builder takes the value as pasted and trims it; here only whether
+    # one was pasted is read.
+    value = params["value"] || ""
 
-    case {String.trim(params["fields"] || ""), value} do
+    case {String.trim(params["fields"] || ""), String.trim(value)} do
       {"", ""} ->
         :no_key
 
-      {"", value} ->
+      {"", _pasted} ->
         field =
           case String.trim(params["field"] || "") do
             "" -> key_field(need)
@@ -874,18 +929,40 @@ defmodule PrismWeb.VaultLive do
   # than kept for a later submit to spend. The form's error is shown, and a
   # cancel that fails, which still drops the secret, is said in the same
   # message: the record ends at its expiry.
-  defp unreadable(socket, tag, message) do
+  defp unreadable(socket, {_act, id} = tag, message) do
     case SystemLayer.release(socket, tag, :form_unreadable) do
       {:cancel_failed, socket} ->
-        put_flash(
+        refused(
           socket,
-          :error,
+          id,
           message <> ". The approval could not be withdrawn; it ends when it expires."
         )
 
       {_released_or_none, socket} ->
-        put_flash(socket, :error, message)
+        refused(socket, id, message)
     end
+  end
+
+  # A press is answered where it was made: `at` is a key's id, `{:share,
+  # id}` for a share's row, `:clients` for the providers' apps and `:oauth`
+  # for the sign-in form. A refusal is drawn there; a key changed is marked
+  # in its row; what an act took is said in the row while the row stands,
+  # and by a notice once it is gone, there being nowhere to say it.
+  defp refused(socket, at, words) when is_binary(at) do
+    # A key the page does not list has no row to answer in.
+    if Enum.any?(socket.assigns.entries, &(&1.id == at)),
+      do: assign(socket, :answer, %{at: at, refusal: words}),
+      else: put_flash(socket, :error, words)
+  end
+
+  defp refused(socket, at, words), do: assign(socket, :answer, %{at: at, refusal: words})
+  defp said(socket, at, words), do: assign(socket, :answer, %{at: at, said: words})
+  defp changed(socket, id), do: assign(socket, :made, id)
+
+  defp took(socket, id, words) do
+    if Enum.any?(socket.assigns.entries, &(&1.id == id)),
+      do: socket |> said(id, words) |> changed(id),
+      else: put_flash(socket, :info, words)
   end
 
   # A line that does not read is named by its number, never its content: a
@@ -984,12 +1061,12 @@ defmodule PrismWeb.VaultLive do
 
   # A sheet needs the chats it offers: while they cannot be read it is not
   # drawn, and the page says why.
-  defp share_sheet(%{assigns: %{threads: :unread}} = socket, _entry),
-    do: put_flash(socket, :error, @chats_unread)
+  defp share_sheet(%{assigns: %{threads: :unread}} = socket, entry),
+    do: refused(socket, entry.id, @chats_unread)
 
   defp share_sheet(socket, entry) do
     SystemLayer.show(SystemLayer.layer_id(), Share.prompt(entry, socket.assigns.threads))
-    socket
+    assign(socket, :shares_before_sheet, MapSet.new(socket.assigns.shares, & &1.id))
   end
 
   # Whether this is the person's own athanor's vault, where a key is
@@ -1006,16 +1083,21 @@ defmodule PrismWeb.VaultLive do
   defp share_call(socket, tag, operation, args) do
     case SystemLayer.call(socket, tag, operation, args) do
       {:ok, answer, socket} ->
-        {:noreply,
-         socket
-         |> fetch_shares()
-         |> put_flash(:info, share_done(socket, tag, operation, args, answer))}
+        words = share_done(socket, tag, operation, args, answer)
+        socket = fetch_shares(socket)
+        {_act, id} = tag
+
+        # Said in the share's row; by a notice where the row is gone.
+        if Enum.any?(socket.assigns.shares, &(&1.id == id)),
+          do: {:noreply, socket |> said({:share, id}, words) |> changed(id)},
+          else: {:noreply, put_flash(socket, :info, words)}
 
       {:asked, socket} ->
         {:noreply, socket}
 
       {:error, reason, socket} ->
-        socket = socket |> fetch_shares() |> put_flash(:error, "Not saved: #{fmt(reason)}")
+        {_act, id} = tag
+        socket = socket |> fetch_shares() |> refused({:share, id}, "Not saved: #{fmt(reason)}")
         {:noreply, ask_again(socket, tag, reason)}
     end
   end
@@ -1088,7 +1170,7 @@ defmodule PrismWeb.VaultLive do
         })
 
       {:error, reason} ->
-        put_flash(socket, :error, fmt(reason))
+        refused(socket, id, fmt(reason))
     end
   end
 
@@ -1324,10 +1406,10 @@ defmodule PrismWeb.VaultLive do
          |> fetch_entries()
          |> fetch_used_by()
          |> assign(:renaming, nil)
-         |> put_flash(:info, "Renamed.")}
+         |> changed(id)}
 
       {:error, reason} ->
-        {:noreply, put_flash(socket, :error, "Not renamed: #{fmt(reason)}")}
+        {:noreply, refused(socket, id, "Not renamed: #{fmt(reason)}")}
     end
   end
 
@@ -1482,17 +1564,13 @@ defmodule PrismWeb.VaultLive do
           while the read is on its way. --%>
     <div class="space-y-6" data-vault={if @loading, do: "reading", else: "read"}>
       <.page_header title="Vault" explain="Keys CYFR uses to reach other services.">
-        <:actions>
+        <%!-- An open form carries its own Cancel, beside its solid button:
+              the header offers nothing while one is open. --%>
+        <:actions :if={is_nil(@show_add)}>
           <.button variant="ghost" phx-click="show_add" phx-value-mode="oauth">
-            {if @show_add == "oauth", do: "Cancel", else: "Sign in with OAuth"}
+            Sign in with OAuth
           </.button>
-          <.button
-            variant={if @show_add == "fields", do: "ghost", else: "primary"}
-            phx-click="show_add"
-            phx-value-mode="fields"
-          >
-            {if @show_add == "fields", do: "Cancel", else: "Add a key"}
-          </.button>
+          <.button phx-click="show_add" phx-value-mode="fields">Add a key</.button>
         </:actions>
       </.page_header>
 
@@ -1534,6 +1612,15 @@ defmodule PrismWeb.VaultLive do
             <.input id="vault-create-value" name="value" type="password" />
           </.form_field>
           <.hosts_field id="vault-create-hosts" hosts={@need_hint && @need_hint.hosts} />
+          <%!-- The field a need names is what the key is stored under: said
+                in plain sight, before anything is confirmed. --%>
+          <p
+            :if={@need_hint && @need_hint.fields != []}
+            class="max-w-prose-line text-note text-text-secondary"
+            data-test="need-field"
+          >
+            Stored as <code class="font-mono text-text-primary">{key_field(@need_hint)}</code>, the field {@need_hint.name} reads, unless you name another under Advanced.
+          </p>
           <.details_fold id="vault-create-advanced" summary="Advanced">
             <div class="space-y-4">
               <.form_field
@@ -1668,6 +1755,7 @@ defmodule PrismWeb.VaultLive do
               Cancel
             </.button>
           </div>
+          <.answer answer={@answer} at={:oauth} id="vault-answer-oauth" />
           <.grant_answer
             :if={@grant_at == :new}
             at="new"
@@ -1747,7 +1835,7 @@ defmodule PrismWeb.VaultLive do
                   class="text-read text-text-secondary"
                   data-test="entry-use"
                 >
-                  Used by {use_words(use, @caller_names)}
+                  {use_words(use, @caller_names)}
                 </div>
                 <div
                   :if={entry.used_by == []}
@@ -1760,7 +1848,7 @@ defmodule PrismWeb.VaultLive do
                   :if={readers_named(@used_by, entry.name) not in [[], :unread]}
                   class="text-note text-status-warning"
                 >
-                  {used_by_line(readers_named(@used_by, entry.name))}
+                  {capitalize(readers_words(readers_named(@used_by, entry.name)))}
                 </div>
                 <div
                   :if={readers_named(@used_by, entry.name) == :unread}
@@ -1870,6 +1958,8 @@ defmodule PrismWeb.VaultLive do
                 </.button>
               </div>
 
+              <.answer answer={@answer} at={entry.id} id={"vault-answer-" <> entry.id} />
+
               <.grant_answer
                 :if={@grant_at == entry.id}
                 at={entry.id}
@@ -1924,7 +2014,25 @@ defmodule PrismWeb.VaultLive do
               >
                 <input type="hidden" name="entry_id" value={entry.id} />
                 <input type="hidden" name="payload_rev" value={entry.payload_rev} />
+                <%!-- A key of one field takes its new value alone; one of
+                      several takes every field. --%>
                 <label
+                  :if={match?([_], entry.field_names)}
+                  for={rotate_form(entry.id) <> "-value"}
+                  class="block text-label font-medium text-text-secondary"
+                >
+                  The new key for {entry.name}
+                </label>
+                <.input
+                  :if={match?([_], entry.field_names)}
+                  id={rotate_form(entry.id) <> "-value"}
+                  name="value"
+                  type="password"
+                  required
+                  phx-mounted={JS.focus()}
+                />
+                <label
+                  :if={not match?([_], entry.field_names)}
                   for={rotate_form(entry.id) <> "-fields"}
                   class="block text-label font-medium text-text-secondary"
                 >
@@ -1932,6 +2040,7 @@ defmodule PrismWeb.VaultLive do
                   ({Enum.join(entry.field_names || [], ", ")})
                 </label>
                 <.textarea
+                  :if={not match?([_], entry.field_names)}
                   id={rotate_form(entry.id) <> "-fields"}
                   name="fields"
                   rows="3"
@@ -2041,7 +2150,7 @@ defmodule PrismWeb.VaultLive do
           <ul :if={@shares != []} class="divide-y divide-border-default">
             <li
               :for={share <- @shares}
-              class="space-y-2 py-3 text-read"
+              class={["space-y-2 py-3 text-read", made_class(@made == share.id)]}
               data-test="shared-by-you-row"
               data-id={share.id}
               data-status={share.status}
@@ -2137,6 +2246,11 @@ defmodule PrismWeb.VaultLive do
                   </.button>
                 </form>
               </div>
+              <.answer
+                answer={@answer}
+                at={{:share, share.id}}
+                id={"vault-answer-share-" <> share.id}
+              />
             </li>
           </ul>
           <p :if={@shares != []} class="max-w-prose-line text-note text-text-muted">
@@ -2190,9 +2304,9 @@ defmodule PrismWeb.VaultLive do
         title="Providers' apps for sign-in"
         explain="The app at each provider (its client id and secret) that a sign-in with OAuth goes through. Only the provider's name is ever shown."
       >
-        <:actions>
+        <:actions :if={@show_add != "client"}>
           <.button variant="ghost" size="sm" phx-click="show_add" phx-value-mode="client">
-            {if @show_add == "client", do: "Cancel", else: "Set an app"}
+            Set an app
           </.button>
         </:actions>
         <p
@@ -2248,8 +2362,14 @@ defmodule PrismWeb.VaultLive do
               phx-click={JS.toggle_attribute({"required", "required"}, to: "#vault-client-secret")}
             /> A public client: it has no secret, and any stored secret is removed
           </label>
-          <.button type="submit" phx-disable-with="Storing…">Store the app</.button>
+          <div class="flex flex-wrap items-center gap-2">
+            <.button type="submit" phx-disable-with="Storing…">Store the app</.button>
+            <.button type="button" variant="ghost" phx-click="show_add" phx-value-mode="client">
+              Cancel
+            </.button>
+          </div>
         </form>
+        <.answer answer={@answer} at={:clients} id="vault-answer-clients" />
 
         <p
           :if={@clients_error}
@@ -2293,7 +2413,31 @@ defmodule PrismWeb.VaultLive do
   # under way, so an act asked for stands where it was asked.
   defp managing?(assigns, %{id: id} = entry) do
     assigns.managing == id or assigns.rotating == id or assigns.rebinding == id or
-      assigns.grant_at == id or renaming?(assigns.renaming, entry)
+      assigns.grant_at == id or renaming?(assigns.renaming, entry) or
+      match?(%{at: ^id}, assigns.answer)
+  end
+
+  # What a press was answered with, where it was made: a refusal, or what
+  # the act took.
+  attr :answer, :any, required: true
+  attr :at, :any, required: true
+  attr :id, :string, required: true
+
+  defp answer(assigns) do
+    ~H"""
+    <.field_refusal :if={match?(%{at: at, refusal: _} when at == @at, @answer)} id={@id}>
+      {@answer.refusal}
+    </.field_refusal>
+    <p
+      :if={match?(%{at: at, said: _} when at == @at, @answer)}
+      id={@id}
+      role="status"
+      data-said
+      class="max-w-prose-line text-note text-text-secondary"
+    >
+      {@answer.said}
+    </p>
+    """
   end
 
   # What becomes of the key's value, in a person's words.
@@ -2513,8 +2657,6 @@ defmodule PrismWeb.VaultLive do
         " read this entry by its name; renamed, they no longer find it."
 
   defp capitalize("the " <> rest), do: "The " <> rest
-
-  defp used_by_line(readers), do: "used by " <> readers_words(readers)
 
   # An entry as its ask names it: by its name, or as "this entry" once it
   # left the list.
