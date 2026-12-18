@@ -71,10 +71,13 @@ defmodule PrismWeb.ProgramsLiveTest do
   defp settings!(view, name),
     do: view |> element(~s(tr[data-name="#{name}"] [data-test="settings"])) |> render_click()
 
-  # Add a program, then the form it offers under Something else: a program
-  # of the person's own (`own-program`).
+  # Add a program, then the form it offers for a command of the person's
+  # own (`own-program`). With no program yet what can be added already
+  # stands in the list's place, and no button opens it.
   defp add_form!(view, form) do
-    view |> element(~s(button[data-test="add-a-program"])) |> render_click()
+    if has_element?(view, ~s(button[data-test="add-a-program"])),
+      do: view |> element(~s(button[data-test="add-a-program"])) |> render_click()
+
     view |> element(~s(button[data-test="#{form}"])) |> render_click()
   end
 
@@ -1770,6 +1773,16 @@ defmodule PrismWeb.ProgramsLiveTest do
     # No program is given a memory number: CYFR bounds every one alike.
     refute has_element?(view, ~s(form#add-program [name="memory_mib"]))
 
+    # A limit is a kept folder's alone: it is asked once the folder is kept.
+    refute has_element?(view, ~s(form#add-program input[name="disk_mib"]))
+    view |> form("form#add-program", %{"home" => "kept"}) |> render_change()
+
+    assert has_element?(
+             view,
+             ~s(form#add-program label[for="program-disk"]),
+             "Storage limit (MB)"
+           )
+
     view
     |> form("form#add-program", %{
       "name" => "claude",
@@ -1818,8 +1831,184 @@ defmodule PrismWeb.ProgramsLiveTest do
 
     # Its details show the bounds a row sets, and no memory one.
     settings!(view, "claude")
-    assert has_element?(view, ~s([data-test="program-settings"]), "Disk bound")
+    assert has_element?(view, ~s([data-test="program-settings"]), "Storage limit")
+    refute render(view) =~ "Disk bound"
     refute has_element?(view, ~s([data-test="program-settings"]), "Memory")
+  end
+
+  describe "what a person meets" do
+    test "one sentence under the title says what the page is for", %{conn: conn, athanor: athanor} do
+      {view, _html} = mount_athanor(conn, "/programs", athanor)
+
+      assert has_element?(
+               view,
+               "#programs-page [data-explain]",
+               "What your crew members run and the terminals you open"
+             )
+    end
+
+    test "with no program, what can be added stands in the list's place: no empty box, no button to open it, no focus taken",
+         %{conn: conn, athanor: athanor} do
+      {view, html} = mount_athanor(conn, "/programs", athanor)
+      render(view)
+
+      assert has_element?(view, "#add-a-program section[aria-label=\"Add a program\"]")
+      assert has_element?(view, ~s(#add-a-program [data-test="known-program"]))
+      assert has_element?(view, ~s(#add-a-program button[data-test="own-program"]), "Set up")
+      refute render(view) =~ "No programs yet"
+      refute html =~ "No programs yet"
+      refute has_element?(view, "table#programs")
+      refute has_element?(view, ~s(button[data-test="add-a-program"]))
+      refute has_element?(view, "#add-a-program[phx-mounted]")
+
+      # The form for a command of one's own opens in it, and closes back to it.
+      view |> element(~s(button[data-test="own-program"])) |> render_click()
+      assert has_element?(view, "#add-a-program form#add-program")
+      assert has_element?(view, ~s(button[data-test="own-program"]), "Cancel")
+      view |> element(~s(button[data-test="own-program"])) |> render_click()
+      refute has_element?(view, "form#add-program")
+      assert has_element?(view, ~s(#add-a-program [data-test="known-program"]))
+    end
+
+    test "with a program, Add a program opens what can be added above the list",
+         %{conn: conn, athanor: athanor} do
+      driven_row!(athanor, "fetch")
+      {view, _html} = mount_athanor(conn, "/programs", athanor)
+      render(view)
+
+      refute has_element?(view, "#add-a-program")
+      assert has_element?(view, ~s(button[data-test="add-a-program"]), "Add a program")
+      view |> element(~s(button[data-test="add-a-program"])) |> render_click()
+
+      html = render(view)
+      {added, _} = :binary.match(html, ~s(id="add-a-program"))
+      {listed, _} = :binary.match(html, ~s(id="programs"))
+      assert added < listed
+      assert has_element?(view, ~s(#add-a-program[phx-mounted*="focus_first"]))
+      assert has_element?(view, ~s(button[data-test="add-a-program"]), "Close")
+    end
+
+    test "the form for a command of one's own speaks a person's words",
+         %{conn: conn, athanor: athanor} do
+      {view, _html} = mount_athanor(conn, "/programs", athanor)
+      add_form!(view, "own-program")
+      form = view |> element("form#add-program") |> render()
+
+      refute form =~ "backends service"
+      refute form =~ "brain:"
+      refute form =~ "Disk bound"
+      refute form =~ "How CYFR talks to it"
+
+      assert has_element?(
+               view,
+               ~s(form#add-program [data-test="own-intro"]),
+               "A command CYFR runs for you"
+             )
+
+      assert has_element?(view, ~s(form#add-program label[for="program-talk"]), "How it is used")
+
+      options =
+        form
+        |> LazyHTML.from_fragment()
+        |> LazyHTML.query(~s(select[name="talk"] option))
+        |> Enum.map(&{hd(LazyHTML.attribute(&1, "value")), String.trim(LazyHTML.text(&1))})
+
+      assert options == [
+               {"mcp", "Tools for Aqua (an MCP server), named <name>:<tool>"},
+               {"terminal", "A terminal you open"},
+               {"brain", "An assistant a crew member runs, such as a coding harness"},
+               {"browser", "Aqua's browser"}
+             ]
+
+      assert has_element?(
+               view,
+               ~s(form#add-program label[for="program-env"]),
+               "Settings it is given"
+             )
+
+      # Hosts says, once, where a program is kept from a host.
+      assert has_element?(
+               view,
+               ~s(form#add-program [data-test="hosts-help"]),
+               "A program can still reach a host you said no to on a card: this is where to limit it."
+             )
+
+      # What few change is folded, and is still the form's.
+      assert has_element?(
+               view,
+               ~s|form#add-program details#program-advanced:not([open]) summary|,
+               "Advanced"
+             )
+
+      assert has_element?(
+               view,
+               ~s(form#add-program details#program-advanced [name="tool_patterns"])
+             )
+
+      view |> form("form#add-program", %{"talk" => "terminal"}) |> render_change()
+      refute has_element?(view, "form#add-program details#program-advanced")
+    end
+
+    test "the form sends what it sent: the same fields by the same names make the same program",
+         %{conn: conn, athanor: athanor, user: user} do
+      controller!()
+      {view, _html} = mount_athanor(conn, "/programs", athanor)
+      add_form!(view, "own-program")
+
+      sent = %{
+        "command" => "npx -y @modelcontextprotocol/server-fetch",
+        "talk" => "mcp",
+        "home" => "kept",
+        "disk_mib" => "64",
+        "hosts" => "api.example.com, files.example.com",
+        "env" => "LOG_LEVEL=debug",
+        "console" => "true",
+        "tool_patterns" => "fetch\nissues.*",
+        "timeout_ms" => "45000"
+      }
+
+      # As the form stood before: every field in one submission.
+      render_submit(view, "add_program", Map.put(sent, "name", "before"))
+      answered(view)
+      confirm!(view, user, athanor, "programs.create")
+
+      # As it stands now: the storage limit asked once the folder is kept,
+      # the reach under Advanced.
+      add_form!(view, "own-program")
+      view |> form("form#add-program", %{"home" => "kept"}) |> render_change()
+      view |> form("form#add-program", Map.put(sent, "name", "now")) |> render_submit()
+      answered(view)
+      confirm!(view, user, athanor, "programs.create")
+
+      {:ok, before} = Arca.ProgramStorage.get(ctx(athanor), "before")
+      {:ok, now} = Arca.ProgramStorage.get(ctx(athanor), "now")
+      same = ~w(talk command home home_max_bytes hosts env console tool_patterns timeout_ms)a
+
+      assert Map.take(now, same) == Map.take(before, same)
+
+      assert {now.talk, now.home, now.home_max_bytes, Jason.decode!(now.hosts), now.console,
+              now.tool_patterns, now.timeout_ms} ==
+               {"mcp", "kept", 64 * 1_048_576, ["api.example.com", "files.example.com"], true,
+                ["fetch", "issues.*"], 45_000}
+    end
+
+    test "a row's memory figure leads to Settings › Memory for an administrator alone",
+         %{conn: conn, athanor: athanor, user: user} do
+      driven_row!(athanor, "fetch")
+      {view, _html} = mount_athanor(conn, "/programs", athanor)
+      render(view)
+      assert has_element?(view, ~s(tr[data-name="fetch"] [data-test="memory-used"]))
+      refute has_element?(view, ~s([data-test="memory-link"]))
+
+      {:ok, _} = Sanctum.TestContext.ensure_platform(user.user_id)
+      {admin, _html} = mount_athanor(conn, "/programs", athanor)
+      render(admin)
+
+      assert has_element?(
+               admin,
+               ~s(tr[data-name="fetch"] [data-test="memory-used"] a[data-test="memory-link"][href$="/settings/memory"])
+             )
+    end
   end
 
   test "Aqua's browser is added from its own definition, prefilled, and confirmed as any program is",
