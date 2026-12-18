@@ -220,14 +220,21 @@ defmodule PrismWeb.SystemLayer do
   (`PrismWeb.Ops.call_tool/4`'s `confirmation_id:`). The prompt names the
   record by its public ref (`Prima.Confirmation.ref/1`), reads the
   record's preview through `confirmation.pending`, and shows it before
-  any proof, with the client that asked as the record names it and the
-  ref itself, as the command line that asked prints them. It offers a
-  passkey of the person's account where the record's `methods` offer
-  one: this CYFR mints the record's `confirm` request
+  any proof, with the client that asked as the record names it. It
+  offers a passkey of the person's account where the record's `methods`
+  offer one: this CYFR mints the record's `confirm` request
   (`confirmation.request`), and the browser opens the account pages with it in a new tab (`system_layer:hop`), so
   this page stays with its waiting change; the answer returns to the
   sign-in page in that tab, which confirms the record. Its left button
   cancels it (`confirmation.cancel`).
+
+  Where the proof is given elsewhere than the card, a page's own request
+  draws none: its card is put away as it is drawn. On the CYFR app or a
+  box's screen the device's own window opens at once
+  (`system_layer:confirm_here`), asking its one step where the record
+  says this press asked for a change CYFR ships (`one_step`); in a
+  browser, that one step opens the passkey's tab during the press, and a
+  tab the browser refused brings the card back (`"hop_blocked"`).
 
   The layer listens on `prompt.changes` while it is mounted on a
   connected page with a person behind it, unless it was mounted with
@@ -254,7 +261,12 @@ defmodule PrismWeb.SystemLayer do
   `call/5`. A repeat answered `confirmation_required` with the same secret
   is still waiting; a repeat refused cancels its record, and the prompt
   shows the refusal; a `voided`, `expired` or `cancelled` fact for the
-  ref ends the wait and says so.
+  ref ends the wait and says so. A page that asks again for the very
+  change it asked for is handed the record that waits, under its own
+  secret (`Sanctum.Consent.Authz`). A record confirmed after the page that
+  asked was left is taken by a page of the same session that hears it
+  (`PrismWeb.SystemLayer.Asked`): it is cancelled, and the card says
+  nothing was changed and where to ask again.
 
   ## A question
 
