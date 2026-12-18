@@ -94,6 +94,8 @@ defmodule PrismWeb.WebhooksLive do
      |> assign(:form_error, nil)
      |> assign(:reagents, [])
      |> assign(:functions, [])
+     |> assign(:row_refusal, nil)
+     |> assign(:made, nil)
      |> assign(:new_secret, nil)}
   end
 
@@ -141,7 +143,7 @@ defmodule PrismWeb.WebhooksLive do
   end
 
   def handle_event("toggle_create", _params, socket) do
-    {:noreply, reset_form(socket, !socket.assigns.show_form, nil)}
+    {:noreply, socket |> pressed() |> reset_form(!socket.assigns.show_form, nil)}
   end
 
   def handle_event("edit", %{"id" => name}, socket) do
@@ -250,11 +252,11 @@ defmodule PrismWeb.WebhooksLive do
          |> put_flash(:info, message)}
 
       {:error, reason} ->
-        {:noreply, socket |> fetch_webhooks() |> put_flash(:error, error_message(reason))}
+        {:noreply, socket |> fetch_webhooks() |> row_refused(name, error_message(reason))}
     end
   end
 
-  def handle_event("rotate", %{"id" => name}, socket), do: rotate(socket, name)
+  def handle_event("rotate", %{"id" => name}, socket), do: socket |> pressed() |> rotate(name)
 
   # The edit form of a webhook that is gone saves nothing: it closes.
   defp close_edit(%{assigns: %{editing_name: name}} = socket, name),
@@ -281,7 +283,7 @@ defmodule PrismWeb.WebhooksLive do
         {:noreply, socket}
 
       {:error, reason, socket} ->
-        {:noreply, put_flash(socket, :error, "Failed to rotate: #{error_message(reason)}")}
+        {:noreply, row_refused(socket, name, "Secret not replaced: #{error_message(reason)}")}
     end
   end
 
@@ -363,9 +365,10 @@ defmodule PrismWeb.WebhooksLive do
       {:ok, _result} ->
         {:noreply,
          socket
+         # The changed webhook is marked where it stands.
+         |> assign(:made, socket.assigns.editing_name)
          |> reset_form(false, nil)
-         |> fetch_webhooks()
-         |> put_flash(:info, "Webhook updated.")}
+         |> fetch_webhooks()}
 
       {:error, reason} ->
         {:noreply, assign(socket, :form_error, error_message(reason))}
@@ -528,12 +531,8 @@ defmodule PrismWeb.WebhooksLive do
         explain="Addresses other services call to start something here."
       >
         <:actions>
-          <.button
-            variant={if @show_form && is_nil(@editing_name), do: "ghost", else: "primary"}
-            phx-click="toggle_create"
-          >
-            {if @show_form && is_nil(@editing_name), do: "Cancel", else: "Create Webhook"}
-          </.button>
+          <%!-- An open form has its own Cancel, beside its solid button. --%>
+          <.button :if={!@show_form} phx-click="toggle_create">Create webhook</.button>
         </:actions>
       </.page_header>
 
@@ -626,7 +625,7 @@ defmodule PrismWeb.WebhooksLive do
                 value={ref}
                 selected={@form_target_ref == ref}
               >
-                {ref}
+                {reagent_words(ref)}
               </option>
             </select>
             <.input
@@ -760,9 +759,12 @@ defmodule PrismWeb.WebhooksLive do
 
           <%!-- Beside the button, where the person is looking when it refuses. --%>
           <.field_refusal :if={@form_error} id="webhook-form-error">{@form_error}</.field_refusal>
-          <.button type="submit" phx-disable-with="Working…">
-            {if is_nil(@editing_name), do: "Create webhook", else: "Save changes"}
-          </.button>
+          <div class="flex flex-wrap items-center gap-2">
+            <.button type="submit" phx-disable-with="Working…">
+              {if is_nil(@editing_name), do: "Create webhook", else: "Save changes"}
+            </.button>
+            <.button type="button" variant="ghost" phx-click="toggle_create">Cancel</.button>
+          </div>
         </form>
       </.part>
 
@@ -791,9 +793,15 @@ defmodule PrismWeb.WebhooksLive do
           <.reach_note reach={@reach} />
         </div>
         <.table :if={!@loading && @webhooks != []} id="webhooks" rows={@webhooks}>
-          <:col :let={hook} label="Name">{hook[:name] || "-"}</:col>
+          <:col :let={hook} label="Name">
+            <span class={made_class(@made == hook[:name])} data-test="webhook-name">
+              {hook[:name] || "-"}
+            </span>
+          </:col>
           <:col :let={hook} label="What it runs">
-            <code class="text-note text-text-primary">{hook[:target_ref] || "-"}</code>
+            <span class="text-read text-text-primary" data-test="webhook-runs">
+              {reagent_words(hook[:target_ref])}
+            </span>
             <code :if={hook[:function]} class="block text-note text-text-muted">{hook[:function]}</code>
           </:col>
           <:col :let={hook} label="Address">
@@ -806,7 +814,10 @@ defmodule PrismWeb.WebhooksLive do
                 data-copy-address={hook[:name]}
               />
             </div>
-            <.details_fold id={"webhook-headers-#{hook[:name]}"} summary="Headers" class="mt-2">
+            <.details_fold id={"webhook-details-#{hook[:name]}"} class="mt-2">
+              <div class="mb-1 text-note text-text-secondary">
+                Runs: <code data-test="webhook-reference">{reference(hook)}</code>
+              </div>
               <div class="space-y-1 text-note text-text-secondary" data-test="webhook-headers">
                 <div>Signature: <code>{hook[:signature_header] || "-"}</code></div>
                 <div :if={hook[:timestamp_header]}>
@@ -839,6 +850,13 @@ defmodule PrismWeb.WebhooksLive do
                 Revoke
               </.button>
             </div>
+            <.field_refusal
+              :if={is_tuple(@row_refusal) and elem(@row_refusal, 0) == hook[:name]}
+              id={"webhook-refusal-#{hook[:name]}"}
+              class="mt-2"
+            >
+              {elem(@row_refusal, 1)}
+            </.field_refusal>
           </:col>
         </.table>
       </.card>
@@ -847,6 +865,36 @@ defmodule PrismWeb.WebhooksLive do
     </div>
     """
   end
+
+  # A new press: what the last one answered in a row is no longer news.
+  defp pressed(socket), do: assign(socket, row_refusal: nil, made: nil)
+
+  # A refusal of an act on a webhook is said in its row, where the press
+  # was made; of one no longer listed, as a notice, there being no row.
+  defp row_refused(socket, name, words) do
+    if Enum.any?(socket.assigns.webhooks, &(&1[:name] == name)),
+      do: assign(socket, :row_refusal, {name, words}),
+      else: put_flash(socket, :error, words)
+  end
+
+  # A reagent as a person reads it: its name and version, "openrouter
+  # 2.0.4", with its publisher before the name when that is not this
+  # CYFR's own. The whole reference stands under a row's Details. What does
+  # not read as a reference is drawn as it is.
+  defp reagent_words(ref) when is_binary(ref) do
+    case Prima.EntryRef.parse(ref) do
+      {:ok, %Prima.EntryRef{namespace: namespace, name: name, version: version}} ->
+        named = if namespace in [nil, "local"], do: name, else: namespace <> "." <> name
+        if version in [nil, ""], do: named, else: named <> " " <> version
+
+      {:error, _unread} ->
+        ref
+    end
+  end
+
+  defp reagent_words(_none), do: "-"
+
+  defp reference(hook), do: hook[:target_ref] || "-"
 
   # What a picker offers, with the one the form holds though it is not
   # listed: a reference of an edited webhook since removed, a function

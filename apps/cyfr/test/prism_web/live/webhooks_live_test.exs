@@ -163,7 +163,7 @@ defmodule PrismWeb.WebhooksLiveTest do
 
       # In the words the form's own boxes carry, right above its button.
       said = element(view, "#webhook-form-error")
-      assert has_element?(view, ~s(#webhook-form-error + button[type="submit"]))
+      assert has_element?(view, ~s(#webhook-form-error + div button[type="submit"]))
 
       assert said |> render() |> LazyHTML.from_fragment() |> LazyHTML.text() |> String.trim() ==
                "Nothing was saved. Fill in Timestamp header or Idempotency key header, or tick " <>
@@ -282,6 +282,13 @@ defmodule PrismWeb.WebhooksLiveTest do
 
       assert [ref] = Enum.filter(offered(view, "target_ref"), &(&1 =~ "picked-target"))
       assert ref == "r:local.picked-target:0.1.0"
+
+      # A reagent reads as its name and version; its reference is the
+      # option's value alone.
+      assert view
+             |> element(~s(#webhook-form select[name="target_ref"] option[value="#{ref}"]))
+             |> render() =~ ~r/>\s*picked-target 0\.1\.0\s*</
+
       # No function is offered until a reagent is chosen: the field is typed.
       assert has_element?(view, ~s(#webhook-form input[name="function"]))
 
@@ -673,8 +680,11 @@ defmodule PrismWeb.WebhooksLiveTest do
       |> form("#webhook-form", %{"args_template" => ~s({"n":1.0}), "description" => "after"})
       |> render_submit()
 
-      # N19: a saved Edit says so.
-      assert render(view) =~ "Webhook updated."
+      # N19: a saved Edit says so: the changed webhook is marked where it
+      # stands, with no notice.
+      assert has_element?(view, ~s([data-test="webhook-name"].made), name)
+      refute render(view) =~ "Webhook updated."
+      refute has_element?(view, "#flash-info")
 
       {:ok, hook} = Sanctum.Webhook.get(ctx, name)
       assert hook.description == "after"
@@ -742,6 +752,43 @@ defmodule PrismWeb.WebhooksLiveTest do
       refute :sys.get_state(view.pid).socket.assigns.form_error
       assert {:ok, hook} = Sanctum.Webhook.get(ctx, name)
       assert hook.timestamp_header in [nil, ""] and hook.idempotency_key_header in [nil, ""]
+    end
+
+    test "an open form has one Cancel, beside its solid button, and the header then shows no button",
+         %{view: view, name: name} do
+      toggles = fn ->
+        view
+        |> render()
+        |> LazyHTML.from_fragment()
+        |> LazyHTML.query(~s(#webhooks-page button[phx-click="toggle_create"]))
+        |> Enum.map(&(&1 |> LazyHTML.text() |> String.trim()))
+      end
+
+      assert toggles.() == ["Create webhook"]
+      render_click(view, "toggle_create")
+      assert toggles.() == ["Cancel"]
+      assert has_element?(view, ~s(#webhook-form button[phx-click="toggle_create"]), "Cancel")
+
+      view |> element(~s(#webhook-form button[phx-click="toggle_create"])) |> render_click()
+      refute has_element?(view, "#webhook-form")
+
+      # An Edit's form too.
+      render_click(view, "edit", %{"id" => name})
+      assert toggles.() == ["Cancel"]
+    end
+
+    test "a row names what it runs by the reagent's name and version, the reference under Details",
+         %{view: view, name: name} do
+      runs = view |> element(~s([data-test="webhook-runs"])) |> render()
+      # Its name, and its version where the webhook names one.
+      assert runs =~ ~r/>\s*edited-target( \d+\.\d+\.\d+)?\s*</
+      refute runs =~ "r:local."
+
+      assert has_element?(
+               view,
+               ~s(#webhook-details-#{name} [data-test="webhook-reference"]),
+               "r:local."
+             )
     end
 
     test "a target that cannot run says why at Save changes, as it does at Create webhook",
