@@ -4,8 +4,8 @@
 defmodule PrismWeb.VaultKey do
   @moduledoc """
   The arguments of `vault.create` for a key of one value, built in one
-  place for every page that stores one: the Vault's form and the key
-  pasted on Aqua's page.
+  place for every page that stores one: the Vault's form, the key pasted
+  on Aqua's page and the prompt a frame's `credential` opens.
 
   Such a key is an `api_key` entry holding one field. CYFR attaches it to
   requests bound for its hosts over https and hands it to no reagent
