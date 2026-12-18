@@ -73,13 +73,22 @@ test("on a phone the door takes the screen", () => {
   assert.match(phone[1], /\.door ul \{ grid-template-columns: 1fr; \}/)
 })
 
-test("every colour of the door is a role with a light and a dark value", () => {
+// The door shows light or dark with the frame around it: its colours are
+// the page's own roles, each a light and a dark value there, and it sets
+// no scheme of its own, which would follow the system past the person's
+// choice.
+test("every colour of the door is one of the page's roles, or a light and a dark value, and it sets no scheme of its own", () => {
+  const page = readFileSync(new URL("../../css/app.css", import.meta.url), "utf8")
   const roles = [...css.matchAll(/^\s*(--[a-z0-9-]+):\s*(.*);$/gm)]
   assert.ok(roles.length >= 8)
-  for (const [, name, value] of roles) assert.match(value, /^light-dark\(.+, .+\)$/, name)
+  for (const [, name, value] of roles) {
+    const role = value.match(/^var\((--color-[a-z-]+)\)$/)?.[1]
+    if (role) assert.match(page, new RegExp(`${role}: light-dark\\(#[0-9a-f]{6}, #[0-9a-f]{6}\\);`), name)
+    else assert.match(value, /^light-dark\(.+, .+\)$/, name)
+  }
   const outside = css.replace(/^\s*--[a-z0-9-]+:.*;$/gm, "")
   assert.doesNotMatch(outside, /#[0-9a-f]{3,8}\b|rgb\(/i)
-  assert.match(css, /\.door \{\s*color-scheme: light dark;/)
+  assert.doesNotMatch(css.replace(/\/\*[\s\S]*?\*\//g, ""), /color-scheme/)
 })
 
 test("the door's text is 14, 13 or 12 pixels, its icon's letter apart", () => {

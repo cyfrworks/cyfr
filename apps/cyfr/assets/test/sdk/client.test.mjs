@@ -2083,6 +2083,79 @@ describe("a canvas's verbs and data", () => {
     assert.equal(api.desktop, undefined)
   })
 
+  // Light or dark by the person's choice: a page that declared both schemes
+  // wears the one it is told, and no other page is touched.
+  const page = (client, declared, readyState = "complete") => {
+    const root = {style: {}}
+    const listeners = []
+    client.win.document = {documentElement: root, readyState, addEventListener: (type, fn) => listeners.push([type, fn])}
+    client.win.getComputedStyle = () => ({colorScheme: root.style.colorScheme || declared})
+    const parsed = () => {
+      client.win.document.readyState = "interactive"
+      for (const [type, fn] of listeners.splice(0)) if (type === "DOMContentLoaded") fn()
+    }
+    return {root, parsed, listeners}
+  }
+  const told = (mode) => ({...OPEN.canvas, appearance: {...OPEN.canvas.appearance, mode}})
+  const other = OPEN.canvas.appearance.mode === "dark" ? "light" : "dark"
+
+  test("a page that declared both schemes wears the mode it is told, at its open and at each change", async () => {
+    const client = await canvasClient()
+    const {root} = page(client, "light dark")
+    const seen = []
+    client.api.on("canvas", (canvas) => seen.push(canvas))
+    const port = client.open(SHOWN)
+    await eventually(() => seen.length === 1)
+    assert.equal(root.style.colorScheme, OPEN.canvas.appearance.mode)
+
+    // The person chose the other, or left it to a system that shows it:
+    // the shell tells the mode again, and the declaration is not read anew.
+    port.postMessage(toFrameMessage("canvas", CANVAS, told(other)))
+    await eventually(() => seen.length === 2)
+    assert.equal(root.style.colorScheme, other)
+    port.postMessage(toFrameMessage("canvas", CANVAS, told(OPEN.canvas.appearance.mode)))
+    await eventually(() => seen.length === 3)
+    assert.equal(root.style.colorScheme, OPEN.canvas.appearance.mode)
+  })
+
+  test("a page that declared one scheme, or none, is left as it was made", async () => {
+    for (const declared of ["dark", "light", "normal", "", "only light"]) {
+      const client = await canvasClient()
+      const {root} = page(client, declared)
+      const seen = []
+      client.api.on("canvas", (canvas) => seen.push(canvas))
+      const port = client.open(SHOWN)
+      await eventually(() => seen.length === 1)
+      port.postMessage(toFrameMessage("canvas", CANVAS, told(other)))
+      await eventually(() => seen.length === 2)
+      assert.deepEqual(root.style, {}, JSON.stringify(declared))
+    }
+  })
+
+  test("the declaration is read once the document has parsed, its stylesheet with it, never before", async () => {
+    const client = await canvasClient()
+    const {root, parsed, listeners} = page(client, "light dark", "loading")
+    const seen = []
+    client.api.on("canvas", (canvas) => seen.push(canvas))
+    const port = client.open(SHOWN)
+    await eventually(() => seen.length === 1)
+    port.postMessage(toFrameMessage("canvas", CANVAS, told(other)))
+    await eventually(() => seen.length === 2)
+    assert.deepEqual(root.style, {}, "nothing set while the page loads")
+    assert.equal(listeners.length, 1, "one wait, however often it is told")
+    parsed()
+    assert.equal(root.style.colorScheme, other, "the latest mode told")
+  })
+
+  test("a page with no document to set, as the SDK's own tests run it, is told as before", async () => {
+    const {api, open} = await canvasClient()
+    const seen = []
+    api.on("canvas", (canvas) => seen.push(canvas))
+    open(SHOWN)
+    await eventually(() => seen.length === 1)
+    assert.equal(api.canvas.appearance.mode, OPEN.canvas.appearance.mode)
+  })
+
   // L6: the person's zone moved on another screen: a later open moves the
   // canvas's appearance alone, and its event says it.
   test("a later open moves its appearance alone, which canvas and its event read", async () => {
