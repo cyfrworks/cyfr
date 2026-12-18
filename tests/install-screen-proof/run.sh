@@ -821,9 +821,10 @@ screen_video() {
 }
 
 # A sensitive change confirmed on this screen: an API key made in Prism,
-# which asks a fresh confirmation. Prism's Confirm on this device opens the
-# shell's own page, which asks the change CYFR holds in its operation's
-# words ("Make the API key proof-key?"); its
+# which asks a fresh confirmation. The screen confirms itself, so Prism
+# draws no card and opens the shell's own page at once, which asks the
+# change CYFR holds in its operation's words ("Make the API key
+# proof-key?"); its
 # Cancel signs nothing, a wrong PIN confirms nothing, and the PIN again
 # confirms it, after which the key is made. The home's record of the
 # confirmation (its database, read as root) says which client gave it.
@@ -846,16 +847,13 @@ screen_confirms() {
   # submits it, which asks the fresh confirmation.
   screen_press 'Create Key' || fail "the screen did not press Create Key ($GUEST_DIR/screen-press.txt)"
   sleep 3
+  since=$(guest_ssh 'date +%s')
   printf '\tproof-key\n' | guest_keys || fail "QMP did not type the key's name"
   sleep 6
   check "screenshot screen-confirm-asked.png" guest_screenshot screen-confirm-asked.png
-  since=$(guest_ssh 'date +%s')
-  # The sheet's Confirm on this device, pressed; the page it opens shows
-  # that it was that link.
-  screen_press 'Confirm on this device' || fail "the screen did not press Prism's Confirm on this device ($GUEST_DIR/screen-press.txt)"
   confirm_page_until confirm-drawn "$since" 60
-  check "Confirm on this device opened the screen's own page, which asks for the key CYFR is asked to make in its words" \
-    sh -c 'grep -q "Confirm on this device" "$1" && grep -qF "Make the API key proof-key?" "$1"' sh "$GUEST_DIR/shell-confirm-drawn.html"
+  check "Create Key opened the screen's own page by itself, which asks for the key CYFR is asked to make in its words" \
+    sh -c 'grep -q "action=\"/confirm/decide\"" "$1" && grep -qF "Make the API key proof-key?" "$1"' sh "$GUEST_DIR/shell-confirm-drawn.html"
   check "screenshot screen-confirm-drawn.png" guest_screenshot screen-confirm-drawn.png
   ref=$CONFIRM_REF
   [ -n "$ref" ] || return 0
@@ -872,12 +870,15 @@ screen_confirms() {
   check "the home holds the change still pending, confirmed by no client" \
     json_is "$GUEST_DIR/confirmation-cancelled.json" '{"state": "pending", "confirmed_client_id": null, "proof": null}'
   # The answered window closes by itself, and Prism, which still asks,
-  # is on the screen again, its Confirm on this device a press away.
+  # is on the screen again, counting it as waiting: its press brings the
+  # card back, its Confirm on this device a press away.
   sleep 6
   check "screenshot screen-confirm-cancelled.png" guest_screenshot screen-confirm-cancelled.png
 
   step "a wrong PIN, then the PIN again, confirm it on this screen"
   since=$(guest_ssh 'date +%s')
+  screen_press '1 waiting' || fail "the screen did not press Prism's count of what waits ($GUEST_DIR/screen-press.txt)"
+  sleep 3
   screen_press 'Confirm on this device' || fail "the screen did not press Prism's Confirm on this device ($GUEST_DIR/screen-press.txt)"
   confirm_page_until confirm-again "$since" 60
   check "Confirm on this device draws it again" grep -qF "Make the API key proof-key?" "$GUEST_DIR/shell-confirm-again.html"
@@ -885,7 +886,7 @@ screen_confirms() {
   sleep 6
   confirm_page confirm-wrong
   check "a wrong PIN confirms nothing: the screen says so and still asks" \
-    sh -c 'grep -q "That is not this device" "$1" && grep -q "Confirm on this device" "$1"' sh "$GUEST_DIR/shell-confirm-wrong.html"
+    sh -c 'grep -q "That is not this device" "$1" && grep -q "action=\"/confirm/decide\"" "$1"' sh "$GUEST_DIR/shell-confirm-wrong.html"
   confirmation_state wrong "$ref"
   check "the home still holds it pending" json_is "$GUEST_DIR/confirmation-wrong.json" '{"state": "pending", "confirmed_client_id": null}'
   # The PIN makes the key, which Prism shows once, in a card the person
@@ -928,7 +929,7 @@ confirm_page_until() {
       sed -n 's/.*[?&]ref=\([A-Za-z0-9_-]*\).*/\1/p' | tail -n 1)
     if [ -n "$CONFIRM_REF" ]; then
       confirm_page "$1"
-      grep -q 'Confirm on this device' "$GUEST_DIR/shell-$1.html" && return 0
+      grep -q 'action="/confirm/decide"' "$GUEST_DIR/shell-$1.html" && return 0
     fi
     [ "$SECONDS" -lt "$closes" ] || return 1
     sleep 3

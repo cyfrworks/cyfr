@@ -1535,6 +1535,23 @@ func TestConfirm_DrawsTheHomesPreviewAndNeedsTheSecretAgain(t *testing.T) {
 	}
 }
 
+// A device whose key the system's store does not open types its PIN or
+// passphrase on the ordinary page, a one step asked for or not: the page
+// shows the stored change, who asked, and the one Confirm.
+func TestConfirm_TheOneStepOnADeviceWithNoSystemPromptIsTheOrdinaryPage(t *testing.T) {
+	home, b, _ := confirmable(t)
+	home.mu.Lock()
+	home.pending["cnr_1"]["one_step"] = true
+	home.pending["cnr_1"]["asker"] = map[string]any{"kind": "session", "name": "unlock"}
+	home.mu.Unlock()
+	page := html.UnescapeString(body(b.do(http.MethodGet, "/confirm?ref=cnr_1&one=1", "", nil)))
+	if strings.Contains(page, `<form id="one"`) || !strings.Contains(page, "<h1>Add the credential github?</h1>") ||
+		!strings.Contains(page, `name="secret"`) || !strings.Contains(page, "<dt>Asked by</dt><dd>the CYFR app</dd>") ||
+		strings.Contains(page, "cnr_1</dd>") {
+		t.Fatalf("the ordinary page:\n%s", page)
+	}
+}
+
 // A confirmation drawn after another was confirmed opens saying nothing of
 // that one: its window shows only what it asks.
 func TestConfirm_TheNextConfirmationOpensWithoutTheLastOnesAnswer(t *testing.T) {
@@ -1596,7 +1613,7 @@ func TestConfirm_AsksTheChangeInItsOperationsWords(t *testing.T) {
 		home.pending[ref] = c.Entry
 		home.mu.Unlock()
 		page := html.UnescapeString(body(b.do(http.MethodGet, "/confirm?ref="+ref, "", nil)))
-		if !strings.Contains(page, "<b>"+c.Question+"</b>") || operation == "" || strings.Contains(page, operation) {
+		if !strings.Contains(page, "<h1>"+c.Question+"</h1>") || operation == "" || strings.Contains(page, operation) {
 			t.Fatalf("%s is not asked as %q:\n%s", operation, c.Question, page)
 		}
 		for _, row := range c.Rows {

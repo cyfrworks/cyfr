@@ -10796,8 +10796,8 @@ type ConfirmationPendingAnswerConfirmationsItem struct {
 	ExpiresAt string `json:"expires_at"`
 	// The proof this client gives
 	Methods []ConfirmationPendingAnswerConfirmationsItemMethodsItem `json:"methods"`
-	// Whether this client's own press asked for it, for a change CYFR ships: its proof's own prompt is the one step
-	OneStep bool `json:"one_step"`
+	// Whether this client's own press asked for it, for a change CYFR ships: its proof's own prompt is the one step; absent from a CYFR that marks none, which is false
+	OneStep Field[bool] `json:"one_step,omitzero"`
 	// What a person reads of the change; null for an operation that declares none
 	Words *ConfirmationPendingAnswerConfirmationsItemWords `json:"words"`
 }

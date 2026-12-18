@@ -223,9 +223,8 @@ defmodule Sanctum.Providers.Confirmation do
         description: "The proof this client gives"
       ),
       Arg.new("one_step", :boolean,
-        required: true,
         description:
-          "Whether this client's own press asked for it, for a change CYFR ships: its proof's own prompt is the one step"
+          "Whether this client's own press asked for it, for a change CYFR ships: its proof's own prompt is the one step; absent from a CYFR that marks none, which is false"
       ),
       Arg.new(
         "words",

@@ -50,6 +50,8 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/cyfr/codex/internal/account"
 	"github.com/cyfr/codex/internal/disk"
@@ -209,7 +211,12 @@ type PendingConfirm struct {
 	Preview   map[string]any
 	Asker     map[string]any
 	Words     *Words
-	drawn     time.Time
+	// OneStep is the CYFR's word, from its stored record alone, that this
+	// device's own press asked for a change CYFR ships: its proof's system
+	// prompt is the one step, and no window is shown where the device has
+	// one (confirmation.pending's one_step).
+	OneStep bool
+	drawn   time.Time
 }
 
 // Words are what a person reads of a change waiting for their
@@ -234,6 +241,50 @@ func (p *PendingConfirm) Question() string {
 		return title + " " + r + "?"
 	}
 	return title + "?"
+}
+
+// Reason is the change as the system's own prompt names it, which reads
+// "CYFR is trying to …": its words' question, its first letter in lower
+// case ("add the program antigravity"), or for an operation that declares
+// no words, its name quoted after "confirm".
+func (p *PendingConfirm) Reason() string {
+	q := strings.TrimSuffix(p.Question(), "?")
+	if p.Words == nil || p.Words.Title == "" {
+		return "confirm “" + q + "”"
+	}
+	r, n := utf8.DecodeRuneInString(q)
+	return string(unicode.ToLower(r)) + q[n:]
+}
+
+// Asked is who asked for the change, in the words Prism's card says it
+// (PrismWeb.SystemLayer's asked_by), from the name the CYFR's record gives
+// the client that asked: "" where it names none this device can say.
+func (p *PendingConfirm) Asked() string {
+	kind, _ := p.Asker["kind"].(string)
+	name, _ := p.Asker["name"].(string)
+	switch {
+	case kind == "key" && name != "":
+		return "the API key " + name
+	case kind == "key":
+		return "an API key"
+	case kind == "client":
+		return "a paired device"
+	case kind == "frame" && name != "":
+		return "the tincture " + name
+	case kind == "frame":
+		return "a tincture"
+	case kind == "session" && name == "unlock":
+		return "the CYFR app"
+	case kind == "session" && name == "passkey":
+		return "a browser signed in with a passkey"
+	case kind == "session" && name == "device":
+		return "a browser signed in with a device of your account"
+	case kind == "session":
+		return "a signed-in browser"
+	case kind == "unbound" && name != "":
+		return "a request at " + name
+	}
+	return ""
 }
 
 // PendingPasskey is a passkey a browser asks to add to the account, as the
@@ -2740,7 +2791,14 @@ func (s *Shell) pending(ctx context.Context, ref string) (*PendingConfirm, error
 		words = &Words{Title: r.Words.Title, Sentence: r.Words.Sentence, Labels: r.Words.Labels}
 	}
 	return &PendingConfirm{Ref: ref, Operation: r.Operation, Preview: preview, Asker: asker,
-		Words: words, drawn: s.cfg.Now()}, nil
+		Words: words, OneStep: saysOneStep(r.OneStep), drawn: s.cfg.Now()}, nil
+}
+
+// saysOneStep is the CYFR's one_step, false where it says nothing of it: a
+// CYFR that marks no record so is the ordinary path.
+func saysOneStep(field ops.Field[bool]) bool {
+	one, _ := field.Get()
+	return one
 }
 
 // values reads each JSON value of an object the CYFR stored as given; a
@@ -2789,11 +2847,11 @@ func (s *Shell) answer(ctx context.Context, ref string, key Signer) error {
 // Decide answers the drawn confirmation: cancelled, timed out or changed
 // at the CYFR since it was drawn, nothing is signed. Otherwise the PIN
 // opens the key afresh (the chip authorizes again; a passphrase decrypts
-// again; the system's prompt asks again), never the key this unlock holds,
-// and that key signs the CYFR's
+// again; the system's prompt asks again, naming the change: Reason), never
+// the key this unlock holds, and that key signs the CYFR's
 // request, which confirmation.confirm presents. The page says what the
-// CYFR answered.
-func (s *Shell) Decide(ctx context.Context, ref string, confirm bool, secret []byte) {
+// CYFR answered; confirmed is whether the CYFR took the confirmation.
+func (s *Shell) Decide(ctx context.Context, ref string, confirm bool, secret []byte) (confirmed bool) {
 	defer erase(secret)
 	ctx, give, ok := s.take(ctx)
 	if !ok {
@@ -2828,7 +2886,7 @@ func (s *Shell) Decide(ctx context.Context, ref string, confirm bool, secret []b
 		s.say("The change CYFR holds is not the one shown, so nothing was signed.")
 		return
 	}
-	fresh, err := s.fresh(ctx, s.rec, secret, "confirm “"+strings.TrimSuffix(drawn.Question(), "?")+"”")
+	fresh, err := s.fresh(ctx, s.rec, secret, drawn.Reason())
 	erase(secret) // before any network; the deferred one is every other exit's
 	if err != nil {
 		if errors.Is(err, errUnanswered) {
@@ -2851,6 +2909,7 @@ func (s *Shell) Decide(ctx context.Context, ref string, confirm bool, secret []b
 		return
 	}
 	s.say("Confirmed on this device.")
+	return true
 }
 
 // errNotWaiting is a passkey request the CYFR does not hold: none by that

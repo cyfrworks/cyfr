@@ -26,8 +26,8 @@ import path from "node:path"
 import {BaseWindow, BrowserWindow, Menu, WebContentsView, app, dialog, nativeTheme, safeStorage, session, shell} from "electron"
 
 import {RUN_HEADER, lines, readFromCyfr, toCyfr} from "./process.js"
-import {ACCOUNT_STORE, APP_AGENT, LOCALHOST_IS_IPV4, LOOPBACK, accountLoad, documentHeaders, grants, linkRoute, parse, printed,
-  screenProject, unlistedSwitch} from "./policy.js"
+import {ACCOUNT_STORE, APP_AGENT, LOCALHOST_IS_IPV4, LOOPBACK, accountLoad, confirmationShown, documentHeaders, grants, linkRoute,
+  oneStepPage, parse, printed, screenProject, unlistedSwitch} from "./policy.js"
 import {ABORTED, DEPARTURE_MS, atChooser, initial, routeOf, step} from "./states.js"
 
 const READY_WITHIN_MS = 20_000
@@ -738,7 +738,8 @@ export function startApp({cyfr, keyStore = process.platform === "darwin" || proc
       }
       opening = url
       return {action: "allow", overrideBrowserWindowOptions: {
-        ...overContent(520, 640), parent: frame, autoHideMenuBar: true, webPreferences: {...SECURE, session: ses}
+        ...overContent(520, 640), parent: frame, autoHideMenuBar: true, show: confirmationShown(url),
+        webPreferences: {...SECURE, session: ses}
       }}
     })
     contents.on("did-create-window", (opened) => {
@@ -746,6 +747,15 @@ export function startApp({cyfr, keyStore = process.platform === "darwin" || proc
       opening = null
       children.add(opened)
       asking = opened
+      // A one step's window stays hidden while its page is the one step's:
+      // the system's prompt is what the person sees, and the page closes
+      // the window once confirmed. Any other page it comes to is shown.
+      opened.webContents.on("did-finish-load", () => {
+        if (!opened.isDestroyed() && !opened.isVisible() && !oneStepPage(opened.webContents.getTitle())) {
+          opened.show()
+          opened.focus()
+        }
+      })
       opened.on("closed", () => {
         children.delete(opened)
         if (asking === opened) asking = null
