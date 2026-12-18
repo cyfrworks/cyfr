@@ -22,7 +22,7 @@ defmodule PrismWeb.TipsLive do
     {"aqua", "/aqua#aqua-programs"},
     {"canvases", "/aqua?canvases=1"},
     {"cards", "/"},
-    {"modes", "/settings/preferences"},
+    {"developer", "/activities"},
     {"people", "/settings/people"},
     {"keys", "/api-keys"},
     {"failures", "/executions"}
@@ -44,11 +44,12 @@ defmodule PrismWeb.TipsLive do
   def render(assigns) do
     ~H"""
     <div class="space-y-6">
-      <.page_header title="Tips" />
-      <p class="text-sm text-gray-400">
-        Short answers to what CYFR does not show at first. Each "Show me" opens the place a tip
-        talks about.
-      </p>
+      <.page_header
+        title="Tips"
+        explain={
+          ~s(Short answers to what CYFR does not show at first. Each "Show me" opens the place a tip talks about.)
+        }
+      />
 
       <.tip id="aqua" title="Aqua's first answer" athanor_route={@athanor_route}>
         <p>
@@ -93,19 +94,13 @@ defmodule PrismWeb.TipsLive do
         </p>
       </.tip>
 
-      <.tip id="modes" title="Two modes: lite and dev" athanor_route={@athanor_route}>
+      <.tip id="developer" title="The Developer pages" athanor_route={@athanor_route}>
         <p>
-          <strong>lite</strong>
-          shows the pages for everyday work. <strong>dev</strong>
-          adds icons to Settings, the pages for building and looking closer: Executions, the
-          Compendium, Builds and more. What you may do is the same in both, and a page's link
-          opens it in either.
+          The last group of Settings, <strong>Developer</strong>, holds the pages for building and
+          looking closer: Activities, Executions, the Compendium, Builds and more. Everybody has
+          them.
         </p>
         <p data-glossary="compendium">{Prima.Glossary.sentence(:compendium)}</p>
-        <p>
-          Everyone starts in lite but the administrator, who starts in dev. Change yours in
-          Settings, under Preferences.
-        </p>
       </.tip>
 
       <.tip
@@ -165,7 +160,7 @@ defmodule PrismWeb.TipsLive do
           such as a fetch that finds no page, completes its run: open the run and its
           <strong>Output</strong> says what the reagent answered.
         </p>
-        <p>Executions is in Settings in dev, and "Show me" opens it in lite too.</p>
+        <p>Executions is in Settings, under Developer.</p>
       </.tip>
 
       <.live_component
@@ -193,7 +188,7 @@ defmodule PrismWeb.TipsLive do
     ~H"""
     <.card>
       <section id={"tip-" <> @id} class="space-y-3">
-        <h3 class="text-sm font-medium text-white">{@title}</h3>
+        <h3 class="text-sm font-medium text-text-primary">{@title}</h3>
         <div class="space-y-2 text-sm text-gray-300">
           {render_slot(@inner_block)}
         </div>

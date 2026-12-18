@@ -245,7 +245,7 @@ defmodule PrismWeb.InviteLive do
               type="button"
               phx-click="create"
               data-test="invite-create"
-              class="w-full px-4 py-3 bg-gray-800 hover:bg-gray-700 text-white rounded-lg border border-gray-700 transition-colors cursor-pointer"
+              class="w-full px-4 py-3 bg-gray-800 hover:bg-gray-700 text-text-primary rounded-lg border border-gray-700 transition-colors cursor-pointer"
             >
               Get your @name
             </button>
@@ -255,7 +255,7 @@ defmodule PrismWeb.InviteLive do
             <p class="text-sm text-gray-300">{@refusal}</p>
             <.link
               navigate={~p"/login"}
-              class="block w-full text-center px-4 py-3 text-sm text-gray-300 hover:text-white border border-gray-700 rounded-lg"
+              class="block w-full text-center px-4 py-3 text-sm text-gray-300 hover:text-text-primary border border-gray-700 rounded-lg"
             >
               Already in this CYFR? Sign in
             </.link>

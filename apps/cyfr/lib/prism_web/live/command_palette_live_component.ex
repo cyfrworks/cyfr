@@ -3,9 +3,13 @@
 
 defmodule PrismWeb.CommandPaletteLiveComponent do
   @moduledoc """
-  The command palette (⌘⇧K, the topbar's search icon, Settings'
-  Search row) — fuzzy-search across the mode's pages and, in `dev`, recent
-  activity, entries and tinctures. A typed search also lists the
+  The command palette (⌘⇧K, the topbar's search icon, the search on top
+  of Settings' list): a search across Settings' pages, the settings each
+  holds (`PrismWeb.Nav`'s `settings`: "dock" finds Preferences' Dock,
+  opened at its place on the page), entries and tinctures. What is typed
+  is matched from the start of a word of a row's name or of the words it
+  is found by, so "key" finds the Vault and API Keys and "lock" does not
+  find a page for the "block" in its words. A typed search also lists the
   person's threads whose title holds it (`Aqua.threads/2`'s `title:`,
   over every thread of theirs), each opened on the desktop by its key
   `threads` (`?shell=threads&ref=<id>`): a shared thread in the chat, one
@@ -16,9 +20,8 @@ defmodule PrismWeb.CommandPaletteLiveComponent do
   shortcut and pushes `toggle` / `close` events here; the click triggers
   push the same events by target.
 
-  All backing queries pass through tenant-scoped APIs — the `call_log`
-  tool's `list` reads the call log under the user's `Sanctum.Context`,
-  and Compendium / TinctureRegistry lookups use the same context. The
+  All backing queries pass through tenant-scoped APIs: the Compendium and
+  TinctureRegistry lookups run under the user's `Sanctum.Context`. The
   palette never calls platform-scope variants. Action invocation goes
   through `Sanctum.Gate.call_external/4` with the user's context — same
   authz path as a normal page interaction.
@@ -87,6 +90,13 @@ defmodule PrismWeb.CommandPaletteLiveComponent do
   def handle_event("pick", %{"to" => "canvas"}, socket),
     do: {:noreply, socket |> close() |> push_event("show_canvas", %{})}
 
+  # Lock is the shell's own page, at its origin: a top-level move there.
+  def handle_event("pick", %{"to" => "lock"}, socket) do
+    if PrismWeb.DeviceUnlockController.shell?(socket.assigns.context),
+      do: {:noreply, redirect(socket, external: PrismWeb.DeviceUnlockController.lock_url())},
+      else: {:noreply, close(socket)}
+  end
+
   # Every other target is a page path; `Nav.href/2` decides whether the focus
   # prefix goes on it. `@athanor_route` is already in assigns —
   # `Focus.route_of/1` re-read it from the DB on every pick.
@@ -126,31 +136,23 @@ defmodule PrismWeb.CommandPaletteLiveComponent do
   # Item assembly
   # ============================================================================
 
-  # The mode's pages always; the developer's lookups — recent requests,
-  # entries — only where those pages exist to open. Before anything is
-  # typed the entries are the newest few.
+  # The pages, their settings, the acts of the place the person is at and
+  # the tinctures. Before anything is typed the entries are the newest few.
   defp load_items(socket) do
     ctx = socket.assigns[:context]
-    mode = Prism.Mode.mode(socket.assigns[:ui_mode])
 
     items =
-      cond do
-        is_nil(ctx) ->
-          nav_items(mode, false)
-
-        Prism.Mode.dev?(mode) ->
-          nav_items(mode, ctx.platform_admin) ++
+      if is_nil(ctx),
+        do: nav_items(false),
+        else:
+          nav_items(ctx.platform_admin) ++
+            lock_items(ctx) ++
             context_actions(socket.assigns[:active_context]) ++
-            recent_request_items(ctx) ++
             tincture_items(ctx)
-
-        true ->
-          nav_items(mode, ctx.platform_admin) ++ tincture_items(ctx)
-      end
 
     socket
     |> assign(:all_items, items)
-    |> assign(:entries?, not is_nil(ctx) and Prism.Mode.dev?(mode))
+    |> assign(:entries?, not is_nil(ctx))
     |> find_entries()
     |> find_threads()
     |> refilter()
@@ -275,22 +277,59 @@ defmodule PrismWeb.CommandPaletteLiveComponent do
     |> Enum.filter(&String.contains?(String.downcase(&1.label), needle))
   end
 
-  defp nav_items(mode, administrator?) do
-    for item <- PrismWeb.Nav.items(mode, administrator?),
-        do: nav_item(item.label, item.path, item.icon, Map.get(item, :words, []))
+  # Each page, then each setting a page holds, in the list's order.
+  defp nav_items(administrator?) do
+    items = PrismWeb.Nav.items(administrator?)
+
+    Enum.map(items, &nav_item(&1.label, &1.path, &1.icon, Map.get(&1, :words, []))) ++
+      for item <- items,
+          setting <- Map.get(item, :settings, []),
+          do: setting_item(item, setting)
   end
 
-  # A page is found by its name, its path and what it does (`PrismWeb.Nav`'s
+  # A page is found by its name and what it does (`PrismWeb.Nav`'s
   # `words`).
   defp nav_item(label, path, icon, words) do
     %{
       kind: :nav,
       label: label,
-      hint: path,
+      hint: "",
       to: path,
       icon: icon,
-      keywords: [label, path | words] |> Enum.join(" ") |> String.downcase()
+      keywords: [label | words] |> Enum.join(" ") |> String.downcase()
     }
+  end
+
+  # A setting is found by its own name and words, and opens its page at
+  # its place.
+  defp setting_item(page, %{label: label, at: at, words: words}) do
+    %{
+      kind: :setting,
+      label: label,
+      hint: page.label,
+      to: page.path <> at,
+      icon: page.icon,
+      keywords: [label | words] |> Enum.join(" ") |> String.downcase()
+    }
+  end
+
+  # Lock, where this device is one its own shell unlocked: the shell's
+  # lock page, a top-level move to another origin.
+  defp lock_items(ctx) do
+    if PrismWeb.DeviceUnlockController.shell?(ctx) do
+      [
+        %{
+          kind: :action,
+          label: "Lock",
+          hint: "this device",
+          to: "lock",
+          icon: "lock",
+          keywords: "lock screen device"
+        }
+      ]
+    else
+      []
+    end
   end
 
   # Context-aware actions derived from the active focused resource.
@@ -339,29 +378,6 @@ defmodule PrismWeb.CommandPaletteLiveComponent do
   # names none opens the list.
   defp request_path(id) when is_binary(id), do: "/activities?" <> URI.encode_query(id: id)
   defp request_path(_none), do: "/activities"
-
-  defp recent_request_items(ctx) do
-    case call_tool(ctx, "call_log.list", %{"limit" => @max_recent}) do
-      {:ok, %{logs: logs}} when is_list(logs) ->
-        Enum.map(logs, fn log ->
-          %{
-            kind: :recent_request,
-            label: "#{log[:tool] || log[:via] || "?"} / #{log[:action] || "?"}",
-            hint: short(log[:id]),
-            to: request_path(log[:request_id]),
-            icon: "play",
-            keywords:
-              ["request", log[:tool], log[:action], log[:id]]
-              |> Enum.filter(& &1)
-              |> Enum.join(" ")
-              |> String.downcase()
-          }
-        end)
-
-      _ ->
-        []
-    end
-  end
 
   defp entry_items(ctx, tool, args) do
     case call_tool(ctx, tool, args) do
@@ -440,24 +456,26 @@ defmodule PrismWeb.CommandPaletteLiveComponent do
   defp filter_items(items, ""), do: items
   defp filter_items(items, nil), do: items
 
-  # What is typed matched; a row whose shown name holds it comes before one
-  # found only by its other words (a tincture's description), so the first
-  # result, the one Enter opens, is the one the person named.
+  # What is typed is matched from the start of a word of a row's name or
+  # of what it is found by, each of its own words in turn; a row whose
+  # shown name holds it comes before one found only by its other words, so
+  # the first result, the one Enter opens, is the one the person named.
   defp filter_items(items, query) do
-    needle = String.downcase(query)
+    needles = query |> String.downcase() |> String.split()
 
     items
-    |> Enum.filter(fn item -> String.contains?(item.keywords, needle) end)
-    |> Enum.sort_by(fn item -> not String.contains?(String.downcase(item.label), needle) end)
+    |> Enum.filter(fn item ->
+      words = String.split(item.keywords, ~r/[^[:alnum:]@#.:_-]+/u, trim: true)
+      Enum.all?(needles, fn needle -> Enum.any?(words, &String.starts_with?(&1, needle)) end)
+    end)
+    |> Enum.sort_by(fn item ->
+      not String.contains?(String.downcase(item.label), String.downcase(String.trim(query)))
+    end)
   end
-
-  # See `ExecutionsLive.short/1`: one truncation, in one unit.
-  defp short(nil), do: ""
-  defp short(s), do: truncate(s, 16)
 
   defp kind_label(:nav), do: "Page"
   defp kind_label(:action), do: "Action"
-  defp kind_label(:recent_request), do: "Request"
+  defp kind_label(:setting), do: "Setting"
   defp kind_label(:entry), do: "Entry"
   defp kind_label(:tincture), do: "Tincture"
   defp kind_label(:thread), do: "Thread"
@@ -476,48 +494,44 @@ defmodule PrismWeb.CommandPaletteLiveComponent do
     >
       <div
         :if={@open}
-        class="fixed inset-0 z-[80] flex items-start justify-center bg-black/60 pt-[15vh] px-4"
+        class="fixed inset-0 z-[80] flex items-start justify-center bg-black/50 pt-[15vh] px-4"
       >
         <div
-          class="w-full max-w-xl rounded-lg border border-gray-700 bg-gray-900 shadow-2xl"
+          class="w-full max-w-xl rounded-lg border border-border-default bg-surface-raised shadow-2xl"
           phx-click-away="close"
           phx-target={@myself}
         >
           <form
-            class="border-b border-gray-800 px-4 py-3"
+            class="border-b border-border-default px-4 py-3"
             phx-submit="pick_first"
             phx-target={@myself}
           >
             <input
               type="text"
               name="value"
-              placeholder={
-                if Prism.Mode.dev?(assigns[:ui_mode]),
-                  do: "Search pages, entries, requests…  (Esc to close)",
-                  else: "Search pages, tinctures, threads…  (Esc to close)"
-              }
+              placeholder="Search settings, tinctures, threads…  (Esc to close)"
               value={@query}
               phx-keyup="search"
               phx-target={@myself}
               phx-debounce="120"
-              class="w-full bg-transparent text-sm text-white placeholder-gray-500 outline-none"
+              class="w-full bg-transparent text-read text-text-primary placeholder:text-text-muted outline-none"
             />
           </form>
 
           <ul class="max-h-[50vh] overflow-y-auto py-1">
-            <li :if={@items == []} class="px-4 py-6 text-center text-sm text-gray-500">
+            <li :if={@items == []} class="px-4 py-6 text-center text-read text-text-muted">
               No matches.
             </li>
             <%= for item <- @items do %>
               <li>
                 <button
                   type="button"
-                  class="flex w-full items-center gap-3 px-4 py-2 text-left text-sm text-gray-200 hover:bg-gray-800"
+                  class="flex w-full items-center gap-3 px-4 py-2 text-left text-read text-text-primary hover:bg-surface-overlay"
                   phx-click="pick"
                   phx-value-to={item.to}
                   phx-target={@myself}
                 >
-                  <.icon name={item.icon} class="h-4 w-4 text-gray-500" />
+                  <.icon name={item.icon} class="h-4 w-4 shrink-0 text-text-muted" />
                   <%!-- A thread's name wraps whole: what tells two threads apart ends it. --%>
                   <span
                     :if={item.kind == :thread}
@@ -527,8 +541,8 @@ defmodule PrismWeb.CommandPaletteLiveComponent do
                     {item.label}
                   </span>
                   <span :if={item.kind != :thread} class="flex-1 truncate">{item.label}</span>
-                  <span class="text-xs text-gray-500 truncate">{item.hint}</span>
-                  <span class="rounded bg-gray-800 px-1.5 py-0.5 text-[10px] uppercase tracking-wider text-gray-500">
+                  <span class="truncate text-note text-text-muted">{item.hint}</span>
+                  <span class="rounded bg-surface-overlay px-1.5 py-0.5 text-label text-text-secondary">
                     {kind_label(item.kind)}
                   </span>
                 </button>
@@ -536,7 +550,7 @@ defmodule PrismWeb.CommandPaletteLiveComponent do
             <% end %>
           </ul>
 
-          <div class="flex items-center justify-between border-t border-gray-800 px-4 py-2 text-[11px] text-gray-500">
+          <div class="flex items-center justify-between border-t border-border-default px-4 py-2 text-label text-text-muted">
             <span>Enter opens the first</span>
             <span>
               <span class="[html[data-mac]_&]:hidden">Ctrl+Shift+K</span><span class="hidden [html[data-mac]_&]:inline">⌘⇧K</span>

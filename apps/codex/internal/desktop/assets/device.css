@@ -11,7 +11,7 @@ form{margin:16px 0}form button{margin-right:8px}
 details{margin:16px 0}h1+.choices{margin-top:24px}.choices{display:flex;flex-direction:column;gap:10px}.choices form{margin:0}.choices button,.choices .button{width:100%;margin:0}
 .notice{padding:10px 14px;border-radius:8px;background:var(--color-surface-raised);border:1px solid var(--color-border-default)}
 .way{margin:16px 0 24px}.way p{margin:0 0 10px;font-size:15px}.way form{margin:0}.way input{margin-bottom:10px}.way button,.way .button{width:100%;margin:0}
-.spinner{width:32px;height:32px;margin:20px 0 0;box-sizing:border-box;border-radius:50%;border:3px solid var(--color-gray-700);border-top-color:var(--color-blue-500);animation:turn .9s linear infinite}
+.spinner{width:32px;height:32px;margin:20px 0 0;box-sizing:border-box;border-radius:50%;border:3px solid var(--color-border-default);border-top-color:var(--color-accent-primary);animation:turn .9s linear infinite}
 @keyframes turn{to{transform:rotate(360deg)}}@media (prefers-reduced-motion:reduce){.spinner{animation-duration:3s}}
 a.link{color:var(--color-text-secondary);font-size:13px}
 .warn{color:var(--color-status-warning)}

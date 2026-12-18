@@ -418,11 +418,6 @@ defmodule PrismWeb.TopbarLiveTest do
   test "the dev desktop keeps its Settings button at every width", %{conn: conn} do
     user = test_user()
     conn = log_in_user(conn, user)
-    {:ok, row} = Sanctum.Tenancy.Users.get(Arca.Test.SuiteBoot.instance(), user.user_id)
-
-    {:ok, _} =
-      Sanctum.Tenancy.Users.put_prefs(Arca.Test.SuiteBoot.instance(), row, %{"mode" => "dev"})
-
     {view, _html} = mount_athanor(conn, "")
     bar = topbar(view)
     assert has_element?(bar, "#live-indicators")
@@ -475,11 +470,6 @@ defmodule PrismWeb.TopbarLiveTest do
   test "a tincture's request in flight is badged as a tincture's", %{conn: conn} do
     user = test_user()
     conn = log_in_user(conn, user)
-    {:ok, row} = Sanctum.Tenancy.Users.get(Arca.Test.SuiteBoot.instance(), user.user_id)
-
-    {:ok, _} =
-      Sanctum.Tenancy.Users.put_prefs(Arca.Test.SuiteBoot.instance(), row, %{"mode" => "dev"})
-
     {view, _html} = mount_athanor(conn, "")
     bar = topbar(view)
     wait_until(fn -> Enum.empty?(pending(bar)) end, 2_000, "the mount's refresh to drain")
@@ -534,11 +524,6 @@ defmodule PrismWeb.TopbarLiveTest do
        %{conn: conn} do
     user = test_user()
     conn = log_in_user(conn, user)
-    {:ok, row} = Sanctum.Tenancy.Users.get(Arca.Test.SuiteBoot.instance(), user.user_id)
-
-    {:ok, _} =
-      Sanctum.Tenancy.Users.put_prefs(Arca.Test.SuiteBoot.instance(), row, %{"mode" => "dev"})
-
     {view, _html} = mount_athanor(conn, "")
     bar = topbar(view)
     wait_until(fn -> Enum.empty?(pending(bar)) end, 2_000, "the mount's refresh to drain")
@@ -596,11 +581,6 @@ defmodule PrismWeb.TopbarLiveTest do
        %{conn: conn} do
     user = test_user()
     conn = log_in_user(conn, user)
-    {:ok, row} = Sanctum.Tenancy.Users.get(Arca.Test.SuiteBoot.instance(), user.user_id)
-
-    {:ok, _} =
-      Sanctum.Tenancy.Users.put_prefs(Arca.Test.SuiteBoot.instance(), row, %{"mode" => "dev"})
-
     {view, _html} = mount_athanor(conn, "")
     bar = topbar(view)
     wait_until(fn -> Enum.empty?(pending(bar)) end, 2_000, "the mount's refresh to drain")
@@ -683,13 +663,6 @@ defmodule PrismWeb.TopbarLiveTest do
     test "a #{who}'s fire shows its request in flight", %{conn: conn} do
       user = test_user()
       conn = log_in_user(conn, user)
-
-      # The live indicators are dev's; a person lands in lite unless they
-      # chose dev.
-      {:ok, row} = Sanctum.Tenancy.Users.get(Arca.Test.SuiteBoot.instance(), user.user_id)
-
-      {:ok, _} =
-        Sanctum.Tenancy.Users.put_prefs(Arca.Test.SuiteBoot.instance(), row, %{"mode" => "dev"})
 
       {view, _html} = mount_athanor(conn, "")
       bar = topbar(view)

@@ -977,7 +977,7 @@ defmodule PrismWeb.SharedThreadLive do
             required
             maxlength="200"
             aria-label="Title"
-            class="flex-1 rounded border border-gray-700 bg-gray-950 px-2 py-1 text-xs text-white"
+            class="flex-1 rounded border border-gray-700 bg-gray-950 px-2 py-1 text-xs text-text-primary"
           />
           <button type="submit" class="rounded bg-blue-600 px-2 py-1 text-xs text-white">
             Save
@@ -1001,7 +1001,7 @@ defmodule PrismWeb.SharedThreadLive do
             maxlength="39"
             placeholder="Their @name"
             aria-label="Their @name"
-            class="min-w-0 flex-[1_1_10rem] rounded border border-gray-700 bg-gray-950 px-2 py-1 text-xs text-white"
+            class="min-w-0 flex-[1_1_10rem] rounded border border-gray-700 bg-gray-950 px-2 py-1 text-xs text-text-primary"
           />
           <button type="submit" class="rounded bg-blue-600 px-2 py-1 text-xs text-white">
             Create link
@@ -1055,7 +1055,7 @@ defmodule PrismWeb.SharedThreadLive do
             name="person"
             placeholder="Add someone by @name"
             aria-label="Add someone by @name"
-            class="flex-1 rounded border border-gray-700 bg-gray-950 px-2 py-1 text-xs text-white placeholder-gray-500"
+            class="flex-1 rounded border border-gray-700 bg-gray-950 px-2 py-1 text-xs text-text-primary placeholder-gray-500"
           />
           <button
             type="submit"
@@ -1195,7 +1195,7 @@ defmodule PrismWeb.SharedThreadLive do
             placeholder="Message"
             aria-label={"Write to " <> title(@thread)}
             aria-describedby={@thread.kind == "pair" && "shared-pair-note"}
-            class="max-h-40 flex-1 resize-none overflow-y-auto rounded-md border border-gray-700 bg-gray-950 px-3 py-1.5 text-sm text-white placeholder-gray-500 focus:border-blue-500 focus:outline-none"
+            class="max-h-40 flex-1 resize-none overflow-y-auto rounded-md border border-gray-700 bg-gray-950 px-3 py-1.5 text-sm text-text-primary placeholder-gray-500 focus:border-blue-500 focus:outline-none"
           >{@input}</textarea>
           <button
             type="submit"

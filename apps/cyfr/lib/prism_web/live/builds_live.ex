@@ -279,7 +279,7 @@ defmodule PrismWeb.BuildsLive do
               <label class="block text-xs text-gray-500 uppercase mb-1">Entry Reference</label>
               <select
                 name="reference"
-                class="w-full rounded-lg bg-gray-800 border border-gray-700 px-4 py-2 text-sm text-white focus:border-blue-500 focus:ring-1 focus:ring-blue-500"
+                class="w-full rounded-lg bg-gray-800 border border-gray-700 px-4 py-2 text-sm text-text-primary focus:border-blue-500 focus:ring-1 focus:ring-blue-500"
               >
                 <option value="" selected={@reference == ""}>Select an entry...</option>
                 <option :for={ref <- @entries} value={ref} selected={@reference == ref}>
@@ -362,7 +362,7 @@ defmodule PrismWeb.BuildsLive do
             :for={tc <- @toolchains}
             class="rounded-lg bg-gray-800 border border-gray-700 p-3"
           >
-            <p class="text-sm font-medium text-white">{tc.name}</p>
+            <p class="text-sm font-medium text-text-primary">{tc.name}</p>
             <p :if={tc.description} class="text-xs text-gray-400 mt-1">
               {tc.description}
             </p>

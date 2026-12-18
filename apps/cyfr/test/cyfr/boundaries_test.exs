@@ -2956,11 +2956,11 @@ defmodule Cyfr.BoundariesTest.CompilerPlants do
       "emissary/boundary_plant.ex",
       """
       defmodule Emissary.BoundaryPlant do
-        def plant(mode), do: Prism.Mode.mode(mode)
+        def plant(prefs), do: Prism.Appearance.choice(prefs)
       end
       """,
       [
-        "forbidden reference to Prism.Mode",
+        "forbidden reference to Prism.Appearance",
         "references from Emissary to Prism are not allowed"
       ]
     )

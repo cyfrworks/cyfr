@@ -3,13 +3,12 @@
 
 defmodule PrismWeb.SettingsLive do
   @moduledoc """
-  Settings: the window that holds every one of Prism's pages as an icon,
-  over the canvas. On top a row that opens the search (the command palette,
-  which finds threads and tinctures as well as pages), then the icons in
-  their groups (`PrismWeb.Nav.sections/2`): the
-  administrators' group for an administrator alone, the Developer one in
-  `dev`. An icon opens its page in the same window, whose breadcrumb leads
-  back here (`PrismWeb.Layouts`).
+  Settings' own address. Settings' window (`PrismWeb.Layouts`) holds the
+  list of every page at its left and the open page at its right; this
+  address names no page, so it draws nothing of its own. On a screen too
+  narrow for both, a phone, the window shows the list here, and a press of
+  one opens that page. Where both fit, the window's hook opens the first
+  page of the list in place of an empty one.
 
   It reads and changes nothing itself. Settings' own pages are the views
   under `PrismWeb.SettingsLive`.
@@ -20,8 +19,7 @@ defmodule PrismWeb.SettingsLive do
   @behaviour PrismWeb.SystemLayer.Hook
   on_mount PrismWeb.SystemLayer.Hook
 
-  alias Phoenix.LiveView.JS
-  alias PrismWeb.{Nav, SystemLayer}
+  alias PrismWeb.SystemLayer
 
   @impl true
   def mount(_params, _session, socket) do
@@ -34,43 +32,7 @@ defmodule PrismWeb.SettingsLive do
   @impl true
   def render(assigns) do
     ~H"""
-    <div id="settings" class="space-y-6">
-      <button
-        type="button"
-        id="settings-search"
-        phx-click={JS.push("toggle", target: "#command-palette")}
-        class="flex w-full items-center gap-3 rounded-lg border border-gray-800 bg-gray-900 px-3 py-2 text-sm text-gray-400 hover:border-gray-700 hover:text-gray-200"
-      >
-        <.icon name="search" class="h-4 w-4" /> Search
-        <%!-- The client marks a Mac on the page's root (platform.js). --%>
-        <span class="ml-auto text-xs text-gray-500">
-          <span class="[html[data-mac]_&]:hidden">Ctrl+Shift+K</span>
-          <span class="hidden [html[data-mac]_&]:inline">⌘⇧K</span>
-        </span>
-      </button>
-
-      <section
-        :for={{title, items} <- Nav.sections(assigns[:ui_mode], @context.platform_admin)}
-        aria-label={title}
-        class="space-y-2"
-      >
-        <h2 class="px-1 text-xs font-medium text-gray-400">{title}</h2>
-        <ul class="grid grid-cols-[repeat(auto-fill,minmax(6rem,1fr))] gap-1">
-          <li :for={item <- items}>
-            <.link
-              id={Nav.dom_id("settings-icon", item.key)}
-              navigate={Nav.href(item, @athanor_route)}
-              class="group flex flex-col items-center gap-2 rounded-xl p-3 text-center hover:bg-gray-900"
-            >
-              <span class="flex h-12 w-12 items-center justify-center rounded-xl bg-gray-800 text-gray-200 group-hover:bg-gray-700">
-                <.icon name={item.icon} class="h-6 w-6" />
-              </span>
-              <span class="text-xs text-gray-200">{item.label}</span>
-            </.link>
-          </li>
-        </ul>
-      </section>
-
+    <div id="settings">
       <.live_component module={SystemLayer} id={SystemLayer.layer_id()} context={@context} />
     </div>
     """

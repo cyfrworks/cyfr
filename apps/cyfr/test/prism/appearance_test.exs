@@ -4,7 +4,8 @@
 defmodule Prism.AppearanceTest do
   @moduledoc """
   How the screen looks to a desktop: the appearance its handshake carries,
-  held to the wire whatever the browser reported, the console's own accent,
+  held to the wire whatever the browser reported, light or dark by the
+  person's choice or their system's, the console's own accent in each,
   the person by their display name alone, and a desktop's chrome tokens as
   the canvas hook applies them.
   """
@@ -20,17 +21,43 @@ defmodule Prism.AppearanceTest do
 
   @app_css Path.expand("../../assets/css/app.css", __DIR__)
 
-  test "the accent is the console's own, as app.css spells it" do
-    [_, accent] = Regex.run(~r/--color-accent-primary:\s*(#[0-9a-f]{6});/, File.read!(@app_css))
-    assert %{"accent" => ^accent, "mode" => "dark"} = Appearance.block(%{})
+  test "the accent is the console's own in each mode, as app.css spells the pair" do
+    [_, light, dark] =
+      Regex.run(
+        ~r/--color-accent-primary:\s*light-dark\((#[0-9a-f]{6}),\s*(#[0-9a-f]{6})\);/,
+        File.read!(@app_css)
+      )
+
+    assert %{"accent" => ^light, "mode" => "light"} = Appearance.block(%{}, "light")
+    assert %{"accent" => ^dark, "mode" => "dark"} = Appearance.block(%{}, "dark")
+  end
+
+  test "the mode is the person's choice, else what their browser says the system shows, else dark" do
+    assert Appearance.choice(%{"appearance" => "light"}) == "light"
+    assert Appearance.choice(%{"appearance" => "dark"}) == "dark"
+    # Left to the system, or holding what is no choice: none.
+    assert Appearance.choice(%{}) == nil
+    assert Appearance.choice(%{"appearance" => "system"}) == nil
+    assert Appearance.choice(%{"appearance" => "sepia"}) == nil
+
+    assert Appearance.mode("light", "dark") == "light"
+    assert Appearance.mode("dark", "light") == "dark"
+    assert Appearance.mode(nil, "light") == "light"
+    assert Appearance.mode(nil, "dark") == "dark"
+    assert Appearance.mode(nil, nil) == "dark"
+    assert Appearance.mode(nil, "sepia") == "dark"
+    assert Appearance.choices() == ~w(system light dark)
   end
 
   test "what the browser reports is taken where the wire takes it, and its default otherwise" do
-    assert Appearance.block(%{
-             "locale" => "pt-PT",
-             "time_zone" => "Europe/Lisbon",
-             "safe_areas" => %{"top" => 47, "right" => 0, "bottom" => 33.6, "left" => 9000}
-           }) == %{
+    assert Appearance.block(
+             %{
+               "locale" => "pt-PT",
+               "time_zone" => "Europe/Lisbon",
+               "safe_areas" => %{"top" => 47, "right" => 0, "bottom" => 33.6, "left" => 9000}
+             },
+             "dark"
+           ) == %{
              "mode" => "dark",
              "accent" => "#6366f1",
              "locale" => "pt-PT",
@@ -47,20 +74,22 @@ defmodule Prism.AppearanceTest do
                "locale" => "en",
                "time_zone" => "UTC",
                "safe_areas" => %{"top" => 0, "right" => 0, "bottom" => 0, "left" => 0}
-             } = Appearance.block(report)
+             } = Appearance.block(report, "dark")
     end
 
     # Whatever was reported, the block is one the wire's handshake takes.
-    block = Appearance.block(%{"locale" => String.duplicate("a", 300)})
+    for mode <- ~w(light dark) do
+      block = Appearance.block(%{"locale" => String.duplicate("a", 300)}, mode)
 
-    assert Prima.TinctureWire.canvas_handshake("frm_8f3c2a1b9d", "c", "live", [], %{
-             "prefs" => %{"document" => %{}, "revision" => 0},
-             "appearance" => block,
-             "person" => %{"name" => nil}
-           })
+      assert Prima.TinctureWire.canvas_handshake("frm_8f3c2a1b9d", "c", "live", [], %{
+               "prefs" => %{"document" => %{}, "revision" => 0},
+               "appearance" => block,
+               "person" => %{"name" => nil}
+             })
+    end
   end
 
-  test "a desktop's tokens are applied for Prism's mode, each where the declaration holds it" do
+  test "a desktop's tokens are applied for the screen's mode, each where the declaration holds it" do
     url = &("/_s/ast.v1.x/local/styled/1.0.0/" <> &1)
 
     light = %{
@@ -88,7 +117,9 @@ defmodule Prism.AppearanceTest do
       "texture-shelf" => "felt.svg"
     }
 
-    assert Appearance.chrome(tokens, url) == %{
+    assert %{"colours" => ^light} = Appearance.chrome(tokens, url, "light")
+
+    assert Appearance.chrome(tokens, url, "dark") == %{
              "colours" => dark,
              "lengths" => %{"radius" => 4, "title-height" => 40},
              "keywords" => %{"controls" => "left"},
@@ -96,18 +127,31 @@ defmodule Prism.AppearanceTest do
              "textures" => %{"shelf" => url.("felt.svg")}
            }
 
-    # Only a light set: the desktop's one look. The system font names none.
-    assert %{"colours" => ^light} =
-             Appearance.chrome(%{"light" => light, "font" => "system", "fonts" => []}, url)
+    # Only one set: the desktop's one look in either mode, so one made dark
+    # stays dark on a light screen. The system font names none.
+    for mode <- ~w(light dark) do
+      assert %{"colours" => ^light} =
+               Appearance.chrome(
+                 %{"light" => light, "font" => "system", "fonts" => []},
+                 url,
+                 mode
+               )
+
+      assert %{"colours" => ^dark} = Appearance.chrome(%{"dark" => dark}, url, mode)
+    end
 
     refute Map.has_key?(
-             Appearance.chrome(%{"light" => light, "font" => "system", "fonts" => []}, url),
+             Appearance.chrome(
+               %{"light" => light, "font" => "system", "fonts" => []},
+               url,
+               "dark"
+             ),
              "font"
            )
 
     # Tokens that declare nothing apply nothing.
-    assert Appearance.chrome(%{"fonts" => []}, url) == nil
-    assert Appearance.chrome(nil, url) == nil
+    assert Appearance.chrome(%{"fonts" => []}, url, "dark") == nil
+    assert Appearance.chrome(nil, url, "dark") == nil
   end
 
   test "a person with no display name, or none the wire takes, is told as none" do

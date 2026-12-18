@@ -5,7 +5,9 @@ defmodule PrismWeb.Vocabulary do
   @moduledoc """
   The vocabulary rule every page test holds its page's text to:
   `refute_vocabulary/1` refutes, in a page's visible text, every word the
-  rule keeps from a person.
+  rule keeps from a person. The rule reads what a page says, not the list
+  of Settings' pages beside it (`#settings-list`), which names each page
+  by its name, the Developer group's Registry among them.
   """
 
   import ExUnit.Assertions
@@ -26,6 +28,10 @@ defmodule PrismWeb.Vocabulary do
 
   defp visible(nodes) when is_list(nodes), do: Enum.map_join(nodes, " ", &visible/1)
   defp visible({tag, _attrs, _children}) when tag in ~w(script style template), do: ""
+
+  defp visible({"nav", attrs, children}),
+    do: if({"id", "settings-list"} in attrs, do: "", else: visible(children))
+
   defp visible({_tag, _attrs, children}), do: visible(children)
   defp visible(text) when is_binary(text), do: text
   defp visible(_comment), do: ""

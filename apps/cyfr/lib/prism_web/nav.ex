@@ -3,36 +3,43 @@
 
 defmodule PrismWeb.Nav do
   @moduledoc """
-  Prism's pages of an athanor, once: what Settings' window of icons
-  (`PrismWeb.SettingsLive`), its breadcrumb (`PrismWeb.Layouts`), the
-  command palette and a canvas's `settings` offer, in which UI mode and to
-  whom. Each opens in that window over the person's desktop; the desktop
-  itself (`desktop_path/0`, the athanor's own address) is no page of the
-  list and is shown in every UI mode (`shown?/3`).
+  Prism's pages of an athanor, once: what Settings' sidebar
+  (`PrismWeb.Layouts`), the list a phone shows first
+  (`PrismWeb.SettingsLive`), the search and a canvas's `settings` offer,
+  and to whom. Each opens in Settings' window over the person's desktop;
+  the desktop itself (`desktop_path/0`, the athanor's own address) is no
+  page of the list (`shown?/2`).
 
-  `lite` is the pages for everyday work; `dev` adds the Developer ones. The
-  section `:administrators` is this CYFR's, offered to its administrators
-  alone, and each of its pages refuses anyone else at its address too. An
-  item of no section has no icon: Settings itself. Keys are the pages' `active_nav` values; the DOM id a surface
-  renders is `<prefix>-<key>` with underscores as hyphens. Every page lives
-  under `/a/<athanor>`, and `href/2` is the one place a path becomes a
-  link. `page?/1` is where a link the assistant proposes is checked against
-  what the router serves. An item's `words`, where it has them, are what
-  else a search finds it by: what the page does, beside its name.
+  Everybody is offered every page but the section `:administrators`, which
+  is this CYFR's, offered to its administrators alone, and each of its
+  pages refuses anyone else at its address too. An item of no section is
+  in no group: Settings itself. Keys are the pages' `active_nav` values;
+  the DOM id a surface renders is `<prefix>-<key>` with underscores as
+  hyphens. Every page lives under `/a/<athanor>`, and `href/2` is the one
+  place a path becomes a link. `page?/1` is where a link the assistant
+  proposes is checked against what the router serves.
+
+  The search finds a page by its name and its `words`, what a person
+  would type for what the page does, and a setting on a page by its own
+  name and words (`settings`), opened at its place on the page.
   """
 
   @type item :: %{
           optional(:words) => [String.t()],
+          optional(:settings) => [setting()],
           key: String.t(),
           label: String.t(),
           path: String.t(),
           icon: String.t(),
-          section: atom() | nil,
-          modes: [String.t()]
+          section: atom() | nil
         }
 
-  @both ~w(lite dev)
-  @dev ~w(dev)
+  @typedoc """
+  A setting a page holds: its name, where on the page it stands (a
+  fragment or a query, after the page's path) and what else it is found
+  by.
+  """
+  @type setting :: %{label: String.t(), at: String.t(), words: [String.t()]}
 
   # The desktop, the athanor's own address under `/a/<athanor>`.
   @desktop_path "/"
@@ -45,15 +52,19 @@ defmodule PrismWeb.Nav do
       path: "/aqua",
       icon: "chat",
       section: :you,
-      modes: @both
+      words: ~w(assistant model provider brain crew),
+      settings: [
+        %{label: "Canvases", at: "?canvases=1", words: ~w(canvas desktop home)},
+        %{label: "Keys for Aqua", at: "#aqua-keys", words: ~w(key api provider)},
+        %{label: "Programs for Aqua", at: "#aqua-programs", words: ~w(program harness install)}
+      ]
     },
     %{
       key: "settings",
       label: "Settings",
       path: "/settings",
       icon: "cog",
-      section: nil,
-      modes: @both
+      section: nil
     },
     %{
       key: "account",
@@ -61,7 +72,7 @@ defmodule PrismWeb.Nav do
       path: "/settings/account",
       icon: "user",
       section: :you,
-      modes: @both
+      words: ["name", "@name", "sign out", "email", "profile"]
     },
     %{
       key: "devices",
@@ -69,7 +80,7 @@ defmodule PrismWeb.Nav do
       path: "/settings/devices",
       icon: "device",
       section: :you,
-      modes: @both
+      words: ["passkey", "sign out", "phone", "browser", "computer", "pin"]
     },
     %{
       key: "preferences",
@@ -77,7 +88,11 @@ defmodule PrismWeb.Nav do
       path: "/settings/preferences",
       icon: "palette",
       section: :you,
-      modes: @both
+      words: ~w(look display),
+      settings: [
+        %{label: "Appearance", at: "#appearance", words: ~w(theme light dark colour color mode)},
+        %{label: "Dock", at: "#dock", words: ~w(auto-hide hide show)}
+      ]
     },
     %{
       key: "files",
@@ -85,7 +100,7 @@ defmodule PrismWeb.Nav do
       path: "/files",
       icon: "folder",
       section: :you,
-      modes: @both
+      words: ~w(folder upload document storage)
     },
     %{
       key: "schedules",
@@ -93,7 +108,7 @@ defmodule PrismWeb.Nav do
       path: "/schedules",
       icon: "clock",
       section: :you,
-      modes: @both
+      words: ~w(timer cron repeat daily recurring)
     },
     %{
       key: "vault",
@@ -101,7 +116,7 @@ defmodule PrismWeb.Nav do
       path: "/vault",
       icon: "key",
       section: :connections,
-      modes: @both
+      words: ~w(key keys secret password token credential)
     },
     %{
       key: "api_keys",
@@ -109,7 +124,7 @@ defmodule PrismWeb.Nav do
       path: "/api-keys",
       icon: "lock",
       section: :connections,
-      modes: @both
+      words: ~w(key keys token access)
     },
     %{
       key: "webhooks",
@@ -117,7 +132,7 @@ defmodule PrismWeb.Nav do
       path: "/webhooks",
       icon: "link",
       section: :connections,
-      modes: @both
+      words: ~w(hook address url callback)
     },
     %{
       key: "programs",
@@ -125,7 +140,7 @@ defmodule PrismWeb.Nav do
       path: "/programs",
       icon: "terminal",
       section: :connections,
-      modes: @both
+      words: ~w(install harness terminal command)
     },
     %{
       key: "mcp_servers",
@@ -133,7 +148,7 @@ defmodule PrismWeb.Nav do
       path: "/mcp-servers",
       icon: "globe",
       section: :connections,
-      modes: @both
+      words: ~w(tool tools connector server)
     },
     %{
       key: "people",
@@ -141,8 +156,12 @@ defmodule PrismWeb.Nav do
       path: "/settings/people",
       icon: "users",
       section: :administrators,
-      modes: @both,
-      words: ~w(block)
+      words: ~w(block invite administrator member join),
+      settings: [
+        %{label: "Invite someone", at: "#invite-cyfr", words: ~w(invitation link add)},
+        %{label: "Who may join", at: "#door-switch", words: ~w(open closed anyone)},
+        %{label: "Blocked", at: "#blocked", words: ~w(block ban)}
+      ]
     },
     %{
       key: "platform",
@@ -150,7 +169,7 @@ defmodule PrismWeb.Nav do
       path: "/settings/platform",
       icon: "sliders",
       section: :administrators,
-      modes: @both
+      words: ~w(limit limits quota)
     },
     %{
       key: "memory",
@@ -158,7 +177,7 @@ defmodule PrismWeb.Nav do
       path: "/settings/memory",
       icon: "chip",
       section: :administrators,
-      modes: @both
+      words: ~w(ram usage)
     },
     %{
       key: "setup",
@@ -166,63 +185,56 @@ defmodule PrismWeb.Nav do
       path: "/settings/setup",
       icon: "clipboard",
       section: :administrators,
-      modes: @both
+      words: ~w(address domain invitation email)
     },
     %{
       key: "activities",
       label: "Activities",
       path: "/activities",
       icon: "play",
-      section: :developer,
-      modes: @dev
+      section: :developer
     },
     %{
       key: "executions",
       label: "Executions",
       path: "/executions",
       icon: "cube",
-      section: :developer,
-      modes: @dev
+      section: :developer
     },
     %{
       key: "enforcements",
       label: "Enforcements",
       path: "/enforcements",
       icon: "shield",
-      section: :developer,
-      modes: @dev
+      section: :developer
     },
     %{
       key: "compendium",
       label: "Compendium",
       path: "/compendium",
       icon: "grid",
-      section: :developer,
-      modes: @dev
+      section: :developer
     },
     %{
       key: "builds",
       label: "Builds",
       path: "/builds",
       icon: "wrench",
-      section: :developer,
-      modes: @dev
+      section: :developer
     },
     %{
       key: "registry",
       label: "Registry",
       path: "/registry",
       icon: "box",
-      section: :developer,
-      modes: @dev
+      section: :developer
     },
     %{
       key: "reports",
       label: "Reports",
       path: "/reports",
       icon: "flag",
-      section: :developer,
-      modes: @dev
+      section: :developer
     },
     %{
       key: "system",
@@ -230,7 +242,7 @@ defmodule PrismWeb.Nav do
       path: "/settings/system",
       icon: "cog",
       section: :about,
-      modes: @both
+      words: ~w(version update about health)
     },
     %{
       key: "tips",
@@ -238,7 +250,7 @@ defmodule PrismWeb.Nav do
       path: "/tips",
       icon: "bulb",
       section: :about,
-      modes: @both
+      words: ~w(help guide how)
     },
     %{
       key: "legal",
@@ -246,7 +258,7 @@ defmodule PrismWeb.Nav do
       path: "/legal",
       icon: "document",
       section: :about,
-      modes: @both
+      words: ~w(terms privacy license licence)
     }
   ]
 
@@ -258,21 +270,18 @@ defmodule PrismWeb.Nav do
     about: "About"
   ]
 
-  @doc "The pages `mode` offers, with the administrators' own for an administrator."
-  @spec items(String.t(), boolean()) :: [item()]
-  def items(mode, administrator? \\ false) do
-    mode = Prism.Mode.mode(mode)
-
+  @doc "Every page, with the administrators' own for an administrator."
+  @spec items(boolean()) :: [item()]
+  def items(administrator? \\ false) do
     for item <- @items,
-        mode in item.modes,
         administrator? or item.section != :administrators,
         do: item
   end
 
-  @doc "Settings' groups of icons, `[{title, [item]}]`, the empty ones dropped."
-  @spec sections(String.t(), boolean()) :: [{String.t(), [item()]}]
-  def sections(mode, administrator?) do
-    items = items(mode, administrator?)
+  @doc "Settings' groups of pages, `[{title, [item]}]`, the empty ones dropped."
+  @spec sections(boolean()) :: [{String.t(), [item()]}]
+  def sections(administrator?) do
+    items = items(administrator?)
 
     for {section, title} <- @sections,
         group = Enum.filter(items, &(&1.section == section)),
@@ -280,7 +289,11 @@ defmodule PrismWeb.Nav do
         do: {title, group}
   end
 
-  @doc "The page whose `active_nav` is `key`, whatever the mode, or nil."
+  @doc "The first page of the list, the one Settings opens on where it shows a page beside the list."
+  @spec first() :: item()
+  def first, do: hd(for item <- @items, item.section, do: item)
+
+  @doc "The page whose `active_nav` is `key`, or nil."
   @spec item(String.t() | nil) :: item() | nil
   def item(key), do: Enum.find(@items, &(&1.key == key))
 
@@ -297,15 +310,15 @@ defmodule PrismWeb.Nav do
   def href(path, athanor_route) when is_binary(path), do: PrismWeb.Focus.path(athanor_route, path)
 
   @doc """
-  Whether `mode` shows the page at `path` (a query or a fragment allowed) to the
-  person: one of its items, an administrators' one for an administrator
-  alone, or a record under one, or the desktop, shown in every UI mode.
+  Whether the page at `path` (a query or a fragment allowed) is shown to
+  the person: one of the items, an administrators' one for an
+  administrator alone, or a record under one, or the desktop.
   """
-  @spec shown?(String.t(), String.t(), boolean()) :: boolean()
-  def shown?(path, mode, administrator? \\ false) when is_binary(path) do
+  @spec shown?(String.t(), boolean()) :: boolean()
+  def shown?(path, administrator? \\ false) when is_binary(path) do
     base = path |> String.split(["?", "#"], parts: 2) |> hd()
 
-    base == @desktop_path or page_of(base) in items(mode, administrator?)
+    base == @desktop_path or page_of(base) in items(administrator?)
   end
 
   # The item a path is, or is a record under: the longest of those that

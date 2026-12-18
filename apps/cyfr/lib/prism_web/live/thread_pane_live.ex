@@ -253,7 +253,6 @@ defmodule PrismWeb.ThreadPaneLive do
       socket
       |> assign(:athanor, athanor)
       |> assign(:athanor_route, PrismWeb.Focus.route_of(ctx))
-      |> assign(:ui_mode, Prism.Mode.mode(session["ui_mode"], ctx))
       |> assign(:thread, nil)
       |> assign(:members, member_labels(ctx))
       |> assign(:roster, roster)
@@ -1840,7 +1839,6 @@ defmodule PrismWeb.ThreadPaneLive do
   defp push_intents(socket, []), do: socket
 
   defp push_intents(socket, intents) do
-    mode = socket.assigns[:ui_mode]
     route = socket.assigns.athanor_route
 
     {shows, intents} = Enum.split_with(intents, &(&1.kind == "thread_show"))
@@ -1848,7 +1846,7 @@ defmodule PrismWeb.ThreadPaneLive do
 
     {navigates, rest} =
       intents
-      |> Enum.filter(&mode_permits?(&1, mode, socket.assigns.context.platform_admin))
+      |> Enum.filter(&shown?(&1, socket.assigns.context.platform_admin))
       |> Enum.map(fn
         %{kind: "navigate", to: to} = intent -> %{intent | to: PrismWeb.Nav.href(to, route)}
         intent -> intent
@@ -1885,13 +1883,13 @@ defmodule PrismWeb.ThreadPaneLive do
 
   defp served?(_intent), do: true
 
-  # A navigate to a page the current mode does not show is dropped —
-  # `PrismWeb.Nav` is the one owner of what a mode surfaces, and an
-  # the assistant's intent gets no wider view than the person's own chrome.
-  defp mode_permits?(%{kind: "navigate", to: to}, mode, administrator?),
-    do: PrismWeb.Nav.shown?(to, mode, administrator?)
+  # A navigate to a page the person is not shown is dropped: `PrismWeb.Nav`
+  # is the one owner of who is offered a page, and the assistant's intent
+  # gets no wider view than the person's own Settings.
+  defp shown?(%{kind: "navigate", to: to}, administrator?),
+    do: PrismWeb.Nav.shown?(to, administrator?)
 
-  defp mode_permits?(_intent, _mode, _administrator?), do: true
+  defp shown?(_intent, _administrator?), do: true
 
   # ============================================================================
   # Render

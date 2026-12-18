@@ -14,7 +14,6 @@ defmodule Prism do
     their layout.
   - `Prism.CanvasValidation` — a candidate canvas version trialled on the
     glass before it opens live.
-  - `Prism.Mode` — a person's UI mode.
   - `Prism.Fallback` — the shipped canvas shown in the place of one that
     did not start or stopped, and the ways back the system layer offers.
   - `Prism.Appearance` — how the screen looks to a desktop, and the chrome
@@ -31,7 +30,6 @@ defmodule Prism do
       CanvasValidation,
       Fallback,
       Frames,
-      Mode,
       TinctureRegistry
     ],
     check: [aliases: true]

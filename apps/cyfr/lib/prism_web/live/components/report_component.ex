@@ -202,7 +202,7 @@ defmodule PrismWeb.ReportComponent do
       >
         <div :if={@open} class="space-y-4">
           <div>
-            <h3 class="text-base font-semibold text-white">
+            <h3 class="text-base font-semibold text-text-primary">
               {if elem(@target, 0) == :namespace,
                 do: "Report this namespace",
                 else: "Report this entry"}
@@ -230,7 +230,7 @@ defmodule PrismWeb.ReportComponent do
               <select
                 name="category"
                 required
-                class="w-full mt-1 rounded-lg bg-gray-800 border border-gray-700 px-3 py-2 text-sm text-white focus:border-red-600 focus:ring-1 focus:ring-red-600"
+                class="w-full mt-1 rounded-lg bg-gray-800 border border-gray-700 px-3 py-2 text-sm text-text-primary focus:border-red-600 focus:ring-1 focus:ring-red-600"
               >
                 <option value="">Select…</option>
                 <option
@@ -251,7 +251,7 @@ defmodule PrismWeb.ReportComponent do
                 rows="4"
                 maxlength={@details_max}
                 placeholder="What's wrong? Include URLs, commit hashes, screenshots…"
-                class="w-full mt-1 rounded-lg bg-gray-800 border border-gray-700 px-3 py-2 text-sm text-white focus:border-red-600 focus:ring-1 focus:ring-red-600"
+                class="w-full mt-1 rounded-lg bg-gray-800 border border-gray-700 px-3 py-2 text-sm text-text-primary focus:border-red-600 focus:ring-1 focus:ring-red-600"
                 autofocus
               >{@details}</textarea>
             </div>

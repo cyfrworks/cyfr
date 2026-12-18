@@ -88,3 +88,51 @@ test("under Settings the desktop and Aqua hear no key, and a focus that lands th
   focus(inside("#canvas-dock"))
   assert.equal(heard.focused, 1)
 })
+
+// Settings' own address shows the list; where the window is wide enough to
+// draw a page beside it, the first page of the list is opened in place of an
+// empty one. `at` is the window's `data-at`, `wide` whether the page's side
+// is drawn.
+function listed({at = "list", wide = true} = {}) {
+  const clicks = []
+  const link = {href: "/a/home/aqua", click: () => clicks.push(link.href)}
+  const el = {
+    id: "settings-overlay",
+    querySelector: (selector) => {
+      if (selector === "#settings-list") return {dataset: {first: "settings-icon-aqua"}}
+      if (selector === ".settings-page") return {wide}
+      if (selector === '[data-at="list"]') return at === "list" ? {} : null
+      return {click() {}, focus() {}}
+    }
+  }
+  const doc = new EventTarget()
+  doc.getElementById = (id) => (id === "settings-icon-aqua" ? link : id === "settings-overlay" ? el : null)
+  doc.querySelector = () => null
+  globalThis.window = new EventTarget()
+  globalThis.document = doc
+  globalThis.getComputedStyle = (page) => ({display: page.wide ? "flex" : "none"})
+  const hook = Object.assign(Object.create(SettingsWindow), {el})
+  hook.mounted()
+  return {hook, clicks}
+}
+
+test("at Settings' own address a wide window opens the first page of the list, once", () => {
+  const {hook, clicks} = listed()
+  assert.deepEqual(clicks, ["/a/home/aqua"])
+  hook.updated()
+  assert.deepEqual(clicks, ["/a/home/aqua"], "the same page is not opened again while the move is on its way")
+  hook.destroyed()
+  delete globalThis.getComputedStyle
+})
+
+test("a phone keeps the list, and a page that is open stays", () => {
+  const phone = listed({wide: false})
+  phone.hook.updated()
+  assert.deepEqual(phone.clicks, [])
+  phone.hook.destroyed()
+
+  const page = listed({at: "page"})
+  assert.deepEqual(page.clicks, [])
+  page.hook.destroyed()
+  delete globalThis.getComputedStyle
+})

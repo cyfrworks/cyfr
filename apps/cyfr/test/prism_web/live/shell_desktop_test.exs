@@ -349,7 +349,7 @@ defmodule PrismWeb.ShellDesktopTest do
                "revision" => 1
              }
 
-      assert block["appearance"] == Prism.Appearance.block(%{})
+      assert block["appearance"] == Prism.Appearance.block(%{}, "dark")
       assert Map.keys(block["person"]) == ["name"]
 
       # Never the person's email or id.
@@ -2005,6 +2005,65 @@ defmodule PrismWeb.ShellDesktopTest do
       refute_push_event(phone, "canvas_appearance", _, 100)
       reply = handshake!(laptop, canvas(laptop).id)
       assert reply["canvas"]["appearance"]["time_zone"] == "Pacific/Auckland"
+    end
+
+    # Light or dark, as a canvas is told it: the person's own choice where
+    # they made one, else what their browser says the system shows; and a
+    # change of either reaches the canvases that are open, with the chosen
+    # one on the desktop's own element for the stylesheet to read.
+    test "a canvas is told light or dark: the person's choice, else the system's, and each change of it",
+         %{conn: conn, ctx: ctx, user: user} do
+      mode = fn view -> handshake!(view, canvas(view).id)["canvas"]["appearance"]["mode"] end
+
+      choose = fn choice ->
+        {:ok, row} = Sanctum.Tenancy.Users.get(Arca.Test.SuiteBoot.instance(), user.user_id)
+
+        {:ok, _} =
+          Sanctum.Tenancy.Users.put_prefs(Arca.Test.SuiteBoot.instance(), row, %{
+            "appearance" => choice
+          })
+
+        actor = Sanctum.Context.actor(ctx)
+        payload = Cyfr.Bus.LayoutPublished.new(actor, user.user_id, :prefs)
+        :ok = Cyfr.Bus.broadcast(actor, Cyfr.Bus.layouts(actor, user.user_id), payload)
+      end
+
+      # Left to the system: what the browser reports, dark where it says nothing.
+      assert mode.(shell!(conn)) == "dark"
+      view = shell!(put_connect_params(conn, %{"scheme" => "light"}))
+      assert mode.(view) == "light"
+      refute has_element?(view, "#shell[data-theme]")
+
+      # The system moves while the page is open.
+      render_hook(view, "scheme", %{"scheme" => "dark"})
+
+      assert_push_event(
+        view,
+        "canvas_appearance",
+        %{appearance: %{"mode" => "dark", "accent" => "#6366f1"}},
+        2_000
+      )
+
+      # The person chooses Light on any of their screens: it wins over the system.
+      choose.("light")
+
+      assert_push_event(
+        view,
+        "canvas_appearance",
+        %{appearance: %{"mode" => "light", "accent" => "#4f46e5"}},
+        2_000
+      )
+
+      assert has_element?(view, ~s(#shell[data-theme="light"]))
+      render_hook(view, "scheme", %{"scheme" => "dark"})
+      refute_push_event(view, "canvas_appearance", _, 100)
+      # And on a screen opened since, whatever its system shows.
+      assert mode.(shell!(put_connect_params(conn, %{"scheme" => "dark"}))) == "light"
+
+      # Back to the system's.
+      choose.(nil)
+      assert_push_event(view, "canvas_appearance", %{appearance: %{"mode" => "dark"}}, 2_000)
+      refute has_element?(view, "#shell[data-theme]")
     end
 
     test "the desktop keeps the language the browser reports as the person's, and one that is no tag leaves it",

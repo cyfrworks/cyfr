@@ -464,7 +464,7 @@ defmodule PrismWeb.ExecutionsLive do
             type="button"
             phx-click="toggle_expand"
             phx-value-id={@linked_id}
-            class="text-xs text-gray-400 hover:text-white"
+            class="text-xs text-gray-400 hover:text-text-primary"
           >
             Close
           </button>
@@ -676,7 +676,7 @@ defmodule PrismWeb.ExecutionsLive do
       <dl class="grid grid-cols-2 md:grid-cols-4 gap-3 text-sm">
         <div class="min-w-0">
           <dt class="text-xs text-gray-500 uppercase">Execution ID</dt>
-          <dd class="text-white mt-0.5 font-mono text-xs flex items-center gap-1.5">
+          <dd class="text-text-primary mt-0.5 font-mono text-xs flex items-center gap-1.5">
             <span class="truncate" title={f(@detail, :execution_id)}>
               {f(@detail, :execution_id)}
             </span>
@@ -691,7 +691,7 @@ defmodule PrismWeb.ExecutionsLive do
         </div>
         <div class="min-w-0">
           <dt class="text-xs text-gray-500 uppercase">Request ID</dt>
-          <dd class="text-white mt-0.5 font-mono text-xs flex items-center gap-1.5">
+          <dd class="text-text-primary mt-0.5 font-mono text-xs flex items-center gap-1.5">
             <span class="truncate" title={f(@detail, :request_id)}>
               {f(@detail, :request_id) || "—"}
             </span>
@@ -707,13 +707,13 @@ defmodule PrismWeb.ExecutionsLive do
         </div>
         <div class="min-w-0">
           <dt class="text-xs text-gray-500 uppercase">Started</dt>
-          <dd class="text-white mt-0.5 text-xs truncate">
+          <dd class="text-text-primary mt-0.5 text-xs truncate">
             <.local_time at={f(@detail, :started_at)} seconds />
           </dd>
         </div>
         <div class="min-w-0">
           <dt class="text-xs text-gray-500 uppercase">Completed</dt>
-          <dd class="text-white mt-0.5 text-xs truncate">
+          <dd class="text-text-primary mt-0.5 text-xs truncate">
             <.local_time at={f(@detail, :completed_at)} seconds />{if !f(@detail, :completed_at),
               do: "—"}
           </dd>
@@ -722,7 +722,7 @@ defmodule PrismWeb.ExecutionsLive do
               detail always says it. --%>
         <div class="min-w-0">
           <dt class="text-xs text-gray-500 uppercase">Duration</dt>
-          <dd class="text-white mt-0.5 text-xs truncate" data-test="execution-duration">
+          <dd class="text-text-primary mt-0.5 text-xs truncate" data-test="execution-duration">
             {format_duration(f(@detail, :duration_ms))}
           </dd>
         </div>

@@ -3,17 +3,15 @@
 
 defmodule PrismWeb.TipsLiveTest do
   @moduledoc """
-  Tips is one of the athanor's pages in both UI modes, and each tip's
+  Tips is one of the athanor's pages, and each tip's
   "Show me" opens a page the console serves.
   """
   use PrismWeb.ConnCase, async: false
 
   alias PrismWeb.{Nav, TipsLive}
 
-  test "both modes' menus list Tips" do
-    for mode <- ~w(lite dev) do
-      assert %{path: "/tips", label: "Tips"} = Enum.find(Nav.items(mode), &(&1.key == "tips"))
-    end
+  test "Settings lists Tips" do
+    assert %{path: "/tips", label: "Tips"} = Enum.find(Nav.items(), &(&1.key == "tips"))
   end
 
   # An administrator, whom every tip's place is open to.
@@ -27,7 +25,7 @@ defmodule PrismWeb.TipsLiveTest do
     {view, html} = conn |> log_in_user(administrator!()) |> mount_athanor("/tips")
 
     assert Enum.map(TipsLive.show_me(), &elem(&1, 0)) ==
-             ~w(aqua canvases cards modes people keys failures)
+             ~w(aqua canvases cards developer people keys failures)
 
     for {id, _path} <- TipsLive.show_me() do
       assert has_element?(view, "#tip-#{id} h3")
@@ -136,21 +134,25 @@ defmodule PrismWeb.TipsLiveTest do
     assert has_element?(view, "#tip-failures strong", "Output")
   end
 
-  test "the modes tip names the Compendium with its plain sentence", %{conn: conn} do
-    {view, _html} = conn |> log_in_user(test_user()) |> mount_athanor("/tips")
+  test "the Developer tip says where those pages are, names the Compendium with its plain sentence, and tells of no mode",
+       %{conn: conn} do
+    {view, html} = conn |> log_in_user(test_user()) |> mount_athanor("/tips")
 
-    assert has_element?(view, "#tip-modes", "Executions, the Compendium, Builds")
+    assert has_element?(view, "#tip-developer", "Executions, the Compendium, Builds")
+    assert has_element?(view, "#tip-developer", "Everybody has")
+    refute html =~ ~r/\blite\b/
+    refute html =~ ~r/\bdev\b/
 
     assert has_element?(
              view,
-             ~s(#tip-modes [data-glossary="compendium"]),
+             ~s(#tip-developer [data-glossary="compendium"]),
              Prima.Glossary.sentence(:compendium)
            )
   end
 
-  # Pressed as a person in lite, who sees no dev menu, and as the
-  # administrator, who starts in dev: each lands on the page it names.
-  for {who, admin?} <- [{"a person in lite", false}, {"the administrator in dev", true}] do
+  # Pressed as a person and as the administrator: each lands on the page it
+  # names.
+  for {who, admin?} <- [{"a person", false}, {"the administrator", true}] do
     test "every Show me opens a page that exists, for #{who}", %{conn: conn} do
       user = test_user()
 

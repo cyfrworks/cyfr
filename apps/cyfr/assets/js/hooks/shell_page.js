@@ -53,6 +53,9 @@
 // thread) can reach the entry before the rejoin is told, so the entry is
 // read when the socket drops.
 //
+// It tells the shell when the system moves between light and dark
+// (`scheme`), which the socket's connect told it first (app.js).
+//
 // The picker's keys are the desktop's: an arrow, Enter or Escape typed on
 // the desktop is handed to the shell as `keynav`, Escape naming the window
 // the shell shows (this element's `data-frame`) as a Close press names
@@ -182,6 +185,12 @@ function hold(canvas) {
 const ShellPage = {
   mounted() {
     const held = heldOf(history.state)
+
+    // The system's light or dark, as it moves while the page is open: the
+    // shell tells its canvases where the person left the choice to it.
+    this._light = window.matchMedia?.("(prefers-color-scheme: light)")
+    this._onScheme = (e) => this.pushEvent("scheme", {scheme: e.matches ? "light" : "dark"})
+    this._light?.addEventListener("change", this._onScheme)
 
     // Each `navigate` of the shell's names its number (`move`), which the
     // hook keeps, one it does not follow too, and hands back with each
@@ -357,6 +366,7 @@ const ShellPage = {
   },
 
   destroyed() {
+    this._light?.removeEventListener("change", this._onScheme)
     if (this._onMoved) window.removeEventListener("phx:page-loading-stop", this._onMoved)
     if (this._onNavigate) window.removeEventListener("phx:navigate", this._onNavigate)
     if (this._onKey) window.removeEventListener("keydown", this._onKey)

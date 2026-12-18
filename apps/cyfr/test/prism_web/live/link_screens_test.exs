@@ -256,8 +256,19 @@ defmodule PrismWeb.LinkScreensTest do
 
       view |> form("#invitation-form", %{"name" => "Not A Name"}) |> render_submit()
 
-      assert render(view) =~ "Could not create the link"
+      # The refusal stands under the field it is about, and nowhere else;
+      # it goes as the field is changed.
+      assert has_element?(
+               view,
+               "#invitation-form ~ #invitation-refusal[role=alert]",
+               "Could not create the link"
+             )
+
+      refute has_element?(view, "#flash-error")
       assert field(view, "#invitation-form", "name") == "Not A Name"
+      view |> form("#invitation-form", %{"name" => "nora"}) |> render_change()
+      refute has_element?(view, "#invitation-refusal")
+      view |> form("#invitation-form", %{"name" => "Not A Name"}) |> render_change()
 
       alice = test_user()
 

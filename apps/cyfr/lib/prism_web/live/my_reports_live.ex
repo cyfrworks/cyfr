@@ -127,7 +127,7 @@ defmodule PrismWeb.MyReportsLive do
     <div id="my-reports-page" class="space-y-6" phx-hook="LocalTimes">
       <div class="flex items-start justify-between gap-4">
         <div>
-          <h2 class="text-lg font-semibold text-white">My Reports</h2>
+          <h2 class="text-lg font-semibold text-text-primary">My Reports</h2>
           <p class="text-sm text-gray-400 mt-1">
             Abuse reports you've filed with the registry. Moderator outcomes show here
             once a report is resolved or dismissed.
@@ -136,7 +136,7 @@ defmodule PrismWeb.MyReportsLive do
         <button
           type="button"
           phx-click="reload"
-          class="text-xs text-gray-400 hover:text-white border border-gray-700 rounded-lg px-3 py-1.5"
+          class="text-xs text-gray-400 hover:text-text-primary border border-gray-700 rounded-lg px-3 py-1.5"
         >
           Refresh
         </button>
@@ -159,7 +159,7 @@ defmodule PrismWeb.MyReportsLive do
         <.link
           :if={!PrismWeb.DeviceUnlockController.shell?(@context)}
           navigate={PrismWeb.Focus.path(@athanor_route, "/registry")}
-          class="ml-1 underline hover:text-white"
+          class="ml-1 underline hover:text-text-primary"
         >
           Get a push token
         </.link>
@@ -210,7 +210,7 @@ defmodule PrismWeb.MyReportsLive do
           type="button"
           phx-click="load-more"
           disabled={@loading}
-          class="text-xs text-gray-400 hover:text-white border border-gray-700 rounded-lg px-3 py-1.5 disabled:opacity-50"
+          class="text-xs text-gray-400 hover:text-text-primary border border-gray-700 rounded-lg px-3 py-1.5 disabled:opacity-50"
         >
           <span :if={@loading}>Loading…</span>
           <span :if={!@loading}>Load more</span>

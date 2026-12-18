@@ -123,19 +123,19 @@ defmodule PrismWeb.SettingsLive.SystemLive do
         <div class="grid grid-cols-2 gap-4">
           <div>
             <dt class="text-xs text-gray-500 uppercase">Version</dt>
-            <dd data-test="version" class="text-sm text-white mt-1 font-mono whitespace-nowrap">
+            <dd data-test="version" class="text-sm text-text-primary mt-1 font-mono whitespace-nowrap">
               {f(@system_status, :version) || "-"}
             </dd>
           </div>
           <div>
             <dt class="text-xs text-gray-500 uppercase">Uptime</dt>
-            <dd class="text-2xl font-bold text-white mt-1">
+            <dd class="text-2xl font-bold text-text-primary mt-1">
               {format_uptime(f(@system_status, :uptime_seconds))}
             </dd>
           </div>
           <div>
             <dt class="text-xs text-gray-500 uppercase">MCP Protocol</dt>
-            <dd class="text-sm text-white mt-1 font-mono">
+            <dd class="text-sm text-text-primary mt-1 font-mono">
               {f(@mcp, :protocol_version) || "-"}
             </dd>
             <dd class="text-xs text-gray-500 mt-0.5">
@@ -165,17 +165,16 @@ defmodule PrismWeb.SettingsLive.SystemLive do
           <h3 class="text-sm font-medium text-gray-400 mb-1">Your requests, last hour</h3>
           <p class="text-xs text-gray-500 mb-4">
             The calls made in your own athanor in the last hour, by you, your tinctures, schedules
-            and API keys, and how many failed. Each call, a failed one with its reason, is on
-            <.link
+            and API keys, and how many failed. Each call, a failed one with its reason, is on <.link
               navigate={PrismWeb.Focus.path(assigns[:athanor_route], "/activities")}
               class="underline"
               data-test="activities-link"
-            >Activities</.link> (dev mode). Nobody's athanor but yours is counted here.
+            >Activities</.link>. Nobody's athanor but yours is counted here.
           </p>
           <div class="grid grid-cols-3 gap-4">
             <div>
               <dt class="text-xs text-gray-500 uppercase">Requests</dt>
-              <dd class="text-2xl font-bold text-white mt-1">{@log_stats.total}</dd>
+              <dd class="text-2xl font-bold text-text-primary mt-1">{@log_stats.total}</dd>
             </div>
             <div>
               <dt class="text-xs text-gray-500 uppercase">Failed</dt>
@@ -185,7 +184,9 @@ defmodule PrismWeb.SettingsLive.SystemLive do
             </div>
             <div>
               <dt class="text-xs text-gray-500 uppercase">Average time</dt>
-              <dd class="text-2xl font-bold text-white mt-1">{@log_stats.avg_duration_ms}ms</dd>
+              <dd class="text-2xl font-bold text-text-primary mt-1">
+                {@log_stats.avg_duration_ms}ms
+              </dd>
             </div>
           </div>
         </section>

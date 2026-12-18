@@ -51,7 +51,10 @@ const FOOT = 48
 // What the window shows where no page has painted yet: the app's pages'
 // ground, the console's surface-base (internal/desktop/assets/tokens.css,
 // which tokens.test.mjs holds this to).
-const GROUND = "#0f0f1a"
+// The ground a window shows before its page has drawn: the pages' own, in
+// light and in dark (tokens.css --color-surface-base).
+const GROUND = {light: "#f5f5fa", dark: "#0f0f1a"}
+const ground = () => (nativeTheme.shouldUseDarkColors ? GROUND.dark : GROUND.light)
 // The input events by which a person acts in a page (Electron's
 // input-event types): a press, a touch or a key, never the page's own focus.
 const PERSON_INPUT = new Set(["mouseDown", "touchStart", "gestureTapDown", "rawKeyDown", "keyDown"])
@@ -444,7 +447,7 @@ export function startApp({cyfr, keyStore = process.platform === "darwin" || proc
   function ensureFrame() {
     if (frame && !frame.isDestroyed()) return frame
     const f = new BaseWindow({width: 1280, height: 860, minWidth: 360, minHeight: 480, show: false, title: "CYFR", autoHideMenuBar: true,
-      backgroundColor: GROUND, ...(screen ? {frame: false} : {})})
+      backgroundColor: ground(), ...(screen ? {frame: false} : {})})
     frame = f
     keyboardHeld = null
     f.on("focus", keyboardBack)
@@ -543,7 +546,7 @@ export function startApp({cyfr, keyStore = process.platform === "darwin" || proc
   // is there, which the app's window may have taken since.
   function window(ses, options, endsOf) {
     const w = new BrowserWindow({
-      width: 1280, height: 860, title: "CYFR", autoHideMenuBar: true, backgroundColor: GROUND, ...(screen ? {frame: false} : {}), ...options,
+      width: 1280, height: 860, title: "CYFR", autoHideMenuBar: true, backgroundColor: ground(), ...(screen ? {frame: false} : {}), ...options,
       webPreferences: {...SECURE, session: ses}
     })
     w.webContents.on("will-attach-webview", (event) => event.preventDefault())
@@ -902,7 +905,7 @@ export function startApp({cyfr, keyStore = process.platform === "darwin" || proc
   // Main's own page, saying `text` alone: no script, nothing it can load.
   function sentence(text) {
     const page = "<!doctype html><meta charset=utf-8><meta http-equiv=Content-Security-Policy content=\"default-src 'none'; style-src 'unsafe-inline'\">" +
-      "<title>CYFR</title><style>body{background:#0b1418;color:#e8f1f2;font:1.1rem system-ui,sans-serif;margin:2rem}</style>" +
+      "<title>CYFR</title><style>:root{color-scheme:light dark}body{font:1.1rem system-ui,sans-serif;margin:2rem}</style>" +
       `<h1>CYFR</h1><p>${text.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`)}</p>`
     return "data:text/html;charset=utf-8," + encodeURIComponent(page)
   }
@@ -1131,10 +1134,9 @@ export function startApp({cyfr, keyStore = process.platform === "darwin" || proc
   app.whenReady().then(() => {
     // No menu: its accelerators would close the window or cover the
     // on-screen keyboard (full screen).
+    // The app's pages, the account service's, its dialogs and its windows'
+    // frames all follow the system, light or dark.
     if (screen) Menu.setApplicationMenu(null)
-    // The app's pages are dark whatever the system's are, and the account
-    // service's, its dialogs and its windows' frames are so beside them.
-    else nativeTheme.themeSource = "dark"
     // The passkeys Safari uses, through the system's own sheet. macOS gives
     // them to an app signed for the account service's domain
     // (scripts/mac-sign.mjs PASSKEY_DOMAIN) and refuses any other at once,

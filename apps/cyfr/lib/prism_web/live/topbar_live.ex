@@ -39,7 +39,7 @@ defmodule PrismWeb.TopbarLive do
   counted here, this tab's press does not bring it, and it ends when
   decided there or at its expiry.
 
-  In `dev` it also carries the live indicators, each a small icon/badge
+  It also carries the live indicators, each a small icon/badge
   with a click-to-expand popover:
 
   | Indicator   | Source                 | Subscribes              |
@@ -54,7 +54,7 @@ defmodule PrismWeb.TopbarLive do
   | User        | the session            |                         |
 
   Builds and Tinctures hide entirely when there's nothing to show,
-  so the bar stays compact in normal operation. `lite` shows none of them.
+  so the bar stays compact in normal operation.
   Schedules is the soonest three active schedules of all, as
   `schedule.list` orders them (`order: next_run`). An indicator whose list
   the tool refused says it could not be read, never that nothing runs, until
@@ -88,7 +88,6 @@ defmodule PrismWeb.TopbarLive do
   @impl true
   def mount(_params, session, socket) do
     ctx = socket.assigns.context
-    ui_mode = Prism.Mode.mode(session["ui_mode"], ctx)
 
     if connected?(socket) do
       if is_binary(ctx.user_id),
@@ -96,7 +95,7 @@ defmodule PrismWeb.TopbarLive do
 
       WaitingPasskeys.subscribe(ctx)
 
-      if ui_mode == "dev", do: subscribe_indicators(ctx)
+      subscribe_indicators(ctx)
       send(self(), :load_topbar)
     end
 
@@ -112,7 +111,6 @@ defmodule PrismWeb.TopbarLive do
      |> assign(:personal_namespace_slug, ctx.namespace)
      |> assign(:person, person)
      |> assign(:authenticated, true)
-     |> assign(:ui_mode, ui_mode)
      |> assign(:athanor_route, PrismWeb.Focus.route_of(ctx))
      |> assign(:administers, false)
      |> assign(:offers_waiting, 0)
@@ -132,7 +130,6 @@ defmodule PrismWeb.TopbarLive do
      |> assign(:refresh_pending, MapSet.new()), layout: false}
   end
 
-  # The live indicators are dev's: their fan-in is subscribed only there.
   defp subscribe_indicators(ctx) do
     actor = Sanctum.Context.actor(ctx)
 
@@ -435,7 +432,7 @@ defmodule PrismWeb.TopbarLive do
   defp load_answers_waiting(socket), do: socket
 
   defp load_initial_state(socket) do
-    if socket.assigns[:authenticated] and socket.assigns[:ui_mode] == "dev" do
+    if socket.assigns[:authenticated] do
       socket
       |> load_system_status()
       |> load_running_requests()
@@ -674,7 +671,7 @@ defmodule PrismWeb.TopbarLive do
           class="flex items-center gap-2"
         >
           <img src={~p"/images/logo.jpg"} alt="CYFR" class="h-7 w-7 rounded-md" />
-          <span class="text-lg font-bold text-white tracking-tight">CYFR</span>
+          <span class="text-lg font-bold text-text-primary tracking-tight">CYFR</span>
         </button>
         <.link
           :if={@authenticated}
@@ -788,9 +785,8 @@ defmodule PrismWeb.TopbarLive do
           <.icon name="search" class="h-4 w-4" />
         </button>
         <div
-          :if={@ui_mode == "dev"}
           id="live-indicators"
-          class="hidden md:flex [[data-mode=lite]_&]:hidden items-center gap-2"
+          class="hidden md:flex items-center gap-2"
         >
           <!-- Builds (only when active) -->
           <.indicator
@@ -907,7 +903,7 @@ defmodule PrismWeb.TopbarLive do
               <dl class="grid grid-cols-3 gap-3 text-sm">
                 <div>
                   <dt class="text-xs text-gray-500 uppercase">Total</dt>
-                  <dd class="text-white font-medium">{@log_stats.total}</dd>
+                  <dd class="text-text-primary font-medium">{@log_stats.total}</dd>
                 </div>
                 <div>
                   <dt class="text-xs text-gray-500 uppercase">Errors</dt>
@@ -920,7 +916,7 @@ defmodule PrismWeb.TopbarLive do
                 </div>
                 <div>
                   <dt class="text-xs text-gray-500 uppercase">Avg ms</dt>
-                  <dd class="text-white font-medium">{@log_stats.avg_duration_ms}</dd>
+                  <dd class="text-text-primary font-medium">{@log_stats.avg_duration_ms}</dd>
                 </div>
               </dl>
               <.link
@@ -1073,7 +1069,7 @@ defmodule PrismWeb.TopbarLive do
           :if={PrismWeb.DeviceUnlockController.shell?(@context)}
           href={PrismWeb.DeviceUnlockController.lock_url()}
           data-test="device-lock"
-          class="flex items-center gap-2 rounded-md border border-gray-700 px-3 py-1.5 text-xs text-gray-200 hover:bg-gray-800 hover:text-white transition-colors"
+          class="flex items-center gap-2 rounded-md border border-gray-700 px-3 py-1.5 text-xs text-gray-200 hover:bg-gray-800 hover:text-text-primary transition-colors"
         >
           <.icon name="lock" class="h-3.5 w-3.5" /> Lock
         </a>
@@ -1091,11 +1087,13 @@ defmodule PrismWeb.TopbarLive do
             <dl class="space-y-2 text-sm">
               <div :if={@personal_namespace_slug}>
                 <dt class="text-xs text-gray-500 uppercase">Namespace</dt>
-                <dd class="text-white font-mono text-xs truncate">{@personal_namespace_slug}</dd>
+                <dd class="text-text-primary font-mono text-xs truncate">
+                  {@personal_namespace_slug}
+                </dd>
               </div>
               <div :if={@context.email}>
                 <dt class="text-xs text-gray-500 uppercase">Email</dt>
-                <dd class="text-white text-xs truncate">{@context.email}</dd>
+                <dd class="text-text-primary text-xs truncate">{@context.email}</dd>
               </div>
               <div>
                 <dt class="text-xs text-gray-500 uppercase">User ID</dt>
@@ -1107,7 +1105,7 @@ defmodule PrismWeb.TopbarLive do
               id="topbar-sign-out"
               href={~p"/auth/logout"}
               method="post"
-              class="mt-3 flex items-center justify-center gap-2 rounded-md border border-gray-700 px-3 py-1.5 text-xs text-gray-300 hover:bg-gray-800 hover:text-white transition-colors"
+              class="mt-3 flex items-center justify-center gap-2 rounded-md border border-gray-700 px-3 py-1.5 text-xs text-gray-300 hover:bg-gray-800 hover:text-text-primary transition-colors"
             >
               <.icon name="logout" class="h-3.5 w-3.5" /> Sign out
             </.link>

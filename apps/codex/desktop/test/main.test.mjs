@@ -2370,9 +2370,9 @@ test("a confirmation window loads the address it was opened for, whatever frame 
   assert.deepEqual(world.opened, ["https://evil.example/"], "the signed-in page's web link, in the person's browser")
 })
 
-test("the app is dark whatever the system is, the account service's page with it; the box's screen is as its system is", async () => {
+test("the app is as the system is, light or dark, the account service's page with it, and the box's screen too", async () => {
   await started()
-  assert.equal(world.nativeTheme.themeSource, "dark")
+  assert.equal(world.nativeTheme.themeSource, "system")
   if (process.platform !== "linux") return
   await screenStarted()
   assert.equal(world.nativeTheme.themeSource, "system")

@@ -415,7 +415,7 @@ defmodule Prism.FramesTest do
 
       desktop = %{
         "prefs" => %{"document" => Prima.CanvasPrefs.empty(), "revision" => 2},
-        "appearance" => Prism.Appearance.block(%{}),
+        "appearance" => Prism.Appearance.block(%{}, "dark"),
         "person" => %{"name" => "Ada"}
       }
 
@@ -1098,7 +1098,7 @@ defmodule Prism.FramesTest do
   defp desktop,
     do: %{
       "prefs" => %{"document" => Prima.CanvasPrefs.empty(), "revision" => 0},
-      "appearance" => Prism.Appearance.block(%{}),
+      "appearance" => Prism.Appearance.block(%{}, "dark"),
       "person" => %{"name" => nil}
     }
 
