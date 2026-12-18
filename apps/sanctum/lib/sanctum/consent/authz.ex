@@ -77,23 +77,31 @@ defmodule Sanctum.Consent.Authz do
       than either may already do, and it is then answered as its repeat
       would be, `cancelled/0`. Any other case is one answer that says
       nothing of a record this pair did not open;
+    * a request naming no record, from a session through the door it
+      asked by, for the change a record of that session and door still
+      waits on, pending or confirmed and unexpired, is answered that
+      record's signal, its own `id` and expiry: a page left and opened
+      again shows the one that waits, and repeats a proven one at once,
+      within the life it had. No other credential and no other door of
+      the session is handed it (a frame, an API key, a paired client,
+      Aqua's turn), and a session that no longer stands is refused;
     * otherwise, or when the record named does not answer, a new record
-      is opened, whatever stands for the same change, and the answer is
-      the consent signal `{:error, {:confirmation_required, %{id,
-      operation, expires_at}}}`.
+      is opened, and the answer is the consent signal `{:error,
+      {:confirmation_required, %{id, operation, expires_at}}}`.
 
-  The signal's `id` is a secret, 256 random bits drawn for this request
-  and answered to it alone: it is never stored, announced, listed or
+  The signal's `id` is a secret, 256 bits Sanctum derives for the record
+  under a key of its own (`derived_key/2`) from the record's random
+  challenge, the opener and the door of the request that opened it, and
+  answers to that request alone: it is never stored, announced, listed or
   logged. The record is stored, announced and listed under its public
   ref (`Prima.Confirmation.ref/1` of the secret), by which any client of
   the person reads and proves it (`Sanctum.Providers.Confirmation`).
   Repeating the change needs the secret, from the credential that opened
   the record, its opener: the context's paired client, frame credential,
-  API key or session. So neither another session of the same person nor
-  a thief holding the asking session's own token takes a change it did
-  not ask for: an identical request of the thief's opens a record of its
-  own, and the one the person proves is repeated only by the request
-  that holds its secret.
+  API key or session. So another session of the same person never takes
+  a change it did not ask for; a thief holding the asking session's own
+  token is that session to CYFR, and shares only the record of the very
+  change the person proves, which goes ahead once.
 
   A record also names its asker, from what the opener already holds: a
   paired client's or an API key's name, a session's sign-in provider and
@@ -458,7 +466,7 @@ defmodule Sanctum.Consent.Authz do
           named(ctx, {action, change, preview}, expected, id, mode)
 
         _none ->
-          ask(ctx, {action, change, preview}, mode)
+          waiting_or_ask(ctx, {action, change, preview}, expected, mode)
       end
     end
   end
@@ -725,14 +733,73 @@ defmodule Sanctum.Consent.Authz do
 
   defp reask(ctx, asked, _id, _reason), do: ask(ctx, asked, :check)
 
-  # Open a new record for this change under a secret drawn for this
-  # request, and answer the secret as the consent signal: the record is
-  # stored, announced and listed under the secret's ref alone. A caller's
-  # transaction opens nothing.
-  defp ask(_ctx, _asked, :consume), do: {:error, :invalid_request}
+  # A change asked for again with no secret, by the session and the door
+  # that asked for it first: answered with the record that already waits
+  # for it, pending or confirmed, under its own secret and its own expiry,
+  # so the asker repeats a confirmed one at once and nothing is opened.
+  # Only a record whose secret derives from this very request's opener
+  # and door answers (`secret/3`), so another credential of the person's
+  # (a frame, an API key, a paired client) and another door of the same
+  # session (Aqua's turn) are never handed a page's record, and a session
+  # that no longer stands is handed nothing. A record's life is never
+  # renewed by asking again. Any other context opens a record of its own.
+  defp waiting_or_ask(_ctx, _asked, _expected, :consume), do: {:error, :invalid_request}
 
+  defp waiting_or_ask(%Context{} = ctx, asked, expected, mode) do
+    if rehandable?(expected.opener) do
+      with :ok <- standing(ctx),
+           {:ok, rows} <- waiting(ctx, expected) do
+        case Enum.find_value(rows, &own_record(ctx, &1)) do
+          {secret, row} -> {:error, {:confirmation_required, signal(secret, row)}}
+          nil -> ask(ctx, asked, mode)
+        end
+      end
+    else
+      ask(ctx, asked, mode)
+    end
+  end
+
+  defp rehandable?("session:" <> _hash), do: true
+  defp rehandable?(_opener), do: false
+
+  defp waiting(ctx, expected) do
+    case PendingConfirmations.waiting(Context.actor(ctx), expected) do
+      {:ok, rows} -> {:ok, rows}
+      {:error, _unread} -> {:error, :unavailable}
+    end
+  end
+
+  defp own_record(ctx, %{challenge: challenge, ref: ref} = row) when is_binary(challenge) do
+    secret = secret(ctx, challenge)
+    if Prima.Confirmation.ref(secret) == ref, do: {secret, row}
+  end
+
+  defp own_record(_ctx, _row), do: nil
+
+  # A record's secret: an HMAC under a key of Sanctum's own
+  # (`derived_key/2`) over the record's challenge, the opener and the door
+  # of the request that opened it, spelled as any confirmation secret is.
+  # So the store keeps nothing it could be read from, and only a request
+  # of the same opener through the same door derives it again.
+  defp secret(%Context{} = ctx, challenge) do
+    mac =
+      :crypto.mac(
+        :hmac,
+        :sha256,
+        derived_key(ctx.instance, "confirmation-secret"),
+        [challenge, "|", opener(ctx), "|", Atom.to_string(ctx.via)]
+      )
+
+    "cnf_" <> Base.url_encode64(mac, padding: false)
+  end
+
+  # Open a new record for this change under a secret derived for this
+  # request (`secret/3`), and answer the secret as the consent signal: the
+  # record is stored, announced and listed under the secret's ref alone.
+  # A caller's transaction opens nothing (`waiting_or_ask/4`).
   defp ask(ctx, {action, change, preview}, _mode) do
-    secret = Prima.CredentialShape.mint(:confirmation_secret)
+    challenge = :crypto.strong_rand_bytes(Prima.Confirmation.challenge_bytes())
+    secret = secret(ctx, challenge)
 
     with {:ok, seconds} <- confirmation_seconds(ctx.instance),
          {:ok, home} <- home(ctx),
@@ -747,7 +814,7 @@ defmodule Sanctum.Consent.Authz do
              args_digest: change.args_digest,
              action: Atom.to_string(action),
              preview: preview,
-             challenge: :crypto.strong_rand_bytes(Prima.Confirmation.challenge_bytes()),
+             challenge: challenge,
              expires_at: System.os_time(:millisecond) + seconds * 1000
            ) do
       case PendingConfirmations.open(Context.actor(ctx), %{

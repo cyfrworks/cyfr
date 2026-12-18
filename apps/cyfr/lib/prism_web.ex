@@ -63,6 +63,9 @@ defmodule PrismWeb do
       SetupLive,
       SharedAttachmentController,
       ShellLive,
+      # The composition root supervises the table of the changes pages
+      # asked for.
+      SystemLayer.Asked,
       TipsLive,
       VaultLive,
       WebhooksLive

@@ -335,7 +335,7 @@ defmodule PrismWeb.SystemLayer do
   alias Phoenix.LiveView.JS
   alias Prism.Fallback
   alias PrismWeb.Ops
-  alias PrismWeb.SystemLayer.{Listener, Prompt, Question, RestoreChecklist, Share}
+  alias PrismWeb.SystemLayer.{Asked, Listener, Prompt, Question, RestoreChecklist, Share}
   alias Sanctum.Context
 
   @layer_id "system-layer"
@@ -614,7 +614,24 @@ defmodule PrismWeb.SystemLayer do
     )
 
     held = %{id: id, ref: ref, tag: tag, repeat: repeat, form: form, layer: layer}
+    leave_behind(socket, ref, Map.get(signal, :expires_at), form)
     Phoenix.Component.assign(socket, @asks, Map.put(asks(socket), prompt_id, held))
+  end
+
+  # What a page of the same session tells should this page be gone when
+  # the record is confirmed (`PrismWeb.SystemLayer.Asked`): the page's
+  # name, and whether the change's values lived in its form.
+  defp leave_behind(socket, ref, expires_at, form) do
+    with %Context{session_token_hash: session} when is_binary(session) <-
+           socket.assigns[:context],
+         %DateTime{} <- expires_at do
+      Asked.put(ref, session, DateTime.to_unix(expires_at, :millisecond), %{
+        page: socket.assigns[:page_title],
+        form: is_binary(form)
+      })
+    else
+      _unbound -> :ok
+    end
   end
 
   # A repeat's answer, told to the layer: the same secret is still waiting;
@@ -687,8 +704,14 @@ defmodule PrismWeb.SystemLayer do
   defp outcome(%{ref: ref, layer: layer}, outcome),
     do: send_update(__MODULE__, id: layer, outcome: {ref, outcome})
 
-  defp drop_ask(socket, prompt_id),
-    do: Phoenix.Component.assign(socket, @asks, Map.delete(asks(socket), prompt_id))
+  defp drop_ask(socket, prompt_id) do
+    case Map.get(asks(socket), prompt_id) do
+      %{ref: ref} -> Asked.drop(ref)
+      nil -> :ok
+    end
+
+    Phoenix.Component.assign(socket, @asks, Map.delete(asks(socket), prompt_id))
+  end
 
   # ---------------------------------------------------------------------------
   # Mount and updates
@@ -885,8 +908,8 @@ defmodule PrismWeb.SystemLayer do
   # opened fact would show it: those the layer holds no panel for yet, and
   # none in a layer that hears only its own. A record already confirmed
   # asks nothing more of the person, so a page that mounts after the proof
-  # opens no prompt for it, though its asker may never come back to
-  # complete it.
+  # opens no prompt for it, unless a page of this session asked for it and
+  # was left (`left_confirmed/2`).
   defp refresh(%{assigns: %{listen: :own}} = socket), do: socket
 
   #
@@ -899,10 +922,16 @@ defmodule PrismWeb.SystemLayer do
         {:ok, entries} ->
           socket =
             Enum.reduce(entries, socket, fn entry, socket ->
-              if Map.has_key?(socket.assigns.panels, entry.ref) or not shows_others?(socket) or
-                   Map.get(entry, :state) == "confirmed",
-                 do: socket,
-                 else: open_entry(socket, entry)
+              cond do
+                Map.has_key?(socket.assigns.panels, entry.ref) or not shows_others?(socket) ->
+                  socket
+
+                Map.get(entry, :state) == "confirmed" ->
+                  left_confirmed(socket, entry)
+
+                true ->
+                  open_entry(socket, entry)
+              end
             end)
 
           {socket, MapSet.new(entries, & &1.ref)}
@@ -1167,7 +1196,15 @@ defmodule PrismWeb.SystemLayer do
     end
   end
 
-  defp fact(socket, ref, %{own: false}, :confirmed), do: set_status(socket, ref, :confirmed)
+  defp fact(socket, ref, %{own: false} = panel, :confirmed) do
+    case left(socket, ref) do
+      {:ok, left} -> follow_left(socket, ref, panel, left)
+      :none -> set_status(socket, ref, :confirmed)
+    end
+  end
+
+  # A record a page left behind ended: the card keeps what became of it.
+  defp fact(socket, _ref, %{origin: :left}, _kind), do: socket
 
   # A page's held ask its release already settled: the prompt keeps the
   # outcome the release told it when the record's own `cancelled` fact
@@ -1210,6 +1247,41 @@ defmodule PrismWeb.SystemLayer do
   end
 
   defp fact(socket, _ref, _panel, _kind), do: socket
+
+  # A confirmed record that a page of this session asked for and was left
+  # before it could repeat it (`PrismWeb.SystemLayer.Asked`): drawn, and
+  # ended saying so (`follow_left/4`).
+  defp left_confirmed(socket, %{ref: ref} = entry) do
+    case left(socket, ref) do
+      {:ok, left} ->
+        socket = open_entry(socket, entry)
+
+        case Map.get(socket.assigns.panels, ref) do
+          nil -> socket
+          panel -> follow_left(socket, ref, panel, left)
+        end
+
+      :none ->
+        socket
+    end
+  end
+
+  defp left(socket, ref) do
+    case socket.assigns[:context] do
+      %Context{session_token_hash: session} -> Asked.take_left(ref, session)
+      _none -> :none
+    end
+  end
+
+  # A confirmation given after the page that asked was left cannot finish:
+  # what the change needs, or what it makes to be shown once (a key, a
+  # secret), lived in that page. So its record is cancelled, never left
+  # confirmed for nobody, and the card, this layer's from now on, says
+  # nothing was changed and where to ask again.
+  defp follow_left(socket, ref, panel, left) do
+    _cancelled = Ops.call_tool(socket.assigns.context, "confirmation.cancel", %{"ref" => ref})
+    put_panel(socket, ref, %{panel | own: true, origin: :left, status: {:ended, {:left, left}}})
+  end
 
   # A page's own request: its prompt, marked as this client's, or the
   # prompt the stream opened for it first, marked now. A proof can land
@@ -2345,7 +2417,7 @@ defmodule PrismWeb.SystemLayer do
 
   defp reports?(socket, %{kind: :confirmation} = prompt) do
     case panel_of(socket.assigns.panels, prompt) do
-      {_ref, %{origin: :stream}} -> false
+      {_ref, %{origin: origin}} when origin in [:stream, :left] -> false
       _own -> true
     end
   end
@@ -3812,6 +3884,7 @@ defmodule PrismWeb.SystemLayer do
 
   defp status_name({:refused, _reason}), do: "refused"
   defp status_name({:uncertain, _reason}), do: "uncertain"
+  defp status_name({:ended, {:left, _page}}), do: "left"
   defp status_name({:ended, kind}), do: Atom.to_string(kind)
   defp status_name(status) when is_atom(status), do: Atom.to_string(status)
 
@@ -3825,6 +3898,13 @@ defmodule PrismWeb.SystemLayer do
     do: "Waiting for your confirmation, here or on another of your devices."
 
   defp status(%{status: :approved}), do: "Approved. Completing the change."
+
+  defp status(%{status: {:ended, {:left, %{form: true, page: page}}}}),
+    do:
+      "Confirmed, but nothing was saved because its page was closed: add it again #{from(page)}."
+
+  defp status(%{status: {:ended, {:left, %{page: page}}}}),
+    do: "Confirmed, but nothing was changed because its page was closed: ask again #{from(page)}."
 
   defp status(%{status: {:refused, :asked_again}}),
     do: "The request changed, so it was asked for again. Nothing was changed."
@@ -3853,6 +3933,9 @@ defmodule PrismWeb.SystemLayer do
     do: "This request was withdrawn. Nothing was changed."
 
   defp status(%{status: {:ended, :expired}}), do: "This request expired. Nothing was changed."
+
+  defp from(page) when is_binary(page) and page != "", do: "from " <> page
+  defp from(_page), do: "where you asked for it"
 
   # A sentence ended, so another can follow it.
   defp full_stop(sentence) do

@@ -484,7 +484,8 @@ defmodule Sanctum.Consent.AuthzTest do
       end
     end
 
-    test "a thief holding the asking session's own token, asking first, never takes the person's change",
+    test "a thief holding the asking session's own token shares the record of that very change alone, " <>
+           "and the change goes ahead once",
          %{session: session, athanor: athanor} do
       # Two contexts built from one session token: the thief's, which asks
       # first, and the person's, which asks for the identical change.
@@ -506,59 +507,56 @@ defmodule Sanctum.Consent.AuthzTest do
 
       assert thief.session_token_hash == person.session_token_hash
 
+      # One session through one door is one asker to CYFR: the person's
+      # request for the identical change is answered the record the
+      # thief's opened, which shows the person that very change.
       thief_id = opened!(thief)
       person_id = opened!(person)
-
-      # The person's request got a record of its own, and proves it.
-      refute person_id == thief_id
-      refute ref(person_id) == ref(thief_id)
-      assert record(person, person_id).opener == record(person, thief_id).opener
+      assert person_id == thief_id
       assert %{state: "confirmed"} = Sanctum.TestContext.prove!(person, person_id)
 
-      # The thief cannot repeat the person's change. Under its own secret
-      # it waits on its own unproven record; under the ref it can learn,
-      # which names nothing to consume, it is asked anew.
-      assert {:error, {:confirmation_required, %{id: ^thief_id}}} =
-               Authz.confirm(%{thief | confirmation_id: thief_id}, :credential_entry, change())
+      # The proof is for the change stored and no other: the thief's own
+      # change, under the proven secret or the ref it can learn, is asked
+      # anew, and consumes nothing.
+      theirs = %{change() | arguments: %{name: "thief-key"}, resource: "thief-key"}
 
-      assert {:error, {:confirmation_required, %{id: fresh}}} =
-               Authz.confirm(
-                 %{thief | confirmation_id: ref(person_id)},
-                 :credential_entry,
-                 change()
-               )
+      for named <- [person_id, ref(person_id)] do
+        assert {:error, {:confirmation_required, %{id: fresh}}} =
+                 Authz.confirm(%{thief | confirmation_id: named}, :credential_entry, theirs)
 
-      refute fresh in [thief_id, person_id]
+        refute fresh == person_id
 
-      for named <- [thief_id, ref(person_id)] do
         assert {:error, {:conflict, _}} =
-                 Authz.consume(%{thief | confirmation_id: named}, {:credential_entry, change()})
+                 Authz.consume(%{thief | confirmation_id: named}, {:credential_entry, theirs})
       end
 
       assert record(person, person_id).state == "confirmed"
 
-      # The person repeats under their own secret, once; the thief's record
-      # stays unproven.
+      # The change goes ahead once, whichever of the two repeats it.
       assert Authz.confirm(%{person | confirmation_id: person_id}, :credential_entry, change()) ==
                :ok
 
       assert record(person, person_id).state == "consumed"
-      assert record(person, thief_id).state == "pending"
+
+      assert {:error, {:conflict, _}} =
+               Authz.consume(%{thief | confirmation_id: person_id}, {:credential_entry, change()})
     end
 
-    test "every request opens its own record, announced by its ref and never by its secret",
+    test "a request opens a record announced by its ref and never by its secret; another change another",
          %{session_ctx: session_ctx, user: user} do
       capture([[:cyfr, :sanctum, :confirmation, :opened]], user.id)
       id = opened!(session_ctx)
 
-      # Asked again for the identical change, a second record answers, under
-      # a secret of its own.
+      # Asked for another change, a second record answers, under a secret of
+      # its own.
+      second = %{change() | arguments: %{name: "second-key"}, resource: "second-key"}
+
       assert {:error, {:confirmation_required, %{id: again}}} =
-               Authz.confirm(session_ctx, :credential_entry, change())
+               Authz.confirm(session_ctx, :credential_entry, second)
 
       refute again == id
 
-      # The secret: 256 random bits, a valid id, and never the record's name.
+      # The secret: 256 bits, a valid id, and never the record's name.
       assert "cnf_" <> body = id
       assert {:ok, <<_::256>>} = Base.url_decode64(body, padding: false)
 
@@ -619,6 +617,111 @@ defmodule Sanctum.Consent.AuthzTest do
       Sanctum.TestContext.prove!(session_ctx, id)
       assert Authz.confirm(repeat, :credential_entry, change()) == :ok
       assert record(session_ctx, id).state == "consumed"
+    end
+
+    test "asked again with no secret by the session and the door that asked, the change is answered " <>
+           "the record that waits for it, under its own secret and expiry; nothing is opened",
+         %{session_ctx: session_ctx, user: user} do
+      capture([[:cyfr, :sanctum, :confirmation, :opened]], user.id)
+      id = opened!(session_ctx)
+      assert_receive {:announced, [:cyfr, :sanctum, :confirmation, :opened], _}
+      expires_at = record(session_ctx, id).expires_at
+
+      for decide <- [
+            &Authz.check(&1, :credential_entry, change()),
+            &Authz.confirm(&1, :credential_entry, change())
+          ] do
+        assert {:error, {:confirmation_required, %{id: ^id, expires_at: ^expires_at}}} =
+                 decide.(session_ctx)
+      end
+
+      refute_received {:announced, [:cyfr, :sanctum, :confirmation, :opened], _}
+
+      # Another change, its arguments differing under the same resource
+      # name, is matched by its argument digest and so opens its own.
+      other = %{change() | arguments: %{name: "prod-key", note: "another"}}
+
+      assert {:error, {:confirmation_required, %{id: for_other}}} =
+               Authz.check(session_ctx, :credential_entry, other)
+
+      refute for_other == id
+    end
+
+    test "a confirmed record asked for again by its own session completes once, within the life " <>
+           "it had, and never past it",
+         %{session_ctx: session_ctx} do
+      id = opened!(session_ctx)
+      expires_at = record(session_ctx, id).expires_at
+      Sanctum.TestContext.prove!(session_ctx, id)
+
+      # The page that asked is gone; its session asks again and is handed
+      # the proven record, its expiry as it was, then repeats it once.
+      assert {:error, {:confirmation_required, %{id: ^id, expires_at: ^expires_at}}} =
+               Authz.confirm(session_ctx, :credential_entry, change())
+
+      assert record(session_ctx, id).expires_at == expires_at
+
+      assert Authz.confirm(%{session_ctx | confirmation_id: id}, :credential_entry, change()) ==
+               :ok
+
+      assert record(session_ctx, id).state == "consumed"
+
+      # A proven record past the life it had is never handed again: the
+      # change asks anew.
+      second = opened!(session_ctx)
+      refute second == id
+      Sanctum.TestContext.prove!(session_ctx, second)
+
+      Arca.Repo.update_all(
+        from(c in Arca.Schemas.PendingConfirmation, where: c.ref == ^ref(second)),
+        set: [expires_at: DateTime.add(DateTime.utc_now(), -1, :second)]
+      )
+
+      assert {:error, {:confirmation_required, %{id: fresh}}} =
+               Authz.confirm(session_ctx, :credential_entry, change())
+
+      refute fresh in [id, second]
+    end
+
+    test "a frame, an API key, Aqua's turn, another device and an ended session are never handed " <>
+           "a page's record",
+         %{session_ctx: page, session: session} = tags do
+      id = opened!(page)
+      Sanctum.TestContext.prove!(page, id)
+      %{device_ctx: device} = paired_device(tags)
+
+      others = [
+        frame: %{page | frame: %{id: "frm_authz_other"}},
+        key: %{page | auth_method: :api_key, api_key_id: "key_authz_other"},
+        assistant: %{page | via: :assistant},
+        turn: %{page | via: :turn},
+        device: device
+      ]
+
+      for {who, ctx} <- others do
+        case Authz.check(ctx, :credential_entry, change()) do
+          {:error, {:confirmation_required, %{id: theirs}}} ->
+            refute theirs == id, "#{who} was handed the page's record"
+
+          refused ->
+            assert {:error, _} = refused, "#{who}: #{inspect(refused)}"
+        end
+      end
+
+      assert record(page, id).state == "confirmed"
+
+      # The session signs out: asking again hands it nothing.
+      {:ok, :removed} =
+        Sanctum.Session.destroy_by_hash(
+          page.instance,
+          page.session_token_hash,
+          Sanctum.private_address(page.instance)
+        )
+
+      _ = session
+      assert {:error, refusal} = Authz.check(page, :credential_entry, change())
+      refute match?({:confirmation_required, _}, refusal)
+      assert record(page, id).state == "confirmed"
     end
 
     test "a repeat before the proof for another change asks anew",
@@ -782,10 +885,14 @@ defmodule Sanctum.Consent.AuthzTest do
       capture([[:cyfr, :sanctum, :confirmation, :voided]], user.id)
       bound = 8
 
-      [oldest | kept] = for _ <- 1..bound, do: opened!(session_ctx)
+      changes =
+        for n <- 0..bound,
+            do: %{change() | arguments: %{name: "key-#{n}"}, resource: "key-#{n}"}
+
+      [oldest | kept] = for change <- Enum.take(changes, bound), do: opened!(session_ctx, change)
       refute_received {:announced, [:cyfr, :sanctum, :confirmation, :voided], _}
 
-      newest = opened!(session_ctx)
+      newest = opened!(session_ctx, List.last(changes))
       assert_receive {:announced, [:cyfr, :sanctum, :confirmation, :voided], meta}
       assert meta.ref == ref(oldest) and meta.operation == "vault.create"
       refute inspect(meta) =~ oldest
@@ -1066,27 +1173,24 @@ defmodule Sanctum.Consent.AuthzTest do
       refute own == id
       assert record(asking, id).state == "confirmed"
 
-      # Every request opens its own: checked again, it is answered another.
+      # Checked again, it is answered its own record, never the proven one.
       assert {:error, {:confirmation_required, %{id: checked}}} =
                Authz.check(%{stolen | confirmation_id: id}, :credential_entry, change())
 
-      refute checked in [id, own]
+      refute checked == id
 
       assert {:error, {:conflict, _}} =
                Authz.consume(%{stolen | confirmation_id: id}, {:credential_entry, change()})
 
-      # Asked for the same change again, the asking session is answered a
-      # new record of its own, never another's; it repeats under the proven
-      # one's secret, once.
-      assert {:error, {:confirmation_required, %{id: another}}} =
+      # Asked for the same change again with no secret, the asking session
+      # is handed its own proven record, never the stolen one's, and
+      # repeats it once.
+      assert {:error, {:confirmation_required, %{id: ^id}}} =
                Authz.check(asking, :credential_entry, change())
-
-      refute another in [id, own, checked]
 
       assert Authz.confirm(proven, :credential_entry, change()) == :ok
       assert record(asking, id).state == "consumed"
       assert record(asking, own).state == "pending"
-      assert record(asking, another).state == "pending"
     end
 
     test "the person's standing is read again as the record is consumed",
