@@ -12,6 +12,13 @@ defmodule PrismWeb.VaultKey do
   (`disclose` false). A caller that offers more (another scheme, a port,
   methods, paths, disclosure) merges that over what this answers, and
   asks the vault through the path it has: this module asks nothing.
+
+  One rule on what a person typed or pasted, kept here for every page
+  that stores a credential: a credential's name (`name/1`) and a
+  one-value key's value are taken without the spaces and line ends
+  around them. The values of a key of several fields are stored as
+  typed, since a certificate or a block of several lines is such a
+  value; a page storing one takes only its name from here.
   """
 
   @field "API_KEY"
@@ -35,15 +42,23 @@ defmodule PrismWeb.VaultKey do
   def default_field, do: @field
 
   @doc """
-  The `vault.create` arguments for `key`. The name and the value are
-  taken without the spaces and line ends around them, which a paste
-  brings and no key holds. Nothing is checked here: the vault refuses a
-  blank name, no host or a host outside its grammar.
+  A credential's name as it is stored: what was typed, without the
+  spaces and line ends around it. Every page that stores a credential,
+  of one value or of several fields, names it through here.
+  """
+  @spec name(String.t()) :: String.t()
+  def name(typed) when is_binary(typed), do: String.trim(typed)
+
+  @doc """
+  The `vault.create` arguments for `key`. The name (`name/1`) and the
+  value are taken without the spaces and line ends around them, which a
+  paste brings and no key holds. Nothing is checked here: the vault
+  refuses a blank name, no host or a host outside its grammar.
   """
   @spec create_args(key()) :: %{String.t() => term()}
   def create_args(%{name: name, value: value, hosts: hosts} = key) do
     %{
-      "name" => String.trim(name),
+      "name" => name(name),
       "kind" => "api_key",
       "fields" => %{field(key[:field]) => String.trim(value)},
       "destination" => %{"hosts" => hosts(hosts), "scheme" => "https"},

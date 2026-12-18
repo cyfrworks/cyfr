@@ -43,6 +43,15 @@ defmodule PrismWeb.VaultKeyTest do
       assert args["fields"] == %{"API_KEY" => "sk-1 with space"}
     end
 
+    test "a credential's name is what was typed without the spaces and line ends around it, for every page" do
+      assert VaultKey.name(" work \n") == "work"
+      assert VaultKey.name("my work key") == "my work key"
+      assert VaultKey.name("   ") == ""
+
+      assert VaultKey.create_args(%{name: " work ", value: "v", hosts: "a.example"})["name"] ==
+               VaultKey.name(" work ")
+    end
+
     test "checks nothing: the vault refuses" do
       args = VaultKey.create_args(%{name: "", value: "   ", hosts: ""})
       assert args["name"] == ""
