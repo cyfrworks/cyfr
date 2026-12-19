@@ -88,10 +88,10 @@ import {
   today,
   told,
   week
-} from "../../../../../seed/entries/local/t/canvas/0.15.0/src/model.ts"
-import * as canvasModel from "../../../../../seed/entries/local/t/canvas/0.15.0/src/model.ts"
+} from "../../../../../seed/entries/local/t/canvas/0.15.1/src/model.ts"
+import * as canvasModel from "../../../../../seed/entries/local/t/canvas/0.15.1/src/model.ts"
 
-const VERSION = new URL("../../../../../seed/entries/local/t/canvas/0.15.0/", import.meta.url)
+const VERSION = new URL("../../../../../seed/entries/local/t/canvas/0.15.1/", import.meta.url)
 const SCAFFOLD = new URL("../../../lib/compendium/scaffold.ex", import.meta.url)
 
 const manifest = () => JSON.parse(readFileSync(new URL("cyfr-manifest.json", VERSION), "utf8"))

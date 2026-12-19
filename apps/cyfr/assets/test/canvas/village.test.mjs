@@ -49,10 +49,10 @@ import {
   snapshotted,
   start,
   village
-} from "../../../../../seed/entries/local/t/village/1.4.0/src/model.ts"
-import * as model from "../../../../../seed/entries/local/t/village/1.4.0/src/model.ts"
+} from "../../../../../seed/entries/local/t/village/1.4.1/src/model.ts"
+import * as model from "../../../../../seed/entries/local/t/village/1.4.1/src/model.ts"
 
-const VERSION = new URL("../../../../../seed/entries/local/t/village/1.4.0/", import.meta.url)
+const VERSION = new URL("../../../../../seed/entries/local/t/village/1.4.1/", import.meta.url)
 const SCAFFOLD = new URL("../../../lib/compendium/scaffold.ex", import.meta.url)
 
 const read = (path) => readFileSync(new URL(path, VERSION), "utf8")
