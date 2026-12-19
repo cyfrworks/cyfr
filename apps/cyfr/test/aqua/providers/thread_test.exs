@@ -794,8 +794,8 @@ defmodule Aqua.Providers.ThreadTest do
       # Here neither the tree nor Aqua's grant was made: the start meets
       # the grant first.
       assert said ==
-               "Aqua isn't set up yet — on your Aqua page, connect a brain, make a crew member " <>
-                 "and choose the one Aqua runs on"
+               "Aqua isn't set up yet. On your Aqua page, connect a program or a key, then choose " <>
+                 "what Aqua runs on."
     end
 
     test "a send naming no thread joins today's daily thread and answers its id", %{

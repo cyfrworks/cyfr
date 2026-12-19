@@ -937,12 +937,13 @@ defmodule Prima.Refusal do
 
   # Aqua runs on the crew member its file names (`Aqua.Files.Agent`),
   # which supplies its brain: a turn of Aqua whose member does not stand is
-  # refused with the sentence its card on the Aqua page says too.
+  # refused with the sentence the Aqua page says too where one is named; with
+  # none, that page's own steps, whose words this one takes, say what is left.
   defp row({:aqua_runs_on, :none, _member}),
     do:
       {:setup_required,
-       "Aqua isn't set up yet — on your Aqua page, connect a brain, make a crew member and " <>
-         "choose the one Aqua runs on"}
+       "Aqua isn't set up yet. On your Aqua page, connect a program or a key, then choose " <>
+         "what Aqua runs on."}
 
   defp row({:aqua_runs_on, :invalid, member}) when is_binary(member),
     do:
