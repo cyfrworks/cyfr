@@ -1018,7 +1018,7 @@ defmodule PrismWeb.ProgramsLiveTest do
       |> LazyHTML.query(~s([data-test="back-to-aqua"]))
       |> LazyHTML.attribute("href")
 
-    assert back =~ ~r{/aqua#aqua-may-use$}
+    assert back =~ ~r{/aqua/tools#aqua-may-use$}
   end
 
   # What a program writes may be a credential: the page hands it to the
@@ -1127,23 +1127,41 @@ defmodule PrismWeb.ProgramsLiveTest do
     refute small.details == large.details
   end
 
-  test "Reset folder answers in the row that was pressed, whatever row is open when the answer comes",
+  # The answer is held at the service until another row's Settings stands
+  # open, so it can only come after: it is said in the row that was pressed,
+  # by the program's name.
+  test "Reset folder answers in the row that was pressed, another row's Settings opened " <>
+         "before the answer comes",
        %{conn: conn, athanor: athanor} do
-    controller!()
+    {fake, _controller} = box!()
     %{id: id} = driven_row!(athanor)
+    driven_row!(athanor, "codex")
+    home = Prima.Instance.Wire.encode_home(Arca.Test.SuiteBoot.instance(), id)
 
     {view, _html} = mount_athanor(conn, "/programs", athanor)
     settings!(view, "claude")
     view |> element(~s([data-test="reset-folder"])) |> render_click()
+    Scripted.hold(fake, "home", 30_000)
     answer_ask(view)
-    # The person closes the row's Settings before the answer comes.
-    render_click(view, "toggle_expand", %{"name" => "claude"})
-    assert :sys.get_state(view.pid).socket.assigns.expanded_name == nil
-    answered(view)
+    assert_receive {:held, "home", service}, 2_000
 
-    assert said(view, "info") == "Emptied claude's folder (#{id})."
+    try do
+      settings!(view, "codex")
+      assert :sys.get_state(view.pid).socket.assigns.expanded_name == "codex"
+      assert has_element?(view, ~s([data-test="program-settings"]))
+      assert [_call] = running_calls(view)
+      assert :sys.get_state(view.pid).socket.assigns.answer == nil
+    after
+      send(service, :go)
+    end
+
+    answered(view)
+    assert_receive {:control, "home", %{"op" => "reset", "home_id" => ^home}, _fields}, 2_000
+
+    assert said(view, "info") == "Emptied claude's folder."
     assert answered_in(view) == "claude"
     assert notices(view) == %{}
+    assert :sys.get_state(view.pid).socket.assigns.expanded_name == "codex"
   end
 
   test "Reset folder empties the program's own folder, in the owner's words",
@@ -1169,7 +1187,7 @@ defmodule PrismWeb.ProgramsLiveTest do
     answered(view)
 
     assert_receive {:control, "home", %{"op" => "reset", "home_id" => ^home}, _fields}, 2_000
-    assert said(view, "info") == "Emptied claude's folder (#{id})."
+    assert said(view, "info") == "Emptied claude's folder."
     assert render(view) =~ "Reset folder"
     refute render(view) =~ "Reset home"
   end
@@ -1586,7 +1604,7 @@ defmodule PrismWeb.ProgramsLiveTest do
       send(held, :go)
       answered(view)
 
-      assert said(view, "info") == "Emptied claude-code's folder (#{row.id})."
+      assert said(view, "info") == "Emptied claude-code's folder."
       assert cell(view, "claude-code", "version") == "—"
       assert cell(view, "claude-code", "state") == "Not checked"
     end
@@ -1855,7 +1873,7 @@ defmodule PrismWeb.ProgramsLiveTest do
     assert has_element?(
              view,
              ~s(form#add-program label[for="program-disk"]),
-             "Storage limit (MB)"
+             "Storage limit (MiB)"
            )
 
     view
@@ -2332,8 +2350,10 @@ defmodule PrismWeb.ProgramsLiveTest do
     settings!(view, "claude")
     view |> element(~s(button[data-test="edit"])) |> render_click()
 
-    # The edit opens in the row's Settings, and Add a program stays shut.
-    assert has_element?(view, ~s(button[data-test="add-a-program"]), "Add a program")
+    # The edit opens in the row's Settings, and the header offers no Add a
+    # program beside it.
+    assert has_element?(view, ~s(tr form#add-program))
+    refute has_element?(view, ~s(button[data-test="add-a-program"]))
 
     # The person types the hosts again and saves; it reaches more than a
     # list that does not read, so it is asked.
@@ -2691,6 +2711,19 @@ defmodule PrismWeb.ProgramsLiveTest do
                "CYFR ended the program. The Programs page shows whether it can be opened again."
              )
            end)
+  end
+
+  # The id of the program form's Advanced fold as it is drawn now.
+  defp advanced_fold(view) do
+    [id] =
+      view
+      |> element("form#add-program")
+      |> render()
+      |> LazyHTML.from_fragment()
+      |> LazyHTML.query(~s(details[id^="program-advanced"]))
+      |> LazyHTML.attribute("id")
+
+    id
   end
 
   # A kept mcp program carrying every field a definition holds, among them
@@ -3431,6 +3464,28 @@ defmodule PrismWeb.ProgramsLiveTest do
       refute panel =~ "their-secret-tool"
     end
 
+    test "the card says whose use it shows while work of theirs is active, and an administrator's way to everyone's",
+         %{conn: conn, athanor: athanor, user: user} do
+      recorded!([held(1, athanor, "build", nil, 600)])
+      whose = "Your own use, on each machine. “Others” is everyone else's, as one sum."
+
+      {view, _html} = mount_athanor(conn, "/programs", athanor)
+      refute view |> element(~s([data-test="memory"])) |> render() =~ "Nothing of yours"
+      assert has_element?(view, ~s([data-test="memory"] [data-explain]), whose)
+      refute has_element?(view, ~s([data-test="memory-everyone"]))
+
+      {:ok, _} = Sanctum.TestContext.ensure_platform(user.user_id)
+      {admin, _html} = mount_athanor(conn, "/programs", athanor)
+      render(admin)
+      assert has_element?(admin, ~s([data-test="memory"] [data-explain]), whose)
+
+      assert has_element?(
+               admin,
+               ~s([data-test="memory-everyone"] a[href$="/settings/memory"]),
+               "Settings › Memory"
+             )
+    end
+
     test "a machine that has not answered within three polls says when it was counted, and holds nothing of theirs now",
          %{conn: conn, athanor: athanor} do
       recorded!([held(1, athanor, "build", nil, 600)])
@@ -3817,6 +3872,182 @@ defmodule PrismWeb.ProgramsLiveTest do
 
       {:ok, saved} = Arca.ProgramStorage.get(ctx(a), row.name)
       assert {saved.id == new.id, saved.tool_patterns} == {true, ["fetch"]}
+    end
+  end
+
+  test "a storage limit is one word in one unit, and a corrected one loses its refusal",
+       %{conn: conn, athanor: athanor} do
+    controller!()
+    {view, _html} = mount_athanor(conn, "/programs", athanor)
+    add_form!(view, "own-program")
+    typed = %{"name" => "gh", "command" => "gh mcp", "talk" => "mcp", "home" => "kept"}
+    view |> form("form#add-program", typed) |> render_change()
+
+    view |> form("form#add-program", Map.put(typed, "disk_mib", "2 GB")) |> render_submit()
+
+    # Refused under its own field, tied to it, with nothing under the form.
+    assert has_element?(
+             view,
+             "form#add-program input#program-disk ~ #program-disk-refusal[role=alert]",
+             ~s(Storage limit is a whole number of MiB, or of bytes followed by "bytes".)
+           )
+
+    assert has_element?(view, ~s(input#program-disk[aria-describedby="program-disk-refusal"]))
+    refute has_element?(view, "#program-refusal")
+    refute has_element?(view, "form#add-program[aria-describedby]")
+    assert has_element?(view, ~s(label[for="program-disk"]), "Storage limit (MiB)")
+    refute render(view) =~ "Disk"
+    refute render(view) =~ "(MB)"
+
+    view |> form("form#add-program", %{"disk_mib" => "2048"}) |> render_change()
+    refute has_element?(view, "form#add-program [role=alert]")
+    assert has_element?(view, ~s(form#add-program input[name="disk_mib"][value="2048"]))
+    assert {:error, :not_found} = Arca.ProgramStorage.get(ctx(athanor), "gh")
+  end
+
+  # A fold keeps the state the person left it in, so a refusal under one of
+  # its fields is drawn in a fold of its own, open.
+  test "a refusal for a field inside Advanced opens the fold and stands under its field",
+       %{conn: conn, athanor: athanor} do
+    controller!()
+    {view, _html} = mount_athanor(conn, "/programs", athanor)
+    add_form!(view, "own-program")
+    typed = %{"name" => "gh", "command" => "gh mcp", "talk" => "mcp"}
+    view |> form("form#add-program", typed) |> render_change()
+    assert has_element?(view, "form#add-program details#program-advanced:not([open])")
+
+    view |> form("form#add-program", Map.put(typed, "timeout_ms", "soon")) |> render_submit()
+
+    assert has_element?(
+             view,
+             "form#add-program details[open] input#reach-timeout ~ #reach-timeout-refusal",
+             "Timeout is a whole number of milliseconds, or empty for the default."
+           )
+
+    refute has_element?(view, "#program-refusal")
+    refute has_element?(view, "form#add-program[aria-describedby]")
+    assert has_element?(view, ~s(input#reach-timeout[aria-describedby="reach-timeout-refusal"]))
+
+    view |> form("form#add-program", %{"timeout_ms" => "2000"}) |> render_change()
+    refute has_element?(view, "form#add-program [role=alert]")
+    assert has_element?(view, ~s(form#add-program input[name="timeout_ms"][value="2000"]))
+    assert {:error, :not_found} = Arca.ProgramStorage.get(ctx(athanor), "gh")
+
+    # Each refusal draws a fold of its own, open: one the person closed
+    # since the last, which the browser would keep closed under the same
+    # id, opens again for the next.
+    first = advanced_fold(view)
+    view |> form("form#add-program", Map.put(typed, "timeout_ms", "soon")) |> render_submit()
+    second = advanced_fold(view)
+    view |> form("form#add-program", Map.put(typed, "timeout_ms", "later")) |> render_submit()
+    third = advanced_fold(view)
+
+    assert [first, second, third] |> Enum.uniq() |> length() == 3
+    assert has_element?(view, "form#add-program details##{third}[open] #reach-timeout-refusal")
+  end
+
+  test "a line of the settings that is no setting is refused under them",
+       %{conn: conn, athanor: athanor} do
+    controller!()
+    {view, _html} = mount_athanor(conn, "/programs", athanor)
+    add_form!(view, "own-program")
+    typed = %{"name" => "gh", "command" => "gh mcp", "talk" => "mcp"}
+
+    view |> form("form#add-program", Map.put(typed, "env", "no equals")) |> render_submit()
+
+    assert has_element?(
+             view,
+             ~s(form#add-program #program-env-refusal[role=alert]),
+             "Each env line is NAME=value"
+           )
+
+    assert has_element?(view, ~s(textarea#program-env[aria-describedby="program-env-refusal"]))
+    refute has_element?(view, "#program-refusal")
+
+    view |> form("form#add-program", %{"env" => "NODE_ENV=production"}) |> render_change()
+    refute has_element?(view, "form#add-program [role=alert]")
+  end
+
+  test "a storage limit of no whole MiB is shown in its bytes, in the row's settings",
+       %{conn: conn, athanor: athanor, user: user} do
+    controller!()
+    full_program!(user, athanor)
+    {view, _html} = mount_athanor(conn, "/programs", athanor)
+    settings!(view, "gh")
+
+    settings =
+      view |> element(~s([data-test="program-settings"])) |> render() |> LazyHTML.from_fragment()
+
+    assert settings |> LazyHTML.query("dd") |> Enum.at(0) |> LazyHTML.text() |> String.trim() ==
+             "16777217 bytes"
+  end
+
+  test "while a row's Edit is open the header offers no Add a program",
+       %{conn: conn, athanor: athanor} do
+    controller!()
+    driven_row!(athanor)
+    {view, _html} = mount_athanor(conn, "/programs", athanor)
+    assert has_element?(view, ~s(button[data-test="add-a-program"]))
+
+    settings!(view, "claude")
+    view |> element(~s(button[data-test="edit"])) |> render_click()
+    assert has_element?(view, "form#add-program")
+    refute has_element?(view, ~s(button[data-test="add-a-program"]))
+
+    render_click(view, "cancel_form", %{})
+    refute has_element?(view, "form#add-program")
+    assert has_element?(view, ~s(button[data-test="add-a-program"]))
+  end
+
+  # What the guard does with a program's hosts (`apps/locus/keeper/guard/
+  # rules.go`): the deployment's private hosts pass before the list is read,
+  # every other private address is refused, and the list admits among the
+  # rest.
+  test "the hosts' words say what the list limits and what stays reachable",
+       %{conn: conn, athanor: athanor} do
+    controller!()
+    {view, _html} = mount_athanor(conn, "/programs", athanor)
+    add_form!(view, "own-program")
+
+    help =
+      view
+      |> element(~s([data-test="hosts-help"]))
+      |> render()
+      |> LazyHTML.from_fragment()
+      |> LazyHTML.text()
+      |> String.split()
+      |> Enum.join(" ")
+
+    assert help ==
+             "The public hosts it may reach: exact names such as api.anthropic.com, separated " <>
+               "by commas; left empty, every public host. Whatever is listed, it also reaches " <>
+               "the private hosts this CYFR is set up with, its own registries and MCP " <>
+               "servers, and the resolver that looks names up; it reaches no other private " <>
+               "address. A name that shares an address with another admits that other too. " <>
+               "A program can still reach a host you said no to on a card: this is where to " <>
+               "limit it."
+
+    refute help =~ "only hosts"
+  end
+
+  # Every label names its control (`for=`): the form's, and a row's own.
+  test "every label is tied to its control", %{conn: conn, athanor: athanor} do
+    source =
+      Prima.Test.SourceTree.read(
+        Path.join(__DIR__, "../../../lib/prism_web/live/programs_live.ex")
+      )
+
+    labels = Regex.scan(~r/<label\b[^>]*>/s, source)
+    assert Enum.reject(labels, fn [label] -> label =~ "for=" end) == []
+
+    controller!()
+    driven_row!(athanor)
+    {view, _html} = mount_athanor(conn, "/programs", athanor)
+    settings!(view, "claude")
+
+    for id <- ["hosts-input-claude", "terminal-args-claude"] do
+      assert has_element?(view, ~s(label[for="#{id}"]))
+      assert has_element?(view, ~s(input##{id}))
     end
   end
 end

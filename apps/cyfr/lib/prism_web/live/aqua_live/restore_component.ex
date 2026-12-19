@@ -10,8 +10,8 @@ defmodule PrismWeb.AquaLive.RestoreComponent do
   Neither touches the packs of scrolls, which are kept on the Scrolls
   group. Each is asked in the owner's words with what the owner reads it
   would take (`ask_reset/3`), and shows what the owner answers it took.
-  Either changes what the roster shows, so both are asked of the page
-  (`{:refresh, :agents}`, `{:refresh, :skills}`).
+  Either changes what the roster shows, so the page is asked to read it
+  again (`{:refresh, :agents}`).
   """
 
   use PrismWeb, :live_component
@@ -73,7 +73,6 @@ defmodule PrismWeb.AquaLive.RestoreComponent do
     case call_aqua(socket.assigns.context, "reset", args) do
       {:ok, %{reverted: reverted, kept: kept}} ->
         send(self(), {:refresh, :agents})
-        send(self(), {:refresh, :skills})
 
         {:noreply, assign(socket, :reset_result, %{reverted: reverted, kept: kept, all?: all?})}
 
@@ -133,7 +132,7 @@ defmodule PrismWeb.AquaLive.RestoreComponent do
           <div>
             <h4 class="text-sm font-medium text-gray-200">Shipped files</h4>
             <p class="text-[11px] text-gray-500">
-              Aqua's own file and the athanor's rules file, aqua/rules.md, ship with the server. Restoring puts an edited copy of either back to what shipped; crew members this athanor made are kept, and so are your packs of scrolls.
+              Aqua's own file and your rules file, aqua/rules.md, come with CYFR. Restoring puts an edited copy of either back to what shipped; crew members this athanor made are kept, and so are your packs of scrolls.
             </p>
           </div>
           <button

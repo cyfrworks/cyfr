@@ -34,7 +34,7 @@ defmodule PrismWeb.SettingsLiveTest do
       {view, _html} = conn |> log_in_user(person) |> mount_athanor("/settings")
 
       assert icons(view) ==
-               ~w(aqua account devices preferences files schedules vault api_keys webhooks
+               ~w(aqua aqua_tools account devices preferences files schedules vault api_keys webhooks
                   programs mcp_servers activities executions enforcements compendium builds
                   registry reports system tips legal)
 

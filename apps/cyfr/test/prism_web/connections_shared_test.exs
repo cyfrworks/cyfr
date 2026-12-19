@@ -13,6 +13,45 @@ defmodule PrismWeb.ConnectionsSharedTest do
 
   alias PrismWeb.CoreComponents
 
+  describe "a tick-box row" do
+    test "ties its label to the box, and its refusal stands under the label in place of the help" do
+      assigns = %{refusal: nil}
+
+      row = fn assigns ->
+        ~H"""
+        <CoreComponents.tick_field
+          label="Let reagents read it"
+          for="reads"
+          hint="Off unless you say."
+          refusal={@refusal}
+        >
+          <input id="reads" type="checkbox" name="reads" />
+        </CoreComponents.tick_field>
+        """
+      end
+
+      plain = assigns |> row.() |> rendered_to_string() |> LazyHTML.from_fragment()
+
+      assert plain |> LazyHTML.query(~s(label[for="reads"])) |> LazyHTML.text() ==
+               "Let reagents read it"
+
+      assert plain |> LazyHTML.query(~s(input#reads[type="checkbox"])) |> Enum.count() == 1
+      assert LazyHTML.text(plain) =~ "Off unless you say."
+      assert plain |> LazyHTML.query("#reads-refusal") |> Enum.count() == 0
+
+      refused =
+        %{refusal: "Not for this kind."}
+        |> row.()
+        |> rendered_to_string()
+        |> LazyHTML.from_fragment()
+
+      assert refused |> LazyHTML.query(~s(#reads-refusal[role="alert"])) |> LazyHTML.text() =~
+               "Not for this kind."
+
+      refute LazyHTML.text(refused) =~ "Off unless you say."
+    end
+  end
+
   describe "the Copy button" do
     test "is quiet, copies its text at a press and names what it copies" do
       html =
@@ -23,6 +62,13 @@ defmodule PrismWeb.ConnectionsSharedTest do
 
       button = html |> LazyHTML.from_fragment() |> LazyHTML.query("button[data-copy]")
       assert String.trim(LazyHTML.text(button)) == "Copy"
+
+      # What the browser's answer is written into: the words, and a status
+      # a reader hears, empty until a press.
+      assert button |> LazyHTML.query("[data-copy-label]") |> LazyHTML.text() == "Copy"
+      said = LazyHTML.query(button, ~s([data-copy-said][role="status"][aria-live="polite"]))
+      assert LazyHTML.text(said) == ""
+      assert hd(LazyHTML.attribute(button, "phx-mounted")) =~ "data-copied"
       assert LazyHTML.attribute(button, "aria-label") == ["Copy the address"]
       assert LazyHTML.attribute(button, "type") == ["button"]
       [press] = LazyHTML.attribute(button, "phx-click")

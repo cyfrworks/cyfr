@@ -12,6 +12,8 @@ defmodule Prism do
     canvas the glass shows.
   - `Prism.Arrangement` — the person's gestures on their screen, made on
     their layout.
+  - `Prism.CanvasOffers` — the shipped canvases a pull would bring an
+    athanor, to install or to update.
   - `Prism.CanvasValidation` — a candidate canvas version trialled on the
     glass before it opens live.
   - `Prism.Fallback` — the shipped canvas shown in the place of one that
@@ -27,6 +29,7 @@ defmodule Prism do
     exports: [
       Appearance,
       Arrangement,
+      CanvasOffers,
       CanvasValidation,
       Fallback,
       Frames,

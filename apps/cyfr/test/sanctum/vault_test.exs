@@ -89,13 +89,8 @@ defmodule Sanctum.VaultTest do
     end
   end
 
-  defp entering(ctx, operation, params, name) do
-    Sanctum.TestContext.confirmed(ctx, :credential_entry, %{
-      operation: operation,
-      arguments: params,
-      resource: name
-    })
-  end
+  defp entering(ctx, operation, params, name),
+    do: Sanctum.TestContext.confirmed_change(ctx, operation, params, name)
 
   # A rebind its person confirmed: asked, proven and repeated as Prism
   # repeats a change once its person confirmed it
@@ -243,6 +238,117 @@ defmodule Sanctum.VaultTest do
       assert is_binary(id)
       {:ok, listed} = Vault.list(person)
       refute Enum.any?(listed, &(&1.name == "unproven"))
+    end
+
+    # What a person confirming a key reads is in the stored preview the
+    # proof's digest binds: where it may be sent, what it is stored as and
+    # whether a reagent may read it, and never a value.
+    defp asked_details(person, params) do
+      assert {:error, {:confirmation_required, %{id: id, operation: "vault.create"}}} =
+               Vault.create(person, params)
+
+      record = confirmation!(person, id)
+      assert {record.operation, record.action} == {"vault.create", "credential_entry"}
+      preview = Jason.decode!(record.preview)
+      assert preview["resource"] == params.name
+      refute record.preview =~ "sk-shown"
+      {id, preview["details"]}
+    end
+
+    test "a plain key's confirmation shows its host, its field and that no reagent reads it",
+         %{person: person} do
+      {id, details} =
+        asked_details(person, %{
+          name: "plain",
+          kind: "api_key",
+          fields: %{"API_KEY" => "sk-shown"},
+          destination: %{"hosts" => ["api.plain.example"]}
+        })
+
+      assert details == %{
+               "hosts" => ["api.plain.example"],
+               "field_names" => ["API_KEY"],
+               "disclosed" => "no"
+             }
+
+      # The proof confirms what was shown: the entry made is that binding.
+      Sanctum.TestContext.prove!(person, id)
+
+      assert {:ok, view} =
+               Vault.create(%{person | confirmation_id: id}, %{
+                 name: "plain",
+                 kind: "api_key",
+                 fields: %{"API_KEY" => "sk-shown"},
+                 destination: %{"hosts" => ["api.plain.example"]}
+               })
+
+      made = row!(person, view.id)
+      assert Vault.create_details(made.destination, %{"API_KEY" => ""}, false) == details
+      assert made.attach_only == true
+    end
+
+    test "a field of another name, as a need gives it, is in what is confirmed",
+         %{person: person} do
+      {_id, details} =
+        asked_details(person, %{
+          name: "needed",
+          kind: "api_key",
+          fields: %{"OPENROUTER_API_KEY" => "sk-shown"},
+          destination: %{"hosts" => ["openrouter.ai"]}
+        })
+
+      assert details["field_names"] == ["OPENROUTER_API_KEY"]
+    end
+
+    test "http, a port, methods and paths are each in what is confirmed", %{person: person} do
+      {_id, details} =
+        asked_details(person, %{
+          name: "narrow",
+          kind: "api_key",
+          fields: %{"API_KEY" => "sk-shown"},
+          destination: %{
+            "hosts" => ["one.example", "two.example"],
+            "scheme" => "http",
+            "port" => 8080,
+            "methods" => ["POST"],
+            "paths" => ["/v1/"]
+          }
+        })
+
+      assert details == %{
+               "hosts" => ["one.example", "two.example"],
+               "scheme" => "http",
+               "port" => "8080",
+               "methods" => ["POST"],
+               "paths" => ["/v1/"],
+               "field_names" => ["API_KEY"],
+               "disclosed" => "no"
+             }
+    end
+
+    test "that reagents may read it is in what is confirmed, and a bundle's field names",
+         %{person: person} do
+      {_id, details} =
+        asked_details(person, %{
+          name: "read",
+          kind: "bundle",
+          fields: %{"url" => "https://db.example", "anon_key" => "sk-shown"},
+          destination: %{"hosts" => ["db.example"]},
+          disclose: true
+        })
+
+      assert details == %{
+               "hosts" => ["db.example"],
+               "field_names" => ["anon_key", "url"],
+               "disclosed" => "yes"
+             }
+    end
+
+    test "every part a create's confirmation can show has its words on the card" do
+      labels = Sanctum.Catalog.words("vault.create").labels
+
+      for part <- ~w(hosts scheme port methods paths field_names disclosed),
+          do: assert(is_binary(labels[part]) and labels[part] != "", part)
     end
 
     test "rotated from a session with no proof, the material stays", %{person: person} do

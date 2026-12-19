@@ -450,9 +450,12 @@ defmodule PrismWeb.ShellLive do
 
   The view counts what waits for the person
   (`PrismWeb.ShellLive.Waiting`): their confirmations, questions and
-  frames' requests, the files offered to them and the passkeys that wait
-  to be added. The dock tells each (`PrismWeb.CanvasLive`), and its
-  count's press reads the count again (`count_answers`).
+  frames' requests, the files offered to them, the passkeys that wait
+  to be added, and a newer version of the canvas their threads are drawn
+  on. The dock tells each (`PrismWeb.CanvasLive`), and its
+  count's press reads the count again (`count_answers`). The newer
+  canvas's press opens Preferences at Canvases (`canvas_newer`), and its
+  second control puts it away for that version (`canvas_newer_close`).
 
   ## The picker
 
@@ -992,6 +995,25 @@ defmodule PrismWeb.ShellLive do
   # The dock's count of what waits, pressed.
   def handle_event("count_answers", _params, socket),
     do: {:noreply, PrismWeb.ShellLive.Waiting.count(socket)}
+
+  # The dock's line of a newer version of the person's canvas, pressed:
+  # Preferences at Canvases, where its Update stands.
+  def handle_event("canvas_newer", _params, socket) do
+    CyfrWeb.ContextGuard.guard(socket, fn socket ->
+      {:noreply,
+       move_page(
+         socket,
+         PrismWeb.Nav.href("/settings/preferences#canvases", socket.assigns.athanor_route)
+       )}
+    end)
+  end
+
+  # That line put away by the person, for the version it tells.
+  def handle_event("canvas_newer_close", _params, socket) do
+    CyfrWeb.ContextGuard.guard(socket, fn socket ->
+      {:noreply, PrismWeb.ShellLive.Waiting.put_away(socket)}
+    end)
+  end
 
   def handle_event("canvas_link_dismiss", _params, socket),
     do: {:noreply, assign(socket, link_drawn: nil, link_admitted: nil)}
@@ -4501,7 +4523,12 @@ defmodule PrismWeb.ShellLive do
       |> assign(:current_preview_index, 0)
       |> assign(:listed, true)
 
-    if before, do: arrived(socket, before), else: socket
+    # Every read after the first also reads what the dock tells of a newer
+    # version of the person's canvas, which the first read's caller does
+    # (`PrismWeb.ShellLive.Waiting.start/1`).
+    if before,
+      do: socket |> arrived(before) |> PrismWeb.ShellLive.Waiting.canvas(),
+      else: socket
   end
 
   # The card of a tincture the registry lists. Its id is its versionless
@@ -4770,7 +4797,7 @@ defmodule PrismWeb.ShellLive do
   def handle_info(%Cyfr.Bus.LayoutPublished{user_id: user_id, thread: nil}, socket) do
     if user_id == socket.assigns.context.user_id do
       send_update(PrismWeb.CanvasLive, id: "canvas", reload: true)
-      {:noreply, socket}
+      {:noreply, PrismWeb.ShellLive.Waiting.canvas(socket)}
     else
       {:noreply, socket}
     end

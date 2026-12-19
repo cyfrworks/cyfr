@@ -31,7 +31,7 @@ defmodule PrismWeb.ApiKeysLiveTest do
 
     label = fn scope ->
       view
-      |> element(~s(input[phx-value-scope="#{scope}"] + span))
+      |> element(~s(label[for="api-key-scope-#{scope}"]))
       |> render()
       |> LazyHTML.from_fragment()
       |> LazyHTML.text()
@@ -101,7 +101,7 @@ defmodule PrismWeb.ApiKeysLiveTest do
              Sanctum.ApiKey.get(ctx, "narrow")
 
     wait_until(
-      fn -> render(view) =~ "r:local.ship, t:local.fetch" end,
+      fn -> has_element?(view, ~s([data-test="key-row-tools"]), "ship, fetch") end,
       2_000,
       "the key's row"
     )
@@ -113,7 +113,7 @@ defmodule PrismWeb.ApiKeysLiveTest do
            |> LazyHTML.from_fragment()
            |> LazyHTML.query("li")
            |> Enum.map(&String.trim(LazyHTML.text(&1))) ==
-             ["Run tools", "Manage keys, webhooks and programs"]
+             ["Run tools", "Manage keys, webhooks, programs and MCP servers"]
 
     refute render(view) =~ "Cannot be used"
     Cyfr.Test.Sandbox.end_views()
@@ -169,9 +169,16 @@ defmodule PrismWeb.ApiKeysLiveTest do
       assert granted =~ word, "what the preset grants leaves out #{word}"
     end
 
-    # What the permission's short label does not say is among them.
-    assert granted =~ "Send you a notice, and run the cleanup of old records"
-    assert granted =~ "Read every stored file of yours"
+    # What the permission's short label does not say is among them, each
+    # as the operations have it: a notice goes to a webhook the key names,
+    # and the wider read of stored files wants the reading permission too.
+    assert granted =~ "Send a notice to a webhook it names"
+    assert granted =~ "Run the cleanup of old records"
+
+    assert granted =~
+             "With “Read files, runs and logs” too: read every stored file of yours"
+
+    refute granted =~ "Send you a notice"
   end
 
   test "every permission says what it lets a key do, in the one definition the page draws from" do
@@ -248,7 +255,7 @@ defmodule PrismWeb.ApiKeysLiveTest do
     assert has_element?(
              view,
              ~s([data-test="key-tools"]),
-             "With these tools only: r:local.ship, t:local.fetch."
+             "With these tools only: ship, fetch."
            )
 
     # With nothing ticked there is nothing to make.
@@ -561,5 +568,124 @@ defmodule PrismWeb.ApiKeysLiveTest do
     assert has_element?(view, ~s(#api-key-form input[name="name"][value=""]))
     assert has_element?(view, ~s(#api-key-form input[name="tools"][value=""]))
     Cyfr.Test.Sandbox.end_views()
+  end
+
+  # A tool reads by its name, and by its version too where one is typed
+  # (a stored key names none); the reference stands under the row's Details.
+  test "a tool reads by its name in what the key can do and in its row, the reference under Details",
+       %{conn: conn} do
+    user = test_user()
+    conn = log_in_user(conn, user)
+    ctx = %{Sanctum.TestContext.local() | athanor_id: seated_athanor().id, user_id: user.user_id}
+
+    {:ok, _} =
+      Sanctum.TestContext.create_key(ctx, %{
+        name: "narrow",
+        scope: ["execute"],
+        tools: ["r:local.ship", "r:acme.fetch"]
+      })
+
+    {view, _html} = mount_athanor(conn, "/api-keys")
+    wait_until(fn -> render(view) =~ "narrow" end, 2_000, "the list")
+
+    assert view |> element(~s([data-test="key-row-tools"])) |> render() =~
+             ~r/>\s*ship, acme\.fetch\s*</
+
+    refs =
+      view
+      |> render()
+      |> LazyHTML.from_fragment()
+      |> LazyHTML.query(~s(details#api-key-details-narrow [data-test="key-row-reference"]))
+      |> Enum.map(&(&1 |> LazyHTML.text() |> String.trim()))
+
+    assert refs == ["r:local.ship", "r:acme.fetch"]
+
+    render_click(view, "toggle_create")
+
+    render_change(view, "form_changed", %{
+      "name" => "n",
+      "tools" => "r:local.ship:1.2.0 not-a-ref"
+    })
+
+    assert has_element?(
+             view,
+             ~s([data-test="key-tools"]),
+             "With these tools only: ship 1.2.0, not-a-ref."
+           )
+  end
+
+  describe "the three rules of a page" do
+    test "a name the owner refuses is refused under Name, tied to it, and goes when the name changes",
+         %{conn: conn} do
+      {view, _} = conn |> log_in_user(test_user()) |> mount_athanor("/api-keys")
+      render_click(view, "toggle_create")
+      refute has_element?(view, "#api-key-form[aria-describedby]")
+
+      render_submit(view, "create", %{"name" => "", "tools" => ""})
+      under = ~s(#api-key-name-refusal[role="alert"])
+      wait_until(fn -> has_element?(view, under) end, 2_000, "the refusal under Name")
+
+      assert has_element?(view, ~s(#api-key-name[aria-describedby="api-key-name-refusal"]))
+      refute has_element?(view, "#api-key-refusal")
+      refute has_element?(view, "#api-key-form[aria-describedby]")
+      refute has_element?(view, "#flash-error")
+
+      render_change(view, "form_changed", %{"name" => "better", "tools" => ""})
+      refute has_element?(view, under)
+    end
+
+    test "a refusal about no one field is the form's own, tied to the form" do
+      page = File.read!(Path.expand("../../../lib/prism_web/live/api_keys_live.ex", __DIR__))
+
+      assert page =~ ~s(aria-describedby={@refusal && "api-key-refusal"})
+
+      assert page =~
+               ~s(<.field_refusal :if={@refusal} id="api-key-refusal">{@refusal}</.field_refusal>)
+    end
+
+    test "a refusal about the tools stands under Only these tools, and goes when that field changes",
+         %{conn: conn} do
+      {view, _} = conn |> log_in_user(test_user()) |> mount_athanor("/api-keys")
+      render_click(view, "toggle_create")
+
+      # No tool's name: the owner refuses it by its reason.
+      render_change(view, "form_changed", %{"name" => "ci", "tools" => "bad"})
+      render_submit(view, "create", %{"name" => "ci", "tools" => "bad"})
+
+      under = ~s(#api-key-tools-refusal[role="alert"])
+      wait_until(fn -> has_element?(view, under) end, 2_000, "the refusal under the field")
+
+      assert view |> element(under) |> render() =~ "Name each tool as its type"
+      assert has_element?(view, ~s(#api-key-tools[aria-describedby="api-key-tools-refusal"]))
+      refute has_element?(view, "#api-key-refusal")
+      refute has_element?(view, "#api-key-form[aria-describedby]")
+      refute has_element?(view, "#flash-error")
+
+      # Another field changed leaves it; its own field changed takes it.
+      render_change(view, "form_changed", %{"name" => "ci-2", "tools" => "bad"})
+      assert has_element?(view, under)
+
+      render_change(view, "form_changed", %{"name" => "ci-2", "tools" => "r:local.ship"})
+      refute has_element?(view, under)
+    end
+
+    test "every label is tied to its control, and the submit row stays in sight" do
+      page = File.read!(Path.expand("../../../lib/prism_web/live/api_keys_live.ex", __DIR__))
+
+      # No label is written by hand: a field's is `form_field`'s, and a
+      # tick box's the shared row's, which carries the id the box has.
+      refute page =~ "<label"
+
+      assert page =~
+               ~r/<\.tick_field\s+:for=\{\{scope, what\} <- @permissions\}\s+label=\{what\}\s+for=\{"api-key-scope-" <> scope\}/
+
+      assert page =~ ~s(id={"api-key-scope-" <> scope})
+
+      # The form's buttons stick to the foot of the page's own scroll,
+      # whatever stands above them. That they are in sight is the
+      # browser's to show.
+      assert [row] = Regex.run(~r/data-test="api-key-submit-row"\s+class="[^"]*"/, page)
+      assert row =~ ~r/\bsticky -bottom-4\b/
+    end
   end
 end

@@ -275,10 +275,17 @@ defmodule PrismWeb.McpServersLiveTest do
     assert has_element?(
              view,
              ~s([data-test="mcp-off-for-aqua"]),
-             "A server you add is off for Aqua until you switch it on, under What Aqua may use on the"
+             "A server you add is off for Aqua until you switch it on, under"
            )
 
-    assert has_element?(view, ~s([data-test="mcp-off-for-aqua"] a[href$="/aqua"]), "Aqua page")
+    # The link leads to the page itself, not to Aqua's page a press before it.
+    assert has_element?(
+             view,
+             ~s([data-test="mcp-off-for-aqua"] a[href$="/aqua/tools"]),
+             "What Aqua may use"
+           )
+
+    assert has_element?(view, ~s([data-test="mcp-off-for-aqua"]), ", in Settings.")
 
     # It is the page's one sentence, the first thing under its title.
     assert has_element?(
@@ -911,12 +918,17 @@ defmodule PrismWeb.McpServersLiveTest do
              {false, ["search", "issues.*"], nil,
               %{"X-Hub" => "hub-literal-0123", "Authorization" => "vault:local-key"}}
 
-    # A timeout that is not a whole number is refused in the form.
     view |> element(~s(button[data-test="edit"])) |> render_click()
     view |> form("#edit-connection", %{"timeout_ms" => "soon"}) |> render_submit()
 
-    assert view |> element("form#edit-connection #mcp-edit-refusal[role=alert]") |> render() =~
-             "Timeout is a whole number of milliseconds"
+    # A timeout that is not a whole number is refused under its own field,
+    # and nothing stands under the whole form.
+    assert view
+           |> element("form#edit-connection input#reach-timeout ~ #reach-timeout-refusal")
+           |> render() =~ "Timeout is a whole number of milliseconds"
+
+    refute has_element?(view, "#mcp-edit-refusal")
+    refute has_element?(view, "form#edit-connection[aria-describedby]")
 
     assert {:ok, ^saved} = Arca.ConnectionStorage.get(ctx(athanor), "relay")
   end
@@ -1352,5 +1364,161 @@ defmodule PrismWeb.McpServersLiveTest do
     assert said =~ "Peer declined"
     refute sentence =~ "\r"
     assert byte_size(said) <= byte_size(Prima.Sanitizer.foreign(String.duplicate("x", 3000)))
+  end
+
+  defp connection!(athanor) do
+    {:ok, row} =
+      Arca.ConnectionStorage.insert(ctx(athanor), %{
+        cap: 0,
+        name: "relay",
+        url: "https://127.0.0.1:9/mcp",
+        enabled: false
+      })
+
+    row
+  end
+
+  describe "one form at a time" do
+    test "a row's Edit opened closes Add, and Add opened closes the Edit, each with its own " <>
+           "words and refusal",
+         %{conn: conn, athanor: athanor} do
+      connection!(athanor)
+      {view, _html} = mount_athanor(conn, "/mcp-servers", athanor)
+
+      view |> element(~s(button[data-test="add-mcp-server"])) |> render_click()
+      view |> form("form#add-mcp-server", %{"name" => "typed", "target" => ""}) |> render_submit()
+      assert has_element?(view, "form#add-mcp-server #mcp-target-refusal")
+
+      # The Edit opens alone: Add is gone, and the header offers no other.
+      edit!(view, "relay")
+      assert has_element?(view, "form#edit-connection")
+      refute has_element?(view, "form#add-mcp-server")
+      refute has_element?(view, ~s(button[data-test="add-mcp-server"]))
+      refute has_element?(view, "form#edit-connection [role=alert]")
+
+      # A line that is no header is refused under Headers, tied to the
+      # box, with nothing under the whole form; it goes as the box changes.
+      view |> form("form#edit-connection", %{"headers" => "no colon"}) |> render_submit()
+
+      assert has_element?(
+               view,
+               "form#edit-connection #edit-connection-headers-refusal[role=alert]",
+               "Each header line is Name: value"
+             )
+
+      assert has_element?(
+               view,
+               ~s(#edit-connection-headers[aria-describedby="edit-connection-headers-refusal"])
+             )
+
+      refute has_element?(view, "#mcp-edit-refusal")
+      refute has_element?(view, "form#edit-connection[aria-describedby]")
+
+      view
+      |> form("form#edit-connection", %{"headers" => "X-One: 1"})
+      |> render_change(%{"_target" => ["headers"]})
+
+      refute has_element?(view, "form#edit-connection [role=alert]")
+      view |> form("form#edit-connection", %{"headers" => "no colon"}) |> render_submit()
+      assert has_element?(view, "#edit-connection-headers-refusal")
+
+      # Add opened closes the Edit, and holds nothing of either form.
+      render_click(view, "toggle_add", %{})
+      refute has_element?(view, "form#edit-connection")
+      assert has_element?(view, ~s(form#add-mcp-server input[name="name"]))
+      refute has_element?(view, ~s(form#add-mcp-server input[name="name"][value="typed"]))
+      refute has_element?(view, "form#add-mcp-server [role=alert]")
+
+      # The Edit opened again shows the row as it is kept, its refusal gone.
+      view |> element(~s(button[data-test="edit"])) |> render_click()
+      refute has_element?(view, "form#add-mcp-server")
+      refute has_element?(view, "form#edit-connection [role=alert]")
+      refute render(view) =~ "no colon"
+
+      view |> element(~s(form#edit-connection [data-test="edit-cancel"])) |> render_click()
+      assert has_element?(view, ~s(button[data-test="add-mcp-server"]))
+    end
+
+    test "a corrected field loses its refusal as it is typed", %{conn: conn, athanor: athanor} do
+      connection!(athanor)
+      {view, _html} = mount_athanor(conn, "/mcp-servers", athanor)
+
+      view |> element(~s(button[data-test="add-mcp-server"])) |> render_click()
+      view |> form("form#add-mcp-server", %{"name" => "", "target" => ""}) |> render_submit()
+      assert has_element?(view, "#mcp-name-refusal")
+      assert has_element?(view, "#mcp-target-refusal")
+
+      # The name given: its refusal goes, the address's stays.
+      view |> form("form#add-mcp-server", %{"name" => "notion"}) |> render_change()
+      refute has_element?(view, "#mcp-name-refusal")
+      assert has_element?(view, "#mcp-target-refusal")
+
+      view |> form("form#add-mcp-server", %{"target" => "npx -y x"}) |> render_change()
+      refute has_element?(view, "form#add-mcp-server [role=alert]")
+      assert has_element?(view, ~s(form#add-mcp-server input[name="name"][value="notion"]))
+
+      # An Edit's refusal goes as a field changes, what was typed kept.
+      edit!(view, "relay")
+      view |> form("form#edit-connection", %{"timeout_ms" => "soon"}) |> render_submit()
+      assert has_element?(view, "#reach-timeout-refusal[role=alert]")
+      view |> form("form#edit-connection", %{"timeout_ms" => "2000"}) |> render_change()
+      refute has_element?(view, "form#edit-connection [role=alert]")
+      assert has_element?(view, ~s(form#edit-connection input[name="timeout_ms"][value="2000"]))
+    end
+  end
+
+  # Every label names its control (`for=`), in Add, in an Edit and in the
+  # reach fields a program's form shares.
+  test "every label is tied to its control", %{conn: conn, athanor: athanor} do
+    source =
+      Prima.Test.SourceTree.read(
+        Path.join(__DIR__, "../../../lib/prism_web/live/mcp_servers_live.ex")
+      )
+
+    # No label is written by hand: a field's is the shared field's, a tick
+    # box's the shared tick row's.
+    assert Regex.scan(~r/<label\b[^>]*>/s, source) == []
+    assert source =~ ~s(<.tick_field)
+
+    connection!(athanor)
+    {view, _html} = mount_athanor(conn, "/mcp-servers", athanor)
+    edit!(view, "relay")
+
+    for {id, words} <- [
+          {"edit-connection-url", "Address"},
+          {"edit-connection-headers", "Headers (Name: value per line)"},
+          {"reach-console", "Its tools may be called from the command line"},
+          {"reach-tool-patterns", "Tools it offers"},
+          {"reach-timeout", "Timeout"}
+        ] do
+      assert has_element?(view, ~s(form#edit-connection label[for="#{id}"]), words)
+      assert has_element?(view, ~s(form#edit-connection ##{id}))
+    end
+  end
+
+  # A row's call is work of the CYFR's opening (`PrismWeb.Ops.run_to_end/2`).
+  # One the opening does not admit, as when it closes, or its registry is
+  # gone with its tree, runs nothing and answers a refusal: the page ends
+  # the wait and says it in the row pressed.
+  test "a call the CYFR's opening does not admit ends the wait and is said in the row",
+       %{conn: conn, athanor: athanor} do
+    connection!(athanor)
+    instance = Arca.Test.SuiteBoot.instance()
+    {view, _html} = mount_athanor(conn, "/mcp-servers", athanor)
+
+    on_exit(fn -> Cyfr.Instances.Gate.reopen(instance) end)
+    assert {:ok, _out} = Cyfr.Instances.Gate.begin_close(instance)
+
+    render_click(view, "test", %{"name" => "relay"})
+    answered(view)
+
+    refute has_element?(view, ~s([data-test="mcp-working"]))
+    assert answered_in(view) == "relay"
+
+    assert has_element?(
+             view,
+             ~s(tr[data-answer="relay"] [role="alert"]),
+             "This CYFR is resting. Try again in a moment."
+           )
   end
 end

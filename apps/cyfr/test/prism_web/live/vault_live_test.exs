@@ -96,6 +96,34 @@ defmodule PrismWeb.VaultLiveTest do
   @not_a_kind "Choose whether it holds an API key or a bundle of fields"
   @uses_unread "What uses these keys could not be read right now."
 
+  # The page's source, each opening tag of `tag` whole: one that fits a line,
+  # or one the formatter broke, which ends at a line holding `>` alone.
+  defp opening_tags(tag) do
+    source = File.read!(Path.expand("../../../lib/prism_web/live/vault_live.ex", __DIR__))
+    Regex.scan(~r/<#{tag}\b(?:[^\n]*>\n|.*?\n\s*>\n)/s, source) |> List.flatten()
+  end
+
+  test "every form ends a refusal as its field changes and names its own refusal, and every " <>
+         "label names its control" do
+    forms = opening_tags("form")
+    assert length(forms) == 8
+
+    for form <- forms do
+      assert form =~ ~s(phx-change="edited"), form
+      assert form =~ "aria-describedby=", form
+      # What is typed is kept control by control, so the form can draw a
+      # refusal under a field.
+      refute form =~ "phx-update", form
+    end
+
+    # No label is written by hand: a field's is `form_field/1`'s, a tick
+    # box's `tick_field/1`'s, each naming its control.
+    assert opening_tags("label") == []
+    ticks = opening_tags(".tick_field")
+    assert length(ticks) == 2
+    for tick <- ticks, do: assert(tick =~ ~r/\bfor=/, tick)
+  end
+
   describe "GET /vault (unauthenticated)" do
     test "redirects to login", %{conn: conn} do
       assert {:error, {:redirect, %{to: "/login"}}} =
@@ -293,10 +321,15 @@ defmodule PrismWeb.VaultLiveTest do
     {view, _html} = mount_athanor(conn, "/vault?need=r:local.hinted:2.0.4")
 
     assert texts(view, ~s(#vault-create-form [data-test="need-hint"])) == [
-             "r:local.hinted:2.0.4 asks for a key: to call the OpenRouter API with your key",
+             "hinted 2.0.4 asks for a key: to call the OpenRouter API with your key",
              "The reagent sends the key to openrouter.ai: type that here.",
              "It reads the field OPENROUTER_API_KEY."
            ]
+
+    # The reagent is named as a person names it; its reference is under
+    # Details, closed.
+    assert texts(view, ~s|#vault-create-need:not([open]) [data-test="need-reference"]|) ==
+             ["r:local.hinted:2.0.4"]
 
     # A hint is no value: every field is empty, and disclosure is off.
     for field <- ~w(name provider_hint destination_hosts destination_port destination_methods
@@ -379,7 +412,7 @@ defmodule PrismWeb.VaultLiveTest do
     {view, _html} = mount_athanor(conn, "/vault?need=r:local.hinted")
 
     assert texts(view, ~s(#vault-create-form [data-test="need-hint"])) == [
-             "r:local.hinted:2.0.5 asks for a key: to call it with your key",
+             "hinted 2.0.5 asks for a key: to call it with your key",
              "The reagent sends the key to new.example: type that here.",
              "It reads the field NEW_API_KEY."
            ]
@@ -787,7 +820,132 @@ defmodule PrismWeb.VaultLiveTest do
       })
       |> render_submit()
 
-      assert texts(view, "#vault-create-refusal[role=alert]") == ["Paste the key"]
+      # Said under the field it is about, and nowhere else.
+      assert texts(view, "#vault-create-value-refusal[role=alert]") == ["Paste the key"]
+      assert texts(view, "#vault-create-form [data-refusal]") == ["Paste the key"]
+    end
+
+    test "a bundle's name is stored without the spaces around it, as a key's is, and its " <>
+           "values as its lines hold them",
+         %{view: view, ctx: ctx} do
+      for {kind, more} <- [
+            {"key", %{"value" => "sk-work"}},
+            {"bundle", %{"kind" => "bundle", "fields" => "KEY= k  v\nNOTE=a = b"}}
+          ] do
+        name = named("work " <> kind)
+        typed = Map.merge(%{"name" => " #{name} \n", "destination_hosts" => "a.example"}, more)
+        # The entry is found by the name the vault holds, not the one typed.
+        create_confirmed!(view, ctx, typed)
+        {:ok, entries} = Sanctum.Vault.list(ctx)
+
+        assert [entry] = Enum.filter(entries, &(String.trim(&1.name) == name)), kind
+        assert entry.name == name, kind
+
+        if kind == "bundle",
+          do: assert(material!(ctx, entry.id) == %{"KEY" => " k  v", "NOTE" => "a = b"})
+      end
+    end
+
+    test "a fold a refusal opened is opened again by the next refusal, the same one sent again " <>
+           "among them",
+         %{view: view} do
+      render_click(view, "show_add", %{"mode" => "fields"})
+
+      sent = %{
+        "name" => named("again"),
+        "destination_hosts" => "api.example.com",
+        "fields" => "sk-no-name"
+      }
+
+      # The fold keeps the state a person leaves it in under one id, so
+      # each refusal draws it under another, open: one closed since the
+      # last refusal is not left closed over the next.
+      for refusals <- 1..3 do
+        view |> form("#vault-create-form", sent) |> render_submit()
+        fold = "#vault-create-advanced-open-#{refusals}"
+
+        assert texts(view, fold <> "[open] #vault-create-fields-refusal") == [
+                 no_name(1, "API key=…")
+               ]
+
+        refute has_element?(view, "#vault-create-advanced-open-#{refusals - 1}")
+        refute has_element?(view, "#vault-create-advanced")
+      end
+    end
+
+    test "a refusal about a field under Advanced opens Advanced and stands under that field, " <>
+           "until the field changes",
+         %{view: view, ctx: ctx} do
+      render_click(view, "show_add", %{"mode" => "fields"})
+      assert has_element?(view, "#vault-create-advanced:not([open])")
+      refusals = fn -> texts(view, "#vault-create-form [data-refusal]") end
+      typed = %{"name" => named("under"), "destination_hosts" => "api.example.com"}
+
+      # A line of "Several fields" with no name in front.
+      view
+      |> form("#vault-create-form", Map.put(typed, "fields", "sk-no-name"))
+      |> render_submit()
+
+      assert texts(view, "#vault-create-advanced-open-1[open] #vault-create-fields-refusal") ==
+               [no_name(1, "API key=…")]
+
+      # It is the one refusal: nothing stands under the whole form, and the
+      # closed fold is gone.
+      assert refusals.() == [no_name(1, "API key=…")]
+      refute has_element?(view, "#vault-create-refusal")
+      refute has_element?(view, "#vault-create-advanced")
+      # The box it is about names it as what describes it.
+      assert has_element?(
+               view,
+               ~s(#vault-create-fields[aria-describedby="vault-create-fields-refusal"])
+             )
+
+      # Another field changed leaves it; its own field changed ends it, and
+      # the fold stays open on the person mending it.
+      change = fn field ->
+        view
+        |> form("#vault-create-form", typed)
+        |> render_change(%{"_target" => [field]})
+      end
+
+      change.("name")
+      assert refusals.() == [no_name(1, "API key=…")]
+      change.("fields")
+      assert refusals.() == []
+      assert has_element?(view, "#vault-create-advanced-open-1[open]")
+
+      # A port the vault refuses, said under Port, in the fold drawn anew
+      # for it: open again, had the person closed it meanwhile.
+      view
+      |> form(
+        "#vault-create-form",
+        Map.merge(typed, %{"value" => "v", "destination_port" => "eighty"})
+      )
+      |> render_submit()
+
+      assert [port] =
+               texts(view, "#vault-create-advanced-open-2[open] #vault-create-port-refusal")
+
+      refute has_element?(view, "#vault-create-advanced-open-1")
+      assert port =~ "Not added: "
+      assert refusals.() == [port]
+      refute has_element?(view, "#vault-create-refusal")
+      change.("destination_port")
+      assert refusals.() == []
+
+      # A refusal about no one field is the form's own, which the form
+      # names as what describes it.
+      assert has_element?(view, ~s(#vault-create-form[aria-describedby="vault-create-refusal"]))
+
+      # Sent again, a refused form's refusal is gone before the answer.
+      view
+      |> form("#vault-create-form", Map.put(typed, "fields", "sk-no-name"))
+      |> render_submit()
+
+      assert refusals.() != []
+      view |> form("#vault-create-form", Map.put(typed, "value", "v")) |> render_submit()
+      assert refusals.() == []
+      assert [_asked] = open_records(ctx)
     end
 
     test "an open form has one Cancel, beside its solid button, and the header offers nothing " <>
@@ -827,21 +985,25 @@ defmodule PrismWeb.VaultLiveTest do
       assert top.() == ["Sign in with OAuth", "Add a key"]
     end
 
-    test "a form with no key, or with a key and fields both, is refused under the form and " <>
-           "nothing is asked",
+    test "a form with no key, or with a key and fields both, is refused under the field it is " <>
+           "about and nothing is asked",
          %{view: view, ctx: ctx} do
       render_click(view, "show_add", %{"mode" => "fields"})
       typed = %{"name" => named("none"), "destination_hosts" => "api.example.com"}
 
       view |> form("#vault-create-form", typed) |> render_submit()
-      assert texts(view, "#vault-create-refusal[role=alert]") == ["Paste the key"]
+      assert texts(view, "#vault-create-value-refusal[role=alert]") == ["Paste the key"]
 
       view
       |> form("#vault-create-form", Map.merge(typed, %{"value" => "v", "fields" => "A=b"}))
       |> render_submit()
 
-      assert texts(view, "#vault-create-refusal") ==
-               ["Paste the key, or type its fields under Advanced, not both"]
+      # The fields are under Advanced, which the refusal opens.
+      assert texts(view, "#vault-create-advanced-open-1[open] #vault-create-fields-refusal") ==
+               ["Paste the key above, or type its fields here, not both"]
+
+      assert texts(view, "#vault-create-form [data-refusal]") ==
+               ["Paste the key above, or type its fields here, not both"]
 
       assert open_records(ctx) == []
       assert {:ok, []} = Sanctum.Vault.list(ctx)
@@ -854,7 +1016,9 @@ defmodule PrismWeb.VaultLiveTest do
 
       refute has_element?(view, "#vault-create-form")
       render_click(view, "show_add", %{"mode" => "fields"})
-      refute has_element?(view, "#vault-create-refusal")
+      refute has_element?(view, "#vault-create-form [data-refusal]")
+      # A form opened afresh has its Advanced closed again.
+      assert has_element?(view, "#vault-create-advanced:not([open])")
     end
 
     test "the page says which way its keys go, and its one solid button adds one",
@@ -1033,10 +1197,55 @@ defmodule PrismWeb.VaultLiveTest do
       assert quiet.()
     end
 
+    test "while a row's form is open the header offers nothing, and Rename's box has its label",
+         %{view: view, entry: entry} do
+      top = fn -> texts(view, "[data-vault] > div:first-child button") end
+      assert top.() == ["Sign in with OAuth", "Add a key"]
+
+      for show <- ["show_rename", "show_rotate", "show_rebind"] do
+        render_click(view, show, %{"id" => entry.id})
+        assert top.() == [], show
+        render_click(view, show, %{"id" => entry.id})
+        assert top.() == ["Sign in with OAuth", "Add a key"], show
+      end
+
+      render_click(view, "show_rename", %{"id" => entry.id})
+      box = "vault-rename-name-" <> entry.id
+
+      assert texts(view, ~s(#vault-rename-form-#{entry.id} label[for="#{box}"])) == ["Name"]
+      assert has_element?(view, ~s(input##{box}[name="name"][value="row key"]))
+    end
+
+    test "a row form's refusal goes when its field changes, and stands while another form's does",
+         %{view: view, ctx: ctx, entry: entry} do
+      create_confirmed!(view, ctx, %{
+        "name" => "held",
+        "value" => "sk-held",
+        "destination_hosts" => "api.held.example"
+      })
+
+      refusal = "#vault-rename-name-#{entry.id}-refusal"
+      render_click(view, "show_rename", %{"id" => entry.id})
+      view |> form("#vault-rename-form-" <> entry.id, %{"name" => "held"}) |> render_submit()
+      assert has_element?(view, refusal)
+
+      # A field of another form is no change to this one.
+      render_change(view, "edited", %{"form" => "create", "_target" => ["name"]})
+      assert has_element?(view, refusal)
+
+      view
+      |> form("#vault-rename-form-" <> entry.id, %{"name" => "held 2"})
+      |> render_change(%{"_target" => ["name"]})
+
+      refute has_element?(view, refusal)
+    end
+
     test "a rename, a replacement and a change of destination refused are said in the row, " <>
            "with no notice",
          %{view: view, ctx: ctx, entry: entry} do
       answer = "#vault-manage-#{entry.id} #vault-answer-#{entry.id}[role=alert]"
+      # Each is about one field of its form, and stands under it.
+      under = fn field -> "#vault-manage-#{entry.id} ##{field}-refusal[role=alert]" end
       quiet = fn -> :sys.get_state(view.pid).socket.assigns.flash == %{} end
 
       other =
@@ -1051,8 +1260,9 @@ defmodule PrismWeb.VaultLiveTest do
       # A name another key holds.
       render_click(view, "show_rename", %{"id" => entry.id})
       view |> form("#vault-rename-form-" <> entry.id, %{"name" => "taken"}) |> render_submit()
-      assert [refusal] = texts(view, answer)
+      assert [refusal] = texts(view, under.("vault-rename-name-" <> entry.id))
       assert refusal =~ "Not renamed: "
+      refute has_element?(view, answer)
       # The row is open on it though Manage was never pressed.
       refute has_element?(view, "#vault-manage-#{entry.id}[hidden]")
       assert quiet.()
@@ -1067,7 +1277,8 @@ defmodule PrismWeb.VaultLiveTest do
         "payload_rev" => "1"
       })
 
-      assert texts(view, answer) == ["Paste the new key"]
+      assert texts(view, under.("vault-rotate-form-#{entry.id}-value")) == ["Paste the new key"]
+      refute has_element?(view, answer)
       assert quiet.()
 
       # A destination with no host.
@@ -1080,8 +1291,9 @@ defmodule PrismWeb.VaultLiveTest do
         "destination_paths" => ""
       })
 
-      assert [refusal] = texts(view, answer)
+      assert [refusal] = texts(view, under.("vault-rebind-hosts-" <> entry.id))
       assert refusal =~ "Not changed: "
+      refute has_element?(view, answer)
       assert quiet.()
       assert open_records(ctx) == []
     end
@@ -1314,7 +1526,7 @@ defmodule PrismWeb.VaultLiveTest do
       forms = ["#vault-rotate-form-#{id}", "#vault-rebind-form-#{id}", "#vault-rename-form-#{id}"]
       # Each keeps what is typed in it when the list is read again.
       for form <- forms,
-          do: assert(has_element?(view, form <> ~s([phx-update="ignore"])), form)
+          do: assert(has_element?(view, form <> ~s( [phx-update="ignore"] [name])), form)
 
       render_click(view, "ask_revoke", %{"id" => id})
       answer_ask(view)
@@ -1628,7 +1840,7 @@ defmodule PrismWeb.VaultLiveTest do
       render_click(view, "show_add", %{"mode" => "oauth"})
 
       # The presets are named where the endpoints are asked.
-      assert texts(view, ~s([data-test="oauth-endpoints"])) ==
+      assert texts(view, "#vault-oauth-endpoints:not([open]) > summary") ==
                ["Endpoints — preset for google; any other provider names its own"]
 
       # A provider CYFR does not know is told where its addresses go, in
@@ -1642,14 +1854,15 @@ defmodule PrismWeb.VaultLiveTest do
       })
       |> render_submit()
 
-      assert has_element?(
-               view,
-               "#vault-oauth #vault-answer-oauth[role=alert]",
-               "CYFR does not know this provider's addresses. Open Endpoints in the form and " <>
-                 "fill in its Authorize URL and Token URL."
-             )
+      # Said under the first of the two, in the fold it opens.
+      assert texts(view, "#vault-oauth-endpoints-open-1[open] #vault-oauth-authorize-refusal") ==
+               [
+                 "Authorization failed: CYFR does not know this provider's addresses. Fill in " <>
+                   "its Authorize URL and Token URL."
+               ]
 
-      refute has_element?(view, "#vault-answer-oauth", "endpoints_required")
+      refute has_element?(view, "#vault-answer-oauth")
+      refute has_element?(view, "#vault-oauth [data-refusal]", "endpoints_required")
       refute has_element?(view, "#flash-error")
 
       view
@@ -2577,6 +2790,7 @@ defmodule PrismWeb.VaultLiveTest do
       {view, html} = vault!(alice)
 
       assert texts(view, with_you(share) <> ~s( [data-test="shared-by"])) == ["Shared by Terry"]
+      assert texts(view, with_you(share) <> ~s( [data-test="shared-kind"])) == ["· API key"]
 
       assert texts(view, with_you(share) <> ~s( [data-test="shared-destination"])) ==
                ["https://api.market.example · GET · /v1/quotes"]

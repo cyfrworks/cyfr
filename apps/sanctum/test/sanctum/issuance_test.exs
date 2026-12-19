@@ -811,11 +811,7 @@ defmodule Sanctum.IssuanceTest do
       }
 
       confirmed =
-        Sanctum.TestContext.confirmed(ctx, :credential_entry, %{
-          operation: "vault.create",
-          arguments: params,
-          resource: "glass-entry"
-        })
+        Sanctum.TestContext.confirmed_change(ctx, "vault.create", params, "glass-entry")
 
       assert {:error, :not_standing} =
                revoked_in_window(session_ctx, device.client_id, &confirmed_point/2, fn ->

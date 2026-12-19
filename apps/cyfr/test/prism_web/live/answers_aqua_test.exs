@@ -23,8 +23,10 @@ defmodule PrismWeb.AnswersAquaTest do
     ctx = %{Sanctum.TestContext.local() | user_id: user.user_id, athanor_id: mine.id}
     {:ok, _} = Cyfr.Test.AquaTool.call(ctx, %{"action" => "create", "name" => "scout"})
 
-    {view, _html} = mount_athanor(log_in_user(conn, user), "/aqua")
-    {:ok, view: view}
+    conn = log_in_user(conn, user)
+    {view, _html} = mount_athanor(conn, "/aqua")
+    {tools, _html} = mount_athanor(conn, "/aqua/tools")
+    {:ok, view: view, tools: tools}
   end
 
   defp least(provider, tool, action, entry) do
@@ -70,7 +72,7 @@ defmodule PrismWeb.AnswersAquaTest do
     end
   end
 
-  test "a scroll's delete answered its least receipt says which scroll went", %{view: view} do
+  test "a scroll's delete answered its least receipt says which scroll went", %{tools: view} do
     %{deleted: name} = least(Aqua.Providers.Aqua, "aqua", "skill_delete", "deleted")
 
     html =

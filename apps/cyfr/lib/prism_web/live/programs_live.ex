@@ -85,8 +85,8 @@ defmodule PrismWeb.ProgramsLive do
   heading carries the second the session started in its line's own words
   (`PrismWeb.TerminalComponent.opened/1`). No address starts, closes or changes
   anything: `?terminal=` only attaches to one of the person's own running
-  sessions, and `&from=aqua` adds the way back to the Aqua page's "What
-  Aqua may use", which sent the person here to add a browser.
+  sessions, and `&from=aqua` adds the way back to the page of what Aqua
+  may use, which sent the person here to add a browser.
 
   Adding a program, every edit that changes its definition and removing
   one are each confirmed by the person (`program_definition`): the system
@@ -168,6 +168,10 @@ defmodule PrismWeb.ProgramsLive do
 
   @mib 1_048_576
 
+  # The fields the program form folds under Advanced: how its tools are
+  # reached (`McpServersLive.reach_fields/1`).
+  @advanced ~w(console tool_patterns timeout_ms)
+
   @placeholder_env "GITHUB_PERSONAL_ACCESS_TOKEN=vault:github-token"
 
   @forms ~w(add program)
@@ -204,6 +208,8 @@ defmodule PrismWeb.ProgramsLive do
       |> assign(:expanded_name, nil)
       |> assign(:detail, nil)
       |> assign(:form_error, nil)
+      # How many refusals have landed under Advanced (`refuse_form/2`).
+      |> assign(:advanced_refused, 0)
       |> assign(:prefill, %{})
       # Which of Aqua's browsers the open form adds, prefilled with its
       # definition (`:person` or `:apart`); false for none.
@@ -314,7 +320,11 @@ defmodule PrismWeb.ProgramsLive do
       |> Map.take(fields)
       |> Map.put("hosts", host_list(params))
 
-    {:noreply, assign(socket, :prefill, Map.merge(socket.assigns.prefill, typed))}
+    # A field changed: the form's refusal is no longer about what it holds.
+    {:noreply,
+     socket
+     |> assign(:prefill, Map.merge(socket.assigns.prefill, typed))
+     |> assign(:form_error, nil)}
   end
 
   # The whole definition of an expanded row, in the program form.
@@ -362,8 +372,8 @@ defmodule PrismWeb.ProgramsLive do
       {:filled, false} ->
         {:noreply, assign(socket, :form_error, "Name and command are required.")}
 
-      {:error, message} ->
-        {:noreply, assign(socket, :form_error, message)}
+      {:error, refusal} ->
+        {:noreply, refuse_form(socket, refusal)}
     end
   end
 
@@ -656,7 +666,9 @@ defmodule PrismWeb.ProgramsLive do
         &{:noreply, called(&1, call, outcome)}
       )
 
-  # Only the node's shutdown stops a call (`run_to_end/2`).
+  # Only the node's shutdown stops a call (`run_to_end/2`), and an answer
+  # is taken only through the guard, with the focus it was started under:
+  # a stopped call carries none, so nothing is changed for it.
   def handle_async(:call, {:exit, _reason}, socket), do: {:noreply, socket}
 
   # ————— a row's call —————
@@ -779,8 +791,9 @@ defmodule PrismWeb.ProgramsLive do
 
   # A folder emptied answers in the row whose Reset folder was pressed,
   # which the call carries, whatever row is open by then.
-  defp answered(socket, {:reset_home, name}, {:ok, %{emptied: emptied}}),
-    do: row_said(socket, name, ["Emptied #{emptied}."])
+  # The row is named as the person knows it, never by its id.
+  defp answered(socket, {:reset_home, name}, {:ok, %{emptied: _whose}}),
+    do: row_said(socket, name, ["Emptied #{name}'s folder."])
 
   defp answered(socket, {:reset_home, name}, {:error, reason}),
     do: row_refused(socket, name, "Reset failed: #{error_message(reason)}")
@@ -853,8 +866,8 @@ defmodule PrismWeb.ProgramsLive do
     |> done(name, "saved", result)
   end
 
-  defp answered(socket, {:update, _name}, {:error, reason}),
-    do: assign(socket, :form_error, "Failed to save: #{error_message(reason)}")
+  defp answered(socket, {:update, name}, {:error, reason}),
+    do: form_refused(socket, :update, name, "Failed to save: #{error_message(reason)}")
 
   defp answered(socket, {:create, name}, {:ok, result}) do
     socket
@@ -872,8 +885,46 @@ defmodule PrismWeb.ProgramsLive do
   defp answered(socket, {:open, name}, {:error, reason}),
     do: row_refused(socket, name, "Failed to open #{name}: #{error_message(reason)}")
 
+  defp answered(socket, {:create, name}, {:error, reason}),
+    do: form_refused(socket, :create, name, "Failed to add: #{error_message(reason)}")
+
   defp answered(socket, _adding, {:error, reason}),
     do: assign(socket, :form_error, "Failed to add: #{error_message(reason)}")
+
+  # A form's refusal is said under it while it stands: a save's under the
+  # Edit of the row it saved, an add's under the form that adds. Closed
+  # since, or another row's by now, it is said in the row, or in a notice
+  # where no such row is listed.
+  defp form_refused(%{assigns: %{editing: %{name: name}}} = socket, :update, name, words),
+    do: refuse_form(socket, McpServersLive.refusal(words))
+
+  # The browser's form has none of the reach fields: its refusal is its own.
+  defp form_refused(%{assigns: %{editing: nil, show_add: "program"}} = socket, :create, _, words) do
+    if socket.assigns.adding_browser,
+      do: assign(socket, :form_error, words),
+      else: refuse_form(socket, McpServersLive.refusal(words))
+  end
+
+  defp form_refused(socket, _kind, name, words), do: row_refused(socket, name, words)
+
+  # The program form's refusal: the form's own (its words), or one about
+  # a field, `{field, words}`, drawn under that field. One about a field
+  # Advanced holds is counted, so the fold it opens is a new one each time
+  # (`advanced_id/1`): a fold the person closed since the last refusal
+  # opens again for this one.
+  defp refuse_form(socket, {field, _words} = refusal) when field in @advanced do
+    socket
+    |> assign(:form_error, refusal)
+    |> update(:advanced_refused, &(&1 + 1))
+  end
+
+  defp refuse_form(socket, refusal), do: assign(socket, :form_error, refusal)
+
+  defp advanced_id(0), do: "program-advanced"
+  defp advanced_id(refused), do: "program-advanced-#{refused}"
+
+  defp advanced_refused?({field, _words}), do: field in @advanced
+  defp advanced_refused?(_none_or_the_forms_own), do: false
 
   defp update_line(socket, id, line),
     do: assign(socket, :lines, Map.put(socket.assigns.lines, id, line))
@@ -1002,7 +1053,7 @@ defmodule PrismWeb.ProgramsLive do
   # bound in MiB and the hosts. Only what is set is sent.
   defp program_config(params) do
     with {:ok, env} <- parse_env(params["env"] || ""),
-         {:ok, disk} <- mib(params, "disk_mib", "Disk") do
+         {:ok, disk} <- mib(params, "disk_mib", "Storage limit") do
       home = if params["home"] == "kept", do: "kept", else: "scratch"
 
       {:ok,
@@ -1045,7 +1096,8 @@ defmodule PrismWeb.ProgramsLive do
             {:ok, n}
 
           _ ->
-            {:error, "#{what} bound is a whole number of MiB, or of bytes followed by \"bytes\"."}
+            {:error,
+             {key, "#{what} is a whole number of MiB, or of bytes followed by \"bytes\"."}}
         end
     end
   end
@@ -1104,7 +1156,7 @@ defmodule PrismWeb.ProgramsLive do
           {:cont, {:ok, Map.put(env, String.trim(name), String.trim(value))}}
 
         _ ->
-          {:halt, {:error, "Each env line is NAME=value — #{inspect(line)} is not."}}
+          {:halt, {:error, {"env", "Each env line is NAME=value — #{inspect(line)} is not."}}}
       end
     end)
   end
@@ -1174,7 +1226,7 @@ defmodule PrismWeb.ProgramsLive do
     # Only Aqua's "What Aqua may use" sends a person here, to add a browser.
     back =
       if socket.assigns.from_aqua,
-        do: PrismWeb.Focus.path(socket.assigns.athanor_route, "/aqua#aqua-may-use")
+        do: PrismWeb.Focus.path(socket.assigns.athanor_route, "/aqua/tools#aqua-may-use")
 
     # The frame's label only: a read that fails names it "program".
     sessions =
@@ -1374,9 +1426,10 @@ defmodule PrismWeb.ProgramsLive do
         <:actions>
           <%!-- With no program the list of what can be added is the page
                itself (`choosing?/1`), so nothing opens or closes it. --%>
-          <%!-- Open, the list has its own Close. --%>
+          <%!-- Open, the list has its own Close; and with a row's Edit
+               open the header offers nothing: one form at a time. --%>
           <.button
-            :if={!none?(assigns) and !adding?(assigns)}
+            :if={!none?(assigns) and !adding?(assigns) and !@editing}
             phx-click="toggle_add"
             phx-value-form="add"
             data-test="add-a-program"
@@ -1481,6 +1534,7 @@ defmodule PrismWeb.ProgramsLive do
                 editing={nil}
                 adding_browser={@adding_browser}
                 form_error={@form_error}
+                advanced_refused={@advanced_refused}
                 working={@working}
                 placeholder_env={@placeholder_env}
               />
@@ -1672,6 +1726,7 @@ defmodule PrismWeb.ProgramsLive do
                         editing={@editing}
                         adding_browser={@adding_browser}
                         form_error={@form_error}
+                        advanced_refused={@advanced_refused}
                         working={@working}
                         placeholder_env={@placeholder_env}
                       />
@@ -1690,6 +1745,10 @@ defmodule PrismWeb.ProgramsLive do
         running={@running}
         shown={shown_session(@terminal)}
         working={@working != nil}
+        everyone={
+          if @context.platform_admin,
+            do: PrismWeb.Focus.path(@athanor_route, "/settings/memory")
+        }
       />
 
       <.live_component
@@ -1827,7 +1886,7 @@ defmodule PrismWeb.ProgramsLive do
         <dt class="text-text-muted">Storage limit</dt>
         <dd class="text-text-secondary">
           {if @server[:home] == "kept",
-            do: bytes(config(@detail)["home_max_bytes"], "none of its own"),
+            do: limit(config(@detail)["home_max_bytes"]),
             else: "scratch folder"}
         </dd>
         <dt class="text-text-muted">Folder</dt>
@@ -1848,15 +1907,15 @@ defmodule PrismWeb.ProgramsLive do
         class="flex flex-wrap items-end gap-2"
       >
         <input type="hidden" name="name" value={@server[:name]} />
-        <div class="grow">
-          <label class="block text-label font-medium text-text-secondary mb-1">Hosts</label>
+        <.form_field label="Hosts" for={"hosts-input-" <> @server[:name]} class="grow">
           <.input
+            id={"hosts-input-" <> @server[:name]}
             name="hosts"
             value={hosts_typed(config(@detail)["hosts"])}
             placeholder="every public host"
             class="font-mono"
           />
-        </div>
+        </.form_field>
         <.button type="submit" variant="secondary" disabled={@working != nil}>Save hosts</.button>
       </form>
       <div :if={@detail && programs(@detail) != []} class="space-y-2">
@@ -1883,7 +1942,7 @@ defmodule PrismWeb.ProgramsLive do
             · folder {bytes(program["home_bytes"], "")}
           </span>
           <span :if={program["over_cap"]} class="text-note text-status-error">
-            over its disk bound: reset its folder to run it again
+            over its storage limit: reset its folder to run it again
           </span>
           <span :if={program["error"]} class="text-note text-status-error truncate">
             {program["error"]}
@@ -1987,6 +2046,7 @@ defmodule PrismWeb.ProgramsLive do
   attr :editing, :any, required: true
   attr :adding_browser, :any, required: true
   attr :form_error, :any, required: true
+  attr :advanced_refused, :integer, required: true
   attr :working, :any, required: true
   attr :placeholder_env, :string, required: true
 
@@ -1996,14 +2056,19 @@ defmodule PrismWeb.ProgramsLive do
   defp program_form(%{adding_browser: chrome, editing: nil} = assigns)
        when chrome in [:person, :apart] do
     ~H"""
-    <form id="add-program" phx-submit="add_program" class="space-y-4">
+    <form
+      id="add-program"
+      phx-submit="add_program"
+      aria-describedby={@form_error && "program-refusal"}
+      class="space-y-4"
+    >
       <p
         :if={@adding_browser == :person}
         class="text-read text-text-secondary"
         data-test="add-browser"
       >
         Add Aqua's browser: a Chrome that is yours alone, which Aqua uses with a
-        window for each thread while your browser setting on the Aqua page is on. It
+        window for each thread while your browser setting under What Aqua may use, in Settings, is on. It
         keeps its profile, and the sites you sign in to, in its own folder. Adding it
         asks you to confirm the program.
       </p>
@@ -2042,6 +2107,7 @@ defmodule PrismWeb.ProgramsLive do
       id="add-program"
       phx-change="fill_program"
       phx-submit="add_program"
+      aria-describedby={McpServersLive.own_refusal(@form_error) && "program-refusal"}
       class="space-y-4"
     >
       <p :if={@editing} class="text-read text-text-secondary" data-test="editing">
@@ -2097,17 +2163,21 @@ defmodule PrismWeb.ProgramsLive do
           </option>
         </select>
       </.form_field>
-      <.program_fields prefill={@prefill} />
-      <%!-- What few change, folded; drawn open where the program has any of it. --%>
+      <.program_fields prefill={@prefill} refused={@form_error} />
+      <%!-- What few change, folded; drawn open where the program has any of
+           it. A fold keeps the state the person left it in, so each refusal
+           under one of its fields draws a new fold, open, in its place. --%>
       <.details_fold
         :if={@prefill["talk"] in [nil, "mcp"]}
-        id="program-advanced"
+        id={advanced_id(@advanced_refused)}
         summary="Advanced"
-        open={reach_set?(@prefill)}
+        open={advanced_refused?(@form_error) or reach_set?(@prefill)}
       >
-        <McpServersLive.reach_fields prefill={@prefill} />
+        <McpServersLive.reach_fields prefill={@prefill} refused={@form_error} />
       </.details_fold>
-      <.field_refusal :if={@form_error} id="program-refusal">{@form_error}</.field_refusal>
+      <.field_refusal :if={McpServersLive.own_refusal(@form_error)} id="program-refusal">
+        {McpServersLive.own_refusal(@form_error)}
+      </.field_refusal>
       <div class="flex flex-wrap items-center gap-2">
         <.button type="submit" busy={@working != nil} busy_label={@working}>
           {if @editing, do: "Save program", else: "Add program"}
@@ -2121,8 +2191,10 @@ defmodule PrismWeb.ProgramsLive do
   end
 
   attr :prefill, :map, required: true
+  attr :refused, :any, default: nil
 
-  # A program's settings beside its name, command and talk.
+  # A program's settings beside its name, command and talk; a refusal
+  # about one of them (`refused`, as `refuse_form/2` holds it) under it.
   defp program_fields(assigns) do
     ~H"""
     <div class="grid gap-3 @2xl:grid-cols-2">
@@ -2139,9 +2211,10 @@ defmodule PrismWeb.ProgramsLive do
       <%!-- A limit is a kept folder's alone, so it is asked only for one. --%>
       <.form_field
         :if={@prefill["home"] == "kept"}
-        label="Storage limit (MB)"
+        label="Storage limit (MiB)"
         for="program-disk"
         hint="Left empty, the folder has no limit of its own."
+        refusal={McpServersLive.refused(@refused, "disk_mib")}
       >
         <.input
           id="program-disk"
@@ -2163,17 +2236,24 @@ defmodule PrismWeb.ProgramsLive do
         />
       </.form_field>
       <p class="mt-1 max-w-prose-line text-note text-text-muted" data-test="hosts-help">
-        The only hosts it reaches: exact names such as <code>api.anthropic.com</code>, separated
-        by commas. Left empty, it reaches every public host. A name that shares an address with
-        another admits that other too. A program can still reach a host you said no to on a
-        card: this is where to limit it.
+        The public hosts it may reach: exact names such as <code>api.anthropic.com</code>,
+        separated by commas; left empty, every public host. Whatever is listed, it also reaches
+        the private hosts this CYFR is set up with, its own registries and MCP servers, and the
+        resolver that looks names up; it reaches no other private address. A name that shares an
+        address with another admits that other too. A program can still reach a host you said no
+        to on a card: this is where to limit it.
       </p>
     </div>
     <div>
-      <.form_field label="Settings it is given (NAME=value per line)" for="program-env">
+      <.form_field
+        label="Settings it is given (NAME=value per line)"
+        for="program-env"
+        refusal={McpServersLive.refused(@refused, "env")}
+      >
         <textarea
           id="program-env"
           name="env"
+          aria-describedby={McpServersLive.refused(@refused, "env") && "program-env-refusal"}
           rows="3"
           placeholder="GITHUB_PERSONAL_ACCESS_TOKEN=vault:github-token"
           class={[select_class(), "font-mono placeholder:text-text-muted"]}
@@ -2225,17 +2305,19 @@ defmodule PrismWeb.ProgramsLive do
         class="flex flex-wrap items-end gap-2"
       >
         <input type="hidden" name="name" value={@server[:name]} />
-        <div class="grow">
-          <label class="block text-label font-medium text-text-secondary mb-1">
-            Words after its command
-          </label>
+        <.form_field
+          label="Words after its command"
+          for={"terminal-args-" <> @server[:name]}
+          class="grow"
+        >
           <.input
+            id={"terminal-args-" <> @server[:name]}
             name="terminal_args"
             value=""
             placeholder="none, or such as login"
             class="font-mono"
           />
-        </div>
+        </.form_field>
         <.button type="submit" variant="ghost" disabled={@working} data-test="open-terminal">
           Open
         </.button>
@@ -2303,16 +2385,28 @@ defmodule PrismWeb.ProgramsLive do
   attr :running, :list, required: true
   attr :shown, :string, default: nil
   attr :working, :boolean, default: false
+  attr :everyone, :string, default: nil
 
   # What of the person's holds memory now, on each machine, each named
   # holder with the Disable its row has and a line for each of its
   # sessions; a run and a build have no control here. Everyone else's use
-  # is one sum.
+  # is one sum. Whose use it shows is said in every state, with the way
+  # to everyone's (`everyone`, the path of Settings › Memory) for an
+  # administrator.
   defp memory_panel(assigns) do
     ~H"""
     <div data-test="memory">
-      <.part title="Memory in use now">
+      <.part
+        title="Memory in use now"
+        explain="Your own use, on each machine. “Others” is everyone else's, as one sum."
+      >
         <section class="space-y-3">
+          <p :if={@everyone} class="text-note text-text-secondary" data-test="memory-everyone">
+            Everyone's use, person by person, is in <.link
+              navigate={@everyone}
+              class="text-accent-primary hover:underline"
+            >Settings › Memory</.link>.
+          </p>
           <p :if={@memory == :unreadable} class="text-read text-text-secondary">
             Memory in use cannot be read right now.
           </p>
@@ -2535,6 +2629,12 @@ defmodule PrismWeb.ProgramsLive do
   # The expanded row's settings, as `programs.get` answers them.
   defp config(%{config: %{} = config}), do: config
   defp config(_detail), do: %{}
+
+  # A storage limit as it is kept, exactly: whole MiB, or its bytes, as
+  # the form shows it (`mib_text/1`).
+  defp limit(n) when is_integer(n) and rem(n, @mib) == 0, do: "#{div(n, @mib)} MiB"
+  defp limit(n) when is_integer(n), do: "#{n} bytes"
+  defp limit(_none), do: "none of its own"
 
   defp bytes(nil, fallback), do: fallback
   defp bytes(n, _fallback) when is_integer(n) and n >= @mib, do: "#{div(n, @mib)} MiB"

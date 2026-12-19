@@ -179,6 +179,8 @@ const ENTRIES = [WORK, HOME];
 // field whose name is hers, not the need's.
 const ROUTER = {
   name: "My OpenRouter key", provider: "", field: "API key", host: "openrouter.ai", key: `sk-or-${hex()}`,
+  // A first line typed with no name in front, which the form refuses.
+  refused_first: "no name in front",
 };
 // Every entry she types a key for.
 const TYPED_ENTRIES = [...ENTRIES, ROUTER];
@@ -613,20 +615,57 @@ async function createOnVault(page, spec) {
   await form.locator('select[name="kind"]').selectOption({ label: "API key" });
   await form.locator('input[name="provider_hint"]').fill(spec.provider);
   await form.locator('input[name="name"]').fill(spec.name);
+  await form.locator('input[name="destination_hosts"]').fill(spec.host);
+  // A line with no name in front is refused under its box, in the fold the
+  // refusal draws open, with nothing under the whole form and everything
+  // she typed still in its box; the refusal goes as she mends the line.
+  let refused = null;
+  if (spec.refused_first) {
+    await form.locator('textarea[name="fields"]').fill(spec.refused_first);
+    await form.locator('button[type="submit"]').click();
+    const under = page.locator('[id^="vault-create-advanced-open-"][open] #vault-create-fields-refusal');
+    const shown = await under.waitFor({ timeout: 30_000 }).then(() => true).catch(() => false);
+    refused = {
+      shown,
+      kept: {
+        name: await form.locator('input[name="name"]').inputValue(),
+        hosts: await form.locator('input[name="destination_hosts"]').inputValue(),
+        fields: await form.locator('textarea[name="fields"]').inputValue(),
+      },
+      under_form: await page.locator("#vault-create-refusal").count(),
+    };
+    await form.locator('textarea[name="fields"]').fill("");
+    refused.gone = await under.waitFor({ state: "detached", timeout: 30_000 }).then(() => true).catch(() => false);
+    refused.still_open = await page.locator('[id^="vault-create-advanced-open-"][open]').count();
+  }
   secretOnPage = true;
   await form.locator('textarea[name="fields"]').fill(`${spec.field}=${spec.key}`);
-  await form.locator('input[name="destination_hosts"]').fill(spec.host);
   const sent = { hosts: await form.locator('input[name="destination_hosts"]').inputValue() };
   await form.locator('button[type="submit"]').click();
   const panel = `${LAYER} [data-test="confirmation"][data-own="true"]`;
   const confirmation = await page.waitForSelector(panel, { timeout: 30_000 })
     .then((el) => el.innerText()).catch(() => "");
+  // What the card says the change it asks about is, open and not under
+  // its Details: the key by its name, who asked, where it may be sent,
+  // the field it is stored as and whether reagents may read it, each by
+  // its label. The place it is in is the card's own line, read by the
+  // steps that own it.
+  const said = await page.locator(`${panel} [data-test="confirmation-facts"]`).first().evaluate((facts) =>
+    Object.fromEntries([...facts.querySelectorAll("dt")].map((dt) => [
+      dt.textContent.replace(/\s+/g, " ").trim(),
+      ((dt.nextElementSibling || { textContent: "" }).textContent || "").replace(/\s+/g, " ").trim(),
+    ]).filter(([label]) => label !== "In"))).catch(() => ({}));
   const proven = await proveHere(page, panel);
   const created = await page.locator("#vault-entries li.made").first().waitFor({ timeout: 30_000 })
     .then(() => true).catch(() => false);
   const cleared = await typedAway(page);
   return {
     suggested, label: spec.provider, sent, created, cleared, proven, confirmation: confirmation.replace(/\s+/g, " "),
+    said, refused,
+    said_whole: same(said, {
+      Concerning: spec.name, "Asked by": "a browser signed in with a passkey",
+      "May be sent to": spec.host, "Stored as": spec.field, "Reagents may read it": "no",
+    }),
   };
 }
 
@@ -1002,6 +1041,7 @@ async function main() {
     if (!row("account_choices",
       published.name === NAME && published.version === MANIFEST.version && !!published.entry &&
         listedAll && madeWork.created && madeHome.created && madeWork.cleared && madeHome.cleared &&
+        madeWork.said_whole && madeHome.said_whole &&
         [madeWork, madeHome].every((m) => closedItself(m.proven)) &&
         same(admitted, { admitted: true, needs: OPENAI_NEEDS }) &&
         askedAs(askedA1, a1, "pending", { state: "open" }) &&
@@ -1212,6 +1252,11 @@ async function main() {
     // Each part's verdict, so a failed row names the part that did not hold.
     const parts = {
       made: madeRouter.created && madeRouter.cleared && !!ids[ROUTER.name],
+      said: madeRouter.said_whole,
+      refused_under_its_field: same(madeRouter.refused, {
+        shown: true, kept: { name: ROUTER.name, hosts: ROUTER.host, fields: ROUTER.refused_first },
+        under_form: 0, gone: true, still_open: 1,
+      }),
       tab_closed: closedItself(madeRouter.proven),
       made_state: routerMadeState.held,
       asked: askedAs(askedF1, f1, "pending", { state: "open" }),

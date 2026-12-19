@@ -127,7 +127,7 @@ defmodule Opus.Programs do
   @stop_holders_ms 5_000
   @local "local"
   @browser_row {:invalid_argument,
-                "This program is Aqua's browser, which runs only for Aqua; turn it on or off on the Aqua page."}
+                "This program is Aqua's browser, which runs only for Aqua; turn it on or off under What Aqua may use, in Settings."}
 
   @typedoc "One program row of one athanor of one CYFR (`instance`) at one epoch."
   @type owner :: Box.owner()
