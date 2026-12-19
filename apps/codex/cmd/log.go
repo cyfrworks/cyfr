@@ -101,10 +101,9 @@ var logListCmd = &cobra.Command{
 			})
 		}
 		output.Table(headers, rows)
-		// Why the list holds no older call, after the rows and beside them,
-		// so a pipe carries rows alone.
-		if why, ok := listed.NotKept.Get(); ok {
-			fmt.Fprintln(os.Stderr, why)
+		// Where the log begins, beside the rows, so a pipe carries rows alone.
+		if listed.BeginsAt != nil {
+			fmt.Fprintf(os.Stderr, "The call log begins at %s: it holds no earlier call.\n", *listed.BeginsAt)
 		}
 		return nil
 	},

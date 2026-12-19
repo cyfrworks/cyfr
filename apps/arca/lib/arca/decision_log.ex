@@ -789,6 +789,35 @@ defmodule Arca.DecisionLog do
 
   def correlate(%Prima.Actor{}, request_id) when is_binary(request_id), do: {:error, :no_athanor}
 
+  @doc """
+  The ids of the actor's tenant's decisions, among those of the request
+  (`request_id:`) or of the one call (`call_id:`) named, whose call row is
+  gone, oldest first. Every decision a tenant holds was written with its
+  row (`append/3`), so one without it had its row deleted.
+  """
+  @spec without_row(Prima.Actor.t(), [{:request_id | :call_id, String.t()}]) ::
+          {:ok, [String.t()]} | {:error, :no_athanor | :database_error | :instance_closed}
+  def without_row(%Prima.Actor{athanor_id: id} = actor, [{by, named}])
+      when is_binary(id) and id != "" and by in [:request_id, :call_id] and is_binary(named) do
+    Arca.Repo.Errors.on_file(actor, "DecisionLog.without_row", fn ->
+      ids =
+        from(r in Row,
+          left_join: c in Arca.Schemas.CallLog,
+          on: c.id == r.call_id and c.athanor_id == r.athanor_id,
+          where: field(r, ^by) == ^named and is_nil(c.id),
+          order_by: [asc: r.inserted_at, asc: r.call_id],
+          limit: ^@max_limit,
+          select: r.call_id
+        )
+        |> Arca.QueryHelpers.where_tenant(actor)
+        |> Arca.Repo.all()
+
+      {:ok, ids}
+    end)
+  end
+
+  def without_row(%Prima.Actor{}, [{_by, _named}]), do: {:error, :no_athanor}
+
   # ============================================================================
   # Global readers — the platform admin's, over the host's own rows
   # ============================================================================

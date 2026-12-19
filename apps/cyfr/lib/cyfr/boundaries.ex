@@ -2165,7 +2165,7 @@ defmodule Cyfr.Boundaries do
       list: 2,
       put_push_token: 6
     ],
-    "Sanctum.CallLog" => [list: 2, not_kept: 3, retire: 1],
+    "Sanctum.CallLog" => [list: 2, not_kept: 2, retire: 1],
     "Sanctum.Resources" => [list_resource_templates: 0, list_resources: 0, resolve: 1, table: 0],
     # `wake/1`: a turn's loop wakes a call that waits when a post arrives
     # (`Aqua.Loop`); `waiting/0`: that call's handler says it waits, past

@@ -285,8 +285,8 @@ defmodule PrismWeb.EnforcementsLive do
         class="overflow-hidden rounded-lg border border-border-default bg-surface-raised"
       >
         <%!-- A table while the page (its main, a size container) holds its
-              columns; narrower, each decision stacks: its rule and decision,
-              the entry, the reason, then when. A name wraps after its marks
+              columns; narrower, each decision stacks: when, its rule and
+              decision, the entry, then the reason. A name wraps after its marks
               (`machine_name/1`), so nothing is cut and no row runs past the
               card. --%>
         <table class="block w-full @min-[52rem]:table @min-[52rem]:table-fixed">
@@ -312,19 +312,19 @@ defmodule PrismWeb.EnforcementsLive do
           <tbody class="block @min-[52rem]:table-row-group">
             <%= for log <- @logs do %>
               <% req_id = f(log, :request_id) %>
+              <% to_request =
+                req_id &&
+                  Phoenix.LiveView.JS.navigate(
+                    PrismWeb.Focus.path(@athanor_route, "/activities?id=#{req_id}")
+                  ) %>
               <tr
-                phx-click={
-                  req_id &&
-                    Phoenix.LiveView.JS.navigate(
-                      PrismWeb.Focus.path(@athanor_route, "/activities?id=#{req_id}")
-                    )
-                }
+                phx-click={to_request}
                 class={[
                   "flex flex-wrap items-center gap-x-4 gap-y-1 border-t border-border-default px-4 py-3 transition-colors @min-[52rem]:table-row",
                   if(req_id, do: "cursor-pointer hover:bg-surface-overlay", else: "cursor-default")
                 ]}
               >
-                <td class="order-last basis-full text-label text-text-secondary @min-[52rem]:table-cell @min-[52rem]:px-4 @min-[52rem]:py-2">
+                <td class="basis-full text-label text-text-secondary @min-[52rem]:table-cell @min-[52rem]:px-4 @min-[52rem]:py-2">
                   <.ago at={f(log, :timestamp)} exact />
                 </td>
                 <td class="text-note whitespace-nowrap @min-[52rem]:table-cell @min-[52rem]:px-4 @min-[52rem]:py-2">
@@ -332,7 +332,10 @@ defmodule PrismWeb.EnforcementsLive do
                     "inline-flex items-center px-2 py-0.5 rounded-md text-label font-medium",
                     event_type_chip(f(log, :event_type))
                   ]}>
-                    {f(log, :event_type) || "—"}
+                    <.row_open :if={to_request} phx-click={to_request}>
+                      {f(log, :event_type) || "—"}
+                    </.row_open>
+                    <span :if={!to_request}>{f(log, :event_type) || "—"}</span>
                   </span>
                 </td>
                 <td class="text-note whitespace-nowrap @min-[52rem]:table-cell @min-[52rem]:px-4 @min-[52rem]:py-2">

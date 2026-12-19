@@ -1184,7 +1184,13 @@ defmodule PrismWeb.CompendiumLive do
                     <td class="min-w-0 text-note @3xl:table-cell @3xl:px-4 @3xl:py-3">
                       <span class="inline-flex max-w-full items-center gap-1.5">
                         <span class="min-w-0 break-words font-mono text-label text-text-primary">
-                          <.machine_name text={group.name} />
+                          <.row_open
+                            phx-click="toggle_search_expand"
+                            phx-value-name={group.name}
+                            expanded={@search_expanded == group.name}
+                          >
+                            <.machine_name text={group.name} />
+                          </.row_open>
                         </span>
                         <span
                           :if={group.version_count > 1}
@@ -1382,7 +1388,13 @@ defmodule PrismWeb.CompendiumLive do
                       <td class="min-w-0 text-note @3xl:table-cell @3xl:px-4 @3xl:py-3">
                         <span class="inline-flex max-w-full items-center gap-1.5">
                           <span class="min-w-0 break-words font-mono text-label text-text-primary">
-                            <.machine_name text={extract_name(group.name_ref)} />
+                            <.row_open
+                              phx-click="toggle_expand"
+                              phx-value-ref={group.name_ref}
+                              expanded={@expanded_ref == group.name_ref}
+                            >
+                              <.machine_name text={extract_name(group.name_ref)} />
+                            </.row_open>
                           </span>
                           <span
                             :if={group.version_count > 1}

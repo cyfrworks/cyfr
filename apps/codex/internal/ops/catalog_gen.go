@@ -10039,11 +10039,10 @@ func (answer *BuildValidateAnswer) UnmarshalJSON(data []byte) error {
 type CallLogCorrelateAnswer struct {
 	RequestId  string                                 `json:"request_id"`
 	CallLogs   []CallLogCorrelateAnswerCallLogsItem   `json:"call_logs"`
+	NotKept    []CallLogCorrelateAnswerNotKeptItem    `json:"not_kept"`
 	Executions []CallLogCorrelateAnswerExecutionsItem `json:"executions"`
 	PolicyLogs []CallLogCorrelateAnswerPolicyLogsItem `json:"policy_logs"`
 	Decisions  []CallLogCorrelateAnswerDecisionsItem  `json:"decisions"`
-	// Why a call of the request has no row, where an update took it
-	NotKept Field[string] `json:"not_kept,omitzero"`
 }
 
 // UnmarshalJSON reads a required field's presence and ignores a field it does not name.
@@ -10108,6 +10107,23 @@ type CallLogCorrelateAnswerCallLogsItemRefusalClass string
 // UnmarshalJSON reads only the values the declaration lists.
 func (value *CallLogCorrelateAnswerCallLogsItemRefusalClass) UnmarshalJSON(data []byte) error {
 	return decodeEnum(data, (*string)(value), "unauthenticated", "forbidden", "confirmation_required", "setup_required", "invalid_argument", "not_found", "conflict", "stale", "rate_limited", "not_owner", "unavailable", "corrupt", "timeout", "cancelled", "uncertain", "internal")
+}
+
+type CallLogCorrelateAnswerNotKeptItem struct {
+	// A call of the request with no row in call_logs
+	CallId string `json:"call_id"`
+	Why    string `json:"why"`
+}
+
+// UnmarshalJSON reads a required field's presence and ignores a field it does not name.
+func (answer *CallLogCorrelateAnswerNotKeptItem) UnmarshalJSON(data []byte) error {
+	type fields CallLogCorrelateAnswerNotKeptItem
+	var value fields
+	if err := decodeAnswer(data, &value); err != nil {
+		return err
+	}
+	*answer = CallLogCorrelateAnswerNotKeptItem(value)
+	return nil
 }
 
 type CallLogCorrelateAnswerExecutionsItem struct {
@@ -10305,8 +10321,8 @@ func (value *CallLogGetAnswerRefusalClass) UnmarshalJSON(data []byte) error {
 type CallLogListAnswer struct {
 	// Newest first
 	Logs []CallLogListAnswerLogsItem `json:"logs"`
-	// Why the list holds no older call, where an update took them
-	NotKept Field[string] `json:"not_kept,omitzero"`
+	// The time of the oldest call the log holds, whatever the filters, ISO 8601; null when it holds none
+	BeginsAt *string `json:"begins_at"`
 }
 
 // UnmarshalJSON reads a required field's presence and ignores a field it does not name.
@@ -11114,11 +11130,10 @@ func (answer *ConnectionsUpdateAnswer) UnmarshalJSON(data []byte) error {
 type DecisionCorrelateAnswer struct {
 	RequestId  string                                  `json:"request_id"`
 	CallLogs   []DecisionCorrelateAnswerCallLogsItem   `json:"call_logs"`
+	NotKept    []DecisionCorrelateAnswerNotKeptItem    `json:"not_kept"`
 	Executions []DecisionCorrelateAnswerExecutionsItem `json:"executions"`
 	PolicyLogs []DecisionCorrelateAnswerPolicyLogsItem `json:"policy_logs"`
 	Decisions  []DecisionCorrelateAnswerDecisionsItem  `json:"decisions"`
-	// Why a call of the request has no row, where an update took it
-	NotKept Field[string] `json:"not_kept,omitzero"`
 }
 
 // UnmarshalJSON reads a required field's presence and ignores a field it does not name.
@@ -11183,6 +11198,23 @@ type DecisionCorrelateAnswerCallLogsItemRefusalClass string
 // UnmarshalJSON reads only the values the declaration lists.
 func (value *DecisionCorrelateAnswerCallLogsItemRefusalClass) UnmarshalJSON(data []byte) error {
 	return decodeEnum(data, (*string)(value), "unauthenticated", "forbidden", "confirmation_required", "setup_required", "invalid_argument", "not_found", "conflict", "stale", "rate_limited", "not_owner", "unavailable", "corrupt", "timeout", "cancelled", "uncertain", "internal")
+}
+
+type DecisionCorrelateAnswerNotKeptItem struct {
+	// A call of the request with no row in call_logs
+	CallId string `json:"call_id"`
+	Why    string `json:"why"`
+}
+
+// UnmarshalJSON reads a required field's presence and ignores a field it does not name.
+func (answer *DecisionCorrelateAnswerNotKeptItem) UnmarshalJSON(data []byte) error {
+	type fields DecisionCorrelateAnswerNotKeptItem
+	var value fields
+	if err := decodeAnswer(data, &value); err != nil {
+		return err
+	}
+	*answer = DecisionCorrelateAnswerNotKeptItem(value)
+	return nil
 }
 
 type DecisionCorrelateAnswerExecutionsItem struct {

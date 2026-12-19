@@ -203,7 +203,7 @@ defmodule Sanctum.Providers.Decision do
       {:ok, rows} ->
         {:ok,
          Map.put(
-           CallLog.correlation(actor, request_id, rows),
+           CallLog.correlation(actor, request_id),
            :decisions,
            Enum.map(rows, &decision_to_map/1)
          )}

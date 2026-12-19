@@ -205,7 +205,7 @@ defmodule PrismWeb.ActivitiesLiveTest do
     assert html =~ "Policy decisions (1)"
     assert html =~ "the seated athanor&#39;s consultation"
     refute html =~ "another athanor"
-    refute has_element?(view, "section", "foreign-fixture")
+    refute page_text(view) =~ "foreign-fixture"
   end
 
   # A row's words stand whole at every width: its names wrap after their
@@ -229,9 +229,31 @@ defmodule PrismWeb.ActivitiesLiveTest do
           do: String.split(class)
 
     assert length(classes) == 7
+
+    # When, then Operation, at every width: the order read is the one seen.
+    refute Enum.any?(List.flatten(classes), &(&1 =~ ~r/(^|:)-?order-/))
+
+    assert page_text(view) =~ ~r/just now\s+stream\.schedule_runs\.changes\s+external\s+admitted/
     assert Enum.count(classes, &("hidden" in &1 and "@min-[52rem]:table-cell" in &1)) == 3
 
     for anywhere <- ["[overflow-wrap:anywhere]", "break-all"], do: refute(html =~ anywhere)
+  end
+
+  test "a row opens from its operation's button, which says whether it is open", %{conn: conn} do
+    ctx = athanor_context()
+
+    :ok =
+      Sanctum.Decisions.open(ctx, decision(ctx, tool: "storage", action: "put"), %{input: %{}})
+
+    {view, _html} = mount_athanor(conn, "/activities")
+
+    button = ~s(tr[data-call-id] button[type="button"][phx-value-id="#{ctx.request_id}"])
+    assert has_element?(view, button <> ~s([aria-expanded="false"]), "storage.put")
+
+    view |> element(button) |> render_click()
+    settled_render(view)
+    assert has_element?(view, button <> ~s([aria-expanded="true"]))
+    assert page_text(view) =~ ctx.request_id
   end
 
   test "a refusal is a row with its class, and a completion shows how the work ended",
@@ -491,21 +513,25 @@ defmodule PrismWeb.ActivitiesLiveTest do
     :ok
   end
 
-  # An update takes the call rows (`Sanctum.CallLog.retire/1`) and leaves
-  # the decisions.
-  test "a call made before the update says its detail is no longer kept", %{conn: conn} do
+  # A call's row goes with its retention or an update, and its decision
+  # stays: the page says the detail is gone, and names no cause it cannot
+  # know.
+  test "a call whose detail is gone says so, and one whose detail is kept does not", %{
+    conn: conn
+  } do
     ctx = athanor_context()
-    :ok = Arca.Test.CallLogs.retired!()
-    words = "This CYFR no longer keeps the detail of calls made before it was updated."
+    words = Prima.Refusal.message(:call_not_kept)
 
     old =
       decision(ctx,
         tool: "schedule",
         action: "create",
-        inserted_at: ~U[2020-01-01 00:00:00.000000Z]
+        inserted_at: DateTime.add(DateTime.utc_now(), -45, :day)
       )
 
-    :ok = Arca.DecisionLog.append(Sanctum.Context.actor(ctx), old)
+    :ok = Sanctum.Decisions.open(ctx, old, %{input: %{}})
+    assert {:ok, 1} = Arca.Retention.CallLogs.prune(Sanctum.Context.actor(ctx), 30, false)
+
     other = %{ctx | request_id: Prima.UUID7.request_id()}
     fresh = decision(other, tool: "schedule", action: "create")
     :ok = Sanctum.Decisions.open(other, fresh, %{input: %{}})

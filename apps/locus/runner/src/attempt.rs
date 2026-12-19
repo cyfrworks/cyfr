@@ -20,9 +20,9 @@
 //!    closes the attempt: `complete` with the function's result in its
 //!    JSON form, whatever its type says, or `fail` with a sentence
 //!    (`crate::words`), marked `abandoned` when the runner stopped the
-//!    reagent's call, at its budget or a lost lease, or `call_refused`
-//!    when the call document is not one the function takes and nothing of
-//!    the reagent ran. A result whose
+//!    reagent's call, at its budget or a lost lease, or with the
+//!    status `refused` when the call document is not one the function
+//!    takes and nothing of the reagent ran (`End`). A result whose
 //!    complete is past the host's bound on a call's body
 //!    (`crate::host::MAX_BODY_BYTES`) is closed with `fail` instead. Either
 //!    names what the attempt cannot know the effect of (`uncertain`): each
@@ -829,44 +829,29 @@ async fn close(host: &Host, outcome: Run_) -> (Ended, Answer) {
     // closed before the parent closes.
     host.settle_children().await;
     host.settle_fetches().await;
-    let (op, fields, stopped) = match outcome {
-        Run_::Output(mut output) => (
-            "complete",
-            vec![
-                ("output", output.take_value()),
-                ("status", Value::String("completed".to_owned())),
-            ],
-            false,
-        ),
-        Run_::Failed(sentence) => ("fail", failed(sentence, false), false),
-        Run_::CallRefused(sentence) => {
-            let mut fields = failed(sentence, false);
-            fields.push(("call_refused", Value::Bool(true)));
-            ("fail", fields, false)
-        }
-        Run_::Stopped(sentence) => ("fail", failed(sentence, true), true),
+    let end = match outcome {
+        Run_::Output(mut output) => End::Completed(output.take_value()),
+        Run_::Failed(sentence) => End::Failed(sentence),
+        Run_::CallRefused(sentence) => End::Refused(sentence),
+        Run_::Stopped(sentence) => End::Abandoned(sentence),
     };
+    let stopped = matches!(end, End::Abandoned(_));
     // What the runner itself knows of the run, should CYFR not record it.
-    let unrecorded = match (stopped, &fields[1]) {
-        (true, ("error", Value::String(sentence))) => {
-            Answer::Uncertain(Zeroizing::new(sentence.clone()))
-        }
+    let unrecorded = match &end {
+        End::Abandoned(sentence) => Answer::Uncertain(Zeroizing::new(sentence.clone())),
         _ => Answer::failed(words::ENDED),
     };
     let uncertain = host.uncertain().await;
-    let mut answer = record(host, op, fields, &uncertain).await;
+    let op = end.op();
+    let mut answer = record(host, end, &uncertain).await;
     // An output past the room a close carries is measured as its complete
     // is sealed, before anything is posted: the attempt closes failed,
     // saying so, rather than left open unrecorded.
     let op = if op == "complete" && matches!(answer, Outcome::TooLarge) {
-        answer = record(
-            host,
-            "fail",
-            failed(words::output_too_large(), false),
-            &uncertain,
-        )
-        .await;
-        "fail"
+        let end = End::Failed(words::output_too_large());
+        let op = end.op();
+        answer = record(host, end, &uncertain).await;
+        op
     } else {
         op
     };
@@ -912,38 +897,73 @@ async fn close(host: &Host, outcome: Run_) -> (Ended, Answer) {
     (ended, recorded.unwrap_or(unrecorded))
 }
 
-// Close the attempt with `op`, the outcome's `fields` and what it cannot
-// know the effect of (`Host::uncertain`).
-async fn record(
-    host: &Host,
-    op: &'static str,
-    fields: Vec<(&'static str, Value)>,
-    uncertain: &Value,
-) -> Outcome {
-    let mut outcome = args([
-        ("attempt", Value::String(host.attempt().to_owned())),
-        (
-            "execution_id",
-            Value::String(host.execution_id().to_owned()),
-        ),
-        ("fence", Value::from(host.fence())),
-    ]);
-    outcome.extend(
-        fields
-            .into_iter()
-            .map(|(name, value)| (name.to_owned(), value)),
-    );
-    outcome.insert("uncertain".to_owned(), uncertain.clone());
-    host.call(op, args([("outcome", Value::Object(outcome))]))
-        .await
+/// How an attempt closes, as its outcome says it
+/// (`tests/fixtures/host_api.json`, `outcome_cases`).
+#[derive(Debug)]
+pub enum End {
+    /// The reagent's function returned: its result's JSON form.
+    Completed(Value),
+    /// The run ended in this sentence.
+    Failed(String),
+    /// The call itself was refused, its function or an argument, in this
+    /// sentence, before anything of the reagent ran.
+    Refused(String),
+    /// The runner stopped the reagent's call, in this sentence.
+    Abandoned(String),
 }
 
-fn failed(sentence: String, abandoned: bool) -> Vec<(&'static str, Value)> {
-    vec![
-        ("abandoned", Value::Bool(abandoned)),
-        ("error", Value::String(sentence)),
-        ("status", Value::String("failed".to_owned())),
-    ]
+impl End {
+    /// The host call this end is closed with.
+    pub fn op(&self) -> &'static str {
+        match self {
+            End::Completed(_) => "complete",
+            End::Failed(_) | End::Refused(_) | End::Abandoned(_) => "fail",
+        }
+    }
+
+    /// The outcome that closes the attempt with this end, and with what it
+    /// cannot know the effect of (`Host::uncertain`).
+    pub fn outcome(
+        self,
+        attempt: &str,
+        execution_id: &str,
+        fence: u64,
+        uncertain: &Value,
+    ) -> Map<String, Value> {
+        let text = |text: &str| Value::String(text.to_owned());
+        let mut outcome = args([
+            ("attempt", text(attempt)),
+            ("execution_id", text(execution_id)),
+            ("fence", Value::from(fence)),
+            ("uncertain", uncertain.clone()),
+        ]);
+        outcome.extend(args(match self {
+            End::Completed(output) => vec![("status", text("completed")), ("output", output)],
+            End::Failed(sentence) => vec![
+                ("status", text("failed")),
+                ("error", Value::String(sentence)),
+                ("abandoned", Value::Bool(false)),
+            ],
+            End::Refused(sentence) => vec![
+                ("status", text("refused")),
+                ("error", Value::String(sentence)),
+            ],
+            End::Abandoned(sentence) => vec![
+                ("status", text("failed")),
+                ("error", Value::String(sentence)),
+                ("abandoned", Value::Bool(true)),
+            ],
+        }));
+        outcome
+    }
+}
+
+// Close the attempt with `end`, and what it cannot know the effect of.
+async fn record(host: &Host, end: End, uncertain: &Value) -> Outcome {
+    let op = end.op();
+    let outcome = end.outcome(host.attempt(), host.execution_id(), host.fence(), uncertain);
+    host.call(op, args([("outcome", Value::Object(outcome))]))
+        .await
 }
 
 /// The JSON object `members` as host call args.

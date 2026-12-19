@@ -233,7 +233,7 @@ defmodule PrismWeb.ExecutionsLiveTest do
       "the visitor's page"
     )
 
-    refute has_element?(visitors, "td", "visited-#{n}")
+    refute page_text(visitors) =~ "visited-#{n}"
     refute has_element?(visitors, visitor_named)
   end
 
@@ -378,6 +378,31 @@ defmodule PrismWeb.ExecutionsLiveTest do
       2_000,
       "the stop on the row of a page already open"
     )
+  end
+
+  test "a request and a run each open from a button, which says whether it is open", %{
+    conn: conn,
+    user: user,
+    athanor: athanor
+  } do
+    ctx = %{owner_ctx(user, athanor) | origin: :interactive}
+    run = started_run!(%{ctx | request_id: Prima.UUID7.request_id()})
+    {view, _html} = mount_athanor(conn, "/executions")
+
+    press = fn name, value ->
+      button = ~s(td button[type="button"][phx-click="#{name}"][phx-value-id="#{value}"])
+      state = fn open -> has_element?(view, button <> ~s([aria-expanded="#{open}"])) end
+      was = state.(true)
+      view |> element(button) |> render_click()
+      {was, state.(true), state.(not was)}
+    end
+
+    assert press.("toggle_expand", run.id) == {false, true, true}
+    settled_render(view)
+    assert has_element?(view, "td[colspan] dl")
+
+    assert press.("toggle_group", run.request_id) == {true, false, true}
+    refute page_text(view) =~ "r:local.http:2.0.4"
   end
 
   defp started_run!(ctx) do

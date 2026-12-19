@@ -179,30 +179,20 @@ defmodule Arca.CallLogTest do
     end
   end
 
-  describe "retired_before/1" do
-    test "is when the rows went, where the athanor has a decision from before, else nil" do
+  describe "begins_at/1" do
+    test "is the athanor's oldest row's time, nil for none" do
       actor = Arca.Test.Actor.in_athanor("ath_test")
-      assert {:ok, nil} = CallLog.retired_before(actor)
-      :ok = Arca.Test.CallLogs.retired!()
-      {:ok, _now} = seed()
-      assert {:ok, nil} = CallLog.retired_before(actor)
+      assert {:ok, nil} = CallLog.begins_at(actor)
 
-      old =
-        Prima.Decision.new(
-          call_id: Prima.UUID7.generate_id("call"),
-          request_id: Prima.UUID7.request_id(),
-          plane: :external,
-          tool: "schedule",
-          action: "create",
-          inserted_at: ~U[2020-01-01 00:00:00.000000Z],
-          admission: :admitted
-        )
+      at = ~U[2026-01-01 00:00:00.000000Z]
+      {:ok, _} = seed(%{id: "call_new"})
+      {:ok, _} = seed(%{id: "call_old", timestamp: at})
 
-      :ok = Arca.DecisionLog.append(actor, old)
+      {:ok, _} =
+        seed(%{id: "call_theirs", athanor_id: "ath_other", timestamp: DateTime.add(at, -1, :day)})
 
-      assert {:ok, %DateTime{} = at} = CallLog.retired_before(actor)
-      assert DateTime.after?(at, old.inserted_at)
-      assert {:ok, nil} = CallLog.retired_before(Arca.Test.Actor.in_athanor("ath_other"))
+      assert {:ok, ^at} = CallLog.begins_at(actor)
+      assert {:error, :no_athanor} = CallLog.begins_at(%{actor | athanor_id: nil})
     end
   end
 

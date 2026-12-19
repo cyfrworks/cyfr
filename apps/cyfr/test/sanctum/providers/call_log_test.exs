@@ -122,89 +122,84 @@ defmodule Sanctum.Providers.CallLogTest do
     end
   end
 
-  # An update takes the rows of the calls made before it and leaves their
-  # decisions (`Sanctum.CallLog.retire/1`).
-  describe "a call made before the update" do
-    @words "This CYFR no longer keeps the detail of calls made before it was updated."
-
+  # A call's row goes with its retention (`Arca.Retention.CallLogs`) or an
+  # update (`Sanctum.CallLog.retire/1`), and its decision stays. What is
+  # left tells no cause, so what is said is true of both.
+  describe "a call that is listed and whose detail is gone" do
     setup %{ctx: ctx} do
-      :ok = Arca.Test.CallLogs.retired!()
+      old = opened(ctx, DateTime.add(DateTime.utc_now(), -45, :day))
+      assert {:ok, 1} = Arca.Retention.CallLogs.prune(actor(ctx), 30, false)
+      {:ok, old: old, words: Prima.Refusal.message(:call_not_kept)}
+    end
 
-      old =
+    test "get says its detail is gone, and of an id nobody had that there is none", %{
+      ctx: ctx,
+      old: old,
+      words: words
+    } do
+      get = fn ctx, id -> MCP.handle("call_log", actor(ctx), %{"action" => "get", "id" => id}) end
+
+      assert {:error, reason} = get.(ctx, old.call_id)
+      assert %{class: :not_found, message: ^words} = Sanctum.Refusals.classify(reason)
+      # The number is the retention's own.
+      assert words =~ "for #{Arca.Retention.CallLogs.default()} days unless"
+
+      assert {:error, {:not_found, "Call", "call_none"}} = get.(ctx, "call_none")
+      # Another athanor's call is not there.
+      theirs = %{ctx | athanor_id: "ath_elsewhere"}
+      assert {:error, {:not_found, "Call", _id}} = get.(theirs, old.call_id)
+    end
+
+    test "both correlates name it beside the decision that stands, and no call whose detail is kept",
+         %{ctx: ctx, old: old, words: words} do
+      kept = opened(%{ctx | request_id: old.request_id}, DateTime.utc_now())
+
+      for {provider, tool} <- [{MCP, "call_log"}, {Sanctum.Providers.Decision, "decision"}] do
+        correlate = fn id ->
+          provider.handle(tool, actor(ctx), %{"action" => "correlate", "request_id" => id})
+        end
+
+        assert {:ok, %{decisions: [_, _], call_logs: [row], not_kept: gone}} =
+                 correlate.(old.request_id)
+
+        assert row.id == kept.call_id
+        assert gone == [%{call_id: old.call_id, why: words}]
+      end
+    end
+
+    test "list says where the log begins, whatever its filters and its size", %{ctx: ctx} do
+      list = fn args ->
+        {:ok, answer} = MCP.handle("call_log", actor(ctx), Map.put(args, "action", "list"))
+        {length(answer.logs), answer.begins_at}
+      end
+
+      assert list.(%{}) == {0, nil}
+
+      first = opened(ctx, DateTime.add(DateTime.utc_now(), -2, :day))
+      _later = opened(ctx, DateTime.utc_now())
+      begins = DateTime.to_iso8601(first.inserted_at)
+
+      assert list.(%{}) == {2, begins}
+      assert list.(%{"limit" => 1}) == {1, begins}
+      assert list.(%{"request_id" => Prima.UUID7.request_id()}) == {0, begins}
+    end
+
+    defp opened(ctx, at) do
+      decision =
         Prima.Decision.new(
           call_id: Prima.UUID7.generate_id("call"),
-          request_id: Prima.UUID7.request_id(),
+          request_id: ctx.request_id || Prima.UUID7.request_id(),
           user_id: ctx.user_id,
           athanor_id: ctx.athanor_id,
           plane: :external,
           tool: "schedule",
           action: "create",
-          inserted_at: ~U[2020-01-01 00:00:00.000000Z],
+          inserted_at: at,
           admission: :admitted
         )
 
-      :ok = Arca.DecisionLog.append(actor(ctx), old)
-      {:ok, old: old}
-    end
-
-    test "get says why it is gone, and only of a call there was", %{ctx: ctx, old: old} do
-      get = fn id -> MCP.handle("call_log", actor(ctx), %{"action" => "get", "id" => id}) end
-
-      assert {:error, reason} = get.(old.call_id)
-
-      assert %{class: :not_found, message: @words} = Sanctum.Refusals.classify(reason)
-      assert {:error, {:not_found, "Call", "call_none"}} = get.("call_none")
-    end
-
-    test "list says where it begins and why, unless it was cut short or asked for less", %{
-      ctx: ctx
-    } do
-      fresh = now(ctx)
-      :ok = Sanctum.Decisions.open(ctx, fresh, %{input: %{}})
-      :ok = Sanctum.Decisions.open(ctx, now(ctx), %{input: %{}})
-
-      list = fn args ->
-        {:ok, answer} = MCP.handle("call_log", actor(ctx), Map.put(args, "action", "list"))
-        answer
-      end
-
-      assert %{logs: [_, _], not_kept: said} = list.(%{})
-      assert said =~ ~r/^The list begins at \d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ\. /
-      assert String.ends_with?(said, @words)
-      refute Map.has_key?(list.(%{"limit" => 1}), :not_kept)
-      refute Map.has_key?(list.(%{"request_id" => fresh.request_id}), :not_kept)
-      refute Map.has_key?(list.(%{"since" => DateTime.to_iso8601(DateTime.utc_now())}), :not_kept)
-    end
-
-    test "both correlates say it beside the decision that stands", %{ctx: ctx, old: old} do
-      fresh = now(ctx)
-      :ok = Sanctum.Decisions.open(ctx, fresh, %{input: %{}})
-
-      for {provider, tool} <- [{MCP, "call_log"}, {Sanctum.Providers.Decision, "decision"}] do
-        correlate = fn id ->
-          {:ok, answer} =
-            provider.handle(tool, actor(ctx), %{"action" => "correlate", "request_id" => id})
-
-          answer
-        end
-
-        assert %{decisions: [_], call_logs: [], not_kept: @words} = correlate.(old.request_id)
-        refute Map.has_key?(correlate.(fresh.request_id), :not_kept)
-      end
-    end
-
-    defp now(ctx) do
-      Prima.Decision.new(
-        call_id: Prima.UUID7.generate_id("call"),
-        request_id: Prima.UUID7.request_id(),
-        user_id: ctx.user_id,
-        athanor_id: ctx.athanor_id,
-        plane: :external,
-        tool: "storage",
-        action: "get",
-        inserted_at: DateTime.utc_now(),
-        admission: :admitted
-      )
+      :ok = Sanctum.Decisions.open(ctx, decision, %{input: %{}})
+      decision
     end
   end
 
@@ -489,9 +484,15 @@ defmodule Sanctum.Providers.CallLogTest do
       assert Enum.sort(Map.keys(result) -- [:decisions]) == [
                :call_logs,
                :executions,
+               :not_kept,
                :policy_logs,
                :request_id
              ]
+
+      # These decisions were appended with no row: the caller's own are
+      # named, never the other athanor's nor the host's.
+      assert Enum.sort(Enum.map(result.not_kept, & &1.call_id)) ==
+               Enum.sort([admitted.call_id, refused.call_id])
     end
   end
 

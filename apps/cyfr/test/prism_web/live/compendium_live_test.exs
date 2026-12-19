@@ -435,6 +435,12 @@ defmodule PrismWeb.CompendiumLiveTest do
     assert has_element?(view, ~s(section[data-kind="r"] h3), "Reagents")
     assert has_element?(view, ~s(section[data-kind="r"] [data-glossary="reagent"]))
 
+    # An entry opens from its name, a button, which says whether it is open.
+    name = ~s(section[data-kind="t"] button[type="button"][phx-click="toggle_expand"])
+    assert has_element?(view, name <> ~s([aria-expanded="false"]), "shelf-app")
+    view |> element(name, "shelf-app") |> render_click()
+    assert has_element?(view, name <> ~s([aria-expanded="true"]), "shelf-app")
+
     view |> element(~s(button[phx-click="filter_kind"][phx-value-kind="t"])) |> render_click()
     listed(view)
     assert has_element?(view, ~s(section[data-kind="t"]))

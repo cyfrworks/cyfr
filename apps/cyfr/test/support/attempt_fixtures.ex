@@ -446,7 +446,8 @@ defmodule Cyfr.Test.AttemptFixtures do
   """
   @spec outcome(map(), String.t(), map()) :: map()
   def outcome(fixture, status, fields) do
-    %{"uncertain" => []}
+    if(status == "failed", do: %{"abandoned" => false}, else: %{})
+    |> Map.put("uncertain", [])
     |> Map.merge(fields)
     |> Map.merge(%{
       "execution_id" => wire(fixture, fixture.execution_id),

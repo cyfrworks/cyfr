@@ -1732,7 +1732,8 @@ defmodule Opus.Attempt do
   # its kill is not counted, whatever else of it is in doubt; and it closes
   # as that where nothing is (`unanswered?/2`). Nor is a parent's whose
   # child waited so to the parent's own time, though it closes uncertain.
-  defp run({:fail, %Outcome{status: :failed} = outcome}, state) do
+  defp run({:fail, %Outcome{status: status} = outcome}, state)
+       when status in [:failed, :refused] do
     if names_outcome?(state, outcome) do
       waiting = outcome.abandoned and Enum.any?(state.numbers, &waits?(state, &1))
 
@@ -1743,7 +1744,7 @@ defmodule Opus.Attempt do
 
       close_run(state, &failed_answer/1, fn ->
         cond do
-          outcome.call_refused and is_binary(outcome.error) ->
+          status == :refused ->
             Close.fail(state.close, masking_set(state), outcome.error, :invalid_argument)
 
           not outcome.abandoned ->
@@ -1753,7 +1754,7 @@ defmodule Opus.Attempt do
             Close.unanswered(state.close, let_through?(state))
 
           true ->
-            Close.abandoned(state.close, masking_set(state), outcome.error || "Execution failed")
+            Close.abandoned(state.close, masking_set(state), outcome.error)
         end
       end)
     else

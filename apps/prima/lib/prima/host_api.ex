@@ -421,6 +421,54 @@ defmodule Prima.HostAPI do
   def read_uncertain(_posts), do: :error
 
   @doc """
+  The outcome the callback `op` (`:complete` or `:fail`) carries, read
+  whole: its status's own members and no other, or `:error`. `complete`
+  takes `completed`, with its `output`; `fail` takes `failed`, with its
+  `error` and whether the runner stopped it (`abandoned`), and `refused`,
+  with its `error`, for a call the runner refused before anything of the
+  reagent ran. A status read here by no name is refused, so one a newer
+  runner closes with is never taken for another: a status is added at the
+  wire's version, and a member of one that stands is not.
+  `tests/fixtures/host_api.json`'s `outcome_cases` hold each.
+  """
+  @spec read_outcome(:complete | :fail, term()) :: {:ok, Prima.Outcome.t()} | :error
+  def read_outcome(op, %{"uncertain" => uncertain} = wire) do
+    with {:ok, %Prima.Outcome{} = outcome} <- ended(op, Map.delete(wire, "uncertain")),
+         {:ok, posts} <- read_uncertain(uncertain) do
+      {:ok, %{outcome | uncertain: posts}}
+    else
+      _unread -> :error
+    end
+  end
+
+  def read_outcome(_op, _wire), do: :error
+
+  defp ended(:complete, %{"status" => "completed", "output" => output} = wire)
+       when map_size(wire) == 5,
+       do: ended(wire, :completed, output: output)
+
+  defp ended(:fail, %{"status" => "failed", "error" => error, "abandoned" => abandoned} = wire)
+       when map_size(wire) == 6 and is_binary(error) and is_boolean(abandoned),
+       do: ended(wire, :failed, error: error, abandoned: abandoned)
+
+  defp ended(:fail, %{"status" => "refused", "error" => error} = wire)
+       when map_size(wire) == 5 and is_binary(error),
+       do: ended(wire, :refused, error: error)
+
+  defp ended(_op, _wire), do: :error
+
+  defp ended(%{"execution_id" => id, "attempt" => attempt, "fence" => fence}, status, said)
+       when is_binary(id) and is_binary(attempt) and is_integer(fence) and fence > 0 do
+    {:ok,
+     struct!(
+       Prima.Outcome,
+       [execution_id: id, attempt: attempt, fence: fence, status: status, uncertain: []] ++ said
+     )}
+  end
+
+  defp ended(_wire, _status, _said), do: :error
+
+  @doc """
   Whether `ask_no` is a guarded call's number as it crosses: an integer
   from 1 to 2^53 − 1, the largest every JSON reader holds exactly.
   """

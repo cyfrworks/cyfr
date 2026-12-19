@@ -359,6 +359,7 @@ defmodule PrismWeb.ActivitiesLive do
       calls = Sanctum.CallLog.list(ctx, scope)
       runs = Opus.list_by_request(ctx, request_id, 100)
       policy = Sanctum.PolicyLog.list(ctx, scope)
+      not_kept = Sanctum.CallLog.not_kept(Sanctum.Context.actor(ctx), request_id: request_id)
 
       {:ok,
        %{
@@ -367,22 +368,11 @@ defmodule PrismWeb.ActivitiesLive do
          call_logs: leg(calls),
          executions: leg(runs),
          policy_logs: leg(policy),
-         not_kept: not_kept(ctx, decisions, calls),
-         unread: Enum.any?([calls, runs, policy], &match?({:error, _reason}, &1))
+         not_kept: leg(not_kept),
+         unread: Enum.any?([calls, not_kept, runs, policy], &match?({:error, _reason}, &1))
        }}
     end
   end
-
-  # Why the request's calls have no row of their own, where an update took
-  # them, read of the oldest: a request's calls are made within one opening.
-  defp not_kept(ctx, [oldest | _], {:ok, rows}) do
-    case Sanctum.CallLog.not_kept(Sanctum.Context.actor(ctx), oldest, rows) do
-      {:ok, words} -> words
-      {:error, _unread} -> nil
-    end
-  end
-
-  defp not_kept(_ctx, _decisions, _calls), do: nil
 
   defp leg({:ok, rows}) when is_list(rows), do: rows
   defp leg({:error, _reason}), do: []
@@ -655,7 +645,7 @@ defmodule PrismWeb.ActivitiesLive do
       >
         <%!-- A table while the page (its main, a size container) holds its
               columns, each as wide as its longest word: Operation takes the
-              rest. Narrower, each row stacks: the operation and when, then
+              rest. Narrower, each row stacks: when and the operation, then
               how it was decided and how it ended; Plane, Execs and Request
               ID are the row's detail's to say. A name wraps after its marks
               (`machine_name/1`), so no word is cut in two and no row runs
@@ -700,20 +690,26 @@ defmodule PrismWeb.ActivitiesLive do
                   if(@expanded_id == id, do: "bg-surface-overlay", else: "hover:bg-surface-overlay")
                 ]}
               >
-                <td class="order-2 w-20 text-right text-label text-text-secondary @min-[52rem]:table-cell @min-[52rem]:w-auto @min-[52rem]:px-3 @min-[52rem]:py-2 @min-[52rem]:text-left">
+                <td class="w-16 text-label text-text-secondary @min-[52rem]:table-cell @min-[52rem]:w-auto @min-[52rem]:px-3 @min-[52rem]:py-2">
                   <.ago at={at} />
                 </td>
                 <td
-                  class="order-1 min-w-0 basis-[calc(100%-6rem)] break-words font-mono text-label text-text-secondary @min-[52rem]:table-cell @min-[52rem]:px-3 @min-[52rem]:py-2"
+                  class="min-w-0 basis-[calc(100%-5rem)] break-words font-mono text-label text-text-secondary @min-[52rem]:table-cell @min-[52rem]:px-3 @min-[52rem]:py-2"
                   title={operation_label(decision)}
                 >
-                  <.machine_name text={operation_label(decision)} />
+                  <.row_open
+                    phx-click="toggle_expand"
+                    phx-value-id={id}
+                    expanded={@expanded_id == id}
+                  >
+                    <.machine_name text={operation_label(decision)} />
+                  </.row_open>
                 </td>
                 <td class="hidden px-3 py-2 text-label text-text-secondary @min-[52rem]:table-cell">
                   {plane_label(decision.plane)}
                 </td>
                 <td
-                  class="order-3 min-w-0 text-note @min-[52rem]:table-cell @min-[52rem]:px-3 @min-[52rem]:py-2"
+                  class="min-w-0 text-note @min-[52rem]:table-cell @min-[52rem]:px-3 @min-[52rem]:py-2"
                   title={decision.reason}
                 >
                   <.decision_state status={admission_status(decision)}>
@@ -727,7 +723,7 @@ defmodule PrismWeb.ActivitiesLive do
                     {decision.reason}
                   </span>
                 </td>
-                <td class="order-4 min-w-0 text-note @min-[52rem]:table-cell @min-[52rem]:px-3 @min-[52rem]:py-2">
+                <td class="min-w-0 text-note @min-[52rem]:table-cell @min-[52rem]:px-3 @min-[52rem]:py-2">
                   <span
                     :if={decision.admission == :refused}
                     class="hidden text-text-muted @min-[52rem]:inline"
@@ -854,6 +850,7 @@ defmodule PrismWeb.ActivitiesLive do
     assigns =
       assigns
       |> assign(:log, log)
+      |> assign(:not_kept, Enum.find(assigns.tree.not_kept, &(&1.call_id == call_id)))
       |> assign(:has_input, has_input)
       |> assign(:has_output, has_output)
       |> assign(:show_error, show_error)
@@ -914,11 +911,11 @@ defmodule PrismWeb.ActivitiesLive do
       </p>
 
       <p
-        :if={@decision && @log == %{} && @tree.not_kept}
+        :if={@not_kept}
         class="text-note text-text-secondary"
         data-test="activity-not-kept"
       >
-        {@tree.not_kept}
+        {@not_kept.why}
       </p>
 
       <p :if={@tree.unread} class="text-label text-status-warning" data-test="activity-unread">

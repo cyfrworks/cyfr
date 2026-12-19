@@ -185,6 +185,39 @@ defmodule Prima.HostAPITest do
       end
     end
 
+    test "an outcome is read whole, each status with its own members, or refused" do
+      ends =
+        for %{"callback" => op, "outcome" => wire, "why" => why} = case <-
+              @vectors["outcome_cases"] do
+          read = HostAPI.read_outcome(String.to_existing_atom(op), wire)
+
+          if end_ = case["end"] do
+            assert {:ok, outcome} = read, why
+
+            assert {outcome.status, outcome.abandoned} ==
+                     %{
+                       "completed" => {:completed, false},
+                       "failed" => {:failed, false},
+                       "refused" => {:refused, false},
+                       "abandoned" => {:failed, true}
+                     }[end_]
+
+            assert {outcome.output, outcome.error, outcome.uncertain} ==
+                     {wire["output"], wire["error"], []}
+
+            assert {outcome.execution_id, outcome.attempt, outcome.fence} ==
+                     {wire["execution_id"], wire["attempt"], wire["fence"]}
+
+            end_
+          else
+            assert read == :error, why
+            nil
+          end
+        end
+
+      assert Enum.reject(ends, &is_nil/1) == ["completed", "failed", "refused", "abandoned"]
+    end
+
     test "hold one call of every runner callback, each reproducing and verifying" do
       callbacks = Enum.map(@vectors["calls"], & &1["callback"])
 

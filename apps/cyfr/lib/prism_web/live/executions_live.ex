@@ -523,7 +523,13 @@ defmodule PrismWeb.ExecutionsLive do
                         {if collapsed, do: "▶", else: "▼"}
                       </span>
                       <span class="min-w-0 break-words font-mono text-text-primary">
-                        <.machine_name text={group.request_id} />
+                        <.row_open
+                          phx-click="toggle_group"
+                          phx-value-id={group.request_id}
+                          expanded={!collapsed}
+                        >
+                          <.machine_name text={group.request_id} />
+                        </.row_open>
                       </span>
                       <span
                         :if={group.running > 0}
@@ -564,7 +570,13 @@ defmodule PrismWeb.ExecutionsLive do
                       style={"--depth: #{depth}"}
                     >
                       <span :if={depth > 0} class="text-text-muted mr-1">↳</span>
-                      <.machine_name text={format_ref(f(exec, :reference))} />
+                      <.row_open
+                        phx-click="toggle_expand"
+                        phx-value-id={eid}
+                        expanded={@expanded_id == eid}
+                      >
+                        <.machine_name text={format_ref(f(exec, :reference))} />
+                      </.row_open>
                       <span
                         :if={f(exec, :visitor)}
                         class="ml-2 text-label text-text-secondary"

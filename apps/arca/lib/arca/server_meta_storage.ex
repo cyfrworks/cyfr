@@ -46,18 +46,6 @@ defmodule Arca.ServerMetaStorage do
     |> Arca.Data.project()
   end
 
-  @doc "When the value under `key` in `instance`'s file was written, or `{:error, :not_found}`."
-  @spec written_at(Prima.Instance.t(), String.t()) ::
-          {:ok, DateTime.t()} | {:error, :not_found | :database_error | :instance_closed}
-  def written_at(%Prima.Instance{} = instance, key) when is_binary(key) do
-    Arca.Repo.Errors.on_file(instance, "Arca.ServerMetaStorage.written_at", fn ->
-      case Arca.Repo.get(ServerMeta, key) do
-        nil -> {:error, :not_found}
-        %ServerMeta{updated_at: at} -> {:ok, at}
-      end
-    end)
-  end
-
   @doc "Record `value` under `key` in `instance`'s file only if no row exists yet."
   @spec put_new(Prima.Instance.t(), String.t(), String.t()) ::
           {:ok, :recorded} | {:error, :exists | :database_error | :instance_closed}

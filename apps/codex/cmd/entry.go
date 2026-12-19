@@ -576,7 +576,7 @@ func newKind(word string) (string, error) {
 // checkedRef checks a reference a person typed: one that is not
 // kind:namespace.name[:version] is refused here, before anything is asked
 // of CYFR. It fills in nothing: an omitted version is the owner's to
-// resolve or refuse (cyfr pull, cyfr fork).
+// resolve or refuse (cyfr run, cyfr pull, cyfr fork).
 func checkedRef(s string) (string, error) {
 	s = strings.TrimSpace(s)
 	if err := ref.Validate(ref.ParseRef(s)); err != nil {
@@ -587,7 +587,7 @@ func checkedRef(s string) (string, error) {
 
 // resolveRef checks a reference a person typed and, at a terminal, fills
 // an omitted version with the newest one this athanor holds, for the
-// commands that act on an installed entry (inspect, run, build, remove).
+// commands that act on an installed entry (inspect, build, remove).
 // Explicit versions pass through unchanged, as does a reference with no
 // version in a script or with none held, for the server to resolve.
 func resolveRef(ctx context.Context, client *mcp.Client, s string) (string, error) {

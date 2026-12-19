@@ -133,21 +133,19 @@ defmodule Sanctum.CallLog do
     do: Arca.CallLog.list(Context.actor(ctx), opts)
 
   @doc """
-  Why `decision`'s call has no row among `rows`, in words, where it has
-  none because an update took it (`retire/1`): the one sentence of
-  `:call_not_kept`. `nil` for a call whose row is there, or is missing for
-  another reason.
+  The calls the actor's athanor lists and no longer has the detail of, each
+  with why in words (`:call_not_kept`), oldest first: among those of one
+  request (`request_id:`), or the one call named (`call_id:`). An id the
+  athanor lists nothing under has none. The one answer to the question,
+  which the activity page, the `call_log` tool and the `decision` tool ask.
   """
-  @spec not_kept(Prima.Actor.t(), Decision.t(), [map()]) ::
-          {:ok, String.t() | nil} | {:error, :database_error | :instance_closed}
-  def not_kept(%Prima.Actor{} = actor, %Decision{} = decision, rows) when is_list(rows) do
-    if Enum.any?(rows, &(&1.id == decision.call_id)) do
-      {:ok, nil}
-    else
-      with {:ok, at} <- Arca.CallLog.retired_before(actor) do
-        taken? = at != nil and DateTime.before?(decision.inserted_at, at)
-        {:ok, if(taken?, do: Prima.Refusal.message(:call_not_kept))}
-      end
+  @spec not_kept(Prima.Actor.t(), [{:request_id | :call_id, String.t()}]) ::
+          {:ok, [%{call_id: String.t(), why: String.t()}]}
+          | {:error, :no_athanor | :database_error | :instance_closed}
+  def not_kept(%Prima.Actor{} = actor, [{_by, _named}] = scope) do
+    with {:ok, ids} <- Arca.DecisionLog.without_row(actor, scope) do
+      why = Prima.Refusal.message(:call_not_kept)
+      {:ok, Enum.map(ids, &%{call_id: &1, why: why})}
     end
   end
 

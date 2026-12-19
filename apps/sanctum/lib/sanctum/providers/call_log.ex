@@ -18,8 +18,13 @@ defmodule Sanctum.Providers.CallLog do
   answered from another holds `%{"redacted" => "cross_athanor"}` there
   instead (`Sanctum.CallLog`).
 
-  `correlate` answers what a request left behind: its call rows,
-  the executions it started and its policy logs (`correlation/2`, which
+  A call whose decision stands and whose row is gone says so
+  (`Sanctum.CallLog.not_kept/2`): `get` refuses it in those words, and
+  `correlate` names it among what the request left behind.
+
+  `correlate` answers what a request left behind: its call rows, its
+  calls whose row is gone, the executions it started and its policy logs
+  (`correlation/2`, which
   the `decision` tool's `correlate` joins its own decisions to), beside
   its decisions, rendered by `Sanctum.Providers.Decision`. A leg that
   could not be read fails the lookup by the record it could not read; an
@@ -137,7 +142,12 @@ defmodule Sanctum.Providers.CallLog do
              required: true,
              description: "Newest first"
            ),
-           not_kept_field("Why the list holds no older call, where an update took them")
+           Prima.Arg.new("begins_at", :string,
+             required: true,
+             nullable: true,
+             description:
+               "The time of the oldest call the log holds, whatever the filters, ISO 8601; null when it holds none"
+           )
          ]},
         description: "The rows the filters match"
       )
@@ -180,17 +190,20 @@ defmodule Sanctum.Providers.CallLog do
        [
          Prima.Arg.new("request_id", :string, required: true),
          leg.("call_logs", call_log_fields()),
+         leg.("not_kept", [
+           Prima.Arg.new("call_id", :string,
+             required: true,
+             description: "A call of the request with no row in call_logs"
+           ),
+           Prima.Arg.new("why", :string, required: true)
+         ]),
          leg.("executions", Arca.Providers.Records.execution_fields()),
          leg.("policy_logs", PolicyLog.policy_log_fields()),
-         leg.("decisions", Decision.decision_fields()),
-         not_kept_field("Why a call of the request has no row, where an update took it")
+         leg.("decisions", Decision.decision_fields())
        ]},
       description: "Everything recorded under one request"
     )
   end
-
-  defp not_kept_field(description),
-    do: Prima.Arg.new("not_kept", :string, description: description)
 
   # One row's fields as `call_log_to_map/1` writes them.
   defp call_log_fields do
@@ -254,16 +267,13 @@ defmodule Sanctum.Providers.CallLog do
         |> maybe_put(:tool, args["tool"])
 
       with {:ok, opts} <- since_opt(opts, args["since"]),
-           {:ok, records} <- Arca.CallLog.list(actor, opts) do
-        # Read to its end, and not the rows of one request, whose calls are
-        # made within one opening.
-        whole? = length(records) < opts[:limit] and (records == [] or is_nil(opts[:request_id]))
-
+           {:ok, records} <- Arca.CallLog.list(actor, opts),
+           {:ok, begins_at} <- Arca.CallLog.begins_at(actor) do
         {:ok,
-         Map.merge(
-           %{logs: Enum.map(records, &call_log_to_map/1)},
-           if(whole?, do: list_begins(actor, opts[:since]), else: %{})
-         )}
+         %{
+           logs: Enum.map(records, &call_log_to_map/1),
+           begins_at: Prima.Time.iso8601(begins_at)
+         }}
       else
         {:error, :no_athanor} -> {:error, :missing_tenant}
         {:error, :database_error} -> {:error, {:unavailable, "Storage"}}
@@ -277,15 +287,16 @@ defmodule Sanctum.Providers.CallLog do
         "request_id" => request_id
       }) do
     with :ok <- tenant_ok(actor) do
-      read = Arca.DecisionLog.correlate(actor, request_id)
-
       decisions =
-        with {:ok, rows} <- read, do: {:ok, Enum.map(rows, &Decision.decision_to_map/1)}
+        case Arca.DecisionLog.correlate(actor, request_id) do
+          {:ok, rows} -> {:ok, Enum.map(rows, &Decision.decision_to_map/1)}
+          {:error, _} = error -> error
+        end
 
-      legs = legs(actor, request_id)
-
-      with {:ok, answer} <- legs |> Map.put(:decisions, decisions) |> concluded(request_id),
-           do: {:ok, Map.merge(answer, not_kept(actor, read, legs.call_logs))}
+      actor
+      |> legs(request_id)
+      |> Map.put(:decisions, decisions)
+      |> concluded(request_id)
     end
   end
 
@@ -336,59 +347,23 @@ defmodule Sanctum.Providers.CallLog do
   # a storage outage on one leg leaves that leg empty rather than raising
   # on the error tuple. The executions are rendered by the records door and
   # the policy logs by the policy log's, each the owner of its projection.
-  # `decisions` are the request's own, as the decision log read them.
-  @spec correlation(Prima.Actor.t(), String.t(), [Prima.Decision.t()]) :: map()
-  def correlation(%Prima.Actor{} = actor, request_id, decisions) do
-    legs = legs(actor, request_id)
-
-    legs
+  @spec correlation(Prima.Actor.t(), String.t()) :: map()
+  def correlation(%Prima.Actor{} = actor, request_id) do
+    actor
+    |> legs(request_id)
     |> Map.new(fn {leg, read} -> {leg, rows_or_empty(read)} end)
     |> Map.put(:request_id, request_id)
-    |> Map.merge(not_kept(actor, {:ok, decisions}, legs.call_logs))
   end
 
-  # A call the log holds no row of: one an update took says so, where its
-  # decision still stands; any other is not found.
+  # A call the log holds no row of: one the athanor still lists says why,
+  # any other is not found.
   defp missing(actor, id) do
-    with {:ok, decision} <- Arca.DecisionLog.get(actor, id),
-         {:ok, words} when is_binary(words) <- Sanctum.CallLog.not_kept(actor, decision, []) do
-      {:error, :call_not_kept}
-    else
+    case Sanctum.CallLog.not_kept(actor, call_id: id) do
+      {:ok, [_gone]} -> {:error, :call_not_kept}
       {:error, :database_error} -> {:error, {:unavailable, "Storage"}}
-      _no_such_call -> {:error, {:not_found, "Call", id}}
+      _unlisted -> {:error, {:not_found, "Call", id}}
     end
   end
-
-  # What a list read to its end says of the calls before it: where it
-  # begins and why, when an update took older rows its `since` asks for.
-  # Best-effort, as the correlation's is: a store that cannot say leaves
-  # the rows to stand alone.
-  defp list_begins(actor, since) do
-    case Arca.CallLog.retired_before(actor) do
-      {:ok, %DateTime{} = at} ->
-        if is_nil(since) or DateTime.before?(since, at) do
-          begins = at |> DateTime.truncate(:second) |> DateTime.to_iso8601()
-
-          %{not_kept: "The list begins at #{begins}. " <> Prima.Refusal.message(:call_not_kept)}
-        else
-          %{}
-        end
-
-      _none_or_unread ->
-        %{}
-    end
-  end
-
-  # The oldest decision of the request, as `correlate` reads them, says it
-  # for the rest: a request's calls are made within one opening.
-  defp not_kept(actor, {:ok, [oldest | _]}, {:ok, rows}) do
-    case Sanctum.CallLog.not_kept(actor, oldest, rows) do
-      {:ok, words} when is_binary(words) -> %{not_kept: words}
-      _kept_or_unread -> %{}
-    end
-  end
-
-  defp not_kept(_actor, _decisions, _rows), do: %{}
 
   defp rows_or_empty({:ok, rows}), do: rows
   defp rows_or_empty({:error, _}), do: []
@@ -401,6 +376,7 @@ defmodule Sanctum.Providers.CallLog do
           {:ok, rows} -> {:ok, Enum.map(rows, &call_log_to_map/1)}
           {:error, _} = error -> error
         end,
+      not_kept: Sanctum.CallLog.not_kept(actor, request_id: request_id),
       executions:
         case Arca.Execution.list_by_request(actor, request_id) do
           rows when is_list(rows) ->
@@ -420,6 +396,7 @@ defmodule Sanctum.Providers.CallLog do
   @leg_names %{
     decisions: "the decision log",
     call_logs: "the call log",
+    not_kept: "the decision log",
     executions: "the executions",
     policy_logs: "the policy log"
   }
@@ -442,7 +419,8 @@ defmodule Sanctum.Providers.CallLog do
         {:error,
          {:unavailable,
           "The lookup of #{request_id} could not be completed, since " <>
-            Enum.join(Enum.sort(unread), " and ") <> " could not be read; storage"}}
+            Enum.join(unread |> Enum.uniq() |> Enum.sort(), " and ") <>
+            " could not be read; storage"}}
     end
   end
 

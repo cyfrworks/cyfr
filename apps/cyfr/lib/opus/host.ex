@@ -148,7 +148,7 @@ defmodule Opus.Host do
   | `attach` | `assignment` (token) | an empty object: no credential is handed over at attach |
   | `renew` | `attempts` (ids) | attempt id to `{"lease_until": ms}` or `"lost"` |
   | `complete` | `outcome` (`status` `completed`, `output`, `uncertain`) | `output`, masked |
-  | `fail` | `outcome` (`status` `failed`, `error`, optional `abandoned`: killed at its budget, closed uncertain; optional `call_refused`: its function or an argument not accepted, closed `invalid_argument`; `uncertain`) | the failure as recorded, masked |
+  | `fail` | `outcome` (`status` `failed`, `error`, `abandoned`: killed at its budget, closed uncertain, `uncertain`; or `status` `refused`, `error`, `uncertain`: its function or an argument not accepted, closed `invalid_argument`) | the failure as recorded, masked |
   | `push_deltas` | `deltas` (each `execution_id`, `attempt`, `fence`, `event` text) | one emit reply per delta |
   | `oauth_token` | `ask_no`, `provider` | the token |
   | `take_rate` | `bucket` | `true` |
@@ -1085,11 +1085,8 @@ defmodule Opus.Host do
       else: {:error, :lost}
   end
 
-  defp operation("complete", %{"outcome" => %{"status" => "completed"} = outcome}),
-    do: with({:ok, outcome} <- outcome(outcome, :completed), do: {:ok, {:complete, outcome}})
-
-  defp operation("fail", %{"outcome" => %{"status" => "failed"} = outcome}),
-    do: with({:ok, outcome} <- outcome(outcome, :failed), do: {:ok, {:fail, outcome}})
+  defp operation("complete", %{"outcome" => outcome}), do: closing(:complete, outcome)
+  defp operation("fail", %{"outcome" => outcome}), do: closing(:fail, outcome)
 
   defp operation("push_deltas", %{"deltas" => deltas}) when is_list(deltas) do
     deltas
@@ -1183,34 +1180,12 @@ defmodule Opus.Host do
   defp attached_refusal(_reason),
     do: {:guest_error, "invalid_request", "The attached request does not read."}
 
-  defp outcome(%{"execution_id" => id, "attempt" => attempt, "fence" => fence} = wire, status)
-       when is_binary(id) and is_binary(attempt) and is_integer(fence) and fence > 0 do
-    error = Map.get(wire, "error")
-    abandoned = Map.get(wire, "abandoned", false)
-    call_refused = Map.get(wire, "call_refused", false)
-
-    with true <-
-           (is_nil(error) or is_binary(error)) and is_boolean(abandoned) and
-             is_boolean(call_refused),
-         {:ok, uncertain} <- HostAPI.read_uncertain(Map.get(wire, "uncertain")) do
-      {:ok,
-       %Outcome{
-         execution_id: id,
-         attempt: attempt,
-         fence: fence,
-         status: status,
-         output: Map.get(wire, "output"),
-         error: error,
-         abandoned: abandoned and status == :failed,
-         call_refused: call_refused and status == :failed,
-         uncertain: uncertain
-       }}
-    else
-      _unread -> {:error, :lost}
+  defp closing(op, wire) do
+    case HostAPI.read_outcome(op, wire) do
+      {:ok, outcome} -> {:ok, {op, outcome}}
+      :error -> {:error, :lost}
     end
   end
-
-  defp outcome(_wire, _status), do: {:error, :lost}
 
   defp delta(%{"execution_id" => id, "attempt" => attempt, "fence" => fence, "event" => event})
        when is_binary(id) and is_binary(attempt) and is_integer(fence) and fence > 0 and

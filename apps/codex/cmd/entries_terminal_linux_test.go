@@ -19,12 +19,15 @@ import (
 func TestPullAndFork_AtATerminalSendTheBareReference(t *testing.T) {
 	for _, c := range []struct {
 		command, answer, refused string
+		more                     []string
 	}{
-		{"pull", `{"jsonrpc":"2.0","id":1,"result":{"content":[{"type":"text",` +
-			`"text":"{\"status\":\"pulled\",\"entry_ref\":\"r:acme.weather:1.2.0\"}"}]}}`, ""},
-		{"fork", `{"jsonrpc":"2.0","id":1,"result":{"isError":true,"content":[{"type":"text",` +
+		{command: "run", more: []string{"api#read"}, answer: `{"jsonrpc":"2.0","id":1,"result":{"content":[{"type":"text",` +
+			`"text":"{\"status\":\"completed\",\"reference\":\"r:acme.weather:2.0.0\"}"}]}}`},
+		{command: "pull", answer: `{"jsonrpc":"2.0","id":1,"result":{"content":[{"type":"text",` +
+			`"text":"{\"status\":\"pulled\",\"entry_ref\":\"r:acme.weather:1.2.0\"}"}]}}`},
+		{command: "fork", answer: `{"jsonrpc":"2.0","id":1,"result":{"isError":true,"content":[{"type":"text",` +
 			`"text":"Version is required for fork. Example: r:acme.my-tool:1.0.0"}]}}`,
-			"Version is required for fork. Example: r:acme.my-tool:1.0.0"},
+			refused: "Version is required for fork. Example: r:acme.my-tool:1.0.0"},
 	} {
 		t.Run(c.command, func(t *testing.T) {
 			t.Setenv("HOME", t.TempDir())
@@ -33,7 +36,8 @@ func TestPullAndFork_AtATerminalSendTheBareReference(t *testing.T) {
 			srv := newLookupServer(t, c.answer)
 			onATerminal(t)
 
-			err := runAtTerminal(context.Background(), c.command, "r:acme.weather", "--url", srv.URL)
+			args := append([]string{c.command, "r:acme.weather"}, c.more...)
+			err := runAtTerminal(context.Background(), append(args, "--url", srv.URL)...)
 
 			if c.refused == "" && err != nil {
 				t.Fatalf("cyfr %s at a terminal: %v", c.command, err)

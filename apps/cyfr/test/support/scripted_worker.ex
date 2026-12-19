@@ -870,12 +870,9 @@ defmodule Cyfr.Test.ScriptedWorker do
   defp completed(output, false), do: {:complete, output}
 
   defp close(runner, {:complete, output}), do: complete(runner, output)
-  defp close(runner, {:fail, message}), do: fail(runner, message, %{"abandoned" => false})
-  defp close(runner, {:abandoned, message}), do: fail(runner, message, %{"abandoned" => true})
-
-  defp close(runner, {:call_refused, message}),
-    do: fail(runner, message, %{"abandoned" => false, "call_refused" => true})
-
+  defp close(runner, {:fail, message}), do: fail(runner, message, "failed", false)
+  defp close(runner, {:abandoned, message}), do: fail(runner, message, "failed", true)
+  defp close(runner, {:call_refused, message}), do: fail(runner, message, "refused", nil)
   defp close(_runner, :ended_by_host), do: :normal
 
   defp close(runner, {:complete_then_kill_waiter, output}) do
@@ -992,10 +989,10 @@ defmodule Cyfr.Test.ScriptedWorker do
     end
   end
 
-  defp fail(runner, message, marks) do
-    fields = Map.put(marks, "error", to_string(message))
+  defp fail(runner, message, status, abandoned?) do
+    fields = put(%{"error" => to_string(message)}, "abandoned", abandoned?)
 
-    case host(runner, :fail, %{"outcome" => outcome(runner, "failed", fields)}) do
+    case host(runner, :fail, %{"outcome" => outcome(runner, status, fields)}) do
       %{"ok" => message} when is_binary(message) -> :normal
       _refused -> {:shutdown, :attempt_open}
     end

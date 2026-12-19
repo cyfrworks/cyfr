@@ -140,6 +140,19 @@ defmodule Aqua.LoopTest do
     assert ended == :cancelled
   end
 
+  # A brain CYFR could not describe ends its run as any run ends: in a bare
+  # sentence, or in a refusal that carries one (`Opus.Close`).
+  test "a describe whose call was refused reads in the runner's sentence" do
+    said = "function: the reagent exports no function by that name"
+
+    refusal = %Prima.Refusal{class: :invalid_argument, reason: :call_refused, message: said}
+
+    for reason <- [said, refusal] do
+      assert Aqua.Loop.describe({:describe_failed, reason}) ==
+               "The model could not be described: " <> said
+    end
+  end
+
   test "a turn refused its start for ownership reads the retry sentence and can be sent again",
        %{ctx: ctx, thread: thread} do
     # The message is accepted, and then this server loses its slot: the
