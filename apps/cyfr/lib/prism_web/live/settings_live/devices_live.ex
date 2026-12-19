@@ -19,7 +19,8 @@ defmodule PrismWeb.SettingsLive.DevicesLive do
   account no longer lists, or whose account could not be read now.
 
   The session the page stands on comes first, marked **this browser**.
-  A way to leave says which it is, in one sentence beside it. A session's
+  A way to leave says which it is beside it, whole before the press:
+  everything it ends here, what it leaves and what brings it back. A session's
   **Sign out** ends that one (`session.end`, which asks nothing first; the
   app's own session has none, since signing out there is the app's).
   **Sign out this passkey here** ends a passkey's sign-ins here, and
@@ -329,16 +330,23 @@ defmodule PrismWeb.SettingsLive.DevicesLive do
   defp remove(%{source: "passkey"}), do: "Sign out this passkey here"
   defp remove(_device), do: "Remove from this CYFR"
 
-  # The one sentence beside a client's act: what the act ends and what
-  # brings it back; of one removed, what keeps it out.
+  # What stands beside a client's act, whole before the press: everything
+  # the act ends here (`Arca.PairedClients.remove/2` and `revoke/2`), what
+  # it leaves, and what brings it back; of one removed, what keeps it out
+  # and what allowing it again does not restore
+  # (`Arca.PairedClients.allow_again/4`). The page is not told which
+  # devices an installation alone connects, so that part is said as a
+  # condition.
   defp scope(%{source: "install", standing: "removed"}),
     do:
       "Removed from this CYFR: this installation cannot connect until you allow it " <>
-        "again and then allow its request."
+        "again and then allow its request. That brings back none of the sign-ins or " <>
+        "certificates that ended with it."
 
   defp scope(%{standing: "removed"}),
     do:
       "Removed from this CYFR: this device cannot connect here until you allow it again. " <>
+        "It is then paired anew, and none of its earlier connections come back. " <>
         "Your passkey still signs you in here on it."
 
   defp scope(%{source: "passkey"}),
@@ -347,10 +355,16 @@ defmodule PrismWeb.SettingsLive.DevicesLive do
         "with it again brings it back."
 
   defp scope(%{source: "install"}),
-    do: "Keeps this installation out of this CYFR until you allow it again."
+    do:
+      "Ends the sign-ins made through this installation and the certificates it gave your " <>
+        "devices, and keeps it out of this CYFR until you allow it again. A device that " <>
+        "connects only through it is removed with it."
 
   defp scope(_device),
-    do: "Keeps this device out of this CYFR until you allow it again."
+    do:
+      "Ends this device's sign-ins and certificates at this CYFR, through every " <>
+        "installation, and keeps it out until you allow it again. A passkey made on this " <>
+        "device still signs you in here."
 
   # How an installation reaches this CYFR, among its details.
   defp reach(%{source: "install"}),

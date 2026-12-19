@@ -2724,7 +2724,8 @@ defmodule PrismWeb.SettingsLiveTest do
       assert has_element?(
                view,
                ~s([data-kid="#{device_kid}"] [data-test="pairing-scope"]),
-               "Keeps this device out of this CYFR until you allow it again."
+               "keeps it out until you allow it again. A passkey made on this device still " <>
+                 "signs you in here."
              )
 
       assert has_element?(

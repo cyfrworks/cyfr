@@ -332,6 +332,141 @@ defmodule PrismWeb.SettingsDevicesTest do
     end
   end
 
+  describe "what a removal ends, said before the press" do
+    @installation "Ends the sign-ins made through this installation and the certificates it gave " <>
+                    "your devices, and keeps it out of this CYFR until you allow it again. A device " <>
+                    "that connects only through it is removed with it."
+
+    @installation_removed "Removed from this CYFR: this installation cannot connect until you " <>
+                            "allow it again and then allow its request. That brings back none of " <>
+                            "the sign-ins or certificates that ended with it."
+
+    @device "Ends this device's sign-ins and certificates at this CYFR, through every " <>
+              "installation, and keeps it out until you allow it again. A passkey made on this " <>
+              "device still signs you in here."
+
+    # The person's installation, recorded as an approval writes it.
+    defp install!(athanor_id, user_id) do
+      {:ok, row} =
+        Arca.PairedClients.record_install(
+          Prima.Actor.in_athanor(Arca.Test.SuiteBoot.instance(), athanor_id),
+          %{user_id: user_id, tunnel_key: :crypto.strong_rand_bytes(32)}
+        )
+
+      row.id
+    end
+
+    # The person's Devices page with the rows `made` wrote before it opened.
+    defp listed!(conn, made) do
+      user = test_user()
+      conn = log_in_user(conn, user)
+      athanor = seated_athanor()
+      authenticator = Sanctum.TestContext.passkey!(user.user_id)
+      ids = made.(athanor.id, user.user_id)
+      {view, _html} = mount_athanor(conn, "/settings/devices", athanor)
+
+      wait_until(
+        fn -> Enum.all?(ids, &has_element?(view, ~s([data-client="#{&1}"]))) end,
+        2_000,
+        "the Devices list"
+      )
+
+      %{view: view, user: user, authenticator: authenticator, ids: ids}
+    end
+
+    # The sentence beside a client's act.
+    defp beside(view, id) do
+      view
+      |> element(~s([data-client="#{id}"] [data-test="pairing-scope"]))
+      |> render()
+      |> LazyHTML.from_fragment()
+      |> LazyHTML.text()
+      |> String.replace(~r/\s+/, " ")
+      |> String.trim()
+    end
+
+    # What the confirmation the page asks says, as its card reads.
+    defp asked(view) do
+      view
+      |> element("#system-layer")
+      |> render()
+      |> LazyHTML.from_fragment()
+      |> LazyHTML.text()
+      |> String.replace(~r/\s+/, " ")
+    end
+
+    defp removed!(view, user, authenticator, id) do
+      view |> element(control(id), "Remove from this CYFR") |> render_click()
+      asked = asked(view)
+      assert [%{ref: ref}] = pending(user.user_id, "pairing.remove")
+      prove_here!(view, ref, authenticator)
+
+      wait_until(
+        fn -> has_element?(view, control(id), "Allow again") end,
+        2_000,
+        "the removed row's Allow again"
+      )
+
+      asked
+    end
+
+    test "one installation of two: what goes with it is beside its act, and the other stands",
+         %{conn: conn} do
+      %{view: view, user: user, authenticator: authenticator, ids: [one, other]} =
+        listed!(conn, fn athanor, user -> [install!(athanor, user), install!(athanor, user)] end)
+
+      assert beside(view, one) == @installation
+      assert beside(view, other) == @installation
+
+      removed!(view, user, authenticator, one)
+
+      assert beside(view, one) == @installation_removed
+      assert {standing(one), standing(other)} == {"removed", "active"}
+      assert beside(view, other) == @installation
+      assert has_element?(view, control(other), "Remove from this CYFR")
+    end
+
+    test "the last installation: its act says the device that goes with it, its confirmation " <>
+           "says nothing untrue of it, and its removed row says what does not come back",
+         %{conn: conn} do
+      %{view: view, user: user, authenticator: authenticator, ids: [last]} =
+        listed!(conn, fn athanor, user -> [install!(athanor, user)] end)
+
+      assert beside(view, last) =~ "A device that connects only through it is removed with it."
+
+      asked = removed!(view, user, authenticator, last)
+
+      # The confirmation is its one sentence, true of every kind; what
+      # the removal ends stands beside the act just pressed.
+      assert asked =~
+               "It is signed out of this CYFR now. A device or an installation stays out unless you " <>
+                 "allow it again; a passkey can sign in again at once."
+
+      assert beside(view, last) == @installation_removed
+
+      view |> element(control(last), "Allow again") |> render_click()
+      assert [%{ref: _again}] = pending(user.user_id, "pairing.allow_again")
+      assert standing(last) == "removed"
+    end
+
+    test "a device: its act says its passkey still signs in, before the press",
+         %{conn: conn} do
+      %{view: view, user: user, ids: [device]} =
+        listed!(conn, fn athanor, user -> [device!(athanor, user)] end)
+
+      assert beside(view, device) == @device
+
+      view |> element(control(device), "Remove from this CYFR") |> render_click()
+      assert [%{ref: _ref}] = pending(user.user_id, "pairing.remove")
+
+      assert asked(view) =~
+               "It is signed out of this CYFR now. A device or an installation stays out unless you " <>
+                 "allow it again; a passkey can sign in again at once."
+
+      assert standing(device) == "active"
+    end
+  end
+
   describe "the Devices list" do
     # This CYFR owns only its own bindings: each row removes its client
     # here, a removed device is allowed again beside it, and the list names
@@ -402,7 +537,9 @@ defmodule PrismWeb.SettingsDevicesTest do
       end
 
       assert beside.("pcl_device") ==
-               "Keeps this device out of this CYFR until you allow it again."
+               "Ends this device's sign-ins and certificates at this CYFR, through every " <>
+                 "installation, and keeps it out until you allow it again. A passkey made on " <>
+                 "this device still signs you in here."
 
       assert beside.("pcl_passkey") ==
                "Ends its sign-ins at this CYFR. It stays a passkey of your account, and signing " <>
@@ -415,6 +552,7 @@ defmodule PrismWeb.SettingsDevicesTest do
 
       assert String.trim(LazyHTML.text(scope)) ==
                "Removed from this CYFR: this device cannot connect here until you allow it again. " <>
+                 "It is then paired anew, and none of its earlier connections come back. " <>
                  "Your passkey still signs you in here on it."
 
       # No paragraph stands over the list: what it said is beside each act.
