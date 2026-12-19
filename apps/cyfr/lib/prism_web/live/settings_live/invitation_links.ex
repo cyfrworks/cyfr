@@ -46,16 +46,27 @@ defmodule PrismWeb.SettingsLive.InvitationLinks do
   attr :invitations, :list, required: true
   attr :unread, :string, default: nil
 
+  attr :answer, :map,
+    default: nil,
+    doc: "what a press on a row answered, `%{at: id, kind:, lines:}`, drawn in that row"
+
+  attr :made, :string, default: nil, doc: "the row a press just changed, marked where it stands"
+
   def links(assigns) do
     ~H"""
-    <p :if={@unread} class="text-sm mb-4" role="alert" data-test="invitations-unread">
-      {@unread}
-    </p>
+    <div :if={@unread} class="mb-4" data-test="invitations-unread">
+      <.field_refusal>{@unread}</.field_refusal>
+    </div>
     <.table :if={@invitations != []} id="invitation-rows" rows={@invitations}>
       <:col :let={i} label="For">
-        <span data-test="invitation-name">{if i[:name],
-          do: "@" <> i.name,
-          else: "Anyone with the link"}</span>
+        <span class={made_class(@made != nil and @made == i[:id])} data-test="invitation-name">{if i[
+                                                                                                     :name
+                                                                                                   ],
+                                                                                                   do:
+                                                                                                     "@" <>
+                                                                                                       i.name,
+                                                                                                   else:
+                                                                                                     "Anyone with the link"}</span>
       </:col>
       <:col :let={i} label="Into">{invitation_place(i)}</:col>
       <:col :let={i} label="Made">
@@ -80,6 +91,9 @@ defmodule PrismWeb.SettingsLive.InvitationLinks do
         >
           Cancel
         </.button>
+        <div :if={@answer && @answer.at == i[:id]} data-test="invitation-answer" class="mt-2">
+          <.row_answer answer={@answer} />
+        </div>
       </:col>
     </.table>
     """

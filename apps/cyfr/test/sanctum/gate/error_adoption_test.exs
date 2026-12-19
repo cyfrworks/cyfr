@@ -78,7 +78,7 @@ defmodule Sanctum.Gate.ErrorAdoptionTest do
     "apps/cyfr/lib/opus/programs/operations.ex" => 2,
     # What is wrong with the values offered (an empty field, a cron
     # expression, a reference that does not resolve) and the cap reached.
-    "apps/cyfr/lib/opus/schedules/provider.ex" => 3,
+    "apps/cyfr/lib/opus/schedules/provider.ex" => 2,
     # Among them a call from no chain asking for the chain's runs.
     "apps/cyfr/lib/opus/provider.ex" => 7,
     # An upstream registry's own diagnostics, which are its words and not

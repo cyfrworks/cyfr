@@ -56,6 +56,11 @@ defmodule Aqua.ScheduleTurnsTest do
     {:ok, ctx: ctx}
   end
 
+  # A refusal as a caller reads it, its class and its sentence; the
+  # argument a refusal names is asserted where it is the point.
+  defp heard({:error, %Prima.Refusal{class: class, message: said}}), do: {:error, {class, said}}
+  defp heard(other), do: other
+
   defp script!(items), do: start_supervised!({ScriptedWorker, ref: @model, script: items})
 
   defp reply(text),
@@ -312,14 +317,16 @@ defmodule Aqua.ScheduleTurnsTest do
 
     test "no agent but Aqua and nothing but a line", %{ctx: ctx} do
       assert {:error, {:invalid_argument, "A schedule holds a line only for Aqua" <> _}} =
-               create(ctx, %{
-                 "reference" => "agent:local.planner",
-                 "input" => %{"line" => "x"}
-               })
+               heard(
+                 create(ctx, %{
+                   "reference" => "agent:local.planner",
+                   "input" => %{"line" => "x"}
+                 })
+               )
 
       for input <- [nil, %{}, %{"line" => "  "}, %{"line" => "x", "extra" => 1}] do
         assert {:error, {:invalid_argument, _}} =
-                 create(ctx, %{"reference" => @aqua, "input" => input})
+                 heard(create(ctx, %{"reference" => @aqua, "input" => input}))
       end
 
       assert {:ok, []} = CronSchedule.list(actor(ctx), kind: "schedule")
@@ -1752,7 +1759,7 @@ defmodule Aqua.ScheduleTurnsTest do
 
       for at <- [DateTime.add(year_on, 2 * 86_400, :second), leap] do
         assert {:error, {:invalid_argument, "at must be at most a year ahead" <> _}} =
-                 create(ctx, Map.put(line, "at", DateTime.to_iso8601(at))),
+                 heard(create(ctx, Map.put(line, "at", DateTime.to_iso8601(at)))),
                DateTime.to_iso8601(at)
       end
 
@@ -1785,12 +1792,14 @@ defmodule Aqua.ScheduleTurnsTest do
                })
 
       assert {:error, {:invalid_argument, "The line is too long: with who set it" <> _}} =
-               Provider.handle("schedule", ctx, %{
-                 "action" => "update",
-                 "schedule_id" => row.id,
-                 "definition" => definition!(ctx, row.id),
-                 "input" => line.(room_left + 1)
-               })
+               heard(
+                 Provider.handle("schedule", ctx, %{
+                   "action" => "update",
+                   "schedule_id" => row.id,
+                   "definition" => definition!(ctx, row.id),
+                   "input" => line.(room_left + 1)
+                 })
+               )
 
       assert Jason.decode!(row!(ctx, row.id).input) == %{"line" => "check"}
 

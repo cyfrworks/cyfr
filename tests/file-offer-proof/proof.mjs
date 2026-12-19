@@ -175,7 +175,7 @@ function shown(view) {
       inbox: [...offers.querySelectorAll('[id^="offer-"]')].map((el) => ({
         id: el.id.slice("offer-".length),
         files: files(el),
-        from: text(el.querySelector("div > span")),
+        from: text(el.querySelector('[data-test="offer-who"]')),
         folder: el.querySelector('input[name="folder"]')?.value ?? null,
       })),
       receipts: [...offers.querySelectorAll("[data-receipt]")].map((el) => ({
@@ -184,12 +184,12 @@ function shown(view) {
       sent: [...offers.querySelectorAll('[id^="sent-"]')].map((el) => ({
         id: el.id.slice("sent-".length),
         files: files(el),
-        to: text(el.querySelector("div > span")),
-        status: text(el.querySelector("div > span.text-xs")),
+        to: text(el.querySelector('[data-test="offer-who"]')),
+        status: text(el.querySelector('[data-test="sent-status"]')),
         withdraw: !!el.querySelector('[phx-click="withdraw"]'),
       })),
       nothing_waiting: /Nothing is waiting for you\./.test(offers.textContent),
-      nothing_sent: /You have sent no copies from this athanor\./.test(offers.textContent),
+      nothing_sent: /You have sent no copies\./.test(offers.textContent),
       unreadable: /could not be read/.test(offers.textContent),
       badge: badge ? { text: text(badge), visible: visible(badge) } : null,
       listing: [...document.querySelectorAll("#files-entries tr")].map((tr) => text(tr.querySelector("td span.font-mono"))),
@@ -197,17 +197,44 @@ function shown(view) {
   });
 }
 
-// The flash the page answers an action with, matching `pattern` (and of
-// `kind`, info or error, when one is named); then dismissed, as a person
-// clicks it away.
-async function flash(view, pattern, what, kind = null) {
+// What the page answers an action with, matching `pattern` (and of `kind`,
+// info or error, when one is named), at `where`: the part of the page the
+// answer stands inside (a row's answer, `[data-test="row-answer"]`, within
+// that selector), or NOTICE where nothing is left to say it beside, the
+// notice then dismissed as a person clicks it away. The one answer of
+// that pattern must stand there: one said anywhere else is not found.
+const NOTICE = "notice";
+async function flash(view, pattern, what, where, kind = null) {
   const found = await waitFor(async () => {
-    const flashes = await view.page.evaluate(() => [...document.querySelectorAll('[id^="flash-"]')]
-      .map((el) => ({ kind: el.id.slice("flash-".length), text: el.querySelector("span")?.textContent.trim() ?? "" })));
-    return flashes.find((f) => pattern.test(f.text) && (kind === null || f.kind === kind)) ?? null;
-  }, { what });
-  await view.page.locator(`#flash-${found.kind}`).click({ timeout: 5_000 }).catch(() => {});
+    const said = await view.page.evaluate((where) => {
+      const text = (el) => (el ? el.textContent.replace(/\s+/g, " ").trim() : "");
+      const inPlace = [...document.querySelectorAll('#files-page [data-test="row-answer"]')].flatMap((el) =>
+        [...el.querySelectorAll('[role="alert"], [role="status"]')].map((line) => ({
+          kind: el.getAttribute("data-kind") === "refused" ? "error" : "info", text: text(line), notice: false,
+          here: where !== "notice" && el.closest(where) !== null,
+        })));
+      const notices = [...document.querySelectorAll('[id^="flash-"]')]
+        .map((el) => ({
+          kind: el.id.slice("flash-".length), text: text(el.querySelector("span")), notice: true, here: where === "notice",
+        }));
+      return [...inPlace, ...notices];
+    }, where);
+    const answers = said.filter((f) => pattern.test(f.text) && (kind === null || f.kind === kind));
+    // The answer stands where it was asked for and nowhere else.
+    return answers.length === 1 && answers[0].here ? { ...answers[0], where } : null;
+  }, { what: `${what} at ${where}` });
+  if (found.notice) await view.page.locator(`#flash-${found.kind}`).click({ timeout: 5_000 }).catch(() => {});
   return found;
+}
+
+// The folder an accepted offer's own card says it landed in.
+async function landedIn(view, offerId, what) {
+  return waitFor(() => view.page.evaluate((id) => {
+    const card = document.querySelector(`#accepted-${CSS.escape(id)}`);
+    const said = card ? card.textContent.replace(/\s+/g, " ").trim() : "";
+    const folder = card?.querySelector("span.font-mono")?.textContent.trim() ?? null;
+    return / landed in /.test(said) && folder ? { text: `Accepted into ${folder}`, card: said } : null;
+  }, offerId), { what });
 }
 
 // Tick `paths` in the listing, open the picker, and read who it offers.
@@ -222,7 +249,9 @@ async function openPicker(view, paths) {
   return view.page.evaluate(() => [...document.querySelectorAll('#send-copy-form input[name="to"]')]
     .map((input) => ({
       user_id: input.value,
-      label: input.closest("label")?.textContent.replace(/\s+/g, " ").trim() ?? null,
+      // The row's words: the person's name, its label, then their email.
+      label: document.querySelector(`label[for="${CSS.escape(input.id)}"]`)
+        ? input.parentElement.textContent.replace(/\s+/g, " ").trim() : null,
     })));
 }
 
@@ -628,7 +657,7 @@ async function main() {
       }
       await sender.page.locator(`#send-copy-form input[name="to"][value="${RECIPIENT.user_id}"]`).check();
       await sender.page.locator('#send-copy-form button[type="submit"]').click();
-      const said = await flash(sender, /^Offered a copy of /, `the sender's offer of ${name}`);
+      const said = await flash(sender, /^Offered a copy of /, `the sender's offer of ${name}`, "#files-sent");
       const sent = await waitFor(async () => (await shown(sender)).sent.find((s) => !sentBefore.has(s.id)),
         { what: `the sender's offer of ${name} in Sent` });
       const offerId = sent.id;
@@ -699,7 +728,7 @@ async function main() {
     await sender.page.locator('#files-open button[phx-click="edit"]').click();
     await sender.page.locator('#files-editor textarea[name="content"]').fill(EDITED);
     await sender.page.locator('#files-editor button[type="submit"]').click();
-    const saved = await flash(sender, /^Saved /, "the sender's save");
+    const saved = await flash(sender, /^Saved /, "the sender's save", "#files-open");
     await closeFile(sender);
     const after = await opened(sender, alpha);
     await closeFile(sender);
@@ -732,7 +761,7 @@ async function main() {
     // withdrawal releases the third's.
     const beforeWithdraw = snapshotsHold(await facts(), offers, ["alpha.txt", "beta.txt", "gamma.txt"]);
     await sender.page.locator(`#sent-${gamma} button[phx-click="withdraw"]`).click();
-    const withdrawnSaid = await flash(sender, /^Withdrawn/, "the sender's withdrawal");
+    const withdrawnSaid = await flash(sender, /^Withdrawn/, "the sender's withdrawal", `#sent-${gamma}`);
     const senderSent = await waitFor(async () => {
       const entry = (await shown(sender)).sent.find((s) => s.id === gamma);
       return entry && entry.status === "withdrawn" ? entry : null;
@@ -777,7 +806,8 @@ async function main() {
     // first's.
     const beforeAccept = snapshotsHold(await facts(), offers, ["alpha.txt", "beta.txt"]);
     await recipient.page.locator(`#accept-${alphaOffer} button[type="submit"]`).click();
-    const acceptedSaid = await flash(recipient, /^Accepted into /, "the recipient's acceptance");
+    // The accepted card itself says where it landed; no notice repeats it.
+    const acceptedSaid = await landedIn(recipient, alphaOffer, "the recipient's acceptance");
     const afterAccept = await waitFor(async () => {
       const seen = await shown(recipient);
       return !seen.inbox.some((o) => o.id === alphaOffer) && seen.badge?.text === "1 offer" ? seen : null;
@@ -840,7 +870,7 @@ async function main() {
     // releases it.
     const beforeDecline = snapshotsHold(await facts(), offers, ["beta.txt"]);
     await recipient.page.locator(`#offer-${beta} button[phx-click="decline"]`).click();
-    const declinedSaid = await flash(recipient, /^Declined/, "the recipient's decline");
+    const declinedSaid = await flash(recipient, /^Declined/, "the recipient's decline", NOTICE);
     const afterDecline = await waitFor(async () => {
       const seen = await shown(recipient);
       return seen.inbox.length === 0 && seen.nothing_waiting && seen.badge === null ? seen : null;
@@ -902,7 +932,7 @@ async function main() {
     // The refusal names the person the submission carried, so it shows the
     // outsider's id reached the server and was refused there.
     const notShared = `You share no thread with ${OUTSIDER.user_id} — an offer goes to someone you share a thread with`;
-    const refused = await flash(sender, /./, "the refusal of the edited picker", "error").catch(() => null);
+    const refused = await flash(sender, /./, "the refusal of the edited picker", "#send-copy-form", "error").catch(() => null);
     const sentAfterForged = (await shown(sender)).sent.map((s) => s.id);
     await closePicker(sender);
     const forgedFact = await facts();
