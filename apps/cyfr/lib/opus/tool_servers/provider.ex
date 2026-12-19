@@ -47,7 +47,12 @@ defmodule Opus.ToolServers.Provider do
 
   A literal credential in a credential-shaped header is refused rather than
   sealed — `connections.headers` is not an encrypted column, and a token
-  written there would sit in plaintext. `vault:<name>` is the way in.
+  written there would sit in plaintext. `vault:<name>` is the way in. An
+  address whose query or fragment names a parameter as a credential is
+  refused too, on every write, by the names the Vault refuses in a
+  sign-in's addresses (`Prima.Sanitizer.sensitive_key?/1`) less four that
+  hold none here (`@no_credential`). A row stored before keeps working
+  until it is next saved.
 
   What the connections' *tools* then do lives next door:
   `Opus.ToolServers.Proxy` discovers and dispatches them, and both
@@ -110,7 +115,7 @@ defmodule Opus.ToolServers.Provider do
         "config",
         {:record,
          [
-           Arg.new("url", :string, description: "The MCP server's endpoint URL"),
+           Arg.new("url", :string, bulk: true, description: "The MCP server's endpoint URL"),
            Arg.new("headers", {:map, Arg.new(nil, :string, bulk: :literal)},
              description:
                "HTTP headers. Use 'vault:ENTRY' or 'Bearer vault:ENTRY' to reference a single-field vault entry whose destination covers this connection's URL."
@@ -262,7 +267,7 @@ defmodule Opus.ToolServers.Provider do
       [
         Arg.new("id", :string, required: true),
         Arg.new("name", :string, required: true),
-        Arg.new("url", :string, required: true),
+        Arg.new("url", :string, required: true, bulk: true),
         Arg.new("epoch", :integer, required: true, min: 1),
         # `connect/2`'s and `summary/2`'s words, written in the handlers.
         Arg.new("status", :string, required: true, example: status)
@@ -326,7 +331,7 @@ defmodule Opus.ToolServers.Provider do
            Arg.new("name", :string, required: true),
            Arg.new("id", :string, required: true),
            Arg.new("epoch", :integer, required: true, min: 1),
-           Arg.new("url", :string, required: true),
+           Arg.new("url", :string, required: true, bulk: true),
            Arg.new("enabled", :boolean, required: true),
            Arg.new("status", :string, required: true, example: "ready"),
            Arg.new("tool_count", :integer, required: true),
@@ -370,7 +375,7 @@ defmodule Opus.ToolServers.Provider do
        [
          Arg.new("id", :string, required: true),
          Arg.new("name", :string, required: true),
-         Arg.new("url", :string, required: true),
+         Arg.new("url", :string, required: true, bulk: true),
          Arg.new("epoch", :integer, required: true, min: 1),
          Arg.new("enabled", :boolean, required: true),
          config,
@@ -643,6 +648,7 @@ defmodule Opus.ToolServers.Provider do
 
       true ->
         with :ok <- validate_tool_patterns(config["tool_patterns"]),
+             :ok <- validate_address_credentials(url),
              :ok <- validate_header_credentials(headers),
              :ok <- header_destinations(ctx, headers, url),
              :ok <- validate_create_url(url) do
@@ -671,6 +677,33 @@ defmodule Opus.ToolServers.Provider do
       {:error, reason} -> {:error, {:invalid_argument, "Invalid URL: #{reason}"}}
     end
   end
+
+  # Names the redaction vocabulary holds for what they carry elsewhere, and
+  # which carry no credential in a server's address: `state` is a sign-in's,
+  # which no connection's address makes; `fields` is a vault entry's
+  # material, and in an address the columns asked for; `fragment` is a
+  # sign-in's return, posted by a page; `stripe` is the service's name, and
+  # its keys have names of their own (`stripe_key`).
+  @no_credential ~w(state fields fragment stripe)
+
+  # The address is stored and shown as it is, so it carries no credential by
+  # name. The refusal repeats nothing of it: what was typed may be the key.
+  defp validate_address_credentials(url) do
+    with {:ok, uri} <- URI.new(url),
+         true <- Enum.any?(Prima.Network.parameter_names(uri), &credential_parameter?/1) do
+      {:error,
+       {:invalid_argument,
+        "The address has a parameter named as a key, a token, a code or a password is. " <>
+          "An address is stored and shown as it is, so none is taken there, even one that " <>
+          "is no secret. Leave it out and, if the server takes its key in a header, set " <>
+          "the header with Edit, from the Vault: Name: vault:ENTRY"}}
+    else
+      _unread_or_none -> :ok
+    end
+  end
+
+  defp credential_parameter?(name),
+    do: Prima.Sanitizer.sensitive_key?(name) and String.downcase(name) not in @no_credential
 
   # A literal value in a credential-shaped header would be persisted
   # UNENCRYPTED in connections.headers. Reject it instead of sealing —

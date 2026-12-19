@@ -873,6 +873,145 @@ defmodule Opus.ToolServers.ProviderTest do
     end
   end
 
+  describe "handle/3 - an address with a credential's parameter" do
+    alias Sanctum.Vault.OAuth
+
+    @no_credential ~w(state fields fragment stripe)
+
+    defp create_at(ctx, name, url) do
+      on_exit(fn ->
+        Opus.ToolServers.ServerSupervisor.stop(
+          Arca.Test.SuiteBoot.instance(),
+          name,
+          ctx.athanor_id
+        )
+      end)
+
+      Provider.handle("connections", ctx, %{
+        "action" => "create",
+        "name" => name,
+        "config" => %{"url" => url}
+      })
+    end
+
+    # Every name of the vocabulary the Vault refuses in a sign-in's address,
+    # read from it, so one added there is refused here with no list to keep.
+    test "is refused by every name the Vault refuses in one, but four that hold none here",
+         %{ctx: ctx} do
+      names = Prima.Sanitizer.filter_parameters()
+      assert @no_credential -- names == []
+
+      for name <- names do
+        sign_in = %{
+          "authorize_url" => "https://a.example/authorize?#{name}=planted",
+          "token_url" => "https://a.example/token"
+        }
+
+        assert OAuth.validate_endpoints(sign_in) ==
+                 {:error, {:secret_in_endpoint, "authorize_url"}},
+               name
+      end
+
+      for name <- names -- @no_credential do
+        assert {:error, {:invalid_argument, "The address has a parameter named as a key" <> _}} =
+                 create_at(ctx, "kept-out", "https://127.0.0.1:9/mcp?#{name}=planted"),
+               name
+      end
+
+      assert {:error, _none} =
+               Arca.ConnectionStorage.get(Sanctum.Context.actor(ctx), "kept-out")
+
+      query = Enum.map_join(@no_credential, "&", &"#{&1}=one")
+
+      assert {:ok, %{url: "https://127.0.0.1:9/mcp?" <> ^query}} =
+               create_at(ctx, "harmless", "https://127.0.0.1:9/mcp?" <> query)
+    end
+
+    test "is refused however the name is written, and the refusal repeats nothing typed",
+         %{ctx: ctx} do
+      for query <- [
+            "?tavilyApiKey=planted",
+            "?API-KEY=planted",
+            "?a=1&api%5Fkey=planted",
+            "?a=1;token=planted",
+            "?key",
+            "#access_token=planted",
+            "?planted_token=1"
+          ] do
+        assert {:error, {:invalid_argument, words}} =
+                 create_at(ctx, "kept-out", "https://127.0.0.1:9/mcp" <> query),
+               query
+
+        assert words =~ "set the header with Edit, from the Vault: Name: vault:ENTRY"
+        refute words =~ "planted"
+        refute words =~ "127.0.0.1"
+      end
+    end
+
+    test "is not refused by a name that only holds one of those words", %{ctx: ctx} do
+      query = "?author=a&keywords=b&project_key=c&max_tokens=5&code_lang=ex&%zz=1&%ff=1&team=d"
+
+      assert {:ok, %{url: "https://127.0.0.1:9/mcp" <> ^query}} =
+               create_at(ctx, "plain", "https://127.0.0.1:9/mcp" <> query)
+    end
+
+    test "works on where it is stored already, and is refused in the same words as it is next saved",
+         %{ctx: ctx} do
+      stub = Cyfr.Test.HTTPStub.open()
+      me = self()
+
+      Cyfr.Test.HTTPStub.stub(stub, "POST", "/mcp", fn conn ->
+        send(me, {:asked, conn.query_string})
+        Plug.Conn.resp(conn, 400, "Bad Request")
+      end)
+
+      url = "http://127.0.0.1:#{stub.port}/mcp?api_key=planted"
+      actor = Sanctum.Context.actor(ctx)
+
+      {:ok, _row} =
+        Arca.ConnectionStorage.insert(actor, %{
+          cap: 0,
+          name: "older",
+          url: url,
+          enabled: true,
+          headers: %{}
+        })
+
+      on_exit(fn ->
+        Opus.ToolServers.ServerSupervisor.stop(
+          Arca.Test.SuiteBoot.instance(),
+          "older",
+          ctx.athanor_id
+        )
+      end)
+
+      # The line a connect leaves in the log names the host alone.
+      Prima.Test.Env.configure_logger(level: :info)
+
+      log =
+        ExUnit.CaptureLog.capture_log(fn ->
+          Provider.handle("connections", ctx, %{"action" => "test", "name" => "older"})
+        end)
+
+      assert_received {:asked, "api_key=planted"}
+      assert log =~ "Connecting to older at 127.0.0.1"
+      refute log =~ "planted"
+
+      {:ok, before} = Arca.ConnectionStorage.get(actor, "older")
+
+      assert {:error, {:invalid_argument, "The address has a parameter named as a key" <> rest}} =
+               Provider.handle("connections", ctx, %{
+                 "action" => "update",
+                 "name" => "older",
+                 "epoch" => before.epoch,
+                 "config" => %{"url" => url, "timeout_ms" => 5_000}
+               })
+
+      refute rest =~ "planted"
+      assert {:ok, ^before} = Arca.ConnectionStorage.get(actor, "older")
+    end
+  end
+
   describe "handle/3 - create refuses a plaintext credential header, naming the way in" do
     defp create_args(headers) do
       %{

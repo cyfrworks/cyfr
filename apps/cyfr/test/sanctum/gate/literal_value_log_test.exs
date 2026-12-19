@@ -7,7 +7,8 @@ defmodule Sanctum.Gate.LiteralValueLogTest do
   vault reference belongs, is in no row the call leaves, whatever the header
   or the setting is called: the call log holds its length, whether
   the owner refuses it or stores it, and the reference beside it as it was
-  written.
+  written. One in a connection's address or a program's command is in no
+  row but its own either, the calls that read it back included.
 
   Each name here is one the redaction vocabulary does not know, so the
   declaration alone (`Prima.Arg`'s `bulk: :literal`) keeps the value out.
@@ -198,6 +199,77 @@ defmodule Sanctum.Gate.LiteralValueLogTest do
     end
 
     assert holding(@secret) == []
+  end
+
+  # A key may stand anywhere in an address or a command, under any name or
+  # none, so the call's row holds the length of either, as it was sent and
+  # as it is answered, on a call the owner refuses too.
+  test "an address and a command are in their rows alone, and the calls that write and read them hold their lengths",
+       %{ctx: ctx} do
+    address = "https://127.0.0.1:9/" <> @secret <> "/mcp"
+    row = connection(ctx)
+
+    {answer, logged, text} =
+      called(ctx, "connections", %{
+        "action" => "update",
+        "name" => "hub",
+        "id" => row.id,
+        "epoch" => row.epoch,
+        "config" => %{"url" => address, "headers" => %{}}
+      })
+
+    assert {:ok, %{url: ^address}} = answer
+    assert logged.status == "success"
+    refute text =~ @secret
+    assert Jason.decode!(logged.input)["config"]["url"] == measured(address)
+    assert Jason.decode!(logged.output)["url"] == measured(address)
+
+    for read <- [%{"action" => "list"}, %{"action" => "get", "name" => "hub"}] do
+      {{:ok, shown}, logged, text} = called(ctx, "connections", read)
+      assert inspect(shown) =~ @secret
+      assert logged.status == "success"
+      refute text =~ @secret
+    end
+
+    {{:error, _refused}, _logged, text} =
+      called(ctx, "connections", %{
+        "action" => "create",
+        "name" => "hub2",
+        "config" => %{"url" => "ftp://example.com/" <> @secret}
+      })
+
+    refute text =~ @secret
+    assert holding(@secret) == ["connections"]
+
+    command = "npx -y @example/gh --api-key " <> @secret
+
+    {:ok, _row} =
+      Arca.ProgramStorage.insert(Sanctum.Context.actor(ctx), %{
+        cap: 0,
+        name: "gh",
+        talk: "terminal",
+        enabled: false,
+        home: "scratch",
+        command: command,
+        env: %{}
+      })
+
+    {{:ok, shown}, logged, text} = called(ctx, "programs", %{"action" => "get", "name" => "gh"})
+    assert inspect(shown) =~ @secret
+    assert logged.status == "success"
+    refute text =~ @secret
+    assert Jason.decode!(logged.output)["config"]["command"] == measured(command)
+
+    {{:error, _refused}, logged, text} =
+      called(ctx, "programs", %{
+        "action" => "create",
+        "name" => "gh",
+        "config" => %{"talk" => "terminal", "command" => command, "env" => %{}}
+      })
+
+    refute text =~ @secret
+    assert Jason.decode!(logged.input)["config"]["command"] == measured(command)
+    assert Enum.sort(holding(@secret)) == ["connections", "programs"]
   end
 
   @refused_words "Header 'X-Office-Password' looks like a credential and must reference a vault entry — " <>

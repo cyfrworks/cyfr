@@ -266,8 +266,9 @@ defmodule Opus.ToolServers.Server do
     # unsealed to plaintext) and the session id a legacy peer issued, and
     # `raw_headers` may carry inline ones. OTP prints `inspect(state)` in
     # every GenServer crash/exit report, so both are excluded from Inspect
-    # — a crashed call must not write credentials into the log.
-    @derive {Inspect, except: [:headers, :raw_headers]}
+    # — a crashed call must not write credentials into the log — and so is
+    # `url`, whose path may be one.
+    @derive {Inspect, except: [:headers, :raw_headers, :url]}
     defstruct [
       :name,
       :url,
@@ -491,7 +492,10 @@ defmodule Opus.ToolServers.Server do
   # ============================================================================
 
   defp do_initialize(state) do
-    Logger.info("[Opus.ToolServers.Server] Connecting to #{state.name} at #{state.url}")
+    Logger.info(
+      "[Opus.ToolServers.Server] Connecting to #{state.name} at #{URI.parse(state.url).host}"
+    )
+
     state = %{state | last_init_attempt: System.monotonic_time(:millisecond)}
 
     case record_revisions(state) do

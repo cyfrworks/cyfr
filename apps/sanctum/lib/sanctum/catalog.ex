@@ -930,6 +930,19 @@ defmodule Sanctum.Catalog do
   end
 
   @doc """
+  What a success of the tool's `action` answered as the call log records
+  it: every field its answers declare as bulk content replaced by its
+  length alone (`Prima.Operation.logged_answer/3`).
+  """
+  @spec logged_answer(String.t(), term(), term()) :: term()
+  def logged_answer(name, action, answer) when is_binary(name) do
+    case lookup(name) do
+      {:ok, {_module, meta}} -> Operation.logged_answer(meta, action, answer)
+      :miss -> answer
+    end
+  end
+
+  @doc """
   Whether an admitted call of `tool.action` is recorded by the decision
   audit (`Sanctum.Decisions`): false for an action the table declares
   `recorded: false` (`Prima.Operation`), which only a read may be; true

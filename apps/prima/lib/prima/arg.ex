@@ -17,7 +17,9 @@ defmodule Prima.Arg do
   items or object properties, matching the generated JSON Schema.
 
   A string declared `bulk: true` carries content (a file's bytes, a
-  binary, a file's text) rather than a value a reader of the call needs:
+  binary, a file's text) rather than a value a reader of the call needs,
+  or one a secret may stand in anywhere (a server's address, a program's
+  command), as an argument and as an answer's field alike:
   `logged/2` is the call as a log records it, each bulk value replaced
   by a mark that holds its length and nothing else of it, so no log
   holds the content itself. No digest either: a short value is found

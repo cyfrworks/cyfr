@@ -942,4 +942,30 @@ defmodule Prima.Operation do
   end
 
   def logged(_definition, input), do: Arg.undeclared(input)
+
+  @doc """
+  What a success of `action` answered as a log records it: each field an
+  answer of the action declares as bulk content measured, as an argument
+  is (`logged/2`). An action whose answers declare none, or that the tool
+  does not hold, is answered as it came.
+  """
+  @spec logged_answer(map(), term(), term()) :: term()
+  def logged_answer(%{operations: operations}, action, answer) when is_map(answer) do
+    fields =
+      for operation <- operations,
+          operation.action == action,
+          %Arg{type: {:record, fields}} <- operation.answers,
+          field <- fields,
+          Arg.bulk?(field),
+          uniq: true,
+          do: field
+
+    # A handler's answer names its fields by atoms; a declaration, and the
+    # log's JSON, by text.
+    if fields == [],
+      do: answer,
+      else: Arg.logged(fields, answer |> Prima.Json.safe_encode() |> Jason.decode!())
+  end
+
+  def logged_answer(_definition, _action, answer), do: answer
 end

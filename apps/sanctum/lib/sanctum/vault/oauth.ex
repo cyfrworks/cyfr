@@ -191,7 +191,7 @@ defmodule Sanctum.Vault.OAuth do
   defp unfit(key, url) do
     case URI.new(url) do
       {:ok, %URI{host: host} = uri} when is_binary(host) and host != "" ->
-        if uri.userinfo || Enum.any?(parameters(uri), &Prima.Sanitizer.sensitive_key?/1),
+        if uri.userinfo || credential_parameter?(uri),
           do: {:secret_in_endpoint, key}
 
       _unread ->
@@ -199,13 +199,8 @@ defmodule Sanctum.Vault.OAuth do
     end
   end
 
-  # The names of the parameters an address's query and fragment hold.
-  defp parameters(%URI{query: query, fragment: fragment}) do
-    for part <- [query, fragment],
-        part != nil,
-        parameter <- String.split(part, ["&", ";"], trim: true),
-        do: parameter |> String.split("=") |> hd() |> URI.decode_www_form()
-  end
+  defp credential_parameter?(uri),
+    do: uri |> Prima.Network.parameter_names() |> Enum.any?(&Prima.Sanitizer.sensitive_key?/1)
 
   defp reserved_extra_param(endpoints) do
     case endpoints["extra_params"] do
