@@ -210,9 +210,10 @@ defmodule PrismWeb.EntryLive do
   # the page lists them: each host its egress names, each host a credential
   # is attached at (`Opus.Host.AttachedFetch`), each it reads itself, as a
   # sign-in's token or a secret (`Opus.Host`), and each storage act on each
-  # path. A host is in lower case, as a call's line names it.
+  # path, which the registry held to the storage's own as it took the
+  # manifest. A host is in lower case, as a call's line names it.
   defp reaches(manifest) do
-    caps = Caps.from_manifest(manifest, &Arca.Storage.valid_guest_path?/1) || Caps.empty()
+    caps = Caps.from_manifest(manifest, fn _held -> true end) || Caps.empty()
 
     needs =
       for need <- Needs.from_manifest(manifest) || [],
