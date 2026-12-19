@@ -295,6 +295,10 @@ defmodule PrismWeb.VaultLive do
   def handle_event("show_add", %{"mode" => mode} = params, socket) do
     shown = if socket.assigns.show_add == mode, do: nil, else: mode
 
+    # The form that stood there goes, and what it asked for with it.
+    socket =
+      socket |> SystemLayer.form_closed(create_form()) |> SystemLayer.form_closed(client_form())
+
     {:noreply,
      assign(socket,
        show_add: shown,
@@ -491,7 +495,9 @@ defmodule PrismWeb.VaultLive do
   # ---------------------------------------------------------------------------
 
   def handle_event("show_rotate", %{"id" => id}, socket) do
-    {:noreply, assign(socket, :rotating, if(socket.assigns.rotating == id, do: nil, else: id))}
+    rotating = socket.assigns.rotating
+    socket = if rotating, do: SystemLayer.form_closed(socket, rotate_form(rotating)), else: socket
+    {:noreply, assign(socket, :rotating, if(rotating == id, do: nil, else: id))}
   end
 
   # A key of one field is replaced by its new value alone, stored under

@@ -205,7 +205,7 @@ defmodule PrismWeb.McpServersLive do
          socket
          |> assign(:show_add, false)
          |> add_cleared()
-         |> assign(:form_error, nil)
+         |> edit_closed()
          |> assign(:editing, %{name: name, id: detail[:id], epoch: epoch, config: config})
          |> assign(
            :prefill,
@@ -400,8 +400,12 @@ defmodule PrismWeb.McpServersLive do
 
   # An Edit is sent again by the browser once it is confirmed, which holds
   # its headers; the page repeats any other change itself.
-  defp form_of({:update, _name}), do: "edit-connection"
-  defp form_of(_answer), do: nil
+  defp form_of({:update, _name}, %{"id" => id}), do: form_id(%{id: id})
+  defp form_of(_answer, _args), do: nil
+
+  # A row's Edit is a form of its own, so one row's change is never sent
+  # from another's form.
+  defp form_id(%{id: id}), do: "edit-connection-" <> id
 
   defp working({:create, name}), do: "Adding #{name}…"
   defp working({:update, name}), do: "Saving #{name}…"
@@ -443,7 +447,7 @@ defmodule PrismWeb.McpServersLive do
 
   defp settle(socket, {answer, tool, args}, result) do
     if confirmed?(answer) do
-      case SystemLayer.answer(socket, answer, tool, args, result, form: form_of(answer)) do
+      case SystemLayer.answer(socket, answer, tool, args, result, form: form_of(answer, args)) do
         {:ok, value, socket} -> answered(socket, answer, {:ok, value})
         {:error, reason, socket} -> answered(socket, answer, {:error, reason})
         {:asked, socket} -> assign(socket, form_error: nil, add_error: nil)
@@ -475,7 +479,8 @@ defmodule PrismWeb.McpServersLive do
 
   defp answered(socket, {:delete, _name}, {:ok, %{deleted: name}}) do
     socket
-    |> assign(expanded_name: nil, detail: nil, editing: nil)
+    |> edit_closed()
+    |> assign(expanded_name: nil, detail: nil)
     |> put_flash(:info, "'#{name}' removed.")
   end
 
@@ -517,7 +522,12 @@ defmodule PrismWeb.McpServersLive do
 
   # Add's own state let go, and an Edit's.
   defp add_cleared(socket), do: assign(socket, add_prefill: %{}, missing: [], add_error: nil)
-  defp edit_closed(socket), do: assign(socket, editing: nil, form_error: nil, prefill: %{})
+  # An Edit closes with what it asked for and waits to be confirmed
+  # (`PrismWeb.SystemLayer.form_closed/2`).
+  defp edit_closed(%{assigns: %{editing: editing}} = socket) do
+    socket = if editing, do: SystemLayer.form_closed(socket, form_id(editing)), else: socket
+    assign(socket, editing: nil, form_error: nil, prefill: %{})
+  end
 
   # A row added or saved is marked where it stands, and what its answer
   # says beyond that is said in the row: a connect refused, why; what the
@@ -1156,7 +1166,7 @@ defmodule PrismWeb.McpServersLive do
       </p>
       <form
         :if={@row[:kind] == :connection && @editing && @editing.name == @row[:name]}
-        id="edit-connection"
+        id={form_id(@editing)}
         phx-change="fill_edit"
         phx-submit="save_connection"
         aria-describedby={own_refusal(@form_error) && "mcp-edit-refusal"}

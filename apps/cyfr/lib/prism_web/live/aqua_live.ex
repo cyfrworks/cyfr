@@ -311,7 +311,10 @@ defmodule PrismWeb.AquaLive do
   # A key's Add key, for a key CYFR ships the definition of: its one field
   # opened under its row, and closed again.
   def handle_event("open_key", %{"provider" => provider}, socket) when is_binary(provider) do
-    open = if socket.assigns.key_open == provider, do: nil, else: provider
+    key_open = socket.assigns.key_open
+    open = if key_open == provider, do: nil, else: provider
+    # The field that stood open goes, and what it asked for with it.
+    socket = if key_open, do: SystemLayer.form_closed(socket, key_form(key_open)), else: socket
 
     {:noreply, socket |> assign(:key_open, open) |> update(:key_said, &Map.delete(&1, provider))}
   end

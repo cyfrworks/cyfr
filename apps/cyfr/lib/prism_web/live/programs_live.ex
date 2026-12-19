@@ -269,14 +269,7 @@ defmodule PrismWeb.ProgramsLive do
         true -> form
       end
 
-    {:noreply,
-     socket
-     |> pressed()
-     |> assign(:show_add, show)
-     |> assign(:form_error, nil)
-     |> assign(:prefill, %{})
-     |> assign(:adding_browser, false)
-     |> assign(:editing, nil)}
+    {:noreply, socket |> pressed() |> form_closed(show)}
   end
 
   # A form's own Cancel: an Edit closes; a new program's form closes back
@@ -284,14 +277,7 @@ defmodule PrismWeb.ProgramsLive do
   def handle_event("cancel_form", _params, socket) do
     show = if socket.assigns.editing, do: nil, else: "add"
 
-    {:noreply,
-     socket
-     |> pressed()
-     |> assign(:show_add, show)
-     |> assign(:form_error, nil)
-     |> assign(:prefill, %{})
-     |> assign(:adding_browser, false)
-     |> assign(:editing, nil)}
+    {:noreply, socket |> pressed() |> form_closed(show)}
   end
 
   # A program brain's Set up: the window on its steps, or on its sign-in
@@ -346,9 +332,7 @@ defmodule PrismWeb.ProgramsLive do
 
         {:noreply,
          socket
-         |> assign(:show_add, "program")
-         |> assign(:form_error, nil)
-         |> assign(:adding_browser, false)
+         |> form_closed("program")
          |> assign(:editing, %{name: name, id: detail[:id], epoch: epoch, config: read})
          |> assign(:prefill, Map.put(prefill, "name", name))}
 
@@ -445,9 +429,9 @@ defmodule PrismWeb.ProgramsLive do
     socket = pressed(socket)
 
     if socket.assigns.expanded_name == name do
-      {:noreply, socket |> assign(:expanded_name, nil) |> assign(:detail, nil)}
+      {:noreply, socket |> row_closed() |> assign(:expanded_name, nil) |> assign(:detail, nil)}
     else
-      {:noreply, expand_server(socket, name)}
+      {:noreply, socket |> row_closed() |> expand_server(name)}
     end
   end
 
@@ -598,7 +582,7 @@ defmodule PrismWeb.ProgramsLive do
   def handle_info({:focus, name}, socket) do
     if socket.assigns.expanded_name == name,
       do: {:noreply, socket},
-      else: {:noreply, expand_server(socket, name)}
+      else: {:noreply, socket |> row_closed() |> expand_server(name)}
   end
 
   def handle_info({:add_browser, chrome}, socket),
@@ -711,8 +695,38 @@ defmodule PrismWeb.ProgramsLive do
 
   # The form the browser sends again once the change is confirmed, or none
   # for a change the page repeats itself.
-  defp form_of({kind, _name}) when kind in [:create, :update], do: "add-program"
-  defp form_of(_answer), do: nil
+  defp form_of({:create, _name}, _args), do: form_id(nil)
+  defp form_of({:update, _name}, %{"id" => id}), do: form_id(%{id: id})
+  defp form_of(_answer, _args), do: nil
+
+  # A row's Edit is a form of its own, so one row's change is never sent
+  # from another's form; a new program's stands alone.
+  defp form_id(%{id: id}), do: "edit-program-" <> id
+  defp form_id(nil), do: "add-program"
+
+  # The program form closes, `show` in its place, and with it what it asked
+  # for and waits to be confirmed (`PrismWeb.SystemLayer.form_closed/2`).
+  defp form_closed(socket, show) do
+    socket
+    |> SystemLayer.form_closed(form_id(socket.assigns.editing))
+    |> assign(show_add: show, form_error: nil, prefill: %{}, adding_browser: false, editing: nil)
+  end
+
+  # A row's Settings close, and an Edit that stands in them.
+  defp row_closed(%{assigns: %{editing: %{}}} = socket), do: form_closed(socket, nil)
+  defp row_closed(socket), do: socket
+
+  # A save that asks after its form was closed has no form to be sent again
+  # from.
+  defp form_kept(socket, form) when is_binary(form) do
+    %{show_add: show, editing: editing} = socket.assigns
+
+    if show == "program" and form_id(editing) == form,
+      do: socket,
+      else: SystemLayer.form_closed(socket, form)
+  end
+
+  defp form_kept(socket, nil), do: socket
 
   # What the page says while a change's call runs.
   defp working({:create, name}), do: "Adding #{name}…"
@@ -769,10 +783,12 @@ defmodule PrismWeb.ProgramsLive do
 
   defp settle(socket, {answer, tool, args}, result) do
     if confirmed?(answer) do
-      case SystemLayer.answer(socket, answer, tool, args, result, form: form_of(answer)) do
+      form = form_of(answer, args)
+
+      case SystemLayer.answer(socket, answer, tool, args, result, form: form) do
         {:ok, value, socket} -> answered(socket, answer, {:ok, value})
         {:error, reason, socket} -> answered(socket, answer, {:error, reason})
-        {:asked, socket} -> assign(socket, :form_error, nil)
+        {:asked, socket} -> socket |> assign(:form_error, nil) |> form_kept(form)
       end
     else
       answered(socket, answer, result)
@@ -1225,11 +1241,12 @@ defmodule PrismWeb.ProgramsLive do
           {:cont, {:ok, Map.put(env, String.trim(name), String.trim(value))}}
 
         _ ->
-          words = "Each env line is NAME=value, and line #{number} is not."
-          {:halt, {:error, {:form, {"env", words}}}}
+          {:halt, env_refused("Each env line is NAME=value, and line #{number} is not.")}
       end
     end)
   end
+
+  defp env_refused(words), do: {:error, {:form, {"env", words}}}
 
   # ————— Aqua's browsers —————
 
@@ -1243,9 +1260,7 @@ defmodule PrismWeb.ProgramsLive do
     browser = Opus.Programs.Definition.browser()
 
     socket
-    |> assign(:show_add, "program")
-    |> assign(:form_error, nil)
-    |> assign(:editing, nil)
+    |> form_closed("program")
     |> assign(:adding_browser, chrome)
     |> assign(:prefill, %{
       "talk" => browser["talk"],
@@ -2192,7 +2207,7 @@ defmodule PrismWeb.ProgramsLive do
   defp program_form(assigns) do
     ~H"""
     <form
-      id="add-program"
+      id={form_id(@editing)}
       phx-change="fill_program"
       phx-submit="add_program"
       aria-describedby={McpServersLive.own_refusal(@form_error) && "program-refusal"}

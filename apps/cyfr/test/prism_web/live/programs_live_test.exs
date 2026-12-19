@@ -2019,11 +2019,11 @@ defmodule PrismWeb.ProgramsLiveTest do
       view |> element(~s(#add-a-program button[data-test="add-close"])) |> render_click()
       settings!(view, "fetch")
       view |> element(~s(button[data-test="edit"])) |> render_click()
-      assert buttons.("form#add-program button") == ["Save program", "Cancel"]
+      assert buttons.("form[id^=edit-program-] button") == ["Save program", "Cancel"]
       refute has_element?(view, "#add-a-program")
 
-      view |> element(~s(form#add-program [data-test="form-cancel"])) |> render_click()
-      refute has_element?(view, "form#add-program")
+      view |> element(~s(form[id^=edit-program-] [data-test="form-cancel"])) |> render_click()
+      refute has_element?(view, "form[id^=edit-program-]")
       refute has_element?(view, "#add-a-program")
       refute_receive {:control, _op, _message, _fields}, 100
     end
@@ -2357,13 +2357,13 @@ defmodule PrismWeb.ProgramsLiveTest do
 
     # The edit opens in the row's Settings, and the header offers no Add a
     # program beside it.
-    assert has_element?(view, ~s(tr form#add-program))
+    assert has_element?(view, ~s(tr form[id^=edit-program-]))
     refute has_element?(view, ~s(button[data-test="add-a-program"]))
 
     # The person types the hosts again and saves; it reaches more than a
     # list that does not read, so it is asked.
     view
-    |> typed_form("form#add-program", %{
+    |> typed_form("form[id^=edit-program-]", %{
       "command" => "npx -y @anthropic-ai/claude",
       "home" => "kept",
       "hosts" => "api.anthropic.com"
@@ -2494,26 +2494,26 @@ defmodule PrismWeb.ProgramsLiveTest do
 
     # The form holds the definition as stored, the name fixed.
     assert has_element?(view, ~s([data-test="editing"]), "Its folder is kept")
-    assert has_element?(view, ~s(form#add-program input[name="name"][disabled]))
+    assert has_element?(view, ~s(form[id^=edit-program-] input[name="name"][disabled]))
 
     assert has_element?(
              view,
-             ~s(form#add-program input[name="command"][value="npx -y @anthropic-ai/claude"])
+             ~s(form[id^=edit-program-] input[name="command"][value="npx -y @anthropic-ai/claude"])
            )
 
     # Its talk is shown as it was added, and no edit sends it.
     assert has_element?(
              view,
-             ~s(form#add-program select[name="talk"][disabled] option[value="terminal"][selected])
+             ~s(form[id^=edit-program-] select[name="talk"][disabled] option[value="terminal"][selected])
            )
 
     assert has_element?(
              view,
-             ~s(form#add-program select[name="home"] option[value="kept"][selected])
+             ~s(form[id^=edit-program-] select[name="home"] option[value="kept"][selected])
            )
 
     view
-    |> typed_form("form#add-program", %{
+    |> typed_form("form[id^=edit-program-]", %{
       "command" => "npx -y @anthropic-ai/claude-code@2.1.400",
       "home" => "kept"
     })
@@ -2528,7 +2528,7 @@ defmodule PrismWeb.ProgramsLiveTest do
     confirm!(view, user, athanor, "programs.update")
 
     assert said(view, "info") =~ "'claude' saved"
-    refute has_element?(view, "form#add-program")
+    refute has_element?(view, "form[id^=edit-program-]")
 
     assert {:ok, saved} = Arca.ProgramStorage.get(ctx(athanor), "claude")
     assert saved.id == row.id
@@ -2566,7 +2566,7 @@ defmodule PrismWeb.ProgramsLiveTest do
     settings!(view, "gh")
     view |> element(~s(button[data-test="edit"])) |> render_click()
 
-    view |> typed_form("form#add-program", %{"disk_mib" => "1024"}) |> render_submit()
+    view |> typed_form("form[id^=edit-program-]", %{"disk_mib" => "1024"}) |> render_submit()
     answered(view)
 
     assert %{"details" => %{"home_max_bytes" => "1.0 GB (1024 MiB)"} = details} =
@@ -2585,7 +2585,7 @@ defmodule PrismWeb.ProgramsLiveTest do
     view |> element(~s(button[data-test="edit"])) |> render_click()
     {:ok, _} = Arca.ProgramStorage.update(ctx(athanor), "gh", %{enabled: false})
 
-    view |> typed_form("form#add-program", %{"disk_mib" => "512"}) |> render_submit()
+    view |> typed_form("form[id^=edit-program-]", %{"disk_mib" => "512"}) |> render_submit()
 
     html = answered(view)
     assert html =~ "Failed to save:"
@@ -2768,14 +2768,14 @@ defmodule PrismWeb.ProgramsLiveTest do
     # The bound of no whole MiB is shown exactly.
     assert has_element?(
              view,
-             ~s(form#add-program input[name="disk_mib"][value="16777217 bytes"])
+             ~s(form[id^=edit-program-] input[name="disk_mib"][value="16777217 bytes"])
            )
 
-    view |> typed_form("form#add-program", %{}) |> render_submit()
+    view |> typed_form("form[id^=edit-program-]", %{}) |> render_submit()
     answered(view)
 
     assert said(view, "info") == "Nothing changed in 'gh'."
-    refute has_element?(view, "form#add-program")
+    refute has_element?(view, "form[id^=edit-program-]")
     assert {:ok, ^before} = Arca.ProgramStorage.get(ctx(athanor), "gh")
   end
 
@@ -2789,7 +2789,7 @@ defmodule PrismWeb.ProgramsLiveTest do
     view |> element(~s(button[data-test="edit"])) |> render_click()
 
     view
-    |> typed_form("form#add-program", %{"command" => "gh mcp --read-only"})
+    |> typed_form("form[id^=edit-program-]", %{"command" => "gh mcp --read-only"})
     |> render_submit()
 
     answered(view)
@@ -2830,7 +2830,7 @@ defmodule PrismWeb.ProgramsLiveTest do
     settings!(view, "gh")
     view |> element(~s(button[data-test="edit"])) |> render_click()
     # A shorter timeout reaches no further: it is saved unasked.
-    view |> typed_form("form#add-program", %{"timeout_ms" => "1234"}) |> render_submit()
+    view |> typed_form("form[id^=edit-program-]", %{"timeout_ms" => "1234"}) |> render_submit()
     answered(view)
 
     assert {:ok, %{timeout_ms: 1234, tool_patterns: []}} =
@@ -2844,16 +2844,16 @@ defmodule PrismWeb.ProgramsLiveTest do
     {view, _html} = mount_athanor(conn, "/programs", athanor)
     settings!(view, row.name)
     view |> element(~s(button[data-test="edit"])) |> render_click()
-    refute has_element?(view, "#add-program [data-test=reach]")
+    refute has_element?(view, "form[id^=edit-program-] [data-test=reach]")
 
     # A change event naming another talk, as a stale form sends one.
     render_change(view, "fill_program", %{"talk" => "mcp"})
-    refute has_element?(view, "#add-program [data-test=reach]")
+    refute has_element?(view, "form[id^=edit-program-] [data-test=reach]")
 
     # The form as it stands, with a filter the stale form would send: none
     # reaches the definition, so nothing changed.
     view
-    |> element("form#add-program")
+    |> element("form[id^=edit-program-]")
     |> render_submit(%{"tool_patterns" => "only.this", "timeout_ms" => "1234"})
 
     answered(view)
@@ -3700,7 +3700,10 @@ defmodule PrismWeb.ProgramsLiveTest do
       view |> element(~s(button[data-test="edit"])) |> render_click()
 
       view
-      |> typed_form("#add-program", %{"tool_patterns" => "", "command" => "gh mcp --read-only"})
+      |> typed_form("form[id^=edit-program-]", %{
+        "tool_patterns" => "",
+        "command" => "gh mcp --read-only"
+      })
       |> render_submit()
 
       answered(view)
@@ -3820,7 +3823,7 @@ defmodule PrismWeb.ProgramsLiveTest do
       {view, _} = mount_athanor(conn, "/programs", a)
       settings!(view, "gh")
       view |> element(~s(button[data-test="edit"])) |> render_click()
-      view |> typed_form("#add-program", %{"tool_patterns" => ""}) |> render_submit()
+      view |> typed_form("form[id^=edit-program-]", %{"tool_patterns" => ""}) |> render_submit()
       answered(view)
       assert {:ok, %{tool_patterns: nil}} = Arca.ProgramStorage.get(ctx(a), "gh")
       assert open_confirmations(u, a) == []
@@ -4017,11 +4020,11 @@ defmodule PrismWeb.ProgramsLiveTest do
 
     settings!(view, "claude")
     view |> element(~s(button[data-test="edit"])) |> render_click()
-    assert has_element?(view, "form#add-program")
+    assert has_element?(view, "form[id^=edit-program-]")
     refute has_element?(view, ~s(button[data-test="add-a-program"]))
 
     render_click(view, "cancel_form", %{})
-    refute has_element?(view, "form#add-program")
+    refute has_element?(view, "form[id^=edit-program-]")
     assert has_element?(view, ~s(button[data-test="add-a-program"]))
   end
 

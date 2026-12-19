@@ -502,6 +502,7 @@ defmodule PrismWeb.SystemLayer do
   `opts`: `:form`, the DOM id of the form that typed the change, when its
   values must not stay on the server: the browser resubmits it once the
   record is confirmed, and the page dispatches it again as it arrives.
+  A page that closes the form says so (`form_closed/2`).
   Without one, the page repeats from `reported/2`, which its hook hands
   to the page's `c:PrismWeb.SystemLayer.Hook.system_layer_repeat/4`. `:layer`, the id of
   the page's layer (`layer_id/0` when absent). `reported/2` needs no id:
@@ -612,6 +613,24 @@ defmodule PrismWeb.SystemLayer do
       %{} ->
         {:ok, drop_ask(socket, prompt_id)}
     end
+  end
+
+  @doc """
+  The form whose DOM id is `form` closes: what it asked for and waits to
+  be confirmed is released (`release/3`), since the browser has no form to
+  send again for it, and must never send another in its place. Nothing
+  when the form asked for nothing.
+  """
+  @spec form_closed(Phoenix.LiveView.Socket.t(), String.t()) :: Phoenix.LiveView.Socket.t()
+  def form_closed(socket, form) when is_binary(form) do
+    socket
+    |> asks()
+    |> Map.values()
+    |> Enum.filter(&(&1.form == form))
+    |> Enum.reduce(socket, fn held, socket ->
+      {_released, socket} = release_held(socket, held, {:refused, :form_closed})
+      socket
+    end)
   end
 
   defp asks(socket), do: Map.get(socket.assigns, @asks, %{})
@@ -4106,6 +4125,11 @@ defmodule PrismWeb.SystemLayer do
 
   defp status(%{status: {:refused, :form_unreadable}}),
     do: "The form sent again no longer reads, so the approval was withdrawn. Nothing was changed."
+
+  defp status(%{status: {:refused, :form_closed}}),
+    do:
+      "The form that asked for this was closed, so the request was withdrawn. " <>
+        "Nothing was changed."
 
   defp status(%{status: {:refused, reason}}), do: "Refused: " <> Ops.error_message(reason)
 

@@ -331,6 +331,16 @@ defmodule PrismWeb.ConnCase do
   a form of its own. An empty value is sent empty.
   """
   def typed_form(view, selector, params) do
+    # By its id: the browser sends again the form it is told to, and none
+    # when that one is gone.
+    [form] =
+      view
+      |> Phoenix.LiveViewTest.element(selector)
+      |> Phoenix.LiveViewTest.render()
+      |> LazyHTML.from_fragment()
+      |> LazyHTML.query("form")
+      |> LazyHTML.attribute("id")
+
     again = fn -> view |> typed_form(selector, params) |> Phoenix.LiveViewTest.render_submit() end
 
     marked =
@@ -349,7 +359,7 @@ defmodule PrismWeb.ConnCase do
     typed = Map.merge(Map.reject(marked, fn {_field, shown} -> shown == "" end), typed)
 
     # What the person typed stays in their browser (`resubmitted?/1`).
-    Process.put({__MODULE__, :typed, view.id}, again)
+    Process.put({__MODULE__, :typed, view.id}, {form, again})
     params = if typed == %{}, do: rest, else: Map.merge(rest, sent_secrets(view, typed))
     Phoenix.LiveViewTest.form(view, selector, params)
   end
@@ -365,20 +375,32 @@ defmodule PrismWeb.ConnCase do
       Phoenix.LiveViewTest.render_submit(view, event, params)
     end
 
-    Process.put({__MODULE__, :typed, view.id}, submit)
+    Process.put({__MODULE__, :typed, view.id}, {nil, submit})
     submit.()
   end
 
   @doc """
   What a browser does when the system layer asks for a confirmed form
-  again (`system_layer:resubmit`): submit it as it was last typed
-  (`typed_form/3`). Whether one was asked for since this was last called.
+  again (`system_layer:resubmit`): submit the form of the id it is told,
+  as it was last typed (`typed_form/3`), or as it is drawn when another
+  was typed last; and nothing when no such form is on the page. Whether it
+  submitted one.
   """
   def resubmitted?(%Phoenix.LiveViewTest.View{proxy: {ref, _topic, _socket}} = view) do
     receive do
-      {^ref, {:push_event, "system_layer:resubmit", _form}} ->
-        Process.get({__MODULE__, :typed, view.id}).()
-        true
+      {^ref, {:push_event, "system_layer:resubmit", %{form: form}}} ->
+        {typed, again} = Process.get({__MODULE__, :typed, view.id})
+
+        cond do
+          not Phoenix.LiveViewTest.has_element?(view, "##{form}") ->
+            false
+
+          typed in [nil, form] ->
+            again.() && true
+
+          true ->
+            view |> typed_form("##{form}", %{}) |> Phoenix.LiveViewTest.render_submit() && true
+        end
     after
       0 -> false
     end

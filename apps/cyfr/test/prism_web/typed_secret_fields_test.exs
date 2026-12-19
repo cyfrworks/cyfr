@@ -244,11 +244,18 @@ defmodule PrismWeb.TypedSecretFieldsTest do
       box = "#edit-connection-headers"
 
       assert view |> element(box) |> render() =~ "Authorization: vault:hub-key\nX-Hub: [set]"
-      assert has_element?(view, ~s(form#edit-connection [phx-update="ignore"] > #{box}))
+
+      assert has_element?(
+               view,
+               ~s(form[id^=edit-connection-] [phx-update="ignore"] > #{box})
+             )
 
       typed = "Authorization: vault:hub-key\nX-Hub: [set]\nX-New: sk-header-canary"
       beside = %{"url" => "https://127.0.0.1:9/mcp/v2"}
-      form = fn -> typed_form(view, "form#edit-connection", Map.put(beside, "headers", typed)) end
+
+      form = fn ->
+        typed_form(view, "form[id^=edit-connection-]", Map.put(beside, "headers", typed))
+      end
 
       # What stands beside the box is kept by the page as it is typed.
       render_change(form.())
@@ -272,7 +279,7 @@ defmodule PrismWeb.TypedSecretFieldsTest do
       {view, _html} = mount_athanor(conn, "/mcp-servers")
       edit_connection!(view, "hub")
       typed = %{"headers" => "X-Hub: [set]\n\nsk-no-name-canary"}
-      view |> typed_form("form#edit-connection", typed) |> render_submit()
+      view |> typed_form("form[id^=edit-connection-]", typed) |> render_submit()
       html = render_async(view, 5_000)
 
       assert view |> element("#edit-connection-headers-refusal") |> render() =~
@@ -294,35 +301,133 @@ defmodule PrismWeb.TypedSecretFieldsTest do
         "env" => "GITHUB_TOKEN=sk-env-canary"
       }
 
-      view |> typed_form("form#add-program", typed) |> render_submit()
+      view |> typed_form("form[phx-submit=add_program]", typed) |> render_submit()
       html = render_async(view, 5_000)
       assert html =~ "may hold a literal"
       refute html =~ "sk-env-canary"
       refute page_state(view) =~ "sk-env-canary"
     end
+  end
 
-    test "cancelling the confirmation empties the box of what was typed, and the page holds no " <>
-           "change to repeat",
+  describe "a form closed while what it asked for waits" do
+    # A program at rest, its Edit open, its command changed and saved, and
+    # the confirmation that asks for, by its ref.
+    defp waiting_edit!(conn, ctx) do
+      backends!()
+      for name <- ~w(first second), do: program!(ctx, name, "mcp")
+      {view, _html} = mount_athanor(conn, "/programs")
+      edit_program!(view, "first")
+      typed = %{"command" => "npx -y @example/changed", "env" => "LOG_LEVEL=debug"}
+      view |> typed_form("form[id^=edit-program-]", typed) |> render_submit()
+      render_async(view, 5_000)
+      assert [%{ref: ref, operation: "programs.update"}] = open_asks(ctx)
+      {view, ref}
+    end
+
+    defp edit_program!(view, name) do
+      view |> element(~s(tr[data-name="#{name}"] [data-test="settings"])) |> render_click()
+      render_async(view, 5_000)
+      view |> element(~s(button[data-test="edit"])) |> render_click()
+    end
+
+    # The request is gone, and an approval that raced its end sends nothing.
+    defp withdrawn!(view, ctx, ref) do
+      assert state(ctx, ref) == "cancelled"
+      assert open_asks(ctx) == []
+      render(view)
+      refute resubmitted?(view)
+
+      assert render(view) =~
+               "The form that asked for this was closed, so the request was withdrawn."
+
+      refute page_state(view) =~ "cnf_"
+    end
+
+    defp command(ctx, name) do
+      {:ok, row} = Arca.ProgramStorage.get(Sanctum.Context.actor(ctx), name)
+      row.command
+    end
+
+    for {how, close} <- [
+          {"its Cancel", ~s(form[id^=edit-program-] [data-test="form-cancel"])},
+          {"its row's Settings", ~s(tr[data-name="first"] [data-test="settings"])}
+        ] do
+      test "a program's Edit, by #{how}: the request is withdrawn and says so", %{
+        conn: conn,
+        ctx: ctx
+      } do
+        {view, ref} = waiting_edit!(conn, ctx)
+        view |> element(unquote(close)) |> render_click()
+        refute has_element?(view, "form[id^=edit-program-]")
+        withdrawn!(view, ctx, ref)
+        assert command(ctx, "first") == "npx -y @example/first"
+      end
+    end
+
+    test "a program's Edit, another row's opened: the other, half typed, is never sent in its place",
          %{conn: conn, ctx: ctx} do
+      {view, ref} = waiting_edit!(conn, ctx)
+      [first] = form_ids(view)
+      edit_program!(view, "second")
+      view |> typed_form("form[id^=edit-program-]", %{"command" => "half ty"}) |> render_change()
+
+      # Each row's form is its own.
+      assert [second] = form_ids(view)
+      assert second != first
+      withdrawn!(view, ctx, ref)
+      assert command(ctx, "first") == "npx -y @example/first"
+      assert command(ctx, "second") == "npx -y @example/second"
+      assert has_element?(view, ~s(form[id^=edit-program-] input[value="half ty"]))
+    end
+
+    defp form_ids(view) do
+      view
+      |> render()
+      |> LazyHTML.from_document()
+      |> LazyHTML.query("form[phx-submit=add_program]")
+      |> LazyHTML.attribute("id")
+    end
+
+    test "a new program's, closed before the save came back asking", %{conn: conn, ctx: ctx} do
       backends!()
       {view, _html} = mount_athanor(conn, "/programs")
       render_click(view, "toggle_add", %{"form" => "program"})
-
-      typed = %{
-        "name" => "gh",
-        "command" => "npx -y @example/gh",
-        "env" => "LOG_LEVEL=env-canary"
-      }
-
+      typed = %{"name" => "gh", "command" => "npx -y @example/gh", "env" => ""}
       view |> typed_form("form#add-program", typed) |> render_submit()
+      render_click(view, "cancel_form", %{})
       render_async(view, 5_000)
-      assert [%{ref: ref}] = open_asks(ctx)
-      refute page_state(view) =~ "env-canary"
+      assert open_asks(ctx) == []
+      refute page_state(view) =~ "cnf_"
+    end
 
-      {:ok, _} = PrismWeb.Ops.call_tool(ctx, "confirmation.cancel", %{"ref" => ref})
-      assert_push_event(view, "system_layer:clear", %{form: "add-program"}, 2_000)
-      assert has_element?(view, "form#add-program")
-      assert {:ok, []} = Arca.ProgramStorage.list(Sanctum.Context.actor(ctx))
+    test "a Vault form: a new key's, a key's new value's and a sign-in app's", %{
+      conn: conn,
+      ctx: ctx
+    } do
+      id = entry!(ctx, %{"KEY" => "old"})
+      {view, _html} = mount_athanor(conn, "/vault")
+
+      for {open, close, form, typed} <- [
+            {{"show_add", %{"mode" => "fields"}}, {"show_add", %{"mode" => "fields"}},
+             "vault-create-form",
+             %{"name" => "new", "value" => "sk-1", "destination_hosts" => "api.example.com"}},
+            {{"show_add", %{"mode" => "client"}}, {"show_add", %{"mode" => "oauth"}},
+             "vault-client-form",
+             %{"provider" => "google", "client_id" => "an-id", "client_secret" => "sk-2"}},
+            {{"show_rotate", %{"id" => id}}, {"show_rotate", %{"id" => id}},
+             "vault-rotate-form-" <> id, %{"value" => "sk-3"}}
+          ] do
+        {event, params} = open
+        render_click(view, event, params)
+        view |> typed_form("#" <> form, typed) |> render_submit()
+        assert [%{ref: ref}] = open_asks(ctx)
+        {event, params} = close
+        render_click(view, event, params)
+        refute has_element?(view, "#" <> form)
+        withdrawn!(view, ctx, ref)
+      end
+
+      assert {:ok, [%{id: ^id}]} = Sanctum.Vault.list(ctx)
     end
   end
 
@@ -463,6 +568,13 @@ defmodule PrismWeb.TypedSecretFieldsTest do
       assert under(view, "aqua-key-input-openai-refusal")
       assert state(ctx, ref) == "cancelled"
       refute page_state(view) =~ "cnf_"
+
+      # Asked again, and its field closed while that waits.
+      view |> typed_form("#" <> form, %{"key" => "sk-pasted"}) |> render_submit()
+      assert [%{ref: again}] = open_asks(ctx)
+      render_click(view, "open_key", %{"provider" => "openai"})
+      refute has_element?(view, "#" <> form)
+      assert state(ctx, again) == "cancelled"
       Cyfr.Test.Sandbox.end_views()
     end
 
@@ -485,13 +597,18 @@ defmodule PrismWeb.TypedSecretFieldsTest do
         beside = %{"command" => "npx -y @example/changed"}
         beside = if name == "kept", do: beside, else: Map.put(beside, "name", name)
         typed = Map.put(beside, "env", "NODE_ENV=production")
-        view |> typed_form("form#add-program", typed) |> render_submit()
+        view |> typed_form("form[phx-submit=add_program]", typed) |> render_submit()
         render_async(view, 5_000)
 
         assert [%{ref: ref}] = open_asks(ctx)
         Sanctum.TestContext.prove!(ctx, ref)
-        assert_push_event(view, "system_layer:resubmit", %{form: "add-program"}, 2_000)
-        view |> form("form#add-program", Map.merge(beside, lost("env"))) |> render_submit()
+        assert_push_event(view, "system_layer:resubmit", %{form: form}, 2_000)
+        assert has_element?(view, "form#" <> form)
+
+        view
+        |> form("form[phx-submit=add_program]", Map.merge(beside, lost("env")))
+        |> render_submit()
+
         render_async(view, 5_000)
 
         assert under(view, "program-env-refusal")
@@ -500,7 +617,7 @@ defmodule PrismWeb.TypedSecretFieldsTest do
         refute page_state(view) =~ "cnf_"
 
         # The refusal goes as the form changes.
-        view |> typed_form("form#add-program", %{}) |> render_change()
+        view |> typed_form("form[phx-submit=add_program]", %{}) |> render_change()
         refute has_element?(view, "#program-env-refusal")
       end
     end
@@ -509,7 +626,7 @@ defmodule PrismWeb.TypedSecretFieldsTest do
       connection!(ctx, "hub")
       {view, _html} = mount_athanor(conn, "/mcp-servers")
       edit_connection!(view, "hub")
-      view |> form("form#edit-connection", lost("headers")) |> render_submit()
+      view |> form("form[id^=edit-connection-]", lost("headers")) |> render_submit()
       render_async(view, 5_000)
 
       assert under(view, "edit-connection-headers-refusal")
@@ -517,7 +634,7 @@ defmodule PrismWeb.TypedSecretFieldsTest do
       {:ok, kept} = Arca.ConnectionStorage.get(Sanctum.Context.actor(ctx), "hub")
       assert kept.headers == @stored_headers
 
-      view |> typed_form("form#edit-connection", %{}) |> render_change()
+      view |> typed_form("form[id^=edit-connection-]", %{}) |> render_change()
       refute has_element?(view, "#edit-connection-headers-refusal")
     end
 
