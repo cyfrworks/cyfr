@@ -612,6 +612,14 @@ defmodule Aqua.Providers.CardTest do
                  "characters"
     end
 
+    # A canvas draws a card's text as it is written.
+    test "card.put says a card's text is plain, with no Markdown and a link bare" do
+      text = Card.definition().input_schema["properties"]["cards"]["items"]["properties"]["text"]
+
+      assert text["description"] =~
+               "in plain words with no Markdown and a link as its bare address"
+    end
+
     test "a page stops short of 200,000 rendered bytes, its cursor goes on from there, and one big card is a page",
          %{ctx: ctx, room: room} do
       # A value nested deep: some 1,800 bytes written plain, over a million

@@ -207,7 +207,7 @@ defmodule PrismWeb.SettingsLive.CanvasesTest do
       assert has_element?(
                view,
                ~s(#aqua-canvases [data-test="pull-receipt"]),
-               "Pulled kanban 1.0.0."
+               "Pulled kanban 1.0.0. Threads on this canvas show it when you go back to them."
              )
 
       for key <- ["daily", "workspace"],
