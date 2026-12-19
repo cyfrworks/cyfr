@@ -1679,7 +1679,9 @@ const foundAt = (page, selector) => page.evaluate((sel) => {
 // its tabs, its rows, New and its foot in reach and nothing of the canvas.
 // A row's press shows the thread's messages, the whole screen too; the
 // switch in their head shows its canvas under a head of its own, and back;
-// the way back in either head is to the strip. Settings opened from the
+// the way back in either head is to the strip, and so is the browser's Back
+// from either and Escape on the canvas. Tab goes round the strip and comes
+// to nothing of the canvas under it. Settings opened from the
 // strip and closed leaves it there. Reloaded at its own address, a workspace
 // thread opens on its messages. Chats' tab lists the chats, where New opens
 // its card over the whole screen, and Escape puts it away.
@@ -1715,10 +1717,38 @@ async function handOneAtATime(page) {
   await page.waitForSelector("#settings-overlay", { state: "detached", timeout: 15_000 });
   seen.after_settings = await handShows(page);
 
-  await page.click(`#aqua-strip-thread-${threads.get("markets")} button`);
+  // Past the strip's last control Tab leaves the page, and comes to nothing
+  // of the canvas under it on the way round.
+  await page.focus("#open-settings");
+  seen.tabbed = [];
+  for (let i = 0; i < 8; i++) {
+    await page.keyboard.press("Tab");
+    seen.tabbed.push(await page.evaluate(() => {
+      const at = document.activeElement;
+      return at === document.body ? "the page" : at.closest("#aqua-strip") ? "the strip" : at.id || at.tagName;
+    }));
+  }
+
+  const markets = `#aqua-strip-thread-${threads.get("markets")} button`;
+  await page.click(markets);
   await showing(page, "markets", "markets shown by its row");
   seen.messages = { at: await handShows(page), ...(await read()) };
+  // The browser's Back, from the messages and from the canvas, and Escape
+  // on the canvas, are to the strip.
+  const strip = (by) => lib.waitFor(async () => ((await handShows(page)) === "strip" ? true : null), { timeoutMs: 10_000, stepMs: 50, what: `the strip by ${by}` }).then(() => true, () => false);
+  await page.goBack();
+  seen.back_from_messages = await strip("Back from messages");
+  await page.click(markets);
   await handAt(page, "canvas");
+  await page.goBack();
+  seen.back_from_canvas = await strip("Back from a canvas");
+  await page.click(markets);
+  await handAt(page, "canvas");
+  await page.keyboard.press("Escape");
+  seen.escape_from_canvas = await strip("Escape on a canvas");
+  await page.click(markets);
+  await handAt(page, "canvas");
+  await showing(page, "markets", "markets shown on its canvas");
   seen.canvas = await read();
   seen.canvas_hit = await page.evaluate(() => document.elementFromPoint(window.innerWidth / 2, window.innerHeight / 2)?.tagName);
   await page.reload();
@@ -1738,7 +1768,8 @@ async function handOneAtATime(page) {
   await showCanvas(page, "start");
 
   const held = alone(seen.first, "strip") && seen.first.head === null && seen.first.row && Object.values(seen.reached).every(Boolean) &&
-    seen.after_settings === "strip" &&
+    seen.after_settings === "strip" && seen.tabbed.every((at) => at === "the page" || at === "the strip") &&
+    seen.back_from_messages && seen.back_from_canvas && seen.escape_from_canvas &&
     seen.messages.at === "messages" && alone(seen.messages, "messages") && seen.messages.head === null &&
     alone(seen.canvas, null) && seen.canvas.head === seen.canvas.whole.replace(/\d+$/, String(HAND_HEAD)) && under(seen.canvas) && seen.canvas_hit === "IFRAME" &&
     seen.reloaded === "messages" && seen.reloaded_thread === "markets" &&
@@ -1754,7 +1785,10 @@ async function handOneAtATime(page) {
 // what its list leaves out unfolded, with New's card open, with the panel
 // open and with the door to the tinctures open: the browser's
 // accessibility tree holds no button, link, switch or field without a name,
-// and none of them is under 24 pixels either way. A row of the strip takes
+// and none of them is under 24 pixels either way. With both numbers on every
+// row and tab, past nine, no tab's word is cut and no number touches
+// another. On the desk the stylesheets and the script turn to the hand at
+// one width, at a browser's own text size and at a larger one. A row of the strip takes
 // a press across the strip's whole width, 44 pixels high or more, its
 // two tabs side by side sharing it, and where it is icons alone each 30
 // pixels wide or more, with a gap between them. The door's Close is 40 by 40 or
@@ -1782,6 +1816,30 @@ const smallControls = (page) => page.evaluate(() =>
     .map((el) => ({ control: el.id || el.getAttribute("aria-label") || el.textContent.trim().slice(0, 30), box: el.getBoundingClientRect() }))
     .filter(({ box }) => box.width < 23.5 || box.height < 23.5)
     .map(({ control, box }) => `${control} ${Math.round(box.width)}x${Math.round(box.height)}`));
+
+// The strip with both numbers on its tabs and rows, past nine, as the
+// server draws them (`counts/1`), then as it was: each tab's word that is
+// cut, and the least distance between two numbers.
+const numbersFit = (page) => page.evaluate(() => {
+  const at = [...document.querySelectorAll("#aqua-strip-doors button, #aqua-strip-threads > [id^=aqua-strip-thread-] > button")];
+  const held = at.map((e) => e.innerHTML);
+  for (const e of at) {
+    e.querySelector(".aqua-strip-counts")?.remove();
+    const working = e.id === "aqua-strip-chats" ? "" : '<span class="aqua-strip-working">9+</span>';
+    e.insertAdjacentHTML("beforeend", `<span class="aqua-strip-counts">${working}<span class="aqua-strip-unread">9+</span></span>`);
+  }
+  const words = [...document.querySelectorAll("#aqua-strip-doors .aqua-strip-name")].filter((e) => e.clientWidth > 0);
+  const words_cut = words.filter((e) => e.scrollWidth > e.clientWidth || e.parentElement.scrollWidth > e.parentElement.clientWidth).map((e) => e.textContent);
+  const boxes = [...document.querySelectorAll("#aqua-strip .aqua-strip-counts > span")].map((e) => e.getBoundingClientRect());
+  let least_gap = Infinity;
+  boxes.forEach((a, i) => boxes.slice(i + 1).forEach((b) => {
+    const across = Math.max(a.left, b.left) - Math.min(a.right, b.right);
+    const down = Math.max(a.top, b.top) - Math.min(a.bottom, b.bottom);
+    least_gap = Math.min(least_gap, Math.max(across, down));
+  }));
+  at.forEach((e, i) => { e.innerHTML = held[i]; });
+  return { numbers: boxes.length, words_cut, least_gap: Math.round(least_gap * 10) / 10 };
+});
 
 async function stepControls(page, name, viewport) {
   const hand = viewport.posture === "hand";
@@ -1819,6 +1877,8 @@ async function stepControls(page, name, viewport) {
       const [aqua, chats] = ["aqua-panel-button", "aqua-strip-chats"].map((id) => document.getElementById(id).getBoundingClientRect());
       return { tabs: { beside: aqua.top === chats.top && aqua.top <= Math.min(...rows.map((r) => r.top)), gap: chats.left - aqua.right, left: aqua.left, right: chats.right }, strip: strip.clientWidth, width: rows.map((r) => r.width), height: rows.map((r) => r.height) };
     });
+    await chooseTab(page, aquaTab);
+    at.numbers = await numbersFit(page);
     for (const tab of [chatsTab, aquaTab]) {
       await chooseTab(page, tab);
       await page.click("#aqua-strip-earlier");
@@ -1849,7 +1909,25 @@ async function stepControls(page, name, viewport) {
     const whole = at.rows.height.every((h) => h >= 44) && at.rows.tabs.beside && at.rows.tabs.left >= 0 && at.rows.tabs.right <= at.rows.strip &&
       at.rows.width.slice(0, 2).every((w) => w >= 29.9) && (!icons || at.rows.tabs.gap >= 2) &&
       at.rows.width.slice(2).every((w) => near(w, at.rows.strip, 0.5));
-    held &&= at.unnamed.length === 0 && at.small.length === 0 && whole && at.door_close.width >= 40 && at.door_close.height >= 40;
+    held &&= at.unnamed.length === 0 && at.small.length === 0 && whole && at.numbers.words_cut.length === 0 && at.numbers.least_gap >= 1 && at.door_close.width >= 40 && at.door_close.height >= 40;
+  }
+  if (!hand) {
+    seen.line = [];
+    for (const standard of [16, 20]) {
+      await cdp.send("Page.setFontSizes", { fontSizes: { standard } });
+      for (const width of [HAND_WIDTH - 1, HAND_WIDTH, 1100]) {
+        await page.setViewportSize({ width, height: viewport.height });
+        const want = width < HAND_WIDTH ? "hand" : "desk";
+        const read = () => page.evaluate(() => ({
+          stylesheet: getComputedStyle(document.documentElement).getPropertyValue("--hand-head") ? "hand" : "desk",
+          script: document.getElementById("canvas-hook").dataset.posture,
+        }));
+        const both = await lib.waitFor(async () => { const r = await read(); return r.stylesheet === want && r.script === want ? r : null; }, { timeoutMs: 5_000, stepMs: 50, what: `the ${want} at ${width}` }).catch(read);
+        seen.line.push({ text: standard, width, ...both });
+        held &&= both.stylesheet === want && both.script === want;
+      }
+    }
+    await cdp.send("Page.setFontSizes", { fontSizes: { standard: 16 } });
   }
   await cdp.detach();
   await page.setViewportSize({ width: viewport.width, height: viewport.height });
