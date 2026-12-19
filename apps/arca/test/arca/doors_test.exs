@@ -307,6 +307,32 @@ defmodule Arca.DoorsTest do
       assert {:ok, ^deny} = Doors.find(actor, "identifier", deny.value)
     end
 
+    test "over a deny of the person whose account it is, of any status, it writes nothing and " <>
+           "answers denied",
+         %{actor: actor} do
+      for status <- ["allowed", "requested"] do
+        person = Prima.UUID7.generate_id(Prima.PersonId.prefix())
+        now = DateTime.utc_now()
+
+        {:ok, _} =
+          Arca.Test.People.mint(actor, %{
+            id: person,
+            first_seen_at: now,
+            last_seen_at: now,
+            created_at: now,
+            updated_at: now
+          })
+
+        %{identifier: identifier} = Arca.Test.People.account!(person)
+        entry(actor, "person", person, %{effect: "deny", status: status})
+
+        assert {:error, :denied} =
+                 Doors.allow_unless_denied(actor, {"identifier", identifier}, %{added_by: "x"})
+
+        assert {:error, :not_found} = Doors.find(actor, "identifier", identifier)
+      end
+    end
+
     test "a shape the rows refuse writes nothing, and an athanor actor is refused", %{
       actor: actor
     } do

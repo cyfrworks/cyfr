@@ -236,8 +236,8 @@ defmodule PrismWeb.SettingsLive.InvitationLinks do
         Nobody has @{@made.name} yet. Ask them to get that @name first, then use the link.
       </p>
       <p :if={@made.local} class="text-label text-status-warning" data-test="invitation-local">
-        This address opens only on this computer. To invite someone on another computer, make
-        CYFR reachable there first with <code>cyfr access</code>.
+        This address opens only on the computer that runs CYFR. To invite someone on another
+        computer, make CYFR reachable there first with <code>cyfr access</code>.
       </p>
     </div>
     """
