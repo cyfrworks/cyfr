@@ -93,15 +93,15 @@ defmodule PrismWeb.AquaPanelLiveTest do
   defp route(athanor), do: Athanors.route_slug(athanor)
 
   # What each door says is new behind it, Aqua's and then Chats', as plain
-  # numbers, 0 where it says nothing. A door wears its star exactly while it
+  # numbers, 0 where it says nothing. A door wears its mark exactly while it
   # says something, and never says "0 new".
   defp counts(panel) do
     html = panel |> render() |> LazyHTML.from_fragment()
 
     for id <- ["aqua-panel-button", "aqua-strip-chats"] do
       [says] = html |> LazyHTML.query("#" <> id) |> LazyHTML.attribute("aria-label")
-      starred? = html |> LazyHTML.query("##{id} [data-sparkle]") |> Enum.count() == 1
-      assert starred? == String.contains?(says, ","), says
+      marked? = html |> LazyHTML.query("##{id} [data-sparkle]") |> Enum.count() == 1
+      assert marked? == String.contains?(says, ","), says
 
       case Regex.run(~r/(\d+) new/, says) do
         [_, "0"] -> flunk("a door says 0 new: #{says}")
@@ -1434,7 +1434,7 @@ defmodule PrismWeb.AquaPanelLiveTest do
       # No title here holds a day's or a month's word, which a daily
       # thread's name holds. The list is Aqua's: no chat is in it.
       moon = workspace!(me, "Moon report")
-      sun = workspace!(me, "Star report")
+      sun = workspace!(me, "Mark report")
       sunset = workspace!(me, "Starlight")
       plain = workspace!(me, "Plain")
       {:ok, _} = Threads.tag_workspace(actor, moon.id, ["space", "moon"])
@@ -1583,8 +1583,8 @@ defmodule PrismWeb.AquaPanelLiveTest do
       assert tags_on(panel, sun) == ["solar", "space"]
 
       # Aqua's change, written elsewhere, reaches the open list.
-      {:ok, _} = Threads.tag_workspace(actor, sun.id, ["star"])
-      wait_until(fn -> tags_on(panel, sun) == ["star"] end)
+      {:ok, _} = Threads.tag_workspace(actor, sun.id, ["mark"])
+      wait_until(fn -> tags_on(panel, sun) == ["mark"] end)
 
       # A save with no text for the tags, or a value that is not text,
       # writes nothing and calls nothing.
@@ -1593,16 +1593,16 @@ defmodule PrismWeb.AquaPanelLiveTest do
       render_hook(panel, "save_tags", %{"thread" => sun.id, "tags" => ["moon"]})
 
       assert tag_decisions(user_id) == called
-      assert {:ok, %{tags: ["star"]}} = Threads.get(actor, sun.id)
-      assert tags_on(panel, sun) == ["star"]
+      assert {:ok, %{tags: ["mark"]}} = Threads.get(actor, sun.id)
+      assert tags_on(panel, sun) == ["mark"]
 
       # A doubled or a trailing comma is the box's own; the rest goes as
       # typed, for the action's rule.
       edit_tags(panel, sun, "moon, ,sun")
       assert {:ok, %{tags: ["moon", "sun"]}} = Threads.get(actor, sun.id)
 
-      {:ok, _} = Threads.tag_workspace(actor, sun.id, ["star"])
-      wait_until(fn -> tags_on(panel, sun) == ["star"] end)
+      {:ok, _} = Threads.tag_workspace(actor, sun.id, ["mark"])
+      wait_until(fn -> tags_on(panel, sun) == ["mark"] end)
 
       edit_tags(panel, sun, "moon, sun,")
       assert {:ok, %{tags: ["moon", "sun"]}} = Threads.get(actor, sun.id)
@@ -2348,7 +2348,7 @@ defmodule PrismWeb.AquaPanelLiveTest do
       "today's two posts counted on the button"
     )
 
-    # The star marks the door, and its words say how many, under the pointer
+    # The mark marks the door, and its words say how many, under the pointer
     # as to a screen reader.
     assert has_element?(panel, "#aqua-panel-button [data-sparkle]")
     assert has_element?(panel, "#aqua-panel-button .aqua-strip-tip", "2 new")

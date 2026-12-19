@@ -74,7 +74,7 @@ test("under Settings the desktop and Aqua hear no key, and a focus that lands th
   assert.equal(settingsOpen(), true)
   for (const key of ["Escape", "Enter", "ArrowLeft"]) assert.equal(desktopKey({key, target: inside()}), false, key)
 
-  // The clock of the stars, which the same hook runs, finds none here.
+  // The clock of the marks, which the same hook runs, finds none here.
   globalThis.window.matchMedia = () => new EventTarget()
   globalThis.IntersectionObserver = class {}
   const pushed = []

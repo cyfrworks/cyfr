@@ -9,7 +9,7 @@
 @import "./canvas_chrome.css";
 /* The door to every tincture. */
 @import "./door.css";
-/* The star on a thread's icon. */
+/* The mark on a thread's icon. */
 @import "./sparkle.css";
 
 /* =============================================================================
@@ -34,7 +34,7 @@
  * copy this block (apps/codex/internal/desktop/assets/tokens.css), and the
  * canvases CYFR ships copy its values. The solid button is ink, not a
  * hue: teal is for what is chosen, focused or done, and purple, the hat's,
- * says one thing, that something waits for the person: the star (`wait`),
+ * says one thing, that something waits for the person: its mark (`wait`),
  * its words (`magic`) and the ground they stand on (`wait-surface`). Each
  * other `-surface` named for a state is the ground that state's ink stands
  * on, `work` the ground of success. */

@@ -95,7 +95,7 @@
 .aqua-strip-row:focus-visible { outline-offset: -3px; }
 
 /* A thread's mark, in the strip and in a list: a chat's round, today's
- * and a thread's square. Its star stands on its corner. */
+ * and a thread's square. Its mark stands on its corner. */
 .aqua-strip-icon {
   position: relative;
   flex-shrink: 0;

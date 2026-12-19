@@ -29,7 +29,7 @@
 // `aqua:people`. Escape inside it leaves it (`leave_list`), and in the hand
 // closes the panel. Left without a pick (`aqua:left`), the focus is the
 // door's that opened it; at a pick, the panel's. It runs the clock of the
-// stars in the strip and the lists (`sparkle.js`).
+// marks in the strip and the lists (`sparkle.js`).
 //
 // `AquaStrip`, on the strip (`#aqua-strip`), hides the icons that do not
 // fit whole, the latest staying. The strip is one list to the keyboard:

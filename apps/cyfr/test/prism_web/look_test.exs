@@ -138,7 +138,7 @@ defmodule PrismWeb.LookTest do
         assert ratio >= 4.5, "#{ink} on #{ground}: #{Float.round(ratio, 2)}"
       end
 
-      # The star that says something waits, a mark beside its words, on every
+      # The mark that says something waits, a mark beside its words, on every
       # ground it stands on: the strip and its rows, a person's and today's
       # tile, and the ground of its own words.
       for side <- [0, 1],

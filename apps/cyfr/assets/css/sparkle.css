@@ -1,11 +1,11 @@
 /* SPDX-License-Identifier: Apache-2.0
  * Copyright 2026 CYFR Works Inc.
  *
- * The star on a thread's icon (PrismWeb.Drawings.sparkle/1): where it
+ * The mark on a thread's icon (PrismWeb.Sparkle): where it
  * stands and how it moves. It takes no room and no press. The panel's
- * clock (js/aqua_panel/sparkle.js) gives one star at a time `data-moves`:
+ * clock (js/aqua_panel/sparkle.js) gives one mark at a time `data-moves`:
  * "arrive", once, as something arrives, when it lands in a short shower of
- * small stars and gold; "turn", on its turn, when it lets go of two grains that
+ * small ones and gold; "turn", on its turn, when it lets go of two grains that
  * drift down and fade. Without it, or with reduced motion asked for, it is
  * still. Each grain's flight is its own properties: where it flies (--x,
  * --y), where it falls (--x2, --y2) and when it leaves (--at). */
@@ -30,9 +30,9 @@
 .sparkle-drift { opacity: 0; }
 
 @media (prefers-reduced-motion: no-preference) {
-  [data-moves="arrive"] .sparkle-star { animation: sparkle-land 800ms 60ms both; }
+  [data-moves="arrive"] .sparkle-mark { animation: sparkle-land 800ms 60ms both; }
   [data-moves="arrive"] .sparkle-shower { animation: sparkle-shower 1250ms var(--at) both; }
-  [data-moves="turn"] .sparkle-star { animation: sparkle-breathe 3000ms cubic-bezier(0.45, 0.05, 0.55, 0.95) both; }
+  [data-moves="turn"] .sparkle-mark { animation: sparkle-breathe 3000ms cubic-bezier(0.45, 0.05, 0.55, 0.95) both; }
   [data-moves="turn"] .sparkle-drift { animation: sparkle-drift 1900ms var(--at) cubic-bezier(0.45, 0.05, 0.55, 0.95) both; }
 }
 @keyframes sparkle-land {

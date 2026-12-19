@@ -6,7 +6,7 @@ import {afterEach, beforeEach, mock, test} from "node:test"
 
 import {GAP_MS, MOVES_MS, sparkles} from "../../js/aqua_panel/sparkle.js"
 
-// A strip of stars, each on a thread's icon or on a door at the foot, and
+// A strip of marks, each on a thread's icon or on a door at the foot, and
 // the browser around it: what is in sight, whether the page is hidden and
 // whether less motion was asked for.
 let heard, calm, sight
@@ -26,10 +26,10 @@ beforeEach(() => {
       this.watched = new Set()
       sight = this
     }
-    observe(star) { this.watched.add(star) }
-    unobserve(star) { this.watched.delete(star) }
+    observe(mark) { this.watched.add(mark) }
+    unobserve(mark) { this.watched.delete(mark) }
     disconnect() { this.watched.clear() }
-    see(star, isIntersecting = true) { this.fn([{target: star, isIntersecting}]) }
+    see(mark, isIntersecting = true) { this.fn([{target: mark, isIntersecting}]) }
   }
 })
 afterEach(() => {
@@ -37,7 +37,7 @@ afterEach(() => {
   for (const name of ["window", "document", "IntersectionObserver"]) delete globalThis[name]
 })
 
-function star(name, {door = false} = {}) {
+function mark(name, {door = false} = {}) {
   return {
     name,
     moves: null,
@@ -48,16 +48,16 @@ function star(name, {door = false} = {}) {
   }
 }
 
-function strip(...stars) {
-  const root = {stars, querySelectorAll() { return this.stars }}
+function strip(...marks) {
+  const root = {marks, querySelectorAll() { return this.marks }}
   const clock = sparkles(root)
-  for (const each of stars) sight.see(each)
-  return {root, clock, moving: () => root.stars.filter((s) => s.moves).map((s) => `${s.name} ${s.moves}`)}
+  for (const each of marks) sight.see(each)
+  return {root, clock, moving: () => root.marks.filter((s) => s.moves).map((s) => `${s.name} ${s.moves}`)}
 }
 
 test("of several that wait one moves at a time, each in its turn, and between turns none", () => {
-  const s = strip(star("a"), star("b"), star("c"))
-  assert.deepEqual(s.moving(), [], "a star there at the first paint brings no arrival")
+  const s = strip(mark("a"), mark("b"), mark("c"))
+  assert.deepEqual(s.moving(), [], "a mark there at the first paint brings no arrival")
   mock.timers.tick(GAP_MS)
   for (const name of ["a", "b", "c", "a"]) {
     assert.deepEqual(s.moving(), [`${name} turn`])
@@ -67,12 +67,12 @@ test("of several that wait one moves at a time, each in its turn, and between tu
   }
 })
 
-test("a star a patch brings moves at once, and the clock starts again from it", () => {
-  const a = star("a")
+test("a mark a patch brings moves at once, and the clock starts again from it", () => {
+  const a = mark("a")
   const s = strip(a)
   mock.timers.tick(GAP_MS - 10)
-  const b = star("b")
-  s.root.stars = [a, b]
+  const b = mark("b")
+  s.root.marks = [a, b]
   s.clock.updated()
   assert.deepEqual(s.moving(), ["b arrive"])
   sight.see(b)
@@ -82,9 +82,9 @@ test("a star a patch brings moves at once, and the clock starts again from it", 
   assert.equal(s.moving().length, 1)
 })
 
-test("a door's star holds still while a thread's own is in sight, and takes the turn where none is", () => {
-  const thread = star("thread")
-  const door = star("door", {door: true})
+test("a door's mark holds still while a thread's own is in sight, and takes the turn where none is", () => {
+  const thread = mark("thread")
+  const door = mark("door", {door: true})
   const s = strip(thread, door)
   for (let i = 0; i < 3; i++) {
     mock.timers.tick(GAP_MS)
@@ -96,7 +96,7 @@ test("a door's star holds still while a thread's own is in sight, and takes the 
 })
 
 test("nothing moves in a hidden page, out of sight or with less motion asked for", () => {
-  const a = star("a")
+  const a = mark("a")
   const s = strip(a)
   mock.timers.tick(GAP_MS)
   assert.deepEqual(s.moving(), ["a turn"])
@@ -119,21 +119,21 @@ test("nothing moves in a hidden page, out of sight or with less motion asked for
   sight.see(a)
   calm.matches = true
   heard.calm()
-  const b = star("b")
-  s.root.stars = [a, b]
+  const b = mark("b")
+  s.root.marks = [a, b]
   s.clock.updated()
   sight.see(b)
   mock.timers.tick(GAP_MS * 3)
   assert.deepEqual(s.moving(), [])
 })
 
-test("a star taken away while it moves leaves none moving, and the strip gone stops the clock", () => {
-  const a = star("a")
-  const b = star("b")
+test("a mark taken away while it moves leaves none moving, and the strip gone stops the clock", () => {
+  const a = mark("a")
+  const b = mark("b")
   const s = strip(a, b)
   mock.timers.tick(GAP_MS)
   assert.equal(a.moves, "turn")
-  s.root.stars = [b]
+  s.root.marks = [b]
   s.clock.updated()
   assert.equal(a.moves, null)
   assert.ok(!sight.watched.has(a))

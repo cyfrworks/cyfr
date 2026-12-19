@@ -13,8 +13,8 @@ defmodule PrismWeb.AquaPanelLive do
   first, then every workspace thread not archived and every chat, the
   latest activity first, in one order (`strip/1`): an icon of two letters
   of the thread's name at most on a tint its id gives, square for a
-  thread of the person's own and round for people, with one star
-  (`PrismWeb.Drawings.sparkle/1`) while any post in it is new or it waits
+  thread of the person's own and round for people, with one mark
+  (`PrismWeb.Sparkle.sparkle/1`) while any post in it is new or it waits
   on the person, and its name beside it where the strip has room
   (`assets/css/aqua_panel.css`). Its words say which, and how many, to a
   screen reader, and under the pointer or the keyboard. Its place is its last activity, the time of the last post written
@@ -23,7 +23,7 @@ defmodule PrismWeb.AquaPanelLive do
   press is that row's. The strip draws as many as fit (`AquaStrip`,
   `assets/js/aqua_panel/`). After them + offers new work with Aqua
   (`new_work`) and a new chat (`people`). At its foot stand Aqua's button,
-  with Aqua's face, and Chats, each with the same star and the words of
+  with Aqua's face, and Chats, each with the same mark and the words of
   all that stands behind it (`doors/1`), Tinctures, which opens the shell's door to them (`#shell-door`,
   `PrismWeb.ShellLive.Door`), and Settings. A person with no athanor of
   their own has the foot's last two alone, and the door's button only
@@ -189,7 +189,7 @@ defmodule PrismWeb.AquaPanelLive do
   fails; once the person no longer sits in a chat, or it is archived,
   every line of it is taken down there. The layer's hook destroyed, as a
   lost connection destroys it, takes every line with it. Another thread's
-  lines are counted in its words, under its star.
+  lines are counted in its words, under its mark.
 
   Nested in the desktop, which stays while the person moves between the
   pages drawn over it, so the panel stays open across them; it remounts
@@ -2885,9 +2885,9 @@ defmodule PrismWeb.AquaPanelLive do
 
   # What a thread is known by, in the strip and in a list: today's date on
   # ink, a chat's letters on a round tint and a thread's on a square one,
-  # with the star while it holds something for the person.
+  # with the mark while it holds something for the person.
   attr :icon, :map, required: true
-  attr :at, :string, required: true, doc: "where it stands, which its star's id is made of"
+  attr :at, :string, required: true, doc: "where it stands, which its mark's id is made of"
 
   defp mark(assigns) do
     ~H"""

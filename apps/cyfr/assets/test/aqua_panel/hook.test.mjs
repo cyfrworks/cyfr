@@ -17,7 +17,7 @@ function screen(width, height) {
     innerHeight: height,
     addEventListener: (type, fn) => (windowListeners[type] = fn),
     removeEventListener: (type) => delete windowListeners[type],
-    // The clock of the stars asks these; with no star it does nothing.
+    // The clock of the marks asks these; with no mark it does nothing.
     matchMedia: () => ({matches: false, addEventListener() {}, removeEventListener() {}})
   }
   globalThis.IntersectionObserver = class {
