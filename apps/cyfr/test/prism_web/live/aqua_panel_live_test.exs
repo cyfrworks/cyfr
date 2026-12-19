@@ -3648,7 +3648,18 @@ defmodule PrismWeb.AquaPanelLiveTest do
       assert has_element?(panel, ~s(#aqua-panel-today[phx-click="today"]))
       assert has_element?(panel, "#aqua-panel-sheet")
       refute has_element?(panel, "#aqua-panel-sheet[data-today]")
+
+      [%{target: box}] =
+        for %{place: :messages} = step <- PrismWeb.SystemLayer.Walkthrough.steps("first"),
+            do: step
+
+      boxes = fn ->
+        panel |> render() |> LazyHTML.from_fragment() |> LazyHTML.query(box) |> Enum.count()
+      end
+
+      assert boxes.() == 0
       to_today.()
+      assert boxes.() == 1
 
       # At the strip and at the canvas a post stays unread; before the
       # person it is read.
