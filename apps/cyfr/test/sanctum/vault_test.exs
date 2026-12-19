@@ -573,7 +573,24 @@ defmodule Sanctum.VaultTest do
           destination: @destination
         }
 
-        assert Vault.create(person, params) == {:error, :invalid_request}
+        assert Vault.create(person, params) == {:error, {:invalid_argument, @name_rule}}
+
+        # Through the vault tool, as a page or a client reads it; and an
+        # account's, before anything about its provider is.
+        assert Sanctum.Gate.call_external("vault", person, %{
+                 "action" => "create",
+                 "name" => name,
+                 "kind" => "api_key",
+                 "fields" => %{"KEY" => "k"},
+                 "destination" => @destination
+               }) == {:error, {:invalid_argument, @name_rule}}
+
+        assert Sanctum.Vault.OAuthGrant.authorize_url(person, %{
+                 name: name,
+                 provider: "google",
+                 scopes: ["s"],
+                 destination: @destination
+               }) == {:error, {:invalid_argument, @name_rule}}
       end
 
       assert {:ok, []} = Vault.list(person)

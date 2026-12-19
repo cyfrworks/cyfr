@@ -955,17 +955,20 @@ defmodule Sanctum.Vault do
         Prima.Identity.Encoding.text?(name, Prima.Confirmation.Preview.max_text())
 
   # A name is the resource every confirmation about its entry previews
-  # (`Prima.Confirmation.Preview`): create's confirmation holds it to the
-  # preview's text rule before anything is stored, and a rename is held to
-  # the same rule, so no entry carries a name its later rotation, rebind or
+  # (`Prima.Confirmation.Preview`): a new entry's and a rename's are held to
+  # the preview's text rule before anything is asked, so no entry carries a name its later rotation, rebind or
   # grant could not ask about.
-  defp previewable_name(name) do
+  @doc false
+  @spec previewable_name(term()) :: :ok | {:error, {:invalid_argument, String.t()}}
+  def previewable_name(name) do
     if valid_name?(name),
       do: :ok,
       else: {:error, {:invalid_argument, @name_rule}}
   end
 
-  defp required_name(%{name: name}) when is_binary(name) and name != "", do: {:ok, name}
+  defp required_name(%{name: name}) when is_binary(name) and name != "",
+    do: with(:ok <- previewable_name(name), do: {:ok, name})
+
   defp required_name(_), do: {:error, :name_required}
 
   defp required_kind(%{kind: kind}) when kind in @kinds, do: {:ok, kind}

@@ -311,7 +311,8 @@ defmodule Sanctum.Vault.OAuthGrant do
   # with none, the ones the request names; never both and never neither.
   defp resolve_target(_ctx, %{name: name, provider: provider} = params)
        when is_binary(name) and name != "" and is_binary(provider) and provider != "" do
-    with {:ok, endpoints} <- new_endpoints(provider, Map.get(params, :endpoints)),
+    with :ok <- Sanctum.Vault.previewable_name(name),
+         {:ok, endpoints} <- new_endpoints(provider, Map.get(params, :endpoints)),
          {:ok, destination} <- new_destination(params),
          {:ok, disclose} <- Sanctum.Vault.disclose_param(params) do
       {:ok,
