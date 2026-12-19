@@ -1651,6 +1651,37 @@ defmodule Sanctum.VaultTest do
       assert sentence =~ "Name fewer or shorter items under “Paths”."
     end
 
+    # The way out is said the first time, for a part the ask did not name.
+    test "for where it may go already, when only disclosure is asked, says to narrow it at once",
+         %{person: person} do
+      entry = create!(person, %{disclose: false})
+      {:ok, long} = Vault.destination_text(wide(["db.example"], long_paths(10..39)))
+      row = %{row!(person, entry.id) | destination: long}
+      {:ok, digest} = VaultReader.binding_digest(row)
+
+      {1, _} =
+        Arca.Repo.update_all(
+          Ecto.Query.from(e in Arca.Schemas.VaultEntry, where: e.id == ^entry.id),
+          set: [destination: long, binding_digest: digest]
+        )
+
+      disclose = fn -> Vault.rebind(person, %{id: entry.id, disclose: true}) end
+
+      assert {:error, %Prima.Refusal{reason: {:too_long, "paths"}, message: sentence}} =
+               disclose.()
+
+      assert sentence =~ "First narrow it to less, which needs no confirmation"
+      refute sentence =~ "Name fewer"
+
+      assert {:ok, _narrowed} =
+               Vault.rebind(person, %{
+                 id: entry.id,
+                 destination: wide(["db.example"], long_paths(10..10))
+               })
+
+      assert {:error, {:confirmation_required, _asked}} = disclose.()
+    end
+
     # A credential an earlier CYFR let be bound past what is shown today.
     test "for an account connected before is asked once its binding is narrowed",
          %{person: person} do

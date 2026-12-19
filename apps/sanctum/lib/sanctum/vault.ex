@@ -569,7 +569,8 @@ defmodule Sanctum.Vault do
   end
 
   # What a rebind's confirmation shows that the rebind cannot shorten: what
-  # each part was, and the names of fields sealed already. A narrower
+  # each part was, the names of fields sealed already, and, where it leaves
+  # the destination as it is, where the credential may go. A narrower
   # binding asks nothing, so narrowing first always leaves room.
   @narrow "It holds what this credential allows today beside what you ask. First narrow it to less, " <>
             "which needs no confirmation, then make this change."
@@ -581,6 +582,11 @@ defmodule Sanctum.Vault do
       "This credential holds more field names than can be shown. Add its fields again as two " <>
         "credentials or more, then delete this one."
   }
+
+  defp stored(%{destination: same}, %{destination: same}),
+    do: Map.merge(@stored, %{"hosts" => @narrow, "paths" => @narrow})
+
+  defp stored(_entry, _rebound), do: @stored
 
   # The confirmation a rebind of `entry` to `rebound`, whose binding digest
   # is `digest`, needs, as the options of its binding move
@@ -600,7 +606,7 @@ defmodule Sanctum.Vault do
         arguments: %{"entry" => entry.id, "from" => entry.binding_digest, "to" => digest},
         resource: entry.name,
         details: rebind_details(entry, rebound),
-        stored: @stored
+        stored: stored(entry, rebound)
       }
 
       with :ok <- Authz.check(ctx, :credential_entry, change),
