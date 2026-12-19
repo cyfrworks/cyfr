@@ -32,7 +32,8 @@ defmodule PrismWeb.CoreComponents do
     * A busy button's state is ended on every outcome, a refusal and a
       dropped connection among them.
     * A field's label and its refusal are tied to the field by
-      `form_field/1`, never by raw markup beside it: the label by `for`,
+      `form_field/1`, a tick box's by `tick_field/1`, never by raw
+      markup beside it: the label by `for`,
       and the refusal by the id `input/1` and `textarea/1` name in their
       `aria-describedby` (`<the control's id>-refusal`).
   """
@@ -1106,6 +1107,39 @@ defmodule PrismWeb.CoreComponents do
       {render_slot(@inner_block)}
       <p :if={@hint && !@refusal} class="max-w-prose-line text-note text-text-muted">{@hint}</p>
       <.field_refusal :if={@refusal} id={@for && @for <> "-refusal"}>{@refusal}</.field_refusal>
+    </div>
+    """
+  end
+
+  @doc """
+  A tick-box row of a form: the box (the slot), its label beside it, at
+  most one line of help under the label, and the refusal for what the box
+  holds, tied to the box as `form_field/1` ties a field's. `for` is the
+  box's id; the help is `<for>-hint` and the refusal `<for>-refusal`, for
+  the box's `aria-describedby`.
+  """
+  attr :label, :string, required: true
+  attr :for, :string, required: true
+  attr :hint, :string, default: nil
+  attr :refusal, :string, default: nil
+  attr :class, :string, default: ""
+  slot :inner_block, required: true
+
+  def tick_field(assigns) do
+    ~H"""
+    <div class={["flex items-start gap-2", @class]}>
+      {render_slot(@inner_block)}
+      <div class="min-w-0 space-y-1">
+        <label for={@for} class="block cursor-pointer text-read text-text-primary">{@label}</label>
+        <p
+          :if={@hint && !@refusal}
+          id={@for <> "-hint"}
+          class="max-w-prose-line text-note text-text-muted"
+        >
+          {@hint}
+        </p>
+        <.field_refusal :if={@refusal} id={@for <> "-refusal"}>{@refusal}</.field_refusal>
+      </div>
     </div>
     """
   end
