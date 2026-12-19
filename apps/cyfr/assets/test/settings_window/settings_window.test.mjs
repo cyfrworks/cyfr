@@ -5,6 +5,7 @@ import assert from "node:assert/strict"
 import {afterEach, test} from "node:test"
 
 import SettingsWindow from "../../js/hooks/settings_window.js"
+import SystemLayer from "../../js/system_layer/index.js"
 import {settingsOpen} from "../../js/hooks/cover.js"
 import {desktopKey} from "../../js/hooks/shell_page.js"
 import {AquaPanelKeys} from "../../js/aqua_panel/index.js"
@@ -20,7 +21,11 @@ function page({over = false} = {}) {
   const el = {
     id: "settings-overlay",
     querySelector: (selector) =>
-      selector === "#settings-close" ? {click: () => (heard.closed += 1)} : {focus: () => (heard.focused += 1)}
+      selector === "#settings-list-pages"
+        ? null
+        : selector === "#settings-close"
+          ? {click: () => (heard.closed += 1)}
+          : {focus: () => (heard.focused += 1)}
   }
   doc.getElementById = (id) =>
     id === "settings-overlay" ? el : id === "settings-close" ? {click: () => (heard.closed += 1)} : null
@@ -111,7 +116,7 @@ function tabs({waits = 2, unseen = [], folds = false} = {}) {
   for (const name of ["crumb", "close", "legal", "line", "folded", "sentinel", "waiting", "offers"]) at[name] = control(name)
   at.sentinel.getAttribute = (attr) => (attr === "aria-hidden" ? "true" : null)
   const outside = [at.waiting, at.offers].slice(0, waits)
-  const el = {id: "settings-overlay", querySelector: () => at.crumb, querySelectorAll: (selector) => [
+  const el = {id: "settings-overlay", querySelector: (selector) => (selector === "#settings-list-pages" ? null : at.crumb), querySelectorAll: (selector) => [
     at.sentinel, at.crumb, at.close, at.legal, ...(folds && selector.split(", ").includes("summary") ? [at.line] : []), at.folded
   ]}
   doc.getElementById = (id) => (id === "settings-overlay" ? el : null)
@@ -190,7 +195,7 @@ test("a focus on what waits in the dock stays there, while one elsewhere outside
 // draw a page beside it, the first page of the list is opened in place of an
 // empty one. `at` is the window's `data-at`, `wide` whether the page's side
 // is drawn.
-function listed({at = "list", wide = true} = {}) {
+function listed({at = "list", wide = true, mount = true, navigate = () => {}} = {}) {
   const clicks = []
   const link = {href: "/a/home/aqua"}
   const el = {
@@ -198,6 +203,7 @@ function listed({at = "list", wide = true} = {}) {
     querySelector: (selector) => {
       if (selector === "#settings-list") return {dataset: {first: "settings-icon-aqua"}}
       if (selector === ".settings-page") return {wide}
+      if (selector === "#settings-list-pages") return null
       if (selector === '[data-at="list"]') return at === "list" ? {} : null
       return {click() {}, focus() {}}
     }
@@ -208,31 +214,94 @@ function listed({at = "list", wide = true} = {}) {
   globalThis.window = new EventTarget()
   globalThis.document = doc
   globalThis.getComputedStyle = (page) => ({display: page.wide ? "flex" : "none"})
-  const js = () => ({navigate: (href, opts) => clicks.push([href, opts])})
+  const js = () => ({navigate: (href, opts) => (clicks.push([href, opts]), navigate())})
   const hook = Object.assign(Object.create(SettingsWindow), {el, js})
-  hook.mounted()
+  if (mount) hook.mounted()
   return {hook, clicks}
 }
 
-test("at Settings' own address a wide window opens the first page of the list, once, in that address's place in the history", () => {
+test("at Settings' own address a wide window opens the first page of the list, once, in that address's place in the history", async () => {
   const {hook, clicks} = listed()
+  await null
   assert.deepEqual(clicks, [["/a/home/aqua", {replace: true}]])
   hook.updated()
+  await null
   assert.equal(clicks.length, 1, "the same page is not opened again while the move is on its way")
   hook.destroyed()
   delete globalThis.getComputedStyle
 })
 
-test("a phone keeps the list, and a page that is open stays", () => {
+test("a phone keeps the list, and a page that is open stays", async () => {
   const phone = listed({wide: false})
   phone.hook.updated()
+  await null
   assert.deepEqual(phone.clicks, [])
   phone.hook.destroyed()
 
   const page = listed({at: "page"})
+  await null
   assert.deepEqual(page.clicks, [])
   page.hook.destroyed()
   delete globalThis.getComputedStyle
+})
+
+// Settings opened from the canvas: its own address is drawn, whose window
+// moves on to the first page, and that page asks for a confirmation.
+// LiveView mounts a page's hooks in the order they are drawn, the window's
+// before the system layer's inside it, and a page left ends the hooks it has
+// mounted by then and no later one.
+test("one press on a confirmation asks for the passkey's tab once, however often Settings was opened", async () => {
+  const opened = []
+  const listeners = new Set()
+  Object.assign(globalThis, {
+    addEventListener() {},
+    removeEventListener() {},
+    open: (url) => (opened.push(url), opened.length === 1 ? {} : null)
+  })
+
+  let shown = null
+  const layer = () => {
+    const dialog = Object.assign(new EventTarget(), {open: false, querySelector: () => null, querySelectorAll: () => []})
+    const own = []
+    return Object.assign(Object.create(SystemLayer), {
+      el: {id: "system-layer", dataset: {}, querySelector: () => dialog},
+      pushEventTo() {},
+      handleEvent: (event, act) => {
+        own.push({event, act})
+        listeners.add(own.at(-1))
+      },
+      ended: () => own.forEach((listener) => listeners.delete(listener))
+    })
+  }
+  const left = () => shown.hooks.forEach((mounted) => (mounted.destroyed(), mounted.ended?.()))
+  const draw = (at) => {
+    const {hook} = listed({at, mount: false, navigate: () => {
+      left()
+      draw("page")
+    }})
+    const view = (shown = {hooks: []})
+    for (const next of [hook, layer()]) {
+      view.hooks.push(next)
+      next.mounted()
+    }
+  }
+
+  try {
+    for (const _time of [1, 2]) {
+      draw("list")
+      await null
+      await null
+      opened.length = 0
+      for (const {event, act} of listeners) {
+        if (event === "system_layer:hop") act({layer: "system-layer", url: "https://cyfr.run/account/sign#eyJh", ref: "cnr_a"})
+      }
+      assert.equal(opened.length, 1)
+      left()
+    }
+    assert.equal(listeners.size, 0)
+  } finally {
+    for (const name of ["open", "addEventListener", "removeEventListener", "getComputedStyle"]) delete globalThis[name]
+  }
 })
 
 // A move between Settings' pages draws the window anew. The hold of the one
@@ -243,7 +312,7 @@ test("a hold whose window has left the page takes no Escape, and the close press
   const doc = new EventTarget()
   const pressed = []
   const closeOf = (name) => ({click: () => pressed.push(name)})
-  const window_ = (name, connected) => ({id: "settings-overlay", isConnected: connected, querySelector: () => closeOf(name), querySelectorAll: () => []})
+  const window_ = (name, connected) => ({id: "settings-overlay", isConnected: connected, querySelector: (selector) => (selector === "#settings-list-pages" ? null : closeOf(name)), querySelectorAll: () => []})
   const old = window_("old", true)
   const fresh = window_("new", true)
   let live = old
@@ -272,4 +341,68 @@ test("a hold whose window has left the page takes no Escape, and the close press
   assert.deepEqual(pressed, ["new"], "one press, of the close that is on the page")
   escape()
   assert.deepEqual(pressed, ["new", "new"], "and the hold that left has let go for good")
+})
+
+// Settings drawn anew for a page, as each move between pages draws it: the
+// list's scroll starts at its top, and the open page's row is at `row`.
+function drawn(row) {
+  const pages = Object.assign(new EventTarget(), {
+    scrollTop: 0,
+    querySelector: (selector) => (selector === '[aria-current="page"]' ? here : null)
+  })
+  const here = {
+    focused: 0,
+    focus: () => (here.focused += 1),
+    // In a list 200 high, as far as `nearest` goes.
+    scrollIntoView: ({block}) => {
+      assert.equal(block, "nearest")
+      pages.scrollTop = Math.min(Math.max(pages.scrollTop, row + 36 - 200), row)
+    }
+  }
+  globalThis.window = new EventTarget()
+  globalThis.document = Object.assign(new EventTarget(), {getElementById: () => null})
+  const el = {id: "settings-overlay", querySelector: (selector) => (selector === "#settings-list-pages" ? pages : null)}
+  const hook = Object.assign(Object.create(SettingsWindow), {el})
+  hook.mounted()
+  const scroll = (top) => {
+    pages.scrollTop = top
+    pages.dispatchEvent(new Event("scroll"))
+  }
+  const press = () => {
+    const event = new Event("click")
+    Object.defineProperty(event, "target", {value: {closest: (selector) => (selector === "a[href]" ? {} : null)}})
+    pages.dispatchEvent(event)
+  }
+  return {hook, pages, here, scroll, press}
+}
+
+test("the list keeps its place from page to page, and the open page's row is in sight", () => {
+  const first = drawn(0)
+  first.scroll(300)
+  first.hook.destroyed()
+
+  const next = drawn(400)
+  assert.equal(next.pages.scrollTop, 300, "the row is in sight there, so the list stays")
+  next.scroll(300)
+  next.hook.destroyed()
+
+  // A page come to by another way, its row out of sight there.
+  const far = drawn(720)
+  assert.equal(far.pages.scrollTop, 556)
+  far.hook.destroyed()
+})
+
+test("a page opened by its row in the list has the focus on that row, and one opened elsewhere moves none", () => {
+  const first = drawn(100)
+  assert.equal(first.here.focused, 0)
+  first.press()
+  first.hook.destroyed()
+
+  const next = drawn(136)
+  assert.equal(next.here.focused, 1)
+  next.hook.destroyed()
+
+  const elsewhere = drawn(172)
+  assert.equal(elsewhere.here.focused, 0)
+  elsewhere.hook.destroyed()
 })

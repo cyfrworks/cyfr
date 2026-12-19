@@ -73,6 +73,7 @@ beforeEach(() => {
     documentElement: {style: {getPropertyValue: (k) => root.get(k) || "", setProperty: (k, v) => root.set(k, v)}}
   })
   page.room = () => root.get("--walkthrough-room") || ""
+  page.foot = () => root.get("--walkthrough-foot") || ""
   Object.assign(win, {innerWidth: 1440, innerHeight: 900, location: {pathname: "/a/x", origin: "http://cyfr"}})
   globalThis.window = win
   globalThis.document = doc
@@ -161,6 +162,68 @@ test("under Settings only a part of Settings is before the person", () => {
   frame(GOING_MS + 100)
   assert.equal(ring.style.visibility, "hidden")
   assert.equal(el.dataset.away, "true")
+  assert.equal(page.foot(), "226px")
+})
+
+// A page of Settings beside its list, `rows` the box of what the step
+// points at, in a page that ends above what the card takes of its foot.
+function settings(width, height, {list, rows}) {
+  Object.assign(globalThis.window, {innerWidth: width, innerHeight: height})
+  page.on.set("#settings-overlay", element(box(0, 0, width, height)))
+  page.on.set("#settings-list", element(list))
+  const main = element(null, {scrolls: true})
+  main.getBoundingClientRect = () => box(list ? list.width : 0, 56, width - (list ? list.width : 0), height - 56 - parseInt(page.foot() || "0"))
+  const it = element(rows, {parentElement: main, closest: () => ({})})
+  it.getBoundingClientRect = () => ({...it.rect, top: it.rect.top - main.scrollTop, bottom: it.rect.bottom - main.scrollTop})
+  page.on.set("#it", it)
+  return main
+}
+
+test("a list that leaves the card no room is read and pressed above it: the page ends where the card begins", () => {
+  for (const [width, height, at] of [
+    [1280, 800, {list: box(0, 0, 240, 800), rows: box(345, 170, 890, 574)}],
+    [390, 844, {list: null, rows: box(16, 80, 358, 900)}],
+    // In the hand and still wide enough for Settings' list beside the page.
+    [844, 600, {list: box(0, 0, 240, 600), rows: box(272, 170, 540, 574)}]
+  ]) {
+    const main = settings(width, height, at)
+    const {card, ring, hook} = step()
+    for (let n = 0; n < 4; n += 1) frame()
+    const top = parseInt(card.style.top)
+    assert.equal(page.foot(), "226px", `${width}: the page gave the card its foot`)
+    assert.equal(page.room(), "")
+    assert.ok(main.getBoundingClientRect().bottom <= top, `${width}: the card lies over the page`)
+    assert.ok(parseInt(ring.style.top) + parseInt(ring.style.height) <= top, `${width}: the card lies over the ring`)
+    if (at.list) assert.ok(parseInt(card.style.left) >= at.list.right, `${width}: the card lies over Settings' list`)
+    hook.destroyed()
+    assert.equal(page.foot(), "")
+  }
+})
+
+test("where Settings' list is all the screen shows, the card and its way there are on the screen", () => {
+  for (const [width, height] of [[390, 844], [360, 640], [700, 900]]) {
+    Object.assign(globalThis.window, {innerWidth: width, innerHeight: height})
+    page.on.set("#settings-overlay", element(box(0, 0, width, height)))
+    page.on.set("#settings-list", element(box(0, 0, width, height)))
+    const {card, el, hook} = step({place: "page", page: "/a/x/aqua"})
+    card.rect = box(0, 0, Math.min(CARD.width, width - 32), CARD.height)
+    frame()
+    frame(GOING_MS + 100)
+    const left = parseInt(card.style.left)
+    assert.equal(el.dataset.away, "true")
+    assert.equal(card.style.visibility, "visible")
+    assert.ok(left >= 8 && left + card.rect.width <= width - 8, `${width}: from ${left}`)
+    hook.destroyed()
+  }
+})
+
+test("over Settings a card beside its target takes nothing of the page's end", () => {
+  settings(1280, 800, {list: box(0, 0, 240, 800), rows: box(345, 170, 890, 120)})
+  const {tip} = step()
+  frame()
+  frame()
+  assert.equal(tip.dataset.side, "below")
+  assert.equal(page.foot(), "")
   assert.equal(page.room(), "226px")
 })
 

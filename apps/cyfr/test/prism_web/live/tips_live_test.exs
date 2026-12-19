@@ -62,6 +62,16 @@ defmodule PrismWeb.TipsLiveTest do
            )
   end
 
+  test "the canvases tip says where Aqua's button stands", %{conn: conn} do
+    {view, _html} = conn |> log_in_user(test_user()) |> mount_athanor("/tips")
+
+    assert has_element?(
+             view,
+             "#tip-canvases",
+             "press Aqua's button, at the top left (Ctrl+J)"
+           )
+  end
+
   test "the people tip says a browser's link opens only here while CYFR has no browser address and the CYFR app takes the same link or its QR code, and the keys tip says each key needs a confirmation and the terminal waits for Enter",
        %{conn: conn} do
     {view, _html} = conn |> log_in_user(administrator!()) |> mount_athanor("/tips")
@@ -69,10 +79,17 @@ defmodule PrismWeb.TipsLiveTest do
     assert has_element?(
              view,
              "#tip-people",
-             "While CYFR has no browser address, an invitation link for a browser opens only on this computer: cyfr access gives it one."
+             "While CYFR has no browser address, an invitation link for a browser opens only on the computer that runs CYFR: cyfr access gives it one."
            )
 
     assert has_element?(view, "#tip-people code", "cyfr access")
+
+    # A thread's people stand behind its top line (`PrismWeb.SharedThreadLive`).
+    assert has_element?(
+             view,
+             "#tip-people",
+             "open the line at its top, such as 2 people and options, where Add someone by @name seats someone here"
+           )
 
     assert has_element?(
              view,

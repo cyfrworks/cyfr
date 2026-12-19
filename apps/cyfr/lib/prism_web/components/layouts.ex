@@ -20,7 +20,7 @@ defmodule PrismWeb.Layouts do
   holds the list of every page at its left (`settings_list/1`, the pages
   of `PrismWeb.Nav` in their groups, the search on top) and the open page
   at its right, kept to a readable width, so a person moves from page to
-  page without going back. Where the two do not fit beside each other,
+  page without going back; the list keeps its place as they do. Where the two do not fit beside each other,
   on a phone, the window shows one of them: the list at `/settings`
   (`PrismWeb.SettingsLive`) and the page at a page's address, with a way
   back to the list in the bar. Where they do fit, `/settings` has no page
@@ -106,7 +106,7 @@ defmodule PrismWeb.Layouts do
           <.icon name="lock" class="h-[18px] w-[18px]" /> Lock
         </a>
       </div>
-      <div class="min-h-0 flex-1 overflow-y-auto px-3 pb-4">
+      <div id="settings-list-pages" class="min-h-0 flex-1 overflow-y-auto px-3 pb-4">
         <section
           :for={{title, items} <- Nav.sections(@administrator?)}
           aria-label={title}

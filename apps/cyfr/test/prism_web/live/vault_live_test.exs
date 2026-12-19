@@ -174,9 +174,10 @@ defmodule PrismWeb.VaultLiveTest do
       })
 
     conn = log_in_user(conn, user, athanor_id: own.id)
-    {_view, html} = mount_athanor(conn, "/vault", own)
+    {view, html} = mount_athanor(conn, "/vault", own)
     assert html =~ "bridge-token"
-    assert html =~ "The connection bridge"
+    assert texts(view, ~s([data-test="entry-use"])) == ["The connection bridge"]
+    refute has_element?(view, ~s([data-test="entry-unused"]))
 
     # the list verb carries the names — never the header values
     assert {:ok, %{connections: [server]}} =
@@ -979,6 +980,24 @@ defmodule PrismWeb.VaultLiveTest do
       assert long =~ "too long to show in full where it is confirmed, so it is not asked"
       assert long =~ "“Paths”"
       assert refusals.() == [long]
+      change.("destination_paths")
+      assert refusals.() == []
+
+      # More paths than an entry holds: the admission's refusal names the
+      # argument, which the field it stands under says already.
+      view
+      |> typed_form(
+        "#vault-create-form",
+        Map.merge(typed, %{
+          "value" => "v",
+          "destination_paths" => Enum.map_join(1..33, " ", &"/#{&1}")
+        })
+      )
+      |> render_submit()
+
+      assert [many] = texts(view, "#vault-create-paths-refusal")
+      assert many =~ ~r/^Not added: this .*at most 32$/
+      assert refusals.() == [many]
       change.("destination_paths")
       assert refusals.() == []
 
@@ -3902,7 +3921,8 @@ defmodule PrismWeb.VaultLiveTest do
       driven_program!(terry, "harness", "bridge-token")
       {view, _} = vault!(terry)
 
-      assert render(view) =~ "The program harness"
+      assert texts(view, ~s([data-test="entry-use"])) == ["The program harness"]
+      refute has_element?(view, ~s([data-test="entry-unused"]))
 
       view
       |> element(~s([data-test="entry-rename"][phx-value-id="#{token.id}"]))
@@ -4064,6 +4084,7 @@ defmodule PrismWeb.VaultLiveTest do
              }
 
       assert texts(view, ~s([data-test="entry-readers-unread"])) == [unknown]
+      refute has_element?(view, ~s([data-test="entry-unused"]))
       refute render(view) =~ "used by the connection bridge"
       Cyfr.Test.Sandbox.end_views()
     end
