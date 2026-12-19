@@ -64,6 +64,26 @@ defmodule Sanctum.Gate.LiteralValueLogTest do
     row
   end
 
+  # A programs controller against the scripted backends service: without one
+  # a create is refused before its owner reads the settings.
+  defp backends! do
+    on_exit(fn ->
+      Arca.ControlPlane.forget_generation(Arca.Test.SuiteBoot.instance())
+      Arca.ControlPlane.record(Arca.Test.SuiteBoot.instance(), :unclaimed)
+    end)
+
+    root = :crypto.strong_rand_bytes(32)
+    fake = Cyfr.Test.ScriptedBackends.start(self(), root)
+
+    Cyfr.Test.ScriptedBackends.supervise_controller(
+      url: fake.url,
+      root: root,
+      tick_ms: 3_600_000
+    )
+
+    assert_receive {:control, "reconcile", _reconcile, _fields}, 2_000
+  end
+
   test "a header the owner refuses is in no table, and its call's row names the reference beside it",
        %{ctx: ctx} do
     refute Prima.Sanitizer.sensitive_key?("X-Key")
@@ -114,6 +134,7 @@ defmodule Sanctum.Gate.LiteralValueLogTest do
          "reference beside it",
        %{ctx: ctx} do
     refute Prima.Sanitizer.sensitive_key?("MY_PAT")
+    backends!()
 
     {answer, logged, text} =
       called(ctx, "programs", %{
@@ -126,7 +147,8 @@ defmodule Sanctum.Gate.LiteralValueLogTest do
         }
       })
 
-    assert {:error, _refused} = answer
+    assert {:error, refused} = answer
+    assert inspect(refused) =~ "must reference a vault entry"
     assert logged.status == "error"
     refute text =~ @secret
     assert holding(@secret) == []
