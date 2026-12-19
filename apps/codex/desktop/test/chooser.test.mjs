@@ -449,6 +449,16 @@ test("Connect at the list's + is empty, the CYFR last opened filled in nowhere",
   assert.deepEqual([$("choose").hidden, $("address").value, went.asked], [false, "", []])
 })
 
+// Pressed as the app starts, before its first page went on by itself to the
+// CYFR last opened, or on a box's screen to This box: the page is Connect's
+// all the same, and goes on to neither.
+test("the list's + opens nothing by itself, however soon it is pressed", async () => {
+  for (const [state, on] of [[{cyfr: HOME, resume: HOME}, APP], [{cyfr: HOME, resume: HOME}, BOX], [{resume_box: true}, BOX]]) {
+    const {$, went} = await chooser("", state, OPEN, on + "&way=add")
+    assert.deepEqual([$("choose").hidden, $("wait").hidden, went.asked], [false, true, []], on)
+  }
+})
+
 test("a paste into Connect while a Connect is in flight leaves the address it is connecting to", async () => {
   const {$, went} = await chooser("", {cyfr: HOME}, {error: "It did not answer."})
   $("connect").fire("submit")
