@@ -92,6 +92,22 @@ defmodule PrismWeb.AquaPanelLiveTest do
 
   defp route(athanor), do: Athanors.route_slug(athanor)
 
+  # The head's buttons in the order a key and a reader meet them, which is
+  # the order drawn: the menu's after the hand's switch, and on the desk,
+  # which has no switch, before its pin and its ×.
+  @head_order ~w(to-strip messages canvas aqua-panel-more aqua-panel-pin aqua-panel-close)
+  defp head_order(panel) do
+    panel
+    |> render()
+    |> LazyHTML.from_fragment()
+    |> LazyHTML.query("#aqua-panel-sheet > .aqua-panel-head button")
+    |> LazyHTML.attributes()
+    |> Enum.map(fn attributes ->
+      named = Map.new(attributes)
+      named["id"] || named["phx-value-side"] || named["data-test"]
+    end)
+  end
+
   # The unread number each tab wears, Aqua's and then Chats', 0 where none
   # is drawn. Its words say the same.
   defp counts(panel) do
@@ -3113,6 +3129,7 @@ defmodule PrismWeb.AquaPanelLiveTest do
       assert has_element?(panel, "#aqua-panel-ask-aqua", "Ask Aqua about this chat")
       menu = ~s(#aqua-panel-more[data-aqua-menu-toggle][aria-controls="shared-more"])
       assert has_element?(panel, menu <> ~s([aria-label="This chat's menu"]))
+      assert head_order(panel) == @head_order
       assert has_element?(panel, ~s(#aqua-strip-thread-#{team.id} button[aria-current="true"]))
       wait_until(fn -> match?(%{unread: 0}, listed_row(user, team)) end, 5_000, "the chat read")
 
@@ -4846,6 +4863,7 @@ defmodule PrismWeb.AquaPanelLiveTest do
       pick_own!(panel, work)
       assert shows.() == {false, true}
       assert has_element?(panel, "#aqua-panel-sheet [aria-pressed=true]", "Messages")
+      assert head_order(panel) -- ["aqua-panel-today"] == @head_order
 
       panel |> element("#aqua-panel-sheet [phx-value-side=canvas]") |> render_click()
       assert shows.() == {false, false}

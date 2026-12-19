@@ -77,6 +77,11 @@ test("in the hand the strip, the messages and the canvas are one at a time, each
   assert.match(hand, /#aqua-panel-root:is\(\[data-showing="list"\], \[data-open\]\) \.aqua-canvas-head \{ display: none; \}/)
 })
 
+test("in the hand the switch stands in one place: a head with no menu's button after it keeps that button's room", () => {
+  const hand = CSS.slice(CSS.lastIndexOf("@media (width < theme(--breakpoint-desk))"))
+  assert.match(hand, /\.aqua-sides:not\(:has\(\+ #aqua-panel-more\)\) \{ margin-right: 48px; \}/)
+})
+
 test("in the hand what the strip, the messages or New's card cover is not drawn, so no key and no reader comes to it, but for the dock over the strip", () => {
   const under = CHROME.slice(CHROME.indexOf("@media (width < theme(--breakpoint-desk))"))
   assert.match(

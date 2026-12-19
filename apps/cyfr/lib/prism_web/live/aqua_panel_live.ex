@@ -2484,6 +2484,7 @@ defmodule PrismWeb.AquaPanelLive do
                 > · Needs you</span>
               </button>
           <% end %>
+          <.sides at="messages" />
           <%!-- The menu of what the panel shows, which the panel's hook
                 opens and closes: the pane's, of the thread's model, soul or
                 role and usage, or the chat's, of its people and what is done
@@ -2503,7 +2504,6 @@ defmodule PrismWeb.AquaPanelLive do
           >
             <.icon name="dots" />
           </button>
-          <.sides at="messages" />
           <.pin id="aqua-panel-pin" pinned={@pinned} />
           <button
             id="aqua-panel-close"
@@ -2928,7 +2928,7 @@ defmodule PrismWeb.AquaPanelLive do
 
   defp sides(assigns) do
     ~H"""
-    <div class="aqua-hand shrink-0" data-test="sides">
+    <div class="aqua-hand aqua-sides shrink-0" data-test="sides">
       <.segmented
         name="What this screen shows of the thread"
         event="side"

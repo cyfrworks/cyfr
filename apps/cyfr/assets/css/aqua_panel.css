@@ -464,6 +464,11 @@
    * it needs them; the strip says which day is today. */
   .aqua-panel-head .aqua-desk { display: none; }
   .aqua-hand button { padding-inline: 10px; }
+  /* The menu's button stands after the switch, at the head's right end.
+   * Where a head has none its room is kept, so the switch stands in one
+   * place on both sides and a second press on the same spot turns to no
+   * other side. */
+  .aqua-sides:not(:has(+ #aqua-panel-more)) { margin-right: 48px; }
   .aqua-head-name {
     display: -webkit-box;
     -webkit-box-orient: vertical;
