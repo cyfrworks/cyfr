@@ -174,9 +174,10 @@ defmodule PrismWeb.VaultLiveTest do
       })
 
     conn = log_in_user(conn, user, athanor_id: own.id)
-    {_view, html} = mount_athanor(conn, "/vault", own)
+    {view, html} = mount_athanor(conn, "/vault", own)
     assert html =~ "bridge-token"
-    assert html =~ "The connection bridge"
+    assert texts(view, ~s([data-test="entry-use"])) == ["The connection bridge"]
+    refute has_element?(view, ~s([data-test="entry-unused"]))
 
     # the list verb carries the names — never the header values
     assert {:ok, %{connections: [server]}} =
@@ -3902,7 +3903,8 @@ defmodule PrismWeb.VaultLiveTest do
       driven_program!(terry, "harness", "bridge-token")
       {view, _} = vault!(terry)
 
-      assert render(view) =~ "The program harness"
+      assert texts(view, ~s([data-test="entry-use"])) == ["The program harness"]
+      refute has_element?(view, ~s([data-test="entry-unused"]))
 
       view
       |> element(~s([data-test="entry-rename"][phx-value-id="#{token.id}"]))
@@ -4064,6 +4066,7 @@ defmodule PrismWeb.VaultLiveTest do
              }
 
       assert texts(view, ~s([data-test="entry-readers-unread"])) == [unknown]
+      refute has_element?(view, ~s([data-test="entry-unused"]))
       refute render(view) =~ "used by the connection bridge"
       Cyfr.Test.Sandbox.end_views()
     end

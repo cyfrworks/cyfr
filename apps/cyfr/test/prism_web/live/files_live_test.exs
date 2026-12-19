@@ -143,9 +143,9 @@ defmodule PrismWeb.FilesLiveTest do
   end
 
   # The notes have no page of their own: they are a section of the Aqua page.
-  test "notes/ says where its notes are read and changed", %{conn: conn} do
+  test "notes/ says where its notes are read and forgotten", %{conn: conn} do
     {_view, html} = mount_athanor(conn, "/files?p=notes")
-    assert html =~ "Read and change them under Notes on the Aqua page."
+    assert html =~ "Read or forget them under Notes on the Aqua page."
   end
 
   # What a person reads on the page, without its paths, scripts or attributes.

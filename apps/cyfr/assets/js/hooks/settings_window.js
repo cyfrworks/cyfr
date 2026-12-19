@@ -14,11 +14,21 @@
 // or copies is the page they see, and Back leaves Settings, never lands
 // on an address that moves them forward again. Where the window shows the
 // list alone, a phone, it stays.
+//
+// Each move between pages draws the window anew, so the list's place is
+// kept here: a page opens with the list where it stood and the open page's
+// row in sight, and one opened by a press of its row has the focus there,
+// so the next press and the next Tab both go on from that row.
 
 import {hold, settingsOpen} from "./cover.js"
 
+// The list's scroll, and whether the page now opening was pressed in it.
+const list = {top: 0, pressed: false}
+
 const SettingsWindow = {
   mounted() {
+    this.place()
+    this.follow()
     this._release = hold(this.el, {
       open: settingsOpen,
       first: "a[href], button",
@@ -27,7 +37,10 @@ const SettingsWindow = {
       close: () => document.getElementById("settings-close")?.click()
     })
     if (typeof ResizeObserver === "function") {
-      this._sized = new ResizeObserver(() => this.first())
+      this._sized = new ResizeObserver(() => {
+        this.place()
+        this.first()
+      })
       this._sized.observe(this.el)
     }
     this.first()
@@ -40,6 +53,24 @@ const SettingsWindow = {
   destroyed() {
     this._release()
     this._sized?.disconnect()
+  },
+
+  // The list where it stood, then only as far as the open page's row needs.
+  // A list not drawn, the phone's beside a page, is placed once it is.
+  place() {
+    const pages = this.el.querySelector("#settings-list-pages")
+    if (!pages) return
+    pages.scrollTop = list.top
+    pages.querySelector('[aria-current="page"]')?.scrollIntoView({block: "nearest"})
+  },
+
+  follow() {
+    const pages = this.el.querySelector("#settings-list-pages")
+    if (!pages) return
+    pages.addEventListener("scroll", () => { list.top = pages.scrollTop })
+    pages.addEventListener("click", ({target}) => { list.pressed = target.closest("a[href]") !== null })
+    if (list.pressed) pages.querySelector('[aria-current="page"]')?.focus({preventScroll: true})
+    list.pressed = false
   },
 
   first() {

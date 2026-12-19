@@ -1669,6 +1669,83 @@ defmodule PrismWeb.EntryLiveTest do
       assert home_id == home.id
     end
 
+    test "every host line the manifest admits is listed, with no answer kept and beside one that is",
+         %{conn: conn, person: person, ctx: ctx} do
+      publish!(ctx, "reacher", %{
+        "name" => "reacher",
+        "version" => "1.0.0",
+        "publisher" => "local",
+        "caps" => %{
+          "egress" => %{"domains" => ["example.net", "api.example.com", "*.example.org"]},
+          "storage" => %{"paths" => ["data/"], "actions" => ["read"]}
+        },
+        "needs" => %{
+          "api_key" => %{
+            "type" => "api_key:example.com",
+            "reason" => "to ask",
+            "fields" => ["KEY"],
+            "hosts" => ["api.example.com"],
+            "attach" => %{"in" => "header", "name" => "x-api-key", "template" => "{value}"}
+          },
+          "own" => %{
+            "type" => "api_key:example.net",
+            "reason" => "to sign",
+            "fields" => ["OWN"],
+            "hosts" => ["example.net"]
+          }
+        }
+      })
+
+      put_line!(person, "http api.example.com", %{name: "reacher"})
+      {view, _html} = mount_athanor(conn, "/compendium/r:local.reacher:1.0.0")
+
+      lines =
+        view
+        |> render()
+        |> LazyHTML.from_fragment()
+        |> LazyHTML.query(~s([data-test="permission-line"]))
+        |> LazyHTML.attribute("data-line")
+
+      assert Enum.sort(lines) == [
+               "credential api_key api.example.com",
+               "http *.example.org",
+               "http api.example.com",
+               "http example.net",
+               "secret own",
+               "storage read data/"
+             ]
+
+      row = &~s([data-test="permission-line"][data-line="#{&1}"])
+
+      assert has_element?(
+               view,
+               row.("http example.net") <> " p",
+               "reacher wants to reach example.net"
+             )
+
+      assert has_element?(
+               view,
+               row.("http example.net") <> ~s( [data-test="permission-none"]),
+               "No answer is kept. It asks you each time."
+             )
+
+      assert has_element?(view, row.("http api.example.com"), "Allowed when you start it")
+
+      refute has_element?(
+               view,
+               row.("http api.example.com") <> ~s( [data-test="permission-none"])
+             )
+
+      # CYFR asks before these; no developer's claim stands over them.
+      assert has_element?(
+               view,
+               ~s([data-test="permissions-reaches"]),
+               "CYFR asks you before reacher does any of these."
+             )
+
+      refute has_element?(view, ~s([data-test="permissions-asks"]))
+    end
+
     test "a reagent that declares no action and keeps no answer lists no permissions", %{
       conn: conn,
       ctx: ctx

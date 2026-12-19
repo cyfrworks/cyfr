@@ -27,9 +27,12 @@ defmodule PrismWeb.EntryLive do
   developer's claim, each with its answers. A host line (`http`,
   `credential`, `storage`, `secret`) is listed by what it reaches, and a
   credential or secret answer by the entry or share it allows; an answer
-  is told apart by its line and its entry or share. Only a reagent asks,
-  so a tincture's page has none; the panel is absent too when the reagent
-  declares no action and keeps no answer. A person sets an `ask` line's
+  is told apart by its line and its entry or share. Every host line the
+  manifest admits is listed (`reaches/1`), answered or not, since CYFR
+  asks before each, and beside them a line kept that it no longer names.
+  Only a reagent asks, so a tincture's page has none; the panel is absent
+  too when the reagent declares no action and no reach and keeps no
+  answer. A person sets an `ask` line's
   answer before any question has asked (`question.set`), for anyone who
   starts it or for a caller its questions have had, changes it by setting
   it again, and removes any answer (`question.forget`). An allow given
@@ -51,7 +54,7 @@ defmodule PrismWeb.EntryLive do
   @behaviour PrismWeb.SystemLayer.Hook
   on_mount PrismWeb.SystemLayer.Hook
 
-  alias Prima.Manifest.Asks
+  alias Prima.Manifest.{Asks, Caps, Needs}
   alias Prima.Question.Line
   alias PrismWeb.SystemLayer
   alias PrismWeb.SystemLayer.Question
@@ -170,14 +173,16 @@ defmodule PrismWeb.EntryLive do
            {:answers,
             call_tool(socket, "question.answers", %{"publisher" => publisher, "name" => name})} do
       declared = Asks.from_manifest(manifest)
+      reaches = reaches(manifest)
 
       permissions =
-        if declared == [] and answers == [],
+        if declared == [] and reaches == [] and answers == [],
           do: nil,
           else: %{
             publisher: publisher,
             name: name,
             declared: declared,
+            reaches: reaches,
             answers: answers,
             callers: Enum.reject(callers, &(&1 == Prima.Question.Caller.encode(:unknown))),
             names: names,
@@ -200,6 +205,41 @@ defmodule PrismWeb.EntryLive do
 
   defp load_permissions(socket),
     do: socket |> assign(:permissions, nil) |> assign(:permissions_refusal, nil)
+
+  # The host lines a reagent's calls can raise by its manifest, in the order
+  # the page lists them: each host its egress names, each host a credential
+  # is attached at (`Opus.Host.AttachedFetch`), each it reads itself, as a
+  # sign-in's token or a secret (`Opus.Host`), and each storage act on each
+  # path. A host is in lower case, as a call's line names it.
+  defp reaches(manifest) do
+    caps = Caps.from_manifest(manifest, &Arca.Storage.valid_guest_path?/1) || Caps.empty()
+
+    needs =
+      for need <- Needs.from_manifest(manifest) || [],
+          need.kind in Needs.binding_kinds(),
+          do: need
+
+    lines =
+      for(host <- caps.egress.domains, do: {:http, String.downcase(host)}) ++
+        for(
+          %{attach: %{}} = need <- needs,
+          host <- need.hosts,
+          do: {:credential, {need.name, String.downcase(host)}}
+        ) ++
+        for(need <- needs, is_nil(need.attach) or need.disclose, do: handed(need)) ++
+        for(
+          path <- caps.storage.paths,
+          act <- caps.storage.actions,
+          do: {:storage, {String.downcase(act), path}}
+        )
+
+    for line <- lines, Line.line?(line), uniq: true, do: Line.encode(line)
+  end
+
+  # What a need the reagent reads itself asks: a sign-in's token by its
+  # provider, any other by its secret.
+  defp handed(%{kind: "oauth"} = need), do: {:credential, {need.name, need.qualifier}}
+  defp handed(need), do: {:secret, need.name}
 
   # The names of the own entries and shares the answers allow, by id, read
   # only when an answer names one: an own entry by its name, a share by
@@ -615,15 +655,20 @@ defmodule PrismWeb.EntryLive do
   attr :error, :string, default: nil
 
   # Each declared action with the person's answers for its `ask` line and
-  # a way to set one; then each host line with its answers, by what it
-  # reaches; then the answers for actions it no longer declares.
+  # a way to set one; then each host line its manifest admits or an answer
+  # names, by what it reaches, with its answers; then the answers for
+  # actions it no longer declares.
   defp permissions(assigns) do
     declared = MapSet.new(assigns.permissions.declared, &ask_line/1)
     by_kind = Enum.group_by(assigns.permissions.answers, &line_kind(&1.line, declared))
 
+    kept = Enum.group_by(Map.get(by_kind, :reach, []), & &1.line)
+    lines = assigns.permissions.reaches
+    unnamed = Enum.sort(Map.keys(kept) -- lines)
+
     assigns =
       assign(assigns,
-        reaches: Enum.group_by(Map.get(by_kind, :reach, []), & &1.line),
+        reaches: for(line <- lines ++ unnamed, do: {line, Map.get(kept, line, [])}),
         retired: Map.get(by_kind, :retired, [])
       )
 
@@ -632,8 +677,7 @@ defmodule PrismWeb.EntryLive do
       <div>
         <h3 class="text-note font-medium text-text-secondary">Permissions</h3>
         <p class="mt-1 text-note text-text-secondary">
-          The developer says {@permissions.name} asks you before each of these. An answer
-          that lasts is kept here, where you can change or remove it.
+          An answer that lasts is kept here, where you can change or remove it.
         </p>
       </div>
 
@@ -641,6 +685,13 @@ defmodule PrismWeb.EntryLive do
         <.said_line id="permission-error" line={@error} />
       </p>
 
+      <p
+        :if={@permissions.declared != []}
+        class="text-note text-text-secondary"
+        data-test="permissions-asks"
+      >
+        The developer says {@permissions.name} asks you before each of these.
+      </p>
       <div
         :for={action <- @permissions.declared}
         class="space-y-2 rounded-md border border-border-default p-3"
@@ -688,6 +739,9 @@ defmodule PrismWeb.EntryLive do
         </form>
       </div>
 
+      <p :if={@reaches != []} class="text-note text-text-secondary" data-test="permissions-reaches">
+        CYFR asks you before {@permissions.name} does any of these.
+      </p>
       <div
         :for={{line, answers} <- @reaches}
         class="space-y-2 rounded-md border border-border-default p-3"
@@ -818,8 +872,10 @@ defmodule PrismWeb.EntryLive do
 
   # What a host line reaches, as a clause after "wants to".
   defp reach_words(line) do
-    {:ok, line} = Line.decode(line)
-    Line.wants(line)
+    case Line.decode(line) do
+      {:ok, {:http, "*"}} -> "reach any host"
+      {:ok, line} -> Line.wants(line)
+    end
   end
 
   # An answer listed apart names its action, or its line when it is none.

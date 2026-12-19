@@ -6,7 +6,7 @@ defmodule PrismWeb.MemoryWordsTest do
 
   alias PrismWeb.MemoryWords
 
-  test "the person's rows are a label and a size each, their computer last as Your computer" do
+  test "the person's rows are a label and a size each, their computer here last, by what runs in it" do
     mib = 1024 * 1024
 
     running = [
@@ -18,12 +18,22 @@ defmodule PrismWeb.MemoryWordsTest do
     assert MemoryWords.holders(running) == [
              %{name: "openai-codex", kind: nil, label: "openai-codex", size: "239.0 MB"},
              %{name: nil, kind: :terminal, label: "A terminal", size: "20.0 MB"},
-             %{name: nil, kind: :computer, label: "Your computer", size: "368.0 MB"}
+             %{
+               name: nil,
+               kind: :computer,
+               label: "The computer your programs run in",
+               size: "368.0 MB"
+             }
            ]
 
     # With no program running it is the same row, and nothing more.
     assert MemoryWords.holders([%{kind: :computer, name: nil, bytes: 370 * mib}]) == [
-             %{name: nil, kind: :computer, label: "Your computer", size: "370.0 MB"}
+             %{
+               name: nil,
+               kind: :computer,
+               label: "The computer your programs run in",
+               size: "370.0 MB"
+             }
            ]
 
     assert MemoryWords.in_use(%{used: 3686 * mib, work: 4832 * mib}) == "3.6 GB / 4.7 GB"

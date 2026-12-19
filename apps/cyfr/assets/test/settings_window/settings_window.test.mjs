@@ -20,7 +20,11 @@ function page({over = false} = {}) {
   const el = {
     id: "settings-overlay",
     querySelector: (selector) =>
-      selector === "#settings-close" ? {click: () => (heard.closed += 1)} : {focus: () => (heard.focused += 1)}
+      selector === "#settings-list-pages"
+        ? null
+        : selector === "#settings-close"
+          ? {click: () => (heard.closed += 1)}
+          : {focus: () => (heard.focused += 1)}
   }
   doc.getElementById = (id) =>
     id === "settings-overlay" ? el : id === "settings-close" ? {click: () => (heard.closed += 1)} : null
@@ -111,7 +115,7 @@ function tabs({waits = 2, unseen = [], folds = false} = {}) {
   for (const name of ["crumb", "close", "legal", "line", "folded", "sentinel", "waiting", "offers"]) at[name] = control(name)
   at.sentinel.getAttribute = (attr) => (attr === "aria-hidden" ? "true" : null)
   const outside = [at.waiting, at.offers].slice(0, waits)
-  const el = {id: "settings-overlay", querySelector: () => at.crumb, querySelectorAll: (selector) => [
+  const el = {id: "settings-overlay", querySelector: (selector) => (selector === "#settings-list-pages" ? null : at.crumb), querySelectorAll: (selector) => [
     at.sentinel, at.crumb, at.close, at.legal, ...(folds && selector.split(", ").includes("summary") ? [at.line] : []), at.folded
   ]}
   doc.getElementById = (id) => (id === "settings-overlay" ? el : null)
@@ -198,6 +202,7 @@ function listed({at = "list", wide = true} = {}) {
     querySelector: (selector) => {
       if (selector === "#settings-list") return {dataset: {first: "settings-icon-aqua"}}
       if (selector === ".settings-page") return {wide}
+      if (selector === "#settings-list-pages") return null
       if (selector === '[data-at="list"]') return at === "list" ? {} : null
       return {click() {}, focus() {}}
     }
@@ -243,7 +248,7 @@ test("a hold whose window has left the page takes no Escape, and the close press
   const doc = new EventTarget()
   const pressed = []
   const closeOf = (name) => ({click: () => pressed.push(name)})
-  const window_ = (name, connected) => ({id: "settings-overlay", isConnected: connected, querySelector: () => closeOf(name), querySelectorAll: () => []})
+  const window_ = (name, connected) => ({id: "settings-overlay", isConnected: connected, querySelector: (selector) => (selector === "#settings-list-pages" ? null : closeOf(name)), querySelectorAll: () => []})
   const old = window_("old", true)
   const fresh = window_("new", true)
   let live = old
@@ -272,4 +277,68 @@ test("a hold whose window has left the page takes no Escape, and the close press
   assert.deepEqual(pressed, ["new"], "one press, of the close that is on the page")
   escape()
   assert.deepEqual(pressed, ["new", "new"], "and the hold that left has let go for good")
+})
+
+// Settings drawn anew for a page, as each move between pages draws it: the
+// list's scroll starts at its top, and the open page's row is at `row`.
+function drawn(row) {
+  const pages = Object.assign(new EventTarget(), {
+    scrollTop: 0,
+    querySelector: (selector) => (selector === '[aria-current="page"]' ? here : null)
+  })
+  const here = {
+    focused: 0,
+    focus: () => (here.focused += 1),
+    // In a list 200 high, as far as `nearest` goes.
+    scrollIntoView: ({block}) => {
+      assert.equal(block, "nearest")
+      pages.scrollTop = Math.min(Math.max(pages.scrollTop, row + 36 - 200), row)
+    }
+  }
+  globalThis.window = new EventTarget()
+  globalThis.document = Object.assign(new EventTarget(), {getElementById: () => null})
+  const el = {id: "settings-overlay", querySelector: (selector) => (selector === "#settings-list-pages" ? pages : null)}
+  const hook = Object.assign(Object.create(SettingsWindow), {el})
+  hook.mounted()
+  const scroll = (top) => {
+    pages.scrollTop = top
+    pages.dispatchEvent(new Event("scroll"))
+  }
+  const press = () => {
+    const event = new Event("click")
+    Object.defineProperty(event, "target", {value: {closest: (selector) => (selector === "a[href]" ? {} : null)}})
+    pages.dispatchEvent(event)
+  }
+  return {hook, pages, here, scroll, press}
+}
+
+test("the list keeps its place from page to page, and the open page's row is in sight", () => {
+  const first = drawn(0)
+  first.scroll(300)
+  first.hook.destroyed()
+
+  const next = drawn(400)
+  assert.equal(next.pages.scrollTop, 300, "the row is in sight there, so the list stays")
+  next.scroll(300)
+  next.hook.destroyed()
+
+  // A page come to by another way, its row out of sight there.
+  const far = drawn(720)
+  assert.equal(far.pages.scrollTop, 556)
+  far.hook.destroyed()
+})
+
+test("a page opened by its row in the list has the focus on that row, and one opened elsewhere moves none", () => {
+  const first = drawn(100)
+  assert.equal(first.here.focused, 0)
+  first.press()
+  first.hook.destroyed()
+
+  const next = drawn(136)
+  assert.equal(next.here.focused, 1)
+  next.hook.destroyed()
+
+  const elsewhere = drawn(172)
+  assert.equal(elsewhere.here.focused, 0)
+  elsewhere.hook.destroyed()
 })

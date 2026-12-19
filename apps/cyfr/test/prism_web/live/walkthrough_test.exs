@@ -199,6 +199,15 @@ defmodule PrismWeb.WalkthroughTest do
     assert Enum.empty?(LazyHTML.query(drawn.("/aqua"), List.last(set_up.turns).when))
   end
 
+  # The page edits what it holds of the person; a note it opens or forgets.
+  test "Aqua's own says what the page can do with what Aqua remembers" do
+    [remembers] = for %{target: "#aqua-remembers"} = step <- Walkthrough.steps("aqua"), do: step
+
+    assert remembers.words ==
+             "What you tell it about yourself, which you can edit, and the notes it keeps, " <>
+               "which you can read or forget."
+  end
+
   test "its words are a person's" do
     for walk <- ["first", "aqua"],
         step <- Walkthrough.steps(walk),

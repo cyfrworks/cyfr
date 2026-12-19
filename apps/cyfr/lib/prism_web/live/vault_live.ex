@@ -80,15 +80,16 @@ defmodule PrismWeb.VaultLive do
   list they saw. A list that cannot be read is no empty list: the form
   says it cannot tell who reads the entry, and nothing is renamed until a
   read succeeds. Each
-  row names what uses it, `Used by <reagent>` for each standing allow
-  that names it (`vault.list`'s `used_by`), with the caller it was given
-  for when it is not every caller, named as a question's card names it
+  row names under `Used by` everything that uses it, a line each: the
+  reagent of each standing allow that names it (`vault.list`'s `used_by`),
+  with the caller it was given for when it is not every caller, named as a
+  question's card names it
   (`PrismWeb.SystemLayer.Question.caller_words/2`), another person's key
-  by the end of its id, or `Nothing uses it
-  yet.`; when those answers cannot be read the page says so once above
-  the rows and says neither. The programs and connections that read an entry by its name
-  (a `vault:` header or environment value) are named on its row too, each
-  as the Programs page names its kind.
+  by the end of its id; then each program and connection that reads it by
+  its name (a `vault:` header or environment value), as the Programs page
+  names its kind. It says `Nothing uses it yet.` only when both were read
+  and neither names one; answers that cannot be read are said once above
+  the rows, and programs and connections on the row.
 
   Share, on an entry the store would share (`Arca.Shares.eligible/1`'s
   rule: active, attach-only, of a kind in
@@ -2154,24 +2155,18 @@ defmodule PrismWeb.VaultLive do
               <div class="min-w-0 space-y-1">
                 <div class="text-label text-text-muted">Used by</div>
                 <div
-                  :for={use <- entry.used_by || []}
+                  :for={use <- uses(entry, @used_by, @caller_names)}
                   class="text-read text-text-secondary"
                   data-test="entry-use"
                 >
-                  {use_words(use, @caller_names)}
+                  {use}
                 </div>
                 <div
-                  :if={entry.used_by == []}
+                  :if={entry.used_by == [] and readers_named(@used_by, entry.name) == []}
                   class="text-read text-text-muted"
                   data-test="entry-unused"
                 >
                   Nothing uses it yet.
-                </div>
-                <div
-                  :if={readers_named(@used_by, entry.name) not in [[], :unread]}
-                  class="text-note text-status-warning"
-                >
-                  {capitalize(readers_words(readers_named(@used_by, entry.name)))}
                 </div>
                 <div
                   :if={readers_named(@used_by, entry.name) == :unread}
@@ -3063,6 +3058,19 @@ defmodule PrismWeb.VaultLive do
       </.typed>
     </fieldset>
     """
+  end
+
+  # Everything that uses the entry, a line each: the standing allows that
+  # name it, then the programs and connections that read it by its name.
+  # What could not be read is said apart, never as no use.
+  defp uses(entry, used_by, caller_names) do
+    readers =
+      case readers_named(used_by, entry.name) do
+        :unread -> []
+        readers -> Enum.map(readers, &capitalize(reader_words(&1)))
+      end
+
+    Enum.map(entry.used_by || [], &use_words(&1, caller_names)) ++ readers
   end
 
   # A standing allow that names an entry: the reagent it was given to, by

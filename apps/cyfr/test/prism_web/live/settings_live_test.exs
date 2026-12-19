@@ -3359,7 +3359,7 @@ defmodule PrismWeb.SettingsLiveTest do
       assert has_element?(view, state <> ~s([data-done="true"]))
 
       assert texts(view, ~s([data-test="setup-reach-now"] dt)) ==
-               ["On this computer", "From other computers"]
+               ["On the computer that runs CYFR", "From other computers"]
 
       assert texts(view, ~s([data-test="setup-reach-now"] dd)) ==
                [Sanctum.private_address(instance), "https://cyfr.tail1234.ts.net"]
@@ -3384,7 +3384,7 @@ defmodule PrismWeb.SettingsLiveTest do
       Cyfr.Test.SanctumValues.browser!(nil)
       {view, _html} = mount_athanor(admin.conn, "/settings/setup", admin.own)
 
-      assert texts(view, state) == ["Only this computer"]
+      assert texts(view, state) == ["Only the computer that runs CYFR"]
       assert has_element?(view, state <> ~s([data-done="false"]))
 
       assert texts(view, ~s([data-test="setup-reach-now"] dd)) ==
@@ -3401,7 +3401,7 @@ defmodule PrismWeb.SettingsLiveTest do
       :ok = Sanctum.Link.channel_open(instance, "cyfr://link/1/4000/setup")
       {view, _html} = mount_athanor(admin.conn, "/settings/setup", admin.own)
       assert has_element?(view, state <> ~s([data-done="true"]))
-      # Reached by the app's link alone, it is not "Only this computer".
+      # Reached by the app's link alone, it is not that computer alone.
       assert texts(view, state) == ["With the CYFR app"]
 
       assert texts(view, ~s([data-test="setup-reach-how"])) == [

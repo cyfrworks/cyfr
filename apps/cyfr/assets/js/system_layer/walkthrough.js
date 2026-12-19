@@ -17,9 +17,10 @@
  * where the ring and the card stand, so both follow a page that scrolls,
  * resizes or is drawn again. The card stands beside the target and never
  * over it; only a target that leaves no room beside it, the canvas or a
- * long list on a narrow screen, has the card in the corner at its foot
- * (`cardPlace`). Over Settings the page then gets that much more to scroll
- * (`--walkthrough-room`).
+ * long list, has the card in the corner at its foot (`cardPlace`). A page
+ * of Settings then ends above the card (`--walkthrough-foot`), so each row
+ * of the list can be read and pressed; beside its target the card gives the
+ * page as much more to scroll (`--walkthrough-room`).
  *
  * A step a press came to is gone to, by the presses the pages have: a
  * page of Settings is opened; Settings is closed for anything else, and
@@ -43,6 +44,7 @@ import {settingsOpen, visible} from "../hooks/cover.js"
 const SETTINGS = "#settings-overlay"
 const STRIP = "#aqua-strip"
 const PANEL = "#aqua-panel-root"
+const LIST = "#settings-list"
 
 // The ring's distance from what it is round, the card's from the ring, and
 // each one's from the screen's edge.
@@ -71,7 +73,7 @@ const cut = (a, b) => box(Math.max(a.left, b.left), Math.max(a.top, b.top), Math
  * `side` the side of the ring it is at and `tip` where along that edge its
  * tip points, both absent for a card in the corner. `keep` is the box the
  * card stays off, the ring and what is beside it; `clear` one it keeps off
- * at the ring's left (the strip). In the hand it is above or
+ * at the ring's left (the strip, or Settings' list). In the hand it is above or
  * below only. With no ring, or no room on any side, the corner.
  */
 export function cardPlace({ring, keep = ring, width, height, view, clear = null, hand = false}) {
@@ -239,24 +241,31 @@ const Walkthrough = {
     const {width, height} = card.getBoundingClientRect()
     const target = this.target(turn)
     const now = performance.now()
+    // Where the ring is drawn, and where it would be were the page not ended
+    // above the card: the card is placed by that one, so its place never
+    // turns on the room it took.
     let ring = null
+    let whole = null
     let keep
 
     if (target) {
       const within = scroller(target)
-      const seen = within ? cut(view, within.getBoundingClientRect()) : view
-      const foot = over ? height + EDGE : 0
+      const frame = within?.getBoundingClientRect()
+      const seen = within ? cut(view, frame) : view
+      const uncut = within ? cut(view, box(frame.left, frame.top, frame.right, frame.bottom + (this.foot || 0))) : view
       if (this.seen !== turn.target) {
         this.seen = turn.target
         this.revealing = now + REVEAL_MS
       }
-      if (now < this.revealing) this.reveal(target, within, seen, hand ? foot : 0)
+      if (now < this.revealing) this.reveal(target, within, seen)
       const at = target.getBoundingClientRect()
       const shown = cut(at, seen)
       if (shown.height >= Math.min(SEEN, at.height) && shown.width > 0) {
-        const held = cut(box(at.left - RING, at.top - RING, at.right + RING, at.bottom + RING), seen)
-        ring = cut(held, box(view.left + 3, view.top + 3, view.right - 3, view.bottom - 3))
-        keep = JSON.parse(this.el.dataset.keep).map(find).filter(shows).reduce((all, el) => both(all, el.getBoundingClientRect()), ring)
+        const round = box(at.left - RING, at.top - RING, at.right + RING, at.bottom + RING)
+        const inner = box(view.left + 3, view.top + 3, view.right - 3, view.bottom - 3)
+        ring = cut(cut(round, seen), inner)
+        whole = cut(cut(round, uncut), inner)
+        keep = JSON.parse(this.el.dataset.keep).map(find).filter(shows).reduce((all, el) => both(all, el.getBoundingClientRect()), whole)
       }
     }
 
@@ -267,12 +276,12 @@ const Walkthrough = {
     this.draw(this.el.querySelector("#walkthrough-ring"), ring && {
       left: ring.left, top: ring.top, width: ring.width, height: ring.height
     })
-    const strip = !over && !hand && find(STRIP)
+    const side = hand ? null : find(over ? LIST : STRIP)
     const floor = shows(dock) ? Math.min(view.bottom, dock.getBoundingClientRect().top + 8) : view.bottom
     const place = cardPlace({
-      ring, keep, width, height, hand,
+      ring: whole, keep, width, height, hand,
       view: box(view.left, view.top, view.right, floor),
-      clear: strip ? strip.getBoundingClientRect() : null
+      clear: shows(side) ? side.getBoundingClientRect() : null
     })
     const shown = ring !== null || !offer
     this.draw(card, shown ? {left: place.left, top: place.top} : null)
@@ -281,17 +290,17 @@ const Walkthrough = {
     const tall = place.side === "right" || place.side === "left"
     this.write(tip, "top", tall && place.side ? `${Math.round(place.tip)}px` : "")
     this.write(tip, "left", !tall && place.side ? `${Math.round(place.tip)}px` : "")
-    this.room(over && shown ? Math.ceil(height + EDGE) : 0)
+    this.room(over && shown ? Math.ceil(height + EDGE) : 0, !place.side)
     if (now > this.until) this.going = null
     if (shown && !this.going && (ring || now > this.until || this.focusing === "card")) this.focus(card)
   },
 
   // Brought in sight as it comes to be pointed at: the strip's and the
   // canvas's always are.
-  reveal(el, within, seen, foot) {
+  reveal(el, within, seen) {
     if (!within) return
     const at = el.getBoundingClientRect()
-    if (at.top >= seen.top + RING && at.bottom <= seen.bottom - foot - RING) return
+    if (at.top >= seen.top + RING && at.bottom <= seen.bottom - RING) return
     within.scrollTop += at.top - seen.top - 24
   },
 
@@ -318,10 +327,16 @@ const Walkthrough = {
     if (on !== (this.el.dataset[name] !== undefined)) on ? (this.el.dataset[name] = "true") : delete this.el.dataset[name]
   },
 
-  room(px) {
+  // What the page of Settings gives the card: `foot`, off its end, or more to
+  // scroll. Either way it scrolls as far, so a change of one to the other
+  // moves nothing on it.
+  room(px, foot = false) {
+    this.foot = foot ? px : 0
     const style = document.documentElement.style
-    const value = px ? `${px}px` : ""
-    if (style.getPropertyValue("--walkthrough-room") !== value) style.setProperty("--walkthrough-room", value)
+    for (const [name, given] of [["--walkthrough-foot", foot], ["--walkthrough-room", !foot]]) {
+      const value = given && px ? `${px}px` : ""
+      if (style.getPropertyValue(name) !== value) style.setProperty(name, value)
+    }
   }
 }
 
