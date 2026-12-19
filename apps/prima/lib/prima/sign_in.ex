@@ -15,11 +15,13 @@ defmodule Prima.SignIn do
 
     * `sign_in` — nothing more.
     * `confirm` — `subject`, the pending confirmation's digest
-      (`Prima.Confirmation.digest/1`); and, both or neither, `record`, that
+      (`Prima.Confirmation.digest/1`); and, optional, `record`, that
       confirmation's whole record (`Prima.Confirmation`), whose digest
       must be `subject`, and
       `title`, the words its operation declares for it ("Add the
-      program"). Once the page found the record is the one it signs, it
+      program"). A record with no title is refused; a title with no record
+      names nothing, and its page says what it says of a request with
+      neither, as a CYFR older than the record sends it. Once the page found the record is the one it signs, it
       names the change by the title and draws the facts of the record's
       preview, and shows nothing to press before
       (`tests/fixtures/confirm_words.json`). Every record there is fits
