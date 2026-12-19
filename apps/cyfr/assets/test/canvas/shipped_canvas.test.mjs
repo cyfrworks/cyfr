@@ -1570,7 +1570,7 @@ describe("the thread's cards", () => {
     // the others kept apart, its words after them.
     assert.deepEqual(of("picked").choices, [{label: "12:00", picked: true}, {label: "13:00", picked: false}])
     assert.match(component("CardItem"), /className=\{picked \? "chip picked" : "chip unpicked"\}>\s*\{picked && "✓ "\}/)
-    assert.doesNotMatch(model(), /open: "Open"/)
+    assert.doesNotMatch(model(), /const STANDS[^}]*open:/)
   })
 
   test("a press on a choice of a card that asks one answers with it at once, with the form's words; one that asks many picks, and Send answers", async () => {

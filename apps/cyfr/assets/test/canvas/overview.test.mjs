@@ -230,6 +230,8 @@ describe("the heading", () => {
   test("says how a thread stands in the panel's words, and nothing of a thread with no card: a new one is not Finished", () => {
     assert.equal(overview(pictured(), NOW).status, "Needs you")
     assert.equal(overview(pictured([own({status: "done"})]), NOW).status, "")
+    // A job Aqua has not closed, whether or not a turn runs in it.
+    assert.equal(overview(pictured([own({status: "open", closed_more: 1})]), NOW).status, "Open")
     assert.equal(overview(pictured([own({status: "done", closed_more: 1})]), NOW).status, "Finished")
     assert.equal(overview(pictured([own({status: "done"}), card("fin", 301, {mark: "done", stands: "done", closed_at: "2026-12-05T09:40:00Z"})]), NOW).status, "Finished")
   })

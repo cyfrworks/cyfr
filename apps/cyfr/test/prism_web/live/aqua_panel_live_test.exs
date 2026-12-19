@@ -173,9 +173,11 @@ defmodule PrismWeb.AquaPanelLiveTest do
   # The tab chosen, whose threads the strip lists.
   defp tab(panel) do
     chosen =
-      for {id, tab} <- [{"aqua-panel-button", "aqua"}, {"aqua-strip-chats", "chats"}],
-          has_element?(panel, ~s(##{id}[aria-selected="true"])),
-          do: tab
+      panel
+      |> render()
+      |> LazyHTML.from_fragment()
+      |> LazyHTML.query(~s(#aqua-strip-doors [aria-selected="true"]))
+      |> LazyHTML.attribute("phx-value-door")
 
     assert [tab] = chosen
     tab
