@@ -193,10 +193,11 @@ defmodule Opus.Brain do
 
   How the program last answered is known with its time (`checked`): a
   check's end, whichever way it ended, and a discovery's that reached the
-  program and gave no list. It says whether the program answered and, where it did not, why:
-  the driver's words, or none where no answer came (`reason`). A failed
-  check stands until a check answers, a failed discovery until any answer.
-  A driver that read its program signed out answered a discovery.
+  program and gave no list. It says whether the program answered and,
+  where it did not, why: the driver's words, or none where no answer came
+  (`reason`). A failed check stands until a check answers, a failed
+  discovery until any answer. A driver that read its program signed out
+  answered a discovery.
 
   This module is the one writer of all four, in `Arca.Cache` by the
   athanor, the row and its epoch, for a day, the last report winning. A

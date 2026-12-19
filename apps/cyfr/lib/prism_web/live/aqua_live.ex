@@ -115,8 +115,8 @@ defmodule PrismWeb.AquaLive do
   and no other does. A check that failed, or gave no answer, is said
   there too, with its reason and its time, and a check lost before its
   program was asked says no answer on its row. A program whose list had
-  not come is asked for it again. Which crew member Aqua runs on is said in its own row,
-  whose Change offers each other member Aqua can be put on
+  not come is asked for it again. Which crew member Aqua runs on is said
+  in its own row, whose Change offers each other member Aqua can be put on
   (`AgentsComponent`), which asks nothing. A notice is said beside the
   button that caused it.
 
