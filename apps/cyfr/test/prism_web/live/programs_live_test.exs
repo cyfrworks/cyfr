@@ -2713,6 +2713,19 @@ defmodule PrismWeb.ProgramsLiveTest do
            end)
   end
 
+  # The id of the program form's Advanced fold as it is drawn now.
+  defp advanced_fold(view) do
+    [id] =
+      view
+      |> element("form#add-program")
+      |> render()
+      |> LazyHTML.from_fragment()
+      |> LazyHTML.query(~s(details[id^="program-advanced"]))
+      |> LazyHTML.attribute("id")
+
+    id
+  end
+
   # A kept mcp program carrying every field a definition holds, among them
   # what the program form does not show and a bound of no whole MiB.
   defp full_program!(user, athanor) do
@@ -3872,20 +3885,22 @@ defmodule PrismWeb.ProgramsLiveTest do
 
     view |> form("form#add-program", Map.put(typed, "disk_mib", "2 GB")) |> render_submit()
 
+    # Refused under its own field, tied to it, with nothing under the form.
     assert has_element?(
              view,
-             "form#add-program #program-refusal[role=alert]",
+             "form#add-program input#program-disk ~ #program-disk-refusal[role=alert]",
              ~s(Storage limit is a whole number of MiB, or of bytes followed by "bytes".)
            )
 
-    assert has_element?(view, ~s(form#add-program[aria-describedby="program-refusal"]))
+    assert has_element?(view, ~s(input#program-disk[aria-describedby="program-disk-refusal"]))
+    refute has_element?(view, "#program-refusal")
+    refute has_element?(view, "form#add-program[aria-describedby]")
     assert has_element?(view, ~s(label[for="program-disk"]), "Storage limit (MiB)")
     refute render(view) =~ "Disk"
     refute render(view) =~ "(MB)"
 
     view |> form("form#add-program", %{"disk_mib" => "2048"}) |> render_change()
-    refute has_element?(view, "#program-refusal")
-    refute has_element?(view, "form#add-program[aria-describedby]")
+    refute has_element?(view, "form#add-program [role=alert]")
     assert has_element?(view, ~s(form#add-program input[name="disk_mib"][value="2048"]))
     assert {:error, :not_found} = Arca.ProgramStorage.get(ctx(athanor), "gh")
   end
@@ -3917,6 +3932,54 @@ defmodule PrismWeb.ProgramsLiveTest do
     refute has_element?(view, "form#add-program [role=alert]")
     assert has_element?(view, ~s(form#add-program input[name="timeout_ms"][value="2000"]))
     assert {:error, :not_found} = Arca.ProgramStorage.get(ctx(athanor), "gh")
+
+    # Each refusal draws a fold of its own, open: one the person closed
+    # since the last, which the browser would keep closed under the same
+    # id, opens again for the next.
+    first = advanced_fold(view)
+    view |> form("form#add-program", Map.put(typed, "timeout_ms", "soon")) |> render_submit()
+    second = advanced_fold(view)
+    view |> form("form#add-program", Map.put(typed, "timeout_ms", "later")) |> render_submit()
+    third = advanced_fold(view)
+
+    assert [first, second, third] |> Enum.uniq() |> length() == 3
+    assert has_element?(view, "form#add-program details##{third}[open] #reach-timeout-refusal")
+  end
+
+  test "a line of the settings that is no setting is refused under them",
+       %{conn: conn, athanor: athanor} do
+    controller!()
+    {view, _html} = mount_athanor(conn, "/programs", athanor)
+    add_form!(view, "own-program")
+    typed = %{"name" => "gh", "command" => "gh mcp", "talk" => "mcp"}
+
+    view |> form("form#add-program", Map.put(typed, "env", "no equals")) |> render_submit()
+
+    assert has_element?(
+             view,
+             ~s(form#add-program #program-env-refusal[role=alert]),
+             "Each env line is NAME=value"
+           )
+
+    assert has_element?(view, ~s(textarea#program-env[aria-describedby="program-env-refusal"]))
+    refute has_element?(view, "#program-refusal")
+
+    view |> form("form#add-program", %{"env" => "NODE_ENV=production"}) |> render_change()
+    refute has_element?(view, "form#add-program [role=alert]")
+  end
+
+  test "a storage limit of no whole MiB is shown in its bytes, in the row's settings",
+       %{conn: conn, athanor: athanor, user: user} do
+    controller!()
+    full_program!(user, athanor)
+    {view, _html} = mount_athanor(conn, "/programs", athanor)
+    settings!(view, "gh")
+
+    settings =
+      view |> element(~s([data-test="program-settings"])) |> render() |> LazyHTML.from_fragment()
+
+    assert settings |> LazyHTML.query("dd") |> Enum.at(0) |> LazyHTML.text() |> String.trim() ==
+             "16777217 bytes"
   end
 
   test "while a row's Edit is open the header offers no Add a program",

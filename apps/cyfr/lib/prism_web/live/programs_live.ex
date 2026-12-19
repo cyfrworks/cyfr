@@ -168,6 +168,10 @@ defmodule PrismWeb.ProgramsLive do
 
   @mib 1_048_576
 
+  # The fields the program form folds under Advanced: how its tools are
+  # reached (`McpServersLive.reach_fields/1`).
+  @advanced ~w(console tool_patterns timeout_ms)
+
   @placeholder_env "GITHUB_PERSONAL_ACCESS_TOKEN=vault:github-token"
 
   @forms ~w(add program)
@@ -204,6 +208,8 @@ defmodule PrismWeb.ProgramsLive do
       |> assign(:expanded_name, nil)
       |> assign(:detail, nil)
       |> assign(:form_error, nil)
+      # How many refusals have landed under Advanced (`refuse_form/2`).
+      |> assign(:advanced_refused, 0)
       |> assign(:prefill, %{})
       # Which of Aqua's browsers the open form adds, prefilled with its
       # definition (`:person` or `:apart`); false for none.
@@ -366,8 +372,8 @@ defmodule PrismWeb.ProgramsLive do
       {:filled, false} ->
         {:noreply, assign(socket, :form_error, "Name and command are required.")}
 
-      {:error, message} ->
-        {:noreply, assign(socket, :form_error, message)}
+      {:error, refusal} ->
+        {:noreply, refuse_form(socket, refusal)}
     end
   end
 
@@ -890,16 +896,35 @@ defmodule PrismWeb.ProgramsLive do
   # since, or another row's by now, it is said in the row, or in a notice
   # where no such row is listed.
   defp form_refused(%{assigns: %{editing: %{name: name}}} = socket, :update, name, words),
-    do: assign(socket, :form_error, McpServersLive.refusal(words))
+    do: refuse_form(socket, McpServersLive.refusal(words))
 
   # The browser's form has none of the reach fields: its refusal is its own.
   defp form_refused(%{assigns: %{editing: nil, show_add: "program"}} = socket, :create, _, words) do
     if socket.assigns.adding_browser,
       do: assign(socket, :form_error, words),
-      else: assign(socket, :form_error, McpServersLive.refusal(words))
+      else: refuse_form(socket, McpServersLive.refusal(words))
   end
 
   defp form_refused(socket, _kind, name, words), do: row_refused(socket, name, words)
+
+  # The program form's refusal: the form's own (its words), or one about
+  # a field, `{field, words}`, drawn under that field. One about a field
+  # Advanced holds is counted, so the fold it opens is a new one each time
+  # (`advanced_id/1`): a fold the person closed since the last refusal
+  # opens again for this one.
+  defp refuse_form(socket, {field, _words} = refusal) when field in @advanced do
+    socket
+    |> assign(:form_error, refusal)
+    |> update(:advanced_refused, &(&1 + 1))
+  end
+
+  defp refuse_form(socket, refusal), do: assign(socket, :form_error, refusal)
+
+  defp advanced_id(0), do: "program-advanced"
+  defp advanced_id(refused), do: "program-advanced-#{refused}"
+
+  defp advanced_refused?({field, _words}), do: field in @advanced
+  defp advanced_refused?(_none_or_the_forms_own), do: false
 
   defp update_line(socket, id, line),
     do: assign(socket, :lines, Map.put(socket.assigns.lines, id, line))
@@ -1071,7 +1096,8 @@ defmodule PrismWeb.ProgramsLive do
             {:ok, n}
 
           _ ->
-            {:error, "#{what} is a whole number of MiB, or of bytes followed by \"bytes\"."}
+            {:error,
+             {key, "#{what} is a whole number of MiB, or of bytes followed by \"bytes\"."}}
         end
     end
   end
@@ -1130,7 +1156,7 @@ defmodule PrismWeb.ProgramsLive do
           {:cont, {:ok, Map.put(env, String.trim(name), String.trim(value))}}
 
         _ ->
-          {:halt, {:error, "Each env line is NAME=value — #{inspect(line)} is not."}}
+          {:halt, {:error, {"env", "Each env line is NAME=value — #{inspect(line)} is not."}}}
       end
     end)
   end
@@ -1508,6 +1534,7 @@ defmodule PrismWeb.ProgramsLive do
                 editing={nil}
                 adding_browser={@adding_browser}
                 form_error={@form_error}
+                advanced_refused={@advanced_refused}
                 working={@working}
                 placeholder_env={@placeholder_env}
               />
@@ -1699,6 +1726,7 @@ defmodule PrismWeb.ProgramsLive do
                         editing={@editing}
                         adding_browser={@adding_browser}
                         form_error={@form_error}
+                        advanced_refused={@advanced_refused}
                         working={@working}
                         placeholder_env={@placeholder_env}
                       />
@@ -1858,7 +1886,7 @@ defmodule PrismWeb.ProgramsLive do
         <dt class="text-text-muted">Storage limit</dt>
         <dd class="text-text-secondary">
           {if @server[:home] == "kept",
-            do: bytes(config(@detail)["home_max_bytes"], "none of its own"),
+            do: limit(config(@detail)["home_max_bytes"]),
             else: "scratch folder"}
         </dd>
         <dt class="text-text-muted">Folder</dt>
@@ -2018,6 +2046,7 @@ defmodule PrismWeb.ProgramsLive do
   attr :editing, :any, required: true
   attr :adding_browser, :any, required: true
   attr :form_error, :any, required: true
+  attr :advanced_refused, :integer, required: true
   attr :working, :any, required: true
   attr :placeholder_env, :string, required: true
 
@@ -2134,15 +2163,15 @@ defmodule PrismWeb.ProgramsLive do
           </option>
         </select>
       </.form_field>
-      <.program_fields prefill={@prefill} />
+      <.program_fields prefill={@prefill} refused={@form_error} />
       <%!-- What few change, folded; drawn open where the program has any of
-           it. A fold keeps the state the person left it in, so a refusal
-           under one of its fields draws another, open, in its place. --%>
+           it. A fold keeps the state the person left it in, so each refusal
+           under one of its fields draws a new fold, open, in its place. --%>
       <.details_fold
         :if={@prefill["talk"] in [nil, "mcp"]}
-        id={if is_tuple(@form_error), do: "program-advanced-refused", else: "program-advanced"}
+        id={advanced_id(@advanced_refused)}
         summary="Advanced"
-        open={is_tuple(@form_error) or reach_set?(@prefill)}
+        open={advanced_refused?(@form_error) or reach_set?(@prefill)}
       >
         <McpServersLive.reach_fields prefill={@prefill} refused={@form_error} />
       </.details_fold>
@@ -2162,8 +2191,10 @@ defmodule PrismWeb.ProgramsLive do
   end
 
   attr :prefill, :map, required: true
+  attr :refused, :any, default: nil
 
-  # A program's settings beside its name, command and talk.
+  # A program's settings beside its name, command and talk; a refusal
+  # about one of them (`refused`, as `refuse_form/2` holds it) under it.
   defp program_fields(assigns) do
     ~H"""
     <div class="grid gap-3 @2xl:grid-cols-2">
@@ -2183,6 +2214,7 @@ defmodule PrismWeb.ProgramsLive do
         label="Storage limit (MiB)"
         for="program-disk"
         hint="Left empty, the folder has no limit of its own."
+        refusal={McpServersLive.refused(@refused, "disk_mib")}
       >
         <.input
           id="program-disk"
@@ -2213,10 +2245,15 @@ defmodule PrismWeb.ProgramsLive do
       </p>
     </div>
     <div>
-      <.form_field label="Settings it is given (NAME=value per line)" for="program-env">
+      <.form_field
+        label="Settings it is given (NAME=value per line)"
+        for="program-env"
+        refusal={McpServersLive.refused(@refused, "env")}
+      >
         <textarea
           id="program-env"
           name="env"
+          aria-describedby={McpServersLive.refused(@refused, "env") && "program-env-refusal"}
           rows="3"
           placeholder="GITHUB_PERSONAL_ACCESS_TOKEN=vault:github-token"
           class={[select_class(), "font-mono placeholder:text-text-muted"]}
@@ -2592,6 +2629,12 @@ defmodule PrismWeb.ProgramsLive do
   # The expanded row's settings, as `programs.get` answers them.
   defp config(%{config: %{} = config}), do: config
   defp config(_detail), do: %{}
+
+  # A storage limit as it is kept, exactly: whole MiB, or its bytes, as
+  # the form shows it (`mib_text/1`).
+  defp limit(n) when is_integer(n) and rem(n, @mib) == 0, do: "#{div(n, @mib)} MiB"
+  defp limit(n) when is_integer(n), do: "#{n} bytes"
+  defp limit(_none), do: "none of its own"
 
   defp bytes(nil, fallback), do: fallback
   defp bytes(n, _fallback) when is_integer(n) and n >= @mib, do: "#{div(n, @mib)} MiB"
