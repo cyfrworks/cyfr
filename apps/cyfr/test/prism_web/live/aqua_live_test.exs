@@ -1116,6 +1116,11 @@ defmodule PrismWeb.AquaLiveTest do
 
         refute has_element?(view, "#aqua-steps")
         refute has_element?(view, "#aqua-page", "It needs one program or key to think with.")
+
+        # The walkthrough's set-up step points at that reason, and names the
+        # button beside it.
+        assert walkthrough_at(view) == {"Aqua can't answer right now", "aqua-runs-on"}
+        assert has_element?(view, "#aqua-runs-on button", "Check again")
       end
 
       at_limit.(view)
@@ -5487,6 +5492,8 @@ defmodule PrismWeb.AquaLiveTest do
       # needs, and its row and its member's say why.
       assert has_element?(view, @pill, "Needs sign-in")
       refute has_element?(view, "#aqua-steps")
+      assert walkthrough_at(view) == {"Aqua can't answer right now", "aqua-runs-on"}
+      assert has_element?(view, "#aqua-runs-on button", "Sign in")
 
       for card <- ["#aqua-card-claude-code", "#aqua-card-aqua"] do
         assert has_element?(

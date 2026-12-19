@@ -83,6 +83,13 @@ defmodule PrismWeb.SystemLayer.Walkthrough do
               "Pick the model for what you just connected. You can change it later on this page."
           },
           %{
+            when: ~s(#aqua-pill[data-state="waits"]),
+            target: "#aqua-runs-on",
+            title: "Aqua can't answer right now",
+            words:
+              "It is set up, and the reason stands here. If the page says “Check failed”, press Check again. If it says “Needs sign-in”, press Sign in."
+          },
+          %{
             when: "#aqua-ask",
             target: "#aqua-runs-on",
             title: "Aqua is ready",
