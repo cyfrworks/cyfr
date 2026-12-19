@@ -61,7 +61,15 @@ defmodule PrismWeb.AquaLive do
   stands, which the person confirms in the page's system layer
   (`PrismWeb.SystemLayer`); a key's Add key or Change key leads to the
   Vault page at `?need=<the brain's reference>`, whose form reads the
-  need the brain declares, where the key is made or replaced. A key's row
+  need the brain declares, where the key is made or replaced. For a key
+  CYFR ships the definition of (`Aqua.shipped_key/2`: the openai key and
+  the openrouter key, while the athanor's copy of the brain is byte for
+  byte what ships) Add key opens one field under the row instead: the
+  entry's name, field and hosts are that definition's, asked again at the
+  press, the field says where the key goes, the entry is built as the
+  Vault's form builds it (`PrismWeb.VaultKey.create_args/1`) and confirmed
+  in the page's layer, the browser keeps the value and the page holds
+  none, and storing it grants Aqua nothing. A key's row
   says what was shown, never that the key works: a provider may list its
   models to any key (OpenRouter does), so a listing reads as the number of
   models listed. A saved key no listing in this view answered reads Not
@@ -171,6 +179,14 @@ defmodule PrismWeb.AquaLive do
       # something is connected; what step 2's form holds, as its last
       # change sent it; and why its press was refused, under its field.
       |> assign(:connect_open, false)
+      # The keys CYFR ships the definition of, by provider, as the last
+      # read of the setup found them (`Aqua.shipped_key/2`): what a row's
+      # Add key opens its one field for, and where it says the key goes.
+      # The key whose field is open, and why each key's last press was
+      # refused, under its field. A key's value is held nowhere here.
+      |> assign(:shipped_keys, %{})
+      |> assign(:key_open, nil)
+      |> assign(:key_said, %{})
       |> assign(:run_on, %{})
       |> assign(:run_on_said, nil)
       |> assign(:programs, nil)
@@ -255,6 +271,77 @@ defmodule PrismWeb.AquaLive do
     {:noreply, assign(socket, :run_on_said, nil)}
   end
 
+  # A key's Add key, for a key CYFR ships the definition of: its one field
+  # opened under its row, and closed again.
+  def handle_event("open_key", %{"provider" => provider}, socket) when is_binary(provider) do
+    open = if socket.assigns.key_open == provider, do: nil, else: provider
+
+    {:noreply, socket |> assign(:key_open, open) |> update(:key_said, &Map.delete(&1, provider))}
+  end
+
+  # The field entered again: what its last press was refused with goes.
+  def handle_event("key_touched", %{"provider" => provider}, socket) when is_binary(provider),
+    do: {:noreply, update(socket, :key_said, &Map.delete(&1, provider))}
+
+  # A key pasted in its one field. Its name, the field it is stored under
+  # and the hosts it may be sent to are CYFR's own shipped definition of
+  # that key, asked again at this press (`Aqua.shipped_key/2`) and never
+  # taken from the page or from what was sent; the arguments are the ones
+  # the Vault's form builds (`PrismWeb.VaultKey.create_args/1`), and the
+  # person confirms the entry in the page's layer as they do there. The
+  # value is read from this event alone: the browser keeps the field and
+  # sends it again once the confirmation is given, and nothing here holds
+  # it. Storing a key grants Aqua nothing. A definition that is no longer
+  # CYFR's own at the press leads to the Vault's form, where the person
+  # names where the key goes.
+  def handle_event("paste_key", %{"provider" => provider} = params, socket)
+      when is_binary(provider) do
+    CyfrWeb.ContextGuard.guard(socket, fn socket ->
+      tag = {:paste_key, provider}
+      value = if is_binary(params["key"]), do: params["key"], else: ""
+
+      case {Aqua.shipped_key(socket.assigns.context, provider), String.trim(value)} do
+        {:not_shipped, _value} ->
+          {_released, socket} = SystemLayer.release(socket, tag, :form_unreadable)
+
+          {:noreply,
+           push_navigate(socket,
+             to:
+               PrismWeb.Focus.path(
+                 socket.assigns.athanor,
+                 "/vault?" <> URI.encode_query(%{"need" => key_ref(socket, provider)})
+               )
+           )}
+
+        {{:ok, _key}, ""} ->
+          {:noreply, key_refused(socket, tag, provider, "Paste the key first.")}
+
+        {{:ok, key}, _pasted} ->
+          args = key |> Map.put(:value, value) |> PrismWeb.VaultKey.create_args()
+
+          case SystemLayer.call(socket, tag, "vault.create", args, form: key_form(provider)) do
+            {:ok, _stored, socket} ->
+              {:noreply,
+               socket
+               |> assign(:key_open, nil)
+               |> update(:key_said, &Map.delete(&1, provider))
+               |> load_section(:setup)}
+
+            {:asked, socket} ->
+              {:noreply, update(socket, :key_said, &Map.delete(&1, provider))}
+
+            {:error, reason, socket} ->
+              {:noreply,
+               update(
+                 socket,
+                 :key_said,
+                 &Map.put(&1, provider, "Not saved: #{error_message(reason)}")
+               )}
+          end
+      end
+    end)
+  end
+
   # Check again: every installed program checked once, one after another,
   # off the page's process and watched, as a key's press is (`watched/2`);
   # each check is known with its time (`Opus.Brain.check/3`), and a
@@ -296,6 +383,39 @@ defmodule PrismWeb.AquaLive do
       nil -> {:noreply, socket}
     end
   end
+
+  # A paste that reads no key dispatches nothing: the confirmation held for
+  # it is let go, and why is said under the field.
+  defp key_refused(socket, tag, provider, sentence) do
+    {outcome, socket} = SystemLayer.release(socket, tag, :form_unreadable)
+
+    sentence =
+      if outcome == :cancel_failed,
+        do: sentence <> " The approval could not be withdrawn; it ends when it expires.",
+        else: sentence
+
+    update(socket, :key_said, &Map.put(&1, provider, sentence))
+  end
+
+  defp key_form(provider), do: "aqua-key-form-" <> provider
+
+  # The reference of the brain `provider` names, as the setup read it.
+  defp key_ref(socket, provider) do
+    case socket.assigns.providers do
+      {:ok, keys} -> Enum.find_value(keys, provider, &(&1.provider == provider && &1.ref))
+      _unread -> provider
+    end
+  end
+
+  # The keys of the setup's read that CYFR ships the definition of.
+  defp shipped_keys(ctx, {:ok, keys}) do
+    for %{provider: provider, state: :needs_key} <- keys,
+        {:ok, key} <- [Aqua.shipped_key(ctx, provider)],
+        into: %{},
+        do: {provider, key}
+  end
+
+  defp shipped_keys(_ctx, _unread), do: %{}
 
   # What a row says beside its button, by the row's name.
   defp said(socket, row, kind, sentence),
@@ -482,7 +602,7 @@ defmodule PrismWeb.AquaLive do
     else
       {:noreply,
        socket
-       |> assign(:providers, Aqua.providers(socket.assigns.context))
+       |> load_section(:setup)
        |> load_section(:agents)}
     end
   end
@@ -682,8 +802,11 @@ defmodule PrismWeb.AquaLive do
   defp load_section(socket, :setup) do
     ctx = socket.assigns.context
 
+    providers = Aqua.providers(ctx)
+
     socket
-    |> assign(:providers, Aqua.providers(ctx))
+    |> assign(:providers, providers)
+    |> assign(:shipped_keys, shipped_keys(ctx, providers))
     |> assign(:programs, program_brains(ctx))
     |> ask_standing()
   end
@@ -1065,7 +1188,8 @@ defmodule PrismWeb.AquaLive do
   sign-in, with Sign in, which opens Set up on its sign-in; Ready, with
   the plan its account answer named, only once that answer said signed
   in; Checking while it is asked. Then a row for each key: no key, with
-  Add key; a saved key as its provider answered its `models` call
+  Add key, which opens the key's one field (`key_field/1`) for a key CYFR
+  ships the definition of and leads to the Vault page for any other; a saved key as its provider answered its `models` call
   (`brain_state/1`), with Change key for the person's own, each leading
   to the Vault page, or, never asked or its last press answering no list, with List
   its models, its row reading that answer's own sentence. A row its
@@ -1086,6 +1210,9 @@ defmodule PrismWeb.AquaLive do
   attr :models_unread, :boolean, required: true
   attr :models_by_provider, :map, required: true
   attr :key_asks, :map, default: %{}
+  attr :shipped_keys, :map, default: %{}
+  attr :key_open, :any, default: nil
+  attr :key_said, :map, default: %{}
 
   def programs_panel(assigns) do
     keys =
@@ -1195,9 +1322,21 @@ defmodule PrismWeb.AquaLive do
                 {key_words(key)}
               </span>
               <span class="flex items-center gap-2 self-start justify-self-end">
-                <.key_button key={key} athanor={@athanor} pressing={@pressing} />
+                <.key_button
+                  key={key}
+                  athanor={@athanor}
+                  pressing={@pressing}
+                  shipped={is_map_key(@shipped_keys, key.provider)}
+                  open={@key_open == key.provider}
+                />
               </span>
             </div>
+            <.key_field
+              :if={@key_open == key.provider and is_map_key(@shipped_keys, key.provider)}
+              key={key}
+              shipped={@shipped_keys[key.provider]}
+              refusal={@key_said[key.provider]}
+            />
             <.row_said :if={said = @said[key.provider]} said={said} />
             <p
               :if={sentence = provider_said(key)}
@@ -1267,6 +1406,8 @@ defmodule PrismWeb.AquaLive do
   attr :key, :map, required: true
   attr :pressing, :boolean, default: false
   attr :athanor, :any, required: true
+  attr :shipped, :boolean, default: false
+  attr :open, :boolean, default: false
 
   # A key row's buttons: List its models where a press may ask it, shown
   # disabled while another key's is out, and the way to the Vault page,
@@ -1286,6 +1427,18 @@ defmodule PrismWeb.AquaLive do
     </.button>
     <%= cond do %>
       <% @key.shared -> %>
+      <% @key.state == :needs_key and @shipped -> %>
+        <.button
+          variant="secondary"
+          size="sm"
+          phx-click="open_key"
+          phx-value-provider={@key.provider}
+          aria-expanded={to_string(@open)}
+          aria-controls={key_form(@key.provider)}
+          data-test="paste-key"
+        >
+          {if @open, do: "Close", else: "Add key"}
+        </.button>
       <% @key.state == :needs_key -> %>
         <.link
           navigate={vault_path(@athanor, @key)}
@@ -1304,6 +1457,52 @@ defmodule PrismWeb.AquaLive do
         </.link>
       <% true -> %>
     <% end %>
+    """
+  end
+
+  attr :key, :map, required: true
+  attr :shipped, :map, required: true
+  attr :refusal, :any, default: nil
+
+  # The one field a key CYFR ships the definition of is pasted in: under it,
+  # where the key goes, from that definition. The browser keeps what is
+  # typed (`phx-update="ignore"`), so the form can be sent again once the
+  # entry is confirmed and the page never draws the value. Entering the
+  # field again tells the page so, with no value, and its refusal goes.
+  defp key_field(assigns) do
+    assigns = assign(assigns, :input, "aqua-key-input-" <> assigns.key.provider)
+
+    ~H"""
+    <form
+      id={key_form(@key.provider)}
+      phx-submit="paste_key"
+      data-test="key-form"
+      class="mt-3 max-w-sm space-y-3"
+    >
+      <input type="hidden" name="provider" value={@key.provider} />
+      <.form_field label={key_title(@key)} for={@input} refusal={@refusal}>
+        <div id={@input <> "-kept"} phx-update="ignore">
+          <input
+            id={@input}
+            name="key"
+            type="password"
+            autocomplete="off"
+            spellcheck="false"
+            aria-describedby={@input <> "-refusal " <> @input <> "-goes"}
+            phx-focus={
+              Phoenix.LiveView.JS.push("key_touched",
+                value: %{provider: @key.provider, value: ""}
+              )
+            }
+            class={select_class()}
+          />
+        </div>
+      </.form_field>
+      <p id={@input <> "-goes"} data-test="key-goes" class="text-note text-text-secondary">
+        Goes only to {Enum.join(@shipped.hosts, ", ")}.
+      </p>
+      <.button type="submit" variant="secondary" size="sm" data-test="save-key">Save key</.button>
+    </form>
     """
   end
 
@@ -1646,6 +1845,9 @@ defmodule PrismWeb.AquaLive do
               models_unread={@models_unread}
               models_by_provider={@models_by_provider}
               key_asks={@key_asks}
+              shipped_keys={@shipped_keys}
+              key_open={@key_open}
+              key_said={@key_said}
             />
           </div>
         </.step>
@@ -1742,6 +1944,9 @@ defmodule PrismWeb.AquaLive do
               models_unread={@models_unread}
               models_by_provider={@models_by_provider}
               key_asks={@key_asks}
+              shipped_keys={@shipped_keys}
+              key_open={@key_open}
+              key_said={@key_said}
             />
           </div>
         </section>
