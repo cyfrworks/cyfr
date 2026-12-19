@@ -551,9 +551,9 @@ defmodule Compendium.Scaffold do
   defp tincture_style_css do
     """
     * { box-sizing: border-box; margin: 0; padding: 0; }
-    :root { color-scheme: dark; }
+    :root { color-scheme: light dark; }
     html, body { min-height: 100%; }
-    body { font-family: system-ui, sans-serif; padding: 1rem; color: #f4f6fb; background: #141a2b; }
+    body { font-family: system-ui, sans-serif; padding: 1rem; color: light-dark(#212821, #f4f5ef); background: light-dark(#f6f6f3, #1d1e1c); }
     h1 { margin-bottom: 0.5rem; }
     #data { margin-top: 1rem; }
     """
@@ -566,7 +566,7 @@ defmodule Compendium.Scaffold do
   defp placeholder_icon_svg do
     ~S"""
     <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256">
-      <rect width="256" height="256" rx="48" fill="#6366f1"/>
+      <rect width="256" height="256" rx="48" fill="#0b655f"/>
       <text x="128" y="160" font-family="system-ui, sans-serif" font-size="120"
             font-weight="600" fill="#ffffff" text-anchor="middle">T</text>
     </svg>
@@ -576,11 +576,11 @@ defmodule Compendium.Scaffold do
   defp placeholder_preview_svg do
     ~S"""
     <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 360" width="640" height="360">
-      <rect width="640" height="360" fill="#1e1b4b"/>
+      <rect width="640" height="360" fill="#1d1e1c"/>
       <text x="320" y="170" font-family="system-ui, sans-serif" font-size="36"
-            font-weight="600" fill="#a5b4fc" text-anchor="middle">Preview 1</text>
+            font-weight="600" fill="#78d5c8" text-anchor="middle">Preview 1</text>
       <text x="320" y="210" font-family="system-ui, sans-serif" font-size="14"
-            fill="#818cf8" fill-opacity="0.7" text-anchor="middle">replace with a screenshot · add preview-2.svg, preview-3.svg, …</text>
+            fill="#c9cec6" text-anchor="middle">replace with a screenshot · add preview-2.svg, preview-3.svg, …</text>
     </svg>
     """
   end

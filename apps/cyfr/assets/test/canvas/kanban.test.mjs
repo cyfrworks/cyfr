@@ -49,10 +49,10 @@ import {
   saveEdit,
   snapshotted,
   start
-} from "../../../../../seed/entries/local/t/kanban/1.4.0/src/model.ts"
-import * as model from "../../../../../seed/entries/local/t/kanban/1.4.0/src/model.ts"
+} from "../../../../../seed/entries/local/t/kanban/1.4.1/src/model.ts"
+import * as model from "../../../../../seed/entries/local/t/kanban/1.4.1/src/model.ts"
 
-const VERSION = new URL("../../../../../seed/entries/local/t/kanban/1.4.0/", import.meta.url)
+const VERSION = new URL("../../../../../seed/entries/local/t/kanban/1.4.1/", import.meta.url)
 const SCAFFOLD = new URL("../../../lib/compendium/scaffold.ex", import.meta.url)
 
 const read = (path) => readFileSync(new URL(path, VERSION), "utf8")
@@ -758,10 +758,10 @@ describe("a card's links", () => {
 })
 
 describe("the manifest", () => {
-  test("is the kanban at 1.4.0, reading the cards alone, with the four acts and the columns as its params", () => {
+  test("is the kanban at 1.4.1, reading the cards alone, with the four acts and the columns as its params", () => {
     const m = manifest()
     assert.equal(m.name, "kanban")
-    assert.equal(m.version, "1.4.0")
+    assert.equal(m.version, "1.4.1")
     assert.equal(m.type, undefined)
     const block = m.tincture
     assert.deepEqual(Object.keys(block).sort(), ["build", "canvas", "entry", "icon", "tagline"])

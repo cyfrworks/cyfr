@@ -49,10 +49,10 @@ import {
   snapshotted,
   start,
   village
-} from "../../../../../seed/entries/local/t/village/1.4.0/src/model.ts"
-import * as model from "../../../../../seed/entries/local/t/village/1.4.0/src/model.ts"
+} from "../../../../../seed/entries/local/t/village/1.4.1/src/model.ts"
+import * as model from "../../../../../seed/entries/local/t/village/1.4.1/src/model.ts"
 
-const VERSION = new URL("../../../../../seed/entries/local/t/village/1.4.0/", import.meta.url)
+const VERSION = new URL("../../../../../seed/entries/local/t/village/1.4.1/", import.meta.url)
 const SCAFFOLD = new URL("../../../lib/compendium/scaffold.ex", import.meta.url)
 
 const read = (path) => readFileSync(new URL(path, VERSION), "utf8")
@@ -581,7 +581,7 @@ describe("the family's rules", () => {
     const css = read("src/index.css")
     const block = css.match(/^:root \{[\s\S]*?\n\}/)[0]
     assert.ok(css.startsWith(":root {\n  /* Every colour is a role with a light and a dark value, `light-dark(light, dark)`."))
-    const family = ["base", "raised", "overlay", "accent", "accent-2", "t1", "t2", "t3", "line", "ok", "bad", "warn", "info", "on-accent", "on-warn", "shade", "sheen"]
+    const family = ["base", "raised", "overlay", "accent", "accent-2", "t1", "t2", "t3", "line", "ok", "bad", "warn", "info", "wait", "wait-ground", "on-accent", "shade", "sheen"]
     assert.deepEqual([...block.matchAll(/^ {2}--([\w-]+):/gm)].map((m) => m[1]).slice(0, family.length), family)
     assert.match(block, /color-scheme: light dark;/)
     // Every role has two values.
@@ -815,10 +815,10 @@ describe("a card's links", () => {
 })
 
 describe("the manifest", () => {
-  test("is the village at 1.4.0, reading the thread's cards alone, with an answer, a dismissal and a change of a card's words its only acts", () => {
+  test("is the village at 1.4.1, reading the thread's cards alone, with an answer, a dismissal and a change of a card's words its only acts", () => {
     const m = manifest()
     assert.equal(m.name, "village")
-    assert.equal(m.version, "1.4.0")
+    assert.equal(m.version, "1.4.1")
     assert.equal(m.type, undefined)
     const block = m.tincture
     assert.deepEqual(Object.keys(block).sort(), ["build", "canvas", "entry", "icon", "tagline"])

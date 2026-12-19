@@ -88,10 +88,10 @@ import {
   today,
   told,
   week
-} from "../../../../../seed/entries/local/t/canvas/0.15.0/src/model.ts"
-import * as canvasModel from "../../../../../seed/entries/local/t/canvas/0.15.0/src/model.ts"
+} from "../../../../../seed/entries/local/t/canvas/0.15.1/src/model.ts"
+import * as canvasModel from "../../../../../seed/entries/local/t/canvas/0.15.1/src/model.ts"
 
-const VERSION = new URL("../../../../../seed/entries/local/t/canvas/0.15.0/", import.meta.url)
+const VERSION = new URL("../../../../../seed/entries/local/t/canvas/0.15.1/", import.meta.url)
 const SCAFFOLD = new URL("../../../lib/compendium/scaffold.ex", import.meta.url)
 
 const manifest = () => JSON.parse(readFileSync(new URL("cyfr-manifest.json", VERSION), "utf8"))
@@ -2286,7 +2286,7 @@ describe("the page's look", () => {
     assert.match(roles, /^  color-scheme: light dark;$/m)
     const declared = [...roles.matchAll(/^  (--[\w-]+): (.*);$/gm)]
     const colours = declared.filter(([, name]) => name !== "--control")
-    assert.equal(colours.length, 17)
+    assert.equal(colours.length, 18)
     for (const [, name, value] of colours) assert.match(value, /^light-dark\((#[0-9a-f]{6}|rgb\([^)]*\)), (#[0-9a-f]{6}|rgb\([^)]*\))\)$/, name)
     assert.doesNotMatch(rest, /#[0-9a-fA-F]{3,8}\b|\brgba?\(|\bhsla?\(|color-scheme|prefers-color-scheme/)
     // Each colour used is a role the block declares.
@@ -2309,10 +2309,10 @@ describe("the page's look", () => {
 })
 
 describe("the manifest", () => {
-  test("is a tincture by its block alone: no type key, at 0.15.0, the canvas's name", () => {
+  test("is a tincture by its block alone: no type key, at 0.15.1, the canvas's name", () => {
     const declared = manifest()
     assert.equal("type" in declared, false)
-    assert.equal(declared.version, "0.15.0")
+    assert.equal(declared.version, "0.15.1")
     assert.equal(declared.name, "canvas")
     assert.equal(declared.publisher, "local")
     assert.equal(typeof declared.tincture, "object")

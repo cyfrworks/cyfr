@@ -1,0 +1,777 @@
+/* The roles of the console's own colours (apps/cyfr/assets/css/app.css),
+   copied: a canvas page loads nothing from the console. The four canvases
+   CYFR ships share them, and one scale of text: 14px for what is read,
+   13px for what is secondary, 12px for a label, nothing smaller. */
+:root {
+  /* Every colour is a role with a light and a dark value, `light-dark(light, dark)`.
+     Which one is used follows `color-scheme` on this root: the system's
+     setting until CYFR tells a frame the person's choice, which then sets
+     `color-scheme` here to `light` or `dark` and nothing else. */
+  color-scheme: light dark;
+  --base: light-dark(#f6f6f3, #1d1e1c);
+  --raised: light-dark(#ffffff, #262725);
+  --overlay: light-dark(#eaece7, #383a37);
+  --accent: light-dark(#0b655f, #78d5c8);
+  --accent-2: light-dark(#084b47, #a3e6dc);
+  --t1: light-dark(#212821, #f4f5ef);
+  --t2: light-dark(#49534d, #c9cec6);
+  --t3: light-dark(#5b645d, #b4bcb2);
+  --line: light-dark(#dfe2db, #414440);
+  --ok: light-dark(#0b655f, #78d5c8);
+  --bad: light-dark(#a72c42, #ffacb5);
+  --warn: light-dark(#764d00, #f6cc4c);
+  --info: light-dark(#155577, #9dd9f1);
+  /* What waits for the person, its words and the ground they stand on, as the
+     frame around the page says it. */
+  --wait: light-dark(#6b34a3, #cba6f3);
+  --wait-ground: light-dark(#eee4fa, #37284d);
+  /* What is written on a filled accent. */
+  --on-accent: light-dark(#ffffff, #19221c);
+  /* A raised surface's shadow and the light along its top edge. */
+  --shade: light-dark(rgb(39 40 32 / 0.12), rgb(0 0 0 / 0.35));
+  --sheen: light-dark(rgb(255 255 255 / 0.7), rgb(255 255 255 / 0.04));
+  /* A control's least height: a pointer's here, a finger's on the hand. */
+  --control: 32px;
+  font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
+  font-size: 14px;
+  line-height: 1.45;
+  color: var(--t1);
+  background:
+    radial-gradient(900px 600px at 15% 10%, color-mix(in srgb, var(--accent) 16%, transparent), transparent 60%),
+    radial-gradient(700px 500px at 90% 95%, color-mix(in srgb, var(--info) 8%, transparent), transparent 60%),
+    var(--base);
+  background-attachment: fixed;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+  min-height: 100vh;
+}
+
+/* The page takes the whole width the canvas has, and ends clear of the
+ * dock and Aqua's icon, which float over the last 116px of the screen. */
+main {
+  padding: 28px 32px 116px;
+  display: grid;
+  gap: 22px;
+}
+
+main.stacked {
+  --control: 40px;
+  padding: 18px 14px 116px;
+}
+
+.today {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 4px 14px;
+}
+
+.today h1 {
+  margin: 0;
+  font-size: 22px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+}
+
+.today p {
+  margin: 0;
+  color: var(--t2);
+}
+
+/* A thread with nothing on it: one line and the way to Aqua, no box. */
+.nothing {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px 16px;
+  color: var(--t2);
+}
+
+.nothing p {
+  margin: 0;
+}
+
+.columns {
+  position: relative;
+  display: grid;
+  /* Equal, so "Needs attention" stands as tall in either column. */
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 22px;
+  align-items: start;
+}
+
+/* "Needs attention" stands over the slot each column keeps for it. */
+.attention {
+  position: absolute;
+  top: 0;
+}
+
+.column {
+  display: grid;
+  gap: 22px;
+  align-content: start;
+  min-width: 0;
+}
+
+/* A column with no section in it takes no room of the stacked page. */
+.stacked > .column:empty {
+  display: none;
+}
+
+/* Depth, not borders: a raised surface on a soft shadow. */
+.card {
+  background: color-mix(in srgb, var(--raised) 78%, transparent);
+  border-radius: 14px;
+  box-shadow:
+    0 1px 0 var(--sheen) inset,
+    0 10px 30px var(--shade);
+  padding: 4px 0 8px;
+  overflow: hidden;
+}
+
+/* The thread's cards stand on the page itself: each card is its own
+   surface, so the section draws none round them. */
+.card[data-widget="cards"] {
+  --inset: 0px;
+  background: none;
+  box-shadow: none;
+  border-radius: 0;
+  padding: 0;
+  overflow: visible;
+}
+
+.card {
+  --inset: 16px;
+}
+
+.card h2 {
+  display: flex;
+  align-items: baseline;
+  margin: 0;
+  padding: 12px var(--inset) 8px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--t2);
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+}
+
+.card[data-widget="cards"] h2 {
+  padding-top: 0;
+}
+
+.card h2 .count {
+  margin-left: 8px;
+  color: var(--t2);
+  font-weight: 500;
+  letter-spacing: 0;
+  text-transform: none;
+}
+
+/* A section's own control to hide it, quiet until it is pointed at. */
+.card h2 .hide {
+  margin-left: auto;
+  font: inherit;
+  letter-spacing: 0;
+  text-transform: none;
+  font-weight: 500;
+  color: var(--t3);
+  background: none;
+  border: 0;
+  padding: 0;
+  cursor: pointer;
+}
+
+.card h2 .hide:hover,
+.card h2 .hide:focus-visible {
+  color: var(--t1);
+  outline: none;
+}
+
+/* The sections the person hid, each to show again. */
+.hidden {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 8px;
+  font-size: 13px;
+}
+
+.muted {
+  color: var(--t3);
+}
+
+.tabular {
+  font-variant-numeric: tabular-nums;
+}
+
+.refusal,
+.more {
+  margin: 0;
+  padding: 8px var(--inset) 10px;
+  font-size: 13px;
+  color: var(--t3);
+}
+
+.refusal {
+  color: var(--warn);
+}
+
+/* Status dots. A run that ran to its end is drawn plain: the stream says
+   that it finished, not that what it was asked for went well, so only a
+   failure, a stop and a run under way take a colour. */
+.dot {
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  flex-shrink: 0;
+  margin-top: 6px;
+  background: var(--t3);
+}
+
+.dot.bad {
+  background: var(--bad);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--bad) 15%, transparent);
+}
+
+.dot.warn {
+  background: var(--warn);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--warn) 15%, transparent);
+}
+
+.dot.run {
+  background: var(--info);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--info) 15%, transparent);
+}
+
+/* Needs attention: each cause once. */
+.issue,
+.schedule {
+  display: flex;
+  gap: 12px;
+  padding: 10px var(--inset);
+}
+
+.issue + .issue,
+.schedule + .schedule {
+  box-shadow: 0 -1px 0 color-mix(in srgb, var(--line) 70%, transparent);
+}
+
+.body {
+  min-width: 0;
+  flex: 1;
+}
+
+.title {
+  font-weight: 600;
+}
+
+.schedule .muted,
+.issue .muted {
+  font-size: 13px;
+  color: var(--t2);
+}
+
+.chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 8px;
+}
+
+/* A chip names something; as a button it is a control, as tall as one. */
+.chip {
+  font: inherit;
+  font-size: 13px;
+  color: var(--t1);
+  background: var(--overlay);
+  border: 0;
+  border-radius: 999px;
+  padding: 3px 12px;
+}
+
+.chip b {
+  font-weight: 500;
+}
+
+button.chip {
+  min-height: var(--control);
+  padding: 0 14px;
+  cursor: pointer;
+}
+
+button.chip:hover {
+  background: color-mix(in srgb, var(--overlay) 70%, var(--t3));
+}
+
+button.chip:focus-visible,
+.link:focus-visible,
+.thread:focus-visible,
+.card h2 .hide:focus-visible {
+  outline: 2px solid var(--accent-2);
+  outline-offset: 2px;
+}
+
+/* The one filled button of a form: what sends it. */
+button.chip.main {
+  font-weight: 600;
+  color: var(--on-accent);
+  background: var(--accent);
+}
+
+button.chip.main:hover {
+  background: var(--accent-2);
+}
+
+/* A choice of a question that asks many: a press picks it or lets it go.
+   One of a question that asks one answers at a press, so it is filled. */
+button.chip.choice {
+  font-weight: 500;
+  background: color-mix(in srgb, var(--accent) 22%, transparent);
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--accent-2) 55%, transparent) inset;
+}
+
+button.chip.choice:hover {
+  background: color-mix(in srgb, var(--accent) 40%, transparent);
+}
+
+button.chip.choice.picked {
+  color: var(--on-accent);
+  background: var(--accent);
+}
+
+/* An answer on its way: its presses are grey, never faded. */
+button.chip[aria-disabled="true"],
+button.chip[aria-disabled="true"]:hover {
+  color: var(--t3);
+  background: var(--overlay);
+  box-shadow: none;
+  cursor: default;
+}
+
+/* What a card may also take, kept quiet beside its answer. */
+button.chip.quiet {
+  color: var(--t2);
+  background: none;
+  padding: 0 10px;
+}
+
+button.chip.quiet:hover {
+  color: var(--t1);
+  background: color-mix(in srgb, var(--raised) 70%, transparent);
+}
+
+/* A section's stream not live: what it says, and its picture without its
+   colours, which is read as before. */
+.note {
+  margin: 0;
+  padding: 2px var(--inset) 6px;
+  font-size: 13px;
+  color: var(--t2);
+}
+
+.tired {
+  filter: grayscale(1);
+}
+
+/* Recent runs: the last ones as squares, newest first, then rows. */
+.strip {
+  display: flex;
+  gap: 3px;
+  padding: 2px 16px 8px;
+}
+
+.strip i {
+  flex: 1;
+  max-width: 28px;
+  height: 14px;
+  border-radius: 3px;
+  background: var(--t3);
+}
+
+.strip i.bad {
+  background: var(--bad);
+}
+
+.strip i.warn {
+  background: var(--warn);
+}
+
+.strip i.run {
+  background: var(--info);
+}
+
+/* A run's row. `run` is also the running status of a dot and a strip's
+   square, so the row's rule names its element. */
+div.run {
+  display: grid;
+  grid-template-columns: 9px minmax(0, 1fr) auto auto;
+  align-items: start;
+  gap: 12px;
+  padding: 7px 16px;
+}
+
+.run .name {
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.run .name b {
+  font-weight: 600;
+}
+
+.run .name .muted,
+.run > .muted,
+.run > .reason {
+  font-size: 13px;
+}
+
+/* A failed run's name, which opens its run's page. */
+.run .name .link {
+  font: inherit;
+  color: inherit;
+  background: none;
+  border: 0;
+  padding: 0;
+  cursor: pointer;
+  text-decoration: underline;
+  text-decoration-color: var(--t3);
+  text-underline-offset: 3px;
+}
+
+.run .name .link:hover {
+  text-decoration-color: var(--t1);
+}
+
+.reason {
+  font-size: 13px;
+  color: var(--t2);
+}
+
+.reason.bad {
+  color: color-mix(in srgb, var(--bad) 75%, var(--t1));
+}
+
+.reason.warn {
+  color: var(--warn);
+}
+
+/* Schedules: each with its next and last run, then the week. */
+.week {
+  display: grid;
+  grid-template-columns: repeat(7, 1fr);
+  gap: 6px;
+  margin: 6px 16px 6px;
+  padding-top: 10px;
+  box-shadow: 0 -1px 0 color-mix(in srgb, var(--line) 70%, transparent);
+}
+
+.day {
+  display: grid;
+  justify-items: center;
+  gap: 2px;
+  font-size: 12px;
+  color: var(--t3);
+  padding: 4px 0;
+  border-radius: 8px;
+}
+
+.day b {
+  color: var(--t2);
+  font-weight: 500;
+  font-size: 13px;
+}
+
+.day.today {
+  background: color-mix(in srgb, var(--accent) 14%, transparent);
+}
+
+.day.today b {
+  color: var(--t1);
+}
+
+.fires {
+  color: var(--accent-2);
+  font-weight: 600;
+}
+
+.fires i {
+  font-style: normal;
+}
+
+.fires.none {
+  color: var(--t3);
+  font-weight: 400;
+}
+
+/* The thread's cards: tiles that fill the width, each as tall as what it
+   holds, a group's tiles inside it. */
+.items {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));
+  align-items: start;
+  gap: 12px;
+  padding: 0 var(--inset) 10px;
+}
+
+/* Finished: the same card, its title in the second ink. */
+.items.closed .title {
+  color: var(--t2);
+}
+
+/* The finished cards of a list, folded into one line that Show opens. */
+.fold {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 4px var(--inset) 10px;
+  font-size: 13px;
+  color: var(--t2);
+}
+
+.fold b {
+  flex-shrink: 0;
+  font-weight: 600;
+  color: var(--t1);
+}
+
+.fold .titles {
+  min-width: 0;
+  flex: 1;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.fold .chip {
+  flex-shrink: 0;
+}
+
+/* Inside a card, its fold and its finished cards stand at the card's edge. */
+.item .fold,
+.item .items.closed {
+  padding-left: 0;
+  padding-right: 0;
+  padding-bottom: 0;
+}
+
+.item {
+  display: grid;
+  /* One column the card's own width, so a line that does not wrap, as a
+     fold's titles, shrinks to the card instead of widening it. */
+  grid-template-columns: minmax(0, 1fr);
+  gap: 8px;
+  align-content: start;
+  min-width: 0;
+  padding: 12px 14px;
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--overlay) 60%, transparent);
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--line) 60%, transparent) inset;
+}
+
+.item.waits {
+  background: color-mix(in srgb, var(--overlay) 85%, transparent);
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--wait) 70%, transparent) inset;
+}
+
+/* A group spans the row, its cards inside it. */
+.item.kind-group {
+  grid-column: 1 / -1;
+  background: color-mix(in srgb, var(--raised) 78%, transparent);
+}
+
+.item > header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 8px;
+}
+
+.item .title {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.item > header .muted {
+  font-size: 13px;
+}
+
+.mark {
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--t2);
+  background: color-mix(in srgb, var(--raised) 70%, transparent);
+  border-radius: 999px;
+  padding: 1px 8px;
+}
+
+.mark.waits {
+  color: var(--wait);
+  background: var(--wait-ground);
+}
+
+.item .text {
+  margin: 0;
+  color: var(--t2);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.item .chips {
+  margin-top: 0;
+}
+
+/* An answer given: the choice picked stands filled, the others fade. */
+.chip.picked {
+  font-weight: 500;
+  background: color-mix(in srgb, var(--accent) 45%, transparent);
+}
+
+.chip.unpicked {
+  color: var(--t3);
+  background: none;
+  box-shadow: 0 0 0 1px var(--line) inset;
+}
+
+.answer {
+  flex-basis: 100%;
+  color: var(--t1);
+  white-space: pre-wrap;
+  padding-left: 10px;
+  border-left: 2px solid var(--accent-2);
+}
+
+.jobs,
+.files {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 2px;
+  font-size: 13px;
+}
+
+section > .jobs {
+  padding: 4px 16px 10px;
+}
+
+.jobs b {
+  font-weight: 600;
+}
+
+.files .link,
+.text .link {
+  font: inherit;
+  color: var(--accent-2);
+  background: none;
+  border: 0;
+  padding: 0;
+  cursor: pointer;
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+
+.text .link {
+  text-decoration: underline;
+}
+
+.inside {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(240px, 1fr));
+  align-items: start;
+  gap: 8px;
+}
+
+.inside .item {
+  background: color-mix(in srgb, var(--overlay) 60%, transparent);
+}
+
+/* A card's own presses stand at its foot, after its answer. */
+.acts {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px 6px;
+}
+
+.item > footer.acts {
+  margin: 0 -10px -4px;
+}
+
+/* A workspace thread on the daily thread's canvas: one row, a press shows it. */
+.thread {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 10px;
+  width: 100%;
+  min-height: var(--control);
+  font: inherit;
+  color: inherit;
+  text-align: left;
+  background: none;
+  border: 0;
+  padding: 9px 16px;
+  cursor: pointer;
+}
+
+.thread .muted {
+  font-size: 13px;
+  color: var(--t2);
+}
+
+.thread + .thread {
+  box-shadow: 0 -1px 0 color-mix(in srgb, var(--line) 70%, transparent);
+}
+
+.thread:hover {
+  background: color-mix(in srgb, var(--overlay) 60%, transparent);
+}
+
+/* A field's hint is read as any quiet word is. */
+::placeholder {
+  color: var(--t3);
+  opacity: 1;
+}
+
+/* A waiting card's answer form and a card's Edit: its fields, then its presses. */
+.answer-form,
+.edit {
+  display: grid;
+  gap: 8px;
+  justify-items: start;
+}
+
+.edit .muted,
+.edit .reason {
+  margin: 0;
+}
+
+.answer-form textarea,
+.edit input,
+.edit textarea {
+  font: inherit;
+  color: var(--t1);
+  background: color-mix(in srgb, var(--base) 55%, transparent);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 8px 10px;
+  width: 100%;
+  box-sizing: border-box;
+  resize: vertical;
+}
+
+.answer-form textarea:focus-visible,
+.edit input:focus-visible,
+.edit textarea:focus-visible {
+  outline: 2px solid var(--accent-2);
+  outline-offset: 0;
+}

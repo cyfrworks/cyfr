@@ -147,7 +147,7 @@ const SAMPLE_MS = 10_000;
 
 // The shipped canvas the seed installs (seed/entries/local/t/canvas/), by
 // its version.
-const SHIPPED_CANVAS = "0.15.0";
+const SHIPPED_CANVAS = "0.15.1";
 
 // ---- the record ----------------------------------------------------------------
 

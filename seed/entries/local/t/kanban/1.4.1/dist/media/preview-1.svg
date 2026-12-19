@@ -1,0 +1,41 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1600 900" width="1600" height="900" font-family="system-ui, -apple-system, 'Segoe UI', sans-serif">
+  <defs>
+    <radialGradient id="glow" cx="240" cy="90" r="900" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#78d5c8" stop-opacity=".22"/><stop offset=".6" stop-color="#78d5c8" stop-opacity="0"/>
+    </radialGradient>
+  </defs>
+  <rect width="1600" height="900" fill="#1d1e1c"/>
+  <rect width="1600" height="900" fill="url(#glow)"/>
+  <text x="60" y="88" fill="#f4f5ef" font-size="40" font-weight="600">Move the blog</text>
+  <text x="400" y="88" fill="#c9cec6" font-size="24">4 open · 3 finished</text>
+  <g font-size="18" letter-spacing="1.5" fill="#b4bcb2" font-weight="600">
+    <rect x="60" y="130" width="280" height="720" rx="18" fill="#262725"/>
+    <text x="84" y="172">NEW <tspan fill="#c9cec6">1</tspan></text>
+    <rect x="356" y="130" width="280" height="720" rx="18" fill="#262725"/>
+    <text x="380" y="172">NEXT <tspan fill="#c9cec6">1</tspan></text>
+    <rect x="652" y="130" width="280" height="720" rx="18" fill="#262725"/>
+    <text x="676" y="172">DOING <tspan fill="#c9cec6">2</tspan></text>
+    <rect x="948" y="130" width="280" height="720" rx="18" fill="#262725"/>
+    <text x="972" y="172">TO CHECK <tspan fill="#c9cec6">0</tspan></text>
+    <rect x="1244" y="130" width="280" height="720" rx="18" fill="#1d1e1c"/>
+    <text x="1268" y="172">DONE <tspan fill="#c9cec6">3</tspan></text>
+  </g>
+  <g font-size="20" fill="#f4f5ef" font-weight="600">
+    <rect x="76" y="196" width="248" height="150" rx="14" fill="#383a37" stroke="#cba6f3" stroke-width="2"/>
+    <text x="96" y="236">Where should it run?</text>
+    <rect x="96" y="286" width="96" height="38" rx="19" fill="#78d5c8"/>
+    <rect x="202" y="286" width="64" height="38" rx="19" fill="#78d5c8"/>
+    <rect x="372" y="196" width="248" height="110" rx="14" fill="#383a37"/>
+    <text x="392" y="236">Tell the readers</text>
+    <rect x="668" y="196" width="248" height="150" rx="14" fill="#383a37"/>
+    <text x="688" y="236">Write the pages</text>
+    <rect x="688" y="290" width="150" height="30" rx="8" fill="#262725"/>
+    <rect x="668" y="362" width="248" height="110" rx="14" fill="#383a37"/>
+    <text x="688" y="402">Move the feeds</text>
+  </g>
+  <g font-size="20">
+    <text x="1268" y="228" fill="#f4f5ef" font-weight="500">Finished · 3</text>
+    <rect x="1440" y="204" width="68" height="36" rx="18" fill="#383a37"/>
+    <text x="1268" y="268" fill="#b4bcb2">Pick the theme, Count the…</text>
+  </g>
+</svg>

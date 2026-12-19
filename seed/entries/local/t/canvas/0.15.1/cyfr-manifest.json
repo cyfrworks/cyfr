@@ -1,0 +1,28 @@
+{
+  "name": "canvas",
+  "version": "0.15.1",
+  "publisher": "local",
+  "description": "Your canvas: the cards of the thread it draws, each open one answered in place, with a press on a choice, your words or both, and edited or dismissed there, an answered one showing its answer, the finished ones folded into one line, and on the daily thread each workspace thread, one tap showing it; the day in one sentence, what needs your attention grouped by cause, your recent runs, each failure with who started it, and your schedules with the week ahead, each shown once it holds something; hide a section and show it again. A thread with nothing on it says so in one line, with the way to Aqua.",
+  "tags": ["canvas", "system"],
+  "category": "utility",
+  "tincture": {
+    "icon": "canvas",
+    "tagline": "Your thread's cards, your runs and your schedules",
+    "entry": "dist/index.html",
+    "build": {
+      "tool": "vite"
+    },
+    "canvas": {
+      "data": ["runs.changes", "schedules.changes", "schedule_runs.changes", "cards.changes"],
+      "acts": ["answer.words", "dismiss", "change.words"],
+      "prefs": {
+        "widgets": {
+          "attention": {},
+          "runs": {},
+          "schedules": {}
+        }
+      },
+      "chrome": "chrome.css"
+    }
+  }
+}

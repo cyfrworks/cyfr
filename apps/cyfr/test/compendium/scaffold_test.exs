@@ -626,7 +626,7 @@ defmodule Compendium.ScaffoldTest do
 
     # The frame draws nothing beneath a tincture, so a page that paints no
     # background shows its text over whatever the screen shows behind it.
-    test "each template's stylesheet paints its own background beneath light text",
+    test "each template's stylesheet paints its own background beneath its text",
          %{ctx: ctx} do
       for {name, opts, sheet} <- [
             {"plain-look", [], ["style.css"]},
@@ -637,8 +637,18 @@ defmodule Compendium.ScaffoldTest do
         base = ["entries", "local", "t", name, "0.1.0"]
         css = Arca.Test.UnitFixtures.unit_file!(ctx, base, Path.join(sheet))
 
-        assert css =~ "color-scheme: dark"
-        assert css =~ ~r/body \{[^}]*color: #f4f6fb;[^}]*background: #141a2b;/
+        # The look's own ink on its ground, light and dark as the system is
+        # set (look_test.exs holds the pair's contrast).
+        assert css =~ "color-scheme: light dark"
+        page = File.read!(Path.expand("../../assets/css/app.css", __DIR__))
+
+        role = fn name ->
+          Regex.run(~r/--color-#{name}: (light-dark\([^;]*\));/, page) |> List.last()
+        end
+
+        assert [_, body] = Regex.run(~r/^body \{([^}]*)\}/m, css)
+        assert body =~ "color: #{role.("text-primary")};"
+        assert body =~ "background: #{role.("surface-base")};"
       end
     end
   end
