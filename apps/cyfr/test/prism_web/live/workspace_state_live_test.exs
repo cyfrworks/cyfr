@@ -123,7 +123,7 @@ defmodule PrismWeb.WorkspaceStateLiveTest do
   end
 
   # The state a listed workspace thread's row reads, beside its title.
-  defp row_state(workspace), do: "#aqua-panel-work-#{workspace.id} button > span:nth-child(2)"
+  defp row_state(workspace), do: "#aqua-panel-work-#{workspace.id} button [data-test=row-state]"
 
   # Today's pointer to the one workspace thread reads `state`.
   defp pointer(state), do: ~s([id$="-state"][data-state="#{state}"])

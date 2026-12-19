@@ -88,16 +88,19 @@ def words(img, scales=(2, 3)):
         for n, variant in enumerate((grey, ImageOps.invert(grey), grey.point(lambda v: 0 if v > 200 else 255))):
             for text, x, y, w, h, line in tesseract(variant, 11):
                 found.append((text, x // scale, y // scale, (x + w) // scale, (y + h) // scale, (scale, n) + line))
-    # Dark words on a light box drawn on a dark page, a button the app
-    # draws so, tesseract passes over in every variant above: each such
-    # box is read alone, as one line.
+    # Dark words on a light box drawn on a dark page, and light words on a
+    # dark box on a light one, the app's main button in either mode,
+    # tesseract passes over in every variant above: each such box is read
+    # alone, as one line, dark on light.
     scale = scales[0]
-    grey = img.convert("L").resize((img.width * scale, img.height * scale), Image.LANCZOS)
-    for b, (x0, y0, x1, y1) in enumerate(light_boxes(img)):
-        inner = grey.crop((x0 * scale, y0 * scale, x1 * scale, y1 * scale))
-        for text, x, y, w, h, line in tesseract(ImageOps.expand(inner, border=20, fill=255), 7):
-            x, y = x - 20 + x0 * scale, y - 20 + y0 * scale
-            found.append((text, x // scale, y // scale, (x + w) // scale, (y + h) // scale, ("box", b) + line[1:]))
+    light = img.convert("L")
+    for side, shown in (("light", light), ("dark", ImageOps.invert(light))):
+        grey = shown.resize((img.width * scale, img.height * scale), Image.LANCZOS)
+        for b, (x0, y0, x1, y1) in enumerate(light_boxes(shown)):
+            inner = grey.crop((x0 * scale, y0 * scale, x1 * scale, y1 * scale))
+            for text, x, y, w, h, line in tesseract(ImageOps.expand(inner, border=20, fill=255), 7):
+                x, y = x - 20 + x0 * scale, y - 20 + y0 * scale
+                found.append((text, x // scale, y // scale, (x + w) // scale, (y + h) // scale, (side, b) + line[1:]))
     return found
 
 

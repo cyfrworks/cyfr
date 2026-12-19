@@ -21,12 +21,17 @@ defmodule PrismWeb.ShellLive.Door do
   The search narrows the grid to the items whose name, words or owner
   hold what is typed (`door_search`); the hook empties it when the door
   closes, and tells the shell each time the door is shown (`door_shown`).
+  With nothing to list it draws Aqua in its bath, and its one press opens
+  Aqua's panel (`door_ask_aqua`).
   An item of the person's own that arrived while they had not opened it
   is marked New. A name too long for its tile wraps to a second line
   before it is cut, and the tile carries the whole name as its title.
   """
 
   use Phoenix.Component
+
+  import PrismWeb.CoreComponents, only: [button: 1]
+  import PrismWeb.Drawings
 
   alias Phoenix.LiveView.JS
 
@@ -98,7 +103,19 @@ defmodule PrismWeb.ShellLive.Door do
       class="door"
     >
       <header>
+        <h2>Tinctures</h2>
+        <button
+          type="button"
+          popovertarget="shell-door"
+          popovertargetaction="hide"
+          aria-label="Close"
+          title="Close (Esc)"
+          class="icon-button"
+        >
+          <.icon name="close" />
+        </button>
         <form id="shell-door-search" phx-change="door_search" phx-submit="door_search">
+          <.icon name="search" />
           <input
             type="search"
             name="query"
@@ -109,11 +126,15 @@ defmodule PrismWeb.ShellLive.Door do
             phx-debounce="100"
           />
         </form>
-        <button type="button" popovertarget="shell-door" popovertargetaction="hide">Close</button>
       </header>
-      <p :if={@none} data-door="empty" class="door-none">
-        Nothing here yet. Ask Aqua to build a tincture and it shows here.
-      </p>
+      <div :if={@none} data-door="empty" class="door-empty">
+        <h3>Nothing here yet.</h3>
+        <p>Ask Aqua to build a tincture and it shows here.</p>
+        <.button popovertarget="shell-door" popovertargetaction="hide" phx-click="door_ask_aqua">
+          Ask Aqua
+        </.button>
+        <.bath class="door-bath" />
+      </div>
       <p :if={not @none and @items == []} data-door="no-match" class="door-none">
         Nothing matches “{String.trim(@query)}”.
       </p>
@@ -129,9 +150,8 @@ defmodule PrismWeb.ShellLive.Door do
           >
             <span class="door-icon" aria-hidden="true">
               <img :if={item.icon_url} src={item.icon_url} alt="" />
-              <span :if={!item.icon_url}>
-                {item.icon_emoji || item.name |> String.first() |> String.upcase()}
-              </span>
+              <span :if={!item.icon_url && item.icon_emoji}>{item.icon_emoji}</span>
+              <.flask :if={!item.icon_url && !item.icon_emoji} name={item.name} />
             </span>
             <span class="door-name">{item.name}</span>
             <span :if={item.new} data-door-new class="door-new">New</span>

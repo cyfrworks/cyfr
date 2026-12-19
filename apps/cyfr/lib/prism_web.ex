@@ -126,6 +126,8 @@ defmodule PrismWeb do
       import Phoenix.HTML
 
       import PrismWeb.CoreComponents
+      import PrismWeb.Drawings
+      import PrismWeb.Sparkle
 
       unquote(verified_routes())
     end

@@ -6,8 +6,10 @@ defmodule PrismWeb.CoreComponents do
   Shared UI components for Prism.
 
   Provides buttons, tables, badges, modals, forms, flash messages,
-  icons, and navigation helpers. They draw with the roles and the text
-  scale of `assets/css/app.css` alone, so each reads in light and in dark.
+  and navigation helpers. They draw with the roles and the text
+  scale of `assets/css/app.css` alone, so each reads in light and in dark;
+  the focus ring and a tick box's colour are that file's, one for every
+  control. The icons are `PrismWeb.Drawings`'.
 
   ## How a page speaks
 
@@ -40,6 +42,8 @@ defmodule PrismWeb.CoreComponents do
 
   use Phoenix.Component
 
+  import PrismWeb.Drawings
+
   alias Phoenix.LiveView.JS
 
   # ============================================================================
@@ -66,22 +70,19 @@ defmodule PrismWeb.CoreComponents do
       data-kind={@kind}
       phx-click={dismiss(@kind, @message)}
       class={[
-        "flex cursor-pointer items-start gap-3 rounded-lg border bg-surface-raised px-4 py-3 text-read text-text-primary shadow-lg transition-opacity duration-500 wrap-anywhere",
-        @kind == :info && "border-border-default",
-        @kind == :error && "border-status-error/50",
-        @kind == :warning && "border-status-warning/50"
+        "flex cursor-pointer items-start gap-2.5 rounded-2xl bg-surface-raised py-2.5 pr-2 pl-4 text-note font-medium text-text-primary shadow-lg transition-opacity duration-500 wrap-anywhere"
       ]}
       role="alert"
     >
-      <span class="min-w-0 flex-1"><.said_line id={@said} line={@message} /></span>
+      <span class="min-w-0 flex-1 py-0.5"><.said_line id={@said} line={@message} /></span>
       <%!-- The mark of its kind, drawn before the words it follows. --%>
-      <span
-        aria-hidden="true"
+      <.icon
+        name={if @kind == :info, do: "check", else: "alert"}
         class={[
-          "-order-1 mt-1.5 h-2 w-2 shrink-0 rounded-full",
-          @kind == :info && "bg-status-success",
-          @kind == :error && "bg-status-error",
-          @kind == :warning && "bg-status-warning"
+          "-order-1 mt-1 h-[18px] w-[18px] shrink-0",
+          @kind == :info && "text-status-success",
+          @kind == :error && "text-status-error",
+          @kind == :warning && "text-status-warning"
         ]}
       />
       <%!-- The keyboard's way to the dismissal, which the flash's own
@@ -90,9 +91,9 @@ defmodule PrismWeb.CoreComponents do
         type="button"
         aria-label="Dismiss"
         phx-click={dismiss(@kind, @message)}
-        class="shrink-0 rounded px-1 text-read text-text-muted hover:text-text-primary"
+        class="grid h-7 w-7 shrink-0 place-items-center rounded-full text-text-muted hover:bg-surface-overlay hover:text-text-primary"
       >
-        &times;
+        <.icon name="close" class="h-4 w-4" />
       </button>
     </div>
     """
@@ -152,7 +153,7 @@ defmodule PrismWeb.CoreComponents do
         hidden
         phx-disconnected={JS.remove_attribute("hidden")}
         phx-connected={JS.set_attribute({"hidden", ""})}
-        class="rounded-lg border border-status-error/50 bg-surface-raised px-4 py-3 text-read text-text-primary shadow-lg"
+        class="rounded-2xl bg-error-surface px-4 py-3 text-note font-medium text-status-error shadow-lg"
         role="alert"
         data-test="connection-lost"
       >
@@ -222,356 +223,6 @@ defmodule PrismWeb.CoreComponents do
   defp dismiss(_event, _params, socket), do: {:cont, socket}
 
   # ============================================================================
-  # Icons (simple SVG-based)
-  # ============================================================================
-
-  attr :name, :string, required: true
-  attr :class, :string, default: "h-5 w-5"
-
-  def icon(%{name: "play"} = assigns) do
-    ~H"""
-    <svg class={@class} fill="none" viewBox="0 0 24 24" stroke-width="1.5" stroke="currentColor">
-      <path
-        stroke-linecap="round"
-        stroke-linejoin="round"
-        d="M5.25 5.653c0-.856.917-1.398 1.667-.986l11.54 6.347a1.125 1.125 0 0 1 0 1.972l-11.54 6.347a1.125 1.125 0 0 1-1.667-.986V5.653Z"
-      />
-    </svg>
-    """
-  end
-
-  def icon(%{name: "cube"} = assigns) do
-    ~H"""
-    <svg class={@class} fill="none" viewBox="0 0 24 24" stroke-width="1.5" stroke="currentColor">
-      <path
-        stroke-linecap="round"
-        stroke-linejoin="round"
-        d="m21 7.5-9-5.25L3 7.5m18 0-9 5.25m9-5.25v9l-9 5.25M3 7.5l9 5.25M3 7.5v9l9 5.25m0-9v9"
-      />
-    </svg>
-    """
-  end
-
-  def icon(%{name: "wrench"} = assigns) do
-    ~H"""
-    <svg class={@class} fill="none" viewBox="0 0 24 24" stroke-width="1.5" stroke="currentColor">
-      <path
-        stroke-linecap="round"
-        stroke-linejoin="round"
-        d="M11.42 15.17 17.25 21A2.652 2.652 0 0 0 21 17.25l-5.877-5.877M11.42 15.17l2.496-3.03c.317-.384.74-.626 1.208-.766M11.42 15.17l-4.655 5.653a2.548 2.548 0 1 1-3.586-3.586l6.837-5.63m5.108-.233c.55-.164 1.163-.188 1.743-.14a4.5 4.5 0 0 0 4.486-6.336l-3.276 3.277a3.004 3.004 0 0 1-2.25-2.25l3.276-3.276a4.5 4.5 0 0 0-6.336 4.486c.091 1.076-.071 2.264-.904 2.95l-.102.085m-1.745 1.437L5.909 7.5H4.5L2.25 3.75l1.5-1.5L7.5 4.5v1.409l4.26 4.26m-1.745 1.437 1.745-1.437m6.615 8.206L15.75 15.75M4.867 19.125h.008v.008h-.008v-.008Z"
-      />
-    </svg>
-    """
-  end
-
-  def icon(%{name: "shield"} = assigns) do
-    ~H"""
-    <svg class={@class} fill="none" viewBox="0 0 24 24" stroke-width="1.5" stroke="currentColor">
-      <path
-        stroke-linecap="round"
-        stroke-linejoin="round"
-        d="M9 12.75 11.25 15 15 9.75m-3-7.036A11.959 11.959 0 0 1 3.598 6 11.99 11.99 0 0 0 3 9.749c0 5.592 3.824 10.29 9 11.623 5.176-1.332 9-6.03 9-11.622 0-1.31-.21-2.571-.598-3.751h-.152c-3.196 0-6.1-1.248-8.25-3.285Z"
-      />
-    </svg>
-    """
-  end
-
-  def icon(%{name: "key"} = assigns) do
-    ~H"""
-    <svg class={@class} fill="none" viewBox="0 0 24 24" stroke-width="1.5" stroke="currentColor">
-      <path
-        stroke-linecap="round"
-        stroke-linejoin="round"
-        d="M15.75 5.25a3 3 0 0 1 3 3m3 0a6 6 0 0 1-7.029 5.912c-.563-.097-1.159.026-1.563.43L10.5 17.25H8.25v2.25H6v2.25H2.25v-2.818c0-.597.237-1.17.659-1.591l6.499-6.499c.404-.404.527-1 .43-1.563A6 6 0 1 1 21.75 8.25Z"
-      />
-    </svg>
-    """
-  end
-
-  def icon(%{name: "lock"} = assigns) do
-    ~H"""
-    <svg class={@class} fill="none" viewBox="0 0 24 24" stroke-width="1.5" stroke="currentColor">
-      <path
-        stroke-linecap="round"
-        stroke-linejoin="round"
-        d="M16.5 10.5V6.75a4.5 4.5 0 1 0-9 0v3.75m-.75 11.25h10.5a2.25 2.25 0 0 0 2.25-2.25v-6.75a2.25 2.25 0 0 0-2.25-2.25H6.75a2.25 2.25 0 0 0-2.25 2.25v6.75a2.25 2.25 0 0 0 2.25 2.25Z"
-      />
-    </svg>
-    """
-  end
-
-  def icon(%{name: "folder"} = assigns) do
-    ~H"""
-    <svg class={@class} fill="none" viewBox="0 0 24 24" stroke-width="1.5" stroke="currentColor">
-      <path
-        stroke-linecap="round"
-        stroke-linejoin="round"
-        d="M2.25 12.75V12A2.25 2.25 0 0 1 4.5 9.75h15A2.25 2.25 0 0 1 21.75 12v.75m-8.69-6.44-2.12-2.12a1.5 1.5 0 0 0-1.061-.44H4.5A2.25 2.25 0 0 0 2.25 6v12a2.25 2.25 0 0 0 2.25 2.25h15A2.25 2.25 0 0 0 21.75 18V9a2.25 2.25 0 0 0-2.25-2.25h-5.379a1.5 1.5 0 0 1-1.06-.44Z"
-      />
-    </svg>
-    """
-  end
-
-  def icon(%{name: "document"} = assigns) do
-    ~H"""
-    <svg class={@class} fill="none" viewBox="0 0 24 24" stroke-width="1.5" stroke="currentColor">
-      <path
-        stroke-linecap="round"
-        stroke-linejoin="round"
-        d="M19.5 14.25v-2.625a3.375 3.375 0 0 0-3.375-3.375h-1.5A1.125 1.125 0 0 1 13.5 7.125v-1.5a3.375 3.375 0 0 0-3.375-3.375H8.25m0 12.75h7.5m-7.5 3H12M10.5 2.25H5.625c-.621 0-1.125.504-1.125 1.125v17.25c0 .621.504 1.125 1.125 1.125h12.75c.621 0 1.125-.504 1.125-1.125V11.25a9 9 0 0 0-9-9Z"
-      />
-    </svg>
-    """
-  end
-
-  def icon(%{name: "cog"} = assigns) do
-    ~H"""
-    <svg class={@class} fill="none" viewBox="0 0 24 24" stroke-width="1.5" stroke="currentColor">
-      <path
-        stroke-linecap="round"
-        stroke-linejoin="round"
-        d="M9.594 3.94c.09-.542.56-.94 1.11-.94h2.593c.55 0 1.02.398 1.11.94l.213 1.281c.063.374.313.686.645.87.074.04.147.083.22.127.325.196.72.257 1.075.124l1.217-.456a1.125 1.125 0 0 1 1.37.49l1.296 2.247a1.125 1.125 0 0 1-.26 1.431l-1.003.827c-.293.241-.438.613-.431.992a7.723 7.723 0 0 1 0 .255c-.007.378.138.75.43.991l1.004.827c.424.35.534.954.26 1.43l-1.298 2.247a1.125 1.125 0 0 1-1.369.491l-1.217-.456c-.355-.133-.75-.072-1.076.124a6.47 6.47 0 0 1-.22.128c-.331.183-.581.495-.644.869l-.213 1.281c-.09.543-.56.94-1.11.94h-2.594c-.55 0-1.019-.398-1.11-.94l-.213-1.281c-.062-.374-.312-.686-.644-.87a6.52 6.52 0 0 1-.22-.127c-.325-.196-.72-.257-1.076-.124l-1.217.456a1.125 1.125 0 0 1-1.369-.49l-1.297-2.247a1.125 1.125 0 0 1 .26-1.431l1.004-.827c.292-.24.437-.613.43-.991a6.932 6.932 0 0 1 0-.255c.007-.38-.138-.751-.43-.992l-1.004-.827a1.125 1.125 0 0 1-.26-1.43l1.297-2.247a1.125 1.125 0 0 1 1.37-.491l1.216.456c.356.133.751.072 1.076-.124.072-.044.146-.086.22-.128.332-.183.582-.495.644-.869l.214-1.28Z"
-      />
-      <path stroke-linecap="round" stroke-linejoin="round" d="M15 12a3 3 0 1 1-6 0 3 3 0 0 1 6 0Z" />
-    </svg>
-    """
-  end
-
-  def icon(%{name: "logout"} = assigns) do
-    ~H"""
-    <svg class={@class} fill="none" viewBox="0 0 24 24" stroke-width="1.5" stroke="currentColor">
-      <path
-        stroke-linecap="round"
-        stroke-linejoin="round"
-        d="M8.25 9V5.25A2.25 2.25 0 0 1 10.5 3h6a2.25 2.25 0 0 1 2.25 2.25v13.5A2.25 2.25 0 0 1 16.5 21h-6a2.25 2.25 0 0 1-2.25-2.25V15m-3 0-3-3m0 0 3-3m-3 3H15"
-      />
-    </svg>
-    """
-  end
-
-  def icon(%{name: "clock"} = assigns) do
-    ~H"""
-    <svg class={@class} fill="none" viewBox="0 0 24 24" stroke-width="1.5" stroke="currentColor">
-      <path
-        stroke-linecap="round"
-        stroke-linejoin="round"
-        d="M12 6v6h4.5m4.5 0a9 9 0 1 1-18 0 9 9 0 0 1 18 0Z"
-      />
-    </svg>
-    """
-  end
-
-  def icon(%{name: "clipboard"} = assigns) do
-    ~H"""
-    <svg class={@class} fill="none" viewBox="0 0 24 24" stroke-width="1.5" stroke="currentColor">
-      <path
-        stroke-linecap="round"
-        stroke-linejoin="round"
-        d="M8.25 7.5V6.108c0-1.135.845-2.098 1.976-2.192.373-.03.748-.057 1.123-.08M15.75 18H18a2.25 2.25 0 0 0 2.25-2.25V6.108c0-1.135-.845-2.098-1.976-2.192a48.424 48.424 0 0 0-1.123-.08M15.75 18.75v-1.875a3.375 3.375 0 0 0-3.375-3.375h-1.5a1.125 1.125 0 0 1-1.125-1.125v-1.5A3.375 3.375 0 0 0 6.375 7.5H5.25m11.9-3.664A2.251 2.251 0 0 0 15 2.25h-1.5a2.251 2.251 0 0 0-2.15 1.586m5.8 0c.065.21.1.433.1.664v.75h-6V4.5c0-.231.035-.454.1-.664M6.75 7.5H4.875c-.621 0-1.125.504-1.125 1.125v12c0 .621.504 1.125 1.125 1.125h9.75c.621 0 1.125-.504 1.125-1.125V16.5a9 9 0 0 0-9-9Z"
-      />
-    </svg>
-    """
-  end
-
-  def icon(%{name: "globe"} = assigns) do
-    ~H"""
-    <svg class={@class} fill="none" viewBox="0 0 24 24" stroke-width="1.5" stroke="currentColor">
-      <path
-        stroke-linecap="round"
-        stroke-linejoin="round"
-        d="M12 21a9.004 9.004 0 0 0 8.716-6.747M12 21a9.004 9.004 0 0 1-8.716-6.747M12 21c2.485 0 4.5-4.03 4.5-9S14.485 3 12 3m0 18c-2.485 0-4.5-4.03-4.5-9S9.515 3 12 3m0 0a8.997 8.997 0 0 1 7.843 4.582M12 3a8.997 8.997 0 0 0-7.843 4.582m15.686 0A11.953 11.953 0 0 1 12 10.5c-2.998 0-5.74-1.1-7.843-2.918m15.686 0A8.959 8.959 0 0 1 21 12c0 .778-.099 1.533-.284 2.253m0 0A17.919 17.919 0 0 1 12 16.5c-3.162 0-6.133-.815-8.716-2.247m0 0A9.015 9.015 0 0 1 3 12c0-1.605.42-3.113 1.157-4.418"
-      />
-    </svg>
-    """
-  end
-
-  def icon(%{name: "grid"} = assigns) do
-    ~H"""
-    <svg class={@class} fill="none" viewBox="0 0 24 24" stroke-width="1.5" stroke="currentColor">
-      <path
-        stroke-linecap="round"
-        stroke-linejoin="round"
-        d="M3.75 6A2.25 2.25 0 0 1 6 3.75h2.25A2.25 2.25 0 0 1 10.5 6v2.25a2.25 2.25 0 0 1-2.25 2.25H6a2.25 2.25 0 0 1-2.25-2.25V6ZM3.75 15.75A2.25 2.25 0 0 1 6 13.5h2.25a2.25 2.25 0 0 1 2.25 2.25V18a2.25 2.25 0 0 1-2.25 2.25H6A2.25 2.25 0 0 1 3.75 18v-2.25ZM13.5 6a2.25 2.25 0 0 1 2.25-2.25H18A2.25 2.25 0 0 1 20.25 6v2.25A2.25 2.25 0 0 1 18 10.5h-2.25a2.25 2.25 0 0 1-2.25-2.25V6ZM13.5 15.75a2.25 2.25 0 0 1 2.25-2.25H18a2.25 2.25 0 0 1 2.25 2.25V18A2.25 2.25 0 0 1 18 20.25h-2.25a2.25 2.25 0 0 1-2.25-2.25v-2.25Z"
-      />
-    </svg>
-    """
-  end
-
-  def icon(%{name: "menu"} = assigns) do
-    ~H"""
-    <svg class={@class} fill="none" viewBox="0 0 24 24" stroke-width="1.5" stroke="currentColor">
-      <path
-        stroke-linecap="round"
-        stroke-linejoin="round"
-        d="M3.75 6.75h16.5M3.75 12h16.5m-16.5 5.25h16.5"
-      />
-    </svg>
-    """
-  end
-
-  def icon(%{name: "search"} = assigns) do
-    ~H"""
-    <svg class={@class} fill="none" viewBox="0 0 24 24" stroke-width="1.5" stroke="currentColor">
-      <path
-        stroke-linecap="round"
-        stroke-linejoin="round"
-        d="m21 21-5.197-5.197m0 0A7.5 7.5 0 1 0 5.196 5.196a7.5 7.5 0 0 0 10.607 10.607Z"
-      />
-    </svg>
-    """
-  end
-
-  def icon(%{name: "chat"} = assigns) do
-    ~H"""
-    <svg class={@class} fill="none" viewBox="0 0 24 24" stroke-width="1.5" stroke="currentColor">
-      <path
-        stroke-linecap="round"
-        stroke-linejoin="round"
-        d="M8.625 12a.375.375 0 1 1-.75 0 .375.375 0 0 1 .75 0Zm0 0H8.25m4.125 0a.375.375 0 1 1-.75 0 .375.375 0 0 1 .75 0Zm0 0H12m4.125 0a.375.375 0 1 1-.75 0 .375.375 0 0 1 .75 0Zm0 0h-.375M21 12c0 4.556-4.03 8.25-9 8.25a9.764 9.764 0 0 1-2.555-.337A5.972 5.972 0 0 1 5.41 20.97a5.969 5.969 0 0 1-.474-.065 4.48 4.48 0 0 0 .978-2.025c.09-.457-.133-.901-.467-1.226C3.93 16.178 3 14.189 3 12c0-4.556 4.03-8.25 9-8.25s9 3.694 9 8.25Z"
-      />
-    </svg>
-    """
-  end
-
-  def icon(%{name: "palette"} = assigns) do
-    ~H"""
-    <svg class={@class} fill="none" viewBox="0 0 24 24" stroke-width="1.5" stroke="currentColor">
-      <path
-        stroke-linecap="round"
-        stroke-linejoin="round"
-        d="M4.098 19.902a3.75 3.75 0 0 0 5.304 0l6.401-6.402M6.75 21A3.75 3.75 0 0 1 3 17.25V4.125C3 3.504 3.504 3 4.125 3h5.25c.621 0 1.125.504 1.125 1.125v4.072M6.75 21a3.75 3.75 0 0 0 3.75-3.75V8.197M6.75 21h13.125c.621 0 1.125-.504 1.125-1.125v-5.25c0-.621-.504-1.125-1.125-1.125h-4.072M10.5 8.197l2.88-2.88c.438-.439 1.15-.439 1.59 0l3.712 3.713c.44.44.44 1.152 0 1.59l-2.879 2.88M6.75 17.25h.008v.008H6.75v-.008Z"
-      />
-    </svg>
-    """
-  end
-
-  def icon(%{name: "device"} = assigns) do
-    ~H"""
-    <svg class={@class} fill="none" viewBox="0 0 24 24" stroke-width="1.5" stroke="currentColor">
-      <path
-        stroke-linecap="round"
-        stroke-linejoin="round"
-        d="M10.5 1.5H8.25A2.25 2.25 0 0 0 6 3.75v16.5a2.25 2.25 0 0 0 2.25 2.25h7.5A2.25 2.25 0 0 0 18 20.25V3.75a2.25 2.25 0 0 0-2.25-2.25H13.5m-3 0V3h3V1.5m-3 0h3m-3 18.75h3"
-      />
-    </svg>
-    """
-  end
-
-  def icon(%{name: "link"} = assigns) do
-    ~H"""
-    <svg class={@class} fill="none" viewBox="0 0 24 24" stroke-width="1.5" stroke="currentColor">
-      <path
-        stroke-linecap="round"
-        stroke-linejoin="round"
-        d="M13.19 8.688a4.5 4.5 0 0 1 1.242 7.244l-4.5 4.5a4.5 4.5 0 0 1-6.364-6.364l1.757-1.757m13.35-.622 1.757-1.757a4.5 4.5 0 0 0-6.364-6.364l-4.5 4.5a4.5 4.5 0 0 0 1.242 7.244"
-      />
-    </svg>
-    """
-  end
-
-  def icon(%{name: "flag"} = assigns) do
-    ~H"""
-    <svg class={@class} fill="none" viewBox="0 0 24 24" stroke-width="1.5" stroke="currentColor">
-      <path
-        stroke-linecap="round"
-        stroke-linejoin="round"
-        d="M3 3v1.5M3 21v-6m0 0 2.77-.693a9 9 0 0 1 6.208.682l.108.054a9 9 0 0 0 6.086.71l3.114-.732a48.524 48.524 0 0 1-.005-10.499l-3.11.732a9 9 0 0 1-6.085-.711l-.108-.054a9 9 0 0 0-6.208-.682L3 4.5M3 15V4.5"
-      />
-    </svg>
-    """
-  end
-
-  def icon(%{name: "users"} = assigns) do
-    ~H"""
-    <svg class={@class} fill="none" viewBox="0 0 24 24" stroke-width="1.5" stroke="currentColor">
-      <path
-        stroke-linecap="round"
-        stroke-linejoin="round"
-        d="M15 19.128a9.38 9.38 0 0 0 2.625.372 9.337 9.337 0 0 0 4.121-.952 4.125 4.125 0 0 0-7.533-2.493M15 19.128v-.003c0-1.113-.285-2.16-.786-3.07M15 19.128v.106A12.318 12.318 0 0 1 8.624 21c-2.331 0-4.512-.645-6.374-1.766l-.001-.109a6.375 6.375 0 0 1 11.964-3.07M12 6.375a3.375 3.375 0 1 1-6.75 0 3.375 3.375 0 0 1 6.75 0Zm8.25 2.25a2.625 2.625 0 1 1-5.25 0 2.625 2.625 0 0 1 5.25 0Z"
-      />
-    </svg>
-    """
-  end
-
-  def icon(%{name: "chip"} = assigns) do
-    ~H"""
-    <svg class={@class} fill="none" viewBox="0 0 24 24" stroke-width="1.5" stroke="currentColor">
-      <path
-        stroke-linecap="round"
-        stroke-linejoin="round"
-        d="M8.25 3v1.5M4.5 8.25H3m18 0h-1.5M4.5 12H3m18 0h-1.5m-15 3.75H3m18 0h-1.5M8.25 19.5V21M12 3v1.5m0 15V21m3.75-18v1.5m0 15V21m-9-1.5h10.5a2.25 2.25 0 0 0 2.25-2.25V6.75a2.25 2.25 0 0 0-2.25-2.25H6.75A2.25 2.25 0 0 0 4.5 6.75v10.5a2.25 2.25 0 0 0 2.25 2.25Zm.75-12h9v9h-9v-9Z"
-      />
-    </svg>
-    """
-  end
-
-  def icon(%{name: "bulb"} = assigns) do
-    ~H"""
-    <svg class={@class} fill="none" viewBox="0 0 24 24" stroke-width="1.5" stroke="currentColor">
-      <path
-        stroke-linecap="round"
-        stroke-linejoin="round"
-        d="M12 18v-5.25m0 0a6.01 6.01 0 0 0 1.5-.189m-1.5.189a6.01 6.01 0 0 1-1.5-.189m3.75 7.478a12.06 12.06 0 0 1-4.5 0m3.75 2.383a14.406 14.406 0 0 1-3 0M14.25 18v-.192c0-.983.658-1.823 1.508-2.316a7.5 7.5 0 1 0-7.517 0c.85.493 1.509 1.333 1.509 2.316V18"
-      />
-    </svg>
-    """
-  end
-
-  def icon(%{name: "terminal"} = assigns) do
-    ~H"""
-    <svg class={@class} fill="none" viewBox="0 0 24 24" stroke-width="1.5" stroke="currentColor">
-      <path
-        stroke-linecap="round"
-        stroke-linejoin="round"
-        d="m6.75 7.5 3 2.25-3 2.25m4.5 0h3m-9 8.25h13.5A2.25 2.25 0 0 0 21 18V6a2.25 2.25 0 0 0-2.25-2.25H5.25A2.25 2.25 0 0 0 3 6v12a2.25 2.25 0 0 0 2.25 2.25Z"
-      />
-    </svg>
-    """
-  end
-
-  def icon(%{name: "sliders"} = assigns) do
-    ~H"""
-    <svg class={@class} fill="none" viewBox="0 0 24 24" stroke-width="1.5" stroke="currentColor">
-      <path
-        stroke-linecap="round"
-        stroke-linejoin="round"
-        d="M10.5 6h9.75M10.5 6a1.5 1.5 0 1 1-3 0m3 0a1.5 1.5 0 1 0-3 0M3.75 6H7.5m3 12h9.75m-9.75 0a1.5 1.5 0 0 1-3 0m3 0a1.5 1.5 0 0 0-3 0m-3.75 0H7.5m9-6h3.75m-3.75 0a1.5 1.5 0 0 1-3 0m3 0a1.5 1.5 0 0 0-3 0m-9.75 0h9.75"
-      />
-    </svg>
-    """
-  end
-
-  def icon(%{name: "box"} = assigns) do
-    ~H"""
-    <svg class={@class} fill="none" viewBox="0 0 24 24" stroke-width="1.5" stroke="currentColor">
-      <path
-        stroke-linecap="round"
-        stroke-linejoin="round"
-        d="m20.25 7.5-.625 10.632a2.25 2.25 0 0 1-2.247 2.118H6.622a2.25 2.25 0 0 1-2.247-2.118L3.75 7.5M10 11.25h4M3.375 7.5h17.25c.621 0 1.125-.504 1.125-1.125v-1.5c0-.621-.504-1.125-1.125-1.125H3.375c-.621 0-1.125.504-1.125 1.125v1.5c0 .621.504 1.125 1.125 1.125Z"
-      />
-    </svg>
-    """
-  end
-
-  def icon(%{name: "user"} = assigns) do
-    ~H"""
-    <svg class={@class} fill="none" viewBox="0 0 24 24" stroke-width="1.5" stroke="currentColor">
-      <path
-        stroke-linecap="round"
-        stroke-linejoin="round"
-        d="M15.75 6a3.75 3.75 0 1 1-7.5 0 3.75 3.75 0 0 1 7.5 0zM4.501 20.118a7.5 7.5 0 0 1 14.998 0A17.933 17.933 0 0 1 12 21.75c-2.676 0-5.216-.584-7.499-1.632z"
-      />
-    </svg>
-    """
-  end
-
-  def icon(assigns) do
-    ~H"""
-    <span class={@class}></span>
-    """
-  end
-
-  # ============================================================================
   # Buttons
   # ============================================================================
 
@@ -580,6 +231,7 @@ defmodule PrismWeb.CoreComponents do
   button there; `ghost` is quiet, for Cancel, Close and each act beside
   the main one; `secondary` is a quiet one with an edge, where a row of
   acts needs them told apart from text; `danger` is an act that removes.
+  One that takes no press, unless it is busy, is grey and says so by that.
 
   `busy` is a press still being worked on, for as long as the server says
   so: the button turns a spinner, says `busy_label` in place of its words
@@ -592,7 +244,8 @@ defmodule PrismWeb.CoreComponents do
   attr :class, :string, default: ""
   attr :busy, :boolean, default: false
   attr :busy_label, :string, default: nil, doc: "what the press is doing, while `busy`"
-  attr :rest, :global, include: ~w(disabled form name value)
+  attr :rest, :global, include: ~w(disabled form name value popovertarget popovertargetaction)
+
   slot :inner_block, required: true
 
   def button(assigns) do
@@ -608,7 +261,7 @@ defmodule PrismWeb.CoreComponents do
       data-busy={@busy}
       aria-busy={@busy && "true"}
       class={[
-        "btn inline-flex items-center justify-center gap-2 rounded-lg font-medium transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-border-focus disabled:cursor-default disabled:opacity-60",
+        "btn inline-flex items-center justify-center gap-2 rounded-full font-semibold transition duration-150 enabled:active:scale-[0.97] disabled:cursor-default motion-reduce:transition-none",
         button_size_class(@size),
         button_variant_class(@variant),
         @class
@@ -623,21 +276,21 @@ defmodule PrismWeb.CoreComponents do
     """
   end
 
-  defp button_size_class("sm"), do: "px-3 py-1.5 text-note"
-  defp button_size_class(_), do: "px-4 py-2 text-read"
+  defp button_size_class("sm"), do: "min-h-9 px-3.5 py-1 text-note"
+  defp button_size_class(_), do: "min-h-11 px-5 py-1.5 text-read"
 
   defp button_variant_class("primary"),
-    do: "bg-accent-primary text-on-accent hover:bg-accent-muted"
+    do: "bg-accent-primary text-on-accent enabled:hover:bg-accent-hover"
 
   defp button_variant_class("secondary"),
     do:
-      "border border-border-default bg-surface-overlay text-text-primary hover:bg-border-default"
+      "border border-border-control bg-surface-raised text-text-primary enabled:hover:bg-surface-overlay"
 
   defp button_variant_class("danger"),
-    do: "border border-status-error/50 text-status-error hover:bg-status-error/10"
+    do: "border border-border-control text-status-error enabled:hover:bg-error-surface"
 
   defp button_variant_class("ghost"),
-    do: "text-text-secondary hover:bg-surface-overlay hover:text-text-primary"
+    do: "text-text-secondary enabled:hover:bg-surface-overlay enabled:hover:text-text-primary"
 
   # ============================================================================
   # Badges
@@ -649,7 +302,7 @@ defmodule PrismWeb.CoreComponents do
   def badge(assigns) do
     ~H"""
     <span class={[
-      "inline-flex items-center [overflow-wrap:normal] rounded-full px-2.5 py-0.5 text-label font-medium",
+      "inline-flex items-center [overflow-wrap:normal] rounded-full px-2.5 py-0.5 text-label font-semibold",
       badge_color_class(@color)
     ]}>
       {render_slot(@inner_block)}
@@ -658,37 +311,40 @@ defmodule PrismWeb.CoreComponents do
   end
 
   defp badge_color_class("green"),
-    do: "border border-status-success/30 bg-status-success/10 text-status-success"
+    do: "bg-work-surface text-status-success"
 
   defp badge_color_class("red"),
-    do: "border border-status-error/30 bg-status-error/10 text-status-error"
+    do: "bg-error-surface text-status-error"
 
   defp badge_color_class("yellow"),
-    do: "border border-status-warning/30 bg-status-warning/10 text-status-warning"
+    do: "bg-warning-surface text-status-warning"
 
   defp badge_color_class("blue"),
-    do: "border border-status-info/30 bg-status-info/10 text-status-info"
+    do: "bg-surface-overlay text-status-info"
 
   defp badge_color_class(_),
-    do: "border border-border-default bg-surface-overlay text-text-secondary"
+    do: "bg-surface-overlay text-text-secondary"
 
   # ============================================================================
   # Avatars
   # ============================================================================
 
-  # One of a few colours, the same for a name each time: each a fill dark
-  # enough, in light and in dark, for the white initial on it to be read
-  # (`avatar_tints/0`, which a test measures).
-  @avatar_tints ~w(bg-violet-700 bg-amber-700 bg-rose-700 bg-teal-700 bg-sky-700 bg-indigo-700)
-  @avatar_none "bg-purple-700"
+  # What tells one person, or one thread, from another: a ground and the
+  # ink that is read on it, in light and in dark (which a test measures).
+  @tints [
+    "bg-work-surface text-status-success",
+    "bg-warning-surface text-status-warning",
+    "bg-error-surface text-status-error",
+    "bg-surface-overlay text-status-info"
+  ]
 
-  @doc "The fills an avatar takes, a named person's and nobody's."
-  @spec avatar_tints() :: [String.t()]
-  def avatar_tints, do: [@avatar_none | @avatar_tints]
+  @doc "The classes of one of a few tints, the same for `key` each time."
+  @spec tint(term()) :: String.t()
+  def tint(key), do: Enum.at(@tints, :erlang.phash2(key, length(@tints)))
 
   @doc """
-  A person's avatar: their name's first letter, white, on one of a few
-  colours, the same for a name each time; `?` for nobody named.
+  A person's avatar: their name's first letter on one of a few tints, the
+  same for a name each time; `?` on none for nobody named.
   """
   attr :name, :string, default: nil
 
@@ -697,8 +353,8 @@ defmodule PrismWeb.CoreComponents do
     <span
       aria-hidden="true"
       class={[
-        "flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-read font-semibold text-white",
-        avatar_tint(@name)
+        "flex h-10 w-10 shrink-0 items-center justify-center rounded-full text-read font-bold",
+        if(@name, do: tint(@name), else: "bg-surface-overlay text-text-secondary")
       ]}
     >
       {avatar_initial(@name)}
@@ -709,9 +365,6 @@ defmodule PrismWeb.CoreComponents do
   defp avatar_initial(nil), do: "?"
   defp avatar_initial(name), do: name |> String.first() |> String.upcase()
 
-  defp avatar_tint(nil), do: @avatar_none
-  defp avatar_tint(name), do: Enum.at(@avatar_tints, :erlang.phash2(name, length(@avatar_tints)))
-
   # ============================================================================
   # Cards
   # ============================================================================
@@ -721,7 +374,7 @@ defmodule PrismWeb.CoreComponents do
 
   def card(assigns) do
     ~H"""
-    <div class={["rounded-lg border border-border-default bg-surface-raised p-5", @class]}>
+    <div class={["rounded-2xl bg-surface-base p-5", @class]}>
       {render_slot(@inner_block)}
     </div>
     """
@@ -730,12 +383,16 @@ defmodule PrismWeb.CoreComponents do
   @doc """
   A part of a page: its heading, at most one line under it that says what
   the part is for (`explain`), the acts that belong to the whole part, and
-  what it holds.
+  what it holds, on a ground of its own: beside the heading where the page
+  has the room, under it where it has not. What needs the page's whole
+  width, a table or a long list, is `wide` and stands under its heading at
+  every width.
   """
   attr :title, :string, required: true
   attr :explain, :string, default: nil
   attr :id, :string, default: nil
   attr :class, :string, default: ""
+  attr :wide, :boolean, default: false
   slot :actions
   slot :inner_block, required: true
 
@@ -744,12 +401,23 @@ defmodule PrismWeb.CoreComponents do
     <section
       id={@id}
       aria-label={@title}
-      class={["rounded-lg border border-border-default bg-surface-raised p-5", @class]}
+      class={[
+        "grid gap-x-10 gap-y-4 border-t border-border-default pt-8 pb-2",
+        not @wide && "@3xl:grid-cols-[31fr_55fr]",
+        @class
+      ]}
     >
-      <div class="flex flex-wrap items-start justify-between gap-x-4 gap-y-2">
+      <div class={[
+        "flex flex-wrap items-start justify-between gap-x-4 gap-y-3",
+        not @wide && "@3xl:flex-col @3xl:justify-start @3xl:pt-3"
+      ]}>
         <div class="min-w-0">
-          <h3 class="text-heading font-semibold text-text-primary">{@title}</h3>
-          <p :if={@explain} data-explain class="mt-1 max-w-prose-line text-note text-text-secondary">
+          <h3 class="text-heading font-bold text-text-primary">{@title}</h3>
+          <p
+            :if={@explain}
+            data-explain
+            class="mt-1.5 max-w-prose-line text-note text-text-secondary"
+          >
             {@explain}
           </p>
         </div>
@@ -757,7 +425,7 @@ defmodule PrismWeb.CoreComponents do
           {render_slot(@actions)}
         </div>
       </div>
-      <div class="mt-4">
+      <div class="@container min-w-0 self-start rounded-2xl bg-surface-base px-4 py-4 @3xl:px-6 @3xl:py-5">
         {render_slot(@inner_block)}
       </div>
     </section>
@@ -793,7 +461,7 @@ defmodule PrismWeb.CoreComponents do
         <tr>
           <th
             :for={col <- @col}
-            class="px-4 py-3 text-left text-label font-medium text-text-muted"
+            class="px-4 py-3 text-left text-label font-semibold text-text-muted"
           >
             {col[:label]}
           </th>
@@ -862,13 +530,13 @@ defmodule PrismWeb.CoreComponents do
     >
       <.focus_wrap id={@id <> "-wrap"} class="flex h-full items-center justify-center">
         <div
-          class="fixed inset-0 bg-black/50"
+          class="fixed inset-0 bg-black/35"
           phx-click={@on_cancel}
         />
         <div
           data-sheet
           class={[
-            "relative z-10 w-full rounded-lg border border-border-default bg-surface-raised text-text-primary shadow-xl",
+            "relative z-10 w-full rounded-2xl bg-surface-raised text-text-primary shadow-xl",
             @size == "wide" && "max-w-2xl max-h-[min(80vh,100%)] flex flex-col",
             @size == "default" && "max-w-lg max-h-full overflow-y-auto p-6"
           ]}
@@ -1005,8 +673,8 @@ defmodule PrismWeb.CoreComponents do
     ~H"""
     <div class="flex flex-wrap items-start justify-between gap-x-4 gap-y-3">
       <div class="min-w-0">
-        <h2 class="text-title font-semibold text-text-primary">{@title}</h2>
-        <p :if={@explain} data-explain class="mt-1 max-w-prose-line text-read text-text-secondary">
+        <h2 class="text-title font-bold text-text-primary">{@title}</h2>
+        <p :if={@explain} data-explain class="mt-1.5 max-w-prose-line text-read text-text-secondary">
           {@explain}
         </p>
       </div>
@@ -1023,7 +691,7 @@ defmodule PrismWeb.CoreComponents do
 
   attr :label, :string, required: true
   attr :active, :boolean, default: false
-  attr :active_class, :string, default: "bg-accent-primary/15 text-text-primary"
+  attr :active_class, :string, default: "bg-work-surface text-status-success"
   attr :class, :string, default: ""
   attr :rest, :global
 
@@ -1031,7 +699,7 @@ defmodule PrismWeb.CoreComponents do
     ~H"""
     <button
       class={[
-        "px-3 py-1.5 rounded-full text-label font-medium transition-colors",
+        "min-h-9 rounded-full px-3.5 py-1 text-note font-semibold transition-colors",
         if(@active,
           do: @active_class,
           else: "bg-surface-overlay text-text-secondary hover:text-text-primary"
@@ -1060,7 +728,7 @@ defmodule PrismWeb.CoreComponents do
     <input
       type={@type}
       class={[
-        "w-full rounded-lg border border-border-default bg-surface-base px-3 py-2 text-read text-text-primary placeholder:text-text-muted focus:border-border-focus focus:outline-none focus:ring-1 focus:ring-border-focus",
+        "w-full rounded-lg border border-border-control bg-surface-raised px-3.5 py-2 text-read text-text-primary placeholder:text-text-muted hover:border-text-muted",
         @class
       ]}
       aria-describedby={@rest[:id] && @rest[:id] <> "-refusal"}
@@ -1079,7 +747,7 @@ defmodule PrismWeb.CoreComponents do
     ~H"""
     <textarea
       class={[
-        "w-full rounded-lg border border-border-default bg-surface-base px-3 py-2 text-read text-text-primary placeholder:text-text-muted focus:border-border-focus focus:outline-none focus:ring-1 focus:ring-border-focus",
+        "w-full rounded-lg border border-border-control bg-surface-raised px-3.5 py-2 text-read text-text-primary placeholder:text-text-muted hover:border-text-muted",
         @class
       ]}
       aria-describedby={@rest[:id] && @rest[:id] <> "-refusal"}
@@ -1146,7 +814,7 @@ defmodule PrismWeb.CoreComponents do
   the refusal under it (`refusal`), which the form clears as the field
   changes. `for` is the control's id. In a list of settings, where the
   label is the setting's name and what a person scans for, `setting`
-  draws it at the size of what is read, in the ink of what is read.
+  draws it at the size of what is read.
   """
   attr :label, :string, required: true
   attr :for, :string, default: nil
@@ -1158,8 +826,8 @@ defmodule PrismWeb.CoreComponents do
 
   def form_field(assigns) do
     ~H"""
-    <div class={["space-y-1.5", @class]}>
-      <label for={@for} class={["block font-medium", form_label_class(@setting)]}>{@label}</label>
+    <div class={["space-y-2", @class]}>
+      <label for={@for} class={form_label_class(@setting)}>{@label}</label>
       {render_slot(@inner_block)}
       <p :if={@hint && !@refusal} class="max-w-prose-line text-note text-text-muted">{@hint}</p>
       <.field_refusal :if={@refusal} id={@for && @for <> "-refusal"}>{@refusal}</.field_refusal>
@@ -1167,8 +835,8 @@ defmodule PrismWeb.CoreComponents do
     """
   end
 
-  defp form_label_class(true), do: "text-read text-text-primary"
-  defp form_label_class(false), do: "text-label text-text-secondary"
+  defp form_label_class(true), do: "block text-read font-semibold text-text-primary"
+  defp form_label_class(false), do: "block text-note font-semibold text-text-primary"
 
   @doc """
   A tick-box row of a form: the box (the slot), its label beside it, at
@@ -1219,7 +887,7 @@ defmodule PrismWeb.CoreComponents do
     <div
       role="group"
       aria-label={@name}
-      class="inline-flex max-w-full flex-wrap gap-0.5 rounded-lg border border-border-default bg-surface-base p-0.5"
+      class="inline-flex max-w-full flex-wrap gap-0.5 rounded-2xl bg-surface-overlay p-1"
     >
       <button
         :for={{value, words} <- @options}
@@ -1228,10 +896,10 @@ defmodule PrismWeb.CoreComponents do
         phx-click={@event}
         {%{"phx-value-" <> @param => value}}
         class={[
-          "rounded-md px-3 py-1.5 text-read transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-border-focus",
+          "min-h-9 rounded-full px-4 py-1 text-note font-semibold transition-colors",
           if(@chosen == value,
-            do: "bg-accent-primary font-medium text-on-accent",
-            else: "text-text-secondary hover:bg-surface-overlay hover:text-text-primary"
+            do: "bg-accent-primary text-on-accent",
+            else: "text-text-secondary hover:text-text-primary"
           )
         ]}
       >
@@ -1275,7 +943,7 @@ defmodule PrismWeb.CoreComponents do
     ~H"""
     <.button
       type="button"
-      variant="secondary"
+      variant="ghost"
       size="sm"
       data-copy
       aria-label={@what && "Copy #{@what}"}
@@ -1283,7 +951,7 @@ defmodule PrismWeb.CoreComponents do
       phx-mounted={JS.ignore_attributes(["data-copied"])}
       {@rest}
     >
-      <span data-copy-label>{@label}</span><span
+      <.icon name="copy" class="h-[18px] w-[18px]" /><span data-copy-label>{@label}</span><span
         data-copy-said
         role="status"
         aria-live="polite"
@@ -1311,9 +979,10 @@ defmodule PrismWeb.CoreComponents do
       id={@id}
       open={@open}
       phx-mounted={JS.ignore_attributes(["open"])}
-      class={["text-note text-text-secondary", @class]}
+      class={["group/fold text-note text-text-secondary", @class]}
     >
-      <summary class="cursor-pointer select-none text-text-muted hover:text-text-primary">
+      <summary class="-ml-1 inline-flex min-h-9 cursor-pointer list-none items-center gap-1.5 rounded-full pr-3 pl-1 font-semibold text-text-primary select-none hover:bg-surface-overlay [&::-webkit-details-marker]:hidden">
+        <.icon name="right" class="h-[18px] w-[18px] transition-transform group-open/fold:rotate-90" />
         {@summary}
       </summary>
       <div class="mt-3">{render_slot(@inner_block)}</div>
@@ -1339,9 +1008,14 @@ defmodule PrismWeb.CoreComponents do
         <p
           :if={@answer.kind != :refused or at > 0}
           role="status"
-          class="max-w-prose-line text-note text-text-secondary"
+          class="flex max-w-prose-line gap-1.5 text-note text-status-success"
         >
-          <.said_line id={"row-answer-#{at}"} line={line} />
+          <.icon
+            :if={@answer.kind != :refused and at == 0}
+            name="check"
+            class="mt-0.5 h-[18px] w-[18px] shrink-0"
+          />
+          <span class="min-w-0"><.said_line id={"row-answer-#{at}"} line={line} /></span>
         </p>
       <% end %>
     </div>

@@ -385,13 +385,11 @@ defmodule PrismWeb.ApiKeysLive do
 
           <%!-- A key with nothing ticked would hold the first preset's
                permissions. The row stays in sight at the foot of the page
-               however long the list above it, on a small screen too: it
-               sticks to the page's own edge, past the padding the layout's
-               scroller keeps (`layouts/app.html.heex`), so nothing of the
-               form shows under it. --%>
+               however long the list above it, on a small screen too
+               (`.page-bar`, app.css). --%>
           <div
             data-test="api-key-submit-row"
-            class="sticky -bottom-4 @2xl:-bottom-8 z-10 -mx-5 -mb-5 flex flex-wrap items-center gap-2 rounded-b-lg border-t border-border-default bg-surface-raised px-5 py-3"
+            class="page-bar bg-surface-base flex flex-wrap items-center gap-2"
           >
             <.button type="submit" disabled={@checked_scopes == []} phx-disable-with="Creating…">
               Create key
