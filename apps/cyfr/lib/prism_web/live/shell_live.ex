@@ -107,7 +107,9 @@ defmodule PrismWeb.ShellLive do
   tincture, a canvas or a version installed or removed while the shell is
   open is decided as the registry lists it now. A thread whose canvas is
   not installed shows no canvas, and validates nothing; its apps still
-  open, and the picker is drawn.
+  open, and the picker is drawn. A canvas held from an earlier showing is
+  compared with its versions when its thread is picked again and when a
+  page over it closes; one with nothing newer keeps its frame.
 
   A layout published anywhere for this person (`Cyfr.Bus.LayoutPublished`
   on their own topic) is read again: one naming no thread is the layout,
@@ -792,7 +794,12 @@ defmodule PrismWeb.ShellLive do
   def handle_event("page_shown", %{"path" => path}, socket) when is_binary(path) do
     covered = covered_at?(path)
     if pid = socket.assigns.aqua_panel, do: send(pid, {:covered, covered})
-    {:noreply, assign(socket, covered: covered, path: path)}
+    back? = socket.assigns.covered and not covered
+    socket = assign(socket, covered: covered, path: path)
+    # A page that closes shows the canvas again, as a switch back to its
+    # thread does (`drop_outdated/2`).
+    {:noreply,
+     if(back?, do: socket |> drop_outdated(socket.assigns.shown) |> place(), else: socket)}
   end
 
   # What the person's system shows moved between light and dark while the

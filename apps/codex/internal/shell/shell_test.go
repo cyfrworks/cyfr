@@ -534,9 +534,17 @@ func TestLocked_SaysWhereALostKeyIsRemoved(t *testing.T) {
 }
 
 // termsShown is the fake account service's terms as a page shows them,
-// unescaped (body): their title opens their text, outside the box's label.
-var termsShown = `<label class="box"><input type="checkbox" name="accept" value="yes" required title="">I accept the terms</label>
-<details><summary>Terms of Service</summary><p class="terms">` + accounttest.Terms + `</p></details>`
+// unescaped (body): their title opens their text, which the page's script
+// draws, outside the box's label. links is whether the page may link out,
+// which a machine's own screen may not.
+func termsShown(links bool) string {
+	marked := ""
+	if links {
+		marked = " data-links"
+	}
+	return `<label class="box"><input type="checkbox" name="accept" value="yes" required title="">I accept the terms</label>
+<details><summary>Terms of Service</summary><div class="terms"` + marked + `>` + accounttest.Terms + `</div></details><script type="module">` + termsScript + `</script>`
+}
 
 // A lock CYFR's going away made shows no form while CYFR does not answer,
 // and asks again; once CYFR answers, the lock page shows its form, with
@@ -696,7 +704,7 @@ func TestSetup_ATermsReadThatFailedIsReadAgain(t *testing.T) {
 	if !blip.failed.Load() {
 		t.Fatal("the first page read no terms")
 	}
-	if shown := at(b, "/?way=new"); !strings.Contains(shown, termsShown) {
+	if shown := at(b, "/?way=new"); !strings.Contains(shown, termsShown(true)) {
 		t.Fatalf("the account service answers the terms now, and the page shows none:\n%s", shown)
 	}
 }
@@ -711,7 +719,7 @@ func TestSetup_TheTermsAreAcceptedFirst(t *testing.T) {
 	home.accounts.Policy = &account.Policy{Version: "2026-10", URL: terms}
 	b := newBox(t, home, t.TempDir())
 	asked := b.do(http.MethodGet, "/?way=new", "", nil)
-	if !strings.Contains(body(asked), termsShown) || !strings.Contains(asked.Body.String(), "Be &lt;b&gt;kind&lt;/b&gt;.") {
+	if !strings.Contains(body(asked), termsShown(true)) || !strings.Contains(asked.Body.String(), "Be &lt;b&gt;kind&lt;/b&gt;.") {
 		t.Fatalf("the setup page shows no terms, or not as text:\n%s", asked.Body)
 	}
 	p := b.shown()
@@ -724,7 +732,7 @@ func TestSetup_TheTermsAreAcceptedFirst(t *testing.T) {
 	b.post("/setup", url.Values{"name": {"alice"}, "secret": {p}, "again": {p}, "accept": {"yes"}})
 	home.accounts.Policy = &account.Policy{Version: "2026-11", URL: terms}
 	b.post("/saved", nil)
-	if page := b.page(); !strings.Contains(page, "terms changed") || !strings.Contains(page, `name="accept"`) || !strings.Contains(page, termsShown) {
+	if page := b.page(); !strings.Contains(page, "terms changed") || !strings.Contains(page, `name="accept"`) || !strings.Contains(page, termsShown(true)) {
 		t.Fatalf("newer terms are not asked:\n%s", page)
 	}
 	ticketOf(t, b.post("/saved", url.Values{"accept": {"yes"}}), home)

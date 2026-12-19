@@ -21,7 +21,9 @@ var callCmd = &cobra.Command{
 	Long:    "Directly invoke any registered MCP tool by name, passing an optional JSON object as arguments. Useful for debugging, scripting, and accessing tools that don't have a dedicated CLI command.",
 	Example: `  cyfr call system '{"action":"status"}'
   cyfr call entry '{"action":"search","query":"sentiment"}'
-  cyfr call vault '{"action":"list"}'`,
+  cyfr call vault '{"action":"list"}'
+  cyfr call file '{"action":"read","path":"data/notes.txt"}'
+  cyfr call file '{"action":"write","path":"data/notes.txt","content":"Buy flour"}'`,
 	Args: cobra.RangeArgs(1, 2),
 	RunE: func(cmd *cobra.Command, args []string) error {
 		toolArgs, err := callObject(args[1:])
