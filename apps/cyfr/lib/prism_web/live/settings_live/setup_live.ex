@@ -495,7 +495,8 @@ defmodule PrismWeb.SettingsLive.SetupLive do
               <p>
                 What was made since the copy is gone, and everyone signs in again. API keys and
                 webhooks wait to be enabled again, every key in the Vault to be entered again,
-                and a shared key to be shared again. People blocked or removed since are in again.
+                and a shared key to be shared again. CYFR asks again where someone had answered
+                Always. People blocked or removed since are in again.
               </p>
             </div>
           </.details_fold>

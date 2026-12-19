@@ -3495,7 +3495,8 @@ defmodule PrismWeb.SettingsLiveTest do
       assert how =~
                "What was made since the copy is gone, and everyone signs in again. API keys and " <>
                  "webhooks wait to be enabled again, every key in the Vault to be entered again, " <>
-                 "and a shared key to be shared again. People blocked or removed since are in again."
+                 "and a shared key to be shared again. CYFR asks again where someone had answered " <>
+                 "Always. People blocked or removed since are in again."
 
       assert has_element?(view, ~s([data-test="setup"] a[href$="/settings/people#people-here"]))
       assert has_element?(view, ~s([data-test="setup"] a[href$="/settings/people#invite-cyfr"]))
