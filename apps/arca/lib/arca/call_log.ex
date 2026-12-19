@@ -40,13 +40,50 @@ defmodule Arca.CallLog do
           {:ok, [map()]} | {:error, :no_athanor | :database_error | :instance_closed}
   def list(%Prima.Actor{athanor_id: athanor_id} = actor, opts)
       when is_binary(athanor_id) and athanor_id != "" and is_list(opts) do
-    Arca.Repo.Errors.on_file(actor, "CallLog.list", fn -> {:ok, do_list(athanor_id, opts)} end)
+    Arca.Repo.Errors.on_file(actor, "CallLog.list", fn ->
+      {:ok, athanor_id |> listed(opts) |> Arca.Repo.all()}
+    end)
     |> Arca.Data.project()
   end
 
   def list(%Prima.Actor{}, opts) when is_list(opts), do: {:error, :no_athanor}
 
-  defp do_list(athanor_id, opts) do
+  @doc """
+  The rows `list/2` answers, as `logs`, and when the athanor's whole log
+  begins, as `begins_at`: its oldest row's timestamp whatever the options,
+  nil for a log that holds none. One statement reads both, so a deletion
+  beside it never leaves a row older than the beginning.
+  """
+  @spec list_from_beginning(Prima.Actor.t(), keyword()) ::
+          {:ok, %{logs: [map()], begins_at: DateTime.t() | nil}}
+          | {:error, :no_athanor | :database_error | :instance_closed}
+  def list_from_beginning(%Prima.Actor{athanor_id: athanor_id} = actor, opts)
+      when is_binary(athanor_id) and athanor_id != "" and is_list(opts) do
+    Arca.Repo.Errors.on_file(actor, "CallLog.list_from_beginning", fn ->
+      begins =
+        Row
+        |> Arca.QueryHelpers.where_athanor(athanor_id)
+        |> select([l], %{at: min(l.timestamp)})
+
+      # The beginning is one row, so a list of none still answers it.
+      read =
+        from(b in subquery(begins),
+          left_join: l in subquery(listed(athanor_id, opts)),
+          on: true,
+          order_by: [desc: l.timestamp],
+          select: {b.at, l}
+        )
+        |> Arca.Repo.all()
+
+      [{at, _newest} | _] = read
+      {:ok, %{logs: for({_at, %Row{} = log} <- read, do: log), begins_at: at}}
+    end)
+    |> Arca.Data.project()
+  end
+
+  def list_from_beginning(%Prima.Actor{}, opts) when is_list(opts), do: {:error, :no_athanor}
+
+  defp listed(athanor_id, opts) do
     limit = Keyword.get(opts, :limit, 20)
     user_id = Keyword.get(opts, :user_id)
     status = Keyword.get(opts, :status)
@@ -65,9 +102,7 @@ defmodule Arca.CallLog do
     query = if status, do: where(query, [l], l.status == ^status), else: query
     query = if request_id, do: where(query, [l], l.request_id == ^request_id), else: query
     query = if tool, do: where(query, [l], l.tool == ^tool), else: query
-    query = if since, do: where(query, [l], l.timestamp >= ^since), else: query
-
-    Arca.Repo.all(query)
+    if since, do: where(query, [l], l.timestamp >= ^since), else: query
   end
 
   @doc """
@@ -88,23 +123,6 @@ defmodule Arca.CallLog do
     |> Arca.QueryHelpers.where_tenant_unless_platform(actor)
     |> Arca.Repo.one()
   end
-
-  @doc """
-  When the actor's athanor's call log begins: its oldest row's timestamp,
-  nil for a log that holds none. An actor with no athanor is
-  `{:error, :no_athanor}`, as `list/2` answers one.
-  """
-  @spec begins_at(Prima.Actor.t()) ::
-          {:ok, DateTime.t() | nil} | {:error, :no_athanor | :database_error | :instance_closed}
-  def begins_at(%Prima.Actor{athanor_id: athanor_id} = actor)
-      when is_binary(athanor_id) and athanor_id != "" do
-    Arca.Repo.Errors.on_file(actor, "CallLog.begins_at", fn ->
-      {:ok,
-       Row |> Arca.QueryHelpers.where_athanor(athanor_id) |> Arca.Repo.aggregate(:min, :timestamp)}
-    end)
-  end
-
-  def begins_at(%Prima.Actor{}), do: {:error, :no_athanor}
 
   @doc """
   Deletes all call logs in `instance`'s file with timestamps before the

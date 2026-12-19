@@ -267,8 +267,8 @@ defmodule Sanctum.Providers.CallLog do
         |> maybe_put(:tool, args["tool"])
 
       with {:ok, opts} <- since_opt(opts, args["since"]),
-           {:ok, records} <- Arca.CallLog.list(actor, opts),
-           {:ok, begins_at} <- Arca.CallLog.begins_at(actor) do
+           {:ok, %{logs: records, begins_at: begins_at}} <-
+             Arca.CallLog.list_from_beginning(actor, opts) do
         {:ok,
          %{
            logs: Enum.map(records, &call_log_to_map/1),

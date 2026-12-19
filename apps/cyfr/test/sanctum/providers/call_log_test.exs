@@ -184,6 +184,38 @@ defmodule Sanctum.Providers.CallLogTest do
       assert list.(%{"request_id" => Prima.UUID7.request_id()}) == {0, begins}
     end
 
+    # Retention runs beside a list: it takes the old row as the rows have
+    # been read, and the beginning answered is still theirs.
+    test "list's rows and its beginning are one view of the log", %{ctx: ctx} do
+      old = opened(ctx, DateTime.add(DateTime.utc_now(), -45, :day))
+      fresh = opened(ctx, DateTime.utc_now())
+      marker = make_ref()
+      on_exit(fn -> :telemetry.detach(marker) end)
+
+      :ok =
+        :telemetry.attach(
+          marker,
+          [:arca, :repo, :query],
+          &__MODULE__.prune_once_listed/4,
+          {self(), actor(ctx)}
+        )
+
+      assert {:ok, %{logs: rows, begins_at: begins}} =
+               MCP.handle("call_log", actor(ctx), %{"action" => "list"})
+
+      assert_received {:pruned, {:ok, 1}}
+      assert Enum.map(rows, & &1.id) == [fresh.call_id, old.call_id]
+      assert begins == DateTime.to_iso8601(old.inserted_at)
+    end
+
+    def prune_once_listed(_event, _measured, %{query: "SELECT" <> query}, {pid, actor})
+        when pid == self() do
+      if query =~ "call_logs" and query =~ "ORDER BY",
+        do: send(pid, {:pruned, Arca.Retention.CallLogs.prune(actor, 30, false)})
+    end
+
+    def prune_once_listed(_event, _measured, _query, _config), do: :ok
+
     defp opened(ctx, at) do
       decision =
         Prima.Decision.new(

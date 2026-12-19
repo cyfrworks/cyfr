@@ -922,7 +922,9 @@ impl End {
     }
 
     /// The outcome that closes the attempt with this end, and with what it
-    /// cannot know the effect of (`Host::uncertain`).
+    /// cannot know the effect of (`Host::uncertain`). A refused call ran
+    /// nothing and leaves nothing uncertain: one that did ran after all, so
+    /// it closes failed, its posts with it.
     pub fn outcome(
         self,
         attempt: &str,
@@ -930,6 +932,10 @@ impl End {
         fence: u64,
         uncertain: &Value,
     ) -> Map<String, Value> {
+        let end = match self {
+            End::Refused(sentence) if *uncertain != Value::Array(vec![]) => End::Failed(sentence),
+            end => end,
+        };
         let text = |text: &str| Value::String(text.to_owned());
         let mut outcome = args([
             ("attempt", text(attempt)),
@@ -937,7 +943,7 @@ impl End {
             ("fence", Value::from(fence)),
             ("uncertain", uncertain.clone()),
         ]);
-        outcome.extend(args(match self {
+        outcome.extend(args(match end {
             End::Completed(output) => vec![("status", text("completed")), ("output", output)],
             End::Failed(sentence) => vec![
                 ("status", text("failed")),

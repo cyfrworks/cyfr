@@ -179,20 +179,31 @@ defmodule Arca.CallLogTest do
     end
   end
 
-  describe "begins_at/1" do
-    test "is the athanor's oldest row's time, nil for none" do
+  describe "list_from_beginning/2" do
+    test "answers the filtered rows and the athanor's oldest row's time, nil for none" do
       actor = Arca.Test.Actor.in_athanor("ath_test")
-      assert {:ok, nil} = CallLog.begins_at(actor)
+      assert {:ok, %{logs: [], begins_at: nil}} = CallLog.list_from_beginning(actor, [])
 
       at = ~U[2026-01-01 00:00:00.000000Z]
-      {:ok, _} = seed(%{id: "call_new"})
       {:ok, _} = seed(%{id: "call_old", timestamp: at})
+      {:ok, _} = seed(%{id: "call_mid", timestamp: DateTime.add(at, 1, :day)})
+      {:ok, _} = seed(%{id: "call_new"})
 
       {:ok, _} =
         seed(%{id: "call_theirs", athanor_id: "ath_other", timestamp: DateTime.add(at, -1, :day)})
 
-      assert {:ok, ^at} = CallLog.begins_at(actor)
-      assert {:error, :no_athanor} = CallLog.begins_at(%{actor | athanor_id: nil})
+      read = fn opts ->
+        {:ok, %{logs: logs, begins_at: ^at}} = CallLog.list_from_beginning(actor, opts)
+        assert {:ok, ^logs} = CallLog.list(actor, opts)
+        Enum.map(logs, & &1.id)
+      end
+
+      assert read.([]) == ["call_new", "call_mid", "call_old"]
+      assert read.(limit: 1) == ["call_new"]
+      assert read.(request_id: "req_none") == []
+
+      assert {:error, :no_athanor} =
+               CallLog.list_from_beginning(%{actor | athanor_id: nil}, [])
     end
   end
 

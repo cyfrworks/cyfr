@@ -850,7 +850,7 @@ defmodule PrismWeb.ActivitiesLive do
     assigns =
       assigns
       |> assign(:log, log)
-      |> assign(:not_kept, Enum.find(assigns.tree.not_kept, &(&1.call_id == call_id)))
+      |> assign(:not_kept, Map.new(assigns.tree.not_kept, &{&1.call_id, &1.why}))
       |> assign(:has_input, has_input)
       |> assign(:has_output, has_output)
       |> assign(:show_error, show_error)
@@ -910,14 +910,6 @@ defmodule PrismWeb.ActivitiesLive do
         Ended with an error: {@err}
       </p>
 
-      <p
-        :if={@not_kept}
-        class="text-note text-text-secondary"
-        data-test="activity-not-kept"
-      >
-        {@not_kept.why}
-      </p>
-
       <p :if={@tree.unread} class="text-label text-status-warning" data-test="activity-unread">
         Part of this request could not be read. Try Refresh.
       </p>
@@ -934,7 +926,10 @@ defmodule PrismWeb.ActivitiesLive do
         </h4>
         <div class="rounded-lg border border-border-default bg-surface-raised overflow-hidden">
           <%= for call <- @tree.decisions do %>
-            <div class="flex flex-wrap items-center gap-x-3 gap-y-1 px-4 py-1.5 text-note border-t border-border-default first:border-t-0">
+            <div
+              class="flex flex-wrap items-center gap-x-3 gap-y-1 px-4 py-1.5 text-note border-t border-border-default first:border-t-0"
+              data-decision={call.call_id}
+            >
               <.decision_state status={admission_status(call)}>
                 {admission_label(call)}
               </.decision_state>
@@ -946,6 +941,13 @@ defmodule PrismWeb.ActivitiesLive do
               <span class="min-w-0 break-words font-mono text-label text-text-muted">
                 <.machine_name text={call.call_id} />
               </span>
+              <p
+                :if={why = @not_kept[call.call_id]}
+                class="basis-full text-text-secondary"
+                data-test="activity-not-kept"
+              >
+                {why}
+              </p>
             </div>
           <% end %>
         </div>

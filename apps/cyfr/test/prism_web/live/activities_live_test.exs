@@ -514,42 +514,35 @@ defmodule PrismWeb.ActivitiesLiveTest do
   end
 
   # A call's row goes with its retention or an update, and its decision
-  # stays: the page says the detail is gone, and names no cause it cannot
-  # know.
-  test "a call whose detail is gone says so, and one whose detail is kept does not", %{
+  # stays: the expansion says so beside that decision, beside no other, and
+  # names no cause it cannot know.
+  test "each call of a request whose detail is gone says so, beside one whose detail is kept", %{
     conn: conn
   } do
     ctx = athanor_context()
     words = Prima.Refusal.message(:call_not_kept)
-
-    old =
-      decision(ctx,
-        tool: "schedule",
-        action: "create",
-        inserted_at: DateTime.add(DateTime.utc_now(), -45, :day)
-      )
-
+    at = DateTime.add(DateTime.utc_now(), -45, :day)
+    old = decision(ctx, tool: "schedule", action: "create", inserted_at: at)
     :ok = Sanctum.Decisions.open(ctx, old, %{input: %{}})
     assert {:ok, 1} = Arca.Retention.CallLogs.prune(Sanctum.Context.actor(ctx), 30, false)
 
-    other = %{ctx | request_id: Prima.UUID7.request_id()}
-    fresh = decision(other, tool: "schedule", action: "create")
-    :ok = Sanctum.Decisions.open(other, fresh, %{input: %{}})
+    fresh = decision(ctx, tool: "schedule", action: "update")
+    :ok = Sanctum.Decisions.open(ctx, fresh, %{input: %{}})
 
     {view, _html} = mount_athanor(conn, "/activities")
 
-    open = fn request_id ->
-      render_click(view, "toggle_expand", %{"id" => request_id})
-      settled_render(view)
-    end
+    for call <- [old, fresh],
+        do: assert(has_element?(view, ~s(tr[data-call-id="#{call.call_id}"])))
 
-    html = open.(old.request_id)
-    assert has_element?(view, ~s([data-test="activity-not-kept"]), words)
-    refute html =~ "Routed To"
+    render_click(view, "toggle_expand", %{"id" => ctx.request_id})
+    settled_render(view)
 
-    html = open.(fresh.request_id)
-    refute has_element?(view, ~s([data-test="activity-not-kept"]))
-    assert html =~ "Routed To"
+    notice = &~s([data-decision="#{&1.call_id}"] [data-test="activity-not-kept"])
+    assert has_element?(view, notice.(old), words)
+    assert has_element?(view, ~s([data-decision="#{fresh.call_id}"]))
+    refute has_element?(view, notice.(fresh))
+    # The newest call heads the expansion, and its detail is there.
+    assert page_text(view) =~ "Routed To"
   end
 
   # One policy consultation row in `athanor_id` under `request_id`.

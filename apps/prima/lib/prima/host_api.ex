@@ -425,8 +425,8 @@ defmodule Prima.HostAPI do
   whole: its status's own members and no other, or `:error`. `complete`
   takes `completed`, with its `output`; `fail` takes `failed`, with its
   `error` and whether the runner stopped it (`abandoned`), and `refused`,
-  with its `error`, for a call the runner refused before anything of the
-  reagent ran. A status read here by no name is refused, so one a newer
+  with its `error` and no uncertain post, for a call the runner refused
+  before anything of the reagent ran. A status read here by no name is refused, so one a newer
   runner closes with is never taken for another: a status is added at the
   wire's version, and a member of one that stands is not.
   `tests/fixtures/host_api.json`'s `outcome_cases` hold each.
@@ -434,7 +434,8 @@ defmodule Prima.HostAPI do
   @spec read_outcome(:complete | :fail, term()) :: {:ok, Prima.Outcome.t()} | :error
   def read_outcome(op, %{"uncertain" => uncertain} = wire) do
     with {:ok, %Prima.Outcome{} = outcome} <- ended(op, Map.delete(wire, "uncertain")),
-         {:ok, posts} <- read_uncertain(uncertain) do
+         {:ok, posts} <- read_uncertain(uncertain),
+         true <- outcome.status != :refused or posts == [] do
       {:ok, %{outcome | uncertain: posts}}
     else
       _unread -> :error
