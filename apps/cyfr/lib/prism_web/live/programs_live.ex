@@ -1717,6 +1717,10 @@ defmodule PrismWeb.ProgramsLive do
         running={@running}
         shown={shown_session(@terminal)}
         working={@working != nil}
+        everyone={
+          if @context.platform_admin,
+            do: PrismWeb.Focus.path(@athanor_route, "/settings/memory")
+        }
       />
 
       <.live_component
@@ -2344,16 +2348,28 @@ defmodule PrismWeb.ProgramsLive do
   attr :running, :list, required: true
   attr :shown, :string, default: nil
   attr :working, :boolean, default: false
+  attr :everyone, :string, default: nil
 
   # What of the person's holds memory now, on each machine, each named
   # holder with the Disable its row has and a line for each of its
   # sessions; a run and a build have no control here. Everyone else's use
-  # is one sum.
+  # is one sum. Whose use it shows is said in every state, with the way
+  # to everyone's (`everyone`, the path of Settings › Memory) for an
+  # administrator.
   defp memory_panel(assigns) do
     ~H"""
     <div data-test="memory">
-      <.part title="Memory in use now">
+      <.part
+        title="Memory in use now"
+        explain="Your own use, on each machine. “Others” is everyone else's, as one sum."
+      >
         <section class="space-y-3">
+          <p :if={@everyone} class="text-note text-text-secondary" data-test="memory-everyone">
+            Everyone's use, person by person, is in <.link
+              navigate={@everyone}
+              class="text-accent-primary hover:underline"
+            >Settings › Memory</.link>.
+          </p>
           <p :if={@memory == :unreadable} class="text-read text-text-secondary">
             Memory in use cannot be read right now.
           </p>

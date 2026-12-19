@@ -3451,6 +3451,28 @@ defmodule PrismWeb.ProgramsLiveTest do
       refute panel =~ "their-secret-tool"
     end
 
+    test "the card says whose use it shows while work of theirs is active, and an administrator's way to everyone's",
+         %{conn: conn, athanor: athanor, user: user} do
+      recorded!([held(1, athanor, "build", nil, 600)])
+      whose = "Your own use, on each machine. “Others” is everyone else's, as one sum."
+
+      {view, _html} = mount_athanor(conn, "/programs", athanor)
+      refute view |> element(~s([data-test="memory"])) |> render() =~ "Nothing of yours"
+      assert has_element?(view, ~s([data-test="memory"] [data-explain]), whose)
+      refute has_element?(view, ~s([data-test="memory-everyone"]))
+
+      {:ok, _} = Sanctum.TestContext.ensure_platform(user.user_id)
+      {admin, _html} = mount_athanor(conn, "/programs", athanor)
+      render(admin)
+      assert has_element?(admin, ~s([data-test="memory"] [data-explain]), whose)
+
+      assert has_element?(
+               admin,
+               ~s([data-test="memory-everyone"] a[href$="/settings/memory"]),
+               "Settings › Memory"
+             )
+    end
+
     test "a machine that has not answered within three polls says when it was counted, and holds nothing of theirs now",
          %{conn: conn, athanor: athanor} do
       recorded!([held(1, athanor, "build", nil, 600)])
