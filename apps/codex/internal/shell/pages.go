@@ -244,4 +244,4 @@ var pages = template.Must(template.New("page").Funcs(template.FuncMap{"handles":
 {{define "proof"}}<input type="hidden" name="proof">{{end}}
 {{define "typed"}}<label>{{if .Digits}}PIN{{else}}Passphrase{{end}}<input name="secret" type="password" {{if .Digits}}inputmode="numeric" maxlength="6"{{end}} autocomplete="off" autofocus required title=""></label>{{end}}
 {{define "terms"}}{{if .Terms}}<label class="box"><input type="checkbox" name="accept" value="yes" required title="">I accept the terms</label>
-{{if .TermsText}}<details><summary>{{.TermsTitle}}</summary><p class="terms">{{.TermsText}}</p></details>{{else}}<p>The terms are at <span class="code">{{if .Links}}<a href="{{.Terms}}" target="_blank" rel="noopener">{{.Terms}}</a>{{else}}{{.Terms}}{{end}}</span></p>{{end}}{{end}}{{end}}`))
+{{if .TermsText}}<details><summary>{{.TermsTitle}}</summary><div class="terms"{{if .Links}} data-links{{end}}>{{.TermsText}}</div></details><script type="module">{{.TermsScript}}</script>{{else}}<p>The terms are at <span class="code">{{if .Links}}<a href="{{.Terms}}" target="_blank" rel="noopener">{{.Terms}}</a>{{else}}{{.Terms}}{{end}}</span></p>{{end}}{{end}}{{end}}`))

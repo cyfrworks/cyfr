@@ -108,7 +108,7 @@ type Policy struct {
 }
 
 // Terms are the text of a policy as its URL serves it, a title and its
-// markdown, which a page shows as text.
+// markdown, which a page is sent as text and draws.
 type Terms struct {
 	Title    string
 	Markdown string

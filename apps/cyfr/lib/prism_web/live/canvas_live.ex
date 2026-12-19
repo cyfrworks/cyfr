@@ -108,7 +108,7 @@ defmodule PrismWeb.CanvasLive do
   which every system layer's hook on it hears, so each layer draws again
   what it put away and still waits; a passkey that waits to be added, the
   way to Devices; the files offered, the way to Files; and a newer
-  version of the canvas their threads are drawn on, whose press
+  version of a canvas their threads are drawn on, named, whose press
   (`canvas_newer`) opens Preferences at Canvases and whose second control
   (`canvas_newer_close`) puts it away for that version. While any of
   them stands the dock never hides, and it draws over Settings' window.
@@ -733,10 +733,14 @@ defmodule PrismWeb.CanvasLive do
               id="canvas-newer"
               phx-click="canvas_newer"
               title={"#{@waiting.canvas.name} #{@waiting.canvas.version}: update it in Preferences"}
-              aria-label="A newer version of this canvas is ready"
+              aria-label={"A newer version of #{@waiting.canvas.name} is ready"}
             >
-              <span class="canvas-dock-wait-long">A newer version of this canvas is ready</span>
-              <span class="canvas-dock-wait-short" aria-hidden="true">Newer canvas</span>
+              <span class="canvas-dock-wait-long">
+                A newer version of {@waiting.canvas.name} is ready
+              </span>
+              <span class="canvas-dock-wait-short" aria-hidden="true">
+                Newer {@waiting.canvas.name}
+              </span>
             </button>
             <button
               type="button"

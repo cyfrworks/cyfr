@@ -199,4 +199,78 @@ defmodule Sanctum.Gate.LiteralValueLogTest do
 
     assert holding(@secret) == []
   end
+
+  @refused_words "Header 'X-Office-Password' looks like a credential and must reference a vault entry — " <>
+                   "use \"vault:ENTRY\" (a single-field vault entry)"
+
+  test "a connection that stores a password header works as it did, and is refused as it is saved again",
+       %{ctx: ctx} do
+    stub = Cyfr.Test.HTTPStub.open()
+    me = self()
+
+    Cyfr.Test.HTTPStub.stub(stub, "POST", "/mcp", fn conn ->
+      send(me, {:sent, Plug.Conn.get_req_header(conn, "x-office-password")})
+      Plug.Conn.resp(conn, 400, "Bad Request")
+    end)
+
+    on_exit(fn ->
+      Opus.ToolServers.ServerSupervisor.stop(
+        Arca.Test.SuiteBoot.instance(),
+        "old",
+        ctx.athanor_id
+      )
+    end)
+
+    url = "http://127.0.0.1:#{stub.port}/mcp"
+    actor = Sanctum.Context.actor(ctx)
+
+    {:ok, _} =
+      Arca.ConnectionStorage.insert(actor, %{
+        cap: 0,
+        name: "old",
+        url: url,
+        enabled: false,
+        headers: %{"X-Office-Password" => @secret}
+      })
+
+    # Enabled, shown and tested as before: the header goes out as stored.
+    {answer, _, text} = called(ctx, "connections", %{"action" => "enable", "name" => "old"})
+    assert {:ok, %{enabled: true}} = answer
+    refute text =~ @secret
+
+    {_tested, _, text} = called(ctx, "connections", %{"action" => "test", "name" => "old"})
+    refute text =~ @secret
+    assert_received {:sent, [@secret]}
+
+    {got, _, text} = called(ctx, "connections", %{"action" => "get", "name" => "old"})
+    assert {:ok, %{epoch: epoch, config: %{"headers" => %{"X-Office-Password" => "[set]"}}}} = got
+    refute text =~ @secret
+
+    # Saved again, the header kept or typed: one refusal, and the row as it was.
+    {:ok, before} = Arca.ConnectionStorage.get(actor, "old")
+
+    for {config, extra} <- [
+          {%{"url" => url <> "/v2", "headers" => %{}},
+           %{"keep_headers" => ["X-Office-Password"]}},
+          {%{"url" => url, "headers" => %{"X-Office-Password" => @secret <> "-new"}}, %{}}
+        ] do
+      {answer, logged, text} =
+        called(
+          ctx,
+          "connections",
+          Map.merge(
+            %{"action" => "update", "name" => "old", "epoch" => epoch, "config" => config},
+            extra
+          )
+        )
+
+      assert answer == {:error, @refused_words}
+      assert logged.status == "error"
+      refute text =~ @secret
+      assert {:ok, ^before} = Arca.ConnectionStorage.get(actor, "old")
+    end
+
+    assert holding(@secret) == ["connections"]
+    assert holding(@secret <> "-new") == []
+  end
 end

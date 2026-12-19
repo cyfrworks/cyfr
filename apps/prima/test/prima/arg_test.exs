@@ -161,6 +161,14 @@ defmodule Prima.ArgTest do
     assert {:error, _} = Arg.cast(args, %{"text" => "e\u0301"})
   end
 
+  test "a list with too many items is refused by how many to give" do
+    args = [Arg.new("paths", {:array, Arg.new(nil, :string)}, max: 2)]
+    assert {:ok, _} = Arg.cast(args, %{"paths" => ~w(a b)})
+
+    assert Arg.cast(args, %{"paths" => ~w(a b c)}) ==
+             {:error, "Field 'paths' has too many items: give at most 2"}
+  end
+
   test "enum members and discovery defaults satisfy their declared value contract" do
     assert_raise ArgumentError, fn -> Arg.new("count", :integer, enum: ["1"]) end
     assert_raise ArgumentError, fn -> Arg.new("count", :integer, enum: [0], min: 1) end

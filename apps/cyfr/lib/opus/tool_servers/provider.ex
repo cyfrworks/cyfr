@@ -715,12 +715,12 @@ defmodule Opus.ToolServers.Provider do
     end)
   end
 
+  # What a header's name holds when it carries a credential, in any case.
+  @credential_words ~w(token secret auth key password passwd pwd)
+
   defp credential_shaped_header_name?(key) do
     k = key |> to_string() |> String.downcase()
-
-    Prima.Network.credential_header?(k) or String.contains?(k, "token") or
-      String.contains?(k, "secret") or
-      String.contains?(k, "auth") or String.contains?(k, "key")
+    Prima.Network.credential_header?(k) or String.contains?(k, @credential_words)
   end
 
   defp validate_tool_patterns(nil), do: :ok

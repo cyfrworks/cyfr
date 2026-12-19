@@ -90,7 +90,7 @@ if [ "${1:-}" = --inside ]; then
   export DEBIAN_FRONTEND=noninteractive
   apt-get -o Acquire::Retries=3 update -qq
   apt-get -o Acquire::Retries=3 install -y -qq --no-install-recommends \
-    /deb/app.deb labwc wvkbd swayidle wlrctl wlr-randr grim wtype tesseract-ocr python3-pil dbus procps python3 \
+    /deb/app.deb labwc wvkbd fonts-noto-mono swayidle wlrctl wlr-randr grim wtype tesseract-ocr python3-pil dbus procps python3 \
     python3-gi gir1.2-glib-2.0 fonts-dejavu-core docker.io docker-compose-v2 libnss3-tools ca-certificates >/dev/null
   cp "$FIX/authority.pem" /usr/local/share/ca-certificates/cyfr-proof.crt
   update-ca-certificates >/dev/null
