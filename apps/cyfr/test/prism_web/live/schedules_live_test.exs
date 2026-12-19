@@ -81,6 +81,11 @@ defmodule PrismWeb.SchedulesLiveTest do
     refute LazyHTML.to_html(next) =~ "overflow-x-auto"
     assert Enum.empty?(LazyHTML.query(next, "table, th, td"))
 
+    # A name of one long word breaks; that the line then fits a phone is
+    # the browser's to show.
+    assert next |> LazyHTML.query("p#schedule-next") |> LazyHTML.attribute("class") |> hd() =~
+             "[overflow-wrap:anywhere]"
+
     rows = view |> element("#schedule-rows") |> render() |> LazyHTML.from_fragment()
     refute LazyHTML.to_html(rows) =~ "whitespace-nowrap"
     refute LazyHTML.to_html(rows) =~ "overflow-x-auto"

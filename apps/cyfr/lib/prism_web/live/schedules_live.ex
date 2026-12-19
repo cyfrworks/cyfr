@@ -1288,8 +1288,14 @@ defmodule PrismWeb.SchedulesLive do
 
       <.card>
         <div :if={@loading} class="py-8 text-center text-read text-text-muted">Loading...</div>
-        <%!-- What runs next of all the schedules, whichever page holds it. --%>
-        <p :if={!@loading && @next} id="schedule-next" class="pb-3 text-read text-text-secondary">
+        <%!-- What runs next of all the schedules, whichever page holds it. A
+             name of one long word breaks, as a row's does, so the line
+             never runs wider than the page. --%>
+        <p
+          :if={!@loading && @next}
+          id="schedule-next"
+          class="min-w-0 pb-3 text-read text-text-secondary [overflow-wrap:anywhere]"
+        >
           Runs next: <span class="font-medium text-text-primary">{f(@next, :name)}</span>,
           <.ago at={f(@next, :next_run_at)} exact />
         </p>
