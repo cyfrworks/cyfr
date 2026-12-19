@@ -165,6 +165,21 @@ defmodule PrismWeb.LookTest do
       assert @css =~ ~r/:root:has\(#shell\[data-theme="dark"\]\)\s*\{\s*color-scheme:\s*dark;/
     end
 
+    test "a browser's bar and an installed app's first screen show the pages' ground" do
+      {light, dark} = roles()["--color-surface-base"]
+      read = &File.read!(Path.expand("../../" <> &1, __DIR__))
+
+      assert Regex.scan(
+               ~r/name="theme-color" media="\(prefers-color-scheme: (\w+)\)" content="([^"]+)"/,
+               read.("lib/prism_web/components/layouts.ex"),
+               capture: :all_but_first
+             ) == [["light", light], ["dark", dark]]
+
+      # A manifest holds one colour for both modes.
+      assert %{"background_color" => ^dark, "theme_color" => ^dark} =
+               Jason.decode!(read.("priv/static/manifest.webmanifest"))
+    end
+
     # A page not yet moved to the roles draws with Tailwind's greys and hues:
     # each has a light value, the shade that does on a light ground what its
     # own does on a dark one, so no page is left dark, or unreadable, in light.
