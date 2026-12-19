@@ -143,7 +143,7 @@ defmodule Opus.Supervisor do
         # child before it but the tree it runs in. Started only when
         # `:memory_enabled`. 5 s: its terminate giving up its claim, when no
         # ask is open; one open past the bound is killed with it, and the
-        # claim waits out its lease of three polls.
+        # claim goes with its opening, which ends after it.
         Supervisor.child_spec({Opus.Memory, programs: Keyword.get(opts, :programs, [])},
           shutdown: 5_000
         )

@@ -21,7 +21,8 @@ defmodule Cyfr.Instances.Registry do
   @doc """
   The live process registered under `key` and its value, or `:error`. The
   registry drops a dead process's key only once it has handled the exit,
-  so a key whose process has already died is `:error` here too.
+  so a key whose process has already died is `:error` here too, and before
+  the registry starts or after it stops every key is.
   """
   @spec lookup(term()) :: {:ok, pid(), term()} | :error
   def lookup(key) do
@@ -29,6 +30,9 @@ defmodule Cyfr.Instances.Registry do
       [{pid, value}] -> if Process.alive?(pid), do: {:ok, pid, value}, else: :error
       [] -> :error
     end
+  rescue
+    # Not started yet, or stopped with the tree.
+    ArgumentError -> :error
   end
 
   @doc """
