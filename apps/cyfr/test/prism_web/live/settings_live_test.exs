@@ -906,6 +906,13 @@ defmodule PrismWeb.SettingsLiveTest do
     refute has_element?(view, answer)
 
     # The blocked row's menu names its acts' person as the members' does.
+    # Each act is the menu's own row (`.menu`), which gives it its height
+    # and its hover.
+    assert has_element?(
+             view,
+             blocked <> ~s( .menu[data-test="blocked-actions"] > [data-test="unblock"])
+           )
+
     menu = view |> element(blocked <> ~s( [data-test="blocked-actions"])) |> render() |> words()
     assert menu =~ "Unblock this person"
     assert menu =~ "Remove this person's disk"

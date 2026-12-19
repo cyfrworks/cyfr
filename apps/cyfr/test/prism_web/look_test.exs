@@ -119,10 +119,10 @@ defmodule PrismWeb.LookTest do
         assert ratio >= 3.0, "wait on #{ground}, #{side}: #{Float.round(ratio, 2)}"
       end
 
-      # A status said in words, on every ground a page has.
+      # A status said in words, and a link, on every ground a page has.
       for side <- [0, 1],
           surface <- ~w(surface-base surface-raised surface-overlay),
-          ink <- ~w(status-success status-error status-warning status-info magic) do
+          ink <- ~w(status-success status-error status-warning status-info magic accent-hover) do
         ratio = contrast(of.(ink, side), of.(surface, side))
 
         assert ratio >= 4.5,
