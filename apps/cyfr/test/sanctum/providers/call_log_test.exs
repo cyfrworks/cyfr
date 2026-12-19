@@ -159,7 +159,8 @@ defmodule Sanctum.Providers.CallLogTest do
     test "list says where it begins and why, unless it was cut short or asked for less", %{
       ctx: ctx
     } do
-      :ok = Sanctum.Decisions.open(ctx, now(ctx), %{input: %{}})
+      fresh = now(ctx)
+      :ok = Sanctum.Decisions.open(ctx, fresh, %{input: %{}})
       :ok = Sanctum.Decisions.open(ctx, now(ctx), %{input: %{}})
 
       list = fn args ->
@@ -171,6 +172,7 @@ defmodule Sanctum.Providers.CallLogTest do
       assert said =~ ~r/^The list begins at \d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ\. /
       assert String.ends_with?(said, @words)
       refute Map.has_key?(list.(%{"limit" => 1}), :not_kept)
+      refute Map.has_key?(list.(%{"request_id" => fresh.request_id}), :not_kept)
       refute Map.has_key?(list.(%{"since" => DateTime.to_iso8601(DateTime.utc_now())}), :not_kept)
     end
 

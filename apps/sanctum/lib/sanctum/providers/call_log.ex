@@ -255,7 +255,9 @@ defmodule Sanctum.Providers.CallLog do
 
       with {:ok, opts} <- since_opt(opts, args["since"]),
            {:ok, records} <- Arca.CallLog.list(actor, opts) do
-        whole? = length(records) < opts[:limit]
+        # Read to its end, and not the rows of one request, whose calls are
+        # made within one opening.
+        whole? = length(records) < opts[:limit] and (records == [] or is_nil(opts[:request_id]))
 
         {:ok,
          Map.merge(
