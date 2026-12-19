@@ -5945,6 +5945,10 @@ defmodule PrismWeb.AquaLiveTest do
                ["Aqua runs on no crew member yet."]
 
       refute has_element?(view, "#aqua-ask")
+
+      assert walkthrough_at(view) ==
+               {"Give Aqua something to think with", "aqua-step-connect"}
+
       Cyfr.Test.Sandbox.end_views()
     end
 
@@ -5963,6 +5967,7 @@ defmodule PrismWeb.AquaLiveTest do
       {view, _html} = mount_athanor(conn, "/aqua")
       press = "#aqua-step-runs-on[data-step=open] #aqua-run-on-press"
       Prima.Test.Wait.wait_until(fn -> has_element?(view, press) end, 10_000, "the second step")
+      assert walkthrough_at(view) == {"Choose what Aqua runs on", "aqua-step-runs-on"}
 
       assert has_element?(view, @pill, "Not set up")
 
@@ -6013,6 +6018,7 @@ defmodule PrismWeb.AquaLiveTest do
 
       assert words(view, @runs_on) == ["Aqua runs on openai · open-1"]
       refute has_element?(view, "#aqua-runs-on-change")
+      assert walkthrough_at(view) == {"Aqua is ready", "aqua-runs-on"}
 
       # The steps' anchors go with the steps; the others stand as before.
       assert anchors(view) ==
@@ -6640,6 +6646,24 @@ defmodule PrismWeb.AquaLiveTest do
       |> Enum.map(&LazyHTML.to_html/1)
 
     LazyHTML.to_html(node) in saves
+  end
+
+  # The turn the walkthrough's set-up step is at on this page, as its hook
+  # takes it (`PrismWeb.SystemLayer.Walkthrough`): the title, and the id of
+  # the one thing its whole selector points at.
+  defp walkthrough_at(view) do
+    drawn = view |> render() |> LazyHTML.from_fragment()
+
+    [step] =
+      for %{turns: _} = step <- PrismWeb.SystemLayer.Walkthrough.steps("first"), do: step
+
+    turn =
+      step.turns
+      |> Enum.reverse()
+      |> Enum.find(step, &Enum.any?(LazyHTML.query(drawn, &1.when)))
+
+    assert [id] = drawn |> LazyHTML.query(turn.target) |> LazyHTML.attribute("id")
+    {turn.title, id}
   end
 
   # The walkthrough's anchors the page draws, in the page's order.

@@ -4803,11 +4803,17 @@ async function stepWalkthrough(page, name) {
     if (!ring || ring.style.visibility !== "visible" || root.dataset.away) return null;
     const box = (el) => { const { left, top, right, bottom } = el.getBoundingClientRect(); return { left, top, right, bottom }; };
     const over = document.querySelector("#settings-overlay");
-    const target = JSON.parse(root.dataset.targets).map((s) => document.querySelector(s)).find((el) => el && el.getClientRects().length > 0 && (!over || over.contains(el)));
-    if (!target) return null;
+    const turns = JSON.parse(root.dataset.turns);
+    const target = document.querySelector(turns.findLast(({ when }) => !when || document.querySelector(when)).target);
+    if (!target || (over && !over.contains(target))) return null;
     const [it, r, c] = [box(target), box(ring), box(document.querySelector("#walkthrough-card"))];
+    // Beside the target, what a person reads or presses with it stays clear.
+    const pressed = (el) => { const b = box(el); return el.contains(document.elementFromPoint((b.left + b.right) / 2, (b.top + b.bottom) / 2)); };
+    const kept = JSON.parse(root.dataset.keep).flatMap((s) => [...document.querySelectorAll(`${s} button`)]).map(pressed);
     const apart = c.right <= it.left || c.left >= it.right || c.bottom <= it.top || c.top >= it.bottom;
     return {
+      boxes: [it, r, c].map((b) => Object.values(b).map(Math.round)),
+      kept,
       title: document.querySelector("#walkthrough-title").innerText,
       round: r.left >= 0 && r.top >= 0 && r.left <= Math.max(it.left, 3) && r.right >= Math.min(it.right, innerWidth - 4) && Math.abs(r.top - Math.max(it.top - 5, 3)) <= 60,
       whole: c.left >= 0 && c.top >= 0 && c.right <= innerWidth && c.bottom <= innerHeight,
@@ -4816,7 +4822,8 @@ async function stepWalkthrough(page, name) {
       focus: document.activeElement?.dataset?.test || document.activeElement?.id || document.activeElement?.tagName || null,
     };
   });
-  // A step in its place: the same box twice, so nothing still moves.
+  // A step in its place: the target's, the ring's and the card's boxes the
+  // same twice, so nothing still moves.
   const settled = async (n) => {
     let last = null;
     return lib.waitFor(async () => {
@@ -4840,6 +4847,7 @@ async function stepWalkthrough(page, name) {
   const seen = [];
   let inSettings = null;
   let live = null;
+  let tabs = null;
   for (let n = 1; n <= 7; n++) {
     const step = await settled(`${n} of 7`);
     seen.push(step);
@@ -4855,6 +4863,16 @@ async function stepWalkthrough(page, name) {
         inSettings = up?.role?.value === "dialog" && up?.name?.value === "Aqua" && described !== "";
       }
       await cdp.detach();
+      // Advanced, folded, is the window's last stop: Tab goes on from it to
+      // the card and Shift+Tab comes back to it.
+      const on = () => page.evaluate(() => document.activeElement.dataset.test || document.activeElement.closest("[id]").id);
+      const order = [];
+      await page.focus('#aqua-permissions [data-test="aqua-tools-link"]');
+      for (const key of ["Tab", "Tab", "Shift+Tab", "Shift+Tab"]) {
+        await page.keyboard.press(key);
+        order.push(await on());
+      }
+      tabs = JSON.stringify(order) === JSON.stringify(["aqua-advanced", "walkthrough-back", "aqua-advanced", "aqua-tools-link"]);
     }
     if (n === 4) {
       // The page beside the card is the person's: a tab of the strip takes
@@ -4884,9 +4902,12 @@ async function stepWalkthrough(page, name) {
 
   await openShell(page);
   if (!inHand(page) && (await page.$("#aqua-panel-close"))) await page.click("#aqua-panel-close");
-  const held = seen.every((step, i) => step.round && step.whole && (step.beside || (step.corner && [1, 4].includes(i))));
-  note("walkthrough", name, held && live && left && stands && (name !== "chromium" || inSettings),
-    { steps: seen, over_settings_in_its_dialog: inSettings, page_beside_is_live_and_reload_resumes: live, escape: { on: own.title, card_gone: left, settings_stands: stands } });
+  // What Aqua reads of shared threads is told beside the message box until
+  // it is dismissed: the person of this proof has not.
+  const told = seen[2].kept.length > 0;
+  const held = told && seen.every((step, i) => step.round && step.whole && step.kept.every(Boolean) && (step.beside || (step.corner && [1, 4].includes(i))));
+  note("walkthrough", name, held && live && left && stands && (name !== "chromium" || (inSettings && tabs)),
+    { steps: seen, over_settings_in_its_dialog: inSettings, tab_by_the_folded_part: tabs, page_beside_is_live_and_reload_resumes: live, escape: { on: own.title, card_gone: left, settings_stands: stands } });
 }
 
 // failed_fire: the scheduler's own failed fire leaves the fixture's claim

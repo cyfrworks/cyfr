@@ -184,6 +184,13 @@ defmodule PrismWeb.ToolSeamTest do
     # (`Prism.CanvasOffers`, as the shell last read it); the event carries
     # neither, and nothing of it is taken.
     {"apps/cyfr/lib/prism_web/live/shell_live/waiting.ex", "Sanctum.Tenancy.Users.put_prefs"},
+    # The step of the first walkthrough the person reached, or that they
+    # left it: a preference of the same kind, written to the session's own
+    # person, which decides only what the walkthrough shows next. What is
+    # written is the step the component itself counts; an event names a
+    # press alone. No agent has a reason to write it.
+    {"apps/cyfr/lib/prism_web/live/system_layer/walkthrough.ex",
+     "Sanctum.Tenancy.Users.put_prefs"},
     # Dropping the in-flight marker after a manual tincture refresh. Cache
     # invalidation, not persistence.
     {"apps/cyfr/lib/prism_web/live/shell_live.ex", "Arca.Cache.delete_match"},

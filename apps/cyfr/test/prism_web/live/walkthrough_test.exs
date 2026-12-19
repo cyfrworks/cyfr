@@ -39,16 +39,17 @@ defmodule PrismWeb.WalkthroughTest do
     do: view |> with_target("#walkthrough") |> render_click("start", %{"walk" => walk})
 
   defp at?(view, walk, step) do
-    %{title: title, targets: targets} = Enum.at(Walkthrough.steps(walk), step)
+    %{title: title, target: target} = Enum.at(Walkthrough.steps(walk), step)
 
     [named] =
       view
       |> element("#walkthrough")
       |> render()
       |> LazyHTML.from_fragment()
-      |> LazyHTML.attribute("data-targets")
+      |> LazyHTML.attribute("data-turns")
 
-    has_element?(view, "#walkthrough-title", title) and Jason.decode!(named) == targets
+    has_element?(view, "#walkthrough-title", title) and
+      match?([%{"when" => nil, "target" => ^target} | _], Jason.decode!(named))
   end
 
   test "a person with no step kept is offered the first, and it goes on to its end", %{
@@ -150,47 +151,58 @@ defmodule PrismWeb.WalkthroughTest do
     end
   end
 
-  # A target renamed where it is drawn is found here. The strip and the
-  # panel are the desktop's nested view; a target one state alone draws is
-  # named by its id.
-  test "every step points at something the place it names draws", %{conn: conn} do
+  # A target renamed where it is drawn, or misspelt in a step, is found
+  # here: each whole selector on the place its step names, before the page
+  # connects as after. Aqua's page is in three states, whose turns
+  # `PrismWeb.AquaLiveTest` takes it through.
+  test "every step points at something the place it names draws, and a page not read yet at nothing",
+       %{conn: conn} do
     desktop = desktop!(conn)
     panel = find_live_child(desktop, "aqua-panel")
-    render_hook(panel, "screen", %{"posture" => "desk", "shown" => true})
     render_hook(panel, "today", %{})
-    pane = find_live_child(panel, "aqua-panel-pane")
+    pane = fn -> find_live_child(panel, "aqua-panel-pane") end
 
     Prima.Test.Wait.wait_until(
-      fn -> has_element?(pane, "#aqua-panel-pane-textarea") end,
+      fn -> pane.() && has_element?(pane.(), "#aqua-panel-pane-composer") end,
       10_000,
       "the message box"
     )
 
     {page, _html} = mount_athanor(conn, "/aqua")
+    read = fn -> has_element?(page, "#aqua-step-connect") end
+    Prima.Test.Wait.wait_until(read, 10_000, "Aqua's page read")
 
-    Prima.Test.Wait.wait_until(
-      fn -> has_element?(page, "#aqua-step-connect") end,
-      10_000,
-      "Aqua's page read"
-    )
+    unread = conn |> get(athanor_path("/aqua")) |> html_response(200)
+    unread = LazyHTML.from_document(unread)
 
-    drawn = Enum.map_join([desktop, panel, pane, page], &render/1) |> LazyHTML.from_fragment()
+    drawn = fn place ->
+      case place do
+        "/aqua" -> page
+        :canvas -> desktop
+        :strip -> panel
+        :messages -> panel
+      end
+      |> render()
+      |> LazyHTML.from_fragment()
+    end
 
     for walk <- ["first", "aqua"],
-        step <- Walkthrough.steps(walk),
-        selector <- step.targets do
-      id = ~r/#[a-z-]+/ |> Regex.scan(selector) |> List.last() |> hd()
-      assert Enum.any?(LazyHTML.query(drawn, id)), "#{step.title}: nothing is #{id}"
+        %{place: place, target: target, title: title} <- Walkthrough.steps(walk) do
+      assert [_one] = drawn.(place) |> LazyHTML.query(target) |> Enum.to_list(),
+             "#{title}: not one #{target} at #{inspect(place)}"
     end
+
+    # Neither of step 2's later turns is taken by a page still loading.
+    [set_up] = for %{turns: _} = step <- Walkthrough.steps("first"), do: step
+    for %{when: at} <- set_up.turns, do: assert(Enum.empty?(LazyHTML.query(unread, at)))
+    assert Enum.empty?(LazyHTML.query(unread, set_up.target))
+    assert Enum.empty?(LazyHTML.query(drawn.("/aqua"), List.last(set_up.turns).when))
   end
 
   test "its words are a person's" do
-    for walk <- ["first", "aqua"], step <- Walkthrough.steps(walk) do
-      met = step[:met] || %{title: "", words: ""}
-
-      PrismWeb.Vocabulary.refute_vocabulary(
-        Enum.join([step.title, step.words, met.title, met.words], " ")
-      )
-    end
+    for walk <- ["first", "aqua"],
+        step <- Walkthrough.steps(walk),
+        turn <- [step | step[:turns] || []],
+        do: PrismWeb.Vocabulary.refute_vocabulary(turn.title <> " " <> turn.words)
   end
 end

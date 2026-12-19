@@ -5,8 +5,13 @@
  * Walkthrough hook: the browser half of a walkthrough's card
  * (`PrismWeb.SystemLayer.Walkthrough`), on the component's root, which
  * names the step's place (`data-place`, and for a page its address,
- * `data-page`), what it points at (`data-targets`, selectors, the first
- * drawn one counting) and how many moves a press has made (`data-moves`).
+ * `data-page`), its turns (`data-turns`, each with its `target` and, from
+ * the second on, `when`), what the card stays off beside the target
+ * (`data-keep`) and how many moves a press has made (`data-moves`).
+ *
+ * The step is at the last of its turns whose `when` is on the page: the
+ * words of that turn alone are shown, and at the last of several the step
+ * is done (`data-met`).
  *
  * While a step shows, every animation frame measures the target and writes
  * where the ring and the card stand, so both follow a page that scrolls,
@@ -18,8 +23,9 @@
  *
  * A step a press came to is gone to, by the presses the pages have: a
  * page of Settings is opened; Settings is closed for anything else, and
- * the hand's screen turned to the strip, the messages or the canvas. A
- * step the page opens on goes nowhere. A target that is not on the screen
+ * the hand's screen turned to the strip or the canvas, or the panel to
+ * today's messages. Each is the event the person's own press sends, and no
+ * more. A step the page opens on goes nowhere. A target that is not on the screen
  * (its page closed, another thread shown, scrolled away) is said by
  * `data-away`, and "Take me there" goes the same way. One that is only
  * being drawn again, or on its way after a press, is waited for first. The
@@ -32,7 +38,7 @@
  */
 
 import {postureFor} from "../canvas/geometry.js"
-import {settingsOpen} from "../hooks/cover.js"
+import {settingsOpen, visible} from "../hooks/cover.js"
 
 const SETTINGS = "#settings-overlay"
 const STRIP = "#aqua-strip"
@@ -56,17 +62,19 @@ export const REVEAL_MS = 3000
 const MOVES = ["wheel", "touchstart", "pointerdown", "keydown"]
 
 const box = (left, top, right, bottom) => ({left, top, right, bottom, width: right - left, height: bottom - top})
+const both = (a, b) => box(Math.min(a.left, b.left), Math.min(a.top, b.top), Math.max(a.right, b.right), Math.max(a.bottom, b.bottom))
 const cut = (a, b) => box(Math.max(a.left, b.left), Math.max(a.top, b.top), Math.min(a.right, b.right), Math.min(a.bottom, b.bottom))
 
 /**
  * Where a card of `width` by `height` stands for the `ring`, in the `view`
  * it has (what the screen shows, above the dock): `{left, top, side, tip}`,
  * `side` the side of the ring it is at and `tip` where along that edge its
- * tip points, both absent for a card in the corner. `clear` is the box the
- * card keeps off beside the ring (the strip). In the hand it is above or
+ * tip points, both absent for a card in the corner. `keep` is the box the
+ * card stays off, the ring and what is beside it; `clear` one it keeps off
+ * at the ring's left (the strip). In the hand it is above or
  * below only. With no ring, or no room on any side, the corner.
  */
-export function cardPlace({ring, width, height, view, clear = null, hand = false}) {
+export function cardPlace({ring, keep = ring, width, height, view, clear = null, hand = false}) {
   const corner = {left: Math.max(view.left + EDGE, hand ? 0 : (clear?.right ?? 0) + GAP), top: view.bottom - EDGE - height}
   if (!ring) return corner
 
@@ -78,10 +86,10 @@ export function cardPlace({ring, width, height, view, clear = null, hand = false
   const across = pointed((ring.left + Math.min(ring.right, ring.left + width)) / 2, along, width)
 
   const sides = [
-    {side: "right", left: Math.max(ring.right, clear?.right ?? 0) + GAP, top: beside, tip: down},
-    {side: "left", left: ring.left - GAP - width, top: beside, tip: down},
-    {side: "below", left: along, top: ring.bottom + GAP, tip: across},
-    {side: "above", left: along, top: ring.top - GAP - height, tip: across}
+    {side: "right", left: Math.max(keep.right, clear?.right ?? 0) + GAP, top: beside, tip: down},
+    {side: "left", left: keep.left - GAP - width, top: beside, tip: down},
+    {side: "below", left: along, top: keep.bottom + GAP, tip: across},
+    {side: "above", left: along, top: keep.top - GAP - height, tip: across}
   ]
   const fits = ({left, top}) =>
     left >= view.left + 8 && top >= view.top + 8 && left + width <= view.right - 8 && top + height <= view.bottom - 8
@@ -89,7 +97,7 @@ export function cardPlace({ring, width, height, view, clear = null, hand = false
 }
 
 const find = (selector) => document.querySelector(selector)
-const drawn = (el) => el !== null && el.getClientRects().length > 0 && getComputedStyle(el).visibility !== "hidden"
+const shows = (el) => el !== null && visible(el)
 
 // What the screen shows of itself, above the keyboard a phone raised.
 function screenBox() {
@@ -199,47 +207,56 @@ const Walkthrough = {
     return postureFor(window.innerWidth) === "hand"
   },
 
-  // What the step points at, as `{selector, el}`, or null: under Settings
-  // nothing but a part of it is before the person.
-  target() {
-    const over = settingsOpen()
-    for (const selector of JSON.parse(this.el.dataset.targets)) {
-      const el = find(selector)
-      if (drawn(el) && (!over || el.closest(SETTINGS))) return {selector, el}
+  // The turn the step is at, its words shown and no other's.
+  turn() {
+    const turns = JSON.parse(this.el.dataset.turns)
+    const at = turns.findLastIndex(({when}) => !when || find(when))
+    for (const words of this.el.querySelectorAll("[data-turn]")) {
+      const other = words.dataset.turn !== String(at)
+      if (words.hidden !== other) words.hidden = other
     }
-    return null
+    this.flag("met", at > 0 && at === turns.length - 1)
+    return turns[at]
+  },
+
+  // What the turn points at, or null: under Settings nothing but a part of
+  // it is before the person.
+  target({target}) {
+    const el = find(target)
+    return shows(el) && (!settingsOpen() || el.closest(SETTINGS)) ? el : null
   },
 
   follow() {
     const card = this.card()
     if (!card) return
     if (this.going) this.travel()
-    this.flag("met", this.el.dataset.metBy !== undefined && find(this.el.dataset.metBy) !== null)
-
+    const turn = this.turn()
     const hand = this.hand()
     const over = settingsOpen()
     const view = screenBox()
     // The dock, where it is before the person: over Settings while it waits.
     const dock = find(over ? "#canvas-dock[data-canvas-waits]" : "#canvas-dock")
     const {width, height} = card.getBoundingClientRect()
-    const target = this.target()
+    const target = this.target(turn)
     const now = performance.now()
     let ring = null
+    let keep
 
     if (target) {
-      const within = scroller(target.el)
+      const within = scroller(target)
       const seen = within ? cut(view, within.getBoundingClientRect()) : view
       const foot = over ? height + EDGE : 0
-      if (this.seen !== target.selector) {
-        this.seen = target.selector
+      if (this.seen !== turn.target) {
+        this.seen = turn.target
         this.revealing = now + REVEAL_MS
       }
-      if (now < this.revealing) this.reveal(target.el, within, seen, hand ? foot : 0)
-      const at = target.el.getBoundingClientRect()
+      if (now < this.revealing) this.reveal(target, within, seen, hand ? foot : 0)
+      const at = target.getBoundingClientRect()
       const shown = cut(at, seen)
       if (shown.height >= Math.min(SEEN, at.height) && shown.width > 0) {
         const held = cut(box(at.left - RING, at.top - RING, at.right + RING, at.bottom + RING), seen)
         ring = cut(held, box(view.left + 3, view.top + 3, view.right - 3, view.bottom - 3))
+        keep = JSON.parse(this.el.dataset.keep).map(find).filter(shows).reduce((all, el) => both(all, el.getBoundingClientRect()), ring)
       }
     }
 
@@ -251,9 +268,9 @@ const Walkthrough = {
       left: ring.left, top: ring.top, width: ring.width, height: ring.height
     })
     const strip = !over && !hand && find(STRIP)
-    const floor = drawn(dock) ? Math.min(view.bottom, dock.getBoundingClientRect().top + 8) : view.bottom
+    const floor = shows(dock) ? Math.min(view.bottom, dock.getBoundingClientRect().top + 8) : view.bottom
     const place = cardPlace({
-      ring, width, height, hand,
+      ring, keep, width, height, hand,
       view: box(view.left, view.top, view.right, floor),
       clear: strip ? strip.getBoundingClientRect() : null
     })
@@ -284,7 +301,7 @@ const Walkthrough = {
     this.focusing = null
     const at = document.activeElement
     if (how === "card" && at && at !== document.body) return
-    const button = ["walkthrough-go", "walkthrough-next"].map((name) => card.querySelector(`[data-test="${name}"]`)).find(drawn)
+    const button = ["walkthrough-go", "walkthrough-next"].map((name) => card.querySelector(`[data-test="${name}"]`)).find(shows)
     ;(how === "card" ? card : button || card).focus({preventScroll: true})
   },
 

@@ -53,7 +53,7 @@ function element(rect, more = {}) {
   return {
     rect, style: {}, dataset: {}, parentElement: null, scrollTop: 0,
     getBoundingClientRect() { return this.rect },
-    getClientRects() { return this.rect ? [this.rect] : [] },
+    checkVisibility() { return this.rect !== null && !this.hidden },
     closest: () => null, querySelector: () => null, querySelectorAll: () => [],
     focus() { page.doc.activeElement = this; page.focused.push(this.name) },
     ...more
@@ -76,7 +76,7 @@ beforeEach(() => {
   Object.assign(win, {innerWidth: 1440, innerHeight: 900, location: {pathname: "/a/x", origin: "http://cyfr"}})
   globalThis.window = win
   globalThis.document = doc
-  globalThis.getComputedStyle = (el) => ({visibility: el.hidden ? "hidden" : "visible", overflowY: el.scrolls ? "auto" : "visible"})
+  globalThis.getComputedStyle = (el) => ({overflowY: el.scrolls ? "auto" : "visible"})
   globalThis.requestAnimationFrame = (act) => page.frames.push(act)
   globalThis.cancelAnimationFrame = () => { page.frames = [] }
   page.clock = performance.now
@@ -105,7 +105,12 @@ function step(dataset) {
   }
   const card = Object.assign(element(box(0, 0, CARD.width, CARD.height)), {name: "card", querySelector: (s) => parts[s] || null})
   const all = {"#walkthrough-card": card, "#walkthrough-ring": element(null), "#walkthrough-tip": element(null)}
-  const el = Object.assign(new EventTarget(), {dataset: {moves: "0", place: "strip", targets: '["#it"]', ...dataset}, querySelector: (s) => all[s]})
+  const words = [0, 1, 2].map((n) => ({dataset: {turn: String(n)}, hidden: n > 0}))
+  const el = Object.assign(new EventTarget(), {
+    dataset: {moves: "0", place: "strip", turns: '[{"when":null,"target":"#it"}]', keep: "[]", ...dataset},
+    querySelector: (s) => all[s],
+    querySelectorAll: () => words
+  })
   const hook = Object.assign(Object.create(Walkthrough), {
     el,
     pushEventTo: (to, event, params, answered) => {
@@ -116,7 +121,7 @@ function step(dataset) {
   })
   hook.mounted()
   const ring = all["#walkthrough-ring"]
-  return {hook, el, card, ring, tip: all["#walkthrough-tip"], turn: (data) => { Object.assign(el.dataset, data); hook.updated() }}
+  return {hook, el, words, card, ring, tip: all["#walkthrough-tip"], turn: (data) => { Object.assign(el.dataset, data); hook.updated() }}
 }
 
 test("the ring and the card follow their target on every frame", () => {
@@ -273,11 +278,33 @@ test("Escape in the card leaves the walkthrough, once, and takes the key with it
   assert.equal(page.left, 1)
 })
 
-test("a step the person completed is said so by what the page then draws", () => {
-  const {el} = step({metBy: "#done"})
+test("a step takes the turn its page is at: what it points at, its words, and at the last that it is done", () => {
+  const at = {"#first": 100, "#second": 300, "#third": 500}
+  for (const [name, top] of Object.entries(at)) page.on.set(name, element(box(400, top, 200, 40)))
+  const turns = [{when: null, target: "#first"}, {when: "#chosen", target: "#second"}, {when: "#done", target: "#third"}]
+  const {el, ring, words} = step({turns: JSON.stringify(turns)})
+  const now = () => [ring.style.top, words.findIndex((w) => !w.hidden), words.filter((w) => !w.hidden).length, el.dataset.met]
   frame()
-  assert.equal(el.dataset.met, undefined)
+  assert.deepEqual(now(), ["95px", 0, 1, undefined])
+  page.on.set("#chosen", element(null))
+  frame()
+  assert.deepEqual(now(), ["295px", 1, 1, undefined])
   page.on.set("#done", element(null))
+  page.on.delete("#chosen")
   frame()
-  assert.equal(el.dataset.met, "true")
+  assert.deepEqual(now(), ["495px", 2, 1, "true"])
+})
+
+test("the card stays off what stands beside its target, and points at the target", () => {
+  globalThis.window.innerWidth = 390
+  globalThis.window.innerHeight = 667
+  page.on.set("#it", element(box(0, 573, 390, 94)))
+  page.on.set("#note", element(box(0, 490, 390, 83)))
+  const {card, ring} = step({keep: '["#note", "#gone"]'})
+  frame()
+  assert.equal(ring.style.top, "568px")
+  assert.equal(card.style.top, `${490 - 14 - CARD.height}px`)
+  page.on.delete("#note")
+  frame()
+  assert.equal(card.style.top, `${568 - 14 - CARD.height}px`)
 })

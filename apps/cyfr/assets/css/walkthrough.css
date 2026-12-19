@@ -46,14 +46,12 @@
 .walkthrough-tip[data-side="above"] { bottom: -8px; border-top: 0; border-left: 0; }
 .walkthrough-tip:not([data-side]) { display: none; }
 
-/* A step the person completed says so in its other words; one whose target
- * is not on the screen offers the way there in place of Back. */
-#walkthrough[data-met] .walkthrough-open,
-#walkthrough:not([data-met]) .walkthrough-met,
+/* A step whose target is not on the screen offers the way there in place of
+ * Back. */
 #walkthrough[data-away] :is(.walkthrough-count, [data-test="walkthrough-back"]),
 #walkthrough:not([data-away]) .walkthrough-go { display: none; }
 
-/* Its Next is quiet while the page's own button is the one to press, and
+/* A step's Next is quiet while the page's own button is the one to press, and
  * the solid one after. */
 #walkthrough[data-met] [data-test="walkthrough-next"] {
   border-color: transparent;

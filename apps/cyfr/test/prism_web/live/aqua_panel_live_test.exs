@@ -3611,6 +3611,61 @@ defmodule PrismWeb.AquaPanelLiveTest do
       Cyfr.Test.Sandbox.end_views()
     end
 
+    # The walkthrough's hook turns the panel by the panel's own events
+    # (`assets/js/system_layer/walkthrough.js`): `today`, which its Today
+    # sends, for the message box, and the hand's `strip` and `side`.
+    test "the walkthrough's way to the message box does what the person's press of Today does and nothing beside it, and its other ways read nothing",
+         %{conn: conn, me: me, user: user} do
+      actor = Sanctum.Context.actor(me)
+      prefs = fn -> elem(Sanctum.Tenancy.Users.get(instance(), user.user_id), 1).prefs end
+      panel = child!(settled_desktop!(conn, "hand"), "aqua-panel")
+      before = prefs.()
+      assert {:error, :not_found} = Threads.day(actor, Aqua.today(me))
+
+      to_today = fn ->
+        render_hook(panel, "today", %{})
+
+        wait_until(
+          fn -> render(panel) && has_element?(panel, "#aqua-panel-sheet[data-today]") end,
+          5_000,
+          "today's messages before the person"
+        )
+      end
+
+      # The day's thread, with nothing in it, and nothing else kept.
+      to_today.()
+      {:ok, today} = Threads.day(actor, Aqua.today(me))
+      assert Threads.messages(actor, today.id) == []
+      assert [%{id: only}] = Threads.list(actor)
+      assert only == today.id
+      assert prefs.() == before
+
+      # Another thread in the same panel is not today's, and its Today is
+      # the same press.
+      work = workspace!(me, "Travel notes")
+      pick_own!(panel, work)
+      on_thread!(child!(panel, "aqua-panel-pane"), work.id)
+      assert has_element?(panel, ~s(#aqua-panel-today[phx-click="today"]))
+      assert has_element?(panel, "#aqua-panel-sheet")
+      refute has_element?(panel, "#aqua-panel-sheet[data-today]")
+      to_today.()
+
+      # At the strip and at the canvas a post stays unread; before the
+      # person it is read.
+      render_hook(panel, "strip", %{})
+      post = fire!(me, today, "Morning brief")
+      pane = on_thread!(child!(panel, "aqua-panel-pane"), today.id)
+      wait_until(fn -> render(pane) =~ "Morning brief" end, 5_000, "the line in the pane")
+      render_hook(panel, "side", %{"side" => "canvas"})
+      render_hook(panel, "strip", %{})
+      render(panel)
+      refute read_seq(me, today) == post.seq
+
+      render_hook(panel, "today", %{})
+      wait_until(fn -> read_seq(me, today) == post.seq end, 5_000, "today read in sight")
+      Cyfr.Test.Sandbox.end_views()
+    end
+
     test "a page loaded in the hand at its strip marks nothing read, the panel open when it was left: today's post is read as its messages are turned to",
          %{conn: conn, me: me} do
       today = today!(me)

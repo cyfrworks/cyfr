@@ -2326,6 +2326,7 @@ defmodule PrismWeb.AquaPanelLive do
         tabindex="-1"
         phx-hook="AquaPanel"
         data-to={@to}
+        data-today={today?(@thread, @today) && "true"}
         class="aqua-panel flex flex-col text-text-primary focus:outline-none"
       >
         <header class="aqua-panel-head">

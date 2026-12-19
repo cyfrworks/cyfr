@@ -11,7 +11,11 @@ defmodule PrismWeb.SystemLayer.Walkthrough do
   It is no prompt. It asks nothing, grants nothing and waits in no queue:
   the page under it stays live, nothing is dimmed and no focus is held.
   Of the person's own it reads and writes one thing, the key `walkthrough`
-  of `users.prefs`.
+  of `users.prefs`. Going to a step's place does what the person's own
+  press of that place does, by that press's one event and nothing beside
+  it: the message box is come to by the panel's Today, which makes today's
+  thread where the day has none, and its posts are then read as they come
+  in sight, by the pane's own rule.
 
   `@walks` holds every walkthrough whole, each word a person reads among
   them. A step is:
@@ -19,14 +23,16 @@ defmodule PrismWeb.SystemLayer.Walkthrough do
     * `place`: where what it points at stands: `:strip`, `:messages`,
       `:canvas`, or the path of a page of Settings. The hook goes there by
       the presses the pages already have.
-    * `targets`: what it points at, the first of these selectors that is
-      drawn.
+    * `target`: what it points at, a selector.
     * `title` and `words`, and `labels` where its buttons are not Back
       and Next.
-    * `met`, for a step the person completes: the selector that is drawn
-      once they have, and the title and words said from then on. Until
-      then its Next is quiet, since the page's own button is the one to
-      press.
+    * `keep`, where something beside the target is to be read or pressed
+      with it: selectors the card stays off too.
+    * `turns`, for a step the person moves on by what they do on the page:
+      each turn has a target, a title and words of its own, taken over from
+      those before it once its `when`, a selector, is on the page. The last
+      is the step done; until then its Next is quiet, since the page's own
+      button is the one to press.
 
   The `first` one offers itself: its first step is the offer, shown to
   whom `first_step/1` says, where its target is before them and nowhere
@@ -34,12 +40,13 @@ defmodule PrismWeb.SystemLayer.Walkthrough do
   reload or another screen goes on from there, and `"done"` once it was
   left or finished. A page's own (`aqua`) is started by a press on that
   page, keeps nothing and never shows by itself. Either is started by
-  `start/1`.
+  `starts/1`, its button.
 
   The browser half (`assets/js/system_layer/walkthrough.js`) measures the
-  target on each frame and places the ring and the card. It says by
-  `data-met` that the step is done and by `data-away` that its target is
-  not on the screen, where the card offers to go there.
+  target on each frame and places the ring and the card. It shows the words
+  of the step's turn, says by `data-met` that the step is done and by
+  `data-away` that its target is not on the screen, where the card offers
+  to go there.
   """
 
   use PrismWeb, :live_component
@@ -49,64 +56,73 @@ defmodule PrismWeb.SystemLayer.Walkthrough do
 
   @key "walkthrough"
   @id "walkthrough"
+  @starts "Show me around"
 
   @walks %{
     "first" => [
       %{
         place: :strip,
-        targets: ["#aqua-panel-button"],
+        target: "#aqua-panel-button",
         title: "This is Aqua",
         words:
           "Aqua is your assistant here. Ask it in your own words, and it answers, keeps notes and makes things for you.",
-        labels: %{back: "Not now", next: "Show me around"}
+        labels: %{back: "Not now", next: @starts}
       },
       %{
         place: "/aqua",
-        targets: [
-          ~s(#aqua-step-runs-on[data-step="open"]),
-          "#aqua-step-connect",
-          "#aqua-page:has(#aqua-ask) #aqua-runs-on"
-        ],
+        target: "#aqua-step-connect",
         title: "Give Aqua something to think with",
         words:
           "Press Set up or Add key on one of these, then choose its model in step 2 below. With no plan or key of your own, OpenCode has free models.",
-        met: %{
-          by: "#aqua-ask",
-          title: "Aqua is ready",
-          words: "What it runs on, its crew and what it may use are all on this page."
-        }
+        turns: [
+          %{
+            when: ~s(#aqua-step-runs-on[data-step="open"]),
+            target: "#aqua-step-runs-on",
+            title: "Choose what Aqua runs on",
+            words:
+              "Pick the model for what you just connected. You can change it later on this page."
+          },
+          %{
+            when: "#aqua-ask",
+            target: "#aqua-runs-on",
+            title: "Aqua is ready",
+            words: "What it runs on, its crew and what it may use are all on this page."
+          }
+        ]
       },
       %{
         place: :messages,
-        targets: ["#aqua-panel-pane-composer"],
+        # Today's pane, and no other thread's in the same panel.
+        target: "#aqua-panel-sheet[data-today] #aqua-panel-pane-composer",
+        keep: ["#aqua-panel-pane-links", "#aqua-panel-pane-reads-notice"],
         title: "Ask Aqua something",
         words:
           "Write here as you would to a person. Try: “Make a card with three things I should do today.”"
       },
       %{
         place: :strip,
-        targets: ["#aqua-strip-doors"],
+        target: "#aqua-strip-doors",
         title: "Two lists",
         words:
           "Under Aqua are today's thread and one for each longer job. Under Chats are the people you write to on this CYFR."
       },
       %{
         place: :canvas,
-        targets: ["#canvas"],
+        target: "#canvas",
         title: "Aqua's work shows here",
         words:
           "Tasks, notes and its questions to you appear as cards. When something needs your answer, a button at the foot of the screen says so."
       },
       %{
         place: :strip,
-        targets: ["#shell-door-button"],
+        target: "#shell-door-button",
         title: "Tinctures are your apps",
         words:
           "A tincture is a small page that does one thing. Ask Aqua to make one and it appears here, ready to open."
       },
       %{
         place: :strip,
-        targets: ["#open-settings"],
+        target: "#open-settings",
         title: "Everything else is in Settings",
         words:
           "Your keys, your devices and how CYFR looks, each page saying what it is for. To take this again, open Tips there."
@@ -115,26 +131,26 @@ defmodule PrismWeb.SystemLayer.Walkthrough do
     "aqua" => [
       %{
         place: "/aqua",
-        targets: ["#aqua-runs-on"],
+        target: "#aqua-runs-on",
         title: "What Aqua runs on",
         words:
           "The crew member whose program or key answers you. With more than one, you can change it here."
       },
       %{
         place: "/aqua",
-        targets: ["#aqua-crew"],
+        target: "#aqua-crew",
         title: "The crew",
         words: "Helpers Aqua hands jobs to, each with its own model and what it is good at."
       },
       %{
         place: "/aqua",
-        targets: ["#aqua-remembers"],
+        target: "#aqua-remembers",
         title: "What Aqua remembers",
         words: "What you tell it about yourself, and the notes it keeps. You can change both."
       },
       %{
         place: "/aqua",
-        targets: ["#aqua-permissions"],
+        target: "#aqua-permissions",
         title: "What Aqua may use",
         words: "Open this to choose what Aqua does freely and what it asks you about first."
       }
@@ -149,9 +165,24 @@ defmodule PrismWeb.SystemLayer.Walkthrough do
   @spec id() :: String.t()
   def id, do: @id
 
-  @doc "The press that starts `walk` at its first step, from any page of the session."
-  def start(walk) when is_map_key(@walks, walk),
-    do: JS.push("start", value: %{walk: walk}, target: "#" <> @id)
+  attr :walk, :string, required: true
+  attr :id, :string, required: true
+  attr :rest, :global, include: ~w(variant size)
+
+  @doc "The button that starts `walk` at its first step, on any page of the session."
+  def starts(assigns) do
+    assigns = assign(assigns, :label, @starts)
+
+    ~H"""
+    <.button
+      id={@id}
+      phx-click={JS.push("start", value: %{walk: @walk}, target: "#walkthrough")}
+      {@rest}
+    >
+      {@label}
+    </.button>
+    """
+  end
 
   # Who is shown the first walkthrough, and where it goes on from: the step
   # kept, or the first for a person who has none kept, whether they are new
@@ -239,7 +270,7 @@ defmodule PrismWeb.SystemLayer.Walkthrough do
     assigns =
       assign(assigns,
         now: now,
-        met: now[:met],
+        turns: [Map.take(now, [:target, :title, :words]) | now[:turns] || []],
         labels:
           Map.merge(
             %{
@@ -260,8 +291,8 @@ defmodule PrismWeb.SystemLayer.Walkthrough do
       data-offer={@walk == "first" and @step == 0 and @moves == 0}
       data-place={if is_atom(@now.place), do: @now.place, else: "page"}
       data-page={is_binary(@now.place) && PrismWeb.Nav.href(@now.place, @athanor_route)}
-      data-targets={Jason.encode!(@now.targets)}
-      data-met-by={@met && @met.by}
+      data-turns={Jason.encode!(Enum.map(@turns, &%{when: &1[:when], target: &1.target}))}
+      data-keep={Jason.encode!(@now[:keep] || [])}
     >
       <div id="walkthrough-ring" class="walkthrough-ring" aria-hidden="true"></div>
       <section
@@ -276,17 +307,11 @@ defmodule PrismWeb.SystemLayer.Walkthrough do
         <div class="flex items-center gap-2.5 pr-9">
           <.aqua class="-ml-1 h-10 w-10" />
           <h2 id="walkthrough-title" class="min-w-0 flex-1 text-heading font-bold">
-            <span class="walkthrough-open">{@now.title}</span><span
-              :if={@met}
-              class="walkthrough-met"
-            >{@met.title}</span>
+            <span :for={{turn, n} <- Enum.with_index(@turns)} data-turn={n} hidden={n > 0}>{turn.title}</span>
           </h2>
         </div>
         <p id="walkthrough-words" class="mt-1.5 text-read text-text-secondary">
-          <span class="walkthrough-open">{@now.words}</span><span
-            :if={@met}
-            class="walkthrough-met"
-          >{@met.words}</span>
+          <span :for={{turn, n} <- Enum.with_index(@turns)} data-turn={n} hidden={n > 0}>{turn.words}</span>
         </p>
         <footer class="mt-4 flex flex-wrap items-center justify-end gap-1">
           <span class="walkthrough-count mr-auto text-label text-text-muted">
@@ -303,7 +328,7 @@ defmodule PrismWeb.SystemLayer.Walkthrough do
             {@labels.back}
           </.button>
           <.button
-            variant={if @met, do: "secondary", else: "primary"}
+            variant={if @now[:turns], do: "secondary", else: "primary"}
             size="sm"
             phx-click="next"
             phx-target={@myself}

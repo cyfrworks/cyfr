@@ -52,9 +52,7 @@ defmodule PrismWeb.TipsLive do
         }
       >
         <:actions>
-          <.button id="tips-walkthrough" phx-click={PrismWeb.SystemLayer.Walkthrough.start("first")}>
-            Show me around
-          </.button>
+          <PrismWeb.SystemLayer.Walkthrough.starts id="tips-walkthrough" walk="first" />
         </:actions>
       </.page_header>
 
