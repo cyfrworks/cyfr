@@ -2943,6 +2943,7 @@ defmodule PrismWeb.AquaPanelLive do
     ~H"""
     <span
       :if={@said != []}
+      data-test="row-state"
       data-unread={@unread > 0 && @unread}
       class={[
         "flex shrink-0 items-center gap-1.5 text-label font-semibold",

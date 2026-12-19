@@ -837,7 +837,7 @@ defmodule PrismWeb.AquaPanelLiveTest do
     do: Prism.Frames.visible_canvas(:sys.get_state(desktop.pid).socket.assigns.frames)
 
   # The state a listed workspace thread's row reads, beside its title.
-  defp row_state(workspace), do: "#aqua-panel-work-#{workspace.id} button > span:nth-child(2)"
+  defp row_state(workspace), do: "#aqua-panel-work-#{workspace.id} button [data-test=row-state]"
 
   # A thread's last activity `minutes` before now, as a post then would
   # have left it.

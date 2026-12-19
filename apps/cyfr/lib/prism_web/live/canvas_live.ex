@@ -993,7 +993,7 @@ defmodule PrismWeb.CanvasLive do
           title={other.title}
           class="flex min-h-11 w-full items-center gap-2 rounded-lg px-3.5 py-2 text-left hover:bg-surface-overlay focus-visible:-outline-offset-3"
         >
-          <span class="canvas-app-icon" aria-hidden="true">{other.icon}</span>
+          <.app_icon icon={other.icon} />
           <span class="min-w-0 truncate">{other.name}</span>
         </button>
       </div>

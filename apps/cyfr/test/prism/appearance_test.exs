@@ -22,7 +22,8 @@ defmodule Prism.AppearanceTest do
   @app_css Path.expand("../../assets/css/app.css", __DIR__)
 
   test "the accent a canvas is told is the look's teal, and white is read on it in each mode" do
-    [_, teal] = Regex.run(~r/--color-border-focus:\s*light-dark\((#[0-9a-f]{6}),/, File.read!(@app_css))
+    [_, teal] =
+      Regex.run(~r/--color-border-focus:\s*light-dark\((#[0-9a-f]{6}),/, File.read!(@app_css))
 
     assert %{"accent" => ^teal, "mode" => "light"} = Appearance.block(%{}, "light")
     assert %{"accent" => dark, "mode" => "dark"} = Appearance.block(%{}, "dark")
