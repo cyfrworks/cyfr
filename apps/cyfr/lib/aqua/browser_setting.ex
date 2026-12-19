@@ -16,7 +16,7 @@ defmodule Aqua.BrowserSetting do
   It is one value of the person's preferences, `aqua_browser`, read and
   written here and nowhere else. An absent value reads as the default,
   which is on; a value that is not a boolean reads as off. The person
-  turns it on and off with the switch on the Aqua page; turning it on is
+  turns it on and off with the switch under What Aqua may use, in Settings; turning it on is
   theirs alone, and Aqua turns it off when asked, which holds at once
   (`Aqua.Providers.Browser`). A write merges into the preferences as
   the store holds them, so it keeps every other preference written

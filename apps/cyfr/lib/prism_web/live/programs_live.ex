@@ -85,8 +85,8 @@ defmodule PrismWeb.ProgramsLive do
   heading carries the second the session started in its line's own words
   (`PrismWeb.TerminalComponent.opened/1`). No address starts, closes or changes
   anything: `?terminal=` only attaches to one of the person's own running
-  sessions, and `&from=aqua` adds the way back to the Aqua page's "What
-  Aqua may use", which sent the person here to add a browser.
+  sessions, and `&from=aqua` adds the way back to the page of what Aqua
+  may use, which sent the person here to add a browser.
 
   Adding a program, every edit that changes its definition and removing
   one are each confirmed by the person (`program_definition`): the system
@@ -1200,7 +1200,7 @@ defmodule PrismWeb.ProgramsLive do
     # Only Aqua's "What Aqua may use" sends a person here, to add a browser.
     back =
       if socket.assigns.from_aqua,
-        do: PrismWeb.Focus.path(socket.assigns.athanor_route, "/aqua#aqua-may-use")
+        do: PrismWeb.Focus.path(socket.assigns.athanor_route, "/aqua/tools#aqua-may-use")
 
     # The frame's label only: a read that fails names it "program".
     sessions =
@@ -2035,7 +2035,7 @@ defmodule PrismWeb.ProgramsLive do
         data-test="add-browser"
       >
         Add Aqua's browser: a Chrome that is yours alone, which Aqua uses with a
-        window for each thread while your browser setting on the Aqua page is on. It
+        window for each thread while your browser setting under What Aqua may use, in Settings, is on. It
         keeps its profile, and the sites you sign in to, in its own folder. Adding it
         asks you to confirm the program.
       </p>

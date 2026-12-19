@@ -2819,7 +2819,7 @@ defmodule PrismWeb.ThreadPaneLive do
       <div class="flex flex-wrap items-center justify-end gap-2">
         <.link
           id={@id <> "-sheet"}
-          navigate={PrismWeb.Focus.path(@athanor_route, "/aqua?pack_offer=" <> @msg.id)}
+          navigate={PrismWeb.Focus.path(@athanor_route, "/aqua/tools?pack_offer=" <> @msg.id)}
           class="min-h-6 rounded bg-blue-600 hover:bg-blue-500 px-3 py-1 font-medium text-white"
         >
           Read its sheet

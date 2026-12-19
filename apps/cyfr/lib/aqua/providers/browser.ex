@@ -79,7 +79,7 @@ defmodule Aqua.Providers.Browser do
   added (`browser`, the person's; `apart`, the second, which a workspace
   thread opened apart uses), in words: "added", "not added", "turned off
   in Programs" or "named for another program", and whether either runs. The
-  person calls them from the Aqua page. `turn_on` is theirs alone
+  person calls them from What Aqua may use. `turn_on` is theirs alone
   (`planes: [:external]`): no turn calls it, so text Aqua read never
   widens its own reach. A turn calls `status` and `turn_off`, proved as
   the running turn itself; `turn_off` only takes reach away and holds at
@@ -416,7 +416,7 @@ defmodule Aqua.Providers.Browser do
         )
       ],
       description:
-        "Aqua's browser, a real Chrome that is the person's alone, with a window for each thread. open, read, click, type, key, page, screenshot and close act in this thread's window while the person's browser setting is on; page shows a page there, of one html file, of several files, or a tincture version of yours as it is served; thread.post shows a screenshot by the message_id it answered; watch shows the person a workspace thread's window on their own page; status reads the setting, turn_on is the person's own switch on the Aqua page, turn_off stops Aqua using it.",
+        "Aqua's browser, a real Chrome that is the person's alone, with a window for each thread. open, read, click, type, key, page, screenshot and close act in this thread's window while the person's browser setting is on; page shows a page there, of one html file, of several files, or a tincture version of yours as it is served; thread.post shows a screenshot by the message_id it answered; watch shows the person a workspace thread's window on their own page; status reads the setting, turn_on is the person's own switch under What Aqua may use, in Settings, turn_off stops Aqua using it.",
       title: "Browser"
     )
   end
@@ -835,7 +835,7 @@ defmodule Aqua.Providers.Browser do
   defp refusal(:not_added),
     do:
       conflict(
-        "The browser was not found. The person adds Aqua's browser from the Aqua page, once."
+        "The browser was not found. The person adds Aqua's browser from Browser, under What Aqua may use, in Settings, once."
       )
 
   defp refusal(:not_browser), do: conflict("This program is not Aqua's browser.")
@@ -844,7 +844,7 @@ defmodule Aqua.Providers.Browser do
     do:
       conflict(
         "This thread's work is kept apart, in Aqua's second browser, which was not found. " <>
-          "The person adds it from the Aqua page, once."
+          "The person adds it from Browser, under What Aqua may use, in Settings, once."
       )
 
   defp refusal({:apart, :not_browser}),

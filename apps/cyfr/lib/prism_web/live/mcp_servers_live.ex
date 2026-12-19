@@ -883,10 +883,10 @@ defmodule PrismWeb.McpServersLive do
         data-test="mcp-off-for-aqua"
         class="-mt-4 max-w-prose-line text-read text-text-secondary"
       >
-        A server you add is off for Aqua until you switch it on, under What Aqua may use on the <.link
-          navigate={PrismWeb.Focus.path(@athanor_route, "/aqua")}
+        A server you add is off for Aqua until you switch it on, under <.link
+          navigate={PrismWeb.Focus.path(@athanor_route, "/aqua/tools")}
           class="text-accent-primary hover:underline"
-        >Aqua page</.link>.
+        >What Aqua may use</.link>, in Settings.
       </p>
 
       <p :if={@working} role="status" data-test="mcp-working" class="text-read text-text-secondary">

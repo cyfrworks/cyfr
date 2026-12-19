@@ -199,6 +199,7 @@ defmodule Prism.Router do
           scope "/a/:athanor" do
             live "/", DesktopLive, :index, metadata: %{auth: :browser_authenticated}
             live "/aqua", AquaLive, :index, metadata: %{auth: :browser_authenticated}
+            live "/aqua/tools", AquaToolsLive, :index, metadata: %{auth: :browser_authenticated}
 
             # One of the person's threads, a workspace thread or a shared
             # thread they hold a seat in: the shell picks it for this

@@ -3,10 +3,12 @@
 
 defmodule PrismWeb.AquaLive.AgentsComponent do
   @moduledoc """
-  The soul and its crew, drawn as the page's header, the crew's rows and
-  the panel of what Aqua may use; its root lays them into the page's
-  grid. The soul has a prompt and the tools every crew member is offered
-  too, and runs on the crew member whose row bears "Aqua runs on", chosen
+  The soul and its crew, drawn as the page's header and the crew's rows;
+  its root lays them into the page's grid. The soul has a prompt, whose
+  editor this section holds and the page's Advanced opens
+  (`editor_edit_prompt`, sent here from the page), and the
+  tools every crew member is offered too, kept on the page of what Aqua
+  may use (`PrismWeb.AquaLive.ToolsComponent`), and runs on the crew member whose row bears "Aqua runs on", chosen
   with another row's "Run Aqua on", whose brain, model and options it
   takes; while that member does not stand, the header says why in the
   sentence Aqua's turn is refused with. Choosing Aqua's member, making a
@@ -57,37 +59,6 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
   through; a write that changes a file's provenance asks the page to
   re-read it (`{:refresh, :agents}`), since the chips and the removal
   verbs come off that read.
-
-  What Aqua and every crew member may use is one panel in groups
-  (`PrismWeb.AquaLive.Catalog.groups/5`): each of CYFR's tool families,
-  Search, Scrolls (`ScrollsComponent`, rendered inside its
-  group) and each MCP server of the athanor. A switch, an entry's or a
-  group's, carries the state the person chose and writes only keys this
-  page lists for the athanor and the list can hold, a group's in one
-  `update`. The page renders the block from what CYFR holds and asks
-  nobody for it: the servers' names come from their rows
-  (`connections.list`, and the `mcp` rows of `programs.list`); after the render each server that is on is asked
-  once what it offers (`Aqua.offerings/3`), and its group fills in when
-  its own answer comes. Why a turn would not hand each entry is judged
-  from the answers held, again after every write of the list. The
-  Browser group's switch is the person's browser setting, read and written through the `browser` tool
-  as the person: the browser's own actions follow it, so the group leaves
-  them out. While either of Aqua's browsers, the person's or the second
-  for work kept apart, is not added, the group offers to add it on the
-  Programs page, where its definition is confirmed as any program's is.
-
-  After them stand the person's two canvas settings, the layout's
-  `daily`, the canvas of the daily thread, and `workspace`, the canvas of
-  each workspace thread whose own row names none. Each lists every canvas
-  installed in the athanor, of any publisher, and says of a named one
-  that is not installed that it is not. A pick reads the layout through
-  the `layout` tool as the person and edits it with that one key
-  replaced; an edit over a layout published since is read and made once
-  more. Below them, each canvas CYFR ships that the athanor lacks has
-  Install, and one it holds only older has Update, each the Compendium
-  page's pull (`entry.pull`) of the version the row names; the settings
-  then offer it, and picking it is the person's own act.
-  `?canvases=1` opens the page with the two settings open.
   """
 
   use PrismWeb, :live_component
@@ -117,21 +88,6 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
      |> assign(:agents_unread, nil)
      |> assign(:crew, [])
      |> assign(:refused, [])
-     |> assign(:tool_actions, nil)
-     |> assign(:servers, [])
-     # Each MCP server's own answer as it came (its listing, or :silent),
-     # the servers asked and not yet answered, and why a turn would not
-     # hand each entry of the list, judged from the answers held.
-     |> assign(:answers, %{})
-     |> assign(:asking, MapSet.new())
-     # The person's answers that stand for Aqua's own tools, or :unread.
-     |> assign(:kept_answers, [])
-     |> assign(:judgement, nil)
-     |> assign(:browser, nil)
-     |> assign(:canvases, nil)
-     |> assign(:canvases_asked, false)
-     # The ref of the canvas pull running, Install's or Update's.
-     |> assign(:pulling, nil)
      |> assign(:model_status, %{})
      |> assign(:brain_options, %{})
      # What the form that makes a crew member holds, as its last change
@@ -183,36 +139,6 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
 
     {:ok, socket}
   end
-
-  # One MCP server's own answer, as it lands (`ask_servers/1`), in the
-  # focus it was asked in.
-  def update(%{offered: {tag, name, listing}}, socket) do
-    {:noreply, socket} =
-      CyfrWeb.ContextGuard.deliver(socket, tag, fn socket ->
-        CyfrWeb.ContextGuard.guard(socket, &{:noreply, &1 |> answered(name, listing) |> judge()})
-      end)
-
-    {:ok, socket}
-  end
-
-  # The athanor's servers moved (`Cyfr.Bus.Connections`,
-  # `Cyfr.Bus.ProgramRows`): their rows are read again and a server added
-  # since is asked; before the first load there is nothing to read again.
-  def update(%{servers_moved: true}, %{assigns: %{loaded: true}} = socket) do
-    {:noreply, socket} =
-      CyfrWeb.ContextGuard.guard(socket, fn socket ->
-        {:noreply,
-         socket
-         |> assign(:servers, mcp_servers(socket.assigns.context))
-         |> settle_answers()
-         |> ask_servers()
-         |> judge()}
-      end)
-
-    {:ok, socket}
-  end
-
-  def update(%{servers_moved: true}, socket), do: {:ok, socket}
 
   # The ask card's yes (`PrismWeb.SystemLayer.ask/3`): the act it named.
   def update(%{asked: {event, params}}, socket) do
@@ -493,178 +419,6 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
     end)
   end
 
-  # One entry's switch, set to what the person chose: on adds its key to
-  # the list as it stands when the write lands, off takes it off, so a
-  # switch pressed in two tabs means the same in both. Only a key this
-  # page lists for the athanor is written; any other changes nothing.
-  def handle_event(
-        "editor_toggle_capability",
-        %{"name" => name, "key" => key, "on" => on},
-        socket
-      )
-      when is_binary(key) and on in ["true", "false"] do
-    CyfrWeb.ContextGuard.guard(socket, fn socket ->
-      if key in shown_keys(socket.assigns),
-        do: write_tools(socket, name, on, [key]),
-        else: {:noreply, socket}
-    end)
-  end
-
-  # A group's switch, set to what the person chose: on adds every key the
-  # group can set, off takes them all off, in one `update`.
-  def handle_event("group_toggle", %{"group" => id, "on" => on}, socket)
-      when is_binary(id) and on in ["true", "false"] do
-    CyfrWeb.ContextGuard.guard(socket, fn socket ->
-      case shown_group(socket, id) do
-        %{keys: [_ | _] = keys} -> write_tools(socket, "aqua", on, keys)
-        _nothing_to_set -> {:noreply, socket}
-      end
-    end)
-  end
-
-  # The soul's tools mode, set to what the person chose: automatic, or
-  # manual, which asks the person before each tool call.
-  def handle_event("tools_mode_set", %{"mode" => mode}, socket)
-      when mode in ["automatic", "manual"] do
-    CyfrWeb.ContextGuard.guard(socket, fn socket ->
-      case socket.assigns.soul do
-        %{"name" => name} ->
-          update_agent(socket, name, %{"tools_mode" => mode}, fn socket ->
-            update(socket, :soul, &Map.put(&1, "tools_mode", mode))
-          end)
-
-        nil ->
-          {:noreply, socket}
-      end
-    end)
-  end
-
-  # An answer that stands for one of Aqua's tools, taken back: the next
-  # call of it asks, as a first one does.
-  def handle_event("answer_forget", %{"id" => id}, socket) when is_binary(id) do
-    CyfrWeb.ContextGuard.guard(socket, fn socket ->
-      case PrismWeb.Ops.call_tool(socket.assigns.context, "question.forget", %{"id" => id}) do
-        {:ok, _gone} ->
-          {:noreply, read_answers(socket)}
-
-        {:error, reason} ->
-          {:noreply,
-           socket
-           |> read_answers()
-           |> say(:may_use, :error, PrismWeb.Ops.error_message(reason))}
-      end
-    end)
-  end
-
-  # Read the servers' rows again and ask each MCP server that is on and
-  # has not answered, the ones that were silent among them; one already
-  # being asked is not asked twice.
-  def handle_event("offerings_again", _params, socket) do
-    CyfrWeb.ContextGuard.guard(socket, fn socket ->
-      {:noreply,
-       socket
-       |> assign(:servers, mcp_servers(socket.assigns.context))
-       |> update(:answers, &Map.reject(&1, fn {_name, answer} -> answer == :silent end))
-       |> settle_answers()
-       |> ask_servers()
-       |> judge()}
-    end)
-  end
-
-  # The person's browser setting, set through the gate as the person:
-  # turning it on or off on this page is their own act, which asks
-  # nothing more.
-  # The Browser group's switch is the setting and the group's keys
-  # together, so a group switched off has none of its entries on.
-  def handle_event("browser_set", %{"on" => on}, socket) when on in ["true", "false"] do
-    CyfrWeb.ContextGuard.guard(socket, fn socket ->
-      ctx = socket.assigns.context
-      action = if on == "true", do: "browser.turn_on", else: "browser.turn_off"
-
-      case PrismWeb.Ops.call_tool(ctx, action, %{}) do
-        {:ok, _set} ->
-          socket = assign(socket, :browser, browser_status(ctx))
-
-          case shown_group(socket, "family-browser") do
-            %{keys: [_ | _] = keys} -> write_tools(socket, "aqua", on, keys)
-            _no_keys -> {:noreply, socket}
-          end
-
-        {:error, reason} ->
-          {:noreply, say(socket, :may_use, :error, Sanctum.Refusals.render(reason))}
-      end
-    end)
-  end
-
-  # One of the two canvas settings, the daily thread's canvas or the
-  # default for workspace threads, picked among the installed canvases
-  # and written into the person's layout through the gate as the person:
-  # the layout is read at the pick and the one key replaced, so the other
-  # key and the daily thread's apps are written as they stand.
-  def handle_event("canvas_set", %{"key" => key, "ref" => ref}, socket)
-      when key in ["daily", "workspace"] and is_binary(ref) and ref != "" do
-    CyfrWeb.ContextGuard.guard(socket, fn socket ->
-      ctx = socket.assigns.context
-
-      socket =
-        case write_canvas(ctx, key, ref, 2) do
-          :ok -> socket
-          {:error, reason} -> say(socket, :may_use, :error, Sanctum.Refusals.render(reason))
-        end
-
-      {:noreply, assign(socket, :canvases, read_canvases(ctx))}
-    end)
-  end
-
-  # Install or Update on a canvas CYFR ships: the pull the Compendium
-  # page's button runs (`entry.pull`), as the person, off the event and
-  # run to its end. Only a ref the settings offer when the press arrives
-  # is pulled, read again here and not taken from the button: a pushed
-  # ref of no shipped canvas, of another publisher or of a version already
-  # held pulls nothing. One pull at a time; a press while one runs does
-  # nothing. The page hears no entry change, so a press on a row whose
-  # canvas landed another way (Aqua, another tab, the Compendium page)
-  # reads the settings again: the row goes and the canvas is a choice.
-  # The setting offers the canvas once it lands, and choosing it is the
-  # person's own pick.
-  def handle_event("canvas_pull", %{"ref" => ref}, socket) when is_binary(ref) do
-    CyfrWeb.ContextGuard.guard(socket, fn socket ->
-      ctx = socket.assigns.context
-
-      offered? =
-        Enum.any?(
-          canvas_offers(ctx, Prism.TinctureRegistry.list_tinctures(ctx)),
-          &(&1.ref == ref)
-        )
-
-      cond do
-        not offered? ->
-          {:noreply, assign(socket, :canvases, read_canvases(ctx))}
-
-        socket.assigns.pulling ->
-          {:noreply, socket}
-
-        true ->
-          tag = CyfrWeb.ContextGuard.capture(ctx)
-
-          {:noreply,
-           socket
-           |> assign(:pulling, ref)
-           |> update(:said, &(&1 |> Map.delete({:canvas, ref}) |> Map.delete(:canvas_pulled)))
-           |> start_async(
-             :canvas_pull,
-             fn ->
-               {tag, ref,
-                PrismWeb.Ops.run_to_end(ctx.instance, fn ->
-                  PrismWeb.Ops.call_tool(ctx, "entry.pull", %{"reference" => ref})
-                end)}
-             end,
-             supervisor: Prism.TaskSupervisor
-           )}
-      end
-    end)
-  end
-
   # The editor opens on the soul's prompt as it is now, with the digest
   # `get` names for it, so a save over a prompt changed elsewhere since is
   # refused as a conflict. Only the soul has a prompt.
@@ -674,16 +428,23 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
         {:ok, agent} ->
           # "Prompt saved." speaks of the save before: an editor opened
           # again is a new one.
+          # What a press of Edit prompt caused is said beside it, where the
+          # page draws the button (`PrismWeb.AquaLive`, Advanced).
+          send(self(), {:prompt_said, nil})
+
           {:noreply,
            socket
-           |> update(:said, &Map.delete(&1, :prompt_saved))
            |> assign(:editor_editing_prompt, name)
            |> assign(:editor_prompt_content, agent.content)
            |> assign(:editor_prompt_digest, agent[:content_digest])}
 
         {:error, reason} ->
-          {:noreply,
-           say(socket, :prompt, :error, "Could not open the prompt: #{error_message(reason)}")}
+          send(
+            self(),
+            {:prompt_said, {:error, "Could not open the prompt: #{error_message(reason)}"}}
+          )
+
+          {:noreply, socket}
       end
     end)
   end
@@ -707,10 +468,8 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
         {:ok, _} ->
           send(self(), {:refresh, :agents})
 
-          {:noreply,
-           socket
-           |> assign(:editor_editing_prompt, nil)
-           |> say(:prompt_saved, :ok, "Prompt saved.")}
+          send(self(), {:prompt_said, {:ok, "Prompt saved."}})
+          {:noreply, assign(socket, :editor_editing_prompt, nil)}
 
         {:error, reason} ->
           {:noreply, say(socket, :prompt_save, :error, "Save failed: #{error_message(reason)}")}
@@ -832,44 +591,9 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
 
   def handle_async(:brain_options, {:exit, _reason}, socket), do: {:noreply, socket}
 
-  # The servers' asks end with the batch; each answer came on its own.
-  def handle_async(:offerings, _ended, socket), do: {:noreply, socket}
-
-  # Why a turn would not hand each entry, judged from the answers held, in
-  # the focus it was asked in.
-  def handle_async(:judgement, {:ok, {tag, judgement}}, socket),
-    do:
-      CyfrWeb.ContextGuard.deliver(
-        socket,
-        tag,
-        &{:noreply, assign(&1, :judgement, judgement)}
-      )
-
-  def handle_async(:judgement, {:exit, _reason}, socket), do: {:noreply, socket}
-
-  # A canvas pull ended, in the focus it was pressed in: the settings are
-  # read again, so a canvas it brought is a choice, its receipt is said
-  # below the offers, and a refusal is said beside the row it was pressed
-  # on, the choice left as it was.
-  def handle_async(:canvas_pull, {:ok, {tag, ref, result}}, socket) do
-    CyfrWeb.ContextGuard.deliver(assign(socket, :pulling, nil), tag, fn socket ->
-      socket =
-        case result do
-          {:ok, pulled} -> say(socket, :canvas_pulled, :pulled, PrismWeb.PullReceipt.read(pulled))
-          {:error, reason} -> say(socket, {:canvas, ref}, :error, error_message(reason))
-        end
-
-      {:noreply, assign(socket, :canvases, read_canvases(socket.assigns.context))}
-    end)
-  end
-
-  # Only the node's shutdown stops the pull (`PrismWeb.Ops.run_to_end/2`).
-  def handle_async(:canvas_pull, {:exit, _reason}, socket), do: {:noreply, socket}
-
   # What a press caused, kept by the place beside the button that caused
-  # it: a crew member's row, the form that makes one, Aqua's prompt, what
-  # Aqua may use, or a shipped canvas's row. A later one said there
-  # replaces it.
+  # it: a crew member's row, the form that makes one, or Aqua's prompt.
+  # A later one said there replaces it.
   defp paths_or_nothing([]), do: "nothing"
   defp paths_or_nothing(paths), do: Enum.join(paths, ", ")
 
@@ -956,256 +680,7 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
     |> assign(:refused, refused)
     |> assign(:model_status, status)
     |> load_brain_options(agents, status)
-    |> ensure_tool_actions_loaded()
-    |> assign(:browser, browser_status(ctx))
-    |> assign(:canvases, read_canvases(ctx))
-    |> assign(:servers, mcp_servers(ctx))
-    |> read_answers()
-    |> settle_answers()
-    |> ask_servers()
-    |> judge()
   end
-
-  # The person's answers that stand for Aqua's own tools.
-  defp read_answers(socket) do
-    case PrismWeb.Ops.call_tool(socket.assigns.context, "question.answers", %{}) do
-      {:ok, %{answers: answers}} -> assign(socket, :kept_answers, answers)
-      {:error, _unread} -> assign(socket, :kept_answers, :unread)
-    end
-  end
-
-  # The athanor's MCP servers as their rows stand, asking none of them:
-  # its connections and the programs whose talk is mcp; a program of any
-  # other talk offers no tools. nil when either list cannot be read, which
-  # is not an athanor with none.
-  defp mcp_servers(ctx) do
-    with {:ok, %{connections: connections}} <-
-           PrismWeb.Ops.call_tool(ctx, "connections.list", %{}),
-         {:ok, %{programs: programs}} <- PrismWeb.Ops.call_tool(ctx, "programs.list", %{}) do
-      for %{name: name} = row <- connections ++ Enum.filter(programs, &(&1[:talk] == "mcp")),
-          do: %{name: name, enabled: row.enabled == true}
-    else
-      _unread -> nil
-    end
-  end
-
-  # Ask each MCP server that is on, has not answered and is not being
-  # asked already what it offers, each in its own read, after the render:
-  # each answer comes back on its own as it lands (`update/2`'s
-  # `offered`), so a silent server holds no other's group.
-  defp ask_servers(%{assigns: %{soul: %{"tools" => tools}}} = socket) do
-    %{context: ctx, servers: servers, answers: answers, asking: asking, myself: myself} =
-      socket.assigns
-
-    names =
-      for %{name: name, enabled: true} <- servers || [],
-          not Map.has_key?(answers, name),
-          not MapSet.member?(asking, name),
-          do: name
-
-    if names == [] do
-      socket
-    else
-      tag = CyfrWeb.ContextGuard.capture(socket)
-      view = self()
-
-      socket
-      |> assign(:asking, MapSet.union(asking, MapSet.new(names)))
-      |> start_async(:offerings, fn ->
-        names
-        |> Task.async_stream(&{&1, Aqua.offerings(ctx, tools, [&1])},
-          ordered: false,
-          timeout: :infinity,
-          max_concurrency: 10
-        )
-        |> Enum.each(fn {:ok, {name, %{listings: listings}}} ->
-          Phoenix.LiveView.send_update(view, myself, offered: {tag, name, List.first(listings)})
-        end)
-      end)
-    end
-  end
-
-  defp ask_servers(socket), do: socket
-
-  defp answered(socket, name, listing) do
-    socket
-    |> update(:asking, &MapSet.delete(&1, name))
-    |> update(:answers, &Map.put(&1, name, listing || :silent))
-  end
-
-  # Only the answers of servers that are on stay: one turned off or gone
-  # since offers nothing to switch on.
-  defp settle_answers(%{assigns: %{servers: servers}} = socket) do
-    on = for %{name: name, enabled: true} <- servers || [], do: name
-    update(socket, :answers, &Map.take(&1, on))
-  end
-
-  # Why a turn would not hand each entry of the list, from the answers
-  # held: the answered servers read again, which answer from what they
-  # hold. A judgement asked while another reads replaces it: the other
-  # runs to its end, since it only reads and a kill landing in a read
-  # takes its connection with it, and LiveView drops a replaced task's
-  # result, so the page shows the newest.
-  defp judge(%{assigns: %{soul: %{"tools" => tools}}} = socket) do
-    %{context: ctx, answers: answers} = socket.assigns
-    answered = for {name, %{}} <- answers, do: name
-    tag = CyfrWeb.ContextGuard.capture(socket)
-
-    socket
-    |> start_async(:judgement, fn -> {tag, Aqua.offerings(ctx, tools, answered)} end)
-  end
-
-  defp judge(socket), do: socket
-
-  # The soul's list with `keys` added or taken off, as the person chose.
-  # The list as written is read back into the reply to the press, so the
-  # switch shows the write before it takes another press; the section is
-  # read again after.
-  defp write_tools(socket, name, on, keys) do
-    edit = if on == "true", do: "tools_add", else: "tools_remove"
-    update_agent(socket, name, %{edit => keys}, &written(&1, socket.assigns.context))
-  end
-
-  # One `aqua` `update` of the agent `name` from what Aqua may use:
-  # written, `shown` draws it in the reply to the press and the section is
-  # read again after; refused, the group says why.
-  defp update_agent(socket, name, change, shown) do
-    case call_aqua(socket.assigns.context, "update", Map.put(change, "name", name)) do
-      {:ok, _} ->
-        send(self(), {:refresh, :agents})
-        {:noreply, shown.(socket)}
-
-      {:error, reason} ->
-        {:noreply, say(socket, :may_use, :error, "Update failed: #{error_message(reason)}")}
-    end
-  end
-
-  defp written(%{assigns: %{soul: %{"name" => soul} = stored}} = socket, ctx) do
-    case call_aqua(ctx, "get", %{"name" => soul}) do
-      {:ok, %{tools: tools}} when is_list(tools) ->
-        assign(socket, :soul, Map.put(stored, "tools", tools))
-
-      _unread ->
-        socket
-    end
-  end
-
-  defp written(socket, _ctx), do: socket
-
-  # Every key the page lists for this athanor and can set.
-  defp shown_keys(assigns) do
-    {own, servers} = shown_groups(assigns)
-    Enum.flat_map(own ++ servers, & &1.keys)
-  end
-
-  # The groups the block shows now: CYFR's own, then the servers'.
-  defp shown_groups(assigns) do
-    tools = (assigns.soul && assigns.soul["tools"]) || []
-
-    Catalog.groups(
-      assigns.tool_actions || [],
-      assigns.servers,
-      assigns.answers,
-      (assigns.judgement && assigns.judgement.unhanded) || %{},
-      tools
-    )
-  end
-
-  defp shown_group(socket, id) do
-    {own, servers} = shown_groups(socket.assigns)
-    Enum.find(own ++ servers, &(&1.id == id))
-  end
-
-  # The browser setting, whether each of Aqua's browsers is added and
-  # whether either runs, as `browser.status` answers them; nil when it
-  # cannot be read.
-  defp browser_status(ctx) do
-    case PrismWeb.Ops.call_tool(ctx, "browser.status", %{}) do
-      {:ok, status} -> status
-      {:error, _unread} -> nil
-    end
-  end
-
-  # The two canvas settings as the person's layout names them, every
-  # canvas installed in the athanor, of any publisher, each by its
-  # versionless reference, and what CYFR ships that a pull would add
-  # (`canvas_offers/2`); nil when the layout cannot be read.
-  defp read_canvases(ctx) do
-    case PrismWeb.Ops.call_tool(ctx, "layout.get", %{}) do
-      {:ok, %{document: document}} ->
-        tinctures = Prism.TinctureRegistry.list_tinctures(ctx)
-
-        choices =
-          for t <- tinctures,
-              Prism.Frames.canvas?(t),
-              do: %{ref: Prism.Frames.ref_of(t), name: t.name, publisher: t.publisher}
-
-        %{
-          choices: Enum.sort_by(choices, &{&1.name, &1.publisher}),
-          daily: document["daily"],
-          workspace: document["workspace"],
-          offers: canvas_offers(ctx, tinctures)
-        }
-
-      {:error, _unread} ->
-        nil
-    end
-  end
-
-  # Each canvas CYFR ships (`Compendium.shipped_canvases/1`) that the
-  # athanor holds no tincture of its name for, offered to install, or
-  # holds only older than the shipped version, offered to update: the
-  # newest installed version decides, the athanor's own on the shipped
-  # line among them, so a newer own version is never offered an older
-  # one. Each offer's ref names the version its pull brings.
-  defp canvas_offers(ctx, tinctures) do
-    local = Prima.EntryPath.default_publisher()
-
-    case Compendium.shipped_canvases(ctx.instance) do
-      {:ok, shipped} ->
-        Enum.flat_map(shipped, fn %{name: name, version: version} ->
-          held = Enum.find(tinctures, &(&1.publisher == local and &1.name == name))
-
-          if is_nil(held) or Prima.Semver.strictly_newer?(version, held.version),
-            do: [
-              %{
-                ref: Prima.EntryRef.build("t", local, name, version),
-                name: name,
-                version: version,
-                held: held && held.version
-              }
-            ],
-            else: []
-        end)
-
-      {:error, _unread} ->
-        []
-    end
-  end
-
-  # The layout read again and written with `key` naming `ref`; a layout
-  # published between the read and the write is read again and the pick
-  # made once more on it.
-  defp write_canvas(ctx, key, ref, tries) do
-    with {:ok, %{document: document, revision: revision}} <-
-           PrismWeb.Ops.call_tool(ctx, "layout.get", %{}),
-         {:ok, _published} <-
-           PrismWeb.Ops.call_tool(ctx, "layout.edit", %{
-             "document" => Map.put(document, key, ref),
-             "revision" => revision
-           }) do
-      :ok
-    else
-      {:error, reason} ->
-        if tries > 1 and conflict?(reason),
-          do: write_canvas(ctx, key, ref, tries - 1),
-          else: {:error, reason}
-    end
-  end
-
-  defp conflict?({:conflict, _sentence}), do: true
-  defp conflict?(%Prima.Refusal{class: :conflict}), do: true
-  defp conflict?(_reason), do: false
 
   defp brains_read(soul, crew, status) do
     ready? = &match?({:ready, _}, status[&1])
@@ -1514,34 +989,6 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
   end
 
   defp kept_options(draft, _listings), do: draft
-
-  # Enumerate `(tool, [actions...])` from the live MCP registry — populated
-  # once per page open, so the matrix UI can render real (tool, action)
-  # pairs the user can toggle. native_search is included as a bare key
-  # (no actions enum); its own checkbox stands for it.
-  defp ensure_tool_actions_loaded(socket) do
-    if socket.assigns[:tool_actions] do
-      socket
-    else
-      assign(socket, :tool_actions, without_setting(Catalog.enumerate_tool_actions()))
-    end
-  end
-
-  # The actions that follow the person's browser setting have no checkbox:
-  # the browser section stands for them.
-  defp without_setting(tool_actions) do
-    for {tool, actions} <- tool_actions do
-      kept =
-        if is_list(actions),
-          do:
-            Enum.reject(actions, fn {action, _kind} ->
-              Sanctum.Catalog.follows_setting?(tool, action)
-            end),
-          else: actions
-
-      {tool, kept}
-    end
-  end
 
   # ============================================================================
   # Helpers
@@ -2062,7 +1509,7 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
     <div id="aqua-agents" class="contents">
       <header
         id="aqua-header"
-        class="order-first flex flex-wrap items-center gap-x-3 gap-y-1 @2xl:col-span-2 @2xl:row-start-1"
+        class="order-first flex flex-wrap items-center gap-x-3 gap-y-1"
       >
         <h2 class="text-lg font-medium text-gray-100">Aqua</h2>
         <span
@@ -2083,20 +1530,6 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
           Runs on <b class="font-medium text-gray-100">{member_title(@crew, @holder["name"])}</b>
           · {runs_on(@holder, @known)}
         </p>
-        <button
-          :if={@soul}
-          type="button"
-          phx-click="editor_edit_prompt"
-          phx-target={@myself}
-          phx-value-name={@soul["name"]}
-          class={[
-            "rounded px-2 py-1 text-[11px] text-blue-400 hover:bg-gray-800 hover:text-blue-300",
-            is_nil(@holder) && "ml-auto"
-          ]}
-        >
-          Edit prompt
-        </button>
-        <.notice said={@said[:prompt_saved]} />
         <div :if={@soul} id="aqua-card-aqua" class="basis-full space-y-1">
           <.member_line
             myself={@myself}
@@ -2110,14 +1543,13 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
             crew={@crew}
             said={@said}
           />
-          <.notice said={@said[:prompt]} />
         </div>
       </header>
 
       <section
         id="aqua-crew"
         aria-labelledby="aqua-crew-title"
-        class="@container rounded-lg border border-gray-800 bg-gray-900/60 @2xl:col-start-1 @2xl:row-start-3"
+        class="@container rounded-lg border border-gray-800 bg-gray-900/60"
       >
         <div class="flex flex-wrap items-baseline gap-x-4 gap-y-1 border-b border-gray-800 px-4 py-3">
           <h3 id="aqua-crew-title" class="text-sm font-medium text-gray-100">Crew</h3>
@@ -2140,7 +1572,7 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
           :if={@loaded and @soul == nil and is_nil(@agents_unread)}
           class="px-4 py-6 text-center text-xs text-gray-500"
         >
-          Aqua's own file is missing. It ships with the server — restore the shipped files below to bring it back.
+          Aqua's own file is missing. It comes with CYFR — restore the shipped files below to bring it back.
         </p>
 
         <div class="divide-y divide-gray-800/70">
@@ -2194,30 +1626,6 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
           <.notice said={@said["new_member"]} />
           <.notice said={@said["crew"]} />
         </div>
-      </section>
-
-      <section
-        :if={@soul}
-        id="aqua-may-use-panel"
-        class="rounded-lg border border-gray-800 bg-gray-900/60 px-4 py-3 @2xl:col-start-2 @2xl:row-span-2 @2xl:row-start-2"
-      >
-        <.may_use
-          myself={@myself}
-          agent={@soul}
-          groups={shown_groups(assigns)}
-          tools={@soul["tools"] || []}
-          browser={@browser}
-          canvases={@canvases}
-          canvases_asked={@canvases_asked}
-          pulling={@pulling}
-          canvas_said={@said}
-          athanor={@athanor}
-          context={@context}
-          provenance={@provenance}
-          servers_read={@servers != nil}
-          answers={@kept_answers}
-          said={@said[:may_use]}
-        />
       </section>
 
       <!-- Prompt editor modal — the soul's prompt -->
@@ -2346,34 +1754,6 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
         "#{on} · #{model}"
     end
   end
-
-  attr :said, :any, default: nil
-
-  # What a press beside it caused, said beside that button: a pull's
-  # receipt as its owner answered it (`PrismWeb.PullReceipt`), or a line.
-  defp notice(%{said: {:pulled, receipt}} = assigns) do
-    assigns = assign(assigns, :receipt, receipt)
-
-    ~H"""
-    <PrismWeb.PullReceipt.receipt receipt={@receipt} class="text-[11px] text-gray-300" />
-    """
-  end
-
-  defp notice(%{said: {kind, _text}} = assigns) do
-    assigns = assign(assigns, :kind, kind)
-
-    ~H"""
-    <p
-      role={if @kind == :error, do: "alert", else: "status"}
-      data-test="notice"
-      class={["text-[11px]", if(@kind == :error, do: "text-red-400", else: "text-emerald-400")]}
-    >
-      {elem(@said, 1)}
-    </p>
-    """
-  end
-
-  defp notice(assigns), do: ~H""
 
   attr :myself, :any, required: true
   attr :agent, :map, required: true
@@ -2854,604 +2234,6 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
     """
   end
 
-  attr :myself, :any, required: true
-  attr :agent, :map, required: true
-  attr :groups, :any, required: true
-  attr :tools, :list, required: true
-  attr :browser, :map, default: nil
-  attr :canvases, :map, default: nil
-  attr :canvases_asked, :boolean, default: false
-  attr :pulling, :string, default: nil
-  attr :canvas_said, :map, default: %{}
-  attr :athanor, :any, default: nil
-  attr :context, :any, required: true
-  attr :provenance, :map, default: %{}
-  attr :servers_read, :boolean, default: true
-  attr :answers, :any, default: []
-  attr :said, :any, default: nil
-
-  # What Aqua and every crew member may use: CYFR's own groups, then the
-  # MCP servers', then the canvas settings, which are no tools.
-  defp may_use(assigns) do
-    {own, servers} = assigns.groups
-
-    assigns =
-      assign(assigns,
-        own: own,
-        servers: servers,
-        unread?: not assigns.servers_read
-      )
-
-    ~H"""
-    <section
-      id="aqua-may-use"
-      aria-labelledby="aqua-may-use-title"
-      class="space-y-3"
-    >
-      <div>
-        <h3 id="aqua-may-use-title" class="text-sm font-medium text-gray-100">
-          What Aqua may use
-        </h3>
-        <p class="mt-0.5 text-xs text-gray-400">
-          Offered to Aqua and every crew member. These switches bind CYFR's tools and your MCP servers, not a program's own tools or setup.
-        </p>
-        <p class="mt-0.5 text-xs text-gray-400">
-          A program can still reach a host you said no to on a card. To limit that, set its Hosts in Programs, under Settings.
-        </p>
-        <.notice said={@said} />
-      </div>
-
-      <.tools_mode mode={@agent["tools_mode"]} answers={@answers} target={@myself} />
-
-      <div class="space-y-1.5">
-        <h5 class="text-xs font-medium text-gray-300">Your MCP servers</h5>
-        <p
-          :if={@unread?}
-          data-test="aqua-servers-unread"
-          class="flex flex-wrap items-center gap-2 text-[11px] text-amber-300"
-        >
-          Your MCP servers cannot be read right now.
-          <button
-            type="button"
-            phx-click="offerings_again"
-            phx-target={@myself}
-            class="rounded px-2 py-1 text-blue-400 hover:bg-gray-800 hover:text-blue-300"
-          >
-            Ask again
-          </button>
-        </p>
-        <p
-          :if={@servers == [] and not @unread?}
-          data-test="aqua-no-servers"
-          class="rounded border border-dashed border-gray-800 px-3 py-2 text-[11px] text-gray-500"
-        >
-          No MCP server here yet. One you add on
-          <.link
-            :if={@athanor}
-            navigate={PrismWeb.Focus.path(@athanor, "/mcp-servers")}
-            class="text-blue-400 hover:underline"
-          >
-            MCP servers
-          </.link>
-          shows here with its tools, resources and prompts, off until you switch them on.
-        </p>
-        <div :if={@servers != []} class="rounded border border-gray-800 divide-y divide-gray-800/60">
-          <.group
-            :for={group <- @servers}
-            group={group}
-            tools={@tools}
-            target={@myself}
-            agent={@agent["name"]}
-            athanor={@athanor}
-          />
-        </div>
-      </div>
-      <div class="space-y-1.5">
-        <h5 class="text-xs font-medium text-gray-300">CYFR's own</h5>
-        <div class="rounded border border-gray-800 divide-y divide-gray-800/60">
-          <%= for group <- @own do %>
-            <%= cond do %>
-              <% group.id == "scrolls" -> %>
-                <.live_component
-                  module={PrismWeb.AquaLive.ScrollsComponent}
-                  id="aqua-scrolls-section"
-                  context={@context}
-                  athanor={@athanor}
-                  provenance={@provenance}
-                  group={group}
-                  tools={@tools}
-                  target={@myself}
-                />
-              <% group.id == "family-browser" and @browser != nil -> %>
-                <.group
-                  group={group}
-                  tools={@tools}
-                  target={@myself}
-                  agent={@agent["name"]}
-                  switch={
-                    %{
-                      setting: @browser[:on] == true,
-                      event: "browser_set",
-                      missing: browser_missing(@browser),
-                      none_added: none_added?(@browser),
-                      link: browser_link(@athanor, @browser)
-                    }
-                  }
-                >
-                  <.browser_setting athanor={@athanor} browser={@browser} />
-                </.group>
-              <% true -> %>
-                <.group
-                  group={group}
-                  tools={@tools}
-                  target={@myself}
-                  agent={@agent["name"]}
-                />
-            <% end %>
-          <% end %>
-        </div>
-      </div>
-    </section>
-    <div class="rounded border border-gray-800">
-      <.canvas_settings
-        canvases={@canvases}
-        asked={@canvases_asked}
-        pulling={@pulling}
-        said={@canvas_said}
-        target={@myself}
-      />
-    </div>
-    """
-  end
-
-  attr :mode, :string, default: nil
-  attr :answers, :any, required: true
-  attr :target, :any, required: true
-
-  # The soul's tools mode, at the head of what Aqua may use: automatic,
-  # the mode when none is set, uses what is switched on below without
-  # asking; manual asks the person before each tool call. Under it, in
-  # either mode, the person's answers that stand for those tools, each
-  # with its Remove; `:unread` when they could not be read.
-  defp tools_mode(assigns) do
-    assigns = assign(assigns, :manual, assigns.mode == "manual")
-
-    ~H"""
-    <div
-      id="aqua-tools-mode"
-      data-mode={if @manual, do: "manual", else: "automatic"}
-      class="space-y-2 rounded border border-gray-800 px-3 py-2"
-    >
-      <div class="flex items-center justify-between gap-3">
-        <div>
-          <p class="text-xs font-medium text-gray-200">Ask before each tool call</p>
-          <p class="text-[11px] text-gray-400">
-            {if @manual,
-              do:
-                "Manual: Aqua asks you before each tool call, unless your answer for that tool stands or the call only shows you something.",
-              else: "Automatic: Aqua uses what is switched on below without asking."}
-          </p>
-        </div>
-        <button
-          id="aqua-tools-mode-switch"
-          type="button"
-          role="switch"
-          aria-checked={to_string(@manual)}
-          aria-label="Ask before each tool call"
-          phx-click="tools_mode_set"
-          phx-disable-with="Saving…"
-          phx-value-mode={if @manual, do: "automatic", else: "manual"}
-          phx-target={@target}
-          class={[
-            "min-w-12 shrink-0 rounded px-3 py-1 text-xs font-medium [&.phx-click-loading]:animate-pulse",
-            if(@manual,
-              do: "bg-emerald-700 text-white hover:bg-emerald-600",
-              else: "bg-gray-800 text-gray-300 hover:bg-gray-700"
-            )
-          ]}
-        >
-          {if @manual, do: "Manual", else: "Automatic"}
-        </button>
-      </div>
-      <p :if={@answers == :unread} class="text-[11px] text-amber-300" data-test="aqua-answers-unread">
-        Your answers for these tools cannot be read right now.
-      </p>
-      <div :if={is_list(@answers) and @answers != []} data-test="aqua-answers">
-        <p class="text-[11px] text-gray-400">
-          You answered these on a card, for every later turn of Aqua and its crew:
-        </p>
-        <ul class="divide-y divide-gray-800/40">
-          <li
-            :for={answer <- @answers}
-            class="flex items-center justify-between gap-3 py-1 text-[11px]"
-            data-test="aqua-answer"
-            data-line={answer.line}
-          >
-            <span class="min-w-0 break-words text-gray-300">
-              <span class="font-mono">{tool_of(answer.line)}</span>: {standing_words(answer)}
-            </span>
-            <button
-              type="button"
-              phx-click="answer_forget"
-              phx-value-id={answer.id}
-              phx-target={@target}
-              aria-label={"Remove your answer for " <> tool_of(answer.line)}
-              class="shrink-0 rounded px-2 py-1 text-blue-400 hover:bg-gray-800 hover:text-blue-300"
-            >
-              Remove
-            </button>
-          </li>
-        </ul>
-      </div>
-    </div>
-    """
-  end
-
-  defp tool_of(line) do
-    {:ok, {:tool, key}} = Prima.Question.Line.decode(line)
-    key
-  end
-
-  defp standing_words(%{effect: effect, until: until}) do
-    said = if effect == "allow", do: "allowed", else: "not allowed"
-    if until, do: "#{String.capitalize(said)} for a while", else: "Always #{said}"
-  end
-
-  @doc """
-  One group of what Aqua may use (`t:PrismWeb.AquaLive.Catalog.group/0`): a
-  disclosure whose summary names the group and how much of it is on, the
-  group's switch beside it, which adds or takes off its keys in one
-  update (or, given `switch`, sends that switch's own event), and its
-  entries, each with its own switch, its kind and why a turn would not
-  hand it. A server's group says its state once: asked, silent with Ask
-  again, turned off, or no longer here. The person's open or closed
-  stays theirs across the page's updates.
-  """
-  attr :group, :map, required: true
-  attr :tools, :list, required: true
-  attr :target, :any, required: true
-  attr :agent, :string, default: "aqua"
-  attr :details_id, :string, default: nil
-  attr :open, :boolean, default: false
-  attr :switch, :map, default: nil
-  attr :athanor, :any, default: nil
-  # The plain sentence of the word the group's title is, shown beside it.
-  attr :sentence, :string, default: nil
-  slot :inner_block
-
-  def group(assigns) do
-    assigns =
-      assigns
-      |> assign(:on, switch_state(assigns.group, assigns.tools, assigns.switch))
-      |> assign(:summary, summary_words(assigns.group, assigns.tools, assigns.switch))
-      |> assign(
-        :not_handed,
-        Enum.count(
-          assigns.group.entries,
-          &(&1.why not in [nil, :unlistable, :per_thread] and &1.key in assigns.tools)
-        )
-      )
-      |> assign(:server, server_of(assigns.group))
-
-    ~H"""
-    <div
-      id={"aqua-group-" <> @group.id}
-      data-test="aqua-group"
-      data-state={@group.state}
-      class="relative"
-    >
-      <details
-        id={@details_id || "aqua-group-#{@group.id}-entries"}
-        open={@open}
-        phx-mounted={JS.ignore_attributes(["open"])}
-        class="group/entries"
-      >
-        <summary class={[
-          "flex min-h-11 cursor-pointer list-none items-center gap-2 py-2 pl-3 hover:bg-gray-800/40 [&::-webkit-details-marker]:hidden",
-          if(wide_header?(@group, @switch), do: "pr-44", else: "pr-24")
-        ]}>
-          <span
-            aria-hidden="true"
-            class="text-gray-500 transition-transform group-open/entries:rotate-90"
-          >
-            ›
-          </span>
-          <span class="min-w-0 flex-1">
-            <span class="text-xs font-medium text-gray-200">{@group.title}</span>
-            <span
-              :if={@sentence}
-              data-glossary-summary
-              class="block text-[11px] text-gray-500"
-            >
-              {@sentence}
-            </span>
-            <span class={[
-              "ml-1 text-[11px] tabular-nums",
-              if(@group.state in [:silent, :gone, :unread] or @switch[:missing],
-                do: "text-amber-300",
-                else: "text-gray-500"
-              )
-            ]}>
-              {@summary}
-            </span>
-            <span :if={@not_handed > 0} class="ml-1 text-[11px] text-amber-300 tabular-nums">
-              {@not_handed} not handed
-            </span>
-          </span>
-        </summary>
-        <div class="space-y-1 pb-2">
-          <p
-            :if={state_words(@group)}
-            data-test="aqua-group-state"
-            class="px-3 text-[11px] text-gray-500"
-          >
-            {state_words(@group)}
-            <.link
-              :if={@group.state == :off and @athanor}
-              navigate={
-                PrismWeb.Focus.path(
-                  @athanor,
-                  "/mcp-servers?name=" <> URI.encode_www_form(server_of(@group))
-                )
-              }
-              class="text-blue-400 hover:underline"
-            >
-              MCP servers
-            </.link>
-          </p>
-          {render_slot(@inner_block)}
-          <ul :if={@group.entries != []} class="divide-y divide-gray-800/40">
-            <li :for={entry <- @group.entries} data-key={entry.key} class="px-3">
-              <label class={[
-                "flex min-h-11 cursor-pointer gap-2 py-1.5 sm:min-h-0",
-                if(entry.description || entry.why, do: "items-start", else: "items-center")
-              ]}>
-                <input
-                  type="checkbox"
-                  checked={entry.key in @tools}
-                  disabled={entry.why == :unlistable}
-                  phx-click="editor_toggle_capability"
-                  phx-target={@target}
-                  phx-value-name={@agent}
-                  phx-value-key={entry.key}
-                  phx-value-on={to_string(entry.key not in @tools)}
-                  phx-disable-with=""
-                  class={[
-                    "rounded bg-gray-900 border-gray-600",
-                    (entry.description || entry.why) && "mt-0.5"
-                  ]}
-                />
-                <span class="min-w-0 flex-1">
-                  <span class="flex flex-wrap items-center gap-x-2 gap-y-0.5">
-                    <span
-                      data-test="aqua-entry-name"
-                      class={[
-                        "text-[11px] text-gray-300 break-all",
-                        entry.kind == :tool && "font-mono"
-                      ]}
-                    >
-                      {entry.name}
-                    </span>
-                    <.kind_tag kind={entry.kind} />
-                  </span>
-                  <span
-                    :if={entry.description}
-                    class="block break-words text-[11px] text-gray-500"
-                  >
-                    {entry.description}
-                  </span>
-                  <%!-- Why a turn would not hand it, said of an entry that is on,
-                        or of one the list can never hold. --%>
-                  <span
-                    :if={entry.why == :unlistable or (entry.why && entry.key in @tools)}
-                    data-test="aqua-not-handed"
-                    data-reason={entry.why}
-                    class="block text-[11px] text-amber-300"
-                  >
-                    {Catalog.not_handed(entry.why, @server)}
-                  </span>
-                </span>
-              </label>
-            </li>
-          </ul>
-        </div>
-      </details>
-      <div class="absolute right-2 top-0 flex h-11 items-center gap-1">
-        <.link
-          :if={@switch[:link]}
-          navigate={@switch.link.to}
-          class="rounded px-2 py-1 text-[11px] text-blue-400 hover:bg-gray-800 hover:text-blue-300"
-        >
-          {@switch.link.label}
-        </.link>
-        <button
-          :if={@group.state == :silent}
-          type="button"
-          phx-click="offerings_again"
-          phx-target={@target}
-          class="rounded px-2 py-1 text-[11px] text-blue-400 hover:bg-gray-800 hover:text-blue-300"
-        >
-          Ask again
-        </button>
-        <%!-- While neither browser the setting governs is added, the
-              header's one control is the link that adds one: a switch
-              beside it would say On for a browser no turn can use. --%>
-        <button
-          :if={not (@switch[:none_added] == true)}
-          id={"aqua-group-" <> @group.id <> "-switch"}
-          type="button"
-          role="switch"
-          aria-checked={aria_checked(@on)}
-          aria-label={@group.title <> ": all of it"}
-          data-test={@switch && @switch.event == "browser_set" && "aqua-browser-switch"}
-          disabled={is_nil(@switch) and (@group.keys == [] or @group.state == :asking)}
-          phx-click={if @switch, do: @switch.event, else: "group_toggle"}
-          phx-disable-with="Saving…"
-          phx-value-group={@group.id}
-          phx-value-on={to_string(@on != :on)}
-          phx-target={@target}
-          class={[
-            "min-w-12 shrink-0 rounded px-3 py-1 text-xs font-medium disabled:cursor-not-allowed disabled:opacity-50 [&.phx-click-loading]:animate-pulse",
-            cond do
-              @on == :on -> "bg-emerald-700 text-white hover:bg-emerald-600"
-              @on == :some -> "bg-emerald-900/60 text-emerald-100 hover:bg-emerald-800"
-              true -> "bg-gray-800 text-gray-300 hover:bg-gray-700"
-            end
-          ]}
-        >
-          {switch_words(@on)}
-        </button>
-      </div>
-    </div>
-    """
-  end
-
-  # The browser's switch reads what a turn would have: on only while the
-  # setting is on and every one of its keys is, off only while neither is.
-  defp switch_state(group, tools, %{setting: setting}) do
-    keys = Catalog.switch(group.keys, tools)
-
-    cond do
-      group.keys == [] -> if setting, do: :on, else: :off
-      setting and keys == :on -> :on
-      not setting and keys == :off -> :off
-      true -> :some
-    end
-  end
-
-  defp switch_state(group, tools, nil), do: Catalog.switch(group.keys, tools)
-
-  # What of Aqua's browser is missing for a turn to use it, said on the
-  # Browser group's header, and where to put it right.
-  defp browser_missing(%{browser: "not added"}), do: "not added yet"
-  defp browser_missing(%{browser: "turned off in Programs"}), do: "turned off in Programs"
-
-  defp browser_missing(%{browser: "named for another program"}),
-    do: "its name is another program's"
-
-  defp browser_missing(_ready), do: nil
-
-  # Whether neither of Aqua's browsers, the person's or the second, is
-  # added: the setting then governs none.
-  defp none_added?(browser), do: browser[:browser] != "added" and browser[:apart] != "added"
-
-  defp browser_link(nil, _browser), do: nil
-
-  defp browser_link(athanor, %{browser: "not added"}),
-    do: %{label: "Add it", to: PrismWeb.Focus.path(athanor, "/programs?add=browser&from=aqua")}
-
-  defp browser_link(athanor, %{browser: state})
-       when state in ["turned off in Programs", "named for another program"],
-       do: %{label: "Programs", to: PrismWeb.Focus.path(athanor, "/programs")}
-
-  defp browser_link(_athanor, _ready), do: nil
-
-  defp aria_checked(:on), do: "true"
-  defp aria_checked(:off), do: "false"
-  defp aria_checked(:some), do: "mixed"
-
-  defp switch_words(:on), do: "On"
-  defp switch_words(:off), do: "Off"
-  defp switch_words(:some), do: "Some"
-
-  # Whether the header leaves room for a wider control beside the switch:
-  # Ask again or a link.
-  defp wide_header?(group, switch),
-    do: group.state == :silent or (switch || %{})[:link] != nil
-
-  defp server_of(%{id: "server-" <> name}), do: name
-  defp server_of(_own), do: nil
-
-  # How much of a group is on, or what it is when it switches no entries
-  # of its own.
-  defp summary_words(%{id: "search"}, _tools, _switch), do: "the provider's own web search"
-  defp summary_words(_group, _tools, %{missing: missing}) when is_binary(missing), do: missing
-  defp summary_words(_group, _tools, %{event: "browser_set"}), do: "Aqua's own Chrome"
-
-  defp summary_words(%{state: state, entries: entries}, tools, _switch)
-       when state in [:asking, :silent, :off, :gone, :unread] do
-    case Enum.count(entries, &(&1.key in tools)) do
-      0 -> server_state(state)
-      on -> server_state(state) <> kept(state, on)
-    end
-  end
-
-  defp summary_words(%{entries: []}, _tools, _switch), do: nil
-
-  defp summary_words(%{entries: entries}, tools, _switch),
-    do: "#{Enum.count(entries, &(&1.key in tools))} of #{length(entries)} on"
-
-  defp server_state(:asking), do: "asking what it offers…"
-  defp server_state(:silent), do: "did not answer"
-  defp server_state(:off), do: "turned off"
-  defp server_state(:gone), do: "no longer here"
-  defp server_state(:unread), do: "cannot be read now"
-
-  # What of a server that is not answering stays on, in the same reading.
-  defp kept(:off, on), do: ", #{entries_word(on)} kept on for when it is back"
-  defp kept(:gone, on), do: ", #{entries_word(on)} still on, to switch off"
-  defp kept(_state, on), do: ", #{entries_word(on)} on for when it answers"
-
-  defp entries_word(1), do: "1 entry"
-  defp entries_word(n), do: "#{n} entries"
-
-  # What a server's state means, inside its group; the state itself is
-  # said on the group's summary.
-  defp state_words(%{state: :silent}),
-    do:
-      "What it offers is not shown until it answers. What is on stays on until you switch it off."
-
-  defp state_words(%{state: :off}),
-    do: "It is not asked, and nothing of it is handed. Turn it on in"
-
-  defp state_words(%{state: :gone, title: name}),
-    do: "There is no MCP server named #{name} here now. Switch off what the list still names."
-
-  defp state_words(%{id: "search"}),
-    do:
-      "Search that the model's provider runs itself, inside its own service, where the " <>
-        "provider offers it."
-
-  defp state_words(_group), do: nil
-
-  attr :kind, :atom, required: true
-
-  # An entry's kind: a CYFR action's as a turn's policy reads it, a
-  # server's offering by what it is.
-  defp kind_tag(%{kind: kind} = assigns) when kind in [:tool, :resources, :prompts] do
-    ~H"""
-    <span class="inline-flex items-center rounded bg-gray-800 px-1.5 py-0.5 text-[10px] font-medium text-gray-300">
-      {kind_label(@kind)}
-    </span>
-    """
-  end
-
-  defp kind_tag(%{kind: kind} = assigns) when kind in [:read, :write, :execute, :destructive] do
-    ~H"""
-    <span class={[
-      "inline-flex items-center rounded px-1.5 py-0.5 text-[10px] font-medium",
-      case @kind do
-        :read -> "bg-emerald-900/60 text-emerald-200"
-        :write -> "bg-slate-700/70 text-slate-200"
-        :execute -> "bg-amber-900/60 text-amber-200"
-        :destructive -> "bg-red-900/60 text-red-200"
-      end
-    ]}>
-      {kind_label(@kind)}
-    </span>
-    """
-  end
-
-  defp kind_tag(assigns), do: ~H""
-
-  defp kind_label(:read), do: "Read"
-  defp kind_label(:write), do: "Write"
-  defp kind_label(:execute), do: "Execute"
-  defp kind_label(:destructive), do: "Destructive"
-  defp kind_label(:tool), do: "Tool"
-  defp kind_label(:resources), do: "Resources"
-  defp kind_label(:prompts), do: "Prompts"
-
   # The program or key an editor shows: the one chosen in it to move the
   # member to, else the member's.
   defp chosen("program:" <> program), do: [chosen_program: program, chosen_key: nil]
@@ -3541,237 +2323,6 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
         Try again
       </button>
     </p>
-    """
-  end
-
-  attr :canvases, :map, default: nil
-  attr :asked, :boolean, default: false
-  attr :pulling, :string, default: nil
-  attr :said, :map, default: %{}
-  attr :target, :any, required: true
-
-  # The two canvas settings, the layout's `daily` and `workspace`, open and
-  # focused when the page was asked for them (`?canvases=1`), and below
-  # them each canvas CYFR ships that a pull would add, by its name and the
-  # version the pull brings.
-  defp canvas_settings(assigns) do
-    ~H"""
-    <div id="aqua-group-canvases" data-test="aqua-canvases" class="relative">
-      <details
-        id="aqua-canvases"
-        open={@asked}
-        phx-mounted={
-          if @asked,
-            do: JS.ignore_attributes(["open"]) |> JS.focus(to: "#aqua-canvas-daily-ref"),
-            else: JS.ignore_attributes(["open"])
-        }
-        class="group/entries"
-      >
-        <summary class="flex min-h-11 cursor-pointer list-none items-center gap-2 py-2 pl-3 pr-3 hover:bg-gray-800/40 [&::-webkit-details-marker]:hidden">
-          <span
-            aria-hidden="true"
-            class="text-gray-500 transition-transform group-open/entries:rotate-90"
-          >
-            ›
-          </span>
-          <span class="min-w-0 flex-1">
-            <span class="text-xs font-medium text-gray-200">Canvases</span>
-            <span class="block text-[11px] text-gray-500">
-              The canvas each thread opens on. Aqua changes either when you ask it.
-            </span>
-          </span>
-        </summary>
-        <div class="space-y-3 px-3 pb-3">
-          <p :if={is_nil(@canvases)} class="text-[11px] text-amber-300">
-            Your layout cannot be read right now.
-          </p>
-          <.canvas_choice
-            :if={@canvases}
-            key="daily"
-            label="The daily thread"
-            named={@canvases.daily}
-            choices={@canvases.choices}
-            target={@target}
-          />
-          <.canvas_choice
-            :if={@canvases}
-            key="workspace"
-            label="Workspace threads, unless Aqua names one"
-            named={@canvases.workspace}
-            choices={@canvases.choices}
-            target={@target}
-          />
-          <div
-            :if={@canvases && @canvases.offers != []}
-            data-test="aqua-canvas-offers"
-            class="divide-y divide-gray-800/70 border-t border-gray-800/70"
-          >
-            <div
-              :for={offer <- @canvases.offers}
-              id={"aqua-canvas-offer-" <> offer.name}
-              data-test="aqua-canvas-offer"
-              class="py-2"
-            >
-              <div class="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3">
-                <span class="min-w-0 truncate text-xs">
-                  <span class="font-medium text-gray-100">{offer.name}</span>
-                  <span class="text-gray-400" data-test="aqua-canvas-offer-version">
-                    {if offer.held, do: "#{offer.held} → #{offer.version}", else: offer.version}
-                  </span>
-                </span>
-                <button
-                  type="button"
-                  phx-click="canvas_pull"
-                  phx-value-ref={offer.ref}
-                  phx-target={@target}
-                  disabled={@pulling != nil}
-                  data-test={if offer.held, do: "update", else: "install"}
-                  class="rounded border border-gray-700 px-3 py-1 text-xs font-medium text-gray-100 hover:bg-gray-800 disabled:opacity-50"
-                >
-                  {pull_words(offer, @pulling == offer.ref)}
-                </button>
-              </div>
-              <.notice said={@said[{:canvas, offer.ref}]} />
-            </div>
-          </div>
-          <%!-- What the last canvas pull pulled, below the offers: the offer
-            it answered leaves the list once its canvas is held. --%>
-          <.notice said={@said[:canvas_pulled]} />
-        </div>
-      </details>
-    </div>
-    """
-  end
-
-  defp pull_words(%{held: nil}, false), do: "Install"
-  defp pull_words(%{held: nil}, true), do: "Installing…"
-  defp pull_words(_update, false), do: "Update"
-  defp pull_words(_update, true), do: "Updating…"
-
-  attr :key, :string, required: true
-  attr :label, :string, required: true
-  attr :named, :string, default: nil
-  attr :choices, :list, required: true
-  attr :target, :any, required: true
-
-  # One setting: every installed canvas, the one named marked; a named
-  # canvas that is not installed is shown as it is, with that said.
-  defp canvas_choice(assigns) do
-    assigns =
-      assign(
-        assigns,
-        :missing,
-        if(assigns.named && not Enum.any?(assigns.choices, &(&1.ref == assigns.named)),
-          do: missing_words(assigns.named)
-        )
-      )
-
-    ~H"""
-    <form
-      id={"aqua-canvas-" <> @key}
-      data-test="aqua-canvas-setting"
-      phx-change="canvas_set"
-      phx-target={@target}
-      phx-auto-recover="ignore"
-      class="space-y-1"
-    >
-      <input type="hidden" name="key" value={@key} />
-      <label for={"aqua-canvas-" <> @key <> "-ref"} class="block text-[11px] text-gray-300">
-        {@label}
-      </label>
-      <p :if={@choices == [] and is_nil(@missing)} class="text-[11px] text-gray-500">
-        No canvas is installed.
-      </p>
-      <select
-        :if={@choices != [] or @missing}
-        id={"aqua-canvas-" <> @key <> "-ref"}
-        name="ref"
-        class="w-full md:w-1/2 rounded bg-gray-950 border border-gray-700 px-2 py-1 text-xs text-gray-200 focus:border-blue-500 focus:outline-none"
-      >
-        <option :if={@missing} value={@named} selected>{@missing}, not installed</option>
-        <option :for={choice <- @choices} value={choice.ref} selected={choice.ref == @named}>
-          {choice_words(choice)}
-        </option>
-      </select>
-      <p :if={@missing} data-test="aqua-canvas-missing" class="text-[11px] text-amber-300">
-        {@missing} is not installed, so no canvas shows there until you pick one or install it.
-      </p>
-    </form>
-    """
-  end
-
-  # A canvas by its name, and one of another publisher with its publisher.
-  defp choice_words(%{name: name, publisher: publisher}) do
-    if publisher == Prima.EntryPath.default_publisher(),
-      do: name,
-      else: "#{name} by #{publisher}"
-  end
-
-  defp missing_words(ref) do
-    case Prima.EntryRef.parse(ref) do
-      {:ok, %Prima.EntryRef{namespace: publisher, name: name}} ->
-        choice_words(%{name: name, publisher: publisher})
-
-      _unread ->
-        ref
-    end
-  end
-
-  attr :athanor, :any, default: nil
-  attr :browser, :map, required: true
-
-  # What the person's browser setting, the Browser group's switch, means,
-  # and adding Aqua's browser while it is not added.
-  defp browser_setting(assigns) do
-    ~H"""
-    <div id="aqua-browser" data-test="aqua-browser" class="space-y-2 px-3">
-      <p class="text-[11px] text-gray-400">
-        Aqua has a Chrome of its own that is yours alone, with a window for each thread. While this is on, Aqua opens, reads and acts on sites in it. Off, Aqua cannot use it and its windows close; your sign-ins in it stay.
-      </p>
-      <p class="text-[11px] text-gray-500">
-        Aqua is told never to send, submit, buy or publish on a site without your word; that is its instruction, not a lock. A site you sign in to in this Chrome is open to Aqua too.
-      </p>
-      <p
-        :if={@browser[:browser] == "not added"}
-        class="text-[11px] text-gray-400"
-        data-test="aqua-browser-add"
-      >
-        Aqua's browser is not added yet.
-        <.link
-          :if={@athanor}
-          navigate={PrismWeb.Focus.path(@athanor, "/programs?add=browser&from=aqua")}
-          class="text-blue-400 hover:underline"
-        >
-          Add Aqua's browser
-        </.link>
-      </p>
-      <p :if={@browser[:browser] == "turned off in Programs"} class="text-[11px] text-amber-300">
-        Aqua's browser is disabled on the Programs page; enable it there.
-      </p>
-      <p :if={@browser[:browser] == "named for another program"} class="text-[11px] text-amber-300">
-        A program named aqua-browser is not Aqua's browser; rename or remove it on the Programs page.
-      </p>
-      <p
-        :if={@browser[:apart] == "not added"}
-        class="text-[11px] text-gray-400"
-        data-test="aqua-browser-add-apart"
-      >
-        Work you ask Aqua to keep apart uses a second Chrome, with none of your sign-ins in it. It is not added yet.
-        <.link
-          :if={@athanor}
-          navigate={PrismWeb.Focus.path(@athanor, "/programs?add=browser-apart&from=aqua")}
-          class="text-blue-400 hover:underline"
-        >
-          Add the second browser
-        </.link>
-      </p>
-      <p :if={@browser[:apart] == "turned off in Programs"} class="text-[11px] text-amber-300">
-        Aqua's second browser is disabled on the Programs page; enable it there.
-      </p>
-      <p :if={@browser[:apart] == "named for another program"} class="text-[11px] text-amber-300">
-        A program named aqua-browser-apart is not Aqua's second browser; rename or remove it on the Programs page.
-      </p>
-    </div>
     """
   end
 

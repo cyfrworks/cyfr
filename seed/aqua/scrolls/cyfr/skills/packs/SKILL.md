@@ -97,8 +97,8 @@ hooks it brings.
 
 CYFR fetches from GitHub alone, with no sign-in. For a private
 repository, another forge, or anything that needs a sign-in, tell the
-person to download its archive and bring it in on the Aqua page's
-Scrolls.
+person to download its archive and bring it in under Scrolls, in What
+Aqua may use in Settings.
 
 ## 6. Update one
 

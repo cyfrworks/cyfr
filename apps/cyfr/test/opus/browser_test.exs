@@ -2463,7 +2463,7 @@ defmodule Opus.BrowserTest do
 
       assert refusal(call(ctx, apart, "open", %{"url" => "https://example.com/"})) ==
                "This thread's work is kept apart, in Aqua's second browser, which was not found. " <>
-                 "The person adds it from the Aqua page, once."
+                 "The person adds it from Browser, under What Aqua may use, in Settings, once."
 
       refute_received {:session, "open", _open, _fields}
       assert browser_sessions(ctx) == []
