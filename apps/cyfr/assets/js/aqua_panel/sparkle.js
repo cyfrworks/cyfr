@@ -8,7 +8,8 @@
 // every GAP_MS ("turn"), so four that wait move no more than one. A mark
 // there at the first paint brings no arrival. A door's mark speaks for the
 // threads behind it, so it holds still while any thread's own mark is in
-// sight. Nothing moves, and no timer runs, with no mark in sight, in a
+// sight. A mark out of sight does not move, one that leaves it on its turn
+// included. Nothing moves, and no timer runs, with no mark in sight, in a
 // hidden page, or with reduced motion asked for: the mark then stands
 // still, which its drawing is without `data-moves`.
 
@@ -29,7 +30,12 @@ export function sparkles(root) {
   let turn = 0
 
   const sight = new IntersectionObserver((entries) => {
-    for (const {target, isIntersecting} of entries) isIntersecting ? seen.add(target) : seen.delete(target)
+    for (const {target, isIntersecting} of entries) {
+      if (isIntersecting) seen.add(target)
+      else seen.delete(target)
+      // Scrolled away in the middle of its turn, its turn is over.
+      if (!isIntersecting && target === moving) settle()
+    }
     look()
   })
   for (const mark of known) sight.observe(mark)
