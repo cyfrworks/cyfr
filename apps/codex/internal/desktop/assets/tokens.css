@@ -57,5 +57,5 @@ input:not([type=radio]):focus{outline:3px solid var(--color-border-focus);outlin
 input[type=radio]{accent-color:var(--color-accent-primary)}
 input[type=radio]:focus-visible{outline:3px solid var(--color-border-focus);outline-offset:2px}
 a{color:var(--color-text-primary);text-decoration:underline}
-a:focus-visible{outline:3px solid var(--color-border-focus);outline-offset:2px;border-radius:4px}
+a:focus-visible{outline:3px solid var(--color-border-focus);outline-offset:2px}a:not(.button):focus-visible{border-radius:4px}
 @media (prefers-reduced-motion:reduce){button,.button{transition:none}}
