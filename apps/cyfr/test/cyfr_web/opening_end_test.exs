@@ -34,6 +34,8 @@ defmodule CyfrWeb.OpeningEndTest do
   @link "cyfr://link/1/4000/opening-end-test"
 
   setup do
+    :ok = Cases.forget_restarts!()
+    on_exit(&Cases.forget_restarts!/0)
     Prima.Test.Env.put_app_env(:arca, :control_plane_claim_enabled, true)
     Prima.Test.Env.put_app_env(:cyfr, :database_checks_enabled, false)
     Prima.Test.Env.put_app_env(:cyfr, :provisioning_boot_enabled, false)

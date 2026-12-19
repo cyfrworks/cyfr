@@ -140,6 +140,19 @@ defmodule Cyfr.Test.Instances do
   end
 
   @doc """
+  The restarts the owners' supervisor has counted, forgotten: it stops,
+  every CYFR's opening with it, the suite's among them, at a fourth
+  restart of any owner within five seconds, and each opening a test ends
+  other than by a close is one. A test that ends openings calls it before
+  it does and once it is done.
+  """
+  @spec forget_restarts!() :: :ok
+  def forget_restarts! do
+    %{restarts: []} = :sys.replace_state(Cyfr.Instances.Supervisor, &%{&1 | restarts: []})
+    :ok
+  end
+
+  @doc """
   The suite's CYFR opened anew, its opening stopped first if one runs, as
   a restarted server opens it: a gate the server's stop turned closing
   never opens again (`Cyfr.Instances.Gate.stop/1`). Its settings are read

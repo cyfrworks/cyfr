@@ -89,8 +89,8 @@ defmodule CyfrWeb.LiveSocket do
   @doc """
   At the end of `instance`'s opening (`Prima.InstanceParticipant`): its
   connections are told to go (`disconnect/1`), and one still there
-  #{@close_ms} ms after, its client reading nothing say, is killed, so the
-  end waits that long at most, however many there are.
+  #{@close_ms} ms after, as one whose client reads nothing, is killed, so
+  the end waits that long at most, however many there are.
   """
   @impl Prima.InstanceParticipant
   def close(%Prima.Instance{} = instance) do
