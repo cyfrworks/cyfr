@@ -456,6 +456,22 @@ body {
 :has(> [data-refusal]) > :is(input, textarea, select),
 :has(> [data-refusal]) [data-field] { border-color: var(--color-status-error); }
 
+/* CYFR's own card (`PrismWeb.SystemLayer`), over everything. What it holds
+ * scrolls inside it, so Aqua can look over its edge. */
+.system-card { overflow: visible; max-width: min(32rem, calc(100vw - 2rem)); }
+.peek {
+  position: absolute;
+  bottom: 100%;
+  left: calc(50% - 64px);
+  width: 128px;
+  overflow: hidden;
+  pointer-events: none;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .system-card[open] > .peek > g { animation: peek 280ms var(--ease-out); }
+}
+@keyframes peek { from { opacity: 0.1; transform: translateY(12px); } }
+
 /* A menu: what floats beside its button, a row for each act. */
 .menu {
   padding: 8px;

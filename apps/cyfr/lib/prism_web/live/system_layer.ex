@@ -3147,35 +3147,20 @@ defmodule PrismWeb.SystemLayer do
         aria-modal="true"
         aria-labelledby={"#{@id}-title"}
         aria-describedby={@shown && @shown.kind != :question && "#{@id}-description"}
-        class="m-auto w-full max-w-2xl rounded-lg border border-border-control bg-surface-raised p-6 text-text-primary shadow-xl backdrop:bg-black/40"
+        class="system-card m-auto w-full max-w-lg bg-transparent text-text-primary backdrop:bg-black/35"
       >
-        <div :if={@shown} class="space-y-4" data-kind={@shown.kind}>
-          <div class="flex items-start justify-between gap-3">
-            <h2
-              id={"#{@id}-title"}
-              tabindex={if @shown.kind == :question, do: "-1"}
-              data-focus-first={@shown.kind == :question}
-              class={
-                if @shown.kind == :question,
-                  # A sentence of up to some four hundred characters, which a
-                  # phone holds above the choices; a name is one word as long
-                  # as the line at most.
-                  do: "min-w-0 text-read font-normal [overflow-wrap:anywhere]",
-                  # A title names what it asks about, a long name wrapping
-                  # within the card rather than widening it.
-                  else: "min-w-0 text-heading font-semibold [overflow-wrap:anywhere]"
-              }
-            >
-              <%= cond do %>
-                <% @shown.kind == :question -> %>
-                  <Question.headline subject={@shown.subject} />
-                <% @shown.kind == :ask and @shown.subject[:made_at] != nil -> %>
-                  {String.trim_trailing(title(@shown), "?")} made
-                  <.local_time at={@shown.subject.made_at} clock />?
-                <% true -> %>
-                  {title(@shown)}
-              <% end %>
-            </h2>
+        <%!-- Aqua looks on while somebody's work asks for leave, and never
+              while the person gives their authority. --%>
+        <.peek :if={@shown && @shown.kind == :question} />
+        <div
+          :if={@shown}
+          class="max-h-[calc(100dvh-8rem)] space-y-4 overflow-y-auto rounded-2xl bg-surface-raised px-5 pt-4 pb-6 shadow-xl sm:px-7"
+          data-kind={@shown.kind}
+        >
+          <div class="flex items-center justify-between">
+            <span class="flex items-center gap-2.5 text-note font-semibold text-text-secondary">
+              <.icon name="shield" /> CYFR
+            </span>
             <%!-- Every card's ×, for a finger as for Escape: what still
               waits is put away and decides nothing; anything else ends as
               its left button ends it. --%>
@@ -3187,16 +3172,42 @@ defmodule PrismWeb.SystemLayer do
               aria-label={@away_label}
               title={@away_label}
               data-test="prompt-close"
-              class="-m-2 flex h-11 w-11 shrink-0 items-center justify-center rounded-md text-text-secondary hover:bg-surface-overlay hover:text-text-primary focus-visible:ring-border-focus"
+              class="icon-button -mr-2"
             >
-              <span aria-hidden="true" class="text-title leading-none">×</span>
+              <.icon name="close" />
             </button>
           </div>
+          <h2
+            id={"#{@id}-title"}
+            tabindex={if @shown.kind == :question, do: "-1"}
+            data-focus-first={@shown.kind == :question}
+            class={
+              if @shown.kind == :question,
+                # A sentence of up to some four hundred characters, which a
+                # phone holds above the choices; a name is one word as long
+                # as the line at most.
+                do:
+                  "min-w-0 text-read font-medium [overflow-wrap:anywhere] focus-visible:outline-none",
+                # A title names what it asks about, a long name wrapping
+                # within the card rather than widening it.
+                else: "min-w-0 text-title font-bold text-balance [overflow-wrap:anywhere]"
+            }
+          >
+            <%= cond do %>
+              <% @shown.kind == :question -> %>
+                <Question.headline subject={@shown.subject} />
+              <% @shown.kind == :ask and @shown.subject[:made_at] != nil -> %>
+                {String.trim_trailing(title(@shown), "?")} made
+                <.local_time at={@shown.subject.made_at} clock />?
+              <% true -> %>
+                {title(@shown)}
+            <% end %>
+          </h2>
           <%!-- A question's card says what it asks in its heading alone. --%>
           <p
             :if={@shown.kind != :question}
             id={"#{@id}-description"}
-            class="text-note text-text-secondary"
+            class="-mt-2 text-read text-text-secondary"
           >
             {sentence(@shown)}
           </p>
@@ -3214,14 +3225,18 @@ defmodule PrismWeb.SystemLayer do
 
           <.record :if={@panel} panel={@panel} kind={@shown.kind} id={@id} />
 
-          <p :if={@error} role="alert" class="rounded-md border border-status-error p-2 text-note">
+          <p
+            :if={@error}
+            role="alert"
+            class="rounded-lg bg-error-surface px-4 py-3 text-note text-status-error"
+          >
             <span class="font-semibold">Not done:</span> {@error}
           </p>
 
           <p
             :if={@said}
             role="alert"
-            class="rounded-md border border-status-error p-2 text-note"
+            class="rounded-lg bg-error-surface px-4 py-3 text-note text-status-error"
             data-test="question-said"
           >
             {@said}
@@ -3294,7 +3309,7 @@ defmodule PrismWeb.SystemLayer do
       data-test="fallback-notice"
       data-notice-id={@notice.id}
       data-reason={@notice.fallback.reason}
-      class="pointer-events-auto fixed inset-auto right-2 bottom-[var(--canvas-foot)] m-0 w-max max-w-[min(22rem,calc(100vw-1rem))] rounded-lg border border-border-control bg-surface-raised p-3 text-note text-text-primary shadow-xl"
+      class="pointer-events-auto fixed inset-auto right-2 bottom-[var(--canvas-foot)] m-0 w-max max-w-[min(22rem,calc(100vw-1rem))] rounded-2xl bg-surface-raised p-5 text-note text-text-primary shadow-xl"
     >
       <p :if={is_nil(@error)}>{@sentence}</p>
       <p :if={@error} role="alert" class="text-status-error">{@error}</p>
@@ -3595,7 +3610,10 @@ defmodule PrismWeb.SystemLayer do
 
     ~H"""
     <div class="space-y-2" data-test={@test}>
-      <dl class="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 text-note" data-test="confirmation-facts">
+      <dl
+        class="grid grid-cols-[auto_1fr] gap-x-6 gap-y-2 rounded-lg bg-surface-base px-4 py-3.5 text-note"
+        data-test="confirmation-facts"
+      >
         <dt :if={@preview["resource"]} class="text-text-secondary">Concerning</dt>
         <dd :if={@preview["resource"]} class="[overflow-wrap:anywhere]">
           <bdi class="whitespace-pre-wrap">{@preview["resource"]}</bdi>
@@ -3752,7 +3770,7 @@ defmodule PrismWeb.SystemLayer do
   # The card's one footer: on the left its no, on the right its one act.
   defp footer(assigns) do
     ~H"""
-    <div class="flex flex-wrap items-center justify-between gap-2 border-t border-border-control pt-4">
+    <div class="flex flex-wrap items-center justify-between gap-2 pt-1">
       <button
         type="button"
         phx-click={@no.event}
@@ -3911,8 +3929,7 @@ defmodule PrismWeb.SystemLayer do
   # (`:danger`, a page's yes), or any other.
   defp button_class(kind) do
     [
-      "rounded-md px-3 py-2 text-note font-semibold",
-      "focus-visible:ring-border-focus",
+      "btn inline-flex min-h-11 items-center justify-center rounded-full px-5 py-1.5 text-read font-semibold",
       case kind do
         true -> "bg-accent-primary text-on-accent hover:bg-accent-hover"
         :danger -> "bg-error-surface text-status-error"

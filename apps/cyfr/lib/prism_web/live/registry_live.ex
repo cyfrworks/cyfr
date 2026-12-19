@@ -862,7 +862,7 @@ defmodule PrismWeb.RegistryLive do
               name="slug"
               required
               placeholder="example.com"
-              class="w-full mt-1 rounded-lg bg-surface-overlay border border-border-control px-3 py-2 text-note text-text-primary focus:border-border-focus focus:ring-border-focus"
+              class="w-full mt-1 rounded-lg bg-surface-overlay border border-border-control px-3 py-2 text-note text-text-primary focus:ring-border-focus"
             />
             <button
               type="submit"
@@ -879,7 +879,7 @@ defmodule PrismWeb.RegistryLive do
               name="slug"
               required
               placeholder="example.com"
-              class="w-full mt-1 rounded-lg bg-surface-overlay border border-border-control px-3 py-2 text-note text-text-primary focus:border-border-focus focus:ring-border-focus"
+              class="w-full mt-1 rounded-lg bg-surface-overlay border border-border-control px-3 py-2 text-note text-text-primary focus:ring-border-focus"
             />
             <button
               type="submit"
@@ -1085,7 +1085,7 @@ defmodule PrismWeb.RegistryLive do
                 name="label"
                 maxlength="64"
                 placeholder="e.g. build server"
-                class="w-full mt-1 rounded-lg bg-surface-overlay border border-border-control px-3 py-2 text-note text-text-primary focus:border-border-focus focus:ring-border-focus"
+                class="w-full mt-1 rounded-lg bg-surface-overlay border border-border-control px-3 py-2 text-note text-text-primary focus:ring-border-focus"
               />
             </div>
             <button
@@ -1155,7 +1155,7 @@ defmodule PrismWeb.RegistryLive do
                   name="handle"
                   required
                   placeholder="their personal namespace"
-                  class="w-full mt-1 rounded-lg bg-surface-overlay border border-border-control px-3 py-2 text-note text-text-primary focus:border-border-focus focus:ring-border-focus"
+                  class="w-full mt-1 rounded-lg bg-surface-overlay border border-border-control px-3 py-2 text-note text-text-primary focus:ring-border-focus"
                 />
               </div>
               <select
@@ -1191,7 +1191,7 @@ defmodule PrismWeb.RegistryLive do
               name="slug"
               required
               placeholder="example.com"
-              class="w-full mt-1 rounded-lg bg-surface-overlay border border-border-control px-3 py-2 text-note text-text-primary focus:border-border-focus focus:ring-border-focus"
+              class="w-full mt-1 rounded-lg bg-surface-overlay border border-border-control px-3 py-2 text-note text-text-primary focus:ring-border-focus"
             />
           </div>
           <button
@@ -1294,7 +1294,7 @@ defmodule PrismWeb.RegistryLive do
                 rows="5"
                 maxlength="4000"
                 placeholder="Why should this takedown be reversed? (max 4000 characters)"
-                class="w-full mt-1 rounded-lg bg-surface-overlay border border-border-control px-3 py-2 text-note text-text-primary focus:border-border-focus focus:ring-border-focus"
+                class="w-full mt-1 rounded-lg bg-surface-overlay border border-border-control px-3 py-2 text-note text-text-primary focus:ring-border-focus"
               >{@appeal_argument}</textarea>
             </div>
             <div class="flex justify-end gap-2">
