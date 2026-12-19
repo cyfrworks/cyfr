@@ -240,6 +240,25 @@ defmodule Opus.Programs.DefinitionTest do
     end
   end
 
+  # A key pasted alone that ends in `=` is a name with nothing after it.
+  test "a refusal of a setting never quotes its name, which can be a secret" do
+    for {name, value} <- [
+          {"c2VjcmV0/K2V5", ""},
+          {"c2VjcmV0a2V5", ""},
+          {"c2VjcmV0a2V5", "a literal"},
+          {"c2VjcmV0a2V5", "secret:x"},
+          {"c2VjcmV0a2V5", 42},
+          {"CYFR_c2VjcmV0", "vault:x"}
+        ] do
+      said = refused(config(%{"env" => %{"NODE_ENV" => "production", name => value}}))
+      assert said =~ "A setting in config.env "
+      refute said =~ "c2VjcmV0"
+    end
+
+    assert Definition.setting_refusal("API_KEY", "vault:x") == nil
+    assert Definition.setting_refusal("NODE_ENV", "production") == nil
+  end
+
   test "the vault entries the env templates reference, sorted and unique" do
     definition =
       config(%{

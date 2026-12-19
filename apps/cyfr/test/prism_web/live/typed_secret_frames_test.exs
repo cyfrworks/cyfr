@@ -30,9 +30,11 @@ defmodule PrismWeb.TypedSecretFramesTest do
   @planted "planted-canary"
   @mismatch :no_such_event
 
-  # What is sent beside the secret in each form, and the page it is on.
+  # What is sent beside the secret in each form, and the page it is on. A
+  # header and a setting are named as the owner's own record of the call
+  # redacts them (`Prima.Sanitizer`), so a value found is the page's doing.
   # `owner` is the call it hands the secret to on the page's own process.
-  # The last two make theirs off it, where `CyfrWeb.TypedSecretsTest` shows
+  # The last four make theirs off it, where `CyfrWeb.TypedSecretsTest` shows
   # what a crash says.
   @forms [
     %{
@@ -116,6 +118,23 @@ defmodule PrismWeb.TypedSecretFramesTest do
       component: SetUpComponent,
       program: "claude-code",
       with: %{"note" => @planted}
+    },
+    %{
+      field: "headers",
+      page: "/mcp-servers",
+      event: "save_connection",
+      change: "fill_edit",
+      as: "Authorization: vault:hub\nX-Token: ",
+      connection: "hub",
+      with: %{"url" => "https://127.0.0.1:9/mcp", "note" => @planted}
+    },
+    %{
+      field: "env",
+      page: "/programs",
+      event: "add_program",
+      change: "fill_program",
+      as: "NODE_ENV=production\nGITHUB_TOKEN=",
+      with: %{"name" => "gh", "command" => @planted, "talk" => "mcp", "home" => "kept"}
     },
     %{
       field: "terminal_args",
@@ -308,6 +327,7 @@ defmodule PrismWeb.TypedSecretFramesTest do
     entry = form[:entry] && entry!(ctx, form.entry)
     if form[:program], do: program!(ctx, form.program)
     if form[:shipped], do: shipped!(ctx, form.shipped)
+    if form[:connection], do: connection!(ctx, form.connection)
     browser = browse!(conn, form.page)
     drawn!(browser, form)
     {browser, if(entry, do: Map.put(form.with, "entry_id", entry), else: form.with)}
@@ -320,6 +340,18 @@ defmodule PrismWeb.TypedSecretFramesTest do
     :ok = Sanctum.TestContext.shipped!(ctx.athanor_id)
     {:ok, %{errors: 0}} = Compendium.AutoIndexer.scan(ctx: ctx)
     assert {:ok, _key} = Aqua.shipped_key(ctx, name)
+  end
+
+  # A connection whose headers the Edit opens on: a reference and a literal.
+  defp connection!(ctx, name) do
+    {:ok, _row} =
+      Arca.ConnectionStorage.insert(Sanctum.Context.actor(ctx), %{
+        cap: 0,
+        name: name,
+        url: "https://127.0.0.1:9/mcp",
+        headers: %{"Authorization" => "vault:hub", "X-Hub" => "stored-literal-0123"},
+        enabled: false
+      })
   end
 
   # The window's program, on this CYFR.
@@ -349,6 +381,15 @@ defmodule PrismWeb.TypedSecretFramesTest do
   end
 
   defp drawn!(browser, %{event: "create"}), do: click!(browser, "show_add", %{"mode" => "fields"})
+
+  defp drawn!(browser, %{event: "add_program"}),
+    do: click!(browser, "toggle_add", %{"form" => "program"})
+
+  defp drawn!(browser, %{event: "save_connection", connection: name}) do
+    browser = click!(browser, "toggle_expand", %{"name" => name})
+    settled!(browser.page)
+    click!(browser, "edit", %{"name" => name})
+  end
 
   defp drawn!(browser, %{event: "set_client"}),
     do: click!(browser, "show_add", %{"mode" => "client"})
