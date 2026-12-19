@@ -47,6 +47,7 @@ defmodule Aqua.FacadeTest do
     participants: 0,
     pin_max_bytes: 0,
     pinned_note_page: 1,
+    program_checking?: 2,
     program_listing: 2,
     providers: 1,
     put_reading: 3,

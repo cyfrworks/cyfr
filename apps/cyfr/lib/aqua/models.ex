@@ -26,6 +26,7 @@ defmodule Aqua.Models do
       name standing (`t:status/0`);
     * `program_listing/2` — what an agent's program lists, by asking it;
       `known_program/2` — what is known of that program, never asking;
+      `program_checking?/2` — whether a check of it is out;
     * `providers/1` — every brain the athanor can connect, with what it
       needs and how it stands, which Aqua's setup offers;
     * `models/2` — one brain asked for its models, the answer connecting

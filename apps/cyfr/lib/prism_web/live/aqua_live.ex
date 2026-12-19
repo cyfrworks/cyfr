@@ -143,7 +143,8 @@ defmodule PrismWeb.AquaLive do
   and it and a check are the program's, not the page's (`Opus.Brain`): a
   page that goes ends its wait and not the question, so what was learnt
   stands at the next visit, which joins an ask or a check still out
-  (`join_checks/1`). An ask that failed, or whose task was lost, says so and changes nothing it
+  (`join_checks/1`). An ask that failed, or whose task was lost, says so
+  and changes nothing it
   knows. A program Set up installs says Installing… until the install
   ends, its window closed or not.
   """
