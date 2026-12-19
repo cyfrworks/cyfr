@@ -779,12 +779,19 @@ defmodule PrismWeb.SharedThreadLive do
   Who wrote `msg`, as the person `user_id` reads it: "You" for their own
   line, else the name `names` holds for its author.
   """
-  @spec author(%{author: String.t()}, %{String.t() => String.t()}, String.t()) :: String.t()
+  @spec author(
+          %{:author => String.t(), optional(atom()) => term()},
+          %{String.t() => String.t()},
+          String.t()
+        ) :: String.t()
   def author(%{author: user_id}, _names, user_id), do: "You"
   def author(%{author: author}, names, _user_id), do: Map.get(names, author, "Someone")
 
   @doc "Whether `user_id` wrote `msg` themselves, and not their assistant."
-  @spec mine?(%{author: String.t(), shared_agent: boolean()}, String.t()) :: boolean()
+  @spec mine?(
+          %{:author => String.t(), :shared_agent => boolean(), optional(atom()) => term()},
+          String.t()
+        ) :: boolean()
   def mine?(%{author: author, shared_agent: agent}, user_id), do: author == user_id and not agent
 
   attr :msg, :map, required: true
