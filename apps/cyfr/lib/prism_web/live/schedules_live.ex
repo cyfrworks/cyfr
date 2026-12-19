@@ -37,9 +37,12 @@ defmodule PrismWeb.SchedulesLive do
   a line for Aqua or back, is the same form's choice. A refusal is said
   under the field it is of: a field left empty, a function or arguments
   that are no call, and a catch-up with no whole number of runs by the
-  page, before the tool is asked; and what the tool refuses of the name,
-  the cron expression or the catch-up limit. A refusal of no one field
-  is said under the form, which names it as what describes it. A field's
+  page, before the tool is asked; and what the tool refuses of one
+  argument, which its refusal names (the name, the time, the catch-up
+  limit, the reagent, its function or arguments, the line), under that
+  argument's field. A refusal of no one field, or of a field the form
+  does not show, is said under the form, which names it as what
+  describes it. A field's
   refusal goes when that field is changed, the form's when any is, and
   all when the form is sent again; and the form keeps what was typed.
   The page makes no call off its events, so no press is left waiting.
@@ -641,40 +644,48 @@ defmodule PrismWeb.SchedulesLive do
 
   defp blank?(text), do: String.trim(text || "") == ""
 
-  # A refusal of the tool's or the store's. The tool names the argument it
-  # refuses only in its sentence, so one that speaks of a single field is
-  # known by those words and said under that field: the name and the cron
-  # expression in the tool's words, the catch-up limit in the field's,
-  # with the most the tool says it takes. Any other is the form's own.
-  defp refuse(socket, reason) do
-    said = error_message(reason)
-
-    case field_of(said) do
-      nil -> assign(socket, :form_error, said)
-      {field, words} -> assign(socket, :refused, %{field => words})
+  # A refusal of the tool's or the store's. The tool's refusal of one
+  # argument names it in its reason (`Opus.Schedules.Provider`), and the
+  # page says it at that argument's field while the form shows the field:
+  # the name and the catch-up limit in the field's words, from what the
+  # owner holds of them, any other in the tool's own. A refusal that names
+  # no argument, or one whose field the form does not show now, is the
+  # form's own, in its line under the fields: no refusal goes unsaid.
+  defp refuse(socket, %Prima.Refusal{reason: {:schedule_argument, argument, detail}} = refusal) do
+    case shown_field(socket, argument) do
+      nil -> assign(socket, :form_error, refusal.message)
+      field -> assign(socket, :refused, %{field => field_words(field, detail, refusal.message)})
     end
   end
 
-  defp field_of("name: " <> rest), do: {:name, "The name #{rest}."}
+  defp refuse(socket, reason), do: assign(socket, :form_error, error_message(reason))
 
-  defp field_of(said) do
-    cond do
-      said =~ "cron expression" or said =~ "Minimum interval" ->
-        {:cron, said}
+  # The form's field for one of the tool's arguments, as the form stands:
+  # nil for an argument it has no field for, or none drawn now.
+  defp shown_field(socket, argument) do
+    form = socket.assigns.form.params
+    reagent? = form["target"] == "reagent"
+    custom? = socket.assigns.cron_preset == "custom"
 
-      said =~ "catch_up_limit" ->
-        case Regex.run(~r/of 1 to (\d+)/, said) do
-          [_, most] -> {:limit, "Say how many runs to catch up on, from 1 to #{most}."}
-          nil -> {:limit, "Say how many runs to catch up on, as a whole number of 1 or more."}
-        end
-
-      said == "The line is too long" ->
-        {:line, "The line is too long."}
-
-      true ->
-        nil
+    case argument do
+      "name" -> :name
+      "cron_expression" when custom? -> :cron
+      "cron_expression" -> :when
+      "catch_up_limit" -> if form["missed_runs"] == "catch_up", do: :limit
+      "reference" when reagent? -> :reference
+      "input.function" when reagent? -> :function
+      "input.args" when reagent? -> :args
+      "input.line" when not reagent? -> :line
+      _none_or_not_shown -> nil
     end
   end
+
+  defp field_words(:name, said, _message) when is_binary(said), do: "The name #{said}."
+
+  defp field_words(:limit, most, _message) when is_integer(most),
+    do: "Say how many runs to catch up on, from 1 to #{most}."
+
+  defp field_words(_field, _detail, message), do: message
 
   # The form's fields for a schedule as `schedule.list` answers it.
   defp edit_params(sched) do

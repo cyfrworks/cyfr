@@ -67,15 +67,19 @@ defmodule PrismWeb.SchedulesLiveTest do
     refute :sys.get_state(view.pid).socket.assigns.show_create
   end
 
-  # N25: the schedules' table is drawn as the shared table is: no
-  # sideways scroll and no cell held to one line; while the page is
-  # narrower than its nine columns each row stacks its cells under their
-  # labels, Missed Runs' form and the row's actions among them; a name or
-  # reference cut short in the wide table is whole on hover.
+  # The schedules are a list, never a table: each row its four parts, side
+  # by side while the page holds them and one under the other when it
+  # does not, with no part held to one line and nothing scrolled sideways,
+  # the "Runs next" line above the rows among them.
   test "a schedule's row is four parts at every width, in no table, and nothing scrolls sideways",
        %{view: view, ctx: ctx, params: params} do
     render_submit(view, "create", params)
     {:ok, %{id: id}} = schedule(ctx, params)
+
+    next = view |> element("#schedule-next") |> render() |> LazyHTML.from_fragment()
+    refute LazyHTML.to_html(next) =~ "whitespace-nowrap"
+    refute LazyHTML.to_html(next) =~ "overflow-x-auto"
+    assert Enum.empty?(LazyHTML.query(next, "table, th, td"))
 
     rows = view |> element("#schedule-rows") |> render() |> LazyHTML.from_fragment()
     refute LazyHTML.to_html(rows) =~ "whitespace-nowrap"
@@ -259,11 +263,15 @@ defmodule PrismWeb.SchedulesLiveTest do
 
       refute has_element?(view, ~s(#schedule-form [role="alert"]))
 
-      # A refusal of no one field (a reagent that is not there) is the
-      # form's own: it names the form it describes, goes when a field
+      # A refusal of no one field (the schedule an Edit saves is gone) is
+      # the form's own: it names the form it describes, goes when a field
       # changes, and when the form is sent again.
-      gone = %{params | "reference" => "r:local.no-such-reagent"}
-      render_submit(view, "create", gone)
+      render_submit(view, "create", params)
+      assert {:ok, %{id: id}} = schedule(ctx, params)
+      render_click(view, "edit", %{"id" => id})
+      {:ok, _} = Arca.CronSchedule.soft_delete(Sanctum.Context.actor(ctx), id)
+
+      render_submit(view, "save", params)
       assert has_element?(view, ~s(form#schedule-form[aria-describedby="schedule-form-error"]))
       assert has_element?(view, "#schedule-form-error[role=alert]")
       assert alerts(view) == 1
@@ -271,12 +279,73 @@ defmodule PrismWeb.SchedulesLiveTest do
       view |> form("#schedule-form", %{"args" => "{}"}) |> render_change(%{"_target" => ["args"]})
       refute has_element?(view, "#schedule-form-error")
       refute has_element?(view, "form#schedule-form[aria-describedby]")
-
-      render_submit(view, "create", gone)
+      render_submit(view, "save", params)
       assert has_element?(view, "#schedule-form-error")
-      render_submit(view, "create", params)
+    end
+
+    # What the tool refuses is placed by the argument its refusal names,
+    # never by its words: a reagent whose very name holds another
+    # argument's is refused under the reagent, whatever else the form holds.
+    test "a reagent that is not there is refused under its field, though its name is another argument's",
+         %{conn: conn, ctx: ctx} do
+      offered =
+        "/schedules?new=1&name=Weekly&reference=r:local.catch_up_limit:1.0.0" <>
+          "&function=api%23read&cron_expression=0%209%20*%20*%201-5"
+
+      under = ~s(#schedule-reference-refusal[role="alert"])
+
+      for missed <- [
+            %{"missed_runs" => "skip"},
+            %{"missed_runs" => "catch_up", "catch_up_limit" => "2"}
+          ] do
+        {view, _html} = mount_athanor(conn, offered)
+
+        for {field, value} <- Enum.sort(missed, :desc) do
+          view
+          |> form("#schedule-form", %{field => value})
+          |> render_change(%{"_target" => [field]})
+        end
+
+        view |> form("#schedule-form") |> render_submit()
+
+        assert {:error, :not_found} = schedule(ctx, %{"name" => "Weekly"})
+        assert has_element?(view, under, "r:local.catch_up_limit:1.0.0"), inspect(missed)
+
+        assert has_element?(
+                 view,
+                 ~s(#schedule-reference[aria-describedby="schedule-reference-refusal"])
+               )
+
+        refute has_element?(view, "#schedule-catch-up-refusal")
+        refute has_element?(view, "#schedule-form-error")
+        assert alerts(view) == 1
+
+        view |> form("#schedule-form") |> render_change(%{"_target" => ["reference"]})
+        refute has_element?(view, under)
+      end
+    end
+
+    test "a function the reagent does not have is refused under Function",
+         %{view: view, ctx: ctx, params: params} do
+      render_submit(view, "create", %{params | "function" => "api#missing"})
+      assert {:error, :not_found} = schedule(ctx, params)
+
+      under = ~s(#schedule-function-refusal[role="alert"])
+      assert has_element?(view, under, "has no function api#missing")
+
+      assert has_element?(
+               view,
+               ~s(#schedule-function[aria-describedby="schedule-function-refusal"])
+             )
+
       refute has_element?(view, "#schedule-form-error")
-      assert {:ok, _made} = schedule(ctx, params)
+      assert alerts(view) == 1
+
+      view
+      |> form("#schedule-form", %{"function" => "api#run"})
+      |> render_change(%{"_target" => ["function"]})
+
+      refute has_element?(view, under)
     end
 
     # What the page refuses before the tool is asked, and what the tool
@@ -311,7 +380,7 @@ defmodule PrismWeb.SchedulesLiveTest do
             {%{params | "cron_custom" => "* * *"}, "cron_custom", "schedule-cron-custom",
              "Invalid cron expression"},
             {%{aqua | "line" => String.duplicate("a", 32 * 1024 + 1)}, "line", "schedule-line",
-             "The line is too long."},
+             "The line is too long"},
             {%{params | "name" => "sched_mine"}, "name", "schedule-name",
              "The name may not begin with sched_ or feed_"},
             {catch_up.("1000000"), "catch_up_limit", "schedule-catch-up",
@@ -1562,7 +1631,7 @@ defmodule PrismWeb.SchedulesLiveTest do
         })
 
       # No schedule may take the deleted one's id as its name.
-      assert {:error, {:invalid_argument, said}} =
+      assert {:error, %Prima.Refusal{class: :invalid_argument, message: said}} =
                Opus.Schedules.Provider.handle("schedule", ctx, %{
                  "action" => "create",
                  "name" => gone.id,
