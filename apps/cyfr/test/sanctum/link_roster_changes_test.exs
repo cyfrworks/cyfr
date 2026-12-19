@@ -973,6 +973,79 @@ defmodule Sanctum.LinkRosterChangesTest do
       assert Link.reach(instance(), hex(key)) == :refused
     end
 
+    # Beside them, someone nobody blocked: their installation stands
+    # through another's block and unblock.
+    test "a person blocked by the door and unblocked has no installation that stands, however " <>
+           "the block named them, nor one listed since; nobody else's is touched",
+         %{first: first, ctx: ctx} do
+      standing_key = key()
+      standing = installed!(first.id, standing_key)
+
+      for by <- [:person, :identifier] do
+        person = person!()
+        key = key()
+        _row = installed!(person.id, key)
+        {:ok, identifier} = Sanctum.Tenancy.Users.identifier(instance(), person.id)
+        value = if by == :person, do: person.id, else: identifier
+
+        assert {:ok, %{id: deny}} =
+                 Sanctum.Gate.call_external("door", ctx, %{"action" => "deny", "value" => value})
+
+        assert Link.reach(instance(), hex(key)) == :refused
+
+        assert {:ok, %{standing: "not_allowed"}} =
+                 Sanctum.Gate.call_external("door", ctx, %{
+                   "action" => "remove",
+                   "id" => deny,
+                   "effect" => "deny"
+                 })
+
+        assert Link.reach(instance(), hex(key)) == :refused
+
+        # A fresh installation of theirs: the door, not the row, keeps it out.
+        fresh = key()
+        _row = installed!(person.id, fresh)
+        assert Link.reach(instance(), hex(fresh)) == :refused
+      end
+
+      assert Link.reach(instance(), hex(standing_key)) == {:standing, standing.id}
+    end
+
+    # The block's ending failed, so its row still stands: with the switch
+    # on, the deny's removal alone would let the app reach again.
+    test "an installation from before a block whose ending failed stands no more after the " <>
+           "unblock, with the switch on or off",
+         %{ctx: ctx} do
+      door = &Sanctum.Gate.call_external("door", ctx, &1)
+
+      for open <- [false, true] do
+        person = person!()
+        key = key()
+        row = installed!(person.id, key)
+        if open, do: {:ok, _} = door.(%{"action" => "switch", "open" => true})
+
+        Arca.Repo.query!(
+          "CREATE TRIGGER failed_denial BEFORE UPDATE ON users " <>
+            "BEGIN SELECT RAISE(ABORT, 'test write unavailable'); END"
+        )
+
+        assert {{:error, %Prima.Refusal{}}, _log} =
+                 ExUnit.CaptureLog.with_log(fn ->
+                   door.(%{"action" => "deny", "value" => person.id})
+                 end)
+
+        Arca.Repo.query!("DROP TRIGGER failed_denial")
+        assert %{standing: "active"} = Arca.Repo.get!(PairedClient, row.id)
+
+        {:ok, %{blocked: blocked}} = door.(%{"action" => "list"})
+        %{id: deny} = Enum.find(blocked, &(&1.person == person.id))
+        assert {:ok, _} = door.(%{"action" => "remove", "id" => deny, "effect" => "deny"})
+
+        refute match?({:standing, _row}, Link.reach(instance(), hex(key)))
+        refute Arca.Repo.get!(PairedClient, row.id).standing == "active"
+      end
+    end
+
     test "a change the store does not answer for throws nobody out: the peer stays until a " <>
            "report reads it" do
       person = person!()
