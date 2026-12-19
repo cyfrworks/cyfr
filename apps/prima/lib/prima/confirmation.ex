@@ -35,8 +35,8 @@ defmodule Prima.Confirmation.Preview do
 
   It is shown whole wherever it is confirmed, so it is refused as
   `{:too_long, name}`, `name` its longest detail, past any of its bounds:
-  `max_details/0` details (no name then), `max_list/0` items in a list,
-  `max_text/0` bytes in a text, and `max_bytes/0` in all.
+  `max_details/0` details (no name then), `max_list/0` items in a list
+  and `max_bytes/0` in all, which alone decides how long one text may be.
   """
 
   alias Prima.Identity.Encoding
@@ -119,10 +119,8 @@ defmodule Prima.Confirmation.Preview do
   def decode(_value), do: {:error, {:invalid_field, "preview"}}
 
   @doc """
-  The longest text a preview holds, in bytes: its `athanor`, its
-  `resource` and each detail value or list item. A value a change must
-  name in its preview, such as an enrollment's directory URL, fits within
-  it or the change cannot be previewed.
+  The longest name a preview holds, in bytes: its `athanor`'s and its
+  `resource`'s. A detail's text is held by `max_bytes/0` alone.
   """
   @spec max_text() :: pos_integer()
   def max_text, do: @max_text
@@ -131,7 +129,7 @@ defmodule Prima.Confirmation.Preview do
   @spec max_details() :: pos_integer()
   def max_details, do: @max_details
 
-  @doc "The most items a list detail holds, each text of at most `max_text/0` bytes."
+  @doc "The most items a list detail holds."
   @spec max_list() :: pos_integer()
   def max_list, do: @max_list
 
@@ -175,7 +173,7 @@ defmodule Prima.Confirmation.Preview do
       map_size(details) > @max_details ->
         {:error, {:too_long, nil}}
 
-      long = Enum.find(Enum.sort(details), &long?/1) ->
+      long = Enum.find(Enum.sort(details), fn {_name, value} -> long?(value) end) ->
         {:error, {:too_long, elem(long, 0)}}
 
       true ->
@@ -194,10 +192,7 @@ defmodule Prima.Confirmation.Preview do
 
   defp text?(value), do: is_binary(value) and Encoding.text?(value, max(byte_size(value), 1))
 
-  defp long?({_name, value}) when is_list(value),
-    do: length(value) > @max_list or Enum.any?(value, &(byte_size(&1) > @max_text))
-
-  defp long?({_name, value}), do: byte_size(value) > @max_text
+  defp long?(value), do: is_list(value) and length(value) > @max_list
 
   # One label for each detail and none for anything else, in their order:
   # no detail goes unnamed and no label names what is not there.

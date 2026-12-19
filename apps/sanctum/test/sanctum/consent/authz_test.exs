@@ -1415,7 +1415,7 @@ defmodule Sanctum.Consent.AuthzTest do
 
       # Too long to show whole, as a change is refused.
       for {args, longest} <- [
-            {%{"name" => String.duplicate("a", 1_025)}, "name"},
+            {%{"name" => String.duplicate("a", 22_000)}, "name"},
             {Map.new(1..33, &{"a#{&1}", "x"}), nil}
           ] do
         assert {:error, %Prima.Refusal{class: :invalid_argument} = refused} =

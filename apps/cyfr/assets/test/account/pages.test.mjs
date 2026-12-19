@@ -351,7 +351,6 @@ describe("/account/sign", () => {
     const preview = {...request.record.preview, home: audience, details: {long: Array.from({length: 22}, () => "x".repeat(920))}, labels: [["long", "Long"]]}
     preview.details.long.push("x".repeat(words.max_preview_bytes - size(preview) - 3))
     assert.equal(size(preview), words.max_preview_bytes)
-    assert.ok(preview.details.long.at(-1).length <= 1024, "a list CYFR stores")
     const record = {...request.record, home: audience, rp_id: new URL(audience).hostname, preview}
     const longest = {...request, audience, return: `${audience}/login`, record, title: "T".repeat(255), subject: await digestOf(utf8(jcs(record)))}
     const doc = documentFor("sign")

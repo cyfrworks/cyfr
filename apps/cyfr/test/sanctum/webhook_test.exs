@@ -514,9 +514,21 @@ defmodule Sanctum.WebhookTest do
       assert "mode = \"on\"" in preview["details"]["given"]
     end
 
+    # An argument may be as long as the webhook takes: the one bound on the
+    # whole decides, not the length of one.
+    test "shows an argument of any length the webhook takes whole", %{shown: shown} do
+      longest = 16 * 1024 - byte_size(~s({"text":""}))
+
+      for text <- [String.duplicate("a prompt, ", 150), String.duplicate("x", longest)] do
+        assert shown.(%{"text" => text})["details"]["given"] == [~s(text = "#{text}")]
+      end
+    end
+
     test "is refused when it is too long to show whole, and nothing is asked", %{ask: ask} do
+      # Within the webhook's bound as it is stored, past the preview's as a
+      # person reads it: each quote is written out.
       assert {:error, %Prima.Refusal{reason: {:too_long, "given"}, message: sentence}} =
-               ask.(%{"text" => String.duplicate("x", 1_100)})
+               ask.(%{"text" => String.duplicate(~s("), 7_000)})
 
       assert sentence =~ "Name fewer or shorter items under “What it is given”."
     end

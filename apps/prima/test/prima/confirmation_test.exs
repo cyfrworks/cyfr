@@ -212,9 +212,11 @@ defmodule Prima.ConfirmationTest do
     text = &String.duplicate("x", &1)
     read = &Preview.decode(Map.put(preview, "details", &1))
 
-    assert {:ok, _} = read.(%{"note" => text.(1_024), "list" => List.duplicate("x", 64)})
-    assert read.(%{"note" => text.(1_025)}) == {:error, {:too_long, "note"}}
-    assert read.(%{"list" => [text.(1_025)]}) == {:error, {:too_long, "list"}}
+    # One text is as long as the whole has room for.
+    assert {:ok, _} = read.(%{"note" => text.(20_000), "list" => List.duplicate("x", 64)})
+    assert {:ok, _} = read.(%{"list" => [text.(20_000)]})
+    assert read.(%{"note" => text.(Preview.max_bytes())}) == {:error, {:too_long, "note"}}
+    assert read.(%{"list" => [text.(Preview.max_bytes())]}) == {:error, {:too_long, "list"}}
     assert read.(%{"list" => List.duplicate("x", 65)}) == {:error, {:too_long, "list"}}
 
     assert {:ok, _} = read.(Map.new(1..32, &{"d#{&1}", "x"}))

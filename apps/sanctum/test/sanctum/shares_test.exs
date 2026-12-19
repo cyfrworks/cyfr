@@ -1931,15 +1931,20 @@ defmodule Sanctum.SharesTest do
     # A share's card is shown whole where it is confirmed or the share is
     # not asked, and the refusal says where what is stored is shortened:
     # each way out, taken, asks the share.
-    test "an answer too long to show whole is never cut: the share is refused until it is removed",
-         %{terry: terry} do
+    test "a long answer is shown whole, never cut", %{terry: terry} do
       reference = tincture!(terry, ["r:acme.tables"])
       reagent!(terry, "acme", "tables")
       path = Enum.join(List.duplicate(String.duplicate("a", 203), 5), "/")
       assert byte_size("write " <> path) == 1_025
       allowed_storage!(terry, reference, path)
 
-      assert_shortened(terry, reference, "storage")
+      assert {:error, {:confirmation_required, %{id: id}}} =
+               Shares.create(terry, %{tincture: reference, audience: "everyone"})
+
+      assert %{"details" => %{"storage" => [shown]}} =
+               Jason.decode!(confirmation!(terry, id).preview)
+
+      assert shown == "write " <> path
     end
 
     test "a share whose card is too long to show whole is refused, shares nothing, and is asked " <>
@@ -1948,12 +1953,16 @@ defmodule Sanctum.SharesTest do
       reference = tincture!(terry, ["r:acme.tables"])
       reagent!(terry, "acme", "tables")
       folder = Enum.join(List.duplicate(String.duplicate("a", 200), 2), "/") <> "/"
-      for n <- 1000..1063, do: allowed_storage!(terry, reference, folder <> "#{n}")
 
+      allow = fn ->
+        for n <- 1000..1063, do: allowed_storage!(terry, reference, folder <> "#{n}")
+      end
+
+      allow.()
       refused = assert_shortened(terry, reference, "storage")
 
       # The sharing sheet's own operation says the same.
-      allowed_storage!(terry, reference, Enum.join(List.duplicate(folder, 3), "") <> "long")
+      allow.()
 
       assert {:error, ^refused} =
                Sanctum.Providers.Share.handle(terry, %{
