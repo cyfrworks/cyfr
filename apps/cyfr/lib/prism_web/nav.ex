@@ -50,7 +50,7 @@ defmodule PrismWeb.Nav do
       key: "aqua",
       label: "Aqua",
       path: "/aqua",
-      icon: "chat",
+      icon: "aqua",
       section: :you,
       words: ~w(assistant model provider brain crew),
       settings: [
@@ -93,7 +93,7 @@ defmodule PrismWeb.Nav do
       key: "preferences",
       label: "Preferences",
       path: "/settings/preferences",
-      icon: "palette",
+      icon: "brush",
       section: :you,
       words: ~w(look display),
       settings: [
@@ -154,7 +154,7 @@ defmodule PrismWeb.Nav do
       key: "mcp_servers",
       label: "MCP servers",
       path: "/mcp-servers",
-      icon: "globe",
+      icon: "plug",
       section: :connections,
       words: ~w(tool tools connector server)
     },
@@ -226,7 +226,7 @@ defmodule PrismWeb.Nav do
       key: "memory",
       label: "Memory",
       path: "/settings/memory",
-      icon: "chip",
+      icon: "book",
       section: :administrators,
       words: ~w(ram usage)
     },
@@ -263,7 +263,7 @@ defmodule PrismWeb.Nav do
       key: "compendium",
       label: "Compendium",
       path: "/compendium",
-      icon: "grid",
+      icon: "shelf",
       section: :developer
     },
     %{

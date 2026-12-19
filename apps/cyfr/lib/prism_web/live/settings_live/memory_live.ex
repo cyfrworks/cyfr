@@ -190,7 +190,7 @@ defmodule PrismWeb.SettingsLive.MemoryLive do
       refused={not @context.platform_admin}
     >
       <div data-test="memory-use">
-        <.part id="memory-use" title="Memory use">
+        <.part id="memory-use" wide title="Memory use">
           <p class="max-w-prose-line text-note text-text-secondary" data-test="memory-whose">
             Each person's runs, builds and programs, by name and UTC day. No thread or content
             is kept. Your own programs, with the way to stop one, are on <.link

@@ -172,15 +172,16 @@ if [ "${1:-}" = --session ]; then
     python3 -I -c 'import sys; print(round((float(sys.argv[1]) - float(sys.argv[2])) * 1000))' "$at" "$since" >"$OUT/took"
     [ "$(cat "$OUT/took")" -lt "$HIDE_MS" ] && within 30 newer "$was" && within 30 painted "$page"
   }
-  # The output's picture: the rail's background (#0f0f1a) at the top left
-  # corner and the page's at the top right, the shell's page (#0b1418) or
-  # the chooser (#0f0f1a, with chooser), so the window covers
+  # The output's picture: the rail's background at the top left corner and
+  # the page's at the top right, the shell's page or the chooser (with
+  # chooser), each in the colour its own style gives it (colours, written
+  # below from those styles), so the window covers
   # the output's whole width with the rail beside the page, and more than
   # one colour above the keyboard, so the page is painted. The chooser's
   # ground is the window's and the rail's too, so it is told apart by what
   # it draws there: its title, its field and its button, four colours or
   # more right of the rail above the keyboard. Down the rail's left, one
-  # tile of its ways' colour (#1a1a2e), This box: + under it draws its edge
+  # tile of its ways' colour, This box: + under it draws its edge
   # alone, and there is no Set up, which a box does not offer. Whether the
   # window has a frame the screen's labwc does not show (no decorations),
   # and + itself, are the app's tests'. What it last saw is in saw, for a
@@ -188,7 +189,7 @@ if [ "${1:-}" = --session ]; then
   painted() {
     echo "no picture of the output" >"$OUT/saw"
     grim -t ppm "$OUT/screen.ppm" 2>/dev/null && python3 -I - "$OUT/screen.ppm" "${1:-device}" >"$OUT/saw" <<'PY'
-import sys
+import json, sys
 data = open(sys.argv[1], "rb").read()
 head, rest = data.split(b"\n", 3)[:3], data.split(b"\n", 3)[3]
 w, h = map(int, head[1].split())
@@ -196,8 +197,8 @@ if (w, h) != (1600, 900):
     print(f"an output of {w}x{h}")
     sys.exit(1)
 px = lambda x, y: tuple(rest[(y * w + x) * 3:(y * w + x) * 3 + 3])
-page = {"device": (11, 20, 24), "chooser": (15, 15, 26)}[sys.argv[2]]
-rail, way = (15, 15, 26), (26, 26, 46)
+colour = {name: tuple(rgb) for name, rgb in json.load(open("/fixture/colours.json")).items()}
+rail, way, page = colour["rail"], colour["way"], colour[sys.argv[2]]
 corners = px(4, 4) == rail and px(w - 5, 4) == page
 runs, run = 0, 0
 for y in range(h):
@@ -215,7 +216,7 @@ colours = {px(x, y) for y in range(0, h // 2, 7) for x in range(0, w, 7)}
 # The colours of the page right of the rail (72 px), above the keyboard.
 drawn = len({px(x, y) for y in range(0, h // 2, 3) for x in range(80, w, 3)})
 mark = page != rail or drawn >= 4
-print(f"the rail's corner {px(4, 4)}, the top right {px(w - 5, 4)} for {sys.argv[2]}'s {page}, "
+print(f"the corners {'right' if corners else 'wrong'}: the rail's {px(4, 4)} for {rail}, the top right {px(w - 5, 4)} for {sys.argv[2]}'s {page}, "
       f"{runs} tiles of the ways' colour, {len(colours)} colours, down the rail {', '.join(tiles) or 'no tile'}" +
       (f", {drawn} colours on the chooser's page" if page == rail else ""))
 sys.exit(0 if corners and mark and runs == 1 and len(colours) > 2 else 1)
@@ -226,13 +227,13 @@ PY
   # than two colours. A keyboard process that shows no surface fails.
   keyboard() {
     grim -t ppm "$OUT/keyboard.ppm" 2>/dev/null && python3 -I - "$OUT/keyboard.ppm" <<'PY'
-import sys
+import json, sys
 data = open(sys.argv[1], "rb").read()
 head, rest = data.split(b"\n", 3)[:3], data.split(b"\n", 3)[3]
 w, h = map(int, head[1].split())
 px = lambda x, y: tuple(rest[(y * w + x) * 3:(y * w + x) * 3 + 3])
 band = [px(x, y) for y in range(h - 60, h - 2, 3) for x in range(0, w, 5)]
-page = (11, 20, 24)
+page = tuple(json.load(open("/fixture/colours.json"))["device"])
 sys.exit(0 if sum(p != page for p in band) > 0.9 * len(band) and len(set(band)) > 2 else 1)
 PY
   }
@@ -280,7 +281,7 @@ PY
   departures() { local n; n=$(grep -c '^CYFR: left: the person chose another$' "$OUT/app.log" 2>/dev/null); echo "${n:-0}"; }
   # The shell's page up, its tiles aside: the rail's corner and the page's
   # top right as painted reads them.
-  up() { painted; grep -q "^the rail's corner (15, 15, 26), the top right (11, 20, 24) " "$OUT/saw"; }
+  up() { painted; grep -q "^the corners right: " "$OUT/saw"; }
   ends() { local n; n=$(grep -c '^ended' "$OUT/launches" 2>/dev/null); echo "${n:-0}"; }
   # A departure on the box (switched): the CYFR elsewhere pressed while This
   # box shows, the window shown closes within HIDE_MS of the press,
@@ -434,6 +435,19 @@ trap 'exit 143' TERM
 mkdir "$WORK/fixture" || exit 1
 cp "$DEB" "$WORK/fixture/app.deb" &&
   cp "$HERE/app.sh" "$HERE/toplevels.py" "$HERE/tap.py" "$HERE/login1.py" "$HERE/login1.conf" "$ROOT/apps/codex/cmd/screen/rc.xml" "$ROOT/apps/codex/cmd/screen/menu.xml" "$WORK/fixture/" || exit 1
+# The colours the paint check looks for, read where the pages take them: the
+# dark half of the app's tokens, the rail's tile and the chooser's ground as
+# the headless output shows them, and the ground of the shell's own pages.
+python3 -I - "$ROOT" >"$WORK/fixture/colours.json" <<'PY' || { echo "screen app: the pages' colours could not be read from their styles" >&2; exit 1; }
+import json, pathlib, re, sys
+root = pathlib.Path(sys.argv[1]) / "apps/codex/internal"
+one = lambda file, pattern: re.search(pattern, (root / file).read_text()).group(1)
+rgb = lambda value: [int(value[i:i + 2], 16) for i in (0, 2, 4)]
+dark = lambda role: rgb(one("desktop/assets/tokens.css", rf"--color-{role}: light-dark\(#[0-9a-f]{{6}}, #([0-9a-f]{{6}})\);"))
+ground = dark(one("desktop/assets/tokens.css", r"body\{[^}]*background:var\(--color-([a-z-]+)\)"))
+way = dark(one("desktop/assets/rail.css", r"(?m)^\.tile\{[^}]*background:var\(--color-([a-z-]+)\)"))
+print(json.dumps({"rail": ground, "chooser": ground, "way": way, "device": rgb(one("shell/pages.go", r"style = `body\{background:#([0-9a-f]{6});"))}))
+PY
 chmod 755 "$WORK" "$WORK/fixture"
 chmod 644 "$WORK"/fixture/*
 

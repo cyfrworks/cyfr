@@ -702,7 +702,13 @@ defmodule PrismWeb.ApiKeysLiveTest do
       # whatever stands above them. That they are in sight is the
       # browser's to show.
       assert [row] = Regex.run(~r/data-test="api-key-submit-row"\s+class="[^"]*"/, page)
-      assert row =~ ~r/\bsticky -bottom-4\b/
+      assert row =~ ~r/class="page-bar /
+
+      css = File.read!(Path.expand("../../../assets/css/app.css", __DIR__))
+      assert css =~ ~r/\.page-bar \{[^}]*position: sticky;[^}]*bottom: -2rem;/
+      # The scroll it sticks in keeps that much under its content.
+      layout = "../../../lib/prism_web/components/layouts/app.html.heex"
+      assert File.read!(Path.expand(layout, __DIR__)) =~ ~r/<main class="[^"]*\bpb-8\b/
     end
   end
 end

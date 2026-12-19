@@ -92,18 +92,21 @@ defmodule PrismWeb.AquaPanelLiveTest do
 
   defp route(athanor), do: Athanors.route_slug(athanor)
 
-  # The button's two counts as plain numbers, Aqua's new posts and the
-  # chats' new lines, 0 for a count the button does not show. A count is
-  # shown only above nothing: a visible 0 fails here, so absence and a
-  # shown zero never read alike.
+  # What each door says is new behind it, Aqua's and then Chats', as plain
+  # numbers, 0 where it says nothing. A door wears its mark exactly while it
+  # says something, and never says "0 new".
   defp counts(panel) do
-    html = render(panel)
+    html = panel |> render() |> LazyHTML.from_fragment()
 
-    for id <- ["aqua-panel-unread", "aqua-panel-chat-unread"] do
-      case Regex.run(~r/id="#{id}"[^>]*>\s*(\d+)/, html) do
-        [_, "0"] -> flunk("the button shows a count of 0 (#{id})")
+    for id <- ["aqua-panel-button", "aqua-strip-chats"] do
+      [says] = html |> LazyHTML.query("#" <> id) |> LazyHTML.attribute("aria-label")
+      marked? = html |> LazyHTML.query("##{id} [data-sparkle]") |> Enum.count() == 1
+      assert marked? == String.contains?(says, ","), says
+
+      case Regex.run(~r/(\d+) new/, says) do
+        [_, "0"] -> flunk("a door says 0 new: #{says}")
         [_, n] -> String.to_integer(n)
-        nil -> if html =~ ~s(id="#{id}"), do: flunk("#{id} is shown with no number"), else: 0
+        nil -> 0
       end
     end
     |> List.to_tuple()
@@ -834,7 +837,7 @@ defmodule PrismWeb.AquaPanelLiveTest do
     do: Prism.Frames.visible_canvas(:sys.get_state(desktop.pid).socket.assigns.frames)
 
   # The state a listed workspace thread's row reads, beside its title.
-  defp row_state(workspace), do: "#aqua-panel-work-#{workspace.id} button > span:nth-child(2)"
+  defp row_state(workspace), do: "#aqua-panel-work-#{workspace.id} button [data-test=row-state]"
 
   # A thread's last activity `minutes` before now, as a post then would
   # have left it.
@@ -920,7 +923,7 @@ defmodule PrismWeb.AquaPanelLiveTest do
     assert has_element?(panel, row_state(going), "Working")
     assert has_element?(panel, row_state(waiting), "Needs you")
     assert has_element?(panel, row_state(unread), "Finished")
-    assert has_element?(panel, ~s(#aqua-panel-work-#{unread.id} [aria-label="1 new"]))
+    assert has_element?(panel, "#aqua-panel-work-#{unread.id} [data-test=row-state]", "1 new")
     assert has_element?(panel, row_state(read), "Finished")
     refute has_element?(panel, "#aqua-panel-work-#{shelved.id}")
 
@@ -932,7 +935,7 @@ defmodule PrismWeb.AquaPanelLiveTest do
     :ok = Aqua.mark_read(me, unread.id, last.seq)
 
     wait_until(fn ->
-      not has_element?(panel, ~s(#aqua-panel-work-#{unread.id} [aria-label="1 new"]))
+      not has_element?(panel, "#aqua-panel-work-#{unread.id} [data-test=row-state]", "1 new")
     end)
 
     assert has_element?(panel, row_state(unread), "Finished")
@@ -1210,6 +1213,12 @@ defmodule PrismWeb.AquaPanelLiveTest do
     assert has_element?(panel, "#aqua-panel-step-#{wrote}", "Wrote a file")
     assert has_element?(panel, "#aqua-panel-step-#{read}", "Read a page on the web")
 
+    # A step done is its words and a check, with no flask.
+    for step <- [wrote, read] do
+      assert has_element?(panel, "#aqua-panel-step-#{step} [data-test=done]")
+      refute has_element?(panel, "#aqua-panel-step-#{step} .brew")
+    end
+
     # The menu is the pane's, which the steps hide, so none is offered.
     refute has_element?(panel, "#aqua-panel-more")
 
@@ -1306,7 +1315,7 @@ defmodule PrismWeb.AquaPanelLiveTest do
     {panel, _html} = open_panel(desktop!(conn))
 
     assert has_element?(panel, ~s(#aqua-panel-work-#{waiting.id}[data-state="needs_you"]))
-    assert has_element?(panel, row_state(waiting) <> ".text-status-warning", "Needs you")
+    assert has_element?(panel, row_state(waiting) <> ".text-magic", "Needs you")
     assert has_element?(panel, ~s(#aqua-panel-work-#{stopped.id}[data-state="stopped"]))
     assert has_element?(panel, row_state(stopped), "Stopped")
     assert has_element?(panel, ~s(#aqua-panel-work-#{broken.id}[data-state="error"]))
@@ -1318,7 +1327,7 @@ defmodule PrismWeb.AquaPanelLiveTest do
       :ok = Aqua.mark_read(me, workspace.id, last.seq)
     end
 
-    wait_until(fn -> not has_element?(panel, ~s(#aqua-panel-works [aria-label="1 new"])) end)
+    wait_until(fn -> not has_element?(panel, "#aqua-panel-works [data-unread]") end)
 
     assert has_element?(panel, row_state(waiting), "Needs you")
     assert has_element?(panel, row_state(stopped), "Stopped")
@@ -1376,6 +1385,113 @@ defmodule PrismWeb.AquaPanelLiveTest do
     refute has_element?(panel, "#aqua-panel-threads")
     on_thread!(child!(panel, "aqua-panel-pane"), today.id)
 
+    Cyfr.Test.Sandbox.end_views()
+  end
+
+  test "every button and link of the strip, the panel's lists, the panel and the door has a name a screen reader hears",
+       %{conn: conn, me: me, team: team} do
+    _waits = workspace!(me, "Going")
+    desktop = desktop!(conn)
+    {panel, _html} = open_panel(desktop)
+
+    unnamed = fn ->
+      for control <-
+            desktop
+            |> render()
+            |> LazyHTML.from_document()
+            |> LazyHTML.query("#aqua-panel-root :is(button, a), #shell-door :is(button, a)"),
+          heard_name(LazyHTML.to_tree(control)) == "",
+          do: LazyHTML.to_html(control)
+    end
+
+    shown = fn id -> has_element?(panel, id) end
+
+    for id <- ["#shell-door-button", "#open-settings", "#aqua-strip-start"],
+        do: assert(shown.(id), id)
+
+    assert unnamed.() == []
+
+    for door <- [&aqua!/1, &chats!/1] do
+      door.(panel)
+      assert unnamed.() == []
+      panel |> element("#aqua-panel-all-threads") |> render_click()
+      assert unnamed.() == []
+    end
+
+    panel |> element("#aqua-panel-thread-#{team.id} button") |> render_click()
+    external!(panel, team)
+    assert unnamed.() == []
+    Cyfr.Test.Sandbox.end_views()
+  end
+
+  # What a control is called, as a screen reader takes it: its label, else
+  # its words, what is hidden from a screen reader left out, else its tip.
+  defp heard_name(tree) when is_list(tree),
+    do: Enum.map_join(tree, " ", &heard_name/1) |> String.trim()
+
+  defp heard_name(text) when is_binary(text), do: String.trim(text)
+  defp heard_name({:comment, _}), do: ""
+
+  defp heard_name({_tag, attributes, children}) do
+    attributes = Map.new(attributes)
+
+    cond do
+      attributes["aria-hidden"] == "true" -> ""
+      label = attributes["aria-label"] -> String.trim(label)
+      (words = heard_name(children)) != "" -> words
+      true -> attributes["title"] || attributes["alt"] || ""
+    end
+  end
+
+  test "a row draws the same marks whether the list is filtered or not, and a finished one its check and no flask",
+       %{conn: conn, me: me} do
+    going = workspace!(me, "Booklet")
+    waiting = workspace!(me, "Bookings")
+    asks!(me, waiting)
+    done = workspace!(me, "Book club")
+    _post = finished!(me, done)
+    {panel, _html} = open_panel(desktop!(conn))
+    aqua!(panel)
+
+    drawn = fn row ->
+      for part <- ~w([data-sparkle] .brew [data-test=done] .text-magic),
+          into: %{},
+          do: {part, has_element?(panel, row <> " " <> part)}
+    end
+
+    rows = [
+      {going,
+       %{
+         "[data-sparkle]" => false,
+         ".brew" => true,
+         "[data-test=done]" => false,
+         ".text-magic" => false
+       }},
+      {waiting,
+       %{
+         "[data-sparkle]" => true,
+         ".brew" => false,
+         "[data-test=done]" => false,
+         ".text-magic" => true
+       }},
+      {done,
+       %{
+         "[data-sparkle]" => true,
+         ".brew" => false,
+         "[data-test=done]" => true,
+         ".text-magic" => false
+       }}
+    ]
+
+    for {thread, marks} <- rows,
+        do: assert(drawn.("#aqua-panel-work-#{thread.id}") == marks, thread.title)
+
+    panel |> form("#aqua-panel-threads-search", %{"title" => "book"}) |> render_change()
+
+    for {thread, marks} <- rows,
+        do: assert(drawn.("#aqua-panel-thread-#{thread.id}") == marks, thread.title)
+
+    assert has_element?(panel, "#aqua-panel-thread-#{done.id} [data-test=row-state]", "Finished")
     Cyfr.Test.Sandbox.end_views()
   end
 
@@ -1673,21 +1789,22 @@ defmodule PrismWeb.AquaPanelLiveTest do
     Cyfr.Test.Sandbox.end_views()
   end
 
-  test "reading a workspace thread leaves today's count as it is",
+  test "reading a workspace thread takes its lines from Aqua's door and leaves today's",
        %{conn: conn, me: me} do
     workspace = workspace!(me, "Elsewhere")
     seen = finished!(me, workspace)
     view = desktop!(conn)
     panel = child!(view, "aqua-panel")
     fire!(me, today!(me), "Morning brief")
-    # Today's one post and the setup's External thread with an unread line.
-    wait_until(fn -> counts(panel) == {1, 1} end)
+    # Today's one post and the workspace thread's, behind Aqua's door, and the
+    # setup's External thread with an unread line.
+    wait_until(fn -> counts(panel) == {2, 1} end)
 
     :ok = Aqua.mark_read(me, workspace.id, seen.seq)
 
-    # The workspace thread's announcement is heard, and today's count stands.
-    render(panel)
-    assert counts(panel) == {1, 1}
+    # The workspace thread's announcement is heard, and today's line stands.
+    wait_until(fn -> render(panel) && counts(panel) == {1, 1} end)
+    assert has_element?(panel, ~s(#aqua-strip-thread-daily button[aria-label="Today, 1 new"]))
 
     Cyfr.Test.Sandbox.end_views()
   end
@@ -2329,9 +2446,15 @@ defmodule PrismWeb.AquaPanelLiveTest do
     today = today!(me)
     # The setup's External thread holds a line the person has not read:
     # the chats' count, and nothing of Aqua's.
-    assert has_element?(panel, "#aqua-strip-chats #aqua-panel-chat-unread", "1")
-    assert has_element?(panel, "#aqua-strip-chats .sr-only", "1 new in your chats")
-    refute has_element?(panel, "#aqua-panel-unread")
+    assert has_element?(panel, ~s(#aqua-strip-chats[aria-label="Chats, 1 new"] [data-sparkle]))
+    assert has_element?(panel, ~s(#aqua-panel-button[aria-label="Aqua"]))
+    refute has_element?(panel, "#aqua-panel-button [data-sparkle]")
+    # With nothing held, a door's tip says what it opens.
+    assert has_element?(
+             panel,
+             "#aqua-panel-button .aqua-strip-tip",
+             "today's thread and your work"
+           )
 
     # A post on an earlier day's thread is not today's.
     {:ok, earlier} = Threads.daily(Sanctum.Context.actor(me), Date.add(today.day, -1))
@@ -2340,27 +2463,28 @@ defmodule PrismWeb.AquaPanelLiveTest do
     post = fire!(me, today, "Evening brief")
 
     wait_until(
-      fn -> has_element?(panel, "#aqua-panel-unread", "2") end,
+      fn -> has_element?(panel, ~s(#aqua-panel-button[aria-label="Aqua, 2 new"])) end,
       5_000,
       "today's two posts counted on the button"
     )
 
-    # The count says whose it is: today's thread's, on Aqua's door.
-    assert has_element?(panel, "#aqua-panel-button #aqua-panel-unread", "2")
-    assert has_element?(panel, "#aqua-panel-button .sr-only", "2 new in today's thread")
+    # The mark stands on the door, and its words say how many, under the pointer
+    # as to a screen reader.
+    assert has_element?(panel, "#aqua-panel-button [data-sparkle]")
+    assert has_element?(panel, "#aqua-panel-button .aqua-strip-tip", "2 new")
 
-    assert has_element?(panel, "#aqua-panel-chat-unread", "1")
+    assert has_element?(panel, ~s(#aqua-strip-chats[aria-label="Chats, 1 new"]))
 
     {panel, _html} = open_panel(view)
     on_thread!(child!(panel, "aqua-panel-pane"), today.id)
 
     wait_until(
-      fn -> render(panel) && not has_element?(panel, "#aqua-panel-unread") end,
+      fn -> render(panel) && has_element?(panel, ~s(#aqua-panel-button[aria-label="Aqua"])) end,
       5_000,
       "today's count cleared once today's thread is shown"
     )
 
-    assert has_element?(panel, "#aqua-panel-chat-unread", "1")
+    assert has_element?(panel, ~s(#aqua-strip-chats[aria-label="Chats, 1 new"]))
 
     assert {:ok, %{read_seq: seq}} = Threads.get(Sanctum.Context.actor(me), today.id)
     assert seq == post.seq
@@ -2369,7 +2493,7 @@ defmodule PrismWeb.AquaPanelLiveTest do
     # chat makes it two.
     {:ok, _} = Sanctum.SharedThreads.post(instance(), other.user_id, team.id, "one more")
     wait_until(fn -> render(panel) && counts(panel) == {0, 2} end, 5_000, "two lines in one chat")
-    assert has_element?(panel, "#aqua-strip-chats .sr-only", "2 new in your chats")
+    assert has_element?(panel, ~s(#aqua-strip-chats[aria-label="Chats, 2 new"]))
     :ok = Sanctum.SharedThreads.mark_read(instance(), user.user_id, team.id)
     wait_until(fn -> render(panel) && counts(panel) == {0, 0} end, 5_000, "the chat read")
 
@@ -3211,8 +3335,8 @@ defmodule PrismWeb.AquaPanelLiveTest do
                today.title
              )
 
-      assert has_element?(panel, ~s(#aqua-panel-daily-row [aria-label="1 new"]))
-      assert has_element?(panel, ~s(#aqua-panel-work-#{going.id} [aria-label="1 new"]))
+      assert has_element?(panel, "#aqua-panel-daily-row", "1 new")
+      assert has_element?(panel, "#aqua-panel-work-#{going.id} [data-test=row-state]", "1 new")
       assert has_element?(panel, "#aqua-panel-work-#{going.id}", "Going")
       refute has_element?(panel, "#aqua-panel-work-#{shelved.id}")
 
@@ -3350,13 +3474,13 @@ defmodule PrismWeb.AquaPanelLiveTest do
       panel |> element("#aqua-panel-all-threads") |> render_click()
       row = "#aqua-panel-thread-#{team.id}"
       assert has_element?(panel, row <> ~s([data-archived="true"]), "Archived")
-      assert has_element?(panel, row <> ~s( [aria-label="#{unread} new"]))
+      assert has_element?(panel, row <> " [data-test=row-state]", "#{unread} new")
 
       {:ok, _} = Sanctum.SharedThreads.post(instance(), other.user_id, team.id, "two")
       assert listed_row(user, team).unread == unread + 1
 
       wait_until(
-        fn -> has_element?(panel, row <> ~s( [aria-label="#{unread + 1} new"])) end,
+        fn -> has_element?(panel, row <> " [data-test=row-state]", "#{unread + 1} new") end,
         5_000,
         "the second line counted in All chats"
       )
@@ -3946,7 +4070,7 @@ defmodule PrismWeb.AquaPanelLiveTest do
 
     defp letters(panel, id) do
       [text] =
-        Regex.run(~r/class="aqua-strip-icon"[^>]*>\s*(.*?)\s*</s, render(icon(panel, id)),
+        Regex.run(~r/class="aqua-strip-icon[^>]*>\s*(.*?)\s*</s, render(icon(panel, id)),
           capture: :all_but_first
         )
 
@@ -3978,28 +4102,29 @@ defmodule PrismWeb.AquaPanelLiveTest do
 
       shapes =
         for id <- strip(panel),
-            do: {id, has_element?(icon(panel, id, ~s(button[data-shape="people"])))}
+            do: {id, has_element?(icon(panel, id, ~s([data-shape="people"])))}
 
       assert for({id, true} <- shapes, do: id) == [pair.id, team.id]
 
-      assert render(icon(panel, team.id, ".aqua-count")) =~ ~r/>\s*1\s*</
+      assert has_element?(icon(panel, team.id, "[data-sparkle]"))
       assert render(icon(panel, team.id)) =~ ~s(aria-label="#{team.title}, 1 new")
-      assert has_element?(icon(panel, waiting.id, ".aqua-strip-waits"))
+      assert has_element?(icon(panel, waiting.id, "[data-sparkle]"))
       assert render(icon(panel, waiting.id)) =~ ~r/aria-label="Penang,[^"]*Needs you"/
-      refute has_element?(icon(panel, report.id, ".aqua-strip-waits"))
-      colour = Regex.run(~r/--hue: \d+/, render(icon(panel, report.id)))
-      assert [_] = colour
+      refute has_element?(icon(panel, report.id, "[data-sparkle]"))
+      tint = "." <> String.replace(PrismWeb.CoreComponents.tint(report.id), " ", ".")
+      assert has_element?(icon(panel, report.id, tint))
 
       # A post in the oldest moves its icon up, counted.
       _post = finished!(me, report)
       wait_until(fn -> strip(panel) == ["daily", report.id, pair.id, team.id, waiting.id] end)
-      assert render(icon(panel, report.id, ".aqua-count")) =~ ~r/>\s*1\s*</
-      assert Regex.run(~r/--hue: \d+/, render(icon(panel, report.id))) == colour
+      assert render(icon(panel, report.id)) =~ ~s(aria-label="Moon report, 1 new")
+      assert has_element?(icon(panel, report.id, "[data-sparkle]"))
+      assert has_element?(icon(panel, report.id, tint))
 
       # So does the person's own line, which is new to no one here.
       {:ok, _} = Sanctum.SharedThreads.post(instance(), user.user_id, pair.id, "there?")
       wait_until(fn -> strip(panel) == ["daily", pair.id, report.id, team.id, waiting.id] end)
-      refute has_element?(icon(panel, pair.id, ".aqua-count"))
+      refute has_element?(icon(panel, pair.id, "[data-sparkle]"))
 
       Cyfr.Test.Sandbox.end_views()
     end
@@ -4013,7 +4138,7 @@ defmodule PrismWeb.AquaPanelLiveTest do
       {b, _html} = open_panel(settled_desktop!(conn))
       panels = [a, b]
       both = fn check -> for p <- panels, do: wait_until(fn -> check.(p) end) end
-      counted? = fn p, id -> has_element?(icon(p, id, ".aqua-count")) end
+      counted? = fn p, id -> has_element?(icon(p, id, "[data-sparkle]")) end
 
       work = workspace!(me, "Mine")
       both.(&(work.id in strip(&1)))
@@ -4105,9 +4230,9 @@ defmodule PrismWeb.AquaPanelLiveTest do
       assert screen(desktop) == "daily"
       wait_until(fn -> marked.() == ["daily"] end)
 
-      refute has_element?(icon(panel, "daily", ".aqua-strip-waits"))
+      refute has_element?(icon(panel, "daily", "[data-sparkle]"))
       daily_asks!(me, "Call Ana?")
-      wait_until(fn -> has_element?(icon(panel, "daily", ".aqua-strip-waits")) end)
+      wait_until(fn -> has_element?(icon(panel, "daily", "[data-sparkle]")) end)
 
       Cyfr.Test.Sandbox.end_views()
     end
@@ -4922,7 +5047,7 @@ defmodule PrismWeb.AquaPanelLiveTest do
       chats!(panel)
       # The list's title names what it holds, and its door says with whom.
       assert has_element?(panel, "#aqua-panel-list-title", "Chats")
-      assert has_element?(panel, ~s(#aqua-strip-chats[title="Chats with people"]))
+      assert has_element?(panel, "#aqua-strip-chats .aqua-strip-tip", "Chats")
       panel |> element("#new-group-toggle") |> render_click()
 
       for person <- [other, wren] do

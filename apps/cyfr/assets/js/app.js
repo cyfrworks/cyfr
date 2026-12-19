@@ -14,6 +14,7 @@ import Thread from "./hooks/thread"
 import AquaChat from "./hooks/aqua_chat"
 import {AquaFloat, AquaPanel, AquaPanelKeys, AquaStrip} from "./aqua_panel"
 import MarkdownContent from "./hooks/markdown_content"
+import Brew from "./hooks/brew"
 import FlashAutoHide from "./hooks/flash_auto_hide"
 import Terminal from "./hooks/terminal"
 import WorkspaceStream from "./hooks/workspace_stream"
@@ -60,6 +61,7 @@ Hooks.SystemLayer = SystemLayer
 Hooks.LocalTimes = LocalTimes
 Hooks.Menu = Menu
 
+Hooks.Brew = Brew
 Hooks.FlashAutoHide = FlashAutoHide
 Hooks.Terminal = Terminal
 Hooks.WorkspaceStream = WorkspaceStream
