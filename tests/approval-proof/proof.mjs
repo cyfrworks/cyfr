@@ -646,9 +646,9 @@ async function createOnVault(page, spec) {
   const confirmation = await page.waitForSelector(panel, { timeout: 30_000 })
     .then((el) => el.innerText()).catch(() => "");
   // What the card says the change it asks about is, open and not under
-  // its Details: the key by its name, who asked, where it may be sent,
-  // the field it is stored as and whether reagents may read it, each by
-  // its label. The place it is in is the card's own line, read by the
+  // its Details: the key by its name, who asked, the provider she named
+  // for it, when she named one, where it may be sent, the field it is
+  // stored as and whether reagents may read it, each by its label. The place it is in is the card's own line, read by the
   // steps that own it.
   const said = await page.locator(`${panel} [data-test="confirmation-facts"]`).first().evaluate((facts) =>
     Object.fromEntries([...facts.querySelectorAll("dt")].map((dt) => [
@@ -664,6 +664,7 @@ async function createOnVault(page, spec) {
     said, refused,
     said_whole: same(said, {
       Concerning: spec.name, "Asked by": "a browser signed in with a passkey",
+      ...(spec.provider ? { Provider: spec.provider } : {}),
       "May be sent to": spec.host, "Stored as": spec.field, "Reagents may read it": "no",
     }),
   };
