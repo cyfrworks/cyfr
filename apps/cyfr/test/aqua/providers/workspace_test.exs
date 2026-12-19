@@ -674,48 +674,20 @@ defmodule Aqua.Providers.WorkspaceTest do
       assert [_one] = Threads.list(actor(ctx), kind: "workspace")
     end
 
-    test "a new thread the person's own message asked for moves their screen to it; a further ask, " <>
-           "a schedule's turn, a page's call, a reagent's call and the person's own session move nothing",
+    test "a new thread asks nothing of the person's screen: the post in their daily thread names it",
          %{ctx: ctx, daily: daily} do
       :ok = Runner.subscribe(ctx.instance, daily.id, ctx.athanor_id)
-      guest = Sanctum.Context.enter_guest(ctx)
-      args = %{"action" => "open", "title" => "Moon report", "ask" => "write it"}
+      args = Map.merge(lineage_of(turn!(ctx, daily.id)), %{"action" => "open"})
+      args = Map.merge(args, %{"title" => "Moon report", "ask" => "write it"})
 
-      from = fn lineage, more ->
-        Workspace.handle("workspace", guest, Map.merge(args, Map.merge(more, lineage)))
-      end
+      assert {:ok, %{workspace: moon}} =
+               Workspace.handle("workspace", Sanctum.Context.enter_guest(ctx), args)
 
-      {daily_id, user_id} = {daily.id, ctx.user_id}
+      assert Enum.any?(
+               Threads.messages(actor(ctx), daily.id),
+               &(Threads.payload(&1)["workspace"] == moon)
+             )
 
-      own = lineage_of(turn!(ctx, daily.id))
-      assert {:ok, %{workspace: moon}} = from.(own, %{})
-
-      assert_received %Cyfr.Bus.ThreadEvent{
-        kind: :intents,
-        thread_id: ^daily_id,
-        data: %{intents: [%{kind: "thread_show", thread: ^moon}], user_id: ^user_id}
-      }
-
-      # A further ask opens no thread.
-      assert {:ok, %{workspace: ^moon}} =
-               from.(own, %{"title" => nil, "workspace" => moon})
-
-      {:ok, %{turn: scheduled}} =
-        TurnStorage.accept_message(actor(ctx), daily.id, %{
-          message: %{author: ctx.user_id, sent_by: "person", content: "the morning brief"},
-          turn: %{agent: "aqua", requested_by: ctx.user_id, origin: :schedule}
-        })
-
-      assert {:ok, _} = from.(lineage_of(scheduled), %{"title" => "Schedule's"})
-      assert {:ok, _} = from.(Map.put(own, "called_by_page", true), %{"title" => "Page's"})
-
-      # A reagent's run names no turn in its lineage, so it opens nothing.
-      assert {:error, {:invalid_argument, _}} =
-               from.(by_reagent(daily.id), %{"title" => "Reagent's"})
-
-      assert {:ok, _} = open(ctx, daily, %{"title" => "Session's"})
-
-      assert length(Threads.list(actor(ctx), kind: "workspace")) == 4
       refute_received %Cyfr.Bus.ThreadEvent{kind: :intents}
     end
   end
