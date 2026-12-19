@@ -26,7 +26,17 @@ defmodule PrismWeb.AnswersRecordsTest do
     Prima.Operation.example_answer(operation, entry, :least)
   end
 
-  defp flash(view), do: :sys.get_state(view.pid).socket.assigns.flash
+  # What the page answered the last press with: said where it was pressed
+  # (the page's answer in place), or, where nothing is left to say it
+  # beside, the notice.
+  defp said(view) do
+    assigns = :sys.get_state(view.pid).socket.assigns
+
+    case assigns.answer do
+      %{kind: :said, lines: lines} -> Enum.join(lines, " ")
+      _none_in_place -> assigns.flash["info"]
+    end
+  end
 
   defp served(fun), do: Cyfr.Test.LeastAnswers.serve(Arca.Providers.Files, fun)
 
@@ -37,10 +47,12 @@ defmodule PrismWeb.AnswersRecordsTest do
 
     served(fn -> render_click(view, "accept", %{"offer_id" => "ofr_least"}) end)
 
-    assert flash(view)["info"] == "Accepted into #{folder}"
-
-    assert [%{offer_id: "ofr_least", files: [%{filename: ^name}]}] =
-             :sys.get_state(view.pid).socket.assigns.accepted
+    # The accepted card is the answer: it names the folder, and no notice
+    # says it a second time.
+    assigns = :sys.get_state(view.pid).socket.assigns
+    assert [%{offer_id: "ofr_least", files: [%{filename: ^name}]}] = assigns.accepted
+    assert assigns.flash == %{}
+    assert view |> element("#accepted-ofr_least") |> render() =~ folder
   end
 
   test "an offer answered its least answer says what it offered", %{view: view} do
@@ -50,7 +62,7 @@ defmodule PrismWeb.AnswersRecordsTest do
     end)
 
     assert %{files: [_one]} = least("offer", "offer")
-    assert flash(view)["info"] == "Offered a copy of 1 file"
+    assert said(view) == "Offered a copy of 1 file"
   end
 
   test "a move answered its least answer says what moved where", %{view: view} do
@@ -61,13 +73,13 @@ defmodule PrismWeb.AnswersRecordsTest do
       render_click(view, "move", %{"name" => "b.txt"})
     end)
 
-    assert flash(view)["info"] == "Moved #{moved} to #{to}"
+    assert said(view) == "Moved #{moved} to #{to}"
   end
 
   test "a delete, a save, a decline and a withdrawal answered their least answers are shown done",
        %{view: view} do
     served(fn -> render_click(view, "delete", %{"path" => "data/a.txt"}) end)
-    assert flash(view)["info"] == "Deleted data/a.txt"
+    assert said(view) == "Deleted data/a.txt"
 
     served(fn ->
       render_click(view, "open", %{"path" => "data/a.txt"})
@@ -75,12 +87,12 @@ defmodule PrismWeb.AnswersRecordsTest do
       render_click(view, "save", %{"content" => "new"})
     end)
 
-    assert flash(view)["info"] =~ "Saved "
+    assert said(view) =~ "Saved "
 
     served(fn -> render_click(view, "decline", %{"offer_id" => "ofr_least"}) end)
-    assert flash(view)["info"] == "Declined"
+    assert said(view) == "Declined"
 
     served(fn -> render_click(view, "withdraw", %{"offer_id" => "ofr_least"}) end)
-    assert flash(view)["info"] == "Withdrawn"
+    assert said(view) == "Withdrawn"
   end
 end

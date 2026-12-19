@@ -1215,7 +1215,7 @@ defmodule PrismWeb.FilesLiveTest do
         Sanctum.Tenancy.Users.public_name(Arca.Test.SuiteBoot.instance(), quinn.user_id)
 
       refute quinn_name == quinn.email
-      assert has_element?(view, "#send-copy-form label > span:first-of-type", quinn_name)
+      assert has_element?(view, "#send-copy-form label", quinn_name)
       refute html =~ "Archived Ola"
 
       view |> form("#send-copy-form", %{"to" => rita.user_id}) |> render_submit()
