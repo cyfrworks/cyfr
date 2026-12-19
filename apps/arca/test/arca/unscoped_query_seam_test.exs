@@ -82,7 +82,7 @@ defmodule Arca.UnscopedQuerySeamTest do
     "read_unopened" =>
       "lends a read-only connection to a file no pool has opened, issuing nothing itself; its callers read SQLite's catalog, the migration ledger and the lease row, no tenant table",
     "select_unopened" =>
-      "one statement on a connection read_unopened lent, never through the pool; its callers read SQLite's catalog, the migration ledger and the lease row, no tenant table",
+      "one statement on a connection outside the pool, read_unopened's or rebuild's; its callers read SQLite's catalog, the migration ledger and the lease row, and fold the log, no tenant table",
     "rollback" => "ends a transaction",
     "start_link" => "starts the repository",
     "stop" => "stops the repository",
