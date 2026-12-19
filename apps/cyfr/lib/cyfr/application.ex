@@ -579,6 +579,9 @@ defmodule Cyfr.Application do
       # askers), before the endpoint whose views register in them.
       CyfrWeb.LiveInstances,
       {Registry, keys: :duplicate, name: PrismWeb.SystemLayer.Askers},
+      # The secrets typed into the console's forms, held for the pages that
+      # open them, before the endpoint whose sockets hold them.
+      CyfrWeb.TypedSecrets,
       CyfrWeb.Endpoint
     ]
   end

@@ -1049,6 +1049,11 @@ defmodule PrismWeb.CoreComponents do
   # Form Inputs
   # ============================================================================
 
+  # How every text control of a form is drawn.
+  defp field_look,
+    do:
+      "w-full rounded-lg border border-border-default bg-surface-base px-3 py-2 text-read text-text-primary placeholder:text-text-muted focus:border-border-focus focus:outline-none focus:ring-1 focus:ring-border-focus"
+
   attr :type, :string, default: "text"
   attr :class, :string, default: ""
 
@@ -1060,7 +1065,7 @@ defmodule PrismWeb.CoreComponents do
     <input
       type={@type}
       class={[
-        "w-full rounded-lg border border-border-default bg-surface-base px-3 py-2 text-read text-text-primary placeholder:text-text-muted focus:border-border-focus focus:outline-none focus:ring-1 focus:ring-border-focus",
+        field_look(),
         @class
       ]}
       aria-describedby={@rest[:id] && @rest[:id] <> "-refusal"}
@@ -1078,12 +1083,49 @@ defmodule PrismWeb.CoreComponents do
     ~H"""
     <textarea
       class={[
-        "w-full rounded-lg border border-border-default bg-surface-base px-3 py-2 text-read text-text-primary placeholder:text-text-muted focus:border-border-focus focus:outline-none focus:ring-1 focus:ring-border-focus",
+        field_look(),
         @class
       ]}
       aria-describedby={@rest[:id] && @rest[:id] <> "-refusal"}
       {@rest}
     ></textarea>
+    """
+  end
+
+  @doc """
+  The control a person types a secret into, the one way a form asks for
+  one: a password, a pasted key or code, lines of `FIELD=value`. It sends
+  its value under a marked name, which the socket takes out of the event
+  (`CyfrWeb.TypedSecrets`), so a form's change holds nothing of it and its
+  submit a token the page opens with `CyfrWeb.TypedSecrets.open/3`, under
+  `field`. A browser keeps what was typed, so the control takes no value
+  to draw.
+
+  `as` is how it is drawn: `password`, hidden as it is typed; `text`, for
+  what a person checks by eye; or `lines`, a text area. `look` replaces
+  the control's classes and `class` adds to them.
+  """
+  attr :id, :string, required: true
+  attr :field, :string, required: true
+  attr :as, :string, default: "password", values: ~w(password text lines)
+  attr :look, :string, default: nil
+  attr :class, :string, default: ""
+
+  attr :rest, :global,
+    default: %{autocomplete: "off", spellcheck: "false"},
+    include: ~w(required placeholder rows)
+
+  def secret_field(assigns) do
+    assigns =
+      assign(assigns,
+        name: CyfrWeb.TypedSecrets.name(assigns.field),
+        classes: [assigns.look || field_look(), assigns.class],
+        rest: Map.put_new(assigns.rest, :"aria-describedby", assigns.id <> "-refusal")
+      )
+
+    ~H"""
+    <textarea :if={@as == "lines"} id={@id} name={@name} class={@classes} {@rest}></textarea>
+    <input :if={@as != "lines"} id={@id} name={@name} type={@as} class={@classes} {@rest} />
     """
   end
 

@@ -61,7 +61,8 @@ defmodule CyfrWeb do
       SafeRedirect,
       SessionCookie,
       SignInResponse,
-      Telemetry
+      Telemetry,
+      TypedSecrets
     ],
     check: [aliases: true]
 

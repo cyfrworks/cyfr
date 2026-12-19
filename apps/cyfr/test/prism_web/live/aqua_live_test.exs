@@ -5442,12 +5442,12 @@ defmodule PrismWeb.AquaLiveTest do
 
       assert has_element?(view, ~s(#set-up-code a[href="#{page}"][rel="noopener noreferrer"]))
       assert has_element?(view, ~s(#set-up-code [data-test="set-up-open"]), "Open claude.ai")
-      assert has_element?(view, ~s(#set-up-code input[name="code"]))
+      assert has_element?(view, ~s(#set-up-code input[name="typed_secret[code]"]))
       assert has_element?(view, "#set-up-sign-in", "Waiting for the code")
 
       # While the code's call runs, the step says so, and the field is the
       # browser's, so what was pasted stays in it.
-      view |> form("#set-up-code", %{"code" => "code-canary-9e2c"}) |> render_submit()
+      view |> typed_form("#set-up-code", %{"code" => "code-canary-9e2c"}) |> render_submit()
       assert has_element?(view, ~s(#set-up-code [data-test="set-up-finish"][disabled]))
 
       assert has_element?(
@@ -5460,7 +5460,7 @@ defmodule PrismWeb.AquaLiveTest do
 
       assert has_element?(
                view,
-               ~s(#set-up-code input#set-up-code-field[name="code"][phx-update="ignore"])
+               ~s(#set-up-code input#set-up-code-field[name="typed_secret[code]"][phx-update="ignore"])
              )
 
       signed_in = fn id -> Map.put(listed(id, listing(), row), "plan", "Max") end
@@ -5554,7 +5554,7 @@ defmodule PrismWeb.AquaLiveTest do
           }
       })
 
-      view |> form("#set-up-code", %{"code" => "a-code"}) |> render_submit()
+      view |> typed_form("#set-up-code", %{"code" => "a-code"}) |> render_submit()
 
       # The login's own listing answers; every later one is held.
       first_listing = fn command ->
@@ -5727,7 +5727,7 @@ defmodule PrismWeb.AquaLiveTest do
           })
 
           waiting = render(view)
-          view |> form("#set-up-code", %{"code" => pasted}) |> render_submit()
+          view |> typed_form("#set-up-code", %{"code" => pasted}) |> render_submit()
 
           # The program refuses the pasted code: the sign-in ends, said,
           # and the window offers it again.

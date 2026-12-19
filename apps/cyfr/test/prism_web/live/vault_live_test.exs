@@ -60,11 +60,13 @@ defmodule PrismWeb.VaultLiveTest do
     |> element("#vault-create-form")
     |> render()
     |> LazyHTML.from_fragment()
-    |> LazyHTML.query(~s([name="name"], [name="fields"], [name="destination_hosts"]))
+    |> LazyHTML.query(
+      ~s([name="name"], [name="typed_secret[fields]"], [name="destination_hosts"])
+    )
     |> Map.new(fn field ->
       [name] = LazyHTML.attribute(field, "name")
       [placeholder] = LazyHTML.attribute(field, "placeholder")
-      {name, placeholder}
+      {String.replace(name, "typed_secret[fields]", "fields"), placeholder}
     end)
   end
 
@@ -195,14 +197,14 @@ defmodule PrismWeb.VaultLiveTest do
     unless has_element?(view, "#vault-create-form"),
       do: render_click(view, "show_add", %{"mode" => "fields"})
 
-    view |> form("#vault-create-form", typed) |> render_submit()
+    view |> typed_form("#vault-create-form", typed) |> render_submit()
 
     assert {:ok, [%{ref: ref, operation: "vault.create"}]} =
              Arca.PendingConfirmations.list_open(Sanctum.Context.actor(ctx), ctx.user_id)
 
     Sanctum.TestContext.prove!(ctx, ref)
     assert_push_event(view, "system_layer:resubmit", %{form: "vault-create-form"}, 2_000)
-    view |> form("#vault-create-form", typed) |> render_submit()
+    view |> typed_form("#vault-create-form", typed) |> render_submit()
 
     {:ok, entries} = Sanctum.Vault.list(ctx)
     Enum.find(entries, &(&1.name == typed["name"]))
@@ -345,11 +347,11 @@ defmodule PrismWeb.VaultLiveTest do
              "name" => "My hinted key"
            }
 
-    assert texts(view, ~s(#vault-create-form textarea[name="fields"])) == [""]
+    assert texts(view, ~s(#vault-create-form textarea[name="typed_secret[fields]"])) == [""]
     refute has_element?(view, ~s(#vault-create-form input[name="disclose"][checked]))
 
     # The Fields box is drawn as the form's other boxes are, with a border.
-    assert has_element?(view, ~s(#vault-create-form textarea[name="fields"].border))
+    assert has_element?(view, ~s(#vault-create-form textarea[name="typed_secret[fields]"].border))
 
     # Aqua's Add key opens the form with a need: it offers the way to
     # Aqua's page, said as where it goes, since no history is kept.
@@ -484,7 +486,7 @@ defmodule PrismWeb.VaultLiveTest do
       assert has_element?(view, ~s(#vault-create-form input[name="name"][required]))
       assert has_element?(view, ~s(#vault-create-form select[name="kind"]))
       assert kind_options(view) == [{"api_key", "API key"}, {"bundle", "Bundle of fields"}]
-      assert has_element?(view, ~s(#vault-create-form textarea[name="fields"]))
+      assert has_element?(view, ~s(#vault-create-form textarea[name="typed_secret[fields]"]))
       refute has_element?(view, ~s(#vault-create-form [name="need"]))
 
       key =
@@ -617,7 +619,7 @@ defmodule PrismWeb.VaultLiveTest do
         "destination_hosts" => "api.openai.com"
       }
 
-      view |> form("#vault-create-form", typed) |> render_submit()
+      view |> typed_form("#vault-create-form", typed) |> render_submit()
 
       assert [%{ref: ref, operation: "vault.create"}] = open_records(ctx)
       prompt_id = "confirmation-" <> ref
@@ -634,7 +636,7 @@ defmodule PrismWeb.VaultLiveTest do
 
       Sanctum.TestContext.prove!(ctx, ref)
       assert_push_event(view, "system_layer:resubmit", %{form: "vault-create-form"}, 2_000)
-      view |> form("#vault-create-form", typed) |> render_submit()
+      view |> typed_form("#vault-create-form", typed) |> render_submit()
 
       assert {:ok, [entry]} = Sanctum.Vault.list(ctx)
       assert {entry.name, entry.kind, entry.provider_hint} == {typed["name"], "api_key", ""}
@@ -668,10 +670,15 @@ defmodule PrismWeb.VaultLiveTest do
       # Three fields stand in plain sight; the rest is under Advanced.
       plain = ~s(#vault-create-form > div > label, #vault-create-form > div > div > label)
       assert texts(view, plain) |> Enum.take(3) == ["Name", "Key", "Where it may be sent"]
-      assert has_element?(view, ~s(#vault-create-form input[name="value"][type="password"]))
+
+      assert has_element?(
+               view,
+               ~s(#vault-create-form input[name="typed_secret[value]"][type="password"])
+             )
+
       assert has_element?(view, ~s|#vault-create-advanced:not([open]) select[name="kind"]|)
 
-      for field <- ~w(provider_hint field fields destination_scheme destination_port
+      for field <- ~w(provider_hint field typed_secret[fields] destination_scheme destination_port
                       destination_methods destination_paths disclose) do
         assert has_element?(view, ~s(#vault-create-advanced [name="#{field}"])), field
       end
@@ -813,7 +820,7 @@ defmodule PrismWeb.VaultLiveTest do
       render_click(view, "show_add", %{"mode" => "fields"})
 
       view
-      |> form("#vault-create-form", %{
+      |> typed_form("#vault-create-form", %{
         "name" => named("blank"),
         "value" => "   ",
         "destination_hosts" => "api.example.com"
@@ -861,7 +868,7 @@ defmodule PrismWeb.VaultLiveTest do
       # each refusal draws it under another, open: one closed since the
       # last refusal is not left closed over the next.
       for refusals <- 1..3 do
-        view |> form("#vault-create-form", sent) |> render_submit()
+        view |> typed_form("#vault-create-form", sent) |> render_submit()
         fold = "#vault-create-advanced-open-#{refusals}"
 
         assert texts(view, fold <> "[open] #vault-create-fields-refusal") == [
@@ -883,7 +890,7 @@ defmodule PrismWeb.VaultLiveTest do
 
       # A line of "Several fields" with no name in front.
       view
-      |> form("#vault-create-form", Map.put(typed, "fields", "sk-no-name"))
+      |> typed_form("#vault-create-form", Map.put(typed, "fields", "sk-no-name"))
       |> render_submit()
 
       assert texts(view, "#vault-create-advanced-open-1[open] #vault-create-fields-refusal") ==
@@ -904,7 +911,7 @@ defmodule PrismWeb.VaultLiveTest do
       # the fold stays open on the person mending it.
       change = fn field ->
         view
-        |> form("#vault-create-form", typed)
+        |> typed_form("#vault-create-form", typed)
         |> render_change(%{"_target" => [field]})
       end
 
@@ -917,7 +924,7 @@ defmodule PrismWeb.VaultLiveTest do
       # A port the vault refuses, said under Port, in the fold drawn anew
       # for it: open again, had the person closed it meanwhile.
       view
-      |> form(
+      |> typed_form(
         "#vault-create-form",
         Map.merge(typed, %{"value" => "v", "destination_port" => "eighty"})
       )
@@ -939,11 +946,11 @@ defmodule PrismWeb.VaultLiveTest do
 
       # Sent again, a refused form's refusal is gone before the answer.
       view
-      |> form("#vault-create-form", Map.put(typed, "fields", "sk-no-name"))
+      |> typed_form("#vault-create-form", Map.put(typed, "fields", "sk-no-name"))
       |> render_submit()
 
       assert refusals.() != []
-      view |> form("#vault-create-form", Map.put(typed, "value", "v")) |> render_submit()
+      view |> typed_form("#vault-create-form", Map.put(typed, "value", "v")) |> render_submit()
       assert refusals.() == []
       assert [_asked] = open_records(ctx)
     end
@@ -991,11 +998,11 @@ defmodule PrismWeb.VaultLiveTest do
       render_click(view, "show_add", %{"mode" => "fields"})
       typed = %{"name" => named("none"), "destination_hosts" => "api.example.com"}
 
-      view |> form("#vault-create-form", typed) |> render_submit()
+      view |> typed_form("#vault-create-form", typed) |> render_submit()
       assert texts(view, "#vault-create-value-refusal[role=alert]") == ["Paste the key"]
 
       view
-      |> form("#vault-create-form", Map.merge(typed, %{"value" => "v", "fields" => "A=b"}))
+      |> typed_form("#vault-create-form", Map.merge(typed, %{"value" => "v", "fields" => "A=b"}))
       |> render_submit()
 
       # The fields are under Advanced, which the refusal opens.
@@ -1170,13 +1177,13 @@ defmodule PrismWeb.VaultLiveTest do
       # A key of one field is replaced by its new value alone: the vault is
       # sent that field, as the lines sent it.
       rotate = "#vault-rotate-form-" <> entry.id
-      assert has_element?(view, rotate <> " input[name=value][type=password]")
+      assert has_element?(view, rotate <> " input[name='typed_secret[value]'][type=password]")
       refute has_element?(view, rotate <> " textarea")
-      view |> form(rotate, %{"value" => " sk-new "}) |> render_submit()
+      view |> typed_form(rotate, %{"value" => " sk-new "}) |> render_submit()
       [%{ref: ref, operation: "vault.rotate"}] = open_records(ctx)
       Sanctum.TestContext.prove!(ctx, ref)
       assert_push_event(view, "system_layer:resubmit", %{form: "vault-rotate-form-" <> _}, 2_000)
-      view |> form(rotate, %{"value" => " sk-new "}) |> render_submit()
+      view |> typed_form(rotate, %{"value" => " sk-new "}) |> render_submit()
       assert has_element?(view, made)
       assert material!(ctx, entry.id) == %{"API_KEY" => "sk-new"}
       refute has_element?(view, rotate)
@@ -1271,11 +1278,17 @@ defmodule PrismWeb.VaultLiveTest do
       render_click(view, "show_rotate", %{"id" => entry.id})
       refute has_element?(view, answer)
 
-      render_submit(view, "rotate", %{
-        "entry_id" => entry.id,
-        "value" => "  ",
-        "payload_rev" => "1"
-      })
+      render_submit(
+        view,
+        "rotate",
+        Map.merge(
+          %{
+            "entry_id" => entry.id,
+            "payload_rev" => "1"
+          },
+          sent_secrets(view, %{"value" => "  "})
+        )
+      )
 
       assert texts(view, under.("vault-rotate-form-#{entry.id}-value")) == ["Paste the new key"]
       refute has_element?(view, answer)
@@ -1642,7 +1655,7 @@ defmodule PrismWeb.VaultLiveTest do
     render_click(view, "show_add", %{"mode" => "fields"})
 
     view
-    |> form("#vault-create-form", %{
+    |> typed_form("#vault-create-form", %{
       "name" => "nowhere-#{System.unique_integer([:positive])}",
       "kind" => "api_key",
       "fields" => "TOKEN=t0k3n",
@@ -1676,7 +1689,7 @@ defmodule PrismWeb.VaultLiveTest do
       "client_secret" => @client_secret
     }
 
-    view |> form("form[phx-submit=set_client]", typed) |> render_submit()
+    view |> typed_form("form[phx-submit=set_client]", typed) |> render_submit()
 
     ctx =
       Sanctum.Context.build(
@@ -1730,7 +1743,7 @@ defmodule PrismWeb.VaultLiveTest do
     # the page lists the provider alone.
     Sanctum.TestContext.prove!(ctx, ref)
     assert_push_event(view, "system_layer:resubmit", %{form: "vault-client-form"}, 2_000)
-    view |> form("form[phx-submit=set_client]", typed) |> render_submit()
+    view |> typed_form("form[phx-submit=set_client]", typed) |> render_submit()
 
     # Completed: every form marked with its prompt is emptied.
     assert_push_event(
@@ -1894,11 +1907,11 @@ defmodule PrismWeb.VaultLiveTest do
       # Stored under its confirmation, the grant that waited on it is
       # offered again.
       typed = %{"provider" => "google", "client_id" => "cid", "client_secret" => @client_secret}
-      view |> form("form[phx-submit=set_client]", typed) |> render_submit()
+      view |> typed_form("form[phx-submit=set_client]", typed) |> render_submit()
       [%{ref: ref, operation: "oauth.set_client"}] = open_records(ctx)
       Sanctum.TestContext.prove!(ctx, ref)
       assert_push_event(view, "system_layer:resubmit", %{form: "vault-client-form"}, 2_000)
-      view |> form("form[phx-submit=set_client]", typed) |> render_submit()
+      view |> typed_form("form[phx-submit=set_client]", typed) |> render_submit()
 
       assert has_element?(view, "form[phx-submit=authorize_new]")
       refute has_element?(view, ~s([data-test="oauth-client-needed"]))
@@ -1942,11 +1955,11 @@ defmodule PrismWeb.VaultLiveTest do
 
       # Stored under its confirmation, the person is told to re-authorize.
       typed = %{"provider" => "google", "client_id" => "cid", "client_secret" => @client_secret}
-      view |> form("form[phx-submit=set_client]", typed) |> render_submit()
+      view |> typed_form("form[phx-submit=set_client]", typed) |> render_submit()
       [%{ref: ref, operation: "oauth.set_client"}] = open_records(ctx)
       Sanctum.TestContext.prove!(ctx, ref)
       assert_push_event(view, "system_layer:resubmit", %{form: "vault-client-form"}, 2_000)
-      view |> form("form[phx-submit=set_client]", typed) |> render_submit()
+      view |> typed_form("form[phx-submit=set_client]", typed) |> render_submit()
 
       refute has_element?(view, ~s([data-test="oauth-client-needed"]))
       refute has_element?(view, "form[phx-submit=authorize_new]")
@@ -1963,7 +1976,7 @@ defmodule PrismWeb.VaultLiveTest do
     render_click(view, "show_add", %{"mode" => "client"})
 
     view
-    |> form("form[phx-submit=set_client]", %{
+    |> typed_form("form[phx-submit=set_client]", %{
       "provider" => "github",
       "client_id" => "an-id",
       "client_secret" => @client_secret
@@ -2016,7 +2029,7 @@ defmodule PrismWeb.VaultLiveTest do
     render_click(view, "show_add", %{"mode" => "client"})
 
     view
-    |> form("form[phx-submit=set_client]", %{
+    |> typed_form("form[phx-submit=set_client]", %{
       "provider" => "github",
       "client_id" => "an-id",
       "client_secret" => @client_secret
@@ -2095,7 +2108,7 @@ defmodule PrismWeb.VaultLiveTest do
 
       html =
         view
-        |> form("form[phx-submit=set_client]", %{
+        |> typed_form("form[phx-submit=set_client]", %{
           "provider" => "google",
           "client_id" => "kept-id",
           "client_secret" => ""
@@ -2122,14 +2135,14 @@ defmodule PrismWeb.VaultLiveTest do
           ] do
         render_click(view, "show_add", %{"mode" => "client"})
         typed = Map.merge(%{"provider" => "google", "client_id" => "kept-id"}, typed)
-        view |> form("form[phx-submit=set_client]", typed) |> render_submit()
+        view |> typed_form("form[phx-submit=set_client]", typed) |> render_submit()
 
         [%{ref: ref, operation: "oauth.set_client"}] = open_asks(ctx)
         assert waiting_card(view, ref) =~ "Its secret " <> said
 
         Sanctum.TestContext.prove!(ctx, ref)
         assert_push_event(view, "system_layer:resubmit", %{form: "vault-client-form"}, 2_000)
-        view |> form("form[phx-submit=set_client]", typed) |> render_submit()
+        view |> typed_form("form[phx-submit=set_client]", typed) |> render_submit()
         wait_until(fn -> client_secret(ctx) == stored end, 2_000, "the client stored")
       end
 
@@ -2143,11 +2156,17 @@ defmodule PrismWeb.VaultLiveTest do
       {view, _} = vault!(terry)
       render_click(view, "show_add", %{"mode" => "client"})
 
-      render_submit(view, "set_client", %{
-        "provider" => "google",
-        "client_id" => "public-id",
-        "client_secret" => "demo-private-marker"
-      })
+      render_submit(
+        view,
+        "set_client",
+        Map.merge(
+          %{
+            "provider" => "google",
+            "client_id" => "public-id"
+          },
+          sent_secrets(view, %{"client_secret" => "demo-private-marker"})
+        )
+      )
 
       [%{ref: ref}] = open_asks(ctx)
       card = waiting_card(view, ref)
@@ -2186,12 +2205,18 @@ defmodule PrismWeb.VaultLiveTest do
       {view, _} = vault!(owner)
       render_click(view, "show_add", %{"mode" => "client"})
 
-      render_submit(view, "set_client", %{
-        "provider" => "google",
-        "client_id" => "client",
-        "public_client" => "true",
-        "client_secret" => ""
-      })
+      render_submit(
+        view,
+        "set_client",
+        Map.merge(
+          %{
+            "provider" => "google",
+            "client_id" => "client",
+            "public_client" => "true"
+          },
+          sent_secrets(view, %{"client_secret" => ""})
+        )
+      )
 
       [%{ref: ref}] = open_asks(ctx)
       assert waiting_card(view, ref) =~ "the stored one is removed"
@@ -2205,15 +2230,26 @@ defmodule PrismWeb.VaultLiveTest do
       %{ctx: ctx} = owner = named!("Terry")
       {view, _} = vault!(owner)
       render_click(view, "show_add", %{"mode" => "client"})
-      assert has_element?(view, "#vault-client-form input[name=client_secret][required]")
+
+      assert has_element?(
+               view,
+               "#vault-client-form input[name='typed_secret[client_secret]'][required]"
+             )
+
       assert has_element?(view, "#vault-client-form [data-test=client-public][phx-click]")
 
       html =
-        render_submit(view, "set_client", %{
-          "provider" => "google",
-          "client_id" => "demo-id",
-          "client_secret" => ""
-        })
+        render_submit(
+          view,
+          "set_client",
+          Map.merge(
+            %{
+              "provider" => "google",
+              "client_id" => "demo-id"
+            },
+            sent_secrets(view, %{"client_secret" => ""})
+          )
+        )
 
       Cyfr.Test.Sandbox.end_views()
       assert open_asks(ctx) == []
@@ -2296,7 +2332,7 @@ defmodule PrismWeb.VaultLiveTest do
       {view, _} = vault!(terry)
       render_click(view, "show_add", %{"mode" => "client"})
       typed = %{"provider" => "google", "client_id" => "new-id", "client_secret" => "new-secret"}
-      view |> form("form[phx-submit=set_client]", typed) |> render_submit()
+      view |> typed_form("form[phx-submit=set_client]", typed) |> render_submit()
 
       [%{ref: ref, operation: "oauth.set_client"}] = open_asks(ctx)
 
@@ -2305,7 +2341,7 @@ defmodule PrismWeb.VaultLiveTest do
 
       Sanctum.TestContext.prove!(ctx, ref)
       assert_push_event(view, "system_layer:resubmit", %{form: "vault-client-form"}, 2_000)
-      view |> form("form[phx-submit=set_client]", typed) |> render_submit()
+      view |> typed_form("form[phx-submit=set_client]", typed) |> render_submit()
       wait_until(fn -> client_secret(ctx) == "new-secret" end, 2_000, "the client stored")
 
       :ok = Sanctum.TestContext.unreadable_provider_credentials!(ctx, "google")
@@ -3584,7 +3620,7 @@ defmodule PrismWeb.VaultLiveTest do
       # element it is mounted on.
       [mounted] =
         view
-        |> element(rotate <> " input[name=value][type=password]")
+        |> element(rotate <> " input[name='typed_secret[value]'][type=password]")
         |> render()
         |> LazyHTML.from_fragment()
         |> LazyHTML.attribute("phx-mounted")
@@ -3596,17 +3632,23 @@ defmodule PrismWeb.VaultLiveTest do
 
       # A field renamed by a hand-made submit is the vault's to refuse.
       html =
-        render_submit(view, "rotate", %{
-          "entry_id" => market.id,
-          "fields" => "API key=mk-renamed",
-          "payload_rev" =>
-            view
-            |> element(rotate <> " input[name=payload_rev]")
-            |> render()
-            |> LazyHTML.from_fragment()
-            |> LazyHTML.attribute("value")
-            |> hd()
-        })
+        render_submit(
+          view,
+          "rotate",
+          Map.merge(
+            %{
+              "entry_id" => market.id,
+              "payload_rev" =>
+                view
+                |> element(rotate <> " input[name=payload_rev]")
+                |> render()
+                |> LazyHTML.from_fragment()
+                |> LazyHTML.attribute("value")
+                |> hd()
+            },
+            sent_secrets(view, %{"fields" => "API key=mk-renamed"})
+          )
+        )
 
       assert html =~
                "Rotate failed: field_names_changed: a rotation replaces values only; each " <>
@@ -4066,7 +4108,7 @@ defmodule PrismWeb.VaultLiveTest do
       render_click(view, "show_rotate", %{"id" => market.id})
       rotate = "vault-rotate-form-" <> market.id
       typed = %{"value" => "mk-sentinel-rotated"}
-      view |> form("#" <> rotate, typed) |> render_submit()
+      view |> typed_form("#" <> rotate, typed) |> render_submit()
 
       assert {:ok, [%{ref: ref, operation: "vault.rotate"}]} =
                Arca.PendingConfirmations.list_open(
@@ -4078,7 +4120,7 @@ defmodule PrismWeb.VaultLiveTest do
       assert {:ok, _listing} = Arca.Cache.get(kept)
       Sanctum.TestContext.prove!(terry.ctx, ref)
       assert_push_event(view, "system_layer:resubmit", %{form: ^rotate}, 2_000)
-      view |> form("#" <> rotate, typed) |> render_submit()
+      view |> typed_form("#" <> rotate, typed) |> render_submit()
 
       assert has_element?(view, ~s(#vault-entries li.made[data-id="#{market.id}"]))
       refute render(view) =~ "Material rotated"
@@ -4555,14 +4597,14 @@ defmodule PrismWeb.VaultLiveTest do
         "destination_hosts" => "api.example.com"
       }
 
-      view |> form("#vault-create-form", typed) |> render_submit()
+      view |> typed_form("#vault-create-form", typed) |> render_submit()
       assert [%{ref: ref, operation: "vault.create"}] = open_records(ctx)
       Sanctum.TestContext.prove!(ctx, ref)
       assert_push_event(view, "system_layer:resubmit", %{form: "vault-create-form"}, 2_000)
 
       # The browser sends the form again, its values no longer reading.
       unreadable = %{typed | "fields" => "no equals sign"}
-      html = view |> form("#vault-create-form", unreadable) |> render_submit()
+      html = view |> typed_form("#vault-create-form", unreadable) |> render_submit()
 
       assert html =~ no_name(1, "API key=…")
       assert record_state(ctx, ref) == "cancelled"
@@ -4585,7 +4627,7 @@ defmodule PrismWeb.VaultLiveTest do
       refute Enum.any?(entries, &(&1.name == typed["name"]))
 
       # The same change submitted again is asked for afresh.
-      view |> form("#vault-create-form", typed) |> render_submit()
+      view |> typed_form("#vault-create-form", typed) |> render_submit()
       assert [%{ref: again, operation: "vault.create"}] = open_records(ctx)
       refute again == ref
     end
@@ -4606,7 +4648,7 @@ defmodule PrismWeb.VaultLiveTest do
         "destination_hosts" => "api.openai.com"
       }
 
-      view |> form("#vault-create-form", typed) |> render_submit()
+      view |> typed_form("#vault-create-form", typed) |> render_submit()
       assert [%{ref: ref, operation: "vault.create"}] = open_records(ctx)
       Sanctum.TestContext.prove!(ctx, ref)
       assert_push_event(view, "system_layer:resubmit", %{form: "vault-create-form"}, 2_000)
@@ -4648,7 +4690,7 @@ defmodule PrismWeb.VaultLiveTest do
         "destination_hosts" => "api.example.com"
       }
 
-      view |> form("#vault-create-form", typed) |> render_submit()
+      view |> typed_form("#vault-create-form", typed) |> render_submit()
       assert [%{ref: ref, operation: "vault.create"}] = open_records(ctx)
       Sanctum.TestContext.prove!(ctx, ref)
       assert_push_event(view, "system_layer:resubmit", %{form: "vault-create-form"}, 2_000)
@@ -4656,7 +4698,7 @@ defmodule PrismWeb.VaultLiveTest do
       hide_confirmations!()
 
       view
-      |> form("#vault-create-form", %{typed | "fields" => "no equals sign"})
+      |> typed_form("#vault-create-form", %{typed | "fields" => "no equals sign"})
       |> render_submit()
 
       html = render(view)
@@ -4697,13 +4739,13 @@ defmodule PrismWeb.VaultLiveTest do
       render_click(view, "show_rotate", %{"id" => entry.id})
       rotate = "#vault-rotate-form-" <> entry.id
 
-      view |> form(rotate, %{"value" => "second"}) |> render_submit()
+      view |> typed_form(rotate, %{"value" => "second"}) |> render_submit()
       assert [%{ref: ref, operation: "vault.rotate"}] = open_records(ctx)
       Sanctum.TestContext.prove!(ctx, ref)
       assert_push_event(view, "system_layer:resubmit", %{form: "vault-rotate-form-" <> _}, 2_000)
 
       hide_confirmations!()
-      view |> form(rotate, %{"value" => "  "}) |> render_submit()
+      view |> typed_form(rotate, %{"value" => "  "}) |> render_submit()
       html = render(view)
       holds = page_state(view) =~ "cnf_"
       restore_confirmations!()
@@ -4724,7 +4766,7 @@ defmodule PrismWeb.VaultLiveTest do
 
       html =
         view
-        |> form("#vault-create-form", %{
+        |> typed_form("#vault-create-form", %{
           "name" => "pasted-#{System.unique_integer([:positive])}",
           "kind" => "api_key",
           "fields" => "TOKEN=ok\n#{pasted}",
@@ -4756,19 +4798,19 @@ defmodule PrismWeb.VaultLiveTest do
       render_click(view, "show_rotate", %{"id" => entry.id})
       rotate = "#vault-rotate-form-" <> entry.id
 
-      view |> form(rotate, %{"value" => "second"}) |> render_submit()
+      view |> typed_form(rotate, %{"value" => "second"}) |> render_submit()
       assert [%{ref: ref, operation: "vault.rotate"}] = open_records(ctx)
       Sanctum.TestContext.prove!(ctx, ref)
       assert_push_event(view, "system_layer:resubmit", %{form: "vault-rotate-form-" <> _}, 2_000)
 
-      html = view |> form(rotate, %{"value" => "  "}) |> render_submit()
+      html = view |> typed_form(rotate, %{"value" => "  "}) |> render_submit()
       assert html =~ "Paste the new key"
       assert record_state(ctx, ref) == "cancelled"
 
       refute page_state(view) =~ "cnf_",
              "the page still holds the secret of a change it will not make"
 
-      view |> form(rotate, %{"value" => "second"}) |> render_submit()
+      view |> typed_form(rotate, %{"value" => "second"}) |> render_submit()
       assert [%{ref: again, operation: "vault.rotate"}] = open_records(ctx)
       refute again == ref
     end
