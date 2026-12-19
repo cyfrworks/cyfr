@@ -580,6 +580,15 @@ defmodule Prima.Refusal do
   defp row({:not_found, {:entry, ref}}) when is_binary(ref),
     do: {:not_found, "Entry not found: #{ref}"}
 
+  # A call whose decision stands and whose row is gone, by its retention
+  # (`Arca.Retention.CallLogs`, 30 days by default) or by an update
+  # (`Arca.CallLog.retire/1`): nothing kept tells which, so it says both.
+  defp row(:call_not_kept),
+    do:
+      {:not_found,
+       "CYFR no longer keeps this call's detail. A call's detail is kept for 30 days unless " <>
+         "you set another time, and an update can remove it sooner."}
+
   # The registry row names bytes the store no longer holds.
   defp row({:not_found, {:blob, digest}}) when is_binary(digest),
     do: {:not_found, "The reagent's bytes were not found (#{digest})"}

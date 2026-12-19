@@ -181,7 +181,8 @@ defmodule Opus.Close do
   `internal`, any other reason its own class (`Sanctum.Refusals.classify/1`).
   A sentence is recorded as it is. Any other term is recorded as the
   sentence `Sanctum.Refusals.render/1` gives it — an internal one as the
-  fixed sentence, logged by its shape. Answers `{:error, masked_message}`.
+  fixed sentence, logged by its shape. Answers `{:error, masked_message}`,
+  or the refusal `fail/4` answers for its class.
 
   `{:asked, line}` is a run that stopped at a line no answer covers, its question
   left waiting on its recipient's screens (`Opus.Attempt`): it is recorded
@@ -208,7 +209,7 @@ defmodule Opus.Close do
 
   def fail(%__MODULE__{} = close, secrets, reason) do
     %Prima.Refusal{class: class, message: message} = Sanctum.Refusals.classify(reason)
-    close_failed(close, secrets, "Execution failed: #{message}", class)
+    fail(close, secrets, "Execution failed: #{message}", class)
   end
 
   @doc """
@@ -216,24 +217,26 @@ defmodule Opus.Close do
   `class`: a run whose stop is told by another (a child's stop ending its
   root, `Opus.Attempt.release/3`) is kept under the class it stopped with,
   never one guessed from its sentence. One that stopped at a question
-  (`confirmation_required`) is answered in that class too, a
-  `Prima.Refusal`, where a bare sentence would read as `internal`.
+  (`confirmation_required`), and one whose call was not accepted, its
+  function or an argument (`invalid_argument`), is answered in that class
+  too, a `Prima.Refusal`, where a bare sentence would read as `internal`.
   """
   @spec fail(t(), [String.t()], String.t(), Prima.Refusal.class()) :: {:error, term()}
   def fail(%__MODULE__{} = close, secrets, sentence, class)
-      when is_binary(sentence) and is_atom(class) do
-    case close_failed(close, secrets, sentence, class) do
-      {:error, message} when is_binary(message) and class == :confirmation_required ->
-        {:error, at_question(message)}
-
-      answer ->
-        answer
-    end
-  end
+      when is_binary(sentence) and is_atom(class),
+      do: close_failed(close, secrets, sentence, class)
 
   # What a run that ended at a question answers its caller, in its class.
   defp at_question(message),
     do: %Prima.Refusal{class: :confirmation_required, reason: :asked, message: message}
+
+  # What a run closed failed in `class` answers its caller.
+  defp in_class(message, :confirmation_required), do: at_question(message)
+
+  defp in_class(message, :invalid_argument),
+    do: %Prima.Refusal{class: :invalid_argument, reason: :call_refused, message: message}
+
+  defp in_class(message, _class), do: message
 
   @doc """
   Close a run whose attempt ended before it closed the run itself: its
@@ -594,12 +597,15 @@ defmodule Opus.Close do
     message = SecretMasker.mask(message, secrets)
     failed_record = Record.fail(close.record, message, class)
 
-    ended_failed(
-      failed_record,
-      Record.write_failed(failed_record, close.admission),
-      message,
-      admitted
-    )
+    {:error, message} =
+      ended_failed(
+        failed_record,
+        Record.write_failed(failed_record, close.admission),
+        message,
+        admitted
+      )
+
+    {:error, in_class(message, class)}
   end
 
   # What follows a failure's terminal write, whatever it answered: the

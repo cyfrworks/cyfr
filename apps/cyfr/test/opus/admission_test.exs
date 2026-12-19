@@ -711,7 +711,12 @@ defmodule Opus.AdmissionTest do
                execution_id: Prima.UUID7.execution_id()
              ) ==
                {:error,
-                "Execution failed: Input size (#{size} bytes) exceeds maximum (#{max} bytes)"}
+                %Prima.Refusal{
+                  class: :invalid_argument,
+                  reason: :call_refused,
+                  message:
+                    "Execution failed: Input size (#{size} bytes) exceeds maximum (#{max} bytes)"
+                }}
 
       assert [%{entry_ref: ^reference, decision: "denied", decision_reason: reason}] =
                policy_logs(ctx, "request_size")

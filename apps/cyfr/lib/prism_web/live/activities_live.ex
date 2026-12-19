@@ -34,7 +34,8 @@ defmodule PrismWeb.ActivitiesLive do
   reads the next ones after the last row shown, under the same filters
   and time range, so a row reached stays where it was while new ones
   arrive on top. A search (`?q=`) keeps the rows whose tool, action,
-  refusal or failure class or refusal sentence holds its words. The calls
+  refusal or failure class or refusal sentence holds its words, and those
+  of the request or the call it names by its id. The calls
   CYFR's own screens make to keep themselves current
   (`Sanctum.Decisions.background/0`) are left out unless the person asks
   for them (`?all=1`). A call that started a run which answered its
@@ -358,6 +359,7 @@ defmodule PrismWeb.ActivitiesLive do
       calls = Sanctum.CallLog.list(ctx, scope)
       runs = Opus.list_by_request(ctx, request_id, 100)
       policy = Sanctum.PolicyLog.list(ctx, scope)
+      not_kept = Sanctum.CallLog.not_kept(Sanctum.Context.actor(ctx), request_id: request_id)
 
       {:ok,
        %{
@@ -366,7 +368,8 @@ defmodule PrismWeb.ActivitiesLive do
          call_logs: leg(calls),
          executions: leg(runs),
          policy_logs: leg(policy),
-         unread: Enum.any?([calls, runs, policy], &match?({:error, _reason}, &1))
+         not_kept: leg(not_kept),
+         unread: Enum.any?([calls, not_kept, runs, policy], &match?({:error, _reason}, &1))
        }}
     end
   end
@@ -510,7 +513,7 @@ defmodule PrismWeb.ActivitiesLive do
   # Indent the Reference cell in the inline execution tree by depth. Inline
   # style so depth can grow arbitrarily without a fixed Tailwind class for
   # each level. Mirrors the pattern in ExecutionsLive.
-  defp depth_padding(depth), do: "padding-left: #{0.5 + depth * 1.25}rem"
+  defp depth_padding(depth), do: "padding-left: #{depth * 1.25}rem"
 
   # ============================================================================
   # Render
@@ -520,7 +523,10 @@ defmodule PrismWeb.ActivitiesLive do
   def render(assigns) do
     ~H"""
     <div id="activities-page" class="space-y-6" phx-hook="LocalTimes">
-      <.page_header title="Activities">
+      <.page_header
+        title="Activities"
+        explain="What you, Aqua, your tinctures, schedules and keys asked of CYFR, newest first."
+      >
         <:actions>
           <span class="flex items-center gap-1.5 text-label text-status-success">
             <span class="h-2 w-2 rounded-full bg-status-success animate-pulse" /> Live
@@ -635,45 +641,42 @@ defmodule PrismWeb.ActivitiesLive do
 
       <div
         :if={!@loading && !@error && @decisions != []}
-        class="overflow-x-auto rounded-lg border border-border-default bg-surface-raised"
+        class="overflow-hidden rounded-lg border border-border-default bg-surface-raised"
       >
-        <%!-- Fixed to the card's width, as Executions' table is: each column
-              keeps its width, When, Admission and Completion as wide as
-              their words ("just now", "admitted", "succeeded"), Operation
-              takes the rest, its name whole on a narrow page and cut short
-              with its whole text on hover in the wide one; the rest wraps,
-              so no row runs past the card. Below the page's
-              @3xl width (its main, a size container) Plane, Execs and
-              Request ID are out of sight, with no width or padding, still
-              cells so an expanded row's span is the columns there are: a
-              row's detail says its request id. --%>
-        <table class="w-full table-fixed">
-          <thead class="border-b border-border-default bg-surface-raised">
+        <%!-- A table while the page (its main, a size container) holds its
+              columns, each as wide as its longest word: Operation takes the
+              rest. Narrower, each row stacks: when and the operation, then
+              how it was decided and how it ended; Plane, Execs and Request
+              ID are the row's detail's to say. A name wraps after its marks
+              (`machine_name/1`), so no word is cut in two and no row runs
+              past the card. --%>
+        <table class="block w-full @min-[52rem]:table @min-[52rem]:table-fixed">
+          <thead class="sr-only border-b border-border-default bg-surface-raised @min-[52rem]:not-sr-only @min-[52rem]:table-header-group">
             <tr>
-              <th class="w-10 px-1 py-2 @xs:w-14 @xs:px-2 @3xl:w-[4.5rem] @3xl:px-4 text-left text-label font-medium text-text-muted">
+              <th class="w-[4.5rem] px-3 py-2 text-left text-label font-medium text-text-muted">
                 When
               </th>
-              <th class="px-1 py-2 @xs:px-2 @3xl:px-4 text-left text-label font-medium text-text-muted">
+              <th class="px-3 py-2 text-left text-label font-medium text-text-muted">
                 Operation
               </th>
-              <th class="w-0 overflow-hidden whitespace-nowrap p-0 invisible @3xl:visible @3xl:whitespace-normal @3xl:w-24 @3xl:px-4 @3xl:py-2 text-left text-label font-medium text-text-muted">
+              <th class="w-[5.5rem] px-3 py-2 text-left text-label font-medium text-text-muted">
                 Plane
               </th>
-              <th class="w-[4.75rem] px-1 py-2 @xs:w-[5.5rem] @xs:px-2 @3xl:w-28 @3xl:px-4 text-left text-label font-medium text-text-muted">
+              <th class="w-[9.5rem] px-3 py-2 text-left text-label font-medium text-text-muted">
                 Admission
               </th>
-              <th class="w-[5.5rem] px-1 py-2 @xs:w-24 @xs:px-2 @3xl:w-32 @3xl:px-4 text-left text-label font-medium text-text-muted">
+              <th class="w-[9.5rem] px-3 py-2 text-left text-label font-medium text-text-muted">
                 Completion
               </th>
-              <th class="w-0 overflow-hidden whitespace-nowrap p-0 invisible @3xl:visible @3xl:whitespace-normal @3xl:w-16 @3xl:px-4 @3xl:py-2 text-left text-label font-medium text-text-muted">
+              <th class="w-[4.5rem] px-3 py-2 text-left text-label font-medium text-text-muted">
                 Execs
               </th>
-              <th class="w-0 overflow-hidden whitespace-nowrap p-0 invisible @3xl:visible @3xl:whitespace-normal @3xl:w-36 @3xl:px-4 @3xl:py-2 text-left text-label font-medium text-text-muted">
+              <th class="w-[9.5rem] px-3 py-2 text-left text-label font-medium text-text-muted">
                 Request ID
               </th>
             </tr>
           </thead>
-          <tbody>
+          <tbody class="block @min-[52rem]:table-row-group">
             <%= for decision <- @decisions do %>
               <% id = decision.request_id || "-" %>
               <% fan_out = Map.get(@fan_outs, id, 0) %>
@@ -683,35 +686,50 @@ defmodule PrismWeb.ActivitiesLive do
                 phx-value-id={id}
                 data-call-id={decision.call_id}
                 class={[
-                  "border-t border-border-default cursor-pointer transition-colors",
+                  "flex flex-wrap items-baseline gap-x-4 gap-y-1 border-t border-border-default px-4 py-3 cursor-pointer transition-colors @min-[52rem]:table-row",
                   if(@expanded_id == id, do: "bg-surface-overlay", else: "hover:bg-surface-overlay")
                 ]}
               >
-                <td class="px-1 py-2 @xs:px-2 @3xl:px-4 text-note break-words">
-                  <span class="text-label text-text-secondary"><.ago at={at} /></span>
+                <td class="w-16 text-label text-text-secondary @min-[52rem]:table-cell @min-[52rem]:w-auto @min-[52rem]:px-3 @min-[52rem]:py-2">
+                  <.ago at={at} />
                 </td>
                 <td
-                  class="px-1 py-2 text-label @xs:px-2 @xs:text-note @3xl:px-4 text-text-secondary font-mono [overflow-wrap:anywhere] @3xl:truncate @3xl:max-w-0"
+                  class="min-w-0 basis-[calc(100%-5rem)] break-words font-mono text-label text-text-secondary @min-[52rem]:table-cell @min-[52rem]:px-3 @min-[52rem]:py-2"
                   title={operation_label(decision)}
                 >
-                  {operation_label(decision)}
+                  <.row_open
+                    phx-click="toggle_expand"
+                    phx-value-id={id}
+                    expanded={@expanded_id == id}
+                  >
+                    <.machine_name text={operation_label(decision)} />
+                  </.row_open>
                 </td>
-                <td class="overflow-hidden whitespace-nowrap p-0 invisible @3xl:visible @3xl:whitespace-normal @3xl:px-4 @3xl:py-2 text-label text-text-secondary break-words">
+                <td class="hidden px-3 py-2 text-label text-text-secondary @min-[52rem]:table-cell">
                   {plane_label(decision.plane)}
                 </td>
-                <td class="px-1 py-2 @xs:px-2 @3xl:px-4 text-note max-w-0" title={decision.reason}>
+                <td
+                  class="min-w-0 text-note @min-[52rem]:table-cell @min-[52rem]:px-3 @min-[52rem]:py-2"
+                  title={decision.reason}
+                >
                   <.decision_state status={admission_status(decision)}>
-                    {admission_label(decision)}
+                    <.machine_name text={admission_label(decision)} />
                   </.decision_state>
                   <span
                     :if={decision.admission == :refused and decision.reason not in [nil, ""]}
-                    class="block truncate text-label text-text-secondary"
+                    class="block break-words text-label text-text-secondary @min-[52rem]:truncate"
+                    data-test="refusal-reason"
                   >
                     {decision.reason}
                   </span>
                 </td>
-                <td class="px-1 py-2 @xs:px-2 @3xl:px-4 text-note break-words">
-                  <span :if={decision.admission == :refused} class="text-text-muted">—</span>
+                <td class="min-w-0 text-note @min-[52rem]:table-cell @min-[52rem]:px-3 @min-[52rem]:py-2">
+                  <span
+                    :if={decision.admission == :refused}
+                    class="hidden text-text-muted @min-[52rem]:inline"
+                  >
+                    —
+                  </span>
                   <.decision_state
                     :if={answered_err?(decision, @answered_err)}
                     status="failed"
@@ -729,18 +747,18 @@ defmodule PrismWeb.ActivitiesLive do
                     :if={decision.admission != :refused and !answered_err?(decision, @answered_err)}
                     status={completion_status(decision)}
                   >
-                    {completion_label(decision)}
+                    <.machine_name text={completion_label(decision)} />
                   </.decision_state>
                 </td>
-                <td class="overflow-hidden whitespace-nowrap p-0 invisible @3xl:visible @3xl:whitespace-normal @3xl:px-4 @3xl:py-2 text-note text-text-secondary">
+                <td class="hidden px-3 py-2 text-note text-text-secondary @min-[52rem]:table-cell">
                   <span :if={fan_out > 0} class="inline-flex items-center gap-1">
                     <span class="font-mono">{fan_out}</span>
                     <span class="text-label">↳</span>
                   </span>
                   <span :if={fan_out == 0} class="text-text-muted">—</span>
                 </td>
-                <td class="overflow-hidden whitespace-nowrap p-0 invisible @3xl:visible @3xl:whitespace-normal @3xl:px-4 @3xl:py-2 text-note break-words">
-                  <span class="text-text-primary font-mono text-label" title={id}>{truncate(id, 14)}</span>
+                <td class="hidden whitespace-nowrap px-3 py-2 font-mono text-label text-text-primary @min-[52rem]:table-cell">
+                  <span title={id}>{truncate(id, 14)}</span>
                 </td>
               </tr>
 
@@ -749,9 +767,9 @@ defmodule PrismWeb.ActivitiesLive do
                   @expanded_id == id and @linked_id != id and
                     MapSet.member?(@leaders, decision.call_id)
                 }
-                class="border-t border-border-default bg-surface-raised"
+                class="block border-t border-border-default bg-surface-raised @min-[52rem]:table-row"
               >
-                <td colspan="7" class="px-4 py-4">
+                <td colspan="7" class="block px-4 py-4 @min-[52rem]:table-cell">
                   <.live_loading :if={@expanded_loading} message="Correlating…" />
 
                   <div :if={!@expanded_loading && @expanded_tree} class="space-y-4">
@@ -793,7 +811,7 @@ defmodule PrismWeb.ActivitiesLive do
     ~H"""
     <span class="inline-flex max-w-full items-center gap-2" data-status={@status} {@rest}>
       <span class={["h-2 w-2 rounded-full shrink-0", state_dot(@status)]} />
-      <span class="min-w-0 text-label text-text-secondary [overflow-wrap:anywhere]">
+      <span class="min-w-0 break-words text-label text-text-secondary">
         {render_slot(@inner_block)}
       </span>
     </span>
@@ -832,6 +850,7 @@ defmodule PrismWeb.ActivitiesLive do
     assigns =
       assigns
       |> assign(:log, log)
+      |> assign(:not_kept, Map.new(assigns.tree.not_kept, &{&1.call_id, &1.why}))
       |> assign(:has_input, has_input)
       |> assign(:has_output, has_output)
       |> assign(:show_error, show_error)
@@ -845,8 +864,8 @@ defmodule PrismWeb.ActivitiesLive do
         <div class="min-w-0">
           <dt class="text-label text-text-muted">Request ID</dt>
           <dd class="text-text-primary mt-0.5 font-mono text-label flex items-center gap-1.5">
-            <span class="truncate" title={@tree.request_id}>
-              {@tree.request_id || "—"}
+            <span class="min-w-0 break-words">
+              <.machine_name text={@tree.request_id || "—"} />
             </span>
             <button
               :if={@tree.request_id}
@@ -861,7 +880,7 @@ defmodule PrismWeb.ActivitiesLive do
         <div :if={@decision} class="min-w-0">
           <dt class="text-label text-text-muted">Call ID</dt>
           <dd class="text-text-primary mt-0.5 font-mono text-label flex items-center gap-1.5">
-            <span class="truncate" title={@decision.call_id}>{@decision.call_id}</span>
+            <span class="min-w-0 break-words"><.machine_name text={@decision.call_id} /></span>
             <button
               phx-click={JS.dispatch("phx:clipboard", detail: %{text: @decision.call_id})}
               class="text-text-muted hover:text-text-secondary shrink-0"
@@ -871,7 +890,7 @@ defmodule PrismWeb.ActivitiesLive do
             </button>
           </dd>
         </div>
-        <div :if={@decision} class="min-w-0">
+        <div :if={@log != %{}} class="min-w-0">
           <dt class="text-label text-text-muted">Routed To</dt>
           <dd class="text-text-primary mt-0.5 font-mono text-label truncate">
             {f(@log, :routed_to) || "—"}
@@ -907,24 +926,28 @@ defmodule PrismWeb.ActivitiesLive do
         </h4>
         <div class="rounded-lg border border-border-default bg-surface-raised overflow-hidden">
           <%= for call <- @tree.decisions do %>
-            <div class="flex flex-wrap items-center gap-x-3 gap-y-1 px-4 py-1.5 text-note border-t border-border-default first:border-t-0">
+            <div
+              class="flex flex-wrap items-center gap-x-3 gap-y-1 px-4 py-1.5 text-note border-t border-border-default first:border-t-0"
+              data-decision={call.call_id}
+            >
               <.decision_state status={admission_status(call)}>
                 {admission_label(call)}
               </.decision_state>
-              <span
-                class="text-text-secondary font-mono text-label flex-1 min-w-[8rem] truncate"
-                title={operation_label(call)}
-              >
-                {operation_label(call)}
+              <span class="min-w-[8rem] flex-1 break-words font-mono text-label text-text-secondary">
+                <.machine_name text={operation_label(call)} />
               </span>
               <span class="text-text-muted text-label whitespace-nowrap">{plane_label(call.plane)}</span>
-              <span class="text-text-muted text-label whitespace-nowrap">{completion_label(call)}</span>
-              <span
-                class="text-text-muted text-label font-mono whitespace-nowrap"
-                title={call.call_id}
-              >
-                {truncate(call.call_id, 14)}
+              <span class="text-text-muted text-label">{completion_label(call)}</span>
+              <span class="min-w-0 break-words font-mono text-label text-text-muted">
+                <.machine_name text={call.call_id} />
               </span>
+              <p
+                :if={why = @not_kept[call.call_id]}
+                class="basis-full text-text-secondary"
+                data-test="activity-not-kept"
+              >
+                {why}
+              </p>
             </div>
           <% end %>
         </div>
@@ -937,29 +960,29 @@ defmodule PrismWeb.ActivitiesLive do
         </h4>
         <div class="rounded-lg border border-border-default bg-surface-raised overflow-hidden">
           <%= for {exec, depth} <- annotated_executions(@tree.executions) do %>
-            <div class="flex items-center gap-3 px-4 py-1.5 text-note border-t border-border-default first:border-t-0">
-              <div class="flex-1 min-w-0 flex items-center gap-2" style={depth_padding(depth)}>
+            <div class="flex flex-wrap items-center gap-x-3 gap-y-1 px-4 py-1.5 text-note border-t border-border-default first:border-t-0">
+              <div
+                class="flex min-w-[12rem] flex-1 flex-wrap items-center gap-x-2"
+                style={depth_padding(depth)}
+              >
                 <span :if={depth > 0} class="text-text-muted shrink-0">↳</span>
-                <span class="text-text-secondary font-mono text-label truncate">
-                  {format_ref(f(exec, :reference))}
+                <span class="min-w-0 break-words font-mono text-label text-text-secondary">
+                  <.machine_name text={format_ref(f(exec, :reference))} />
                 </span>
                 <span
                   :if={f(exec, :function)}
-                  class="text-text-muted font-mono text-label truncate"
+                  class="min-w-0 break-words font-mono text-label text-text-muted"
                   data-test="execution-function"
                 >
-                  {f(exec, :function)}
+                  <.machine_name text={f(exec, :function)} />
                 </span>
               </div>
               <.status_indicator status={to_string(f(exec, :status) || "unknown")} />
-              <span class="text-text-muted text-label whitespace-nowrap w-16 text-right">
+              <span class="text-text-muted text-label whitespace-nowrap">
                 {format_duration(f(exec, :duration_ms))}
               </span>
-              <span
-                class="text-text-muted text-label font-mono whitespace-nowrap"
-                title={f(exec, :id)}
-              >
-                {truncate(f(exec, :id), 14)}
+              <span class="min-w-0 break-words font-mono text-label text-text-muted">
+                <.machine_name text={f(exec, :id) || "-"} />
               </span>
             </div>
           <% end %>
@@ -973,13 +996,16 @@ defmodule PrismWeb.ActivitiesLive do
         </h4>
         <div class="rounded-lg border border-border-default bg-surface-raised overflow-hidden">
           <%= for plog <- @tree.policy_logs do %>
-            <div class="flex items-center gap-3 px-4 py-1.5 text-note border-t border-border-default first:border-t-0">
+            <div class="flex flex-wrap items-center gap-x-3 gap-y-1 px-4 py-1.5 text-note border-t border-border-default first:border-t-0">
               <.status_indicator status={policy_decision_status(f(plog, :decision))} />
               <span class="text-text-secondary font-mono text-label">{f(plog, :event_type) || "-"}</span>
-              <span class="text-text-muted text-label flex-1 min-w-0 truncate">
-                {f(plog, :entry_ref) || ""}
+              <span class="min-w-0 break-words text-label text-text-muted">
+                <.machine_name text={f(plog, :entry_ref) || ""} />
               </span>
-              <span :if={f(plog, :decision_reason)} class="text-text-muted text-label italic truncate">
+              <span
+                :if={f(plog, :decision_reason)}
+                class="min-w-0 break-words text-label text-text-muted italic"
+              >
                 {f(plog, :decision_reason)}
               </span>
             </div>
@@ -988,7 +1014,7 @@ defmodule PrismWeb.ActivitiesLive do
       </section>
 
       <!-- Input + Output/Error side-by-side -->
-      <div :if={@has_input or @has_right} class="grid gap-4 md:grid-cols-2">
+      <div :if={@has_input or @has_right} class="grid grid-cols-1 gap-4 md:grid-cols-2">
         <section :if={@has_input} class={if !@has_right, do: "md:col-span-2", else: ""}>
           <div class="flex items-center justify-between mb-1">
             <h4 class="text-label font-medium text-text-secondary">Input</h4>
@@ -1000,7 +1026,7 @@ defmodule PrismWeb.ActivitiesLive do
               <.icon name="clipboard" class="h-3.5 w-3.5" />
             </button>
           </div>
-          <pre class="text-label text-text-secondary bg-surface-base rounded-md p-3 overflow-auto max-h-48 whitespace-pre-wrap break-all"><code data-test="call-input">{format_input(f(@log, :input))}</code></pre>
+          <pre class="text-label text-text-secondary bg-surface-base rounded-md p-3 overflow-auto max-h-48 whitespace-pre-wrap break-words"><code data-test="call-input">{format_input(f(@log, :input))}</code></pre>
         </section>
         <section :if={@has_output} class={if !@has_input, do: "md:col-span-2", else: ""}>
           <div class="flex items-center justify-between mb-1">
@@ -1013,7 +1039,7 @@ defmodule PrismWeb.ActivitiesLive do
               <.icon name="clipboard" class="h-3.5 w-3.5" />
             </button>
           </div>
-          <pre class="text-label text-text-secondary bg-surface-base rounded-md p-3 overflow-auto max-h-48 whitespace-pre-wrap break-all"><code>{format_json(f(@log, :output))}</code></pre>
+          <pre class="text-label text-text-secondary bg-surface-base rounded-md p-3 overflow-auto max-h-48 whitespace-pre-wrap break-words"><code>{format_json(f(@log, :output))}</code></pre>
         </section>
         <section :if={@show_error} class={if !@has_input, do: "md:col-span-2", else: ""}>
           <div class="flex items-center justify-between mb-1">
@@ -1026,7 +1052,7 @@ defmodule PrismWeb.ActivitiesLive do
               <.icon name="clipboard" class="h-3.5 w-3.5" />
             </button>
           </div>
-          <pre class="text-label text-status-error bg-error-surface rounded-md p-3 overflow-auto max-h-48 whitespace-pre-wrap break-all"><code>{f(@log, :error)}</code></pre>
+          <pre class="text-label text-status-error bg-error-surface rounded-md p-3 overflow-auto max-h-48 whitespace-pre-wrap break-words"><code>{f(@log, :error)}</code></pre>
         </section>
       </div>
     </div>

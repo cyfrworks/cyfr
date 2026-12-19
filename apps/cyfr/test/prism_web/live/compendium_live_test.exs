@@ -426,12 +426,20 @@ defmodule PrismWeb.CompendiumLiveTest do
     {:ok, %{errors: 0}} = Compendium.AutoIndexer.scan(ctx: ctx)
     {view, _html} = listed_page(conn)
 
+    assert has_element?(view, "h2", "Compendium")
+
     for {word, key} <- [compendium: "compendium", entry: "entry", reference: "reference"] do
       assert has_element?(view, ~s([data-glossary="#{key}"]), Prima.Glossary.sentence(word))
     end
 
     assert has_element?(view, ~s(section[data-kind="r"] h3), "Reagents")
     assert has_element?(view, ~s(section[data-kind="r"] [data-glossary="reagent"]))
+
+    # An entry opens from its name, a button, which says whether it is open.
+    name = ~s(section[data-kind="t"] button[type="button"][phx-click="toggle_expand"])
+    assert has_element?(view, name <> ~s([aria-expanded="false"]), "shelf-app")
+    view |> element(name, "shelf-app") |> render_click()
+    assert has_element?(view, name <> ~s([aria-expanded="true"]), "shelf-app")
 
     view |> element(~s(button[phx-click="filter_kind"][phx-value-kind="t"])) |> render_click()
     listed(view)
@@ -1415,7 +1423,7 @@ defmodule PrismWeb.CompendiumLiveTest do
 
     {view, _html} = listed_page(conn)
     render_click(view, "toggle_expand", %{"ref" => "r:local.described-tool"})
-    html = view |> element(~s(tr[class="bg-surface-raised"])) |> render()
+    html = view |> element(~s(tr[data-test="entry-detail"])) |> render()
 
     assert html =~ "A distinctive description"
     assert html =~ "distinctive-tag"

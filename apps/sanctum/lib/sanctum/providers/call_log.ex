@@ -18,8 +18,13 @@ defmodule Sanctum.Providers.CallLog do
   answered from another holds `%{"redacted" => "cross_athanor"}` there
   instead (`Sanctum.CallLog`).
 
-  `correlate` answers what a request left behind: its call rows,
-  the executions it started and its policy logs (`correlation/2`, which
+  A call whose decision stands and whose row is gone says so
+  (`Sanctum.CallLog.not_kept/2`): `get` refuses it in those words, and
+  `correlate` names it among what the request left behind.
+
+  `correlate` answers what a request left behind: its call rows, its
+  calls whose row is gone, the executions it started and its policy logs
+  (`correlation/2`, which
   the `decision` tool's `correlate` joins its own decisions to), beside
   its decisions, rendered by `Sanctum.Providers.Decision`. A leg that
   could not be read fails the lookup by the record it could not read; an
@@ -136,6 +141,12 @@ defmodule Sanctum.Providers.CallLog do
            Prima.Arg.new("logs", {:array, Prima.Arg.new(nil, {:record, call_log_fields()})},
              required: true,
              description: "Newest first"
+           ),
+           Prima.Arg.new("begins_at", :string,
+             required: true,
+             nullable: true,
+             description:
+               "The time of the oldest call the log holds, whatever the filters, ISO 8601; null when it holds none"
            )
          ]},
         description: "The rows the filters match"
@@ -179,6 +190,13 @@ defmodule Sanctum.Providers.CallLog do
        [
          Prima.Arg.new("request_id", :string, required: true),
          leg.("call_logs", call_log_fields()),
+         leg.("not_kept", [
+           Prima.Arg.new("call_id", :string,
+             required: true,
+             description: "A call of the request with no row in call_logs"
+           ),
+           Prima.Arg.new("why", :string, required: true)
+         ]),
          leg.("executions", Arca.Providers.Records.execution_fields()),
          leg.("policy_logs", PolicyLog.policy_log_fields()),
          leg.("decisions", Decision.decision_fields())
@@ -222,7 +240,7 @@ defmodule Sanctum.Providers.CallLog do
     with :ok <- tenant_ok(actor) do
       case Arca.CallLog.get_tenant(actor, id) do
         nil ->
-          {:error, {:not_found, "Call", id}}
+          missing(actor, id)
 
         # get_tenant is db-rescued and answers a tuple on an outage, the
         # storage refusal here rather than a row.
@@ -249,8 +267,13 @@ defmodule Sanctum.Providers.CallLog do
         |> maybe_put(:tool, args["tool"])
 
       with {:ok, opts} <- since_opt(opts, args["since"]),
-           {:ok, records} <- Arca.CallLog.list(actor, opts) do
-        {:ok, %{logs: Enum.map(records, &call_log_to_map/1)}}
+           {:ok, %{logs: records, begins_at: begins_at}} <-
+             Arca.CallLog.list_from_beginning(actor, opts) do
+        {:ok,
+         %{
+           logs: Enum.map(records, &call_log_to_map/1),
+           begins_at: Prima.Time.iso8601(begins_at)
+         }}
       else
         {:error, :no_athanor} -> {:error, :missing_tenant}
         {:error, :database_error} -> {:error, {:unavailable, "Storage"}}
@@ -332,6 +355,16 @@ defmodule Sanctum.Providers.CallLog do
     |> Map.put(:request_id, request_id)
   end
 
+  # A call the log holds no row of: one the athanor still lists says why,
+  # any other is not found.
+  defp missing(actor, id) do
+    case Sanctum.CallLog.not_kept(actor, call_id: id) do
+      {:ok, [_gone]} -> {:error, :call_not_kept}
+      {:error, :database_error} -> {:error, {:unavailable, "Storage"}}
+      _unlisted -> {:error, {:not_found, "Call", id}}
+    end
+  end
+
   defp rows_or_empty({:ok, rows}), do: rows
   defp rows_or_empty({:error, _}), do: []
 
@@ -343,6 +376,7 @@ defmodule Sanctum.Providers.CallLog do
           {:ok, rows} -> {:ok, Enum.map(rows, &call_log_to_map/1)}
           {:error, _} = error -> error
         end,
+      not_kept: Sanctum.CallLog.not_kept(actor, request_id: request_id),
       executions:
         case Arca.Execution.list_by_request(actor, request_id) do
           rows when is_list(rows) ->
@@ -362,6 +396,7 @@ defmodule Sanctum.Providers.CallLog do
   @leg_names %{
     decisions: "the decision log",
     call_logs: "the call log",
+    not_kept: "the decision log",
     executions: "the executions",
     policy_logs: "the policy log"
   }
@@ -384,7 +419,8 @@ defmodule Sanctum.Providers.CallLog do
         {:error,
          {:unavailable,
           "The lookup of #{request_id} could not be completed, since " <>
-            Enum.join(Enum.sort(unread), " and ") <> " could not be read; storage"}}
+            Enum.join(unread |> Enum.uniq() |> Enum.sort(), " and ") <>
+            " could not be read; storage"}}
     end
   end
 

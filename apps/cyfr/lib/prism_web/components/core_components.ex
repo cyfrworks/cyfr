@@ -705,6 +705,50 @@ defmodule PrismWeb.CoreComponents do
   end
 
   # ============================================================================
+  # Machine names
+  # ============================================================================
+
+  @doc """
+  A name the machine reads (an operation, a reference, an id), whole: it
+  wraps after one of its marks (`.`, `_`, `:`, `/`, `#`, `@`, `-`), never
+  inside a word or a version's numbers, and copies as it is.
+  """
+  attr :text, :string, required: true
+
+  def machine_name(assigns) do
+    # Written as one text, since a space between two parts would be one in
+    # the name.
+    name =
+      ~r/(?<=[._:\/#@-])(?<!\d\.)(?=.)/
+      |> Regex.split(assigns.text)
+      |> Enum.intersperse({:safe, "<wbr/>"})
+
+    assigns = assign(assigns, :name, name)
+    ~H"{@name}"
+  end
+
+  @doc """
+  The words of a row that open it: a press anywhere on the row does the
+  same, and this is the way a keyboard and a screen reader have. `rest`
+  carries the row's own `phx-click` and values. `expanded` says whether the
+  row stands open, and is left out of a row that leads to another page.
+  """
+  attr :expanded, :boolean, default: nil
+  attr :rest, :global
+  slot :inner_block, required: true
+
+  def row_open(assigns) do
+    ~H"""
+    <button
+      type="button"
+      class="max-w-full break-words text-left hover:underline"
+      aria-expanded={if is_boolean(@expanded), do: to_string(@expanded)}
+      {@rest}
+    >{render_slot(@inner_block)}</button>
+    """
+  end
+
+  # ============================================================================
   # Filter Pill
   # ============================================================================
 
