@@ -8,8 +8,9 @@ defmodule Sanctum.Gate.BulkArgumentLogTest do
   bytes, and the catalog's bulk positions are exactly the arguments whose
   content is kept out of the log: file content, a state value, which
   reaches the gate declared bulk, a registry report's words and the
-  target they name, and a header or a program's setting that is no vault
-  reference. The call log's own rows are
+  target they name, a header or a program's setting that is no vault
+  reference, and a connection's address or a program's command, which the
+  answers that hold them are measured by too. The call log's own rows are
   `Sanctum.Gate.AttachmentBytesLogTest`'s.
   """
 
@@ -126,7 +127,7 @@ defmodule Sanctum.Gate.BulkArgumentLogTest do
   end
 
   describe "the catalog's bulk positions" do
-    test "are exactly the arguments whose content is kept out of the log: file content, a state value, a report, a header and a setting" do
+    test "are exactly the arguments whose content is kept out of the log: file content, a state value, a report, a header, a setting, an address and a command" do
       positions =
         for provider <- Sanctum.Catalog.available_providers(),
             tool <- provider.tools(),
@@ -139,7 +140,8 @@ defmodule Sanctum.Gate.BulkArgumentLogTest do
       # edited with update, never created. A state value, a frame's or
       # Aqua's, is logged by its length as a file's content is, and
       # so are a registry report's words and whom it names. A connection's
-      # headers and a program's environment keep their vault references.
+      # headers and a program's environment keep their vault references; its
+      # address and a program's command may hold a key anywhere in them.
       assert Enum.sort(Enum.uniq(positions)) == [
                "aqua.skill_create content",
                "aqua.skill_file content",
@@ -149,11 +151,15 @@ defmodule Sanctum.Gate.BulkArgumentLogTest do
                "build.validate wasm_base64",
                "canvas.write files{}",
                "connections.create config.headers{}",
+               "connections.create config.url",
                "connections.update config.headers{}",
+               "connections.update config.url",
                "file.write content",
                "notes.keep content",
                "notes.pin content",
+               "programs.create config.command",
                "programs.create config.env{}",
+               "programs.update config.command",
                "programs.update config.env{}",
                "registry.report details",
                "registry.report target_entry_ref",
@@ -165,6 +171,25 @@ defmodule Sanctum.Gate.BulkArgumentLogTest do
                "thread.attach files[].data",
                "thread.post files[].data",
                "threads.put value"
+             ]
+    end
+
+    test "of what its operations answer are an address and a command, wherever one is answered" do
+      positions =
+        for provider <- Sanctum.Catalog.available_providers(),
+            tool <- provider.tools(),
+            operation <- Map.get(tool, :operations, []),
+            %Arg{type: {:record, fields}} <- operation.answers,
+            field <- fields,
+            path <- bulk_paths(field, field.name),
+            do: "#{operation.tool}.#{operation.action} #{path}"
+
+      assert Enum.sort(Enum.uniq(positions)) == [
+               "connections.create url",
+               "connections.get url",
+               "connections.list connections[].url",
+               "connections.update url",
+               "programs.get config.command"
              ]
     end
   end
