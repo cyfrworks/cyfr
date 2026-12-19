@@ -543,6 +543,16 @@ async function openShell(page, url = SHELL_URL) {
   await handAt(page, "canvas");
 }
 
+// The page loaded again where it is. In the hand a thread's address comes
+// up on its messages, a moment after the strip is drawn.
+async function reloadShell(page) {
+  await page.reload();
+  await page.waitForSelector(".phx-connected", { timeout: 30_000 });
+  await page.waitForSelector("#aqua-strip-doors", { state: "attached", timeout: 30_000 });
+  if (inHand(page) && /\/workspace\//.test(new URL(page.url()).pathname))
+    await lib.waitFor(async () => ((await handShows(page)) === "messages" ? true : null), { timeoutMs: 15_000, stepMs: 50, what: "the reloaded thread's messages" });
+}
+
 // The hand's screen (under HAND_WIDTH pixels) shows one thing at a time:
 // the strip, which is its first screen, or the thread on it, its messages
 // or its canvas. `at` is the one wanted, reached as a person reaches it: a
@@ -2507,8 +2517,7 @@ async function stepStateBoard(page, name, viewport) {
     observed.second_kept.answer = await answer(theirs, observed.second_kept.first_sees);
 
     // The second's reload draws what is kept.
-    await member.reload();
-    await member.waitForSelector(".phx-connected", { timeout: 30_000 });
+    await reloadShell(member);
     theirs = await showShared(member, board.thread);
     observed.second_reloaded = await ready(theirs).then((b) => (b.value === "2" ? b : null), () => null);
 
@@ -2518,8 +2527,7 @@ async function stepStateBoard(page, name, viewport) {
     observed.removed = { first_sees: await shows(mine, "none", "the removal on the first's screen") };
     observed.removed.answer = await answer(theirs, observed.removed.first_sees);
     observed.removed.second = await boardState(theirs.frame);
-    await page.reload();
-    await page.waitForSelector(".phx-connected", { timeout: 30_000 });
+    await reloadShell(page);
     mine = await showShared(page, board.thread);
     observed.first_reloaded = await ready(mine).then((b) => (b.value === "none" ? b : null), () => null);
 
