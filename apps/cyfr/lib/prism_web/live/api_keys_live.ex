@@ -73,12 +73,29 @@ defmodule PrismWeb.ApiKeysLive do
      |> assign(:new_key, nil)}
   end
 
-  # A field changed: what the last submit was refused for is no longer
-  # said.
+  # A field changed: its own refusal goes with what it held, and the
+  # form's, which was about the form as it stood; another field's stands.
   def handle_event("form_changed", params, socket) do
+    # The browser names the field that changed (`_target`); without it, the
+    # fields that hold other than the form held.
+    changed =
+      case params["_target"] do
+        [field | _] ->
+          [field]
+
+        _unnamed ->
+          for {field, held} <- [
+                {"name", socket.assigns.key_name},
+                {"tools", socket.assigns.key_tools}
+              ],
+              Map.has_key?(params, field) and params[field] != held,
+              do: field
+      end
+
     {:noreply,
      socket
      |> assign(:refusal, nil)
+     |> assign(:refused, Map.drop(socket.assigns.refused, changed))
      |> assign(:key_name, params["name"] || socket.assigns.key_name)
      |> assign(:key_tools, params["tools"] || socket.assigns.key_tools)}
   end
@@ -164,13 +181,28 @@ defmodule PrismWeb.ApiKeysLive do
          |> assign(:new_key, key)}
 
       {:asked, socket} ->
-        {:noreply, assign(socket, :refusal, nil)}
+        {:noreply, assign(socket, refusal: nil, refused: %{})}
 
       {:error, reason, socket} ->
-        # Said under the form, where the press was made.
-        {:noreply, assign(socket, :refusal, "Not created: #{error_message(reason)}")}
+        # Said where the press was made: under the field the owner's
+        # refusal is about, by the reason it gives, or under the form when
+        # it is about no one field.
+        words = "Not created: #{error_message(reason)}"
+
+        case field_of(reason) do
+          nil -> {:noreply, assign(socket, refusal: words, refused: %{})}
+          field -> {:noreply, assign(socket, refusal: nil, refused: %{field => words})}
+        end
     end
   end
+
+  # The field of the form a refusal of `key.create` is about, by the
+  # reason `Sanctum.Providers.Key` gives it.
+  defp field_of(%Prima.Refusal{reason: reason}) when reason in [:invalid_tool, :unshowable_tools],
+    do: "tools"
+
+  defp field_of(%Prima.Refusal{reason: :invalid_name}), do: "name"
+  defp field_of(_reason), do: nil
 
   # A refusal of an act on a key is said in the key's row, where the press
   # was made; of a key no longer listed, as a notice, there being no row.
@@ -185,7 +217,10 @@ defmodule PrismWeb.ApiKeysLive do
     |> assign(:show_create, show)
     |> assign(:key_name, "")
     |> assign(:key_tools, "")
+    # What the last submit was refused for: the form's own words, and
+    # those about one field, `%{field => words}`, drawn under it.
     |> assign(:refusal, nil)
+    |> assign(:refused, %{})
     |> assign(:row_refusal, nil)
     |> assign(:checked_scopes, first_preset())
   end
@@ -281,7 +316,7 @@ defmodule PrismWeb.ApiKeysLive do
           aria-describedby={@refusal && "api-key-refusal"}
           class="space-y-5"
         >
-          <.form_field label="Name" for="api-key-name">
+          <.form_field label="Name" for="api-key-name" refusal={@refused["name"]}>
             <.input id="api-key-name" name="name" value={@key_name} required placeholder="my-api-key" />
           </.form_field>
 
@@ -296,10 +331,11 @@ defmodule PrismWeb.ApiKeysLive do
             />
             <.details_fold id="api-key-permissions" summary="Choose each permission">
               <div class="grid grid-cols-1 gap-2 sm:grid-cols-2">
-                <label
+                <.tick_field
                   :for={{scope, what} <- @permissions}
+                  label={what}
                   for={"api-key-scope-" <> scope}
-                  class="flex cursor-pointer items-start gap-2 rounded-lg border border-border-default px-3 py-2 text-read hover:bg-surface-overlay"
+                  class="rounded-lg border border-border-default px-3 py-2 hover:bg-surface-overlay"
                 >
                   <input
                     id={"api-key-scope-" <> scope}
@@ -309,8 +345,7 @@ defmodule PrismWeb.ApiKeysLive do
                     phx-value-scope={scope}
                     class="mt-1 rounded border-border-default"
                   />
-                  <span class="text-text-primary">{what}</span>
-                </label>
+                </.tick_field>
               </div>
             </.details_fold>
           </div>
@@ -319,6 +354,7 @@ defmodule PrismWeb.ApiKeysLive do
             label="Only these tools"
             for="api-key-tools"
             hint="Leave empty and the key runs any tool."
+            refusal={@refused["tools"]}
           >
             <.input
               id="api-key-tools"

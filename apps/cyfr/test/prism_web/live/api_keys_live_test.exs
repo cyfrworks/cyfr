@@ -31,7 +31,7 @@ defmodule PrismWeb.ApiKeysLiveTest do
 
     label = fn scope ->
       view
-      |> element(~s(input[phx-value-scope="#{scope}"] + span))
+      |> element(~s(label[for="api-key-scope-#{scope}"]))
       |> render()
       |> LazyHTML.from_fragment()
       |> LazyHTML.text()
@@ -615,38 +615,70 @@ defmodule PrismWeb.ApiKeysLiveTest do
   end
 
   describe "the three rules of a page" do
-    test "a create refused is said under the form, tied to it, and goes when a field changes",
+    test "a name the owner refuses is refused under Name, tied to it, and goes when the name changes",
          %{conn: conn} do
       {view, _} = conn |> log_in_user(test_user()) |> mount_athanor("/api-keys")
       render_click(view, "toggle_create")
       refute has_element?(view, "#api-key-form[aria-describedby]")
 
-      # A name the owner refuses.
       render_submit(view, "create", %{"name" => "", "tools" => ""})
+      under = ~s(#api-key-name-refusal[role="alert"])
+      wait_until(fn -> has_element?(view, under) end, 2_000, "the refusal under Name")
 
-      wait_until(
-        fn -> has_element?(view, "#api-key-refusal[role=alert]") end,
-        2_000,
-        "the refusal"
-      )
-
-      assert has_element?(view, ~s(#api-key-form[aria-describedby="api-key-refusal"]))
+      assert has_element?(view, ~s(#api-key-name[aria-describedby="api-key-name-refusal"]))
+      refute has_element?(view, "#api-key-refusal")
+      refute has_element?(view, "#api-key-form[aria-describedby]")
       refute has_element?(view, "#flash-error")
 
       render_change(view, "form_changed", %{"name" => "better", "tools" => ""})
+      refute has_element?(view, under)
+    end
+
+    test "a refusal about no one field is the form's own, tied to the form" do
+      page = File.read!(Path.expand("../../../lib/prism_web/live/api_keys_live.ex", __DIR__))
+
+      assert page =~ ~s(aria-describedby={@refusal && "api-key-refusal"})
+
+      assert page =~
+               ~s(<.field_refusal :if={@refusal} id="api-key-refusal">{@refusal}</.field_refusal>)
+    end
+
+    test "a refusal about the tools stands under Only these tools, and goes when that field changes",
+         %{conn: conn} do
+      {view, _} = conn |> log_in_user(test_user()) |> mount_athanor("/api-keys")
+      render_click(view, "toggle_create")
+
+      # No tool's name: the owner refuses it by its reason.
+      render_change(view, "form_changed", %{"name" => "ci", "tools" => "bad"})
+      render_submit(view, "create", %{"name" => "ci", "tools" => "bad"})
+
+      under = ~s(#api-key-tools-refusal[role="alert"])
+      wait_until(fn -> has_element?(view, under) end, 2_000, "the refusal under the field")
+
+      assert view |> element(under) |> render() =~ "Name each tool as its type"
+      assert has_element?(view, ~s(#api-key-tools[aria-describedby="api-key-tools-refusal"]))
       refute has_element?(view, "#api-key-refusal")
       refute has_element?(view, "#api-key-form[aria-describedby]")
+      refute has_element?(view, "#flash-error")
+
+      # Another field changed leaves it; its own field changed takes it.
+      render_change(view, "form_changed", %{"name" => "ci-2", "tools" => "bad"})
+      assert has_element?(view, under)
+
+      render_change(view, "form_changed", %{"name" => "ci-2", "tools" => "r:local.ship"})
+      refute has_element?(view, under)
     end
 
     test "every label is tied to its control, and the submit row stays in sight" do
       page = File.read!(Path.expand("../../../lib/prism_web/live/api_keys_live.ex", __DIR__))
 
-      for [label] <- Regex.scan(~r/<label\b[^>]*>/s, page) do
-        assert label =~ ~r/\bfor=/, "a label tied to no control: #{label}"
-      end
+      # No label is written by hand: a field's is `form_field`'s, and a
+      # tick box's the shared row's, which carries the id the box has.
+      refute page =~ "<label"
 
-      # Each tick-box carries the id its label names.
-      assert page =~ ~s(for={"api-key-scope-" <> scope})
+      assert page =~
+               ~r/<\.tick_field\s+:for=\{\{scope, what\} <- @permissions\}\s+label=\{what\}\s+for=\{"api-key-scope-" <> scope\}/
+
       assert page =~ ~s(id={"api-key-scope-" <> scope})
 
       # The form's buttons stick to the foot of the page's own scroll,
