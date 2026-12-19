@@ -268,7 +268,9 @@ defmodule PrismWeb.AnswersRunsTest do
       )
     end)
 
-    shown(view, "info", "x")
+    # In the row it was about, or at Blocked's head while no row is its.
+    assert %{kind: :said, lines: ["x"], section: :blocked} = assigns(view).answer
+    assert has_element?(view, ~s(#blocked [data-test="row-answer"]), "x")
   end
 
   describe "the entry page" do

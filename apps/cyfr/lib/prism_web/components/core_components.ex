@@ -1133,10 +1133,13 @@ defmodule PrismWeb.CoreComponents do
   A field of a form: its label, the control, at most one line of help
   under it, and, when the press was refused for what this field holds,
   the refusal under it (`refusal`), which the form clears as the field
-  changes. `for` is the control's id.
+  changes. `for` is the control's id. In a list of settings, where the
+  label is the setting's name and what a person scans for, `setting`
+  draws it at the size of what is read, in the ink of what is read.
   """
   attr :label, :string, required: true
   attr :for, :string, default: nil
+  attr :setting, :boolean, default: false
   attr :hint, :string, default: nil
   attr :refusal, :string, default: nil
   attr :class, :string, default: ""
@@ -1145,13 +1148,16 @@ defmodule PrismWeb.CoreComponents do
   def form_field(assigns) do
     ~H"""
     <div class={["space-y-1.5", @class]}>
-      <label for={@for} class="block text-label font-medium text-text-secondary">{@label}</label>
+      <label for={@for} class={["block font-medium", form_label_class(@setting)]}>{@label}</label>
       {render_slot(@inner_block)}
       <p :if={@hint && !@refusal} class="max-w-prose-line text-note text-text-muted">{@hint}</p>
       <.field_refusal :if={@refusal} id={@for && @for <> "-refusal"}>{@refusal}</.field_refusal>
     </div>
     """
   end
+
+  defp form_label_class(true), do: "text-read text-text-primary"
+  defp form_label_class(false), do: "text-label text-text-secondary"
 
   @doc """
   A tick-box row of a form: the box (the slot), its label beside it, at

@@ -244,6 +244,44 @@ defmodule Cyfr.PlatformSettingsTest do
       for key <- @machine, do: refute(Map.has_key?(by_key, key))
     end
 
+    test "each setting's name, sentence, part and its value as a person reads it, and the parts in order",
+         %{ctx: ctx, instance: instance} do
+      assert {:ok, _} = Settings.set(ctx, "browser_idle_ms", "90500")
+      assert {:ok, listing} = Settings.list(instance)
+
+      assert [%{group: "people", title: "People and chats"} | _] = listing.groups
+      assert List.last(listing.groups) == %{group: "advanced", title: "Advanced"}
+
+      by_key = Map.new(listing.settings, &{&1.key, &1})
+
+      assert %{
+               label: "Signed out after idle",
+               group: "sign_in",
+               unit: "hours",
+               value: 720,
+               shown_value: 30,
+               shown_unit: "days"
+             } = by_key["session_ttl_hours"]
+
+      assert by_key["session_ttl_hours"].help =~ "0 never signs anyone out"
+
+      # No whole number of minutes: it reads in the unit it is stored in.
+      assert %{value: 90_500, shown_value: 90_500, shown_unit: "milliseconds"} =
+               by_key["browser_idle_ms"]
+
+      assert %{unit: nil, shown_value: 10_000, shown_unit: nil, empty: "10,000"} =
+               by_key["max_athanors"]
+
+      assert by_key["session_ttl_hours"].empty == "30"
+      assert by_key["athanor_storage_bytes"].empty == "No limit"
+
+      assert %{unit: "bytes", shown_value: nil, shown_unit: "gigabytes"} =
+               by_key["athanor_storage_bytes"]
+
+      groups = Enum.map(listing.groups, & &1.group)
+      for setting <- listing.settings, do: assert(setting.group in groups)
+    end
+
     test "a stored row of a name that left the settings is ignored: listed nowhere, read by nothing",
          %{instance: instance} do
       level = Logger.level()
@@ -318,6 +356,128 @@ defmodule Cyfr.PlatformSettingsTest do
                      ~r/platform settings could not be read/,
                      fn -> Settings.check_store!(instance) end
       end)
+    end
+  end
+
+  describe "a value in the unit a person reads" do
+    alias Cyfr.Platform.Settings.Roster
+
+    test "is stored multiplied out, and read back divided, exactly", %{ctx: ctx} do
+      for {key, typed, unit, stored} <- [
+            {"session_ttl_hours", "7", "days", 168},
+            {"program_silence_ms", "45", "minutes", 2_700_000},
+            {"webhook_idempotency_ttl_seconds", "48", "hours", 172_800},
+            {"health_ready_cache_ms", "0", "seconds", 0},
+            {"athanor_storage_bytes", "2", "gigabytes", 2_000_000_000},
+            {"clock_skew_seconds", "90", "seconds", 90}
+          ] do
+        assert {:ok, %{value: ^stored}} = Settings.set(ctx, key, typed, unit: unit), key
+        assert Store.effective(ctx.instance, key) == {:ok, stored}
+
+        {:ok, entry} = Roster.fetch(key)
+        assert Settings.shown(entry, stored) == {String.to_integer(typed), entry.shown}
+      end
+    end
+
+    # The owner words a range in the unit a value was written in by
+    # reading the validator's own sentence: every setting read in another
+    # unit than it stores has a validator whose refusal it can so word.
+    test "a number past any setting's range, written in the unit a person reads, is refused in that unit",
+         %{ctx: ctx} do
+      for %{unit: unit, shown: shown} = entry <- Roster.entries(), unit != shown do
+        assert {:error, {:invalid, key, form}} =
+                 Settings.set(ctx, entry.key, "999999999999999999", unit: "#{shown}")
+
+        assert key == entry.key
+        assert form =~ ~r/\Amust be from [\d,]+ to [\d,]+ #{shown}\z/, "#{entry.key}: #{form}"
+      end
+    end
+
+    # A write another came before is stale whatever it carries.
+    test "a stale write is refused as stale before its value is read", %{ctx: ctx} do
+      stale = revision()
+      assert {:ok, _} = Settings.set(ctx, "frame_invocation_max", "240")
+
+      for {raw, opts} <- [{"0.01", [unit: "days"]}, {"half", []}, {"2", [unit: "weeks"]}] do
+        assert Settings.set(ctx, "session_ttl_hours", raw, [revision: stale] ++ opts) ==
+                 {:error, :stale},
+               raw
+      end
+    end
+
+    test "written in the stored unit, or with no unit named, is the value itself", %{ctx: ctx} do
+      assert {:ok, %{value: 90_500}} =
+               Settings.set(ctx, "browser_idle_ms", "90500", unit: "milliseconds")
+
+      assert {:ok, %{value: 120_000}} = Settings.set(ctx, "browser_idle_ms", "120000")
+    end
+
+    test "a decimal that comes to a whole stored number is taken, exactly", %{ctx: ctx} do
+      for {key, typed, unit, stored} <- [
+            {"session_ttl_hours", "0.5", "days", 12},
+            {"session_ttl_hours", "1.25", "days", 30},
+            {"program_silence_ms", "1.5", "minutes", 90_000},
+            {"athanor_storage_bytes", "0.5", "gigabytes", 500_000_000},
+            {"session_ttl_hours", " +4 ", "days", 96}
+          ] do
+        assert {:ok, %{value: ^stored}} = Settings.set(ctx, key, typed, unit: unit), typed
+        assert Store.effective(ctx.instance, key) == {:ok, stored}
+      end
+    end
+
+    # A gigabyte is 1,000,000,000 bytes, and a stored count that is no
+    # whole number of them reads in bytes, with the default beside it in
+    # the unit the value is read in.
+    test "a stored value that is no whole number of the shown unit reads in its stored unit, its placeholder with it",
+         %{ctx: ctx, instance: instance} do
+      assert {:ok, _} = Settings.set(ctx, "athanor_storage_bytes", "1073741824")
+      assert {:ok, _} = Settings.set(ctx, "session_ttl_hours", "49")
+      assert {:ok, %{settings: settings}} = Settings.list(instance)
+      by_key = Map.new(settings, &{&1.key, &1})
+
+      assert %{shown_value: 1_073_741_824, shown_unit: "bytes"} = by_key["athanor_storage_bytes"]
+
+      # 30 days is what an emptied field goes back to: 720 beside "hours".
+      assert %{shown_value: 49, shown_unit: "hours", empty: "720"} = by_key["session_ttl_hours"]
+
+      assert {:ok, _} = Settings.set(ctx, "session_ttl_hours", "48")
+      assert {:ok, %{settings: settings}} = Settings.list(instance)
+
+      assert %{shown_value: 2, shown_unit: "days", empty: "30"} =
+               Enum.find(settings, &(&1.key == "session_ttl_hours"))
+    end
+
+    test "that does not convert exactly is refused, and nothing is written", %{ctx: ctx} do
+      before = revision()
+
+      for typed <- ["half", "-2", "", "1e3", "1.", ".5", "1.5.2"] do
+        assert Settings.set(ctx, "session_ttl_hours", typed, unit: "days") ==
+                 {:error, {:invalid, "session_ttl_hours", "must be a number of days"}},
+               typed
+      end
+
+      for typed <- ["0.01", "1.3", "0.33"] do
+        assert Settings.set(ctx, "session_ttl_hours", typed, unit: "days") ==
+                 {:error, {:invalid, "session_ttl_hours", "must come to a whole number of hours"}},
+               typed
+      end
+
+      assert Settings.set(ctx, "session_ttl_hours", "2", unit: "weeks") ==
+               {:error, {:invalid, "session_ttl_hours", "is written in days or hours"}}
+
+      # The range is the validator's still, on the converted value, and is
+      # said in the unit the value was written in.
+      assert Settings.set(ctx, "browser_idle_ms", "0", unit: "minutes") ==
+               {:error, {:invalid, "browser_idle_ms", "must be from 1 to 1,440 minutes"}}
+
+      assert Settings.set(ctx, "session_ttl_hours", "999999", unit: "days") ==
+               {:error, {:invalid, "session_ttl_hours", "must be from 0 to 36,500 days"}}
+
+      # Written in the stored unit, it is the validator's own sentence.
+      assert {:error, {:invalid, "session_ttl_hours", "must be a whole number of hours" <> _}} =
+               Settings.set(ctx, "session_ttl_hours", "999999999")
+
+      assert revision() == before
     end
   end
 end

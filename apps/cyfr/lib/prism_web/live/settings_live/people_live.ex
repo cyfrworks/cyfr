@@ -14,6 +14,10 @@ defmodule PrismWeb.SettingsLive.PeopleLive do
     * Until an administrator closes it, that they administer this CYFR,
       with the way to its Setup page (`users.prefs`' `admin_setup_closed`;
       told to each of them, since nothing records who was first).
+    * **Who may join** — the switch, "Anyone with this CYFR's link can
+      join" (`door.switch`), off by default: on, the app's link and the
+      browser address alike let anyone join; off, only people with an
+      invitation, whoever here made it, and everyone here stays.
     * **Invite someone** — a link for the person whose @name is typed, or
       for anyone with an empty name (`invitation.create` with no thread),
       shown once with its QR code and Copy link, Copy QR code and Save QR
@@ -29,7 +33,8 @@ defmodule PrismWeb.SettingsLive.PeopleLive do
       link's card's alone.
     * **People here** (`door.list`'s `people`) — each by their name, an
       administrator said so, and the person reading told "you"; each
-      other one's menu makes or unmakes an administrator
+      other one's menu, every item naming its act and the person, makes
+      or unmakes an administrator
       (`door.mark_admin`, `door.clear_admin`, each confirmed afresh
       through the system layer in the door's words), removes them
       (`door.remove` of their own allow, only while the switch is off:
@@ -56,16 +61,18 @@ defmodule PrismWeb.SettingsLive.PeopleLive do
       answer is the operation's own sentence: done and still finishing as
       notices, a refusal as an error, and an answer that did not come as a
       warning, never as done and never as failed.
-    * **The switch**, "Anyone with this CYFR's link can join"
-      (`door.switch`), off by default: on, the app's link and the browser
-      address alike let anyone join; off, only people with an invitation,
-      whoever here made it, and everyone here stays.
     * **Installations of the CYFR app**, while there is one — every
       installation of a person who is in this CYFR now, whoever's
       (`pairing.installs`), read again as who is here changes, each by its
       person, its code and the path its connection takes now, in the words
       the person's own Devices use
       (`PrismWeb.SettingsLive.DevicesLive.path_words/1`).
+
+  Every act answers where it was pressed: in the row it was about, or,
+  when that row is gone with the act (an invitation cancelled, a person
+  removed), at the head of the part it stood in; a person blocked from
+  their row is answered in their new row under Blocked. One answer is
+  drawn at a time, and the next press takes it away.
 
   A list that could not be read says so, never that there is none. The
   page reads the door and the invitations again whenever who is here or
@@ -121,8 +128,12 @@ defmodule PrismWeb.SettingsLive.PeopleLive do
      # and a new field each time a name is blocked.
      |> assign(:blocking, false)
      |> assign(:block_typed, %{"name" => ""})
+     |> assign(:block_refusal, nil)
      |> assign(:block_form, 0)
      |> assign(:administers, false)
+     # What the last press answered, and where: `%{section, row, kind,
+     # lines}`, the row by the keys `row_keys/1` gives a row.
+     |> assign(:answer, nil)
      # Each list that could not be read, by its name, with the sentence
      # the page says in its place: never shown as none.
      |> assign(:unread, %{})}
@@ -138,13 +149,18 @@ defmodule PrismWeb.SettingsLive.PeopleLive do
   defp administers?(_ctx), do: false
 
   @impl true
+  # The next press takes the last answer away, then is served.
+  def handle_event(event, params, %{assigns: %{answer: %{}}} = socket),
+    do: handle_event(event, params, assign(socket, :answer, nil))
+
   def handle_event("administers_close", _params, %{assigns: %{context: ctx}} = socket) do
     with {:ok, user} <- Sanctum.Tenancy.Users.get(ctx.instance, ctx.user_id),
          {:ok, _user} <-
            Sanctum.Tenancy.Users.put_prefs(ctx.instance, user, %{"admin_setup_closed" => true}) do
       {:noreply, assign(socket, :administers, false)}
     else
-      _unwritten -> {:noreply, put_flash(socket, :error, "Couldn't save that just now.")}
+      _unwritten ->
+        {:noreply, answered(socket, :administers, nil, :refused, "Couldn't save that just now.")}
     end
   end
 
@@ -197,10 +213,10 @@ defmodule PrismWeb.SettingsLive.PeopleLive do
         {:noreply,
          socket
          |> update(:new_invitation, &if(match?(%{id: ^id}, &1), do: nil, else: &1))
-         |> put_flash(:info, message)}
+         |> answered(:invited, {:entry, id}, :said, message)}
 
       {:error, message, socket} ->
-        {:noreply, put_flash(socket, :error, message)}
+        {:noreply, answered(socket, :invited, {:entry, id}, :refused, message)}
     end
   end
 
@@ -303,8 +319,10 @@ defmodule PrismWeb.SettingsLive.PeopleLive do
   def handle_event("block_open", _params, socket),
     do: {:noreply, update(socket, :blocking, &(not &1))}
 
+  # What is typed into Blocked's field: a refusal of what it held before
+  # is no longer about it.
   def handle_event("block_form_changed", params, socket),
-    do: {:noreply, assign(socket, :block_typed, Map.take(params, ["name"]))}
+    do: {:noreply, assign(socket, block_typed: Map.take(params, ["name"]), block_refusal: nil)}
 
   def handle_event("ask_block_name", %{"name" => typed}, socket) do
     case typed |> to_string() |> String.trim() |> String.trim_leading("@") do
@@ -312,7 +330,8 @@ defmodule PrismWeb.SettingsLive.PeopleLive do
         {:noreply, socket}
 
       name ->
-        socket = assign(socket, :block_typed, %{"name" => typed})
+        # Sent again: what the last send was refused for is no longer said.
+        socket = assign(socket, block_typed: %{"name" => typed}, block_refusal: nil)
 
         # The account the @name stands for now is what is asked about, and
         # what the yes blocks (`door.deny`'s `resolved`): one it names
@@ -330,7 +349,7 @@ defmodule PrismWeb.SettingsLive.PeopleLive do
              )}
 
           {:error, reason} ->
-            {:noreply, put_flash(socket, :error, error_message(reason))}
+            {:noreply, assign(socket, :block_refusal, error_message(reason))}
         end
     end
   end
@@ -342,6 +361,7 @@ defmodule PrismWeb.SettingsLive.PeopleLive do
       socket,
       "door.deny",
       %{"value" => "@" <> name, "resolved" => identifier},
+      {:blocked, {:name, name}},
       &blocked("@" <> name, &1),
       fn socket ->
         socket
@@ -358,6 +378,7 @@ defmodule PrismWeb.SettingsLive.PeopleLive do
       socket,
       "door.deny",
       %{"value" => user_id, "resolved" => user_id},
+      {:blocked, {:person, user_id}},
       &blocked(name, &1),
       & &1,
       &not_blocked(user_id, name, &1, &2)
@@ -399,6 +420,7 @@ defmodule PrismWeb.SettingsLive.PeopleLive do
         socket,
         "door.remove",
         Map.merge(%{"id" => id, "effect" => effect}, Map.take(params, ["resolved", "open"])),
+        {removed_from(params["act"]), {:entry, id}},
         &removed(params["act"], params["name"], &1),
         & &1,
         &not_removed(params, &1, &2)
@@ -452,6 +474,7 @@ defmodule PrismWeb.SettingsLive.PeopleLive do
         socket,
         "door.switch",
         %{"open" => open == "true", "resolved" => shown},
+        {:switch, nil},
         & &1.message
       )
 
@@ -544,7 +567,7 @@ defmodule PrismWeb.SettingsLive.PeopleLive do
   # tools, then `done`; or its refusal, which says what was written when
   # some of it was. A block can take invitations with it, so both are
   # read again.
-  defp door_call(socket, tool, args, said, done \\ & &1, refused \\ &refused/2) do
+  defp door_call(socket, tool, args, {section, row}, said, done \\ & &1, refused \\ &refused/2) do
     case call_tool(socket, tool, args) do
       {:ok, %{message: _} = result} ->
         {:noreply,
@@ -554,7 +577,7 @@ defmodule PrismWeb.SettingsLive.PeopleLive do
          |> link_standing()
          |> load_installs()
          |> done.()
-         |> put_flash(:info, said.(result))}
+         |> answered(section, row, :said, said.(result))}
 
       # What changed since the question is said, and the page shows it as
       # it is now.
@@ -564,7 +587,7 @@ defmodule PrismWeb.SettingsLive.PeopleLive do
          |> load_door()
          |> load_invitations()
          |> load_installs()
-         |> then(&put_flash(&1, :error, refused.(&1, reason)))}
+         |> then(&answered(&1, section, row, :refused, refused.(&1, reason)))}
     end
   end
 
@@ -615,15 +638,16 @@ defmodule PrismWeb.SettingsLive.PeopleLive do
 
     case SystemLayer.answer(socket, {:remove_disk, person}, tool, %{"person" => person}, result) do
       {:ok, %{message: message}, socket} ->
-        socket |> load_door() |> put_flash(:info, message)
+        socket |> load_door() |> answered(:blocked, {:person, person}, :said, message)
 
       {:asked, socket} ->
         socket
 
+      # An answer that did not come is said as it is, never as a refusal.
       {:error, reason, socket} ->
         refusal = Prima.Refusal.classify(reason)
-        kind = if refusal.class == :uncertain, do: :warning, else: :error
-        put_flash(socket, kind, refusal.message)
+        kind = if refusal.class == :uncertain, do: :said, else: :refused
+        answered(socket, :blocked, {:person, person}, kind, refusal.message)
     end
   end
 
@@ -638,7 +662,7 @@ defmodule PrismWeb.SettingsLive.PeopleLive do
            %{"person" => person}
          ) do
       {:ok, %{message: message}, socket} ->
-        {:noreply, socket |> load_door() |> put_flash(:info, message)}
+        {:noreply, socket |> load_door() |> answered(:people, {:person, person}, :said, message)}
 
       {:asked, socket} ->
         {:noreply, socket}
@@ -648,11 +672,22 @@ defmodule PrismWeb.SettingsLive.PeopleLive do
         {:noreply,
          socket
          |> load_door()
-         |> put_flash(:error, "The administrators did not change: that person is no longer here.")}
+         |> answered(
+           :people,
+           {:person, person},
+           :refused,
+           "The administrators did not change: that person is no longer here."
+         )}
 
       {:error, reason, socket} ->
         {:noreply,
-         put_flash(socket, :error, "The administrators did not change: #{error_message(reason)}")}
+         answered(
+           socket,
+           :people,
+           {:person, person},
+           :refused,
+           "The administrators did not change: #{error_message(reason)}"
+         )}
     end
   end
 
@@ -691,6 +726,45 @@ defmodule PrismWeb.SettingsLive.PeopleLive do
   defp load_installs(socket), do: assign(socket, :installs, {:ok, []})
 
   defp person(socket, user_id), do: Enum.find(socket.assigns.people, &(&1.user_id == user_id))
+
+  # What a press answered, kept with the part it was pressed in and the
+  # row it was about.
+  defp answered(socket, section, row, kind, message),
+    do: assign(socket, :answer, %{section: section, row: row, kind: kind, lines: [message]})
+
+  # The part a `door.remove` was pressed in, by its act.
+  defp removed_from("remove"), do: :people
+  defp removed_from("unblock"), do: :blocked
+  defp removed_from(_cancel), do: :invited
+
+  # The keys an answer may name a row by: its entry, its person, its @name.
+  defp row_keys(row) do
+    for {kind, field} <- [
+          entry: :id,
+          entry: :allow,
+          person: :user_id,
+          person: :person,
+          name: :name
+        ],
+        value = row[field],
+        is_binary(value),
+        do: {kind, value}
+  end
+
+  # The answer drawn in this row: the one about it.
+  defp in_row(%{row: row} = answer, shown) when not is_nil(row),
+    do: if(row in row_keys(shown), do: answer)
+
+  defp in_row(_answer, _shown), do: nil
+
+  # The answer drawn at a part's head: the one pressed in it whose row no
+  # list of the page holds any more, or that was about no row.
+  defp at_head(%{section: section, row: row} = answer, section, assigns) do
+    rows = pending(assigns.invitations) ++ assigns.waiting ++ assigns.people ++ assigns.blocked
+    if is_nil(row) or not Enum.any?(rows, &(row in row_keys(&1))), do: answer
+  end
+
+  defp at_head(_answer, _section, _assigns), do: nil
 
   defp refused(_socket, reason), do: error_message(reason)
 
@@ -839,6 +913,14 @@ defmodule PrismWeb.SettingsLive.PeopleLive do
   defp shown(%{name: name}) when is_binary(name), do: "@" <> name
   defp shown(%{user_id: user_id}), do: user_id
 
+  # Whom a menu's item acts on, in the item's own words: an id is no
+  # word of a sentence.
+  defp whom(%{name: name}) when is_binary(name), do: "@" <> name
+  defp whom(_person), do: "this person"
+
+  defp whose(%{name: name}) when is_binary(name), do: "@" <> name <> "'s"
+  defp whose(_person), do: "this person's"
+
   # An installation's person, by the name they hold here or their id.
   defp install_person(%{name: name}) when is_binary(name), do: "@" <> name
   defp install_person(%{user_id: user_id}), do: user_id
@@ -863,26 +945,128 @@ defmodule PrismWeb.SettingsLive.PeopleLive do
   # The first letter of a name, drawn in its circle.
   attr :id, :string, required: true
   attr :value, :string, default: ""
-  attr :label, :string, required: true
 
   # An @name's field: the @ and the input are one field, and the field,
-  # not the text in it, takes the focus ring.
+  # not the text in it, takes the focus ring. Its label and its refusal
+  # are `form_field/1`'s, which the input names as `input/1` does.
   defp name_field(assigns) do
     ~H"""
-    <label class="flex min-w-0 flex-[1_1_12rem] items-center gap-2 rounded-lg border border-gray-700 bg-gray-800 px-3 focus-within:border-blue-500 focus-within:ring-2 focus-within:ring-blue-500/60">
-      <span class="text-gray-400" aria-hidden="true">@</span>
+    <div class="flex min-w-0 flex-[1_1_12rem] items-center gap-2 rounded-lg border border-border-default bg-surface-base px-3 focus-within:border-border-focus focus-within:ring-1 focus-within:ring-border-focus">
+      <span class="text-text-muted" aria-hidden="true">@</span>
       <input
         type="text"
         name="name"
         value={@value}
         id={@id}
         placeholder="ada"
-        aria-label={@label}
+        aria-describedby={@id <> "-refusal"}
         autocomplete="off"
         spellcheck="false"
-        class="min-w-0 flex-1 border-0 bg-transparent py-2 text-sm text-text-primary outline-none focus:outline-none focus:ring-0 focus-visible:outline-none"
+        class="min-w-0 flex-1 border-0 bg-transparent py-2 text-read text-text-primary outline-none placeholder:text-text-muted focus:outline-none focus:ring-0 focus-visible:outline-none"
       />
-    </label>
+    </div>
+    """
+  end
+
+  @doc """
+  The Invited part: every invitation still to be used and every allow
+  whose person never came, each with its Cancel, or, with none of either,
+  that nobody is invited now. `head` is the answer drawn at the part's
+  head, `answer` the one a row draws when it is about that row.
+  """
+  attr :invitations, :list, required: true
+  attr :waiting, :list, required: true
+  attr :people, :list, required: true
+  attr :me, :string, default: nil
+  attr :unread, :string, default: nil
+  attr :head, :map, default: nil
+  attr :answer, :map, default: nil
+
+  def invited(assigns) do
+    ~H"""
+    <div data-test="invited">
+      <.part id="invited" title="Invited">
+        <div :if={@head} class="mb-3">
+          <.row_answer answer={@head} />
+        </div>
+        <p
+          :if={@unread}
+          class="text-read py-2"
+          role="alert"
+          data-test="invitations-unread"
+        >
+          {@unread}
+        </p>
+        <p
+          :if={pending(@invitations) == [] and @waiting == [] and is_nil(@unread)}
+          class="text-read text-text-secondary py-2"
+          data-test="invited-none"
+        >
+          Nobody is invited now.
+        </p>
+        <ul class="divide-y divide-border-default">
+          <li
+            :for={i <- pending(@invitations)}
+            class="flex flex-wrap items-center gap-3 py-3"
+            data-test="invited-row"
+          >
+            <.avatar name={i[:name]} />
+            <div class="min-w-0 flex-1">
+              <p
+                class="truncate text-read font-medium text-text-primary"
+                data-test="invitation-name"
+              >
+                {if i[:name], do: "@" <> i.name, else: "Anyone with the link"}
+              </p>
+              <%!-- The line wraps rather than cut: when a link was made is what
+                  tells two alike apart, so no title hides it. --%>
+              <p
+                class="text-note text-text-secondary [overflow-wrap:anywhere]"
+                data-test="invited-line"
+              >
+                {issuer(i, @me, @people)}{if i[:thread_title],
+                  do: " · into " <> i.thread_title} · made
+                <.local_time at={i.made_at} clock data-test="invitation-made" /> · until
+                <.local_time at={i.expires_at} day />
+              </p>
+            </div>
+            <.button
+              variant="ghost"
+              phx-click="ask_invitation_revoke"
+              phx-value-id={i.id}
+              data-test="invitation-revoke"
+            >
+              Cancel
+            </.button>
+            <div :if={in_row(@answer, i)} class="w-full pl-12">
+              <.row_answer answer={@answer} />
+            </div>
+          </li>
+          <li
+            :for={w <- @waiting}
+            class="flex flex-wrap items-center gap-3 py-3"
+            data-test="waiting-row"
+          >
+            <.avatar name={w[:name]} />
+            <div class="min-w-0 flex-1">
+              <p class="truncate text-read font-medium text-text-primary">{entry_name(w)}</p>
+              <p class="text-note text-text-secondary">Can join, not joined yet</p>
+            </div>
+            <.button
+              variant="ghost"
+              phx-click="ask_cancel_waiting"
+              phx-value-id={w.id}
+              data-test="waiting-cancel"
+            >
+              Cancel
+            </.button>
+            <div :if={in_row(@answer, w)} class="w-full pl-12">
+              <.row_answer answer={@answer} />
+            </div>
+          </li>
+        </ul>
+      </.part>
+    </div>
     """
   end
 
@@ -891,6 +1075,7 @@ defmodule PrismWeb.SettingsLive.PeopleLive do
     ~H"""
     <.page
       title="People"
+      explain="Who is on this CYFR, who is invited, and who may join."
       context={@context}
       loading={@loading}
       refused={not @context.platform_admin}
@@ -920,35 +1105,69 @@ defmodule PrismWeb.SettingsLive.PeopleLive do
           ×
         </button>
       </p>
-      <.card>
-        <section id="invite-cyfr" data-test="invite-cyfr">
-          <h3 class="text-sm font-medium text-gray-200 mb-3">Invite someone</h3>
+      <.row_answer :if={at_head(@answer, :administers, assigns)} answer={@answer} />
+
+      <div data-test="door-switch">
+        <.part id="door-switch" title="Who may join">
+          <div class="flex items-center gap-4">
+            <div class="min-w-0 flex-1">
+              <p class="text-read font-medium text-text-primary">
+                Anyone with this CYFR's link can join
+              </p>
+              <p class="text-note text-text-secondary" data-test="door-switch-words">
+                {if @open,
+                  do: "On: anyone with the link, in the app or a browser, can join.",
+                  else: "Off: only people with an invitation."}
+              </p>
+            </div>
+            <button
+              type="button"
+              role="switch"
+              aria-checked={to_string(@open)}
+              aria-label="Anyone with this CYFR's link can join"
+              phx-click="ask_switch"
+              data-test="door-switch-toggle"
+              class={[
+                "relative inline-flex h-6 w-11 shrink-0 items-center rounded-full transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-border-focus",
+                if(@open, do: "bg-accent-primary", else: "bg-text-muted")
+              ]}
+            >
+              <span class={[
+                "inline-block h-5 w-5 rounded-full bg-surface-raised transition-transform",
+                if(@open, do: "translate-x-5", else: "translate-x-0.5")
+              ]} />
+            </button>
+          </div>
+          <div :if={at_head(@answer, :switch, assigns)} class="mt-3">
+            <.row_answer answer={@answer} />
+          </div>
+        </.part>
+      </div>
+
+      <div data-test="invite-cyfr">
+        <.part id="invite-cyfr" title="Invite someone">
           <form
             id="invitation-form"
             phx-change="invitation_form_changed"
             phx-submit="invitation_create"
-            class="flex flex-wrap gap-2 items-stretch"
           >
-            <.name_field
-              id={"invitation-name-#{@invitation_form}"}
-              value={@invitation_typed["name"]}
+            <.form_field
               label="Their @name"
-            />
-            <.button type="submit" data-test="invitation-create">
-              Create link
-            </.button>
+              for={"invitation-name-#{@invitation_form}"}
+              hint="With an @name, only that person can use the link. Leave it empty and the first person to open it gets in."
+              refusal={@invitation_refusal}
+            >
+              <div class="flex flex-wrap items-stretch gap-2">
+                <.name_field
+                  id={"invitation-name-#{@invitation_form}"}
+                  value={@invitation_typed["name"]}
+                />
+                <.button type="submit" data-test="invitation-create">
+                  Create link
+                </.button>
+              </div>
+            </.form_field>
           </form>
-          <.field_refusal :if={@invitation_refusal} id="invitation-refusal" class="mt-2">
-            {@invitation_refusal}
-          </.field_refusal>
-          <p
-            :if={!@invitation_refusal}
-            class="mt-2 text-note text-text-secondary"
-            data-test="invitation-name-words"
-          >
-            With an @name, only that person can use the link. Leave it empty and the first
-            person to open it gets in.
-          </p>
 
           <%!-- The link just made, shown once, under the button that made it,
                   and brought into the page's view. --%>
@@ -958,88 +1177,38 @@ defmodule PrismWeb.SettingsLive.PeopleLive do
             made={@new_invitation}
             class="mt-4 made"
           />
-        </section>
+        </.part>
+      </div>
 
-        <section id="invited" data-test="invited" class="mt-6" phx-hook="LocalTimes">
-          <h3 class="text-sm font-medium text-gray-200 mb-1">Invited</h3>
-          <p
-            :if={@unread[:invitations]}
-            class="text-sm py-2"
-            role="alert"
-            data-test="invitations-unread"
-          >
-            {@unread[:invitations]}
-          </p>
-          <p
-            :if={pending(@invitations) == [] and @waiting == [] and is_nil(@unread[:invitations])}
-            class="text-sm text-gray-400 py-2"
-            data-test="invited-none"
-          >
-            Nobody is invited now.
-          </p>
-          <ul class="divide-y divide-gray-800">
-            <li
-              :for={i <- pending(@invitations)}
-              class="flex items-center gap-3 py-3"
-              data-test="invited-row"
-            >
-              <.avatar name={i[:name]} />
-              <div class="min-w-0 flex-1">
-                <p class="truncate text-sm font-medium text-gray-100" data-test="invitation-name">
-                  {if i[:name], do: "@" <> i.name, else: "Anyone with the link"}
-                </p>
-                <%!-- The line wraps rather than cut: when a link was made is what
-                      tells two alike apart, so no title hides it. --%>
-                <p class="text-xs text-gray-400 [overflow-wrap:anywhere]" data-test="invited-line">
-                  {issuer(i, @context.user_id, @people)}{if i[:thread_title],
-                    do: " · into " <> i.thread_title} · made
-                  <.local_time at={i.made_at} clock data-test="invitation-made" /> · until
-                  <.local_time at={i.expires_at} day />
-                </p>
-              </div>
-              <.button
-                variant="ghost"
-                phx-click="ask_invitation_revoke"
-                phx-value-id={i.id}
-                data-test="invitation-revoke"
-              >
-                Cancel
-              </.button>
-            </li>
-            <li :for={w <- @waiting} class="flex items-center gap-3 py-3" data-test="waiting-row">
-              <.avatar name={w[:name]} />
-              <div class="min-w-0 flex-1">
-                <p class="truncate text-sm font-medium text-gray-100">{entry_name(w)}</p>
-                <p class="text-xs text-gray-400">Can join, not joined yet</p>
-              </div>
-              <.button
-                variant="ghost"
-                phx-click="ask_cancel_waiting"
-                phx-value-id={w.id}
-                data-test="waiting-cancel"
-              >
-                Cancel
-              </.button>
-            </li>
-          </ul>
-        </section>
+      <.invited
+        invitations={@invitations}
+        waiting={@waiting}
+        people={@people}
+        me={@context.user_id}
+        unread={@unread[:invitations]}
+        head={at_head(@answer, :invited, assigns)}
+        answer={@answer}
+      />
 
-        <section id="people-here" data-test="people-here" class="mt-6" phx-hook="LocalTimes">
-          <h3 class="text-sm font-medium text-gray-200 mb-1">People here</h3>
-          <p :if={@unread[:door]} class="text-sm py-2" role="alert" data-test="door-unread">
+      <div data-test="people-here">
+        <.part id="people-here" title="People here">
+          <div :if={at_head(@answer, :people, assigns)} class="mb-3">
+            <.row_answer answer={@answer} />
+          </div>
+          <p :if={@unread[:door]} class="text-read py-2" role="alert" data-test="door-unread">
             {@unread[:door]}
           </p>
-          <ul class="divide-y divide-gray-800">
+          <ul class="divide-y divide-border-default">
             <li
               :for={p <- @people}
-              class="flex items-center gap-3 py-3"
+              class="flex flex-wrap items-center gap-3 py-3"
               data-test="person"
               data-id={p.user_id}
             >
               <.avatar name={p[:name]} />
               <div class="min-w-0 flex-1">
-                <p class="truncate text-sm font-medium text-gray-100">{shown(p)}</p>
-                <p class="text-xs text-gray-400" data-test="person-standing">
+                <p class="truncate text-read font-medium text-text-primary">{shown(p)}</p>
+                <p class="text-note text-text-secondary" data-test="person-standing">
                   <%= cond do %>
                     <% p.admin and p.user_id == @context.user_id -> %>
                       Administrator · you
@@ -1062,7 +1231,7 @@ defmodule PrismWeb.SettingsLive.PeopleLive do
                   aria-haspopup="menu"
                   aria-controls={"person-actions-" <> p.user_id}
                   data-test="person-menu"
-                  class="rounded px-2 py-1 text-gray-400 hover:bg-gray-800 hover:text-text-primary"
+                  class="rounded px-2 py-1 text-text-secondary hover:bg-surface-overlay hover:text-text-primary"
                 >
                   ⋯
                 </button>
@@ -1072,7 +1241,7 @@ defmodule PrismWeb.SettingsLive.PeopleLive do
                   role="menu"
                   aria-label={"What to do about " <> shown(p)}
                   phx-hook="Menu"
-                  class="absolute right-0 z-10 mt-1 flex w-56 flex-col rounded-lg border border-gray-700 bg-gray-900 py-1 shadow-lg"
+                  class="absolute right-0 z-10 mt-1 flex w-56 flex-col rounded-lg border border-border-default bg-surface-raised py-1 shadow-lg"
                   data-test="person-actions"
                 >
                   <button
@@ -1082,9 +1251,9 @@ defmodule PrismWeb.SettingsLive.PeopleLive do
                     phx-value-id={p.user_id}
                     role="menuitem"
                     data-test="person-make-admin"
-                    class="px-3 py-2 text-left text-sm text-gray-200 hover:bg-gray-800"
+                    class="px-3 py-2 text-left text-read text-text-primary hover:bg-surface-overlay"
                   >
-                    Make an administrator
+                    Make {whom(p)} an administrator
                   </button>
                   <button
                     :if={p.admin}
@@ -1093,9 +1262,9 @@ defmodule PrismWeb.SettingsLive.PeopleLive do
                     phx-value-id={p.user_id}
                     role="menuitem"
                     data-test="person-clear-admin"
-                    class="px-3 py-2 text-left text-sm text-gray-200 hover:bg-gray-800"
+                    class="px-3 py-2 text-left text-read text-text-primary hover:bg-surface-overlay"
                   >
-                    No longer an administrator
+                    Remove {whom(p)} as administrator
                   </button>
                   <button
                     :if={not p.admin and not @open}
@@ -1104,9 +1273,9 @@ defmodule PrismWeb.SettingsLive.PeopleLive do
                     phx-value-id={p.user_id}
                     role="menuitem"
                     data-test="person-remove"
-                    class="px-3 py-2 text-left text-sm text-gray-200 hover:bg-gray-800"
+                    class="px-3 py-2 text-left text-read text-text-primary hover:bg-surface-overlay"
                   >
-                    Remove
+                    Remove {whom(p)}
                   </button>
                   <button
                     :if={not p.admin}
@@ -1115,14 +1284,14 @@ defmodule PrismWeb.SettingsLive.PeopleLive do
                     phx-value-id={p.user_id}
                     role="menuitem"
                     data-test="person-block"
-                    class="px-3 py-2 text-left text-sm text-red-300 hover:bg-gray-800"
+                    class="px-3 py-2 text-left text-read text-status-error hover:bg-surface-overlay"
                   >
-                    Block
+                    Block {whom(p)}
                   </button>
                   <p
                     :if={not p.admin and @open}
                     role="none"
-                    class="px-3 py-2 text-xs text-gray-400"
+                    class="px-3 py-2 text-note text-text-secondary"
                     data-test="person-open-words"
                   >
                     While anyone with the link can join, someone removed could come straight
@@ -1130,15 +1299,20 @@ defmodule PrismWeb.SettingsLive.PeopleLive do
                   </p>
                 </div>
               </div>
+              <div :if={in_row(@answer, p)} class="w-full pl-12">
+                <.row_answer answer={@answer} />
+              </div>
             </li>
           </ul>
-        </section>
+        </.part>
+      </div>
 
-        <section id="blocked" data-test="blocked" class="mt-6" phx-hook="LocalTimes">
-          <div class="mb-1 flex items-center gap-3">
-            <h3 class="min-w-0 flex-1 text-sm font-medium text-gray-200">Blocked</h3>
+      <div data-test="blocked">
+        <.part id="blocked" title="Blocked">
+          <:actions>
             <.button
-              variant="ghost"
+              variant="secondary"
+              size="sm"
               phx-click="block_open"
               aria-expanded={to_string(@blocking)}
               aria-controls="block-name-form"
@@ -1146,37 +1320,44 @@ defmodule PrismWeb.SettingsLive.PeopleLive do
             >
               Block an @name
             </.button>
-          </div>
-          <p class="text-xs text-gray-400" data-test="block-name-words">
+          </:actions>
+          <p class="max-w-prose-line text-note text-text-secondary" data-test="block-name-words">
             For someone who is not here: they can never come in, by any link.
           </p>
+          <div :if={at_head(@answer, :blocked, assigns)} class="mt-3">
+            <.row_answer answer={@answer} />
+          </div>
           <form
             :if={@blocking}
             id="block-name-form"
             phx-change="block_form_changed"
             phx-submit="ask_block_name"
-            class="mt-2 flex flex-wrap gap-2 items-stretch"
+            class="mt-3"
           >
-            <.name_field
-              id={"block-name-#{@block_form}"}
-              value={@block_typed["name"]}
+            <.form_field
               label="The @name to block"
-            />
-            <.button type="submit" variant="danger" data-test="block-name">
-              Block
-            </.button>
+              for={"block-name-#{@block_form}"}
+              refusal={@block_refusal}
+            >
+              <div class="flex flex-wrap items-stretch gap-2">
+                <.name_field id={"block-name-#{@block_form}"} value={@block_typed["name"]} />
+                <.button type="submit" variant="danger" data-test="block-name">
+                  Block
+                </.button>
+              </div>
+            </.form_field>
           </form>
-          <ul class="divide-y divide-gray-800">
+          <ul class="divide-y divide-border-default">
             <li
               :for={b <- @blocked}
-              class="flex items-center gap-3 py-3"
+              class="flex flex-wrap items-center gap-3 py-3"
               data-test="blocked-row"
               data-id={b.id}
             >
               <.avatar name={b[:name]} />
               <div class="min-w-0 flex-1">
-                <p class="truncate text-sm font-medium text-gray-100">{entry_name(b)}</p>
-                <p class="text-xs text-gray-400">
+                <p class="truncate text-read font-medium text-text-primary">{entry_name(b)}</p>
+                <p class="text-note text-text-secondary">
                   <%= if b[:person] && removing?(@removing_disk, b.person) do %>
                     <span data-test="door-removing-disk">Removing {entry_name(b)}'s disk…</span>
                   <% else %>
@@ -1194,7 +1375,7 @@ defmodule PrismWeb.SettingsLive.PeopleLive do
                   aria-haspopup="menu"
                   aria-controls={"blocked-actions-" <> b.id}
                   data-test="blocked-menu"
-                  class="rounded px-2 py-1 text-gray-400 hover:bg-gray-800 hover:text-text-primary"
+                  class="rounded px-2 py-1 text-text-secondary hover:bg-surface-overlay hover:text-text-primary"
                 >
                   ⋯
                 </button>
@@ -1204,7 +1385,7 @@ defmodule PrismWeb.SettingsLive.PeopleLive do
                   role="menu"
                   aria-label={"What to do about " <> entry_name(b)}
                   phx-hook="Menu"
-                  class="absolute right-0 z-10 mt-1 flex w-64 flex-col rounded-lg border border-gray-700 bg-gray-900 py-1 shadow-lg"
+                  class="absolute right-0 z-10 mt-1 flex w-64 flex-col rounded-lg border border-border-default bg-surface-raised py-1 shadow-lg"
                   data-test="blocked-actions"
                 >
                   <button
@@ -1213,9 +1394,9 @@ defmodule PrismWeb.SettingsLive.PeopleLive do
                     phx-value-id={b.id}
                     role="menuitem"
                     data-test="unblock"
-                    class="px-3 py-2 text-left text-sm text-gray-200 hover:bg-gray-800"
+                    class="px-3 py-2 text-left text-read text-text-primary hover:bg-surface-overlay"
                   >
-                    Unblock
+                    Unblock {whom(b)}
                   </button>
                   <button
                     :if={b[:person] && is_nil(@removing_disk)}
@@ -1224,60 +1405,33 @@ defmodule PrismWeb.SettingsLive.PeopleLive do
                     phx-value-person={b.person}
                     role="menuitem"
                     data-test="door-remove-disk"
-                    class="px-3 py-2 text-left hover:bg-gray-800"
+                    class="px-3 py-2 text-left hover:bg-surface-overlay"
                   >
-                    <span class="block text-sm text-red-300">Remove disk</span>
-                    <span class="block text-xs text-gray-400">
+                    <span class="block text-read text-status-error">
+                      Remove {whose(b)} disk
+                    </span>
+                    <span class="block text-note text-text-secondary">
                       Their files and their programs' folders and sign-ins here, for good
                     </span>
                   </button>
                 </div>
               </div>
+              <div :if={in_row(@answer, b)} class="w-full pl-12">
+                <.row_answer answer={@answer} />
+              </div>
             </li>
           </ul>
-        </section>
-
-        <section
-          id="door-switch"
-          data-test="door-switch"
-          class="mt-6 flex items-center gap-4 border-t border-gray-800 pt-4"
-        >
-          <div class="min-w-0 flex-1">
-            <p class="text-sm font-medium text-gray-100">Anyone with this CYFR's link can join</p>
-            <p class="text-xs text-gray-400" data-test="door-switch-words">
-              {if @open,
-                do: "On: anyone with the link, in the app or a browser, can join.",
-                else: "Off: only people with an invitation."}
-            </p>
-          </div>
-          <button
-            type="button"
-            role="switch"
-            aria-checked={to_string(@open)}
-            aria-label="Anyone with this CYFR's link can join"
-            phx-click="ask_switch"
-            data-test="door-switch-toggle"
-            class={[
-              "relative inline-flex h-6 w-11 shrink-0 items-center rounded-full transition-colors",
-              if(@open, do: "bg-blue-600", else: "bg-gray-700")
-            ]}
-          >
-            <span class={[
-              "inline-block h-5 w-5 rounded-full bg-white transition-transform",
-              if(@open, do: "translate-x-5", else: "translate-x-0.5")
-            ]} />
-          </button>
-        </section>
-      </.card>
+        </.part>
+      </div>
 
       <%!-- Shown while there is one: each person adds and removes their own
              under Devices. --%>
-      <.card :if={@installs != {:ok, []}}>
-        <section id="installs" data-test="installs">
-          <h3 class="text-sm font-medium text-text-primary mb-1">Installations of the CYFR app</h3>
-          <p class="text-xs text-gray-400 mb-2">
-            Each person's CYFR app here, and how it connects now.
-          </p>
+      <div :if={@installs != {:ok, []}} data-test="installs">
+        <.part
+          id="installs"
+          title="Installations of the CYFR app"
+          explain="Each person's CYFR app here, and how it connects now."
+        >
           <%= case @installs do %>
             <% {:ok, installs} -> %>
               <.table id="install-rows" rows={installs}>
@@ -1294,12 +1448,12 @@ defmodule PrismWeb.SettingsLive.PeopleLive do
                 </:col>
               </.table>
             <% :unread -> %>
-              <p class="text-sm" role="alert" data-test="installs-unread">
+              <p class="text-read" role="alert" data-test="installs-unread">
                 The installations could not be read just now. Open this page again shortly.
               </p>
           <% end %>
-        </section>
-      </.card>
+        </.part>
+      </div>
     </.page>
     """
   end
