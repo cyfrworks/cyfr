@@ -69,6 +69,20 @@ test("in the hand the strip, the messages and the canvas are one at a time, each
   assert.match(hand, /#aqua-panel-root:is\(\[data-showing="list"\], \[data-open\]\) \.aqua-canvas-head \{ display: none; \}/)
 })
 
+test("in the hand what the strip, the messages or New's card cover is not drawn, so no key and no reader comes to it, but for the dock over the strip", () => {
+  const under = CHROME.slice(CHROME.indexOf("@media (width < theme(--breakpoint-desk))"))
+  assert.match(
+    under,
+    /:root:has\(#aqua-panel-root:is\(\[data-showing="list"\], \[data-open\]\)\) :is\(#canvas, #shell-link, #shell-picker\) \{ visibility: hidden; \}/
+  )
+  assert.match(
+    under,
+    /:root:has\(#aqua-panel-root\[data-showing="list"\]\):not\(:has\(#aqua-strip-people\)\) \.canvas-dock\[data-canvas-waits\] \{ visibility: visible; \}/
+  )
+  const hand = CSS.slice(CSS.lastIndexOf("@media (width < theme(--breakpoint-desk))"))
+  assert.match(hand, /#aqua-panel-root:has\(\.aqua-strip-people\) \.aqua-strip \{ visibility: hidden; \}/)
+})
+
 test("a name gives way to its row's numbers, which stand at the row's right end", () => {
   assert.match(CSS, /\.aqua-strip-name\s*\{[^}]*min-width:\s*0;[^}]*text-overflow:\s*ellipsis;/)
   assert.match(CSS, /\.aqua-strip-counts\s*\{[^}]*flex:\s*none;[^}]*margin-left:\s*auto;/)

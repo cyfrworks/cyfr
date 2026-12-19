@@ -437,6 +437,8 @@
   }
   #aqua-panel-root:is([data-showing="list"], [data-open]) .aqua-canvas-head { display: none; }
   .aqua-strip-people { inset: 0; width: auto; max-height: none; border-radius: 0; box-shadow: none; }
+  /* Under it the strip is neither the keyboard's nor a screen reader's. */
+  #aqua-panel-root:has(.aqua-strip-people) .aqua-strip { visibility: hidden; }
   .aqua-panel-error { left: 8px; right: 8px; width: auto; }
 
   /* In the hand the lines are a notice at the screen's top, each cut to
