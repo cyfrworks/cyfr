@@ -914,15 +914,18 @@ defmodule Sanctum.Catalog do
 
   @doc """
   A call's arguments as the call log records them: every argument
-  its action declares as bulk content replaced by its size and digest
-  (`Prima.Operation.logged/2`). A tool the catalog does not hold, a
-  proxied one among them, is returned as it is.
+  its action declares as bulk content replaced by its length alone
+  (`Prima.Operation.logged/2`). Arguments nothing here declares, those
+  of an undeclared action or of a tool the catalog does not hold among
+  them, are measured whole (`Prima.Arg.undeclared/1`). An outside server's
+  tool is one of these until the gate lets the call through to its server,
+  which logs it as it was sent.
   """
   @spec logged_input(String.t(), term()) :: term()
   def logged_input(name, args) when is_binary(name) do
     case lookup(name) do
       {:ok, {_module, meta}} -> Operation.logged(meta, args)
-      :miss -> args
+      :miss -> Prima.Arg.undeclared(args)
     end
   end
 

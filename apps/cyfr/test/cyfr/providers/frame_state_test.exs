@@ -11,7 +11,7 @@ defmodule Cyfr.Providers.FrameStateTest do
   alone, refused `forbidden` with nothing written to a session, a key and
   a frame's system action, and refused at publication in
   `tincture.actions`; and the log's public read of a put shows its
-  value's size and digest and its key redacted, never either, a `stale`
+  value's length and its key redacted, never either, a `stale`
   refusal's too.
   """
 
@@ -253,7 +253,7 @@ defmodule Cyfr.Providers.FrameStateTest do
       assert stored() == []
     end
 
-    test "the log's public read holds a put's size and digest and its key redacted, a stale refusal's too",
+    test "the log's public read holds a put's length and its key redacted, a stale refusal's too",
          %{source: source} do
       frame = framed!(source, @canvas, canvas!(source), "daily")
 
@@ -277,7 +277,7 @@ defmodule Cyfr.Providers.FrameStateTest do
           do: refute(read =~ secret)
 
       for %{input: input} <- puts do
-        assert %{"key" => redacted, "value" => %{"size" => _, "digest" => "sha256:" <> _}} =
+        assert %{"key" => redacted, "value" => %{"not_kept_bytes" => _}} =
                  input
 
         refute redacted == "pinboard-7f3a"

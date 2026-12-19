@@ -253,16 +253,16 @@ defmodule Emissary.MCP.Router do
   # no tool, a tool or method the table does not know, a read that names
   # no resource — is the request's admission decision, recorded under its
   # call id (the pipeline's, or one minted here for a caller that arrived
-  # with none) with the names the request said, and answered as the
-  # protocol error it is, `message` naming what the request said.
-  defp refused(ctx, reason, message, tool, input) do
-    record_refusal(ctx, reason, tool, input)
+  # with none) with the names the request said and no more of its
+  # arguments than their length (`Prima.Arg.undeclared/1`), and
+  # answered as the protocol error it is, `message` naming what the
+  # request said.
+  defp refused(ctx, reason, message, tool, arguments) do
+    record_refusal(ctx, reason, {tool, input_action(arguments)}, Prima.Arg.undeclared(arguments))
     error(reason, message: message)
   end
 
-  defp record_refusal(ctx, reason, tool, input) do
-    input = if is_map(input) and not is_struct(input), do: input, else: %{}
-
+  defp record_refusal(ctx, reason, {tool, action}, input) do
     # Under the pipeline's call id, or one the decision mints for a caller
     # that arrived with none.
     decision =
@@ -270,7 +270,7 @@ defmodule Emissary.MCP.Router do
         call_id: ctx.call_id,
         plane: :external,
         tool: tool,
-        action: input_action(input)
+        action: action
       )
 
     Sanctum.Decisions.open(ctx, decision, %{input: input})
@@ -290,7 +290,7 @@ defmodule Emissary.MCP.Router do
         # A URI no declared operation reads: refused here, before the gate,
         # and answered below by its class like every other refusal.
         {:error, reason} = refused ->
-          record_refusal(ctx, reason, nil, %{"uri" => uri})
+          record_refusal(ctx, reason, {nil, nil}, %{"uri" => uri})
           refused
       end
 

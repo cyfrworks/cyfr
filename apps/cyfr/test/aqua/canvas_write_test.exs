@@ -6,7 +6,7 @@ defmodule Aqua.CanvasWriteTest do
   Aqua writes a canvas itself, through `canvas.write`. A scripted turn's
   call runs as the model made it: the new version is laid whole, the card
   pieces among its files, registered and allocated, while the turn opens
-  no stream and the call log holds each file as its size and digest.
+  no stream and the call log holds each file as its length.
   What the canvas reads of a card's params and the acts it sends are
   written in its block, and inspecting the version answers a manifest
   that holds them. A React
@@ -86,7 +86,7 @@ defmodule Aqua.CanvasWriteTest do
 
   test "the write runs as the model made it: the version laid whole with the card pieces " <>
          "and the params it reads, registered and allocated, no stream opened and each file " <>
-         "logged as its size and digest",
+         "logged as its length",
        %{ctx: ctx, thread: thread} do
     turn = asked!(ctx, thread, write_args("vanilla", @files))
     assert %{dispatch_state: "closed", outcome: "ok"} = canvas_step(ctx, turn)
@@ -129,7 +129,7 @@ defmodule Aqua.CanvasWriteTest do
     assert result =~ "t:local.#{@canvas}:0.1.0"
 
     # No stream was opened by anything the turn ran, and the call log
-    # holds each file as its size and digest, never its text.
+    # holds each file as its length, never its text.
     logs =
       Arca.Repo.all(from(l in Arca.Schemas.CallLog, where: l.athanor_id == ^ctx.athanor_id))
 
@@ -248,10 +248,5 @@ defmodule Aqua.CanvasWriteTest do
     step
   end
 
-  defp measured(bytes) do
-    %{
-      "size" => byte_size(bytes),
-      "digest" => "sha256:" <> Base.encode16(:crypto.hash(:sha256, bytes), case: :lower)
-    }
-  end
+  defp measured(bytes), do: %{"not_kept_bytes" => byte_size(bytes)}
 end

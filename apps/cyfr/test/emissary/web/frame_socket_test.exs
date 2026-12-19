@@ -1858,13 +1858,13 @@ defmodule Emissary.Web.FrameSocketTest do
         assert by == source.user_id
       end
 
-      # One decision, whose request row holds the value's size and digest
+      # One decision, whose request row holds the value's length
       # and the key redacted, never either.
       assert [row] = log_rows(source.user_id)
       assert row.action == "put" and row.status != "error"
       refute row.input =~ "pinboard-7f3a"
       refute row.input =~ "porto-lisbon-91c2"
-      assert %{"value" => %{"size" => _, "digest" => "sha256:" <> _}} = Jason.decode!(row.input)
+      assert %{"value" => %{"not_kept_bytes" => _}} = Jason.decode!(row.input)
     end
 
     # The save reads only what state.put's declaration requires: handed

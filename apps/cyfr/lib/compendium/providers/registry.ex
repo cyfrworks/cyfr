@@ -326,7 +326,7 @@ defmodule Compendium.Providers.Registry do
               ]
             ),
             # The complaint's words and whom it names are the person's
-            # alone: the call log keeps each as its size and digest
+            # alone: the call log keeps each one's length
             # (`Prima.Arg.logged/2`), and the registry's receipt is what
             # the call answers.
             Arg.new("details", :string,

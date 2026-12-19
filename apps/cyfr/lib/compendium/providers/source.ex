@@ -548,8 +548,8 @@ defmodule Compendium.Providers.Source do
 
   # An edit off its shape is named by its position in the list and its
   # kind, never by its content, which a refusal's sentence would carry into
-  # the call log's error (the argument itself is logged as its size and
-  # digest).
+  # the call log's error (of the argument itself the log keeps the length
+  # alone).
   defp malformed(edit, position) do
     kind =
       case edit do

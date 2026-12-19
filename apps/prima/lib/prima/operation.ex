@@ -920,15 +920,26 @@ defmodule Prima.Operation do
   @doc """
   A call's arguments as a log records them (`Prima.Arg.logged/2`) under
   the declaration of the action it names: bulk content measured, never
-  kept. A call naming no declared action is returned as it is.
+  kept. What no declaration names is measured too
+  (`Prima.Arg.undeclared/1`): an argument the action does not declare, and
+  the whole of a call naming no declared action. `cast/2` refuses both, so
+  a call that runs is recorded by its declarations alone.
   """
   @spec logged(map(), term()) :: term()
   def logged(%{operations: operations}, %{} = input) when not is_struct(input) do
     case Enum.find(operations, &(&1.action == Map.get(input, "action"))) do
-      nil -> input
-      operation -> Arg.logged(operation.args, input)
+      nil ->
+        Arg.undeclared(input)
+
+      operation ->
+        names = ["action" | Enum.map(operation.args, & &1.name)]
+        {declared, undeclared} = Map.split(input, names)
+
+        operation.args
+        |> Arg.logged(declared)
+        |> Map.merge(Map.new(undeclared, fn {key, value} -> {key, Arg.undeclared(value)} end))
     end
   end
 
-  def logged(_definition, input), do: input
+  def logged(_definition, input), do: Arg.undeclared(input)
 end
