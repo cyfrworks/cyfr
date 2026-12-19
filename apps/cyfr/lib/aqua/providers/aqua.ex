@@ -1709,15 +1709,15 @@ defmodule Aqua.Providers.Aqua do
       do:
         {:error,
          {:invalid_argument,
-          "'#{name}' is the soul — it ships with the server and is edited with update, never created"}},
+          "'#{name}' is Aqua's instructions — it comes with CYFR and is edited with update, never created"}},
       else: :ok
   end
 
   defp bundled_delete_message(name) do
     if AquaPath.soul?(name),
-      do: "The soul ships with the server and cannot be deleted — edit it, or reset",
+      do: "Aqua's instructions come with CYFR and cannot be deleted — edit them, or reset",
       else:
-        "Crew member '#{name}' ships with the server and cannot be deleted — " <>
+        "Crew member '#{name}' comes with CYFR and cannot be deleted — " <>
           "disable it instead (update name=#{name} disabled=true)"
   end
 

@@ -2315,6 +2315,6 @@ defmodule Compendium.Providers.Entry do
   defp not_removable(reference, :bundled),
     do:
       {:error,
-       "#{reference} ships with the server and cannot be deleted — " <>
+       "#{reference} comes with CYFR and cannot be deleted — " <>
          "edit it, or use action=reset to restore it"}
 end

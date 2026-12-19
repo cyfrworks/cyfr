@@ -1613,12 +1613,12 @@ defmodule Aqua.Files.ProviderToolTest do
                  "content" => "x"
                })
 
-      assert msg =~ "soul"
+      assert msg =~ "is Aqua's instructions — it comes with CYFR"
 
       assert {:error, {:invalid_argument, msg}} =
                Tool.handle("aqua", ctx, %{"action" => "delete", "name" => "aqua"})
 
-      assert msg =~ "soul ships with the server"
+      assert msg =~ "Aqua's instructions come with CYFR and cannot be deleted"
 
       {:ok, %{updated: "aqua"}} =
         Tool.handle("aqua", ctx, %{"action" => "update", "name" => "aqua", "title" => "Mine"})

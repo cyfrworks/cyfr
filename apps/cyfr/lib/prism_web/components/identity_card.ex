@@ -3,70 +3,55 @@
 
 defmodule PrismWeb.IdentityCard do
   @moduledoc """
-  The person's name and their account's identifier in Settings
-  (`PrismWeb.SettingsLive.AccountLive`): the name this CYFR recorded for them and the
-  identifier that names their account. Their account, its keys and
-  its recovery code are the account pages', never this CYFR's.
+  The person's name in Settings (`PrismWeb.SettingsLive.AccountLive`): the
+  name this CYFR recorded for them. Their account, its keys and its
+  recovery code are the account pages', never this CYFR's.
 
   A person this CYFR has recorded no name for finishes it here: they type
   the name their account holds, and the page records it once cyfr.run
-  says it is theirs (`session.name`), or shows the refusal's sentence.
+  says it is theirs (`session.name`), or shows the refusal's sentence
+  under the field (`#identity-name-input-refusal`), which goes as the
+  field changes (`identity_name_changed`) and at the next submit.
 
   Its controls carry `data-test` names: `identity`, `identity-name`,
-  `identity-identifier`, `identity-name-form`, `identity-name-input` and
-  `identity-name-error`.
+  `identity-name-form` and `identity-name-input`.
   """
 
   use Phoenix.Component
 
+  import PrismWeb.CoreComponents, only: [button: 1, form_field: 1, input: 1]
+
   attr :name, :string, default: nil
-  attr :identifier, :string, default: nil
   attr :error, :string, default: nil
 
-  @doc "The card. Its form submits `identity_name` with `name` to the page."
+  @doc "The name, or the form that finishes it, which submits `identity_name` with `name`."
   def card(assigns) do
     ~H"""
-    <section data-test="identity" class="space-y-2">
-      <h3 class="text-sm font-medium text-gray-400">Your @name</h3>
-      <p :if={@name} data-test="identity-name" class="text-lg text-text-primary">@{@name}</p>
+    <div data-test="identity" class="space-y-3">
+      <p :if={@name} data-test="identity-name" class="text-title text-text-primary">@{@name}</p>
       <form
         :if={is_nil(@name)}
         phx-submit="identity_name"
+        phx-change="identity_name_changed"
+        autocomplete="off"
         data-test="identity-name-form"
-        class="space-y-2"
+        class="max-w-xl space-y-3"
       >
-        <p class="text-sm text-gray-300">
+        <p class="text-read text-text-secondary">
           This CYFR does not know your @name yet. Type it here.
         </p>
-        <div class="flex flex-wrap items-center gap-2">
-          <span class="text-gray-400">@</span>
-          <input
-            type="text"
+        <.form_field label="Your @name" for="identity-name-input" refusal={@error}>
+          <.input
+            id="identity-name-input"
             name="name"
-            autocomplete="off"
             spellcheck="false"
+            placeholder="name"
             data-test="identity-name-input"
-            class="flex-1 rounded-lg bg-gray-800 border border-gray-700 px-3 py-1.5 text-sm text-text-primary"
           />
-          <button
-            type="submit"
-            phx-disable-with="Checking…"
-            class="px-3 py-1.5 text-xs rounded bg-indigo-900 text-indigo-100 border border-indigo-700 hover:bg-indigo-800 whitespace-nowrap"
-          >
-            Finish getting your @name
-          </button>
-        </div>
-        <p :if={@error} role="alert" data-test="identity-name-error" class="text-sm text-red-300">
-          {@error}
-        </p>
+        </.form_field>
+        <.button type="submit" phx-disable-with="Checking…">Finish getting your @name</.button>
       </form>
-      <p :if={@identifier} class="text-xs text-gray-500">
-        Your account's identifier:
-        <span data-test="identity-identifier" class="font-mono break-all text-gray-300">
-          {@identifier}
-        </span>
-      </p>
-    </section>
+    </div>
     """
   end
 end

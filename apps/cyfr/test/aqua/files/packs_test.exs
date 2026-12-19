@@ -872,13 +872,13 @@ defmodule Aqua.Files.PacksTest do
       {:ok, _} =
         Files.write(actor, "aqua/scrolls/mine/skills/a/SKILL.md", "---\nname: a\n---\n\nb\n")
 
+      # A pack's own record is CYFR's to write: refused in the store's one
+      # sentence for it, whoever's pack it is.
       for pack <- [name, "mine"] do
-        assert {:error, {:invalid_argument, _}} =
-                 Files.write(
-                   actor,
-                   "aqua/scrolls/#{pack}/.cyfr-pack.json",
-                   ~s({"origin": "own", "on": true})
-                 )
+        record = "aqua/scrolls/#{pack}/.cyfr-pack.json"
+
+        assert Files.write(actor, record, ~s({"origin": "own", "on": true})) ==
+                 {:error, {:invalid_argument, "'#{record}' is written by CYFR alone"}}
       end
 
       assert revision(ctx, name) == before

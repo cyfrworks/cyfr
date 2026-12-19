@@ -577,7 +577,7 @@ defmodule Compendium.Providers.SourceTest do
         end
 
         assert {:error, {:invalid_argument, msg}} = Arca.Files.write(actor, path, "{}")
-        assert msg =~ "'#{path}' is outside any entry"
+        assert msg =~ "'#{path}' is outside any reagent or tincture"
 
         for op <- @guest_mutations do
           assert {:error, {:guest_error, "storage_path_denied", msg}} = guest(ctx, op, path),

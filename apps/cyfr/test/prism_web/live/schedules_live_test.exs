@@ -28,10 +28,13 @@ defmodule PrismWeb.SchedulesLiveTest do
 
     {view, _html} = mount_athanor(conn, "/schedules")
     render_click(view, "toggle_create")
-    render_change(view, "change", %{"cron_preset" => "custom"})
+    # The form opens on Ask Aqua; these tests make a reagent's schedule.
+    render_change(view, "change", %{"cron_preset" => "custom", "target" => "reagent"})
 
+    # A form is sent whole, the target it shows among its fields.
     params = %{
       "name" => "console-schedule-#{System.unique_integer([:positive])}",
+      "target" => "reagent",
       "reference" => "r:local.schedule-target",
       "cron_custom" => "0 0 1 1 *",
       "function" => "api#run",
@@ -64,54 +67,381 @@ defmodule PrismWeb.SchedulesLiveTest do
     refute :sys.get_state(view.pid).socket.assigns.show_create
   end
 
-  # N25: the schedules' table is drawn as the shared table is: no
-  # sideways scroll and no cell held to one line; while the page is
-  # narrower than its nine columns each row stacks its cells under their
-  # labels, Missed Runs' form and the row's actions among them; a name or
-  # reference cut short in the wide table is whole on hover.
-  test "a schedule's row stacks under its labels and nothing scrolls sideways",
-       %{view: view, params: params} do
+  # The schedules are a list, never a table: each row its four parts, side
+  # by side while the page holds them and one under the other when it
+  # does not, with no part held to one line and nothing scrolled sideways,
+  # the "Runs next" line above the rows among them.
+  test "a schedule's row is four parts at every width, in no table, and nothing scrolls sideways",
+       %{view: view, ctx: ctx, params: params} do
     render_submit(view, "create", params)
+    {:ok, %{id: id}} = schedule(ctx, params)
 
-    [table] =
-      view
-      |> render()
-      |> LazyHTML.from_fragment()
-      |> LazyHTML.query("table")
-      |> Enum.filter(&(LazyHTML.text(&1) =~ "Missed Runs"))
+    next = view |> element("#schedule-next") |> render() |> LazyHTML.from_fragment()
+    refute LazyHTML.to_html(next) =~ "whitespace-nowrap"
+    refute LazyHTML.to_html(next) =~ "overflow-x-auto"
+    assert Enum.empty?(LazyHTML.query(next, "table, th, td"))
 
-    html = LazyHTML.to_html(table)
-    refute html =~ "whitespace-nowrap"
-    refute view |> element("#schedule-rows") |> render() =~ "overflow-x-auto"
-    rows = table
-    classes = table |> LazyHTML.attribute("class") |> hd() |> String.split()
-    assert "block" in classes and "@5xl:table" in classes
+    # A name of one long word breaks; that the line then fits a phone is
+    # the browser's to show.
+    assert next |> LazyHTML.query("p#schedule-next") |> LazyHTML.attribute("class") |> hd() =~
+             "[overflow-wrap:anywhere]"
 
-    [row] = rows |> LazyHTML.query("tbody tr") |> Enum.to_list()
+    rows = view |> element("#schedule-rows") |> render() |> LazyHTML.from_fragment()
+    refute LazyHTML.to_html(rows) =~ "whitespace-nowrap"
+    refute LazyHTML.to_html(rows) =~ "overflow-x-auto"
+    assert Enum.empty?(LazyHTML.query(rows, "table, th, td"))
+    refute LazyHTML.to_html(rows) =~ "data-label"
 
-    assert row |> LazyHTML.query("td") |> Enum.flat_map(&LazyHTML.attribute(&1, "data-label")) ==
-             [
-               "Name",
-               "Reference",
-               "Schedule",
-               "Missed Runs",
-               "Status",
-               "Next Run",
-               "Last Success",
-               "Results"
-             ]
+    [row] = rows |> LazyHTML.query("ul#schedule-rows > li") |> Enum.to_list()
 
-    for cell <- LazyHTML.query(row, "td") do
-      assert "[overflow-wrap:anywhere]" in (cell
-                                            |> LazyHTML.attribute("class")
-                                            |> hd()
-                                            |> String.split())
+    # Name, when, next and results, Manage: one drawing, side by side
+    # while the page holds them and one under the other when it does not.
+    [grid] = row |> LazyHTML.query("li > div.grid") |> Enum.to_list()
+
+    assert grid
+           |> LazyHTML.query("[data-part]")
+           |> Enum.flat_map(&LazyHTML.attribute(&1, "data-part")) ==
+             ~w(name when next manage)
+
+    assert grid |> LazyHTML.attribute("class") |> hd() =~ "@3xl:grid-cols-"
+
+    part = fn name ->
+      grid
+      |> LazyHTML.query(~s([data-part="#{name}"]))
+      |> LazyHTML.text()
+      |> String.split()
+      |> Enum.join(" ")
     end
 
-    assert row |> LazyHTML.query(~s(span[title="#{params["name"]}"])) |> Enum.count() == 1
-    assert row |> LazyHTML.query(~s(span[title="r:local.schedule-target"])) |> Enum.count() == 1
-    assert row |> LazyHTML.query(~s(form.flex-wrap)) |> Enum.count() == 1
-    assert row |> LazyHTML.query(~s(td:last-child div.flex-wrap button)) |> Enum.count() >= 3
+    # A reagent reads as its name, its reference under Details.
+    assert part.("name") == params["name"] <> " schedule-target"
+    assert part.("when") == "0 0 1 1 *"
+    assert part.("next") =~ ~r/\ANext .+ 0 runs, 0 errors\z/
+    refute part.("next") =~ "active"
+    assert part.("manage") == "Manage"
+
+    # Nothing of its acts stands in the row until Manage opens it.
+    assert has_element?(view, ~s(#schedule-manage-#{id}[hidden]))
+    refute has_element?(view, "#missed-#{id}")
+
+    assert has_element?(
+             view,
+             ~s(#schedule-manage-#{id} [data-test="schedule-reference"]),
+             "r:local.schedule-target"
+           )
+
+    view |> element(~s(#schedule-#{id} [data-test="schedule-manage"])) |> render_click()
+    refute has_element?(view, ~s(#schedule-manage-#{id}[hidden]))
+
+    assert view
+           |> element("#schedule-manage-#{id}")
+           |> render()
+           |> LazyHTML.from_fragment()
+           |> LazyHTML.query("button")
+           |> Enum.map(&(&1 |> LazyHTML.text() |> String.trim())) == ~w(Edit Pause Delete)
+
+    view |> element(~s(#schedule-#{id} [data-test="schedule-manage"])) |> render_click()
+    assert has_element?(view, ~s(#schedule-manage-#{id}[hidden]))
+  end
+
+  test "Manage's acts each still do what they did, and answer in the row",
+       %{view: view, ctx: ctx, params: params} do
+    render_submit(view, "create", params)
+    {:ok, %{id: id}} = schedule(ctx, params)
+    # The schedule just made is marked where it stands, with no notice.
+    assert has_element?(view, "#schedule-#{id}.made")
+    assert :sys.get_state(view.pid).socket.assigns.flash == %{}
+
+    view |> element(~s(#schedule-#{id} [data-test="schedule-manage"])) |> render_click()
+    refute has_element?(view, "#schedule-#{id}.made")
+
+    view |> element(~s(#schedule-manage-#{id} button[phx-click="pause"])) |> render_click()
+    assert {:ok, %{status: "paused"}} = schedule(ctx, params)
+    assert has_element?(view, ~s(#schedule-#{id}.made [data-test="schedule-status"]), "Paused")
+    assert :sys.get_state(view.pid).socket.assigns.flash == %{}
+
+    view |> element(~s(#schedule-manage-#{id} button[phx-click="resume"])) |> render_click()
+    assert {:ok, %{status: "active"}} = schedule(ctx, params)
+    assert has_element?(view, "#schedule-#{id}.made")
+    refute has_element?(view, ~s(#schedule-#{id} [data-test="schedule-status"]))
+
+    view |> element(~s(#schedule-manage-#{id} [data-test="schedule-edit"])) |> render_click()
+    assert has_element?(view, ~s(#schedule-form [data-test="schedule-editing"]), params["name"])
+
+    # A refusal of a row's act is said in that row, and goes at the next press.
+    {:ok, _} = Arca.CronSchedule.soft_delete(Sanctum.Context.actor(ctx), id)
+    render_click(view, "pause", %{"id" => id})
+    assert has_element?(view, ~s([data-answer="#{id}"] [role="alert"]))
+    assert :sys.get_state(view.pid).socket.assigns.flash == %{}
+    render_click(view, "manage", %{"id" => id})
+    refute has_element?(view, ~s([data-answer="#{id}"]))
+  end
+
+  describe "the form" do
+    test "asks in a person's order, opens on Ask Aqua, and on the reagent when Aqua's offer names one",
+         %{conn: conn, params: params} do
+      {view, _html} = mount_athanor(conn, "/schedules")
+      render_click(view, "toggle_create")
+
+      names = fn view ->
+        view
+        |> element("#schedule-form")
+        |> render()
+        |> LazyHTML.from_fragment()
+        |> LazyHTML.query("input[name], select[name], textarea[name]")
+        |> Enum.flat_map(&LazyHTML.attribute(&1, "name"))
+      end
+
+      assert names.(view) == ~w(name target line cron_preset missed_runs)
+
+      assert has_element?(
+               view,
+               ~s(select[name="target"] option[value="aqua"][selected]),
+               "Ask Aqua"
+             )
+
+      assert view
+             |> element(~s(select[name="target"]))
+             |> render()
+             |> LazyHTML.from_fragment()
+             |> LazyHTML.query("option")
+             |> Enum.map(&(&1 |> LazyHTML.text() |> String.trim())) == [
+               "Ask Aqua",
+               "Run a reagent"
+             ]
+
+      render_change(view, "change", %{"target" => "reagent", "missed_runs" => "catch_up"})
+
+      assert names.(view) ==
+               ~w(name target reference function args cron_preset missed_runs catch_up_limit)
+
+      # How many is asked only for Catch up.
+      render_change(view, "change", %{"missed_runs" => "skip"})
+      refute has_element?(view, ~s(#schedule-form input[name="catch_up_limit"]))
+
+      {offered, _html} = mount_athanor(conn, "/schedules?" <> URI.encode_query(offer(params)))
+      assert has_element?(offered, ~s(select[name="target"] option[value="reagent"][selected]))
+
+      {bare, _html} = mount_athanor(conn, "/schedules?new=&name=nightly")
+      assert has_element?(bare, ~s(select[name="target"] option[value="aqua"][selected]))
+      assert has_element?(bare, ~s(#schedule-form input[name="name"][value="nightly"]))
+    end
+
+    test "has one Cancel beside its solid button, and the header shows no button for it meanwhile",
+         %{conn: conn} do
+      {view, _html} = mount_athanor(conn, "/schedules")
+
+      toggles = fn ->
+        view
+        |> render()
+        |> LazyHTML.from_fragment()
+        |> LazyHTML.query(~s(#schedules-page button[phx-click="toggle_create"]))
+        |> Enum.map(&(&1 |> LazyHTML.text() |> String.trim()))
+      end
+
+      assert toggles.() == ["New schedule"]
+      render_click(view, "toggle_create")
+      assert toggles.() == ["Cancel"]
+      assert has_element?(view, ~s(#schedule-form button[type="submit"]), "Create schedule")
+
+      view |> element(~s(#schedule-form button[phx-click="toggle_create"])) |> render_click()
+      refute has_element?(view, "#schedule-form")
+      assert toggles.() == ["New schedule"]
+    end
+
+    test "a missing name is refused under its field by the page, and the refusal goes as the field changes",
+         %{view: view, ctx: ctx, params: params} do
+      render_submit(view, "create", %{params | "name" => "  "})
+      assert {:error, :not_found} = schedule(ctx, %{"name" => "  "})
+
+      assert has_element?(
+               view,
+               ~s(#schedule-form input#schedule-name ~ [role="alert"]),
+               "Give the schedule a name."
+             )
+
+      refute has_element?(view, "#schedule-form-error")
+
+      view
+      |> form("#schedule-form", %{"name" => "n"})
+      |> render_change(%{"_target" => ["name"]})
+
+      refute has_element?(view, ~s(#schedule-form [role="alert"]))
+
+      # A refusal of no one field (the schedule an Edit saves is gone) is
+      # the form's own: it names the form it describes, goes when a field
+      # changes, and when the form is sent again.
+      render_submit(view, "create", params)
+      assert {:ok, %{id: id}} = schedule(ctx, params)
+      render_click(view, "edit", %{"id" => id})
+      {:ok, _} = Arca.CronSchedule.soft_delete(Sanctum.Context.actor(ctx), id)
+
+      render_submit(view, "save", params)
+      assert has_element?(view, ~s(form#schedule-form[aria-describedby="schedule-form-error"]))
+      assert has_element?(view, "#schedule-form-error[role=alert]")
+      assert alerts(view) == 1
+
+      view |> form("#schedule-form", %{"args" => "{}"}) |> render_change(%{"_target" => ["args"]})
+      refute has_element?(view, "#schedule-form-error")
+      refute has_element?(view, "form#schedule-form[aria-describedby]")
+      render_submit(view, "save", params)
+      assert has_element?(view, "#schedule-form-error")
+    end
+
+    # What the tool refuses is placed by the argument its refusal names,
+    # never by its words: a reagent whose very name holds another
+    # argument's is refused under the reagent, whatever else the form holds.
+    test "a reagent that is not there is refused under its field, though its name is another argument's",
+         %{conn: conn, ctx: ctx} do
+      offered =
+        "/schedules?new=1&name=Weekly&reference=r:local.catch_up_limit:1.0.0" <>
+          "&function=api%23read&cron_expression=0%209%20*%20*%201-5"
+
+      under = ~s(#schedule-reference-refusal[role="alert"])
+
+      for missed <- [
+            %{"missed_runs" => "skip"},
+            %{"missed_runs" => "catch_up", "catch_up_limit" => "2"}
+          ] do
+        {view, _html} = mount_athanor(conn, offered)
+
+        for {field, value} <- Enum.sort(missed, :desc) do
+          view
+          |> form("#schedule-form", %{field => value})
+          |> render_change(%{"_target" => [field]})
+        end
+
+        view |> form("#schedule-form") |> render_submit()
+
+        assert {:error, :not_found} = schedule(ctx, %{"name" => "Weekly"})
+        assert has_element?(view, under, "r:local.catch_up_limit:1.0.0"), inspect(missed)
+
+        assert has_element?(
+                 view,
+                 ~s(#schedule-reference[aria-describedby="schedule-reference-refusal"])
+               )
+
+        refute has_element?(view, "#schedule-catch-up-refusal")
+        refute has_element?(view, "#schedule-form-error")
+        assert alerts(view) == 1
+
+        view |> form("#schedule-form") |> render_change(%{"_target" => ["reference"]})
+        refute has_element?(view, under)
+      end
+    end
+
+    test "a function the reagent does not have is refused under Function",
+         %{view: view, ctx: ctx, params: params} do
+      render_submit(view, "create", %{params | "function" => "api#missing"})
+      assert {:error, :not_found} = schedule(ctx, params)
+
+      under = ~s(#schedule-function-refusal[role="alert"])
+      assert has_element?(view, under, "has no function api#missing")
+
+      assert has_element?(
+               view,
+               ~s(#schedule-function[aria-describedby="schedule-function-refusal"])
+             )
+
+      refute has_element?(view, "#schedule-form-error")
+      assert alerts(view) == 1
+
+      view
+      |> form("#schedule-form", %{"function" => "api#run"})
+      |> render_change(%{"_target" => ["function"]})
+
+      refute has_element?(view, under)
+    end
+
+    # What the page refuses before the tool is asked, and what the tool
+    # refuses of one field, each said under that field and nowhere else,
+    # and gone when that field is changed.
+    test "an empty or refused field is said under that field, never under the form, and goes when the field changes",
+         %{view: view, ctx: ctx, params: params} do
+      aqua = %{
+        "name" => params["name"],
+        "target" => "aqua",
+        "line" => "  ",
+        "cron_custom" => "0 0 1 1 *"
+      }
+
+      catch_up = fn limit ->
+        Map.merge(params, %{"missed_runs" => "catch_up", "catch_up_limit" => limit})
+      end
+
+      for {sent, field, id, said} <- [
+            {aqua, "line", "schedule-line", "Write the line for Aqua."},
+            {%{params | "reference" => ""}, "reference", "schedule-reference",
+             "Choose a reagent."},
+            {%{params | "function" => " "}, "function", "schedule-function",
+             "Name the function."},
+            {%{params | "function" => "no such"}, "function", "schedule-function",
+             "Choose one of the reagent's functions to run."},
+            {%{params | "args" => "[1]"}, "args", "schedule-args",
+             "The arguments must be a JSON object"},
+            {%{params | "cron_custom" => " "}, "cron_custom", "schedule-cron-custom",
+             "Write the cron expression."},
+            # The tool's refusals, of the one field each speaks of.
+            {%{params | "cron_custom" => "* * *"}, "cron_custom", "schedule-cron-custom",
+             "Invalid cron expression"},
+            {%{aqua | "line" => String.duplicate("a", 32 * 1024 + 1)}, "line", "schedule-line",
+             "The line is too long"},
+            {%{params | "name" => "sched_mine"}, "name", "schedule-name",
+             "The name may not begin with sched_ or feed_"},
+            {catch_up.("1000000"), "catch_up_limit", "schedule-catch-up",
+             "Say how many runs to catch up on, from 1 to "},
+            {catch_up.(""), "catch_up_limit", "schedule-catch-up",
+             "Say how many runs to catch up on, as a whole number of 1 or more."},
+            {catch_up.("0"), "catch_up_limit", "schedule-catch-up",
+             "Say how many runs to catch up on, as a whole number of 1 or more."},
+            {catch_up.("two"), "catch_up_limit", "schedule-catch-up",
+             "Say how many runs to catch up on, as a whole number of 1 or more."}
+          ] do
+        render_change(view, "change", %{"target" => sent["target"]})
+        render_submit(view, "create", sent)
+
+        assert has_element?(view, ~s(##{id}[aria-describedby="#{id}-refusal"])), id
+        assert has_element?(view, ~s(label[for="#{id}"])), id
+        assert has_element?(view, "##{id}-refusal[role=alert]", said), said
+        assert alerts(view) == 1, said
+        refute has_element?(view, "#schedule-form-error")
+        assert {:error, :not_found} = schedule(ctx, sent)
+
+        render_change(view, "change", %{field => "x", "_target" => [field]})
+        refute has_element?(view, ~s(#schedule-form [role="alert"])), said
+      end
+
+      # Two fields refused are each said under their own.
+      render_submit(view, "create", %{params | "name" => "", "function" => ""})
+      assert has_element?(view, "#schedule-name-refusal", "Give the schedule a name.")
+      assert has_element?(view, "#schedule-function-refusal", "Name the function.")
+      render_change(view, "change", %{"name" => "n", "_target" => ["name"]})
+      refute has_element?(view, "#schedule-name-refusal")
+      assert has_element?(view, "#schedule-function-refusal")
+
+      # No time chosen is said under When, and choosing one takes it.
+      render_change(view, "change", %{"cron_preset" => ""})
+      render_submit(view, "create", params)
+      assert has_element?(view, ~s(#schedule-when[aria-describedby="schedule-when-refusal"]))
+      assert has_element?(view, "#schedule-when-refusal[role=alert]", "Choose when it runs.")
+      refute has_element?(view, "#schedule-form-error")
+      assert {:error, :not_found} = schedule(ctx, params)
+      render_change(view, "change", %{"cron_preset" => "custom", "_target" => ["cron_preset"]})
+      refute has_element?(view, ~s(#schedule-form [role="alert"]))
+
+      # Sent again as it should be, the form makes the schedule.
+      render_submit(view, "create", params)
+      assert {:ok, _made} = schedule(ctx, params)
+    end
+
+    test "every label is tied to its field by the shared form field, and the page starts no call off its events" do
+      source = File.read!(Path.expand("../../../lib/prism_web/live/schedules_live.ex", __DIR__))
+      refute source =~ "<label"
+      refute source =~ ~r/\srequired(\s|>|=)/
+      # No press is left waiting: nothing runs off an event to be given back.
+      refute source =~ "start_async"
+      refute source =~ "Task."
+    end
   end
 
   # The arguments' text first enters CYFR here: a repeated member is
@@ -207,7 +537,7 @@ defmodule PrismWeb.SchedulesLiveTest do
          %{view: view, ctx: ctx, params: params} do
       render_change(view, "change", %{"target" => "aqua"})
 
-      assert has_element?(view, "textarea[name=line][required]")
+      assert has_element?(view, "textarea[name=line]")
 
       # A scheduled turn can stop at a question, and a reagent it ran can
       # stop at one while Aqua goes on: the form says what holds for both,
@@ -254,7 +584,8 @@ defmodule PrismWeb.SchedulesLiveTest do
         "cron_custom" => "0 0 1 1 *"
       })
 
-      assert render(view) =~ "A line for Aqua must say something"
+      assert has_element?(view, "#schedule-line-refusal[role=alert]", "Write the line for Aqua.")
+      refute has_element?(view, "#schedule-form-error")
       assert {:error, :not_found} = schedule(ctx, params)
       assert has_element?(view, "textarea[name=line]")
     end
@@ -306,7 +637,7 @@ defmodule PrismWeb.SchedulesLiveTest do
 
     # The row of the schedule named `name`, the only row that names it.
     defp row_text(view, row),
-      do: view |> element("tbody tr", ~r/\A\s*#{Regex.escape(row.name)}\s/) |> render()
+      do: view |> element("#schedule-rows > li", ~r/\A\s*#{Regex.escape(row.name)}\s/) |> render()
 
     test "with one more than a page, the page offers the rest, and the oldest can be reached and paused",
          %{conn: conn, ctx: ctx} do
@@ -332,28 +663,121 @@ defmodule PrismWeb.SchedulesLiveTest do
 
     # A cron expression is read in UTC: a preset that names a time of day
     # says so, and so does the Custom field.
-    test "the form's presets that name a time of day, and Custom, say the cron is read in UTC",
-         %{conn: conn} do
+    # The person's zone, as the shell stores what their browser reports.
+    defp zone!(ctx, zone) do
+      instance = Arca.Test.SuiteBoot.instance()
+      {:ok, user} = Sanctum.Tenancy.Users.get(instance, ctx.user_id)
+      {:ok, _} = Sanctum.Tenancy.Users.put_prefs(instance, user, %{"time_zone" => zone})
+    end
+
+    defp presets(view) do
+      view
+      |> element(~s(select[name="cron_preset"]))
+      |> render()
+      |> LazyHTML.from_fragment()
+      |> LazyHTML.query("option[data-cron]")
+      |> Map.new(
+        &{hd(LazyHTML.attribute(&1, "data-cron")), &1 |> LazyHTML.text() |> String.trim()}
+      )
+    end
+
+    test "the form's presets say their time on the person's clock, send the same cron, and Custom says it is read in UTC",
+         %{conn: conn, ctx: ctx} do
+      # No zone known yet: the hour is said in UTC, and the page says so.
+      {view, _html} = mount_athanor(conn, "/schedules")
+      render_click(view, "toggle_create")
+      assert presets(view)["0 9 * * *"] == "Every day at 9:00 AM UTC"
+      assert presets(view)["0 * * * *"] == "Every hour"
+      assert has_element?(view, ~s([data-test="schedule-zone"]), "the times shown are in UTC")
+
+      # Singapore keeps one offset all year, eight hours ahead.
+      zone!(ctx, "Asia/Singapore")
       {view, _html} = mount_athanor(conn, "/schedules")
       render_click(view, "toggle_create")
 
-      labels =
-        view
-        |> element(~s(select[name="cron_preset"]))
-        |> render()
-        |> LazyHTML.from_fragment()
-        |> LazyHTML.query("option")
-        |> Enum.map(&(&1 |> LazyHTML.text() |> String.trim()))
+      assert presets(view) == %{
+               "* * * * *" => "Every minute",
+               "*/5 * * * *" => "Every 5 minutes",
+               "*/15 * * * *" => "Every 15 minutes",
+               "*/30 * * * *" => "Every 30 minutes",
+               "0 * * * *" => "Every hour",
+               "0 */6 * * *" => "Every 6 hours",
+               "0 */12 * * *" => "Every 12 hours",
+               "0 0 * * *" => "Every day at 8:00 AM",
+               "0 9 * * *" => "Every day at 5:00 PM",
+               "0 9 * * 1-5" => "Weekdays at 5:00 PM",
+               "0 0 * * 0" => "Every Sunday at 8:00 AM",
+               "0 0 1 * *" => "The 1st of every month at 8:00 AM"
+             }
 
-      assert "Daily at 9am UTC — 0 9 * * *" in labels
-      assert "Weekdays at 9am UTC — 0 9 * * 1-5" in labels
-      assert "Monthly (1st at midnight UTC) — 0 0 1 * *" in labels
-      assert "Every hour — 0 * * * *" in labels
+      assert has_element?(
+               view,
+               ~s([data-test="schedule-zone"]),
+               "A schedule runs at the same moment everywhere; the times shown are yours."
+             )
 
+      # The words are the person's; what is sent is the preset's own cron.
+      render_change(view, "change", %{"cron_preset" => "0 9 * * *"})
+      assert has_element?(view, ~s([data-test="schedule-cron"] code), "0 9 * * *")
+
+      render_submit(view, "create", %{
+        "name" => "evening",
+        "target" => "aqua",
+        "line" => "look back at the day",
+        "missed_runs" => "skip"
+      })
+
+      assert {:ok, %{cron_expression: "0 9 * * *"} = row} = schedule(ctx, %{"name" => "evening"})
+      assert row_text(view, row) =~ "Every day at 5:00 PM"
+
+      render_click(view, "toggle_create")
       render_change(view, "change", %{"cron_preset" => "custom"})
 
       assert render(view) =~
                "Format: minute hour day-of-month month day-of-week, read in UTC"
+    end
+
+    test "a preset's words follow the person's zone, its clock changes, and the day it falls on there" do
+      words = fn cron, now, zone ->
+        PrismWeb.SchedulesLive.when_words(cron, now, fn at ->
+          {:ok, local} = DateTime.shift_zone(at, zone, Tz.TimeZoneDatabase)
+          local
+        end)
+      end
+
+      winter = ~U[2026-01-15 12:00:00Z]
+      summer = ~U[2026-07-15 12:00:00Z]
+
+      # New York: the same cron reads an hour later once its clocks go forward.
+      assert words.("0 9 * * *", winter, "America/New_York") == "Every day at 4:00 AM"
+      assert words.("0 9 * * *", summer, "America/New_York") == "Every day at 5:00 AM"
+      # The firing just before the change reads the old hour, the one after it the new.
+      assert words.("0 9 * * *", ~U[2026-03-07 10:00:00Z], "America/New_York") ==
+               "Every day at 5:00 AM"
+
+      assert words.("0 9 * * *", ~U[2026-03-06 10:00:00Z], "America/New_York") ==
+               "Every day at 4:00 AM"
+
+      # Midnight UTC is the evening before in Los Angeles: the days named are theirs.
+      assert words.("0 0 * * *", winter, "America/Los_Angeles") == "Every day at 4:00 PM"
+      assert words.("0 0 * * 0", winter, "America/Los_Angeles") == "Every Saturday at 4:00 PM"
+
+      assert words.("0 0 1 * *", winter, "America/Los_Angeles") ==
+               "The last day of every month at 4:00 PM"
+
+      # 9:00 UTC on a weekday is still that weekday in Singapore and in Auckland.
+      assert words.("0 9 * * 1-5", winter, "Asia/Singapore") == "Weekdays at 5:00 PM"
+      assert words.("0 9 * * 1-5", winter, "Pacific/Auckland") == "Weekdays at 10:00 PM"
+      assert words.("0 0 * * 0", winter, "Asia/Singapore") == "Every Sunday at 8:00 AM"
+      assert words.("0 0 1 * *", winter, "Asia/Singapore") == "The 1st of every month at 8:00 AM"
+
+      # No zone known: UTC, said.
+      assert PrismWeb.SchedulesLive.when_words("0 0 * * 0", winter, fn _ -> nil end) ==
+               "Every Sunday at 12:00 AM UTC"
+
+      # No time of day, and no preset.
+      assert words.("*/5 * * * *", winter, "Asia/Singapore") == "Every 5 minutes"
+      assert words.("0 7 * * *", winter, "Asia/Singapore") == nil
     end
 
     # The span ("in 1h") and, under it, the instant in the person's own
@@ -368,14 +792,14 @@ defmodule PrismWeb.SchedulesLiveTest do
 
       assert has_element?(
                view,
-               ~s(#schedules-page[phx-hook="LocalTimes"] tbody tr time.block[data-local][datetime^="#{String.trim_trailing(next, "Z")}"])
+               ~s(#schedules-page[phx-hook="LocalTimes"] #schedule-rows li time.block[data-local][datetime^="#{String.trim_trailing(next, "Z")}"])
              )
 
       assert shown =~ "in 59m" or shown =~ "in 1h"
       refute shown =~ ~r/title="\d{4}-/
     end
 
-    test "a row shows its time as the form's Frequency does, the cron once",
+    test "a row shows its time as the form's When does, the cron once",
          %{conn: conn, ctx: ctx} do
       custom = line!(ctx, "Custom", %{cron_expression: "0 7 * * *"})
       preset = line!(ctx, "Preset", %{cron_expression: "0 * * * *"})
@@ -383,7 +807,7 @@ defmodule PrismWeb.SchedulesLiveTest do
 
       assert row_text(view, custom) |> String.split("0 7 * * *") |> length() == 2
       assert row_text(view, preset) |> String.split("0 * * * *") |> length() == 2
-      assert row_text(view, preset) =~ "Every hour — 0 * * * *"
+      assert row_text(view, preset) =~ "Every hour"
     end
 
     # N25: a "Set by" line cut short in its cell is whole on hover.
@@ -451,14 +875,17 @@ defmodule PrismWeb.SchedulesLiveTest do
     render_submit(view, "create", params)
     assert {:ok, %{id: id}} = schedule(ctx, params)
 
-    marked = ~s(tr[class*="bg-gray-800/80"] #missed-#{id})
+    marked = ~s(#schedule-rows li[data-focused][data-schedule="#{id}"])
 
+    # The row a link names is marked and stands open on its acts.
     {focused, _html} = mount_athanor(conn, "/schedules?id=#{id}")
     assert has_element?(focused, marked)
+    refute has_element?(focused, "#schedule-manage-#{id}[hidden]")
 
     {unfocused, _html} = mount_athanor(conn, "/schedules")
-    assert has_element?(unfocused, "#missed-#{id}")
+    assert has_element?(unfocused, ~s(#schedule-rows li[data-schedule="#{id}"]))
     refute has_element?(unfocused, marked)
+    assert has_element?(unfocused, "#schedule-manage-#{id}[hidden]")
   end
 
   describe "a run that did not succeed" do
@@ -474,9 +901,9 @@ defmodule PrismWeb.SchedulesLiveTest do
       {:ok, _} = Arca.CronSchedule.record_error(actor, id, failed, occurrence!(ctx, schedule))
       {page, _html} = mount_athanor(conn, "/schedules")
       assert has_element?(page, "p", failed)
-      # The counts are named for what they count: a failure is no run of the success column.
-      assert has_element?(page, "th", "Last Success")
-      assert results(page) == "Successes 0 · errors 1"
+      # The counts are named for what they count: a failure is no run that succeeded.
+      assert has_element?(page, "dt", "Last success")
+      assert results(page) == "0 runs, 1 error"
       assert has_element?(page, ~s(a[href="#{run}"]), "Open the run")
 
       # A run whose end was never recorded is never called a failure.
@@ -502,7 +929,7 @@ defmodule PrismWeb.SchedulesLiveTest do
       {:ok, _} = Arca.CronSchedule.record_run(actor, id, "exec_good")
       {page, _html} = mount_athanor(conn, "/schedules")
       refute has_element?(page, "p", "Last run")
-      assert results(page) == "Successes 1 · errors 3"
+      assert results(page) == "1 run, 3 errors"
       refute has_element?(page, "a", "Open the run")
     end
 
@@ -551,7 +978,26 @@ defmodule PrismWeb.SchedulesLiveTest do
   end
 
   describe "missed runs" do
-    test "a schedule is made with the policy chosen, its row shows it, and the row saves a change",
+    # The policy is changed in Edit alone: the form opened for the row,
+    # and saved with `missed` over what the schedule holds.
+    defp save_missed!(view, id, params, missed) do
+      render_click(view, "edit", %{"id" => id})
+      render_submit(view, "save", Map.merge(params, missed))
+    end
+
+    defp missed_error(view),
+      do: view |> element(~s(#schedule-form [data-test="schedule-form-error"])) |> render()
+
+    defp limit_refused?(view) do
+      not has_element?(view, "#schedule-form-error") and
+        has_element?(
+          view,
+          "#schedule-catch-up-refusal[role=alert]",
+          "Say how many runs to catch up on, as a whole number of 1 or more."
+        )
+    end
+
+    test "a schedule is made with the policy chosen, its row's Details say it, and Edit saves a change",
          %{view: view, ctx: ctx, params: params} do
       render_submit(
         view,
@@ -561,51 +1007,105 @@ defmodule PrismWeb.SchedulesLiveTest do
 
       assert {:ok, %{id: id, missed_runs: "catch_up", catch_up_limit: 3}} = schedule(ctx, params)
 
-      # The row shows the policy it holds.
-      assert has_element?(view, ~s(#missed-#{id} option[value="catch_up"][selected]))
-      assert has_element?(view, ~s(#missed-#{id} input[name="catch_up_limit"][value="3"]))
+      # The row holds no form of its own; its Details say the policy.
+      refute has_element?(view, "#missed-#{id}")
+      refute has_element?(view, ~s(#schedule-rows form))
+      missed = ~s(#schedule-#{id} [data-test="schedule-missed"])
+      assert has_element?(view, missed, "catches up on up to 3")
 
-      view
-      |> form("#missed-#{id}", %{"missed_runs" => "catch_up", "catch_up_limit" => "5"})
-      |> render_submit()
+      # Edit opens on the policy it holds, with how many asked.
+      render_click(view, "edit", %{"id" => id})
+      assert has_element?(view, ~s(#schedule-form option[value="catch_up"][selected]))
+      assert has_element?(view, ~s(#schedule-form input[name="catch_up_limit"][value="3"]))
+
+      render_submit(
+        view,
+        "save",
+        Map.merge(params, %{"missed_runs" => "catch_up", "catch_up_limit" => "5"})
+      )
 
       assert {:ok, %{catch_up_limit: 5}} = schedule(ctx, params)
-      assert has_element?(view, ~s(#missed-#{id} input[name="catch_up_limit"][value="5"]))
+      assert has_element?(view, missed, "catches up on up to 5")
+      assert has_element?(view, "#schedule-#{id}.made")
 
-      view |> form("#missed-#{id}", %{"missed_runs" => "skip"}) |> render_submit()
+      save_missed!(view, id, params, %{"missed_runs" => "skip"})
       assert {:ok, %{missed_runs: "skip", catch_up_limit: nil}} = schedule(ctx, params)
-      assert has_element?(view, ~s(#missed-#{id} option[value="skip"][selected]))
+      assert has_element?(view, missed, "skipped")
     end
 
-    test "a row's form saves against the schedule it drew: a change made since is not overwritten",
+    test "Edit saves against the schedule it opened on: a change made since is not overwritten",
          %{view: view, ctx: ctx, params: params} do
       render_submit(view, "create", params)
       assert {:ok, %{id: id} = row} = schedule(ctx, params)
+      assert row.missed_runs == "skip"
+      render_click(view, "edit", %{"id" => id})
 
-      # Another caller changes the policy after the row was drawn.
+      # Another caller changes the policy after the form opened.
       {:ok, _} =
         Arca.CronSchedule.update(Sanctum.Context.actor(ctx), id, %{
           missed_runs: "catch_up",
           catch_up_limit: 4
         })
 
-      # The row's form as it was drawn before that change, skip, against
-      # the definition it carried then: refused, and the policy stands.
-      assert row.missed_runs == "skip"
-
-      render_submit(view, "missed_runs", %{
-        "schedule_id" => id,
-        "missed_runs" => "skip",
-        "definition" => Arca.CronSchedule.definition(row)
-      })
-
+      # The form as it opened, against the definition it carried then:
+      # refused, the policy stands, and the form shows it as it is now.
+      render_submit(view, "save", Map.merge(params, %{"missed_runs" => "skip"}))
       assert {:ok, %{missed_runs: "catch_up", catch_up_limit: 4}} = schedule(ctx, params)
-      assert :sys.get_state(view.pid).socket.assigns.flash["error"] =~ "changed"
-      assert has_element?(view, ~s(#missed-#{id} option[value="catch_up"][selected]))
+      assert missed_error(view) =~ "changed"
+      assert has_element?(view, ~s(#schedule-form option[value="catch_up"][selected]))
 
-      # The row it draws again carries what it now reads, and saves.
-      view |> form("#missed-#{id}", %{"missed_runs" => "skip"}) |> render_submit()
+      # The form it draws again carries what it now reads, and saves.
+      render_submit(view, "save", Map.merge(params, %{"missed_runs" => "skip"}))
       assert {:ok, %{missed_runs: "skip", catch_up_limit: nil}} = schedule(ctx, params)
+    end
+
+    test "an Edit left open while another tab saves keeps what was typed, and its save is refused as changed",
+         %{conn: conn, view: view, ctx: ctx, params: params} do
+      render_submit(view, "create", params)
+      assert {:ok, %{id: id, missed_runs: "skip"}} = schedule(ctx, params)
+
+      render_click(view, "edit", %{"id" => id})
+      typed = Map.merge(params, %{"missed_runs" => "catch_up", "catch_up_limit" => "2"})
+      render_change(view, "change", Map.put(typed, "_target", ["catch_up_limit"]))
+
+      # Another tab opens the same schedule's Edit and saves it.
+      {other, _html} = mount_athanor(conn, "/schedules")
+      render_click(other, "edit", %{"id" => id})
+
+      render_submit(
+        other,
+        "save",
+        Map.merge(params, %{"missed_runs" => "catch_up", "catch_up_limit" => "5"})
+      )
+
+      assert {:ok, %{missed_runs: "catch_up", catch_up_limit: 5}} = schedule(ctx, params)
+
+      # This tab hears of it: its row says the schedule as it is now.
+      row = ~s(#schedule-#{id} [data-test="schedule-missed"])
+
+      Prima.Test.Wait.wait_until(
+        fn -> view |> element(row) |> render() =~ "up to 5" end,
+        2_000,
+        "the row as the other tab saved it"
+      )
+
+      # The open form is one form still, each field once, holding what was
+      # typed here and not what the other tab saved.
+      assert has_element?(view, ~s(#schedule-form option[value="catch_up"][selected]))
+      assert has_element?(view, ~s(#schedule-form input[name="catch_up_limit"][value="2"]))
+      form = view |> element("#schedule-form") |> render() |> LazyHTML.from_fragment()
+
+      for field <- ~w(name target reference function cron_preset missed_runs catch_up_limit) do
+        assert form |> LazyHTML.query(~s([name="#{field}"])) |> Enum.count() == 1,
+               "the open form draws #{field} other than once"
+      end
+
+      # Its save is against the schedule it opened on: refused, the other
+      # tab's change stands, and the form shows the schedule as it is now.
+      render_submit(view, "save", typed)
+      assert {:ok, %{missed_runs: "catch_up", catch_up_limit: 5}} = schedule(ctx, params)
+      assert missed_error(view) =~ "changed"
+      assert has_element?(view, ~s(#schedule-form input[name="catch_up_limit"][value="5"]))
     end
 
     test "a catch-up without a whole limit, or with 0, is refused and the schedule stands",
@@ -622,59 +1122,10 @@ defmodule PrismWeb.SchedulesLiveTest do
       assert {:ok, %{id: id, missed_runs: "skip"}} = schedule(ctx, params)
 
       for limit <- ["0", "two"] do
-        html =
-          view
-          |> form("#missed-#{id}", %{"missed_runs" => "catch_up", "catch_up_limit" => limit})
-          |> render_submit()
-
-        assert html =~ "Failed"
+        save_missed!(view, id, params, %{"missed_runs" => "catch_up", "catch_up_limit" => limit})
+        assert limit_refused?(view)
         assert {:ok, %{missed_runs: "skip", catch_up_limit: nil}} = schedule(ctx, params)
       end
-    end
-
-    test "a row's form another tab's save draws again is drawn whole: no field stays under " <>
-           "the definition it moved from",
-         %{conn: conn, view: view, ctx: ctx, params: params} do
-      render_submit(
-        view,
-        "create",
-        Map.merge(params, %{"missed_runs" => "catch_up", "catch_up_limit" => "4"})
-      )
-
-      assert {:ok, %{id: id} = row} = schedule(ctx, params)
-      drawn = Arca.CronSchedule.definition(row)
-
-      # Each field of the row's form is the one drawn with its definition.
-      for name <- ~w(missed_runs catch_up_limit) do
-        assert has_element?(view, ~s(#missed-#{id} [name="#{name}"][id$="-#{drawn}"])), name
-      end
-
-      # Another tab saves 8.
-      {other, _html} = mount_athanor(conn, "/schedules")
-
-      other
-      |> form("#missed-#{id}", %{"missed_runs" => "catch_up", "catch_up_limit" => "8"})
-      |> render_submit()
-
-      assert {:ok, %{catch_up_limit: 8} = saved} = schedule(ctx, params)
-      now = Arca.CronSchedule.definition(saved)
-
-      # This tab draws the row again from the store: every field is a new
-      # one under the new definition, so a value typed into the old one
-      # is gone with it, and none is sent against what it never drew.
-      Prima.Test.Wait.wait_until(
-        fn -> has_element?(view, ~s(#missed-#{id} input[name="definition"][value="#{now}"])) end,
-        5_000,
-        "the row drawn again"
-      )
-
-      refute has_element?(view, ~s(#missed-#{id} [id$="-#{drawn}"]))
-
-      for name <- ~w(missed_runs catch_up_limit) do
-        assert has_element?(view, ~s(#missed-#{id} [name="#{name}"][id$="-#{now}"])), name
-      end
-
-      assert has_element?(view, ~s(#missed-#{id} input[name="catch_up_limit"][value="8"]))
     end
 
     test "a cleared catch-up limit is refused, never saved as the limit it had",
@@ -686,16 +1137,12 @@ defmodule PrismWeb.SchedulesLiveTest do
       )
 
       assert {:ok, %{id: id}} = schedule(ctx, params)
+      save_missed!(view, id, params, %{"missed_runs" => "catch_up", "catch_up_limit" => ""})
 
-      view
-      |> form("#missed-#{id}", %{"missed_runs" => "catch_up", "catch_up_limit" => ""})
-      |> render_submit()
-
-      # Refused in the owner's words for a catch-up with no limit, never
-      # in the declaration's words about a field's type.
-      flash = :sys.get_state(view.pid).socket.assigns.flash
-      assert flash["error"] =~ "needs a catch_up_limit of 1 to", inspect(flash)
-      refute flash["info"] == "Missed runs saved"
+      # Refused under the field, in its words, never in the declaration's
+      # words about a field's type.
+      assert limit_refused?(view)
+      refute has_element?(view, "#schedule-#{id}.made")
       assert {:ok, %{missed_runs: "catch_up", catch_up_limit: 4}} = schedule(ctx, params)
     end
   end
@@ -823,6 +1270,11 @@ defmodule PrismWeb.SchedulesLiveTest do
   end
 
   describe "the feeds" do
+    test "are drawn only while there are any", %{view: view} do
+      refute has_element?(view, "#feeds")
+      refute render(view) =~ "No feeds"
+    end
+
     test "lists each feed and never its arguments or result, reads them again on a publication, " <>
            "and removes one through feed.remove",
          %{view: view, ctx: ctx} do
@@ -996,7 +1448,9 @@ defmodule PrismWeb.SchedulesLiveTest do
       assert %DateTime{month: 2, day: 2, hour: 0, minute: 0} = now.next_run_at
       same_but(before, now, [:name, :cron_expression, :input, :missed_runs, :catch_up_limit])
       refute :sys.get_state(view.pid).socket.assigns.show_create
-      assert :sys.get_state(view.pid).socket.assigns.flash == %{"info" => "Schedule saved"}
+      # The saved schedule is marked where it stands, with no notice.
+      assert has_element?(view, "#schedule-#{before.id}.made")
+      assert :sys.get_state(view.pid).socket.assigns.flash == %{}
 
       # Emptied arguments call the function with none.
       edit!(view, before.id)
@@ -1050,18 +1504,19 @@ defmodule PrismWeb.SchedulesLiveTest do
       same_but(before, now, [:reference, :resolved_reference])
     end
 
-    test "a time that is no time is refused in the form and the row is unchanged",
+    test "a time that is no time is refused under its field and the row is unchanged",
          %{view: view, ctx: ctx, params: params} do
       before = made!(view, ctx, params)
       edit!(view, before.id)
 
       render_submit(view, "save", %{params | "cron_custom" => "* * *"})
-      assert form_error(view) =~ "cron"
+      assert has_element?(view, "#schedule-cron-custom-refusal[role=alert]", "cron")
+      refute has_element?(view, "#schedule-form-error")
       {:ok, now} = Arca.CronSchedule.get(Sanctum.Context.actor(ctx), before.id)
       same_but(before, now, [])
     end
 
-    test "a line for Aqua is edited by its person, and an empty one is refused in the tool's words",
+    test "a line for Aqua is edited by its person, and an empty one is refused under its field",
          %{view: view, ctx: ctx, params: params} do
       render_change(view, "change", %{"target" => "aqua"})
 
@@ -1088,7 +1543,8 @@ defmodule PrismWeb.SchedulesLiveTest do
 
       edit!(view, before.id)
       render_submit(view, "save", %{aqua | "line" => "  "})
-      assert form_error(view) =~ "A line for Aqua must say something"
+      assert has_element?(view, "#schedule-line-refusal[role=alert]", "Write the line for Aqua.")
+      refute has_element?(view, "#schedule-form-error")
       {:ok, unchanged} = Arca.CronSchedule.get(Sanctum.Context.actor(ctx), before.id)
       same_but(now, unchanged, [])
     end
@@ -1180,7 +1636,7 @@ defmodule PrismWeb.SchedulesLiveTest do
         })
 
       # No schedule may take the deleted one's id as its name.
-      assert {:error, {:invalid_argument, said}} =
+      assert {:error, %Prima.Refusal{class: :invalid_argument, message: said}} =
                Opus.Schedules.Provider.handle("schedule", ctx, %{
                  "action" => "create",
                  "name" => gone.id,
@@ -1415,6 +1871,15 @@ defmodule PrismWeb.SchedulesLiveTest do
     assert assigns.cron_custom == params["cron_custom"]
   end
 
+  # How many refusals the form says.
+  defp alerts(view) do
+    view
+    |> render()
+    |> LazyHTML.from_fragment()
+    |> LazyHTML.query(~s(#schedule-form [role="alert"]))
+    |> Enum.count()
+  end
+
   defp results(page) do
     page
     |> render()
@@ -1429,6 +1894,7 @@ defmodule PrismWeb.SchedulesLiveTest do
        %{conn: conn} do
     {view, _html} = mount_athanor(conn, "/schedules")
     render_click(view, "toggle_create")
+    render_change(view, "change", %{"target" => "reagent"})
     doc = view |> render() |> LazyHTML.from_fragment()
 
     placeholder = fn name ->
