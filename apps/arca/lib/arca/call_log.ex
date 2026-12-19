@@ -14,7 +14,6 @@ defmodule Arca.CallLog do
 
   import Ecto.Query
 
-  require Arca.Repo.Errors
   require Logger
 
   alias Arca.Schemas.CallLog, as: Row
@@ -164,11 +163,13 @@ defmodule Arca.CallLog do
   end
 
   # arca:unscoped-ok an opening's cleanup: every stored call of every athanor, an archived person's among them.
+  # Its SQL by hand, since `query/2` answers the database's reason, which
+  # a refused opening says.
   defp delete_all do
-    _ = Arca.Repo.delete_all(Row)
-    {:ok, @deleted}
-  rescue
-    e in Arca.Repo.Errors.db_errors() -> {:error, {:undeleted, Exception.message(e)}}
+    case Arca.Repo.query("DELETE FROM call_logs", []) do
+      {:ok, _deleted} -> {:ok, @deleted}
+      {:error, refused} -> {:error, {:undeleted, Exception.message(refused)}}
+    end
   end
 
   defp rebuild(instance) do
