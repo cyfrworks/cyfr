@@ -31,19 +31,18 @@ defmodule Aqua.IntentsTest do
     end
   end
 
-  test "ui.thread.show names daily, previous or a thread's id, and nothing else" do
+  test "ui.thread.show is a thread's link by its id, and nothing else" do
     id = Prima.UUID7.generate_id("thread")
 
-    for thread <- ["daily", "previous", id] do
-      assert Intents.validate(%{"kind" => "ui.thread.show", "thread" => thread}) ==
-               {:ok, %{kind: "thread_show", thread: thread}}
-    end
+    assert Intents.validate(%{"kind" => "ui.thread.show", "thread" => id}) ==
+             {:ok, %{kind: "navigate", to: "/?shell=threads&ref=" <> id}}
 
     for args <- [
           %{},
           %{"thread" => nil},
           %{"thread" => ""},
-          %{"thread" => "today"},
+          %{"thread" => "daily"},
+          %{"thread" => "previous"},
           %{"thread" => 42},
           %{"thread" => ["daily"]},
           %{"thread" => "req_" <> Prima.UUID7.generate()},
@@ -52,8 +51,14 @@ defmodule Aqua.IntentsTest do
           %{"thread" => id <> "/../x"},
           %{"thread" => id <> "\n"}
         ] do
-      assert {:error, "ui.thread.show: " <> _} =
+      assert {:error, _said} =
                Intents.validate(Map.put(args, "kind", "ui.thread.show"))
+    end
+  end
+
+  test "a request for the person's keyboard, or to open or close a panel, is unknown" do
+    for kind <- ~w(ui.overlay.focus_input ui.overlay.open ui.overlay.close) do
+      assert Intents.validate(%{"kind" => kind}) == {:error, "unknown kind: #{inspect(kind)}"}
     end
   end
 
