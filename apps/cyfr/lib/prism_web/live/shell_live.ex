@@ -5175,6 +5175,15 @@ defmodule PrismWeb.ShellLive do
         athanor_name={@athanor && @athanor.name}
       />
 
+      <%!-- The card that shows a person round, over the canvas and
+            Settings alike; it holds nothing back under it. --%>
+      <.live_component
+        module={PrismWeb.SystemLayer.Walkthrough}
+        id={PrismWeb.SystemLayer.Walkthrough.id()}
+        context={@context}
+        athanor_route={@athanor_route}
+      />
+
       <.live_component
         module={PrismWeb.ReportComponent}
         id="report"

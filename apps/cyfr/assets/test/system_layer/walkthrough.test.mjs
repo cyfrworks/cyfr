@@ -1,0 +1,310 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 CYFR Works Inc.
+
+import assert from "node:assert/strict"
+import {afterEach, beforeEach, test} from "node:test"
+
+import Walkthrough, {cardPlace, GOING_MS, LOST_MS} from "../../js/system_layer/walkthrough.js"
+
+const box = (left, top, width, height) => ({left, top, width, height, right: left + width, bottom: top + height})
+const DESK = box(0, 0, 1440, 900)
+const HAND = box(0, 0, 390, 844)
+const CARD = {width: 352, height: 210}
+
+const apart = (place, ring) => {
+  const card = box(place.left, place.top, CARD.width, CARD.height)
+  return card.right <= ring.left || card.left >= ring.right || card.bottom <= ring.top || card.top >= ring.bottom
+}
+
+test("a card stands beside what it points at, never over it, and on the screen whole", () => {
+  const strip = box(0, 0, 240, 900)
+  const cases = [
+    ["a tab of the strip", box(0, 5, 120, 54), DESK, {clear: strip}, "right"],
+    ["the strip's foot", box(3, 850, 234, 47), DESK, {clear: strip}, "right"],
+    ["a wide part of a page", box(387, 145, 906, 380), DESK, {}, "left"],
+    ["the same where the page is narrow", box(270, 145, 740, 380), box(0, 0, 1024, 900), {}, "below"],
+    ["the strip's foot in the hand", box(3, 733, 384, 58), HAND, {hand: true}, "above"],
+    ["the strip's tabs in the hand", box(3, 3, 384, 58), HAND, {hand: true}, "below"],
+    ["the message box in the hand", box(3, 770, 384, 60), HAND, {hand: true}, "above"]
+  ]
+  for (const [what, ring, view, more, side] of cases) {
+    const place = cardPlace({ring, ...CARD, view, ...more})
+    assert.equal(place.side, side, what)
+    assert.ok(apart(place, ring), `${what}: over its target`)
+    assert.ok(place.left >= 8 && place.top >= 8, `${what}: off the screen`)
+    assert.ok(place.left + CARD.width <= view.right - 8 && place.top + CARD.height <= view.bottom - 8, `${what}: off the screen`)
+    if (more.clear) assert.ok(place.left >= more.clear.right, `${what}: over the strip`)
+  }
+})
+
+test("a target that leaves no room has the card at the foot, after the strip", () => {
+  const strip = box(0, 0, 240, 900)
+  const canvas = box(243, 3, 1194, 894)
+  assert.deepEqual(cardPlace({ring: canvas, ...CARD, view: DESK, clear: strip}), {left: 254, top: 674})
+  assert.deepEqual(cardPlace({ring: box(3, 60, 384, 780), ...CARD, view: HAND, hand: true}), {left: 16, top: 618})
+  assert.deepEqual(cardPlace({ring: null, ...CARD, view: DESK}), {left: 16, top: 674})
+})
+
+// The page as the hook sees it: what stands on it by selector, each with its
+// box, and what was heard of its presses.
+let page
+
+function element(rect, more = {}) {
+  return {
+    rect, style: {}, dataset: {}, parentElement: null, scrollTop: 0,
+    getBoundingClientRect() { return this.rect },
+    checkVisibility() { return this.rect !== null && !this.hidden },
+    closest: () => null, querySelector: () => null, querySelectorAll: () => [],
+    focus() { page.doc.activeElement = this; page.focused.push(this.name) },
+    ...more
+  }
+}
+
+beforeEach(() => {
+  const doc = new EventTarget()
+  const win = new EventTarget()
+  const root = new Map()
+  page = {doc, on: new Map(), now: 0, frames: [], focused: [], pushed: [], left: 0}
+  const body = {}
+  Object.assign(doc, {
+    body, activeElement: body,
+    querySelector: (selector) => page.on.get(selector) || null,
+    getElementById: (id) => page.on.get(`#${id}`) || null,
+    documentElement: {style: {getPropertyValue: (k) => root.get(k) || "", setProperty: (k, v) => root.set(k, v)}}
+  })
+  page.room = () => root.get("--walkthrough-room") || ""
+  Object.assign(win, {innerWidth: 1440, innerHeight: 900, location: {pathname: "/a/x", origin: "http://cyfr"}})
+  globalThis.window = win
+  globalThis.document = doc
+  globalThis.getComputedStyle = (el) => ({overflowY: el.scrolls ? "auto" : "visible"})
+  globalThis.requestAnimationFrame = (act) => page.frames.push(act)
+  globalThis.cancelAnimationFrame = () => { page.frames = [] }
+  page.clock = performance.now
+  performance.now = () => page.now
+})
+
+afterEach(() => {
+  performance.now = page.clock
+  for (const name of ["window", "document", "getComputedStyle", "requestAnimationFrame", "cancelAnimationFrame"]) delete globalThis[name]
+})
+
+function frame(ms = 16) {
+  page.now += ms
+  const acts = page.frames
+  page.frames = []
+  for (const act of acts) act(page.now)
+}
+
+// The hook on a step's card; `turn` is a patch of the server's.
+function step(dataset) {
+  const named = (name, drawn = true) => Object.assign(element(drawn ? box(0, 0, 80, 40) : null), {name})
+  const parts = {
+    '[data-test="walkthrough-next"]': named("next"),
+    '[data-test="walkthrough-go"]': named("go", false),
+    '[data-test="walkthrough-leave"]': {click: () => (page.left += 1)}
+  }
+  const card = Object.assign(element(box(0, 0, CARD.width, CARD.height)), {name: "card", querySelector: (s) => parts[s] || null})
+  const all = {"#walkthrough-card": card, "#walkthrough-ring": element(null), "#walkthrough-tip": element(null)}
+  const words = [0, 1, 2].map((n) => ({dataset: {turn: String(n)}, hidden: n > 0}))
+  const el = Object.assign(new EventTarget(), {
+    dataset: {moves: "0", place: "strip", turns: '[{"when":null,"target":"#it"}]', keep: "[]", ...dataset},
+    querySelector: (s) => all[s],
+    querySelectorAll: () => words
+  })
+  const hook = Object.assign(Object.create(Walkthrough), {
+    el,
+    pushEventTo: (to, event, params, answered) => {
+      page.pushed.push([to, event, params])
+      page.answered = answered
+    },
+    js: () => ({navigate: (to) => page.pushed.push(["navigate", to])})
+  })
+  hook.mounted()
+  const ring = all["#walkthrough-ring"]
+  return {hook, el, words, card, ring, tip: all["#walkthrough-tip"], turn: (data) => { Object.assign(el.dataset, data); hook.updated() }}
+}
+
+test("the ring and the card follow their target on every frame", () => {
+  const it = element(box(400, 300, 200, 40))
+  page.on.set("#it", it)
+  const {ring, card, tip} = step()
+  frame()
+  assert.deepEqual([ring.style.left, ring.style.top, ring.style.width, ring.style.height], ["395px", "295px", "210px", "50px"])
+  assert.equal(card.style.left, "619px")
+  assert.equal(tip.dataset.side, "right")
+  it.rect = box(400, 500, 200, 40)
+  frame()
+  assert.equal(ring.style.top, "495px")
+  assert.equal(card.style.top, "495px")
+})
+
+test("a target gone a moment is waited for; one that stays gone offers the way there", () => {
+  const it = element(box(400, 300, 200, 40))
+  page.on.set("#it", it)
+  const {el, ring} = step()
+  frame()
+  page.on.delete("#it")
+  frame(LOST_MS - 100)
+  assert.equal(ring.style.visibility, "hidden")
+  assert.equal(el.dataset.away, undefined)
+  frame(200)
+  assert.equal(el.dataset.away, "true")
+  page.on.set("#it", it)
+  frame()
+  assert.equal(el.dataset.away, undefined)
+})
+
+test("under Settings only a part of Settings is before the person", () => {
+  page.on.set("#it", element(box(0, 0, 120, 44)))
+  page.on.set("#settings-overlay", element(DESK))
+  const {el, ring} = step()
+  frame(GOING_MS + 100)
+  assert.equal(ring.style.visibility, "hidden")
+  assert.equal(el.dataset.away, "true")
+  assert.equal(page.room(), "226px")
+})
+
+test("an offer nobody answered is drawn only where what it points at is", () => {
+  const it = element(box(0, 0, 120, 44))
+  page.on.set("#it", it)
+  page.on.set("#settings-overlay", element(DESK))
+  const {el, card} = step({offer: ""})
+  frame(GOING_MS + 100)
+  assert.equal(card.style.visibility, "hidden")
+  assert.equal(el.dataset.away, undefined)
+  assert.equal(page.room(), "")
+  assert.deepEqual(page.focused, [])
+  page.on.delete("#settings-overlay")
+  frame()
+  assert.equal(card.style.visibility, "visible")
+  assert.deepEqual(page.focused, ["card"])
+})
+
+test("a target is kept in sight while its page still draws itself, until the person moves it", () => {
+  const within = element(box(240, 0, 1200, 900), {scrolls: true})
+  const it = element(box(400, 1400, 600, 80), {parentElement: within})
+  page.on.set("#it", it)
+  step()
+  frame()
+  assert.equal(within.scrollTop, 1376)
+  // What stands over it grows.
+  it.rect = box(400, 1000, 600, 80)
+  frame()
+  assert.equal(within.scrollTop, 1376 + 976)
+  it.rect = box(400, 1000, 600, 80)
+  globalThis.window.dispatchEvent(new Event("wheel"))
+  frame()
+  assert.equal(within.scrollTop, 1376 + 976)
+})
+
+test("a press goes to the step's place, one thing after another, and a page opened again goes nowhere", () => {
+  page.on.set("#settings-overlay", element(DESK))
+  const {turn} = step()
+  frame()
+  assert.deepEqual(page.pushed, [])
+
+  // Settings is closed once, and the panel asked only when it is.
+  turn({moves: "1", place: "messages"})
+  frame()
+  frame()
+  assert.deepEqual(page.pushed.splice(0), [["#shell-page", "show_canvas", {}]])
+  page.on.delete("#settings-overlay")
+  frame()
+  frame()
+  assert.deepEqual(page.pushed.splice(0), [["#aqua-panel-root", "today", {}]])
+
+  turn({moves: "2", place: "page", page: "/a/x/aqua"})
+  frame()
+  frame()
+  assert.deepEqual(page.pushed.splice(0), [["navigate", "/a/x/aqua"]])
+
+  // A view that joined again counts from none.
+  turn({moves: "0", place: "strip"})
+  frame()
+  assert.deepEqual(page.pushed, [])
+})
+
+test("in the hand a press turns the screen to the strip, the messages or the canvas; the desk shows all three", () => {
+  const {turn} = step()
+  turn({moves: "1", place: "canvas"})
+  frame()
+  assert.deepEqual(page.pushed, [])
+  globalThis.window.innerWidth = 390
+  turn({moves: "2", place: "canvas"})
+  frame()
+  turn({moves: "3", place: "strip"})
+  frame()
+  assert.deepEqual(page.pushed, [["#aqua-panel-root", "side", {side: "canvas"}], ["#aqua-panel-root", "strip", {}]])
+})
+
+test("the card a page opens with takes the focus only where nothing has it; a press's step has it on its button", () => {
+  page.on.set("#it", element(box(400, 300, 200, 40)))
+  const first = step()
+  frame()
+  assert.deepEqual(page.focused.splice(0), ["card"])
+  first.turn({moves: "1"})
+  frame()
+  assert.deepEqual(page.focused.splice(0), ["next"])
+  frame()
+  assert.deepEqual(page.focused, [])
+  first.hook.destroyed()
+
+  page.doc.activeElement = element(box(0, 0, 10, 10))
+  step()
+  frame()
+  assert.deepEqual(page.focused, [])
+})
+
+test("a step the panel turns to has the focus after the panel, which moves it as it turns", () => {
+  page.on.set("#it", element(box(400, 300, 200, 40)))
+  const {turn} = step()
+  frame()
+  page.focused.length = 0
+  turn({moves: "1", place: "messages"})
+  frame()
+  frame()
+  assert.deepEqual(page.focused, [])
+  page.answered()
+  frame()
+  assert.deepEqual(page.focused, ["next"])
+})
+
+test("Escape in the card leaves the walkthrough, once, and takes the key with it", () => {
+  const {el} = step()
+  const escape = new Event("keydown", {cancelable: true})
+  Object.defineProperty(escape, "key", {value: "Escape"})
+  el.dispatchEvent(escape)
+  assert.equal(escape.defaultPrevented, true)
+  assert.equal(page.left, 1)
+})
+
+test("a step takes the turn its page is at: what it points at, its words, and at the last that it is done", () => {
+  const at = {"#first": 100, "#second": 300, "#third": 500}
+  for (const [name, top] of Object.entries(at)) page.on.set(name, element(box(400, top, 200, 40)))
+  const turns = [{when: null, target: "#first"}, {when: "#chosen", target: "#second"}, {when: "#done", target: "#third"}]
+  const {el, ring, words} = step({turns: JSON.stringify(turns)})
+  const now = () => [ring.style.top, words.findIndex((w) => !w.hidden), words.filter((w) => !w.hidden).length, el.dataset.met]
+  frame()
+  assert.deepEqual(now(), ["95px", 0, 1, undefined])
+  page.on.set("#chosen", element(null))
+  frame()
+  assert.deepEqual(now(), ["295px", 1, 1, undefined])
+  page.on.set("#done", element(null))
+  page.on.delete("#chosen")
+  frame()
+  assert.deepEqual(now(), ["495px", 2, 1, "true"])
+})
+
+test("the card stays off what stands beside its target, and points at the target", () => {
+  globalThis.window.innerWidth = 390
+  globalThis.window.innerHeight = 667
+  page.on.set("#it", element(box(0, 573, 390, 94)))
+  page.on.set("#note", element(box(0, 490, 390, 83)))
+  const {card, ring} = step({keep: '["#note", "#gone"]'})
+  frame()
+  assert.equal(ring.style.top, "568px")
+  assert.equal(card.style.top, `${490 - 14 - CARD.height}px`)
+  page.on.delete("#note")
+  frame()
+  assert.equal(card.style.top, `${568 - 14 - CARD.height}px`)
+})

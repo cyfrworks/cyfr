@@ -48,7 +48,8 @@ defmodule CyfrWeb.ContextGuardRosterTest do
     AquaLive.AgentsComponent AquaLive.NotesComponent AquaLive.RestoreComponent
     AquaLive.ScrollsComponent AquaLive.ToolsComponent SettingsLive.CanvasesComponent
     ReportComponent
-    CommandPaletteLiveComponent SystemLayer CanvasLive SetUpComponent
+    CommandPaletteLiveComponent SystemLayer SystemLayer.Walkthrough CanvasLive
+    SetUpComponent
   )
 
   # The tasks started from the console, by file, and each answer they send

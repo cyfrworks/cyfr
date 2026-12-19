@@ -16,7 +16,7 @@ const steps = [
   "kanban_members", "state_board", "card_link",
   "validation_failures", "crash_fallback", "activation", "request",
   "connection_allowlist", "policy", "playground", "card_double_click", "question_double_click",
-  "disconnect", "failed_fire", "page_reload",
+  "disconnect", "failed_fire", "page_reload", "walkthrough",
 ];
 
 function record(hostClass) {

@@ -1,0 +1,63 @@
+/* SPDX-License-Identifier: Apache-2.0
+ * Copyright 2026 CYFR Works Inc.
+ *
+ * A walkthrough's ring and card (PrismWeb.SystemLayer.Walkthrough), over
+ * the canvas, the strip, Settings and the dock, under the command palette
+ * and every prompt. The hook (js/system_layer/walkthrough.js) writes where
+ * each stands, on every frame; until it has, neither is drawn. Both are in
+ * ink: teal is the keyboard's focus and purple says that something waits. */
+
+.walkthrough-ring {
+  position: fixed;
+  z-index: 74;
+  left: 0;
+  top: 0;
+  visibility: hidden;
+  border: 3px solid var(--color-accent-primary);
+  border-radius: 1.125rem;
+  pointer-events: none;
+}
+.walkthrough-card {
+  position: fixed;
+  z-index: 74;
+  left: 0;
+  top: 0;
+  visibility: hidden;
+  width: min(22rem, calc(100vw - 32px));
+  max-height: calc(100dvh - 32px);
+  padding: 14px 20px 16px;
+  border: 1px solid var(--color-border-control);
+  box-shadow: var(--shadow-lg);
+}
+/* The card takes the focus as it first shows, so that Escape and Tab begin
+ * there; it is no control and wears no ring of the keyboard's. */
+.walkthrough-card:focus { outline: none; }
+.walkthrough-tip {
+  position: absolute;
+  width: 14px;
+  height: 14px;
+  rotate: 45deg;
+  border: 1px solid var(--color-border-control);
+  background: var(--color-surface-raised);
+}
+.walkthrough-tip[data-side="right"] { left: -8px; border-top: 0; border-right: 0; }
+.walkthrough-tip[data-side="left"] { right: -8px; border-bottom: 0; border-left: 0; }
+.walkthrough-tip[data-side="below"] { top: -8px; border-bottom: 0; border-right: 0; }
+.walkthrough-tip[data-side="above"] { bottom: -8px; border-top: 0; border-left: 0; }
+.walkthrough-tip:not([data-side]) { display: none; }
+
+/* A step whose target is not on the screen offers the way there in place of
+ * Back. */
+#walkthrough[data-away] :is(.walkthrough-count, [data-test="walkthrough-back"]),
+#walkthrough:not([data-away]) .walkthrough-go { display: none; }
+
+/* A step's Next is quiet while the page's own button is the one to press, and
+ * the solid one after. */
+#walkthrough[data-met] [data-test="walkthrough-next"] {
+  border-color: transparent;
+  background: var(--color-accent-primary);
+  color: var(--color-on-accent);
+}
+
+/* A page under the card can be scrolled clear of it. */
+.settings-page main { padding-bottom: calc(2rem + var(--walkthrough-room, 0px)); }

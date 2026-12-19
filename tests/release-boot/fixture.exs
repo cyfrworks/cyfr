@@ -64,7 +64,9 @@
 #       device's open channel slides. It is made at the address of ENTRY,
 #       `loopback` (the private address) or `proxy` (the browser address),
 #       and is spent at that listener alone; without ENTRY, at the
-#       listener this fixture's session commands act at. Answers the
+#       listener this fixture's session commands act at. The person has
+#       left the walkthrough (`PrismWeb.SystemLayer.Walkthrough`), so no
+#       card of it stands over what a proof presses. Answers the
 #       person, the athanor the session is focused on, the route segment of
 #       that athanor and the session token.
 #
@@ -869,6 +871,11 @@ fn args ->
             kid: account.key.kid,
             head: account.head_hash
           )
+
+        # One who left the walkthrough, so that no card of it stands over
+        # what a proof presses.
+        {:ok, _left} =
+          Sanctum.Tenancy.Users.put_prefs(instance, person, %{"walkthrough" => "done"})
 
         answer.(%{
           user_id: person.id,

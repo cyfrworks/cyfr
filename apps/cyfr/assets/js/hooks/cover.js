@@ -10,6 +10,9 @@
 
 const SETTINGS = "settings-overlay"
 const PALETTE = "#command-palette"
+// The walkthrough's card, which stands over Settings too and may hold the
+// focus itself, not its buttons alone.
+const WALKTHROUGH = "#walkthrough-card"
 const OVER = `dialog:modal, ${PALETTE}[data-open="true"]`
 
 const byId = (id) => (typeof document !== "undefined" && document.getElementById?.(id)) || null
@@ -24,14 +27,18 @@ export function covered() {
   return settingsOpen()
 }
 
-// What Tab reaches inside an element: its links and controls that are drawn,
-// without the sentinels a focus wrap keeps at its ends.
+// Whether an element is before the person: drawn, not made invisible, and in
+// no folded part, which keeps its box all the same.
+export const visible = (node) => node.checkVisibility({visibilityProperty: true})
+
+// What Tab reaches inside an element: its links and controls that are
+// visible, the line that folds a part among them, without the sentinels a
+// focus wrap keeps at its ends.
 const TABBABLE =
   'a[href], button:not([disabled]), input:not([disabled]):not([type="hidden"]), select:not([disabled]), ' +
-  'textarea:not([disabled]), [tabindex]:not([tabindex="-1"])'
-const drawn = (node) => typeof node.getClientRects !== "function" || node.getClientRects().length > 0
+  'textarea:not([disabled]), summary, [tabindex]:not([tabindex="-1"])'
 const tabbable = (root) =>
-  Array.from(root.querySelectorAll(TABBABLE)).filter((node) => drawn(node) && node.getAttribute?.("aria-hidden") !== "true")
+  Array.from(root.querySelectorAll(TABBABLE)).filter((node) => visible(node) && node.getAttribute?.("aria-hidden") !== "true")
 
 // The keyboard held by `el` while `open` says so, until the function it
 // answers is called. `first` is what a focus that strayed comes back to. An
@@ -49,7 +56,7 @@ export function hold(el, {open, first, close, beside = null}) {
     release()
     return true
   }
-  const outside = () => (beside ? Array.from(document.querySelectorAll(beside)).filter(drawn) : [])
+  const outside = () => (beside ? Array.from(document.querySelectorAll(beside)).filter(visible) : [])
   const onTab = (event) => {
     if (gone()) return
     if (event.key !== "Tab" || event.defaultPrevented || event.altKey || event.ctrlKey || event.metaKey || !open()) return
@@ -77,7 +84,7 @@ export function hold(el, {open, first, close, beside = null}) {
   }
   const onFocus = (event) => {
     if (gone()) return
-    if (!open() || event.target?.closest?.(`#${el.id}, ${PALETTE}, dialog`)) return
+    if (!open() || event.target?.closest?.(`#${el.id}, ${PALETTE}, dialog, ${WALKTHROUGH}`)) return
     if (beside && outside().includes(event.target)) return
     el.querySelector(first)?.focus()
   }

@@ -7,8 +7,9 @@ defmodule PrismWeb.TipsLive do
   card each, in every UI mode. Each card's "Show me" is a link to the
   place it describes, a page of the athanor's, Preferences at its canvas
   settings among them, so a tip opens nothing a person could not open
-  themselves. The page holds words and links only: it reads and stores
-  nothing.
+  themselves. "Show me around", on top, starts the first walkthrough again
+  (`PrismWeb.SystemLayer.Walkthrough`). The page holds words and links
+  only: it reads and stores nothing.
   """
 
   use PrismWeb, :live_view
@@ -49,7 +50,11 @@ defmodule PrismWeb.TipsLive do
         explain={
           ~s(Short answers to what CYFR does not show at first. Each "Show me" opens the place a tip talks about.)
         }
-      />
+      >
+        <:actions>
+          <PrismWeb.SystemLayer.Walkthrough.starts id="tips-walkthrough" walk="first" />
+        </:actions>
+      </.page_header>
 
       <.tip id="aqua" title="Aqua's first answer" athanor_route={@athanor_route}>
         <p>
