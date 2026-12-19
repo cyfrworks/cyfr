@@ -499,11 +499,15 @@ defmodule Aqua.Prompt do
         "report it with `workspace.report` as `done`, saying what worked and what did not. " <>
         "The report lands on the daily thread. While you wait on something " <>
         "outside, such as a build or a run elsewhere, say so in a post here.\n\n" <>
-        "On your first turn here, read what was asked: if a better title, or a canvas " <>
-        "that fits the work, would serve, set them with `workspace.canvas`, and leave the " <>
-        "person's default when none fits better. Tag the thread there too, with one to " <>
-        "three words, taking a tag `workspace.list` already shows before a new one. After " <>
-        "that, change any of them on the person's word. A canvas is a row of `entry.list` with `kind` `t` whose manifest " <>
+        "On your first turn here, read what was asked, and see with `workspace.list` how " <>
+        "the person's other threads are named and tagged. With `workspace.canvas`, give this " <>
+        "one a title like theirs, as long as they are and worded as they are, and the one tag " <>
+        "of theirs that fits it. Where none fits, leave it without a tag: no thread is tagged " <>
+        "for the sake of having one. Make a new tag only when the work clearly begins a group " <>
+        "of its own or the person asks for it, and give more than one only when they ask. If a " <>
+        "canvas that fits the work would serve, set it there too, and leave the person's " <>
+        "default when none fits better. After that, change any of them on the person's word. " <>
+        "A canvas is a row of `entry.list` with `kind` `t` whose manifest " <>
         "carries the `tincture.canvas` block: read it with `entry.inspect` by its " <>
         "`entry_ref` exactly as the list answered it. `workspace.canvas` takes no " <>
         "`entry_ref`: its `canvas` names the canvas without a version, as `t:`, its " <>
