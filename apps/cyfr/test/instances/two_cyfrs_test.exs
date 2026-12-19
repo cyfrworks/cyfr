@@ -234,11 +234,7 @@ defmodule Cyfr.Instances.TwoCyfrsTest do
       view_b = settings_page!(:b, cookie(b, token))
       refute has_element?(view_b, "#host-decisions")
 
-      render_hook(view_b, "setting_save", %{
-        "key" => @setting,
-        "value" => "66",
-        "revision" => Integer.to_string(revision(b))
-      })
+      render_hook(view_b, "settings_save", %{"value" => %{@setting => "66"}})
 
       assert Store.get(b, @setting) == {:error, :not_found}
 
@@ -290,12 +286,18 @@ defmodule Cyfr.Instances.TwoCyfrsTest do
       assert setting_shown(view_a) == "77"
       assert revision!(view_b) == at_b
       assert setting_shown(view_b) == "22"
+      refute has_element?(view_b, ~s([data-test="settings-elsewhere"]))
       unchanged!(b, quiet_digest)
 
       # B's own change, saved on another of B's pages, which read the
-      # quiet write: B's first page hears it and reads its listing again.
+      # quiet write: B's first page hears it and says so, its form as it
+      # was read, and reads its listing again when asked to.
       other_b = settings_page!(:b, cookie(b, session!(b, :b)))
       save!(other_b, "55")
+      assert revision!(view_b) == at_b
+      assert has_element?(view_b, ~s([data-test="settings-elsewhere"]))
+      assert setting_shown(view_b) == "22"
+      view_b |> element(~s([data-test="settings-read"])) |> render_click()
       assert revision!(view_b) == quiet + 1
       assert setting_shown(view_b) == "55"
       assert {:ok, %{value: 77}} = Store.get(a, @setting)
@@ -712,25 +714,26 @@ defmodule Cyfr.Instances.TwoCyfrsTest do
     view
   end
 
-  # The setting saved on `view`'s card, against the revision the card shows.
-  defp save!(view, value) do
-    render_hook(view, "setting_save", %{
-      "key" => @setting,
-      "value" => value,
-      "revision" => Integer.to_string(revision!(view))
-    })
-  end
+  # The setting saved on `view`'s page, against the revision the page holds.
+  defp save!(view, value),
+    do: render_hook(view, "settings_save", %{"value" => %{@setting => value}})
 
+  # The store revision the page read its form at and writes against, which
+  # it holds: `render/1` first, so what it was sent has been served.
   defp revision!(view) do
-    text = view |> element("#settings-revision") |> render()
-    [_, revision] = Regex.run(~r/Store revision (\d+)/, text)
-    String.to_integer(revision)
+    render(view)
+    :sys.get_state(view.pid).socket.assigns.settings_revision
   end
 
-  # The value the page's form for the setting shows.
+  # The value the page's field for the setting shows.
   defp setting_shown(view) do
-    html = view |> element("#setting-" <> @setting) |> render()
-    [_, value] = Regex.run(~r/name="value"[^>]*value="([^"]*)"/, html)
+    [value] =
+      view
+      |> element("input#setting-" <> @setting)
+      |> render()
+      |> LazyHTML.from_fragment()
+      |> LazyHTML.attribute("value")
+
     value
   end
 

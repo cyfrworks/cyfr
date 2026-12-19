@@ -270,6 +270,27 @@ defmodule Sanctum.NewcomerTest do
                Newcomer.admit(instance(), {:invitation, hash}, account!(dir))
     end
 
+    # What the setting's sentence on the Platform page says: new people
+    # per hour counts an invited newcomer too, with the door closed.
+    test "is bounded by the mint rate as an open join is, while the door is closed", %{
+      dir: dir,
+      hash: hash
+    } do
+      {:ok, minted} =
+        Sanctum.Tenancy.Athanors.count_created_since(
+          instance(),
+          DateTime.add(DateTime.utc_now(), -3600)
+        )
+
+      Sanctum.Test.Settings.put("mint_per_hour", minted)
+
+      assert {:error, {:limit_reached, :mint_per_hour, ^minted}} =
+               Newcomer.admit(instance(), {:invitation, hash}, account!(dir))
+
+      Sanctum.Test.Settings.put("mint_per_hour", minted + 1)
+      assert {:ok, _admitted} = Newcomer.admit(instance(), {:invitation, hash}, account!(dir))
+    end
+
     test "a deny of the identifier wins, and leaves the invitation unspent", %{
       dir: dir,
       first: first,

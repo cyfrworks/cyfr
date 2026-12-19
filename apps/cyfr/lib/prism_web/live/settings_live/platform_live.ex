@@ -6,8 +6,35 @@ defmodule PrismWeb.SettingsLive.PlatformLive do
   Settings' Platform page, the platform administrator's: this CYFR's
   platform settings (`settings.list`, `settings.set`, `settings.reset`),
   and the gate's decisions no athanor holds (`decision.list_global`), each
-  opened whole (`decision.get_global`). A setting pinned by the server's
-  environment is shown and not changed here.
+  opened whole (`decision.get_global`).
+
+  The settings stand in the parts `settings.list` names, each by its name
+  with one field in the unit a person reads.
+
+  A form is what it was read as, until the person asks for it again. The
+  page reads the settings once, when it is drawn: every value, the unit
+  each field shows it in, and one store revision. That reading is held
+  here, on the server's side of the page, and is what a field is measured
+  against to tell a change, the unit a field's words are sent in, and the
+  revision every write goes against. Nothing heard from elsewhere changes
+  any of the three. The page's own successful writes move its revision
+  forward and set the row they wrote; nothing else does.
+
+  One button saves: only the fields that differ from the reading are
+  sent, in the page's order, each against the revision the one before it
+  answered. Every write carries the revision, a value, a reset from a
+  row's own control and a reset from an emptied field alike, so another
+  administrator's write since the reading makes each the owner's stale
+  refusal. Each row says in its place whether it was saved or why not,
+  the refusal under its field (`form_field/1`), where it stands until
+  that field is changed or the form is sent again; once one is refused
+  the rest are not sent, and say so.
+
+  A change made elsewhere is told in one line at the Save bar, with the
+  button that reads everything again and drops what was typed, which it
+  says. A setting pinned by the server's environment is shown and not
+  changed here. One switch at the page's head shows every setting's key
+  and variable under its name, for the visit.
   """
 
   use PrismWeb, :live_view
@@ -16,6 +43,10 @@ defmodule PrismWeb.SettingsLive.PlatformLive do
   on_mount PrismWeb.SystemLayer.Hook
 
   import PrismWeb.SettingsLive.Page, only: [page: 1, read: 2, unread: 4]
+
+  @not_sent "Not saved: a change before it was refused."
+  @elsewhere "These settings were changed elsewhere."
+  @moved "Not saved: these settings were changed elsewhere."
 
   @impl true
   def mount(_params, _session, socket) do
@@ -31,7 +62,16 @@ defmodule PrismWeb.SettingsLive.PlatformLive do
      |> assign(:loading, true)
      |> assign(:unread, %{})
      |> assign(:platform_settings, [])
+     |> assign(:setting_groups, [])
      |> assign(:settings_revision, nil)
+     # What the person typed in a field and has not saved, by key, and
+     # what the last press answered in each row.
+     |> assign(:typed, %{})
+     |> assign(:answers, %{})
+     # A change from elsewhere was heard, or a write was refused for one,
+     # since the reading.
+     |> assign(:elsewhere, false)
+     |> assign(:own_names, false)
      |> assign(:host_decisions, [])
      |> assign(:host_decision, nil)}
   end
@@ -47,26 +87,97 @@ defmodule PrismWeb.SettingsLive.PlatformLive do
   def handle_event("host_decision_close", _params, socket),
     do: {:noreply, assign(socket, :host_decision, nil)}
 
-  # A change is made against the store revision the card was drawn at,
-  # which its form carries, so an administrator who saved since is not
-  # overwritten: the write is refused in the owner's words and the card
-  # lists again.
-  def handle_event("setting_save", %{"key" => key, "value" => value} = params, socket) do
-    args = %{"key" => key, "value" => value, "revision" => drawn(params)}
-    setting_call(socket, "settings.set", args, "#{key} saved.")
+  def handle_event("own_names", _params, socket),
+    do: {:noreply, update(socket, :own_names, &(not &1))}
+
+  # A field changed: a refusal of what it held before is no longer about it.
+  def handle_event("settings_changed", params, socket) do
+    typed = typed(socket.assigns.platform_settings, params)
+    was = socket.assigns.typed
+
+    answers =
+      Map.reject(socket.assigns.answers, fn {key, answer} ->
+        answer.kind == :refused and typed[key] != was[key]
+      end)
+
+    {:noreply, assign(socket, typed: typed, answers: answers)}
   end
 
-  def handle_event("setting_reset", %{"key" => key} = params, socket) do
-    args = %{"key" => key, "revision" => drawn(params)}
-    setting_call(socket, "settings.reset", args, "#{key} reset to its default.")
+  def handle_event("settings_save", params, socket) do
+    typed = typed(socket.assigns.platform_settings, params)
+
+    {socket, answers, _ended} =
+      for %{key: key} = setting <- socket.assigns.platform_settings,
+          Map.has_key?(typed, key),
+          reduce: {socket, %{}, :sending} do
+        {socket, answers, :refused} ->
+          {socket, Map.put(answers, key, %{kind: :refused, lines: [@not_sent]}), :refused}
+
+        {socket, answers, :moved} ->
+          {socket, Map.put(answers, key, %{kind: :refused, lines: [@moved]}), :moved}
+
+        {socket, answers, :sending} ->
+          case write(socket, setting, typed[key]) do
+            {:ok, socket} ->
+              {socket, Map.put(answers, key, %{kind: :said, lines: [saved(typed[key])]}),
+               :sending}
+
+            {:error, reason} ->
+              ended = if moved?(reason), do: :moved, else: :refused
+              line = refusal(setting, reason)
+              {socket, Map.put(answers, key, %{kind: :refused, lines: [line]}), ended}
+          end
+      end
+
+    # What was saved is its row's reading now; what was not keeps the
+    # person's words in its field.
+    kept = Map.filter(typed, fn {key, _text} -> answers[key].kind == :refused end)
+    told = Enum.any?(answers, fn {_key, answer} -> answer.lines == [@moved] end)
+
+    {:noreply,
+     socket
+     |> assign(typed: kept, answers: answers)
+     |> update(:elsewhere, &(&1 or told))}
   end
+
+  def handle_event("setting_reset", %{"key" => key}, socket) do
+    setting = Enum.find(socket.assigns.platform_settings, &(&1.key == key))
+    said = fn kind, line -> %{key => %{kind: kind, lines: [line]}} end
+
+    case setting && write(socket, setting, "") do
+      {:ok, socket} ->
+        {:noreply,
+         socket
+         |> update(:typed, &Map.delete(&1, key))
+         |> assign(:answers, said.(:said, "Back to its default."))}
+
+      {:error, reason} ->
+        {:noreply,
+         socket
+         |> assign(:answers, said.(:refused, refusal(setting, reason)))
+         |> update(:elsewhere, &(&1 or moved?(reason)))}
+
+      nil ->
+        {:noreply, assign(socket, :answers, said.(:refused, "That setting is no longer here."))}
+    end
+  end
+
+  # Everything read again, at the person's word: what was typed goes.
+  def handle_event("settings_read", _params, socket),
+    do: {:noreply, socket |> assign(typed: %{}, answers: %{}) |> load_settings()}
 
   @impl true
   def handle_info(:load, socket),
     do: {:noreply, socket |> load_settings() |> load_host_decisions() |> assign(:loading, false)}
 
-  def handle_info(%Cyfr.Bus.SettingsChanged{kind: :changed}, socket) do
-    {:noreply, load_settings(socket)}
+  # A change the page did not make is told, never taken in: its own
+  # writes have already moved its revision to theirs when their word comes.
+  def handle_info(%Cyfr.Bus.SettingsChanged{kind: :changed, revision: revision}, socket) do
+    held = socket.assigns.settings_revision
+
+    if is_integer(held) and revision > held,
+      do: {:noreply, assign(socket, :elsewhere, true)},
+      else: {:noreply, socket}
   end
 
   def handle_info(msg, socket) do
@@ -74,44 +185,93 @@ defmodule PrismWeb.SettingsLive.PlatformLive do
     {:noreply, socket}
   end
 
-  # The revision the card was drawn at, as its form sent it; none sent is
-  # none named, which the owner refuses.
-  defp drawn(%{"revision" => revision}) when is_binary(revision) do
-    case Integer.parse(revision) do
-      {number, ""} -> number
-      _not_a_revision -> revision
+  # The owner's refusal of a write another came before, by its class.
+  defp moved?(reason), do: Sanctum.Refusals.classify(reason).class in [:conflict, :stale]
+
+  # The fields whose words differ from the reading, by key: the only ones
+  # a save sends. A pinned setting has no field.
+  defp typed(settings, params) do
+    values = Map.get(params, "value", %{})
+
+    for %{key: key} = setting <- settings,
+        is_binary(values[key]),
+        text = String.trim(values[key]),
+        text != field_text(setting),
+        into: %{},
+        do: {key, text}
+  end
+
+  # One write, against the revision the page holds and in the unit the
+  # field was read in: an emptied field is a reset, anything else a value.
+  # A write that was made moves the page's revision to its own and sets
+  # its row's reading to what was written, as the field now says it.
+  defp write(socket, %{key: key} = setting, text) do
+    revision = socket.assigns.settings_revision
+
+    call =
+      if text == "" do
+        call_tool(socket, "settings.reset", %{"key" => key, "revision" => revision})
+      else
+        args = %{"key" => key, "value" => text, "revision" => revision}
+        unit = setting.shown_unit
+        call_tool(socket, "settings.set", if(unit, do: Map.put(args, "unit", unit), else: args))
+      end
+
+    with {:ok, %{value: value, revision: next}} <- call do
+      row =
+        if text == "",
+          do: %{setting | value: value, shown_value: back(setting), source: "default"},
+          else: %{setting | value: value, shown_value: text, source: "administrator"}
+
+      rows = Enum.map(socket.assigns.platform_settings, &if(&1.key == key, do: row, else: &1))
+      {:ok, assign(socket, platform_settings: rows, settings_revision: next)}
     end
   end
 
-  defp drawn(_params), do: nil
+  # What a row reads once it is back on its default, in the unit it was
+  # read in: the default as its placeholder says it, and nothing for none.
+  defp back(%{default: nil}), do: nil
+  defp back(%{empty: empty}), do: String.replace(empty, ",", "")
 
-  defp setting_call(socket, tool, args, ok_message) do
-    args = if is_nil(args["revision"]), do: Map.delete(args, "revision"), else: args
+  defp saved(""), do: "Back to its default."
+  defp saved(_text), do: "Saved."
 
-    case call_tool(socket, tool, args) do
-      {:ok, _} ->
-        {:noreply, socket |> load_settings() |> put_flash(:info, ok_message)}
+  # The owner's refusal names the setting by its key: the row already
+  # says which it is, so the page says the rest. A write another one came
+  # before is the owner's `conflict`, read by its class.
+  defp refusal(%{key: key}, reason) do
+    message = error_message(reason)
 
-      {:error, reason} ->
-        {:noreply,
-         socket |> load_settings() |> put_flash(:error, "Settings: #{error_message(reason)}")}
+    cond do
+      moved?(reason) ->
+        @moved
+
+      String.starts_with?(message, key <> " ") ->
+        "Not saved: it " <> String.replace_prefix(message, key <> " ", "") <> "."
+
+      true ->
+        "Not saved: " <> message
     end
   end
 
   defp load_settings(%{assigns: %{context: %{platform_admin: true}}} = socket) do
     case call_tool(socket, "settings.list", %{}) do
-      {:ok, %{settings: settings} = listing} ->
+      {:ok, %{settings: settings, groups: groups} = listing} ->
+        # In the page's order, part by part: the order a save sends them.
+        place = groups |> Enum.with_index() |> Map.new(fn {group, at} -> {group.group, at} end)
+
         socket
         |> read(:settings)
-        |> assign(:platform_settings, settings)
+        |> assign(:platform_settings, Enum.sort_by(settings, &place[&1.group]))
+        |> assign(:setting_groups, groups)
         |> assign(:settings_revision, listing.revision)
+        |> assign(:elsewhere, false)
 
-      # Nothing read now is current: no revision is kept to show or to save
-      # against.
+      # Nothing read now is current: no revision is kept to save against.
       unread ->
         socket
         |> unread(:settings, "The platform settings", unread)
-        |> assign(platform_settings: [], settings_revision: nil)
+        |> assign(platform_settings: [], setting_groups: [], settings_revision: nil)
     end
   end
 
@@ -139,123 +299,229 @@ defmodule PrismWeb.SettingsLive.PlatformLive do
   defp decision_outcome(%{"completion" => completion}) when is_binary(completion), do: completion
   defp decision_outcome(_admitted), do: "admitted"
 
-  defp setting_text(nil), do: "none"
-  defp setting_text(value) when is_binary(value), do: value
-  defp setting_text(value), do: to_string(value)
+  # A field's words as the page draws them: the value in force in the unit
+  # a person reads, and nothing for none.
+  defp field_text(%{shown_value: nil}), do: ""
+  defp field_text(%{shown_value: value}), do: to_string(value)
 
-  defp input_text(nil), do: ""
-  defp input_text(value), do: setting_text(value)
+  defp in_group(settings, group), do: Enum.filter(settings, &(&1.group == group))
 
-  defp source_color("environment"), do: "yellow"
-  defp source_color("administrator"), do: "blue"
-  defp source_color(_default), do: "gray"
+  defp changed?(typed), do: map_size(typed) > 0
+
+  defp elsewhere_words, do: @elsewhere
+
+  attr :setting, :map, required: true
+  attr :typed, :map, required: true
+  attr :answer, :map, default: nil
+  attr :own_names, :boolean, required: true
+
+  # One setting: its name, its one field with the unit beside it, its
+  # sentence, what the last press answered, and its names behind Details.
+  defp setting_row(assigns) do
+    assigns =
+      assign(assigns,
+        pinned: assigns.setting.source == "environment",
+        field: "setting-" <> assigns.setting.key
+      )
+
+    ~H"""
+    <li id={"row-" <> @setting.key} data-test="setting" data-key={@setting.key} class="py-4">
+      <.form_field
+        setting
+        label={@setting.label}
+        for={@field}
+        hint={@setting.help}
+        refusal={@answer && @answer.kind == :refused && hd(@answer.lines)}
+      >
+        <div class="flex flex-wrap items-center gap-2">
+          <p :if={@pinned} id={@field} class="text-read text-text-primary" data-test="setting-value">
+            {if field_text(@setting) == "", do: "None", else: field_text(@setting)}
+          </p>
+          <div :if={not @pinned} class="w-32 shrink-0">
+            <.input
+              id={@field}
+              name={"value[#{@setting.key}]"}
+              value={Map.get(@typed, @setting.key, field_text(@setting))}
+              placeholder={@setting.empty}
+            />
+          </div>
+          <span
+            :if={@setting.shown_unit}
+            class="text-note text-text-secondary"
+            data-test="setting-unit"
+          >
+            {@setting.shown_unit}
+          </span>
+          <span
+            :if={@setting.source == "administrator" and @setting.value != @setting.default}
+            data-test="setting-changed"
+          >
+            <.badge color="blue">Changed</.badge>
+          </span>
+          <span :if={@pinned} data-test="setting-pinned">
+            <.badge color="yellow">Set on the server</.badge>
+          </span>
+          <.button
+            :if={@setting.source == "administrator"}
+            variant="ghost"
+            size="sm"
+            phx-click="setting_reset"
+            phx-value-key={@setting.key}
+            data-test="setting-reset"
+          >
+            Back to default
+          </.button>
+        </div>
+      </.form_field>
+      <div :if={@answer && @answer.kind != :refused} class="mt-1.5">
+        <.row_answer answer={@answer} />
+      </div>
+      <p
+        :if={@own_names}
+        class="mt-1.5 font-mono text-note text-text-muted [overflow-wrap:anywhere]"
+        data-test="setting-own-name"
+      >
+        {@setting.key} · {@setting.variable}{if @setting.unit, do: " · in " <> @setting.unit}
+      </p>
+    </li>
+    """
+  end
 
   @impl true
   def render(assigns) do
     ~H"""
     <.page
       title="Platform"
+      explain="Limits and timings for everyone on this CYFR. A change applies to new work at once, not to work already running."
       context={@context}
       loading={@loading}
       refused={not @context.platform_admin}
     >
-      <.card :if={@platform_settings != [] or @unread[:settings]}>
-        <h3 class="text-sm font-medium text-gray-400 mb-1">Platform settings</h3>
-        <p :if={@unread[:settings]} class="text-sm mb-4" role="alert" data-test="settings-unread">
-          {@unread[:settings]}
-        </p>
-        <p class="text-xs text-gray-500 mb-1">
-          A change reaches new and refreshed work at once, not work already in flight.
-        </p>
-        <p :if={@settings_revision} class="text-xs text-gray-500 mb-4" id="settings-revision">
-          Store revision {@settings_revision}
-        </p>
-        <.table :if={@platform_settings != []} id="platform-settings" rows={@platform_settings}>
-          <:col :let={s} label="Setting">
-            <span class="inline-block min-w-56 font-mono">{s.key}</span>
-            <span :if={s[:doc]} class="block text-xs text-gray-400" data-test="setting-doc">
-              {s[:doc]}
-            </span>
-            <span :if={s.variable} class="block text-xs text-gray-500">{s.variable}</span>
-          </:col>
-          <:col :let={s} label="Value">
-            <span class="inline-block min-w-16">{setting_text(s.value)}</span>
-          </:col>
-          <:col :let={s} label="Default">
-            <span class="inline-block min-w-16">{setting_text(s.default)}</span>
-          </:col>
-          <:col :let={s} label="Source">
-            <.badge color={source_color(s.source)}>{s.source}</.badge>
-          </:col>
-          <:col :let={s} label="Change">
-            <span :if={s.source == "environment"} class="text-xs text-gray-500">
-              set in this server's environment
-            </span>
-            <form
-              :if={s.source != "environment"}
-              id={"setting-" <> s.key}
-              phx-submit="setting_save"
-              class="flex flex-wrap gap-2 items-end"
+      <p :if={@unread[:settings]} class="text-read" role="alert" data-test="settings-unread">
+        {@unread[:settings]}
+      </p>
+      <div :if={@platform_settings != []}>
+        <.button
+          variant="ghost"
+          size="sm"
+          phx-click="own_names"
+          aria-pressed={to_string(@own_names)}
+          data-test="settings-own-names"
+        >
+          {if @own_names, do: "Hide each setting's own name", else: "Show each setting's own name"}
+        </.button>
+      </div>
+      <form
+        :if={@platform_settings != []}
+        id="platform-settings"
+        phx-change="settings_changed"
+        phx-submit="settings_save"
+        class="space-y-6"
+      >
+        <%= for %{group: group, title: title} <- @setting_groups do %>
+          <.part :if={group != "advanced"} id={"settings-" <> group} title={title}>
+            <ul class="-my-4 divide-y divide-border-default">
+              <.setting_row
+                :for={setting <- in_group(@platform_settings, group)}
+                setting={setting}
+                typed={@typed}
+                answer={@answers[setting.key]}
+                own_names={@own_names}
+              />
+            </ul>
+          </.part>
+          <.details_fold
+            :if={group == "advanced"}
+            id="settings-advanced"
+            summary={title}
+            open={
+              Enum.any?(in_group(@platform_settings, group), &(@typed[&1.key] || @answers[&1.key]))
+            }
+            class="rounded-lg border border-border-default bg-surface-raised p-5"
+          >
+            <ul class="-my-4 divide-y divide-border-default">
+              <.setting_row
+                :for={setting <- in_group(@platform_settings, group)}
+                setting={setting}
+                typed={@typed}
+                answer={@answers[setting.key]}
+                own_names={@own_names}
+              />
+            </ul>
+          </.details_fold>
+        <% end %>
+        <%!-- A bar with its own ground and upper edge. Its ground reaches
+              down over the column's own padding under it, so nothing of the
+              card it crosses shows beneath; it stands in the form's flow, so
+              at the foot it lies under the last card, never over it. --%>
+        <div
+          :if={changed?(@typed) or @elsewhere}
+          class="sticky bottom-0 z-10 -mx-1 flex flex-wrap items-center gap-x-3 gap-y-2 border-t border-border-default bg-surface-base px-1 py-3 shadow-[0_2rem_0_0_var(--color-surface-base)]"
+          data-test="settings-save-bar"
+        >
+          <.button :if={changed?(@typed)} type="submit" data-test="settings-save">
+            Save changes
+          </.button>
+          <span
+            :if={changed?(@typed)}
+            class="text-note text-text-secondary"
+            data-test="settings-changed-count"
+          >
+            {map_size(@typed)} changed
+          </span>
+          <p
+            :if={@elsewhere}
+            role="status"
+            class="flex flex-wrap items-center gap-x-2 gap-y-1 text-note text-text-primary"
+            data-test="settings-elsewhere"
+          >
+            <span>{elsewhere_words()}</span>
+            <.button
+              variant="secondary"
+              size="sm"
+              phx-click="settings_read"
+              data-test="settings-read"
             >
-              <input type="hidden" name="key" value={s.key} />
-              <input type="hidden" name="revision" value={@settings_revision} />
-              <div class="w-28 grow"><.input name="value" value={input_text(s.value)} /></div>
-              <.button type="submit" variant="ghost">Save</.button>
-              <.button
-                :if={s.source == "administrator"}
-                type="button"
-                variant="ghost"
-                phx-click="setting_reset"
-                phx-value-key={s.key}
-                phx-value-revision={@settings_revision}
-              >
-                Reset
-              </.button>
-            </form>
+              Show them as they are now
+            </.button>
+            <span :if={changed?(@typed)} class="text-text-secondary" data-test="settings-read-loses">
+              Your unsaved changes here will be lost.
+            </span>
+          </p>
+        </div>
+      </form>
+
+      <.part
+        id="host-decisions"
+        title="Decisions about the host"
+        explain="What CYFR allowed or refused that belongs to no one person, such as setup. Each person's own decisions are theirs alone to read."
+      >
+        <p :if={@unread[:decisions]} class="text-read py-2" role="alert" data-test="decisions-unread">
+          {@unread[:decisions]}
+        </p>
+        <div :if={@host_decisions == [] and is_nil(@unread[:decisions])} class="py-2">
+          <.empty_state message="No decisions about the host yet" />
+        </div>
+        <.table :if={@host_decisions != []} id="host-decision-rows" rows={@host_decisions}>
+          <:col :let={d} label="When"><.local_time at={d["inserted_at"] || ""} /></:col>
+          <:col :let={d} label="Call">{d["tool"]}{if d["action"], do: "." <> d["action"]}</:col>
+          <:col :let={d} label="Outcome">{decision_outcome(d)}</:col>
+          <:col :let={d} label="Actions">
+            <.button variant="ghost" phx-click="host_decision" phx-value-id={d["call_id"]}>
+              Details
+            </.button>
           </:col>
         </.table>
-      </.card>
-
-      <.card>
-        <section id="host-decisions">
-          <h3 class="text-sm font-medium text-gray-400 mb-1">Decisions about the host</h3>
-          <p class="text-xs text-gray-500 mb-4">
-            What the gate admitted or refused outside every athanor: setup and the other
-            calls no athanor holds. Each person's own athanor keeps its own, which only they
-            read.
-          </p>
-          <p
-            :if={@unread[:decisions]}
-            class="text-sm py-2"
-            role="alert"
-            data-test="decisions-unread"
-          >
-            {@unread[:decisions]}
-          </p>
-          <div :if={@host_decisions == [] and is_nil(@unread[:decisions])} class="py-2">
-            <.empty_state message="No decisions about the host yet" />
-          </div>
-          <.table :if={@host_decisions != []} id="host-decision-rows" rows={@host_decisions}>
-            <:col :let={d} label="When"><.local_time at={d["inserted_at"] || ""} /></:col>
-            <:col :let={d} label="Call">{d["tool"]}{if d["action"], do: "." <> d["action"]}</:col>
-            <:col :let={d} label="Outcome">{decision_outcome(d)}</:col>
-            <:col :let={d} label="Actions">
-              <.button variant="ghost" phx-click="host_decision" phx-value-id={d["call_id"]}>
-                Open
-              </.button>
-            </:col>
-          </.table>
-          <div :if={@host_decision} id="host-decision" class="mt-4 space-y-1">
-            <dl class="grid grid-cols-2 gap-x-4 gap-y-1 text-xs">
-              <%= for {field, value} <- Enum.sort(@host_decision), not is_nil(value) do %>
-                <dt class="text-gray-500">{field}</dt>
-                <dd class="text-gray-200 break-all">{to_string(value)}</dd>
-              <% end %>
-            </dl>
-            <.button variant="ghost" phx-click="host_decision_close">Close</.button>
-          </div>
-        </section>
-      </.card>
+        <div :if={@host_decision} id="host-decision" class="mt-4 space-y-2">
+          <dl class="grid grid-cols-2 gap-x-4 gap-y-1 text-note">
+            <%= for {field, value} <- Enum.sort(@host_decision), not is_nil(value) do %>
+              <dt class="text-text-muted">{field}</dt>
+              <dd class="text-text-primary break-all">{to_string(value)}</dd>
+            <% end %>
+          </dl>
+          <.button variant="ghost" phx-click="host_decision_close">Close</.button>
+        </div>
+      </.part>
     </.page>
     """
   end

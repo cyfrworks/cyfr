@@ -188,6 +188,32 @@ defmodule Emissary.Web.HealthControllerTest do
       assert json_response(get(conn, "/api/health/ready"), 503)["status"] == "not_ready"
     end
 
+    # What the setting's sentence on the Platform page says of 0: it checks
+    # every time, once an answer already kept has run out its time.
+    test "a window of 0 keeps no new result, and an answer kept under the old window still answers until it ends",
+         %{conn: conn} do
+      Cyfr.Test.Settings.put("health_ready_cache_ms", 60_000)
+      bust_ready_cache()
+
+      on_exit(fn ->
+        Arca.ControlPlane.record(Arca.Test.SuiteBoot.instance(), :unclaimed)
+        bust_ready_cache()
+      end)
+
+      assert json_response(get(conn, "/api/health/ready"), 200)["status"] == "ready"
+
+      # Set to 0 with a result kept under the long window: it still answers.
+      Cyfr.Test.Settings.put("health_ready_cache_ms", 0)
+      Arca.ControlPlane.record(Arca.Test.SuiteBoot.instance(), :lost)
+      assert json_response(get(conn, "/api/health/ready"), 200)["status"] == "ready"
+
+      # Once that result is gone, every probe is a check of its own.
+      bust_ready_cache()
+      assert json_response(get(conn, "/api/health/ready"), 503)["status"] == "not_ready"
+      Arca.ControlPlane.record(Arca.Test.SuiteBoot.instance(), :unclaimed)
+      assert json_response(get(conn, "/api/health/ready"), 200)["status"] == "ready"
+    end
+
     test "an unloaded operation table is 503 not_ready: its registry is not written", %{
       conn: conn
     } do

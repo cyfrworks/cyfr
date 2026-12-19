@@ -7176,6 +7176,8 @@ type SettingsSetArgs struct {
 	Key string `json:"key"`
 	// The value, written as the setting's variable takes it
 	Value string `json:"value"`
+	// The unit the value is written in: the setting's unit or its shown_unit, as list answered them. Left out, the setting's unit
+	Unit Field[string] `json:"unit,omitzero"`
 	// The store revision the change is made against, as list answered it; a write made since refuses the change
 	Revision int `json:"revision"`
 }
@@ -17063,7 +17065,9 @@ func (value *SessionWhoamiAnswerRole) UnmarshalJSON(data []byte) error {
 // SettingsListAnswer is what settings.list answers.
 type SettingsListAnswer struct {
 	// The store revision a change is made against
-	Revision Int                              `json:"revision"`
+	Revision Int `json:"revision"`
+	// The parts of the Platform page, in its order
+	Groups   []SettingsListAnswerGroupsItem   `json:"groups"`
 	Settings []SettingsListAnswerSettingsItem `json:"settings"`
 	Count    Int                              `json:"count"`
 }
@@ -17079,9 +17083,37 @@ func (answer *SettingsListAnswer) UnmarshalJSON(data []byte) error {
 	return nil
 }
 
-type SettingsListAnswerSettingsItem struct {
-	Key   string `json:"key"`
+type SettingsListAnswerGroupsItem struct {
 	Group string `json:"group"`
+	Title string `json:"title"`
+}
+
+// UnmarshalJSON reads a required field's presence and ignores a field it does not name.
+func (answer *SettingsListAnswerGroupsItem) UnmarshalJSON(data []byte) error {
+	type fields SettingsListAnswerGroupsItem
+	var value fields
+	if err := decodeAnswer(data, &value); err != nil {
+		return err
+	}
+	*answer = SettingsListAnswerGroupsItem(value)
+	return nil
+}
+
+type SettingsListAnswerSettingsItem struct {
+	Key string `json:"key"`
+	// Its name as a person reads it
+	Label string `json:"label"`
+	// What it bounds, and what zero and none each do
+	Help string `json:"help"`
+	// The part of the Platform page it stands in
+	Group string `json:"group"`
+	// What the value counts, null for none
+	Unit *string `json:"unit"`
+	// The value as a person reads it, in shown_unit
+	ShownValue json.RawMessage `json:"shown_value"`
+	ShownUnit  *string         `json:"shown_unit"`
+	// What no value is, as a person reads it
+	Empty string `json:"empty"`
 	// How work in flight takes a change
 	Stale string `json:"stale"`
 	// The environment variable that pins it
