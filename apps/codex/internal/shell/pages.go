@@ -123,7 +123,7 @@ var pages = template.Must(template.New("page").Funcs(template.FuncMap{"handles":
 {{else if eq .Page "confirm"}}
 <h1>{{.Confirm.Question}}</h1>
 {{with .Confirm.Words}}{{if .Sentence}}<p>{{.Sentence}}</p>{{end}}{{end}}
-<dl>{{range .Fields}}<dt>{{index . 0}}</dt><dd>{{index . 1}}</dd>{{end}}{{with .Confirm.Asked}}<dt>Asked by</dt><dd>{{.}}</dd>{{end}}</dl>
+<dl>{{range .Fields}}<dt>{{.Label}}</dt><dd>{{range .Lines}}<div>{{.}}</div>{{end}}</dd>{{end}}{{with .Confirm.Asked}}<dt>Asked by</dt><dd>{{.}}</dd>{{end}}</dl>
 <form class="decide" method="post" action="/confirm/decide">{{template "proof"}}
 <input type="hidden" name="ref" value="{{.Confirm.Ref}}">
 {{if not .Store}}{{template "again" .}}{{end}}

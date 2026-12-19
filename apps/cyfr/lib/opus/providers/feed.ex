@@ -144,7 +144,7 @@ defmodule Opus.Providers.Feed do
           words: %{
             title: "Remove the feed",
             sentence: "It stops running, and no result of it arrives again.",
-            labels: %{"feed" => "Feed", "binding" => "Binding"}
+            labels: [{"feed", "Feed"}, {"binding", "Binding"}]
           }
         ),
         Operation.new(

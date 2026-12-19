@@ -15,12 +15,17 @@ defmodule Prima.SignIn do
 
     * `sign_in` — nothing more.
     * `confirm` — `subject`, the pending confirmation's digest
-      (`Prima.Confirmation.digest/1`); and, both optional, `record`, that
+      (`Prima.Confirmation.digest/1`); and, optional, `record`, that
       confirmation's whole record (`Prima.Confirmation`), whose digest
       must be `subject`, and
       `title`, the words its operation declares for it ("Add the
-      program"), from which the page names the change once it found the
-      record is the one it signs (`tests/fixtures/confirm_words.json`).
+      program"). A record with no title is refused; a title with no record
+      names nothing, and its page says what it says of a request with
+      neither, as a CYFR older than the record sends it. Once the page found the record is the one it signs, it
+      names the change by the title and draws the facts of the record's
+      preview, and shows nothing to press before
+      (`tests/fixtures/confirm_words.json`). Every record there is fits
+      the fragment (`Prima.Confirmation.Preview.max_bytes/0`).
     * `registry` — `registry_request`, the `Prima.RegistryRequest` the
       person is asked to sign, without `signer` and `sig`: whoever signs
       chooses the signer, as in the log, so the account pages set it to the
@@ -195,6 +200,7 @@ defmodule Prima.SignIn do
          {:ok, subject} <- Encoding.optional(map, "subject", &Encoding.digest?/1),
          {:ok, record} <- Encoding.optional(map, "record", &record?(&1, subject)),
          {:ok, title} <- Encoding.optional(map, "title", &Encoding.text?(&1, @max_title)),
+         :ok <- titled(record, title),
          {:ok, registry_request} <- registry_request(map) do
       {:ok,
        %__MODULE__{
@@ -230,6 +236,11 @@ defmodule Prima.SignIn do
         request.registry_request && RegistryRequest.encode(request.registry_request)
     })
   end
+
+  # A record travels with the title that names its change: a page shown one
+  # with none could not say what it signs.
+  defp titled(record, nil) when is_map(record), do: {:error, {:missing_field, "title"}}
+  defp titled(_record, _title), do: :ok
 
   # A confirmation's record a request carries: one that reads as a record,
   # written back as it came, whose digest is the request's subject.

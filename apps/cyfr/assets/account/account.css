@@ -96,6 +96,33 @@ textarea {
   gap: 6px;
 }
 
+/* What a change signs, a label and its values a row. A request that carries
+   none takes no room for them. */
+.facts {
+  display: grid;
+  grid-template-columns: minmax(6rem, auto) 1fr;
+  gap: 6px 16px;
+  margin: 0 0 16px;
+}
+
+.facts:empty {
+  display: none;
+}
+
+.facts dt {
+  color: var(--muted);
+}
+
+.facts dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.facts bdi {
+  display: block;
+  white-space: pre-wrap;
+}
+
 .hint {
   color: var(--muted);
   font-size: 0.92rem;

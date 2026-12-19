@@ -253,7 +253,7 @@ defmodule Aqua.Providers.Notes do
             title: "Forget the note",
             sentence:
               "It is gone for everyone here, and Aqua no longer reads it. It cannot be brought back.",
-            labels: %{"forgot" => "Forgot"}
+            labels: [{"forgot", "Forgot"}]
           },
           answers: [
             answer(

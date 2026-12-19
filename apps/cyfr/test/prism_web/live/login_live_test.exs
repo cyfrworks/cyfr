@@ -1638,6 +1638,7 @@ defmodule PrismWeb.LoginLiveTest do
         {:session, ctx.session_token_hash},
         ctx: ctx,
         ref: row.ref,
+        title: "Add the credential",
         entry: :loopback
       )
 
@@ -1703,6 +1704,7 @@ defmodule PrismWeb.LoginLiveTest do
       Sanctum.SignIn.request(Arca.Test.SuiteBoot.instance(), :confirm, {:session, hash},
         ctx: ctx,
         ref: row.ref,
+        title: "Add the credential",
         entry: :loopback
       )
 

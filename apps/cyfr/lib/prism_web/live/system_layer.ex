@@ -3519,21 +3519,26 @@ defmodule PrismWeb.SystemLayer do
   # (the change, from whom and to whom: `Sanctum.Shares.change_details/1`),
   # what a sign-in app's change does to its stored secret
   # (`Sanctum.ProviderCredentials.set_change/4`), a share's "Before you
-  # share" lines, and a removal's What goes list (`consequences`). Details
-  # holds the rest, a long list among them.
-  @open_details ~w(audience chat direction from to stored warnings consequences)
+  # share" lines, a removal's What goes list (`consequences`), and which
+  # parts a program's change moves (`changes`), and what a webhook runs and
+  # is given (`Sanctum.Webhook.creation/1`). Details
+  # holds the rest, a long list among them. Each part reads in the
+  # preview's order.
+  @open_details ~w(audience chat direction from to stored warnings consequences changes runs given)
 
   # A credential's binding is read before it is confirmed too, never under
   # Details: where its material may be sent, what it is stored as and
-  # whether reagents may read it (`Sanctum.Vault.create_details/3`), and
+  # whether reagents may read it (`Sanctum.Vault.create_details/3`), an
+  # account's provider (`Sanctum.Vault.OAuth.account_details/3`), and
   # for a change of destination each part with what it was
   # (`Sanctum.Vault.rebind_details/2`). The names are the vault's own, so
   # only its operations open them: a program's hosts and a file offer's
   # paths stay where their cards put them.
-  @binding_details Enum.flat_map(
-                     ~w(hosts scheme port methods paths field_names disclosed),
-                     &[&1, &1 <> "_before"]
-                   )
+  @binding_details ~w(provider refresh_address sign_in_address sign_in_extras scopes) ++
+                     Enum.flat_map(
+                       ~w(hosts scheme port methods paths field_names disclosed),
+                       &[&1, &1 <> "_before"]
+                     )
 
   # A frame's request: CYFR's preview of the call that runs, every value
   # it binds open, the values its operation's owner bound first
@@ -3542,12 +3547,8 @@ defmodule PrismWeb.SystemLayer do
   # words says so in one plain line over its values. Once it ran, what
   # its owner says it did, each by its label.
   defp body(%{prompt: %{kind: :request, subject: %{done: done}}} = assigns) do
-    words = words_of(assigns.prompt)
-
-    assigns =
-      assign(assigns,
-        receipt: for({name, value} <- Enum.sort(done), do: {label(words, name), value})
-      )
+    labels = Prima.Operation.labelled(words_of(assigns.prompt), Map.keys(done))
+    assigns = assign(assigns, receipt: for({name, label} <- labels, do: {label, done[name]}))
 
     ~H"""
     <section data-test="request-done" data-operation={@prompt.subject.operation}>
@@ -3563,14 +3564,27 @@ defmodule PrismWeb.SystemLayer do
   end
 
   # The owner's details are drawn beside the preview's, never carried in
-  # it: a preview holds text alone (`Prima.Confirmation.Preview`).
+  # it: a preview holds text alone (`Prima.Confirmation.Preview`). Their
+  # labels are the operation's own, as a stored preview's are, what the
+  # owner bound read first.
   defp body(%{prompt: %{kind: :request, subject: subject}} = assigns) do
     bound = Map.get(subject, :bound, [])
     described = Map.get(subject, :described, %{})
-    preview = Map.update(subject.preview, "details", described, &Map.merge(&1, described))
-    others = preview["details"] |> Map.keys() |> Enum.sort()
+    details = Map.merge(subject.preview["details"] || %{}, described)
     words = words_of(assigns.prompt)
-    assigns = assign(assigns, open: bound ++ (others -- bound), words: words, preview: preview)
+
+    {first, others} =
+      words
+      |> Prima.Operation.labelled(Map.keys(details))
+      |> Enum.split_with(fn {name, _label} -> name in bound end)
+
+    preview =
+      Map.merge(subject.preview, %{
+        "details" => details,
+        "labels" => for({name, label} <- first ++ others, do: [name, label])
+      })
+
+    assigns = assign(assigns, open: Map.keys(details), words: words, preview: preview)
 
     ~H"""
     <section data-test="request" data-operation={@prompt.subject.operation}>
@@ -3614,8 +3628,9 @@ defmodule PrismWeb.SystemLayer do
 
   # A change as CYFR stored or built it: the facts its approval binds
   # open (what it concerns, where, a share's chat and its warnings, and
-  # what goes with a removal, as its owner lists it), and under Details each other detail by the
-  # label its operation's words give it, the operation's name only when it
+  # what goes with a removal, as its owner lists it), and under Details each
+  # other detail, every one by the label and in the order the preview gives
+  # it, the operation's name only when it
   # declares no words, and the frame that asked. Details is closed as each
   # card opens and left as the person sets it: a share's confirm is the
   # share, so who it reaches and its warnings are read before the passkey.
@@ -3623,20 +3638,12 @@ defmodule PrismWeb.SystemLayer do
     assigns = assign(assigns, :open, assigns.open || open_details(assigns.preview))
 
     {open, closed} =
-      (assigns.preview["details"] || %{})
-      |> Enum.sort()
-      |> Enum.map(fn {name, value} -> {name, label(assigns.words, name), value} end)
-      |> Enum.split_with(fn {name, _label, _value} -> name in assigns.open end)
-
-    open =
-      Enum.sort_by(open, fn {name, _label, _value} ->
-        Enum.find_index(assigns.open, &(&1 == name))
-      end)
+      Enum.split_with(drawn(assigns.preview), fn {name, _fact} -> name in assigns.open end)
 
     assigns =
       assign(assigns,
-        open: open,
-        details: for({_name, label, value} <- closed, do: {label, value})
+        open: for({_name, fact} <- open, do: fact),
+        details: for({_name, fact} <- closed, do: fact)
       )
 
     ~H"""
@@ -3657,7 +3664,7 @@ defmodule PrismWeb.SystemLayer do
         <dd :if={@asked_by} class="[overflow-wrap:anywhere]" data-test="confirmation-asker">
           {@asked_by}
         </dd>
-        <%= for {_name, label, value} <- @open do %>
+        <%= for {label, value} <- @open do %>
           <dt class="text-text-secondary">{label}</dt>
           <dd class="[overflow-wrap:anywhere]"><.lines value={value} /></dd>
         <% end %>
@@ -3713,8 +3720,16 @@ defmodule PrismWeb.SystemLayer do
   defp file_words(:landing), do: ": still landing"
   defp file_words(:failed), do: ": could not be delivered"
 
-  defp label(%{labels: %{} = labels}, name), do: Map.get(labels, name, name)
-  defp label(_words, name), do: name
+  # A preview's details, each `{name, {label, value}}`, by its labels and
+  # in their order; a record stored without labels reads by the details'
+  # own names.
+  defp drawn(%{"details" => details, "labels" => labels}),
+    do: for([name, label] <- labels, do: {name, {label, details[name]}})
+
+  defp drawn(%{"details" => details}),
+    do: for({name, value} <- Enum.sort(details), do: {name, {name, value}})
+
+  defp drawn(_preview), do: []
 
   # The client that asked for a confirmation, as its record names it
   # (`Sanctum.Consent.Authz`), so the person matches the card against the

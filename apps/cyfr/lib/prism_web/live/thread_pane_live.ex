@@ -3452,22 +3452,23 @@ defmodule PrismWeb.ThreadPaneLive do
   # of what a delete takes (`thread.delete`'s words), then the facts its
   # read names (`thread.deletion`), each under the owner's label.
   defp delete_sentence(deletion) do
-    %{sentence: sentence, labels: labels} = Sanctum.Catalog.words("thread.delete")
+    %{sentence: sentence} = words = Sanctum.Catalog.words("thread.delete")
+    label = &Prima.Operation.label(words, &1)
     names = &(&1 |> Enum.map(fn thread -> field(thread, :name) end) |> and_list())
 
     facts =
       [
-        "#{labels["goes"]}: #{names.(field(deletion, :threads))}.",
+        "#{label.("goes")}: #{names.(field(deletion, :threads))}.",
         case field(deletion, :readers) do
           [] -> nil
-          readers -> "#{labels["forgets"]}: #{names.(readers)}."
+          readers -> "#{label.("forgets")}: #{names.(readers)}."
         end,
         case field(deletion, :working) do
           [] ->
             nil
 
           working ->
-            "#{labels["work"]}: running in #{working_names(deletion, working)}, and it stops."
+            "#{label.("work")}: running in #{working_names(deletion, working)}, and it stops."
         end
       ]
       |> Enum.reject(&is_nil/1)
@@ -3491,9 +3492,9 @@ defmodule PrismWeb.ThreadPaneLive do
 
   # What a delete could not confirm stopped, under the owner's labels.
   defp unconfirmed_sentence(turns) do
-    %{labels: labels} = Sanctum.Catalog.words("thread.delete")
+    label = &Prima.Operation.label(Sanctum.Catalog.words("thread.delete"), &1)
     count = if length(turns) == 1, do: "1 turn", else: "#{length(turns)} turns"
-    "#{labels["deleted"]}. #{labels["not_stopped"]}: #{count}; its work may still be running."
+    "#{label.("deleted")}. #{label.("not_stopped")}: #{count}; its work may still be running."
   end
 
   # A delete's word of work it could not confirm stopped outlives the one

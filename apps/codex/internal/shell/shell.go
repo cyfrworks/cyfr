@@ -221,12 +221,11 @@ type PendingConfirm struct {
 
 // Words are what a person reads of a change waiting for their
 // confirmation, as its operation declares them (Prima.Operation) and the
-// CYFR's record carries them: a title that starts a question, one
-// sentence, and the label of each detail its preview names.
+// CYFR answers them beside its record: a title that starts a question and
+// one sentence. What each detail is called is in the preview.
 type Words struct {
-	Title    string            `json:"title"`
-	Sentence string            `json:"sentence"`
-	Labels   map[string]string `json:"labels"`
+	Title    string `json:"title"`
+	Sentence string `json:"sentence"`
 }
 
 // Question is the change as its page asks it: its words' title, or its
@@ -2785,7 +2784,7 @@ func (s *Shell) pending(ctx context.Context, ref string) (*PendingConfirm, error
 	}
 	var words *Words
 	if r.Words != nil {
-		words = &Words{Title: r.Words.Title, Sentence: r.Words.Sentence, Labels: r.Words.Labels}
+		words = &Words{Title: r.Words.Title, Sentence: r.Words.Sentence}
 	}
 	return &PendingConfirm{Ref: ref, Operation: r.Operation, Preview: preview, Asker: asker,
 		Words: words, OneStep: saysOneStep(r.OneStep), drawn: s.cfg.Now()}, nil

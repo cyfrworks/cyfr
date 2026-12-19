@@ -1066,8 +1066,28 @@ defmodule PrismWeb.VaultLive do
   # The field of `form` a refusal is about, by the argument its owner
   # names in it: the admission's `Field '<argument>'`, the destination
   # part the vault's sentence names, or the word its refusal leads with.
-  # A refusal that names none, or one the form does not ask, is the form's
-  # own.
+  # One that cannot be shown whole where it is confirmed names the detail
+  # that makes it so. A refusal that names none, or one the form does not ask, is
+  # the form's own.
+  defp field_of(%Prima.Refusal{reason: {unshown, part}}, form)
+       when unshown in [:too_long, :not_shown] and is_binary(part) do
+    argument =
+      case part do
+        "provider" -> "provider_hint"
+        "scopes" -> "oauth_scopes"
+        "refresh_address" -> "oauth_endpoints.token_url"
+        "sign_in_address" -> "oauth_endpoints.authorize_url"
+        part -> "destination." <> part
+      end
+
+    Map.get(form_fields(form), argument)
+  end
+
+  # An address that does not read or carries a secret is refused by its key.
+  defp field_of(%Prima.Refusal{reason: {unfit, key}}, form)
+       when unfit in [:secret_in_endpoint, :unread_endpoint],
+       do: Map.get(form_fields(form), "oauth_endpoints." <> key)
+
   defp field_of(reason, form) do
     words = error_message(reason)
 
@@ -1149,7 +1169,7 @@ defmodule PrismWeb.VaultLive do
   # value pasted without its name would otherwise be shown back. The
   # example is the field the form asks for, as its box shows it.
   defp bad_line(number, example) do
-    "Line #{number} needs a name in front of the value: type the name, an equals sign, " <>
+    "Line #{number} needs a name and a value: type the name, an equals sign, " <>
       "then the value (#{example})"
   end
 
@@ -1369,20 +1389,13 @@ defmodule PrismWeb.VaultLive do
     Enum.join(["Done." | facts(words, details)], " ")
   end
 
-  # Each fact the operation's words label, as "Label: value.", what was
-  # acted on first; a list is joined.
-  @fact_order ~w(entry shared provider client_id offered_to shares direction from to line visits affected value)
-
+  # Each fact the operation's words label, as "Label: value.", in the
+  # words' order; a list is joined.
   defp facts(words, details) do
-    labels = Map.get(words, :labels, %{})
-
-    for {field, label} <- Enum.sort_by(labels, &fact_rank/1), Map.has_key?(details, field) do
+    for {field, label} <- Map.get(words, :labels, []), Map.has_key?(details, field) do
       "#{label}: #{fact(details[field])}."
     end
   end
-
-  defp fact_rank({field, _label}),
-    do: {Enum.find_index(@fact_order, &(&1 == field)) || length(@fact_order), field}
 
   defp fact(values) when is_list(values), do: Enum.map_join(values, "; ", &fact/1)
   defp fact(value) when is_binary(value), do: value
@@ -1648,14 +1661,17 @@ defmodule PrismWeb.VaultLive do
   end
 
   # Each line `FIELD=value`, split at its first `=`: a field's name is
-  # whatever precedes it, spaces inside included, and is never empty.
+  # whatever precedes it, spaces inside included, and is never empty. A line
+  # with nothing after it but more `=` is a token pasted alone, whose name
+  # would be the secret: names are stored in clear, shown and confirmed.
   defp parse_fields(text) when is_binary(text) do
     text
     |> split_lines()
     |> Enum.with_index(1)
     |> Enum.reduce_while({:ok, %{}}, fn {line, number}, {:ok, acc} ->
       with [key, value] <- String.split(line, "=", parts: 2),
-           key when key != "" <- String.trim(key) do
+           key when key != "" <- String.trim(key),
+           true <- String.trim(value, "=") != "" do
         {:cont, {:ok, Map.put(acc, key, value)}}
       else
         _ -> {:halt, {:error, number}}

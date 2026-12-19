@@ -287,6 +287,31 @@ defmodule Sanctum.VaultTest do
       assert made.attach_only == true
     end
 
+    test "the provider a key names is in what is confirmed, and none where it names none",
+         %{person: person} do
+      key = %{
+        name: "named",
+        kind: "api_key",
+        fields: %{"API_KEY" => "sk-shown"},
+        destination: %{"hosts" => ["api.openai.com"]}
+      }
+
+      {id, details} = asked_details(person, Map.put(key, :provider_hint, "openai"))
+      assert details["provider"] == "openai"
+      Sanctum.TestContext.prove!(person, id)
+
+      assert {:ok, %{provider_hint: "openai"}} =
+               Vault.create(
+                 %{person | confirmation_id: id},
+                 Map.put(key, :provider_hint, "openai")
+               )
+
+      for none <- [%{}, %{provider_hint: ""}] do
+        {_id, details} = asked_details(person, Map.merge(%{key | name: "unnamed"}, none))
+        refute Map.has_key?(details, "provider")
+      end
+    end
+
     test "a field of another name, as a need gives it, is in what is confirmed",
          %{person: person} do
       {_id, details} =
@@ -344,11 +369,11 @@ defmodule Sanctum.VaultTest do
              }
     end
 
-    test "every part a create's confirmation can show has its words on the card" do
-      labels = Sanctum.Catalog.words("vault.create").labels
-
-      for part <- ~w(hosts scheme port methods paths field_names disclosed),
-          do: assert(is_binary(labels[part]) and labels[part] != "", part)
+    test "every part a create's confirmation can show has its words on the card, in this order" do
+      parts = ~w(hosts scheme port methods paths field_names disclosed)
+      labels = Prima.Operation.labelled(Sanctum.Catalog.words("vault.create"), Enum.sort(parts))
+      assert Enum.map(labels, &elem(&1, 0)) == parts
+      for {part, label} <- labels, do: refute(label == part, part)
     end
 
     test "rotated from a session with no proof, the material stays", %{person: person} do
@@ -573,7 +598,24 @@ defmodule Sanctum.VaultTest do
           destination: @destination
         }
 
-        assert Vault.create(person, params) == {:error, :invalid_request}
+        assert Vault.create(person, params) == {:error, {:invalid_argument, @name_rule}}
+
+        # Through the vault tool, as a page or a client reads it; and an
+        # account's, before anything about its provider is.
+        assert Sanctum.Gate.call_external("vault", person, %{
+                 "action" => "create",
+                 "name" => name,
+                 "kind" => "api_key",
+                 "fields" => %{"KEY" => "k"},
+                 "destination" => @destination
+               }) == {:error, {:invalid_argument, @name_rule}}
+
+        assert Sanctum.Vault.OAuthGrant.authorize_url(person, %{
+                 name: name,
+                 provider: "google",
+                 scopes: ["s"],
+                 destination: @destination
+               }) == {:error, {:invalid_argument, @name_rule}}
       end
 
       assert {:ok, []} = Vault.list(person)
@@ -1532,6 +1574,228 @@ defmodule Sanctum.VaultTest do
     end
   end
 
+  describe "an account whose value cannot be shown as it is" do
+    test "is refused by that value's name, through the vault tool, and nothing is asked",
+         %{ctx: ctx} do
+      {person, _user} = Sanctum.TestContext.person!(ctx)
+
+      for p <- ["google", "acme"],
+          do: :ok = Sanctum.TestContext.put_provider_credentials(person, p, "c", "s")
+
+      account = %{
+        "name" => "odd",
+        "provider_hint" => "google",
+        "oauth_scopes" => ["read"],
+        "destination" => @destination
+      }
+
+      for {action, more} <- [
+            {"authorize", %{}},
+            {"create", %{"kind" => "oauth", "fields" => %{}}}
+          ] do
+        args =
+          account
+          |> Map.merge(more)
+          |> Map.merge(%{"action" => action, "oauth_scopes" => ["re\tad"]})
+
+        assert {:error, %Prima.Refusal{reason: {:not_shown, "scopes"}, message: sentence}} =
+                 Sanctum.Gate.call_external("vault", person, args)
+
+        assert sentence =~ "“Scopes” cannot be shown as it is"
+        assert sentence =~ "a line break, a tab or another control character"
+      end
+
+      assert {:ok, []} = Arca.PendingConfirmations.list_open(actor(person), person.user_id)
+    end
+  end
+
+  # What a widening shows of the binding as it stands is not the person's to
+  # shorten in that ask, so its refusal says how to make room, and each way
+  # out, taken, asks the change.
+  describe "a widening too long to show whole" do
+    setup do
+      {person, _user} = Sanctum.TestContext.person!(Sanctum.TestContext.local())
+      {:ok, person: person}
+    end
+
+    defp wide(hosts, paths), do: bounded_to(%{"hosts" => hosts, "paths" => paths})
+    defp bounded_to(destination), do: Map.put(destination, "methods", nil)
+    defp long_paths(numbers), do: for(n <- numbers, do: "/#{n}" <> String.duplicate("p", 1_000))
+
+    test "for what it allows today is asked once it is narrowed, which asks nothing",
+         %{person: person} do
+      entry = create!(person, %{destination: wide(["api.example"], long_paths(10..25))})
+      hosts = ["api.example", "more.example"]
+      widen = &Vault.rebind(person, %{id: entry.id, destination: wide(hosts, &1)})
+
+      assert {:error, %Prima.Refusal{reason: {:too_long, "paths_before"}} = refused} =
+               widen.(long_paths(10..15))
+
+      assert refused.message ==
+               "This is too long to show in full where it is confirmed, so it is not asked. It " <>
+                 "holds what this credential allows today beside what you ask. First narrow it " <>
+                 "to less, which needs no confirmation, then make this change."
+
+      assert {:ok, _narrowed} =
+               Vault.rebind(person, %{
+                 id: entry.id,
+                 destination: wide(["api.example"], long_paths(10..10))
+               })
+
+      assert {:error, {:confirmation_required, _asked}} = widen.(long_paths(10..15))
+
+      # What the person typed is theirs to shorten, by its own name.
+      assert {:error, %Prima.Refusal{reason: {:too_long, "paths"}, message: sentence}} =
+               widen.(long_paths(10..40))
+
+      assert sentence =~ "Name fewer or shorter items under “Paths”."
+    end
+
+    # The way out is said the first time, for a part the ask did not name.
+    test "for where it may go already, when only disclosure is asked, says to narrow it at once",
+         %{person: person} do
+      entry = create!(person, %{disclose: false})
+      {:ok, long} = Vault.destination_text(wide(["db.example"], long_paths(10..39)))
+      row = %{row!(person, entry.id) | destination: long}
+      {:ok, digest} = VaultReader.binding_digest(row)
+
+      {1, _} =
+        Arca.Repo.update_all(
+          Ecto.Query.from(e in Arca.Schemas.VaultEntry, where: e.id == ^entry.id),
+          set: [destination: long, binding_digest: digest]
+        )
+
+      disclose = fn -> Vault.rebind(person, %{id: entry.id, disclose: true}) end
+
+      assert {:error, %Prima.Refusal{reason: {:too_long, "paths"}, message: sentence}} =
+               disclose.()
+
+      assert sentence =~ "First narrow it to less, which needs no confirmation"
+      refute sentence =~ "Name fewer"
+
+      assert {:ok, _narrowed} =
+               Vault.rebind(person, %{
+                 id: entry.id,
+                 destination: wide(["db.example"], long_paths(10..10))
+               })
+
+      assert {:error, {:confirmation_required, _asked}} = disclose.()
+    end
+
+    # A credential an earlier CYFR let be bound past what is shown today.
+    test "for an account connected before is asked once its binding is narrowed",
+         %{person: person} do
+      :ok = Sanctum.TestContext.put_provider_credentials(person, "google", "cid", "csec")
+      entry = create!(person, oauth_params(%{oauth: %{"access_token" => "tok-live"}}))
+      {:ok, long} = Vault.destination_text(wide(["gmail.googleapis.com"], long_paths(10..34)))
+      row = %{row!(person, entry.id) | destination: long}
+      {:ok, digest} = VaultReader.binding_digest(row)
+
+      {1, _} =
+        Arca.Repo.update_all(
+          Ecto.Query.from(e in Arca.Schemas.VaultEntry, where: e.id == ^entry.id),
+          set: [destination: long, binding_digest: digest]
+        )
+
+      again = fn -> Sanctum.Vault.OAuthGrant.authorize_url(person, %{entry_id: entry.id}) end
+
+      assert {:error, %Prima.Refusal{reason: {:too_long, "paths"}, message: sentence}} = again.()
+
+      assert sentence =~
+               "First narrow it to less, which needs no confirmation, then connect it again."
+
+      assert {:ok, _narrowed} =
+               Vault.rebind(person, %{
+                 id: entry.id,
+                 destination: wide(["gmail.googleapis.com"], long_paths(10..10))
+               })
+
+      assert {:error, {:confirmation_required, %{id: id}}} = again.()
+      details = Jason.decode!(confirmation!(person, id).preview)["details"]
+      assert {details["hosts"], details["disclosed"]} == {["gmail.googleapis.com"], "yes"}
+    end
+
+    test "for the scopes it holds is asked of a new credential that asks for fewer",
+         %{person: person} do
+      :ok = Sanctum.TestContext.put_provider_credentials(person, "google", "cid", "csec")
+      entry = create!(person, oauth_params(%{oauth: %{"access_token" => "tok-live"}}))
+      many = for n <- 10..74, do: "scope.#{n}"
+      scopes = Jason.encode!(many)
+      {:ok, digest} = VaultReader.binding_digest(%{row!(person, entry.id) | oauth_scopes: scopes})
+
+      {1, _} =
+        Arca.Repo.update_all(
+          Ecto.Query.from(e in Arca.Schemas.VaultEntry, where: e.id == ^entry.id),
+          set: [oauth_scopes: scopes, binding_digest: digest]
+        )
+
+      ask = &Sanctum.Vault.OAuthGrant.authorize_url(person, &1)
+
+      assert {:error, %Prima.Refusal{reason: {:too_long, "scopes"}, message: sentence}} =
+               ask.(%{entry_id: entry.id})
+
+      assert sentence =~
+               "Connect the account as a new credential that asks for fewer, then delete this one."
+
+      anew = %{
+        name: "fewer",
+        provider: "google",
+        destination: %{"hosts" => ["gmail.googleapis.com"]}
+      }
+
+      assert {:error, {:confirmation_required, _asked}} =
+               ask.(Map.put(anew, :scopes, Enum.take(many, 64)))
+
+      # Scopes the request names are the person's to shorten.
+      for asked <- [Map.put(anew, :scopes, many), %{entry_id: entry.id, scopes: many}] do
+        assert {:error, %Prima.Refusal{reason: {:too_long, "scopes"}, message: sentence}} =
+                 ask.(asked)
+
+        assert sentence =~ "Name fewer or shorter items under “Scopes”."
+      end
+
+      assert {:error, {:confirmation_required, _asked}} =
+               ask.(%{entry_id: entry.id, scopes: Enum.take(many, 2)})
+
+      assert {:ok, _deleted} = Vault.delete(person, entry.id)
+    end
+
+    test "for the names of its fields is asked of two credentials in its place",
+         %{person: person} do
+      fields = fn numbers ->
+        Map.new(numbers, &{"f#{&1}" <> String.duplicate("n", 1_000), "v"})
+      end
+
+      hosts =
+        for n <- 1..8,
+            do: "h#{n}.#{Enum.map_join(1..3, ".", fn _ -> String.duplicate("a", 60) end)}.example"
+
+      entry =
+        create!(person, %{
+          kind: "bundle",
+          fields: fields.(10..29),
+          destination: wide(["api.example"], nil)
+        })
+
+      assert {:error, %Prima.Refusal{reason: {:too_long, "field_names"}, message: sentence}} =
+               Vault.rebind(person, %{id: entry.id, destination: wide(hosts, nil)})
+
+      assert sentence =~ "Add its fields again as two credentials or more, then delete this one."
+
+      for {name, part} <- [{"one", 10..19}, {"two", 20..29}] do
+        assert {:error, {:confirmation_required, _asked}} =
+                 Vault.create(person, %{
+                   name: name,
+                   kind: "bundle",
+                   fields: fields.(part),
+                   destination: wide(hosts, nil)
+                 })
+      end
+
+      assert {:ok, _deleted} = Vault.delete(person, entry.id)
+    end
+  end
+
   describe "an OAuth entry's endpoints are fixed when it is created" do
     test "a provider with a preset takes the preset's endpoints, and its token dispenses",
          %{ctx: ctx} do
@@ -1612,6 +1876,110 @@ defmodule Sanctum.VaultTest do
                    })
                  )
       end
+    end
+
+    # Endpoints are stored in clear and shown where an account is confirmed,
+    # so an address that carries a secret is refused where it is read, here
+    # and where an account is connected, and nothing is asked.
+    test "an address that carries a secret, or does not read, is refused by its name",
+         %{ctx: ctx} do
+      {person, _user} = Sanctum.TestContext.person!(ctx)
+      :ok = Sanctum.TestContext.put_provider_credentials(person, "acme", "cid", "csec")
+
+      account = %{
+        "name" => "acme",
+        "provider_hint" => "acme",
+        "oauth_scopes" => ["read"],
+        "destination" => %{"hosts" => ["api.acme.example"]}
+      }
+
+      fine = %{
+        "authorize_url" => "https://acme.example/authorize?tenant=one",
+        "token_url" => "https://acme.example/token"
+      }
+
+      for {key, address, reason} <- [
+            {"token_url", "https://u:pw@acme.example/token?client_secret=planted",
+             :secret_in_endpoint},
+            {"token_url", "https://u@acme.example/token", :secret_in_endpoint},
+            {"token_url", "https://acme.example/token?a=1&client%5Fsecret=planted",
+             :secret_in_endpoint},
+            {"authorize_url", "https://u:planted@acme.example/authorize", :secret_in_endpoint},
+            {"authorize_url", "https://acme.example/a?key=planted", :secret_in_endpoint},
+            {"authorize_url", "https://acme.example/a#access_token=planted", :secret_in_endpoint},
+            {"token_url", "https://acme.example/to\nken", :unread_endpoint},
+            {"authorize_url", "https://", :unread_endpoint}
+          ],
+          {action, more} <- [
+            {"authorize", %{}},
+            {"create", %{"kind" => "oauth", "fields" => %{}}}
+          ] do
+        args =
+          account
+          |> Map.merge(more)
+          |> Map.merge(%{"action" => action, "oauth_endpoints" => Map.put(fine, key, address)})
+
+        assert {:error, %Prima.Refusal{class: :invalid_argument} = refused} =
+                 Sanctum.Gate.call_external("vault", person, args),
+               address
+
+        assert refused.reason == {reason, key}, address
+
+        assert refused.message =~
+                 if(key == "token_url", do: "The Token URL", else: "The Authorize URL")
+
+        refute refused.message =~ "planted"
+      end
+
+      assert {:ok, []} = Arca.PendingConfirmations.list_open(actor(person), person.user_id)
+
+      assert {:error, {:confirmation_required, _asked}} =
+               Sanctum.Gate.call_external(
+                 "vault",
+                 person,
+                 Map.merge(account, %{"action" => "authorize", "oauth_endpoints" => fine})
+               )
+    end
+
+    # An account an earlier CYFR connected with such an address is never
+    # shown with it: connecting it again says to make another, which asks.
+    test "an account stored with a secret in an address is connected again as a new one",
+         %{ctx: ctx} do
+      {person, _user} = Sanctum.TestContext.person!(ctx)
+      :ok = Sanctum.TestContext.put_provider_credentials(person, "acme", "cid", "csec")
+
+      fine = %{
+        "authorize_url" => "https://acme.example/authorize",
+        "token_url" => "https://acme.example/token"
+      }
+
+      entry = create!(person, oauth_params(%{provider_hint: "acme", oauth_endpoints: fine}))
+      held = Jason.encode!(%{fine | "token_url" => "https://u:planted@acme.example/token"})
+
+      {1, _} =
+        Arca.Repo.update_all(
+          Ecto.Query.from(e in Arca.Schemas.VaultEntry, where: e.id == ^entry.id),
+          set: [oauth_endpoints: held]
+        )
+
+      assert {:error, {:invalid_argument, sentence}} =
+               Sanctum.Vault.OAuthGrant.authorize_url(person, %{entry_id: entry.id})
+
+      assert sentence =~
+               "Connect the account as a new credential without it, then delete this one."
+
+      refute sentence =~ "planted"
+
+      assert {:error, {:confirmation_required, _asked}} =
+               Sanctum.Vault.OAuthGrant.authorize_url(person, %{
+                 name: "anew",
+                 provider: "acme",
+                 scopes: ["read"],
+                 endpoints: fine,
+                 destination: @destination
+               })
+
+      assert {:ok, _deleted} = Vault.delete(person, entry.id)
     end
 
     test "another kind stores no endpoints, whatever it is given", %{ctx: ctx} do
