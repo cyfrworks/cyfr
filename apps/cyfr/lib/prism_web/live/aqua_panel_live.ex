@@ -95,11 +95,7 @@ defmodule PrismWeb.AquaPanelLive do
   (`shared_thread.get`) and asks the shell to show it; the panel turns to
   it when the shell answers. A thread the panel shows already that belongs
   to the thread shown stays: an earlier day on the daily thread's canvas,
-  a crew member's thread in its room's. A thread Aqua's turn shows
-  (`ui.thread.show`), which the pane hands on (`{:aqua_shows, subject}`),
-  is handed to the shell as Aqua's, and the panel follows the screen. A page the pane hands on to
-  open (`{:open_page, href}`) is asked of the shell, which opens it over
-  the canvas as it opens any page.
+  a crew member's thread in its room's.
 
   The panel (`#aqua-panel-sheet`) stands beside the strip and holds a
   thread or a chat and nothing else. Pinned (`pinned`, the person's
@@ -1769,21 +1765,6 @@ defmodule PrismWeb.AquaPanelLive do
       %{} = thread -> {:noreply, reach(socket, thread)}
       nil -> {:noreply, socket}
     end
-  end
-
-  # A thread a turn of Aqua's showed (`ui.thread.show`): `daily`,
-  # `previous` or a workspace thread's id, handed to the shell as Aqua's;
-  # the panel follows what it shows.
-  def handle_info({:pane, _pane, {:aqua_shows, subject}}, socket) when is_binary(subject) do
-    if socket.parent_pid, do: send(socket.parent_pid, {:aqua_shows, subject})
-    {:noreply, socket}
-  end
-
-  # A page Aqua's turn opened for the person (`{:open_page, href}`), asked
-  # of the shell, which holds the page's address.
-  def handle_info({:pane, _pane, {:open_page, href}}, socket) when is_binary(href) do
-    if socket.parent_pid, do: send(socket.parent_pid, {:open_page, href})
-    {:noreply, socket}
   end
 
   # A grant the pane's turn needs, or a yes or no of the pane's: asked in

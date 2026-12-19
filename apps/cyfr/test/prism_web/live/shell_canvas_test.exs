@@ -3264,10 +3264,11 @@ defmodule PrismWeb.ShellCanvasTest do
       render_hook(view, "open_visit", %{"share" => share.id})
       %{credential_id: credential} = Frames.get(frames(view), {:full, share.id})
 
+      {:ok, team} = Sanctum.SharedThreads.create(ada_person.instance, user.user_id, "Team")
       stale_identity.(true)
 
       for held <- [
-            {:open_page, "/settings"},
+            {:show_thread, team.id},
             Cyfr.Bus.FrameCredential.new(:suspended, user.user_id, credential),
             Cyfr.Bus.FrameCredential.new(:revoked, user.user_id, credential)
           ] do
@@ -6148,7 +6149,7 @@ defmodule PrismWeb.ShellCanvasTest do
     end
 
     test "a shared pick draws no daily canvas and no playground window; a layout read and " <>
-           "a page's close keep the pick, and previous returns to the thread before",
+           "a page's close keep the pick, and the daily thread picked again has both back",
          %{conn: conn, ctx: ctx, user: user, athanor: athanor} do
       playground_canvas!(ctx, user, athanor)
       page!(ctx, "daily", @page)
@@ -6178,8 +6179,7 @@ defmodule PrismWeb.ShellCanvasTest do
       assert assigns(view).shown == team.id
       assert %{id: ^daily, visible: false} = canvas(view)
 
-      # The thread before it.
-      send(view.pid, {:aqua_shows, "previous"})
+      send(view.pid, {:show_thread, "daily"})
       settle!(view, fn -> assigns(view).shown == "daily" end)
       assert assigns(view).previous == team.id
       settle!(view, fn -> playground_id(view) != nil end)

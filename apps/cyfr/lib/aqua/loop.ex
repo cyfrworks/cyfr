@@ -71,9 +71,7 @@ defmodule Aqua.Loop do
   the call asked (`PrismWeb.SchedulesLive`'s `?new`), is offered to the
   turn's sender as
   a `navigate` intent: the link every `ui.navigate` makes under their
-  chat. It is marked `open`, which their screen follows while they are there
-  to see it (`PrismWeb.ThreadPaneLive`), only in a turn that may move the screen as `ui.thread.show` may: Aqua's own,
-  opened by the person's message, by its own call. The person's own Create
+  chat. The person's own Create
   makes the schedule through their session. Nothing waits: a sender who is
   not on the thread now sees no form and no link. The ask is read first,
   and one the form cannot hold exactly is refused, naming what it holds: a
@@ -149,14 +147,8 @@ defmodule Aqua.Loop do
                         "cron_expression: a run at one time (at) is not on the form"
   @schedule_form_long "The arguments are too long for the person's Schedules form to open with " <>
                         "them: the person can make this schedule on the Schedules page themself"
-  @schedule_form_offered "The New Schedule form, filled in with this, is linked under the chat; " <>
-                           "when the person's own message asked for it and they are at this " <>
-                           "thread with nothing else open, it opens there too. Nothing is scheduled until they " <>
-                           "press Create on it."
-
-  # The sentence a move of the screen is refused with (`may_announce/3`).
-  @moves_refused "ui.thread.show moves the screen only in a turn the person's own message " <>
-                   "opened, by its own call"
+  @schedule_form_offered "The New Schedule form, filled in with this, is linked under the chat. " <>
+                           "Nothing is scheduled until the person opens it and presses Create."
 
   defmodule State do
     @moduledoc false
@@ -1824,9 +1816,8 @@ defmodule Aqua.Loop do
     end
   end
 
-  defp execute(%State{} = state, step, %Call{kind: :ui, args: args}) do
-    with {:ok, intent} <- Aqua.Intents.validate(args),
-         :ok <- may_announce(state, step, intent) do
+  defp execute(%State{} = state, _step, %Call{kind: :ui, args: args}) do
+    with {:ok, intent} <- Aqua.Intents.validate(args) do
       announce(state, :intents, %{intents: [intent], user_id: ctx(state).user_id})
       {:ok, "done"}
     end
@@ -1834,7 +1825,7 @@ defmodule Aqua.Loop do
 
   defp execute(
          %State{} = state,
-         %{purpose: purpose} = step,
+         %{purpose: purpose},
          %Call{
            kind: :catalog,
            tool: "schedule",
@@ -1843,7 +1834,7 @@ defmodule Aqua.Loop do
          }
        )
        when purpose != "page" and reference != @aqua_line,
-       do: schedule_form(state, step, args)
+       do: schedule_form(state, args)
 
   # A member's listing names the tools its turn was handed and nothing
   # else (`Aqua.Loop.Request.tools/2`): what a model is shown is Aqua's to
@@ -1875,16 +1866,13 @@ defmodule Aqua.Loop do
     do: %{"name" => name, "description" => description, "inputSchema" => schema}
 
   # A reagent's schedule asked by the turn, offered to the sender as the
-  # form they press Create on: a link, which opens by itself only where a
-  # move of the screen is the turn's to make (`may_announce/3`).
-  defp schedule_form(%State{} = state, step, args) do
+  # form they press Create on: a link, as any page pointed at is.
+  defp schedule_form(%State{} = state, args) do
     with :ok <- form_holds(args),
          path = "/schedules?" <> URI.encode_query(form_query(args), :www_form),
          :ok <- form_fits(state, path),
          {:ok, link} <- Aqua.Intents.validate(%{"kind" => "ui.navigate", "path" => path}) do
-      opened = Map.put(link, :open, true)
-      intent = if may_announce(state, step, opened) == :ok, do: opened, else: link
-      announce(state, :intents, %{intents: [intent], user_id: ctx(state).user_id})
+      announce(state, :intents, %{intents: [link], user_id: ctx(state).user_id})
 
       {:ok, @schedule_form_offered}
     end
@@ -1974,24 +1962,6 @@ defmodule Aqua.Loop do
         else: {:error, @schedule_form_long}
     end
   end
-
-  # Moving a screen is the person's to ask: a turn of Aqua's own that a
-  # person's message opened (`Aqua.Loop.Turn.again/1`) may, by its own
-  # call. A schedule's turn, a nudge's, a crew member's and a page's call
-  # may not, nor does a person's message joining a turn another source
-  # opened change whose turn it is. A thread shown and a page marked
-  # `open` move it; any other intent does not.
-  defp may_announce(%State{turn: turn}, step, intent) do
-    cond do
-      not moves_screen?(intent) -> :ok
-      Turn.again(turn) == :message and step.purpose != "page" -> :ok
-      true -> {:error, @moves_refused}
-    end
-  end
-
-  defp moves_screen?(%{kind: "thread_show"}), do: true
-  defp moves_screen?(%{open: true}), do: true
-  defp moves_screen?(_intent), do: false
 
   defp dispatch_call(%State{spec: spec} = state, step, %Call{} = call) do
     Binding.dispatch(call, %{

@@ -1915,74 +1915,23 @@ defmodule PrismWeb.ThreadPaneLiveTest do
     assert links(pane) == []
   end
 
-  test "a thread Aqua's turn shows is asked of the browser by the sender's pane on the turn's " <>
-         "thread, with no link, and of the host once it answers; another person's pane and a " <>
-         "pane on another thread ask nothing",
+  test "a thread Aqua's turn shows is a link to the sender alone, on the turn's thread alone",
        %{conn: conn, athanor: athanor, here: here, thread: thread} do
-    actor = Sanctum.Context.actor(here)
+    pane = open_pane(conn, athanor, thread, %{})
+    {:ok, intent} = Aqua.Intents.validate(%{"kind" => "ui.thread.show", "thread" => thread.id})
 
-    {:ok, %{workspace: workspace}} =
-      Arca.TurnStorage.open_workspace(actor, %{
-        daily_id: thread.id,
-        id: Prima.UUID7.generate_id("thread"),
-        title: "Moon report",
-        opening: %{
-          id: Prima.UUID7.generate_id("msg"),
-          author: here.user_id,
-          sent_by: "person",
-          content: "write the moon report",
-          payload: %{"ask" => "write the moon report"}
-        },
-        pointer: %{
-          author: Prima.Author.agent(),
-          sent_by: "aqua",
-          content: "Moon report",
-          payload: %{"workspace" => "w", "title" => "Moon report"}
-        },
-        files: fn _thread, _message -> {:ok, []} end,
-        person_id: here.user_id,
-        origin: :interactive
-      })
-
-    {desktop, _html} = mount_desktop(conn)
-    panel = child!(desktop, "aqua-panel")
-    send(panel.pid, {:open, :aqua, thread.id})
-    render(panel)
-    pane = on_thread!(child!(panel, "aqua-panel-pane"), thread.id)
-
-    shown = fn ->
-      Prism.Frames.visible_canvas(:sys.get_state(desktop.pid).socket.assigns.frames)
-    end
-
-    show = [%{kind: "thread_show", thread: workspace.id}]
-
-    # Each announcement handled down the chain: the pane, its host, the
-    # screen.
     heard = fn thread_id, user_id ->
-      Aqua.Tape.announce(here, thread_id, :intents, %{intents: show, user_id: user_id})
+      Aqua.Tape.announce(here, thread_id, :intents, %{intents: [intent], user_id: user_id})
       render(pane)
-      render(panel)
-      render(desktop)
     end
 
     heard.(thread.id, "someone-else")
-    heard.(workspace.id, here.user_id)
-    refute_push_event(pane, "aqua:intents", %{intents: _})
+    heard.(Prima.UUID7.generate_id("thread"), here.user_id)
+    assert links(pane) == []
 
     heard.(thread.id, here.user_id)
-    from = thread.id
-    assert_push_event(pane, "aqua:intents", %{from: ^from, intents: ^show})
-    assert links(pane) == []
-    assert shown.() == "daily"
-
-    render_hook(pane, "aqua_shows", %{"from" => from, "thread" => workspace.id})
-    render(panel)
-    render(desktop)
-    assert shown.() == workspace.id
-    to = PrismWeb.DesktopLive.thread_path(route(athanor), workspace.id)
-    assert_push_event(desktop, "navigate", %{to: ^to, left: "daily"})
-
-    Cyfr.Test.Sandbox.end_views()
+    assert links(pane) == [PrismWeb.Focus.path(route(athanor), intent.to)]
+    refute_push_event(pane, "aqua:intents", %{intents: _})
   end
 
   test "a navigate is offered only for a page the console serves", %{

@@ -305,35 +305,6 @@ describe("a workspace thread's address", () => {
   })
 })
 
-// Aqua's showing of another thread leaves the person an entry to come back
-// to. The daily thread's address is the desktop's own, which names none.
-describe("a move that names the thread it leaves", () => {
-  test("keeps it in the entry left, and Back there is a move to it", () => {
-    const {handlers, pushed} = mount()
-    entry({type: "redirect", position: 3})
-    handlers.navigate({to: "/a/@alice/workspace/thr_01", move: 1, left: "daily"})
-    const left = history.state
-    assert.deepEqual(left, {type: "redirect", position: 3, left: "daily"})
-
-    entry({type: "redirect", position: 4})
-    arrive("/a/@alice/workspace/thr_01")
-    assert.deepEqual(pushed, [], "the shell's own move is no news to it")
-
-    history.state = left
-    arrive("/a/@alice", "pop")
-    assert.deepEqual(pushed, [{event: "switch_canvas", payload: {canvas: "daily", seen: 1}}])
-  })
-
-  test("is nothing to an entry no such move left, to a page's address or to a link", () => {
-    const {pushed} = mount()
-    arrive("/a/@alice", "pop")
-    entry({left: "daily"})
-    arrive("/a/@alice/schedules", "pop")
-    arrive("/a/@alice", "redirect")
-    assert.deepEqual(pushed, [])
-  })
-})
-
 // The review's three regressions (PR 1110), as the reviewer wrote them:
 // the page and the shell crossing within one round trip.
 describe("a person's move by address and a move of the shell's crossing", () => {
