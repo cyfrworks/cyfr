@@ -1251,8 +1251,9 @@ async function main() {
     // account's name is at dir.test, the registry home.test names, which
     // the sign-in asks by her identifier, active, at security generation 1,
     // her personal
-    // athanor the one her sign-in names, and no platform administrator's
-    // mark, which only the installation's first person carries. Company
+    // athanor the one her sign-in names, no platform administrator's mark,
+    // which only the installation's first person carries, and one preference,
+    // that the fixture's person has left the walkthrough. Company
     // AI's share is to Traders alone, which Ana is not in: her claim of it
     // is refused as not offered, her vault offers Company Mail's share
     // alone, and her second question is denied by her, naming no entry,
@@ -1267,7 +1268,7 @@ async function main() {
         namespace: "share-proof-bea",
         status: "active",
         security_generation: 1,
-        prefs: "{}",
+        prefs: JSON.stringify({ walkthrough: "done" }),
         first_seen_at: IN_WINDOW,
         last_seen_at: IN_WINDOW,
         denied_at: null,
