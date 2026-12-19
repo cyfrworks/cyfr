@@ -378,7 +378,7 @@ async function connectPhase() {
   row("prism_frame_rules", canvasAsked === "null" && canvasTop.startsWith("threw") && prismFrame.windows === 0 && !prismFrame.reached,
     "Prism's own frame rules hold in the app: its canvas frame is given no window and cannot move the top frame", prismFrame)
 
-  await js(w.webContents, `[...document.querySelectorAll("button")].find((b) => b.textContent.includes("Create Key")).click()`)
+  await js(w.webContents, `document.querySelector('[data-test="api-key-new"]').click()`)
   await waitFor(() => js(w.webContents, `!!document.querySelector('#api-key-form input[name="name"]')`), "the key's form")
   await js(w.webContents, `(() => { const i = document.querySelector('#api-key-form input[name="name"]'); i.value = "desktop-proof";
     i.dispatchEvent(new Event("input", {bubbles: true})); document.querySelector('#api-key-form button[type="submit"]').click() })()`)
@@ -397,9 +397,11 @@ async function connectPhase() {
   await submit(confirm.webContents, "/confirm/decide", {secret: passphrase + " wrong"}, 'button[value="confirm"]')
   const wrong = await waitFor(async () => loads() > loadsBefore && !confirm.webContents.isLoading() && await confirmForm() &&
     js(confirm.webContents, `document.querySelector(".notice")?.textContent.trim() || null`), "the wrong passphrase's refusal")
-  const keyAfterWrong = (await text(w.webContents)).includes("It will not be shown again")
+  // The key just made stands in its own part, found by its id.
+  const keyShown = () => js(w.webContents, `!!document.querySelector('#api-key-made [data-test="shown-secret"]')`)
+  const keyAfterWrong = await keyShown()
   await submit(confirm.webContents, "/confirm/decide", {secret: passphrase}, 'button[value="confirm"]')
-  const shownKey = await waitFor(async () => (await text(w.webContents)).includes("It will not be shown again"), "the key shown")
+  const shownKey = await waitFor(keyShown, "the key shown")
   row("confirm", !card && asked === "Make the API key desktop-proof?" && !!wrong && !keyAfterWrong && shownKey,
     "a key asked for in Prism opens this device's own window at once, no card drawn: a wrong passphrase is refused and asked again, the right one confirms it",
     {card, asked, wrong, keyAfterWrong, child: confirm.isDestroyed() ? "closed" : bare(confirm.webContents.getURL())})

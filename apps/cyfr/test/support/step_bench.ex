@@ -415,13 +415,9 @@ defmodule Cyfr.Test.StepBench do
     }
 
     # Entering the key is a sensitive change, confirmed as its person
-    # confirms it (`Sanctum.TestContext.confirmed/3`).
+    # confirms it (`Sanctum.TestContext.confirmed_change/4`).
     entering =
-      Sanctum.TestContext.confirmed(ctx, :credential_entry, %{
-        operation: "vault.create",
-        arguments: params,
-        resource: params.name
-      })
+      Sanctum.TestContext.confirmed_change(ctx, "vault.create", params, params.name)
 
     {:ok, entry} = Sanctum.Vault.create(entering, params)
 

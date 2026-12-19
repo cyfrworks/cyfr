@@ -621,6 +621,21 @@ defmodule Sanctum.TestContext do
     confirmed(ctx, :credential_entry, change)
   end
 
+  def confirmed_change(%Context{} = ctx, "vault.create", arguments, resource) do
+    # The change is the vault's own to build: its preview shows the binding.
+    case Sanctum.Vault.create_change(arguments) do
+      {:ok, change} ->
+        confirmed(ctx, :credential_entry, change)
+
+      {:error, _refused_before_asking} ->
+        confirmed(ctx, :credential_entry, %{
+          operation: "vault.create",
+          arguments: arguments,
+          resource: resource
+        })
+    end
+  end
+
   def confirmed_change(%Context{} = ctx, operation, arguments, resource) do
     action = Map.fetch!(@confirmed_actions, operation)
 

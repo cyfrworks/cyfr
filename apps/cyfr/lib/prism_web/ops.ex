@@ -232,7 +232,12 @@ defmodule PrismWeb.Ops do
   that socket's ticket, are gone. A refused admission runs nothing and is
   the call's answer: `{:error, :closing}` while the opening closes, and
   `{:error, :control_plane_lost}` once it has ended or no longer acts, as
-  every admission of an opening that does not act answers.
+  every admission of an opening that does not act answers. The openings'
+  registry gone with its tree, between a page's press and the admission,
+  is that case here too: the gate's lookup raises then
+  (`Cyfr.Instances.Registry.lookup/1`), before anything ran, and the
+  task answers the lost control plane, so its page ends the wait as for
+  any refusal.
   """
   @spec run_to_end(Prima.Instance.t(), (-> result)) ::
           result | {:error, :unavailable | :closing | :control_plane_lost}
@@ -242,11 +247,20 @@ defmodule PrismWeb.Ops do
     # not end the task its ticket is then issued to.
     Process.flag(:trap_exit, true)
 
-    case Cyfr.Instances.Gate.held(instance, fn -> answered(fun) end) do
+    case admitted(instance, fun) do
       {:ok, result} -> result
       {:error, :closing} = closing -> closing
       {:error, :closed} -> {:error, :control_plane_lost}
     end
+  end
+
+  # `fun`'s own raises are answered inside the ticket (`answered/1`), so
+  # an `ArgumentError` out of the admission is the registry's: no table
+  # to look the gate up in, and nothing has run.
+  defp admitted(instance, fun) do
+    Cyfr.Instances.Gate.held(instance, fn -> answered(fun) end)
+  rescue
+    ArgumentError -> {:error, :closed}
   end
 
   defp answered(fun) do

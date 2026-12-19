@@ -234,11 +234,7 @@ defmodule Opus.Host.ChildrenTest do
     }
 
     entering =
-      Sanctum.TestContext.confirmed(ctx, :credential_entry, %{
-        operation: "vault.create",
-        arguments: params,
-        resource: name
-      })
+      Sanctum.TestContext.confirmed_change(ctx, "vault.create", params, name)
 
     {:ok, entry} = Sanctum.Vault.create(entering, params)
     entry
