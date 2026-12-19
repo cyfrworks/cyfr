@@ -20,7 +20,10 @@ defmodule PrismWeb.McpServersLive do
   `Name: value` per line: a header whose stored value is a literal shows
   as `[set]`, which `connections.get` answers in its place, and a line
   left at `[set]` keeps that value (`keep_headers`), so no stored value
-  reaches the page. Remove is asked on the card first. A program's offer
+  reaches the page. Nor does one that is typed: the browser keeps the box,
+  its save opens the headers in the call that makes the change
+  (`CyfrWeb.TypedSecrets`), and the browser sends the form again once the
+  change is confirmed. Remove is asked on the card first. A program's offer
   no form for its command: they link to its row on the Programs page
   (`/programs?name=`), where its settings are edited.
 
@@ -50,6 +53,7 @@ defmodule PrismWeb.McpServersLive do
   @behaviour PrismWeb.SystemLayer.Hook
   on_mount PrismWeb.SystemLayer.Hook
 
+  alias CyfrWeb.TypedSecrets
   alias PrismWeb.SystemLayer
 
   # The events that call off the page's process, one at a time. While one
@@ -146,10 +150,11 @@ defmodule PrismWeb.McpServersLive do
      |> assign(:add_error, nil)}
   end
 
-  # What is typed into an Edit is kept, and its refusal goes as a field
+  # What is typed into an Edit is kept, all but its headers, which the
+  # browser keeps and no change carries; and its refusal goes as a field
   # changes.
   def handle_event("fill_edit", params, %{assigns: %{editing: %{}}} = socket) do
-    typed = Map.take(params, ~w(url headers console tool_patterns timeout_ms))
+    typed = Map.take(params, ~w(url console tool_patterns timeout_ms))
 
     {:noreply,
      socket
@@ -200,7 +205,7 @@ defmodule PrismWeb.McpServersLive do
          socket
          |> assign(:show_add, false)
          |> add_cleared()
-         |> assign(:form_error, nil)
+         |> edit_closed()
          |> assign(:editing, %{name: name, id: detail[:id], epoch: epoch, config: config})
          |> assign(
            :prefill,
@@ -226,39 +231,39 @@ defmodule PrismWeb.McpServersLive do
   # Every member the form does not show is kept as it was read, and so is
   # a reach field left as shown; a header line left at [set] keeps its
   # stored value. Its tools are sent as a patch (`patch/3`): left as read,
-  # left out; cleared, null, every tool.
-  def handle_event("save_connection", %{"url" => url, "headers" => text} = params, socket) do
+  # left out; cleared, null, every tool. A header may hold a secret, so the
+  # headers are opened (`CyfrWeb.TypedSecrets`), read and handed on in the
+  # call's own process.
+  def handle_event("save_connection", %{"url" => url} = params, socket) do
     socket = pressed(socket)
     %{name: name, epoch: epoch, config: read} = editing = socket.assigns.editing
 
-    with {:ok, headers} <- parse_headers(text),
-         {:ok, reach} <- reach(params, read) do
-      {kept, given} = Enum.split_with(headers, fn {_name, value} -> value == @kept end)
+    case reach(params, read) do
+      {:ok, reach} ->
+        page = TypedSecrets.page(socket)
+        config = read |> Map.put("url", String.trim(url)) |> with_reach(reach)
+        args = %{"name" => name, "id" => editing[:id], "epoch" => epoch}
 
-      config =
-        read
-        |> Map.merge(%{"url" => String.trim(url), "headers" => Map.new(given)})
-        |> with_reach(reach)
+        saved = fn ctx, tool, args, repeat ->
+          opened =
+            TypedSecrets.open(page, params, fn typed ->
+              with {:ok, headers} <- headers(typed, read),
+                   {:ok, change} <- change(config, read, headers),
+                   do: call_tool(ctx, tool, Map.merge(args, change), repeat)
+            end)
 
-      if Map.put(config, "headers", Map.new(headers)) == read do
-        {:noreply,
-         socket
-         |> edit_closed()
-         |> row_said(name, ["Nothing changed in '#{name}'."])}
-      else
-        args = %{
-          "name" => name,
-          "id" => editing[:id],
-          "epoch" => epoch,
-          "config" => patch(config, read, ["tool_patterns"]),
-          "keep_headers" => Enum.map(kept, &elem(&1, 0))
-        }
+          with {:error, {:not_arrived, field}} <- opened,
+               do: {:error, {:form, {field, TypedSecrets.not_arrived()}}}
+        end
 
-        {:noreply,
-         call(socket, working({:update, name}), {:update, name}, "connections.update", args)}
-      end
-    else
-      {:error, message} -> {:noreply, assign(socket, :form_error, message)}
+        working = working({:update, name})
+        {:noreply, call(socket, working, {:update, name}, "connections.update", args, saved)}
+
+      {:error, refusal} ->
+        # A confirmation held for the form, which the browser sent again, is
+        # let go.
+        {_released, socket} = SystemLayer.release(socket, {:update, name}, :form_unreadable)
+        {:noreply, assign(socket, :form_error, refusal)}
     end
   end
 
@@ -364,7 +369,9 @@ defmodule PrismWeb.McpServersLive do
   # The call, off the event and run to its end, then the list read again,
   # and the expanded row read again. A definition's change carries the ask
   # the page holds for it, and its answer is the layer's to settle.
-  defp call(socket, working, answer, tool, args) do
+  # `dispatch` makes the call when its arguments are not all `args`: what it
+  # adds to them stays in the call's own process.
+  defp call(socket, working, answer, tool, args, dispatch \\ &call_tool/4) do
     ctx = socket.assigns.context
     tag = CyfrWeb.ContextGuard.capture(ctx)
     expanded = socket.assigns.expanded_name
@@ -377,7 +384,7 @@ defmodule PrismWeb.McpServersLive do
       fn ->
         outcome =
           run_to_end(ctx.instance, fn ->
-            result = call_tool(ctx, tool, args, repeat)
+            result = dispatch.(ctx, tool, args, repeat)
             {rows, unread} = rows(ctx)
             {result, {rows, unread}, {expanded, expanded && detail(ctx, rows, expanded)}}
           end)
@@ -390,6 +397,15 @@ defmodule PrismWeb.McpServersLive do
 
   defp confirmed?({kind, _name}) when kind in [:create, :update, :delete], do: true
   defp confirmed?(_answer), do: false
+
+  # An Edit is sent again by the browser once it is confirmed, which holds
+  # its headers; the page repeats any other change itself.
+  defp form_of({:update, _name}, %{"id" => id}), do: {:kept, form_id(%{id: id})}
+  defp form_of(_answer, _args), do: nil
+
+  # A row's Edit is a form of its own, so one row's change is never sent
+  # from another's form.
+  defp form_id(%{id: id}), do: "edit-connection-" <> id
 
   defp working({:create, name}), do: "Adding #{name}…"
   defp working({:update, name}), do: "Saving #{name}…"
@@ -415,9 +431,23 @@ defmodule PrismWeb.McpServersLive do
     socket |> settle(call, result) |> open_row()
   end
 
+  # An Edit whose headers were not sent on says why under them, and a
+  # confirmation held for it is let go.
+  defp settle(socket, {{_update, name} = answer, _tool, _args}, {:error, {:form, refusal}}) do
+    {_released, socket} = SystemLayer.release(socket, answer, :form_unreadable)
+
+    case refusal do
+      :unchanged ->
+        socket |> edit_closed() |> row_said(name, ["Nothing changed in '#{name}'."])
+
+      {_field, words} ->
+        edit_refused(socket, name, words, refusal)
+    end
+  end
+
   defp settle(socket, {answer, tool, args}, result) do
     if confirmed?(answer) do
-      case SystemLayer.answer(socket, answer, tool, args, result) do
+      case SystemLayer.answer(socket, answer, tool, args, result, form: form_of(answer, args)) do
         {:ok, value, socket} -> answered(socket, answer, {:ok, value})
         {:error, reason, socket} -> answered(socket, answer, {:error, reason})
         {:asked, socket} -> assign(socket, form_error: nil, add_error: nil)
@@ -449,7 +479,8 @@ defmodule PrismWeb.McpServersLive do
 
   defp answered(socket, {:delete, _name}, {:ok, %{deleted: name}}) do
     socket
-    |> assign(expanded_name: nil, detail: nil, editing: nil)
+    |> edit_closed()
+    |> assign(expanded_name: nil, detail: nil)
     |> put_flash(:info, "'#{name}' removed.")
   end
 
@@ -482,14 +513,21 @@ defmodule PrismWeb.McpServersLive do
 
   defp add_refused(socket, name, words), do: row_refused(socket, name, words)
 
-  defp edit_refused(%{assigns: %{editing: %{name: name}}} = socket, name, words),
-    do: assign(socket, :form_error, refusal(words))
+  defp edit_refused(socket, name, words, refusal \\ nil)
 
-  defp edit_refused(socket, name, words), do: row_refused(socket, name, words)
+  defp edit_refused(%{assigns: %{editing: %{name: name}}} = socket, name, words, refusal),
+    do: assign(socket, :form_error, refusal || refusal(words))
+
+  defp edit_refused(socket, name, words, _refusal), do: row_refused(socket, name, words)
 
   # Add's own state let go, and an Edit's.
   defp add_cleared(socket), do: assign(socket, add_prefill: %{}, missing: [], add_error: nil)
-  defp edit_closed(socket), do: assign(socket, editing: nil, form_error: nil, prefill: %{})
+  # An Edit closes with what it asked for and waits to be confirmed
+  # (`PrismWeb.SystemLayer.form_closed/2`).
+  defp edit_closed(%{assigns: %{editing: editing}} = socket) do
+    socket = if editing, do: SystemLayer.form_closed(socket, form_id(editing)), else: socket
+    assign(socket, editing: nil, form_error: nil, prefill: %{})
+  end
 
   # A row added or saved is marked where it stands, and what its answer
   # says beyond that is said in the row: a connect refused, why; what the
@@ -653,21 +691,41 @@ defmodule PrismWeb.McpServersLive do
   defp older?(%{id: id, epoch: epoch}, %{id: id, epoch: shown}), do: epoch < shown
   defp older?(_read, _shown), do: false
 
+  # What an Edit's save sends: the config, and the names of the headers
+  # left at [set], each of which keeps its stored value.
+  defp change(config, read, headers) do
+    {kept, given} = Enum.split_with(headers, fn {_name, value} -> value == @kept end)
+
+    if Map.put(config, "headers", Map.new(headers)) == read do
+      {:error, {:form, :unchanged}}
+    else
+      config = config |> Map.put("headers", Map.new(given)) |> patch(read, ["tool_patterns"])
+      {:ok, %{"config" => config, "keep_headers" => Enum.map(kept, &elem(&1, 0))}}
+    end
+  end
+
+  # The headers an Edit's save holds, as `{name, value}`: the box's, or as
+  # they were read where the submit carries no box.
+  defp headers(%{"headers" => text}, _read), do: parse_headers(text)
+  defp headers(_no_box, read), do: {:ok, Map.to_list(read["headers"] || %{})}
+
   # One `Name: value` per line; blank lines are skipped. A line that is
-  # none is refused as the headers' own (`refused/2`), under that field.
+  # none is refused as the headers' own (`refused/2`), under that field,
+  # and named by its number, never its content: a secret pasted without a
+  # name may be all of it.
   defp parse_headers(text) do
     text
     |> String.split(~r/\R/)
-    |> Enum.map(&String.trim/1)
-    |> Enum.reject(&(&1 == ""))
-    |> Enum.reduce_while({:ok, []}, fn line, {:ok, headers} ->
-      case String.split(line, ":", parts: 2) do
+    |> Enum.with_index(1)
+    |> Enum.reject(fn {line, _number} -> String.trim(line) == "" end)
+    |> Enum.reduce_while({:ok, []}, fn {line, number}, {:ok, headers} ->
+      case line |> String.trim() |> String.split(":", parts: 2) do
         [name, value] when name != "" ->
           {:cont, {:ok, headers ++ [{String.trim(name), String.trim(value)}]}}
 
         _ ->
-          {:halt,
-           {:error, {"headers", "Each header line is Name: value — #{inspect(line)} is not."}}}
+          words = "Each header line is Name: value, and line #{number} is not."
+          {:halt, {:error, {:form, {"headers", words}}}}
       end
     end)
   end
@@ -1108,7 +1166,7 @@ defmodule PrismWeb.McpServersLive do
       </p>
       <form
         :if={@row[:kind] == :connection && @editing && @editing.name == @row[:name]}
-        id="edit-connection"
+        id={form_id(@editing)}
         phx-change="fill_edit"
         phx-submit="save_connection"
         aria-describedby={own_refusal(@form_error) && "mcp-edit-refusal"}
@@ -1133,13 +1191,17 @@ defmodule PrismWeb.McpServersLive do
           for="edit-connection-headers"
           refusal={refused(@form_error, "headers")}
         >
-          <textarea
-            id="edit-connection-headers"
-            name="headers"
-            aria-describedby={refused(@form_error, "headers") && "edit-connection-headers-refusal"}
-            rows="4"
-            class={["w-full font-mono", field_class()]}
-          >{@prefill["headers"]}</textarea>
+          <%!-- Another row's edit is another box, drawn afresh. --%>
+          <div id={"edit-connection-headers-#{@editing.id}-#{@editing.epoch}"} phx-update="ignore">
+            <.secret_field
+              id="edit-connection-headers"
+              field="headers"
+              as="lines"
+              shown={@prefill["headers"]}
+              rows="4"
+              class="font-mono"
+            />
+          </div>
           <p class="text-note text-text-muted mt-1">
             A value may be <code class="text-text-muted">vault:ENTRY</code>
             or <code class="text-text-muted">Bearer vault:ENTRY</code>, a single-field entry
