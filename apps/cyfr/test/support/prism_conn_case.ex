@@ -519,6 +519,17 @@ defmodule PrismWeb.ConnCase do
   end
 
   @doc """
+  The page's whole text, as a person reads it: a name that wraps after its
+  marks is one name here, where the markup holds its parts.
+  """
+  def page_text(view) do
+    view
+    |> Phoenix.LiveViewTest.render()
+    |> LazyHTML.from_fragment()
+    |> LazyHTML.text()
+  end
+
+  @doc """
   Reload the tincture registry's rows of `athanor_id` against the database
   as it now stands. The registry is one server-wide process, so it is
   allowed the test's checkout while the test holds one; from an `on_exit`

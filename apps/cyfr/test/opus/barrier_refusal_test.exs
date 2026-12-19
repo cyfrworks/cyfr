@@ -158,7 +158,12 @@ defmodule Opus.BarrierRefusalTest do
   test "a refusal with no barrier in its way is recorded failed", %{ctx: ctx} do
     {answer, execution_id, _log} = admit(ctx, oversized(), [])
 
-    assert {:error, "Execution failed: Input size" <> _} = answer
+    assert {:error,
+            %Prima.Refusal{
+              class: :invalid_argument,
+              message: "Execution failed: Input size" <> _
+            }} = answer
+
     assert %{status: "failed"} = Arca.Repo.get(Arca.Schemas.Execution, execution_id)
     assert_received {:lifecycle, [:cyfr, :opus, :execute, :start], ^execution_id}
     assert_received {:lifecycle, [:cyfr, :opus, :execute, :exception], ^execution_id}

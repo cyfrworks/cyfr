@@ -466,7 +466,11 @@ defmodule Opus.HostTest do
             [Map.put(post, "at", 1)],
             [post, "storage"]
           ] do
-        outcome = AttemptFixtures.outcome(fixture, "completed", %{"uncertain" => uncertain})
+        outcome =
+          AttemptFixtures.outcome(fixture, "completed", %{
+            "output" => "done",
+            "uncertain" => uncertain
+          })
 
         assert %{"error" => "lost"} =
                  AttemptFixtures.call(fixture, "complete", %{"outcome" => outcome}),

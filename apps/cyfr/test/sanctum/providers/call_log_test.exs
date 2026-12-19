@@ -122,6 +122,119 @@ defmodule Sanctum.Providers.CallLogTest do
     end
   end
 
+  # A call's row goes with its retention (`Arca.Retention.CallLogs`) or an
+  # update (`Sanctum.CallLog.retire/1`), and its decision stays. What is
+  # left tells no cause, so what is said is true of both.
+  describe "a call that is listed and whose detail is gone" do
+    setup %{ctx: ctx} do
+      old = opened(ctx, DateTime.add(DateTime.utc_now(), -45, :day))
+      assert {:ok, 1} = Arca.Retention.CallLogs.prune(actor(ctx), 30, false)
+      {:ok, old: old, words: Prima.Refusal.message(:call_not_kept)}
+    end
+
+    test "get says its detail is gone, and of an id nobody had that there is none", %{
+      ctx: ctx,
+      old: old,
+      words: words
+    } do
+      get = fn ctx, id -> MCP.handle("call_log", actor(ctx), %{"action" => "get", "id" => id}) end
+
+      assert {:error, reason} = get.(ctx, old.call_id)
+      assert %{class: :not_found, message: ^words} = Sanctum.Refusals.classify(reason)
+      # The number is the retention's own.
+      assert words =~ "for #{Arca.Retention.CallLogs.default()} days unless"
+
+      assert {:error, {:not_found, "Call", "call_none"}} = get.(ctx, "call_none")
+      # Another athanor's call is not there.
+      theirs = %{ctx | athanor_id: "ath_elsewhere"}
+      assert {:error, {:not_found, "Call", _id}} = get.(theirs, old.call_id)
+    end
+
+    test "both correlates name it beside the decision that stands, and no call whose detail is kept",
+         %{ctx: ctx, old: old, words: words} do
+      kept = opened(%{ctx | request_id: old.request_id}, DateTime.utc_now())
+
+      for {provider, tool} <- [{MCP, "call_log"}, {Sanctum.Providers.Decision, "decision"}] do
+        correlate = fn id ->
+          provider.handle(tool, actor(ctx), %{"action" => "correlate", "request_id" => id})
+        end
+
+        assert {:ok, %{decisions: [_, _], call_logs: [row], not_kept: gone}} =
+                 correlate.(old.request_id)
+
+        assert row.id == kept.call_id
+        assert gone == [%{call_id: old.call_id, why: words}]
+      end
+    end
+
+    test "list says where the log begins, whatever its filters and its size", %{ctx: ctx} do
+      list = fn args ->
+        {:ok, answer} = MCP.handle("call_log", actor(ctx), Map.put(args, "action", "list"))
+        {length(answer.logs), answer.begins_at}
+      end
+
+      assert list.(%{}) == {0, nil}
+
+      first = opened(ctx, DateTime.add(DateTime.utc_now(), -2, :day))
+      _later = opened(ctx, DateTime.utc_now())
+      begins = DateTime.to_iso8601(first.inserted_at)
+
+      assert list.(%{}) == {2, begins}
+      assert list.(%{"limit" => 1}) == {1, begins}
+      assert list.(%{"request_id" => Prima.UUID7.request_id()}) == {0, begins}
+    end
+
+    # Retention runs beside a list: it takes the old row as the rows have
+    # been read, and the beginning answered is still theirs.
+    test "list's rows and its beginning are one view of the log", %{ctx: ctx} do
+      old = opened(ctx, DateTime.add(DateTime.utc_now(), -45, :day))
+      fresh = opened(ctx, DateTime.utc_now())
+      marker = make_ref()
+      on_exit(fn -> :telemetry.detach(marker) end)
+
+      :ok =
+        :telemetry.attach(
+          marker,
+          [:arca, :repo, :query],
+          &__MODULE__.prune_once_listed/4,
+          {self(), actor(ctx)}
+        )
+
+      assert {:ok, %{logs: rows, begins_at: begins}} =
+               MCP.handle("call_log", actor(ctx), %{"action" => "list"})
+
+      assert_received {:pruned, {:ok, 1}}
+      assert Enum.map(rows, & &1.id) == [fresh.call_id, old.call_id]
+      assert begins == DateTime.to_iso8601(old.inserted_at)
+    end
+
+    def prune_once_listed(_event, _measured, %{query: "SELECT" <> query}, {pid, actor})
+        when pid == self() do
+      if query =~ "call_logs" and query =~ "ORDER BY",
+        do: send(pid, {:pruned, Arca.Retention.CallLogs.prune(actor, 30, false)})
+    end
+
+    def prune_once_listed(_event, _measured, _query, _config), do: :ok
+
+    defp opened(ctx, at) do
+      decision =
+        Prima.Decision.new(
+          call_id: Prima.UUID7.generate_id("call"),
+          request_id: ctx.request_id || Prima.UUID7.request_id(),
+          user_id: ctx.user_id,
+          athanor_id: ctx.athanor_id,
+          plane: :external,
+          tool: "schedule",
+          action: "create",
+          inserted_at: at,
+          admission: :admitted
+        )
+
+      :ok = Sanctum.Decisions.open(ctx, decision, %{input: %{}})
+      decision
+    end
+  end
+
   describe "write/delete verbs are unknown at dispatch" do
     test "the log is kernel-written and append-only: no write or delete verb is on the surface",
          %{ctx: ctx} do
@@ -403,9 +516,15 @@ defmodule Sanctum.Providers.CallLogTest do
       assert Enum.sort(Map.keys(result) -- [:decisions]) == [
                :call_logs,
                :executions,
+               :not_kept,
                :policy_logs,
                :request_id
              ]
+
+      # These decisions were appended with no row: the caller's own are
+      # named, never the other athanor's nor the host's.
+      assert Enum.sort(Enum.map(result.not_kept, & &1.call_id)) ==
+               Enum.sort([admitted.call_id, refused.call_id])
     end
   end
 

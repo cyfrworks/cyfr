@@ -5,6 +5,8 @@ package cmd
 
 import (
 	"errors"
+	"fmt"
+	"os"
 	"strconv"
 
 	"github.com/cyfr/codex/internal/ops"
@@ -99,6 +101,10 @@ var logListCmd = &cobra.Command{
 			})
 		}
 		output.Table(headers, rows)
+		// Where the log begins, beside the rows, so a pipe carries rows alone.
+		if listed.BeginsAt != nil {
+			fmt.Fprintf(os.Stderr, "The call log begins at %s: it holds no earlier call.\n", *listed.BeginsAt)
+		}
 		return nil
 	},
 }

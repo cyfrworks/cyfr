@@ -155,8 +155,10 @@ func runWork(cmd *cobra.Command, args []string, reached *runReached) error {
 		Fetch: func(ctx context.Context) ([]prompt.Option, error) {
 			return prompt.FetchEntries(ctx, client, "r")
 		},
-		Normalize: func(ctx context.Context, arg string) (string, error) {
-			return resolveRef(ctx, client, arg)
+		// The version an omitted one means is CYFR's to choose, at a
+		// terminal as in a pipe, and its answer names it.
+		Normalize: func(_ context.Context, arg string) (string, error) {
+			return checkedRef(arg)
 		},
 	})
 	if err != nil {

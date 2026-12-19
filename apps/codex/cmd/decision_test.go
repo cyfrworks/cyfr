@@ -160,6 +160,31 @@ func TestLogList_ShowsTheRequestIdBesideTheCallId(t *testing.T) {
 	}
 }
 
+// cyfr log list says where the log begins on stderr, whatever rows it
+// shows, and stdout carries the rows alone: what a pipe reads is a table.
+func TestLogList_SaysWhereTheLogBeginsBesideTheRows(t *testing.T) {
+	list := func(answer string) (string, string) {
+		srv := newCLIServer(t, "", answer)
+		t.Setenv("HOME", t.TempDir())
+		t.Setenv("CYFR_TOKEN", "cyfr-test-session")
+		return outputs(t, func() {
+			if err := executeAt(t, srv.URL, "log", "list"); err != nil {
+				t.Errorf("log list of %s: %v", answer, err)
+			}
+		})
+	}
+	out, errOut := list(`{"logs":[],"begins_at":"2026-12-19T15:06:00Z"}`)
+	if want := "The call log begins at 2026-12-19T15:06:00Z: it holds no earlier call.\n"; errOut != want {
+		t.Errorf("stderr reads %q, want %q", errOut, want)
+	}
+	if strings.Contains(out, "begins") || !strings.HasPrefix(out, "id ") {
+		t.Errorf("stdout carries more than the rows:\n%s", out)
+	}
+	if _, errOut := list(`{"logs":[],"begins_at":null}`); errOut != "" {
+		t.Errorf("an empty log said %q", errOut)
+	}
+}
+
 // An answer cyfr log list cannot read, one without its logs among them, is
 // the command's error, never an empty table that says no call was made.
 func TestLogList_AnAnswerItCannotReadIsAnError(t *testing.T) {
@@ -185,7 +210,7 @@ func TestRecordsReads_TypedInBothOutputModes(t *testing.T) {
 		ok           bool
 	}{
 		{"decision list", `{"decisions":[]}`, true},
-		{"log list", `{"logs":[]}`, true},
+		{"log list", `{"logs":[],"begins_at":null}`, true},
 		{"decision list", `{"decisions":["not a decision"]}`, false},
 		{"log list", `{}`, false},
 		{"status", `{"status":"ok","services":{"registry":"ok"}}`, false},

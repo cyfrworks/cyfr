@@ -77,6 +77,38 @@ defmodule PrismWeb.EnforcementsLiveTest do
     settled_render(view)
   end
 
+  test "a row's entry and reason are whole, its names wrapping after their marks", %{conn: conn} do
+    reason =
+      "The request to a.long.example.com was refused: " <> String.duplicate("why ", 20) <> "."
+
+    {:ok, row} =
+      Arca.PolicyLog.record(Arca.Test.SuiteBoot.instance(), %{
+        id: Prima.UUID7.generate_id("pl"),
+        athanor_id: seated_athanor().id,
+        user_id: "user_enforcements",
+        timestamp: DateTime.utc_now(),
+        event_type: "domain_blocked",
+        entry_ref: "r:local.weather-report:0.1.0",
+        decision: "denied",
+        decision_reason: reason
+      })
+
+    assert row.decision_reason == reason
+    {view, _html} = mount_athanor(conn, "/enforcements")
+    html = settled_render(view)
+
+    assert html =~ reason
+    # When, rule, decision, entry, reason: the order read is the one seen.
+    refute view |> element("table") |> render() =~ ~r/[ ":]order-/
+
+    assert page_text(view) =~
+             ~r/just now.*domain_blocked\s*failed\s*r:local\.weather-report:0\.1\.0\s*The request/s
+
+    # It leads to no request, so nothing offers to open one.
+    refute has_element?(view, "tbody button")
+    assert html =~ "r:<wbr/>local.<wbr/>weather-<wbr/>report:<wbr/>0.1.0"
+  end
+
   test "a row's link opens the activities page on its request", %{conn: conn} do
     # A call the gate admitted, and the policy row its request recorded.
     ctx = %{
@@ -116,7 +148,9 @@ defmodule PrismWeb.EnforcementsLiveTest do
     {view, _html} = mount_athanor(conn, "/enforcements")
 
     assert {:error, {:live_redirect, %{to: path}}} =
-             view |> element("tbody tr", "r:local.enforced-fixture") |> render_click()
+             view
+             |> element(~s(tbody button[type="button"]), "policy_consultation")
+             |> render_click()
 
     {:ok, activities, _html} = live(conn, path)
     html = settled_render(activities)

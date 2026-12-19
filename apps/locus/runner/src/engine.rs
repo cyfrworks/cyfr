@@ -125,6 +125,9 @@ pub const OUTPUT_ROOM: usize = crate::host::MAX_BODY_BYTES;
 pub enum Failure {
     /// The engine refused it: its instantiation or its call, in a sentence.
     Refused(String),
+    /// The call document is not one its function takes, in a sentence:
+    /// nothing of the reagent ran.
+    Call(String),
     /// One of its imports ended it, in this sentence.
     Ended(String),
     /// One of its calls met its attempt's stop (`crate::imports::Stopped`).
@@ -317,10 +320,11 @@ impl Engine {
                 run.libraries,
             )));
         }
-        let function = crate::boundary::function_name(&input).map_err(refused)?;
-        let export = crate::boundary::find(&self.engine, component, &function).map_err(refused)?;
+        let function = crate::boundary::function_name(&input).map_err(call_refused)?;
+        let export =
+            crate::boundary::find(&self.engine, component, &function).map_err(call_refused)?;
         let arguments = crate::boundary::arguments(&export, &input, budget::HOST_BUDGET_BYTES)
-            .map_err(refused)?;
+            .map_err(call_refused)?;
         drop(input);
         // The call borrows its arguments while it lasts: what the boundary
         // counted them to hold built is a room of the run's, and its posts
@@ -328,7 +332,7 @@ impl Engine {
         let _arguments = run
             .budget
             .room(arguments.built)
-            .map_err(|_| Failure::Refused(words::arguments_past_budget()))?;
+            .map_err(|_| Failure::Call(words::arguments_past_budget()))?;
         let mut store = Store::new(&self.engine, Guest::new(run));
         store.limiter(|guest| guest.limiter());
         store.set_epoch_deadline(1);
@@ -368,7 +372,7 @@ impl Engine {
         drop(store);
         let output = crate::boundary::result(&export, &results, OUTPUT_ROOM).map(Zeroizing::new);
         wipe(&mut results);
-        output.map_err(refused)
+        output.map_err(|fault| Failure::Refused(fault.sentence))
     }
 }
 
@@ -396,8 +400,8 @@ fn wipe(values: &mut [Val]) {
 }
 
 /// A call refused at the JSON boundary, in its sentence.
-fn refused(fault: crate::boundary::Fault) -> Failure {
-    Failure::Refused(fault.sentence)
+fn call_refused(fault: crate::boundary::Fault) -> Failure {
+    Failure::Call(fault.sentence)
 }
 
 /// The engine's configuration: what compiles and what the engine itself

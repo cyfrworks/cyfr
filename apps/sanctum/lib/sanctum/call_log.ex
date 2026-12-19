@@ -135,6 +135,23 @@ defmodule Sanctum.CallLog do
     do: Arca.CallLog.list(Context.actor(ctx), opts)
 
   @doc """
+  The calls the actor's athanor lists and no longer has the detail of, each
+  with why in words (`:call_not_kept`), oldest first: among those of one
+  request (`request_id:`), or the one call named (`call_id:`). An id the
+  athanor lists nothing under has none. The one answer to the question,
+  which the activity page, the `call_log` tool and the `decision` tool ask.
+  """
+  @spec not_kept(Prima.Actor.t(), [{:request_id | :call_id, String.t()}]) ::
+          {:ok, [%{call_id: String.t(), why: String.t()}]}
+          | {:error, :no_athanor | :database_error | :instance_closed}
+  def not_kept(%Prima.Actor{} = actor, [{_by, _named}] = scope) do
+    with {:ok, ids} <- Arca.DecisionLog.without_row(actor, scope) do
+      why = Prima.Refusal.message(:call_not_kept)
+      {:ok, Enum.map(ids, &%{call_id: &1, why: why})}
+    end
+  end
+
+  @doc """
   An opening's step before it admits anyone: every stored call is deleted
   once, since one written before typed values were kept out can hold one,
   and the file rebuilt (`Arca.CallLog.retire/1`). Their decisions stay.

@@ -465,6 +465,33 @@ defmodule Arca.DecisionLogTest do
       assert found.("  ") == Enum.sort([vault.call_id, refused.call_id, plain.call_id])
     end
 
+    test "search finds the rows of a request or a call by its id, whole or as a page cuts it", %{
+      actor: actor
+    } do
+      minted = fn fields ->
+        admitted(
+          [call_id: Prima.UUID7.generate_id("call"), request_id: Prima.UUID7.request_id()] ++
+            fields
+        )
+      end
+
+      named = minted.(tool: "vault", action: "list")
+      other = minted.(tool: "storage", action: "get")
+      for row <- [named, other], do: :ok = DecisionLog.append(actor, row)
+
+      found = fn text ->
+        {:ok, rows} = DecisionLog.list(actor, search: text)
+        Enum.map(rows, & &1.call_id)
+      end
+
+      assert found.(named.request_id) == [named.call_id]
+      assert found.(String.upcase(named.call_id)) == [named.call_id]
+      assert found.(" #{String.slice(named.request_id, 0..-3//1)}… ") == [named.call_id]
+      # Every id begins so, and so does a tool's name.
+      assert found.("req_") == []
+      assert found.("call_") == []
+    end
+
     test "leave out the calls a rule of `hide` names by their door, admitted on the external plane, unless they failed",
          %{actor: actor} do
       # Each decision with its call row, which holds the door it came in by.

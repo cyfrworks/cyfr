@@ -127,8 +127,10 @@ defmodule Cyfr.ExecutorMaskedOutputTest do
     :ok = Opus.subscribe_events(id, ctx)
     unknown = "model:chat/chat@1.0.0#summarize"
 
-    assert {:error, message} =
+    assert {:error, %Prima.Refusal{class: :invalid_argument, message: message} = refusal} =
              Opus.run_root(ctx, @stub, %{"function" => unknown, "args" => %{}}, execution_id: id)
+
+    refute_unmasked(refusal, secrets)
 
     assert message == "function: #{@redacted} #{@redacted} by that name"
 

@@ -268,7 +268,7 @@ defmodule Cyfr.SecurityTest do
       # before anything runs, whatever the function's parameters.
       large_data = String.duplicate("x", 2_000_000)
 
-      {:error, msg} =
+      {:error, %Prima.Refusal{class: :invalid_argument, message: msg}} =
         Provider.handle("execution", ctx, %{
           "action" => "run",
           "reference" => ref,

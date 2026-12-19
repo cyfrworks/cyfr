@@ -102,7 +102,7 @@ defmodule PrismWeb.ActivitiesLiveTest do
     # started, and the call's input from its call row.
     assert html =~ "Decisions (1)"
     assert html =~ "Executions (1)"
-    assert html =~ "lineage-fixture"
+    assert has_element?(view, "section", "r:local.lineage-fixture:0.1.0")
     assert html =~ "probe-input"
   end
 
@@ -205,73 +205,55 @@ defmodule PrismWeb.ActivitiesLiveTest do
     assert html =~ "Policy decisions (1)"
     assert html =~ "the seated athanor&#39;s consultation"
     refute html =~ "another athanor"
-    refute html =~ "foreign-fixture"
+    refute page_text(view) =~ "foreign-fixture"
   end
 
-  # N26: a row fits its card as Executions' does: no cell held to one
-  # line, the operation's name whole (wrapping on a narrow page, on hover
-  # in the wide table), and Plane, Execs and Request ID left out below the
-  # page's @3xl width, the request id being the row's detail's.
-  test "a row fits its card: no cell held to one line, the operation's name kept whole",
-       %{conn: conn} do
+  # A row's words stand whole at every width: its names wrap after their
+  # marks alone. Narrower than the table, the row stacks, and Plane, Execs
+  # and Request ID are left to its detail.
+  test "no word of a row is cut in two, and a narrow page stacks it", %{conn: conn} do
     ctx = athanor_context()
     long = decision(ctx, tool: "stream", action: "schedule_runs.changes")
     :ok = Sanctum.Decisions.open(ctx, long, %{input: %{}})
 
     {view, _html} = mount_athanor(conn, "/activities")
     row = ~s(tr[data-call-id="#{long.call_id}"])
+    assert has_element?(view, row, "stream.schedule_runs.changes")
+
     html = view |> element(row) |> render()
-
-    assert html =~ "stream.schedule_runs.changes"
-    [tr] = view |> render() |> LazyHTML.from_fragment() |> LazyHTML.query(row) |> Enum.to_list()
-    cells = tr |> LazyHTML.query("td") |> Enum.to_list()
-    classes = Enum.map(cells, &(&1 |> LazyHTML.attribute("class") |> hd() |> String.split()))
-
-    [operation] = for {cell, c} <- Enum.zip(cells, classes), "font-mono" in c, do: cell
-    assert LazyHTML.attribute(operation, "title") == ["stream.schedule_runs.changes"]
-
-    assert "[overflow-wrap:anywhere]" in (operation
-                                          |> LazyHTML.attribute("class")
-                                          |> hd()
-                                          |> String.split())
-
-    # The cells in sight hold no word to one line; the three out of sight
-    # below @3xl hold theirs so they take no height.
-    for c <- classes, "invisible" not in c, do: refute("whitespace-nowrap" in c)
-    assert Enum.count(classes, &("invisible" in &1 and "@3xl:visible" in &1)) == 3
-    assert length(cells) == 7
-  end
-
-  # The fixed columns take the width a narrow page has; what they leave is
-  # Operation's. 320 px of screen are 276 of the table, 390 are 346.
-  test "below the wide width the fixed columns leave Operation a column its name is read in",
-       %{conn: conn} do
-    ctx = athanor_context()
-    :ok = Sanctum.Decisions.open(ctx, decision(ctx, tool: "entry", action: "list"), %{input: %{}})
-    {view, _html} = mount_athanor(conn, "/activities")
+    assert html =~ "stream.<wbr/>schedule_<wbr/>runs.<wbr/>changes"
 
     classes =
-      for th <- view |> render() |> LazyHTML.from_fragment() |> LazyHTML.query("table th"),
-          [class] = LazyHTML.attribute(th, "class"),
+      for cell <- view |> render() |> LazyHTML.from_fragment() |> LazyHTML.query(row <> " td"),
+          [class] = LazyHTML.attribute(cell, "class"),
           do: String.split(class)
 
-    width = fn
-      "w-[" <> rem -> rem |> Float.parse() |> elem(0) |> Kernel.*(16)
-      "w-" <> step -> String.to_integer(step) * 4
-      _other -> nil
-    end
+    assert length(classes) == 7
 
-    taken = fn prefix ->
-      for class <- classes, reduce: 0 do
-        sum ->
-          at = for name <- class, w = width.(String.replace_prefix(name, prefix, "")), do: w
-          sum + (List.last(at) || 0)
-      end
-    end
+    # When, then Operation, at every width: the order read is the one seen.
+    refute Enum.any?(List.flatten(classes), &(&1 =~ ~r/(^|:)-?order-/))
 
-    # Its heading is 61 px wide, and 8 more are its room.
-    assert 276 - taken.("") >= 70
-    assert 346 - taken.("@xs:") >= 96
+    assert page_text(view) =~ ~r/just now\s+stream\.schedule_runs\.changes\s+external\s+admitted/
+    assert Enum.count(classes, &("hidden" in &1 and "@min-[52rem]:table-cell" in &1)) == 3
+
+    for anywhere <- ["[overflow-wrap:anywhere]", "break-all"], do: refute(html =~ anywhere)
+  end
+
+  test "a row opens from its operation's button, which says whether it is open", %{conn: conn} do
+    ctx = athanor_context()
+
+    :ok =
+      Sanctum.Decisions.open(ctx, decision(ctx, tool: "storage", action: "put"), %{input: %{}})
+
+    {view, _html} = mount_athanor(conn, "/activities")
+
+    button = ~s(tr[data-call-id] button[type="button"][phx-value-id="#{ctx.request_id}"])
+    assert has_element?(view, button <> ~s([aria-expanded="false"]), "storage.put")
+
+    view |> element(button) |> render_click()
+    settled_render(view)
+    assert has_element?(view, button <> ~s([aria-expanded="true"]))
+    assert page_text(view) =~ ctx.request_id
   end
 
   test "a refusal is a row with its class, and a completion shows how the work ended",
@@ -310,7 +292,7 @@ defmodule PrismWeb.ActivitiesLiveTest do
     # A refusal's row says why, in the stored reason's own words.
     assert has_element?(
              view,
-             ~s(tr[data-call-id="#{refused.call_id}"] td span.truncate),
+             ~s(tr[data-call-id="#{refused.call_id}"] [data-test="refusal-reason"]),
              "Not allowed here."
            )
 
@@ -531,6 +513,38 @@ defmodule PrismWeb.ActivitiesLiveTest do
     :ok
   end
 
+  # A call's row goes with its retention or an update, and its decision
+  # stays: the expansion says so beside that decision, beside no other, and
+  # names no cause it cannot know.
+  test "each call of a request whose detail is gone says so, beside one whose detail is kept", %{
+    conn: conn
+  } do
+    ctx = athanor_context()
+    words = Prima.Refusal.message(:call_not_kept)
+    at = DateTime.add(DateTime.utc_now(), -45, :day)
+    old = decision(ctx, tool: "schedule", action: "create", inserted_at: at)
+    :ok = Sanctum.Decisions.open(ctx, old, %{input: %{}})
+    assert {:ok, 1} = Arca.Retention.CallLogs.prune(Sanctum.Context.actor(ctx), 30, false)
+
+    fresh = decision(ctx, tool: "schedule", action: "update")
+    :ok = Sanctum.Decisions.open(ctx, fresh, %{input: %{}})
+
+    {view, _html} = mount_athanor(conn, "/activities")
+
+    for call <- [old, fresh],
+        do: assert(has_element?(view, ~s(tr[data-call-id="#{call.call_id}"])))
+
+    render_click(view, "toggle_expand", %{"id" => ctx.request_id})
+    settled_render(view)
+
+    notice = &~s([data-decision="#{&1.call_id}"] [data-test="activity-not-kept"])
+    assert has_element?(view, notice.(old), words)
+    assert has_element?(view, ~s([data-decision="#{fresh.call_id}"]))
+    refute has_element?(view, notice.(fresh))
+    # The newest call heads the expansion, and its detail is there.
+    assert page_text(view) =~ "Routed To"
+  end
+
   # One policy consultation row in `athanor_id` under `request_id`.
   defp policy!(athanor_id, request_id, reason) do
     {:ok, _row} =
@@ -593,6 +607,23 @@ defmodule PrismWeb.ActivitiesLiveTest do
       # A refresh keeps what was loaded.
       render_click(view, "refresh")
       assert rows(view) == 56
+    end
+
+    test "a search takes the request id a row shows, and the one its detail holds", %{conn: conn} do
+      ctx = athanor_context()
+      other = %{ctx | request_id: Prima.UUID7.request_id()}
+      named = decision(ctx, tool: "storage", action: "put")
+
+      for {ctx, row} <- [{ctx, named}, {other, decision(other, tool: "storage", action: "get")}],
+          do: :ok = Sanctum.Decisions.open(ctx, row, %{})
+
+      {view, _html} = mount_athanor(conn, "/activities")
+      render_change(view, "filter", %{"source" => "", "admission" => "", "q" => named.request_id})
+      assert_patch(view)
+      settled_render(view)
+
+      assert rows(view) == 1
+      assert has_element?(view, ~s(tr[data-call-id="#{named.call_id}"]))
     end
 
     test "a search keeps the rows whose operation or refusal holds its words", %{conn: conn} do

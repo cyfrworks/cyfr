@@ -1556,6 +1556,70 @@ fn host_every_call_a_runner_makes_crosses_as_the_vectors_write_it() {
     assert_eq!(made, all, "every callback a runner makes has its call");
 }
 
+#[test]
+fn host_every_outcome_a_runner_closes_with_is_the_vectors() {
+    use cyfr_runner::attempt::End;
+
+    let v = fixture("host_api.json");
+    let mut ends = Vec::new();
+    for case in cases(&v["outcome_cases"], "outcome_cases") {
+        let outcome = &case["outcome"];
+        let said = || outcome["error"].as_str().unwrap_or("boom").to_owned();
+        // One CYFR refuses is none a runner writes, however its run ended
+        // and whatever is uncertain of it. Its fence is its assignment's,
+        // which refuses one that is not positive.
+        let Some(end) = case["end"].as_str() else {
+            if outcome["fence"] == 0 {
+                continue;
+            }
+            for end in [
+                End::Completed(outcome["output"].clone()),
+                End::Failed(said()),
+                End::Refused(said()),
+                End::Abandoned(said()),
+            ] {
+                let op = end.op();
+                let written = end.outcome(
+                    s(&outcome["attempt"]),
+                    s(&outcome["execution_id"]),
+                    outcome["fence"].as_u64().expect("a fence"),
+                    outcome.get("uncertain").unwrap_or(&Value::Array(vec![])),
+                );
+                assert!(
+                    op != s(&case["callback"]) || Value::Object(written) != *outcome,
+                    "a runner writes what CYFR refuses: {}",
+                    case["why"]
+                );
+            }
+            continue;
+        };
+        let closing = match end {
+            "completed" => End::Completed(outcome["output"].clone()),
+            "failed" => End::Failed(said()),
+            "refused" => End::Refused(said()),
+            "abandoned" => End::Abandoned(said()),
+            other => panic!("no end {other}"),
+        };
+        assert_eq!(closing.op(), s(&case["callback"]), "{end}");
+        let written = closing.outcome(
+            s(&outcome["attempt"]),
+            s(&outcome["execution_id"]),
+            outcome["fence"].as_u64().expect("a fence"),
+            &outcome["uncertain"],
+        );
+        assert_eq!(&Value::Object(written), outcome, "{end}");
+        ends.push(end);
+    }
+    assert_eq!(ends, ["completed", "failed", "refused", "abandoned"]);
+
+    // A call that left a post uncertain was no call refused unrun: it
+    // closes failed, the post with it.
+    let post = serde_json::json!([{"op": "storage", "key": "n_storage"}]);
+    let closed = End::Refused("boom".to_owned()).outcome("att", "exec", 2, &post);
+    assert_eq!(closed["status"], "failed");
+    assert_eq!(closed["uncertain"], post);
+}
+
 // A child's connection crosses as an optional member of its admit_child
 // args: each case's body is the one the runner writes, sealed and signed
 // as the vector does, and its answer reads as what it carries, the child

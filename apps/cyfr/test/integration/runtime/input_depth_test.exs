@@ -132,7 +132,7 @@ defmodule Opus.InputDepthTest do
     # named by its path, never the input's depth.
     id = Prima.UUID7.execution_id()
 
-    assert {:error, message} =
+    assert {:error, %Prima.Refusal{class: :invalid_argument, message: message}} =
              Opus.run_root(ctx, @ref, call(@max), execution_id: id)
 
     assert message =~ "args/trap"

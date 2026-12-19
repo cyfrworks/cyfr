@@ -699,7 +699,8 @@ defmodule Arca.DecisionLog do
   call_id}` of a row, for the rows older than it in this order (the next
   page of a list read newest first); `:search`, a text the row's operation
   (`tool.action`), refusal class, completion class or refusal sentence holds,
-  case ignored, at most #{@max_search} characters of it read; and
+  case ignored, at most #{@max_search} characters of it read, or the id its
+  request or the row itself begins with; and
   `:hide`, a list of `%{doors: [String.t()], prefixes: [String.t()],
   operations: [String.t()]}`, which leaves out every call admitted on the
   external plane, and not ended failed, that came in by one of a rule's
@@ -787,6 +788,35 @@ defmodule Arca.DecisionLog do
   end
 
   def correlate(%Prima.Actor{}, request_id) when is_binary(request_id), do: {:error, :no_athanor}
+
+  @doc """
+  The ids of the actor's tenant's decisions, among those of the request
+  (`request_id:`) or of the one call (`call_id:`) named, whose call row is
+  gone, oldest first. Every decision a tenant holds was written with its
+  row (`append/3`), so one without it had its row deleted.
+  """
+  @spec without_row(Prima.Actor.t(), [{:request_id | :call_id, String.t()}]) ::
+          {:ok, [String.t()]} | {:error, :no_athanor | :database_error | :instance_closed}
+  def without_row(%Prima.Actor{athanor_id: id} = actor, [{by, named}])
+      when is_binary(id) and id != "" and by in [:request_id, :call_id] and is_binary(named) do
+    Arca.Repo.Errors.on_file(actor, "DecisionLog.without_row", fn ->
+      ids =
+        from(r in Row,
+          left_join: c in Arca.Schemas.CallLog,
+          on: c.id == r.call_id and c.athanor_id == r.athanor_id,
+          where: field(r, ^by) == ^named and is_nil(c.id),
+          order_by: [asc: r.inserted_at, asc: r.call_id],
+          limit: ^@max_limit,
+          select: r.call_id
+        )
+        |> Arca.QueryHelpers.where_tenant(actor)
+        |> Arca.Repo.all()
+
+      {:ok, ids}
+    end)
+  end
+
+  def without_row(%Prima.Actor{}, [{_by, _named}]), do: {:error, :no_athanor}
 
   # ============================================================================
   # Global readers — the platform admin's, over the host's own rows
@@ -887,9 +917,19 @@ defmodule Arca.DecisionLog do
           ) or
             fragment("lower(?) LIKE ? ESCAPE '\\'", r.refusal_class, ^pattern) or
             fragment("lower(?) LIKE ? ESCAPE '\\'", r.completion_class, ^pattern) or
-            fragment("lower(?) LIKE ? ESCAPE '\\'", r.reason, ^pattern)
+            fragment("lower(?) LIKE ? ESCAPE '\\'", r.reason, ^pattern) or
+            fragment("? LIKE ? ESCAPE '\\'", r.request_id, ^identified(text)) or
+            fragment("? LIKE ? ESCAPE '\\'", r.call_id, ^identified(text))
         )
     end
+  end
+
+  # The ids a text names: those it begins, an ellipsis a page cut one short
+  # with aside. A text that is no id's beginning names none, an id's bare
+  # prefix among them, which every id has.
+  defp identified(text) do
+    id = text |> String.downcase() |> String.trim_trailing("…")
+    if id =~ ~r/\A(req|call)_[0-9a-f][0-9a-f-]*\z/, do: escape_like(id) <> "%", else: ""
   end
 
   defp escape_like(text),
