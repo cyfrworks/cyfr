@@ -17,8 +17,13 @@ defmodule PrismWeb.AuthenticatedMountTest do
     {view, _html} = mount_athanor(conn, "/settings")
     assert has_element?(view, "#settings-icon-account")
 
+    # Their own Account page: it holds this person's id, under Details,
+    # which no other person's page and no other page would.
     {account, _html} = mount_athanor(conn, "/settings/account")
-    assert render(account) =~ user.email
+
+    assert account
+           |> element(~s(details#account-details [data-test="identity-user-id"]))
+           |> render() =~ user.user_id
   end
 
   test "a mounted view lets go when the person's sessions are revoked", %{conn: conn} do

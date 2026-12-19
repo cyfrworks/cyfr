@@ -118,7 +118,7 @@ defmodule Sanctum.Providers.Pairing do
           words: %{
             title: "End its access here",
             sentence:
-              "It is signed out of this CYFR now. A device stays out unless you allow it again; a passkey can sign in again at once."
+              "It is signed out of this CYFR now. A device or an installation stays out unless you allow it again; a passkey can sign in again at once."
           }
         ),
         Operation.new(

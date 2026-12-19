@@ -675,8 +675,9 @@ defmodule Arca.FilesTest do
 
     # Outside any unit: nothing lands, whatever the name.
     assert {:error, {:invalid_argument, msg}} = Files.write(actor, "entries/notes.txt", "x")
-    assert msg =~ "outside any entry"
-    assert msg =~ "the Compendium (in the dev view: Settings, Preferences, Mode)"
+    assert msg =~ "outside any reagent or tincture"
+    assert msg =~ "in the Compendium, under Settings"
+    refute msg =~ "Mode"
 
     assert {:error, {:invalid_argument, _}} =
              Files.write(actor, "entries/local/r/shelf/README.md", "x")
@@ -694,10 +695,10 @@ defmodule Arca.FilesTest do
     assert {:error, {:invalid_argument, msg}} =
              Files.delete(actor, "entries/local/r/shelf/1.0.0")
 
-    assert msg =~ "ships with the server"
+    assert msg =~ "comes with CYFR and cannot be deleted"
 
     assert {:error, {:invalid_argument, msg}} = Files.delete(actor, "entries/local/r")
-    assert msg =~ "holds units"
+    assert msg == "'entries/local/r' holds reagents and tinctures — remove them one at a time"
 
     # A pulled entry is fork-to-modify.
     assert {:error, {:invalid_argument, msg}} =
@@ -799,13 +800,14 @@ defmodule Arca.FilesTest do
              Files.read(actor, "aqua/crew/scribe.md")
 
     assert {:error, {:invalid_argument, msg}} = Files.write(actor, "aqua/crew/notes.txt", "x")
-    assert msg =~ "outside any Aqua unit"
+    assert msg =~ "is none of Aqua's files: Aqua's instructions are aqua/aqua.md"
+    refute msg =~ ~r/\bunit\b|soul/
 
     assert {:error, {:invalid_argument, _}} =
              Files.write(actor, "aqua/crew/scribe.md/inner.txt", "x")
 
     assert {:error, {:invalid_argument, msg}} = Files.delete(actor, "aqua/crew/scribe.md")
-    assert msg =~ "ships with the server"
+    assert msg =~ "comes with CYFR and cannot be deleted"
 
     # The athanor's own crew member and scroll go by the same door.
     assert {:ok, _} = Files.write(actor, "aqua/crew/mine.md", "---\ntitle: Mine\n---\n")

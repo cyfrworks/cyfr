@@ -194,6 +194,61 @@ defmodule PrismWeb.SettingsDevicesTest do
     end
   end
 
+  describe "a press answered where it was made" do
+    setup :devices!
+
+    defp entered(view, entry) do
+      view |> form(~s([data-test="pairing-install"]), %{"entry" => entry}) |> render_submit()
+    end
+
+    test "a code not entered, and one that names nothing, are refused under the field with no notice",
+         %{view: view} do
+      under = ~s(#pairing-install #pairing-install-entry-refusal[role="alert"])
+      # The field names its refusal, so a reader hears it with the field.
+      assert has_element?(
+               view,
+               ~s(#pairing-install-entry[aria-describedby="pairing-install-entry-refusal"])
+             )
+
+      refute has_element?(view, under)
+
+      entered(view, "   ")
+      assert has_element?(view, under, "Enter the code first.")
+      refute has_element?(view, "#flash-error")
+
+      # What was refused is no longer said once the field changes.
+      view |> form(~s([data-test="pairing-install"]), %{"entry" => "0"}) |> render_change()
+      refute has_element?(view, under)
+
+      entered(view, "0000000000000000")
+      refusal = view |> element(under) |> render() |> LazyHTML.from_fragment() |> LazyHTML.text()
+      assert String.trim(refusal) != ""
+      refute refusal =~ "Enter the code first."
+      refute has_element?(view, "#flash-error")
+      refute has_element?(view, ~s([data-test="pairing-install-check"]))
+    end
+
+    test "an act refused is said in its row, with no notice, until the next press",
+         %{view: view, client_id: client_id} do
+      row = ~s([data-test="pairing-client"][data-client="#{client_id}"])
+      refute has_element?(view, row <> ~s( [data-test="row-answer"]))
+
+      # A hand-made press: the device was never removed, so nothing allows it again.
+      render_click(view, "pairing_allow_again", %{"client" => client_id})
+
+      assert has_element?(
+               view,
+               row <> ~s( [data-test="row-answer"][data-kind="refused"] [role="alert"])
+             )
+
+      refute has_element?(view, "#flash-error")
+      assert standing(client_id) == "active"
+
+      entered(view, " ")
+      refute has_element?(view, row <> ~s( [data-test="row-answer"]))
+    end
+  end
+
   describe "a device removed from this CYFR" do
     setup :devices!
 
@@ -218,7 +273,7 @@ defmodule PrismWeb.SettingsDevicesTest do
       assert has_element?(
                view,
                ~s([data-client="#{client_id}"] [data-test="pairing-scope"]),
-               "its key cannot connect here until you allow it again"
+               "this device cannot connect here until you allow it again"
              )
 
       view |> element(control(client_id), "Allow again") |> render_click()
@@ -274,6 +329,141 @@ defmodule PrismWeb.SettingsDevicesTest do
       view |> element(~s([data-test="prompt-dismiss"])) |> render_click()
       assert standing(client_id) == "active"
       Cyfr.Test.Sandbox.end_views()
+    end
+  end
+
+  describe "what a removal ends, said before the press" do
+    @installation "Ends the sign-ins made through this installation and the certificates it gave " <>
+                    "your devices, and keeps it out of this CYFR until you allow it again. A device " <>
+                    "that connects only through it is removed with it."
+
+    @installation_removed "Removed from this CYFR: this installation cannot connect until you " <>
+                            "allow it again and then allow its request. That brings back none of " <>
+                            "the sign-ins or certificates that ended with it."
+
+    @device "Ends this device's sign-ins and certificates at this CYFR, through every " <>
+              "installation, and keeps it out until you allow it again. A passkey made on this " <>
+              "device still signs you in here."
+
+    # The person's installation, recorded as an approval writes it.
+    defp install!(athanor_id, user_id) do
+      {:ok, row} =
+        Arca.PairedClients.record_install(
+          Prima.Actor.in_athanor(Arca.Test.SuiteBoot.instance(), athanor_id),
+          %{user_id: user_id, tunnel_key: :crypto.strong_rand_bytes(32)}
+        )
+
+      row.id
+    end
+
+    # The person's Devices page with the rows `made` wrote before it opened.
+    defp listed!(conn, made) do
+      user = test_user()
+      conn = log_in_user(conn, user)
+      athanor = seated_athanor()
+      authenticator = Sanctum.TestContext.passkey!(user.user_id)
+      ids = made.(athanor.id, user.user_id)
+      {view, _html} = mount_athanor(conn, "/settings/devices", athanor)
+
+      wait_until(
+        fn -> Enum.all?(ids, &has_element?(view, ~s([data-client="#{&1}"]))) end,
+        2_000,
+        "the Devices list"
+      )
+
+      %{view: view, user: user, authenticator: authenticator, ids: ids}
+    end
+
+    # The sentence beside a client's act.
+    defp beside(view, id) do
+      view
+      |> element(~s([data-client="#{id}"] [data-test="pairing-scope"]))
+      |> render()
+      |> LazyHTML.from_fragment()
+      |> LazyHTML.text()
+      |> String.replace(~r/\s+/, " ")
+      |> String.trim()
+    end
+
+    # What the confirmation the page asks says, as its card reads.
+    defp asked(view) do
+      view
+      |> element("#system-layer")
+      |> render()
+      |> LazyHTML.from_fragment()
+      |> LazyHTML.text()
+      |> String.replace(~r/\s+/, " ")
+    end
+
+    defp removed!(view, user, authenticator, id) do
+      view |> element(control(id), "Remove from this CYFR") |> render_click()
+      asked = asked(view)
+      assert [%{ref: ref}] = pending(user.user_id, "pairing.remove")
+      prove_here!(view, ref, authenticator)
+
+      wait_until(
+        fn -> has_element?(view, control(id), "Allow again") end,
+        2_000,
+        "the removed row's Allow again"
+      )
+
+      asked
+    end
+
+    test "one installation of two: what goes with it is beside its act, and the other stands",
+         %{conn: conn} do
+      %{view: view, user: user, authenticator: authenticator, ids: [one, other]} =
+        listed!(conn, fn athanor, user -> [install!(athanor, user), install!(athanor, user)] end)
+
+      assert beside(view, one) == @installation
+      assert beside(view, other) == @installation
+
+      removed!(view, user, authenticator, one)
+
+      assert beside(view, one) == @installation_removed
+      assert {standing(one), standing(other)} == {"removed", "active"}
+      assert beside(view, other) == @installation
+      assert has_element?(view, control(other), "Remove from this CYFR")
+    end
+
+    test "the last installation: its act says the device that goes with it, its confirmation " <>
+           "says nothing untrue of it, and its removed row says what does not come back",
+         %{conn: conn} do
+      %{view: view, user: user, authenticator: authenticator, ids: [last]} =
+        listed!(conn, fn athanor, user -> [install!(athanor, user)] end)
+
+      assert beside(view, last) =~ "A device that connects only through it is removed with it."
+
+      asked = removed!(view, user, authenticator, last)
+
+      # The confirmation is its one sentence, true of every kind; what
+      # the removal ends stands beside the act just pressed.
+      assert asked =~
+               "It is signed out of this CYFR now. A device or an installation stays out unless you " <>
+                 "allow it again; a passkey can sign in again at once."
+
+      assert beside(view, last) == @installation_removed
+
+      view |> element(control(last), "Allow again") |> render_click()
+      assert [%{ref: _again}] = pending(user.user_id, "pairing.allow_again")
+      assert standing(last) == "removed"
+    end
+
+    test "a device: its act says its passkey still signs in, before the press",
+         %{conn: conn} do
+      %{view: view, user: user, ids: [device]} =
+        listed!(conn, fn athanor, user -> [device!(athanor, user)] end)
+
+      assert beside(view, device) == @device
+
+      view |> element(control(device), "Remove from this CYFR") |> render_click()
+      assert [%{ref: _ref}] = pending(user.user_id, "pairing.remove")
+
+      assert asked(view) =~
+               "It is signed out of this CYFR now. A device or an installation stays out unless you " <>
+                 "allow it again; a passkey can sign in again at once."
+
+      assert standing(device) == "active"
     end
   end
 
@@ -333,8 +523,27 @@ defmodule PrismWeb.SettingsDevicesTest do
       assert controls == [
                {"pcl_device", [{"pairing_remove", "Remove from this CYFR"}]},
                {"pcl_removed", [{"pairing_allow_again", "Allow again"}]},
-               {"pcl_passkey", [{"pairing_remove", "Sign out this passkey"}]}
+               {"pcl_passkey", [{"pairing_remove", "Sign out this passkey here"}]}
              ]
+
+      # Each act has its one sentence beside it, saying what it ends and
+      # what brings it back.
+      beside = fn id ->
+        doc
+        |> LazyHTML.query(~s([data-client="#{id}"] [data-test="pairing-scope"]))
+        |> LazyHTML.text()
+        |> String.replace(~r/\s+/, " ")
+        |> String.trim()
+      end
+
+      assert beside.("pcl_device") ==
+               "Ends this device's sign-ins and certificates at this CYFR, through every " <>
+                 "installation, and keeps it out until you allow it again. A passkey made on " <>
+                 "this device still signs you in here."
+
+      assert beside.("pcl_passkey") ==
+               "Ends its sign-ins at this CYFR. It stays a passkey of your account, and signing " <>
+                 "in with it again brings it back."
 
       [scope] =
         doc
@@ -342,20 +551,20 @@ defmodule PrismWeb.SettingsDevicesTest do
         |> Enum.to_list()
 
       assert String.trim(LazyHTML.text(scope)) ==
-               "Removed from this CYFR: its key cannot connect here until you allow it again. " <>
-                 "Your passkey still signs you in here on that device."
+               "Removed from this CYFR: this device cannot connect here until you allow it again. " <>
+                 "It is then paired anew, and none of its earlier connections come back. " <>
+                 "Your passkey still signs you in here on it."
 
-      said =
-        doc
-        |> LazyHTML.query(~s([data-test="devices-scope"]))
-        |> LazyHTML.text()
-        |> String.replace(~r/\s+/, " ")
+      # No paragraph stands over the list: what it said is beside each act.
+      # The list's one sentence says what the list is for, and what an
+      # installation is; the page calls it nothing else.
+      assert Enum.empty?(LazyHTML.query(doc, ~s([data-test="devices-scope"])))
 
-      assert said =~
-               "Removing a device from this CYFR keeps its key out of this CYFR alone, until you " <>
-                 "allow it again: the key stays on your account"
+      assert doc |> LazyHTML.query("#devices-list") |> LazyHTML.text() =~
+               "Only installations on this list can connect to this CYFR through its link; " <>
+                 "an installation is the CYFR app on one device."
 
-      assert said =~ "Removing a key from your account ends it everywhere."
+      refute html =~ ~r/cop(y|ies) of the (CYFR )?app/
 
       refute html =~ "Revoke"
       PrismWeb.Vocabulary.refute_vocabulary(html)
@@ -460,11 +669,23 @@ defmodule PrismWeb.SettingsDevicesTest do
                "2026-11-06T22:15:00Z"
              ]
 
-      [_device, passkey_row] =
-        Enum.to_list(LazyHTML.query(doc, ~s([data-test="pairing-client"])))
+      # When each was added, and how its key is held, are under Details.
+      passkey_details = LazyHTML.query(doc, ~s(details [data-details-of="pcl_passkey"]))
 
-      assert passkey_row |> LazyHTML.text() |> String.replace(~r/\s+/, " ") =~
+      assert passkey_details |> LazyHTML.text() |> String.replace(~r/\s+/, " ") =~
                "First signed in here 2026-11-06 22:15 UTC"
+
+      assert doc
+             |> LazyHTML.query(
+               ~s(details [data-details-of="pcl_box"] [data-test="pairing-holder"])
+             )
+             |> LazyHTML.text() =~ "Unlocks with a PIN"
+
+      for client <- Enum.to_list(LazyHTML.query(doc, ~s([data-test="pairing-client"]))),
+          do: refute(LazyHTML.text(client) =~ ~r/UTC|PIN|First signed in/)
+
+      # A warning is no detail: it stands in the row.
+      assert Enum.empty?(LazyHTML.query(doc, ~s(details [data-test="pairing-storage"])))
 
       [storage] = Enum.to_list(LazyHTML.query(doc, ~s([data-test="pairing-storage"])))
 
@@ -582,5 +803,20 @@ defmodule PrismWeb.SettingsDevicesTest do
       wait_until(fn -> not has_element?(devices, waiting) end, 5_000, "the passkey gone")
       Cyfr.Test.Sandbox.end_views()
     end
+  end
+
+  test "every label is tied to its control, and the page starts no call that could leave a press busy" do
+    source =
+      File.read!(
+        Path.expand("../../../lib/prism_web/live/settings_live/devices_live.ex", __DIR__)
+      )
+
+    for [label] <- Regex.scan(~r/<label\b[^>]*>/s, source) do
+      assert label =~ ~r/\bfor=/, "a label tied to no control: #{label}"
+    end
+
+    assert source =~ ~s(<.form_field label="Request or code" for="pairing-install-entry")
+    # Every press is answered in its own reply; none runs off the event.
+    refute source =~ ~r/start_async|assign_async|Task\./
   end
 end

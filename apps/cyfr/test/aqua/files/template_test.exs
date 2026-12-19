@@ -127,7 +127,7 @@ defmodule Aqua.Files.TemplateTest do
 
     assert Arca.Files.delete(actor, "aqua/rules.md") ==
              {:error,
-              {:invalid_argument, "'aqua/rules.md' ships with the server and cannot be deleted"}}
+              {:invalid_argument, "'aqua/rules.md' comes with CYFR and cannot be deleted"}}
 
     # A release carries default B: the edited copy is the athanor's, and a
     # new athanor's fill copies B.
