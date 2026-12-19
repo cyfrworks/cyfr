@@ -1041,8 +1041,17 @@ defmodule PrismWeb.VaultLive do
   # One too long to show whole where it is confirmed names the detail that
   # makes it so. A refusal that names none, or one the form does not ask, is
   # the form's own.
-  defp field_of(%Prima.Refusal{reason: {:too_long, part}}, form) when is_binary(part),
-    do: Map.get(form_fields(form), "destination." <> part)
+  defp field_of(%Prima.Refusal{reason: {:too_long, part}}, form) when is_binary(part) do
+    argument =
+      case part do
+        "provider" -> "provider_hint"
+        "scopes" -> "oauth_scopes"
+        "renewed_at" -> "oauth_endpoints.token_url"
+        part -> "destination." <> part
+      end
+
+    Map.get(form_fields(form), argument)
+  end
 
   defp field_of(reason, form) do
     words = error_message(reason)

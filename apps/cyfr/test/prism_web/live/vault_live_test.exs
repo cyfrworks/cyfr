@@ -1907,6 +1907,51 @@ defmodule PrismWeb.VaultLiveTest do
       refute has_element?(view, "#vault-oauth [data-refusal]", "endpoints_required")
       refute has_element?(view, "#flash-error")
 
+      # More scopes than a confirmation shows whole: said under Scopes, and
+      # nothing is asked. Fewer are asked on a card that says, with Details
+      # closed, who the account is with and where its tokens go.
+      :ok = Sanctum.TestContext.put_provider_credentials(ctx, "acme", "cid", "csec")
+
+      ask = fn scopes ->
+        view
+        |> form("form[phx-submit=authorize_new]", %{
+          "name" => "Acme",
+          "provider" => "acme",
+          "scopes" => Enum.join(scopes, "\n"),
+          "destination_hosts" => "api.acme.example",
+          "authorize_url" => "https://acme.example/authorize",
+          "token_url" => "https://tokens.acme.example/token"
+        })
+        |> render_submit()
+      end
+
+      ask.(for n <- 1..65, do: "scope.#{n}")
+      assert [long] = texts(view, "#vault-oauth-scopes-refusal")
+      assert long =~ "too long to show in full" and long =~ "“Scopes”"
+      assert open_asks(ctx) == []
+
+      ask.(["read", "write"])
+      assert [%{ref: ref, operation: "vault.authorize"}] = open_asks(ctx)
+      waiting_card(view, ref)
+      open = "[data-test=confirmation-facts]"
+
+      assert Enum.take(texts(view, open <> " dt"), -5) == [
+               "Provider",
+               "May be sent to",
+               "Its refresh token is sent to",
+               "Scopes",
+               "Reagents may read it"
+             ]
+
+      assert texts(view, open <> " dd bdi.block") ==
+               ["acme", "api.acme.example", "https://tokens.acme.example/token"] ++
+                 ["read", "write", "no"]
+
+      {:ok, _ended} =
+        Sanctum.Gate.call_external("confirmation", ctx, %{"action" => "cancel", "ref" => ref})
+
+      render(view)
+
       view
       |> form("form[phx-submit=authorize_new]", %{
         "name" => "My Google",

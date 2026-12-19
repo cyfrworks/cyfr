@@ -3478,15 +3478,17 @@ defmodule PrismWeb.SystemLayer do
 
   # A credential's binding is read before it is confirmed too, never under
   # Details: where its material may be sent, what it is stored as and
-  # whether reagents may read it (`Sanctum.Vault.create_details/3`), and
+  # whether reagents may read it (`Sanctum.Vault.create_details/3`), an
+  # account's provider (`Sanctum.Vault.OAuth.account_details/3`), and
   # for a change of destination each part with what it was
   # (`Sanctum.Vault.rebind_details/2`). The names are the vault's own, so
   # only its operations open them: a program's hosts and a file offer's
   # paths stay where their cards put them.
-  @binding_details Enum.flat_map(
-                     ~w(hosts scheme port methods paths field_names disclosed),
-                     &[&1, &1 <> "_before"]
-                   )
+  @binding_details ~w(provider renewed_at scopes) ++
+                     Enum.flat_map(
+                       ~w(hosts scheme port methods paths field_names disclosed),
+                       &[&1, &1 <> "_before"]
+                     )
 
   # A frame's request: CYFR's preview of the call that runs, every value
   # it binds open, the values its operation's owner bound first

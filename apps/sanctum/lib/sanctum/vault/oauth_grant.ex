@@ -161,18 +161,33 @@ defmodule Sanctum.Vault.OAuthGrant do
   @narrow "It holds what this credential allows today. First narrow it to less, which needs no " <>
             "confirmation, then connect it again."
 
-  # The entry by name, where its token may be sent and whether a reagent
-  # may read it, as a new credential's confirmation shows them: a new
-  # entry's as the request names them, a stored one's as it stands.
+  # The scopes a re-authorization asks again when it names none are the
+  # stored entry's, which only a new grant changes.
+  @fewer "It asks for every scope this credential holds. Connect the account as a new credential " <>
+           "that asks for fewer, then delete this one."
+
+  # The entry by name, its provider and scopes, where its token may be sent
+  # and whether a reagent may read it, as a new credential's confirmation
+  # shows them: a new entry's as the request names them, a stored one's as
+  # it stands.
   defp change(params, target) do
+    account = VaultOAuth.account_details(target.provider, target.endpoints, target.scopes)
+    binding = Sanctum.Vault.create_details(target.destination, %{}, not target.attach_only)
+
     %{
       operation: "vault.authorize",
       arguments: params,
       resource: target.name,
-      details: Sanctum.Vault.create_details(target.destination, %{}, not target.attach_only),
-      stored:
-        if(target.kind == :existing, do: %{"hosts" => @narrow, "paths" => @narrow}, else: %{})
+      details: Map.merge(account, binding),
+      stored: stored(params, target)
     }
+  end
+
+  defp stored(_params, %{kind: :new}), do: %{}
+
+  defp stored(params, %{kind: :existing}) do
+    binding = %{"hosts" => @narrow, "paths" => @narrow}
+    if Map.get(params, :scopes), do: binding, else: Map.put(binding, "scopes", @fewer)
   end
 
   @doc """

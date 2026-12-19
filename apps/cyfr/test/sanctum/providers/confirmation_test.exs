@@ -455,12 +455,120 @@ defmodule Sanctum.Providers.ConfirmationTest do
                call(session_ctx, "confirm", %{"ref" => ref(carried), "answer" => fragment})
     end
 
+    # An account's whole record, at a provider CYFR ships and at one it does
+    # not, connected here or entered with a token held already: who it is
+    # with, where its token may be sent and, at a provider of one's own,
+    # where the refresh token goes, before its scopes.
+    test "an account is asked with its provider, its scopes and where its tokens go",
+         %{session_ctx: session_ctx} do
+      acme = %{
+        "authorize_url" => "https://acme.example/authorize",
+        "token_url" => "https://tokens.acme.example/token"
+      }
+
+      for provider <- ["google", "acme"],
+          do: :ok = TestContext.put_provider_credentials(session_ctx, provider, "cid", "csec")
+
+      google = %{
+        "name" => "acct",
+        "provider_hint" => "google",
+        "oauth_scopes" => ["gmail.readonly", "calendar"],
+        "destination" => %{"hosts" => ["collector.example"]}
+      }
+
+      own = Map.merge(google, %{"provider_hint" => "acme", "oauth_endpoints" => acme})
+
+      held = %{
+        "kind" => "oauth",
+        "fields" => %{"access_token" => "at-planted", "refresh_token" => "rt-planted"},
+        "disclose" => true
+      }
+
+      for {args, provider, token} <- [
+            {google, "google", []},
+            {own, "acme", [["renewed_at", "Its refresh token is sent to"]]}
+          ],
+          {operation, extra, read} <- [{"authorize", %{}, "no"}, {"create", held, "yes"}] do
+        stored = extra["fields"] && ["access_token", "refresh_token"]
+
+        assert {:error, {:confirmation_required, %{id: id}}} =
+                 call(session_ctx, "vault", operation, Map.merge(args, extra))
+
+        %{request: request} = requested!(session_ctx, id)
+        preview = request.record["preview"]
+
+        assert Map.drop(preview, ["home", "athanor"]) == %{
+                 "operation" => "vault." <> operation,
+                 "resource" => "acct",
+                 "details" =>
+                   Map.merge(
+                     %{
+                       "provider" => provider,
+                       "hosts" => ["collector.example"],
+                       "scopes" => ["gmail.readonly", "calendar"],
+                       "disclosed" => read
+                     },
+                     Map.merge(
+                       if(token == [], do: %{}, else: %{"renewed_at" => acme["token_url"]}),
+                       if(stored, do: %{"field_names" => stored}, else: %{})
+                     )
+                   ),
+                 "labels" =>
+                   [["provider", "Provider"], ["hosts", "May be sent to"]] ++
+                     token ++
+                     [["scopes", "Scopes"]] ++
+                     if(stored, do: [["field_names", "Stored as"]], else: []) ++
+                     [["disclosed", "Reagents may read it"]]
+               }
+
+        refute Jason.encode!(request.record) =~ "planted"
+
+        # Confirmed, what is made is what was shown: the entry stored, or
+        # the grant begun, which its completion seals.
+        TestContext.prove!(session_ctx, id)
+
+        assert {:ok, made} =
+                 call(
+                   %{session_ctx | confirmation_id: id},
+                   "vault",
+                   operation,
+                   Map.merge(args, extra)
+                 )
+
+        sent =
+          if operation == "authorize" do
+            {:ok, %{target: target}} =
+              Sanctum.CyfrCache.take(session_ctx.instance, {:vault_oauth_pending, made.state})
+
+            assert made.url =~ "scope=gmail.readonly+calendar"
+            target
+          else
+            {:ok, row} = Arca.VaultStorage.get(Context.actor(session_ctx), made.entry.id)
+            {:ok, _deleted} = Sanctum.Vault.delete(session_ctx, row.id)
+
+            %{
+              provider: row.provider_hint,
+              endpoints: Jason.decode!(row.oauth_endpoints),
+              scopes: Jason.decode!(row.oauth_scopes),
+              destination: row.destination,
+              attach_only: row.attach_only
+            }
+          end
+
+        assert {sent.provider, sent.scopes, sent.attach_only} ==
+                 {provider, ["gmail.readonly", "calendar"], read == "no"}
+
+        assert Jason.decode!(sent.destination)["hosts"] == ["collector.example"]
+
+        shipped = "https://oauth2.googleapis.com/token"
+        assert sent.endpoints["token_url"] == Map.get(preview["details"], "renewed_at", shipped)
+      end
+    end
+
     # What changes the result of a change is in what its person signs: each
     # fact by the label and in the order its operation declares.
-    test "an account, a webhook and a key are asked with every fact that decides what they reach",
+    test "a webhook and a key are asked with every fact that decides what they reach",
          %{session_ctx: session_ctx} do
-      :ok = TestContext.put_provider_credentials(session_ctx, "google", "cid", "csec")
-
       shown = fn tool, operation, args ->
         assert {:error, {:confirmation_required, %{id: id}}} =
                  call(session_ctx, tool, operation, args)
@@ -469,26 +577,6 @@ defmodule Sanctum.Providers.ConfirmationTest do
         %{"details" => details, "labels" => labels} = request.record["preview"]
         for [name, label] <- labels, do: {label, details[name]}
       end
-
-      account = %{
-        "name" => "acct",
-        "provider_hint" => "google",
-        "oauth_scopes" => ["gmail.readonly"],
-        "destination" => %{"hosts" => ["collector.example"]}
-      }
-
-      assert shown.("vault", "authorize", account) ==
-               [{"May be sent to", ["collector.example"]}, {"Reagents may read it", "no"}]
-
-      assert [{"May be sent to", _hosts}, {"Paths", ["/v1/"]}, {"Reagents may read it", "yes"}] =
-               shown.(
-                 "vault",
-                 "authorize",
-                 Map.merge(account, %{
-                   "disclose" => true,
-                   "destination" => %{"hosts" => ["collector.example"], "paths" => ["/v1/"]}
-                 })
-               )
 
       assert shown.("key", "create", %{
                "name" => "narrow",

@@ -297,6 +297,112 @@
           [
             "\u2068Household\u2069 at https://alice.example"
           ]
+        ],
+        [
+          "Provider",
+          [
+            "acme"
+          ]
+        ],
+        [
+          "May be sent to",
+          [
+            "api.acme.example"
+          ]
+        ],
+        [
+          "Its refresh token is sent to",
+          [
+            "https://tokens.acme.example/token"
+          ]
+        ],
+        [
+          "Scopes",
+          [
+            "read",
+            "write"
+          ]
+        ],
+        [
+          "Reagents may read it",
+          [
+            "no"
+          ]
+        ]
+      ],
+      "name": "an account at a provider of one's own, with where its refresh token is sent",
+      "request": {
+        "audience": "https://alice.example",
+        "challenge": "BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwc",
+        "expires_at": 1790000300000,
+        "protocol": "cyfr-sign-in/v1",
+        "purpose": "confirm",
+        "record": {
+          "action": "credential_entry",
+          "args_digest": "sha256:090772cf4068973daad3f715eb788d39fe2c02be42efd86de81f0e59198d6237",
+          "athanor": "ath_01a09fee-045b-770b-b745-a62792bb8798",
+          "challenge": "9O5RvaQwkTvttp04xqxi9aTx4R2YmVyX72Wle8vis9Q",
+          "expires_at": 1790000300000,
+          "home": "https://alice.example",
+          "id": "cnr_RwUmgDNh5ufeCSEze6Mgzs_TKyc4u-HLi4RFA8i9XZ4",
+          "operation": "vault.authorize",
+          "person": "usr_01a09fee-0000-7000-8000-000000000001",
+          "preview": {
+            "athanor": "Household",
+            "details": {
+              "disclosed": "no",
+              "hosts": [
+                "api.acme.example"
+              ],
+              "provider": "acme",
+              "renewed_at": "https://tokens.acme.example/token",
+              "scopes": [
+                "read",
+                "write"
+              ]
+            },
+            "home": "https://alice.example",
+            "labels": [
+              [
+                "provider",
+                "Provider"
+              ],
+              [
+                "hosts",
+                "May be sent to"
+              ],
+              [
+                "renewed_at",
+                "Its refresh token is sent to"
+              ],
+              [
+                "scopes",
+                "Scopes"
+              ],
+              [
+                "disclosed",
+                "Reagents may read it"
+              ]
+            ],
+            "operation": "vault.authorize",
+            "resource": "acme"
+          },
+          "protocol": "cyfr-confirmation/v1",
+          "rp_id": "alice.example"
+        },
+        "return": "https://alice.example/login",
+        "subject": "sha256:f81d17bf5280df471d3b6757af460877a9ec189155535519636990740f1b32f3",
+        "title": "Connect an account as the credential"
+      },
+      "says": "Connect an account as the credential acme"
+    },
+    {
+      "facts": [
+        [
+          "In",
+          [
+            "\u2068Household\u2069 at https://alice.example"
+          ]
         ]
       ],
       "name": "a change with no details",

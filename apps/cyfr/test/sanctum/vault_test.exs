@@ -1624,6 +1624,51 @@ defmodule Sanctum.VaultTest do
       assert {details["hosts"], details["disclosed"]} == {["gmail.googleapis.com"], "yes"}
     end
 
+    test "for the scopes it holds is asked of a new credential that asks for fewer",
+         %{person: person} do
+      :ok = Sanctum.TestContext.put_provider_credentials(person, "google", "cid", "csec")
+      entry = create!(person, oauth_params(%{oauth: %{"access_token" => "tok-live"}}))
+      many = for n <- 10..74, do: "scope.#{n}"
+      scopes = Jason.encode!(many)
+      {:ok, digest} = VaultReader.binding_digest(%{row!(person, entry.id) | oauth_scopes: scopes})
+
+      {1, _} =
+        Arca.Repo.update_all(
+          Ecto.Query.from(e in Arca.Schemas.VaultEntry, where: e.id == ^entry.id),
+          set: [oauth_scopes: scopes, binding_digest: digest]
+        )
+
+      ask = &Sanctum.Vault.OAuthGrant.authorize_url(person, &1)
+
+      assert {:error, %Prima.Refusal{reason: {:too_long, "scopes"}, message: sentence}} =
+               ask.(%{entry_id: entry.id})
+
+      assert sentence =~
+               "Connect the account as a new credential that asks for fewer, then delete this one."
+
+      anew = %{
+        name: "fewer",
+        provider: "google",
+        destination: %{"hosts" => ["gmail.googleapis.com"]}
+      }
+
+      assert {:error, {:confirmation_required, _asked}} =
+               ask.(Map.put(anew, :scopes, Enum.take(many, 64)))
+
+      # Scopes the request names are the person's to shorten.
+      for asked <- [Map.put(anew, :scopes, many), %{entry_id: entry.id, scopes: many}] do
+        assert {:error, %Prima.Refusal{reason: {:too_long, "scopes"}, message: sentence}} =
+                 ask.(asked)
+
+        assert sentence =~ "Name fewer or shorter items under “Scopes”."
+      end
+
+      assert {:error, {:confirmation_required, _asked}} =
+               ask.(%{entry_id: entry.id, scopes: Enum.take(many, 2)})
+
+      assert {:ok, _deleted} = Vault.delete(person, entry.id)
+    end
+
     test "for the names of its fields is asked of two credentials in its place",
          %{person: person} do
       fields = fn numbers ->

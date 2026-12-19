@@ -340,7 +340,7 @@ defmodule Sanctum.Vault do
            Authz.confirm(
              ctx,
              :credential_entry,
-             creation(params, name, destination, fields, disclose)
+             creation(params, name, destination, fields, disclose, endpoints)
            ),
          :ok <- check_name_free(ctx, name),
          {:ok, json} <- Payload.encode_material(fields, Map.get(params, :oauth)),
@@ -663,25 +663,37 @@ defmodule Sanctum.Vault do
   @doc """
   The change a create of `params` confirms (`Sanctum.Consent.Authz`'s
   `credential_entry`): the arguments its proof binds, the entry's name, and
-  what its preview shows of the binding (`create_details/3`). Refused as
-  `create/2` refuses a name, a destination or a disclosure it cannot hold.
+  what its preview shows of the binding (`create_details/3`) and, for an
+  account, of its provider (`Sanctum.Vault.OAuth.account_details/3`).
+  Refused as `create/2` refuses a name, endpoints, a destination or a
+  disclosure it cannot hold.
   """
   @spec create_change(map()) :: {:ok, map()} | {:error, term()}
   def create_change(params) when is_map(params) do
     with {:ok, name} <- required_name(params),
+         {:ok, endpoints} <- create_endpoints(Map.get(params, :kind), params),
          {:ok, destination} <- required_destination(params),
          {:ok, disclose} <- disclose_param(params) do
-      {:ok, creation(params, name, destination, Map.get(params, :fields, %{}), disclose)}
+      fields = Map.get(params, :fields, %{})
+      {:ok, creation(params, name, destination, fields, disclose, endpoints)}
     end
   end
 
-  defp creation(params, name, destination, fields, disclose) do
+  defp creation(params, name, destination, fields, disclose, endpoints) do
+    binding = create_details(destination, fields, disclose)
+
     %{
       operation: "vault.create",
       arguments: params,
       resource: name,
-      details: create_details(destination, fields, disclose)
+      details: if(endpoints, do: Map.merge(account(params, endpoints), binding), else: binding)
     }
+  end
+
+  # Only an account has endpoints (`create_endpoints/2`).
+  defp account(params, endpoints) do
+    scopes = Map.get(params, :oauth_scopes) || []
+    Sanctum.Vault.OAuth.account_details(params.provider_hint, endpoints, scopes)
   end
 
   @doc false

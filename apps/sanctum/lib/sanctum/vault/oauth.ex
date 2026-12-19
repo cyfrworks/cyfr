@@ -112,6 +112,25 @@ defmodule Sanctum.Vault.OAuth do
   def preset_providers, do: @presets |> Map.keys() |> Enum.sort()
 
   @doc """
+  What a confirmation shows of an account beside where its token may be
+  sent (`Prima.Confirmation.Preview`'s details): its provider, the scopes
+  it is asked for and, unless it is the one CYFR ships for that provider,
+  the token address `endpoints` names, which is sent the refresh token
+  and the sign-in app's secret (`renewed_at`, since a preview takes no
+  detail named for a token).
+  """
+  @spec account_details(String.t(), map(), [String.t()]) ::
+          %{String.t() => String.t() | [String.t()]}
+  def account_details(provider, endpoints, scopes) do
+    details = %{"provider" => provider, "scopes" => if(scopes == [], do: "none", else: scopes)}
+
+    case {endpoints["token_url"], preset(provider)} do
+      {shipped, %{endpoints: %{"token_url" => shipped}}} -> details
+      {token_url, _not_shipped} -> Map.put(details, "renewed_at", token_url)
+    end
+  end
+
+  @doc """
   Hold explicit endpoints to the endpoint rule: an `authorize_url` and a
   `token_url`, both https, and no `extra_params` naming a parameter this
   server owns. Answers the endpoints as an entry stores them, its endpoint

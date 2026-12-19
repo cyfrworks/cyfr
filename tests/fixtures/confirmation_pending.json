@@ -144,6 +144,108 @@
     },
     {
       "entry": {
+        "ref": "cnr_vector_account",
+        "operation": "vault.authorize",
+        "action": "credential_entry",
+        "preview": {
+          "home": "https://cyfr.example",
+          "athanor": "Household",
+          "operation": "vault.authorize",
+          "resource": "acme",
+          "details": {
+            "provider": "acme",
+            "hosts": [
+              "api.acme.example"
+            ],
+            "renewed_at": "https://tokens.acme.example/token",
+            "scopes": [
+              "read",
+              "write"
+            ],
+            "disclosed": "no"
+          },
+          "labels": [
+            [
+              "provider",
+              "Provider"
+            ],
+            [
+              "hosts",
+              "May be sent to"
+            ],
+            [
+              "renewed_at",
+              "Its refresh token is sent to"
+            ],
+            [
+              "scopes",
+              "Scopes"
+            ],
+            [
+              "disclosed",
+              "Reagents may read it"
+            ]
+          ]
+        },
+        "asker": {
+          "kind": "session",
+          "name": "passkey",
+          "since": "2026-12-09T10:00:00Z"
+        },
+        "state": "pending",
+        "expires_at": "2026-12-09T10:05:00Z",
+        "methods": [
+          "device"
+        ],
+        "words": {
+          "title": "Connect an account as the credential",
+          "sentence": "The account's tokens are sealed in your vault, and only what you allow when you are asked may use them."
+        },
+        "one_step": false
+      },
+      "question": "Connect an account as the credential acme?",
+      "rows": [
+        {
+          "label": "In",
+          "lines": [
+            "Household at https://cyfr.example"
+          ]
+        },
+        {
+          "label": "Provider",
+          "lines": [
+            "acme"
+          ]
+        },
+        {
+          "label": "May be sent to",
+          "lines": [
+            "api.acme.example"
+          ]
+        },
+        {
+          "label": "Its refresh token is sent to",
+          "lines": [
+            "https://tokens.acme.example/token"
+          ]
+        },
+        {
+          "label": "Scopes",
+          "lines": [
+            "read",
+            "write"
+          ]
+        },
+        {
+          "label": "Reagents may read it",
+          "lines": [
+            "no"
+          ]
+        }
+      ]
+    },
+    {
+      "entry": {
         "ref": "cnr_vector_key",
         "operation": "key.create",
         "action": "credential_issuance",

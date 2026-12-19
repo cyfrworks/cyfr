@@ -36,15 +36,19 @@ defmodule Sanctum.Providers.Vault do
   # answers cannot be read.
   @unread "could not be read"
 
-  # Where a credential may be sent, as its confirmation says it; a stored
+  # Where a credential may be sent, as its confirmation says it, an
+  # account's provider before it and its scopes after it; a stored
   # destination that does not read admits nothing.
   @sent [
+    {"provider", "Provider"},
     {"destination", "May be sent to"},
     {"hosts", "May be sent to"},
     {"scheme", "Scheme"},
     {"port", "Port"},
     {"methods", "Methods"},
-    {"paths", "Paths"}
+    {"paths", "Paths"},
+    {"renewed_at", "Its refresh token is sent to"},
+    {"scopes", "Scopes"}
   ]
 
   @doc false
