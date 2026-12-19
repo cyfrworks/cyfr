@@ -67,9 +67,6 @@ defmodule Aqua.Intents do
 
   def validate(%{"kind" => "ui.overlay.close"} = _obj), do: {:ok, %{kind: "overlay_close"}}
 
-  def validate(%{"kind" => "ui.overlay.focus_input"} = _obj),
-    do: {:ok, %{kind: "overlay_focus_input"}}
-
   def validate(%{"kind" => "ui.copy_clipboard"} = obj) do
     case Map.get(obj, "text") do
       text when is_binary(text) ->

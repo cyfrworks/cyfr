@@ -86,7 +86,6 @@ const Thread = {
   _dispatchIntent(intent) {
     if (!intent || typeof intent.kind !== "string") return
     switch (intent.kind) {
-      case "overlay_focus_input":
       case "overlay_open": {
         const ta = this.el.querySelector("textarea[name='message']")
         if (ta) ta.focus()

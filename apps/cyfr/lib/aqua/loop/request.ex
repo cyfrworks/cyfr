@@ -134,7 +134,6 @@ defmodule Aqua.Loop.Request do
             "ui.thread.show",
             "ui.overlay.open",
             "ui.overlay.close",
-            "ui.overlay.focus_input",
             "ui.copy_clipboard",
             "ui.activity.focus",
             "ui.execution.focus",

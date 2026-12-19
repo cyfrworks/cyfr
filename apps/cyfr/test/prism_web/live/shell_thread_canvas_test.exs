@@ -1552,7 +1552,6 @@ defmodule PrismWeb.ShellThreadCanvasTest do
         %{"kind" => "ui.navigate", "path" => "/schedules?new=&name=supplier-check"},
         %{"kind" => "ui.overlay.open"},
         %{"kind" => "ui.overlay.close"},
-        %{"kind" => "ui.overlay.focus_input"},
         %{"kind" => "ui.copy_clipboard", "text" => "friday"},
         %{"kind" => "ui.activity.focus", "id" => "req_a"},
         %{"kind" => "ui.execution.focus", "id" => "exec_a"},

@@ -37,7 +37,6 @@ defmodule Aqua.Prelude do
   - `ui.thread.show` `{"thread": "thread_..."}`
   - `ui.overlay.open` `{"state"?: "half" | "full"}`
   - `ui.overlay.close`
-  - `ui.overlay.focus_input`
   - `ui.copy_clipboard` `{"text": "..."}`
   - `ui.activity.focus` `{"id": "req_..."}`
   - `ui.execution.focus` `{"id": "exec_..."}`
