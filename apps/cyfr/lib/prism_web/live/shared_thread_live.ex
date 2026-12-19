@@ -806,7 +806,7 @@ defmodule PrismWeb.SharedThreadLive do
   def line(assigns) do
     ~H"""
     <p class="flex items-center gap-2 text-note font-semibold text-text-primary">
-      <span>{People.credit(@name, @msg.shared_agent)}</span>
+      <span data-test="line-author">{People.credit(@name, @msg.shared_agent)}</span>
       <span class="text-label font-normal text-text-muted">
         <.local_time at={DateTime.to_iso8601(@msg.inserted_at)} clock />
       </span>

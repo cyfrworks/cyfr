@@ -152,6 +152,10 @@
   @media (hover: hover) { .aqua-strip-row:hover > .aqua-strip-tip { display: flex; } }
 }
 
+/* Neither gives way to the threads: the room the hook measures is what
+ * they leave. */
+.aqua-strip-start,
+.aqua-strip-foot { flex: none; }
 .aqua-strip-foot { margin-top: auto; padding-top: 8px; border-top: 1px solid var(--strip-line); display: flex; flex-direction: column; }
 
 /* New work or a new chat, beside +. */

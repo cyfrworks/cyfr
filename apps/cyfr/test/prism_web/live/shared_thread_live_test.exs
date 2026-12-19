@@ -115,7 +115,7 @@ defmodule PrismWeb.SharedThreadLiveTest do
     alice_pane = open!(conn, alice, thread.id)
 
     writer = fn pane, msg ->
-      pane |> element("#shared-m-#{msg.id} span.font-medium") |> render()
+      pane |> element(~s(#shared-m-#{msg.id} [data-test="line-author"])) |> render()
     end
 
     assert writer.(bob_pane, copy) =~ "shared from Aqua by #{alice_name}"

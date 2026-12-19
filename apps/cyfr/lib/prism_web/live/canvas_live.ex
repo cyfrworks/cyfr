@@ -653,7 +653,7 @@ defmodule PrismWeb.CanvasLive do
               title={app.title}
               class="canvas-dock-app"
             >
-              <.app_icon icon={app.icon} />
+              <span class="canvas-app-icon" aria-hidden="true"><.app_icon icon={app.icon} /></span>
               <span class="canvas-dock-app-name truncate">{app.name}</span>
             </button>
             <button
@@ -776,7 +776,11 @@ defmodule PrismWeb.CanvasLive do
 
     ~H"""
     <div class="canvas-titlebar" data-canvas-grip={@frame.id}>
-      <.app_icon icon={@icon} />
+      <%!-- The icon's span is the bar's own, not the component's: a frame
+            drawn again gives a component's root a new key, and a first
+            child that matches nothing has all after it drawn anew, the
+            Close a person is pressing among it. --%>
+      <span class="canvas-app-icon" aria-hidden="true"><.app_icon icon={@icon} /></span>
       <span class="canvas-app-name">{@name}</span>
       <span :if={@subtitle} class="canvas-app-title" title={@subtitle}>{@subtitle}</span>
       <div class="canvas-controls" role="toolbar" aria-label={"#{@name} controls"}>
@@ -988,7 +992,7 @@ defmodule PrismWeb.CanvasLive do
           aria-label={other.title}
           title={other.title}
         >
-          <.app_icon icon={other.icon} />
+          <span class="canvas-app-icon" aria-hidden="true"><.app_icon icon={other.icon} /></span>
           <span class="min-w-0 truncate">{other.name}</span>
         </button>
       </div>
@@ -1226,16 +1230,14 @@ defmodule PrismWeb.CanvasLive do
 
   defp app_icon(assigns) do
     ~H"""
-    <span class="canvas-app-icon" aria-hidden="true">
-      <%= case @icon do %>
-        <% {:picture, url} -> %>
-          <img src={url} alt="" />
-        <% {:emoji, emoji} -> %>
-          {emoji}
-        <% {:flask, name} -> %>
-          <.flask name={name} />
-      <% end %>
-    </span>
+    <%= case @icon do %>
+      <% {:picture, url} -> %>
+        <img src={url} alt="" />
+      <% {:emoji, emoji} -> %>
+        {emoji}
+      <% {:flask, name} -> %>
+        <.flask name={name} />
+    <% end %>
     """
   end
 
