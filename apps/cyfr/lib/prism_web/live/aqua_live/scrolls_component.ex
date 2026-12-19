@@ -638,31 +638,31 @@ defmodule PrismWeb.AquaLive.ScrollsComponent do
   defp actions(assigns) do
     ~H"""
     <details class="relative" id={"aqua-pack-menu-" <> @pack.name}>
-      <summary class="cursor-pointer list-none rounded px-2 py-1 text-[11px] text-gray-400 hover:bg-gray-800 hover:text-gray-200">
+      <summary class="cursor-pointer list-none rounded-md px-2 py-1 text-label text-text-secondary hover:bg-surface-overlay hover:text-text-primary">
         Actions ▾
       </summary>
-      <div class="absolute right-0 z-10 mt-1 w-44 rounded border border-gray-800 bg-gray-950 p-1 shadow-lg">
+      <div class="absolute right-0 z-10 mt-1 w-44 rounded-md border border-border-default bg-surface-base p-1 shadow-lg">
         <button
           :if={@pack.origin == "own"}
           type="button"
           phx-click="scroll_new"
           phx-target={@myself}
           phx-value-pack={@pack.name}
-          class="block w-full rounded px-2 py-1 text-left text-[11px] text-blue-400 hover:bg-gray-800"
+          class="block w-full rounded-full px-2 py-1 text-left text-label text-text-primary underline hover:bg-surface-overlay"
         >
           New scroll
         </button>
         <label
           :if={@pack.origin == "brought"}
           for={@upload}
-          class="block w-full cursor-pointer rounded px-2 py-1 text-left text-[11px] text-blue-400 hover:bg-gray-800"
+          class="block w-full cursor-pointer rounded-md px-2 py-1 text-left text-label text-text-primary underline hover:bg-surface-overlay"
         >
           Add a newer file
         </label>
         <a
           href={download_href(@athanor, @pack.name)}
           download
-          class="block w-full rounded px-2 py-1 text-left text-[11px] text-blue-400 hover:bg-gray-800"
+          class="block w-full rounded-md px-2 py-1 text-left text-label text-text-primary underline hover:bg-surface-overlay"
         >
           Download
         </a>
@@ -672,7 +672,7 @@ defmodule PrismWeb.AquaLive.ScrollsComponent do
           phx-click="ask_pack_remove"
           phx-target={@myself}
           phx-value-pack={@pack.name}
-          class="block w-full rounded px-2 py-1 text-left text-[11px] text-gray-400 hover:bg-red-900/40 hover:text-red-300"
+          class="block w-full rounded-full px-2 py-1 text-left text-label text-text-secondary hover:bg-error-surface hover:text-status-error"
         >
           Remove
         </button>
@@ -699,7 +699,7 @@ defmodule PrismWeb.AquaLive.ScrollsComponent do
       >
         <div class="space-y-2 px-3">
           <div class="flex flex-wrap items-center justify-between gap-2">
-            <p class="text-[11px] text-gray-500">
+            <p class="text-label text-text-muted">
               {count(length(@packs), "pack", "packs")} of scrolls: each scroll is a way of working Aqua and your programs read when the task calls for it.
             </p>
             <div class="flex flex-wrap items-center gap-1">
@@ -712,7 +712,7 @@ defmodule PrismWeb.AquaLive.ScrollsComponent do
               >
                 <label
                   for={@uploads.pack.ref}
-                  class="cursor-pointer rounded px-2 py-1 text-[11px] text-blue-400 hover:bg-gray-800 hover:text-blue-300"
+                  class="cursor-pointer rounded-md px-2 py-1 text-label text-text-primary underline hover:bg-surface-overlay hover:text-text-secondary"
                 >
                   Bring in a pack
                 </label>
@@ -720,7 +720,7 @@ defmodule PrismWeb.AquaLive.ScrollsComponent do
                 <button
                   :if={@uploads.pack.entries != []}
                   type="submit"
-                  class="rounded bg-gray-800 px-2 py-1 text-[11px] text-gray-200 hover:bg-gray-700"
+                  class="rounded-full bg-surface-overlay px-2 py-1 text-label text-text-primary hover:bg-surface-overlay"
                 >
                   Read {hd(@uploads.pack.entries).client_name}
                 </button>
@@ -730,14 +730,14 @@ defmodule PrismWeb.AquaLive.ScrollsComponent do
                 type="button"
                 phx-click="pack_new"
                 phx-target={@myself}
-                class="rounded px-2 py-1 text-[11px] text-blue-400 hover:bg-gray-800 hover:text-blue-300"
+                class="rounded-full px-2 py-1 text-label text-text-primary underline hover:bg-surface-overlay hover:text-text-secondary"
               >
                 + New pack
               </button>
             </div>
           </div>
 
-          <p :if={@offer_waiting} id="aqua-offer-waiting" class="text-[11px] text-gray-400">
+          <p :if={@offer_waiting} id="aqua-offer-waiting" class="text-label text-text-secondary">
             Fetching the offered pack from GitHub…
           </p>
 
@@ -753,7 +753,7 @@ defmodule PrismWeb.AquaLive.ScrollsComponent do
               Phoenix.LiveView.JS.set_attribute({"open", "true"}, to: "#aqua-scrolls")
               |> Phoenix.LiveView.JS.focus()
             }
-            class="space-y-2 rounded border border-amber-800/60 bg-gray-950 p-3 focus:outline-none"
+            class="space-y-2 rounded-md border border-status-warning bg-surface-base p-3"
           >
             <% sheet = @bring.sheet %>
             <form
@@ -763,10 +763,10 @@ defmodule PrismWeb.AquaLive.ScrollsComponent do
               class="space-y-2"
             >
               <div :if={length(sheet.candidates) > 1}>
-                <label class="block text-[11px] text-gray-400">This archive holds more than one pack. Which one?</label>
+                <label class="block text-label text-text-secondary">This archive holds more than one pack. Which one?</label>
                 <select
                   name="folder"
-                  class="w-full rounded border border-gray-700 bg-gray-900 px-2 py-1 text-xs text-gray-200"
+                  class="w-full rounded-md border border-border-control bg-surface-raised px-2 py-1 text-label text-text-primary"
                 >
                   <option
                     :for={c <- sheet.candidates}
@@ -778,24 +778,24 @@ defmodule PrismWeb.AquaLive.ScrollsComponent do
                 </select>
               </div>
               <div>
-                <label class="block text-[11px] text-gray-400">Its name on CYFR</label>
+                <label class="block text-label text-text-secondary">Its name on CYFR</label>
                 <input
                   type="text"
                   name="name"
                   value={sheet.name}
                   readonly={sheet.named_by_manifest}
-                  class="w-full rounded border border-gray-700 bg-gray-900 px-2 py-1 font-mono text-xs text-gray-200"
+                  class="w-full rounded-md border border-border-control bg-surface-raised px-2 py-1 font-mono text-label text-text-primary"
                 />
-                <p :if={sheet.named_by_manifest} class="text-[11px] text-gray-500">
+                <p :if={sheet.named_by_manifest} class="text-label text-text-muted">
                   Its manifest names it, as Claude Code lists it.
                 </p>
               </div>
             </form>
-            <p class="text-xs text-gray-300">
+            <p class="text-label text-text-secondary">
               <span class="font-mono">{sheet.name}</span>
               <span :if={sheet.version}> · version {sheet.version}</span> · from {sheet.filename}
             </p>
-            <ul class="space-y-0.5 text-[11px] text-gray-400">
+            <ul class="space-y-0.5 text-label text-text-secondary">
               <li>
                 {count(length(sheet.scrolls), "scroll", "scrolls")}: {Enum.map_join(
                   sheet.scrolls,
@@ -817,19 +817,19 @@ defmodule PrismWeb.AquaLive.ScrollsComponent do
               <li :if={sheet.parts.skills != []}>
                 Skills beside its scrolls: {Enum.join(sheet.parts.skills, ", ")}
               </li>
-              <li :for={key <- sheet.parts.unread} class="text-amber-300">
+              <li :for={key <- sheet.parts.unread} class="text-status-warning">
                 This pack declares {key} CYFR could not read.
               </li>
             </ul>
-            <div :if={sheet.update} id="aqua-sheet-update" class="text-[11px] text-gray-400">
-              <p class="text-gray-300">What this update changes, scripts and hooks first:</p>
+            <div :if={sheet.update} id="aqua-sheet-update" class="text-label text-text-secondary">
+              <p class="text-text-secondary">What this update changes, scripts and hooks first:</p>
               <p :if={sheet.update == []}>Nothing: the files are the ones you hold.</p>
               <ul>
                 <li :for={c <- sheet.update} class="font-mono">{change_words(c.change)} {c.path}</li>
               </ul>
             </div>
-            <p id="aqua-sheet-trust" class="text-xs text-amber-200">{@trust}</p>
-            <p :if={sheet.refusal} id="aqua-sheet-refusal" class="text-xs text-red-300">
+            <p id="aqua-sheet-trust" class="text-label text-status-warning">{@trust}</p>
+            <p :if={sheet.refusal} id="aqua-sheet-refusal" class="text-label text-status-error">
               {sheet.refusal}
             </p>
             <%!-- A press's refusal, said where the press was. --%>
@@ -837,7 +837,7 @@ defmodule PrismWeb.AquaLive.ScrollsComponent do
               :if={@bring[:said]}
               role="alert"
               data-test="bring-said"
-              class="text-xs text-red-300 wrap-anywhere"
+              class="text-label text-status-error wrap-anywhere"
             >
               {@bring.said}
             </p>
@@ -846,7 +846,7 @@ defmodule PrismWeb.AquaLive.ScrollsComponent do
                 type="button"
                 phx-click="bring_cancel"
                 phx-target={@myself}
-                class="rounded px-3 py-1 text-xs text-gray-300 hover:bg-gray-800"
+                class="rounded-full px-3 py-1 text-label text-text-secondary hover:bg-surface-overlay"
               >
                 Cancel
               </button>
@@ -856,7 +856,7 @@ defmodule PrismWeb.AquaLive.ScrollsComponent do
                 phx-click="bring_confirm"
                 phx-target={@myself}
                 disabled={sheet.refusal != nil}
-                class="rounded bg-blue-600 px-3 py-1 text-xs font-medium text-white hover:bg-blue-500 disabled:opacity-40"
+                class="rounded-full bg-accent-primary px-3 py-1 text-label font-medium text-on-accent hover:bg-accent-hover disabled:opacity-40"
               >
                 {if sheet.update, do: "Update", else: "Bring in"}
               </button>
@@ -868,7 +868,7 @@ defmodule PrismWeb.AquaLive.ScrollsComponent do
             id="aqua-scroll-editor"
             phx-submit="editor_save"
             phx-target={@myself}
-            class="w-full space-y-2 rounded border border-gray-800 bg-gray-950 p-3"
+            class="w-full space-y-2 rounded-md border border-border-default bg-surface-base p-3"
           >
             <input
               :if={@editor.pack == nil}
@@ -877,7 +877,7 @@ defmodule PrismWeb.AquaLive.ScrollsComponent do
               placeholder="pack-name"
               pattern="[A-Za-z0-9][A-Za-z0-9_-]*"
               required
-              class="w-full rounded border border-gray-700 bg-gray-900 px-2 py-1 font-mono text-xs text-text-primary placeholder-gray-600 focus:border-blue-500"
+              class="w-full rounded-md border border-border-control bg-surface-raised px-2 py-1 font-mono text-label text-text-primary placeholder-text-muted focus:border-border-focus"
             />
             <input
               :if={@editor.scroll == nil}
@@ -886,12 +886,12 @@ defmodule PrismWeb.AquaLive.ScrollsComponent do
               placeholder={if @editor.pack == nil, do: "its-first-scroll", else: "scroll-name"}
               pattern="[A-Za-z0-9][A-Za-z0-9_-]*"
               required
-              class="w-full rounded border border-gray-700 bg-gray-900 px-2 py-1 font-mono text-xs text-text-primary placeholder-gray-600 focus:border-blue-500"
+              class="w-full rounded-md border border-border-control bg-surface-raised px-2 py-1 font-mono text-label text-text-primary placeholder-text-muted focus:border-border-focus"
             />
-            <span :if={@editor.scroll} class="block font-mono text-xs text-gray-200">
+            <span :if={@editor.scroll} class="block font-mono text-label text-text-primary">
               {@editor.pack}:{@editor.scroll}
             </span>
-            <span :if={@editor.pack && @editor.scroll == nil} class="block text-[11px] text-gray-500">
+            <span :if={@editor.pack && @editor.scroll == nil} class="block text-label text-text-muted">
               A new scroll in {@editor.pack}
             </span>
             <%!-- What the person types is the fields' own: a patch of this
@@ -909,7 +909,7 @@ defmodule PrismWeb.AquaLive.ScrollsComponent do
               value={@editor.description}
               placeholder="One line: when Aqua should read this"
               required
-              class="w-full rounded border border-gray-700 bg-gray-900 px-2 py-1 text-xs text-gray-200 placeholder-gray-600 focus:border-blue-500"
+              class="w-full rounded-md border border-border-control bg-surface-raised px-2 py-1 text-label text-text-primary placeholder-text-muted focus:border-border-focus"
             />
             <textarea
               id={"aqua-scroll-editor-content-#{field_key(@editor)}"}
@@ -918,13 +918,13 @@ defmodule PrismWeb.AquaLive.ScrollsComponent do
               rows="10"
               required
               placeholder="The way of working, as instructions"
-              class="w-full rounded border border-gray-700 bg-gray-900 px-3 py-2 font-mono text-xs text-gray-200 placeholder-gray-600 focus:border-blue-500 focus:outline-none"
+              class="w-full rounded-md border border-border-control bg-surface-raised px-3 py-2 font-mono text-label text-text-primary placeholder-text-muted focus:border-border-focus"
             >{@editor.content}</textarea>
             <p
               :for={note <- List.wrap(edit_note(@editor, @edited))}
               id="aqua-scroll-editor-note"
               role="status"
-              class="text-[11px] text-amber-300"
+              class="text-label text-status-warning"
             >
               {note}
             </p>
@@ -933,13 +933,13 @@ defmodule PrismWeb.AquaLive.ScrollsComponent do
                 type="button"
                 phx-click="editor_cancel"
                 phx-target={@myself}
-                class="rounded px-3 py-1 text-xs text-gray-300 hover:bg-gray-800"
+                class="rounded-full px-3 py-1 text-label text-text-secondary hover:bg-surface-overlay"
               >
                 Cancel
               </button>
               <button
                 type="submit"
-                class="rounded bg-blue-600 px-3 py-1 text-xs font-medium text-white hover:bg-blue-500"
+                class="rounded-full bg-accent-primary px-3 py-1 text-label font-medium text-on-accent hover:bg-accent-hover"
               >
                 {cond do
                   @editor.pack == nil -> "Make the pack"
@@ -958,7 +958,7 @@ defmodule PrismWeb.AquaLive.ScrollsComponent do
             <div
               :for={pack <- @packs}
               id={"aqua-pack-" <> pack.name}
-              class="space-y-1 rounded border border-gray-800 bg-gray-950 p-2"
+              class="space-y-1 rounded-md border border-border-default bg-surface-base p-2"
             >
               <div class="flex items-start justify-between gap-2">
                 <button
@@ -968,10 +968,10 @@ defmodule PrismWeb.AquaLive.ScrollsComponent do
                   phx-value-pack={pack.name}
                   class="min-w-0 flex-1 text-left"
                 >
-                  <span data-test="pack-name" class="font-mono text-xs text-gray-200 wrap-anywhere">
+                  <span data-test="pack-name" class="font-mono text-label text-text-primary wrap-anywhere">
                     {pack.name}
                   </span>
-                  <span class="block text-[11px] text-gray-500">
+                  <span class="block text-label text-text-muted">
                     {origin_words(pack)}<span :if={pack.version}> · version {pack.version}</span>
                     · {count(length(pack.scrolls), "scroll", "scrolls")}
                   </span>
@@ -987,10 +987,10 @@ defmodule PrismWeb.AquaLive.ScrollsComponent do
                     phx-value-pack={pack.name}
                     phx-value-on={to_string(not pack.on)}
                     class={[
-                      "rounded px-2 py-0.5 text-[10px] font-medium",
+                      "rounded-md px-2 py-0.5 text-label font-medium",
                       if(pack.on,
-                        do: "bg-emerald-900/50 text-emerald-300",
-                        else: "bg-gray-800 text-gray-400"
+                        do: "bg-work-surface text-status-success",
+                        else: "bg-surface-overlay text-text-secondary"
                       )
                     ]}
                   >
@@ -1004,40 +1004,40 @@ defmodule PrismWeb.AquaLive.ScrollsComponent do
                   />
                 </div>
               </div>
-              <p :if={pack.past} class="text-[11px] text-amber-400">
+              <p :if={pack.past} class="text-label text-status-warning">
                 No program uses this pack: {pack.past}.
               </p>
               <dl
                 :if={@pack_open == pack.name}
-                class="grid grid-cols-1 gap-x-2 text-[11px] sm:grid-cols-[auto_1fr]"
+                class="grid grid-cols-1 gap-x-2 text-label sm:grid-cols-[auto_1fr]"
               >
                 <%= for {who, what} <- carried_by(pack) do %>
-                  <dt class="text-gray-500">{who}</dt>
-                  <dd class="text-gray-300">{what}</dd>
+                  <dt class="text-text-muted">{who}</dt>
+                  <dd class="text-text-secondary">{what}</dd>
                 <% end %>
               </dl>
-              <p :if={@pack_open == pack.name and kept_any?(pack)} class="text-[11px] text-gray-500">
+              <p :if={@pack_open == pack.name and kept_any?(pack)} class="text-label text-text-muted">
                 Some scrolls here are used when named: Claude Code keeps it from the model; Codex shows the model every skill of a pack.
               </p>
               <p
                 :if={@pack_open == pack.name and pack.origin != "own"}
-                class="text-[11px] text-gray-500"
+                class="text-label text-text-muted"
               >
                 In the sessions CYFR starts, Claude Code loads this pack in place of a plugin of yours named {pack.name}.
               </p>
               <p
                 :if={(@pack_open == pack.name and pack.parts) && pack.parts.servers != []}
-                class="text-[11px] text-gray-500"
+                class="text-label text-text-muted"
               >
                 MCP servers it starts: {Enum.join(pack.parts.servers, ", ")}
               </p>
               <p
                 :for={key <- (@pack_open == pack.name && pack.parts && pack.parts.unread) || []}
-                class="text-[11px] text-amber-300"
+                class="text-label text-status-warning"
               >
                 This pack declares {key} CYFR could not read.
               </p>
-              <ul :if={@pack_open == pack.name} class="divide-y divide-gray-800/60">
+              <ul :if={@pack_open == pack.name} class="divide-y divide-border-default">
                 <li :for={scroll <- pack.scrolls} class="py-1">
                   <button
                     type="button"
@@ -1045,25 +1045,25 @@ defmodule PrismWeb.AquaLive.ScrollsComponent do
                     phx-target={@myself}
                     phx-value-pack={pack.name}
                     phx-value-folder={scroll.folder}
-                    class="text-left text-xs text-gray-300 hover:text-text-primary"
+                    class="text-left text-label text-text-secondary hover:text-text-primary"
                   >
                     <span class="font-mono">{scroll.name}</span>
-                    <span :if={scroll.description != ""} class="ml-2 text-gray-500">{scroll.description}</span>
+                    <span :if={scroll.description != ""} class="ml-2 text-text-muted">{scroll.description}</span>
                   </button>
                   <p
                     :if={scroll.kept}
                     id={"aqua-scroll-kept-" <> pack.name <> "-" <> scroll.folder}
-                    class="text-[11px] text-gray-500"
+                    class="text-label text-text-muted"
                   >
                     used when named
                   </p>
-                  <p :if={scroll.shadowed} class="text-[11px] text-amber-400">
+                  <p :if={scroll.shadowed} class="text-label text-status-warning">
                     Not used: an earlier scroll of this pack has the name {scroll.scroll}.
                   </p>
                   <p
                     :if={not scroll.carried and not scroll.shadowed and is_nil(pack.past)}
                     id={"aqua-scroll-too-large-" <> pack.name <> "-" <> scroll.folder}
-                    class="text-[11px] text-amber-400"
+                    class="text-label text-status-warning"
                   >
                     Aqua does not use this scroll: a scroll, its files' names with it, holds at most {Aqua.skill_bound().bytes} bytes and its description at most {Aqua.skill_bound().description} characters.
                   </p>
@@ -1075,10 +1075,10 @@ defmodule PrismWeb.AquaLive.ScrollsComponent do
           <div
             :if={@scroll_open}
             id="aqua-scroll-open"
-            class="w-full space-y-1 rounded border border-gray-800 bg-gray-950 p-3"
+            class="w-full space-y-1 rounded-md border border-border-default bg-surface-base p-3"
           >
             <div class="flex flex-wrap items-center justify-between gap-2">
-              <span class="font-mono text-xs text-gray-200">{@scroll_open.name}</span>
+              <span class="font-mono text-label text-text-primary">{@scroll_open.name}</span>
               <div class="flex shrink-0 items-center gap-1">
                 <%!-- A scroll an earlier one shadows shares its name, which
                       names the earlier one to the owner: it offers no Edit
@@ -1088,7 +1088,7 @@ defmodule PrismWeb.AquaLive.ScrollsComponent do
                   type="button"
                   phx-click="scroll_edit"
                   phx-target={@myself}
-                  class="rounded px-2 py-1 text-[11px] text-blue-400 hover:bg-gray-800 hover:text-blue-300"
+                  class="rounded-full px-2 py-1 text-label text-text-primary underline hover:bg-surface-overlay hover:text-text-secondary"
                 >
                   Edit
                 </button>
@@ -1098,7 +1098,7 @@ defmodule PrismWeb.AquaLive.ScrollsComponent do
                   phx-click="ask_scroll_delete"
                   phx-target={@myself}
                   phx-value-name={@scroll_open.name}
-                  class="rounded px-2 py-1 text-[11px] text-gray-500 hover:bg-red-900/40 hover:text-red-300"
+                  class="rounded-full px-2 py-1 text-label text-text-muted hover:bg-error-surface hover:text-status-error"
                 >
                   Delete
                 </button>
@@ -1108,7 +1108,7 @@ defmodule PrismWeb.AquaLive.ScrollsComponent do
                   phx-click="scroll_copy"
                   phx-target={@myself}
                   phx-value-name={@scroll_open.name}
-                  class="rounded px-2 py-1 text-[11px] text-blue-400 hover:bg-gray-800 hover:text-blue-300"
+                  class="rounded-full px-2 py-1 text-label text-text-primary underline hover:bg-surface-overlay hover:text-text-secondary"
                 >
                   Copy to my pack
                 </button>
@@ -1116,24 +1116,24 @@ defmodule PrismWeb.AquaLive.ScrollsComponent do
                   type="button"
                   phx-click="scroll_close"
                   phx-target={@myself}
-                  class="px-1 text-gray-500 hover:text-gray-300"
+                  class="px-1 text-text-muted hover:text-text-secondary"
                   aria-label="Close"
                 >
                   ×
                 </button>
               </div>
             </div>
-            <p :if={@scroll_open.kept} class="text-[11px] text-gray-500">used when named</p>
+            <p :if={@scroll_open.kept} class="text-label text-text-muted">used when named</p>
             <p
               :if={@scroll_open.origin == "own" and @scroll_open.shadowed}
-              class="text-[11px] text-amber-400"
+              class="text-label text-status-warning"
             >
               Another scroll of that name comes first; Files can still remove it.
             </p>
-            <pre class="whitespace-pre-wrap font-mono text-xs text-gray-300">{@scroll_open.body}</pre>
-            <ul :if={@scroll_open.files != []} class="text-[11px] text-gray-500">
+            <pre class="whitespace-pre-wrap font-mono text-label text-text-secondary">{@scroll_open.body}</pre>
+            <ul :if={@scroll_open.files != []} class="text-label text-text-muted">
               <li :for={file <- @scroll_open.files} class="font-mono">
-                {file.path}<span :if={file.runs} class="ml-1 text-emerald-400">· runs</span>
+                {file.path}<span :if={file.runs} class="ml-1 text-status-success">· runs</span>
               </li>
             </ul>
           </div>

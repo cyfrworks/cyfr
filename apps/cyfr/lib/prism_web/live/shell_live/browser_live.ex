@@ -281,7 +281,7 @@ defmodule PrismWeb.ShellLive.BrowserLive do
           id="workspace-browser-close"
           type="button"
           phx-click="browser_close"
-          class="rounded-md px-2 py-0.5 text-xs text-gray-400 hover:bg-gray-800 hover:text-gray-200"
+          class="rounded-full px-2 py-0.5 text-label text-text-secondary hover:bg-surface-overlay hover:text-text-primary"
         >
           Stop showing
         </button>
@@ -291,7 +291,7 @@ defmodule PrismWeb.ShellLive.BrowserLive do
         <p
           :if={match?({:ended, _}, @stream)}
           id="workspace-browser-ended"
-          class="text-sm text-gray-400"
+          class="text-note text-text-secondary"
         >
           {elem(@stream, 1)}
         </p>
@@ -300,43 +300,43 @@ defmodule PrismWeb.ShellLive.BrowserLive do
           id="workspace-browser-watch"
           type="button"
           data-browser-watch
-          class="rounded-md border border-gray-700 px-3 py-1.5 text-sm text-gray-200 hover:bg-gray-800"
+          class="rounded-full border border-border-control px-3 py-1.5 text-note text-text-primary hover:bg-surface-overlay"
         >
           Show Aqua's browser
         </button>
-        <p :if={@window?} class="text-xs text-gray-500">
+        <p :if={@window?} class="text-label text-text-muted">
           See this thread's window live and use it yourself; Aqua carries on.
         </p>
       </div>
 
       <div :if={match?({:refused, _}, @stream)} id="workspace-browser-refused" class="space-y-2">
-        <p class="text-sm text-gray-400">{elem(@stream, 1)}</p>
+        <p class="text-note text-text-secondary">{elem(@stream, 1)}</p>
         <button
           type="button"
           data-browser-watch
-          class="rounded-md border border-gray-700 px-3 py-1.5 text-sm text-gray-200 hover:bg-gray-800"
+          class="rounded-full border border-border-control px-3 py-1.5 text-note text-text-primary hover:bg-surface-overlay"
         >
           Try again
         </button>
       </div>
 
       <div :if={@stream == :taken} id="workspace-browser-taken" class="space-y-2">
-        <p class="text-sm text-gray-400">
+        <p class="text-note text-text-secondary">
           This thread's browser is showing on another page of yours now.
         </p>
         <button
           type="button"
           data-browser-watch
-          class="rounded-md border border-gray-700 px-3 py-1.5 text-sm text-gray-200 hover:bg-gray-800"
+          class="rounded-full border border-border-control px-3 py-1.5 text-note text-text-primary hover:bg-surface-overlay"
         >
           Show it here instead
         </button>
       </div>
 
-      <p :if={@stream == :starting} id="workspace-browser-starting" class="text-sm text-gray-500">
+      <p :if={@stream == :starting} id="workspace-browser-starting" class="text-note text-text-muted">
         Opening Aqua's browser…
       </p>
-      <p :if={@stream == :waiting} id="workspace-browser-waiting" class="text-sm text-gray-400">
+      <p :if={@stream == :waiting} id="workspace-browser-waiting" class="text-note text-text-secondary">
         Aqua has no page open in this thread yet. It shows here as soon as Aqua opens one.
       </p>
 
@@ -347,7 +347,7 @@ defmodule PrismWeb.ShellLive.BrowserLive do
           <canvas
             tabindex="0"
             aria-label="Aqua's browser, this thread's window. Click or type to use it."
-            class="block h-auto w-full touch-none rounded-md border border-gray-800 bg-black outline-none focus:border-blue-500"
+            class="block h-auto w-full touch-none rounded-md border border-border-default bg-black outline-none focus:border-border-focus"
           ></canvas>
         </div>
       </div>

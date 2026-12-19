@@ -289,12 +289,12 @@ defmodule PrismWeb.AquaLive.NotesComponent do
       <section
         :if={@loaded}
         id="aqua-about"
-        class="rounded-lg border border-gray-800 bg-gray-900/40 p-4 space-y-2"
+        class="rounded-lg border border-border-default bg-surface-raised p-4 space-y-2"
       >
         <div class="flex items-center justify-between gap-2">
           <div>
-            <h4 class="text-sm font-medium text-gray-200">{about_title(@pinned_name)}</h4>
-            <p class="text-[11px] text-gray-500">
+            <h4 class="text-note font-medium text-text-primary">{about_title(@pinned_name)}</h4>
+            <p class="text-label text-text-muted">
               Read first on every turn here — up to {@pin_max_bytes} bytes. Aqua keeps it current; what you write here is yours.
             </p>
           </div>
@@ -303,7 +303,7 @@ defmodule PrismWeb.AquaLive.NotesComponent do
             type="button"
             phx-click="about_edit"
             phx-target={@myself}
-            class="rounded px-2 py-1 text-xs text-gray-300 hover:bg-gray-800"
+            class="rounded-full px-2 py-1 text-label text-text-secondary hover:bg-surface-overlay"
           >
             Edit
           </button>
@@ -321,16 +321,16 @@ defmodule PrismWeb.AquaLive.NotesComponent do
             name="content"
             rows="6"
             phx-debounce="150"
-            class="w-full rounded bg-gray-950 border border-gray-700 px-3 py-2 text-sm text-gray-200 focus:border-blue-500 focus:outline-none"
+            class="w-full rounded-md bg-surface-base border border-border-control px-3 py-2 text-note text-text-primary focus:border-border-focus"
           >{@about_draft}</textarea>
           <div class="flex items-center justify-between gap-2">
             <span
               id="aqua-about-bytes"
               class={[
-                "text-[10px]",
+                "text-label",
                 if(byte_size(@about_draft) > @pin_max_bytes,
-                  do: "text-red-400",
-                  else: "text-gray-500"
+                  do: "text-status-error",
+                  else: "text-text-muted"
                 )
               ]}
             >
@@ -341,13 +341,13 @@ defmodule PrismWeb.AquaLive.NotesComponent do
                 type="button"
                 phx-click="about_cancel"
                 phx-target={@myself}
-                class="rounded px-3 py-1 text-xs text-gray-300 hover:bg-gray-800"
+                class="rounded-full px-3 py-1 text-label text-text-secondary hover:bg-surface-overlay"
               >
                 Cancel
               </button>
               <button
                 type="submit"
-                class="rounded bg-blue-600 hover:bg-blue-500 px-3 py-1 text-xs font-medium text-white"
+                class="rounded-full bg-accent-primary hover:bg-accent-hover px-3 py-1 text-label font-medium text-on-accent"
               >
                 Pin
               </button>
@@ -357,37 +357,37 @@ defmodule PrismWeb.AquaLive.NotesComponent do
         <p
           :if={not @about_editing? and @about != "" and by_aqua?(@about_note)}
           id="aqua-about-by"
-          class="text-[10px] text-gray-500"
+          class="text-label text-text-muted"
         >
           Written by Aqua. Edit it to make it yours.
         </p>
         <div
           :if={(not @about_editing? and @about_note) && @about_note[:from_deleted_thread]}
           id="aqua-about-deleted"
-          class="flex items-center justify-between gap-2 rounded border border-amber-800/60 bg-amber-950/30 px-2 py-1"
+          class="flex items-center justify-between gap-2 rounded-md border border-status-warning bg-warning-surface px-2 py-1"
         >
-          <span class="text-[11px] text-amber-300">
+          <span class="text-label text-status-warning">
             Aqua learned this in a thread that has since been deleted.
           </span>
           <button
             type="button"
             phx-click="ask_about_remove"
             phx-target={@myself}
-            class="rounded px-2 py-1 text-xs text-amber-200 hover:bg-amber-900/40"
+            class="rounded-full px-2 py-1 text-label text-status-warning hover:bg-warning-surface"
           >
             Remove
           </button>
         </div>
         <pre
           :if={not @about_editing? and @about != ""}
-          class="whitespace-pre-wrap text-xs text-gray-300 font-sans"
+          class="whitespace-pre-wrap text-label text-text-secondary font-sans"
         >{@about}</pre>
-        <p :if={@about_unread} id="aqua-about-unread" class="text-xs text-red-400">
+        <p :if={@about_unread} id="aqua-about-unread" class="text-label text-status-error">
           The page could not be read: {@about_unread}
         </p>
         <p
           :if={not @about_editing? and @about == "" and is_nil(@about_unread)}
-          class="text-xs text-gray-600"
+          class="text-label text-text-muted"
         >
           Nothing pinned yet.
         </p>
@@ -397,30 +397,30 @@ defmodule PrismWeb.AquaLive.NotesComponent do
       <details
         :if={@loaded}
         id="aqua-notes"
-        class="rounded-lg border border-gray-800 bg-gray-900/40"
+        class="rounded-lg border border-border-default bg-surface-raised"
         open={@notes != [] or @notes_unread != nil}
       >
-        <summary class="cursor-pointer px-4 py-2 text-sm font-medium text-gray-200">
+        <summary class="cursor-pointer px-4 py-2 text-note font-medium text-text-primary">
           Notes
-          <span class="text-xs text-gray-500">
+          <span class="text-label text-text-muted">
             ({length(@notes)}{if @notes_next, do: "+"})
           </span>
         </summary>
-        <div class="border-t border-gray-800 px-4 py-2 space-y-2">
-          <p :if={@notes_unread} id="aqua-notes-unread" class="text-xs text-red-400">
+        <div class="border-t border-border-default px-4 py-2 space-y-2">
+          <p :if={@notes_unread} id="aqua-notes-unread" class="text-label text-status-error">
             The notes could not be read: {@notes_unread}
           </p>
-          <p :if={@notes == [] and is_nil(@notes_unread)} class="text-xs text-gray-600">
+          <p :if={@notes == [] and is_nil(@notes_unread)} class="text-label text-text-muted">
             Nothing kept yet. Aqua proposes a note when something is worth keeping; you decide.
           </p>
-          <ul :if={@notes != []} class="divide-y divide-gray-800/60">
+          <ul :if={@notes != []} class="divide-y divide-border-default">
             <li :for={note <- @notes} class="flex items-center gap-2 py-1">
               <button
                 type="button"
                 phx-click="note_open"
                 phx-target={@myself}
                 phx-value-name={note.name}
-                class="min-w-0 flex-1 truncate text-left text-xs text-gray-300 hover:text-text-primary font-mono"
+                class="min-w-0 flex-1 truncate text-left text-label text-text-secondary hover:text-text-primary font-mono"
               >
                 {note.name}
               </button>
@@ -429,7 +429,7 @@ defmodule PrismWeb.AquaLive.NotesComponent do
                 phx-click="ask_note_forget"
                 phx-target={@myself}
                 phx-value-name={note.name}
-                class="text-[10px] text-gray-500 hover:text-red-400"
+                class="text-label text-text-muted hover:text-status-error"
               >
                 Forget
               </button>
@@ -441,29 +441,29 @@ defmodule PrismWeb.AquaLive.NotesComponent do
             type="button"
             phx-click="notes_more"
             phx-target={@myself}
-            class="rounded px-2 py-1 text-xs text-blue-400 hover:bg-gray-800 hover:text-blue-300"
+            class="rounded-full px-2 py-1 text-label text-text-primary underline hover:bg-surface-overlay hover:text-text-secondary"
           >
             Show more
           </button>
           <div
             :if={@note_open}
             id="aqua-note-open"
-            class="rounded border border-gray-800 bg-gray-950 p-3 space-y-1"
+            class="rounded-md border border-border-default bg-surface-base p-3 space-y-1"
           >
             <div class="flex items-center justify-between gap-2">
-              <span class="text-xs font-mono text-gray-200">{@note_open.name}</span>
+              <span class="text-label font-mono text-text-primary">{@note_open.name}</span>
               <button
                 type="button"
                 phx-click="note_close"
                 phx-target={@myself}
-                class="text-gray-500 hover:text-gray-300"
+                class="text-text-muted hover:text-text-secondary"
                 aria-label="Close"
               >
                 ×
               </button>
             </div>
-            <p class="text-[10px] text-gray-500">{provenance_line(@note_open, @context.instance)}</p>
-            <pre class="whitespace-pre-wrap text-xs text-gray-300 font-sans">{@note_open.content}</pre>
+            <p class="text-label text-text-muted">{provenance_line(@note_open, @context.instance)}</p>
+            <pre class="whitespace-pre-wrap text-label text-text-secondary font-sans">{@note_open.content}</pre>
           </div>
         </div>
       </details>

@@ -177,17 +177,17 @@ defmodule PrismWeb.InviteLive do
 
     ~H"""
     <.flash_group flash={@flash} />
-    <div class="min-h-screen flex items-center justify-center bg-gray-950 px-4 py-8">
+    <div class="min-h-screen flex items-center justify-center bg-surface-base px-4 py-8">
       <div class="max-w-md w-full space-y-6">
         <div class="text-center space-y-3">
           <img
             src={~p"/images/logo.jpg"}
             alt="Aqua"
-            class="h-14 w-14 rounded-full mx-auto ring-2 ring-indigo-400/30"
+            class="h-14 w-14 rounded-full mx-auto ring-2 ring-border-focus"
           />
           <%!-- Said only of an invitation that still admits: a link that can no
                 longer be used, or one still being read, is not one. --%>
-          <h1 data-test="invite-heading" class="text-2xl font-bold tracking-tight text-indigo-200">
+          <h1 data-test="invite-heading" class="text-title font-bold tracking-tight text-text-primary underline">
             {if @step == :invited, do: "You are invited to CYFR", else: "An invitation to CYFR"}
           </h1>
         </div>
@@ -196,23 +196,23 @@ defmodule PrismWeb.InviteLive do
           id="invite-account"
           phx-hook="SystemLayer"
           data-account="invite"
-          class="bg-gray-900 rounded-lg shadow-xl p-6 space-y-4"
+          class="bg-surface-raised rounded-lg shadow-xl p-6 space-y-4"
         >
-          <p :if={@step == :reading} class="text-sm text-gray-400">Reading the invitation.</p>
-          <p :if={@error} role="alert" data-test="invite-error" class="text-sm text-red-300">
+          <p :if={@step == :reading} class="text-note text-text-secondary">Reading the invitation.</p>
+          <p :if={@error} role="alert" data-test="invite-error" class="text-note text-status-error">
             {@error}
           </p>
 
           <div :if={@step == :invited} class="space-y-4">
-            <p class="text-sm text-gray-300 leading-relaxed">
-              <span data-test="invite-from" class="font-medium text-gray-100">
+            <p class="text-note text-text-secondary leading-relaxed">
+              <span data-test="invite-from" class="font-medium text-text-primary">
                 {@invitation.inviter}
               </span>
               invited you to
               <span
                 :if={@invitation[:thread]}
                 data-test="invite-thread"
-                class="font-medium text-gray-100"
+                class="font-medium text-text-primary"
               >
                 {@invitation.thread}
               </span>
@@ -222,7 +222,7 @@ defmodule PrismWeb.InviteLive do
               id="invite-expires"
               phx-hook="LocalTimes"
               data-test="invite-expires"
-              class="text-xs text-gray-500"
+              class="text-label text-text-muted"
             >
               This link works once, until
               <.local_time at={DateTime.to_iso8601(@invitation.expires_at)} /><span
@@ -230,14 +230,14 @@ defmodule PrismWeb.InviteLive do
                 data-test="invite-for"
               >, and only for @{@invitation.name}</span>.
             </p>
-            <p data-test="account-host" class="text-sm text-gray-400 leading-relaxed">
+            <p data-test="account-host" class="text-note text-text-secondary leading-relaxed">
               These buttons take you to {@directory_host} and back.
             </p>
             <button
               type="button"
               phx-click="sign_in"
               data-test="invite-sign-in"
-              class="w-full px-4 py-3 bg-indigo-700 hover:bg-indigo-600 text-white rounded-lg transition-colors cursor-pointer"
+              class="w-full px-4 py-3 bg-accent-primary hover:bg-accent-hover text-on-accent rounded-full transition-colors cursor-pointer"
             >
               Sign in with your @name
             </button>
@@ -245,32 +245,32 @@ defmodule PrismWeb.InviteLive do
               type="button"
               phx-click="create"
               data-test="invite-create"
-              class="w-full px-4 py-3 bg-gray-800 hover:bg-gray-700 text-text-primary rounded-lg border border-gray-700 transition-colors cursor-pointer"
+              class="w-full px-4 py-3 bg-surface-overlay hover:bg-surface-overlay text-text-primary rounded-full border border-border-control transition-colors cursor-pointer"
             >
               Get your @name
             </button>
           </div>
 
           <div :if={@step == :refused} data-test="invite-refused" class="space-y-4">
-            <p class="text-sm text-gray-300">{@refusal}</p>
+            <p class="text-note text-text-secondary">{@refusal}</p>
             <.link
               navigate={~p"/login"}
-              class="block w-full text-center px-4 py-3 text-sm text-gray-300 hover:text-text-primary border border-gray-700 rounded-lg"
+              class="block w-full text-center px-4 py-3 text-note text-text-secondary hover:text-text-primary border border-border-control rounded-lg"
             >
               Already in this CYFR? Sign in
             </.link>
           </div>
 
-          <p :if={@step == :not_whole} data-test="invite-not-whole" class="text-sm text-gray-300">
+          <p :if={@step == :not_whole} data-test="invite-not-whole" class="text-note text-text-secondary">
             This link is not whole. Copy it again, all of it, from where it was sent to you.
           </p>
 
           <div :if={@step == :member} data-test="invite-member" class="space-y-4">
-            <p class="text-sm text-gray-200">You are already in this CYFR.</p>
+            <p class="text-note text-text-primary">You are already in this CYFR.</p>
             <.link
               href={@place.to}
               data-test="invite-open"
-              class="block w-full text-center px-4 py-3 bg-indigo-700 hover:bg-indigo-600 text-white rounded-lg"
+              class="block w-full text-center px-4 py-3 bg-accent-primary hover:bg-accent-hover text-on-accent rounded-lg"
             >
               {if @place.name, do: "Open " <> @place.name, else: "Open CYFR"}
             </.link>

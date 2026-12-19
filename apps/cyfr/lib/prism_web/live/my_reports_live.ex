@@ -127,8 +127,8 @@ defmodule PrismWeb.MyReportsLive do
     <div id="my-reports-page" class="space-y-6" phx-hook="LocalTimes">
       <div class="flex items-start justify-between gap-4">
         <div>
-          <h2 class="text-lg font-semibold text-text-primary">My Reports</h2>
-          <p class="text-sm text-gray-400 mt-1">
+          <h2 class="text-heading font-semibold text-text-primary">My Reports</h2>
+          <p class="text-note text-text-secondary mt-1">
             Abuse reports you've filed with the registry. Moderator outcomes show here
             once a report is resolved or dismissed.
           </p>
@@ -136,24 +136,24 @@ defmodule PrismWeb.MyReportsLive do
         <button
           type="button"
           phx-click="reload"
-          class="text-xs text-gray-400 hover:text-text-primary border border-gray-700 rounded-lg px-3 py-1.5"
+          class="text-label text-text-secondary hover:text-text-primary border border-border-control rounded-full px-3 py-1.5"
         >
           Refresh
         </button>
       </div>
 
-      <div :if={@loading && @reports == []} class="text-sm text-gray-500">Loading…</div>
+      <div :if={@loading && @reports == []} class="text-note text-text-muted">Loading…</div>
 
       <div
         :if={@error}
-        class="rounded-lg border border-red-900/40 bg-red-950/20 p-3 text-xs text-red-300"
+        class="rounded-lg border border-status-error bg-error-surface p-3 text-label text-status-error"
       >
         Couldn't load reports: {@error}
       </div>
 
       <div
         :if={@no_push_token}
-        class="rounded-lg border border-gray-800 bg-gray-900/40 p-3 text-sm text-gray-300"
+        class="rounded-lg border border-border-default bg-surface-raised p-3 text-note text-text-secondary"
       >
         Your reports are read with a push token, and you hold none yet.
         <.link
@@ -171,26 +171,26 @@ defmodule PrismWeb.MyReportsLive do
 
       <div
         :if={!@loading && @reports == [] && !@error && !@no_push_token}
-        class="text-sm text-gray-500"
+        class="text-note text-text-muted"
       >
         You haven't filed any reports yet.
       </div>
 
-      <ul :if={@reports != []} class="divide-y divide-gray-800 rounded-lg border border-gray-800">
+      <ul :if={@reports != []} class="divide-y divide-border-default rounded-lg border border-border-default">
         <li :for={r <- @reports} class="p-4 space-y-2">
           <div class="flex items-start justify-between gap-3">
             <div class="flex-1 min-w-0">
-              <div class="flex items-center gap-2 text-sm">
-                <span class="font-mono text-gray-300">{target(r)}</span>
-                <span class={"px-2 py-0.5 rounded text-xs " <> badge_class(r["status"])}>
+              <div class="flex items-center gap-2 text-note">
+                <span class="font-mono text-text-secondary">{target(r)}</span>
+                <span class={"px-2 py-0.5 rounded-md text-label " <> badge_class(r["status"])}>
                   {r["status"]}
                 </span>
               </div>
-              <p class="text-xs text-gray-500 mt-1">
+              <p class="text-label text-text-muted mt-1">
                 {r["category"]} · filed <.local_time at={r["created_at"]} />
               </p>
             </div>
-            <div class="text-xs text-gray-500 text-right shrink-0">
+            <div class="text-label text-text-muted text-right shrink-0">
               <span :if={r["sla_due_at"] && r["status"] == "open"}>
                 SLA: <.local_time at={r["sla_due_at"]} />
               </span>
@@ -199,7 +199,7 @@ defmodule PrismWeb.MyReportsLive do
               </span>
             </div>
           </div>
-          <p :if={r["resolution"]} class="text-xs text-gray-400 italic">
+          <p :if={r["resolution"]} class="text-label text-text-secondary italic">
             Moderator note: {r["resolution"]}
           </p>
         </li>
@@ -210,7 +210,7 @@ defmodule PrismWeb.MyReportsLive do
           type="button"
           phx-click="load-more"
           disabled={@loading}
-          class="text-xs text-gray-400 hover:text-text-primary border border-gray-700 rounded-lg px-3 py-1.5 disabled:opacity-50"
+          class="text-label text-text-secondary hover:text-text-primary border border-border-control rounded-full px-3 py-1.5 disabled:opacity-50"
         >
           <span :if={@loading}>Loading…</span>
           <span :if={!@loading}>Load more</span>
@@ -239,11 +239,11 @@ defmodule PrismWeb.MyReportsLive do
     end
   end
 
-  defp badge_class("open"), do: "bg-amber-950/50 text-amber-300 border border-amber-900/40"
+  defp badge_class("open"), do: "bg-warning-surface text-status-warning border border-status-warning"
 
   defp badge_class("resolved"),
-    do: "bg-emerald-950/50 text-emerald-300 border border-emerald-900/40"
+    do: "bg-work-surface text-status-success border border-status-success"
 
-  defp badge_class("dismissed"), do: "bg-gray-800 text-gray-400 border border-gray-700"
-  defp badge_class(_), do: "bg-gray-800 text-gray-400 border border-gray-700"
+  defp badge_class("dismissed"), do: "bg-surface-overlay text-text-secondary border border-border-control"
+  defp badge_class(_), do: "bg-surface-overlay text-text-secondary border border-border-control"
 end

@@ -195,14 +195,14 @@ defmodule PrismWeb.EnforcementsLive do
 
   defp event_type_chip(event_type) do
     case to_string(event_type || "") do
-      "policy_consultation" -> "bg-emerald-900/30 text-emerald-300 border-emerald-800/50"
-      "domain_blocked" -> "bg-red-900/30 text-red-300 border-red-800/50"
-      "method_blocked" -> "bg-red-900/30 text-red-300 border-red-800/50"
-      "scheme_blocked" -> "bg-red-900/30 text-red-300 border-red-800/50"
-      "rate_limit" -> "bg-amber-900/30 text-amber-300 border-amber-800/50"
-      "request_size" -> "bg-amber-900/30 text-amber-300 border-amber-800/50"
-      "denied" -> "bg-red-900/30 text-red-300 border-red-800/50"
-      _ -> "bg-gray-800 text-gray-300 border-gray-700"
+      "policy_consultation" -> "bg-work-surface text-status-success border-status-success"
+      "domain_blocked" -> "bg-error-surface text-status-error border-status-error"
+      "method_blocked" -> "bg-error-surface text-status-error border-status-error"
+      "scheme_blocked" -> "bg-error-surface text-status-error border-status-error"
+      "rate_limit" -> "bg-warning-surface text-status-warning border-status-warning"
+      "request_size" -> "bg-warning-surface text-status-warning border-status-warning"
+      "denied" -> "bg-error-surface text-status-error border-status-error"
+      _ -> "bg-surface-overlay text-text-secondary border-border-control"
     end
   end
 
@@ -222,14 +222,14 @@ defmodule PrismWeb.EnforcementsLive do
     <div id="enforcements-page" class="space-y-6" phx-hook="LocalTimes">
       <.page_header title="Enforcements">
         <:actions>
-          <span class="flex items-center gap-1.5 text-xs text-green-400">
-            <span class="h-2 w-2 rounded-full bg-green-400 animate-pulse" /> Live
+          <span class="flex items-center gap-1.5 text-label text-status-success">
+            <span class="h-2 w-2 rounded-full bg-status-success animate-pulse" /> Live
           </span>
           <.button size="sm" variant="secondary" phx-click="refresh">Refresh</.button>
         </:actions>
       </.page_header>
 
-      <p class="text-xs text-gray-500 max-w-2xl">
+      <p class="text-label text-text-muted max-w-2xl">
         Every allow / deny decision from CYFR's enforcement chokepoints —
         pre-execution gate, HTTP egress, tincture rate limit — lands here.
         Click a row to jump to the request's full causal chain in Activity.
@@ -238,7 +238,7 @@ defmodule PrismWeb.EnforcementsLive do
       <form id="enforcements-filter" phx-change="filter" class="flex items-center gap-3 flex-wrap">
         <select
           name="event_type"
-          class="bg-gray-800 text-gray-300 text-sm rounded-md border-gray-700 px-3 py-1.5"
+          class="bg-surface-overlay text-text-secondary text-note rounded-md border-border-control px-3 py-1.5"
         >
           <option
             :for={{label, value} <- @event_types}
@@ -250,7 +250,7 @@ defmodule PrismWeb.EnforcementsLive do
         </select>
         <select
           name="decision"
-          class="bg-gray-800 text-gray-300 text-sm rounded-md border-gray-700 px-3 py-1.5"
+          class="bg-surface-overlay text-text-secondary text-note rounded-md border-border-control px-3 py-1.5"
         >
           <option value="" selected={is_nil(@decision_filter)}>All decisions</option>
           <option value="allowed" selected={@decision_filter == "allowed"}>allowed</option>
@@ -262,7 +262,7 @@ defmodule PrismWeb.EnforcementsLive do
           name="entry"
           value={@entry_filter}
           placeholder="Filter by entry…"
-          class="bg-gray-800 text-gray-300 text-sm rounded-md border-gray-700 px-3 py-1.5 placeholder-gray-500 w-64"
+          class="bg-surface-overlay text-text-secondary text-note rounded-md border-border-control px-3 py-1.5 placeholder-text-muted w-64"
           phx-debounce="300"
         />
       </form>
@@ -280,24 +280,24 @@ defmodule PrismWeb.EnforcementsLive do
 
       <div
         :if={!@loading && !@error && @logs != []}
-        class="overflow-x-auto rounded-lg border border-gray-800 bg-gray-900"
+        class="overflow-x-auto rounded-lg border border-border-default bg-surface-raised"
       >
         <table class="min-w-full table-fixed">
-          <thead class="border-b border-gray-800 bg-gray-900/60">
+          <thead class="border-b border-border-default bg-surface-raised">
             <tr>
-              <th class="w-[14%] px-4 py-2 text-left text-[10px] font-medium uppercase tracking-wider text-gray-500">
+              <th class="w-[14%] px-4 py-2 text-left text-label font-medium text-text-muted">
                 When
               </th>
-              <th class="w-[16%] px-4 py-2 text-left text-[10px] font-medium uppercase tracking-wider text-gray-500">
+              <th class="w-[16%] px-4 py-2 text-left text-label font-medium text-text-muted">
                 Rule
               </th>
-              <th class="w-[10%] px-4 py-2 text-left text-[10px] font-medium uppercase tracking-wider text-gray-500">
+              <th class="w-[10%] px-4 py-2 text-left text-label font-medium text-text-muted">
                 Decision
               </th>
-              <th class="w-[24%] px-4 py-2 text-left text-[10px] font-medium uppercase tracking-wider text-gray-500">
+              <th class="w-[24%] px-4 py-2 text-left text-label font-medium text-text-muted">
                 Entry
               </th>
-              <th class="w-[36%] px-4 py-2 text-left text-[10px] font-medium uppercase tracking-wider text-gray-500">
+              <th class="w-[36%] px-4 py-2 text-left text-label font-medium text-text-muted">
                 Reason
               </th>
             </tr>
@@ -313,28 +313,28 @@ defmodule PrismWeb.EnforcementsLive do
                     )
                 }
                 class={[
-                  "border-t border-gray-800/60 transition-colors",
-                  if(req_id, do: "cursor-pointer hover:bg-gray-800/40", else: "cursor-default")
+                  "border-t border-border-default transition-colors",
+                  if(req_id, do: "cursor-pointer hover:bg-surface-overlay", else: "cursor-default")
                 ]}
               >
-                <td class="px-4 py-2 text-xs text-gray-400 whitespace-nowrap">
+                <td class="px-4 py-2 text-label text-text-secondary whitespace-nowrap">
                   <.ago at={f(log, :timestamp)} exact />
                 </td>
-                <td class="px-4 py-2 text-sm whitespace-nowrap">
+                <td class="px-4 py-2 text-note whitespace-nowrap">
                   <span class={[
-                    "inline-flex items-center px-2 py-0.5 rounded text-xs font-medium border",
+                    "inline-flex items-center px-2 py-0.5 rounded-md text-label font-medium border",
                     event_type_chip(f(log, :event_type))
                   ]}>
                     {f(log, :event_type) || "—"}
                   </span>
                 </td>
-                <td class="px-4 py-2 text-sm whitespace-nowrap">
+                <td class="px-4 py-2 text-note whitespace-nowrap">
                   <.status_indicator status={decision_status(f(log, :decision))} />
                 </td>
-                <td class="px-4 py-2 text-sm text-gray-300 font-mono text-xs truncate">
+                <td class="px-4 py-2 text-note text-text-secondary font-mono text-label truncate">
                   {f(log, :entry_ref) || "—"}
                 </td>
-                <td class="px-4 py-2 text-xs text-gray-400 italic">
+                <td class="px-4 py-2 text-label text-text-secondary italic">
                   {truncate(f(log, :decision_reason), 60)}
                 </td>
               </tr>

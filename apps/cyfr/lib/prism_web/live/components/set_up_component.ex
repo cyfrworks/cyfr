@@ -479,19 +479,19 @@ defmodule PrismWeb.SetUpComponent do
   def state_class(program, known) do
     case {state(program, known), check_failed?(program, known)} do
       {state, true} when state in ["signed_in", "installed"] ->
-        "text-amber-300"
+        "text-status-warning"
 
       {"signed_in", _check} ->
-        "text-emerald-400"
+        "text-status-success"
 
       {state, _check} when state in ["signed_out", "program_disabled", "program_unfit"] ->
-        "text-amber-300"
+        "text-status-warning"
 
       {"model_unavailable", _check} ->
-        "text-amber-300"
+        "text-status-warning"
 
       _other ->
-        "text-gray-400"
+        "text-text-secondary"
     end
   end
 
@@ -528,7 +528,7 @@ defmodule PrismWeb.SetUpComponent do
       phx-value-start={if @next != :set_up, do: @next}
       disabled={@disabled}
       data-test={@next |> to_string() |> String.replace("_", "-")}
-      class="rounded border border-gray-700 px-3 py-1 text-xs font-medium text-gray-100 hover:bg-gray-800 disabled:opacity-50"
+      class="rounded-full border border-border-control px-3 py-1 text-label font-medium text-text-primary hover:bg-surface-overlay disabled:opacity-50"
     >
       {next_words(@next)}
     </button>
@@ -618,10 +618,10 @@ defmodule PrismWeb.SetUpComponent do
         on_cancel={JS.push("close", target: @myself)}
       >
         <div :if={@shown == :steps} class="flex flex-col min-h-0" data-test="set-up">
-          <div class="flex items-start justify-between gap-3 border-b border-gray-800 px-5 py-4">
+          <div class="flex items-start justify-between gap-3 border-b border-border-default px-5 py-4">
             <div>
-              <h3 class="text-base font-medium text-gray-100">Set up {@program.title}</h3>
-              <p class="mt-1 text-xs text-gray-400">
+              <h3 class="text-read font-medium text-text-primary">Set up {@program.title}</h3>
+              <p class="mt-1 text-label text-text-secondary">
                 Three steps. You can close this and come back: the row keeps the next step as its button.
               </p>
             </div>
@@ -630,20 +630,20 @@ defmodule PrismWeb.SetUpComponent do
               phx-click="close"
               phx-target={@myself}
               aria-label="Close"
-              class="rounded px-2 py-1 text-gray-400 hover:bg-gray-800 hover:text-gray-200"
+              class="rounded-full px-2 py-1 text-text-secondary hover:bg-surface-overlay hover:text-text-primary"
             >
               ×
             </button>
           </div>
 
-          <div class="overflow-y-auto divide-y divide-gray-800">
+          <div class="overflow-y-auto divide-y divide-border-default">
             <.step n={1} title="Install" done={@installed?} id="set-up-install">
               <:state :if={@installed? and @version}>{@version}</:state>
               <:state :if={@install == :running}>Installing…</:state>
-              <p :if={@installed?} class="text-xs text-gray-400">
+              <p :if={@installed?} class="text-label text-text-secondary">
                 Installed on your CYFR with its vendor's own installer, in a folder of its own.
               </p>
-              <p :if={not @installed?} class="text-xs text-gray-400">
+              <p :if={not @installed?} class="text-label text-text-secondary">
                 CYFR installs {@program.title} with its vendor's own installer, in a folder of its own.
               </p>
               <div :if={not @installed?} class="mt-2 flex flex-wrap items-center gap-3">
@@ -653,11 +653,11 @@ defmodule PrismWeb.SetUpComponent do
                   phx-target={@myself}
                   disabled={@install == :running}
                   data-test="set-up-install"
-                  class="rounded bg-indigo-600 hover:bg-indigo-500 disabled:opacity-50 px-3 py-1.5 text-xs font-medium text-white"
+                  class="rounded-full bg-accent-primary hover:bg-accent-hover disabled:opacity-50 px-3 py-1.5 text-label font-medium text-on-accent"
                 >
                   {if @install == :running, do: "Installing…", else: "Install"}
                 </button>
-                <span :if={@install == :asked} class="text-xs text-gray-400" data-test="set-up-asked">
+                <span :if={@install == :asked} class="text-label text-text-secondary" data-test="set-up-asked">
                   Waiting for you to confirm it.
                 </span>
                 <.said :if={match?({:refused, _}, @install)} sentence={elem(@install, 1)} />
@@ -684,7 +684,7 @@ defmodule PrismWeb.SetUpComponent do
               <:state :if={match?({:waiting, %{way: way}} when way != "link_code", @sign_in)}>
                 Waiting for the sign-in
               </:state>
-              <p :if={not @signed_in?} class="text-xs text-gray-400">
+              <p :if={not @signed_in?} class="text-label text-text-secondary">
                 You sign in on {@program.title}'s own page, so your password stays with them.{sign_in_words(
                   @sign_in
                 )}
@@ -703,7 +703,7 @@ defmodule PrismWeb.SetUpComponent do
                       phx-target={@myself}
                       disabled={state == :running}
                       data-test="set-up-sign-in"
-                      class="rounded bg-indigo-600 hover:bg-indigo-500 disabled:opacity-50 px-3 py-1.5 text-xs font-medium text-white"
+                      class="rounded-full bg-accent-primary hover:bg-accent-hover disabled:opacity-50 px-3 py-1.5 text-label font-medium text-on-accent"
                     >
                       {if state == :running, do: "Opening the sign-in…", else: "Sign in"}
                     </button>
@@ -721,7 +721,7 @@ defmodule PrismWeb.SetUpComponent do
               id="set-up-sign-in"
             >
               <:state :if={@installed?}>No sign-in needed</:state>
-              <p class="text-xs text-gray-400">
+              <p class="text-label text-text-secondary">
                 {@program.title}'s free models need no sign-in. To use a provider of your own, sign it in with Use its own terminal below.
               </p>
             </.step>
@@ -737,7 +737,7 @@ defmodule PrismWeb.SetUpComponent do
               <:state :if={match?({:ready, _}, @checked) and @check != :running}>
                 Answered <.ago at={elem(@checked, 1)} />
               </:state>
-              <p class="text-xs text-gray-400">
+              <p class="text-label text-text-secondary">
                 CYFR sends {@program.title} one short message and waits for the reply.
               </p>
               <div :if={@checkable?} class="mt-2 flex flex-wrap items-center gap-3">
@@ -747,7 +747,7 @@ defmodule PrismWeb.SetUpComponent do
                   phx-target={@myself}
                   disabled={@check == :running}
                   data-test="set-up-check"
-                  class="rounded border border-gray-700 hover:bg-gray-800 disabled:opacity-50 px-3 py-1.5 text-xs font-medium text-gray-100"
+                  class="rounded-full border border-border-control hover:bg-surface-overlay disabled:opacity-50 px-3 py-1.5 text-label font-medium text-text-primary"
                 >
                   {if @checked, do: "Check again", else: "Check"}
                 </button>
@@ -760,8 +760,8 @@ defmodule PrismWeb.SetUpComponent do
             </.step>
           </div>
 
-          <div class="flex flex-wrap items-center justify-between gap-3 border-t border-gray-800 px-5 py-3 text-xs">
-            <p class="text-gray-400">
+          <div class="flex flex-wrap items-center justify-between gap-3 border-t border-border-default px-5 py-3 text-label">
+            <p class="text-text-secondary">
               Other ways:
               <button
                 type="button"
@@ -769,7 +769,7 @@ defmodule PrismWeb.SetUpComponent do
                 phx-target={@myself}
                 disabled={not @installed?}
                 data-test="set-up-terminal"
-                class="text-indigo-300 hover:underline disabled:text-gray-500 disabled:no-underline"
+                class="text-text-primary underline hover:underline disabled:text-text-muted disabled:no-underline"
               >
                 Use its own terminal
               </button>
@@ -778,7 +778,7 @@ defmodule PrismWeb.SetUpComponent do
                 :if={@keys}
                 navigate={@keys}
                 data-test="set-up-key"
-                class="text-indigo-300 hover:underline"
+                class="text-text-primary underline hover:underline"
               >
                 Use an API key instead
               </.link>
@@ -787,7 +787,7 @@ defmodule PrismWeb.SetUpComponent do
                 type="button"
                 phx-click={JS.push("close", target: @myself) |> JS.focus_first(to: "#aqua-keys")}
                 data-test="set-up-key"
-                class="text-indigo-300 hover:underline"
+                class="text-text-primary underline hover:underline"
               >
                 Use an API key instead
               </button>
@@ -797,7 +797,7 @@ defmodule PrismWeb.SetUpComponent do
               phx-click="close"
               phx-target={@myself}
               data-test="set-up-close"
-              class="rounded border border-gray-700 hover:bg-gray-800 px-3 py-1.5 font-medium text-gray-100"
+              class="rounded-full border border-border-control hover:bg-surface-overlay px-3 py-1.5 font-medium text-text-primary"
             >
               {if match?({:ready, _}, @checked), do: "Done", else: "Close, finish later"}
             </button>
@@ -805,26 +805,26 @@ defmodule PrismWeb.SetUpComponent do
         </div>
 
         <div :if={@shown == :terminal} class="flex flex-col min-h-0" data-test="set-up-own-terminal">
-          <div class="border-b border-gray-800 px-5 py-4">
-            <h3 :if={@program.sign_in != :optional} class="text-base font-medium text-gray-100">
+          <div class="border-b border-border-default px-5 py-4">
+            <h3 :if={@program.sign_in != :optional} class="text-read font-medium text-text-primary">
               Sign in to {@program.title}, in its own terminal
             </h3>
-            <p :if={@program.sign_in != :optional} class="mt-1 text-xs text-gray-400">
+            <p :if={@program.sign_in != :optional} class="mt-1 text-label text-text-secondary">
               The other way: {@program.title}'s own sign-in, running on your CYFR. Follow its steps with your plan.
             </p>
-            <h3 :if={@program.sign_in == :optional} class="text-base font-medium text-gray-100">
+            <h3 :if={@program.sign_in == :optional} class="text-read font-medium text-text-primary">
               Its own terminal
             </h3>
           </div>
           <div class="px-5 py-4">
             <TerminalComponent.frame :if={@own_terminal} terminal={@terminal} />
-            <p :if={not @own_terminal} class="text-xs text-gray-400" data-test="set-up-opening">
+            <p :if={not @own_terminal} class="text-label text-text-secondary" data-test="set-up-opening">
               {@facts[:terminal_refused] || "Opening its terminal…"}
             </p>
           </div>
-          <div class="flex flex-wrap items-center justify-between gap-3 border-t border-gray-800 px-5 py-3 text-xs">
+          <div class="flex flex-wrap items-center justify-between gap-3 border-t border-border-default px-5 py-3 text-label">
             <span
-              class={if @signed_in?, do: "text-emerald-400", else: "text-amber-300"}
+              class={if @signed_in?, do: "text-status-success", else: "text-status-warning"}
               data-test="set-up-terminal-state"
             >
               {cond do
@@ -838,7 +838,7 @@ defmodule PrismWeb.SetUpComponent do
                 type="button"
                 phx-click="steps"
                 phx-target={@myself}
-                class="text-gray-300 hover:underline"
+                class="text-text-secondary hover:underline"
               >
                 Back to the steps
               </button>
@@ -847,7 +847,7 @@ defmodule PrismWeb.SetUpComponent do
                 phx-click="close"
                 phx-target={@myself}
                 data-test="set-up-terminal-close"
-                class="rounded border border-gray-700 hover:bg-gray-800 px-3 py-1.5 font-medium text-gray-100"
+                class="rounded-full border border-border-control hover:bg-surface-overlay px-3 py-1.5 font-medium text-text-primary"
               >
                 {if @terminal_running?,
                   do: "Close; its terminal keeps running, under Programs",
@@ -900,19 +900,19 @@ defmodule PrismWeb.SetUpComponent do
     ~H"""
     <section id={@id} data-done={to_string(@done)} class="flex gap-4 px-5 py-4">
       <span class={[
-        "flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-xs font-semibold",
+        "flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-label font-semibold",
         cond do
-          @done -> "bg-emerald-800 text-emerald-100"
-          @ready -> "bg-indigo-600 text-white"
-          true -> "bg-gray-800 text-gray-400"
+          @done -> "bg-work-surface text-status-success"
+          @ready -> "bg-accent-primary text-on-accent"
+          true -> "bg-surface-overlay text-text-secondary"
         end
       ]}>
         {if @done, do: "✓", else: @n}
       </span>
       <div class={["min-w-0 flex-1", not @ready && not @done && "opacity-60"]}>
         <div class="flex flex-wrap items-baseline justify-between gap-x-3">
-          <h4 class="text-sm font-medium text-gray-100">{@title}</h4>
-          <span :for={state <- @state} class="text-xs text-gray-400" data-test="set-up-state">
+          <h4 class="text-note font-medium text-text-primary">{@title}</h4>
+          <span :for={state <- @state} class="text-label text-text-secondary" data-test="set-up-state">
             {render_slot(state)}
           </span>
         </div>
@@ -934,12 +934,12 @@ defmodule PrismWeb.SetUpComponent do
     ~H"""
     <div class="w-full space-y-3">
       <div :if={@page.code} class="inline-flex flex-col gap-1" data-test="set-up-device-code">
-        <span id="set-up-device-code-label" class="text-[11px] uppercase tracking-wider text-gray-500">
+        <span id="set-up-device-code-label" class="text-label text-text-muted">
           Your code
         </span>
         <code
           aria-labelledby="set-up-device-code-label"
-          class="rounded border border-gray-700 bg-gray-950 px-3 py-2 font-mono text-base tracking-widest text-gray-100"
+          class="rounded-md border border-border-control bg-surface-base px-3 py-2 font-mono text-read tracking-widest text-text-primary"
         >
           {@page.code}
         </code>
@@ -957,7 +957,7 @@ defmodule PrismWeb.SetUpComponent do
           target="_blank"
           rel="noopener noreferrer"
           data-test="set-up-open"
-          class="rounded bg-indigo-600 hover:bg-indigo-500 px-3 py-1.5 text-xs font-medium text-white"
+          class="rounded-md bg-accent-primary hover:bg-accent-hover px-3 py-1.5 text-label font-medium text-on-accent"
         >
           Open {@page.host}
         </a>
@@ -970,14 +970,14 @@ defmodule PrismWeb.SetUpComponent do
           placeholder="Paste the code"
           autocomplete="off"
           spellcheck="false"
-          class="min-w-0 flex-1 rounded bg-gray-950 border border-gray-700 px-3 py-1.5 text-xs text-gray-200 placeholder-gray-500 focus:border-indigo-500 focus:outline-none"
+          class="min-w-0 flex-1 rounded-md bg-surface-base border border-border-control px-3 py-1.5 text-label text-text-primary placeholder-text-muted focus:border-border-focus"
         />
         <button
           type="submit"
           disabled={@finishing}
           phx-disable-with="Checking the code…"
           data-test="set-up-finish"
-          class="rounded border border-gray-700 hover:bg-gray-800 disabled:opacity-50 px-3 py-1.5 text-xs font-medium text-gray-100"
+          class="rounded-full border border-border-control hover:bg-surface-overlay disabled:opacity-50 px-3 py-1.5 text-label font-medium text-text-primary"
         >
           {if @finishing, do: "Checking the code…", else: "Finish"}
         </button>
@@ -988,11 +988,11 @@ defmodule PrismWeb.SetUpComponent do
           target="_blank"
           rel="noopener noreferrer"
           data-test="set-up-open"
-          class="rounded bg-indigo-600 hover:bg-indigo-500 px-3 py-1.5 text-xs font-medium text-white"
+          class="rounded-md bg-accent-primary hover:bg-accent-hover px-3 py-1.5 text-label font-medium text-on-accent"
         >
           Open {@page.host}
         </a>
-        <span class="text-xs text-gray-400" data-test="set-up-waiting">
+        <span class="text-label text-text-secondary" data-test="set-up-waiting">
           This window goes on once you are signed in there.
         </span>
       </div>
@@ -1004,7 +1004,7 @@ defmodule PrismWeb.SetUpComponent do
 
   defp said(assigns) do
     ~H"""
-    <span role="status" class="text-xs text-amber-300" data-test="set-up-said">{@sentence}</span>
+    <span role="status" class="text-label text-status-warning" data-test="set-up-said">{@sentence}</span>
     """
   end
 end

@@ -700,13 +700,13 @@ defmodule PrismWeb.CompendiumLive do
   # taken_down versions. Returns `nil` for active (no badge rendered). Colors
   # chosen to match existing "Installed" / "Update" badges.
   defp entry_status_badge_class("deprecated"),
-    do: "bg-amber-900 text-amber-300"
+    do: "bg-warning-surface text-status-warning"
 
   defp entry_status_badge_class("yanked"),
-    do: "bg-red-900 text-red-300"
+    do: "bg-error-surface text-status-error"
 
   defp entry_status_badge_class("taken_down"),
-    do: "bg-red-950 text-red-400 border border-red-700"
+    do: "bg-error-surface text-status-error border border-status-error"
 
   defp entry_status_badge_class(_), do: nil
 
@@ -715,11 +715,11 @@ defmodule PrismWeb.CompendiumLive do
   defp entry_status_badge_label("taken_down"), do: "Taken Down"
   defp entry_status_badge_label(_), do: nil
 
-  defp progress_phase_color(:pulling), do: "bg-orange-400"
-  defp progress_phase_color(:pushing), do: "bg-blue-400"
-  defp progress_phase_color(:complete), do: "bg-green-400"
-  defp progress_phase_color(:error), do: "bg-red-400"
-  defp progress_phase_color(_), do: "bg-gray-600"
+  defp progress_phase_color(:pulling), do: "bg-status-warning"
+  defp progress_phase_color(:pushing), do: "bg-accent-primary"
+  defp progress_phase_color(:complete), do: "bg-status-success"
+  defp progress_phase_color(:error), do: "bg-error-surface"
+  defp progress_phase_color(_), do: "bg-surface-overlay"
 
   # The page's read of what the athanor holds (`ask/2`). What a refresh
   # shows while it reads is decided here, by its cause. One that follows
@@ -892,8 +892,8 @@ defmodule PrismWeb.CompendiumLive do
   defp kind_word("r"), do: "reagent"
   defp kind_word("t"), do: "tincture"
 
-  defp kind_badge_color("r"), do: "bg-blue-900 text-blue-300"
-  defp kind_badge_color("t"), do: "bg-amber-900 text-amber-300"
+  defp kind_badge_color("r"), do: "bg-surface-overlay text-text-primary underline"
+  defp kind_badge_color("t"), do: "bg-warning-surface text-status-warning"
 
   defp entries_count(1), do: "1 entry"
   defp entries_count(count), do: "#{count} entries"
@@ -1052,8 +1052,8 @@ defmodule PrismWeb.CompendiumLive do
 
   # The version-row badge for a provenance label. "Yours" (user) is the
   # default state and carries no badge noise.
-  defp provenance_badge("bundled"), do: {"bundled", "bg-gray-800 text-gray-400"}
-  defp provenance_badge("remote"), do: {"remote", "bg-sky-900/50 text-sky-300"}
+  defp provenance_badge("bundled"), do: {"bundled", "bg-surface-overlay text-text-secondary"}
+  defp provenance_badge("remote"), do: {"remote", "bg-surface-overlay text-status-info"}
   defp provenance_badge(_user_or_nil), do: nil
 
   # --- Render ---
@@ -1068,7 +1068,7 @@ defmodule PrismWeb.CompendiumLive do
 
     ~H"""
     <div class="space-y-6">
-      <div class="space-y-1 text-sm text-gray-400" data-test="compendium-words">
+      <div class="space-y-1 text-note text-text-secondary" data-test="compendium-words">
         <p data-glossary="compendium">{Prima.Glossary.sentence(:compendium)}</p>
         <p data-glossary="entry">{Prima.Glossary.sentence(:entry)}</p>
         <p data-glossary="reference">{Prima.Glossary.sentence(:reference)}</p>
@@ -1124,20 +1124,20 @@ defmodule PrismWeb.CompendiumLive do
       </div>
 
       <!-- Search Results -->
-      <div :if={@search_searching} class="text-center text-gray-500 py-8">
+      <div :if={@search_searching} class="text-center text-text-muted py-8">
         Searching registry...
       </div>
 
       <div
         :if={@search_note}
         data-test="search-note"
-        class="-mb-3 rounded-lg bg-yellow-900/30 border border-yellow-800/50 px-4 py-2 text-sm text-yellow-300"
+        class="-mb-3 rounded-lg bg-warning-surface border border-status-warning px-4 py-2 text-note text-status-warning"
       >
         {@search_note}
       </div>
 
       <div :if={@search_results != nil && !@search_searching}>
-        <p :if={@search_registry_empty} data-test="registry-empty" class="mb-3 text-sm text-gray-400">
+        <p :if={@search_registry_empty} data-test="registry-empty" class="mb-3 text-note text-text-secondary">
           The registry lists nothing matching "{@search_query}".
         </p>
 
@@ -1146,30 +1146,30 @@ defmodule PrismWeb.CompendiumLive do
         </div>
 
         <.card :if={@search_results != []}>
-          <div class="px-4 py-3 border-b border-gray-800">
-            <span class="text-sm text-gray-400">{entries_count(length(@search_results))}</span>
+          <div class="px-4 py-3 border-b border-border-default">
+            <span class="text-note text-text-secondary">{entries_count(length(@search_results))}</span>
           </div>
           <div class="overflow-x-auto">
-            <table class="min-w-full divide-y divide-gray-800">
+            <table class="min-w-full divide-y divide-border-default">
               <thead>
                 <tr>
-                  <th class="px-4 py-3 text-left text-xs font-medium uppercase tracking-wider text-gray-500 w-1/4 lg:w-1/5">
+                  <th class="px-4 py-3 text-left text-label font-medium text-text-muted w-1/4 lg:w-1/5">
                     Name
                   </th>
-                  <th class="px-4 py-3 text-left text-xs font-medium uppercase tracking-wider text-gray-500 w-1/5 lg:w-1/6">
+                  <th class="px-4 py-3 text-left text-label font-medium text-text-muted w-1/5 lg:w-1/6">
                     Publisher
                   </th>
-                  <th class="px-4 py-3 text-left text-xs font-medium uppercase tracking-wider text-gray-500">
+                  <th class="px-4 py-3 text-left text-label font-medium text-text-muted">
                     Description
                   </th>
-                  <th class="px-4 py-3 text-left text-xs font-medium uppercase tracking-wider text-gray-500 w-24">
+                  <th class="px-4 py-3 text-left text-label font-medium text-text-muted w-24">
                     Status
                   </th>
-                  <th class="px-4 py-3 text-right text-xs font-medium uppercase tracking-wider text-gray-500 w-20">
+                  <th class="px-4 py-3 text-right text-label font-medium text-text-muted w-20">
                   </th>
                 </tr>
               </thead>
-              <tbody class="divide-y divide-gray-800">
+              <tbody class="divide-y divide-border-default">
                 <%= for group <- @search_results do %>
                   <% latest_ref = build_search_ref(group.latest) %>
                   <% status =
@@ -1179,41 +1179,41 @@ defmodule PrismWeb.CompendiumLive do
                     phx-click="toggle_search_expand"
                     phx-value-name={group.name}
                   >
-                    <td class="px-4 py-3 text-sm whitespace-nowrap">
+                    <td class="px-4 py-3 text-note whitespace-nowrap">
                       <span class="inline-flex items-center gap-1.5">
-                        <span class="text-blue-400 font-mono text-xs">{group.name}</span>
+                        <span class="text-text-primary underline font-mono text-label">{group.name}</span>
                         <span
                           :if={group.version_count > 1}
-                          class="text-[10px] text-gray-600"
+                          class="text-label text-text-muted"
                         >
                           {group.version_count}v
                         </span>
                       </span>
                     </td>
-                    <td class="px-4 py-3 text-sm text-gray-400 font-mono text-xs">
+                    <td class="px-4 py-3 text-note text-text-secondary font-mono text-label">
                       {group.publisher}
                       <span
                         :if={entry_status_badge_class(group.status)}
-                        class={"ml-2 inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-medium " <> entry_status_badge_class(group.status)}
+                        class={"ml-2 inline-flex items-center px-1.5 py-0.5 rounded-md text-label font-medium " <> entry_status_badge_class(group.status)}
                         title={group.status_reason || "Status: #{group.status}"}
                       >
                         {entry_status_badge_label(group.status)}
                       </span>
                     </td>
-                    <td class="px-4 py-3 text-sm text-gray-300 truncate max-w-0">
+                    <td class="px-4 py-3 text-note text-text-secondary truncate max-w-0">
                       {group.description || "-"}
                     </td>
-                    <td class="px-4 py-3 text-sm">
+                    <td class="px-4 py-3 text-note">
                       <span
                         :if={status == :installed}
-                        class="inline-flex items-center px-2 py-0.5 rounded text-xs font-medium bg-green-900 text-green-300"
+                        class="inline-flex items-center px-2 py-0.5 rounded-md text-label font-medium bg-work-surface text-status-success"
                       >
                         Installed
                       </span>
                       <span
                         :if={status != :unknown && group.update_available}
                         data-test="search-update"
-                        class="inline-flex items-center px-2 py-0.5 rounded text-xs font-medium bg-yellow-900 text-yellow-300"
+                        class="inline-flex items-center px-2 py-0.5 rounded-md text-label font-medium bg-warning-surface text-status-warning"
                       >
                         Update
                       </span>
@@ -1222,7 +1222,7 @@ defmodule PrismWeb.CompendiumLive do
                       <.button
                         :if={status == :not_installed && !MapSet.member?(@pulling, latest_ref)}
                         variant="primary"
-                        class="text-xs px-3 py-1"
+                        class="text-label px-3 py-1"
                         phx-click="pull"
                         phx-value-ref={latest_ref}
                       >
@@ -1230,7 +1230,7 @@ defmodule PrismWeb.CompendiumLive do
                       </.button>
                       <span
                         :if={MapSet.member?(@pulling, latest_ref)}
-                        class="text-xs text-gray-400"
+                        class="text-label text-text-secondary"
                       >
                         Pulling...
                       </span>
@@ -1239,14 +1239,14 @@ defmodule PrismWeb.CompendiumLive do
                           status == :installed && is_binary(group.latest[:remote_latest]) &&
                             !group.update_available
                         }
-                        class="text-xs text-gray-500"
+                        class="text-label text-text-muted"
                       >
                         Up to date
                       </span>
                     </td>
                   </tr>
                   <!-- Expanded versions -->
-                  <tr :if={@search_expanded == group.name} class="bg-gray-900/40">
+                  <tr :if={@search_expanded == group.name} class="bg-surface-raised">
                     <td colspan="5" class="px-6 py-2">
                       <div class="space-y-1">
                         <%= for ver <- group.versions do %>
@@ -1254,13 +1254,13 @@ defmodule PrismWeb.CompendiumLive do
                           <% ver_status =
                             search_install_status(ver, group, @search_refreshing) %>
                           <div class="flex items-center justify-between py-1.5">
-                            <span class="font-mono text-xs text-gray-300">
+                            <span class="font-mono text-label text-text-secondary">
                               {entry_field(ver, :version)}
                             </span>
                             <div class="flex items-center gap-2">
                               <span
                                 :if={ver_status == :installed}
-                                class="inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-medium bg-green-900/50 text-green-400"
+                                class="inline-flex items-center px-1.5 py-0.5 rounded-md text-label font-medium bg-work-surface text-status-success"
                               >
                                 Installed
                               </span>
@@ -1270,7 +1270,7 @@ defmodule PrismWeb.CompendiumLive do
                                     !MapSet.member?(@pulling, ver_ref)
                                 }
                                 variant="ghost"
-                                class="text-xs px-2 py-0.5"
+                                class="text-label px-2 py-0.5"
                                 phx-click="pull"
                                 phx-value-ref={ver_ref}
                               >
@@ -1278,7 +1278,7 @@ defmodule PrismWeb.CompendiumLive do
                               </.button>
                               <span
                                 :if={MapSet.member?(@pulling, ver_ref)}
-                                class="text-xs text-gray-400"
+                                class="text-label text-text-secondary"
                               >
                                 Pulling...
                               </span>
@@ -1296,7 +1296,7 @@ defmodule PrismWeb.CompendiumLive do
       </div>
 
       <!-- Divider -->
-      <div class="border-t border-gray-800"></div>
+      <div class="border-t border-border-default"></div>
 
       <!-- Installed entries -->
       <div class="flex items-center justify-between">
@@ -1319,13 +1319,13 @@ defmodule PrismWeb.CompendiumLive do
         </div>
       </div>
 
-      <div :if={@loading} class="text-center text-gray-500 py-12">Loading...</div>
+      <div :if={@loading} class="text-center text-text-muted py-12">Loading...</div>
 
       <p
         :if={!@loading && @entries_refusal}
         role="alert"
         data-test="entries-refusal"
-        class="py-8 text-sm text-red-400"
+        class="py-8 text-note text-status-error"
       >
         Your entries could not be read: {@entries_refusal}
       </p>
@@ -1338,66 +1338,66 @@ defmodule PrismWeb.CompendiumLive do
       <div :if={!@loading && @entries != []} class="space-y-6">
         <section :for={{kind, groups} <- @sorted_groups} data-kind={kind}>
           <div class="flex items-center gap-2 mb-1">
-            <h3 class="text-sm font-semibold text-text-primary">{kind_label(kind)}</h3>
+            <h3 class="text-note font-semibold text-text-primary">{kind_label(kind)}</h3>
             <span class={"inline-flex items-center px-2 py-0.5 rounded text-xs font-medium #{kind_badge_color(kind)}"}>
               {length(groups)}
             </span>
           </div>
-          <p class="mb-3 text-sm text-gray-400" data-glossary={kind_word(kind)}>
+          <p class="mb-3 text-note text-text-secondary" data-glossary={kind_word(kind)}>
             {kind_sentence(kind)}
           </p>
           <.card>
             <div class="overflow-x-auto">
-              <table class="min-w-full divide-y divide-gray-800">
+              <table class="min-w-full divide-y divide-border-default">
                 <thead>
                   <tr>
-                    <th class="px-4 py-3 text-left text-xs font-medium uppercase tracking-wider text-gray-500 w-1/4 lg:w-1/5">
+                    <th class="px-4 py-3 text-left text-label font-medium text-text-muted w-1/4 lg:w-1/5">
                       Name
                     </th>
-                    <th class="px-4 py-3 text-left text-xs font-medium uppercase tracking-wider text-gray-500 w-1/5 lg:w-1/6">
+                    <th class="px-4 py-3 text-left text-label font-medium text-text-muted w-1/5 lg:w-1/6">
                       Publisher
                     </th>
-                    <th class="px-4 py-3 text-left text-xs font-medium uppercase tracking-wider text-gray-500">
+                    <th class="px-4 py-3 text-left text-label font-medium text-text-muted">
                       Description
                     </th>
                   </tr>
                 </thead>
-                <tbody class="divide-y divide-gray-800">
+                <tbody class="divide-y divide-border-default">
                   <%= for group <- groups do %>
                     <tr
                       phx-click="toggle_expand"
                       phx-value-ref={group.name_ref}
                       class={"cursor-pointer transition-colors #{if @expanded_ref == group.name_ref, do: "bg-gray-800/80", else: "hover:bg-gray-800/50"}"}
                     >
-                      <td class="px-4 py-3 text-sm whitespace-nowrap">
+                      <td class="px-4 py-3 text-note whitespace-nowrap">
                         <span class="inline-flex items-center gap-1.5">
-                          <span class="text-blue-400 font-mono text-xs">
+                          <span class="text-text-primary underline font-mono text-label">
                             {extract_name(group.name_ref)}
                           </span>
                           <span
                             :if={group.version_count > 1}
-                            class="text-[10px] text-gray-600"
+                            class="text-label text-text-muted"
                           >
                             {group.version_count}v
                           </span>
                           <span
                             :if={Enum.any?(group.versions, &newer_shipped_ref/1)}
-                            class="inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-medium bg-emerald-900/50 text-emerald-300"
+                            class="inline-flex items-center px-1.5 py-0.5 rounded-md text-label font-medium bg-work-surface text-status-success"
                             title="a newer shipped version exists"
                           >
                             update
                           </span>
                         </span>
                       </td>
-                      <td class="px-4 py-3 text-sm text-gray-400 whitespace-nowrap font-mono text-xs">
+                      <td class="px-4 py-3 text-note text-text-secondary whitespace-nowrap font-mono text-label">
                         {extract_publisher(group.latest)}
                       </td>
-                      <td class="px-4 py-3 text-sm text-gray-300 truncate max-w-0">
+                      <td class="px-4 py-3 text-note text-text-secondary truncate max-w-0">
                         {group.description || "-"}
                       </td>
                     </tr>
                     <!-- Expanded detail row -->
-                    <tr :if={@expanded_ref == group.name_ref} class="bg-gray-900/60">
+                    <tr :if={@expanded_ref == group.name_ref} class="bg-surface-raised">
                       <td colspan="3" class="px-4 py-4">
                         <.live_loading :if={@expanded_loading} message="Loading…" />
                         <div :if={@expanded_detail} class="space-y-4">
@@ -1410,13 +1410,13 @@ defmodule PrismWeb.CompendiumLive do
                               )
                             }
                             data-test="run-page"
-                            class="inline-flex items-center gap-1 text-sm text-blue-400 hover:underline"
+                            class="inline-flex items-center gap-1 text-note text-text-primary underline hover:underline"
                           >
                             Run {extract_name(group.name_ref)} &rarr;
                           </.link>
                           <!-- Description -->
                           <div :if={@expanded_detail["description"] not in [nil, ""]}>
-                            <p class="text-sm text-gray-300">
+                            <p class="text-note text-text-secondary">
                               {@expanded_detail["description"]}
                             </p>
                           </div>
@@ -1428,7 +1428,7 @@ defmodule PrismWeb.CompendiumLive do
                             <div class="flex flex-wrap gap-1">
                               <span
                                 :for={tag <- @expanded_detail["tags"]}
-                                class="inline-flex items-center px-2 py-0.5 rounded text-xs font-medium bg-gray-800 text-gray-300"
+                                class="inline-flex items-center px-2 py-0.5 rounded-md text-label font-medium bg-surface-overlay text-text-secondary"
                               >
                                 {tag}
                               </span>
@@ -1437,37 +1437,37 @@ defmodule PrismWeb.CompendiumLive do
 
                           <!-- Versions table -->
                           <div>
-                            <h4 class="text-xs font-semibold text-gray-400 uppercase mb-2">
+                            <h4 class="text-label font-semibold text-text-secondary mb-2">
                               Installed Versions
                             </h4>
-                            <div class="rounded-lg border border-gray-800 overflow-hidden">
-                              <table class="min-w-full divide-y divide-gray-800">
-                                <thead class="bg-gray-900/50">
+                            <div class="rounded-lg border border-border-default overflow-hidden">
+                              <table class="min-w-full divide-y divide-border-default">
+                                <thead class="bg-surface-raised">
                                   <tr>
-                                    <th class="px-3 py-2 text-left text-xs font-medium text-gray-500">
+                                    <th class="px-3 py-2 text-left text-label font-medium text-text-muted">
                                       Version
                                     </th>
-                                    <th class="px-3 py-2 text-left text-xs font-medium text-gray-500">
+                                    <th class="px-3 py-2 text-left text-label font-medium text-text-muted">
                                       Size
                                     </th>
-                                    <th class="px-3 py-2 text-left text-xs font-medium text-gray-500">
+                                    <th class="px-3 py-2 text-left text-label font-medium text-text-muted">
                                       Digest
                                     </th>
-                                    <th class="px-3 py-2 text-right text-xs font-medium text-gray-500">
+                                    <th class="px-3 py-2 text-right text-label font-medium text-text-muted">
                                     </th>
                                   </tr>
                                 </thead>
-                                <tbody class="divide-y divide-gray-800/50">
+                                <tbody class="divide-y divide-border-default">
                                   <%= for {ver, idx} <- Enum.with_index(@expanded_versions) do %>
                                     <% ver_ref = entry_ref(ver) %>
-                                    <tr class="hover:bg-gray-800/30">
-                                      <td class="px-3 py-2 text-sm">
+                                    <tr class="hover:bg-surface-overlay">
+                                      <td class="px-3 py-2 text-note">
                                         <span class="font-mono text-text-primary">
                                           {entry_field(ver, :version)}
                                         </span>
                                         <span
                                           :if={idx == 0}
-                                          class="ml-1.5 inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-medium bg-blue-900/50 text-blue-300"
+                                          class="ml-1.5 inline-flex items-center px-1.5 py-0.5 rounded-md text-label font-medium bg-surface-overlay text-text-primary underline"
                                         >
                                           latest
                                         </span>
@@ -1480,16 +1480,16 @@ defmodule PrismWeb.CompendiumLive do
                                         </span>
                                         <span
                                           :if={entry_field(ver, :upstream_superseded)}
-                                          class="ml-1.5 inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-medium bg-emerald-900/50 text-emerald-300"
+                                          class="ml-1.5 inline-flex items-center px-1.5 py-0.5 rounded-md text-label font-medium bg-work-surface text-status-success"
                                           title={"forked from #{entry_field(ver, :forked_from)} — a newer upstream version is available locally"}
                                         >
                                           upstream updated
                                         </span>
                                       </td>
-                                      <td class="px-3 py-2 text-sm text-gray-400">
+                                      <td class="px-3 py-2 text-note text-text-secondary">
                                         {format_bytes(entry_field(ver, :size))}
                                       </td>
-                                      <td class="px-3 py-2 text-sm text-gray-500 font-mono text-xs">
+                                      <td class="px-3 py-2 text-note text-text-muted font-mono text-label">
                                         <span title={entry_field(ver, :digest) || ""}>
                                           {(entry_field(ver, :digest) || "")
                                           |> to_string()
@@ -1501,14 +1501,14 @@ defmodule PrismWeb.CompendiumLive do
                                           <% newer_ref = newer_shipped_ref(ver) %>
                                           <span
                                             :if={newer_ref && MapSet.member?(@pulling, newer_ref)}
-                                            class="text-xs text-emerald-400 animate-pulse"
+                                            class="text-label text-status-success animate-pulse"
                                           >
                                             Updating...
                                           </span>
                                           <.button
                                             :if={newer_ref && !MapSet.member?(@pulling, newer_ref)}
                                             variant="ghost"
-                                            class="text-xs px-2 py-0.5 text-emerald-400 hover:text-emerald-300"
+                                            class="text-label px-2 py-0.5 text-status-success hover:text-status-success"
                                             phx-click="pull"
                                             phx-value-ref={newer_ref}
                                             title="copy the newer shipped version in beside this one"
@@ -1517,7 +1517,7 @@ defmodule PrismWeb.CompendiumLive do
                                           </.button>
                                           <span
                                             :if={@pushing == ver_ref}
-                                            class="text-xs text-blue-400 animate-pulse"
+                                            class="text-label text-text-primary underline animate-pulse"
                                           >
                                             Pushing...
                                           </span>
@@ -1527,7 +1527,7 @@ defmodule PrismWeb.CompendiumLive do
                                                 !@pushing
                                             }
                                             variant="ghost"
-                                            class="text-xs px-2 py-0.5"
+                                            class="text-label px-2 py-0.5"
                                             phx-click="ask_push"
                                             phx-value-ref={ver_ref}
                                           >
@@ -1538,7 +1538,7 @@ defmodule PrismWeb.CompendiumLive do
                                               entry_field(ver, :provenance) == "bundled" && !@pushing
                                             }
                                             variant="ghost"
-                                            class="text-xs px-2 py-0.5 text-amber-400 hover:text-amber-300"
+                                            class="text-label px-2 py-0.5 text-status-warning hover:text-status-warning"
                                             phx-click="ask_reset"
                                             phx-value-ref={ver_ref}
                                           >
@@ -1549,7 +1549,7 @@ defmodule PrismWeb.CompendiumLive do
                                               entry_field(ver, :provenance) != "bundled" && !@pushing
                                             }
                                             variant="ghost"
-                                            class="text-xs px-2 py-0.5 text-red-400 hover:text-red-300"
+                                            class="text-label px-2 py-0.5 text-status-error hover:text-status-error"
                                             phx-click="ask_remove"
                                             phx-value-ref={ver_ref}
                                           >
@@ -1565,7 +1565,7 @@ defmodule PrismWeb.CompendiumLive do
                             <p
                               :if={Enum.any?(@expanded_versions, &newer_shipped_ref/1)}
                               data-test="update-note"
-                              class="mt-2 text-xs text-gray-400"
+                              class="mt-2 text-label text-text-secondary"
                             >
                               Update copies the newer version in beside the one you hold. {kept_words()}
                             </p>
@@ -1574,17 +1574,17 @@ defmodule PrismWeb.CompendiumLive do
                               :if={@progress_log != []}
                               id="version-progress-log"
                               phx-hook="ScrollBottom"
-                              class="mt-2 bg-gray-950 rounded p-3 max-h-32 overflow-y-auto space-y-0.5"
+                              class="mt-2 bg-surface-base rounded-md p-3 max-h-32 overflow-y-auto space-y-0.5"
                             >
                               <div
                                 :for={entry <- @progress_log}
-                                class="flex items-start gap-2 text-xs font-mono"
+                                class="flex items-start gap-2 text-label font-mono"
                               >
                                 <span class={[
                                   "shrink-0 w-2 h-2 rounded-full mt-1",
                                   progress_phase_color(entry.phase)
                                 ]} />
-                                <span class="break-all text-gray-300">
+                                <span class="break-all text-text-secondary">
                                   {entry.message}
                                 </span>
                               </div>
@@ -1594,7 +1594,7 @@ defmodule PrismWeb.CompendiumLive do
                         <div
                           :if={@expanded_detail_refusal}
                           data-test="detail-refused"
-                          class="text-sm text-red-300 p-4"
+                          class="text-note text-status-error p-4"
                         >
                           <.said_line
                             id="detail-refused"
@@ -1603,7 +1603,7 @@ defmodule PrismWeb.CompendiumLive do
                         </div>
                         <div
                           :if={!@expanded_detail && !@expanded_detail_refusal}
-                          class="text-center text-gray-500 py-4 text-sm"
+                          class="text-center text-text-muted py-4 text-note"
                         >
                           Loading...
                         </div>
@@ -1633,7 +1633,7 @@ defmodule PrismWeb.CompendiumLive do
           id={"receipt-" <> kept.id}
           data-receipt={kept.receipt.entry}
           phx-mounted={JS.dispatch("phx:reveal")}
-          class="flex items-start justify-between gap-3 rounded-lg border border-gray-800 bg-gray-900 px-4 py-3 text-sm text-gray-300 shadow-lg"
+          class="flex items-start justify-between gap-3 rounded-lg border border-border-default bg-surface-raised px-4 py-3 text-note text-text-secondary shadow-lg"
         >
           <PrismWeb.PullReceipt.receipt receipt={kept.receipt} words={kept_words()} />
           <button
@@ -1641,7 +1641,7 @@ defmodule PrismWeb.CompendiumLive do
             phx-click="dismiss_receipt"
             phx-value-id={kept.id}
             aria-label="Dismiss"
-            class="text-gray-500 hover:text-gray-300"
+            class="text-text-muted hover:text-text-secondary"
           >
             &times;
           </button>

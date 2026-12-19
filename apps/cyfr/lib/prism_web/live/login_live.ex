@@ -593,7 +593,7 @@ defmodule PrismWeb.LoginLive do
     ~H"""
     <.flash_group flash={@flash} />
     <div
-      class="min-h-screen flex items-center justify-center bg-gray-950 px-4 py-8"
+      class="min-h-screen flex items-center justify-center bg-surface-base px-4 py-8"
       data-account-directory={Sanctum.directory_url()}
     >
       <div class="max-w-md w-full space-y-8">
@@ -601,13 +601,13 @@ defmodule PrismWeb.LoginLive do
           <img
             src={~p"/images/logo.jpg"}
             alt="Aqua"
-            class="h-14 w-14 rounded-full mx-auto ring-2 ring-indigo-400/30"
+            class="h-14 w-14 rounded-full mx-auto ring-2 ring-border-focus"
           />
-          <p class="text-sm text-indigo-300/70 uppercase tracking-[0.3em] mb-4">
+          <p class="text-note text-text-primary underline tracking-[0.3em] mb-4">
             Dear Alchemist&hellip;
           </p>
-          <h1 class="text-3xl md:text-4xl font-extrabold tracking-tight text-indigo-200/80 leading-tight">
-            Welcome to <span class="text-indigo-300">CYFR</span>,<br /> your secure personal foundry.
+          <h1 class="text-title md:text-4xl font-extrabold tracking-tight text-text-primary underline leading-tight">
+            Welcome to <span class="text-text-primary underline">CYFR</span>,<br /> your secure personal foundry.
           </h1>
         </div>
 
@@ -615,13 +615,13 @@ defmodule PrismWeb.LoginLive do
               that hands this page the answer in the fragment. --%>
         <div id="account-return" phx-hook="SystemLayer" data-account="return" hidden></div>
 
-        <div class="bg-gray-900 rounded-lg shadow-xl p-8 space-y-4">
+        <div class="bg-surface-raised rounded-lg shadow-xl p-8 space-y-4">
           <%!-- A refusal is said whether or not the CYFR has a person yet. --%>
           <div
             :if={@error && !@checking && !@confirmed && !@registered}
             role="alert"
             data-test="sign-in-error"
-            class="rounded-lg bg-red-900/50 border border-red-800 px-4 py-3 text-sm text-red-300"
+            class="rounded-lg bg-error-surface border border-status-error px-4 py-3 text-note text-status-error"
           >
             {@error}
             <.link :if={@signed_in_already} navigate={~p"/"} class="underline">Go to CYFR</.link>
@@ -631,21 +631,21 @@ defmodule PrismWeb.LoginLive do
                 sign-in comes back here, and its check's line and outcome
                 stand alone. --%>
           <div :if={!@set_up and !@checking} data-test="not-set-up" class="space-y-3">
-            <h2 class="text-lg font-medium text-text-primary text-center">
+            <h2 class="text-heading font-medium text-text-primary text-center">
               This CYFR is not set up yet
             </h2>
-            <p class="text-sm text-gray-300 leading-relaxed">
+            <p class="text-note text-text-secondary leading-relaxed">
               Open its setup link, or press Open CYFR in the CYFR app that set it up. Whoever does
               becomes its administrator.
             </p>
-            <p data-test="setup-link-where" class="text-sm text-gray-300 leading-relaxed">
-              On the computer CYFR runs on, <code class="text-gray-100">cyfr up</code>
+            <p data-test="setup-link-where" class="text-note text-text-secondary leading-relaxed">
+              On the computer CYFR runs on, <code class="text-text-primary">cyfr up</code>
               prints the link; a hosted CYFR's comes from its host.
             </p>
-            <p data-test="setup-over-ssh" class="text-sm text-gray-300 leading-relaxed">
-              Over SSH, <code class="text-gray-100">cyfr up</code>
+            <p data-test="setup-over-ssh" class="text-note text-text-secondary leading-relaxed">
+              Over SSH, <code class="text-text-primary">cyfr up</code>
               prints a link for the CYFR app alone. For a browser,
-              <code class="text-gray-100">cyfr access</code>
+              <code class="text-text-primary">cyfr access</code>
               asks which way you want, starts it and prints the link.
             </p>
           </div>
@@ -654,7 +654,7 @@ defmodule PrismWeb.LoginLive do
             :if={@checking}
             role="status"
             data-test="answer-checking"
-            class="text-sm text-gray-300 text-center"
+            class="text-note text-text-secondary text-center"
           >
             Checking what you signed.
           </p>
@@ -663,11 +663,11 @@ defmodule PrismWeb.LoginLive do
             <p
               role={if @registered.failed?, do: "alert", else: "status"}
               data-test="registry-done"
-              class={["text-sm", if(@registered.failed?, do: "text-red-300", else: "text-gray-200")]}
+              class={["text-note", if(@registered.failed?, do: "text-status-error", else: "text-text-primary")]}
             >
               <.said_line id="registry-done" line={@registered.message} />
             </p>
-            <dl :if={@registered.record} data-test="dns-record" class="space-y-3 text-sm">
+            <dl :if={@registered.record} data-test="dns-record" class="space-y-3 text-note">
               <div
                 :for={
                   {label, text} <- [
@@ -677,9 +677,9 @@ defmodule PrismWeb.LoginLive do
                 }
                 class="space-y-1"
               >
-                <dt class="text-xs text-gray-400">{label}</dt>
+                <dt class="text-label text-text-secondary">{label}</dt>
                 <dd class="flex items-center gap-2">
-                  <code class="min-w-0 flex-1 break-all rounded bg-gray-800 px-2 py-2 text-xs text-gray-100">{text}</code>
+                  <code class="min-w-0 flex-1 break-all rounded-md bg-surface-overlay px-2 py-2 text-label text-text-primary">{text}</code>
                   <.button
                     variant="ghost"
                     aria-label={"Copy the " <> String.downcase(label)}
@@ -694,7 +694,7 @@ defmodule PrismWeb.LoginLive do
               :if={terms = @registered.terms}
               role="status"
               data-test="terms-notice"
-              class="rounded-lg bg-gray-800 border border-gray-700 px-4 py-3 text-sm text-gray-200"
+              class="rounded-lg bg-surface-overlay border border-border-control px-4 py-3 text-note text-text-primary"
             >
               The account service's terms changed on {terms.changed_on}. They are now version {terms.version}, and using the account service means you accept them.
               <a :if={terms.read} href={terms.read} data-test="terms-read" class="underline">
@@ -705,15 +705,15 @@ defmodule PrismWeb.LoginLive do
               type="button"
               phx-click="registered_seen"
               data-test="registered-continue"
-              class="block w-full text-center px-4 py-3 bg-indigo-900/60 hover:bg-indigo-900 text-white rounded-lg border border-indigo-700 transition-colors cursor-pointer"
+              class="block w-full text-center px-4 py-3 bg-surface-overlay hover:bg-surface-overlay text-white rounded-full border border-border-focus transition-colors cursor-pointer"
             >
               Continue
             </button>
           </div>
 
           <div :if={@confirmed} role="status" data-test="confirmed" class="space-y-2 text-center">
-            <h2 class="text-lg font-medium text-text-primary">Confirmed</h2>
-            <p class="text-sm text-gray-300">
+            <h2 class="text-heading font-medium text-text-primary">Confirmed</h2>
+            <p class="text-note text-text-secondary">
               This tab closes by itself. If it stays open, close it.
             </p>
           </div>
@@ -724,10 +724,10 @@ defmodule PrismWeb.LoginLive do
             data-test="signed-in"
             class="space-y-4 text-center"
           >
-            <p class="text-sm text-gray-200">You are signed in.</p>
+            <p class="text-note text-text-primary">You are signed in.</p>
             <.link
               navigate={~p"/"}
-              class="block w-full px-4 py-3 bg-indigo-900/60 hover:bg-indigo-900 text-white rounded-lg border border-indigo-700 transition-colors"
+              class="block w-full px-4 py-3 bg-surface-overlay hover:bg-surface-overlay text-white rounded-lg border border-border-focus transition-colors"
             >
               Go to CYFR
             </.link>
@@ -741,7 +741,7 @@ defmodule PrismWeb.LoginLive do
               :if={@notice}
               role="status"
               data-test="sign-in-notice"
-              class="rounded-lg bg-gray-800 border border-gray-700 px-4 py-3 text-sm text-gray-200"
+              class="rounded-lg bg-surface-overlay border border-border-control px-4 py-3 text-note text-text-primary"
             >
               {@notice}
             </p>
@@ -750,7 +750,7 @@ defmodule PrismWeb.LoginLive do
               :if={@waiting}
               role="status"
               data-test="passkey-waiting"
-              class="rounded-lg border border-indigo-700 px-4 py-3 text-sm text-gray-300 space-y-2"
+              class="rounded-lg border border-border-focus px-4 py-3 text-note text-text-secondary space-y-2"
             >
               <p class="font-medium text-text-primary">Approve this browser's passkey</p>
               <p>
@@ -765,14 +765,14 @@ defmodule PrismWeb.LoginLive do
               type="button"
               phx-click="sign_in"
               data-test="sign-in"
-              class="flex items-center justify-center gap-3 w-full px-4 py-3 bg-indigo-900/60 hover:bg-indigo-900 text-white rounded-lg border border-indigo-700 transition-colors cursor-pointer"
+              class="flex items-center justify-center gap-3 w-full px-4 py-3 bg-surface-overlay hover:bg-surface-overlay text-white rounded-full border border-border-focus transition-colors cursor-pointer"
             >
               Sign in with your @name
             </button>
             <p
               :if={@invitation_only}
               data-test="invitation-only"
-              class="text-sm text-gray-400 text-center"
+              class="text-note text-text-secondary text-center"
             >
               Only people with an invitation can join this CYFR.
             </p>
@@ -780,7 +780,7 @@ defmodule PrismWeb.LoginLive do
               type="button"
               phx-click="create"
               data-test="create-account"
-              class="w-full px-4 py-3 bg-gray-800 hover:bg-gray-700 text-text-primary rounded-lg border border-gray-700 transition-colors cursor-pointer"
+              class="w-full px-4 py-3 bg-surface-overlay hover:bg-surface-overlay text-text-primary rounded-full border border-border-control transition-colors cursor-pointer"
             >
               Get your @name
             </button>

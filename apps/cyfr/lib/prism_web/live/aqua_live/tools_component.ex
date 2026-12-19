@@ -468,14 +468,14 @@ defmodule PrismWeb.AquaLive.ToolsComponent do
       <p
         :if={@loaded and @soul_unread != nil}
         data-test="agents-unavailable"
-        class="px-4 py-6 text-center text-xs text-amber-300"
+        class="px-4 py-6 text-center text-label text-status-warning"
       >
         {@soul_unread}
       </p>
       <section
         :if={@soul}
         id="aqua-may-use-panel"
-        class="rounded-lg border border-gray-800 bg-gray-900/60 px-4 py-3"
+        class="rounded-lg border border-border-default bg-surface-raised px-4 py-3"
       >
         <.may_use
           myself={@myself}
@@ -526,10 +526,10 @@ defmodule PrismWeb.AquaLive.ToolsComponent do
       class="space-y-3"
     >
       <div>
-        <p class="mt-0.5 text-xs text-gray-400">
+        <p class="mt-0.5 text-label text-text-secondary">
           These switches bind CYFR's tools and your MCP servers, not a program's own tools or setup.
         </p>
-        <p class="mt-0.5 text-xs text-gray-400">
+        <p class="mt-0.5 text-label text-text-secondary">
           A program can still reach a host you said no to on a card. To limit that, set its Hosts in Programs, under Settings.
         </p>
         <.notice said={@said} />
@@ -538,18 +538,18 @@ defmodule PrismWeb.AquaLive.ToolsComponent do
       <.tools_mode mode={@agent["tools_mode"]} answers={@answers} target={@myself} />
 
       <div class="space-y-1.5">
-        <h5 class="text-xs font-medium text-gray-300">Your MCP servers</h5>
+        <h5 class="text-label font-medium text-text-secondary">Your MCP servers</h5>
         <p
           :if={@unread?}
           data-test="aqua-servers-unread"
-          class="flex flex-wrap items-center gap-2 text-[11px] text-amber-300"
+          class="flex flex-wrap items-center gap-2 text-label text-status-warning"
         >
           Your MCP servers cannot be read right now.
           <button
             type="button"
             phx-click="offerings_again"
             phx-target={@myself}
-            class="rounded px-2 py-1 text-blue-400 hover:bg-gray-800 hover:text-blue-300"
+            class="rounded-full px-2 py-1 text-text-primary underline hover:bg-surface-overlay hover:text-text-secondary"
           >
             Ask again
           </button>
@@ -557,19 +557,19 @@ defmodule PrismWeb.AquaLive.ToolsComponent do
         <p
           :if={@servers == [] and not @unread?}
           data-test="aqua-no-servers"
-          class="rounded border border-dashed border-gray-800 px-3 py-2 text-[11px] text-gray-500"
+          class="rounded-md border border-dashed border-border-default px-3 py-2 text-label text-text-muted"
         >
           No MCP server here yet. One you add on
           <.link
             :if={@athanor}
             navigate={PrismWeb.Focus.path(@athanor, "/mcp-servers")}
-            class="text-blue-400 hover:underline"
+            class="text-text-primary underline hover:underline"
           >
             MCP servers
           </.link>
           shows here with its tools, resources and prompts, off until you switch them on.
         </p>
-        <div :if={@servers != []} class="rounded border border-gray-800 divide-y divide-gray-800/60">
+        <div :if={@servers != []} class="rounded-md border border-border-default divide-y divide-border-default">
           <.group
             :for={group <- @servers}
             group={group}
@@ -581,8 +581,8 @@ defmodule PrismWeb.AquaLive.ToolsComponent do
         </div>
       </div>
       <div class="space-y-1.5">
-        <h5 class="text-xs font-medium text-gray-300">CYFR's own</h5>
-        <div class="rounded border border-gray-800 divide-y divide-gray-800/60">
+        <h5 class="text-label font-medium text-text-secondary">CYFR's own</h5>
+        <div class="rounded-md border border-border-default divide-y divide-border-default">
           <%= for group <- @own do %>
             <%= cond do %>
               <% group.id == "scrolls" -> %>
@@ -645,12 +645,12 @@ defmodule PrismWeb.AquaLive.ToolsComponent do
     <div
       id="aqua-tools-mode"
       data-mode={if @manual, do: "manual", else: "automatic"}
-      class="space-y-2 rounded border border-gray-800 px-3 py-2"
+      class="space-y-2 rounded-md border border-border-default px-3 py-2"
     >
       <div class="flex items-center justify-between gap-3">
         <div>
-          <p class="text-xs font-medium text-gray-200">Ask before each tool call</p>
-          <p class="text-[11px] text-gray-400">
+          <p class="text-label font-medium text-text-primary">Ask before each tool call</p>
+          <p class="text-label text-text-secondary">
             {if @manual,
               do:
                 "Manual: Aqua asks you before each tool call, unless your answer for that tool stands or the call only shows you something.",
@@ -668,31 +668,31 @@ defmodule PrismWeb.AquaLive.ToolsComponent do
           phx-value-mode={if @manual, do: "automatic", else: "manual"}
           phx-target={@target}
           class={[
-            "min-w-12 shrink-0 rounded px-3 py-1 text-xs font-medium [&.phx-click-loading]:animate-pulse",
+            "min-w-12 shrink-0 rounded-full px-3 py-1 text-label font-medium [&.phx-click-loading]:animate-pulse",
             if(@manual,
-              do: "bg-emerald-700 text-white hover:bg-emerald-600",
-              else: "bg-gray-800 text-gray-300 hover:bg-gray-700"
+              do: "bg-status-success text-white hover:bg-surface-overlay",
+              else: "bg-surface-overlay text-text-secondary hover:bg-surface-overlay"
             )
           ]}
         >
           {if @manual, do: "Manual", else: "Automatic"}
         </button>
       </div>
-      <p :if={@answers == :unread} class="text-[11px] text-amber-300" data-test="aqua-answers-unread">
+      <p :if={@answers == :unread} class="text-label text-status-warning" data-test="aqua-answers-unread">
         Your answers for these tools cannot be read right now.
       </p>
       <div :if={is_list(@answers) and @answers != []} data-test="aqua-answers">
-        <p class="text-[11px] text-gray-400">
+        <p class="text-label text-text-secondary">
           You answered these on a card, for every later turn of Aqua and its crew:
         </p>
-        <ul class="divide-y divide-gray-800/40">
+        <ul class="divide-y divide-border-default">
           <li
             :for={answer <- @answers}
-            class="flex items-center justify-between gap-3 py-1 text-[11px]"
+            class="flex items-center justify-between gap-3 py-1 text-label"
             data-test="aqua-answer"
             data-line={answer.line}
           >
-            <span class="min-w-0 break-words text-gray-300">
+            <span class="min-w-0 break-words text-text-secondary">
               <span class="font-mono">{tool_of(answer.line)}</span>: {standing_words(answer)}
             </span>
             <button
@@ -701,7 +701,7 @@ defmodule PrismWeb.AquaLive.ToolsComponent do
               phx-value-id={answer.id}
               phx-target={@target}
               aria-label={"Remove your answer for " <> tool_of(answer.line)}
-              class="shrink-0 rounded px-2 py-1 text-blue-400 hover:bg-gray-800 hover:text-blue-300"
+              class="shrink-0 rounded-md px-2 py-1 text-text-primary underline hover:bg-surface-overlay hover:text-text-secondary"
             >
               Remove
             </button>
@@ -772,34 +772,34 @@ defmodule PrismWeb.AquaLive.ToolsComponent do
         class="group/entries"
       >
         <summary class={[
-          "flex min-h-11 cursor-pointer list-none items-center gap-2 py-2 pl-3 hover:bg-gray-800/40 [&::-webkit-details-marker]:hidden",
+          "flex min-h-11 cursor-pointer list-none items-center gap-2 py-2 pl-3 hover:bg-surface-overlay [&::-webkit-details-marker]:hidden",
           if(wide_header?(@group, @switch), do: "pr-44", else: "pr-24")
         ]}>
           <span
             aria-hidden="true"
-            class="text-gray-500 transition-transform group-open/entries:rotate-90"
+            class="text-text-muted transition-transform group-open/entries:rotate-90"
           >
             ›
           </span>
           <span class="min-w-0 flex-1">
-            <span class="text-xs font-medium text-gray-200">{@group.title}</span>
+            <span class="text-label font-medium text-text-primary">{@group.title}</span>
             <span
               :if={@sentence}
               data-glossary-summary
-              class="block text-[11px] text-gray-500"
+              class="block text-label text-text-muted"
             >
               {@sentence}
             </span>
             <span class={[
-              "ml-1 text-[11px] tabular-nums",
+              "ml-1 text-label tabular-nums",
               if(@group.state in [:silent, :gone, :unread] or @switch[:missing],
-                do: "text-amber-300",
-                else: "text-gray-500"
+                do: "text-status-warning",
+                else: "text-text-muted"
               )
             ]}>
               {@summary}
             </span>
-            <span :if={@not_handed > 0} class="ml-1 text-[11px] text-amber-300 tabular-nums">
+            <span :if={@not_handed > 0} class="ml-1 text-label text-status-warning tabular-nums">
               {@not_handed} not handed
             </span>
           </span>
@@ -808,7 +808,7 @@ defmodule PrismWeb.AquaLive.ToolsComponent do
           <p
             :if={state_words(@group)}
             data-test="aqua-group-state"
-            class="px-3 text-[11px] text-gray-500"
+            class="px-3 text-label text-text-muted"
           >
             {state_words(@group)}
             <.link
@@ -819,13 +819,13 @@ defmodule PrismWeb.AquaLive.ToolsComponent do
                   "/mcp-servers?name=" <> URI.encode_www_form(server_of(@group))
                 )
               }
-              class="text-blue-400 hover:underline"
+              class="text-text-primary underline hover:underline"
             >
               MCP servers
             </.link>
           </p>
           {render_slot(@inner_block)}
-          <ul :if={@group.entries != []} class="divide-y divide-gray-800/40">
+          <ul :if={@group.entries != []} class="divide-y divide-border-default">
             <li :for={entry <- @group.entries} data-key={entry.key} class="px-3">
               <label class={[
                 "flex min-h-11 cursor-pointer gap-2 py-1.5 sm:min-h-0",
@@ -842,7 +842,7 @@ defmodule PrismWeb.AquaLive.ToolsComponent do
                   phx-value-on={to_string(entry.key not in @tools)}
                   phx-disable-with=""
                   class={[
-                    "rounded bg-gray-900 border-gray-600",
+                    "rounded-md bg-surface-raised border-border-control",
                     (entry.description || entry.why) && "mt-0.5"
                   ]}
                 />
@@ -851,7 +851,7 @@ defmodule PrismWeb.AquaLive.ToolsComponent do
                     <span
                       data-test="aqua-entry-name"
                       class={[
-                        "text-[11px] text-gray-300 break-all",
+                        "text-label text-text-secondary break-all",
                         entry.kind == :tool && "font-mono"
                       ]}
                     >
@@ -861,7 +861,7 @@ defmodule PrismWeb.AquaLive.ToolsComponent do
                   </span>
                   <span
                     :if={entry.description}
-                    class="block break-words text-[11px] text-gray-500"
+                    class="block break-words text-label text-text-muted"
                   >
                     {entry.description}
                   </span>
@@ -871,7 +871,7 @@ defmodule PrismWeb.AquaLive.ToolsComponent do
                     :if={entry.why == :unlistable or (entry.why && entry.key in @tools)}
                     data-test="aqua-not-handed"
                     data-reason={entry.why}
-                    class="block text-[11px] text-amber-300"
+                    class="block text-label text-status-warning"
                   >
                     {Catalog.not_handed(entry.why, @server)}
                   </span>
@@ -885,7 +885,7 @@ defmodule PrismWeb.AquaLive.ToolsComponent do
         <.link
           :if={@switch[:link]}
           navigate={@switch.link.to}
-          class="rounded px-2 py-1 text-[11px] text-blue-400 hover:bg-gray-800 hover:text-blue-300"
+          class="rounded-md px-2 py-1 text-label text-text-primary underline hover:bg-surface-overlay hover:text-text-secondary"
         >
           {@switch.link.label}
         </.link>
@@ -894,7 +894,7 @@ defmodule PrismWeb.AquaLive.ToolsComponent do
           type="button"
           phx-click="offerings_again"
           phx-target={@target}
-          class="rounded px-2 py-1 text-[11px] text-blue-400 hover:bg-gray-800 hover:text-blue-300"
+          class="rounded-full px-2 py-1 text-label text-text-primary underline hover:bg-surface-overlay hover:text-text-secondary"
         >
           Ask again
         </button>
@@ -916,11 +916,11 @@ defmodule PrismWeb.AquaLive.ToolsComponent do
           phx-value-on={to_string(@on != :on)}
           phx-target={@target}
           class={[
-            "min-w-12 shrink-0 rounded px-3 py-1 text-xs font-medium disabled:cursor-not-allowed disabled:opacity-50 [&.phx-click-loading]:animate-pulse",
+            "min-w-12 shrink-0 rounded-md px-3 py-1 text-label font-medium disabled:cursor-not-allowed disabled:opacity-50 [&.phx-click-loading]:animate-pulse",
             cond do
-              @on == :on -> "bg-emerald-700 text-white hover:bg-emerald-600"
-              @on == :some -> "bg-emerald-900/60 text-emerald-100 hover:bg-emerald-800"
-              true -> "bg-gray-800 text-gray-300 hover:bg-gray-700"
+              @on == :on -> "bg-status-success text-white hover:bg-surface-overlay"
+              @on == :some -> "bg-work-surface text-status-success hover:bg-work-surface"
+              true -> "bg-surface-overlay text-text-secondary hover:bg-surface-overlay"
             end
           ]}
         >
@@ -1045,7 +1045,7 @@ defmodule PrismWeb.AquaLive.ToolsComponent do
   # server's offering by what it is.
   defp kind_tag(%{kind: kind} = assigns) when kind in [:tool, :resources, :prompts] do
     ~H"""
-    <span class="inline-flex items-center rounded bg-gray-800 px-1.5 py-0.5 text-[10px] font-medium text-gray-300">
+    <span class="inline-flex items-center rounded-md bg-surface-overlay px-1.5 py-0.5 text-label font-medium text-text-secondary">
       {kind_label(@kind)}
     </span>
     """
@@ -1054,12 +1054,12 @@ defmodule PrismWeb.AquaLive.ToolsComponent do
   defp kind_tag(%{kind: kind} = assigns) when kind in [:read, :write, :execute, :destructive] do
     ~H"""
     <span class={[
-      "inline-flex items-center rounded px-1.5 py-0.5 text-[10px] font-medium",
+      "inline-flex items-center rounded-md px-1.5 py-0.5 text-label font-medium",
       case @kind do
-        :read -> "bg-emerald-900/60 text-emerald-200"
-        :write -> "bg-slate-700/70 text-slate-200"
-        :execute -> "bg-amber-900/60 text-amber-200"
-        :destructive -> "bg-red-900/60 text-red-200"
+        :read -> "bg-work-surface text-status-success"
+        :write -> "bg-surface-overlay text-text-primary"
+        :execute -> "bg-warning-surface text-status-warning"
+        :destructive -> "bg-error-surface text-status-error"
       end
     ]}>
       {kind_label(@kind)}
@@ -1085,50 +1085,50 @@ defmodule PrismWeb.AquaLive.ToolsComponent do
   defp browser_setting(assigns) do
     ~H"""
     <div id="aqua-browser" data-test="aqua-browser" class="space-y-2 px-3">
-      <p class="text-[11px] text-gray-400">
+      <p class="text-label text-text-secondary">
         Aqua has a Chrome of its own that is yours alone, with a window for each thread. While this is on, Aqua opens, reads and acts on sites in it. Off, Aqua cannot use it and its windows close; your sign-ins in it stay.
       </p>
-      <p class="text-[11px] text-gray-500">
+      <p class="text-label text-text-muted">
         Aqua is told never to send, submit, buy or publish on a site without your word; that is its instruction, not a lock. A site you sign in to in this Chrome is open to Aqua too.
       </p>
       <p
         :if={@browser[:browser] == "not added"}
-        class="text-[11px] text-gray-400"
+        class="text-label text-text-secondary"
         data-test="aqua-browser-add"
       >
         Aqua's browser is not added yet.
         <.link
           :if={@athanor}
           navigate={PrismWeb.Focus.path(@athanor, "/programs?add=browser&from=aqua")}
-          class="text-blue-400 hover:underline"
+          class="text-text-primary underline hover:underline"
         >
           Add Aqua's browser
         </.link>
       </p>
-      <p :if={@browser[:browser] == "turned off in Programs"} class="text-[11px] text-amber-300">
+      <p :if={@browser[:browser] == "turned off in Programs"} class="text-label text-status-warning">
         Aqua's browser is disabled on the Programs page; enable it there.
       </p>
-      <p :if={@browser[:browser] == "named for another program"} class="text-[11px] text-amber-300">
+      <p :if={@browser[:browser] == "named for another program"} class="text-label text-status-warning">
         A program named aqua-browser is not Aqua's browser; rename or remove it on the Programs page.
       </p>
       <p
         :if={@browser[:apart] == "not added"}
-        class="text-[11px] text-gray-400"
+        class="text-label text-text-secondary"
         data-test="aqua-browser-add-apart"
       >
         Work you ask Aqua to keep apart uses a second Chrome, with none of your sign-ins in it. It is not added yet.
         <.link
           :if={@athanor}
           navigate={PrismWeb.Focus.path(@athanor, "/programs?add=browser-apart&from=aqua")}
-          class="text-blue-400 hover:underline"
+          class="text-text-primary underline hover:underline"
         >
           Add the second browser
         </.link>
       </p>
-      <p :if={@browser[:apart] == "turned off in Programs"} class="text-[11px] text-amber-300">
+      <p :if={@browser[:apart] == "turned off in Programs"} class="text-label text-status-warning">
         Aqua's second browser is disabled on the Programs page; enable it there.
       </p>
-      <p :if={@browser[:apart] == "named for another program"} class="text-[11px] text-amber-300">
+      <p :if={@browser[:apart] == "named for another program"} class="text-label text-status-warning">
         A program named aqua-browser-apart is not Aqua's second browser; rename or remove it on the Programs page.
       </p>
     </div>
