@@ -36,6 +36,17 @@ defmodule Sanctum.Providers.Vault do
   # answers cannot be read.
   @unread "could not be read"
 
+  # Where a credential may be sent, as its confirmation says it; a stored
+  # destination that does not read admits nothing.
+  @sent [
+    {"destination", "May be sent to"},
+    {"hosts", "May be sent to"},
+    {"scheme", "Scheme"},
+    {"port", "Port"},
+    {"methods", "Methods"},
+    {"paths", "Paths"}
+  ]
+
   @doc false
   # The tool's wire definition — schema and access annotations beside the
   # handler they gate; Sanctum.Provider assembles its roster from these.
@@ -182,15 +193,7 @@ defmodule Sanctum.Providers.Vault do
             title: "Add the credential",
             sentence:
               "It is sealed in your vault, and only what you allow when you are asked may use it.",
-            labels: [
-              {"hosts", "May be sent to"},
-              {"scheme", "Scheme"},
-              {"port", "Port"},
-              {"methods", "Methods"},
-              {"paths", "Paths"},
-              {"field_names", "Stored as"},
-              {"disclosed", "Reagents may read it"}
-            ]
+            labels: @sent ++ [{"field_names", "Stored as"}, {"disclosed", "Reagents may read it"}]
           }
         ),
         Operation.new(
@@ -365,7 +368,8 @@ defmodule Sanctum.Providers.Vault do
           words: %{
             title: "Connect an account as the credential",
             sentence:
-              "The account's tokens are sealed in your vault, and only what you allow when you are asked may use them."
+              "The account's tokens are sealed in your vault, and only what you allow when you are asked may use them.",
+            labels: @sent ++ [{"disclosed", "Reagents may read it"}]
           }
         ),
         Operation.new(

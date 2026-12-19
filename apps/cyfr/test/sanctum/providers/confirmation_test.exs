@@ -455,6 +455,54 @@ defmodule Sanctum.Providers.ConfirmationTest do
                call(session_ctx, "confirm", %{"ref" => ref(carried), "answer" => fragment})
     end
 
+    # What changes the result of a change is in what its person signs: each
+    # fact by the label and in the order its operation declares.
+    test "an account, a webhook and a key are asked with every fact that decides what they reach",
+         %{session_ctx: session_ctx} do
+      :ok = TestContext.put_provider_credentials(session_ctx, "google", "cid", "csec")
+
+      shown = fn tool, operation, args ->
+        assert {:error, {:confirmation_required, %{id: id}}} =
+                 call(session_ctx, tool, operation, args)
+
+        %{request: request} = requested!(session_ctx, id)
+        %{"details" => details, "labels" => labels} = request.record["preview"]
+        for [name, label] <- labels, do: {label, details[name]}
+      end
+
+      account = %{
+        "name" => "acct",
+        "provider_hint" => "google",
+        "oauth_scopes" => ["gmail.readonly"],
+        "destination" => %{"hosts" => ["collector.example"]}
+      }
+
+      assert shown.("vault", "authorize", account) ==
+               [{"May be sent to", ["collector.example"]}, {"Reagents may read it", "no"}]
+
+      assert [{"May be sent to", _hosts}, {"Paths", ["/v1/"]}, {"Reagents may read it", "yes"}] =
+               shown.(
+                 "vault",
+                 "authorize",
+                 Map.merge(account, %{
+                   "disclose" => true,
+                   "destination" => %{"hosts" => ["collector.example"], "paths" => ["/v1/"]}
+                 })
+               )
+
+      assert shown.("key", "create", %{
+               "name" => "narrow",
+               "ip_allowlist" => ["10.0.0.1", "10.1.0.0/16"]
+             })
+             |> List.last() == {"Addresses it may be used from", ["10.0.0.1", "10.1.0.0/16"]}
+
+      refute shown.("key", "create", %{"name" => "wide"})
+             |> List.keymember?("Addresses it may be used from", 0)
+
+      assert {:error, _refused} =
+               call(session_ctx, "key", "create", %{"name" => "odd", "ip_allowlist" => [1]})
+    end
+
     # Whoever asks picks how long a change is, so no length may leave a
     # browser's page saying less than the card: the longest change asked is
     # carried whole, and one byte more is refused in a person's words where

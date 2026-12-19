@@ -134,7 +134,8 @@ defmodule PrismWeb.WebhooksLiveTest do
 
       for {template, said} <- [
             {~s({"trap": false, "trap": true}), "repeated member at /trap"},
-            {~s({"webhook": {}}), "may not name webhook"}
+            {~s({"webhook": {}}), "may not name webhook"},
+            {Jason.encode!(%{"text" => String.duplicate("x", 1_100)}), "too long to show in full"}
           ] do
         name = "template-#{System.unique_integer([:positive])}"
 

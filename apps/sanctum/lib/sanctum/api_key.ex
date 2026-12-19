@@ -226,6 +226,7 @@ defmodule Sanctum.ApiKey do
          :ok <- named(name),
          {:ok, scope_list} <- permissions_of(Map.get(opts, :scope)),
          {:ok, tools} <- tools_of(Map.get(opts, :tools)),
+         {:ok, _addresses} <- encode_allowlist(Map.get(opts, :ip_allowlist)),
          :ok <-
            Sanctum.Consent.Authz.confirm(
              ctx,
@@ -245,7 +246,7 @@ defmodule Sanctum.ApiKey do
   arguments, the key by name, and as details what the permissions it will
   hold let it do (`scope`, in `permissions/0`'s words) and, when it is
   narrowed to them, the tools it may run (`tools`) as the key will store
-  them. `{:error, reason}` for options
+  them and the addresses it may be used from (`used_from`). `{:error, reason}` for options
   that make no key, as `create/3` refuses them.
   """
   @spec creation(map()) :: {:ok, map()} | {:error, term()}
@@ -253,6 +254,7 @@ defmodule Sanctum.ApiKey do
     with :ok <- named(name),
          {:ok, scope_list} <- permissions_of(Map.get(opts, :scope)),
          {:ok, tools} <- tools_of(Map.get(opts, :tools)),
+         {:ok, _addresses} <- encode_allowlist(Map.get(opts, :ip_allowlist)),
          do: {:ok, creation(opts, scope_list, tools)}
   end
 
@@ -262,7 +264,14 @@ defmodule Sanctum.ApiKey do
       arguments: opts,
       resource: opts.name,
       details:
-        Map.reject(%{"scope" => scope_words(scope_list), "tools" => tools}, &match?({_, []}, &1))
+        Map.reject(
+          %{
+            "scope" => scope_words(scope_list),
+            "tools" => tools,
+            "used_from" => opts[:ip_allowlist] || []
+          },
+          &match?({_, []}, &1)
+        )
     }
   end
 

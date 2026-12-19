@@ -102,12 +102,7 @@ defmodule Sanctum.Vault.OAuthGrant do
     with {:ok, :interactive} <- Authz.authorize_interactive(ctx),
          {:ok, target} <- resolve_target(ctx, params),
          {:ok, creds} <- provider_creds(ctx.instance, ctx.athanor_id, target.provider),
-         :ok <-
-           Authz.confirm(ctx, :credential_entry, %{
-             operation: "vault.authorize",
-             arguments: params,
-             resource: target.name
-           }),
+         :ok <- Authz.confirm(ctx, :credential_entry, change(params, target)),
          {:ok, endpoints} <- VaultOAuth.validate_endpoints(target.endpoints) do
       state = Base.url_encode64(:crypto.strong_rand_bytes(32), padding: false)
       code_verifier = Base.url_encode64(:crypto.strong_rand_bytes(32), padding: false)
@@ -149,6 +144,35 @@ defmodule Sanctum.Vault.OAuthGrant do
       url = endpoints["authorize_url"] <> "?" <> URI.encode_query(query)
       {:ok, %{url: url, state: state, redirect_uri: redirect_uri}}
     end
+  end
+
+  @doc """
+  The change starting the grant `params` names confirms
+  (`Sanctum.Consent.Authz`'s `credential_entry`), refused as
+  `authorize_url/2` refuses a grant that cannot start.
+  """
+  @spec authorize_change(Context.t(), map()) :: {:ok, map()} | {:error, term()}
+  def authorize_change(%Context{} = ctx, params) when is_map(params) do
+    with {:ok, target} <- resolve_target(ctx, params), do: {:ok, change(params, target)}
+  end
+
+  # What a re-authorization shows and cannot shorten: where the stored
+  # entry may go, which a rebind narrows without a confirmation.
+  @narrow "It holds what this credential allows today. First narrow it to less, which needs no " <>
+            "confirmation, then connect it again."
+
+  # The entry by name, where its token may be sent and whether a reagent
+  # may read it, as a new credential's confirmation shows them: a new
+  # entry's as the request names them, a stored one's as it stands.
+  defp change(params, target) do
+    %{
+      operation: "vault.authorize",
+      arguments: params,
+      resource: target.name,
+      details: Sanctum.Vault.create_details(target.destination, %{}, not target.attach_only),
+      stored:
+        if(target.kind == :existing, do: %{"hosts" => @narrow, "paths" => @narrow}, else: %{})
+    }
   end
 
   @doc """
@@ -275,7 +299,9 @@ defmodule Sanctum.Vault.OAuthGrant do
              name: entry.name,
              provider: entry.provider_hint,
              endpoints: decode_map(entry.oauth_endpoints),
-             scopes: Map.get(params, :scopes) || decode_list(entry.oauth_scopes)
+             scopes: Map.get(params, :scopes) || decode_list(entry.oauth_scopes),
+             destination: entry.destination || "",
+             attach_only: entry.attach_only != false
            }}
       end
     end

@@ -345,7 +345,11 @@ defmodule PrismWeb.WebhooksLive do
   # The owner's refusal, under the field whose argument it names: the
   # arguments template, or the reagent, in the field the person named it
   # in: the reference typed under Advanced when one was, else what it
-  # runs. Its words about anything else are the form's own.
+  # runs; arguments too long to show whole where the webhook is confirmed
+  # are the template's. Its words about anything else are the form's own.
+  defp owner_refused(socket, %Prima.Refusal{reason: {:too_long, "given"}} = refusal),
+    do: refused(socket, "args_template", error_message(refusal))
+
   defp owner_refused(socket, reason) do
     words = error_message(reason)
     typed? = String.trim(socket.assigns.form_typed_ref) != ""

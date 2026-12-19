@@ -1574,6 +1574,39 @@ defmodule Sanctum.VaultTest do
       assert sentence =~ "Name fewer or shorter items under “Paths”."
     end
 
+    # A credential an earlier CYFR let be bound past what is shown today.
+    test "for an account connected before is asked once its binding is narrowed",
+         %{person: person} do
+      :ok = Sanctum.TestContext.put_provider_credentials(person, "google", "cid", "csec")
+      entry = create!(person, oauth_params(%{oauth: %{"access_token" => "tok-live"}}))
+      {:ok, long} = Vault.destination_text(wide(["gmail.googleapis.com"], long_paths(10..34)))
+      row = %{row!(person, entry.id) | destination: long}
+      {:ok, digest} = VaultReader.binding_digest(row)
+
+      {1, _} =
+        Arca.Repo.update_all(
+          Ecto.Query.from(e in Arca.Schemas.VaultEntry, where: e.id == ^entry.id),
+          set: [destination: long, binding_digest: digest]
+        )
+
+      again = fn -> Sanctum.Vault.OAuthGrant.authorize_url(person, %{entry_id: entry.id}) end
+
+      assert {:error, %Prima.Refusal{reason: {:too_long, "paths"}, message: sentence}} = again.()
+
+      assert sentence =~
+               "First narrow it to less, which needs no confirmation, then connect it again."
+
+      assert {:ok, _narrowed} =
+               Vault.rebind(person, %{
+                 id: entry.id,
+                 destination: wide(["gmail.googleapis.com"], long_paths(10..10))
+               })
+
+      assert {:error, {:confirmation_required, %{id: id}}} = again.()
+      details = Jason.decode!(confirmation!(person, id).preview)["details"]
+      assert {details["hosts"], details["disclosed"]} == {["gmail.googleapis.com"], "yes"}
+    end
+
     test "for the names of its fields is asked of two credentials in its place",
          %{person: person} do
       fields = fn numbers ->

@@ -65,7 +65,8 @@ defmodule Sanctum.Providers.Key do
             sentence: "Whoever holds it acts as you, within its scope, until you revoke it.",
             labels: [
               {"scope", "What it may do"},
-              {"tools", "Reagents it may run"}
+              {"tools", "Reagents it may run"},
+              {"used_from", "Addresses it may be used from"}
             ]
           }
         ),

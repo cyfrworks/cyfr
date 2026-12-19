@@ -465,6 +465,63 @@ defmodule Sanctum.WebhookTest do
     end
   end
 
+  # What a webhook runs and is given decides what its deliveries do, so its
+  # person reads both before they sign.
+  describe "what a creation asks" do
+    setup %{ctx: ctx} do
+      {person, _user} = Sanctum.TestContext.person!(ctx)
+
+      ask = fn template ->
+        Webhook.create(person, %{
+          name: "asked",
+          target_ref: "r:local.handler",
+          function: @function,
+          args_template: template,
+          replay_protection: "none"
+        })
+      end
+
+      shown = fn template ->
+        assert {:error, {:confirmation_required, %{id: id}}} = ask.(template)
+        ref = Prima.Confirmation.ref(id)
+        {:ok, row} = Arca.PendingConfirmations.get(Sanctum.Context.actor(person), ref)
+        Jason.decode!(row.preview)
+      end
+
+      {:ok, ask: ask, shown: shown}
+    end
+
+    test "is the function it runs and each argument it is given, by its name and value", %{
+      shown: shown
+    } do
+      assert %{"details" => details, "labels" => labels} =
+               shown.(%{"folder" => "inbox, then done", "limits" => %{"b" => 2, "a" => [1]}})
+
+      assert labels == [["runs", "What it runs"], ["given", "What it is given"]]
+      assert details["runs"] == "#{@function} of r:local.handler"
+      assert ["folder = \"inbox, then done\"", "limits = " <> limits] = details["given"]
+      assert Jason.decode!(limits) == %{"a" => [1], "b" => 2}
+      assert shown.(%{})["details"]["given"] == "nothing beside the delivery"
+    end
+
+    test "never a value under a secret's name, which its proof still binds", %{shown: shown} do
+      planted = "sk-planted-1f9d2c7b5e"
+
+      preview =
+        shown.(%{"auth" => %{"api_key" => planted}, "api_token" => planted, "mode" => "on"})
+
+      refute inspect(preview) =~ planted
+      assert "mode = \"on\"" in preview["details"]["given"]
+    end
+
+    test "is refused when it is too long to show whole, and nothing is asked", %{ask: ask} do
+      assert {:error, %Prima.Refusal{reason: {:too_long, "given"}, message: sentence}} =
+               ask.(%{"text" => String.duplicate("x", 1_100)})
+
+      assert sentence =~ "Name fewer or shorter items under “What it is given”."
+    end
+  end
+
   describe "rotate/2" do
     test "old secret keeps verifying during the grace window, dropped after expiry",
          %{ctx: ctx} do

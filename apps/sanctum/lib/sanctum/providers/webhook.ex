@@ -86,7 +86,8 @@ defmodule Sanctum.Providers.Webhook do
           answers: [created_answer()],
           words: %{
             title: "Make the webhook",
-            sentence: "Whoever holds its secret can start its run."
+            sentence: "Whoever holds its secret can start its run.",
+            labels: [{"runs", "What it runs"}, {"given", "What it is given"}]
           }
         ),
         Operation.new("webhook", "list", "List webhook", [],
@@ -437,6 +438,9 @@ defmodule Sanctum.Providers.Webhook do
         {:error, template_refusal(reason)}
 
       # A target or a function the webhook cannot call, in its sentence.
+      {:error, %Prima.Refusal{reason: {:too_long, _part}}} = refused ->
+        refused
+
       {:error, {:invalid_argument, message}} = refused when is_binary(message) ->
         refused
 

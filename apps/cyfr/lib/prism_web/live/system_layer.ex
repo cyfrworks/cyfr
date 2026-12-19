@@ -3470,10 +3470,11 @@ defmodule PrismWeb.SystemLayer do
   # what a sign-in app's change does to its stored secret
   # (`Sanctum.ProviderCredentials.set_change/4`), a share's "Before you
   # share" lines, a removal's What goes list (`consequences`), and which
-  # parts a program's change moves (`changes`). Details
+  # parts a program's change moves (`changes`), and what a webhook runs and
+  # is given (`Sanctum.Webhook.creation/1`). Details
   # holds the rest, a long list among them. Each part reads in the
   # preview's order.
-  @open_details ~w(audience chat direction from to stored warnings consequences changes)
+  @open_details ~w(audience chat direction from to stored warnings consequences changes runs given)
 
   # A credential's binding is read before it is confirmed too, never under
   # Details: where its material may be sent, what it is stored as and
