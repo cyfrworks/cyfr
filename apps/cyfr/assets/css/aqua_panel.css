@@ -8,7 +8,7 @@
  * from top to foot, whether or not the panel is open, its width the one
  * custom property --thread-list, set only where the strip is drawn: icons
  * alone, and from 1280 CSS pixels each with its name beside it. It holds
- * the latest threads and chats, +, and at its foot Aqua's button, Chats,
+ * CYFR's mark and the person's @name, the latest threads and chats, +, and at its foot Aqua's button, Chats,
  * the tinctures shared with the person and Settings; a person whose panel
  * has no athanor of their own has the foot's last two alone. Its box
  * stands from the first paint and its icons come once the panel connects.
@@ -42,9 +42,9 @@
 
 /* The strip wears the canvas's chrome, as the dock does. */
 .aqua-strip {
-  --strip-ground: var(--chrome-ground, var(--color-surface-raised));
+  --strip-ground: var(--chrome-ground, var(--color-surface-base));
   --strip-ink: var(--chrome-ink, var(--color-text-primary));
-  --strip-line: color-mix(in srgb, var(--strip-ink) 14%, var(--strip-ground));
+  --strip-line: color-mix(in srgb, var(--strip-ink) 12%, var(--strip-ground));
   position: fixed;
   z-index: 70;
   top: 0;
@@ -53,23 +53,26 @@
   width: var(--thread-list);
   display: flex;
   flex-direction: column;
-  padding: 10px 0;
+  padding: 10px 8px;
   border-right: 1px solid var(--strip-line);
   background: var(--strip-ground);
   color: var(--strip-ink);
   font-family: var(--chrome-font, inherit);
-  font-size: 0.875rem;
+  font-size: var(--text-read);
 }
 /* On the desk the strip stands above the panel beside it, so a row's name
  * shown under the pointer or the keyboard is read over an open list. */
 @media (width >= 1024px) { .aqua-strip { z-index: 71; } }
+
+.aqua-strip-brand { display: flex; flex: none; align-items: center; gap: 8px; height: 48px; padding: 0 12px; }
+.aqua-strip-brand-name { font-size: var(--text-heading); font-weight: 900; letter-spacing: -0.03em; }
+.aqua-strip-person { min-width: 0; margin-left: auto; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-size: var(--text-label); font-weight: var(--font-weight-medium); opacity: 0.8; }
 
 /* As tall as its rows, and no taller than the strip leaves it: the hook
  * takes out what stands past its foot. */
 #aqua-strip-threads { position: relative; width: 100%; min-height: 0; flex: 0 1 auto; display: flex; flex-direction: column; }
 #aqua-strip-threads > li { flex-shrink: 0; }
 #aqua-strip-threads > li[hidden] { display: none; }
-#aqua-strip-threads > li:first-child { padding-bottom: 6px; border-bottom: 1px solid var(--strip-line); margin-bottom: 6px; }
 
 /* One row: an icon and, where there is room, its name. */
 .aqua-strip-row {
@@ -79,90 +82,74 @@
   gap: 12px;
   width: 100%;
   height: 44px;
-  padding: 0 16px;
+  padding: 0 10px;
+  border-radius: var(--radius-lg);
   color: inherit;
+  font-weight: var(--font-weight-medium);
   text-align: left;
   cursor: pointer;
 }
-.aqua-strip-row::before {
-  content: "";
-  position: absolute;
-  inset: 2px 8px;
-  border-radius: 8px;
-}
-.aqua-strip-row:hover::before { background: color-mix(in srgb, var(--strip-ink) 8%, transparent); }
-.aqua-strip-row:is([aria-current], [aria-expanded="true"])::before { background: color-mix(in srgb, var(--strip-ink) 14%, transparent); }
-.aqua-strip-row:focus-visible { outline: none; }
-.aqua-strip-row:focus-visible::before { outline: 2px solid var(--color-border-focus); }
+.aqua-strip-row:hover { background: color-mix(in srgb, var(--strip-ink) 4%, transparent); }
+.aqua-strip-row:is([aria-current], [aria-expanded="true"]),
+.aqua-strip:has(.aqua-strip-new:popover-open) .aqua-strip-start { background: color-mix(in srgb, var(--strip-ink) 7%, transparent); font-weight: var(--font-weight-semibold); }
+.aqua-strip-row:focus-visible { outline-offset: -3px; }
 
-/* White on a dark colour of the thread's own hue, readable whatever the
- * ground; today is the ground's ink and ground the other way round. */
+/* A thread's mark, in the strip and in a list: a chat's round, today's
+ * and a thread's square. Its star stands on its corner. */
 .aqua-strip-icon {
   position: relative;
   flex-shrink: 0;
   display: grid;
   place-items: center;
-  width: 36px;
-  height: 36px;
-  border-radius: 8px;
-  background: oklch(0.43 0.1 var(--hue, 0));
-  color: white;
-  font-size: 0.8125rem;
-  font-weight: 600;
+  width: 32px;
+  height: 32px;
+  border-radius: 10px;
+  font-size: var(--text-label);
+  font-weight: var(--font-weight-bold);
   line-height: 1;
 }
-[data-shape="people"] > .aqua-strip-icon { border-radius: 9999px; }
-[data-shape="day"] > .aqua-strip-icon { background: var(--strip-ink); color: var(--strip-ground); }
-.aqua-strip-start > .aqua-strip-icon,
-.aqua-strip-glyph { background: transparent; color: inherit; }
-.aqua-strip-start > .aqua-strip-icon { border: 1px dashed color-mix(in srgb, var(--strip-ink) 40%, transparent); font-size: 1.125rem; font-weight: 400; }
-.aqua-strip-logo { background: transparent; }
-.aqua-strip-logo > img { width: 36px; height: 36px; border-radius: 8px; }
-.aqua-strip-icon > .aqua-count { position: absolute; right: -8px; top: -6px; box-shadow: 0 0 0 2px var(--strip-ground); }
-.aqua-strip-waits {
-  position: absolute;
-  right: -6px;
-  bottom: -6px;
-  width: 16px;
-  height: 16px;
-  border-radius: 9999px;
-  background: var(--color-status-warning);
-  box-shadow: 0 0 0 2px var(--strip-ground);
-  color: var(--color-surface-base);
-  font-size: 0.75rem;
-  font-weight: 700;
-  line-height: 16px;
-  text-align: center;
-}
+.aqua-strip-icon[data-shape="people"] { border-radius: 9999px; }
+.aqua-strip-foot .aqua-strip-icon > .sparkle { top: 5px; right: 2px; }
 
-/* A row's name: beside its icon where the strip has room, and under the
- * pointer or the keyboard where it has none. */
+/* A row's name, beside its icon where the strip has room. Under the
+ * pointer or the keyboard, the row's words: what it holds for the person
+ * and, where the strip shows the icon alone, its name. */
 .aqua-strip-name { position: relative; min-width: 0; flex: 1; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.aqua-strip-tip {
+  display: none;
+  position: absolute;
+  z-index: 1;
+  left: calc(100% + 10px);
+  top: 50%;
+  translate: 0 -50%;
+  gap: 8px;
+  width: max-content;
+  max-width: 20rem;
+  padding: 6px 12px;
+  border-radius: var(--radius-md);
+  background: var(--color-accent-primary);
+  color: var(--color-on-accent);
+  font-size: var(--text-label);
+  font-weight: var(--font-weight-medium);
+  line-height: var(--text-label--line-height);
+  pointer-events: none;
+}
+.aqua-strip-tip > b { display: none; font-weight: var(--font-weight-semibold); }
+@media (width >= 1024px) {
+  .aqua-strip-row:focus-visible > .aqua-strip-tip[data-says] { display: flex; }
+  @media (hover: hover) { .aqua-strip-row:hover > .aqua-strip-tip[data-says] { display: flex; } }
+}
 @media (width >= 1024px) and (width < 1280px) {
-  .aqua-strip-name {
-    display: none;
-    position: absolute;
-    z-index: 1;
-    left: calc(100% + 4px);
-    top: 50%;
-    translate: 0 -50%;
-    width: max-content;
-    max-width: 20rem;
-    padding: 6px 10px;
-    border: 1px solid var(--color-border-default);
-    border-radius: 8px;
-    background: var(--color-surface-overlay);
-    box-shadow: 0 8px 24px rgb(0 0 0 / 0.45);
-    color: var(--color-text-primary);
-    font-size: 0.8125rem;
-    pointer-events: none;
-  }
-  .aqua-strip-row:focus-visible > .aqua-strip-name { display: block; }
-  @media (hover: hover) { .aqua-strip-row:hover > .aqua-strip-name { display: block; } }
+  .aqua-strip-name,
+  .aqua-strip-brand-name,
+  .aqua-strip-person { display: none; }
+  .aqua-strip-brand { padding: 0; justify-content: center; }
+  .aqua-strip-tip > b { display: inline; }
+  .aqua-strip-row:focus-visible > .aqua-strip-tip { display: flex; }
+  @media (hover: hover) { .aqua-strip-row:hover > .aqua-strip-tip { display: flex; } }
 }
 
 .aqua-strip-foot { margin-top: auto; padding-top: 8px; border-top: 1px solid var(--strip-line); display: flex; flex-direction: column; }
-.aqua-strip-start { margin-top: 2px; }
 
 /* New work or a new chat, beside +. */
 .aqua-strip-start { anchor-name: --strip-start; }
@@ -170,19 +157,17 @@
   position: fixed;
   inset: auto auto 12rem calc(var(--thread-list, 0px) + 6px);
   margin: 0;
-  padding: 4px;
-  border: 1px solid var(--color-border-default);
-  border-radius: 10px;
-  background: var(--color-surface-overlay);
-  box-shadow: 0 12px 32px rgb(0 0 0 / 0.45);
+  padding: 8px;
+  border-radius: var(--radius-2xl);
+  background: var(--color-surface-raised);
+  box-shadow: var(--shadow-lg);
   color: var(--color-text-primary);
-  font-size: 0.875rem;
 }
 @supports (top: anchor(top)) {
   .aqua-strip-new { position-anchor: --strip-start; top: anchor(top); bottom: auto; }
 }
-.aqua-strip-new > button { display: block; width: 100%; padding: 8px 12px; border-radius: 7px; text-align: left; white-space: nowrap; }
-.aqua-strip-new > button:hover { background: color-mix(in srgb, var(--color-text-primary) 10%, transparent); }
+.aqua-strip-new > button { display: flex; align-items: center; gap: 12px; width: 100%; min-height: 44px; padding: 0 14px; border-radius: var(--radius-lg); font-weight: var(--font-weight-medium); text-align: left; white-space: nowrap; }
+.aqua-strip-new > button:hover { background: var(--color-surface-overlay); }
 
 /* The door's button for a person with no athanor of their own: drawn
  * while the door holds something shared with them. */
@@ -206,7 +191,7 @@
   color: var(--color-text-primary);
 }
 /* Over the canvas, it casts on it. */
-#aqua-panel-root:not([data-pinned]) :is(#aqua-panel-list, .aqua-panel) { box-shadow: 16px 0 40px rgb(0 0 0 / 0.35); }
+#aqua-panel-root:not([data-pinned]) :is(#aqua-panel-list, .aqua-panel) { box-shadow: var(--shadow-lg); }
 #aqua-panel-root[data-showing="list"] .aqua-panel { display: none; }
 
 /* With the list away, only what it refuses stands, beside the strip. */
@@ -214,8 +199,8 @@
   z-index: 71;
   bottom: auto;
   margin: 8px;
-  border: 1px solid var(--color-border-default);
-  border-radius: 10px;
+  border: 0;
+  border-radius: var(--radius-2xl);
 }
 #aqua-panel-root:not([data-showing="list"]) #aqua-panel-list:not(:has(> #aqua-panel-error)),
 #aqua-panel-root:not([data-showing="list"]) #aqua-panel-list > :not(#aqua-panel-error) { display: none; }
@@ -227,9 +212,26 @@
   align-items: center;
   gap: 4px;
   min-height: 48px;
-  padding: 6px 8px 6px 12px;
+  padding: 5px 8px 5px 18px;
+  border-bottom: 1px solid var(--color-border-default);
 }
-.aqua-panel > .aqua-panel-head { padding-left: 6px; border-bottom: 1px solid var(--color-border-default); }
+.aqua-panel > .aqua-panel-head { padding-left: 8px; }
+/* What waits in the thread shown, in its header. */
+.aqua-panel-needs {
+  display: flex;
+  flex-shrink: 0;
+  align-items: center;
+  gap: 4px;
+  min-height: 28px;
+  padding: 4px 10px 4px 8px;
+  border-radius: 9999px;
+  background: var(--color-wait-surface);
+  color: var(--color-status-warning);
+  font-size: var(--text-label);
+  font-weight: var(--font-weight-semibold);
+  line-height: 1.3;
+}
+.aqua-panel-needs:hover { color: var(--color-text-primary); }
 
 /* One line under the header: what the panel says of where the person is. */
 .aqua-panel-bar {
@@ -238,36 +240,25 @@
   align-items: center;
   gap: 8px;
   width: 100%;
-  padding: 8px 12px;
+  padding: 8px 18px;
   border-bottom: 1px solid var(--color-border-default);
   color: var(--color-text-secondary);
-  font-size: 0.8125rem;
+  font-size: var(--text-note);
   text-align: left;
 }
 
 .aqua-panel-field {
-  border: 1px solid var(--color-border-default);
-  border-radius: 8px;
-  background: transparent;
-  padding: 6px 10px;
+  min-height: 44px;
+  border: 1px solid var(--color-border-control);
+  border-radius: var(--radius-lg);
+  background: var(--color-surface-raised);
+  padding: 8px 14px;
   color: var(--color-text-primary);
-  font-size: 0.875rem;
+  font-size: var(--text-read);
 }
+.aqua-panel-find > .aqua-panel-field { padding-left: 42px; }
+.aqua-panel-field:hover { border-color: var(--color-text-muted); }
 .aqua-panel-field::placeholder { color: var(--color-text-muted); }
-.aqua-panel-field:focus-visible { border-color: var(--color-border-focus); outline: none; }
-
-/* The headers' controls: back, +, the menu, pin and close. */
-.aqua-panel-ghost {
-  display: grid;
-  place-items: center;
-  width: 28px;
-  height: 28px;
-  flex-shrink: 0;
-  border-radius: 7px;
-  color: var(--color-text-secondary);
-}
-.aqua-panel-ghost:hover { background: var(--color-surface-overlay); color: var(--color-text-primary); }
-.aqua-panel-ghost:focus-visible { outline: 1px solid var(--color-border-focus); outline-offset: 0; }
 
 /* The thread's menu (the pane's), under the header's right end, inside
  * the panel's own stacking context: above the panel's content, under
@@ -277,15 +268,14 @@
   z-index: 3;
   top: 50px;
   right: 8px;
-  width: 17rem;
+  width: 20rem;
   max-width: calc(100% - 16px);
-  padding: 6px;
-  border-radius: 10px;
-  border: 1px solid var(--color-border-default);
-  background: var(--color-surface-overlay);
-  box-shadow: 0 16px 40px rgb(0 0 0 / 0.45);
+  padding: 8px;
+  border-radius: var(--radius-2xl);
+  background: var(--color-surface-raised);
+  box-shadow: var(--shadow-lg);
   color: var(--color-text-primary);
-  font-size: 0.8125rem;
+  font-size: var(--text-note);
 }
 .aqua-panel-menu[hidden] { display: none; }
 .aqua-panel-menu-row {
@@ -293,8 +283,8 @@
   align-items: center;
   justify-content: space-between;
   gap: 0.75rem;
-  min-height: 32px;
-  padding: 0 6px;
+  min-height: 40px;
+  padding: 0 10px;
 }
 .aqua-panel-menu-row > :first-child { flex-shrink: 0; color: var(--color-text-muted); }
 
@@ -328,7 +318,8 @@
   justify-content: flex-end;
   gap: 8px;
   overflow: hidden;
-  padding: 0 12px;
+  padding: 24px 12px 12px;
+  margin-bottom: -12px;
 }
 #aqua-panel-root[data-showing="list"] .aqua-afloat { display: none; }
 .aqua-afloat > *,
@@ -336,11 +327,10 @@
 #aqua-panel-afloat-lines { display: flex; flex-direction: column; gap: 8px; }
 #aqua-panel-afloat-lines > *,
 #aqua-panel-afloat-writing:not(:empty):has(*) {
-  padding: 8px 12px;
-  border: 1px solid var(--color-border-default);
-  border-radius: 10px;
-  background: var(--color-surface-overlay);
-  box-shadow: 0 8px 24px rgb(0 0 0 / 0.3);
+  padding: 14px 18px;
+  border-radius: var(--radius-2xl);
+  background: var(--color-surface-raised);
+  box-shadow: var(--shadow-lg);
   color: var(--color-text-primary);
 }
 /* The ground is the line's: what the pane draws inside it brings none. */
@@ -361,15 +351,15 @@
     border-right: 0;
     border-top: 1px solid var(--strip-line);
   }
+  .aqua-strip-brand,
   #aqua-strip-threads,
   .aqua-strip-start,
   .aqua-strip-new { display: none; }
   .aqua-strip-foot { flex: 1; flex-direction: row; margin: 0; padding: 0; border-top: 0; }
-  .aqua-strip-row { flex: 1; flex-direction: column; justify-content: center; gap: 2px; height: auto; padding: 0; }
-  .aqua-strip-row::before { inset: 4px; }
-  .aqua-strip-icon,
-  .aqua-strip-logo > img { width: 26px; height: 26px; }
-  .aqua-strip-name { flex: none; font-size: 0.75rem; }
+  .aqua-strip-row { flex: 1; flex-direction: column; justify-content: center; gap: 2px; height: auto; padding: 0; border-radius: 0; }
+  .aqua-strip-foot .aqua-strip-icon { height: 26px; }
+  .aqua-strip-foot .aqua-strip-icon > .sparkle { top: 4px; right: 1px; }
+  .aqua-strip-name { flex: none; font-size: var(--text-label); line-height: var(--text-label--line-height); }
 
   /* The list and the panel each take the screen, over the bar. */
   #aqua-panel-root[data-showing="list"] #aqua-panel-list,

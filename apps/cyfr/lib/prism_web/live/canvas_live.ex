@@ -505,7 +505,7 @@ defmodule PrismWeb.CanvasLive do
             class="canvas-titlebar"
             data-canvas-grip="browser"
           >
-            <span class="canvas-app-icon" aria-hidden="true">◎</span>
+            <span class="canvas-app-icon" aria-hidden="true"><.icon name="plug" /></span>
             <span class="canvas-app-name">Aqua's browser</span>
             <div class="canvas-controls" role="toolbar" aria-label="Aqua's browser controls">
               <button
@@ -592,7 +592,7 @@ defmodule PrismWeb.CanvasLive do
             </button>
           </div>
           <div :if={@posture != "hand"} class="canvas-titlebar" data-canvas-grip="playground">
-            <span class="canvas-app-icon" aria-hidden="true">◇</span>
+            <span class="canvas-app-icon" aria-hidden="true"><.icon name="play" /></span>
             <span class="canvas-app-name">Playground</span>
             <div class="canvas-controls" role="toolbar" aria-label="Playground controls">
               <button
@@ -669,7 +669,7 @@ defmodule PrismWeb.CanvasLive do
               title={app.title}
               class="canvas-dock-app"
             >
-              <span class="canvas-app-icon" aria-hidden="true">{app.icon}</span>
+              <.app_icon icon={app.icon} />
               <span class="canvas-dock-app-name truncate">{app.name}</span>
             </button>
             <button
@@ -682,7 +682,7 @@ defmodule PrismWeb.CanvasLive do
               title="Aqua's browser, minimised: restore it"
               class="canvas-dock-app"
             >
-              <span class="canvas-app-icon" aria-hidden="true">◎</span>
+              <span class="canvas-app-icon" aria-hidden="true"><.icon name="plug" /></span>
               <span class="canvas-dock-app-name truncate">Aqua's browser</span>
             </button>
             <button
@@ -695,7 +695,7 @@ defmodule PrismWeb.CanvasLive do
               title="Playground, minimised: restore it"
               class="canvas-dock-app"
             >
-              <span class="canvas-app-icon" aria-hidden="true">◇</span>
+              <span class="canvas-app-icon" aria-hidden="true"><.icon name="play" /></span>
               <span class="canvas-dock-app-name truncate">Playground</span>
             </button>
           </div>
@@ -712,7 +712,7 @@ defmodule PrismWeb.CanvasLive do
             title="Your canvas: what happened, and what you can do"
             class="canvas-dock-wait"
           >
-            {notice_words(@notice)}
+            <.waits /> {notice_words(@notice)}
           </button>
           <button
             :if={@waiting.answers > 0}
@@ -722,7 +722,7 @@ defmodule PrismWeb.CanvasLive do
             title="Waiting for your answer: open it again"
             class="canvas-dock-wait"
           >
-            {@waiting.answers} waiting
+            <.waits /> {@waiting.answers} waiting
           </button>
           <.link
             :if={@waiting.passkeys > 0}
@@ -731,7 +731,7 @@ defmodule PrismWeb.CanvasLive do
             title="A browser asks to add a passkey to your account"
             class="canvas-dock-wait"
           >
-            Passkey waiting
+            <.waits /> Passkey waiting
           </.link>
           <.link
             :if={@waiting.offers > 0}
@@ -740,7 +740,7 @@ defmodule PrismWeb.CanvasLive do
             title="Files offered to you"
             class="canvas-dock-wait"
           >
-            {@waiting.offers} {if @waiting.offers == 1, do: "offer", else: "offers"}
+            <.waits /> {@waiting.offers} {if @waiting.offers == 1, do: "offer", else: "offers"}
           </.link>
           <span :if={@waiting.canvas} class="canvas-dock-wait canvas-dock-wait-closes">
             <button
@@ -750,6 +750,7 @@ defmodule PrismWeb.CanvasLive do
               title={"#{@waiting.canvas.name} #{@waiting.canvas.version}: update it in Preferences"}
               aria-label="A newer version of this canvas is ready"
             >
+              <.waits />
               <span class="canvas-dock-wait-long">A newer version of this canvas is ready</span>
               <span class="canvas-dock-wait-short" aria-hidden="true">Newer canvas</span>
             </button>
@@ -760,7 +761,7 @@ defmodule PrismWeb.CanvasLive do
               aria-label="Do not show this again"
               title="Do not show this again"
             >
-              <span aria-hidden="true">×</span>
+              <.icon name="close" class="h-4 w-4" />
             </button>
           </span>
         </div>
@@ -791,7 +792,7 @@ defmodule PrismWeb.CanvasLive do
 
     ~H"""
     <div class="canvas-titlebar" data-canvas-grip={@frame.id}>
-      <span class="canvas-app-icon" aria-hidden="true">{@icon}</span>
+      <.app_icon icon={@icon} />
       <span class="canvas-app-name">{@name}</span>
       <span :if={@subtitle} class="canvas-app-title" title={@subtitle}>{@subtitle}</span>
       <div class="canvas-controls" role="toolbar" aria-label={"#{@name} controls"}>
@@ -1239,14 +1240,30 @@ defmodule PrismWeb.CanvasLive do
 
   defp app_subtitle(_card), do: nil
 
-  # Its manifest's emoji, or the first letter of its name.
-  defp app_icon(%{icon_emoji: icon}, _frame) when is_binary(icon) and icon != "", do: icon
+  # What an app wears: its own picture, its manifest's emoji, or the flask
+  # of its name (`PrismWeb.Drawings.flask/1`).
+  defp app_icon(%{icon_url: url}, _frame) when is_binary(url), do: {:picture, url}
 
-  defp app_icon(card, frame) do
-    case app_name(card, frame) do
-      name when is_binary(name) and name != "" -> name |> String.first() |> String.upcase()
-      _none -> "·"
-    end
+  defp app_icon(%{icon_emoji: icon}, _frame) when is_binary(icon) and icon != "",
+    do: {:emoji, icon}
+
+  defp app_icon(card, frame), do: {:flask, app_name(card, frame) || ""}
+
+  attr :icon, :any, required: true
+
+  defp app_icon(assigns) do
+    ~H"""
+    <span class="canvas-app-icon" aria-hidden="true">
+      <%= case @icon do %>
+        <% {:picture, url} -> %>
+          <img src={url} alt="" />
+        <% {:emoji, emoji} -> %>
+          {emoji}
+        <% {:flask, name} -> %>
+          <.flask name={name} />
+      <% end %>
+    </span>
+    """
   end
 
   # The tile or window control: a window becomes a tile at the side its

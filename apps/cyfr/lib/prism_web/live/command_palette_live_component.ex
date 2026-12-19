@@ -373,7 +373,7 @@ defmodule PrismWeb.CommandPaletteLiveComponent do
         label: "Open the canvas",
         hint: id,
         to: "canvas",
-        icon: "palette",
+        icon: "flask",
         keywords: "open tincture #{id}"
       }
     ]
@@ -387,7 +387,7 @@ defmodule PrismWeb.CommandPaletteLiveComponent do
       label: "Tinctures",
       hint: "everything you can open",
       to: "door",
-      icon: "cube",
+      icon: "flask",
       keywords: "tinctures apps open door shared"
     }
   end
@@ -446,7 +446,7 @@ defmodule PrismWeb.CommandPaletteLiveComponent do
           label: if(Map.has_key?(shared, t.name), do: "#{t.publisher}.#{t.name}", else: t.name),
           hint: if(Prism.Frames.canvas?(t), do: "canvas", else: "tincture"),
           to: tincture_path(t),
-          icon: "palette",
+          icon: "flask",
           keywords:
             ["tincture", t.publisher, t.name, t.title]
             |> Enum.filter(& &1)
@@ -512,18 +512,22 @@ defmodule PrismWeb.CommandPaletteLiveComponent do
     >
       <div
         :if={@open}
-        class="fixed inset-0 z-[80] flex items-start justify-center bg-black/50 pt-[15vh] px-4"
+        class="fixed inset-0 z-[80] flex items-start justify-center bg-black/35 px-4 pt-[15vh]"
       >
         <div
-          class="w-full max-w-xl rounded-lg border border-border-default bg-surface-raised shadow-2xl"
+          class="w-full max-w-xl rounded-2xl bg-surface-raised p-4 shadow-xl"
           phx-click-away="close"
           phx-target={@myself}
         >
           <form
-            class="border-b border-border-default px-4 py-3"
+            class="relative"
             phx-submit="pick_first"
             phx-target={@myself}
           >
+            <.icon
+              name="search"
+              class="pointer-events-none absolute top-3 left-3.5 h-5 w-5 text-text-muted"
+            />
             <input
               type="text"
               name="value"
@@ -532,11 +536,11 @@ defmodule PrismWeb.CommandPaletteLiveComponent do
               phx-keyup="search"
               phx-target={@myself}
               phx-debounce="120"
-              class="w-full bg-transparent text-read text-text-primary placeholder:text-text-muted outline-none"
+              class="min-h-11 w-full rounded-lg border border-border-control bg-surface-raised pr-3.5 pl-11 text-read text-text-primary placeholder:text-text-muted"
             />
           </form>
 
-          <ul class="max-h-[50vh] overflow-y-auto py-1">
+          <ul class="mt-3 max-h-[50vh] overflow-y-auto">
             <li :if={@items == []} class="px-4 py-6 text-center text-read text-text-muted">
               No matches.
             </li>
@@ -544,12 +548,17 @@ defmodule PrismWeb.CommandPaletteLiveComponent do
               <li>
                 <button
                   type="button"
-                  class="flex w-full items-center gap-3 px-4 py-2 text-left text-read text-text-primary hover:bg-surface-overlay"
+                  class="flex min-h-12 w-full items-center gap-3 rounded-lg px-3.5 py-2 text-left text-read font-semibold text-text-primary hover:bg-surface-overlay focus-visible:-outline-offset-3"
                   phx-click="pick"
                   phx-value-to={item.to}
                   phx-target={@myself}
                 >
-                  <.icon name={item.icon} class="h-4 w-4 shrink-0 text-text-muted" />
+                  <.aqua :if={item.icon == "aqua"} class="-m-1 h-7 w-7" />
+                  <.icon
+                    :if={item.icon != "aqua"}
+                    name={item.icon}
+                    class="h-5 w-5 shrink-0 text-text-secondary"
+                  />
                   <%!-- A thread's name wraps whole: what tells two threads apart ends it. --%>
                   <span
                     :if={item.kind == :thread}
@@ -559,8 +568,8 @@ defmodule PrismWeb.CommandPaletteLiveComponent do
                     {item.label}
                   </span>
                   <span :if={item.kind != :thread} class="flex-1 truncate">{item.label}</span>
-                  <span class="truncate text-note text-text-muted">{item.hint}</span>
-                  <span class="rounded bg-surface-overlay px-1.5 py-0.5 text-label text-text-secondary">
+                  <span class="truncate text-label font-normal text-text-secondary">{item.hint}</span>
+                  <span class="text-label font-normal text-text-muted">
                     {kind_label(item.kind)}
                   </span>
                 </button>
@@ -568,7 +577,7 @@ defmodule PrismWeb.CommandPaletteLiveComponent do
             <% end %>
           </ul>
 
-          <div class="flex items-center justify-between border-t border-border-default px-4 py-2 text-label text-text-muted">
+          <div class="mt-3 flex items-center justify-between px-2 text-label text-text-secondary">
             <span>Enter opens the first</span>
             <span>
               <span class="[html[data-mac]_&]:hidden">Ctrl+Shift+K</span><span class="hidden [html[data-mac]_&]:inline">⌘⇧K</span>

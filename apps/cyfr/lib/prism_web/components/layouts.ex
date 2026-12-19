@@ -78,16 +78,19 @@ defmodule PrismWeb.Layouts do
       id="settings-list"
       aria-label="Settings"
       data-first={Nav.dom_id("settings-icon", Nav.first().key)}
-      class="settings-list min-h-0 flex-col border-r border-border-default bg-surface-raised"
+      class="settings-list min-h-0 flex-col border-border-default bg-surface-base @3xl:border-r"
     >
-      <div id="settings-list-head" class="flex shrink-0 items-center gap-2 p-3">
+      <div id="settings-list-head" class="flex shrink-0 flex-wrap items-center gap-x-2 gap-y-3 p-3">
+        <h2 class="hidden min-h-9 flex-1 items-center px-2.5 text-heading font-bold @3xl:flex">
+          Settings
+        </h2>
         <button
           type="button"
           id="settings-search"
           phx-click={JS.push("toggle", target: "#command-palette")}
-          class="flex min-w-0 flex-1 items-center gap-2 rounded-lg border border-border-default bg-surface-base px-3 py-1.5 text-read text-text-muted hover:text-text-primary"
+          class="flex min-h-11 min-w-0 flex-1 items-center gap-2 rounded-lg border border-border-control bg-surface-raised px-3 text-read text-text-secondary hover:border-text-muted @3xl:order-last @3xl:basis-full"
         >
-          <.icon name="search" class="h-4 w-4 shrink-0" /> Search
+          <.icon name="search" class="h-[18px] w-[18px] shrink-0" /> Search
           <%!-- The client marks a Mac on the page's root (platform.js). --%>
           <span class="ml-auto text-label text-text-muted">
             <span class="[html[data-mac]_&]:hidden">Ctrl+Shift+K</span>
@@ -98,18 +101,18 @@ defmodule PrismWeb.Layouts do
           :if={@lock?}
           href={PrismWeb.DeviceUnlockController.lock_url()}
           data-test="device-lock"
-          class="flex shrink-0 items-center gap-2 rounded-lg border border-border-default bg-surface-base px-3 py-1.5 text-read text-text-primary hover:bg-surface-overlay"
+          class="flex min-h-9 shrink-0 items-center gap-2 rounded-full px-3 text-note font-semibold text-text-secondary hover:bg-surface-overlay hover:text-text-primary"
         >
-          <.icon name="lock" class="h-4 w-4" /> Lock
+          <.icon name="lock" class="h-[18px] w-[18px]" /> Lock
         </a>
       </div>
-      <div class="min-h-0 flex-1 overflow-y-auto px-2 pb-4">
+      <div class="min-h-0 flex-1 overflow-y-auto px-3 pb-4">
         <section
           :for={{title, items} <- Nav.sections(@administrator?)}
           aria-label={title}
-          class="mt-3 first:mt-0"
+          class="mt-4 first:mt-0"
         >
-          <h2 class="px-2 pb-1 text-label font-medium text-text-muted">{title}</h2>
+          <h2 class="px-3 pb-1 text-label font-semibold text-text-muted">{title}</h2>
           <ul>
             <li :for={item <- items}>
               <.link
@@ -117,14 +120,19 @@ defmodule PrismWeb.Layouts do
                 navigate={Nav.href(item, @athanor_route)}
                 aria-current={@here && @here.key == item.key && "page"}
                 class={[
-                  "flex items-center gap-2.5 rounded-md px-2 py-1.5 text-read",
+                  "flex min-h-11 items-center gap-3 rounded-lg px-3 text-note text-text-primary hover:bg-surface-overlay @3xl:min-h-9",
                   if(@here && @here.key == item.key,
-                    do: "bg-accent-primary text-on-accent",
-                    else: "text-text-primary hover:bg-surface-overlay"
+                    do: "bg-surface-overlay font-bold",
+                    else: "font-medium"
                   )
                 ]}
               >
-                <.icon name={item.icon} class="h-4 w-4 shrink-0" />
+                <.aqua :if={item.icon == "aqua"} class="-m-1 h-[26px] w-[26px]" />
+                <.icon
+                  :if={item.icon != "aqua"}
+                  name={item.icon}
+                  class="h-[18px] w-[18px] shrink-0 text-text-secondary"
+                />
                 <span class="truncate">{item.label}</span>
               </.link>
             </li>
@@ -154,8 +162,8 @@ defmodule PrismWeb.Layouts do
             and the person's own choice once the desktop's hook has it
             (`shell_page.js`), which a browser's bar and the CYFR app's rail
             beside the page then show with it. --%>
-      <meta name="theme-color" media="(prefers-color-scheme: light)" content="#f5f5fa" />
-      <meta name="theme-color" media="(prefers-color-scheme: dark)" content="#0f0f1a" />
+      <meta name="theme-color" media="(prefers-color-scheme: light)" content="#f6f6f3" />
+      <meta name="theme-color" media="(prefers-color-scheme: dark)" content="#1d1e1c" />
       <meta property="og:image" content={~p"/images/logo.jpg"} />
       <link phx-track-static rel="stylesheet" href={~p"/assets/app.css"} />
       <script defer phx-track-static type="text/javascript" src={~p"/assets/app.js"}>

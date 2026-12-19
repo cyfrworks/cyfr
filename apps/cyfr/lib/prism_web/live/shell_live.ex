@@ -883,6 +883,10 @@ defmodule PrismWeb.ShellLive do
   # The door is shown: its marks are read again, as the store holds them.
   def handle_event("door_shown", _params, socket), do: {:noreply, load_door(socket)}
 
+  # The empty door's one press.
+  def handle_event("door_ask_aqua", _params, socket),
+    do: {:noreply, settings(socket, "aqua", nil)}
+
   def handle_event("door_search", %{"query" => query}, socket) when is_binary(query),
     do: {:noreply, assign(socket, :door_query, String.slice(query, 0, 100))}
 
@@ -5414,7 +5418,7 @@ defmodule PrismWeb.ShellLive do
         <button
           phx-click="select_tincture"
           phx-value-tincture={@tincture.id}
-          class="rounded-lg bg-accent-primary px-4 py-1.5 text-xs font-medium text-white transition-colors hover:bg-accent-hover"
+          class="rounded-lg bg-accent-primary px-4 py-1.5 text-xs font-medium text-on-accent transition-colors hover:bg-accent-hover"
         >
           Launch
         </button>

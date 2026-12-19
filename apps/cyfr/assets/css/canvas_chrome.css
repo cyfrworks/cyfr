@@ -25,10 +25,10 @@
 
 /* Windows and tiles. */
 .canvas-window {
-  border-radius: var(--chrome-radius, 12px);
+  border-radius: var(--chrome-radius, var(--radius-lg));
   border: var(--chrome-border, 1px) solid var(--color-border-default);
   background: var(--chrome-surface, var(--color-surface-raised));
-  box-shadow: 0 18px 48px rgb(0 0 0 / 0.5), 0 2px 8px rgb(0 0 0 / 0.35);
+  box-shadow: var(--shadow-lg);
 }
 
 .canvas-tile {
@@ -38,12 +38,11 @@
 .canvas-tile[data-canvas-side="left"] { border-right-width: var(--chrome-border, 1px); }
 .canvas-tile[data-canvas-side="right"] { border-left-width: var(--chrome-border, 1px); }
 
-.canvas-active { border-color: color-mix(in srgb, var(--chrome-accent, var(--color-accent-hover)) 60%, transparent); }
+.canvas-active { border-color: color-mix(in srgb, var(--chrome-accent, var(--color-text-muted)) 60%, transparent); }
 .canvas-window.canvas-active {
   box-shadow:
-    0 0 0 1px color-mix(in srgb, var(--chrome-accent, var(--color-accent-primary)) 45%, transparent),
-    0 22px 56px rgb(0 0 0 / 0.55),
-    0 2px 8px rgb(0 0 0 / 0.35);
+    0 0 0 1px color-mix(in srgb, var(--chrome-accent, var(--color-text-muted)) 45%, transparent),
+    var(--shadow-lg);
 }
 
 /* The title bar: 34 px by default, the app's icon and name, its controls. */
@@ -56,12 +55,12 @@
   gap: 8px;
   padding: 0 6px 0 10px;
   border-bottom: var(--chrome-border, 1px) solid var(--color-border-default);
-  background: color-mix(in srgb, var(--color-surface-overlay) 55%, var(--color-surface-raised));
+  background: var(--color-surface-base);
   background-image: var(--chrome-texture-title, none);
   background-size: cover;
   color: var(--chrome-ink, var(--color-text-secondary));
   font-family: var(--chrome-font, inherit);
-  font-size: 0.75rem;
+  font-size: var(--text-label);
   cursor: grab;
   user-select: none;
   touch-action: none;
@@ -72,16 +71,16 @@
 .canvas-app-icon {
   display: grid;
   place-items: center;
-  width: 18px;
-  height: 18px;
+  width: 24px;
+  height: 24px;
   flex-shrink: 0;
-  border-radius: 5px;
-  background: color-mix(in srgb, var(--chrome-accent, var(--color-accent-primary)) 25%, transparent);
-  color: var(--chrome-ink, var(--color-text-primary));
-  font-size: 11px;
-  font-weight: 600;
+  overflow: hidden;
+  border-radius: 6px;
+  color: var(--chrome-ink, var(--color-text-secondary));
+  font-size: 18px;
   line-height: 1;
 }
+.canvas-app-icon > img { width: 100%; height: 100%; object-fit: cover; }
 
 .canvas-app-name {
   min-width: 0;
@@ -90,7 +89,7 @@
   overflow: hidden;
   white-space: nowrap;
   text-overflow: ellipsis;
-  font-weight: 500;
+  font-weight: var(--font-weight-semibold);
 }
 
 /* What the app set as its title, after its name, muted and truncated. */
@@ -101,7 +100,7 @@
   white-space: nowrap;
   text-overflow: ellipsis;
   color: var(--chrome-ink, var(--color-text-muted));
-  font-size: 0.75rem;
+  font-size: var(--text-label);
 }
 
 .canvas-controls { display: flex; align-items: center; gap: 2px; flex-shrink: 0; margin-left: auto; }
@@ -109,16 +108,15 @@
 .canvas-ghost {
   display: grid;
   place-items: center;
-  width: 24px;
-  height: 22px;
-  border-radius: 6px;
+  width: 28px;
+  height: 26px;
+  border-radius: 9999px;
   color: var(--chrome-ink, var(--color-text-secondary));
   cursor: pointer;
 }
-.canvas-ghost svg { width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
+.canvas-ghost svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
 .canvas-ghost:hover { background: var(--color-surface-overlay); color: var(--chrome-ink, var(--color-text-primary)); }
-.canvas-ghost-close:hover { background: color-mix(in srgb, var(--color-status-error) 75%, transparent); color: var(--chrome-ink, var(--color-text-primary)); }
-.canvas-ghost:focus-visible { outline: 1px solid var(--color-border-focus); outline-offset: 0; }
+.canvas-ghost-close:hover { background: var(--color-error-surface); color: var(--color-status-error); }
 
 /* The app's own frame, or its refusal, under the title bar. */
 .canvas-app-body {
@@ -156,7 +154,7 @@
 .canvas-divider[data-canvas-edge="e"] { right: 0; }
 .canvas-divider[data-canvas-edge="w"] { left: 0; }
 .canvas-divider:hover,
-.canvas-divider:active { background: color-mix(in srgb, var(--chrome-accent, var(--color-accent-primary)) 35%, transparent); }
+.canvas-divider:active { background: color-mix(in srgb, var(--chrome-accent, var(--color-border-focus)) 35%, transparent); }
 
 /* While a gesture runs: a shield over every frame, so no frame under the
  * pointer takes it, carrying the gesture's cursor, and where a drop would
@@ -172,9 +170,9 @@
 
 .canvas-snap-preview {
   position: fixed;
-  border-radius: 12px;
-  border: 1px solid color-mix(in srgb, var(--color-accent-hover) 60%, transparent);
-  background: color-mix(in srgb, var(--color-accent-primary) 18%, transparent);
+  border-radius: var(--radius-lg);
+  border: 1px solid var(--color-border-focus);
+  background: color-mix(in srgb, var(--color-border-focus) 18%, transparent);
   pointer-events: none;
 }
 .canvas-snap-preview[hidden] { display: none; }
@@ -203,14 +201,13 @@
   display: flex;
   align-items: center;
   padding: 0 7px;
-  border: var(--chrome-border, 1px) solid var(--color-border-default);
-  border-radius: 14px;
-  background: color-mix(in srgb, var(--chrome-ground, var(--color-surface-raised)) 88%, transparent);
+  border: var(--chrome-border, 0) solid var(--color-border-default);
+  border-radius: var(--radius-2xl);
+  background: var(--chrome-ground, var(--color-surface-raised));
   background-image: var(--chrome-texture-shelf, none);
   background-size: cover;
-  box-shadow: 0 12px 32px rgb(0 0 0 / 0.45);
+  box-shadow: var(--shadow-lg);
   font-family: var(--chrome-font, inherit);
-  backdrop-filter: blur(12px);
   touch-action: none;
   user-select: none;
   transition: translate 200ms ease-out;
@@ -246,19 +243,6 @@
  * the edge's and not a button's below. */
 .canvas-dock-edge:active { outline-color: transparent; }
 
-/* A count of what is new: on a thread's icon, on a door, in a list's row. */
-.aqua-count {
-  min-width: 18px;
-  height: 18px;
-  padding: 0 5px;
-  border-radius: 9999px;
-  background: var(--chrome-accent, var(--color-accent-primary));
-  color: var(--chrome-ground, white);
-  font-size: 0.75rem;
-  line-height: 18px;
-  text-align: center;
-}
-
 /* The desktop's area (PrismWeb.Layouts' root): the screen after the strip
  * on the desk (--thread-list, aqua_panel.css) and after the panel while it
  * is pinned and shows anything (--aqua-docked, the same file's), and in the
@@ -281,6 +265,9 @@
  * window too (72), so a card put away is never out of sight. Over nothing
  * else: the panel, which in the hand takes the screen, covers it. */
 :root:has(#settings-overlay) .canvas-dock[data-canvas-waits] { z-index: 73; }
+/* The page and the list beside it then end above the dock, so it covers
+ * nothing of either: not a last line, nor a bar a page keeps at its foot. */
+:root:has(.canvas-dock[data-canvas-waits]) :is(.settings-page, .settings-list) { padding-bottom: var(--canvas-foot); }
 
 #canvas-dock-apps { display: flex; align-items: center; gap: 6px; width: max-content; }
 /* What waits never widens the dock past the screen: each word keeps its
@@ -304,51 +291,47 @@
   align-items: center;
   gap: 8px;
   height: 34px;
-  padding: 0 10px;
-  border-radius: 9px;
-  background: color-mix(in srgb, var(--color-status-warning) 14%, transparent);
+  padding: 0 12px 0 10px;
+  border-radius: var(--radius-lg);
+  background: var(--color-wait-surface);
   color: var(--color-status-warning);
-  font-size: 0.8125rem;
-  font-weight: 500;
+  font-size: var(--text-note);
+  font-weight: var(--font-weight-semibold);
   white-space: nowrap;
   cursor: pointer;
 }
-.canvas-dock-wait::before { content: ""; width: 6px; height: 6px; border-radius: 9999px; background: currentColor; }
-.canvas-dock-wait:hover { background: color-mix(in srgb, var(--color-status-warning) 24%, transparent); }
-.canvas-dock-wait:focus-visible { outline: 1px solid var(--color-border-focus); outline-offset: 0; }
+.canvas-dock-wait:hover { color: var(--color-text-primary); }
+.canvas-dock :is(.canvas-dock-wait, .canvas-dock-app, .canvas-dock-wait-closes button):focus-visible { outline-offset: -3px; }
 /* A line with a second control that puts it away: the line's press and
    its close are two buttons in the one pill. */
 .canvas-dock-wait-closes { padding-right: 4px; cursor: default; }
-.canvas-dock-wait-closes button { height: 100%; border-radius: 6px; cursor: pointer; }
-.canvas-dock-wait-closes button + button { height: 24px; padding: 0 7px; font-size: 1rem; line-height: 1; }
-.canvas-dock-wait-closes button + button:hover { background: color-mix(in srgb, var(--color-status-warning) 24%, transparent); }
-.canvas-dock-wait-closes button:focus-visible { outline: 1px solid var(--color-border-focus); outline-offset: 0; }
+.canvas-dock-wait-closes button { display: flex; align-items: center; gap: 8px; height: 100%; border-radius: var(--radius-md); cursor: pointer; }
+.canvas-dock-wait-closes button + button { height: 26px; padding: 0 6px; }
+.canvas-dock-wait-closes button + button:hover { background: color-mix(in srgb, var(--color-status-warning) 18%, transparent); }
 .canvas-dock-app {
   display: flex;
   align-items: center;
   gap: 8px;
-  max-width: 12rem;
+  max-width: 14rem;
   height: 34px;
   padding: 0 10px 0 6px;
-  border-radius: 9px;
-  border: 1px solid transparent;
-  color: var(--chrome-ink, var(--color-text-secondary));
-  font-size: 0.75rem;
+  border-radius: var(--radius-lg);
+  color: var(--chrome-ink, var(--color-text-primary));
+  font-size: var(--text-note);
+  font-weight: var(--font-weight-medium);
   cursor: pointer;
   flex-shrink: 0;
 }
 .canvas-dock-app:hover { background: var(--color-surface-overlay); color: var(--chrome-ink, var(--color-text-primary)); }
 .canvas-dock-app[data-canvas-active="true"] {
-  border-color: color-mix(in srgb, var(--chrome-accent, var(--color-accent-hover)) 45%, transparent);
-  background: color-mix(in srgb, var(--chrome-accent, var(--color-accent-primary)) 16%, transparent);
-  color: var(--chrome-ink, var(--color-text-primary));
+  background: color-mix(in srgb, var(--chrome-accent, var(--color-text-primary)) 9%, transparent);
+  font-weight: var(--font-weight-semibold);
 }
 .canvas-dock-app[data-canvas-minimised="true"] { opacity: 0.5; }
 
 /* The open apps, one row that scrolls sideways once it is wider than the
  * screen. */
 .canvas-dock-scroll { min-width: 0; overflow-x: auto; scrollbar-width: none; }
-.canvas-dock-app:focus-visible { outline: 1px solid var(--color-border-focus); outline-offset: 0; }
 
 /* In the hand an open app shows as its icon, its name in its title and
  * label. */

@@ -33,42 +33,40 @@
     role="dialog"
     aria-modal="true"
     aria-label={assigns[:page_title] || "Settings"}
-    class="settings-overlay @container pointer-events-auto overflow-hidden bg-surface-base text-text-primary"
+    class="settings-overlay @container pointer-events-auto overflow-hidden bg-surface-raised text-text-primary"
   >
     <% here = Nav.item(assigns[:active_nav]) %>
     <% list? = is_map(here) and here.key == "settings" %>
     <.focus_wrap
       id="settings-window"
-      class="settings-window flex h-full min-w-0 flex-col"
+      class="settings-window relative flex h-full min-w-0 flex-col"
       data-at={if list?, do: "list", else: "page"}
     >
       <%!-- Settings' own bar. The close asks the desktop for the canvas it
             shows, whose thread's address the page moves to
-            (`PrismWeb.ShellLive`, `show_canvas`). --%>
-      <header class="flex h-12 shrink-0 items-center gap-2 border-b border-border-default px-3 @2xl:px-4">
+            (`PrismWeb.ShellLive`, `show_canvas`). Beside the list it holds
+            the close alone, over the page's corner. --%>
+      <header class="flex h-14 shrink-0 items-center gap-2 px-3 @3xl:absolute @3xl:top-2 @3xl:right-4 @3xl:z-30 @3xl:h-auto @3xl:p-0">
         <.link
           :if={not list?}
           id="settings-all"
           navigate={Nav.href("/settings", @athanor_route)}
-          class="settings-back flex items-center gap-1 rounded-md px-2 py-1.5 text-read text-text-secondary hover:bg-surface-overlay hover:text-text-primary"
+          class="settings-back flex min-h-11 items-center gap-1 rounded-full pr-4 pl-2 text-read font-semibold text-text-secondary hover:bg-surface-overlay hover:text-text-primary"
         >
-          <span aria-hidden="true">‹</span> Settings
+          <.icon name="back" /> Settings
         </.link>
-        <p class={[
-          "px-2 text-read font-semibold text-text-primary",
-          not list? && "hidden @3xl:block"
-        ]}>
+        <p :if={list?} class="px-2 text-heading font-bold text-text-primary @3xl:hidden">
           Settings
         </p>
         <button
           id="settings-close"
           type="button"
           phx-click={JS.push("show_canvas", target: "#shell-page")}
-          class="ml-auto shrink-0 rounded-md px-2.5 py-1 text-title leading-none text-text-secondary hover:bg-surface-overlay hover:text-text-primary"
+          class="icon-button ml-auto"
           aria-label="Back to the canvas"
           title="Back to the canvas (Esc)"
         >
-          ×
+          <.icon name="close" />
         </button>
       </header>
       <div class="flex min-h-0 flex-1">
@@ -80,11 +78,11 @@
           lock?={PrismWeb.DeviceUnlockController.shell?(@context)}
         />
         <div class="settings-page min-w-0 flex-1 flex-col">
-          <main class="@container relative flex min-h-0 flex-1 flex-col overflow-y-auto p-4 @2xl:p-8">
+          <main class="@container relative flex min-h-0 flex-1 flex-col overflow-y-auto px-4 pt-2 pb-8 @2xl:px-8 @3xl:pt-16">
             <div
               id="page-loading"
               phx-hook="PageLoadingIndicator"
-              class="pointer-events-none absolute inset-0 z-20 hidden flex items-center justify-center bg-surface-base/50"
+              class="pointer-events-none absolute inset-0 z-20 hidden flex items-center justify-center bg-surface-raised/50"
             >
               <div class="flex items-center gap-3 text-read text-text-secondary">
                 <span

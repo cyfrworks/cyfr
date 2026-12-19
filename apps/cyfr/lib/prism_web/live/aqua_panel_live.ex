@@ -1954,6 +1954,7 @@ defmodule PrismWeb.AquaPanelLive do
     ~H"""
     <div id="aqua-panel-root">
       <nav id="aqua-strip" aria-label="CYFR" class="aqua-strip">
+        <.brand name={@context.namespace} />
         <div id="aqua-strip-foot" class="aqua-strip-foot">
           <.strip_links context={@context} own={false} />
         </div>
@@ -1965,7 +1966,7 @@ defmodule PrismWeb.AquaPanelLive do
   def render(assigns) do
     assigns =
       assigns
-      |> assign(:new, new_lines(assigns))
+      |> assign(:doors, doors(assigns))
       |> assign(:marked, marked_daily(assigns))
       |> assign(:strip, strip(assigns))
       |> assign(:works, works(assigns.threads))
@@ -1988,6 +1989,7 @@ defmodule PrismWeb.AquaPanelLive do
             takes (aqua_panel.css) stands before the panel connects and
             nothing beside it moves then; its icons come once connected. --%>
       <nav id="aqua-strip" aria-label="Your threads" phx-hook="AquaStrip" class="aqua-strip">
+        <.brand name={@context.namespace} />
         <ul :if={@phase == :ready} id="aqua-strip-threads">
           <li
             :for={icon <- @strip}
@@ -2002,18 +2004,10 @@ defmodule PrismWeb.AquaPanelLive do
               tabindex={if icon.shape != "day", do: "-1"}
               aria-current={icon.shown && "true"}
               aria-label={Enum.join(icon.words, ", ")}
-              data-shape={icon.shape}
-              style={icon.hue && "--hue: #{icon.hue}"}
               class="aqua-strip-row"
             >
-              <span class="aqua-strip-icon" aria-hidden="true">
-                {icon.letters}
-                <span :if={icon.unread > 0} class="aqua-count">
-                  {if icon.unread > 99, do: "99+", else: icon.unread}
-                </span>
-                <span :if={icon.waits} class="aqua-strip-waits">!</span>
-              </span>
-              <span class="aqua-strip-name" aria-hidden="true">{hd(icon.words)}</span>
+              <.mark icon={icon} at="strip" />
+              <.strip_name words={icon.words} />
             </button>
           </li>
         </ul>
@@ -2026,11 +2020,10 @@ defmodule PrismWeb.AquaPanelLive do
           type="button"
           popovertarget="aqua-strip-new"
           aria-label="New"
-          title="New"
           class="aqua-strip-row aqua-strip-start"
         >
-          <span class="aqua-strip-icon" aria-hidden="true">+</span>
-          <span class="aqua-strip-name" aria-hidden="true">New</span>
+          <span class="aqua-strip-icon" aria-hidden="true"><.icon name="plus" /></span>
+          <.strip_name words={["New"]} />
         </button>
         <div :if={@phase == :ready} id="aqua-strip-new" popover class="aqua-strip-new">
           <button
@@ -2040,7 +2033,7 @@ defmodule PrismWeb.AquaPanelLive do
             popovertargetaction="hide"
             phx-click="new_work"
           >
-            New work with Aqua
+            <.aqua /> New work with Aqua
           </button>
           <button
             type="button"
@@ -2049,7 +2042,7 @@ defmodule PrismWeb.AquaPanelLive do
             popovertargetaction="hide"
             phx-click="people"
           >
-            New chat
+            <span class="grid w-7 place-items-center"><.icon name="chat" /></span> New chat
           </button>
         </div>
 
@@ -2060,19 +2053,16 @@ defmodule PrismWeb.AquaPanelLive do
             type="button"
             phx-click="door"
             phx-value-door="aqua"
+            aria-label={Enum.join(@doors.aqua, ", ")}
             aria-expanded={to_string(@at == "aqua")}
             aria-keyshortcuts="Control+J"
-            title="Aqua: today's thread and your work (Ctrl+J)"
             class="aqua-strip-row"
           >
-            <span class="aqua-strip-icon aqua-strip-logo" aria-hidden="true">
-              <img src={~p"/images/logo.jpg"} alt="" />
-              <span :if={@new.daily > 0} id="aqua-panel-unread" class="aqua-count">
-                {@new.daily}
-              </span>
+            <span class="aqua-strip-icon" aria-hidden="true">
+              <.aqua class="-m-0.5 h-9 w-9 max-lg:m-0 max-lg:h-7 max-lg:w-7" />
+              <.sparkle :if={tl(@doors.aqua) != []} id="aqua-panel-waits" />
             </span>
-            <span class="aqua-strip-name">Aqua</span>
-            <span :if={@new.daily > 0} class="sr-only">{@new.daily} new in today's thread</span>
+            <.strip_name words={@doors.aqua} />
           </button>
           <button
             :if={@phase == :ready}
@@ -2080,18 +2070,15 @@ defmodule PrismWeb.AquaPanelLive do
             type="button"
             phx-click="door"
             phx-value-door="chats"
+            aria-label={Enum.join(@doors.chats, ", ")}
             aria-expanded={to_string(@at == "chats")}
-            title="Chats with people"
             class="aqua-strip-row"
           >
-            <span class="aqua-strip-icon aqua-strip-glyph" aria-hidden="true">
-              <.icon name="chat" class="h-5 w-5" />
-              <span :if={@new.chats > 0} id="aqua-panel-chat-unread" class="aqua-count">
-                {@new.chats}
-              </span>
+            <span class="aqua-strip-icon" aria-hidden="true">
+              <.icon name="chat" />
+              <.sparkle :if={tl(@doors.chats) != []} id="aqua-panel-chats-wait" />
             </span>
-            <span class="aqua-strip-name">Chats</span>
-            <span :if={@new.chats > 0} class="sr-only">{@new.chats} new in your chats</span>
+            <.strip_name words={@doors.chats} />
           </button>
           <.strip_links context={@context} />
         </div>
@@ -2107,7 +2094,7 @@ defmodule PrismWeb.AquaPanelLive do
         class="aqua-panel-list flex flex-col text-text-primary focus:outline-none"
       >
         <header :if={@phase == :ready} class="aqua-panel-head">
-          <h2 id="aqua-panel-list-title" class="min-w-0 flex-1 truncate text-sm font-semibold">
+          <h2 id="aqua-panel-list-title" class="min-w-0 flex-1 truncate text-heading font-bold">
             {door_name(@door)}
           </h2>
           <button
@@ -2116,9 +2103,9 @@ defmodule PrismWeb.AquaPanelLive do
             phx-click={if @door == "chats", do: "people", else: "new_work"}
             aria-label={if @door == "chats", do: "New chat", else: "New work with Aqua"}
             title={if @door == "chats", do: "New chat", else: "New work with Aqua"}
-            class="aqua-panel-ghost text-base"
+            class="icon-button"
           >
-            +
+            <.icon name="plus" />
           </button>
           <.pin id="aqua-panel-list-pin" pinned={@pinned} />
           <button
@@ -2127,9 +2114,9 @@ defmodule PrismWeb.AquaPanelLive do
             phx-click={close_and_return()}
             aria-label="Close"
             title="Close (Esc)"
-            class="aqua-panel-ghost text-base"
+            class="icon-button"
           >
-            ×
+            <.icon name="close" />
           </button>
         </header>
         <form
@@ -2137,8 +2124,12 @@ defmodule PrismWeb.AquaPanelLive do
           id="aqua-panel-threads-search"
           phx-change="search_threads"
           phx-submit="search_threads"
-          class="flex shrink-0 items-center gap-1.5 px-3 pb-2"
+          class="aqua-panel-find relative flex shrink-0 items-center gap-1.5 px-4 pt-4 pb-2"
         >
+          <.icon
+            name="search"
+            class="pointer-events-none absolute left-7 h-5 w-5 text-text-muted"
+          />
           <input
             id="aqua-panel-search"
             type="search"
@@ -2160,7 +2151,7 @@ defmodule PrismWeb.AquaPanelLive do
             type="button"
             phx-click="untag_threads"
             aria-label={"Clear " <> @all.tag}
-            class="flex min-w-0 max-w-[45%] shrink-0 items-center gap-1 rounded-lg border border-border-focus px-2 py-1 text-[13px] text-text-primary"
+            class="flex min-h-9 min-w-0 max-w-[45%] shrink-0 items-center gap-1 rounded-full bg-work-surface px-3 text-label font-semibold text-status-success"
           >
             <span class="min-w-0 truncate">{@all.tag}</span>
             <span aria-hidden="true">×</span>
@@ -2172,7 +2163,7 @@ defmodule PrismWeb.AquaPanelLive do
           id="aqua-panel-error"
           role="alert"
           phx-click="dismiss_error"
-          class="flex shrink-0 cursor-pointer items-center justify-between border-y border-border-default px-3 py-2 text-[13px] text-status-error"
+          class="flex shrink-0 cursor-pointer items-center justify-between bg-error-surface px-4 py-2 text-note text-status-error"
         >
           <span class="min-w-0 wrap-anywhere">
             {[@error, not_added(@unadded) | @late] |> Enum.reject(&is_nil/1) |> Enum.join(" ")}
@@ -2181,18 +2172,18 @@ defmodule PrismWeb.AquaPanelLive do
             type="button"
             aria-label="Dismiss"
             phx-click="dismiss_error"
-            class="ml-3 min-h-6 min-w-6 shrink-0 rounded opacity-60"
+            class="ml-3 grid min-h-8 min-w-8 shrink-0 place-items-center rounded-full"
           >
-            ×
+            <.icon name="close" class="h-4 w-4" />
           </button>
         </div>
 
-        <div :if={@phase == :ready} class="min-h-0 flex-1 overflow-y-auto">
+        <div :if={@phase == :ready} class="min-h-0 flex-1 overflow-y-auto px-4 pb-4">
           <%!-- What the search found, or every thread of the door: Aqua's,
                 the athanor's daily and workspace threads, an archived one
                 marked; Chats', the shared threads the person sits in. --%>
           <section :if={@all} id="aqua-panel-threads" aria-label="Threads found">
-            <p :if={found(@all, @door) == []} class="px-3 py-2 text-[13px] text-text-muted">
+            <p :if={found(@all, @door) == []} class="px-2.5 py-2 text-note text-text-muted">
               {if @door == "chats", do: "No chat found.", else: "No thread found."}
             </p>
             <ul>
@@ -2214,25 +2205,16 @@ defmodule PrismWeb.AquaPanelLive do
                   <span class="min-w-0 flex-1 break-words" title={listed.title}>
                     {listed.title}
                   </span>
-                  <span :if={listed_kind(listed)} class="shrink-0 text-[13px] text-text-muted">
-                    {listed_kind(listed)}
-                  </span>
-                  <span :if={listed.archived} class="shrink-0 text-[13px] text-text-muted">
-                    Archived
-                  </span>
-                  <span
-                    :if={listed.unread > 0}
-                    class="aqua-count shrink-0"
-                    aria-label={"#{listed.unread} new"}
-                  >
-                    {listed.unread}
-                  </span>
+                  <.state
+                    words={[listed_kind(listed), listed.archived && "Archived"]}
+                    unread={listed.unread}
+                  />
                 </button>
                 <%!-- A workspace thread's tags, each pressed to narrow the
                       list to it, and the edit of them. --%>
                 <div
                   :if={listed.kind == :workspace and @all.editing != listed.id}
-                  class="flex flex-wrap items-center gap-1 px-3 pb-1"
+                  class="flex flex-wrap items-center gap-1 px-2.5 pb-2"
                 >
                   <button
                     :for={tag <- listed.tags}
@@ -2241,7 +2223,7 @@ defmodule PrismWeb.AquaPanelLive do
                     phx-value-tag={tag}
                     data-tag={tag}
                     aria-pressed={to_string(@all.tag == tag)}
-                    class="max-w-full truncate rounded-lg border border-border-default px-1.5 text-xs text-text-secondary hover:text-text-primary"
+                    class="min-h-7 max-w-full truncate rounded-full bg-surface-overlay px-2.5 text-label text-text-secondary hover:text-text-primary"
                   >
                     {tag}
                   </button>
@@ -2251,7 +2233,7 @@ defmodule PrismWeb.AquaPanelLive do
                     phx-value-id={listed.id}
                     data-edit-tags
                     aria-label={"Edit the tags of " <> listed.title}
-                    class="px-0.5 text-xs text-text-muted hover:text-text-primary"
+                    class="min-h-7 rounded-full px-1.5 text-label text-text-muted underline hover:text-text-primary"
                   >
                     {if listed.tags == [], do: "Add tags", else: "Edit"}
                   </button>
@@ -2260,7 +2242,7 @@ defmodule PrismWeb.AquaPanelLive do
                   :if={@all.editing == listed.id}
                   id={"aqua-panel-tags-" <> listed.id}
                   phx-submit="save_tags"
-                  class="flex items-center gap-1 px-3 pb-1"
+                  class="flex items-center gap-1 px-2.5 pb-2"
                 >
                   <input type="hidden" name="thread" value={listed.id} />
                   <input
@@ -2272,19 +2254,15 @@ defmodule PrismWeb.AquaPanelLive do
                     phx-mounted={JS.focus()}
                     class="aqua-panel-field min-w-0 flex-1"
                   />
-                  <button type="submit" class="px-1 text-[13px] text-text-primary">Save</button>
-                  <button
-                    type="button"
-                    phx-click="cancel_tags"
-                    class="px-1 text-[13px] text-text-secondary hover:text-text-primary"
-                  >
+                  <.button type="submit" size="sm">Save</.button>
+                  <.button type="button" variant="ghost" size="sm" phx-click="cancel_tags">
                     Cancel
-                  </button>
+                  </.button>
                 </form>
                 <p
                   :if={@all.editing == listed.id and @all.refused}
                   role="alert"
-                  class="px-3 pb-1 text-[13px] text-status-error"
+                  class="px-2.5 pb-1 text-note text-status-error"
                 >
                   {@all.refused}
                 </p>
@@ -2301,16 +2279,18 @@ defmodule PrismWeb.AquaPanelLive do
                 aria-current={@today && @marked == @today.id && "true"}
                 class={row_class(@today && @marked == @today.id)}
               >
-                <span class="min-w-0 flex-1 truncate">Today</span>
-                <span class="shrink-0 text-[13px] text-text-muted">
-                  {daily_name(@today, @day)}
+                <.mark icon={hd(@strip)} at="list" />
+                <span class="min-w-0 flex-1">
+                  <span class="block truncate">Today</span>
+                  <span class="block text-label font-normal text-text-muted">
+                    {daily_name(@today, @day)}
+                  </span>
                 </span>
-                <span :if={@daily_waits} class="shrink-0 text-[13px] text-status-warning">
-                  Needs you
-                </span>
-                <span :if={@unread > 0} class="aqua-count shrink-0" aria-label={"#{@unread} new"}>
-                  {@unread}
-                </span>
+                <.state
+                  words={[@daily_waits && work_state("needs_you")]}
+                  unread={@unread}
+                  waits={@daily_waits}
+                />
               </button>
             </section>
 
@@ -2318,7 +2298,7 @@ defmodule PrismWeb.AquaPanelLive do
                   press shows it here and on screen. --%>
             <section id="aqua-panel-workspaces" aria-labelledby="aqua-panel-workspaces-heading">
               <p id="aqua-panel-workspaces-heading" class={heading_class()}>Work</p>
-              <p :if={@threads && @works == []} class="px-3 py-1 text-[13px] text-text-muted">
+              <p :if={@threads && @works == []} class="px-2.5 py-1 text-note text-text-muted">
                 Work you ask Aqua for appears here.
               </p>
               <ul :if={@works != []} id="aqua-panel-works" aria-label="Workspace threads">
@@ -2331,20 +2311,14 @@ defmodule PrismWeb.AquaPanelLive do
                     aria-current={@screen == work.id && "true"}
                     class={row_class(@screen == work.id)}
                   >
+                    <.mark icon={thread_icon(work, @screen)} at="list" />
                     <span class="min-w-0 flex-1 truncate">{work.title}</span>
-                    <span class={[
-                      "shrink-0 text-[13px]",
-                      if(work.waits_on_you, do: "text-status-warning", else: "text-text-muted")
-                    ]}>
-                      {work_state(work.state)}
-                    </span>
-                    <span
-                      :if={work.unread > 0}
-                      class="aqua-count shrink-0"
-                      aria-label={"#{work.unread} new"}
-                    >
-                      {work.unread}
-                    </span>
+                    <.state
+                      words={[work_state(work.state)]}
+                      unread={work.unread}
+                      waits={work.waits_on_you}
+                      works={work.state == "open"}
+                    />
                   </button>
                 </li>
               </ul>
@@ -2353,7 +2327,7 @@ defmodule PrismWeb.AquaPanelLive do
 
           <%= if is_nil(@all) and @door == "chats" do %>
             <section :if={!@starting} id="aqua-panel-external" aria-label="Chats">
-              <p :if={@threads && @chats == []} class="px-3 py-2 text-[13px] text-text-muted">
+              <p :if={@threads && @chats == []} class="px-2.5 py-2 text-note text-text-muted">
                 No chats yet.
               </p>
               <ul :if={@chats != []}>
@@ -2365,23 +2339,16 @@ defmodule PrismWeb.AquaPanelLive do
                     aria-current={@screen == row.id && "true"}
                     class={row_class(@screen == row.id)}
                   >
+                    <.mark icon={thread_icon(row, @screen)} at="list" />
+                    <span title={row.title} class="min-w-0 flex-1 break-words">{row.title}</span>
                     <span
-                      title={row.title}
-                      class={["min-w-0 flex-1 break-words", row.unread > 0 && "font-semibold"]}
+                      :if={row.with}
+                      class="shrink-0 text-label font-normal text-text-muted"
+                      title={dm_note()}
                     >
-                      {row.title}
-                    </span>
-                    <span :if={row.with} class="shrink-0 text-xs text-text-muted" title={dm_note()}>
                       DM
                     </span>
-                    <span
-                      :if={row.unread > 0}
-                      data-unread={row.unread}
-                      class="aqua-count shrink-0"
-                      aria-label={"#{row.unread} unread"}
-                    >
-                      {row.unread}
-                    </span>
+                    <.state unread={row.unread} />
                   </button>
                 </li>
               </ul>
@@ -2400,7 +2367,7 @@ defmodule PrismWeb.AquaPanelLive do
                   type="button"
                   id="new-group-toggle"
                   phx-click="toggle_group"
-                  class="rounded-lg px-2 py-1 text-[13px] text-text-secondary hover:bg-surface-overlay hover:text-text-primary"
+                  class="min-h-9 rounded-full px-3 text-note font-semibold text-text-secondary hover:bg-surface-overlay hover:text-text-primary"
                 >
                   {if @group, do: "Cancel", else: "New group"}
                 </button>
@@ -2437,6 +2404,13 @@ defmodule PrismWeb.AquaPanelLive do
                     class={row_class(false)}
                     title={"Message #{person.name}"}
                   >
+                    <span
+                      class={["aqua-strip-icon", tint(person.name)]}
+                      data-shape="people"
+                      aria-hidden="true"
+                    >
+                      {initials(person.name)}
+                    </span>
                     <span class="truncate">{person.name}</span>
                   </button>
                   <button
@@ -2450,9 +2424,15 @@ defmodule PrismWeb.AquaPanelLive do
                   >
                     <span
                       aria-hidden="true"
-                      class="flex h-4 w-4 shrink-0 items-center justify-center rounded border border-text-muted text-xs leading-none"
+                      class={[
+                        "mx-2 grid h-5 w-5 shrink-0 place-items-center rounded-md border",
+                        if(held?(@group.picked, person),
+                          do: "border-accent-primary bg-accent-primary text-on-accent",
+                          else: "border-border-control"
+                        )
+                      ]}
                     >
-                      {if held?(@group.picked, person), do: "✓"}
+                      <.icon :if={held?(@group.picked, person)} name="check" class="h-4 w-4" />
                     </span>
                     <span class="truncate">{person.name}</span>
                   </button>
@@ -2461,28 +2441,28 @@ defmodule PrismWeb.AquaPanelLive do
               <p
                 :if={@people_unread}
                 id="aqua-panel-people-unread"
-                class="px-3 py-1 text-[13px] text-text-secondary"
+                class="px-2.5 py-1 text-note text-text-secondary"
               >
                 Who is on this CYFR could not be read just now.
               </p>
               <p
                 :if={@people == [] and not @people_unread and is_nil(@people_name)}
                 id="aqua-panel-people-alone"
-                class="px-3 py-1 text-[13px] text-text-muted"
+                class="px-2.5 py-1 text-note text-text-muted"
               >
                 People who join this CYFR appear here.
               </p>
               <p
                 :if={@people_name && @people == [] && !@people_unread}
                 id="aqua-panel-people-none"
-                class="px-3 py-1 text-[13px] text-text-secondary"
+                class="px-2.5 py-1 text-note text-text-secondary"
               >
                 No one here by that name.
               </p>
               <p
                 :if={@people_more > 0}
                 id="aqua-panel-people-more"
-                class="px-3 py-1 text-[13px] text-text-secondary"
+                class="px-2.5 py-1 text-note text-text-secondary"
               >
                 {if @people_name,
                   do: "And #{@people_more} more by that name: type more of it.",
@@ -2494,9 +2474,9 @@ defmodule PrismWeb.AquaPanelLive do
                 id="new-group"
                 phx-change="group_typed"
                 phx-submit="start_group"
-                class="sticky bottom-0 space-y-2 border-t border-border-default bg-surface-raised px-3 py-3"
+                class="sticky bottom-0 -mx-4 space-y-3 border-t border-border-default bg-surface-raised px-4 py-4"
               >
-                <label class="block text-xs text-text-secondary">
+                <label class="block text-note font-semibold text-text-primary">
                   <span class="block">Invite someone new</span>
                   <span class="mt-1 flex items-center gap-1">
                     <span aria-hidden="true">@</span>
@@ -2512,7 +2492,7 @@ defmodule PrismWeb.AquaPanelLive do
                     />
                   </span>
                 </label>
-                <label class="block text-xs text-text-secondary">
+                <label class="block text-note font-semibold text-text-primary">
                   Title
                   <input
                     type="text"
@@ -2524,13 +2504,7 @@ defmodule PrismWeb.AquaPanelLive do
                     class="aqua-panel-field mt-1 w-full"
                   />
                 </label>
-                <button
-                  type="submit"
-                  disabled={@creating != nil}
-                  class="rounded-lg bg-accent-primary px-3 py-1.5 text-sm font-medium text-white hover:bg-accent-hover disabled:opacity-50"
-                >
-                  {if @creating, do: "Starting…", else: "Start"}
-                </button>
+                <.button type="submit" busy={@creating != nil} busy_label="Starting…">Start</.button>
               </form>
             </section>
           <% end %>
@@ -2543,8 +2517,9 @@ defmodule PrismWeb.AquaPanelLive do
           phx-click="all_threads"
           aria-expanded={to_string(match?(%{every: true}, @all))}
           aria-controls={@all && "aqua-panel-threads"}
-          class="flex min-h-9 w-full shrink-0 items-center border-t border-border-default px-3 text-left text-[13px] text-text-secondary hover:text-text-primary focus-visible:text-text-primary focus-visible:outline-none"
+          class="flex min-h-14 w-full shrink-0 items-center gap-3 border-t border-border-default px-6 text-left text-read font-semibold text-text-primary hover:bg-surface-overlay focus-visible:-outline-offset-3"
         >
+          <.icon name="history" />
           {if @door == "chats", do: "Archived chats", else: "Earlier days and archived"}
         </button>
       </nav>
@@ -2570,24 +2545,24 @@ defmodule PrismWeb.AquaPanelLive do
             id="aqua-panel-back"
             type="button"
             phx-click="back"
-            class="aqua-panel-ghost text-base"
+            class="icon-button"
             aria-label={"Back to " <> door_name(@door)}
             title={"Back to " <> door_name(@door)}
           >
-            ‹
+            <.icon name="back" />
           </button>
           <%= cond do %>
             <% @external && @to == "chat" -> %>
               <.external_name external={@external} />
               <span
                 :if={@external.kind == "pair"}
-                class="shrink-0 text-xs text-text-muted"
+                class="shrink-0 text-label text-text-muted"
                 title={dm_note()}
               >
                 DM
               </span>
             <% true -> %>
-              <span id="aqua-panel-day-name" class="min-w-0 flex-1 truncate text-sm font-semibold">
+              <span id="aqua-panel-day-name" class="min-w-0 flex-1 truncate text-heading font-bold">
                 {if @external || daily?(@thread) || is_nil(@thread),
                   do: "Aqua",
                   else: thread_name(@thread)}
@@ -2601,16 +2576,16 @@ defmodule PrismWeb.AquaPanelLive do
                 phx-click="show_thread"
                 phx-value-id={@thread.id}
                 title="Show the daily thread's canvas, where the card waits"
-                class="shrink-0 text-[13px] text-status-warning hover:underline"
+                class="aqua-panel-needs"
               >
-                Needs you
+                <.waits class="h-4 w-4" /> Needs you
               </button>
               <button
                 :if={is_nil(@external) and not today?(@thread, @today)}
                 id="aqua-panel-today"
                 type="button"
                 phx-click="today"
-                class="shrink-0 rounded-lg border border-border-default px-2 py-1 text-[13px] text-text-secondary hover:text-text-primary focus-visible:border-border-focus focus-visible:outline-none"
+                class="min-h-8 shrink-0 rounded-full px-2.5 text-label font-semibold text-text-secondary hover:bg-surface-overlay hover:text-text-primary"
               >
                 Today<span
                   :if={@daily_waits and not daily?(@thread)}
@@ -2632,13 +2607,9 @@ defmodule PrismWeb.AquaPanelLive do
             phx-mounted={JS.ignore_attributes(["aria-expanded"])}
             aria-label="This thread's menu"
             title="This thread's menu"
-            class="aqua-panel-ghost"
+            class="icon-button"
           >
-            <svg class="h-4 w-4" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
-              <circle cx="3" cy="8" r="1.4" />
-              <circle cx="8" cy="8" r="1.4" />
-              <circle cx="13" cy="8" r="1.4" />
-            </svg>
+            <.icon name="dots" />
           </button>
           <.pin id="aqua-panel-pin" pinned={@pinned} />
           <button
@@ -2647,23 +2618,18 @@ defmodule PrismWeb.AquaPanelLive do
             phx-click={close_and_return()}
             aria-label="Close"
             title="Close (Esc)"
-            class="aqua-panel-ghost text-base"
+            class="icon-button"
           >
-            ×
+            <.icon name="close" />
           </button>
         </header>
 
         <%!-- In a chat, the one way to Aqua: today's thread with this chat
               named. Asked there, which chat it is about and the way back. --%>
         <div :if={@external && @to == "chat"} class="aqua-panel-bar">
-          <button
-            id="aqua-panel-ask-aqua"
-            type="button"
-            phx-click="ask_aqua"
-            class="rounded-lg border border-border-default px-3 py-1 text-[13px] text-text-primary hover:bg-surface-overlay"
-          >
-            Ask Aqua about this chat
-          </button>
+          <.button id="aqua-panel-ask-aqua" variant="secondary" size="sm" phx-click="ask_aqua">
+            <.aqua class="-ml-1.5 h-6 w-6" /> Ask Aqua about this chat
+          </.button>
         </div>
         <p :if={@external && @to == "aqua"} id="aqua-panel-about" class="aqua-panel-bar">
           <span class="min-w-0 flex-1 truncate" title={@external.label}>
@@ -2687,13 +2653,7 @@ defmodule PrismWeb.AquaPanelLive do
           <span class="min-w-0 flex-1 truncate">
             Aqua is still being set up <span :if={note = provisioning_note(@athanor)}>{note}</span>
           </span>
-          <button
-            type="button"
-            phx-click="provision"
-            class="shrink-0 rounded-lg border border-border-default px-2 py-0.5 text-[13px] text-text-primary hover:bg-surface-overlay"
-          >
-            Retry
-          </button>
+          <.button variant="secondary" size="sm" phx-click="provision">Retry</.button>
         </div>
 
         <%!-- A notice is news or an error, each in its own manner. --%>
@@ -2727,7 +2687,7 @@ defmodule PrismWeb.AquaPanelLive do
             phx-click="tab"
             phx-value-tab={tab}
             class={[
-              "min-h-9 flex-1 border-b-2 px-3 text-[13px]",
+              "min-h-11 flex-1 border-b-2 px-3 text-note font-semibold",
               if(@tab == tab,
                 do: "border-border-focus text-text-primary",
                 else: "border-transparent text-text-secondary hover:text-text-primary"
@@ -2742,12 +2702,12 @@ defmodule PrismWeb.AquaPanelLive do
           :if={@tab == "steps" and workspace?(@thread) and is_nil(@external)}
           id="aqua-panel-steps"
           aria-label="Steps"
-          class="min-h-0 flex-1 overflow-y-auto px-3 py-2"
+          class="min-h-0 flex-1 overflow-y-auto px-4 py-3"
         >
           <p
             :if={@steps in [nil, []]}
             id="aqua-panel-no-steps"
-            class="text-[13px] text-text-muted"
+            class="text-note text-text-muted"
           >
             Nothing done yet.
           </p>
@@ -2761,7 +2721,7 @@ defmodule PrismWeb.AquaPanelLive do
               :for={step <- @steps}
               id={"aqua-panel-step-" <> step.id}
               data-status={step.status}
-              class="flex min-h-7 items-center gap-2 text-[13px]"
+              class="flex min-h-9 items-center gap-2 text-note"
             >
               <span class="min-w-0 flex-1 truncate text-text-primary">{step.sentence}</span>
               <span :if={words = step_words(step.status)} class="shrink-0 text-text-secondary">
@@ -2891,26 +2851,99 @@ defmodule PrismWeb.AquaPanelLive do
       id="shell-door-button"
       type="button"
       popovertarget="shell-door"
-      title="Tinctures"
       data-shared-only={not @own}
       class="aqua-strip-row"
     >
-      <span class="aqua-strip-icon aqua-strip-glyph" aria-hidden="true">
-        <.icon name="grid" class="h-5 w-5" />
-      </span>
-      <span class="aqua-strip-name">Tinctures</span>
+      <span class="aqua-strip-icon" aria-hidden="true"><.icon name="flask" /></span>
+      <.strip_name words={["Tinctures"]} />
     </button>
     <.link
       id="open-settings"
       navigate={PrismWeb.Nav.href("/settings", PrismWeb.Focus.route_of(@context))}
-      title="Settings"
       class="aqua-strip-row"
     >
-      <span class="aqua-strip-icon aqua-strip-glyph" aria-hidden="true">
-        <.icon name="cog" class="h-5 w-5" />
-      </span>
-      <span class="aqua-strip-name">Settings</span>
+      <span class="aqua-strip-icon" aria-hidden="true"><.icon name="cog" /></span>
+      <.strip_name words={["Settings"]} />
     </.link>
+    """
+  end
+
+  # The strip's head: CYFR's mark, and whose CYFR this is.
+  attr :name, :string, default: nil
+
+  defp brand(assigns) do
+    ~H"""
+    <div class="aqua-strip-brand">
+      <.icon name="mark" class="h-7 w-7 shrink-0" />
+      <span class="aqua-strip-brand-name">CYFR</span>
+      <span :if={@name} class="aqua-strip-person" title={"@" <> @name}>@{@name}</span>
+    </div>
+    """
+  end
+
+  # What a thread is known by, in the strip and in a list: today's date on
+  # ink, a chat's letters on a round tint and a thread's on a square one,
+  # with the gold star while it holds something for the person.
+  attr :icon, :map, required: true
+  attr :at, :string, required: true, doc: "where it stands, which its star's id is made of"
+
+  defp mark(assigns) do
+    ~H"""
+    <span
+      class={[
+        "aqua-strip-icon",
+        if(@icon.shape == "day", do: "bg-accent-primary text-on-accent", else: tint(@icon.id))
+      ]}
+      data-shape={@icon.shape}
+      aria-hidden="true"
+    >
+      {@icon.letters}
+      <.sparkle :if={tl(@icon.words) != []} id={"sparkle-#{@at}-#{@icon.id}"} />
+    </span>
+    """
+  end
+
+  # A row's name beside its icon where the strip has room; under the
+  # pointer or the keyboard, its words: the name where the strip shows the
+  # icon alone, and what the row holds for the person.
+  attr :words, :list, required: true
+
+  defp strip_name(assigns) do
+    ~H"""
+    <span class="aqua-strip-name" aria-hidden="true">{hd(@words)}</span>
+    <span class="aqua-strip-tip" data-says={tl(@words) != [] && "true"} aria-hidden="true">
+      <b>{hd(@words)}</b><span :if={tl(@words) != []}>{@words |> tl() |> Enum.join(", ")}</span>
+    </span>
+    """
+  end
+
+  # What a row of a list says of its thread, in words: the list is a
+  # phone's, which has no pointer to show them under.
+  attr :words, :list, default: []
+  attr :unread, :integer, required: true
+  attr :waits, :boolean, default: false
+  attr :works, :boolean, default: false
+
+  defp state(assigns) do
+    assigns =
+      assign(
+        assigns,
+        :said,
+        Enum.filter(assigns.words ++ [assigns.unread > 0 && "#{assigns.unread} new"], & &1)
+      )
+
+    ~H"""
+    <span
+      :if={@said != []}
+      data-unread={@unread > 0 && @unread}
+      class={[
+        "flex shrink-0 items-center gap-1.5 text-label font-semibold",
+        if(@waits, do: "text-status-warning", else: "text-text-secondary")
+      ]}
+    >
+      <.bubbles :if={@works} live />
+      {Enum.join(@said, ", ")}
+    </span>
     """
   end
 
@@ -2931,21 +2964,9 @@ defmodule PrismWeb.AquaPanelLive do
           do: "Beside the canvas: press to lay it over the canvas",
           else: "Over the canvas: press to keep it beside the canvas"
       }
-      class="aqua-panel-ghost aqua-panel-pin"
+      class="icon-button aqua-panel-pin"
     >
-      <svg class="h-4 w-4" viewBox="0 0 16 16" fill="none" stroke="currentColor" aria-hidden="true">
-        <rect x="1.5" y="2.5" width="13" height="11" rx="2" stroke-width="1.3" />
-        <path d="M6 2.5v11" stroke-width="1.3" />
-        <rect
-          :if={@pinned}
-          x="2.2"
-          y="3.2"
-          width="3.2"
-          height="9.6"
-          fill="currentColor"
-          stroke="none"
-        />
-      </svg>
+      <.icon name="pin" />
     </button>
     """
   end
@@ -2974,7 +2995,6 @@ defmodule PrismWeb.AquaPanelLive do
       id: "daily",
       push: "today",
       shape: "day",
-      hue: nil,
       letters: day && day.day,
       shown: assigns.screen == "daily",
       unread: assigns.unread,
@@ -2992,7 +3012,6 @@ defmodule PrismWeb.AquaPanelLive do
       id: thread.id,
       push: if(own?, do: "show_thread", else: "open_shared"),
       shape: if(own?, do: "own", else: "people"),
-      hue: hue(thread.id),
       letters:
         initials(if own?, do: thread.title, else: hd(String.split(thread.title, ", with "))),
       shown: thread.id == screen,
@@ -3017,17 +3036,13 @@ defmodule PrismWeb.AquaPanelLive do
 
   defp first_letter(word), do: word |> String.first() |> String.upcase() |> String.first()
 
-  # One of 24 hues, the thread's own for good: `phash2` answers alike on
-  # every node and release.
-  defp hue(id), do: :erlang.phash2(id, 24) * 15
-
   defp close_and_return, do: JS.push("close") |> JS.focus(to: "#aqua-panel-button")
 
-  defp heading_class, do: "px-3 pb-1 pt-4 text-xs font-medium text-text-muted"
+  defp heading_class, do: "px-2.5 pb-1 pt-5 text-label font-semibold text-text-muted"
 
   defp row_class(marked?),
     do: [
-      "flex min-h-9 w-full min-w-0 items-center gap-2 px-3 py-1.5 text-left text-sm text-text-primary hover:bg-surface-overlay",
+      "flex min-h-13 w-full min-w-0 items-center gap-3 rounded-lg px-1.5 py-1.5 text-left text-read font-medium text-text-primary hover:bg-surface-overlay",
       marked? && "bg-surface-overlay"
     ]
 
@@ -3051,12 +3066,12 @@ defmodule PrismWeb.AquaPanelLive do
 
     ~H"""
     <span id="aqua-panel-external-name" class="contents" title={@external.label}><span class={[
-      "min-w-0 flex-1 truncate text-sm font-semibold",
+      "min-w-0 flex-1 truncate text-heading font-bold",
       if(@tells == "", do: "leading-5", else: "leading-4")
     ]}>{@head}</span><span
       :if={@tells != ""}
       id="aqua-panel-external-tells"
-      class="order-last line-clamp-2 basis-full break-words text-xs leading-4 text-text-secondary"
+      class="order-last line-clamp-2 basis-full break-words text-label text-text-secondary"
     >{@tells}</span></span>
     """
   end
@@ -3064,13 +3079,27 @@ defmodule PrismWeb.AquaPanelLive do
   defp sheet_label(%{label: label}, "chat"), do: label
   defp sheet_label(_external, _to), do: "Your Aqua"
 
-  # The new lines the doors count: Aqua's, today's; Chats', every chat's.
-  defp new_lines(%{unread: unread, threads: threads}),
-    do: %{daily: unread, chats: chat_lines(chats(threads))}
+  # Each door's name and what stands behind it: how many of its threads
+  # wait for the person, and how many lines are new to them. Aqua's are
+  # today's and the workspace threads; Chats', every chat's.
+  defp doors(%{threads: threads} = assigns) do
+    today = %{unread: assigns.unread, waits_on_you: assigns.daily_waits}
 
-  # How many lines these External threads hold that the person has not had
-  # in sight.
-  defp chat_lines(chats), do: Enum.sum_by(chats, & &1.unread)
+    %{
+      aqua: ["Aqua" | behind([today | works(threads)])],
+      chats: ["Chats" | behind(chats(threads))]
+    }
+  end
+
+  defp behind(threads) do
+    need = Enum.count(threads, & &1.waits_on_you)
+    new = Enum.sum_by(threads, & &1.unread)
+
+    Enum.reject(
+      [need == 1 && "1 needs you", need > 1 && "#{need} need you", new > 0 && "#{new} new"],
+      &(!&1)
+    )
+  end
 
   # The daily thread the list marks: on the daily thread's canvas, the
   # daily thread the pane shows, else today's.
