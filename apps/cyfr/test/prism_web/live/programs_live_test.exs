@@ -2312,12 +2312,11 @@ defmodule PrismWeb.ProgramsLiveTest do
 
     assert {:ok, _} = Arca.ProgramStorage.get(ctx(athanor), "claude")
 
-    assert %{"details" => %{"folder" => folder} = details} =
-             asked(user, athanor, "programs.delete")
+    assert %{"details" => details} = asked(user, athanor, "programs.delete")
 
-    assert folder == "its own folder on this CYFR"
-    refute Map.has_key?(details, "grants_asking_again")
-    assert details["consequences"] == "its sessions, and its folder with everything kept there"
+    assert details == %{
+             "consequences" => "its sessions, and its folder with everything kept there"
+           }
 
     facts =
       view

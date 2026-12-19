@@ -2506,33 +2506,83 @@ defmodule Opus.ProgramsTest do
       assert %{
                "operation" => "programs.delete",
                "resource" => "claude",
-               "details" => %{"folder" => folder, "consequences" => goes}
+               "details" => %{"consequences" => goes} = details
              } = preview(person, id)
 
-      # The person reads where it keeps its files and that the folder goes
-      # with it; the record binds the very row, never shown as an id.
-      assert folder == "its own folder on this CYFR"
-      assert goes =~ "its folder with everything kept there"
+      # The person reads what goes and nothing else; the record binds the
+      # very row, never shown as an id.
+      assert map_size(details) == 1
+      assert goes == "its sessions, and its folder with everything kept there"
       refute preview(person, id) |> Jason.encode!() =~ row.id
 
       {:ok, record} =
         Arca.PendingConfirmations.get(Sanctum.Context.actor(person), Prima.Confirmation.ref(id))
 
-      {:ok, %{arguments: arguments}} =
-        Operations.definition_change("programs.delete", "claude", row)
-
+      %{arguments: arguments} = Operations.removal_change("claude", row)
       {:ok, bound} = Sanctum.Consent.Authz.args_digest(person.instance, arguments)
       assert record.args_digest == bound
-      assert arguments["row"] == row.id
+      assert {arguments["row"], arguments["epoch"]} == {row.id, row.epoch}
 
       Sanctum.TestContext.prove!(person, id)
       assert {:ok, %{deleted: "claude"}} = delete.(%{person | confirmation_id: id})
     end
 
-    # A row whose stored hosts do not read has no record, so its removal
-    # cannot be shown and is not asked; an update with hosts that read,
-    # confirmed as the command line confirms it, makes it whole again.
-    test "a row whose stored hosts do not read is saved again by an update, then removed",
+    # A removal names what goes, not the definition over again, so no
+    # program is too large to remove: the largest that can be added, and
+    # one an earlier CYFR added past what is asked today.
+    test "a program of any size is removed", %{ctx: ctx, admin: admin} do
+      {person, _user} = Sanctum.TestContext.person!(admin)
+
+      config = fn last ->
+        patterns = for(n <- 1..21, do: String.pad_trailing("tool_#{n}_", 950, "x")) ++ [last]
+        %{"talk" => "mcp", "command" => "npx -y big", "tool_patterns" => patterns}
+      end
+
+      add =
+        &Operations.handle("programs", person, %{
+          "action" => "create",
+          "name" => "big",
+          "config" => config.(&1)
+        })
+
+      assert {:error, {:confirmation_required, %{id: id}}} = add.("x")
+      size = fn preview -> byte_size(Prima.Identity.Encoding.jcs!(preview)) end
+      room = Prima.Confirmation.Preview.max_bytes() - size.(preview(person, id))
+      assert {:error, {:confirmation_required, _largest}} = add.(String.duplicate("x", 1 + room))
+
+      assert {:error, %Prima.Refusal{reason: {:too_long, "tool_patterns"}}} =
+               add.(String.duplicate("x", 2 + room))
+
+      for {name, last} <- [
+            {"largest", String.duplicate("x", 1 + room)},
+            {"earlier", String.duplicate("x", 1_024)}
+          ] do
+        {:ok, row} =
+          Arca.ProgramStorage.insert(Sanctum.Context.actor(ctx), %{
+            cap: 0,
+            name: name,
+            talk: "mcp",
+            command: "npx -y big",
+            env:
+              Map.new(
+                1..if(name == "earlier", do: 60, else: 0)//1,
+                &{"SETTING_#{&1}", "vault:gh"}
+              ),
+            tool_patterns: config.(last)["tool_patterns"],
+            timeout_ms: 5_000
+          })
+
+        delete = &Operations.handle("programs", &1, %{"action" => "delete", "name" => name})
+        assert {:ok, %{deleted: ^name, id: id}} = Sanctum.TestContext.confirming(person, delete)
+        assert id == row.id
+      end
+    end
+
+    # A row whose stored hosts do not read has no record, so it cannot be
+    # shown as it would be saved; an update with hosts that read, confirmed
+    # as the command line confirms it, makes it whole again, and a removal,
+    # which shows what goes, is asked either way.
+    test "a row whose stored hosts do not read is saved again by an update, or removed as it is",
          %{ctx: ctx, admin: admin} do
       {person, _user} = Sanctum.TestContext.person!(admin)
       actor = Sanctum.Context.actor(ctx)
@@ -2540,8 +2590,7 @@ defmodule Opus.ProgramsTest do
       delete = &Operations.handle("programs", &1, %{"action" => "delete", "name" => "broken"})
 
       assert {:error, _unread} = Sanctum.ToolServerDigest.recorded(broken)
-      assert {:error, {:invalid_argument, sentence}} = delete.(person)
-      assert sentence =~ "cannot be shown in full"
+      assert {:error, {:confirmation_required, _asked}} = delete.(person)
       assert {:ok, ^broken} = Arca.ProgramStorage.get(actor, "broken")
 
       update =

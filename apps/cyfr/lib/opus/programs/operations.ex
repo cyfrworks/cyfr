@@ -80,7 +80,8 @@ defmodule Opus.Programs.Operations do
   in `Sanctum.Pairing`'s table), confirmed by the person whatever surface
   asks (`Sanctum.Consent.confirm_program_definition/2`): its add, a change
   that moves its definition (`Sanctum.ToolServerDigest.definition/1`) and
-  its delete. The confirmation shows and binds the whole definition and the
+  its delete, which shows what goes (`removal_change/2`). An add's or a
+  change's confirmation shows and binds the whole definition and the
   row it changes, its id and epoch (`definition_change/3`), so one given
   for `TOKEN=vault:personal` does not admit `TOKEN=vault:work`, and the
   write carries that id and epoch into the storage transaction, which
@@ -1403,7 +1404,7 @@ defmodule Opus.Programs.Operations do
   defp shipped?(_ctx, _args), do: false
 
   defp confirm_change(ctx, name, stored, nil),
-    do: confirmed(ctx, definition_change("programs.delete", name, stored))
+    do: confirmed(ctx, {:ok, removal_change(name, stored)})
 
   defp confirm_change(ctx, name, stored, attrs) do
     row = Map.merge(stored, attrs)
@@ -1437,8 +1438,8 @@ defmodule Opus.Programs.Operations do
          "settings do not read."}
 
   @doc """
-  The `program_definition` change `operation` (`programs.create`,
-  `update` or `delete`) makes to the program row `row` named `name`, as
+  The `program_definition` change `operation` (`programs.create` or
+  `update`) makes to the program row `row` named `name`, as
   `Sanctum.Consent.confirm_program_definition/2` takes it: what the
   confirmation shows and what it binds, from one definition.
 
@@ -1479,8 +1480,6 @@ defmodule Opus.Programs.Operations do
 
       shown = with_tools(shown, row)
 
-      shown = with_consequences(shown, operation, kept?, row.talk)
-
       # The arguments bind the exact limit; the card reads it as a size,
       # with the exact figure beside it, so two limits never read alike.
       {:ok,
@@ -1512,26 +1511,30 @@ defmodule Opus.Programs.Operations do
   defp tools_shown([_ | _] = patterns), do: patterns
   defp tools_shown(_none), do: "every tool"
 
-  # What a removal takes beyond its row, said by the row it removes: its
-  # sessions, and a kept program's folder with everything kept there.
-  defp with_consequences(shown, "programs.delete", kept?, talk),
-    do:
-      Map.put(
-        shown,
-        "consequences",
-        Enum.join(
-          [
-            if(kept?,
-              do: "its sessions, and its folder with everything kept there",
-              else: "its sessions"
-            )
-          ] ++
-            if(talk == "mcp", do: [@tools_left_on], else: []),
-          "; "
-        )
-      )
+  @doc """
+  The `program_definition` change a removal of the program row `row` named
+  `name` makes, as `definition_change/3` gives an add's: it shows what
+  goes, never the definition over again, so a program of any size can be
+  removed, and one whose stored settings do not read too. It binds the
+  very row, its id and epoch, which every write of the row raises.
+  """
+  @spec removal_change(String.t(), map()) :: map()
+  def removal_change(name, row) do
+    %{
+      operation: "programs.delete",
+      arguments: %{"name" => name, "row" => row.id, "epoch" => row.epoch},
+      resource: name,
+      details: %{"consequences" => goes(row)}
+    }
+  end
 
-  defp with_consequences(shown, _operation, _kept?, _talk), do: shown
+  # Its sessions, a kept program's folder with everything kept there, and
+  # the tools of one CYFR speaks MCP to.
+  defp goes(row) do
+    folder = if row.home == "kept", do: ["its folder with everything kept there"], else: []
+    tools = if row.talk == "mcp", do: [@tools_left_on], else: []
+    Enum.join([Enum.join(["its sessions" | folder], ", and ") | tools], "; ")
+  end
 
   # The definition as the row stores it, every value with it, a literal's
   # included: what the confirmation binds and does not show.
