@@ -2394,7 +2394,7 @@ defmodule PrismWeb.ThreadPaneLive do
         <button
           type="button"
           phx-click="retry_send"
-          class="ml-auto min-h-6 rounded-full bg-status-warning px-2 py-0.5 text-white hover:bg-surface-overlay"
+          class="ml-auto min-h-9 rounded-full border border-current px-4 font-semibold"
         >
           Retry
         </button>

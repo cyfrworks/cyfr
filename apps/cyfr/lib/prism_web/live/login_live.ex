@@ -599,10 +599,10 @@ defmodule PrismWeb.LoginLive do
       <div class="max-w-md w-full space-y-8">
         <div class="text-center space-y-3">
           <.aqua class="mx-auto h-20 w-20" />
-          <p class="text-note text-text-primary tracking-[0.3em] mb-4">
+          <p class="mb-4 text-note text-text-secondary">
             Dear Alchemist&hellip;
           </p>
-          <h1 class="text-title md:text-4xl font-extrabold tracking-tight text-text-primary leading-tight">
+          <h1 class="text-title font-extrabold">
             Welcome to <span class="text-text-primary">CYFR</span>,<br />
             your secure personal foundry.
           </h1>

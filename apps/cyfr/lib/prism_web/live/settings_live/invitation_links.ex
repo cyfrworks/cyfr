@@ -133,11 +133,11 @@ defmodule PrismWeb.SettingsLive.InvitationLinks do
       role="status"
       phx-hook="InvitationQr"
       phx-mounted={JS.dispatch("phx:reveal")}
-      class={["space-y-3 rounded-lg border border-blue-800 bg-blue-950/30 p-3", @class]}
+      class={["space-y-3 rounded-lg border border-border-default bg-surface-raised p-5", @class]}
     >
       <div class="space-y-1">
         <div class="flex items-start gap-2">
-          <p class="min-w-0 flex-1 text-sm font-medium text-gray-100" data-test="invitation-for">
+          <p class="min-w-0 flex-1 text-note font-medium text-text-primary" data-test="invitation-for">
             {if @made.name,
               do: "Send this to @" <> @made.name,
               else: "Send this to the person you invite"}
@@ -151,11 +151,13 @@ defmodule PrismWeb.SettingsLive.InvitationLinks do
             Close
           </.button>
         </div>
-        <p :if={@reads} class="text-xs text-gray-300" data-test="invitation-reads">{@reads}</p>
+        <p :if={@reads} class="text-label text-text-secondary" data-test="invitation-reads">
+          {@reads}
+        </p>
         <p
           id={@id <> "-terms"}
           phx-hook="LocalTimes"
-          class="text-xs text-gray-400"
+          class="text-label text-text-secondary"
           data-test="invitation-terms"
         >
           It works once, until
@@ -181,7 +183,7 @@ defmodule PrismWeb.SettingsLive.InvitationLinks do
           phx-click={choose(@id, @ways, way.key)}
           data-test="invitation-way"
           data-way={way.key}
-          class="min-h-11 rounded-md border border-gray-600 px-3 py-2 text-sm text-gray-200 hover:border-gray-400 aria-checked:border-blue-400 aria-checked:bg-blue-600/30 aria-checked:text-white"
+          class="min-h-11 rounded-full border border-border-control px-5 py-2 text-read font-semibold text-text-primary hover:bg-surface-overlay aria-checked:border-status-success aria-checked:bg-work-surface aria-checked:text-status-success"
         >
           {way.label}
         </button>
@@ -203,10 +205,10 @@ defmodule PrismWeb.SettingsLive.InvitationLinks do
           {Phoenix.HTML.raw(PrismWeb.QR.svg(way.link))}
         </div>
         <div class="min-w-0 flex-[1_1_14rem] space-y-2">
-          <p class="text-xs text-gray-400" data-test={way.test <> "how"}>{way.how}</p>
+          <p class="text-label text-text-secondary" data-test={way.test <> "how"}>{way.how}</p>
           <code
             data-test={way.test <> "link"}
-            class="block truncate rounded bg-gray-800 px-2 py-2 text-xs text-gray-200"
+            class="block truncate rounded-md bg-surface-overlay px-2 py-2 text-label text-text-primary"
             title={way.link}
           >{way.link}</code>
           <div class="flex flex-wrap gap-2">
@@ -230,10 +232,10 @@ defmodule PrismWeb.SettingsLive.InvitationLinks do
           </div>
         </div>
       </div>
-      <p :if={@made.unheld} class="text-xs text-yellow-400" data-test="invitation-unheld">
+      <p :if={@made.unheld} class="text-label text-status-warning" data-test="invitation-unheld">
         Nobody has @{@made.name} yet. Ask them to get that @name first, then use the link.
       </p>
-      <p :if={@made.local} class="text-xs text-yellow-400" data-test="invitation-local">
+      <p :if={@made.local} class="text-label text-status-warning" data-test="invitation-local">
         This address opens only on this computer. To invite someone on another computer, make
         CYFR reachable there first with <code>cyfr access</code>.
       </p>

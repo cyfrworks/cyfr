@@ -1054,7 +1054,7 @@ defmodule PrismWeb.SchedulesLive do
   # A select drawn as `input/1` draws a field.
   defp select_class,
     do:
-      "w-full rounded-lg border border-border-default bg-surface-base px-4 py-2 text-read text-text-primary focus:border-border-focus focus:outline-none"
+      "min-h-11 w-full rounded-md border border-border-control bg-surface-base px-3 py-2 text-read text-text-primary"
 
   @impl true
   def render(assigns) do

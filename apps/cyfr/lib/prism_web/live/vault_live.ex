@@ -1749,7 +1749,7 @@ defmodule PrismWeb.VaultLive do
           :if={@from_aqua}
           navigate={PrismWeb.Focus.path(assigns[:athanor_route], "/aqua")}
           data-test="go-to-aqua"
-          class="mb-4 inline-block text-note text-accent-primary hover:underline"
+          class="mb-4 inline-block text-note text-text-primary underline hover:text-text-secondary"
         >
           Go to Aqua
         </.link>
@@ -1995,7 +1995,7 @@ defmodule PrismWeb.VaultLive do
               type="button"
               phx-click="show_add"
               phx-value-mode="client"
-              class="text-accent-primary hover:underline"
+              class="text-text-primary underline hover:text-text-secondary"
               data-test="oauth-clients-open"
             >
               Set a provider's app

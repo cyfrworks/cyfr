@@ -1925,7 +1925,7 @@ defmodule PrismWeb.ProgramsLive do
           class="flex flex-wrap items-baseline gap-2 text-read px-2 py-1 rounded bg-surface-base/50"
           data-test="program-status"
         >
-          <span class="font-mono text-accent-primary">{program["name"]}</span>
+          <span class="font-mono font-semibold text-text-primary">{program["name"]}</span>
           <%!-- The list's own word, from the list's read: what
                  the row's details said of it when they were
                  read may no longer hold. --%>
@@ -1958,7 +1958,7 @@ defmodule PrismWeb.ProgramsLive do
             :for={tool <- @detail[:tools] || []}
             class="flex min-w-0 items-baseline gap-2 text-read px-2 py-1 rounded bg-surface-base/50"
           >
-            <span class="max-w-full shrink-0 font-mono text-accent-primary wrap-anywhere">{tool[
+            <span class="max-w-full shrink-0 font-mono font-semibold text-text-primary wrap-anywhere">{tool[
               "name"
             ]}</span>
             <span class="text-text-muted text-note truncate">{tool["description"]}</span>
@@ -2404,7 +2404,7 @@ defmodule PrismWeb.ProgramsLive do
           <p :if={@everyone} class="text-note text-text-secondary" data-test="memory-everyone">
             Everyone's use, person by person, is in <.link
               navigate={@everyone}
-              class="text-accent-primary hover:underline"
+              class="text-text-primary underline hover:text-text-secondary"
             >Settings › Memory</.link>.
           </p>
           <p :if={@memory == :unreadable} class="text-read text-text-secondary">
