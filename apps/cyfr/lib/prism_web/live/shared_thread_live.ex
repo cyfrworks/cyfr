@@ -779,18 +779,31 @@ defmodule PrismWeb.SharedThreadLive do
   Who wrote `msg`, as the person `user_id` reads it: "You" for their own
   line, else the name `names` holds for its author.
   """
-  @spec author(%{author: String.t()}, %{String.t() => String.t()}, String.t()) :: String.t()
+  @spec author(
+          %{:author => String.t(), optional(atom()) => term()},
+          %{String.t() => String.t()},
+          String.t()
+        ) :: String.t()
   def author(%{author: user_id}, _names, user_id), do: "You"
   def author(%{author: author}, names, _user_id), do: Map.get(names, author, "Someone")
 
+  @doc "Whether `user_id` wrote `msg` themselves, and not their assistant."
+  @spec mine?(
+          %{:author => String.t(), :shared_agent => boolean(), optional(atom()) => term()},
+          String.t()
+        ) :: boolean()
+  def mine?(%{author: author, shared_agent: agent}, user_id), do: author == user_id and not agent
+
   attr :msg, :map, required: true
   attr :name, :string, required: true
+  attr :mine, :boolean, default: false, doc: "whether the person reading wrote it"
   attr :thread_id, :string, required: true
   attr :addresses, :list, required: true
 
   @doc """
   A line of the chat as it draws it: who wrote it (`name`, credited as
   `PrismWeb.People.credit/2` credits a copy of their assistant's line),
+  the reader's own (`mine`) in a bubble at the right, as in a thread,
   when, in the reader's zone once the hook around it has written it (the
   chat's `LocalTimes`, the floating layer's `AquaFloat`), its words and
   its files. The panel's floating lines (`PrismWeb.AquaPanelLive`) draw a
@@ -805,25 +818,35 @@ defmodule PrismWeb.SharedThreadLive do
   """
   def line(assigns) do
     ~H"""
-    <p class="text-xs text-gray-500">
-      <span class="font-medium text-gray-300">{People.credit(@name, @msg.shared_agent)}</span>
-      <.local_time at={DateTime.to_iso8601(@msg.inserted_at)} />
-    </p>
-    <p
-      :if={@msg.content != ""}
-      class="whitespace-pre-wrap text-gray-200"
-      phx-no-format
-    ><%= for part <- words(@msg.content, @addresses) do %><%= case part do %><% {:visit, text, path} -> %><.link navigate={path} class="text-blue-300 underline hover:text-blue-200" data-link="visit">{text}</.link><% {:web, text} -> %><a href={text} target="_blank" rel="noopener noreferrer" class="text-blue-300 underline hover:text-blue-200" data-link="web">{text}</a><% {:text, text} -> %>{text}<% end %><% end %></p>
-    <ul :if={@msg.attachments != []} class="mt-1 flex flex-wrap gap-1">
-      <li :for={ref <- @msg.attachments}>
-        <a
-          href={attachment_path(@thread_id, @msg.id, ref)}
-          class="rounded bg-gray-800 px-2 py-0.5 text-xs text-blue-300 hover:text-blue-200"
-        >
-          {ref["filename"]}
-        </a>
-      </li>
-    </ul>
+    <div class={["flex flex-col gap-1", if(@mine, do: "items-end", else: "items-start")]}>
+      <p class="flex items-center gap-2 text-note font-semibold text-text-primary">
+        <span data-test="line-author">{People.credit(@name, @msg.shared_agent)}</span>
+        <span class="text-label font-normal text-text-muted">
+          <.local_time at={DateTime.to_iso8601(@msg.inserted_at)} clock />
+        </span>
+      </p>
+      <p
+        :if={@msg.content != ""}
+        class={[
+          "whitespace-pre-wrap text-read",
+          if(@mine, do: bubble_class(), else: "max-w-full text-text-primary")
+        ]}
+        phx-no-format
+      ><%= for part <- words(@msg.content, @addresses) do %><%= case part do %><% {:visit, text, path} -> %><.link navigate={path} class="text-text-primary underline hover:text-text-secondary" data-link="visit">{text}</.link><% {:web, text} -> %><a href={text} target="_blank" rel="noopener noreferrer" class="text-text-primary underline hover:text-text-secondary" data-link="web">{text}</a><% {:text, text} -> %>{text}<% end %><% end %></p>
+      <ul
+        :if={@msg.attachments != []}
+        class={["flex max-w-full flex-wrap gap-1", @mine && "justify-end"]}
+      >
+        <li :for={ref <- @msg.attachments} class="min-w-0 max-w-full">
+          <a
+            href={attachment_path(@thread_id, @msg.id, ref)}
+            class={button_class("secondary", "sm")}
+          >
+            <.icon name="document" /> {ref["filename"]}
+          </a>
+        </li>
+      </ul>
+    </div>
     """
   end
 
@@ -864,7 +887,7 @@ defmodule PrismWeb.SharedThreadLive do
             to write in out of reach. --%>
       <header
         id="shared-header"
-        class="max-h-[50%] shrink-0 space-y-2 overflow-y-auto border-b border-gray-800 px-4 py-2"
+        class="max-h-[50%] shrink-0 space-y-2 overflow-y-auto border-b border-border-default px-4 py-2"
         aria-label="Thread"
       >
         <%!-- The title keeps at least 8rem: beside the docked panel the
@@ -877,7 +900,7 @@ defmodule PrismWeb.SharedThreadLive do
             id="shared-title"
             title={@thread && title(@thread)}
             class={[
-              "min-w-32 flex-1 truncate text-left text-sm font-medium text-gray-200",
+              "min-w-32 flex-1 truncate text-left text-note font-medium text-text-primary",
               shares_title?(@thread) && "[direction:rtl]"
             ]}
           >
@@ -889,7 +912,7 @@ defmodule PrismWeb.SharedThreadLive do
               type="button"
               id="shared-rename"
               phx-click="toggle_rename"
-              class="rounded px-2 py-1 text-xs text-gray-400 hover:bg-gray-800 hover:text-gray-200"
+              class={button_class("ghost", "sm")}
             >
               Rename
             </button>
@@ -898,7 +921,7 @@ defmodule PrismWeb.SharedThreadLive do
               type="button"
               id="shared-invite"
               phx-click="toggle_invite"
-              class="rounded px-2 py-1 text-xs text-gray-400 hover:bg-gray-800 hover:text-gray-200"
+              class={button_class("ghost", "sm")}
             >
               Invitation link
             </button>
@@ -907,7 +930,7 @@ defmodule PrismWeb.SharedThreadLive do
               type="button"
               id="shared-archive"
               phx-click="ask_archive"
-              class="rounded px-2 py-1 text-xs text-gray-400 hover:bg-gray-800 hover:text-gray-200"
+              class={button_class("ghost", "sm")}
             >
               Archive
             </button>
@@ -916,7 +939,7 @@ defmodule PrismWeb.SharedThreadLive do
               type="button"
               id="shared-unarchive"
               phx-click="unarchive"
-              class="rounded px-2 py-1 text-xs text-gray-400 hover:bg-gray-800 hover:text-gray-200"
+              class={button_class("ghost", "sm")}
             >
               Bring back
             </button>
@@ -925,7 +948,7 @@ defmodule PrismWeb.SharedThreadLive do
               type="button"
               id="shared-leave"
               phx-click="ask_leave"
-              class="rounded px-2 py-1 text-xs text-gray-400 hover:bg-gray-800 hover:text-red-300"
+              class={button_class("danger", "sm")}
             >
               Leave
             </button>
@@ -933,11 +956,10 @@ defmodule PrismWeb.SharedThreadLive do
         </div>
 
         <%!-- One line at every width, not wrapping, its words whole within
-      a phone's 288 pixels and the docked panel's at 1024: the chat below
-      follows its newest post through a narrowing only while this header's
-      height holds, so nothing more is drawn here on point, focus or tap;
-      the rest of what it means is the switch's described-by text, and what
-      it costs is said as it is turned on. --%>
+      a phone's 288 pixels and the docked panel's at 1024, and nothing
+      more drawn here on point, focus or tap, so the header never moves
+      the chat below; the rest of what it means is the switch's
+      described-by text, and what it costs is said as it is turned on. --%>
         <button
           :if={@thread != nil and is_nil(@gone)}
           type="button"
@@ -947,10 +969,10 @@ defmodule PrismWeb.SharedThreadLive do
           aria-describedby="shared-tell-aqua-note"
           phx-click="tell_aqua"
           class={[
-            "max-w-full truncate whitespace-nowrap rounded px-1.5 py-0.5 text-xs",
+            "min-h-9 max-w-full truncate whitespace-nowrap rounded-full px-2.5 text-label",
             if(tell_aqua?(assigns),
-              do: "bg-blue-600 text-white",
-              else: "border border-gray-700 text-gray-400 hover:bg-gray-800"
+              do: "bg-work-surface font-semibold text-status-success",
+              else: "border border-border-control text-text-secondary hover:bg-surface-overlay"
             )
           ]}
         >
@@ -977,9 +999,12 @@ defmodule PrismWeb.SharedThreadLive do
             required
             maxlength="200"
             aria-label="Title"
-            class="flex-1 rounded border border-gray-700 bg-gray-950 px-2 py-1 text-xs text-text-primary"
+            class={["flex-1", field_class()]}
           />
-          <button type="submit" class="rounded bg-blue-600 px-2 py-1 text-xs text-white">
+          <button
+            type="submit"
+            class={button_class("primary", "sm")}
+          >
             Save
           </button>
         </form>
@@ -1001,16 +1026,19 @@ defmodule PrismWeb.SharedThreadLive do
             maxlength="39"
             placeholder="Their @name"
             aria-label="Their @name"
-            class="min-w-0 flex-[1_1_10rem] rounded border border-gray-700 bg-gray-950 px-2 py-1 text-xs text-text-primary"
+            class={["min-w-0 flex-[1_1_10rem]", field_class()]}
           />
-          <button type="submit" class="rounded bg-blue-600 px-2 py-1 text-xs text-white">
+          <button
+            type="submit"
+            class={button_class("primary", "sm")}
+          >
             Create link
           </button>
         </form>
         <p
           :if={@inviting? and @thread != nil and is_nil(@gone)}
           id="shared-invite-words"
-          class="text-xs text-gray-400"
+          class="text-label text-text-secondary"
         >
           With an @name, only that person can use the link. Leave it empty and the first person
           to open it gets in.
@@ -1027,7 +1055,7 @@ defmodule PrismWeb.SharedThreadLive do
         <ul :if={@people != []} id="shared-people" class="flex flex-wrap gap-1" aria-label="People">
           <li
             :for={person <- @people}
-            class="flex items-center gap-1 rounded bg-gray-800/70 px-2 py-0.5 text-xs text-gray-300"
+            class="flex items-center gap-1 rounded-md bg-surface-overlay px-2 py-0.5 text-label text-text-secondary"
           >
             <span class="truncate max-w-[14rem]">
               {if person.user_id == @context.user_id, do: "You", else: person.name}
@@ -1037,7 +1065,7 @@ defmodule PrismWeb.SharedThreadLive do
               type="button"
               phx-click="ask_remove"
               phx-value-user-id={person.user_id}
-              class="text-gray-500 hover:text-red-300"
+              class="text-text-muted hover:text-status-error"
             >
               Remove
             </button>
@@ -1055,12 +1083,12 @@ defmodule PrismWeb.SharedThreadLive do
             name="person"
             placeholder="Add someone by @name"
             aria-label="Add someone by @name"
-            class="flex-1 rounded border border-gray-700 bg-gray-950 px-2 py-1 text-xs text-text-primary placeholder-gray-500"
+            class={["flex-1", field_class()]}
           />
           <button
             type="submit"
             disabled={@adding?}
-            class="rounded bg-gray-700 px-2 py-1 text-xs text-gray-100 disabled:opacity-50"
+            class={button_class("secondary", "sm")}
           >
             {if @adding?, do: "Adding…", else: "Add"}
           </button>
@@ -1077,19 +1105,20 @@ defmodule PrismWeb.SharedThreadLive do
         />
       </header>
 
-      <p :if={@gone} id="shared-gone" class="px-4 py-3 text-sm text-gray-400">{@gone}</p>
+      <p :if={@gone} id="shared-gone" class="px-4 py-3 text-note text-text-secondary">{@gone}</p>
 
       <div
         id="shared-messages"
         phx-hook="ScrollBottom"
         phx-update="stream"
-        class="flex-1 space-y-3 overflow-y-auto px-4 py-3"
+        class="flex-1 space-y-4 overflow-y-auto px-4 py-4"
         aria-live="polite"
       >
-        <div :for={{dom_id, msg} <- @streams.messages} id={dom_id} class="text-sm">
+        <div :for={{dom_id, msg} <- @streams.messages} id={dom_id}>
           <.line
             msg={msg}
             name={author(msg, @names, @context.user_id)}
+            mine={mine?(msg, @context.user_id)}
             thread_id={@thread_id}
             addresses={@addresses}
           />
@@ -1101,12 +1130,12 @@ defmodule PrismWeb.SharedThreadLive do
         id="shared-composer"
         phx-submit="post"
         phx-change="validate"
-        class="flex min-h-0 flex-col gap-2 border-t border-gray-800 p-3"
+        class="flex min-h-0 flex-col gap-2 px-4 pt-3 pb-5"
       >
         <p
           :if={@thread.kind == "pair"}
           id="shared-pair-note"
-          class="text-xs leading-snug text-gray-500"
+          class="text-label leading-snug text-text-muted"
         >
           {dm_note()}
         </p>
@@ -1125,18 +1154,18 @@ defmodule PrismWeb.SharedThreadLive do
           <div :if={@uploads.files.entries != []} class="flex flex-wrap gap-1">
             <div
               :for={entry <- @uploads.files.entries}
-              class="flex items-center gap-1 rounded bg-gray-800 px-2 py-0.5 text-xs"
+              class="flex items-center gap-1 rounded-md bg-surface-overlay px-2 py-0.5 text-label"
             >
-              <span class="max-w-[12rem] truncate text-gray-300">{entry.client_name}</span>
+              <span class="max-w-[12rem] truncate text-text-secondary">{entry.client_name}</span>
               <.upload_refusal upload={@uploads.files} entry={entry} />
               <button
                 type="button"
                 phx-click="cancel_upload"
                 phx-value-ref={entry.ref}
-                class="inline-flex min-h-6 min-w-6 items-center justify-center text-gray-500 hover:text-red-400"
+                class="grid min-h-8 min-w-8 place-items-center rounded-full text-text-muted hover:text-status-error"
                 aria-label="Remove"
               >
-                ×
+                <.icon name="close" class="h-4 w-4" />
               </button>
             </div>
             <.upload_refusal upload={@uploads.files} />
@@ -1144,30 +1173,30 @@ defmodule PrismWeb.SharedThreadLive do
           <ul
             :if={@inserts}
             id="shared-insert-list"
-            class="max-h-40 overflow-y-auto rounded-md border border-gray-700 bg-gray-900 py-1 text-sm"
+            class="max-h-40 overflow-y-auto rounded-lg border border-border-default bg-surface-raised p-2 text-read"
           >
             <li :for={tincture <- @inserts}>
               <button
                 type="button"
                 phx-click="insert"
                 phx-value-tincture={tincture.reference}
-                class="w-full px-3 py-1 text-left text-gray-200 hover:bg-gray-800"
+                class="min-h-9 w-full rounded-md px-3 py-1 text-left text-text-primary hover:bg-surface-overlay"
               >
                 {tincture.name}
               </button>
             </li>
-            <li :if={@inserts == []} class="px-3 py-1 text-gray-500">
+            <li :if={@inserts == []} class="px-3 py-1 text-text-muted">
               No tinctures of yours to share.
             </li>
           </ul>
         </div>
-        <div class="flex shrink-0 items-end gap-2">
+        <div class="flex shrink-0 items-end gap-1.5 rounded-2xl border border-border-control bg-surface-raised p-2 has-[textarea:focus-visible]:outline-3 has-[textarea:focus-visible]:outline-offset-2 has-[textarea:focus-visible]:outline-border-focus">
           <label
-            class="relative cursor-pointer rounded-md border border-gray-700 bg-gray-800 px-2 py-2 text-sm text-gray-400 hover:bg-gray-700 has-focus-visible:border-blue-500"
+            class="icon-button relative cursor-pointer has-focus-visible:outline-3 has-focus-visible:outline-border-focus"
             title="Attach files"
           >
             <%!-- Unseen, not hidden: the keyboard's way to the files. --%>
-            <span aria-hidden="true">📎</span>
+            <.icon name="clip" />
             <.live_file_input
               upload={@uploads.files}
               class="sr-only"
@@ -1180,7 +1209,7 @@ defmodule PrismWeb.SharedThreadLive do
             phx-click="toggle_insert"
             aria-expanded={to_string(@inserts != nil)}
             title="Share a tincture in this chat"
-            class="rounded-md border border-gray-700 bg-gray-800 px-2 py-2 text-sm text-gray-400 hover:bg-gray-700"
+            class={button_class("ghost", "sm")}
           >
             Insert
           </button>
@@ -1195,16 +1224,16 @@ defmodule PrismWeb.SharedThreadLive do
             placeholder="Message"
             aria-label={"Write to " <> title(@thread)}
             aria-describedby={@thread.kind == "pair" && "shared-pair-note"}
-            class="max-h-40 flex-1 resize-none overflow-y-auto rounded-md border border-gray-700 bg-gray-950 px-3 py-1.5 text-sm text-text-primary placeholder-gray-500 focus:border-blue-500 focus:outline-none"
+            class="max-h-40 min-h-9 min-w-0 flex-1 resize-none self-center overflow-y-auto bg-transparent px-1 py-1.5 text-read text-text-primary placeholder-text-muted focus-visible:outline-none"
           >{@input}</textarea>
-          <button
+          <.button
             type="submit"
+            size="sm"
             title="Send (Enter). Shift+Enter makes a new line."
             aria-label="Send (Enter). Shift+Enter makes a new line."
-            class="rounded-md bg-blue-600 px-4 py-2 text-sm font-medium text-white hover:bg-blue-500"
           >
-            Send
-          </button>
+            Send <.icon name="send" class="h-[18px] w-[18px]" />
+          </.button>
         </div>
       </form>
     </div>

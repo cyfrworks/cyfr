@@ -326,7 +326,7 @@ defmodule PrismWeb.SystemLayerQuestionTest do
       buttons = find(html, ~s([data-test="question-choice"]))
       classes = Enum.map(buttons, &hd(LazyHTML.attribute(&1, "class")))
       assert length(classes) == 2
-      refute Enum.any?(classes, &(&1 =~ "bg-blue-600"))
+      refute Enum.any?(classes, &(&1 =~ "bg-accent-primary"))
       assert classes |> Enum.uniq() |> length() == 1
       assert hd(classes) =~ "min-h-11"
 
@@ -1002,10 +1002,10 @@ defmodule PrismWeb.SystemLayerQuestionTest do
       # One way of drawing both, which is not the heading's own: CYFR's
       # words are plain weight, its names apart in italics and bold.
       assert LazyHTML.attribute(title, "class") == LazyHTML.attribute(summary, "class")
-      assert hd(LazyHTML.attribute(summary, "class")) =~ "text-amber-100"
+      assert hd(LazyHTML.attribute(summary, "class")) =~ "text-status-warning"
       [h2] = find(html, "#system-layer-title")
       assert "font-normal" in String.split(hd(LazyHTML.attribute(h2, "class")))
-      refute hd(LazyHTML.attribute(h2, "class")) =~ "text-amber-100"
+      refute hd(LazyHTML.attribute(h2, "class")) =~ "text-status-warning"
       # Plain text: nothing in the heading is a control.
       assert find(h2, "button") == []
       assert heading(view) =~ "to delete a table and it will nothing. CYFR has checked this"
@@ -2243,7 +2243,10 @@ defmodule PrismWeb.SystemLayerQuestionTest do
       view = screen!(setup)
       {_run, ref} = Q.open!(setup.ctx, setup.reagent)
       shows!(view, Prompt.question_id(ref))
-      assert has_element?(view, ~s(dialog[class*="backdrop:bg-black/40"]))
+      assert has_element?(view, ~s(dialog[class*="backdrop:bg-scrim/35"]))
+      # Aqua looks over a question's edge, and no confirmation's
+      # (system_layer_test.exs).
+      assert has_element?(view, "#system-layer-dialog > svg.peek")
       end_views()
     end
   end
@@ -2982,8 +2985,7 @@ defmodule PrismWeb.SystemLayerQuestionTest do
       end
 
       on_page = fn name ->
-        "Take it back in the Compendium: #{name}, then Run #{name}, under Permissions. If " <>
-          "Settings has no Compendium, set Mode to dev there, under Preferences."
+        "Take it back in the Compendium, in Settings: #{name}, then Run #{name}, under Permissions."
       end
 
       you = "Always: when you start it yourself, "

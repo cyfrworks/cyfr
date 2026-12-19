@@ -91,9 +91,16 @@ var errPagesGone = errors.New("This sign-in ended before it was done.")
 //go:embed assets/device.css
 var deviceCSS string
 
+//go:embed assets/screen.css
+var screenCSS string
+
 // deviceStyle is the look of the sign-in's pages and of a confirmation's
-// window in the app, the console's.
-var deviceStyle = style(deviceCSS)
+// window in the app, and screenStyle of the device's pages on a box's
+// screen: the console's, each.
+var (
+	deviceStyle = style(deviceCSS)
+	screenStyle = style(screenCSS)
+)
 
 // openAt is sh's opening of its CYFR (shell.Shell.Open), which a test stands
 // in for where none of it reaches a CYFR that opens a channel.

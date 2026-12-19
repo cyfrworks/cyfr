@@ -77,7 +77,7 @@ if (!viewport) {
 
 const { sender: SENDER, recipient: RECIPIENT, outsider: OUTSIDER } = setup.people;
 const FOLDER = "data/reports";
-const STEPS = ["picker", "offered", "notice", "edited", "withdrawn", "accepted", "declined", "outsider", "storage", "thread_scroll", "chat_escape", "ask_aqua"];
+const STEPS = ["picker", "offered", "notice", "edited", "withdrawn", "accepted", "declined", "outsider", "storage", "thread_scroll", "chat_escape", "ask_aqua", "long_words"];
 
 // Each file is one line of ASCII of an exact length, so every count is
 // exact and the editor carries it unchanged.
@@ -358,7 +358,7 @@ function counted(step, fact, expected, previous) {
 // The latest post can be in the page while still clipped by the message list.
 async function threadPosition(page, post) {
   await page.waitForFunction((post) => {
-    const last = document.querySelector("#shared-messages > div:last-child > p + p");
+    const last = document.querySelector("#shared-messages > div:last-child > div > p + p");
     return last?.textContent === post;
   }, post);
   return page.locator("#shared-messages").evaluate((list) => {
@@ -597,6 +597,7 @@ async function checkAskAqua({ page }) {
   counts.push(await toChat());
   const chatText = await page.locator("#shared-messages").innerText();
   await page.locator("#aqua-panel-close").click();
+  await page.waitForSelector("#aqua-panel-sheet", { state: "detached" });
 
   const where = {
     chat_in_chat: chatText.includes(chatDraft), aqua_in_chat: chatText.includes(aquaDraft),
@@ -608,6 +609,44 @@ async function checkAskAqua({ page }) {
       where.chat_in_chat && !where.aqua_in_chat && where.aqua_in_aqua && !where.chat_in_aqua,
     "a draft typed in the chat and one typed to Aqua, asked about this chat, each stay where they were typed as the person goes to Aqua and back, one box shows each time, and each, sent, lands where it was typed",
     { said: { ask, about }, counts, kept: { chat: keptChat, aqua: keptAqua }, where });
+}
+
+// long_words: a word no line holds, in each place a person or another
+// party writes one, at a phone's 390 pixels: an address of 130 characters
+// in the chat's newest line, a file's name of 94 beside it, the chat's
+// title of 90, and what an OAuth server's refusal says on the page after a
+// sign-in. Each is drawn, and neither the page nor the part that holds it
+// is wider than it shows.
+async function checkLongWords({ page }) {
+  const letters = "a".repeat(90);
+  const post = `See https://example.com/${"b".repeat(100)} today`;
+  const refusal = `${"permission_".repeat(7)}denied`;
+  const fits = (selector) => page.evaluate((selector) => {
+    const part = document.querySelector(selector);
+    return { page: document.documentElement.scrollWidth, part: part && [part.scrollWidth, part.clientWidth], words: part ? part.innerText : "" };
+  }, selector);
+  const holds = (at, words) => at.page <= 390 && at.part && at.part[0] <= at.part[1] && at.words.includes(words);
+
+  await openShared(page);
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.locator("#shared-composer input[type=file]").setInputFiles([{ name: `${letters}.txt`, mimeType: "text/plain", buffer: Buffer.from("A long name") }]);
+  await page.locator("#shared-input").fill(post);
+  await page.locator("#shared-composer button[type=submit]").click();
+  await threadPosition(page, post);
+  const chat = await fits("#shared-messages");
+  const send = await page.locator("#shared-composer button[type=submit]").evaluate((el) => el.offsetHeight);
+
+  await page.locator("#shared-rename").click();
+  await page.locator('#shared-rename-form input[name="title"]').fill(letters);
+  await page.locator("#shared-rename-form button[type=submit]").click();
+  await page.waitForFunction((letters) => document.getElementById("shared-title")?.textContent.includes(letters), letters);
+  const title = await fits("#shared-header");
+
+  await page.goto(`${base}/auth/oauth/callback?error=${refusal}`);
+  const oauth = await fits(".card");
+  row("long_words", holds(chat, `${letters}.txt`) && holds(title, letters) && holds(oauth, refusal) && send >= 40,
+    "at 390 pixels an unbroken address and a file's name in the chat, a chat's title and an OAuth server's refusal are drawn whole in their place, which is no wider for them, nor is the page; Send is 40 pixels high or more",
+    { chat: { ...chat, words: undefined }, title: { ...title, words: undefined }, oauth, send });
 }
 
 async function main() {
@@ -977,6 +1016,7 @@ async function main() {
     await checkThreadScroll(sender, recipient);
     await checkChatEscape(sender);
     await checkAskAqua(sender);
+    await checkLongWords(sender);
   } catch (error) {
     console.error(error);
     for (const view of [sender, recipient, outsider]) {

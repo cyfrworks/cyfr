@@ -4,9 +4,10 @@
 defmodule PrismWeb.Drawings do
   @moduledoc """
   Everything Prism draws by hand: its line icons (`icon/1`), the capybara
-  that is Aqua (`aqua/1`, `bath/1`), the flask a tincture wears when it
-  ships no icon of its own (`flask/1`), and the one that says Aqua is at
-  work (`brew/1`). The mark that something waits is `PrismWeb.Sparkle`'s.
+  that is Aqua (`aqua/1`, `peek/1`, `bath/1`), the flask a tincture wears
+  when it ships no icon of its own (`flask/1`), and the one that says Aqua
+  is at work (`brew/1`). The mark that something waits is
+  `PrismWeb.Sparkle`'s.
 
   Each is an inline SVG in the colours of `assets/css/app.css`, so it
   follows light and dark. None says anything to a screen reader: the words
@@ -273,6 +274,100 @@ defmodule PrismWeb.Drawings do
     """
   end
 
+  attr :asleep, :boolean, default: false
+
+  # The whole of Aqua, on the grid both scenes crop and scale.
+  defp capybara(assigns) do
+    ~H"""
+    <path
+      d="M36 200C33 188 33.6 172 37.5 157C41 143.5 47 131.5 50.5 121C45.5 113 46.5 102 51 92.5C55 84.5 58 75 61.5 66.5C58.5 60.5 60.2 55.8 64.3 55.6C67.6 55.5 70 58.5 71 62.5C80 59.5 88 58.3 97 58.3C107 58.3 118 59.5 127 63C135 73 138.5 83 142.5 92.5C147 102 148 113 143.5 121C147 131.5 153 143.5 156.5 157C160.4 172 161 188 158 200Z"
+      fill="var(--cap-fur)"
+    />
+    <g
+      stroke="var(--cap-line)"
+      stroke-linecap="round"
+      stroke-linejoin="round"
+      fill="none"
+      stroke-width="4.2"
+    >
+      <path d="M36 200C33 188 33.6 172 37.5 157C41 143.5 47 131.5 50.5 121" />
+      <path d="M158 200C161 188 160.4 172 156.5 157C153 143.5 147 131.5 143.5 121" />
+      <path d="M57.5 127.5C46 119.5 45.5 104 51 92.5C55 84.5 58 75 61.5 66.5C58.5 60.5 60.2 55.8 64.3 55.6C67.6 55.5 70 58.5 71 62.5C78 60 84 58.9 90 58.6" />
+      <path d="M136.5 127.5C148 119.5 148 104 142.5 92.5C139 84.5 137 80 135 74" />
+      <path d="M103.5 58.6L109 59.2" />
+      <path d="M93.7 56.2L95.3 59.6M100.6 56.2L98.9 59.6" />
+      <path d="M65.3 63.5L67 66.2" stroke-width="3.024" />
+    </g>
+    <%= if @asleep do %>
+      <g
+        stroke="var(--cap-line)"
+        stroke-linecap="round"
+        stroke-linejoin="round"
+        fill="none"
+        stroke-width="2.6"
+      >
+        <path d="M64.4 87.6C66.5 90.2 70.7 90.2 72.8 87.6" />
+        <path d="M121.7 87.6C123.8 90.2 128 90.2 130.1 87.6" />
+      </g>
+    <% else %>
+      <circle cx="68.6" cy="87.3" r="2.5" fill="var(--cap-line)" />
+      <circle cx="125.9" cy="87.3" r="2.5" fill="var(--cap-line)" />
+    <% end %>
+    <path
+      d="M87.5 95C93 91.8 101.5 91.8 107 95C110.2 100.5 111.3 107 110 113C108.5 119 106.3 123.5 103.5 125.8C99.5 128 95 128 91 125.8C88.2 123.5 86 119 84.5 113C83.2 107 84.3 100.5 87.5 95Z"
+      fill="var(--cap-snout)"
+    />
+    <g
+      stroke="var(--cap-line)"
+      stroke-linecap="round"
+      stroke-linejoin="round"
+      fill="none"
+      stroke-width="2.7"
+    >
+      <path d="M89.3 98.8L89 96.6L92.8 98.9M105.2 98.8L105.5 96.6L101.7 98.9" />
+      <path d="M97.25 99.6V119.2" />
+      <path d="M93.8 122.6L97.25 119.3L100.7 122.6" />
+    </g>
+    <path
+      d="M106.3 52.6C110.5 56.5 115.5 58.6 119.8 58.7C123.6 50.6 131 44.6 141.5 44C150.5 43.6 155 48.2 154.4 53.6C153.9 58 151.6 60 149.6 59.3C147.6 58.6 147.5 55.2 145.6 55C143.6 54.9 143 58 142.2 62C141.3 66 140 68.7 138 70.5C141.8 74 145 78 147 81.6C144.5 82.7 140.5 82 136.5 80.2C130.5 76.6 123.5 73.8 116 71.7C109.8 69.3 106.9 62 106.3 52.6Z"
+      fill="var(--hat)"
+      stroke="var(--hat-line)"
+      stroke-width="4"
+      stroke-linejoin="round"
+    />
+    <path
+      d="M119.8 58.7C127 61 133 65 138 70.5"
+      fill="none"
+      stroke="var(--hat-line)"
+      stroke-width="5.6"
+      stroke-linecap="round"
+    />
+    """
+  end
+
+  @doc "Aqua's head behind the top edge of what it looks over."
+  def peek(assigns) do
+    ~H"""
+    <svg class="peek" viewBox="42 37 116 71" aria-hidden="true">
+      <g>
+        <.capybara />
+      </g>
+      <clipPath id="peek-fur">
+        <path d="M36 200C33 188 33.6 172 37.5 157C41 143.5 47 131.5 50.5 121C45.5 113 46.5 102 51 92.5C55 84.5 58 75 61.5 66.5C58.5 60.5 60.2 55.8 64.3 55.6C67.6 55.5 70 58.5 71 62.5C80 59.5 88 58.3 97 58.3C107 58.3 118 59.5 127 63C135 73 138.5 83 142.5 92.5C147 102 148 113 143.5 121C147 131.5 153 143.5 156.5 157C160.4 172 161 188 158 200Z" />
+      </clipPath>
+      <rect
+        x="42"
+        y="105.8"
+        width="116"
+        height="6"
+        fill="var(--cap-line)"
+        opacity=".3"
+        clip-path="url(#peek-fur)"
+      />
+    </svg>
+    """
+  end
+
   attr :class, :any, default: nil
 
   @doc "Aqua in its bath, with three yuzu: where nothing is made yet."
@@ -291,64 +386,7 @@ defmodule PrismWeb.Drawings do
         <path d="M996 256C984 242 1006 232 996 216" />
       </g>
       <g transform="translate(562 78) scale(2.16)">
-        <path
-          d="M36 200C33 188 33.6 172 37.5 157C41 143.5 47 131.5 50.5 121C45.5 113 46.5 102 51 92.5C55 84.5 58 75 61.5 66.5C58.5 60.5 60.2 55.8 64.3 55.6C67.6 55.5 70 58.5 71 62.5C80 59.5 88 58.3 97 58.3C107 58.3 118 59.5 127 63C135 73 138.5 83 142.5 92.5C147 102 148 113 143.5 121C147 131.5 153 143.5 156.5 157C160.4 172 161 188 158 200Z"
-          fill="var(--cap-fur)"
-        />
-        <g
-          stroke="var(--cap-line)"
-          stroke-linecap="round"
-          stroke-linejoin="round"
-          fill="none"
-          stroke-width="4.2"
-        >
-          <path d="M36 200C33 188 33.6 172 37.5 157C41 143.5 47 131.5 50.5 121" />
-          <path d="M158 200C161 188 160.4 172 156.5 157C153 143.5 147 131.5 143.5 121" />
-          <path d="M57.5 127.5C46 119.5 45.5 104 51 92.5C55 84.5 58 75 61.5 66.5C58.5 60.5 60.2 55.8 64.3 55.6C67.6 55.5 70 58.5 71 62.5C78 60 84 58.9 90 58.6" />
-          <path d="M136.5 127.5C148 119.5 148 104 142.5 92.5C139 84.5 137 80 135 74" />
-          <path d="M103.5 58.6L109 59.2" />
-          <path d="M93.7 56.2L95.3 59.6M100.6 56.2L98.9 59.6" />
-          <path d="M65.3 63.5L67 66.2" stroke-width="3.024" />
-        </g>
-        <g
-          stroke="var(--cap-line)"
-          stroke-linecap="round"
-          stroke-linejoin="round"
-          fill="none"
-          stroke-width="2.6"
-        >
-          <path d="M64.4 87.6C66.5 90.2 70.7 90.2 72.8 87.6" />
-          <path d="M121.7 87.6C123.8 90.2 128 90.2 130.1 87.6" />
-        </g>
-        <path
-          d="M87.5 95C93 91.8 101.5 91.8 107 95C110.2 100.5 111.3 107 110 113C108.5 119 106.3 123.5 103.5 125.8C99.5 128 95 128 91 125.8C88.2 123.5 86 119 84.5 113C83.2 107 84.3 100.5 87.5 95Z"
-          fill="var(--cap-snout)"
-        />
-        <g
-          stroke="var(--cap-line)"
-          stroke-linecap="round"
-          stroke-linejoin="round"
-          fill="none"
-          stroke-width="2.7"
-        >
-          <path d="M89.3 98.8L89 96.6L92.8 98.9M105.2 98.8L105.5 96.6L101.7 98.9" />
-          <path d="M97.25 99.6V119.2" />
-          <path d="M93.8 122.6L97.25 119.3L100.7 122.6" />
-        </g>
-        <path
-          d="M106.3 52.6C110.5 56.5 115.5 58.6 119.8 58.7C123.6 50.6 131 44.6 141.5 44C150.5 43.6 155 48.2 154.4 53.6C153.9 58 151.6 60 149.6 59.3C147.6 58.6 147.5 55.2 145.6 55C143.6 54.9 143 58 142.2 62C141.3 66 140 68.7 138 70.5C141.8 74 145 78 147 81.6C144.5 82.7 140.5 82 136.5 80.2C130.5 76.6 123.5 73.8 116 71.7C109.8 69.3 106.9 62 106.3 52.6Z"
-          fill="var(--hat)"
-          stroke="var(--hat-line)"
-          stroke-width="4"
-          stroke-linejoin="round"
-        />
-        <path
-          d="M119.8 58.7C127 61 133 65 138 70.5"
-          fill="none"
-          stroke="var(--hat-line)"
-          stroke-width="5.6"
-          stroke-linecap="round"
-        />
+        <.capybara asleep />
       </g>
       <path
         d="M-10 356C40 356 40 344 92 344S144 356 196 356S248 344 300 344S352 356 404 356S456 344 508 344S560 356 612 356S664 344 716 344S768 356 820 356S872 344 924 344S976 356 1028 356S1080 344 1130 344V570H-10Z"

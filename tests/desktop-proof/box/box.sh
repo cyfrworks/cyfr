@@ -476,7 +476,7 @@ identity_front_start x.test "$(cell_proxy_port "$X")"
 step "This box's folder, and the client"
 cp "$BROWSER_AUTHORITY/authority.pem" "$FIX/authority.pem"
 printf '{host, {%s}, ["dir.test"]}.\n{lookup, [file, native]}.\n' "${GATEWAY//./,}" >"$FIX/inetrc"
-cp "$HERE/box.sh" "$HERE/screen.py" "$HERE/../screen/tap.py" "$HERE/../screen/toplevels.py" "$HERE/../screen/login1.py" \
+cp "$HERE/box.sh" "$HERE/screen.py" "$ROOT/tests/install-screen-proof/guest/boxes.py" "$HERE/../screen/tap.py" "$HERE/../screen/toplevels.py" "$HERE/../screen/login1.py" \
   "$HERE/../screen/login1.conf" "$ROOT/apps/codex/cmd/screen/rc.xml" "$ROOT/apps/codex/cmd/screen/menu.xml" "$FIX/"
 cp "$ROOT/apps/codex/internal/holder/bip39_english.txt" "$FIX/bip39.txt"
 # Every heading of the shell's pages, from the pages themselves, which the

@@ -1051,11 +1051,6 @@ defmodule PrismWeb.SchedulesLive do
   defp errors_words(count) when count == 1, do: "1 error"
   defp errors_words(count), do: "#{count} errors"
 
-  # A select drawn as `input/1` draws a field.
-  defp select_class,
-    do:
-      "w-full rounded-lg border border-border-default bg-surface-base px-4 py-2 text-read text-text-primary focus:border-border-focus focus:outline-none"
-
   @impl true
   def render(assigns) do
     assigns = assign(assigns, aqua_line: @aqua_line)
@@ -1106,7 +1101,7 @@ defmodule PrismWeb.SchedulesLive do
               id="schedule-target"
               name="target"
               data-test="schedule-target"
-              class={select_class()}
+              class={["w-full", field_class()]}
             >
               <option value="aqua" selected={@form[:target].value != "reagent"}>Ask Aqua</option>
               <option value="reagent" selected={@form[:target].value == "reagent"}>
@@ -1129,7 +1124,7 @@ defmodule PrismWeb.SchedulesLive do
               data-test="schedule-line"
               placeholder="Summarise what is unread"
               aria-describedby="schedule-line-refusal"
-              class={select_class()}
+              class={["w-full", field_class()]}
             >{@form[:line].value}</textarea>
           </.form_field>
 
@@ -1145,7 +1140,7 @@ defmodule PrismWeb.SchedulesLive do
               id="schedule-reference"
               name="reference"
               aria-describedby="schedule-reference-refusal"
-              class={select_class()}
+              class={["w-full", field_class()]}
             >
               <option value="" disabled selected={@form[:reference].value == ""}>
                 Choose a reagent…
@@ -1203,7 +1198,7 @@ defmodule PrismWeb.SchedulesLive do
               id="schedule-when"
               name="cron_preset"
               aria-describedby="schedule-when-refusal"
-              class={select_class()}
+              class={["w-full", field_class()]}
             >
               <option value="" disabled selected={@cron_preset == ""}>Choose when…</option>
               <option
@@ -1252,7 +1247,11 @@ defmodule PrismWeb.SchedulesLive do
             for="schedule-missed"
             hint="Skip the runs it missed, or catch up on them when it is back, oldest first."
           >
-            <select id="schedule-missed" name="missed_runs" class={[select_class(), "w-auto"]}>
+            <select
+              id="schedule-missed"
+              name="missed_runs"
+              class={[["w-full", field_class()], "w-auto"]}
+            >
               <option value="skip" selected={@form[:missed_runs].value != "catch_up"}>Skip</option>
               <option value="catch_up" selected={@form[:missed_runs].value == "catch_up"}>
                 Catch up

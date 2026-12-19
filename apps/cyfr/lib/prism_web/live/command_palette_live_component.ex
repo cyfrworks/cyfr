@@ -512,7 +512,7 @@ defmodule PrismWeb.CommandPaletteLiveComponent do
     >
       <div
         :if={@open}
-        class="fixed inset-0 z-[80] flex items-start justify-center bg-black/35 px-4 pt-[15vh]"
+        class="fixed inset-0 z-[80] flex items-start justify-center bg-scrim/35 px-4 pt-[15vh]"
       >
         <div
           class="w-full max-w-xl rounded-2xl bg-surface-raised p-4 shadow-xl"

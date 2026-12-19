@@ -1096,6 +1096,7 @@ func (s *Service) selectHome(run context.Context, epoch uint64, sel *shell.Selec
 	who := s.who
 	s.mu.Unlock()
 	if s.Box != "" {
+		cfg.Style = screenStyle
 		// The rail offers Forget only while the box is unlocked (railNow).
 		cfg.Opened = func() {
 			s.mu.Lock()

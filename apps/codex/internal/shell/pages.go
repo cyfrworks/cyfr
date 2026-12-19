@@ -9,20 +9,6 @@ import (
 	"strings"
 )
 
-// style is the pages' style on a box's screen (Config.Style), allowed by its
-// hash: large touch targets for a seven-inch screen and its on-screen
-// keyboard.
-const style = `body{background:#0b1418;color:#e8f1f2;font:1.25rem system-ui,sans-serif;margin:0;display:grid;grid-template-columns:minmax(0,1fr);place-items:center;min-height:90vh}
-main{max-width:37rem;width:100%;box-sizing:border-box;padding:1.5rem}h1{font-size:1.6rem;color:#7fd6d0}
-label{display:block;margin:.75rem 0}input{font-size:1.5rem;padding:.5rem;width:100%;box-sizing:border-box;margin:.25rem 0}details{margin:.75rem 0}.box input{width:auto;margin:0 .5rem 0 0}
-.terms{font-size:1rem;white-space:pre-wrap;max-height:40vh;overflow:auto;background:#162229;padding:.6rem}
-button,a.button{font-size:1.3rem;padding:.7rem 1.4rem;margin:.3rem .3rem .3rem 0;border-radius:.4rem;border:0;background:#2a9d8f;color:#fff}
-a.button{display:inline-block;text-decoration:none}button.quiet,a.quiet{background:#33444a}.at{display:flex;align-items:baseline;gap:.4rem;font-size:1.5rem}.notice{background:#3b2a12;padding:.6rem;border-radius:.4rem}
-.warn{color:#ffb4a2}.code{font:1.1rem monospace;word-break:break-all;background:#162229;padding:.6rem}
-.qr svg{width:16rem;height:16rem}dl{display:grid;grid-template-columns:minmax(5rem,auto) minmax(0,1fr);gap:.3rem 1rem;font-size:1.05rem}dt{color:#9fb3b8}dd{margin:0;overflow-wrap:anywhere}
-a{color:#7fd6d0}.decide{position:sticky;bottom:0;background:#0b1418;padding:.3rem 0}.handle{white-space:nowrap}
-@media print{body{background:#fff;color:#000}button,form,.notice,.warn{display:none}}`
-
 // handleText is an @name as a sentence holds one.
 var handleText = regexp.MustCompile(`@[a-z0-9]+(?:-[a-z0-9]+)*`)
 

@@ -792,7 +792,7 @@ defmodule PrismWeb.RegistryLive do
 
     ~H"""
     <p
-      class="rounded-lg border border-gray-800 bg-gray-900/40 p-3 text-sm text-gray-300"
+      class="rounded-lg border border-border-default bg-surface-raised p-3 text-note text-text-secondary"
       data-test="registry-browser"
     >
       <%= if @address do %>
@@ -809,10 +809,10 @@ defmodule PrismWeb.RegistryLive do
   def render(assigns) do
     ~H"""
     <div id="registry-page" class="space-y-6" phx-hook="LocalTimes">
-      <div class="flex items-start justify-between gap-4">
-        <div>
-          <h2 class="text-lg font-semibold text-text-primary">My Registry</h2>
-          <p class="text-sm text-gray-400 mt-1">
+      <div class="flex flex-wrap items-start justify-between gap-4">
+        <div class="min-w-0 flex-[1_1_20rem]">
+          <h2 class="text-heading font-semibold text-text-primary">My Registry</h2>
+          <p class="text-note text-text-secondary mt-1">
             Entries you've published to the registry. Deprecate marks a version as deprecated at the registry, with your reason; people can still install it, and nothing warns them when they do. Yank takes a version out of search, so that only someone who names that version can still install it.
           </p>
         </div>
@@ -821,14 +821,14 @@ defmodule PrismWeb.RegistryLive do
             :if={!@in_app}
             phx-click="sync"
             phx-disable-with="Asking the registry…"
-            class="px-3 py-1.5 text-xs rounded bg-blue-900 text-blue-100 border border-blue-700 hover:bg-blue-800 disabled:opacity-50"
+            class={button_class("secondary", "sm")}
           >
             Get a push token
           </button>
           <button
             phx-click="reload"
             phx-disable-with="Loading…"
-            class="px-3 py-1.5 text-xs rounded bg-gray-800 text-gray-300 border border-gray-700 hover:bg-gray-700 disabled:opacity-50"
+            class={button_class("secondary", "sm")}
           >
             Refresh
           </button>
@@ -837,21 +837,24 @@ defmodule PrismWeb.RegistryLive do
 
       <.signed_in_a_browser :if={@in_app} instance={@context.instance} />
 
-      <p :if={@terms} id="registry-terms" class="text-xs text-gray-400">
-        <a href={PrismWeb.Focus.path(@athanor_route, "/legal")} class="underline hover:text-gray-300">
+      <p :if={@terms} id="registry-terms" class="text-label text-text-secondary">
+        <a
+          href={PrismWeb.Focus.path(@athanor_route, "/legal")}
+          class="underline hover:text-text-secondary"
+        >
           The account service's terms<span :if={@terms.version}>: version <span class="font-mono">{@terms.version}</span></span>{if @terms.updated,
             do: ", updated #{@terms.updated}"}
         </a>
       </p>
 
       <.card>
-        <h3 class="text-sm font-semibold text-text-primary">Publisher namespaces</h3>
-        <p class="text-xs text-gray-400 mt-1">
+        <h3 class="text-note font-semibold text-text-primary">Publisher namespaces</h3>
+        <p class="text-label text-text-secondary mt-1">
           A publisher namespace is named after a domain you control. Claiming it shows you the DNS record to add, and claiming it again shows the same record. Once the record is published, verifying it makes the namespace yours and gives this CYFR its first push token.
         </p>
         <div :if={!@in_app} class="grid gap-4 sm:grid-cols-2 mt-3">
           <form id="claim-publisher" phx-submit="claim-publisher" class="space-y-2">
-            <label class="text-xs text-gray-500 uppercase" for="claim-publisher-slug">
+            <label class="text-label text-text-muted" for="claim-publisher-slug">
               Claim a domain
             </label>
             <input
@@ -859,16 +862,16 @@ defmodule PrismWeb.RegistryLive do
               name="slug"
               required
               placeholder="example.com"
-              class="w-full mt-1 rounded-lg bg-gray-800 border border-gray-700 px-3 py-2 text-sm text-text-primary focus:border-blue-600 focus:ring-1 focus:ring-blue-600"
+              class={["w-full mt-1", field_class()]}
             />
             <button
               type="submit"
               phx-disable-with="Claiming…"
-              class="px-3 py-1.5 text-xs rounded bg-gray-800 text-gray-300 border border-gray-700 hover:bg-gray-700 disabled:opacity-50 whitespace-nowrap"
+              class={button_class("secondary", "sm")}
             >Claim</button>
           </form>
           <form id="verify-publisher" phx-submit="verify-publisher" class="space-y-2">
-            <label class="text-xs text-gray-500 uppercase" for="verify-publisher-slug">
+            <label class="text-label text-text-muted" for="verify-publisher-slug">
               Verify a claimed domain
             </label>
             <input
@@ -876,12 +879,12 @@ defmodule PrismWeb.RegistryLive do
               name="slug"
               required
               placeholder="example.com"
-              class="w-full mt-1 rounded-lg bg-gray-800 border border-gray-700 px-3 py-2 text-sm text-text-primary focus:border-blue-600 focus:ring-1 focus:ring-blue-600"
+              class={["w-full mt-1", field_class()]}
             />
             <button
               type="submit"
               phx-disable-with="Verifying…"
-              class="px-3 py-1.5 text-xs rounded bg-gray-800 text-gray-300 border border-gray-700 hover:bg-gray-700 disabled:opacity-50 whitespace-nowrap"
+              class={button_class("secondary", "sm")}
             >Verify</button>
           </form>
         </div>
@@ -890,22 +893,22 @@ defmodule PrismWeb.RegistryLive do
       <div
         :if={@issued}
         id="registry-issued"
-        class="rounded-lg border border-green-800 bg-green-900/30 p-3 space-y-2"
+        class="rounded-lg bg-work-surface p-3 space-y-2"
       >
-        <p class="text-xs text-green-200">
+        <p class="text-label text-status-success">
           Your new push token for <span class="font-mono">{@issued.namespace}</span>. Copy it now — it won't be shown again.
         </p>
-        <code class="block break-all font-mono text-xs text-text-primary">{@issued.token}</code>
+        <code class="block break-all font-mono text-label text-text-primary">{@issued.token}</code>
         <button
           type="button"
           phx-click="dismiss-issued"
-          class="px-3 py-1.5 text-xs rounded bg-gray-800 text-gray-300 border border-gray-700 hover:bg-gray-700 disabled:opacity-50 whitespace-nowrap"
+          class={button_class("secondary", "sm")}
         >Done</button>
       </div>
 
       <div :if={@loading} class="flex flex-col items-center justify-center py-16 gap-3">
-        <.spinner class="h-6 w-6 text-gray-400" />
-        <p class="text-sm text-gray-500">Loading your registry…</p>
+        <.spinner class="h-6 w-6 text-text-secondary" />
+        <p class="text-note text-text-muted">Loading your registry…</p>
       </div>
 
       <div :if={!@loading}>
@@ -915,16 +918,16 @@ defmodule PrismWeb.RegistryLive do
 
         <div
           :if={@error}
-          class="rounded-lg bg-red-900/40 border border-red-800 px-4 py-3 text-sm text-red-300"
+          class="rounded-lg bg-error-surface px-4 py-3 text-note text-status-error"
         >
           <.said_line id="registry-error" line={@error} />
         </div>
 
-        <p :if={@damaged != []} id="registry-damaged" class="mt-3 text-sm text-amber-300">
+        <p :if={@damaged != []} id="registry-damaged" class="mt-3 text-note text-status-warning">
           A push token stored here does not open: {Enum.join(@damaged, ", ")}.
         </p>
 
-        <p :if={@manage_closed} id="registry-manage-closed" class="mt-3 text-sm text-amber-300">
+        <p :if={@manage_closed} id="registry-manage-closed" class="mt-3 text-note text-status-warning">
           {manage_closed(@manage_closed)}
         </p>
 
@@ -935,7 +938,7 @@ defmodule PrismWeb.RegistryLive do
         <.card :if={@entries != []}>
           <table class="min-w-full">
             <thead>
-              <tr class="text-left text-xs text-gray-500 uppercase border-b border-gray-800">
+              <tr class="text-left text-label text-text-muted border-b border-border-default">
                 <th class="px-3 py-2">Namespace</th>
                 <th class="px-3 py-2">Kind</th>
                 <th class="px-3 py-2">Name</th>
@@ -944,17 +947,17 @@ defmodule PrismWeb.RegistryLive do
                 <th class="px-3 py-2 text-right">Manage</th>
               </tr>
             </thead>
-            <tbody class="divide-y divide-gray-800">
-              <tr :for={c <- @entries} class="text-sm">
-                <td class="px-3 py-2 font-mono text-gray-300">{c._namespace}</td>
-                <td class="px-3 py-2 text-gray-400">{kind_word(c[:kind])}</td>
-                <td class="px-3 py-2 text-gray-200">{c[:name]}</td>
-                <td class="px-3 py-2 font-mono text-gray-400">{c[:version]}</td>
+            <tbody class="divide-y divide-border-default">
+              <tr :for={c <- @entries} class="text-note">
+                <td class="px-3 py-2 font-mono text-text-secondary">{c._namespace}</td>
+                <td class="px-3 py-2 text-text-secondary">{kind_word(c[:kind])}</td>
+                <td class="px-3 py-2 text-text-primary">{c[:name]}</td>
+                <td class="px-3 py-2 font-mono text-text-secondary">{c[:version]}</td>
                 <td class="px-3 py-2">
                   <span class={badge_class(c)}>
                     {String.upcase(status(c))}
                   </span>
-                  <p :if={reason = c[:status_reason]} class="text-xs text-gray-500 mt-0.5">
+                  <p :if={reason = c[:status_reason]} class="text-label text-text-muted mt-0.5">
                     {reason}
                   </p>
                 </td>
@@ -968,7 +971,7 @@ defmodule PrismWeb.RegistryLive do
                       type="button"
                       phx-click="open-deprecate"
                       phx-value-reference={reference_of(c)}
-                      class="px-2 py-1 text-xs rounded bg-yellow-900 text-yellow-200 border border-yellow-700 whitespace-nowrap disabled:opacity-50"
+                      class={button_class("secondary", "sm")}
                     >
                       Deprecate
                     </button>
@@ -976,7 +979,7 @@ defmodule PrismWeb.RegistryLive do
                       type="button"
                       phx-click="open-yank"
                       phx-value-reference={reference_of(c)}
-                      class="px-2 py-1 text-xs rounded bg-red-900 text-red-200 border border-red-700 whitespace-nowrap disabled:opacity-50"
+                      class={button_class("danger", "sm")}
                     >
                       Yank
                     </button>
@@ -986,11 +989,11 @@ defmodule PrismWeb.RegistryLive do
                     type="button"
                     phx-click="open-appeal"
                     phx-value-id={c[:id]}
-                    class="text-xs text-blue-400 hover:text-blue-300 whitespace-nowrap"
+                    class="text-label text-text-primary underline hover:text-text-secondary whitespace-nowrap"
                   >
                     Appeal this takedown →
                   </button>
-                  <span :if={status(c) == "yanked"} class="text-xs text-gray-500">
+                  <span :if={status(c) == "yanked"} class="text-label text-text-muted">
                     —
                   </span>
                 </td>
@@ -1001,24 +1004,27 @@ defmodule PrismWeb.RegistryLive do
 
         <div :if={@held} id="registry-held" class="mt-6">
           <.card>
-            <h3 class="text-sm font-semibold text-text-primary">Your name and push tokens</h3>
-            <p :if={@name} class="text-sm text-gray-300 mt-2">
+            <h3 class="text-note font-semibold text-text-primary">Your name and push tokens</h3>
+            <p :if={@name} class="text-note text-text-secondary mt-2">
               Your name at the registry: <span class="font-mono">{@name}</span>
             </p>
-            <p class="text-xs text-gray-400 mt-2">
+            <p class="text-label text-text-secondary mt-2">
               A push token lets this CYFR publish to a namespace and manage its tokens; a publisher namespace's administrators add and remove its members.
             </p>
-            <p :if={@held == [] && @damaged == [] && !@in_app} class="text-sm text-gray-400 mt-3">
+            <p
+              :if={@held == [] && @damaged == [] && !@in_app}
+              class="text-note text-text-secondary mt-3"
+            >
               This CYFR holds no push token of yours: Get a push token asks the registry for one.
             </p>
-            <ul :if={@held != []} class="mt-3 divide-y divide-gray-800">
+            <ul :if={@held != []} class="mt-3 divide-y divide-border-default">
               <li :for={ns <- @held} class="flex items-center justify-between gap-3 py-2">
-                <span class="font-mono text-sm text-gray-300">{ns}</span>
+                <span class="font-mono text-note text-text-secondary">{ns}</span>
                 <button
                   type="button"
                   phx-click="manage"
                   phx-value-slug={ns}
-                  class="px-3 py-1.5 text-xs rounded bg-gray-800 text-gray-300 border border-gray-700 hover:bg-gray-700 disabled:opacity-50 whitespace-nowrap"
+                  class={button_class("secondary", "sm")}
                 >
                   Manage
                 </button>
@@ -1029,32 +1035,32 @@ defmodule PrismWeb.RegistryLive do
 
         <.card :if={@managing} class="mt-6">
           <div class="flex items-start justify-between gap-4">
-            <h3 class="text-sm font-semibold text-text-primary">
+            <h3 class="text-note font-semibold text-text-primary">
               Manage <span class="font-mono">{@managing}</span>
             </h3>
             <button
               type="button"
               phx-click="close-manage"
-              class="px-3 py-1.5 text-xs rounded bg-gray-800 text-gray-300 border border-gray-700 hover:bg-gray-700 disabled:opacity-50 whitespace-nowrap"
+              class={button_class("secondary", "sm")}
             >Close</button>
           </div>
 
-          <h4 class="mt-4 text-xs font-semibold text-gray-300 uppercase">Push tokens</h4>
-          <.spinner :if={is_nil(@tokens)} class="h-4 w-4 mt-2 text-gray-400" />
-          <p :if={match?({:error, _}, @tokens)} class="mt-2 text-xs text-red-300">
+          <h4 class="mt-4 text-label font-semibold text-text-secondary">Push tokens</h4>
+          <.spinner :if={is_nil(@tokens)} class="h-4 w-4 mt-2 text-text-secondary" />
+          <p :if={match?({:error, _}, @tokens)} class="mt-2 text-label text-status-error">
             <.said_line id="tokens-error" line={elem(@tokens, 1)} />
           </p>
-          <ul :if={match?({:ok, _}, @tokens)} class="mt-2 divide-y divide-gray-800">
-            <li :if={elem(@tokens, 1) == []} class="py-2 text-xs text-gray-500">
+          <ul :if={match?({:ok, _}, @tokens)} class="mt-2 divide-y divide-border-default">
+            <li :if={elem(@tokens, 1) == []} class="py-2 text-label text-text-muted">
               No push tokens.
             </li>
             <li
               :for={token <- token_rows(@tokens)}
-              class="flex items-center justify-between gap-3 py-2 text-sm"
+              class="flex items-center justify-between gap-3 py-2 text-note"
             >
               <div>
-                <span class="text-gray-200">{token["label"]}</span>
-                <p class="text-xs text-gray-500">
+                <span class="text-text-primary">{token["label"]}</span>
+                <p class="text-label text-text-muted">
                   <.token_line token={token} />
                 </p>
               </div>
@@ -1063,7 +1069,7 @@ defmodule PrismWeb.RegistryLive do
                 type="button"
                 phx-click="ask-revoke"
                 phx-value-id={token["id"]}
-                class="px-2 py-1 text-xs rounded bg-red-900 text-red-200 border border-red-700 whitespace-nowrap"
+                class={button_class("danger", "sm")}
               >
                 Revoke
               </button>
@@ -1071,7 +1077,7 @@ defmodule PrismWeb.RegistryLive do
           </ul>
           <form id="issue-token" phx-submit="issue-token" class="mt-3 flex flex-wrap items-end gap-2">
             <div class="flex-1 min-w-[12rem]">
-              <label class="text-xs text-gray-500 uppercase" for="issue-token-label">
+              <label class="text-label text-text-muted" for="issue-token-label">
                 Label (optional)
               </label>
               <input
@@ -1079,30 +1085,30 @@ defmodule PrismWeb.RegistryLive do
                 name="label"
                 maxlength="64"
                 placeholder="e.g. build server"
-                class="w-full mt-1 rounded-lg bg-gray-800 border border-gray-700 px-3 py-2 text-sm text-text-primary focus:border-blue-600 focus:ring-1 focus:ring-blue-600"
+                class={["w-full mt-1", field_class()]}
               />
             </div>
             <button
               type="submit"
               phx-disable-with="Issuing…"
-              class="px-3 py-1.5 text-xs rounded bg-gray-800 text-gray-300 border border-gray-700 hover:bg-gray-700 disabled:opacity-50 whitespace-nowrap"
+              class={button_class("secondary", "sm")}
             >
               Issue a push token
             </button>
           </form>
 
           <div :if={@managing != @name}>
-            <h4 class="mt-6 text-xs font-semibold text-gray-300 uppercase">Members</h4>
-            <.spinner :if={is_nil(@members)} class="h-4 w-4 mt-2 text-gray-400" />
-            <p :if={match?({:error, _}, @members)} class="mt-2 text-xs text-red-300">
+            <h4 class="mt-6 text-label font-semibold text-text-secondary">Members</h4>
+            <.spinner :if={is_nil(@members)} class="h-4 w-4 mt-2 text-text-secondary" />
+            <p :if={match?({:error, _}, @members)} class="mt-2 text-label text-status-error">
               <.said_line id="members-error" line={elem(@members, 1)} />
             </p>
-            <ul :if={match?({:ok, _}, @members)} class="mt-2 divide-y divide-gray-800">
+            <ul :if={match?({:ok, _}, @members)} class="mt-2 divide-y divide-border-default">
               <li
                 :for={member <- member_rows(@members)}
-                class="flex flex-wrap items-center justify-between gap-3 py-2 text-sm"
+                class="flex flex-wrap items-center justify-between gap-3 py-2 text-note"
               >
-                <span class="font-mono text-gray-200">{member["handle"]}</span>
+                <span class="font-mono text-text-primary">{member["handle"]}</span>
                 <form
                   id={"member-" <> member["handle"]}
                   phx-submit="update-member"
@@ -1111,7 +1117,7 @@ defmodule PrismWeb.RegistryLive do
                   <input type="hidden" name="handle" value={member["handle"]} />
                   <select
                     name="role"
-                    class="rounded bg-gray-800 border border-gray-700 px-2 py-1 text-xs text-text-primary"
+                    class={field_class()}
                   >
                     <option
                       :for={role <- ~w(admin member)}
@@ -1124,7 +1130,7 @@ defmodule PrismWeb.RegistryLive do
                   <button
                     type="submit"
                     disabled={@acting != nil}
-                    class="px-3 py-1.5 text-xs rounded bg-gray-800 text-gray-300 border border-gray-700 hover:bg-gray-700 disabled:opacity-50 whitespace-nowrap"
+                    class={button_class("secondary", "sm")}
                   >
                     Change role
                   </button>
@@ -1132,7 +1138,7 @@ defmodule PrismWeb.RegistryLive do
                     type="button"
                     phx-click="ask-remove"
                     phx-value-handle={member["handle"]}
-                    class="px-2 py-1 text-xs rounded bg-red-900 text-red-200 border border-red-700 whitespace-nowrap"
+                    class={button_class("danger", "sm")}
                   >
                     Remove
                   </button>
@@ -1141,7 +1147,7 @@ defmodule PrismWeb.RegistryLive do
             </ul>
             <form id="add-member" phx-submit="add-member" class="mt-3 flex flex-wrap items-end gap-2">
               <div class="flex-1 min-w-[12rem]">
-                <label class="text-xs text-gray-500 uppercase" for="add-member-handle">
+                <label class="text-label text-text-muted" for="add-member-handle">
                   Their @name
                 </label>
                 <input
@@ -1149,12 +1155,12 @@ defmodule PrismWeb.RegistryLive do
                   name="handle"
                   required
                   placeholder="their personal namespace"
-                  class="w-full mt-1 rounded-lg bg-gray-800 border border-gray-700 px-3 py-2 text-sm text-text-primary focus:border-blue-600 focus:ring-1 focus:ring-blue-600"
+                  class={["w-full mt-1", field_class()]}
                 />
               </div>
               <select
                 name="role"
-                class="rounded bg-gray-800 border border-gray-700 px-2 py-2 text-xs text-text-primary"
+                class={field_class()}
               >
                 <option value="member">{role_label("member")}</option>
                 <option value="admin">{role_label("admin")}</option>
@@ -1162,7 +1168,7 @@ defmodule PrismWeb.RegistryLive do
               <button
                 type="submit"
                 disabled={@acting != nil}
-                class="px-3 py-1.5 text-xs rounded bg-gray-800 text-gray-300 border border-gray-700 hover:bg-gray-700 disabled:opacity-50 whitespace-nowrap"
+                class={button_class("secondary", "sm")}
               >Add</button>
             </form>
           </div>
@@ -1170,14 +1176,14 @@ defmodule PrismWeb.RegistryLive do
       </div>
 
       <.card>
-        <h3 class="text-sm font-semibold text-text-primary">Report a namespace</h3>
+        <h3 class="text-note font-semibold text-text-primary">Report a namespace</h3>
         <form
           id="report-namespace"
           phx-submit="report-namespace"
           class="mt-2 flex flex-wrap items-end gap-2"
         >
           <div class="flex-1 min-w-[12rem]">
-            <label class="text-xs text-gray-500 uppercase" for="report-namespace-slug">
+            <label class="text-label text-text-muted" for="report-namespace-slug">
               Namespace
             </label>
             <input
@@ -1185,12 +1191,12 @@ defmodule PrismWeb.RegistryLive do
               name="slug"
               required
               placeholder="example.com"
-              class="w-full mt-1 rounded-lg bg-gray-800 border border-gray-700 px-3 py-2 text-sm text-text-primary focus:border-blue-600 focus:ring-1 focus:ring-blue-600"
+              class={["w-full mt-1", field_class()]}
             />
           </div>
           <button
             type="submit"
-            class="px-3 py-1.5 text-xs rounded bg-gray-800 text-gray-300 border border-gray-700 hover:bg-gray-700 disabled:opacity-50 whitespace-nowrap"
+            class={button_class("secondary", "sm")}
           >Report…</button>
         </form>
       </.card>
@@ -1203,11 +1209,11 @@ defmodule PrismWeb.RegistryLive do
       >
         <div class="space-y-4">
           <div>
-            <h3 class="text-base font-semibold text-text-primary">Yank entry</h3>
-            <p class="text-sm text-gray-400 mt-1">
-              <span class="font-mono text-gray-300">{@yank_pending}</span>
+            <h3 class="text-read font-semibold text-text-primary">Yank entry</h3>
+            <p class="text-note text-text-secondary mt-1">
+              <span class="font-mono text-text-secondary">{@yank_pending}</span>
             </p>
-            <p class="text-xs text-gray-500 mt-2">
+            <p class="text-label text-text-muted mt-2">
               Yanking removes this version from search and unpinned resolution.
               Anyone who pinned it explicitly can still install it for reproducibility.
               Reversible by re-publishing a fresh version.
@@ -1216,7 +1222,7 @@ defmodule PrismWeb.RegistryLive do
           <div
             :if={@sheet_error}
             id="yank-error"
-            class="rounded-lg border border-red-900/40 bg-red-950/20 p-3 text-xs text-red-300"
+            class="rounded-lg bg-error-surface p-3 text-label text-status-error"
             role="alert"
           >
             <.said_line id="yank-error" line={@sheet_error} />
@@ -1225,12 +1231,12 @@ defmodule PrismWeb.RegistryLive do
           <form phx-submit="yank" class="space-y-3">
             <input type="hidden" name="reference" value={@yank_pending} />
             <div>
-              <label class="text-xs text-gray-500 uppercase">Reason (optional)</label>
+              <label class="text-label text-text-muted">Reason (optional)</label>
               <textarea
                 name="reason"
                 rows="3"
                 placeholder="e.g. accidental publish, broken build"
-                class="w-full mt-1 rounded-lg bg-gray-800 border border-gray-700 px-3 py-2 text-sm text-text-primary focus:border-red-600 focus:ring-1 focus:ring-red-600"
+                class={["w-full mt-1", field_class()]}
                 autofocus
               ></textarea>
             </div>
@@ -1238,7 +1244,7 @@ defmodule PrismWeb.RegistryLive do
               <button
                 type="button"
                 phx-click="close-yank"
-                class="px-3 py-1.5 text-xs rounded bg-gray-800 text-gray-300 border border-gray-700 hover:bg-gray-700"
+                class={button_class("secondary", "sm")}
               >
                 Cancel
               </button>
@@ -1246,7 +1252,7 @@ defmodule PrismWeb.RegistryLive do
                 type="submit"
                 phx-disable-with="Yanking…"
                 disabled={@acting != nil}
-                class="px-3 py-1.5 text-xs rounded bg-red-900 text-red-100 border border-red-700 hover:bg-red-800 disabled:opacity-50"
+                class={button_class("danger", "sm")}
               >
                 {if @acting, do: "Yanking…", else: "Confirm yank"}
               </button>
@@ -1263,46 +1269,46 @@ defmodule PrismWeb.RegistryLive do
       >
         <div class="space-y-4">
           <div>
-            <h3 class="text-base font-semibold text-text-primary">Appeal this takedown</h3>
-            <p class="text-sm text-gray-400 mt-1">
-              <span class="font-mono text-gray-300">{@appeal_pending}</span>
+            <h3 class="text-read font-semibold text-text-primary">Appeal this takedown</h3>
+            <p class="text-note text-text-secondary mt-1">
+              <span class="font-mono text-text-secondary">{@appeal_pending}</span>
             </p>
-            <p class="text-xs text-gray-500 mt-2">
+            <p class="text-label text-text-muted mt-2">
               Your identity signs the appeal; moderators review every appeal manually.
             </p>
           </div>
 
           <div
             :if={@appeal_error}
-            class="rounded-lg border border-red-900/40 bg-red-950/20 p-3 text-xs text-red-300"
+            class="rounded-lg bg-error-surface p-3 text-label text-status-error"
           >
             <.said_line id="appeal-error" line={@appeal_error} />
           </div>
 
           <form phx-submit="submit-appeal" class="space-y-3">
             <div>
-              <label class="text-xs text-gray-500 uppercase">Argument</label>
+              <label class="text-label text-text-muted">Argument</label>
               <textarea
                 name="argument"
                 required
                 rows="5"
                 maxlength="4000"
                 placeholder="Why should this takedown be reversed? (max 4000 characters)"
-                class="w-full mt-1 rounded-lg bg-gray-800 border border-gray-700 px-3 py-2 text-sm text-text-primary focus:border-blue-600 focus:ring-1 focus:ring-blue-600"
+                class={["w-full mt-1", field_class()]}
               >{@appeal_argument}</textarea>
             </div>
             <div class="flex justify-end gap-2">
               <button
                 type="button"
                 phx-click="close-appeal"
-                class="px-3 py-1.5 text-xs rounded bg-gray-800 text-gray-300 border border-gray-700 hover:bg-gray-700"
+                class={button_class("secondary", "sm")}
               >
                 Cancel
               </button>
               <button
                 type="submit"
                 phx-disable-with="Filing…"
-                class="px-3 py-1.5 text-xs rounded bg-blue-900 text-blue-100 border border-blue-700 hover:bg-blue-800 disabled:opacity-50"
+                class={button_class("secondary", "sm")}
               >
                 File appeal
               </button>
@@ -1319,11 +1325,11 @@ defmodule PrismWeb.RegistryLive do
       >
         <div class="space-y-4">
           <div>
-            <h3 class="text-base font-semibold text-text-primary">Deprecate entry</h3>
-            <p class="text-sm text-gray-400 mt-1">
-              <span class="font-mono text-gray-300">{@deprecate_pending}</span>
+            <h3 class="text-read font-semibold text-text-primary">Deprecate entry</h3>
+            <p class="text-note text-text-secondary mt-1">
+              <span class="font-mono text-text-secondary">{@deprecate_pending}</span>
             </p>
-            <p class="text-xs text-gray-500 mt-2">
+            <p class="text-label text-text-muted mt-2">
               The version stays installable, and nobody who has it or installs
               it is warned. The registry lists it as deprecated, with your reason.
             </p>
@@ -1331,7 +1337,7 @@ defmodule PrismWeb.RegistryLive do
           <div
             :if={@sheet_error}
             id="deprecate-error"
-            class="rounded-lg border border-red-900/40 bg-red-950/20 p-3 text-xs text-red-300"
+            class="rounded-lg bg-error-surface p-3 text-label text-status-error"
             role="alert"
           >
             <.said_line id="deprecate-error" line={@sheet_error} />
@@ -1340,13 +1346,13 @@ defmodule PrismWeb.RegistryLive do
           <form phx-submit="deprecate" class="space-y-3">
             <input type="hidden" name="reference" value={@deprecate_pending} />
             <div>
-              <label class="text-xs text-gray-500 uppercase">Deprecation reason</label>
+              <label class="text-label text-text-muted">Deprecation reason</label>
               <textarea
                 name="reason"
                 required
                 rows="3"
                 placeholder="e.g. superseded by v2, security fix in 1.1.0"
-                class="w-full mt-1 rounded-lg bg-gray-800 border border-gray-700 px-3 py-2 text-sm text-text-primary focus:border-yellow-600 focus:ring-1 focus:ring-yellow-600"
+                class={["w-full mt-1", field_class()]}
                 autofocus
               ></textarea>
             </div>
@@ -1354,7 +1360,7 @@ defmodule PrismWeb.RegistryLive do
               <button
                 type="button"
                 phx-click="close-deprecate"
-                class="px-3 py-1.5 text-xs rounded bg-gray-800 text-gray-300 border border-gray-700 hover:bg-gray-700"
+                class={button_class("secondary", "sm")}
               >
                 Cancel
               </button>
@@ -1362,7 +1368,7 @@ defmodule PrismWeb.RegistryLive do
                 type="submit"
                 phx-disable-with="Deprecating…"
                 disabled={@acting != nil}
-                class="px-3 py-1.5 text-xs rounded bg-yellow-900 text-yellow-100 border border-yellow-700 hover:bg-yellow-800 disabled:opacity-50"
+                class={button_class("secondary", "sm")}
               >
                 {if @acting, do: "Deprecating…", else: "Confirm deprecate"}
               </button>
@@ -1451,15 +1457,15 @@ defmodule PrismWeb.RegistryLive do
   defp kind_word(kind), do: kind
 
   defp badge_class(c) do
-    base = "inline-flex items-center px-2 py-0.5 rounded text-xs font-semibold uppercase"
+    base = "inline-flex items-center px-2 py-0.5 rounded-md text-label font-semibold"
 
     color =
       case status(c) do
-        "active" -> "bg-green-900/50 text-green-300 border border-green-800"
-        "deprecated" -> "bg-yellow-900 text-yellow-300 border border-yellow-700"
-        "yanked" -> "bg-orange-900 text-orange-300 border border-orange-700"
-        "taken_down" -> "bg-red-900 text-red-300 border border-red-700"
-        _ -> "bg-gray-800 text-gray-300 border border-gray-700"
+        "active" -> "bg-work-surface text-status-success"
+        "deprecated" -> "bg-warning-surface text-status-warning"
+        "yanked" -> "bg-warning-surface text-status-warning"
+        "taken_down" -> "bg-error-surface text-status-error"
+        _ -> "bg-surface-overlay text-text-secondary border border-border-control"
       end
 
     "#{base} #{color}"

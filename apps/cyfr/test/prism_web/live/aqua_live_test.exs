@@ -1951,7 +1951,7 @@ defmodule PrismWeb.AquaLiveTest do
         |> render_click("about_change", %{"content" => too_long})
 
       assert html =~ "#{byte_size(too_long)} / #{cap} bytes"
-      assert html =~ "text-red-400"
+      assert has_element?(view, "#aqua-about-bytes.text-status-error")
 
       html = view |> form("#aqua-about form", %{"content" => too_long}) |> render_submit()
       assert html =~ "Could not pin that"
@@ -5677,7 +5677,7 @@ defmodule PrismWeb.AquaLiveTest do
 
       assert has_element?(
                view,
-               program <> ~s( [data-test="program-state"].text-amber-300),
+               program <> ~s( [data-test="program-state"].text-status-warning),
                "Check failed"
              )
 

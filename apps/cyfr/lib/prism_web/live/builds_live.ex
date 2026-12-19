@@ -279,13 +279,12 @@ defmodule PrismWeb.BuildsLive do
   defp validate_words(%{valid: false, reason: reason}),
     do: "Not valid: " <> String.replace(to_string(reason), "_", " ")
 
-  defp build_phase_color(:preparing), do: "bg-yellow-400"
-  defp build_phase_color(:compiling), do: "bg-blue-400"
-  defp build_phase_color(:validating), do: "bg-purple-400"
-  defp build_phase_color(:complete), do: "bg-green-400"
-  defp build_phase_color(:error), do: "bg-red-400"
-  defp build_phase_color(:output), do: "bg-gray-600"
-  defp build_phase_color(_), do: "bg-gray-600"
+  defp build_phase_color(:preparing), do: "bg-status-warning"
+  defp build_phase_color(:compiling), do: "bg-accent-primary"
+  defp build_phase_color(:validating), do: "bg-text-muted"
+  defp build_phase_color(:complete), do: "bg-status-success"
+  defp build_phase_color(:error), do: "bg-status-error"
+  defp build_phase_color(_), do: "bg-text-muted"
 
   defp normalize_toolchains(map) when is_map(map) do
     Enum.map(map, fn {lang, info} ->
@@ -303,18 +302,21 @@ defmodule PrismWeb.BuildsLive do
         Building now: {Enum.map_join(@in_flight, ", ", &(&1.reference || &1.build_id))}
       </p>
 
-      <div :if={@loading} class="text-center text-gray-500 py-12">Loading...</div>
+      <div :if={@loading} class="text-center text-text-muted py-12">Loading...</div>
 
       <div :if={!@loading} class="grid grid-cols-1 lg:grid-cols-2 gap-6">
         <!-- Build form -->
         <.card>
-          <h3 class="text-sm font-medium text-gray-400 mb-4">Build an Entry</h3>
+          <h3 class="text-note font-medium text-text-secondary mb-4">Build an Entry</h3>
           <form phx-submit="compile" class="space-y-4">
             <div>
-              <label class="block text-xs text-gray-500 uppercase mb-1">Entry Reference</label>
+              <label for="build-reference" class="block text-label text-text-muted mb-1">
+                Entry Reference
+              </label>
               <select
+                id="build-reference"
                 name="reference"
-                class="w-full rounded-lg bg-gray-800 border border-gray-700 px-4 py-2 text-sm text-text-primary focus:border-blue-500 focus:ring-1 focus:ring-blue-500"
+                class={["w-full", field_class()]}
               >
                 <option value="" selected={@reference == ""}>Select an entry...</option>
                 <option :for={ref <- @entries} value={ref} selected={@reference == ref}>
@@ -323,13 +325,11 @@ defmodule PrismWeb.BuildsLive do
               </select>
             </div>
             <div class="flex gap-3">
-              <.button type="submit" class={@building && "opacity-50"}>
-                {if @building, do: "Building...", else: "Compile"}
-              </.button>
+              <.button type="submit" busy={@building} busy_label="Building…">Compile</.button>
             </div>
           </form>
-          <div class="mt-4 border-t border-gray-700 pt-4">
-            <h4 class="text-xs text-gray-500 uppercase mb-2">Validate WASM</h4>
+          <div class="mt-4 border-t border-border-control pt-4">
+            <h4 class="text-label text-text-muted mb-2">Validate WASM</h4>
             <form phx-submit="validate" class="space-y-3">
               <.input name="wasm_base64" placeholder="Base64-encoded WASM binary" />
               <.button type="submit" variant="secondary">
@@ -341,7 +341,7 @@ defmodule PrismWeb.BuildsLive do
 
         <!-- Build output -->
         <.card>
-          <h3 class="text-sm font-medium text-gray-400 mb-4">Output</h3>
+          <h3 class="text-note font-medium text-text-secondary mb-4">Output</h3>
           <div :if={@build_log == [] and !@build_output} class="py-8">
             <.empty_state message="No build output yet" />
           </div>
@@ -349,16 +349,16 @@ defmodule PrismWeb.BuildsLive do
             :if={@build_log != [] or @build_output}
             id="build-log"
             phx-hook="ScrollBottom"
-            class="bg-gray-950 rounded p-3 max-h-96 overflow-y-auto space-y-0.5"
+            class="bg-surface-base rounded-md p-3 max-h-96 overflow-y-auto space-y-0.5"
           >
-            <div :for={entry <- @build_log} class="flex items-start gap-2 text-xs font-mono">
+            <div :for={entry <- @build_log} class="flex items-start gap-2 text-label font-mono">
               <span class={[
                 "shrink-0 w-2 h-2 rounded-full mt-1",
                 build_phase_color(entry.phase)
               ]} />
               <span class={[
                 "break-all",
-                if(entry.phase == :output, do: "text-gray-500", else: "text-gray-300")
+                if(entry.phase == :output, do: "text-text-muted", else: "text-text-secondary")
               ]}>
                 {entry.message}
               </span>
@@ -366,21 +366,22 @@ defmodule PrismWeb.BuildsLive do
             <p
               :if={match?(%{error: _}, @build_output)}
               data-test="build-refusal"
-              class="text-xs font-mono text-red-400 break-words whitespace-pre-wrap pt-1"
+              class="text-label font-mono text-status-error break-words whitespace-pre-wrap pt-1"
               phx-no-format
             >Build failed: {error_message(@build_output.error)}</p>
             <p
               :if={match?(%{valid: _}, @build_output) or match?(%{refused: _}, @build_output)}
               data-test="validate-answer"
               class={[
-                "text-xs font-mono break-words pt-1",
-                if(@build_output[:valid], do: "text-green-400", else: "text-red-400")
+                "text-label font-mono break-words pt-1",
+                if(@build_output[:valid], do: "text-status-success", else: "text-status-error")
               ]}
             >
               {validate_words(@build_output)}
             </p>
-            <div :if={@building} class="flex items-center gap-2 text-xs text-blue-400 pt-1">
-              <span class="inline-block w-2 h-2 rounded-full bg-blue-400 animate-pulse" /> Building...
+            <div :if={@building} class="flex items-center gap-2 text-label text-text-primary pt-1">
+              <span class="inline-block w-2 h-2 rounded-full bg-accent-primary animate-pulse" />
+              Building...
             </div>
           </div>
         </.card>
@@ -388,17 +389,17 @@ defmodule PrismWeb.BuildsLive do
 
       <!-- Toolchains list -->
       <.card :if={!@loading}>
-        <h3 class="text-sm font-medium text-gray-400 mb-4">Available Toolchains</h3>
+        <h3 class="text-note font-medium text-text-secondary mb-4">Available Toolchains</h3>
         <div :if={@toolchains == []} class="py-4">
           <.empty_state message="No toolchains available" />
         </div>
         <div :if={@toolchains != []} class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
           <div
             :for={tc <- @toolchains}
-            class="rounded-lg bg-gray-800 border border-gray-700 p-3"
+            class="rounded-lg bg-surface-overlay border border-border-control p-3"
           >
-            <p class="text-sm font-medium text-text-primary">{tc.name}</p>
-            <p :if={tc.description} class="text-xs text-gray-400 mt-1">
+            <p class="text-note font-medium text-text-primary">{tc.name}</p>
+            <p :if={tc.description} class="text-label text-text-secondary mt-1">
               {tc.description}
             </p>
           </div>
