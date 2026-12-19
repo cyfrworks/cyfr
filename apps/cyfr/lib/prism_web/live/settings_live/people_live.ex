@@ -22,7 +22,7 @@ defmodule PrismWeb.SettingsLive.PeopleLive do
       for anyone with an empty name (`invitation.create` with no thread),
       shown once with its QR code and Copy link, Copy QR code and Save QR
       code, naming whom it is for and until when it works, and with a
-      sentence when it opens only on this computer (`local_only`)
+      sentence when it opens only on the computer that runs CYFR (`local_only`)
       (`PrismWeb.SettingsLive.InvitationLinks.made_link/1`).
     * **Invited** — every invitation not used yet (`invitation.list`), a
       chat's among them, by whom it is for, whose it is and until which

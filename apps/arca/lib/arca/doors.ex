@@ -335,14 +335,17 @@ defmodule Arca.Doors do
 
   @doc """
   Write the allow `attrs` describes for `{kind, value}`, unless that row
-  is a deny: one conditional write, an insert that on the `[kind, value]`
-  conflict updates the row only where its effect is not `deny`. It runs
-  in the caller's transaction, after the writes it follows.
+  is a deny or a deny names the person whose account it is: a read of
+  that person's deny, then one conditional write, an insert that on the
+  `[kind, value]` conflict updates the row only where its effect is not
+  `deny`. It runs in the caller's transaction, after the writes it
+  follows. Every allow of an account is written here, so none is ever
+  written while a deny names its account.
 
   The transaction's write lock orders it against every other write, so a
   deny that committed first is the row this write finds and leaves, and
   a deny that comes later waits for this transaction. `{:error, :denied}`
-  when the row is a deny, the caller's to roll its transaction back on.
+  when a deny stands, the caller's to roll its transaction back on.
   """
   @spec allow_unless_denied(Prima.Actor.t(), {String.t(), String.t()}, map()) ::
           {:ok, entry()} | {:error, :denied | {:invalid, map()} | :not_platform}
@@ -370,7 +373,8 @@ defmodule Arca.Doors do
         })
       )
 
-    with {:ok, %ServerAllowlistEntry{} = entry} <- Ecto.Changeset.apply_action(changeset, :insert) do
+    with {:ok, %ServerAllowlistEntry{} = entry} <- Ecto.Changeset.apply_action(changeset, :insert),
+         false <- person_denied?(value) do
       allowed =
         from(e in ServerAllowlistEntry,
           where: e.effect != "deny",
@@ -394,12 +398,25 @@ defmodule Arca.Doors do
         {0, _none} -> {:error, :denied}
       end
     else
+      true -> {:error, :denied}
       {:error, %Ecto.Changeset{} = invalid} -> written({:error, invalid})
     end
   end
 
   def allow_unless_denied(%Prima.Actor{}, {_kind, _value}, attrs) when is_map(attrs),
     do: {:error, :not_platform}
+
+  # Whether a deny names, by their id, the person whose account
+  # `identifier` is.
+  defp person_denied?(identifier) do
+    Arca.Repo.exists?(
+      from(d in ServerAllowlistEntry,
+        join: i in PersonIdentity,
+        on: i.user_id == d.value,
+        where: d.kind == "person" and d.effect == "deny" and i.identifier == ^identifier
+      )
+    )
+  end
 
   @doc """
   Change the entry `id` names, stamping `updated_at`.

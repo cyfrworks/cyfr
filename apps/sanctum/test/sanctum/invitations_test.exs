@@ -727,8 +727,45 @@ defmodule Sanctum.InvitationsTest do
       refute seated?(carol, thread)
       refute seated?(dave, thread)
       assert door(carol.identifier) == [identifier_deny]
-      assert door(dave.identifier) == []
+      assert [%{effect: "deny", kind: "identifier"}] = door(dave.identifier)
       assert :ok = redeemable(code)
+    end
+
+    # An Unblock takes the allow it finds beside a deny of a person as the
+    # one their block left there, so no road to an allow writes one while
+    # that deny stands. `Sanctum.DoorAllowSeamTest` holds that every road
+    # writes through the one write that refuses it.
+    test "no road that lets a person in writes an allow beside a deny of them by their id" do
+      admin = admin!()
+      dave = remote!()
+
+      {:ok, _deny} =
+        Arca.Doors.insert(Prima.Actor.system(instance()), %{
+          kind: "person",
+          value: dave.id,
+          effect: "deny"
+        })
+
+      {:ok, %{code: code}} = Invitations.create(ctx(admin), nil)
+      token = String.duplicate("6f", 32)
+      :ok = Sanctum.Newcomer.put_setup_token(instance(), token)
+      {:ok, digest} = Sanctum.Newcomer.setup_digest(token)
+      {:ok, _open} = Sanctum.Door.Store.allow(instance(), "wildcard", "*", admin.id)
+
+      roads = [
+        invitation: fn -> Invitations.redeem_for(instance(), hash(code), dave.id) end,
+        setup: fn -> Sanctum.Newcomer.promote(instance(), dave, digest) end,
+        administrator: fn -> Users.mark_platform_admin(instance(), dave, admin.id) end
+      ]
+
+      for {road, let_in} <- roads do
+        assert {road, let_in.()} == {road, {:error, {:door, :denied}}}
+        assert {road, door(dave.identifier)} == {road, []}
+      end
+
+      # The switch's sign-in asks nothing back: it writes none.
+      assert :ok = Sanctum.Door.Store.came_in(instance(), dave.id)
+      assert door(dave.identifier) == []
     end
 
     test "a spent, revoked or expired invitation writes no seat and no allow" do
@@ -1026,7 +1063,7 @@ defmodule Sanctum.InvitationsRaceTest do
     send(redeeming.pid, :go)
 
     assert {:error, {:door, :denied}} = Task.await(redeeming, 25_000)
-    assert state(context) == %{redeemed_by: nil, seats: 0, door: []}
+    assert state(context) == %{redeemed_by: nil, seats: 0, door: ["deny"]}
   end
 
   # The issuer, by the email the case gave them, and the newcomer, by
