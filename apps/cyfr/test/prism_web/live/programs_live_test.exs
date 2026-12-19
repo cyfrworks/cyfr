@@ -2569,6 +2569,12 @@ defmodule PrismWeb.ProgramsLiveTest do
     refute Map.has_key?(details, "grants_asking_again")
     refute has_element?(view, ~s(#system-layer [data-test="confirmation-facts"]), "What goes")
 
+    assert has_element?(
+             view,
+             ~s(#system-layer [data-test="confirmation-facts"] bdi),
+             "Folder size limit"
+           )
+
     # Its details read in the order its operation declares, as they do on
     # the device's window and the account pages.
     labels =

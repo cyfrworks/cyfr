@@ -167,12 +167,15 @@ defmodule Opus.Programs.Operations do
   # first.
   @program_labels [
     {"consequences", "What goes"},
+    {"changes", "What changes"},
     {"command", "Command"},
     {"environment", "Settings it is given"},
     {"hosts", "Hosts it may reach"},
     {"tool_patterns", "Tools it may offer"},
     {"folder", "Keeps its files in"},
-    {"home_max_bytes", "Folder size limit"}
+    {"home_max_bytes", "Folder size limit"},
+    {"timeout", "Timeout"},
+    {"console", "Its tools may be called from the command line"}
   ]
 
   @name_description "The program's name (required for every action but list; refresh takes it or all)"
@@ -1411,7 +1414,7 @@ defmodule Opus.Programs.Operations do
 
     if same_definition?(stored, row),
       do: :ok,
-      else: confirmed(ctx, definition_change("programs.update", name, row))
+      else: confirmed(ctx, definition_change("programs.update", name, row, stored))
   end
 
   defp same_definition?(stored, row) do
@@ -1459,9 +1462,16 @@ defmodule Opus.Programs.Operations do
   row's id and epoch, so an approval given for one row admits no other
   row made under its name. `{:error, _}` for a row whose record does not
   read.
+
+  An update is given the row as it is `stored` too, and shows which parts
+  it moves (`changes`), each by the name a person reads it by: the timeout
+  and whether the command line may call its tools, which no record holds,
+  are shown when they move, and a literal that moves is named with the
+  settings, its value never shown.
   """
-  @spec definition_change(String.t(), String.t(), map()) :: {:ok, map()} | {:error, term()}
-  def definition_change(operation, name, row) do
+  @spec definition_change(String.t(), String.t(), map(), map() | nil) ::
+          {:ok, map()} | {:error, term()}
+  def definition_change(operation, name, row, stored \\ nil) do
     with {:ok, record} <- Sanctum.ToolServerDigest.recorded(row) do
       kept? = record["folder"] == "kept"
 
@@ -1478,7 +1488,7 @@ defmodule Opus.Programs.Operations do
         }
         |> put_present("environment", environment(record["env"]))
 
-      shown = with_tools(shown, row)
+      shown = shown |> with_tools(row) |> with_changes(row, stored)
 
       # The arguments bind the exact limit; the card reads it as a size,
       # with the exact figure beside it, so two limits never read alike.
@@ -1510,6 +1520,44 @@ defmodule Opus.Programs.Operations do
 
   defp tools_shown([_ | _] = patterns), do: patterns
   defp tools_shown(_none), do: "every tool"
+
+  # What an update moves, beside the definition as it will be.
+  defp with_changes(shown, _row, nil), do: shown
+
+  defp with_changes(shown, row, stored) do
+    {was, now} = {parts(stored), parts(row)}
+    changed = for {part, _label} = named <- @program_labels, was[part] != now[part], do: named
+    moved = Enum.map(changed, &elem(&1, 0))
+
+    shown
+    |> Map.put("changes", Enum.map(changed, &elem(&1, 1)))
+    |> put_present("timeout", if("timeout" in moved, do: "#{now["timeout"]} ms"))
+    |> put_present("console", if("console" in moved, do: yes_no(row.console == true)))
+    |> then(&if "environment" in moved, do: Map.put_new(&1, "environment", "none"), else: &1)
+  end
+
+  defp parts(row) do
+    Map.merge(
+      %{
+        "command" => row.command,
+        "environment" => row.env || %{},
+        "hosts" => row.hosts,
+        "folder" => row.home,
+        "home_max_bytes" => row.home_max_bytes
+      },
+      if(row.talk == "mcp",
+        do: %{
+          "tool_patterns" => tools_shown(row.tool_patterns),
+          "timeout" => row.timeout_ms || Mcp.default_timeout_ms(),
+          "console" => row.console == true
+        },
+        else: %{}
+      )
+    )
+  end
+
+  defp yes_no(true), do: "yes"
+  defp yes_no(false), do: "no"
 
   @doc """
   The `program_definition` change a removal of the program row `row` named

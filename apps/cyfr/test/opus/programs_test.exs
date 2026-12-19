@@ -2578,6 +2578,61 @@ defmodule Opus.ProgramsTest do
       end
     end
 
+    # A change's confirmation says which parts it moves: two changes that
+    # are not alike never read alike, but for a literal's value, which is
+    # bound and never shown. A timeout moved alone moves no definition, so
+    # it asks nothing.
+    test "a change says what it changes, the timeout and the command line's reach among it",
+         %{ctx: ctx, admin: admin} do
+      vault_entry(ctx)
+      row = mcp_row(ctx, "gh")
+      {person, _user} = Sanctum.TestContext.person!(admin)
+      server = "npx -y @modelcontextprotocol/server-github"
+
+      asked = fn config ->
+        standing = %{"command" => server, "env" => row.env, "timeout_ms" => 5_000}
+
+        assert {:error, {:confirmation_required, %{id: id}}} =
+                 Operations.handle("programs", person, %{
+                   "action" => "update",
+                   "name" => "gh",
+                   "epoch" => row.epoch,
+                   "config" => Map.merge(standing, config)
+                 })
+
+        preview(person, id)["details"]
+      end
+
+      read_only = %{"command" => server <> " --read-only"}
+      command = asked.(read_only)
+      assert command["changes"] == ["Command"]
+      refute Map.has_key?(command, "timeout")
+      refute Map.has_key?(command, "console")
+
+      slower = asked.(Map.merge(read_only, %{"timeout_ms" => 9_000, "console" => true}))
+
+      assert slower["changes"] ==
+               ["Command", "Timeout", "Its tools may be called from the command line"]
+
+      assert {slower["timeout"], slower["console"]} == {"9000 ms", "yes"}
+
+      assert %{"changes" => ["Settings it is given"], "environment" => "none"} =
+               asked.(%{"env" => %{}})
+
+      literal = &asked.(%{"env" => Map.put(row.env, "NODE_ENV", &1)})
+      assert literal.("production") == literal.("test")
+      assert literal.("test")["changes"] == ["Settings it is given"]
+      refute inspect(literal.("production")) =~ "production"
+
+      assert {:ok, _saved} =
+               Operations.handle("programs", person, %{
+                 "action" => "update",
+                 "name" => "gh",
+                 "epoch" => row.epoch,
+                 "config" => %{"command" => server, "env" => row.env, "timeout_ms" => 9_000}
+               })
+    end
+
     # A row whose stored hosts do not read has no record, so it cannot be
     # shown as it would be saved; an update with hosts that read, confirmed
     # as the command line confirms it, makes it whole again, and a removal,
