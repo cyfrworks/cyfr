@@ -895,8 +895,10 @@
     no_public_key: "This browser's passkeys do not work here. Use Safari, Chrome or Firefox.",
     rate_limited: "Too many tries. Wait a minute and try again."
   };
+  var UNSHOWN = "This page cannot show the whole change it is asked to sign, so nothing can be signed here. Ask for the change again at your CYFR.";
   function words(error) {
     if (error instanceof Unreachable) return WORDS.unreachable;
+    if (error instanceof Refusal && ["record", "title"].includes(error.detail.field)) return UNSHOWN;
     if (error instanceof Refusal) return WORDS[error.reason] ?? "Something went wrong. Try again.";
     if (refusedPasskey(error)) return WORDS.cancelled;
     if (error?.name === "InvalidStateError") return WORDS.already_held;
@@ -961,6 +963,19 @@
     });
     row.append(ask);
     return row;
+  }
+  function factRow(doc, [label, lines]) {
+    const term = doc.createElement("dt");
+    term.textContent = label;
+    const value = doc.createElement("dd");
+    value.append(
+      ...lines.map((line) => {
+        const text2 = doc.createElement("bdi");
+        text2.textContent = line;
+        return text2;
+      })
+    );
+    return [term, value];
   }
   function drawCode(doc, slot, code) {
     const groups = code.split("-");
@@ -1454,6 +1469,7 @@
     if (Object.hasOwn(map, "subject")) check(map, "subject", isDigest);
     if (Object.hasOwn(map, "record")) check(map, "record", isObject);
     if (Object.hasOwn(map, "title")) check(map, "title", isTitle);
+    else if (Object.hasOwn(map, "record")) refuse("missing_field", { field: "title" });
     if (Object.hasOwn(map, "registry_request")) {
       try {
         readToSign(map.registry_request);
@@ -1464,15 +1480,27 @@
     }
     return map;
   }
-  function isTitle(value) {
-    return typeof value === "string" && value !== "" && utf8(value).length <= MAX_TITLE_BYTES && ![...value].some((c) => c.charCodeAt(0) < 32 || c.charCodeAt(0) === 127);
+  var isTitle = (value) => isText(value) && utf8(value).length <= MAX_TITLE_BYTES;
+  function isText(value) {
+    return typeof value === "string" && value !== "" && ![...value].some((c) => c.charCodeAt(0) < 32 || c.charCodeAt(0) === 127);
   }
   async function named(request) {
     if (request.purpose !== "confirm" || !Object.hasOwn(request, "record")) return null;
     if (await digestOf(utf8(jcs(request.record))) !== request.subject) refuse("invalid_field", { field: "record" });
-    if (!Object.hasOwn(request, "title")) return null;
-    const resource = request.record.preview?.resource;
-    return typeof resource === "string" && resource !== "" ? `${request.title} ${resource}` : request.title;
+    const { preview } = request.record;
+    const facts = isObject(preview) ? factsOf(preview) : null;
+    const named2 = isObject(preview) && Object.hasOwn(preview, "resource") ? [preview.resource] : [];
+    if (!facts || !named2.every(isText)) refuse("invalid_field", { field: "record" });
+    return { what: [request.title, ...named2].join(" "), facts };
+  }
+  function factsOf({ athanor, home, details = {}, labels }) {
+    if (!isObject(details) || !isText(athanor) || !isText(home)) return null;
+    const names = Object.keys(details).sort();
+    const pairs = labels === void 0 ? names.map((name) => [name, name]) : labels;
+    if (!Array.isArray(pairs) || !pairs.every((pair) => Array.isArray(pair) && pair.length === 2 && pair.every(isText))) return null;
+    if (JSON.stringify(pairs.map(([name]) => name).sort()) !== JSON.stringify(names)) return null;
+    const facts = [["In", `\u2068${athanor}\u2069 at ${home}`], ...pairs.map(([name, label]) => [label, details[name]])].map(([label, value]) => [label, [value].flat()]);
+    return facts.every(([, lines]) => lines.every(isText)) ? facts : null;
   }
   function digest(request, signer) {
     if (request.purpose === "registry") return sha256(utf8(jcs({ ...request.registry_request, signer })));
@@ -1525,8 +1553,9 @@
     const { operation, body, registry: registry2 } = request.registry_request;
     return OPERATIONS[operation](body, registry2);
   }
-  function showAsked(doc, id, request, name = null) {
-    $(doc, id).textContent = name ?? describe(request);
+  function showAsked(doc, id, request, change) {
+    $(doc, id).textContent = change ? change.what : describe(request);
+    $(doc, `${id}-facts`).replaceChildren(...(change ? change.facts : []).flatMap((fact) => factRow(doc, fact)));
     $(doc, `${id}-by`).textContent = `Asked by ${cyfrAt(request.audience)}, where your answer goes. Close this page if you did not expect that.`;
   }
   function current(request, now) {
@@ -1573,25 +1602,16 @@
     const { credentialId, pub } = await env2.passkeys.create({ userId: userId(identifier2), name: `@${name}`, challenge: env2.random(32) });
     return `${request.return}#${fragment(newPasskey2(request, identifier2, await keyOf({ pub, credentialId })))}`;
   }
-  function run3(doc, env2) {
+  async function run3(doc, env2) {
     let request;
     try {
       request = readSigned(env2.location.hash.slice(1), env2.now());
+      showAsked(doc, "what", request, await named(request));
     } catch (error) {
       tell(doc, "refused-text", error);
       only(doc, "refused");
       return;
     }
-    showAsked(doc, "what", request);
-    named(request).then(
-      (name) => {
-        if (name) showAsked(doc, "what", request, name);
-      },
-      (error) => {
-        tell(doc, "refused-text", error);
-        only(doc, "refused");
-      }
-    );
     $(doc, "recover-link").setAttribute("href", `recover#request=${env2.location.hash.slice(1)}`);
     $(doc, "offer-start").addEventListener("click", () => only(doc, "offer"));
     $(doc, "offer-back").addEventListener("click", () => only(doc, "ask"));
@@ -2074,9 +2094,13 @@
   async function run5(doc, env2) {
     let place;
     let request = null;
+    let change = null;
     try {
       const params = new URLSearchParams(env2.location.hash.slice(1));
-      if (params.has("request")) request = readSigned(params.get("request"), env2.now());
+      if (params.has("request")) {
+        request = readSigned(params.get("request"), env2.now());
+        change = await named(request);
+      }
       place = await here(env2);
     } catch (error) {
       tell(doc, "refused-text", error);
@@ -2119,7 +2143,7 @@
       const signer = request.registry_request?.identifier;
       if (signer && signer !== recovery2.identifier) refuse("other_code");
       $(doc, "make-name").textContent = await recovery2.name();
-      for (const id of ["make-what", "added-what"]) showAsked(doc, id, request);
+      for (const id of ["make-what", "added-what"]) showAsked(doc, id, request, change);
       only(doc, "make");
     };
     const go = $(doc, "continue");

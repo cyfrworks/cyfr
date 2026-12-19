@@ -40,9 +40,14 @@ const WORDS = {
   rate_limited: "Too many tries. Wait a minute and try again."
 }
 
+// A confirmation whose change cannot be shown whole: no title, or a record
+// that is not the one signed or does not read (sign_in.js).
+const UNSHOWN = "This page cannot show the whole change it is asked to sign, so nothing can be signed here. Ask for the change again at your CYFR."
+
 /** The plain words for what went wrong. */
 export function words(error) {
   if (error instanceof Unreachable) return WORDS.unreachable
+  if (error instanceof Refusal && ["record", "title"].includes(error.detail.field)) return UNSHOWN
   if (error instanceof Refusal) return WORDS[error.reason] ?? "Something went wrong. Try again."
   if (refusedPasskey(error)) return WORDS.cancelled
   if (error?.name === "InvalidStateError") return WORDS.already_held
@@ -139,6 +144,24 @@ export function keyRow(doc, {kid, label, current}, remove) {
   })
   row.append(ask)
   return row
+}
+
+/**
+ * A fact's label and its lines, as `named` reads them: text, never markup,
+ * each line isolated so no character of one reorders another or its label.
+ */
+export function factRow(doc, [label, lines]) {
+  const term = doc.createElement("dt")
+  term.textContent = label
+  const value = doc.createElement("dd")
+  value.append(
+    ...lines.map((line) => {
+      const text = doc.createElement("bdi")
+      text.textContent = line
+      return text
+    })
+  )
+  return [term, value]
 }
 
 /** The recovery code drawn into `slot`, a line break allowed only after each group's hyphen. */

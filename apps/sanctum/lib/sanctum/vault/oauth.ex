@@ -112,9 +112,53 @@ defmodule Sanctum.Vault.OAuth do
   def preset_providers, do: @presets |> Map.keys() |> Enum.sort()
 
   @doc """
+  What a confirmation shows of an account beside where its token may be
+  sent (`Prima.Confirmation.Preview`'s details): its provider and the
+  scopes it is asked for; and, each unless it is what CYFR ships for that
+  provider, the token address, which is sent the refresh token and the
+  sign-in app's secret (`refresh_address`: a preview takes no detail named
+  for a token), the address the person signs in at, now and at every
+  reconnect (`sign_in_address`), and each parameter added to it
+  (`sign_in_extras`), which can ask for what no scope says. The value of a
+  parameter named as a secret is (`Prima.Sanitizer.sensitive_key?/1`) is
+  said to be unshown, never left out.
+  """
+  @spec account_details(String.t(), map(), [String.t()]) ::
+          %{String.t() => String.t() | [String.t()]}
+  def account_details(provider, endpoints, scopes) do
+    shipped =
+      case preset(provider) do
+        %{endpoints: endpoints} -> endpoints
+        nil -> %{}
+      end
+
+    %{"provider" => provider, "scopes" => if(scopes == [], do: "none", else: scopes)}
+    |> put_own("refresh_address", endpoints["token_url"], shipped["token_url"])
+    |> put_own("sign_in_address", endpoints["authorize_url"], shipped["authorize_url"])
+    |> put_own("sign_in_extras", extras(endpoints), extras(shipped))
+  end
+
+  defp put_own(details, _name, same, same), do: details
+  defp put_own(details, _name, [], _shipped), do: details
+  defp put_own(details, name, own, _shipped), do: Map.put(details, name, own)
+
+  defp extras(endpoints) do
+    for {name, value} <- Enum.sort(endpoints["extra_params"] || %{}) do
+      cond do
+        Prima.Sanitizer.sensitive_key?(name) -> "#{name} (its value is not shown)"
+        is_binary(value) -> "#{name} = #{value}"
+        true -> "#{name} = #{Jason.encode!(value)}"
+      end
+    end
+  end
+
+  @doc """
   Hold explicit endpoints to the endpoint rule: an `authorize_url` and a
-  `token_url`, both https, and no `extra_params` naming a parameter this
-  server owns. Answers the endpoints as an entry stores them, its endpoint
+  `token_url`, both https addresses that read and carry no secret, since
+  an entry stores them in clear and a confirmation shows them (no user
+  name or password, and no parameter named as a secret is,
+  `Prima.Sanitizer.sensitive_key?/1`), and no `extra_params` naming a
+  parameter this server owns. Answers the endpoints as an entry stores them, its endpoint
   keys alone (`authorize_url`, `token_url`, `auth_style`, `extra_params`).
   """
   @spec validate_endpoints(term()) ::
@@ -122,12 +166,16 @@ defmodule Sanctum.Vault.OAuth do
           | {:error,
              :endpoints_required
              | :endpoints_must_use_https
+             | {:unread_endpoint | :secret_in_endpoint, String.t()}
              | {:reserved_extra_param, String.t()}}
   def validate_endpoints(%{"authorize_url" => auth, "token_url" => token} = endpoints)
       when is_binary(auth) and is_binary(token) do
     cond do
       not (String.starts_with?(auth, "https://") and String.starts_with?(token, "https://")) ->
         {:error, :endpoints_must_use_https}
+
+      refused = Enum.find_value(~w(authorize_url token_url), &unfit(&1, endpoints[&1])) ->
+        {:error, refused}
 
       reserved = reserved_extra_param(endpoints) ->
         {:error, {:reserved_extra_param, reserved}}
@@ -138,6 +186,26 @@ defmodule Sanctum.Vault.OAuth do
   end
 
   def validate_endpoints(_endpoints), do: {:error, :endpoints_required}
+
+  # Why the address `url` under `key` is not one an entry stores, or nil.
+  defp unfit(key, url) do
+    case URI.new(url) do
+      {:ok, %URI{host: host} = uri} when is_binary(host) and host != "" ->
+        if uri.userinfo || Enum.any?(parameters(uri), &Prima.Sanitizer.sensitive_key?/1),
+          do: {:secret_in_endpoint, key}
+
+      _unread ->
+        {:unread_endpoint, key}
+    end
+  end
+
+  # The names of the parameters an address's query and fragment hold.
+  defp parameters(%URI{query: query, fragment: fragment}) do
+    for part <- [query, fragment],
+        part != nil,
+        parameter <- String.split(part, ["&", ";"], trim: true),
+        do: parameter |> String.split("=") |> hd() |> URI.decode_www_form()
+  end
 
   defp reserved_extra_param(endpoints) do
     case endpoints["extra_params"] do

@@ -439,11 +439,12 @@ defmodule Sanctum.SignIn do
 
   defp held(_instance, :confirm, opts) do
     with {:ok, ctx} <- person(opts[:ctx]),
-         {:ok, row} <- pending(ctx, opts[:ref]) do
+         {:ok, row} <- pending(ctx, opts[:ref]),
+         {:ok, record} <- record_of(row) do
       {:ok,
        %{
          subject: row.digest,
-         record: record_of(row),
+         record: record,
          title: opts[:title],
          ref: row.ref,
          athanor_id: ctx.athanor_id,
@@ -471,9 +472,9 @@ defmodule Sanctum.SignIn do
   defp held(_instance, _purpose, _opts),
     do: {:error, {:invalid_argument, "A request is for sign_in, confirm or registry"}}
 
-  # The stored record of a confirmation, as `Prima.Confirmation` writes it,
-  # when it reads back to the digest the record holds; nil otherwise, and
-  # the request carries none.
+  # The stored record of a confirmation, as `Prima.Confirmation` writes it.
+  # One that does not read back to the digest it holds is asked of nobody:
+  # no surface could show what would be signed.
   defp record_of(row) do
     map = %{
       "protocol" => Prima.Confirmation.protocol(),
@@ -492,29 +493,20 @@ defmodule Sanctum.SignIn do
 
     with {:ok, record} <- Prima.Confirmation.decode(map),
          true <- Prima.Confirmation.digest(record) == row.digest do
-      map
+      {:ok, map}
     else
-      _unread -> nil
+      _unread ->
+        Logger.error("[Sanctum.SignIn] a stored confirmation does not read; it is not asked")
+        {:error, :unavailable}
     end
   end
 
   # A confirmation's record and its title go to the account pages with a
-  # browser's request, within the longest fragment they read
-  # (`tests/fixtures/confirm_words.json`); a device's channel reads the
-  # record itself.
-  defp shown(%{record: record, title: title} = held, {kind, _token})
-       when kind in [:browser, :session] and is_map(record) and is_binary(title) do
-    if fits?(held), do: held, else: Map.drop(held, [:record, :title])
-  end
-
+  # browser's request (`tests/fixtures/confirm_words.json`), whose fragment
+  # holds any record there is (`Prima.Confirmation.Preview.max_bytes/0`); a
+  # device's channel reads the record itself.
+  defp shown(held, {kind, _token}) when kind in [:browser, :session], do: held
   defp shown(held, _binding), do: Map.drop(held, [:record, :title])
-
-  # Whether the request's fragment stays within what the pages read, with
-  # room for the rest of the request.
-  defp fits?(held) do
-    bytes = byte_size(Jason.encode!(%{"record" => held.record, "title" => held[:title]}))
-    div(bytes * 4, 3) + 1_024 <= Prima.SignIn.max_fragment_bytes()
-  end
 
   # The name the new page was offered, which the answer may record.
   defp offered({:new, name}) when is_binary(name) and name != "", do: name

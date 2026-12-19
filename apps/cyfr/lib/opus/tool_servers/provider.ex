@@ -111,7 +111,7 @@ defmodule Opus.ToolServers.Provider do
         {:record,
          [
            Arg.new("url", :string, description: "The MCP server's endpoint URL"),
-           Arg.new("headers", {:map, Arg.new(nil, :string)},
+           Arg.new("headers", {:map, Arg.new(nil, :string, bulk: :literal)},
              description:
                "HTTP headers. Use 'vault:ENTRY' or 'Bearer vault:ENTRY' to reference a single-field vault entry whose destination covers this connection's URL."
            ),
@@ -191,7 +191,7 @@ defmodule Opus.ToolServers.Provider do
             sentence:
               "It is removed with its address and headers, and its tools stop being offered. " <>
                 "Those switched on in Aqua stay listed there as no longer here until you switch them off.",
-            labels: %{"deleted" => "Removed"}
+            labels: [{"deleted", "Removed"}]
           }
         ),
         Operation.new("connections", "list", "List connections", [],

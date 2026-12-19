@@ -1405,20 +1405,24 @@ defmodule Sanctum.Consent.AuthzTest do
 
     test "refuses a secret, a value too long to show, a name it cannot hold and too many arguments",
          %{session_ctx: ctx} do
-      too_many = Map.new(1..33, &{"a#{&1}", "x"})
-
-      for args <- [
-            %{"api_key" => "sk-1"},
-            %{"password" => "hunter2"},
-            %{"name" => String.duplicate("a", 1_025)},
-            %{"Name" => "x"},
-            too_many
-          ] do
+      for args <- [%{"api_key" => "sk-1"}, %{"password" => "hunter2"}, %{"Name" => "x"}] do
         assert {:error, {:invalid_argument, sentence}} =
                  Authz.request_preview(ctx, "feed.bind", args, nil),
                inspect(Map.keys(args))
 
         assert is_binary(sentence)
+      end
+
+      # Too long to show whole, as a change is refused.
+      for {args, longest} <- [
+            {%{"name" => String.duplicate("a", 22_000)}, "name"},
+            {Map.new(1..33, &{"a#{&1}", "x"}), nil}
+          ] do
+        assert {:error, %Prima.Refusal{class: :invalid_argument} = refused} =
+                 Authz.request_preview(ctx, "feed.bind", args, nil)
+
+        assert refused.reason == {:too_long, longest}
+        assert refused.message =~ "too long to show in full"
       end
     end
   end

@@ -590,13 +590,12 @@ defmodule Sanctum.TestContext do
   # The action each credential site this suite confirms decides under
   # (`Sanctum.Pairing`'s table of actions).
   @confirmed_actions %{
+    "webhook.create" => :credential_issuance,
     "key.create" => :credential_issuance,
     "key.rotate" => :credential_issuance,
-    "webhook.create" => :credential_issuance,
     "webhook.rotate" => :credential_issuance,
     "vault.create" => :credential_entry,
-    "vault.rotate" => :credential_entry,
-    "vault.authorize" => :credential_entry
+    "vault.rotate" => :credential_entry
   }
 
   @doc """
@@ -633,6 +632,25 @@ defmodule Sanctum.TestContext do
           arguments: arguments,
           resource: resource
         })
+    end
+  end
+
+  def confirmed_change(
+        %Context{} = ctx,
+        "webhook.create",
+        %{name: _, target_ref: _, function: _} = arguments,
+        _resource
+      ),
+      do: confirmed(ctx, :credential_issuance, Sanctum.Webhook.creation(arguments))
+
+  def confirmed_change(%Context{} = ctx, "vault.authorize", arguments, resource) do
+    case Sanctum.Vault.OAuthGrant.authorize_change(ctx, arguments) do
+      {:ok, change} ->
+        confirmed(ctx, :credential_entry, change)
+
+      {:error, _refused_before_asking} ->
+        change = %{operation: "vault.authorize", arguments: arguments, resource: resource}
+        confirmed(ctx, :credential_entry, change)
     end
   end
 

@@ -197,9 +197,11 @@ defmodule PrismWeb.ApiKeysLive do
   end
 
   # The field of the form a refusal of `key.create` is about, by the
-  # reason `Sanctum.Providers.Key` gives it.
-  defp field_of(%Prima.Refusal{reason: reason}) when reason in [:invalid_tool, :unshowable_tools],
-    do: "tools"
+  # reason `Sanctum.Providers.Key` gives it; a key too long to show whole
+  # where it is confirmed names the detail that makes it so.
+  defp field_of(%Prima.Refusal{reason: reason})
+       when reason in [:invalid_tool, {:too_long, "tools"}],
+       do: "tools"
 
   defp field_of(%Prima.Refusal{reason: :invalid_name}), do: "name"
   defp field_of(_reason), do: nil

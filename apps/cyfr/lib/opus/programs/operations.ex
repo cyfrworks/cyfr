@@ -80,7 +80,8 @@ defmodule Opus.Programs.Operations do
   in `Sanctum.Pairing`'s table), confirmed by the person whatever surface
   asks (`Sanctum.Consent.confirm_program_definition/2`): its add, a change
   that moves its definition (`Sanctum.ToolServerDigest.definition/1`) and
-  its delete. The confirmation shows and binds the whole definition and the
+  its delete, which shows what goes (`removal_change/2`). An add's or a
+  change's confirmation shows and binds the whole definition and the
   row it changes, its id and epoch (`definition_change/3`), so one given
   for `TOKEN=vault:personal` does not admit `TOKEN=vault:work`, and the
   write carries that id and epoch into the storage transaction, which
@@ -162,16 +163,20 @@ defmodule Opus.Programs.Operations do
                    "until you switch them off"
 
   # The names a person reads for the details a program definition's
-  # confirmation carries (`definition_change/3`).
-  @program_labels %{
-    "command" => "Command",
-    "consequences" => "What goes",
-    "environment" => "Settings it is given",
-    "folder" => "Keeps its files in",
-    "home_max_bytes" => "Folder size limit",
-    "hosts" => "Hosts it may reach",
-    "tool_patterns" => "Tools it may offer"
-  }
+  # confirmation carries (`definition_change/3`), what a removal takes
+  # first.
+  @program_labels [
+    {"consequences", "What goes"},
+    {"changes", "What changes"},
+    {"command", "Command"},
+    {"environment", "Settings it is given"},
+    {"hosts", "Hosts it may reach"},
+    {"tool_patterns", "Tools it may offer"},
+    {"folder", "Keeps its files in"},
+    {"home_max_bytes", "Folder size limit"},
+    {"timeout", "Timeout"},
+    {"console", "Its tools may be called from the command line"}
+  ]
 
   @name_description "The program's name (required for every action but list; refresh takes it or all)"
 
@@ -371,7 +376,7 @@ defmodule Opus.Programs.Operations do
             title: "Empty the folder of",
             sentence:
               "Its sessions end, and its sign-in and everything it kept in its folder are removed for good.",
-            labels: %{"consequences" => "What goes", "emptied" => "Emptied"}
+            labels: [{"consequences", "What goes"}, {"emptied", "Emptied"}]
           }
         ),
         Operation.new(
@@ -394,10 +399,10 @@ defmodule Opus.Programs.Operations do
             title: "Remove the disk of",
             sentence:
               "Their files, their programs' folders and those programs' sign-ins go, and this cannot be undone.",
-            labels: %{
-              "consequences" => "What goes",
-              "name" => "Person"
-            }
+            labels: [
+              {"name", "Person"},
+              {"consequences", "What goes"}
+            ]
           }
         )
       ],
@@ -424,7 +429,7 @@ defmodule Opus.Programs.Operations do
         description:
           "The program's command, run by a shell on the backends service. It never names a vault entry."
       ),
-      Arg.new("env", {:map, Arg.new(nil, :string)},
+      Arg.new("env", {:map, Arg.new(nil, :string, bulk: :literal)},
         description:
           "The program's environment. Every value is 'vault:ENTRY' naming a disclosed entry except NODE_ENV, LOG_LEVEL, TZ, LANG, LC_ALL, NO_COLOR and DEBUG, which may be literals."
       ),
@@ -1402,14 +1407,14 @@ defmodule Opus.Programs.Operations do
   defp shipped?(_ctx, _args), do: false
 
   defp confirm_change(ctx, name, stored, nil),
-    do: confirmed(ctx, definition_change("programs.delete", name, stored))
+    do: confirmed(ctx, {:ok, removal_change(name, stored)})
 
   defp confirm_change(ctx, name, stored, attrs) do
     row = Map.merge(stored, attrs)
 
     if same_definition?(stored, row),
       do: :ok,
-      else: confirmed(ctx, definition_change("programs.update", name, row))
+      else: confirmed(ctx, definition_change("programs.update", name, row, stored))
   end
 
   defp same_definition?(stored, row) do
@@ -1419,25 +1424,20 @@ defmodule Opus.Programs.Operations do
     end
   end
 
-  defp confirmed(ctx, {:ok, change}) do
-    case Sanctum.Consent.confirm_program_definition(ctx, change) do
-      {:error, :invalid_request} -> {:error, unshowable()}
-      decided -> decided
-    end
-  end
+  defp confirmed(ctx, {:ok, change}),
+    do: Sanctum.Consent.confirm_program_definition(ctx, change)
 
   defp confirmed(_ctx, {:error, _unrecorded}), do: {:error, unshowable()}
 
   defp unshowable,
     do:
       {:invalid_argument,
-       "This program cannot be shown in full in its confirmation, so it is not asked: " <>
-         "its command at most #{Prima.Confirmation.Preview.max_text()} bytes and at most " <>
-         "64 environment variables."}
+       "This program cannot be shown in full in its confirmation, so it is not asked: its " <>
+         "stored settings do not read."}
 
   @doc """
-  The `program_definition` change `operation` (`programs.create`,
-  `update` or `delete`) makes to the program row `row` named `name`, as
+  The `program_definition` change `operation` (`programs.create` or
+  `update`) makes to the program row `row` named `name`, as
   `Sanctum.Consent.confirm_program_definition/2` takes it: what the
   confirmation shows and what it binds, from one definition.
 
@@ -1457,9 +1457,16 @@ defmodule Opus.Programs.Operations do
   row's id and epoch, so an approval given for one row admits no other
   row made under its name. `{:error, _}` for a row whose record does not
   read.
+
+  An update is given the row as it is `stored` too, and shows which parts
+  it moves (`changes`), each by the name a person reads it by: the timeout
+  and whether the command line may call its tools, which no record holds,
+  are shown when they move, and a literal that moves is named with the
+  settings, its value never shown.
   """
-  @spec definition_change(String.t(), String.t(), map()) :: {:ok, map()} | {:error, term()}
-  def definition_change(operation, name, row) do
+  @spec definition_change(String.t(), String.t(), map(), map() | nil) ::
+          {:ok, map()} | {:error, term()}
+  def definition_change(operation, name, row, stored \\ nil) do
     with {:ok, record} <- Sanctum.ToolServerDigest.recorded(row) do
       kept? = record["folder"] == "kept"
 
@@ -1476,9 +1483,7 @@ defmodule Opus.Programs.Operations do
         }
         |> put_present("environment", environment(record["env"]))
 
-      shown = with_tools(shown, row)
-
-      shown = with_consequences(shown, operation, kept?, row.talk)
+      shown = shown |> with_tools(row) |> with_changes(row, stored)
 
       # The arguments bind the exact limit; the card reads it as a size,
       # with the exact figure beside it, so two limits never read alike.
@@ -1511,26 +1516,68 @@ defmodule Opus.Programs.Operations do
   defp tools_shown([_ | _] = patterns), do: patterns
   defp tools_shown(_none), do: "every tool"
 
-  # What a removal takes beyond its row, said by the row it removes: its
-  # sessions, and a kept program's folder with everything kept there.
-  defp with_consequences(shown, "programs.delete", kept?, talk),
-    do:
-      Map.put(
-        shown,
-        "consequences",
-        Enum.join(
-          [
-            if(kept?,
-              do: "its sessions, and its folder with everything kept there",
-              else: "its sessions"
-            )
-          ] ++
-            if(talk == "mcp", do: [@tools_left_on], else: []),
-          "; "
-        )
-      )
+  # What an update moves, beside the definition as it will be.
+  defp with_changes(shown, _row, nil), do: shown
 
-  defp with_consequences(shown, _operation, _kept?, _talk), do: shown
+  defp with_changes(shown, row, stored) do
+    {was, now} = {parts(stored), parts(row)}
+    changed = for {part, _label} = named <- @program_labels, was[part] != now[part], do: named
+    moved = Enum.map(changed, &elem(&1, 0))
+
+    shown
+    |> Map.put("changes", Enum.map(changed, &elem(&1, 1)))
+    |> put_present("timeout", if("timeout" in moved, do: "#{now["timeout"]} ms"))
+    |> put_present("console", if("console" in moved, do: yes_no(row.console == true)))
+    |> then(&if "environment" in moved, do: Map.put_new(&1, "environment", "none"), else: &1)
+  end
+
+  defp parts(row) do
+    Map.merge(
+      %{
+        "command" => row.command,
+        "environment" => row.env || %{},
+        "hosts" => row.hosts,
+        "folder" => row.home,
+        "home_max_bytes" => row.home_max_bytes
+      },
+      if(row.talk == "mcp",
+        do: %{
+          "tool_patterns" => tools_shown(row.tool_patterns),
+          "timeout" => row.timeout_ms || Mcp.default_timeout_ms(),
+          "console" => row.console == true
+        },
+        else: %{}
+      )
+    )
+  end
+
+  defp yes_no(true), do: "yes"
+  defp yes_no(false), do: "no"
+
+  @doc """
+  The `program_definition` change a removal of the program row `row` named
+  `name` makes, as `definition_change/3` gives an add's: it shows what
+  goes, never the definition over again, so a program of any size can be
+  removed, and one whose stored settings do not read too. It binds the
+  very row, its id and epoch, which every write of the row raises.
+  """
+  @spec removal_change(String.t(), map()) :: map()
+  def removal_change(name, row) do
+    %{
+      operation: "programs.delete",
+      arguments: %{"name" => name, "row" => row.id, "epoch" => row.epoch},
+      resource: name,
+      details: %{"consequences" => goes(row)}
+    }
+  end
+
+  # Its sessions, a kept program's folder with everything kept there, and
+  # the tools of one CYFR speaks MCP to.
+  defp goes(row) do
+    folder = if row.home == "kept", do: ["its folder with everything kept there"], else: []
+    tools = if row.talk == "mcp", do: [@tools_left_on], else: []
+    Enum.join([Enum.join(["its sessions" | folder], ", and ") | tools], "; ")
+  end
 
   # The definition as the row stores it, every value with it, a literal's
   # included: what the confirmation binds and does not show.

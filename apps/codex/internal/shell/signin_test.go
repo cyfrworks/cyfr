@@ -863,7 +863,7 @@ func TestHeld_AChangeCYFRShipsIsConfirmedByTheSystemsPromptAlone(t *testing.T) {
 	if _, err := app.shell.Open(t.Context()); err != nil {
 		t.Fatal(err)
 	}
-	words := map[string]any{"title": "Add the program", "sentence": "It runs on this CYFR as listed.", "labels": map[string]any{}}
+	words := map[string]any{"title": "Add the program", "sentence": "It runs on this CYFR as listed."}
 	home.mu.Lock()
 	home.pending["cnr_1"] = map[string]any{"operation": "programs.create", "one_step": true, "words": words,
 		"preview": map[string]any{"resource": "antigravity", "athanor": "Household", "known": true}}

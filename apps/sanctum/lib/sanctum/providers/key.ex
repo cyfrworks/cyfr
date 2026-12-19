@@ -63,10 +63,11 @@ defmodule Sanctum.Providers.Key do
           words: %{
             title: "Make the API key",
             sentence: "Whoever holds it acts as you, within its scope, until you revoke it.",
-            labels: %{
-              "scope" => "What it may do",
-              "tools" => "Reagents it may run"
-            }
+            labels: [
+              {"scope", "What it may do"},
+              {"tools", "Reagents it may run"},
+              {"used_from", "Addresses it may be used from"}
+            ]
           }
         ),
         Operation.new(
@@ -200,9 +201,9 @@ defmodule Sanctum.Providers.Key do
             title: "Re-enable the API key",
             sentence:
               "It was suspended when this CYFR was restored from a backup, and its secret works again.",
-            labels: %{
-              "effect" => "What it does"
-            }
+            labels: [
+              {"effect", "What it does"}
+            ]
           }
         )
       ],
@@ -339,16 +340,8 @@ defmodule Sanctum.Providers.Key do
                "with no line break, tab or other control character, so its confirmation shows it"
          }}
 
-      {:error, :unshowable_tools} ->
-        {:error,
-         %Prima.Refusal{
-           class: :invalid_argument,
-           reason: :unshowable_tools,
-           message:
-             "A key names at most #{Prima.Confirmation.Preview.max_list()} tools, each name at most " <>
-               "#{Prima.Confirmation.Preview.max_text()} bytes, so its confirmation shows them " <>
-               "all: name fewer tools on this key"
-         }}
+      {:error, %Prima.Refusal{}} = refused ->
+        refused
 
       {:error, reason} when Sanctum.Issuance.standing_refusal?(reason) ->
         {:error, Sanctum.Issuance.standing_refusal(reason)}
