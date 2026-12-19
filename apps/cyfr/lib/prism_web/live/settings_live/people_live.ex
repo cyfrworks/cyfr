@@ -965,7 +965,7 @@ defmodule PrismWeb.SettingsLive.PeopleLive do
         aria-describedby={@id <> "-refusal"}
         autocomplete="off"
         spellcheck="false"
-        class="min-w-0 flex-1 border-0 bg-transparent py-2 text-read text-text-primary placeholder:text-text-muted focus-visible:outline-none"
+        class="min-w-0 flex-1 border-0 bg-transparent py-2.5 text-read text-text-primary placeholder:text-text-muted focus-visible:outline-none"
       />
     </div>
     """
@@ -1101,12 +1101,10 @@ defmodule PrismWeb.SettingsLive.PeopleLive do
           type="button"
           id="administers-close"
           phx-click="administers_close"
-          class="shrink-0 rounded px-2 py-1 text-text-secondary hover:bg-surface-overlay hover:text-text-primary"
+          class="icon-button"
           aria-label="Do not show this again"
           title="Do not show this again"
-        >
-          ×
-        </button>
+        ><.icon name="close" /></button>
       </p>
       <.row_answer :if={at_head(@answer, :administers, assigns)} answer={@answer} />
 

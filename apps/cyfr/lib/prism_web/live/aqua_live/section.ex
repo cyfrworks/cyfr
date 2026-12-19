@@ -19,6 +19,8 @@ defmodule PrismWeb.AquaLive.Section do
 
   use Phoenix.Component
 
+  import PrismWeb.Drawings, only: [icon: 1]
+
   attr :flash, :map, required: true
   attr :target, :any, required: true
 
@@ -29,10 +31,10 @@ defmodule PrismWeb.AquaLive.Section do
       :if={Phoenix.Flash.get(@flash, kind)}
       role="alert"
       class={[
-        "flex items-start gap-3 rounded border px-3 py-2 text-xs",
+        "flex items-start gap-3 rounded-lg px-4 py-3 text-note",
         if(kind == :error,
-          do: "border-red-900/60 bg-red-950/40 text-red-200",
-          else: "border-emerald-900/60 bg-emerald-950/30 text-emerald-200"
+          do: "bg-error-surface text-status-error",
+          else: "bg-work-surface text-status-success"
         )
       ]}
     >
@@ -41,11 +43,9 @@ defmodule PrismWeb.AquaLive.Section do
         type="button"
         phx-click="dismiss_flash"
         phx-target={@target}
-        class="shrink-0 opacity-70 hover:opacity-100"
+        class="icon-button"
         aria-label="Dismiss"
-      >
-        ×
-      </button>
+      ><.icon name="close" /></button>
     </div>
     """
   end
@@ -59,7 +59,7 @@ defmodule PrismWeb.AquaLive.Section do
     <span
       :if={@chip}
       class={[
-        "inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-medium",
+        "inline-flex items-center px-1.5 py-0.5 rounded-md text-label font-medium",
         elem(@chip, 1)
       ]}
     >
@@ -78,7 +78,7 @@ defmodule PrismWeb.AquaLive.Section do
     assigns = assign(assigns, :receipt, receipt)
 
     ~H"""
-    <PrismWeb.PullReceipt.receipt receipt={@receipt} class="text-[11px] text-gray-300" />
+    <PrismWeb.PullReceipt.receipt receipt={@receipt} class="text-label text-text-secondary" />
     """
   end
 
@@ -89,7 +89,7 @@ defmodule PrismWeb.AquaLive.Section do
     <p
       role={if @kind == :error, do: "alert", else: "status"}
       data-test="notice"
-      class={["text-[11px]", if(@kind == :error, do: "text-red-400", else: "text-emerald-400")]}
+      class={["text-label", if(@kind == :error, do: "text-status-error", else: "text-status-success")]}
     >
       {elem(@said, 1)}
     </p>
@@ -100,9 +100,12 @@ defmodule PrismWeb.AquaLive.Section do
 
   @doc "What a provenance state reads as on a card: `{label, classes}`, or nil."
   @spec provenance_label(term()) :: {String.t(), String.t()} | nil
-  def provenance_label("bundled"), do: {"shipped", "bg-gray-800 text-gray-400"}
-  def provenance_label("bundled_modified"), do: {"edited", "bg-amber-900/40 text-amber-300"}
-  def provenance_label("user"), do: {"yours", "bg-emerald-900/40 text-emerald-300"}
+  def provenance_label("bundled"), do: {"shipped", "bg-surface-overlay text-text-secondary"}
+
+  def provenance_label("bundled_modified"),
+    do: {"edited", "bg-warning-surface text-status-warning"}
+
+  def provenance_label("user"), do: {"yours", "bg-work-surface text-status-success"}
   def provenance_label(_unknown), do: nil
 
   @doc """

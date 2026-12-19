@@ -65,7 +65,7 @@
 @media (width >= 1024px) { .aqua-strip { z-index: 71; } }
 
 .aqua-strip-brand { display: flex; flex: none; align-items: center; gap: 8px; height: 48px; padding: 0 20px; }
-.aqua-strip-brand-name { font-size: var(--text-heading); font-weight: 900; letter-spacing: -0.03em; }
+.aqua-strip-brand-name { white-space: nowrap; font-size: var(--text-heading); font-weight: 900; letter-spacing: -0.03em; }
 .aqua-strip-person { min-width: 0; margin-left: auto; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-size: var(--text-label); font-weight: var(--font-weight-medium); opacity: 0.8; }
 
 /* As tall as its rows, and no taller than the strip leaves it: the hook

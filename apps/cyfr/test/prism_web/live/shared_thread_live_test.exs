@@ -115,13 +115,21 @@ defmodule PrismWeb.SharedThreadLiveTest do
     alice_pane = open!(conn, alice, thread.id)
 
     writer = fn pane, msg ->
-      pane |> element("#shared-m-#{msg.id} span.font-medium") |> render()
+      pane |> element(~s(#shared-m-#{msg.id} [data-test="line-author"])) |> render()
     end
 
     assert writer.(bob_pane, copy) =~ "shared from Aqua by #{alice_name}"
     assert writer.(alice_pane, copy) =~ "shared from Aqua by You"
     refute writer.(bob_pane, own) =~ "shared from Aqua"
     assert writer.(bob_pane, own) =~ alice_name
+
+    # The reader's own words stand in the bubble a thread gives them; another
+    # person's, and their own assistant's, are the page's text.
+    bubble = &"#shared-m-#{&1.id} .items-end > p.rounded-2xl.bg-surface-overlay"
+    assert has_element?(alice_pane, bubble.(own), "And bring the deck.")
+
+    for {pane, msg} <- [{alice_pane, copy}, {bob_pane, own}, {bob_pane, copy}],
+        do: refute(has_element?(pane, bubble.(msg)))
 
     Cyfr.Test.Sandbox.end_views()
   end
@@ -166,6 +174,9 @@ defmodule PrismWeb.SharedThreadLiveTest do
              alice_pane,
              ~s(#shared-m-#{said.id} time[data-local][datetime="#{DateTime.to_iso8601(at)}"])
            )
+
+    # While a post is on its way, Send turns its spinner.
+    assert has_element?(alice_pane, ~s(#shared-composer .btn[type="submit"] > .btn-spinner))
 
     listen!(bob)
     bob_id = bob.user_id

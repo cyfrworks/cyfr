@@ -173,14 +173,13 @@ if [ "${1:-}" = --session ]; then
     [ "$(cat "$OUT/took")" -lt "$HIDE_MS" ] && within 30 newer "$was" && within 30 painted "$page"
   }
   # The output's picture: the rail's background at the top left corner and
-  # the page's at the top right, the shell's page or the chooser (with
-  # chooser), each in the colour its own style gives it (colours, written
-  # below from those styles), so the window covers
+  # the page's at the top right, in the colour their styles give them
+  # (colours, written below from those styles), so the window covers
   # the output's whole width with the rail beside the page, and more than
-  # one colour above the keyboard, so the page is painted. The chooser's
-  # ground is the window's and the rail's too, so it is told apart by what
-  # it draws there: its title, its field and its button, four colours or
-  # more right of the rail above the keyboard. Down the rail's left, one
+  # one colour above the keyboard, so the page is painted: four colours or
+  # more right of the rail. The shell's page and the chooser stand on one
+  # ground, so each is told by what it offers: the chooser its solid button,
+  # Connect; the shell's page none, its CYFR not running. Down the rail's left, one
   # tile of its ways' colour, This box: + under it draws its edge
   # alone, and there is no Set up, which a box does not offer. Whether the
   # window has a frame the screen's labwc does not show (no decorations),
@@ -198,7 +197,8 @@ if (w, h) != (1600, 900):
     sys.exit(1)
 px = lambda x, y: tuple(rest[(y * w + x) * 3:(y * w + x) * 3 + 3])
 colour = {name: tuple(rgb) for name, rgb in json.load(open("/fixture/colours.json")).items()}
-rail, way, page = colour["rail"], colour["way"], colour[sys.argv[2]]
+rail, way, button = colour["rail"], colour["way"], colour["button"]
+page = rail
 corners = px(4, 4) == rail and px(w - 5, 4) == page
 runs, run = 0, 0
 for y in range(h):
@@ -215,10 +215,18 @@ for y in range(1, h + 1):
 colours = {px(x, y) for y in range(0, h // 2, 7) for x in range(0, w, 7)}
 # The colours of the page right of the rail (72 px), above the keyboard.
 drawn = len({px(x, y) for y in range(0, h // 2, 3) for x in range(80, w, 3)})
-mark = page != rail or drawn >= 4
+# The tallest solid run of the button's colour there: its padding, where no
+# letter breaks it.
+tall = 0
+for x in range(80, w, 4):
+    run = 0
+    for y in range(h // 2 + 150):
+        run = run + 1 if px(x, y) == button else 0
+        tall = max(tall, run)
+mark = drawn >= 4 and (tall >= 20) == (sys.argv[2] == "chooser")
 print(f"the corners {'right' if corners else 'wrong'}: the rail's {px(4, 4)} for {rail}, the top right {px(w - 5, 4)} for {sys.argv[2]}'s {page}, "
-      f"{runs} tiles of the ways' colour, {len(colours)} colours, down the rail {', '.join(tiles) or 'no tile'}" +
-      (f", {drawn} colours on the chooser's page" if page == rail else ""))
+      f"{runs} tiles of the ways' colour, {len(colours)} colours, down the rail {', '.join(tiles) or 'no tile'}, "
+      f"{drawn} colours on the page, its solid button {tall} pixels high")
 sys.exit(0 if corners and mark and runs == 1 and len(colours) > 2 else 1)
 PY
   }
@@ -233,7 +241,7 @@ head, rest = data.split(b"\n", 3)[:3], data.split(b"\n", 3)[3]
 w, h = map(int, head[1].split())
 px = lambda x, y: tuple(rest[(y * w + x) * 3:(y * w + x) * 3 + 3])
 band = [px(x, y) for y in range(h - 60, h - 2, 3) for x in range(0, w, 5)]
-page = tuple(json.load(open("/fixture/colours.json"))["device"])
+page = tuple(json.load(open("/fixture/colours.json"))["rail"])
 sys.exit(0 if sum(p != page for p in band) > 0.9 * len(band) and len(set(band)) > 2 else 1)
 PY
   }
@@ -436,17 +444,17 @@ mkdir "$WORK/fixture" || exit 1
 cp "$DEB" "$WORK/fixture/app.deb" &&
   cp "$HERE/app.sh" "$HERE/toplevels.py" "$HERE/tap.py" "$HERE/login1.py" "$HERE/login1.conf" "$ROOT/apps/codex/cmd/screen/rc.xml" "$ROOT/apps/codex/cmd/screen/menu.xml" "$WORK/fixture/" || exit 1
 # The colours the paint check looks for, read where the pages take them: the
-# dark half of the app's tokens, the rail's tile and the chooser's ground as
-# the headless output shows them, and the ground of the shell's own pages.
-python3 -I - "$ROOT" >"$WORK/fixture/colours.json" <<'PY' || { echo "screen app: the pages' colours could not be read from their styles" >&2; exit 1; }
+# dark half of the app's tokens, for the ground every page stands on, the
+# rail's tile and the solid button. None of the pages' own styles sets its
+# own ground (tokens.test.mjs).
+python3 -I - "$ROOT/apps/codex/internal/desktop/assets" >"$WORK/fixture/colours.json" <<'PY' || { echo "screen app: the pages' colours could not be read from their styles" >&2; exit 1; }
 import json, pathlib, re, sys
-root = pathlib.Path(sys.argv[1]) / "apps/codex/internal"
-one = lambda file, pattern: re.search(pattern, (root / file).read_text()).group(1)
-rgb = lambda value: [int(value[i:i + 2], 16) for i in (0, 2, 4)]
-dark = lambda role: rgb(one("desktop/assets/tokens.css", rf"--color-{role}: light-dark\(#[0-9a-f]{{6}}, #([0-9a-f]{{6}})\);"))
-ground = dark(one("desktop/assets/tokens.css", r"body\{[^}]*background:var\(--color-([a-z-]+)\)"))
-way = dark(one("desktop/assets/rail.css", r"(?m)^\.tile\{[^}]*background:var\(--color-([a-z-]+)\)"))
-print(json.dumps({"rail": ground, "chooser": ground, "way": way, "device": rgb(one("shell/pages.go", r"style = `body\{background:#([0-9a-f]{6});"))}))
+assets = pathlib.Path(sys.argv[1])
+def drawn(file, selector):
+    role = re.search(rf"(?m)^{selector}\{{[^}}]*background:var\(--color-([a-z-]+)\)", (assets / file).read_text()).group(1)
+    dark = re.search(rf"--color-{role}: light-dark\(#[0-9a-f]{{6}}, #([0-9a-f]{{6}})\);", (assets / "tokens.css").read_text()).group(1)
+    return [int(dark[i:i + 2], 16) for i in (0, 2, 4)]
+print(json.dumps({"rail": drawn("tokens.css", "body"), "way": drawn("rail.css", r"\.tile"), "button": drawn("tokens.css", r"button,\.button")}))
 PY
 chmod 755 "$WORK" "$WORK/fixture"
 chmod 644 "$WORK"/fixture/*

@@ -40,8 +40,8 @@ function fakeDocument(calls) {
   return doc
 }
 
-// A control of the prompt: its attributes and its inline style as the
-// hold writes them.
+// A control of the prompt: its attributes as the hold writes them, and no
+// `style`, which it never does.
 function control(doc, name, attrs = {}) {
   const attributes = new Map()
   const element = {
@@ -50,7 +50,6 @@ function control(doc, name, attrs = {}) {
     disabled: false,
     type: "button",
     attributes,
-    style: {opacity: "", removeProperty: (property) => (element.style[property] = "")},
     setAttribute: (attr, value) => attributes.set(attr, String(value)),
     removeAttribute: (attr) => attributes.delete(attr),
     getAttribute: (attr) => (attributes.has(attr) ? attributes.get(attr) : null),
@@ -540,9 +539,9 @@ describe("a prompt's buttons hold as it is drawn", () => {
   }
 
   const buttons = () => controls.filter((c) => c.type === "button")
-  const held = () => buttons().map((c) => [c.name, c.getAttribute("aria-disabled"), c.style.opacity])
-  const asHeld = () => buttons().map((c) => [c.name, "true", "0.5"])
-  const asFree = () => buttons().map((c) => [c.name, null, ""])
+  const held = () => buttons().map((c) => [c.name, c.getAttribute("aria-disabled")])
+  const asHeld = () => buttons().map((c) => [c.name, "true"])
+  const asFree = () => buttons().map((c) => [c.name, null])
 
   // A press of `type` on the prompt, landing on `on` (a control, or the
   // prompt's text when null), as the dialog hears it first.
@@ -631,10 +630,7 @@ describe("a prompt's buttons hold as it is drawn", () => {
 
   test("a patch that drops the marks while the prompt holds is marked again, and one after the hold is not", async () => {
     await drawn()
-    for (const button of buttons()) {
-      button.removeAttribute("aria-disabled")
-      button.style.opacity = ""
-    }
+    for (const button of buttons()) button.removeAttribute("aria-disabled")
     hook.updated()
     assert.deepEqual(held(), asHeld())
 

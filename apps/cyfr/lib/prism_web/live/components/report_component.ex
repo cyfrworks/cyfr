@@ -202,18 +202,18 @@ defmodule PrismWeb.ReportComponent do
       >
         <div :if={@open} class="space-y-4">
           <div>
-            <h3 class="text-base font-semibold text-text-primary">
+            <h3 class="text-read font-semibold text-text-primary">
               {if elem(@target, 0) == :namespace,
                 do: "Report this namespace",
                 else: "Report this entry"}
             </h3>
-            <p class="text-sm text-gray-400 mt-1">
-              <span class="font-mono text-gray-300">{elem(@target, 1)}</span>
+            <p class="text-note text-text-secondary mt-1">
+              <span class="font-mono text-text-secondary">{elem(@target, 1)}</span>
             </p>
-            <p class="text-xs text-gray-500 mt-2">
+            <p class="text-label text-text-muted mt-2">
               Your report goes to the registry's moderators. Track status under <a
                 href={PrismWeb.Focus.path(@athanor_route, "/reports")}
-                class="underline hover:text-gray-400"
+                class="underline hover:text-text-secondary"
               >My Reports</a>.
             </p>
           </div>
@@ -226,11 +226,11 @@ defmodule PrismWeb.ReportComponent do
             class="space-y-3"
           >
             <div>
-              <label class="text-xs text-gray-500 uppercase">Category</label>
+              <label class="text-label text-text-muted">Category</label>
               <select
                 name="category"
                 required
-                class="w-full mt-1 rounded-lg bg-gray-800 border border-gray-700 px-3 py-2 text-sm text-text-primary focus:border-red-600 focus:ring-1 focus:ring-red-600"
+                class={["w-full mt-1", field_class()]}
               >
                 <option value="">Select…</option>
                 <option
@@ -244,30 +244,30 @@ defmodule PrismWeb.ReportComponent do
             </div>
 
             <div>
-              <label class="text-xs text-gray-500 uppercase">Details</label>
+              <label class="text-label text-text-muted">Details</label>
               <textarea
                 name="details"
                 required
                 rows="4"
                 maxlength={@details_max}
                 placeholder="What's wrong? Include URLs, commit hashes, screenshots…"
-                class="w-full mt-1 rounded-lg bg-gray-800 border border-gray-700 px-3 py-2 text-sm text-text-primary focus:border-red-600 focus:ring-1 focus:ring-red-600"
+                class={["w-full mt-1", field_class()]}
                 autofocus
               >{@details}</textarea>
             </div>
 
             <fieldset :if={@acknowledgements != []} class="space-y-2">
-              <legend class="text-xs text-gray-500 uppercase">A copyright claim states</legend>
+              <legend class="text-label text-text-muted">A copyright claim states</legend>
               <label
                 :for={{key, sentence} <- @acknowledgements}
-                class="flex gap-2 text-xs text-gray-300"
+                class="flex gap-2 text-label text-text-secondary"
               >
                 <input
                   type="checkbox"
                   name={"acknowledgements[#{key}]"}
                   value="true"
                   checked={key in @acknowledged}
-                  class="mt-0.5 rounded border-gray-700 bg-gray-800"
+                  class="mt-0.5 rounded-md border-border-control bg-surface-overlay"
                 />
                 <span>{sentence}</span>
               </label>
@@ -275,7 +275,7 @@ defmodule PrismWeb.ReportComponent do
 
             <div
               :if={@error}
-              class="text-xs text-red-300 bg-red-900/40 border border-red-800 rounded px-3 py-2"
+              class="text-label text-status-error bg-error-surface rounded-md px-3 py-2"
             >
               <.said_line id={@id <> "-error"} line={@error} />
             </div>
@@ -286,7 +286,7 @@ defmodule PrismWeb.ReportComponent do
                 phx-click="close_report"
                 phx-target={@myself}
                 disabled={@submitting}
-                class="px-3 py-1.5 text-xs rounded bg-gray-800 text-gray-300 border border-gray-700 hover:bg-gray-700"
+                class={button_class("secondary", "sm")}
               >
                 Cancel
               </button>
@@ -294,7 +294,7 @@ defmodule PrismWeb.ReportComponent do
                 type="submit"
                 disabled={@submitting}
                 phx-disable-with="Sending…"
-                class="px-3 py-1.5 text-xs rounded bg-red-900 text-red-100 border border-red-700 hover:bg-red-800 disabled:opacity-50"
+                class={button_class("danger", "sm")}
               >
                 {if @submitting, do: "Sending…", else: "Submit report"}
               </button>

@@ -128,10 +128,10 @@ defmodule PrismWeb.SettingsLive.SystemLive do
   defp services_map(services) when is_map(services), do: services
   defp services_map(_), do: %{}
 
-  defp service_dot("ok"), do: "bg-green-400"
-  defp service_dot("error"), do: "bg-red-400"
-  defp service_dot("degraded"), do: "bg-yellow-400"
-  defp service_dot(_), do: "bg-gray-400"
+  defp service_dot("ok"), do: "bg-status-success"
+  defp service_dot("error"), do: "bg-status-error"
+  defp service_dot("degraded"), do: "bg-status-warning"
+  defp service_dot(_), do: "bg-text-muted"
 
   defp format_uptime(nil), do: "-"
 
@@ -171,29 +171,32 @@ defmodule PrismWeb.SettingsLive.SystemLive do
     ~H"""
     <.page title="System" context={@context} loading={@loading}>
       <.card>
-        <h3 class="text-sm font-medium text-gray-400 mb-4">System Status</h3>
+        <h3 class="text-note font-medium text-text-secondary mb-4">System Status</h3>
         <%!-- Two to a row at every width: the page opens in a window narrower
                 than the screen, and a version such as 0.6.0-alpha.19 is shown
                 whole on one line. --%>
         <div class="grid grid-cols-2 gap-4">
           <div>
-            <dt class="text-xs text-gray-500 uppercase">Version</dt>
-            <dd data-test="version" class="text-sm text-text-primary mt-1 font-mono whitespace-nowrap">
+            <dt class="text-label text-text-muted">Version</dt>
+            <dd
+              data-test="version"
+              class="text-note text-text-primary mt-1 font-mono whitespace-nowrap"
+            >
               {f(@system_status, :version) || "-"}
             </dd>
           </div>
           <div>
-            <dt class="text-xs text-gray-500 uppercase">Uptime</dt>
-            <dd class="text-2xl font-bold text-text-primary mt-1">
+            <dt class="text-label text-text-muted">Uptime</dt>
+            <dd class="text-title font-bold text-text-primary mt-1">
               {format_uptime(f(@system_status, :uptime_seconds))}
             </dd>
           </div>
           <div>
-            <dt class="text-xs text-gray-500 uppercase">MCP Protocol</dt>
-            <dd class="text-sm text-text-primary mt-1 font-mono">
+            <dt class="text-label text-text-muted">MCP Protocol</dt>
+            <dd class="text-note text-text-primary mt-1 font-mono">
               {f(@mcp, :protocol_version) || "-"}
             </dd>
-            <dd class="text-xs text-gray-500 mt-0.5">
+            <dd class="text-label text-text-muted mt-0.5">
               {f(@mcp, :tools_count) || 0} tools, {f(@mcp, :resources_count) ||
                 0} resources
             </dd>
@@ -203,12 +206,12 @@ defmodule PrismWeb.SettingsLive.SystemLive do
 
       <%!-- Services --%>
       <.card :if={@services != %{}}>
-        <h3 class="text-sm font-medium text-gray-400 mb-4">Services</h3>
+        <h3 class="text-note font-medium text-text-secondary mb-4">Services</h3>
         <div class="flex flex-wrap gap-x-4 gap-y-2">
           <%= for {name, status} <- Enum.sort(@services) do %>
             <span class="flex items-center gap-1.5">
               <span class={["h-2 w-2 rounded-full", service_dot(to_string(status))]} />
-              <span class="text-sm text-gray-300">{name}</span>
+              <span class="text-note text-text-secondary">{name}</span>
             </span>
           <% end %>
         </div>
@@ -217,8 +220,8 @@ defmodule PrismWeb.SettingsLive.SystemLive do
       <%!-- The person's own athanor's requests in the last hour --%>
       <.card>
         <section id="request-stats">
-          <h3 class="text-sm font-medium text-gray-400 mb-1">Your requests, last hour</h3>
-          <p class="text-xs text-gray-500 mb-4">
+          <h3 class="text-note font-medium text-text-secondary mb-1">Your requests, last hour</h3>
+          <p class="text-label text-text-muted mb-4">
             What you, your tinctures, schedules and API keys did in your own athanor in the last
             hour, as
             <.link
@@ -230,15 +233,15 @@ defmodule PrismWeb.SettingsLive.SystemLive do
           </p>
           <div class="grid grid-cols-3 gap-4">
             <.link navigate={activities(assigns[:athanor_route], [])} data-test="stats-total">
-              <dt class="text-xs text-gray-500 uppercase">Requests</dt>
-              <dd class="text-2xl font-bold text-text-primary mt-1">{@log_stats.total}</dd>
+              <dt class="text-label text-text-muted">Requests</dt>
+              <dd class="text-title font-bold text-text-primary mt-1">{@log_stats.total}</dd>
             </.link>
             <.link
               navigate={activities(assigns[:athanor_route], admission: "refused")}
               data-test="stats-refused"
             >
-              <dt class="text-xs text-gray-500 uppercase">Refused</dt>
-              <dd class={"text-2xl font-bold mt-1 #{if @log_stats.refused > 0, do: "text-red-400", else: "text-green-400"}"}>
+              <dt class="text-label text-text-muted">Refused</dt>
+              <dd class={"text-title font-bold mt-1 #{if @log_stats.refused > 0, do: "text-status-error", else: "text-status-success"}"}>
                 {@log_stats.refused}
               </dd>
             </.link>
@@ -246,8 +249,8 @@ defmodule PrismWeb.SettingsLive.SystemLive do
               navigate={activities(assigns[:athanor_route], admission: "failed")}
               data-test="stats-failed"
             >
-              <dt class="text-xs text-gray-500 uppercase">Failed</dt>
-              <dd class={"text-2xl font-bold mt-1 #{if @log_stats.failed > 0, do: "text-red-400", else: "text-green-400"}"}>
+              <dt class="text-label text-text-muted">Failed</dt>
+              <dd class={"text-title font-bold mt-1 #{if @log_stats.failed > 0, do: "text-status-error", else: "text-status-success"}"}>
                 {@log_stats.failed}
               </dd>
             </.link>
@@ -261,7 +264,7 @@ defmodule PrismWeb.SettingsLive.SystemLive do
           <div class="grid grid-cols-2 gap-4">
             <div>
               <dt class="text-label text-text-muted uppercase">Executions running</dt>
-              <dd data-test="running" class="text-2xl font-bold text-text-primary mt-1">
+              <dd data-test="running" class="text-title font-bold text-text-primary mt-1">
                 {counted(@running)}
               </dd>
               <.link
@@ -273,7 +276,7 @@ defmodule PrismWeb.SettingsLive.SystemLive do
             </div>
             <div>
               <dt class="text-label text-text-muted uppercase">Requests in flight</dt>
-              <dd data-test="in-flight" class="text-2xl font-bold text-text-primary mt-1">
+              <dd data-test="in-flight" class="text-title font-bold text-text-primary mt-1">
                 {counted(@in_flight)}
               </dd>
               <.link
