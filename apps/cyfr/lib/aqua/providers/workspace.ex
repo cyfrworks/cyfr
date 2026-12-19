@@ -119,7 +119,7 @@ defmodule Aqua.Providers.Workspace do
               max: Aqua.Crew.title_max()
             ),
             tags_arg(
-              "open: a new workspace thread's tags, short words to find it by, at most #{Aqua.Crew.tags_max()} of at most #{Aqua.Crew.tag_max()} characters each, on one line with no comma"
+              "open: a new workspace thread's tags. A tag groups it with the person's other threads that carry it: give one they already use, and leave this out where none fits. At most #{Aqua.Crew.tags_max()} of at most #{Aqua.Crew.tag_max()} characters each, on one line with no comma"
             ),
             Arg.new("ask", :string,
               required: true,

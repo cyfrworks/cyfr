@@ -28,15 +28,16 @@
 // takes the focus, close it and nothing beneath it, and
 // a focus that went with it goes back to New (`aqua:left`), one the person
 // put elsewhere staying. Back at the strip
-// (`aqua:strip`) the focus is the row's of the thread on screen, else the
-// chosen tab's; in the hand, a thread come before the person takes it.
+// (`aqua:strip`) the focus is the row's of the thread on screen, the one
+// pressed last where it has several, else the chosen tab's; in the hand, a
+// thread come before the person takes it.
 // There a thread opened from the strip is an entry of the browser's history
 // of its own, over the strip's, so Back is to the strip as the way back in
 // its head is; and Escape goes back from a canvas as from its messages.
 //
 // `AquaStrip`, on the strip (`#aqua-strip`), brings the thread on screen in
-// sight in the list as it comes to be shown, and says where the words of the
-// row under the pointer or the keyboard stand. The strip is one list to the
+// sight in the list as it comes to be shown, by whichever of its rows, and
+// says where the words of the row under the pointer or the keyboard stand. The strip is one list to the
 // keyboard: Tab enters it at its tabs, then at their first thread, and the
 // arrows, Home and End walk all of it, the tabs, + and the foot's buttons
 // among it. An icon that moves keeps the focus it held.
@@ -301,9 +302,17 @@ export const AquaPanelKeys = {
     this.handleEvent("aqua:left", () => {
       if (lost()) byId(START)?.focus()
     })
+    // The row pressed last, since the thread may have one under each of its
+    // tags.
+    this.onPress = (event) => {
+      const row = event.target?.closest?.(`#${STRIP} li`)
+      if (row) this.row = row.id
+    }
+    this.el.addEventListener("click", this.onPress)
     this.handleEvent("aqua:strip", () => {
       const strip = byId(STRIP)
-      const at = strip?.querySelector("ul [aria-current]") || strip?.querySelector('[role="tab"][aria-selected="true"]')
+      const rows = Array.from(strip?.querySelectorAll("ul [aria-current]") || [])
+      const at = rows.find((row) => row.closest("li")?.id === this.row) || rows[0] || strip?.querySelector('[role="tab"][aria-selected="true"]')
       at?.focus()
     })
     this.tell()
@@ -373,6 +382,10 @@ export const AquaStrip = {
     this.el.addEventListener("keydown", this.onKey)
     this.el.addEventListener("pointerover", this.onRow)
     this.el.addEventListener("focusin", this.onRow)
+    this.el.addEventListener("click", (event) => (this.pressed = event.target?.closest?.("li")?.id))
+    // The row the keyboard goes to once a heading's rest is drawn or gone,
+    // or older threads are drawn.
+    this.handleEvent("aqua:row", ({row}) => byId(row)?.querySelector("button")?.focus())
     this.show()
   },
 
@@ -399,16 +412,25 @@ export const AquaStrip = {
 
   // Another tab's list begins at its top, and the thread on screen is
   // brought in sight as it comes to be shown, never while the person
-  // scrolls past it.
+  // scrolls past it or folds a heading. It has a row under each of its
+  // tags: the one pressed stays where the finger is, however little of it
+  // is in sight; of the others, one any part of which is in sight is
+  // brought whole, before any further off.
   show() {
     const tab = this.el.querySelector('[role="tab"][aria-selected="true"]')?.id
-    const shown = this.el.querySelector("ul [aria-current]")
-    const id = shown?.closest("li")?.id
-    if (tab !== this.tab) {
-      const list = this.el.querySelector("ul")
-      if (list) list.scrollTop = 0
+    const list = this.el.querySelector("ul")
+    const id = list?.dataset.shown
+    if (list && tab !== this.tab) list.scrollTop = 0
+    if (list && (tab !== this.tab || id !== this.shown)) {
+      const rows = Array.from(list.querySelectorAll("[aria-current]"))
+      const {top, bottom} = list.getBoundingClientRect()
+      const seen = (row) => {
+        const at = row.getBoundingClientRect()
+        return at.bottom > top && at.top < bottom
+      }
+      if (!rows.some((row) => row.closest("li")?.id === this.pressed)) (rows.find(seen) || rows[0])?.scrollIntoView({block: "nearest"})
+      this.pressed = null
     }
-    if (shown && (tab !== this.tab || id !== this.shown)) shown.scrollIntoView({block: "nearest"})
     this.tab = tab
     this.shown = id
   },

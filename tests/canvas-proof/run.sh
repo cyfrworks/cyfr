@@ -360,6 +360,10 @@ answer_ask() {
     say)
       ANSWER="$(canvas_fixture say "$TOKEN" "$(asked "$ask" thread)" "$(asked "$ask" text)")"
       ;;
+    tags)
+      # A workspace thread's tags as the person gives them (`thread.tags`).
+      ANSWER="$(console thread.tags "$(asked "$ask" arguments)")"
+      ;;
     stop)
       ANSWER="$(canvas_fixture stop "$TOKEN" "$(asked "$ask" thread)")"
       ;;
