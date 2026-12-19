@@ -372,8 +372,8 @@ defmodule Aqua.PromptTest do
                "`schedule.create`, which the person sees on the Schedules page, rather " <>
                "than with your program's own automation.\n" <>
                "- Use the tools CYFR offers you; a tool server the person wants is added " <>
-               "on the MCP servers page and then switched on for you under What Aqua may use " <>
-               "on the Aqua page, rather than through your program's own setup.\n" <>
+               "on the MCP servers page and then switched on for you under What Aqua may use, " <>
+               "in Settings, rather than through your program's own setup.\n" <>
                "- What you leave running ends when you answer. Wait for it before you answer, " <>
                "and never say you will report on it later."
 

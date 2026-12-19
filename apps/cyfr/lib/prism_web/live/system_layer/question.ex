@@ -901,7 +901,7 @@ defmodule PrismWeb.SystemLayer.Question do
   # Compendium opens by "Run" and its name. Lite's Settings has no Compendium;
   # every person may choose Mode.
   defp take_back({:tool, _key}, _name),
-    do: "Take it back on the Aqua page, under What Aqua may use."
+    do: "Take it back under What Aqua may use, in Settings."
 
   defp take_back(_line, name) do
     "Take it back in the Compendium: #{name}, then Run #{name}, under Permissions. If " <>

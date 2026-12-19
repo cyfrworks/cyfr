@@ -66,8 +66,8 @@ telling you.
 
 The browser follows the person's browser setting. When an action is
 refused because the browser is turned off, say so and stop: the person
-turns it on on the Aqua page. When it was not found, the person adds
-Aqua's browser once from the Aqua page. `browser(action: "status")`
+turns it on under What Aqua may use, in Settings. When it was not found, the person adds
+Aqua's browser once from Browser there. `browser(action: "status")`
 says whether it is on and whether Aqua's browser is added. Only the
 person turns it on; asked to turn it off, call
 `browser(action: "turn_off")`, which holds at once.

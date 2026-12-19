@@ -177,6 +177,13 @@ defmodule PrismWeb.ToolSeamTest do
     # event names is first found in that listing and can only
     # take its own mark away. No agent has a reason to set or clear it.
     {"apps/cyfr/lib/prism_web/live/shell_live.ex", "Sanctum.Tenancy.Users.put_prefs"},
+    # That the person put away the dock's word that a newer version of
+    # their canvas is ready: a preference of the same kind as the door's
+    # New mark, carrying no authority, written to the session's own person.
+    # Its key is made from the canvas and version CYFR's own offer named
+    # (`Prism.CanvasOffers`, as the shell last read it); the event carries
+    # neither, and nothing of it is taken.
+    {"apps/cyfr/lib/prism_web/live/shell_live/waiting.ex", "Sanctum.Tenancy.Users.put_prefs"},
     # Dropping the in-flight marker after a manual tincture refresh. Cache
     # invalidation, not persistence.
     {"apps/cyfr/lib/prism_web/live/shell_live.ex", "Arca.Cache.delete_match"},

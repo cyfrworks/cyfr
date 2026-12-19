@@ -422,12 +422,12 @@ defmodule PrismWeb.CommandPaletteLiveComponent do
   defp kind_word("t"), do: "tincture"
   defp kind_word(_other), do: ""
 
-  # A canvas opens Aqua's page at the canvas settings, where it is picked
+  # A canvas opens Preferences at the canvas settings, where it is picked
   # for the daily thread or as the default for workspace threads; another
   # tincture, the tincture focused in the picker (`PrismWeb.DesktopLive`).
   defp tincture_path(t) do
     if Prism.Frames.canvas?(t),
-      do: "/aqua?canvases=1",
+      do: "/settings/preferences#canvases",
       else:
         "/?publisher=#{URI.encode_www_form(t.publisher)}" <>
           "&tincture_name=#{URI.encode_www_form(t.name)}"

@@ -75,7 +75,7 @@ defmodule Cyfr.DocsDriftTest do
 
     page =
       SourceTree.read(
-        Path.join(@repo_root, "apps/cyfr/lib/prism_web/live/aqua_live/agents_component.ex")
+        Path.join(@repo_root, "apps/cyfr/lib/prism_web/live/aqua_live/tools_component.ex")
       )
 
     attach = SourceTree.read(Path.join(@repo_root, "apps/cyfr/lib/opus/host/attached_fetch.ex"))

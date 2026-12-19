@@ -48,7 +48,7 @@ defmodule PrismWeb.AquaLive.ScrollsComponentTest do
 
   test "bringing a pack in shows the sheet's sentence and each server of all three ways, and Bring in keeps the digest agreed to",
        %{conn: conn, ctx: ctx, actor: actor} do
-    {view, _html} = mount_athanor(conn, "/aqua")
+    {view, _html} = mount_athanor(conn, "/aqua/tools")
     upload!(view, "srv.tar.gz", servers_pack())
 
     sheet = view |> element("#aqua-pack-sheet") |> render()
@@ -94,7 +94,7 @@ defmodule PrismWeb.AquaLive.ScrollsComponentTest do
   # the button, never at the top of the section above the sheet.
   test "a refused Bring in says why inside the sheet where it was pressed",
        %{conn: conn, actor: actor} do
-    {view, _html} = mount_athanor(conn, "/aqua")
+    {view, _html} = mount_athanor(conn, "/aqua/tools")
     upload!(view, "srv.tar.gz", servers_pack())
 
     # Another writer holds the unit the pack lands in.
@@ -115,8 +115,8 @@ defmodule PrismWeb.AquaLive.ScrollsComponentTest do
   # A second view's sheet, pressed after the first view brought the same
   # pack in, says in the sheet that the pack changed, not above it.
   test "a pack changed since its sheet was shown is said in the sheet", %{conn: conn} do
-    {first, _html} = mount_athanor(conn, "/aqua")
-    {second, _html} = mount_athanor(conn, "/aqua")
+    {first, _html} = mount_athanor(conn, "/aqua/tools")
+    {second, _html} = mount_athanor(conn, "/aqua/tools")
     for view <- [first, second], do: upload!(view, "srv.tar.gz", servers_pack())
 
     first |> element("#aqua-sheet-confirm") |> render_click()
@@ -137,7 +137,7 @@ defmodule PrismWeb.AquaLive.ScrollsComponentTest do
   # also scrolls it into view: an offer's Read its sheet lands with the
   # sheet in sight. The commands name the group that holds the sheet.
   test "the sheet opens its group and takes focus when it is drawn", %{conn: conn} do
-    {view, _html} = mount_athanor(conn, "/aqua")
+    {view, _html} = mount_athanor(conn, "/aqua/tools")
     upload!(view, "srv.tar.gz", servers_pack())
 
     sheet =
@@ -160,7 +160,7 @@ defmodule PrismWeb.AquaLive.ScrollsComponentTest do
 
   test "a brought pack's update is a newer file, and a long name wraps beside its switch",
        %{conn: conn} do
-    {view, _html} = mount_athanor(conn, "/aqua")
+    {view, _html} = mount_athanor(conn, "/aqua/tools")
     upload!(view, "srv.tar.gz", servers_pack())
     view |> element("#aqua-sheet-confirm") |> render_click()
     settled(fn -> has_element?(view, "#aqua-pack-srv") end, "the brought pack's card")
@@ -185,7 +185,7 @@ defmodule PrismWeb.AquaLive.ScrollsComponentTest do
     ctx: ctx,
     actor: actor
   } do
-    {view, _} = mount_athanor(conn, "/aqua")
+    {view, _} = mount_athanor(conn, "/aqua/tools")
     view |> section() |> render_click("pack_new", %{})
 
     assert {:ok, _} =
@@ -208,7 +208,7 @@ defmodule PrismWeb.AquaLive.ScrollsComponentTest do
   end
 
   test "a declaration the sheet cannot read is named by its key, never left out", %{conn: conn} do
-    {view, _html} = mount_athanor(conn, "/aqua")
+    {view, _html} = mount_athanor(conn, "/aqua/tools")
 
     upload!(
       view,
@@ -228,7 +228,7 @@ defmodule PrismWeb.AquaLive.ScrollsComponentTest do
 
   test "New pack is one act, refused under cyfr or a name already here; New scroll and Edit write the scroll, Delete goes through its owner, Remove is the Files write",
        %{conn: conn, ctx: ctx, actor: actor} do
-    {view, _html} = mount_athanor(conn, "/aqua")
+    {view, _html} = mount_athanor(conn, "/aqua/tools")
 
     # One act: a pack's name and its first scroll's name.
     view |> section() |> render_click("pack_new", %{})
@@ -326,7 +326,7 @@ defmodule PrismWeb.AquaLive.ScrollsComponentTest do
   @tag :astra
   test "S78 the first scroll appears in an empty mine pack", %{conn: conn, ctx: ctx} do
     :ok = Aqua.Files.Packs.settle(ctx, fill: true)
-    {view, _} = mount_athanor(conn, "/aqua")
+    {view, _} = mount_athanor(conn, "/aqua/tools")
     settled(fn -> has_element?(view, "#aqua-pack-mine", "0 scrolls") end, "empty mine")
 
     {:ok, _} =
@@ -345,7 +345,7 @@ defmodule PrismWeb.AquaLive.ScrollsComponentTest do
   @tag :astra
   test "S78 one switch should not cause two extra status calls", %{conn: conn, ctx: ctx} do
     :ok = Aqua.Files.Packs.settle(ctx, fill: true)
-    {view, _} = mount_athanor(conn, "/aqua")
+    {view, _} = mount_athanor(conn, "/aqua/tools")
     settled(fn -> has_element?(view, "#aqua-pack-mine", "0 scrolls") end, "empty mine")
 
     statuses = fn ->
@@ -367,8 +367,8 @@ defmodule PrismWeb.AquaLive.ScrollsComponentTest do
   test "a second tab hears Bring in, and not a write into a pack through Files",
        %{conn: conn, ctx: ctx, actor: actor} do
     :ok = Aqua.Files.Packs.settle(ctx, fill: true)
-    {one, _} = mount_athanor(conn, "/aqua")
-    {two, _} = mount_athanor(conn, "/aqua")
+    {one, _} = mount_athanor(conn, "/aqua/tools")
+    {two, _} = mount_athanor(conn, "/aqua/tools")
     settled(fn -> has_element?(two, "#aqua-pack-mine", "0 scrolls") end, "empty mine")
     upload!(one, "srv.tar.gz", servers_pack())
     one |> element("#aqua-sheet-confirm") |> render_click()
@@ -383,7 +383,7 @@ defmodule PrismWeb.AquaLive.ScrollsComponentTest do
       )
 
     assert {:ok, _} = Aqua.skill(ctx, "mine:ivy")
-    {fresh, _} = mount_athanor(conn, "/aqua")
+    {fresh, _} = mount_athanor(conn, "/aqua/tools")
     assert has_element?(fresh, "#aqua-pack-mine", "1 scroll")
     assert has_element?(two, "#aqua-pack-mine", "0 scrolls")
   end
@@ -403,7 +403,7 @@ defmodule PrismWeb.AquaLive.ScrollsComponentTest do
     end
 
     create.("ivy")
-    {view, _html} = mount_athanor(conn, "/aqua")
+    {view, _html} = mount_athanor(conn, "/aqua/tools")
     mine = "#aqua-pack-mine"
     settled(fn -> has_element?(view, mine, "1 scroll") end, "mine read, with ivy")
 
@@ -429,7 +429,7 @@ defmodule PrismWeb.AquaLive.ScrollsComponentTest do
           "content" => "Climb."
         })
 
-      {view, _html} = mount_athanor(conn, "/aqua")
+      {view, _html} = mount_athanor(conn, "/aqua/tools")
       open_scroll!(view, "ivy")
       {:ok, view: view}
     end
@@ -600,8 +600,8 @@ defmodule PrismWeb.AquaLive.ScrollsComponentTest do
         "content" => "Climb."
       })
 
-    {one, _html} = mount_athanor(conn, "/aqua")
-    {two, _html} = mount_athanor(conn, "/aqua")
+    {one, _html} = mount_athanor(conn, "/aqua/tools")
+    {two, _html} = mount_athanor(conn, "/aqua/tools")
 
     for view <- [one, two] do
       open_scroll!(view, "ivy")
@@ -648,7 +648,7 @@ defmodule PrismWeb.AquaLive.ScrollsComponentTest do
       })
 
     {:ok, %{content_digest: read}} = Aqua.skill(ctx, "mine:ivy")
-    {view, _html} = mount_athanor(conn, "/aqua")
+    {view, _html} = mount_athanor(conn, "/aqua/tools")
     open_scroll!(view, "ivy")
     edit_scroll!(view)
 
@@ -682,7 +682,7 @@ defmodule PrismWeb.AquaLive.ScrollsComponentTest do
   test "a save after an earlier scroll of its name was added is refused, and lands on that one made again",
        %{conn: conn, ctx: ctx, actor: actor} do
     ivy!(actor, "bbb", "Old body")
-    {view, _html} = mount_athanor(conn, "/aqua")
+    {view, _html} = mount_athanor(conn, "/aqua/tools")
     open_scroll!(view, "bbb")
     edit_scroll!(view)
     ivy!(actor, "aaa", "Old body")
@@ -728,7 +728,7 @@ defmodule PrismWeb.AquaLive.ScrollsComponentTest do
   } do
     ivy!(actor, "aaa", "First.")
     ivy!(actor, "bbb", "Second.")
-    {view, _html} = mount_athanor(conn, "/aqua")
+    {view, _html} = mount_athanor(conn, "/aqua/tools")
     open_scroll!(view, "bbb")
 
     assert {:ok, %{shadowed: true}} = Aqua.scroll_view(ctx, "mine", "bbb")
@@ -754,7 +754,7 @@ defmodule PrismWeb.AquaLive.ScrollsComponentTest do
     ctx: ctx
   } do
     ivy!(actor, "ivy", "Body.", "license: MIT\n")
-    {view, _html} = mount_athanor(conn, "/aqua")
+    {view, _html} = mount_athanor(conn, "/aqua/tools")
     open_scroll!(view, "ivy")
     edit_scroll!(view)
     assert {:ok, %{kept: true}} = Aqua.scroll_view(ctx, "mine", "ivy")
@@ -781,7 +781,7 @@ defmodule PrismWeb.AquaLive.ScrollsComponentTest do
         "content" => "First.\r\nSecond."
       })
 
-    {view, _html} = mount_athanor(conn, "/aqua")
+    {view, _html} = mount_athanor(conn, "/aqua/tools")
     open_scroll!(view, "ivy")
     edit_scroll!(view)
     assert {:ok, %{body: "First.\r\nSecond."}} = Aqua.skill(ctx, "mine:ivy")
@@ -804,7 +804,7 @@ defmodule PrismWeb.AquaLive.ScrollsComponentTest do
         "content" => "Climb."
       })
 
-    {view, _html} = mount_athanor(conn, "/aqua")
+    {view, _html} = mount_athanor(conn, "/aqua/tools")
     open_scroll!(view, "ivy")
     edit_scroll!(view)
 
@@ -829,7 +829,7 @@ defmodule PrismWeb.AquaLive.ScrollsComponentTest do
         "---\nname: ivy\ndescription: d\n---\n\nIn the shade.\n"
       )
 
-    {view, _html} = mount_athanor(conn, "/aqua")
+    {view, _html} = mount_athanor(conn, "/aqua/tools")
     open_scroll!(view, "fern")
     view |> element("#aqua-scroll-open button[phx-click=ask_scroll_delete]") |> render_click()
     assert ask_card(view).title =~ "mine:ivy"
@@ -859,7 +859,7 @@ defmodule PrismWeb.AquaLive.ScrollsComponentTest do
         ~s(---\nname: "too-big"\ndescription: "d"\n---\n\n) <> String.duplicate("a", 131_072)
       )
 
-    {view, _html} = mount_athanor(conn, "/aqua")
+    {view, _html} = mount_athanor(conn, "/aqua/tools")
     view |> section() |> render_click("pack_open", %{"pack" => "mine"})
 
     assert view |> element("#aqua-scroll-too-large-mine-too-big") |> render() =~
@@ -875,7 +875,7 @@ defmodule PrismWeb.AquaLive.ScrollsComponentTest do
 
   test "the closed group meets the word with its plain sentence beside its title",
        %{conn: conn} do
-    {view, _html} = mount_athanor(conn, "/aqua")
+    {view, _html} = mount_athanor(conn, "/aqua/tools")
 
     # Closed, the group shows its summary alone: the sentence is there,
     # beside the title, and nowhere in the body it hides.
@@ -898,7 +898,7 @@ defmodule PrismWeb.AquaLive.ScrollsComponentTest do
     {:ok, _} =
       Arca.Files.write(actor, "aqua/scrolls/mine/skills/a/SKILL.md", "---\nname: a\n---\n\nb\n")
 
-    {view, _html} = mount_athanor(conn, "/aqua")
+    {view, _html} = mount_athanor(conn, "/aqua/tools")
 
     # As many 15rem columns as the section holds, read from the section's
     # width: one in a narrow section at any window.
@@ -1009,7 +1009,7 @@ defmodule PrismWeb.AquaLive.ScrollsComponentTest do
         }
       })
 
-    {view, _html} = mount_athanor(conn, "/aqua?pack_offer=#{row.id}")
+    {view, _html} = mount_athanor(conn, "/aqua/tools?pack_offer=#{row.id}")
     settled(fn -> has_element?(view, "#aqua-pack-sheet") end, "the offer's sheet")
     brought_in!(view, actor)
   end

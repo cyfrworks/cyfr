@@ -283,7 +283,17 @@
 :root:has(#settings-overlay) .canvas-dock[data-canvas-waits] { z-index: 73; }
 
 #canvas-dock-apps { display: flex; align-items: center; gap: 6px; width: max-content; }
-#canvas-dock-waits { display: flex; align-items: center; gap: 6px; flex-shrink: 0; }
+/* What waits never widens the dock past the screen: each word keeps its
+   line, and where several wait together on a narrow screen the row is
+   swiped sideways inside the dock, every control of it reachable. */
+#canvas-dock-waits { display: flex; align-items: center; gap: 6px; min-width: 0; overflow-x: auto; scrollbar-width: none; }
+#canvas-dock-waits > * { flex-shrink: 0; white-space: nowrap; }
+/* The canvas's line says itself in two words in the hand. */
+.canvas-dock-wait-short { display: none; }
+@media (width < 640px) {
+  .canvas-dock-wait-long { display: none; }
+  .canvas-dock-wait-short { display: inline; }
+}
 .canvas-dock-scroll:has(.canvas-dock-app) + #canvas-dock-waits {
   margin-left: 7px;
   padding-left: 7px;
@@ -306,6 +316,13 @@
 .canvas-dock-wait::before { content: ""; width: 6px; height: 6px; border-radius: 9999px; background: currentColor; }
 .canvas-dock-wait:hover { background: color-mix(in srgb, var(--color-status-warning) 24%, transparent); }
 .canvas-dock-wait:focus-visible { outline: 1px solid var(--color-border-focus); outline-offset: 0; }
+/* A line with a second control that puts it away: the line's press and
+   its close are two buttons in the one pill. */
+.canvas-dock-wait-closes { padding-right: 4px; cursor: default; }
+.canvas-dock-wait-closes button { height: 100%; border-radius: 6px; cursor: pointer; }
+.canvas-dock-wait-closes button + button { height: 24px; padding: 0 7px; font-size: 1rem; line-height: 1; }
+.canvas-dock-wait-closes button + button:hover { background: color-mix(in srgb, var(--color-status-warning) 24%, transparent); }
+.canvas-dock-wait-closes button:focus-visible { outline: 1px solid var(--color-border-focus); outline-offset: 0; }
 .canvas-dock-app {
   display: flex;
   align-items: center;
