@@ -559,7 +559,8 @@ defmodule Opus.Brain do
     if Process.whereis(@registry) do
       case Registry.lookup(@registry, registry_key(instance, {athanor_id, thread_id})) do
         [{pid, %Prima.Instance{} = registered}] ->
-          if Prima.Instance.same?(registered, instance), do: pid
+          # A registry names a holder for a moment after its end.
+          if Prima.Instance.same?(registered, instance) and Process.alive?(pid), do: pid
 
         _none_or_another ->
           nil

@@ -2331,9 +2331,16 @@ defmodule Opus.BrainTest do
       spawn(fn -> send(test, {:joined, Brain.check(ctx, row.id, row.epoch)}) end)
       refute_receive {:session, "open", _another, _fields}, 300
       words = "Claude Code did not answer CYFR's check: Error: 401 Unauthorized"
+
+      # Over as its holder is, though the registry has not yet heard of that
+      # end: a page that opens then asks no second check.
+      registry = for {_, pid, _, _} <- Supervisor.which_children(Opus.Brain.Registry), do: pid
+      Enum.each(registry, &:sys.suspend/1)
+      on_exit(fn -> Enum.each(registry, &:sys.resume/1) end)
       say(fake, row, %{"t" => "refused", "id" => id, "reason" => words})
       assert_receive {:joined, {:error, {:refused, ^words}}}, 5_000
       refute Brain.checking?(ctx, row.id, row.epoch)
+      Enum.each(registry, &:sys.resume/1)
 
       assert %{checked: %{ready: false, reason: ^words}} = Brain.known(ctx, row.id, row.epoch)
     end
