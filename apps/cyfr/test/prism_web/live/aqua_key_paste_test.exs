@@ -164,12 +164,19 @@ defmodule PrismWeb.AquaKeyPasteTest do
                      ctx.user_id
                    )
 
-          # What the person signs is the whole binding: the shipped hosts
-          # and field, read by no reagent.
+          # What the person signs is the whole binding: the shipped
+          # provider, hosts and field, read by no reagent.
           %{"details" => details, "labels" => labels} = Jason.decode!(preview)
-          assert details == %{"hosts" => hosts, "field_names" => [field], "disclosed" => "no"}
+
+          assert details == %{
+                   "provider" => hint,
+                   "hosts" => hosts,
+                   "field_names" => [field],
+                   "disclosed" => "no"
+                 }
 
           assert Enum.map(labels, &List.last/1) == [
+                   "Provider",
                    "May be sent to",
                    "Stored as",
                    "Reagents may read it"

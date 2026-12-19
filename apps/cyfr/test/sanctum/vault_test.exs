@@ -287,6 +287,31 @@ defmodule Sanctum.VaultTest do
       assert made.attach_only == true
     end
 
+    test "the provider a key names is in what is confirmed, and none where it names none",
+         %{person: person} do
+      key = %{
+        name: "named",
+        kind: "api_key",
+        fields: %{"API_KEY" => "sk-shown"},
+        destination: %{"hosts" => ["api.openai.com"]}
+      }
+
+      {id, details} = asked_details(person, Map.put(key, :provider_hint, "openai"))
+      assert details["provider"] == "openai"
+      Sanctum.TestContext.prove!(person, id)
+
+      assert {:ok, %{provider_hint: "openai"}} =
+               Vault.create(
+                 %{person | confirmation_id: id},
+                 Map.put(key, :provider_hint, "openai")
+               )
+
+      for none <- [%{}, %{provider_hint: ""}] do
+        {_id, details} = asked_details(person, Map.merge(%{key | name: "unnamed"}, none))
+        refute Map.has_key?(details, "provider")
+      end
+    end
+
     test "a field of another name, as a need gives it, is in what is confirmed",
          %{person: person} do
       {_id, details} =

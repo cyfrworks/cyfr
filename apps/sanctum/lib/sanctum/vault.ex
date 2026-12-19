@@ -663,8 +663,9 @@ defmodule Sanctum.Vault do
   @doc """
   The change a create of `params` confirms (`Sanctum.Consent.Authz`'s
   `credential_entry`): the arguments its proof binds, the entry's name, and
-  what its preview shows of the binding (`create_details/3`) and, for an
-  account, of its provider (`Sanctum.Vault.OAuth.account_details/3`).
+  what its preview shows of the binding: the provider it names, where it
+  may go (`create_details/3`) and what an account asks for
+  (`Sanctum.Vault.OAuth.account_details/3`).
   Refused as `create/2` refuses a name, endpoints, a destination or a
   disclosure it cannot hold.
   """
@@ -681,12 +682,15 @@ defmodule Sanctum.Vault do
 
   defp creation(params, name, destination, fields, disclose, endpoints) do
     binding = create_details(destination, fields, disclose)
+    provider = Map.get(params, :provider_hint)
+    named = if provider in [nil, ""], do: %{}, else: %{"provider" => provider}
+    account = if endpoints, do: account(params, endpoints), else: %{}
 
     %{
       operation: "vault.create",
       arguments: params,
       resource: name,
-      details: if(endpoints, do: Map.merge(account(params, endpoints), binding), else: binding)
+      details: named |> Map.merge(account) |> Map.merge(binding)
     }
   end
 
