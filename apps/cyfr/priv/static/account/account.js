@@ -1491,13 +1491,13 @@
     const what = [request.title, ...isText(resource) ? [resource] : []].join(" ");
     return { what: Object.hasOwn(request, "title") ? what : null, facts };
   }
-  function factsOf({ athanor, details = {}, labels }) {
-    if (!isObject(details)) return null;
+  function factsOf({ athanor, home, details = {}, labels }) {
+    if (!isObject(details) || !isText(athanor) || !isText(home)) return null;
     const names = Object.keys(details).sort();
     const pairs = labels === void 0 ? names.map((name) => [name, name]) : labels;
     if (!Array.isArray(pairs) || !pairs.every((pair) => Array.isArray(pair) && pair.length === 2 && pair.every(isText))) return null;
     if (JSON.stringify(pairs.map(([name]) => name).sort()) !== JSON.stringify(names)) return null;
-    const facts = [["In", athanor], ...pairs.map(([name, label]) => [label, details[name]])].map(([label, value]) => [label, [value].flat()]);
+    const facts = [["In", `\u2068${athanor}\u2069 at ${home}`], ...pairs.map(([name, label]) => [label, details[name]])].map(([label, value]) => [label, [value].flat()]);
     return facts.every(([, lines]) => lines.every(isText)) ? facts : null;
   }
   function digest(request, signer) {

@@ -82,17 +82,18 @@ export async function named(request) {
   return {what: Object.hasOwn(request, "title") ? what : null, facts}
 }
 
-// A preview's facts (Prima.Confirmation.Preview): where the change is made,
-// then each detail by the labels the preview carries and in their order, or
+// A preview's facts (Prima.Confirmation.Preview): where the change was asked
+// (the athanor's name isolated, so no character of it reorders the address
+// after it), then each detail by the labels the preview carries and in their order, or
 // by its own name in a record stored without labels. Null for a preview
 // whose labels are not one for each detail, or a value that is not text.
-function factsOf({athanor, details = {}, labels}) {
-  if (!isObject(details)) return null
+function factsOf({athanor, home, details = {}, labels}) {
+  if (!isObject(details) || !isText(athanor) || !isText(home)) return null
   const names = Object.keys(details).sort()
   const pairs = labels === undefined ? names.map((name) => [name, name]) : labels
   if (!Array.isArray(pairs) || !pairs.every((pair) => Array.isArray(pair) && pair.length === 2 && pair.every(isText))) return null
   if (JSON.stringify(pairs.map(([name]) => name).sort()) !== JSON.stringify(names)) return null
-  const facts = [["In", athanor], ...pairs.map(([name, label]) => [label, details[name]])].map(([label, value]) => [label, [value].flat()])
+  const facts = [["In", `\u2068${athanor}\u2069 at ${home}`], ...pairs.map(([name, label]) => [label, details[name]])].map(([label, value]) => [label, [value].flat()])
   return facts.every(([, lines]) => lines.every(isText)) ? facts : null
 }
 

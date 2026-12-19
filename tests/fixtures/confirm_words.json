@@ -19,7 +19,7 @@
         [
           "In",
           [
-            "Household"
+            "\u2068Household\u2069 at https://alice.example"
           ]
         ],
         [
@@ -77,7 +77,7 @@
         [
           "In",
           [
-            "Household"
+            "\u2068Household\u2069 at https://alice.example"
           ]
         ],
         [
@@ -134,7 +134,7 @@
         [
           "In",
           [
-            "Household"
+            "\u2068Household\u2069 at https://alice.example"
           ]
         ],
         [
@@ -216,7 +216,7 @@
         [
           "In",
           [
-            "Household"
+            "\u2068Household\u2069 at https://alice.example"
           ]
         ],
         [
@@ -352,7 +352,7 @@
         [
           "In",
           [
-            "Household"
+            "\u2068Household\u2069 at https://alice.example"
           ]
         ]
       ],
@@ -393,7 +393,48 @@
         [
           "In",
           [
-            "Household"
+            "\u2068Household\u2069 at http://h-abcdefghijklmn23.localhost:4000"
+          ]
+        ]
+      ],
+      "name": "a change asked at the private address and confirmed at the browser's",
+      "request": {
+        "audience": "https://alice.example",
+        "challenge": "BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwc",
+        "expires_at": 1790000300000,
+        "protocol": "cyfr-sign-in/v1",
+        "purpose": "confirm",
+        "record": {
+          "action": "credential_entry",
+          "args_digest": "sha256:090772cf4068973daad3f715eb788d39fe2c02be42efd86de81f0e59198d6237",
+          "athanor": "ath_01a09fee-045b-770b-b745-a62792bb8798",
+          "challenge": "9O5RvaQwkTvttp04xqxi9aTx4R2YmVyX72Wle8vis9Q",
+          "expires_at": 1790000300000,
+          "home": "http://h-abcdefghijklmn23.localhost:4000",
+          "id": "cnr_RwUmgDNh5ufeCSEze6Mgzs_TKyc4u-HLi4RFA8i9XZ4",
+          "operation": "vault.create",
+          "person": "usr_01a09fee-0000-7000-8000-000000000001",
+          "preview": {
+            "athanor": "Household",
+            "home": "http://h-abcdefghijklmn23.localhost:4000",
+            "operation": "vault.create",
+            "resource": "prod-key"
+          },
+          "protocol": "cyfr-confirmation/v1",
+          "rp_id": "h-abcdefghijklmn23.localhost"
+        },
+        "return": "https://alice.example/login",
+        "subject": "sha256:0a4a117fb5dd69de3f37a8e52c04f4c709417b226f5fe7258e8b79dbdb13c00f",
+        "title": "Add the credential"
+      },
+      "says": "Add the credential prod-key"
+    },
+    {
+      "facts": [
+        [
+          "In",
+          [
+            "\u2068Household\u2069 at https://alice.example"
           ]
         ],
         [
@@ -850,6 +891,6 @@
       }
     }
   ],
-  "comment": "max_preview_bytes is the most a record's preview holds, in bytes of its JCS form, so a request carrying any record fits the link. cases: What the account pages' sign page says a confirm request asks (Prima.SignIn, cyfr-sign-in/v1): a request carrying no record, as a CYFR older than the record's carriage sends it, says what the pages said before and draws no fact; a request carrying the record whose digest is its subject says its title, then the preview's resource, and draws the preview's facts, each [label, lines]: the athanor, then each detail by the labels the preview carries and in their order (Prima.Confirmation.Preview), or by its own name in a record stored without labels. A record that is not the one the subject names, and one whose labels are not exactly one for each detail or whose value is not text, is refused, invalid_field record, and the page signs nothing. Every side reads each request: the CYFR that mints it (apps/prima, apps/cyfr's confirmation provider), the account pages (apps/cyfr/assets/account) and the account service's vendored copy, which checks each record's digest against its subject.",
+  "comment": "max_preview_bytes is the most a record's preview holds, in bytes of its JCS form, so a request carrying any record fits the link. cases: What the account pages' sign page says a confirm request asks (Prima.SignIn, cyfr-sign-in/v1): a request carrying no record, as a CYFR older than the record's carriage sends it, says what the pages said before and draws no fact; a request carrying the record whose digest is its subject says its title, then the preview's resource, and draws the preview's facts, each [label, lines]: where the change was asked (the athanor and its address, the preview's home, whatever address the page was opened from), then each detail by the labels the preview carries and in their order (Prima.Confirmation.Preview), or by its own name in a record stored without labels. A record that is not the one the subject names, and one whose labels are not exactly one for each detail or whose value is not text, is refused, invalid_field record, and the page signs nothing. Every side reads each request: the CYFR that mints it (apps/prima, apps/cyfr's confirmation provider), the account pages (apps/cyfr/assets/account) and the account service's vendored copy, which checks each record's digest against its subject.",
   "max_preview_bytes": 21504
 }

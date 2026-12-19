@@ -429,7 +429,7 @@ defmodule Sanctum.Providers.ConfirmationTest do
     test "a passkey's request carries the record it signs and its title, as the vector's does",
          %{session_ctx: session_ctx, user: user} do
       %{"cases" => cases} = @words_vectors |> File.read!() |> Jason.decode!()
-      named = Enum.find(cases, &(&1["facts"] == [["In", ["Household"]]]))
+      named = Enum.find(cases, &(&1["name"] == "a change with no details"))
 
       carried = asked!(session_ctx, "carried-key")
       %{request: request, url: url} = requested!(session_ctx, carried)
