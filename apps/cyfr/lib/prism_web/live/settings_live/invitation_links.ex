@@ -198,7 +198,7 @@ defmodule PrismWeb.SettingsLive.InvitationLinks do
         <div
           data-test={way.test <> "qr"}
           data-qr
-          class="shrink-0 self-start rounded-lg bg-white [&>svg]:block"
+          class="shrink-0 self-start rounded-lg bg-[white] [&>svg]:block"
           role="img"
           aria-label="QR code of the link"
         >

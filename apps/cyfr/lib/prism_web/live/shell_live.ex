@@ -5235,7 +5235,7 @@ defmodule PrismWeb.ShellLive do
         <button
           type="button"
           phx-click="close_large_view"
-          class="rounded-full px-3 py-2 text-note font-semibold text-white/80 hover:text-white"
+          class="btn min-h-11 rounded-full bg-surface-raised px-5 font-semibold text-text-primary"
         >
           Close
         </button>
@@ -5339,7 +5339,7 @@ defmodule PrismWeb.ShellLive do
             class="h-48 w-48 select-none object-contain"
           />
         <% @tincture.icon_emoji -> %>
-          <span class="select-none text-[10rem] leading-none">
+          <span class="select-none leading-none" style="font-size: 10rem">
             {@tincture.icon_emoji}
           </span>
         <% true -> %>

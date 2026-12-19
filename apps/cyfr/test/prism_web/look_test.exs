@@ -5,8 +5,8 @@ defmodule PrismWeb.LookTest do
   @moduledoc """
   The one look every page shares: the roles a page's colours are, each
   with a light and a dark value that can be read; the one scale of text;
-  and the shared components, which draw with those alone and answer a
-  press in one way (`PrismWeb.CoreComponents`).
+  no page that draws with another; and the shared components, which answer
+  a press in one way (`PrismWeb.CoreComponents`).
   """
 
   use ExUnit.Case, async: true
@@ -18,42 +18,13 @@ defmodule PrismWeb.LookTest do
 
   @css File.read!(Path.expand("../../assets/css/app.css", __DIR__))
 
-  # What every page shares: the components, Settings' window and its pages'
-  # frame, and the search.
-  @shared ~w(
-    components/core_components.ex
-    components/drawings.ex
-    components/layouts.ex
-    components/layouts/app.html.heex
-    components/layouts/root.html.heex
-    components/layouts/desktop.html.heex
-    live/settings_live.ex
-    live/settings_live/page.ex
-    live/settings_live/preferences_live.ex
-    live/settings_live/people_live.ex
-    live/settings_live/platform_live.ex
-    live/settings_live/memory_live.ex
-    live/settings_live/setup_live.ex
-    live/vault_live.ex
-    live/api_keys_live.ex
-    live/webhooks_live.ex
-    live/programs_live.ex
-    live/mcp_servers_live.ex
-    live/settings_live/people_live.ex
-    live/settings_live/platform_live.ex
-    live/settings_live/setup_live.ex
-    live/settings_live/memory_live.ex
-    live/command_palette_live_component.ex
-    live/aqua_panel_live.ex
-    live/shell_live/door.ex
-  )
+  # Every page, its parts and its frames.
+  defp pages do
+    root = Path.expand("../../lib/prism_web", __DIR__)
 
-  defp shared,
-    do:
-      for(
-        file <- @shared,
-        do: {file, File.read!(Path.expand("../../lib/prism_web/" <> file, __DIR__))}
-      )
+    for file <- Path.wildcard(root <> "/**/*.{ex,heex}"),
+        do: {Path.relative_to(file, root), File.read!(file)}
+  end
 
   # A block's `--name: light-dark(a, b);` declarations.
   defp pairs(css),
@@ -164,54 +135,6 @@ defmodule PrismWeb.LookTest do
       assert @css =~ ~r/:root:has\(#shell\[data-theme="light"\]\)\s*\{\s*color-scheme:\s*light;/
       assert @css =~ ~r/:root:has\(#shell\[data-theme="dark"\]\)\s*\{\s*color-scheme:\s*dark;/
     end
-
-    # A page not yet moved to the roles draws with Tailwind's greys and hues:
-    # each has a light value, the shade that does on a light ground what its
-    # own does on a dark one, so no page is left dark, or unreadable, in light.
-    test "every grey and hue a page still draws with has a light value" do
-      ramps = pairs(@css)
-
-      light_of = %{
-        50 => 950,
-        100 => 900,
-        200 => 800,
-        300 => 700,
-        400 => 600,
-        500 => 600,
-        600 => 700,
-        700 => 800,
-        800 => 200,
-        900 => 100,
-        950 => 50
-      }
-
-      for hue <- ~w(blue red amber green emerald yellow indigo purple sky orange rose teal violet),
-          {shade, other} <- light_of do
-        {light, _dark} = ramps["--color-#{hue}-#{shade}"]
-        {_light, dark} = ramps["--color-#{hue}-#{other}"]
-        assert light == dark, "#{hue}-#{shade} in light is #{hue}-#{other}"
-      end
-
-      roles = roles()
-      {ground, _} = roles["--color-surface-base"]
-      {raised, _} = roles["--color-surface-raised"]
-      assert {^ground, _} = ramps["--color-gray-950"]
-      assert {^raised, _} = ramps["--color-gray-900"]
-
-      for shade <- [100, 200, 300, 400, 500], surface <- [ground, raised] do
-        {ink, _} = ramps["--color-gray-#{shade}"]
-        assert contrast(ink, surface) >= 4.5, "gray-#{shade} on #{surface}"
-      end
-
-      # The values copied are those of the Tailwind the build pins.
-      [_, pinned] =
-        Regex.run(
-          ~r/config :tailwind,\s*version: "([^"]+)"/,
-          File.read!(Path.expand("../../../../config/config.exs", __DIR__))
-        )
-
-      assert @css =~ "The values are\n * Tailwind #{pinned}'s"
-    end
   end
 
   describe "an avatar" do
@@ -254,9 +177,9 @@ defmodule PrismWeb.LookTest do
     end
   end
 
-  describe "what every page shares" do
+  describe "every page" do
     test "names its colours by the roles, never by a grey or a hue of Tailwind's" do
-      for {file, source} <- shared() do
+      for {file, source} <- pages() do
         found =
           Regex.scan(
             ~r/\b(?:bg|text|border|ring|divide|outline|placeholder|from|to|fill|stroke)-(?:gray|slate|zinc|blue|red|amber|green|emerald|yellow|indigo|purple|sky|orange|rose|teal|violet)-\d{2,3}\b|\b(?:text|bg|border)-white\b/,
@@ -272,7 +195,7 @@ defmodule PrismWeb.LookTest do
         assert @css =~ "--text-#{name}: #{rem}rem;", name
       end
 
-      for {file, source} <- shared() do
+      for {file, source} <- pages() do
         found =
           Regex.scan(
             ~r/\btext-(?:xs|sm|base|lg|xl|[2-9]xl|\[[0-9.]+(?:px|rem|em)\])(?![\w-])/,
