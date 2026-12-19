@@ -94,7 +94,7 @@ defmodule PrismWeb.AquaLive.RestoreComponent do
   """
   @spec ask_reset(Phoenix.LiveView.Socket.t(), map(), keyword()) :: Phoenix.LiveView.Socket.t()
   def ask_reset(socket, args, opts) do
-    %{title: title, sentence: sentence, labels: labels} = Sanctum.Catalog.words("aqua.reset")
+    %{title: title, sentence: sentence} = words = Sanctum.Catalog.words("aqua.reset")
 
     case Sanctum.Catalog.describe(socket.assigns.context, "aqua.reset", args) do
       {:ok, %{details: details, takes: takes}} ->
@@ -102,7 +102,7 @@ defmodule PrismWeb.AquaLive.RestoreComponent do
 
         facts =
           for key <- ["consequences", "keeps"], lines = details[key], lines != nil do
-            "#{labels[key]}: #{Enum.join(List.wrap(lines), "; ")}."
+            "#{Prima.Operation.label(words, key)}: #{Enum.join(List.wrap(lines), "; ")}."
           end
 
         PrismWeb.SystemLayer.ask(socket, %{

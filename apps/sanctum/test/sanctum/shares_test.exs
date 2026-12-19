@@ -230,19 +230,24 @@ defmodule Sanctum.SharesTest do
   # `reagents` (references), registered as the Compendium registers one.
   defp tincture!(owner, reagents \\ []) do
     name = "dash-#{uniq()}"
+    tincture_version!(owner, name, "1.0.0", reagents)
+    "t:local." <> name
+  end
+
+  defp tincture_version!(owner, name, version, reagents) do
     now = DateTime.utc_now()
 
     manifest = %{
-      "version" => "1.0.0",
+      "version" => version,
       "tincture" => %{"entry" => "index.html"},
       "dependencies" => %{"static" => reagents}
     }
 
     {:ok, _row} =
       Arca.EntryStorage.put_entry(Context.actor(owner), %{
-        id: "cmp_#{name}",
+        id: "cmp_#{name}_#{version}",
         name: name,
-        version: "1.0.0",
+        version: version,
         kind: "t",
         description: name,
         tags: "[]",
@@ -259,7 +264,7 @@ defmodule Sanctum.SharesTest do
         updated_at: now
       })
 
-    "t:local." <> name
+    :ok
   end
 
   # A reagent `publisher`.`name` installed in the owner's athanor as the
@@ -309,6 +314,58 @@ defmodule Sanctum.SharesTest do
         answer
       )
     )
+  end
+
+  # A share of `reference` refused as too long to show whole, for its
+  # `detail`, sharing nothing; and asked once the owner removes their
+  # answers, as the refusal says. Answers the refusal.
+  defp assert_shortened(owner, reference, detail) do
+    ask = fn -> Shares.create(owner, %{tincture: reference, audience: "everyone"}) end
+    assert {:error, %Prima.Refusal{reason: {:too_long, ^detail}} = refused} = ask.()
+
+    assert refused.message ==
+             "This is too long to show in full where it is confirmed, so it is not asked. " <>
+               "It lists what you always allowed its reagents. Remove what it no longer needs " <>
+               "on each reagent's page, under Permissions, then share it again."
+
+    assert {:ok, []} = Shares.list(owner)
+
+    {:ok, answers} = Sanctum.Questions.answers(owner, "acme", "tables")
+    for answer <- answers.answers, do: :ok = Sanctum.Questions.forget(owner, answer.id)
+    assert {:error, {:confirmation_required, _asked}} = ask.()
+    refused
+  end
+
+  # What the stored `record` shows, once its labels are found to be its
+  # operation's own, one for each detail.
+  defp shown(record) do
+    {labels, preview} = record.preview |> Jason.decode!() |> Map.pop("labels")
+    names = Map.keys(preview["details"] || %{})
+
+    assert labels ==
+             for({name, label} <- labelled(record.operation, names), do: [name, label])
+
+    preview
+  end
+
+  defp labelled(operation, names),
+    do: Prima.Operation.labelled(Sanctum.Catalog.words(operation), names)
+
+  # The owner's standing allow of a write to `path` by the reagent
+  # `acme.tables`, for the tincture `reference`.
+  defp allowed_storage!(owner, reference, path) do
+    "t:" <> tincture = reference
+    line = "storage write " <> path
+
+    {:ok, _row} =
+      Sanctum.Questions.set(
+        owner,
+        "acme",
+        "tables",
+        line,
+        Sanctum.Questions.line_digest(line),
+        %Prima.Question.Standing{effect: :allow, caller: {:tincture, tincture}}
+      )
   end
 
   # The owner shares the tincture `reference` with the audience `over`
@@ -1168,7 +1225,7 @@ defmodule Sanctum.SharesTest do
         record = confirmation!(terry, secret)
         assert record.action == "credential_sharing"
 
-        assert Jason.decode!(record.preview) ==
+        assert shown(record) ==
                  Map.merge(preview_frame(terry, operation), %{
                    "resource" => resource,
                    "details" => details
@@ -1196,7 +1253,7 @@ defmodule Sanctum.SharesTest do
                  expected: to_traders
                })
 
-      assert Jason.decode!(confirmation!(terry, widened).preview) ==
+      assert shown(confirmation!(terry, widened)) ==
                Map.put(preview_frame(terry, "share.set_audience"), "details", widened(traders))
     end
 
@@ -1221,7 +1278,7 @@ defmodule Sanctum.SharesTest do
                  expected: to_traders
                })
 
-      assert Jason.decode!(confirmation!(terry, widened).preview) ==
+      assert shown(confirmation!(terry, widened)) ==
                Map.put(preview_frame(terry, "share.set_audience"), "details", widened(traders))
     end
 
@@ -1712,7 +1769,7 @@ defmodule Sanctum.SharesTest do
         record = confirmation!(terry, id)
         assert record.action == "credential_sharing"
 
-        assert Jason.decode!(record.preview) ==
+        assert shown(record) ==
                  Map.merge(preview_frame(terry, operation), %{
                    "resource" => name,
                    "details" => details
@@ -1725,22 +1782,25 @@ defmodule Sanctum.SharesTest do
       end
     end
 
-    test "a list on its card past the confirmation's bound shows its first items and the " <>
-           "count of the rest",
+    # Every item of a card is shown or the share is not asked: nothing is
+    # counted in place of being shown.
+    test "as many answers of a kind as a confirmation shows are each shown, and one more asks nothing",
          %{terry: terry} do
       reference = tincture!(terry, ["r:acme.weather"])
       reagent!(terry, "acme", "weather")
+      ask = fn -> Shares.create(terry, %{tincture: reference, audience: "everyone"}) end
 
-      for n <- 1..70 do
-        for_visits!(terry, reference, "acme", "weather", %{line: "http host#{100 + n}.example"})
-      end
+      answer =
+        &for_visits!(terry, reference, "acme", "weather", %{line: "http host#{&1}.example"})
 
-      assert {:error, {:confirmation_required, %{id: id}}} =
-               Shares.create(terry, %{tincture: reference, audience: "everyone"})
+      for n <- 101..164, do: answer.(n)
 
+      assert {:error, {:confirmation_required, %{id: id}}} = ask.()
       %{"details" => details} = Jason.decode!(confirmation!(terry, id).preview)
-      assert length(details["addresses"]) == 64
-      assert details["addresses_more"] == "6 more"
+      assert Enum.sort(details["addresses"]) == for(n <- 101..164, do: "host#{n}.example")
+
+      answer.(165)
+      assert {:error, %Prima.Refusal{reason: {:too_long, "addresses"}}} = ask.()
     end
 
     # A chat of any size is named within the preview's bound, and never
@@ -1868,80 +1928,85 @@ defmodule Sanctum.SharesTest do
       assert {from, to} == {"the chat " <> named[traders.id], "the chat " <> named[bakers.id]}
     end
 
-    # No answer the owner could give prevents a share: an item past the
-    # preview's bound is shown cut to it, at a character's edge, and marked.
-    test "an item on its card past the confirmation's bound is shown cut to it, visibly, at a " <>
-           "character's edge",
-         %{terry: terry} do
+    # A share's card is shown whole where it is confirmed or the share is
+    # not asked, and the refusal says where what is stored is shortened:
+    # each way out, taken, asks the share.
+    test "a long answer is shown whole, never cut", %{terry: terry} do
       reference = tincture!(terry, ["r:acme.tables"])
-      "t:local." <> name = reference
       reagent!(terry, "acme", "tables")
-
-      # Cut at the bound, the last character is split: the cut steps back.
-      path =
-        Enum.join(
-          [String.duplicate("a", 208) | List.duplicate(String.duplicate("é", 101), 4)],
-          "/"
-        )
-
-      assert byte_size(path) == 1020
-      line = "storage write " <> path
-
-      assert {:ok, _row} =
-               Sanctum.Questions.set(
-                 terry,
-                 "acme",
-                 "tables",
-                 line,
-                 Sanctum.Questions.line_digest(line),
-                 %Prima.Question.Standing{effect: :allow, caller: {:tincture, "local." <> name}}
-               )
+      path = Enum.join(List.duplicate(String.duplicate("a", 203), 5), "/")
+      assert byte_size("write " <> path) == 1_025
+      allowed_storage!(terry, reference, path)
 
       assert {:error, {:confirmation_required, %{id: id}}} =
                Shares.create(terry, %{tincture: reference, audience: "everyone"})
 
-      %{"details" => %{"storage" => [shown]}} = Jason.decode!(confirmation!(terry, id).preview)
-      full = "write " <> path
-      assert byte_size(full) > Prima.Confirmation.Preview.max_text()
-      assert String.ends_with?(shown, "…")
-      kept = binary_part(shown, 0, byte_size(shown) - byte_size("…"))
-      assert String.valid?(kept)
-      assert String.starts_with?(full, kept)
-      assert byte_size(kept) == Prima.Confirmation.Preview.max_text() - byte_size("…") - 1
+      assert %{"details" => %{"storage" => [shown]}} =
+               Jason.decode!(confirmation!(terry, id).preview)
+
+      assert shown == "write " <> path
     end
 
-    # What is distinct is decided on the whole answer: answers that read
-    # alike only once cut are each shown, and the rest counted.
-    test "answers that differ only past the confirmation's bound are each shown, and the " <>
-           "count of the rest counts them",
+    test "a share whose card is too long to show whole is refused, shares nothing, and is asked " <>
+           "once its owner removes answers as it says",
          %{terry: terry} do
       reference = tincture!(terry, ["r:acme.tables"])
-      "t:local." <> name = reference
       reagent!(terry, "acme", "tables")
-      prefix = Enum.join(List.duplicate(String.duplicate("a", 202), 5), "/") <> "/"
+      folder = Enum.join(List.duplicate(String.duplicate("a", 200), 2), "/") <> "/"
 
-      for n <- 1000..1065 do
-        path = prefix <> Integer.to_string(n)
-        assert byte_size(path) == 1019
-        line = "storage write " <> path
-
-        assert {:ok, _row} =
-                 Sanctum.Questions.set(
-                   terry,
-                   "acme",
-                   "tables",
-                   line,
-                   Sanctum.Questions.line_digest(line),
-                   %Prima.Question.Standing{effect: :allow, caller: {:tincture, "local." <> name}}
-                 )
+      allow = fn ->
+        for n <- 1000..1063, do: allowed_storage!(terry, reference, folder <> "#{n}")
       end
 
-      assert {:error, {:confirmation_required, %{id: id}}} =
-               Shares.create(terry, %{tincture: reference, audience: "everyone"})
+      allow.()
+      refused = assert_shortened(terry, reference, "storage")
 
-      details = Jason.decode!(confirmation!(terry, id).preview)["details"]
-      assert {length(details["storage"]), details["storage_more"]} == {64, "2 more"}
-      assert Enum.all?(details["storage"], &String.ends_with?(&1, "…"))
+      # The sharing sheet's own operation says the same.
+      allow.()
+
+      assert {:error, ^refused} =
+               Sanctum.Providers.Share.handle(terry, %{
+                 "action" => "create",
+                 "tincture" => reference,
+                 "audience" => "everyone"
+               })
+    end
+
+    test "a tincture that uses more reagents than can be shown is shared once a newer version uses fewer",
+         %{terry: terry} do
+      many = for n <- 1..65, do: "r:acme.part#{n}"
+      reference = tincture!(terry, many)
+      ask = fn -> Shares.create(terry, %{tincture: reference, audience: "everyone"}) end
+
+      assert {:error, %Prima.Refusal{reason: {:too_long, "reagents"}, message: sentence}} = ask.()
+      assert sentence =~ "Share it once its newest version uses fewer."
+
+      "t:local." <> name = reference
+      tincture_version!(terry, name, "1.1.0", Enum.take(many, 64))
+      assert {:error, {:confirmation_required, _asked}} = ask.()
+    end
+
+    test "a move that ends more visits than can be shown is refused, and revoking then sharing asks",
+         %{terry: terry, alice: alice} do
+      reference = tincture!(terry)
+      traders = thread!(terry, [alice])
+      to_traders = %{audience: "thread", thread_id: traders.id}
+      to_bakers = %{audience: "thread", thread_id: thread!(terry).id}
+      share = tincture_share!(terry, reference, to_traders)
+      for n <- 1..65, do: visit!(person!("visitor #{n}"), share)
+
+      move = Map.merge(to_bakers, %{share_id: share.id, expected: to_traders})
+
+      assert {:error, %Prima.Refusal{reason: {:too_long, "visits"}, message: sentence}} =
+               Shares.set_audience(terry, move)
+
+      assert sentence =~ "Revoke the share, which ends their visits, then share it again."
+      assert {:ok, [%{audience: "thread", status: "active"}]} = Shares.list(terry)
+
+      :ok = revoke!(terry, share)
+
+      assert {:error, {:confirmation_required, _asked}} =
+               Shares.create(terry, Map.put(to_bakers, :tincture, reference))
     end
 
     # A visit's run uses its owner's own entries alone, and only answers

@@ -565,15 +565,15 @@ defmodule Aqua.Providers.Thread do
             title: "Paste aloud into the chat",
             sentence:
               "These lines are posted in the chat under your name, with their files, for everyone in it to read; they cannot be taken back.",
-            labels: %{
-              "thread" => "From thread",
-              "message_ids" => "Lines",
-              "target_thread" => "Chat id",
-              "client_id" => "Paste id",
-              "lines" => "Says",
-              "chat" => "Into",
-              "pasted" => "Pasted"
-            }
+            labels: [
+              {"thread", "From thread"},
+              {"message_ids", "Lines"},
+              {"target_thread", "Chat id"},
+              {"client_id", "Paste id"},
+              {"lines", "Says"},
+              {"chat", "Into"},
+              {"pasted", "Pasted"}
+            ]
           }
         ),
         Operation.new(
@@ -601,7 +601,7 @@ defmodule Aqua.Providers.Thread do
             title: "Archive the thread",
             sentence:
               "A daily or workspace thread goes behind your list's Archived filter; a crew member's thread is retired, and its member's next job opens a new one. Nothing is archived while work runs in it: stop the work first.",
-            labels: %{"thread" => "Thread"}
+            labels: [{"thread", "Thread"}]
           }
         ),
         Operation.new(
@@ -727,19 +727,19 @@ defmodule Aqua.Providers.Thread do
             title: "Delete the thread",
             sentence:
               "Its posts, files and turns go, with every crew thread under it and any record a program keeps of them; each thread that read it forgets what it read, and work running in any of them stops. This cannot be undone.",
-            labels: %{
-              "thread" => "Thread",
-              "shown_threads" => "Thread ids",
-              "shown_readers" => "Reader ids",
-              "shown_working" => "Ends work",
-              "goes" => "Goes",
-              "forgets" => "Forgets it",
-              "work" => "Work",
-              "deleted" => "Deleted",
-              "readers" => "Forgot it",
-              "stopped" => "Stopped",
-              "not_stopped" => "Not confirmed stopped"
-            }
+            labels: [
+              {"thread", "Thread"},
+              {"shown_threads", "Thread ids"},
+              {"shown_readers", "Reader ids"},
+              {"shown_working", "Ends work"},
+              {"goes", "Goes"},
+              {"forgets", "Forgets it"},
+              {"work", "Work"},
+              {"deleted", "Deleted"},
+              {"readers", "Forgot it"},
+              {"stopped", "Stopped"},
+              {"not_stopped", "Not confirmed stopped"}
+            ]
           }
         )
       ],

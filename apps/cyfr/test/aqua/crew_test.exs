@@ -2149,8 +2149,8 @@ defmodule Aqua.CrewTest do
     end
 
     assert {:error, :not_found} = Tape.thread(ctx, child.id)
-    %{labels: labels} = Sanctum.Catalog.words("thread.delete")
-    unconfirmed = "#{labels["not_stopped"]}: 1 turn"
+    words = Sanctum.Catalog.words("thread.delete")
+    unconfirmed = "#{Prima.Operation.label(words, "not_stopped")}: 1 turn"
     # A warning, never the pane's word of an ordinary success.
     warning = ~s([id$="-flash-error"])
     assert has_element?(pane, warning, unconfirmed)

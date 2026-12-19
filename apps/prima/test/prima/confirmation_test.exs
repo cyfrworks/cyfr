@@ -156,4 +156,87 @@ defmodule Prima.ConfirmationTest do
     assert Preview.decode(Map.put(preview, "details", %{"n" => 1})) ==
              {:error, {:invalid_field, "details"}}
   end
+
+  test "a preview's labels are one for each detail, in the order they are read, bound by the digest" do
+    record = vectors()["record"]
+    details = %{"hosts" => ["api.example.com"], "disclosed" => "no"}
+    labels = [["hosts", "May be sent to"], ["disclosed", "Reagents may read it"]]
+    preview = Map.merge(record["preview"], %{"details" => details, "labels" => labels})
+
+    assert {:ok, %Preview{labels: [{"hosts", "May be sent to"}, {"disclosed", _}]} = read} =
+             Preview.decode(preview)
+
+    assert Preview.encode(read) == preview
+
+    assert Preview.new(
+             home: read.home,
+             athanor: read.athanor,
+             operation: read.operation,
+             resource: read.resource,
+             details: details,
+             labels: read.labels
+           ) == {:ok, read}
+
+    digest = fn preview ->
+      {:ok, record} = Confirmation.decode(%{record | "preview" => preview})
+      Confirmation.digest(record)
+    end
+
+    digests =
+      for labels <- [labels, Enum.reverse(labels), [["hosts", "Hosts"], Enum.at(labels, 1)]],
+          do: digest.(%{preview | "labels" => labels})
+
+    assert length(Enum.uniq(digests)) == 3
+
+    # A record stored before its labels were has none, and still reads.
+    assert {:ok, %Preview{labels: [], details: ^details}} =
+             Preview.decode(Map.delete(preview, "labels"))
+
+    for {name, bad} <- %{
+          "a detail with no label" => tl(labels),
+          "a label with no detail" => labels ++ [["port", "Port"]],
+          "a detail labelled twice" => labels ++ [["hosts", "Hosts"]],
+          "a label that is empty" => [["hosts", ""], Enum.at(labels, 1)],
+          "a label past its bound" => [["hosts", String.duplicate("l", 256)], Enum.at(labels, 1)],
+          "a label that is not text" => [["hosts", 1], Enum.at(labels, 1)],
+          "no list" => %{"hosts" => "May be sent to"},
+          "an empty list" => []
+        } do
+      assert Preview.decode(%{preview | "labels" => bad}) == {:error, {:invalid_field, "labels"}},
+             name
+    end
+  end
+
+  test "a preview's detail that could not be drawn as it is is refused by its name" do
+    preview = vectors()["record"]["preview"]
+
+    for value <- ["", "two\nlines", "a\ttab", ["fine", "two\nlines"], [""], "\u007f"] do
+      assert Preview.decode(Map.put(preview, "details", %{"note" => value, "ok" => "x"})) ==
+               {:error, {:not_shown, "note"}},
+             inspect(value)
+    end
+  end
+
+  test "a preview too long to show whole is refused by its longest detail's name" do
+    preview = vectors()["record"]["preview"]
+    text = &String.duplicate("x", &1)
+    read = &Preview.decode(Map.put(preview, "details", &1))
+
+    # One text is as long as the whole has room for.
+    assert {:ok, _} = read.(%{"note" => text.(20_000), "list" => List.duplicate("x", 64)})
+    assert {:ok, _} = read.(%{"list" => [text.(20_000)]})
+    assert read.(%{"note" => text.(Preview.max_bytes())}) == {:error, {:too_long, "note"}}
+    assert read.(%{"list" => [text.(Preview.max_bytes())]}) == {:error, {:too_long, "list"}}
+    assert read.(%{"list" => List.duplicate("x", 65)}) == {:error, {:too_long, "list"}}
+
+    assert {:ok, _} = read.(Map.new(1..32, &{"d#{&1}", "x"}))
+    assert read.(Map.new(1..33, &{"d#{&1}", "x"})) == {:error, {:too_long, nil}}
+
+    # Each detail within its own bound, and the whole past the preview's.
+    details = %{"paths" => List.duplicate(text.(1_000), 20), "hosts" => List.duplicate("h", 64)}
+    assert {:ok, _} = read.(details)
+
+    assert read.(Map.put(details, "hosts", List.duplicate(text.(100), 64))) ==
+             {:error, {:too_long, "paths"}}
+  end
 end

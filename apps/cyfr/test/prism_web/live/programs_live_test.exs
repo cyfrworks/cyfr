@@ -2317,12 +2317,11 @@ defmodule PrismWeb.ProgramsLiveTest do
 
     assert {:ok, _} = Arca.ProgramStorage.get(ctx(athanor), "claude")
 
-    assert %{"details" => %{"folder" => folder} = details} =
-             asked(user, athanor, "programs.delete")
+    assert %{"details" => details} = asked(user, athanor, "programs.delete")
 
-    assert folder == "its own folder on this CYFR"
-    refute Map.has_key?(details, "grants_asking_again")
-    assert details["consequences"] == "its sessions, and its folder with everything kept there"
+    assert details == %{
+             "consequences" => "its sessions, and its folder with everything kept there"
+           }
 
     facts =
       view
@@ -2574,6 +2573,31 @@ defmodule PrismWeb.ProgramsLiveTest do
 
     refute Map.has_key?(details, "grants_asking_again")
     refute has_element?(view, ~s(#system-layer [data-test="confirmation-facts"]), "What goes")
+
+    assert has_element?(
+             view,
+             ~s(#system-layer [data-test="confirmation-facts"] bdi),
+             "Folder size limit"
+           )
+
+    # Its details read in the order its operation declares, as they do on
+    # the device's window and the account pages.
+    labels =
+      view
+      |> element(~s(#system-layer [data-test="prompt-details"]))
+      |> render()
+      |> LazyHTML.from_fragment()
+      |> LazyHTML.query("dt")
+      |> Enum.map(&(&1 |> LazyHTML.text() |> String.trim()))
+
+    assert labels == [
+             "Command",
+             "Hosts it may reach",
+             "Tools it may offer",
+             "Keeps its files in",
+             "Folder size limit"
+           ]
+
     assert {:ok, ^row} = Arca.ProgramStorage.get(ctx(athanor), "gh")
 
     confirm!(view, user, athanor, "programs.update")

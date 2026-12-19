@@ -1503,7 +1503,7 @@ func confirmable(t *testing.T) (*fakeHome, *box, string) {
 	p := setUpAndOpen(t, home, b)
 	home.mu.Lock()
 	home.pending["cnr_1"] = map[string]any{"operation": "vault.create", "preview": map[string]any{"resource": "github", "athanor": "Household"},
-		"words": map[string]any{"title": "Add the credential", "sentence": "CYFR keeps the credential for this athanor.", "labels": map[string]any{}}}
+		"words": map[string]any{"title": "Add the credential", "sentence": "CYFR keeps the credential for this athanor."}}
 	home.mu.Unlock()
 	return home, b, p
 }
@@ -1566,7 +1566,7 @@ func TestConfirm_TheNextConfirmationOpensWithoutTheLastOnesAnswer(t *testing.T) 
 	}
 	home.mu.Lock()
 	home.pending["cnr_2"] = map[string]any{"operation": "key.create", "preview": map[string]any{"resource": "deploy"},
-		"words": map[string]any{"title": "Make the API key", "sentence": "The key acts for you until it is revoked.", "labels": map[string]any{}}}
+		"words": map[string]any{"title": "Make the API key", "sentence": "The key acts for you until it is revoked."}}
 	home.mu.Unlock()
 	page := body(b.do(http.MethodGet, "/confirm?ref=cnr_2", "", nil))
 	if !strings.Contains(page, "Make the API key deploy?") || strings.Contains(page, "Confirmed on this device") {
@@ -1584,7 +1584,7 @@ func TestConfirm_AnotherConfirmationOpensWithoutAWrongPassphrasesSentence(t *tes
 	}
 	home.mu.Lock()
 	home.pending["cnr_2"] = map[string]any{"operation": "key.create", "preview": map[string]any{"resource": "deploy"},
-		"words": map[string]any{"title": "Make the API key", "sentence": "The key acts for you until it is revoked.", "labels": map[string]any{}}}
+		"words": map[string]any{"title": "Make the API key", "sentence": "The key acts for you until it is revoked."}}
 	home.mu.Unlock()
 	page := body(b.do(http.MethodGet, "/confirm?ref=cnr_2", "", nil))
 	if !strings.Contains(page, "Make the API key deploy?") || strings.Contains(page, "not this device") {
@@ -1596,13 +1596,17 @@ func TestConfirm_AnotherConfirmationOpensWithoutAWrongPassphrasesSentence(t *tes
 // declares, as the CYFR's record carries them and
 // tests/fixtures/confirmation_pending.json holds them: its title and
 // resource as one question, then where it was asked and each detail by
-// its label, and nowhere the operation's tool.action name.
+// the label its preview carries, in the labels' order, a list a line an
+// item, and nowhere the operation's tool.action name.
 func TestConfirm_AsksTheChangeInItsOperationsWords(t *testing.T) {
 	var v struct {
 		Cases []struct {
 			Entry    map[string]any `json:"entry"`
 			Question string         `json:"question"`
-			Rows     [][2]string    `json:"rows"`
+			Rows     []struct {
+				Label string   `json:"label"`
+				Lines []string `json:"lines"`
+			} `json:"rows"`
 		} `json:"cases"`
 	}
 	fixture(t, "confirmation_pending.json", &v)
@@ -1620,10 +1624,13 @@ func TestConfirm_AsksTheChangeInItsOperationsWords(t *testing.T) {
 		if !strings.Contains(page, "<h1>"+c.Question+"</h1>") || operation == "" || strings.Contains(page, operation) {
 			t.Fatalf("%s is not asked as %q:\n%s", operation, c.Question, page)
 		}
+		rest := page
 		for _, row := range c.Rows {
-			if !strings.Contains(page, "<dt>"+row[0]+"</dt><dd>"+row[1]+"</dd>") {
-				t.Fatalf("%s does not draw %q as %q:\n%s", operation, row[1], row[0], page)
+			_, after, drawn := strings.Cut(rest, "<dt>"+row.Label+"</dt><dd><div>"+strings.Join(row.Lines, "</div><div>")+"</div></dd>")
+			if !drawn {
+				t.Fatalf("%s does not draw %q as %q, a line an item and in the preview's order:\n%s", operation, row.Lines, row.Label, page)
 			}
+			rest = after
 		}
 	}
 }
@@ -1643,7 +1650,8 @@ func TestConfirm_DrawsWhatARemovalOfAPersonsDiskTakes(t *testing.T) {
 	}}
 	home.mu.Unlock()
 	page := html.UnescapeString(body(b.do(http.MethodGet, "/confirm?ref=cnr_2", "", nil)))
-	if !strings.Contains(page, said) {
+	// Its preview, stored without labels, reads by the details' own names.
+	if !strings.Contains(page, "<dt>consequences</dt><dd><div>"+said+"</div></dd>") {
 		t.Fatalf("the confirmation page does not say what goes:\n%s", page)
 	}
 }
@@ -1728,7 +1736,7 @@ const unreadableConfirmation = "CYFR holds a confirmation by that name that this
 func TestConfirm_ARecordItCannotReadIsNotDrawn(t *testing.T) {
 	home, b, _ := confirmable(t)
 	home.mu.Lock()
-	home.pending["cnr_1"]["words"] = map[string]any{"title": "Add the credential", "labels": map[string]any{}}
+	home.pending["cnr_1"]["words"] = map[string]any{"title": "Add the credential"}
 	home.mu.Unlock()
 	page := body(b.do(http.MethodGet, "/confirm?ref=cnr_1", "", nil))
 	if !strings.Contains(page, unreadableConfirmation) || strings.Contains(page, "Add the credential") {

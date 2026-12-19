@@ -12,7 +12,6 @@
     "words"
   ],
   "words_fields": [
-    "labels",
     "sentence",
     "title"
   ],
@@ -43,7 +42,37 @@
               "API_KEY"
             ],
             "disclosed": "no"
-          }
+          },
+          "labels": [
+            [
+              "hosts",
+              "May be sent to"
+            ],
+            [
+              "scheme",
+              "Scheme"
+            ],
+            [
+              "port",
+              "Port"
+            ],
+            [
+              "methods",
+              "Methods"
+            ],
+            [
+              "paths",
+              "Paths"
+            ],
+            [
+              "field_names",
+              "Stored as"
+            ],
+            [
+              "disclosed",
+              "Reagents may read it"
+            ]
+          ]
         },
         "asker": {
           "kind": "session",
@@ -57,53 +86,186 @@
         ],
         "words": {
           "title": "Add the credential",
-          "sentence": "It is sealed in your vault, and only what you allow when you are asked may use it.",
-          "labels": {
-            "hosts": "May be sent to",
-            "scheme": "Scheme",
-            "port": "Port",
-            "methods": "Methods",
-            "paths": "Paths",
-            "field_names": "Stored as",
-            "disclosed": "Reagents may read it"
-          }
+          "sentence": "It is sealed in your vault, and only what you allow when you are asked may use it."
         },
         "one_step": false
       },
       "question": "Add the credential prod-key?",
       "rows": [
-        [
-          "In",
-          "Household at https://cyfr.example"
+        {
+          "label": "In",
+          "lines": [
+            "Household at https://cyfr.example"
+          ]
+        },
+        {
+          "label": "May be sent to",
+          "lines": [
+            "api.example.com"
+          ]
+        },
+        {
+          "label": "Scheme",
+          "lines": [
+            "http"
+          ]
+        },
+        {
+          "label": "Port",
+          "lines": [
+            "8080"
+          ]
+        },
+        {
+          "label": "Methods",
+          "lines": [
+            "POST"
+          ]
+        },
+        {
+          "label": "Paths",
+          "lines": [
+            "/v1/"
+          ]
+        },
+        {
+          "label": "Stored as",
+          "lines": [
+            "API_KEY"
+          ]
+        },
+        {
+          "label": "Reagents may read it",
+          "lines": [
+            "no"
+          ]
+        }
+      ]
+    },
+    {
+      "entry": {
+        "ref": "cnr_vector_account",
+        "operation": "vault.authorize",
+        "action": "credential_entry",
+        "preview": {
+          "home": "https://cyfr.example",
+          "athanor": "Household",
+          "operation": "vault.authorize",
+          "resource": "acme",
+          "details": {
+            "provider": "acme",
+            "hosts": [
+              "api.acme.example"
+            ],
+            "refresh_address": "https://tokens.acme.example/token",
+            "scopes": [
+              "read",
+              "write"
+            ],
+            "disclosed": "no",
+            "sign_in_address": "https://acme.example/authorize",
+            "sign_in_extras": [
+              "user_scope = admin"
+            ]
+          },
+          "labels": [
+            [
+              "provider",
+              "Provider"
+            ],
+            [
+              "hosts",
+              "May be sent to"
+            ],
+            [
+              "refresh_address",
+              "Its refresh token is sent to"
+            ],
+            [
+              "sign_in_address",
+              "Signs you in at"
+            ],
+            [
+              "sign_in_extras",
+              "And asks there for"
+            ],
+            [
+              "scopes",
+              "Scopes"
+            ],
+            [
+              "disclosed",
+              "Reagents may read it"
+            ]
+          ]
+        },
+        "asker": {
+          "kind": "session",
+          "name": "passkey",
+          "since": "2026-12-09T10:00:00Z"
+        },
+        "state": "pending",
+        "expires_at": "2026-12-09T10:05:00Z",
+        "methods": [
+          "device"
         ],
-        [
-          "May be sent to",
-          "api.example.com"
-        ],
-        [
-          "Scheme",
-          "http"
-        ],
-        [
-          "Port",
-          "8080"
-        ],
-        [
-          "Methods",
-          "POST"
-        ],
-        [
-          "Paths",
-          "/v1/"
-        ],
-        [
-          "Stored as",
-          "API_KEY"
-        ],
-        [
-          "Reagents may read it",
-          "no"
-        ]
+        "words": {
+          "title": "Connect an account as the credential",
+          "sentence": "The account's tokens are sealed in your vault, and only what you allow when you are asked may use them."
+        },
+        "one_step": false
+      },
+      "question": "Connect an account as the credential acme?",
+      "rows": [
+        {
+          "label": "In",
+          "lines": [
+            "Household at https://cyfr.example"
+          ]
+        },
+        {
+          "label": "Provider",
+          "lines": [
+            "acme"
+          ]
+        },
+        {
+          "label": "May be sent to",
+          "lines": [
+            "api.acme.example"
+          ]
+        },
+        {
+          "label": "Its refresh token is sent to",
+          "lines": [
+            "https://tokens.acme.example/token"
+          ]
+        },
+        {
+          "label": "Signs you in at",
+          "lines": [
+            "https://acme.example/authorize"
+          ]
+        },
+        {
+          "label": "And asks there for",
+          "lines": [
+            "user_scope = admin"
+          ]
+        },
+        {
+          "label": "Scopes",
+          "lines": [
+            "read",
+            "write"
+          ]
+        },
+        {
+          "label": "Reagents may read it",
+          "lines": [
+            "no"
+          ]
+        }
       ]
     },
     {
@@ -122,9 +284,21 @@
               "Read files, runs and logs"
             ],
             "tools": [
-              "r:local.tables"
+              "r:local.tables",
+              "mail:send, then file",
+              "notes:add"
             ]
-          }
+          },
+          "labels": [
+            [
+              "scope",
+              "What it may do"
+            ],
+            [
+              "tools",
+              "Reagents it may run"
+            ]
+          ]
         },
         "asker": {
           "kind": "session",
@@ -138,28 +312,33 @@
         ],
         "words": {
           "title": "Make the API key",
-          "sentence": "Whoever holds it acts as you, within its scope, until you revoke it.",
-          "labels": {
-            "scope": "What it may do",
-            "tools": "Reagents it may run"
-          }
+          "sentence": "Whoever holds it acts as you, within its scope, until you revoke it."
         },
         "one_step": false
       },
       "question": "Make the API key deploy?",
       "rows": [
-        [
-          "In",
-          "Household at https://cyfr.example"
-        ],
-        [
-          "What it may do",
-          "Run tools, Read files, runs and logs"
-        ],
-        [
-          "Reagents it may run",
-          "r:local.tables"
-        ]
+        {
+          "label": "In",
+          "lines": [
+            "Household at https://cyfr.example"
+          ]
+        },
+        {
+          "label": "What it may do",
+          "lines": [
+            "Run tools",
+            "Read files, runs and logs"
+          ]
+        },
+        {
+          "label": "Reagents it may run",
+          "lines": [
+            "r:local.tables",
+            "mail:send, then file",
+            "notes:add"
+          ]
+        }
       ]
     },
     {
@@ -178,7 +357,25 @@
             "home_max_bytes": "no limit of its own",
             "hosts": "every public host"
           },
-          "known": true
+          "known": true,
+          "labels": [
+            [
+              "command",
+              "Command"
+            ],
+            [
+              "hosts",
+              "Hosts it may reach"
+            ],
+            [
+              "folder",
+              "Keeps its files in"
+            ],
+            [
+              "home_max_bytes",
+              "Folder size limit"
+            ]
+          ]
         },
         "asker": {
           "kind": "session",
@@ -193,40 +390,41 @@
         "one_step": true,
         "words": {
           "title": "Add the program",
-          "sentence": "It runs on this CYFR as listed.",
-          "labels": {
-            "command": "Command",
-            "consequences": "What goes",
-            "environment": "Settings it is given",
-            "folder": "Keeps its files in",
-            "home_max_bytes": "Folder size limit",
-            "hosts": "Hosts it may reach",
-            "tool_patterns": "Tools it may offer"
-          }
+          "sentence": "It runs on this CYFR as listed."
         }
       },
       "question": "Add the program antigravity?",
       "rows": [
-        [
-          "In",
-          "Household at https://cyfr.example"
-        ],
-        [
-          "Command",
-          "antigravity"
-        ],
-        [
-          "Keeps its files in",
-          "a folder of its own on this CYFR, made now"
-        ],
-        [
-          "Folder size limit",
-          "no limit of its own"
-        ],
-        [
-          "Hosts it may reach",
-          "every public host"
-        ]
+        {
+          "label": "In",
+          "lines": [
+            "Household at https://cyfr.example"
+          ]
+        },
+        {
+          "label": "Command",
+          "lines": [
+            "antigravity"
+          ]
+        },
+        {
+          "label": "Hosts it may reach",
+          "lines": [
+            "every public host"
+          ]
+        },
+        {
+          "label": "Keeps its files in",
+          "lines": [
+            "a folder of its own on this CYFR, made now"
+          ]
+        },
+        {
+          "label": "Folder size limit",
+          "lines": [
+            "no limit of its own"
+          ]
+        }
       ]
     }
   ]

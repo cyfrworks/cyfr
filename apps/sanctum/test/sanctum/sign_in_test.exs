@@ -1025,7 +1025,14 @@ defmodule Sanctum.SignInTest do
 
     test "names the record's digest, and a passkey of the person confirms it by its key and head",
          %{ctx: ctx, row: row, binding: binding, account: account} do
-      {request, _url} = minted(:confirm, binding, ctx: ctx, ref: row.ref, back: "/a/x/vault")
+      {request, _url} =
+        minted(:confirm, binding,
+          ctx: ctx,
+          ref: row.ref,
+          title: "Add the credential",
+          back: "/a/x/vault"
+        )
+
       assert request.subject == row.digest
 
       assert {:ok, %{purpose: :confirm, ref: ref, back: "/a/x/vault"}} =
@@ -1047,7 +1054,9 @@ defmodule Sanctum.SignInTest do
       dir: dir
     } do
       stranger = dir.dir |> DirectoryServer.account!(dir.url) |> passkey!(dir)
-      {request, _url} = minted(:confirm, binding, ctx: ctx, ref: row.ref)
+
+      {request, _url} =
+        minted(:confirm, binding, ctx: ctx, ref: row.ref, title: "Add the credential")
 
       assert {:error, :answer_refused} = answered(answer(request, stranger), binding)
 

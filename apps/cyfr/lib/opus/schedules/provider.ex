@@ -159,17 +159,17 @@ defmodule Opus.Schedules.Provider do
                           "the note before it."
 
   # What a person reads of a schedule's arguments on a card.
-  @schedule_labels %{
-    "name" => "Name",
-    "cron_expression" => "Time (cron, UTC)",
-    "at" => "Once at",
-    "reference" => "Runs",
-    "input" => "Input",
-    "metadata" => "Metadata",
-    "concurrency" => "Overlapping runs",
-    "missed_runs" => "Missed runs",
-    "catch_up_limit" => "Catch up at most"
-  }
+  @schedule_labels [
+    {"name", "Name"},
+    {"cron_expression", "Time (cron, UTC)"},
+    {"at", "Once at"},
+    {"reference", "Runs"},
+    {"input", "Input"},
+    {"metadata", "Metadata"},
+    {"concurrency", "Overlapping runs"},
+    {"missed_runs", "Missed runs"},
+    {"catch_up_limit", "Catch up at most"}
+  ]
 
   @behaviour Prima.Provider
 
@@ -406,7 +406,7 @@ defmodule Opus.Schedules.Provider do
             words: %{
               title: "Delete the schedule",
               sentence: "It never runs again, and a run of it not yet started does not start.",
-              labels: %{"schedule" => "Schedule", "name" => "Schedule", "schedule_id" => "Id"}
+              labels: [{"schedule", "Schedule"}, {"name", "Schedule"}, {"schedule_id", "Id"}]
             }
           ),
           Operation.new(

@@ -393,9 +393,26 @@ defmodule Sanctum.Shares do
   defp direction_words("moved"), do: "moved to another chat"
   defp direction_words("narrower"), do: "narrower: fewer people may use it"
 
+  # What a tincture's card lists that the person sharing did not type, by
+  # detail, with what shortens it: their standing answers for its reagents,
+  # the reagents its version names and the people who have it open.
+  @answered "It lists what you always allowed its reagents. Remove what it no longer needs on each " <>
+              "reagent's page, under Permissions, then share it again."
+  @stored %{
+    "addresses" => @answered,
+    "keys" => @answered,
+    "storage" => @answered,
+    "secrets" => @answered,
+    "reagents" =>
+      "This version uses more reagents than can be shown. Share it once its newest version uses fewer.",
+    "visits" =>
+      "More people have it open than can be shown. Revoke the share, which ends their visits, " <>
+        "then share it again."
+  }
+
   # A widening or a move asked under its passkey, its card saying who may
   # use the share now, who will, and the change, as `change_details/1`
-  # words them, each within the preview's bounds; a tincture's card beside.
+  # words them; a tincture's card beside.
   defp audience_confirmation(arguments, shown, moving) do
     {resource, card} =
       case shown do
@@ -403,23 +420,12 @@ defmodule Sanctum.Shares do
         {:tincture, name, card} -> {name, card}
       end
 
-    details =
-      case change_details(moving) do
-        %{"visits" => "none"} = details ->
-          Map.new(details, fn {key, text} -> {key, fitted(text)} end)
-
-        details ->
-          details
-          |> Map.delete("visits")
-          |> Map.new(fn {key, text} -> {key, fitted(text)} end)
-          |> Map.merge(Map.new(bounded("visits", moving.visits)))
-      end
-
     %{
       operation: "share.set_audience",
       arguments: arguments,
       resource: resource,
-      details: Map.merge(card, details)
+      details: Map.merge(card, change_details(moving)),
+      stored: @stored
     }
   end
 
@@ -1328,7 +1334,9 @@ defmodule Sanctum.Shares do
   # A tincture share's card: the reagents its manifest names, the owner's
   # standing answers for them a visit's run would use now, by kind, never
   # a value, and what a visit spends and opens. What is distinct is decided
-  # on the whole item, before any cut (`bounded/2`).
+  # on the whole item. The card shows all of it: one too long to show whole
+  # where it is confirmed is refused (`Sanctum.Consent.Authz`), and what
+  # makes it so is stored, so the refusal says where it is shortened.
   defp card(reagents, answers, shared?) do
     by_kind =
       Enum.reduce(answers, %{}, fn answer, acc ->
@@ -1345,10 +1353,7 @@ defmodule Sanctum.Shares do
             items != [],
             do: {kind, items}
 
-    lists
-    |> Enum.flat_map(fn {name, items} -> bounded(name, items) end)
-    |> Map.new()
-    |> Map.put("warnings", tincture_warnings(shared?))
+    lists |> Map.new() |> Map.put("warnings", tincture_warnings(shared?))
   end
 
   # What a tincture's card says of its state: that only the owner's window
@@ -1365,33 +1370,6 @@ defmodule Sanctum.Shares do
       ),
       "You can revoke the share at any time."
     ]
-  end
-
-  # A list of distinct items past the confirmation's bound shows its first
-  # items and the count of the rest; each shown item is cut last, so two
-  # that read alike once cut both show.
-  defp bounded(name, items) do
-    {shown, rest} = Enum.split(items, Prima.Confirmation.Preview.max_list())
-    shown = {name, Enum.map(shown, &fitted/1)}
-    if rest == [], do: [shown], else: [shown, {name <> "_more", "#{length(rest)} more"}]
-  end
-
-  # An item the confirmation's bound cannot hold whole, cut to it at a
-  # character's edge and marked, so no answer the owner could give
-  # prevents a share; the bound stays the preview's.
-  defp fitted(item), do: fitted(item, Prima.Confirmation.Preview.max_text())
-
-  defp fitted(item, max) do
-    if byte_size(item) <= max,
-      do: item,
-      else: whole_characters(binary_part(item, 0, max - byte_size("…"))) <> "…"
-  end
-
-  # A cut that split a character steps back to its start.
-  defp whole_characters(bytes) do
-    if String.valid?(bytes),
-      do: bytes,
-      else: whole_characters(binary_part(bytes, 0, byte_size(bytes) - 1))
   end
 
   # One standing answer as its card names it, by kind, never a value: an
@@ -1438,7 +1416,8 @@ defmodule Sanctum.Shares do
       operation: operation,
       arguments: arguments,
       resource: name,
-      details: Map.merge(sharing_details(audience, caps), card)
+      details: Map.merge(sharing_details(audience, caps), card),
+      stored: @stored
     }
   end
 

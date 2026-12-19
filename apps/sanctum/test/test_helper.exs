@@ -25,6 +25,16 @@ Sanctum.Test.Entries.install!()
 # where there is none (`Sanctum.Test.Settings.install!/0`).
 Sanctum.Test.Settings.install!()
 
+# The operation table, whose words label what a confirmation shows. The host
+# loads it at its boot, which an umbrella run has done; Sanctum's own build
+# configures no provider, so there the suite loads the empty one, and a
+# detail reads by its own name.
+try do
+  Sanctum.Catalog.operations()
+rescue
+  Sanctum.Catalog.NotLoadedError -> Sanctum.Catalog.load!()
+end
+
 # The one redaction vocabulary, which the host feeds Phoenix at boot.
 # Sanctum's own build boots no host, so the suite does what the boot does,
 # before any test reads a filtered parameter; in an umbrella run it puts
