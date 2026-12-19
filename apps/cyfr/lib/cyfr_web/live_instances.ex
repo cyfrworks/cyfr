@@ -57,9 +57,15 @@ defmodule CyfrWeb.LiveInstances do
     :ok
   end
 
-  @doc "The message a connection's process ends on, the one Phoenix's own socket stops on."
-  @spec disconnect() :: Phoenix.Socket.Broadcast.t()
-  def disconnect, do: %Phoenix.Socket.Broadcast{topic: nil, event: "disconnect", payload: %{}}
+  @doc """
+  The message a connection's process ends on: the one Phoenix drains its
+  own sockets with as a server restarts, which closes a page's socket 1012,
+  so the page connects again where it stands. Phoenix's other,
+  `"disconnect"`, closes it 1000, at which LiveView loads the page afresh,
+  seconds later.
+  """
+  @spec disconnect() :: :socket_drain
+  def disconnect, do: :socket_drain
 
   @doc "Whether `pid` is registered as a `kind` serving `instance`'s opening."
   @spec registered?(pid(), kind(), Prima.Instance.t()) :: boolean()

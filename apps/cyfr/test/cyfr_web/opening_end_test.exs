@@ -275,7 +275,11 @@ defmodule CyfrWeb.OpeningEndTest do
 
     next = reopened!(a)
 
-    for socket <- ended, do: assert({8, _code} = ws_recv(socket))
+    # A page's 1012, a restart's, has it connect again where it stands; at
+    # 1000 LiveView would load it afresh.
+    assert [1001, 1012, 1001, 1001] =
+             for(socket <- ended, {8, <<code::16, _why::binary>>} = ws_recv(socket), do: code)
+
     assert CyfrWeb.LiveInstances.connections(a) == []
     assert CyfrWeb.LiveInstances.connections(b) == stand
     for socket <- beside, do: refute(closed?(socket))

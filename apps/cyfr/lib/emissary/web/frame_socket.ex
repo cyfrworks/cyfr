@@ -417,7 +417,7 @@ defmodule Emissary.Web.FrameSocket do
   def handle_info({__MODULE__, :replaced}, state),
     do: {:stop, :normal, {TinctureWire.close_code(:replaced), "replaced"}, state}
 
-  def handle_info(%Phoenix.Socket.Broadcast{event: "disconnect"}, state),
+  def handle_info(:socket_drain, state),
     do: {:stop, :normal, {TinctureWire.close_code(:closing), "closing"}, state}
 
   # Its own frame credential suspended or revoked, and its person's

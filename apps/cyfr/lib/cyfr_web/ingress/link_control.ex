@@ -105,7 +105,7 @@ defmodule CyfrWeb.Ingress.LinkControl do
   def handle_info({:link_drop, key}, state), do: reply(%{"type" => "drop", "key" => key}, state)
 
   # Its opening ended: 1001, going away.
-  def handle_info(%Phoenix.Socket.Broadcast{event: "disconnect"}, state),
+  def handle_info(:socket_drain, state),
     do: {:stop, :normal, {1001, "closing"}, state}
 
   def handle_info(_other, state), do: {:ok, state}

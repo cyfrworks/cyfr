@@ -80,7 +80,7 @@ defmodule Emissary.TwoCyfrsTest do
       assert CyfrWeb.LiveInstances.pids(:device, Instances.a()) == [a_pid]
       assert CyfrWeb.LiveInstances.pids(:device, Instances.b()) == [b_pid]
 
-      disconnect = %Phoenix.Socket.Broadcast{topic: nil, event: "disconnect", payload: %{}}
+      disconnect = CyfrWeb.LiveInstances.disconnect()
       for pid <- CyfrWeb.LiveInstances.pids(:device, Instances.a()), do: send(pid, disconnect)
 
       assert_receive {:device_answer, ^a_pid, {:stop, :normal, {1001, "closing"}, _state}},

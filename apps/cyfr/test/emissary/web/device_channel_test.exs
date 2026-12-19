@@ -182,7 +182,7 @@ defmodule Emissary.Web.DeviceChannelTest do
   describe "the opening's close" do
     test "ends the channel with the protocol's closing code, refusing nothing" do
       [closing] = for %{"name" => "closing", "code" => code} <- vectors()["close_codes"], do: code
-      disconnect = %Phoenix.Socket.Broadcast{topic: nil, event: "disconnect", payload: %{}}
+      disconnect = CyfrWeb.LiveInstances.disconnect()
 
       assert {:stop, :normal, {^closing, "closing"}, %{closed: false}} =
                DeviceChannel.handle_info(disconnect, channel())

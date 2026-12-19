@@ -70,10 +70,11 @@ defmodule CyfrWeb.LiveSocket do
   @doc """
   End every connection `instance`'s opening holds, and no other's: each
   one of that CYFR and activation (`CyfrWeb.LiveInstances.connections/1`)
-  is told `"disconnect"`, which it stops on, a console socket's LiveViews
-  with it, returning its gate ticket. Its client connects again as after
-  any broken connection, and is admitted or refused by its CYFR's gate
-  then. Asking again only repeats it.
+  is told to end (`CyfrWeb.LiveInstances.disconnect/0`), a console
+  socket's LiveViews with it, returning its gate ticket. Its client
+  connects again where it stands, as after any broken connection, and is
+  admitted or refused by its CYFR's gate then. Asking again only repeats
+  it.
   """
   @spec disconnect(Prima.Instance.t()) :: :ok
   def disconnect(%Prima.Instance{} = instance) do

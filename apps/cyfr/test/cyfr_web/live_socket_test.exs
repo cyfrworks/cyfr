@@ -115,7 +115,7 @@ defmodule CyfrWeb.LiveSocketTest do
 
       :ok = LiveSocket.disconnect(a)
 
-      assert_receive {:DOWN, ^a_ref, :process, ^a_socket, {:shutdown, :disconnected}}, 5_000
+      assert_receive {:DOWN, ^a_ref, :process, ^a_socket, {:shutdown, :restart}}, 5_000
 
       # B's socket handled every message sent before the check: it stands.
       assert Process.alive?(b_socket)
@@ -168,7 +168,7 @@ defmodule CyfrWeb.LiveSocketTest do
       :ok = LiveSocket.close(a)
       assert System.monotonic_time(:millisecond) - began < 2_500
 
-      assert_receive {:DOWN, ^answers, :process, _, {:shutdown, :disconnected}}, 5_000
+      assert_receive {:DOWN, ^answers, :process, _, {:shutdown, :restart}}, 5_000
       for ref <- stuck, do: assert_receive({:DOWN, ^ref, :process, _, :killed}, 5_000)
       assert CyfrWeb.LiveInstances.pids(:socket, b) == [beside]
       Process.exit(beside, :kill)
@@ -179,7 +179,7 @@ defmodule CyfrWeb.LiveSocketTest do
       {:ok, socket} = socket!(fn -> CyfrWeb.LiveInstances.register(:socket, ended) end)
       ref = Process.monitor(socket)
       assert_receive {:DOWN, ^ref, :process, ^socket, reason}, 5_000
-      assert reason in [{:shutdown, :disconnected}, :noproc]
+      assert reason in [{:shutdown, :restart}, :noproc]
     end
   end
 
