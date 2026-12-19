@@ -25,11 +25,11 @@ defmodule PrismWeb.AquaPanelLive do
   of the thread's name at most on a tint its id gives, square for a thread
   of the person's own and round for people, its name where the strip has
   room (`assets/css/aqua_panel.css`), and two numbers, neither drawn at
-  none: one while a run is in progress there, and how many posts are unread
-  there (`counted/1`). Its state in words is said to a screen reader, and
-  under the pointer or the keyboard. The order, the counts and the rows
-  are one read (`read_threads/1`). The list scrolls through all of them,
-  the one on screen brought in sight (`AquaStrip`,
+  none: one while a run is in progress there, and how many posts are
+  unread there (`counted/1`). Its state in words is said to a screen
+  reader, and under the pointer or the keyboard. The order, the counts and
+  the rows are one read (`read_threads/1`). The list scrolls through all
+  of them, the one on screen brought in sight (`AquaStrip`,
   `assets/js/aqua_panel/`), and at its very foot one row unfolds the rest
   there, the latest first: earlier days and archived threads, or archived
   chats, so many at a time with Show more at their end until the oldest is
@@ -63,9 +63,12 @@ defmodule PrismWeb.AquaPanelLive do
   A hand's screen shows one thing at a time (`showing`, `hand`): first the
   strip, across the screen; then the thread or chat pressed, on its
   messages, which is the panel open; or its canvas, which is the panel
-  closed. The head of either has the way back to the strip and the switch
-  between the two. Whatever opens a thread opens its messages, the page's
-  address among them; a tincture opened shows the canvas it stands on.
+  closed, the same thread on both. The head of either has the way back to
+  the strip and the switch between the two, and the browser's Back and
+  Escape are ways back too. What covers the rest covers it for the
+  keyboard and a screen reader as well. Whatever opens a thread opens its
+  messages, the page's address among them; a tincture opened shows the
+  canvas it stands on.
 
   ## The panel
 
@@ -117,13 +120,16 @@ defmodule PrismWeb.AquaPanelLive do
   into, `{:room, room, paste_to}`, at mount in its session and whenever
   either changes: `room` is `%{"shared_thread_id", "title"}` while Aqua is
   asked about a chat and nil otherwise, and `paste_to` every chat of the
-  person's in that shape, in the strip's order. It is told whether it is in
-  sight, `{:in_sight, boolean}`: not while the chat, the Steps tab, the
-  hand's strip or a closed panel hides it or has the person's eye. The
-  chat's read mark (`Sanctum.SharedThreads.mark_read/3`) moves to its
-  newest line when the chat comes into sight and as lines land while it
-  shows. A seat's end or a thread's close drops the thread from the rows,
-  from the pane's choices and its room, and says why.
+  person's in that shape, in the strip's order. It is told whether it is
+  in sight, `{:in_sight, sight}`: not while the chat, the Steps tab, the
+  hand's strip or a closed panel hides it, and only `:behind` until the
+  page has said what screen it is, under a page of Prism's and in a
+  browser's tab the person does not look at. So a thread is read when its
+  messages are before the person, and at no other moment. The chat's read
+  mark (`Sanctum.SharedThreads.mark_read/3`) moves to its newest line when
+  the chat comes into sight and as lines land while it shows. A seat's end
+  or a thread's close drops the thread from the rows, from the pane's
+  choices and its room, and says why.
 
   Today's daily thread is made through the tool a headless client asks
   (`thread.today`). Only the person opening the panel on it makes it,
