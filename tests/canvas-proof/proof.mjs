@@ -2117,10 +2117,14 @@ async function taggedThreads(page) {
   seen.tall = await page.evaluate(([h, row]) => [h, row].map((sel) => Math.round(document.querySelector(sel).getBoundingClientRect().height)), [heading("travel"), `${list} button[phx-value-id="daily"]`]);
 
   // The row under its second heading stands at the list's foot with its top
-  // alone in sight, and its thread's other row out of it.
+  // alone in sight, and its thread's other row out of it, in a window so
+  // short that the list is five rows high.
   const pressed = under("travel", both[1]);
   const first = under("home", both[1]);
   const scroll = () => page.$eval(list, (el) => el.scrollTop);
+  const window = page.viewportSize();
+  const room = await page.$eval(list, (el) => el.getBoundingClientRect().height);
+  await page.setViewportSize({ ...window, height: Math.round(window.height - room + 5 * seen.tall[1]) });
   seen.cut = await page.evaluate(([sel, row, other]) => {
     const ul = document.querySelector(sel), foot = ul.getBoundingClientRect().bottom;
     ul.scrollTop += document.querySelector(row).getBoundingClientRect().top - (foot - 30);
@@ -2141,6 +2145,7 @@ async function taggedThreads(page) {
     seen.stays = near(before, seen.pressed.after, 1);
   }
   seen.marked = await page.locator(`${list} [phx-value-id="${threads.get(both[1])}"][aria-current="true"]`).count();
+  await page.setViewportSize(window);
 
   await page.click(heading("travel"));
   await becomes("a heading folded", (now) => is(now, [["home", true, both], ["travel", false, []]]));
