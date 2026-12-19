@@ -1,128 +1,116 @@
 /* The door to every tincture (`#shell-door`, PrismWeb.ShellLive.Door): a
- * popover of the shell's, a grid under a search. Its colours are the
- * page's roles (`app.css`), so it shows light or dark with the frame
- * around it, by the person's choice or the system's. Text is 14px for
- * what is read, 13px for what is secondary, 12px for a label. */
+ * popover of the shell's, a grid under a search, in the page's roles and
+ * text scale (`app.css`), so it shows light or dark with the frame around
+ * it, by the person's choice or the system's. */
 .door {
-  --base: var(--color-surface-base);
-  --raised: var(--color-surface-raised);
-  --overlay: var(--color-surface-overlay);
-  --accent: var(--color-accent-primary);
-  --t1: var(--color-text-primary);
-  --t2: var(--color-text-secondary);
-  --line: var(--color-border-default);
-  --on-accent: var(--color-on-accent);
-  --shade: light-dark(rgb(27 27 47 / 0.12), rgb(0 0 0 / 0.35));
   /* What dims the screen behind it. */
-  --veil: light-dark(rgb(27 27 47 / 0.25), rgb(0 0 0 / 0.5));
+  --veil: light-dark(rgb(33 40 33 / 0.2), rgb(0 0 0 / 0.45));
 
   inset: 0;
   margin: 12dvh auto auto;
   width: min(44rem, calc(100vw - 2rem));
   height: fit-content;
-  max-height: min(34rem, 76dvh);
+  max-height: min(40rem, 76dvh);
   padding: 0;
   flex-direction: column;
   overflow: hidden;
-  border: 1px solid var(--line);
-  border-radius: 12px;
-  background: var(--raised);
-  color: var(--t1);
-  font-size: 14px;
-  line-height: 1.4;
-  box-shadow: 0 12px 40px var(--shade);
+  border-radius: var(--radius-2xl);
+  background: var(--color-surface-raised);
+  color: var(--color-text-primary);
+  box-shadow: var(--shadow-lg);
 }
 .door:popover-open { display: flex; }
 .door::backdrop { background: var(--veil); }
 
 .door header {
-  display: flex;
+  display: grid;
   flex: none;
-  gap: 8px;
-  padding: 12px;
-  border-bottom: 1px solid var(--line);
+  grid-template-columns: 1fr auto;
+  align-items: center;
+  gap: 12px;
+  padding: 20px 24px 16px;
 }
-.door header form { flex: 1; min-width: 0; }
+.door h2 { font-size: var(--text-title); font-weight: var(--font-weight-bold); line-height: var(--text-title--line-height); letter-spacing: var(--text-title--letter-spacing); }
+.door header form { position: relative; grid-column: 1 / -1; }
+.door header form > svg { position: absolute; top: 13px; left: 14px; color: var(--color-text-muted); pointer-events: none; }
 .door input {
   width: 100%;
-  height: 32px;
-  padding: 0 10px;
-  border: 1px solid var(--line);
-  border-radius: 8px;
-  background: var(--base);
-  color: var(--t1);
-  font-size: 14px;
+  height: 46px;
+  padding: 0 14px 0 42px;
+  border: 1px solid var(--color-border-control);
+  border-radius: var(--radius-lg);
+  background: var(--color-surface-raised);
 }
-.door input::placeholder { color: var(--t2); }
-.door header button {
-  flex: none;
-  height: 32px;
-  padding: 0 12px;
-  border-radius: 8px;
-  color: var(--t2);
-  font-size: 13px;
-}
-.door header button:hover { background: var(--overlay); color: var(--t1); }
-.door :is(input, button):focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.door input:hover { border-color: var(--color-text-muted); }
+.door input::placeholder { color: var(--color-text-muted); }
 
-.door-none { margin: auto; padding: 24px; color: var(--t2); text-align: center; }
+.door-none { margin: auto; padding: 24px 24px 40px; color: var(--color-text-secondary); text-align: center; }
+
+/* Nothing made yet: Aqua in its bath, and the one thing to do. */
+.door-empty { position: relative; isolation: isolate; height: 23rem; padding: 12px 28px 0; overflow: hidden; }
+.door-empty h3 { font-size: var(--text-heading); font-weight: var(--font-weight-bold); line-height: var(--text-heading--line-height); }
+.door-empty p { max-width: 26ch; margin: 6px 0 18px; color: var(--color-text-secondary); }
+.door-bath { position: absolute; z-index: -1; inset: auto 0 0; width: 100%; height: auto; }
 
 .door ul {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(13rem, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(17rem, 1fr));
   align-content: start;
-  gap: 8px;
+  gap: 12px;
   margin: 0;
-  padding: 12px;
+  padding: 4px 24px 24px;
   overflow-y: auto;
   list-style: none;
 }
 .door li button {
   display: grid;
-  grid-template-columns: 40px minmax(0, 1fr) auto;
-  grid-template-areas: "icon name new" "icon words words";
-  align-items: start;
-  column-gap: 10px;
+  grid-template-columns: 42px minmax(0, 1fr) auto;
+  grid-template-areas: "icon name new" "icon words new";
+  align-items: center;
+  align-content: center;
+  column-gap: 12px;
+  row-gap: 2px;
   width: 100%;
-  min-height: 64px;
-  padding: 10px;
-  border: 1px solid var(--line);
-  border-radius: 10px;
-  background: var(--base);
-  color: var(--t1);
+  height: 100%;
+  min-height: 88px;
+  padding: 14px;
+  border-radius: var(--radius-lg);
+  background: var(--color-surface-base);
   text-align: left;
 }
-.door li button:hover { background: var(--overlay); }
+.door li button:hover { background: var(--color-surface-overlay); }
 /* A tincture with no words under its name: the name alone, beside its icon. */
-.door li button:not(:has(.door-words)) { align-items: center; }
+.door li button:not(:has(.door-words)) { grid-template-areas: "icon name new"; }
 .door-icon {
   grid-area: icon;
   display: grid;
   place-items: center;
-  width: 40px;
-  height: 40px;
+  width: 42px;
+  height: 42px;
   overflow: hidden;
-  border-radius: 8px;
-  background: var(--overlay);
-  font-size: 18px;
+  border-radius: var(--radius-md);
+  font-size: 26px;
 }
 .door-icon img { width: 100%; height: 100%; object-fit: cover; }
 /* A name takes a second line before it is cut. */
-.door-name { grid-area: name; display: -webkit-box; overflow: hidden; font-weight: 600; overflow-wrap: anywhere; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
-.door-words { grid-area: words; display: -webkit-box; overflow: hidden; color: var(--t2); font-size: 13px; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
+.door-name { grid-area: name; display: -webkit-box; overflow: hidden; font-weight: var(--font-weight-semibold); overflow-wrap: anywhere; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
+.door-words { grid-area: words; display: -webkit-box; overflow: hidden; color: var(--color-text-muted); font-size: var(--text-label); line-height: var(--text-label--line-height); -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
 .door-new {
   grid-area: new;
-  padding: 1px 7px;
-  border-radius: 999px;
-  background: var(--accent);
-  color: var(--on-accent);
-  font-size: 12px;
-  font-weight: 600;
+  padding: 2px 10px;
+  border-radius: 9999px;
+  background: var(--color-surface-overlay);
+  font-size: var(--text-label);
+  font-weight: var(--font-weight-semibold);
+  line-height: var(--text-label--line-height);
 }
 
-/* On a phone the door takes the screen, and its controls a finger. */
+/* On a phone the door takes the screen. */
 @media (width < 640px) {
   .door { width: 100vw; height: 100dvh; max-width: none; max-height: none; margin: 0; border: 0; border-radius: 0; }
-  .door input, .door header button { height: 40px; }
-  .door ul { grid-template-columns: 1fr; }
+  .door header { padding: 12px 16px; }
+  .door ul { grid-template-columns: 1fr; padding: 4px 16px 24px; }
+  .door-empty { flex: 1; height: auto; padding-top: 12dvh; text-align: center; }
+  .door-empty p { margin-inline: auto; }
+  .door-bath { left: 50%; width: 840px; max-width: none; margin-left: -568px; }
 }

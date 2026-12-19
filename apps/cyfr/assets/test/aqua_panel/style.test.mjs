@@ -30,6 +30,15 @@ test("the dock stands over Settings alone while something waits, never over the 
   assert.match(CHROME, /\.canvas-dock\s*\{[^}]*z-index:\s*66;/)
 })
 
+test("while the dock stands over Settings the page and its list end above it, so it covers no bar a page keeps at its foot", () => {
+  assert.match(
+    CHROME,
+    /:root:has\(\.canvas-dock\[data-canvas-waits\]\) :is\(\.settings-page, \.settings-list\) \{ padding-bottom: var\(--canvas-foot\); \}/
+  )
+  // The room the dock takes, its own height and the hand's bar among it.
+  assert.match(CHROME, /--canvas-foot: calc\(var\(--strip-foot, 0px\) \+ var\(--canvas-dock-top\) \+ 8px\);/)
+})
+
 test("on the desk the strip stands above the list beside it, whose place a row's name is shown over", () => {
   assert.match(CSS, /@media \(width >= 1024px\) \{ \.aqua-strip \{ z-index: 71; \} \}/)
   assert.match(CSS, /#aqua-panel-list,\s*\.aqua-panel\s*\{[^}]*z-index:\s*70;/)
@@ -49,4 +58,13 @@ test("the floating lines keep the newest in sight, in the hand as on the desk", 
   // the oldest go first; no rule turns that round for a phone.
   assert.match(CSS, /\.aqua-afloat\s*\{[^}]*justify-content:\s*flex-end;[^}]*overflow:\s*hidden;/)
   assert.doesNotMatch(CSS, /\.aqua-afloat\s*\{[^}]*justify-content:\s*flex-start/)
+})
+
+test("the strip's New and its foot keep their height whatever number of threads there are, so the row the hook keeps last is whole", () => {
+  assert.match(CSS, /\.aqua-strip-start,\s*\.aqua-strip-foot\s*\{\s*flex:\s*none;\s*\}/)
+})
+
+test("a press lands on a button, never on the drawing in it, which a redraw replaces under a held press", () => {
+  const app = readFileSync(new URL("../../css/app.css", import.meta.url), "utf8")
+  assert.match(app, /:is\(button, a\) :is\(svg, img\)\s*\{\s*pointer-events:\s*none;\s*\}/)
 })

@@ -2380,7 +2380,8 @@ test("the app is as the system is, light or dark, the account service's page wit
   assert.equal(world.nativeTheme.themeSource, "dark")
   // The ground a window shows before its page draws is the dark one there.
   const shell = readFileSync(new URL("../../internal/shell/pages.go", import.meta.url), "utf8")
-  assert.match(shell, /const style = `body\{background:#0b1418;/, "the device's pages on the screen are dark, with no light set")
+  const drawn = shell.match(/const style = `body\{background:(#[0-9a-f]{6});/)?.[1]
+  assert.equal(schemeOf(drawn), "dark", "the device's pages on the screen are dark, with no light set")
 })
 
 // A CYFR's page declares the ground of the mode it shows, its person's own
@@ -2392,9 +2393,9 @@ test("the rail is told light or dark as the page beside it declares, and is the 
   assert.ok(r && page, "the rail and the page beside it")
   const told = () => new URL(r.webContents.url).hash.match(/scheme=(\w+)/)?.[1]
   assert.equal(told(), "system", "before the page says anything")
-  page.webContents.emit("did-change-theme-color", {}, "#f5f5fa")
+  page.webContents.emit("did-change-theme-color", {}, "#f0f0f0")
   assert.equal(told(), "light", "a light ground")
-  page.webContents.emit("did-change-theme-color", {}, "#0f0f1a")
+  page.webContents.emit("did-change-theme-color", {}, "#101010")
   assert.equal(told(), "dark", "a dark one")
   page.webContents.emit("did-change-theme-color", {}, null)
   assert.equal(told(), "system", "a page that declares none")

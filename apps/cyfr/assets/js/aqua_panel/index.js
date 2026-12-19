@@ -28,7 +28,8 @@
 // the hand, its search on the desk, or its People at the server's
 // `aqua:people`. Escape inside it leaves it (`leave_list`), and in the hand
 // closes the panel. Left without a pick (`aqua:left`), the focus is the
-// door's that opened it; at a pick, the panel's.
+// door's that opened it; at a pick, the panel's. It runs the clock of the
+// marks in the strip and the lists (`sparkle.js`).
 //
 // `AquaStrip`, on the strip (`#aqua-strip`), hides the icons that do not
 // fit whole, the latest staying. The strip is one list to the keyboard:
@@ -55,6 +56,7 @@
 import {postureFor} from "./geometry.js"
 import {settingsOpen} from "../hooks/cover.js"
 import {localTimes} from "../system_layer/index.js"
+import {sparkles} from "./sparkle.js"
 
 const BUTTON = "aqua-panel-button"
 const PALETTE = "command-palette"
@@ -272,9 +274,11 @@ export const AquaPanelKeys = {
     this.el.addEventListener("keydown", this.onListKey)
     this.handleEvent("aqua:people", () => byId(PEOPLE)?.focus())
     this.handleEvent("aqua:left", ({to}) => byId(to)?.focus())
+    this.sparkles = sparkles(this.el)
   },
 
   updated() {
+    this.sparkles.updated()
     const showing = this.el.dataset?.showing
     const turned = showing !== this.showing
     this.showing = showing
@@ -288,6 +292,7 @@ export const AquaPanelKeys = {
 
   destroyed() {
     window.removeEventListener("keydown", this.onKey)
+    this.sparkles.destroyed()
   },
 
   enter() {

@@ -2012,7 +2012,7 @@ defmodule PrismWeb.ShellDesktopTest do
       assert_push_event(
         view,
         "canvas_appearance",
-        %{appearance: %{"mode" => "dark", "accent" => "#6366f1"}},
+        %{appearance: %{"mode" => "dark", "accent" => "#187d75"}},
         2_000
       )
 
@@ -2022,7 +2022,7 @@ defmodule PrismWeb.ShellDesktopTest do
       assert_push_event(
         view,
         "canvas_appearance",
-        %{appearance: %{"mode" => "light", "accent" => "#4f46e5"}},
+        %{appearance: %{"mode" => "light", "accent" => "#0b655f"}},
         2_000
       )
 

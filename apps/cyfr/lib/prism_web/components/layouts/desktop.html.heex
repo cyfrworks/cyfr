@@ -2,6 +2,7 @@
 <html lang="en" class="h-full bg-surface-base">
   <.document_head page_title={assigns[:page_title]} />
   <body class="relative h-full overflow-hidden antialiased text-text-primary">
+    <.shapes />
     <%!-- The person's desktop: a LiveView of its own beside the page's, so a
           move between the session's pages, which replaces the page's
           LiveView alone, never moves or reloads a frame the desktop holds.
