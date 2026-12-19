@@ -588,7 +588,8 @@ defmodule Emissary.Web.DeviceChannel do
   # answer alone, and its admission lists it, so the connect that follows
   # an admission on the same connection stands (`CyfrWeb.Ingress`). A
   # listed installation of a person the door no longer admits reads the
-  # door's own answer (`Sanctum.Link.refusal/2`).
+  # door's own answer (`Sanctum.Link.refusal/2`), and one the store does
+  # not speak for is told to try again, never that it is not listed.
   defp listed(%{ctx: %{entry: :tunnel, peer: peer}} = state, next) do
     case Sanctum.Link.reach(state.instance, peer) do
       {:standing, _install} -> next.()

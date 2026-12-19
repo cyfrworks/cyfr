@@ -214,11 +214,16 @@ defmodule Sanctum.Link do
   @doc "The reach of the peer `peer` (the module doc); `nil` reaches nothing."
   @spec reach(Prima.Instance.t(), ClientIp.peer() | nil) :: reach()
   def reach(instance, peer) do
-    with true <- ClientIp.peer?(peer),
-         {:ok, reach} <- memoized(instance, peer) do
-      reach
-    else
-      _no_peer_or_unread -> :refused
+    with :unread <- read_reach(instance, peer), do: :refused
+  end
+
+  # `reach/2`, or `:unread` when the store did not say, an opening that has
+  # ended among the reasons.
+  defp read_reach(instance, peer) do
+    case ClientIp.peer?(peer) and memoized(instance, peer) do
+      {:ok, reach} -> reach
+      :error -> :unread
+      false -> :refused
     end
   end
 
@@ -268,12 +273,22 @@ defmodule Sanctum.Link do
   sign-in, as its person reads it: the door's own answer,
   `{:not_invited, name}`, when its key names an installation whose person
   the door no longer admits (`Sanctum.Door.admit_person/2`), removed or
-  blocked, by their name here or none; else `:link_refused`, an
-  installation not on the device list.
+  blocked, by their name here or none; `:unavailable` when the store did
+  not say whether the peer stands, or says by now that it does, so the
+  person is told to try again and never that they are not listed; else
+  `:link_refused`, an installation not on the device list.
   """
   @spec refusal(Prima.Instance.t(), ClientIp.peer() | nil) ::
-          {:not_invited, String.t() | nil} | :link_refused
+          {:not_invited, String.t() | nil} | :unavailable | :link_refused
   def refusal(instance, peer) do
+    case read_reach(instance, peer) do
+      :unread -> :unavailable
+      {:standing, _install} -> :unavailable
+      _unlisted -> unlisted_refusal(instance, peer)
+    end
+  end
+
+  defp unlisted_refusal(instance, peer) do
     with true <- ClientIp.peer?(peer),
          {:ok, %{user_id: user_id}} <-
            Arca.PairedClients.install(
@@ -285,13 +300,14 @@ defmodule Sanctum.Link do
            Sanctum.Door.admit_person(instance, user) do
       {:not_invited, user[:namespace]}
     else
-      _listed_or_unread -> :link_refused
+      {:error, why} when why in [:unavailable, :database_error, :instance_closed] -> :unavailable
+      _unlisted -> :link_refused
     end
   end
 
   # A reach read from the store, a standing one memoized for what the
   # session memo is bound to (the module doc), or `:error` from a store
-  # that does not answer, which `reach/2` reads as refused.
+  # that does not answer.
   defp memoized(instance, peer) do
     now = System.monotonic_time(:millisecond)
 
@@ -423,20 +439,20 @@ defmodule Sanctum.Link do
   """
   @spec admit(Prima.Instance.t(), ClientIp.peer()) :: boolean() | :unread
   def admit(instance, peer) do
-    case memoized(instance, peer) do
-      {:ok, :refused} ->
+    case read_reach(instance, peer) do
+      :refused ->
         pend(instance, peer)
         false
 
-      {:ok, :joining} ->
+      :joining ->
         pend(instance, peer)
         GenServer.call(__MODULE__, {:join, instance, peer})
 
-      {:ok, _standing_or_provisional} ->
-        true
-
-      :error ->
+      :unread ->
         :unread
+
+      _standing_or_provisional ->
+        true
     end
   end
 

@@ -99,8 +99,14 @@ defmodule Cyfr.Instances.Owner do
   file's pools have stopped, and are left to lapse with their leases),
   `:closed` is published, and the owner exits, so its supervisor
   (`Cyfr.Instances.Supervisor`) starts a new opening with a new activation.
-  Nothing serves the ended activation again. At the server's stop the
-  owner stops the pieces in reverse order too. Either way the gate, the
+  Nothing serves the ended activation again. An owner its supervisor
+  stops, as the server stops or as a process the openings start after
+  failed and they start over while the listeners stay up, ends its opening
+  as a close's second phase does: the gate shuts, every participant's
+  `close/1` runs while the file still answers, and the pieces stop in
+  reverse order, all within the one wait its supervisor gives it. A
+  participant whose own processes have stopped by then, as at the server's
+  stop, holds nothing and answers so. However it ends, the gate, the
   last piece, stops first, so admission ends before anything else of the
   opening stops, whatever the lease's countdown says; and the lease is
   released while the file's pools are still open.
@@ -417,8 +423,12 @@ defmodule Cyfr.Instances.Owner do
   def terminate(_reason, %{instance: instance, opening: nil}), do: Sanctum.close(instance)
 
   def terminate(_reason, %{instance: instance, opening: opening}) do
+    deadline = now_ms() + @stop_ms
+    :ok = Gate.shut(instance)
+    _failures = close_participants(instance)
+
     try do
-      Supervisor.stop(opening, :shutdown, @stop_ms)
+      Supervisor.stop(opening, :shutdown, max(deadline - now_ms(), 0))
     catch
       :exit, _gone -> :ok
     end

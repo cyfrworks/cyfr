@@ -3,10 +3,11 @@
 
 defmodule CyfrWeb.OpeningEndTest do
   @moduledoc """
-  What an opening that ends by itself leaves of its connections: none.
+  What an opening that ends leaves of its connections: none.
 
   A CYFR of the case's own loses its lease, as a computer frozen past the
-  lease loses it, and opens again under a new activation. Every
+  lease loses it, or is stopped by the openings' supervisor under listeners
+  that stay up, and opens again under a new activation. Every
   connection here is a real one, to the product's endpoint on its own
   listeners: the link service's control channel on the tunnel listener's
   Unix socket, a page's live socket, a device's channel and a frame's
@@ -42,8 +43,8 @@ defmodule CyfrWeb.OpeningEndTest do
     Prima.Test.Env.put_app_env(:sanctum, :link_secret, @secret)
     Arca.Cache.init()
 
-    a = open!(:ended)
-    b = open!(:beside)
+    {a, a_description} = open!(:ended)
+    {b, _description} = open!(:beside)
 
     CyfrWeb.ServedInstance.serve(
       acquire: fn %Route{entry: entry}, _served ->
@@ -78,14 +79,22 @@ defmodule CyfrWeb.OpeningEndTest do
     start_supervised!(link)
 
     :ok = Cyfr.Bus.subscribe_host(Cyfr.Bus.instances())
-    %{a: a, b: b, tunnel: {:local, tunnel}, port: port, beside_port: beside_port}
+
+    %{
+      a: a,
+      a_description: a_description,
+      b: b,
+      tunnel: {:local, tunnel},
+      port: port,
+      beside_port: beside_port
+    }
   end
 
   defp open!(name) do
     {description, folder} = Cases.description(name)
     on_exit(fn -> Cases.close!(description.id, folder) end)
     {:ok, instance} = Instances.open(description)
-    instance
+    {instance, description}
   end
 
   # `instance` loses its lease as a holder frozen past it does, its
@@ -287,6 +296,39 @@ defmodule CyfrWeb.OpeningEndTest do
     # Opened again, each is the next opening's.
     [_live, _device, _frame] = connected!(ctx.port)
     assert length(CyfrWeb.LiveInstances.connections(next)) == 3
+  end
+
+  # As when a process the openings start after fails: the openings' own
+  # supervisor stops each owner and the CYFR opens again, while the
+  # listeners and the connections they hold stay up.
+  test "an opening its supervisor stopped leaves no connection either, and the next lets a " <>
+         "new computer in",
+       %{a: a, a_description: description, b: b, tunnel: tunnel} = ctx do
+    channel = dialled!(tunnel)
+    assert {true, ^channel} = let_in?(channel, tunnel, hex(key()))
+    ended = connected!(ctx.port)
+    beside = connected!(ctx.beside_port)
+    assert length(CyfrWeb.LiveInstances.connections(a)) == 4
+    stand = CyfrWeb.LiveInstances.connections(b)
+
+    {:ok, owner, _footprint} = Instances.Registry.lookup({:owner, a.id})
+    :ok = DynamicSupervisor.terminate_child(Instances.Supervisor, owner)
+
+    # Gone before the CYFR opens again: the stop waited for them.
+    assert CyfrWeb.LiveInstances.connections(a) == []
+    assert_receive %InstanceEvent{kind: :closed, instance: ^a}, 10_000
+    refute_received %InstanceEvent{kind: :closed}
+
+    assert [1012, 1001, 1001] =
+             for(socket <- ended, {8, <<code::16, _why::binary>>} = ws_recv(socket), do: code)
+
+    {:ok, next} = Instances.open(description)
+    refute next.activation == a.activation
+
+    assert {true, again} = let_in?(channel, tunnel, hex(key()))
+    refute again == channel
+    assert CyfrWeb.LiveInstances.connections(b) == stand
+    for socket <- beside, do: refute(closed?(socket))
   end
 
   # A page's live socket, a device's channel and a frame's stream, at the

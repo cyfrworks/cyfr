@@ -2671,6 +2671,31 @@ defmodule Emissary.Web.DeviceChannelTest do
       end
     end
 
+    # The channel of an opening that has just ended reads nothing, as one
+    # whose store does not answer: 4403 would end the pairing at the app,
+    # 1013 has it come back.
+    test "a connect or renewal whose installation could not be read is told to try again, " <>
+           "never that it is not on the device list",
+         %{account: account, key: key, first: first} do
+      {:ok, _allow} =
+        Sanctum.Door.Store.allow(Arca.Test.SuiteBoot.instance(), "wildcard", "*", first.id)
+
+      device = device(Sanctum.Test.Devices.admitted!(account, key).certificate, key)
+      renew = Device.encode({:renew, %{client_id: device.client_id, certificate: device.cert}})
+      ended = Prima.Instance.new_activation()
+
+      for message <- [connect_message(device), renew] do
+        state = channel(tunneled(hex(:crypto.strong_rand_bytes(32))))
+        state = put_in(state.instance.activation, ended)
+
+        assert {:stop, :normal, {1013, "unavailable"}, [{:text, told}], %{closed: true}} =
+                 send_frame(state, message)
+
+        assert {:ok, {:refused, %{error: %{"class" => "unavailable"}}}} =
+                 Device.decode(Jason.decode!(told), :home)
+      end
+    end
+
     # Remove: "Removing someone's allow signs them out, ending their
     # sessions, API keys and apps here" (door.remove's words).
     test "a device of a person whose allow was removed connects no more, off the link too",

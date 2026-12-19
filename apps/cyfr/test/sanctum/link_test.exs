@@ -358,6 +358,7 @@ defmodule Sanctum.LinkTest do
       assert CyfrWeb.Ingress.LinkControl.handle_in(ask, state) == {:ok, state}
       assert Link.admit(ended, peer) == :unread
       assert Link.reach(ended, peer) == :refused
+      assert Link.refusal(ended, peer) == :unavailable
 
       :sys.get_state(Link)
       assert Link.resolve(ended, Link.code(peer).code) == {:error, :no_match}

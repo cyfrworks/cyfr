@@ -88,8 +88,14 @@ defmodule CyfrWeb.LiveInstances do
     for {pid, {^kind, ^activation}} <- Registry.lookup(__MODULE__, id), do: pid
   end
 
-  @doc "The connections of every kind that serve `instance`'s opening."
+  @doc """
+  The connections of every kind that serve `instance`'s opening; none once
+  the web tier has stopped, this registry with it, as a server stops.
+  """
   @spec connections(Prima.Instance.t()) :: [pid()]
-  def connections(%Prima.Instance{} = instance),
-    do: Enum.flat_map(@connections, &pids(&1, instance))
+  def connections(%Prima.Instance{} = instance) do
+    if Process.whereis(__MODULE__),
+      do: Enum.flat_map(@connections, &pids(&1, instance)),
+      else: []
+  end
 end

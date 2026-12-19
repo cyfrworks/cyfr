@@ -176,10 +176,15 @@ defmodule CyfrWeb.LiveSocketTest do
 
     test "ends a connection admitted before it that registers after", %{a: a} do
       ended = %{a | activation: Prima.Instance.new_activation()}
-      {:ok, socket} = socket!(fn -> CyfrWeb.LiveInstances.register(:socket, ended) end)
-      ref = Process.monitor(socket)
-      assert_receive {:DOWN, ^ref, :process, ^socket, reason}, 5_000
-      assert reason in [{:shutdown, :restart}, :noproc]
+
+      # Monitored from its start, so the end it names is the one asserted.
+      {socket, ref} =
+        spawn_monitor(fn ->
+          :ok = CyfrWeb.LiveInstances.register(:socket, ended)
+          serve()
+        end)
+
+      assert_receive {:DOWN, ^ref, :process, ^socket, {:shutdown, :restart}}, 5_000
     end
   end
 
