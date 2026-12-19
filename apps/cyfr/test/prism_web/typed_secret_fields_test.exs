@@ -596,6 +596,60 @@ defmodule PrismWeb.TypedSecretFieldsTest do
 
       assert {:ok, [%{id: ^id}]} = Sanctum.Vault.list(ctx)
     end
+
+    test "a key's new value, its entry revoked or removed: the request is withdrawn and says so",
+         %{conn: conn, ctx: ctx} do
+      {view, _html} = mount_athanor(conn, "/vault")
+
+      for act <- [&Sanctum.Vault.revoke/2, &Sanctum.Vault.delete/2] do
+        id = entry!(ctx, %{"KEY" => "old"})
+        send(view.pid, :load)
+        render_click(view, "show_rotate", %{"id" => id})
+        rotate = "#vault-rotate-form-" <> id
+        view |> typed_form(rotate, %{"value" => "sk-new"}) |> render_submit()
+        assert [%{ref: ref}] = open_asks(ctx)
+        assert {:ok, _done} = act.(ctx, id)
+        send(view.pid, :load)
+        refute has_element?(view, rotate)
+        withdrawn!(view, ctx, ref)
+      end
+    end
+
+    test "a new key's form stays, and its approval stores the key, as another entry is signed in again",
+         %{conn: conn, ctx: ctx} do
+      Sanctum.TestContext.put_provider_credentials(ctx, "google", "an-id", "a-secret")
+
+      {:ok, entry} =
+        Sanctum.TestContext.create_vault(ctx, %{
+          name: "My Google",
+          kind: "oauth",
+          provider_hint: "google",
+          oauth_scopes: ["openid"],
+          destination: %{"hosts" => ["www.googleapis.com"]}
+        })
+
+      {view, _html} = mount_athanor(conn, "/vault")
+      render_click(view, "show_add", %{"mode" => "fields"})
+      typed = %{"name" => "new", "value" => "sk-1", "destination_hosts" => "api.example.com"}
+      view |> typed_form("#vault-create-form", typed) |> render_submit()
+      assert [%{ref: ref}] = open_asks(ctx)
+
+      render_click(view, "reauthorize", %{"id" => entry.id})
+      assert [%{ref: grant}] = Enum.reject(open_asks(ctx), &(&1.ref == ref))
+      Sanctum.TestContext.prove!(ctx, grant)
+      wait_until(fn -> state(ctx, grant) == "consumed" end)
+
+      wait_until(fn ->
+        has_element?(view, ~s([data-test="oauth-pending"][data-at="#{entry.id}"]))
+      end)
+
+      assert has_element?(view, "#vault-create-form")
+
+      approved!(view, ctx, ref)
+      wait_until(fn -> state(ctx, ref) == "consumed" end)
+      assert {:ok, entries} = Sanctum.Vault.list(ctx)
+      assert "new" in Enum.map(entries, & &1.name)
+    end
   end
 
   describe "a secret that did not arrive is said under its field, its confirmation let go:" do

@@ -767,7 +767,8 @@ defmodule PrismWeb.VaultLive do
 
         {:noreply,
          socket
-         |> assign(pending_grant: url, grant_at: at, show_add: nil, client_needed: nil)}
+         |> grant_form_closed()
+         |> assign(pending_grant: url, grant_at: at, client_needed: nil)}
 
       {:asked, socket} ->
         {:noreply, socket}
@@ -790,6 +791,13 @@ defmodule PrismWeb.VaultLive do
          )}
     end
   end
+
+  # The sign-in's form goes once its grant stands; another form above the
+  # list is the person's, with what it asked for.
+  defp grant_form_closed(%{assigns: %{show_add: "oauth"}} = socket),
+    do: assign(socket, :show_add, nil)
+
+  defp grant_form_closed(socket), do: socket
 
   # A new key, of what the form names and what was typed into it.
   defp create(socket, kind, name, params, typed) do
@@ -1162,7 +1170,19 @@ defmodule PrismWeb.VaultLive do
   defp client_form, do: "vault-client-form"
 
   # The athanor's entries and its default per provider, read together.
-  defp fetch_entries(socket) do
+  defp fetch_entries(socket), do: socket |> read_entries() |> rotating_listed()
+
+  # A key's new-value form is drawn in its row: one whose row the list no
+  # longer holds, or that was revoked, closes, and what it asked for with it.
+  defp rotating_listed(%{assigns: %{rotating: nil}} = socket), do: socket
+
+  defp rotating_listed(%{assigns: %{rotating: id, entries: entries}} = socket) do
+    if Enum.any?(entries, &(&1.id == id and &1.status != "revoked")),
+      do: socket,
+      else: socket |> SystemLayer.form_closed(rotate_form(id)) |> assign(:rotating, nil)
+  end
+
+  defp read_entries(socket) do
     case call_tool(socket, "vault.list", %{}) do
       {:ok, %{entries: list} = listing} when is_list(list) ->
         socket
