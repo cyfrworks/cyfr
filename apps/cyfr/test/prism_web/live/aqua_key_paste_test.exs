@@ -153,11 +153,22 @@ defmodule PrismWeb.AquaKeyPasteTest do
           html = view |> form("#aqua-key-form-openai", typed) |> render_submit()
           refute html =~ @value
 
-          assert {:ok, [%{ref: ref, operation: "vault.create"}]} =
+          assert {:ok, [%{ref: ref, operation: "vault.create", preview: preview}]} =
                    Arca.PendingConfirmations.list_open(
                      Sanctum.Context.actor(ctx),
                      ctx.user_id
                    )
+
+          # What the person signs is the whole binding: the shipped hosts
+          # and field, read by no reagent.
+          %{"details" => details, "labels" => labels} = Jason.decode!(preview)
+          assert details == %{"hosts" => hosts, "field_names" => [field], "disclosed" => "no"}
+
+          assert Enum.map(labels, &List.last/1) == [
+                   "May be sent to",
+                   "Stored as",
+                   "Reagents may read it"
+                 ]
 
           refute held(view) =~ @value
           assert {:ok, []} = Sanctum.Vault.list(ctx)
