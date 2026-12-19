@@ -2107,10 +2107,7 @@ defmodule PrismWeb.AquaLive do
           true -> "open"
         end
       }
-      class={[
-        "rounded-lg border border-border-default bg-surface-raised p-5",
-        @waits && "opacity-70"
-      ]}
+      class="rounded-lg border border-border-default bg-surface-raised p-5"
     >
       <div class="flex items-baseline gap-3">
         <span
@@ -2120,7 +2117,10 @@ defmodule PrismWeb.AquaLive do
           {@n}
         </span>
         <div class="min-w-0">
-          <h3 class="text-heading font-semibold text-text-primary">
+          <h3 class={[
+            "text-heading font-semibold",
+            if(@waits, do: "text-text-muted", else: "text-text-primary")
+          ]}>
             <span class="sr-only">Step {@n}: </span>{@title}
           </h3>
           <p :if={@explain} data-explain class="mt-1 max-w-prose-line text-note text-text-secondary">

@@ -37,7 +37,8 @@
  * says one thing, that something waits for the person: its mark (`wait`),
  * its words (`magic`) and the ground they stand on (`wait-surface`). Each
  * other `-surface` named for a state is the ground that state's ink stands
- * on, `work` the ground of success. */
+ * on, `work` the ground of success. `scrim` dims what a card or a picture
+ * stands over. */
 @theme {
   --color-surface-base: light-dark(#f6f6f3, #1d1e1c);
   --color-surface-raised: light-dark(#ffffff, #262725);
@@ -67,6 +68,8 @@
   --color-magic: light-dark(#6b34a3, #cba6f3);
   --color-wait: light-dark(#8e53c8, #a66fe0);
   --color-wait-surface: light-dark(#eee4fa, #37284d);
+
+  --color-scrim: light-dark(#000000, #000000);
 }
 
 /* The colours of the drawings alone (`PrismWeb.Drawings`). */
@@ -285,6 +288,9 @@ body {
 }
 @keyframes peek { from { opacity: 0.1; transform: translateY(12px); } }
 
+/* A tincture's emoji, drawn as large as its picture would be. */
+.tincture-emoji { font-size: 10rem; line-height: 1; user-select: none; }
+
 /* A menu: what floats beside its button, a row for each act. */
 .menu {
   padding: 8px;
@@ -313,6 +319,16 @@ body {
   border-color: transparent;
   background: var(--color-surface-overlay);
   color: var(--color-text-muted);
+}
+
+/* A card's controls take no press yet as it opens: their words are grey,
+ * and the solid one has no ink under it. */
+.system-card [aria-disabled="true"],
+.system-card [aria-disabled="true"] * {
+  color: var(--color-text-muted);
+}
+.system-card .bg-accent-primary[aria-disabled="true"] {
+  background: var(--color-surface-overlay);
 }
 
 /* A press at work: the button a click or a form's submit is still out for

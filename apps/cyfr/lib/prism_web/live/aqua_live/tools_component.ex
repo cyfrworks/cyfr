@@ -923,7 +923,7 @@ defmodule PrismWeb.AquaLive.ToolsComponent do
           phx-value-on={to_string(@on != :on)}
           phx-target={@target}
           class={[
-            "min-w-12 shrink-0 rounded-md px-3 py-1 text-label font-medium disabled:cursor-not-allowed disabled:opacity-50 [&.phx-click-loading]:animate-pulse",
+            "min-w-12 shrink-0 rounded-md px-3 py-1 text-label font-medium disabled:cursor-not-allowed disabled:bg-surface-overlay disabled:text-text-muted [&.phx-click-loading]:animate-pulse",
             cond do
               @on == :on -> "bg-work-surface text-status-success hover:bg-surface-overlay"
               @on == :some -> "bg-work-surface text-status-success"

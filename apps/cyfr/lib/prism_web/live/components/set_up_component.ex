@@ -938,9 +938,14 @@ defmodule PrismWeb.SetUpComponent do
       ]}>
         {if @done, do: "✓", else: @n}
       </span>
-      <div class={["min-w-0 flex-1", not @ready && not @done && "opacity-60"]}>
+      <div class="min-w-0 flex-1">
         <div class="flex flex-wrap items-baseline justify-between gap-x-3">
-          <h4 class="text-note font-medium text-text-primary">{@title}</h4>
+          <h4 class={[
+            "text-note font-medium",
+            if(@ready or @done, do: "text-text-primary", else: "text-text-muted")
+          ]}>
+            {@title}
+          </h4>
           <span :for={state <- @state} class="text-label text-text-secondary" data-test="set-up-state">
             {render_slot(state)}
           </span>

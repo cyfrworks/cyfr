@@ -351,7 +351,7 @@ defmodule PrismWeb.ShellLive.BrowserLive do
           <canvas
             tabindex="0"
             aria-label="Aqua's browser, this thread's window. Click or type to use it."
-            class="block h-auto w-full touch-none rounded-md border border-border-default bg-black outline-none"
+            class="block h-auto w-full touch-none rounded-md border border-border-default bg-scrim outline-none"
           ></canvas>
         </div>
       </div>

@@ -36,6 +36,8 @@
   --color-magic: light-dark(#6b34a3, #cba6f3);
   --color-wait: light-dark(#8e53c8, #a66fe0);
   --color-wait-surface: light-dark(#eee4fa, #37284d);
+
+  --color-scrim: light-dark(#000000, #000000);
 }
 html{color-scheme:light dark}
 /* A page told which of the two the page beside it shows (rail.js). */

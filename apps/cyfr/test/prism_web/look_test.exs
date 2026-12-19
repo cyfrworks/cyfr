@@ -67,7 +67,7 @@ defmodule PrismWeb.LookTest do
                      accent-muted on-accent text-primary text-secondary text-muted border-default
                      border-control border-focus status-success status-error status-warning
                      status-info work-surface warning-surface error-surface magic
-                     wait wait-surface) do
+                     wait wait-surface scrim) do
         assert {"#" <> _, "#" <> _} = roles["--color-" <> name], name
       end
 
@@ -235,31 +235,93 @@ defmodule PrismWeb.LookTest do
       end
     end
 
-    test "names its colours by the roles, never by a grey or a hue of Tailwind's" do
-      for {file, source} <- pages() do
-        found =
-          Regex.scan(
-            ~r/\b(?:bg|text|border|ring|divide|outline|placeholder|from|to|fill|stroke)-(?:gray|slate|zinc|blue|red|amber|green|emerald|yellow|indigo|purple|sky|orange|rose|teal|violet)-\d{2,3}\b|\b(?:text|bg|border)-white\b/,
-            source
-          )
+    # What a page may not draw with: a colour named or written out, whoever
+    # names it, and a size beside the scale's.
+    @drawn "bg|text|border|ring|divide|outline|placeholder|from|via|to|fill|stroke|shadow|accent|caret|decoration"
+    @hues "gray|slate|zinc|neutral|stone|red|orange|amber|yellow|lime|green|emerald|teal|cyan|sky|blue|indigo|violet|purple|fuchsia|pink|rose"
+    @raw Regex.compile!(
+           "(?<![\\w-])(?:(?:#{@drawn})(?:-[xytrbl])?-(?:(?:#{@hues})-\\d{2,3}|black|white|\\[[^\\]\\s]*\\])" <>
+             "|text-(?:xs|sm|base|lg|xl|[2-9]xl)" <>
+             "|\\[(?:color|background[a-z-]*|border[a-z-]*color|fill|stroke|font|font-size):[^\\]\\s]*\\]" <>
+             "|style=\"[^\"]*\")(?![\\w-])"
+         )
 
-        assert found == [], "#{file} draws with #{inspect(Enum.uniq(found))}"
-      end
-    end
+    defp raw(source), do: @raw |> Regex.scan(source) |> List.flatten() |> Enum.uniq()
 
-    test "sets text in the scale's sizes alone: 16 for what is read, 15, 14 for a label, nothing smaller" do
+    test "draws with the roles and the scale alone: no colour named or written out, and no size of its own" do
+      # The guard itself, on each way there is round it, and on what is no colour.
+      ways =
+        ~w|bg-[white] bg-[#ff0000] text-black text-[11pt] text-[clamp(10px,2vw,12px)] text-red-500
+           text-xs bg-white border-t-[red] from-teal-200 [color:red] [font-size:11px]| ++
+          [~s(style="color: red")]
+
+      assert raw("hover:" <> Enum.join(ways, " md:")) == ways
+
+      assert raw(
+               "text-read bg-scrim/35 border-current text-inherit bg-transparent w-[3px] " <>
+                 "border-t [&>svg]:block [overflow-wrap:anywhere] text-text-primary"
+             ) == []
+
       for {name, rem} <- [{"read", "1"}, {"note", "0.9375"}, {"label", "0.875"}] do
         assert @css =~ "--text-#{name}: #{rem}rem;", name
       end
 
       for {file, source} <- pages() do
-        found =
-          Regex.scan(
-            ~r/\btext-(?:xs|sm|base|lg|xl|[2-9]xl|\[[0-9.]+(?:px|rem|em)\])(?![\w-])/,
-            source
-          )
+        # A QR code is read by a camera, dark on white in either mode: the
+        # one ground that is no role.
+        allowed =
+          if file == "live/settings_live/invitation_links.ex", do: ["bg-[white]"], else: []
 
-        assert found == [], "#{file} sets text in #{inspect(Enum.uniq(found))}"
+        assert raw(source) == allowed, file
+      end
+    end
+
+    # A faded word is read worse than its ink says, and no role holds it.
+    test "says held, waiting and off in an ink, never by fading the words" do
+      faded =
+        for {file, source} <- pages(),
+            [class] <- Regex.scan(~r/(?<![\w-])(?:[a-z-]+:)*opacity-(?!0\b|100\b)[^\s"]+/, source),
+            do: {file, class}
+
+      # A spinner's two rings, the blurred picture behind a tincture that
+      # opens, and a thread's picture under the pointer: none holds a word.
+      assert Enum.sort(faded) == [
+               {"live/compendium_live.ex", "opacity-25"},
+               {"live/compendium_live.ex", "opacity-75"},
+               {"live/registry_live.ex", "opacity-25"},
+               {"live/registry_live.ex", "opacity-75"},
+               {"live/shell_live.ex", "opacity-60"},
+               {"live/thread_pane_live.ex", "hover:opacity-90"}
+             ]
+
+      # A card's controls, held as it opens, are in the muted ink, which is
+      # read on every ground, and the solid one on a ground it is read on.
+      assert @css =~
+               ~r/\n\.system-card \[aria-disabled="true"\],\n\.system-card \[aria-disabled="true"\] \* \{\s*color: var\(--color-text-muted\);\s*\}/
+
+      assert @css =~
+               ~r/\n\.system-card \.bg-accent-primary\[aria-disabled="true"\] \{\s*background: var\(--color-surface-overlay\);\s*\}/
+    end
+
+    test "marks a state in a colour that is seen on the page's grounds" do
+      roles = roles()
+
+      marks =
+        for {file, source} <- pages(),
+            [_, role] <-
+              Regex.scan(
+                ~r/defp \w*(?:_dot|_dot_class|phase_color)\([^)]*\), do: "bg-([a-z-]+)/,
+                source
+              ),
+            uniq: true,
+            do: {file, role}
+
+      assert length(marks) >= 12
+
+      for {file, role} <- marks, side <- [0, 1], ground <- ~w(surface-base surface-raised) do
+        of = &elem(roles["--color-" <> &1], side)
+        ratio = contrast(of.(role), of.(ground))
+        assert ratio >= 3.0, "#{file}: #{role} on #{ground}: #{Float.round(ratio, 2)}"
       end
     end
   end

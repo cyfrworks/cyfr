@@ -3166,7 +3166,7 @@ defmodule PrismWeb.SystemLayer do
         aria-modal="true"
         aria-labelledby={"#{@id}-title"}
         aria-describedby={@shown && @shown.kind != :question && "#{@id}-description"}
-        class="system-card m-auto w-full max-w-lg bg-transparent text-text-primary backdrop:bg-black/35"
+        class="system-card m-auto w-full bg-transparent text-text-primary backdrop:bg-scrim/35"
       >
         <%!-- Aqua looks on while somebody's work asks for leave, and never
               while the person gives their authority. --%>

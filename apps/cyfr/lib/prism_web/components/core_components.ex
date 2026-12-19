@@ -536,7 +536,7 @@ defmodule PrismWeb.CoreComponents do
     >
       <.focus_wrap id={@id <> "-wrap"} class="flex h-full items-center justify-center">
         <div
-          class="fixed inset-0 bg-black/35"
+          class="fixed inset-0 bg-scrim/35"
           phx-click={@on_cancel}
         />
         <div

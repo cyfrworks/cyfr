@@ -2243,7 +2243,7 @@ defmodule PrismWeb.SystemLayerQuestionTest do
       view = screen!(setup)
       {_run, ref} = Q.open!(setup.ctx, setup.reagent)
       shows!(view, Prompt.question_id(ref))
-      assert has_element?(view, ~s(dialog[class*="backdrop:bg-black/35"]))
+      assert has_element?(view, ~s(dialog[class*="backdrop:bg-scrim/35"]))
       # Aqua looks over a question's edge, and no confirmation's
       # (system_layer_test.exs).
       assert has_element?(view, "#system-layer-dialog > svg.peek")

@@ -718,8 +718,8 @@ defmodule PrismWeb.CompendiumLive do
   defp progress_phase_color(:pulling), do: "bg-status-warning"
   defp progress_phase_color(:pushing), do: "bg-accent-primary"
   defp progress_phase_color(:complete), do: "bg-status-success"
-  defp progress_phase_color(:error), do: "bg-error-surface"
-  defp progress_phase_color(_), do: "bg-surface-overlay"
+  defp progress_phase_color(:error), do: "bg-status-error"
+  defp progress_phase_color(_), do: "bg-text-muted"
 
   # The page's read of what the athanor holds (`ask/2`). What a refresh
   # shows while it reads is decided here, by its cause. One that follows

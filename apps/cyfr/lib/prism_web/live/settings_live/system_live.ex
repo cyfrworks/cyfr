@@ -129,9 +129,9 @@ defmodule PrismWeb.SettingsLive.SystemLive do
   defp services_map(_), do: %{}
 
   defp service_dot("ok"), do: "bg-status-success"
-  defp service_dot("error"), do: "bg-error-surface"
+  defp service_dot("error"), do: "bg-status-error"
   defp service_dot("degraded"), do: "bg-status-warning"
-  defp service_dot(_), do: "bg-border-control"
+  defp service_dot(_), do: "bg-text-muted"
 
   defp format_uptime(nil), do: "-"
 

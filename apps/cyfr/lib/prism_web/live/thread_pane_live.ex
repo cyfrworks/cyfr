@@ -2985,7 +2985,7 @@ defmodule PrismWeb.ThreadPaneLive do
                 aria-modal="true"
                 aria-label={a["filename"]}
                 phx-click={close_large(large)}
-                class="fixed inset-0 z-50 flex flex-col items-center justify-center gap-2 bg-black/85 p-4"
+                class="fixed inset-0 z-50 flex flex-col items-center justify-center gap-2 bg-scrim/85 p-4"
               >
                 <img
                   src={@attachment_href.(a["stored_name"])}

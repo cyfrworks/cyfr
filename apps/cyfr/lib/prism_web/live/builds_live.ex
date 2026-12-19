@@ -283,9 +283,8 @@ defmodule PrismWeb.BuildsLive do
   defp build_phase_color(:compiling), do: "bg-accent-primary"
   defp build_phase_color(:validating), do: "bg-text-muted"
   defp build_phase_color(:complete), do: "bg-status-success"
-  defp build_phase_color(:error), do: "bg-error-surface"
-  defp build_phase_color(:output), do: "bg-surface-overlay"
-  defp build_phase_color(_), do: "bg-surface-overlay"
+  defp build_phase_color(:error), do: "bg-status-error"
+  defp build_phase_color(_), do: "bg-text-muted"
 
   defp normalize_toolchains(map) when is_map(map) do
     Enum.map(map, fn {lang, info} ->
@@ -323,9 +322,7 @@ defmodule PrismWeb.BuildsLive do
               </select>
             </div>
             <div class="flex gap-3">
-              <.button type="submit" class={@building && "opacity-50"}>
-                {if @building, do: "Building...", else: "Compile"}
-              </.button>
+              <.button type="submit" busy={@building} busy_label="Building…">Compile</.button>
             </div>
           </form>
           <div class="mt-4 border-t border-border-control pt-4">

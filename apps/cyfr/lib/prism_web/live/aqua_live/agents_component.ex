@@ -1995,10 +1995,13 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
       id={"aqua-card-#{@agent["name"]}"}
       data-test="crew-row"
       data-made={@made}
-      class={["px-4 py-3 space-y-2", @disabled? && "opacity-60", made_class(@made)]}
+      class={["px-4 py-3 space-y-2", made_class(@made)]}
     >
       <div class="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-1 @md:grid-cols-[7rem_minmax(0,1fr)_minmax(0,8rem)_auto]">
-        <span class="truncate text-note font-medium text-text-primary">
+        <span class={[
+          "truncate text-note font-medium",
+          if(@disabled?, do: "text-text-muted", else: "text-text-primary")
+        ]}>
           {@agent["title"] || @agent["name"]}
         </span>
         <span class="hidden truncate text-label text-text-secondary @md:block" data-test="runs-on">
@@ -2531,7 +2534,7 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
       name={@name}
       aria-label={@option["name"]}
       disabled={@choices == []}
-      class={["flex-1 disabled:cursor-not-allowed disabled:opacity-70", field_class()]}
+      class={["flex-1 disabled:cursor-not-allowed", field_class()]}
     >
       <option value="" selected={is_nil(@value)}>default{default_label(@option)}</option>
       <option :for={choice <- @choices} value={choice} selected={to_string(@value) == choice}>

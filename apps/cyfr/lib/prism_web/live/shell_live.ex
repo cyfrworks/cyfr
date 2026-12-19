@@ -5225,7 +5225,7 @@ defmodule PrismWeb.ShellLive do
         phx-click="close_large_view"
         phx-window-keydown="close_large_view"
         phx-key="Escape"
-        class="absolute inset-0 z-[75] flex flex-col items-center justify-center gap-2 bg-black/85 p-4"
+        class="absolute inset-0 z-[75] flex flex-col items-center justify-center gap-2 bg-scrim/85 p-4"
       >
         <img
           src={@large_view.url}
@@ -5339,7 +5339,7 @@ defmodule PrismWeb.ShellLive do
             class="h-48 w-48 select-none object-contain"
           />
         <% @tincture.icon_emoji -> %>
-          <span class="select-none leading-none" style="font-size: 10rem">
+          <span class="tincture-emoji">
             {@tincture.icon_emoji}
           </span>
         <% true -> %>
@@ -5429,7 +5429,7 @@ defmodule PrismWeb.ShellLive do
       phx-click="focus_tincture"
       phx-value-index={@focused_index - 1}
       disabled={@focused_index == 0}
-      class="absolute left-6 top-1/2 z-10 flex h-10 w-10 -translate-y-1/2 items-center justify-center rounded-full bg-surface-raised text-text-secondary shadow-lg transition-all hover:bg-surface-overlay hover:text-text-primary disabled:cursor-not-allowed disabled:opacity-30"
+      class="absolute left-6 top-1/2 z-10 flex h-10 w-10 -translate-y-1/2 items-center justify-center rounded-full bg-surface-raised text-text-secondary shadow-lg transition-all hover:bg-surface-overlay hover:text-text-primary disabled:cursor-not-allowed disabled:text-text-muted disabled:shadow-none"
       title="Previous tincture (←)"
     >
       <svg class="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
@@ -5440,7 +5440,7 @@ defmodule PrismWeb.ShellLive do
       phx-click="focus_tincture"
       phx-value-index={@focused_index + 1}
       disabled={@focused_index >= @count - 1}
-      class="absolute right-6 top-1/2 z-10 flex h-10 w-10 -translate-y-1/2 items-center justify-center rounded-full bg-surface-raised text-text-secondary shadow-lg transition-all hover:bg-surface-overlay hover:text-text-primary disabled:cursor-not-allowed disabled:opacity-30"
+      class="absolute right-6 top-1/2 z-10 flex h-10 w-10 -translate-y-1/2 items-center justify-center rounded-full bg-surface-raised text-text-secondary shadow-lg transition-all hover:bg-surface-overlay hover:text-text-primary disabled:cursor-not-allowed disabled:text-text-muted disabled:shadow-none"
       title="Next tincture (→)"
     >
       <svg class="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">

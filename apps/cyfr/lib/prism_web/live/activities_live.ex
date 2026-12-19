@@ -800,10 +800,10 @@ defmodule PrismWeb.ActivitiesLive do
 
   defp state_dot("ok"), do: "bg-status-success"
   defp state_dot("success"), do: "bg-status-success"
-  defp state_dot("failed"), do: "bg-error-surface"
+  defp state_dot("failed"), do: "bg-status-error"
   defp state_dot("cancelled"), do: "bg-status-warning"
   defp state_dot("degraded"), do: "bg-status-warning"
-  defp state_dot(_unknown), do: "bg-border-control"
+  defp state_dot(_unknown), do: "bg-text-muted"
 
   # ----------------------------------------------------------------------------
   # Expanded tree component — the request's decisions, the call's own row
