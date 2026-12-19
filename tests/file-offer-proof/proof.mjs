@@ -249,7 +249,9 @@ async function openPicker(view, paths) {
   return view.page.evaluate(() => [...document.querySelectorAll('#send-copy-form input[name="to"]')]
     .map((input) => ({
       user_id: input.value,
-      label: input.closest("label")?.textContent.replace(/\s+/g, " ").trim() ?? null,
+      // The row's words: the person's name, its label, then their email.
+      label: document.querySelector(`label[for="${CSS.escape(input.id)}"]`)
+        ? input.parentElement.textContent.replace(/\s+/g, " ").trim() : null,
     })));
 }
 

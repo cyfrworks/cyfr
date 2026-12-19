@@ -991,10 +991,12 @@ defmodule PrismWeb.FilesLive do
             aria-describedby="send-copy-answer"
             class="space-y-3"
           >
-            <label
+            <.tick_field
               :for={person <- @picker}
+              label={person.name}
               for={"send-copy-to-" <> person.user_id}
-              class="flex items-center gap-2 text-read text-text-primary"
+              hint={if is_binary(person.email) and person.email != person.name, do: person.email}
+              class="items-center"
             >
               <input
                 type="radio"
@@ -1002,14 +1004,7 @@ defmodule PrismWeb.FilesLive do
                 name="to"
                 value={person.user_id}
               />
-              <span>{person.name}</span>
-              <span
-                :if={is_binary(person.email) and person.email != person.name}
-                class="text-note text-text-muted"
-              >
-                {person.email}
-              </span>
-            </label>
+            </.tick_field>
             <.answer_at answer={@answer} at={:picker} id="send-copy-answer" />
             <div class="flex gap-2">
               <.button type="submit" size="sm">Send</.button>
