@@ -103,6 +103,30 @@ defmodule PrismWeb.FilesLiveTest do
     refute has_element?(view, ~s(#files-upload input[type="file"][aria-describedby]))
   end
 
+  # The browser decides whether a page scrolls sideways; what the page
+  # owes it is that a name of one long word may break where it stands.
+  test "a chosen file's long name may break, and its × keeps its width", %{conn: conn} do
+    {view, _html} = mount_athanor(conn, "/files?p=data")
+    name = String.duplicate("weeklycustomerservice", 3) <> ".txt"
+
+    view
+    |> file_input("#files-upload", :files, [%{name: name, content: "x", type: "text/plain"}])
+    |> preflight_upload()
+
+    row = view |> element(~s(#files-upload [data-test="upload-entry"])) |> render()
+    row = LazyHTML.from_fragment(row)
+
+    [named] =
+      row |> LazyHTML.query(~s([data-test="upload-entry-name"])) |> LazyHTML.attribute("class")
+
+    assert named =~ "min-w-0" and named =~ "[overflow-wrap:anywhere]"
+
+    [cancel] =
+      row |> LazyHTML.query(~s(button[phx-click="cancel_upload"])) |> LazyHTML.attribute("class")
+
+    assert cancel =~ "shrink-0"
+  end
+
   test "the root lists the folders in their tiers and nothing of the server's", %{conn: conn} do
     {view, html} = mount_athanor(conn, "/files")
 
@@ -808,6 +832,13 @@ defmodule PrismWeb.FilesLiveTest do
       assert has_element?(view, "#accepted-#{offer_id}", "landed in")
       assert has_element?(view, "#accepted-#{offer_id}", shown)
       assert has_element?(view, "#accepted-#{offer_id}", "q3.csv")
+
+      # The card's words, its folder among them, may break on a narrow
+      # screen, and so may a file's name.
+      wraps = ~s([class*="min-w-0"][class*="[overflow-wrap:anywhere]"])
+      card = "#accepted-#{offer_id}"
+      assert has_element?(view, card <> ~s( [data-test="accepted-said"]) <> wraps, shown)
+      assert has_element?(view, card <> ~s( [data-test="accepted-file"] span) <> wraps, "q3.csv")
       view |> element("#accepted-#{offer_id} button", "Open") |> render_click()
       assert has_element?(view, "#files-entries button[phx-value-path='#{shown}q3.csv']")
 

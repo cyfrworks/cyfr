@@ -1283,16 +1283,20 @@ defmodule PrismWeb.FilesLive do
             </p>
             <div
               :for={entry <- @uploads.files.entries}
-              class="flex gap-2 text-note text-text-secondary"
+              class="flex items-start gap-2 text-note text-text-secondary"
+              data-test="upload-entry"
             >
-              <span class="font-mono">{entry.client_name}</span>
+              <%!-- A name of one long word breaks, so its × stays on a narrow screen. --%>
+              <span class="min-w-0 font-mono [overflow-wrap:anywhere]" data-test="upload-entry-name">
+                {entry.client_name}
+              </span>
               <.upload_refusal upload={@uploads.files} entry={entry} />
               <button
                 type="button"
                 phx-click="cancel_upload"
                 phx-value-ref={entry.ref}
                 aria-label={"Do not upload #{entry.client_name}"}
-                class="text-text-muted hover:text-text-primary"
+                class="shrink-0 text-text-muted hover:text-text-primary"
               >
                 ×
               </button>
@@ -1466,21 +1470,41 @@ defmodule PrismWeb.FilesLive do
               ]}
             >
               <div class="flex flex-wrap items-center justify-between gap-2 text-read">
-                <span :if={offer.delivery == :landing} class="text-text-primary">
+                <span
+                  :if={offer.delivery == :landing}
+                  class="min-w-0 text-text-primary [overflow-wrap:anywhere]"
+                  data-test="accepted-said"
+                >
                   From {offer.from}, accepted. It is still landing: it waits for space here, or for the next retry.
                 </span>
-                <span :if={offer.delivery == :failed} class="text-status-error">
+                <span
+                  :if={offer.delivery == :failed}
+                  class="min-w-0 text-status-error [overflow-wrap:anywhere]"
+                  data-test="accepted-said"
+                >
                   From {offer.from}, accepted, but it could not be delivered. Ask them to send it again.
                 </span>
-                <span :if={match?({:landed, _}, offer.delivery)} class="text-text-primary">
+                <span
+                  :if={match?({:landed, _}, offer.delivery)}
+                  class="min-w-0 text-text-primary [overflow-wrap:anywhere]"
+                  data-test="accepted-said"
+                >
                   From {offer.from}, landed in
                   <span class="font-mono">{elem(offer.delivery, 1)}</span>
                 </span>
-                <span :if={match?({:landed_under, _}, offer.delivery)} class="text-text-primary">
+                <span
+                  :if={match?({:landed_under, _}, offer.delivery)}
+                  class="min-w-0 text-text-primary [overflow-wrap:anywhere]"
+                  data-test="accepted-said"
+                >
                   From {offer.from}, landed in a folder under
                   <span class="font-mono">{elem(offer.delivery, 1)}/</span>
                 </span>
-                <span :if={match?({:unlisted, _}, offer.delivery)} class="text-text-primary">
+                <span
+                  :if={match?({:unlisted, _}, offer.delivery)}
+                  class="min-w-0 text-text-primary [overflow-wrap:anywhere]"
+                  data-test="accepted-said"
+                >
                   From {offer.from}, accepted. Its delivery is no longer listed; look in
                   <span class="font-mono">{elem(offer.delivery, 1)}/</span> for it.
                 </span>
@@ -1495,8 +1519,12 @@ defmodule PrismWeb.FilesLive do
                 </.button>
               </div>
               <ul class="space-y-0.5 text-note text-text-secondary">
-                <li :for={file <- offer.files} class="flex justify-between gap-2">
-                  <span class="font-mono">{file.filename}</span>
+                <li
+                  :for={file <- offer.files}
+                  class="flex justify-between gap-2"
+                  data-test="accepted-file"
+                >
+                  <span class="min-w-0 font-mono [overflow-wrap:anywhere]">{file.filename}</span>
                   <span>{size_label(file.size)}</span>
                 </li>
               </ul>
