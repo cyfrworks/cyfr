@@ -198,24 +198,31 @@ function shown(view) {
 }
 
 // What the page answers an action with, matching `pattern` (and of `kind`,
-// info or error, when one is named): said where the press was made (a
-// row's answer, `[data-test="row-answer"]`), or, where nothing is left to
-// say it beside, as a notice, which is then dismissed as a person clicks
-// it away.
-async function flash(view, pattern, what, kind = null) {
+// info or error, when one is named), at `where`: the part of the page the
+// answer stands inside (a row's answer, `[data-test="row-answer"]`, within
+// that selector), or NOTICE where nothing is left to say it beside, the
+// notice then dismissed as a person clicks it away. The one answer of
+// that pattern must stand there: one said anywhere else is not found.
+const NOTICE = "notice";
+async function flash(view, pattern, what, where, kind = null) {
   const found = await waitFor(async () => {
-    const said = await view.page.evaluate(() => {
+    const said = await view.page.evaluate((where) => {
       const text = (el) => (el ? el.textContent.replace(/\s+/g, " ").trim() : "");
       const inPlace = [...document.querySelectorAll('#files-page [data-test="row-answer"]')].flatMap((el) =>
         [...el.querySelectorAll('[role="alert"], [role="status"]')].map((line) => ({
           kind: el.getAttribute("data-kind") === "refused" ? "error" : "info", text: text(line), notice: false,
+          here: where !== "notice" && el.closest(where) !== null,
         })));
       const notices = [...document.querySelectorAll('[id^="flash-"]')]
-        .map((el) => ({ kind: el.id.slice("flash-".length), text: text(el.querySelector("span")), notice: true }));
+        .map((el) => ({
+          kind: el.id.slice("flash-".length), text: text(el.querySelector("span")), notice: true, here: where === "notice",
+        }));
       return [...inPlace, ...notices];
-    });
-    return said.find((f) => pattern.test(f.text) && (kind === null || f.kind === kind)) ?? null;
-  }, { what });
+    }, where);
+    const answers = said.filter((f) => pattern.test(f.text) && (kind === null || f.kind === kind));
+    // The answer stands where it was asked for and nowhere else.
+    return answers.length === 1 && answers[0].here ? { ...answers[0], where } : null;
+  }, { what: `${what} at ${where}` });
   if (found.notice) await view.page.locator(`#flash-${found.kind}`).click({ timeout: 5_000 }).catch(() => {});
   return found;
 }
@@ -648,7 +655,7 @@ async function main() {
       }
       await sender.page.locator(`#send-copy-form input[name="to"][value="${RECIPIENT.user_id}"]`).check();
       await sender.page.locator('#send-copy-form button[type="submit"]').click();
-      const said = await flash(sender, /^Offered a copy of /, `the sender's offer of ${name}`);
+      const said = await flash(sender, /^Offered a copy of /, `the sender's offer of ${name}`, "#files-sent");
       const sent = await waitFor(async () => (await shown(sender)).sent.find((s) => !sentBefore.has(s.id)),
         { what: `the sender's offer of ${name} in Sent` });
       const offerId = sent.id;
@@ -719,7 +726,7 @@ async function main() {
     await sender.page.locator('#files-open button[phx-click="edit"]').click();
     await sender.page.locator('#files-editor textarea[name="content"]').fill(EDITED);
     await sender.page.locator('#files-editor button[type="submit"]').click();
-    const saved = await flash(sender, /^Saved /, "the sender's save");
+    const saved = await flash(sender, /^Saved /, "the sender's save", "#files-open");
     await closeFile(sender);
     const after = await opened(sender, alpha);
     await closeFile(sender);
@@ -752,7 +759,7 @@ async function main() {
     // withdrawal releases the third's.
     const beforeWithdraw = snapshotsHold(await facts(), offers, ["alpha.txt", "beta.txt", "gamma.txt"]);
     await sender.page.locator(`#sent-${gamma} button[phx-click="withdraw"]`).click();
-    const withdrawnSaid = await flash(sender, /^Withdrawn/, "the sender's withdrawal");
+    const withdrawnSaid = await flash(sender, /^Withdrawn/, "the sender's withdrawal", `#sent-${gamma}`);
     const senderSent = await waitFor(async () => {
       const entry = (await shown(sender)).sent.find((s) => s.id === gamma);
       return entry && entry.status === "withdrawn" ? entry : null;
@@ -861,7 +868,7 @@ async function main() {
     // releases it.
     const beforeDecline = snapshotsHold(await facts(), offers, ["beta.txt"]);
     await recipient.page.locator(`#offer-${beta} button[phx-click="decline"]`).click();
-    const declinedSaid = await flash(recipient, /^Declined/, "the recipient's decline");
+    const declinedSaid = await flash(recipient, /^Declined/, "the recipient's decline", NOTICE);
     const afterDecline = await waitFor(async () => {
       const seen = await shown(recipient);
       return seen.inbox.length === 0 && seen.nothing_waiting && seen.badge === null ? seen : null;
@@ -923,7 +930,7 @@ async function main() {
     // The refusal names the person the submission carried, so it shows the
     // outsider's id reached the server and was refused there.
     const notShared = `You share no thread with ${OUTSIDER.user_id} — an offer goes to someone you share a thread with`;
-    const refused = await flash(sender, /./, "the refusal of the edited picker", "error").catch(() => null);
+    const refused = await flash(sender, /./, "the refusal of the edited picker", "#send-copy-form", "error").catch(() => null);
     const sentAfterForged = (await shown(sender)).sent.map((s) => s.id);
     await closePicker(sender);
     const forgedFact = await facts();
