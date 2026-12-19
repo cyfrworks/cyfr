@@ -180,7 +180,7 @@ defmodule Arca.Repo do
   end
 
   @doc """
-  One statement on a connection `read_unopened/2` lent, its `args` bound
+  One statement on a raw connection, such as `read_unopened/2` lends, its `args` bound
   in order: the rows it answers, each a list of column values as SQLite
   holds them, or `{:error, reason}`.
   """
@@ -194,6 +194,75 @@ defmodule Arca.Repo do
       after
         Exqlite.Sqlite3.release(conn, statement)
       end
+    end
+  end
+
+  @doc """
+  Write the file at `database` anew from its live rows (`VACUUM`), then
+  fold its write-ahead log in and empty it, so no byte of a row deleted
+  before is left in the file, its `-wal` or its `-shm`. A delete alone
+  leaves them: SQLite reuses a deleted row's pages, and erases none.
+
+  It runs on a connection of its own and holds the file's one write lock
+  throughout. It needs about the file's size again free twice: in SQLite's
+  temporary folder (`SQLITE_TMPDIR`, `TMPDIR`, else `/var/tmp`), since a
+  copy held in memory, the pools' own setting, could end the server, and
+  beside the file, for the log. A rebuild not done within `limit_ms` is
+  interrupted. `{:error, sentence}` when it could not finish: the rows are
+  as they were, and the log is emptied where it can be.
+  """
+  @spec rebuild(Path.t(), non_neg_integer()) :: :ok | {:error, String.t()}
+  def rebuild(database, limit_ms) when is_binary(database) and is_integer(limit_ms) do
+    with {:ok, conn} <- Exqlite.Sqlite3.open(database, mode: :readwrite) do
+      try do
+        with :ok <- Exqlite.Sqlite3.execute(conn, "PRAGMA busy_timeout = 1000"),
+             :ok <- Exqlite.Sqlite3.execute(conn, "PRAGMA temp_store = FILE") do
+          vacuumed = vacuum(conn, limit_ms)
+          emptied = empty_log(conn)
+          with :ok <- vacuumed, do: emptied
+        end
+      after
+        Exqlite.Sqlite3.close(conn)
+      end
+    end
+    |> case do
+      :ok -> :ok
+      {:error, reason} -> {:error, to_string(reason)}
+    end
+  end
+
+  # The statement runs in a process of its own, so the caller can interrupt
+  # it at the limit; not linked, since a caller that traps exits (the
+  # lease's) would be sent its end. The interrupt is sent while its answer
+  # is awaited, so none can reach the statement after it.
+  defp vacuum(conn, limit_ms) do
+    {_pid, ref} =
+      spawn_monitor(fn -> exit({:answered, Exqlite.Sqlite3.execute(conn, "VACUUM")}) end)
+
+    receive do
+      {:DOWN, ^ref, :process, _pid, ended} -> vacuumed(ended)
+    after
+      limit_ms ->
+        :ok = Exqlite.Sqlite3.cancel(conn)
+
+        receive do
+          {:DOWN, ^ref, :process, _pid, ended} ->
+            with {:error, _interrupted} <- vacuumed(ended),
+                 do: {:error, "it did not finish within #{limit_ms} ms"}
+        end
+    end
+  end
+
+  defp vacuumed({:answered, answer}), do: answer
+  defp vacuumed(_killed), do: {:error, "its process ended"}
+
+  # The checkpoint answers a row whose first column is 1 when a reader or
+  # a writer kept it from emptying the log.
+  defp empty_log(conn) do
+    case select_unopened(conn, "PRAGMA wal_checkpoint(TRUNCATE)", []) do
+      {:ok, [[0 | _frames]]} -> :ok
+      {:ok, _busy} -> {:error, "its write-ahead log is in use and could not be emptied"}
+      {:error, _reason} = refused -> refused
     end
   end
 

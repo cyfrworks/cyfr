@@ -19,7 +19,10 @@ defmodule Cyfr.Instances.Owner do
        fresh file or checks the schema's fingerprint and the tenant roster,
        records or checks the CYFR's id, and starts the file's pools and
        write order;
-    2. the lease (`Cyfr.Instances.Lease`), taken under the activation;
+    2. the lease (`Cyfr.Instances.Lease`), taken under the activation,
+       and, before its first renewal, the old rows of the calls that typed
+       a connection's headers or a program's settings deleted once and the
+       file rebuilt (`Sanctum.CallLog.retire_typed/1`);
     3. the keyring's fingerprint against the file (`Cyfr.KeyringFingerprint`);
     4. the CYFR's own values handed to Sanctum for the activation
        (`Sanctum.open/2`): its addresses, exposure and keyring, taken back
@@ -610,7 +613,10 @@ defmodule Cyfr.Instances.Owner do
         {Arca.Instance, {instance, Description.target(description)}},
         shutdown: :infinity
       ),
-      if(Arca.ControlPlane.claimed?(), do: [{Lease, {instance, []}}], else: []),
+      if(Arca.ControlPlane.claimed?(),
+        do: [{Lease, {instance, [once_held: fn -> typed_calls(instance) end]}}],
+        else: []
+      ),
       if(database_checks?(),
         do: [step(:keyring, fn -> keyring(instance, description) end)],
         else: []
@@ -680,6 +686,19 @@ defmodule Cyfr.Instances.Owner do
         :ok -> :ok
         {:error, _unwritten} -> {:error, "its setup token could not be written to its file"}
       end
+    end
+  end
+
+  defp typed_calls(instance) do
+    case Sanctum.CallLog.retire_typed(instance) do
+      :ok ->
+        :ok
+
+      {:error, :unavailable} ->
+        {:error,
+         {:call_log,
+          "the old calls that hold typed values could not be deleted: " <>
+            "the database did not answer"}}
     end
   end
 
