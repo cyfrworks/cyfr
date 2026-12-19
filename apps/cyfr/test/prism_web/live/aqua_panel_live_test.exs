@@ -3972,6 +3972,208 @@ defmodule PrismWeb.AquaPanelLiveTest do
       Cyfr.Test.Sandbox.end_views()
     end
 
+    # Tags as the person gives them to a workspace thread (`thread.tags`).
+    defp tag!(me, thread, tags) do
+      assert {:ok, _tagged} =
+               Sanctum.Gate.call_external("thread", %{me | origin: :interactive}, %{
+                 "action" => "tags",
+                 "thread" => thread.id,
+                 "tags" => tags
+               })
+    end
+
+    # The list as it is drawn: each row's id with no tag, and each heading's
+    # name with whether it is open and the ids under it.
+    defp listed(panel) do
+      items =
+        panel
+        |> render()
+        |> LazyHTML.from_fragment()
+        |> LazyHTML.query("#aqua-strip-threads > li:not(:has(#aqua-strip-earlier))")
+
+      for item <- items do
+        case LazyHTML.query(item, "button[phx-value-tag][phx-click=fold]") do
+          heading ->
+            if Enum.empty?(heading) do
+              [id] = LazyHTML.attribute(LazyHTML.query(item, "button"), "phx-value-id")
+              id
+            else
+              [tag] = LazyHTML.attribute(heading, "phx-value-tag")
+              [open] = LazyHTML.attribute(heading, "aria-expanded")
+
+              {tag, open == "true",
+               LazyHTML.attribute(LazyHTML.query(item, "ul button"), "phx-value-id")}
+            end
+        end
+      end
+    end
+
+    defp heading(tag, what \\ "fold"),
+      do: ~s(#aqua-strip-threads button[phx-click="#{what}"][phx-value-tag="#{tag}"])
+
+    defp heading_says(panel, tag, what \\ "fold") do
+      [words] =
+        panel
+        |> render()
+        |> LazyHTML.from_fragment()
+        |> LazyHTML.query(heading(tag, what))
+        |> LazyHTML.attribute("aria-label")
+
+      words
+    end
+
+    test "a tag given anywhere is a heading with its thread under it on the open page, in alphabetical order after the threads with none, and the last thread losing it takes it away",
+         %{conn: conn, me: me} do
+      [boxes, kyoto, notes] = for title <- ["Boxes", "Kyoto", "Notes"], do: workspace!(me, title)
+      for {thread, ago} <- [{boxes, 3}, {kyoto, 2}, {notes, 1}], do: active_at!(thread, ago)
+      panel = child!(settled_desktop!(conn), "aqua-panel")
+      assert listed(panel) == ["daily", notes.id, kyoto.id, boxes.id]
+
+      tag!(me, boxes, ["travel", "Énergie", "Home"])
+      tag!(me, kyoto, ["travel"])
+
+      wait_until(fn ->
+        listed(panel) == [
+          "daily",
+          notes.id,
+          {"énergie", true, [boxes.id]},
+          {"home", true, [boxes.id]},
+          {"travel", true, [kyoto.id, boxes.id]}
+        ]
+      end)
+
+      # Aqua's own word for it, as a turn of hers gives it.
+      {:ok, _} =
+        Arca.ThreadStorage.tag_workspace(Sanctum.Context.actor(me), boxes.id, ["home"])
+
+      wait_until(fn -> {"travel", true, [kyoto.id]} in listed(panel) end)
+      tag!(me, kyoto, [])
+
+      wait_until(fn ->
+        listed(panel) == ["daily", notes.id, kyoto.id, {"home", true, [boxes.id]}]
+      end)
+
+      # Archived, it is at the list's foot and under no heading.
+      _post = finished!(me, boxes)
+      {:ok, _} = Threads.archive(Sanctum.Context.actor(me), boxes.id)
+      wait_until(fn -> listed(panel) == ["daily", notes.id, kyoto.id] end)
+      panel |> element("#aqua-strip-earlier") |> render_click()
+      assert has_element?(panel, "#aqua-strip-thread-#{boxes.id}", "Boxes")
+      refute has_element?(panel, ".aqua-strip-heading")
+
+      Cyfr.Test.Sandbox.end_views()
+    end
+
+    test "a thread stands at each of its tags with its numbers, counted once on the tab, summed on a folded heading, and read it is read at every one",
+         %{conn: conn, me: me} do
+      boxes = workspace!(me, "Boxes")
+      post = finished!(me, boxes)
+      kyoto = workspace!(me, "Kyoto")
+      tag!(me, boxes, ["travel", "home"])
+      tag!(me, kyoto, ["travel"])
+      panel = child!(settled_desktop!(conn), "aqua-panel")
+
+      rows = fn ->
+        panel
+        |> render()
+        |> LazyHTML.from_fragment()
+        |> LazyHTML.query(~s(#aqua-strip-threads button[phx-value-id="#{boxes.id}"]))
+        |> LazyHTML.attribute("aria-label")
+      end
+
+      assert rows.() == ["Boxes, 1 unread", "Boxes, 1 unread"]
+      tab = ~s(#aqua-panel-button[aria-label="Aqua, 1 working, 1 unread"])
+      assert has_element?(panel, tab)
+
+      # Open, a heading says its name alone, its rows having the numbers.
+      assert heading_says(panel, "travel") == "travel"
+      refute has_element?(panel, heading("travel") <> " .aqua-strip-counts")
+      panel |> element(heading("travel")) |> render_click()
+      assert heading_says(panel, "travel") == "travel, 1 working, 1 unread"
+      assert {"travel", false, []} in listed(panel)
+      assert has_element?(panel, heading("travel") <> ~s( [data-working="1"][data-unread="1"]))
+      assert rows.() == ["Boxes, 1 unread"]
+      assert has_element?(panel, tab)
+
+      :ok = Aqua.mark_read(me, boxes.id, post.seq)
+      wait_until(fn -> rows.() == ["Boxes"] end)
+      assert heading_says(panel, "travel") == "travel, 1 working"
+      assert has_element?(panel, ~s(#aqua-panel-button[aria-label="Aqua, 1 working"]))
+
+      Cyfr.Test.Sandbox.end_views()
+    end
+
+    test "a heading lists seven, then the rest as asked, their numbers on the row that asks, and what is folded or asked for is the person's own",
+         %{conn: conn, me: me, user: user} do
+      works = for n <- 1..9, do: workspace!(me, "Trip #{n}")
+      for {work, n} <- Enum.with_index(works, 1), do: active_at!(work, n)
+      for work <- works, do: tag!(me, work, ["travel"])
+      alone = workspace!(me, "Alone")
+      tag!(me, alone, ["home"])
+      ids = Enum.map(works, & &1.id)
+      panel = child!(settled_desktop!(conn), "aqua-panel")
+
+      under = fn panel, tag -> for {^tag, true, ids} <- listed(panel), do: ids end
+      assert under.(panel, "travel") == [Enum.take(ids, 7)]
+      assert has_element?(panel, heading("travel", "more"), "Show more")
+      assert heading_says(panel, "travel", "more") == "Show more in travel, 2 working"
+      refute has_element?(panel, heading("home", "more"))
+
+      panel |> element(heading("travel", "more")) |> render_click()
+      assert under.(panel, "travel") == [ids]
+      assert heading_says(panel, "travel", "more") == "Show fewer in travel"
+      panel |> element(heading("home")) |> render_click()
+      assert {"home", false, []} in listed(panel)
+
+      # A page opened now, or opened again, finds both as they were left.
+      again = child!(settled_desktop!(conn), "aqua-panel")
+      assert listed(again) == listed(panel)
+
+      # Each window turns its own heading and keeps the other's.
+      again |> element(heading("travel")) |> render_click()
+      panel |> element(heading("home")) |> render_click()
+
+      prefs = fn ->
+        {:ok, row} = Sanctum.Tenancy.Users.get(instance(), user.user_id)
+        Map.take(Sanctum.Tenancy.Users.prefs(row), ["panel_folded", "panel_more"])
+      end
+
+      assert prefs.() == %{"panel_folded" => ["travel"], "panel_more" => ["travel"]}
+
+      # A tag out of use is forgotten at the next choice, and nothing is
+      # kept where nothing is chosen.
+      for work <- works, do: tag!(me, work, [])
+      wait_until(fn -> under.(panel, "travel") == [] end)
+      panel |> element(heading("home")) |> render_click()
+      assert prefs.()["panel_folded"] == ["home"]
+      panel |> element(heading("home")) |> render_click()
+      refute Map.has_key?(prefs.(), "panel_folded")
+
+      Cyfr.Test.Sandbox.end_views()
+    end
+
+    test "the heading over the thread on screen wears its mark only while no row of it is drawn",
+         %{conn: conn, me: me} do
+      boxes = workspace!(me, "Boxes")
+      tag!(me, boxes, ["travel", "home"])
+      desktop = settled_desktop!(conn)
+      panel = child!(desktop, "aqua-panel")
+      send(desktop.pid, {:show_thread, boxes.id})
+      marks = fn tag -> has_element?(panel, heading(tag) <> ~s([aria-current="true"])) end
+      at = ~s(#aqua-strip-threads[data-shown="#{boxes.id}"])
+      wait_until(fn -> render(panel) && has_element?(panel, at) end)
+      refute marks.("home") or marks.("travel")
+
+      panel |> element(heading("home")) |> render_click()
+      refute marks.("home") or marks.("travel")
+      panel |> element(heading("travel")) |> render_click()
+      assert marks.("home") and marks.("travel")
+      panel |> element(heading("home")) |> render_click()
+      refute marks.("home") or marks.("travel")
+
+      Cyfr.Test.Sandbox.end_views()
+    end
+
     test "today's row counts a turn at work in it while it runs", %{conn: conn, me: me} do
       # The model is held mid-answer until the turn is stopped.
       Cyfr.Test.ScriptedWorker.script([:hang])

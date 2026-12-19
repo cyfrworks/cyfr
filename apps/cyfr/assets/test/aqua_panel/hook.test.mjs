@@ -289,9 +289,15 @@ describe("the panel's root", () => {
     }
     doc.activeElement = doc.body
     globalThis.document = doc
-    for (const id of ["tab", "row", "aqua-strip-start", "aqua-panel-people", "message", "elsewhere"]) part(id)
-    part("aqua-strip", ["tab", "row", "aqua-strip-start"]).querySelector = (selector) =>
-      selector === "ul [aria-current]" ? (shown ? parts.row : null) : selector === '[role="tab"][aria-selected="true"]' ? parts.tab : null
+    for (const id of ["tab", "row", "row2", "aqua-strip-start", "aqua-panel-people", "message", "elsewhere"]) part(id)
+    const strip = part("aqua-strip", ["tab", "row", "row2", "aqua-strip-start"])
+    strip.querySelector = (selector) => (selector === '[role="tab"][aria-selected="true"]' ? parts.tab : null)
+    // The thread on screen, with a row under each of its two tags.
+    strip.querySelectorAll = (selector) => (selector === "ul [aria-current]" && shown ? [parts.row, parts.row2] : [])
+    for (const row of [parts.row, parts.row2]) {
+      const {closest} = row
+      row.closest = (asked) => (["li", "#aqua-strip li"].includes(asked) ? {id: "li-" + row.id} : closest(asked))
+    }
     part("aqua-strip-people", ["aqua-panel-people"])
     part("aqua-panel-sheet", ["message"])
     const root = {dataset: {showing}, addEventListener: (type, fn) => (heard[type] = fn)}
@@ -307,6 +313,7 @@ describe("the panel's root", () => {
       at: () => doc.activeElement?.id,
       turn: (to) => ((root.dataset.showing = to), hook.updated()),
       serve: (event) => handlers[event]({}),
+      press: (id) => heard.click({target: parts[id]}),
       key: (key, more = {}) => {
         const event = {key, target: doc.activeElement, preventDefault() { this.defaultPrevented = true }, ...more}
         heard.keydown(event)
@@ -392,6 +399,15 @@ describe("the panel's root", () => {
     const none = before({shown: false})
     none.serve("aqua:strip")
     assert.equal(none.at(), "tab")
+
+    // Opened by its row under another heading, it comes back to that one.
+    const b2 = before()
+    b2.press("row2")
+    b2.serve("aqua:strip")
+    assert.equal(b2.at(), "row2")
+    b2.press("elsewhere")
+    b2.serve("aqua:strip")
+    assert.equal(b2.at(), "row2")
   })
 
   test("in the hand a thread come before the person takes the focus the strip held, and no other", () => {
@@ -454,13 +470,20 @@ describe("the strip", () => {
     const [aqua, chats, earlier, start, shared, settings] = ["aqua", "chats", "earlier", "start", "shared", "settings"].map((id) => button(id))
     shared.drawn = false
     const rows = Array.from({length: n}, (_, i) => button("row" + i))
-    const list = {scrollTop: 0}
-    const now = {tab: aqua, shown: rows[0]}
+    // The list stands from 0 to 440, and shows the first ten rows of 44.
+    const now = {tab: aqua, shown: rows[0], more: []}
+    const list = {
+      scrollTop: 0,
+      dataset: {get shown() { return now.shown?.thread ?? now.shown?.id }},
+      getBoundingClientRect: () => ({top: 0, bottom: 440}),
+      querySelectorAll: (s) => (s === "[aria-current]" ? [now.shown, ...now.more].filter(Boolean) : [])
+    }
+    rows.forEach((row, i) => (row.getBoundingClientRect = () => ({top: i * 44 - list.scrollTop, bottom: i * 44 + 44 - list.scrollTop, height: 44})))
     const stops = [aqua, chats, ...rows, earlier, start, shared, settings]
     const el = {
       addEventListener: (type, fn) => (listeners[type] = fn),
       contains: (node) => stops.includes(node),
-      querySelector: (s) => ({ul: list, "ul [aria-current]": now.shown, '[role="tab"][aria-selected="true"]': now.tab})[s] ?? null,
+      querySelector: (s) => ({ul: list, '[role="tab"][aria-selected="true"]': now.tab})[s] ?? null,
       querySelectorAll: (s) => (s === "button, a[href]" ? stops : [])
     }
     const hook = Object.assign(Object.create(AquaStrip), {el})
@@ -483,14 +506,33 @@ describe("the strip", () => {
 
   test("the thread on screen is brought in sight as it comes to be shown, and never under a person scrolling", () => {
     const s = strip(40)
-    assert.equal(s.rows[0].seen, 1, "as the strip is drawn")
+    assert.equal(s.rows[0].seen, 0, "in sight as the strip is drawn")
     s.list.scrollTop = 900
     s.patch(() => {})
-    assert.equal(s.rows[0].seen, 1, "a redraw moves nothing")
+    assert.equal(s.rows[0].seen, 0, "a redraw moves nothing")
     assert.equal(s.list.scrollTop, 900)
-    s.patch(() => (s.now.shown = s.rows[30]))
-    assert.equal(s.rows[30].seen, 1)
+    s.patch(() => (s.now.shown = s.rows[35]))
+    assert.equal(s.rows[35].seen, 1)
     assert.equal(s.list.scrollTop, 900, "from where the list stood")
+  })
+
+  test("a thread with a row under each of its tags moves the list only when none of them is in sight", () => {
+    const s = strip(40)
+    // One thread's rows, the first drawn far above the one pressed.
+    const twice = (a, b) => {
+      for (const row of [s.rows[a], s.rows[b]]) row.thread = "twice"
+      Object.assign(s.now, {shown: s.rows[a], more: [s.rows[b]]})
+    }
+    s.list.scrollTop = 20 * 44
+    s.patch(() => twice(2, 25))
+    assert.deepEqual([s.rows[2].seen, s.rows[25].seen], [0, 0], "the row pressed is in sight")
+
+    // Its heading folded, the same thread is on screen still.
+    s.patch(() => Object.assign(s.now, {shown: s.rows[2], more: []}))
+    assert.equal(s.rows[2].seen, 0, "a fold moves nothing")
+
+    s.patch(() => Object.assign(s.now, {shown: s.rows[0], more: [s.rows[39]]}))
+    assert.deepEqual([s.rows[0].seen, s.rows[39].seen], [1, 0], "with none in sight, the first")
   })
 
   test("another tab's list begins at its top, or at the thread on screen", () => {
