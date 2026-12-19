@@ -1081,6 +1081,25 @@ defmodule Sanctum.Gate.StreamsTest do
       assert via == Prima.Via.to_wire(ctx.via)
     end
 
+    test "a subject no declaration takes is in no row, and one its stream takes is as sent",
+         %{ctx: ctx} do
+      Catalog.with_providers([Probe], fn ->
+        for name <- ["nobody.declares", "connections.changes", "probe.deltas"],
+            do: {:error, _refused} = Sanctum.Gate.open_stream(ctx, name, "sk-subject-canary")
+
+        {:ok, _grant} = Sanctum.Gate.open_stream(ctx, "probe.deltas", "exec_1")
+      end)
+
+      rows = rows(ctx)
+      refute inspect(rows, limit: :infinity, printable_limit: :infinity) =~ "sk-subject-canary"
+      refute inspect(decisions(ctx), limit: :infinity) =~ "sk-subject-canary"
+
+      subjects = for %{input: input} <- rows, do: Jason.decode!(input)["subject"]
+
+      assert Enum.sort(subjects) ==
+               Enum.sort(["exec_1" | List.duplicate(%{"not_kept_bytes" => 17}, 3)])
+    end
+
     test "a subject the grammar does not admit, or none where one is required", %{ctx: ctx} do
       Catalog.with_providers([Probe], fn ->
         for subject <- ["exec_ABC", "exec_1\nx", "other", nil] do

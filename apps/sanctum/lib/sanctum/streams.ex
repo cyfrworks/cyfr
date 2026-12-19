@@ -129,7 +129,7 @@ defmodule Sanctum.Streams do
 
     tool = "stream:" <> name
     now = DateTime.utc_now()
-    projection = %{input: %{"stream" => name, "subject" => subject}}
+    projection = %{input: %{"stream" => name, "subject" => logged_subject(name, subject)}}
 
     case admit(ctx, name, tool, subject, now) do
       {:ok, grant} ->
@@ -146,6 +146,20 @@ defmodule Sanctum.Streams do
         refusal = Refusals.admission(reason)
         record(ctx, tool, now, :refused, refusal, projection)
         {:error, refusal}
+    end
+  end
+
+  # The subject as the row holds it: as sent when the stream takes it, and
+  # its length alone when nothing declares it (`Prima.Arg.undeclared/1`),
+  # that of an unknown stream or one the stream's grammar does not admit.
+  defp logged_subject(_name, nil), do: nil
+
+  defp logged_subject(name, subject) do
+    with {:ok, {_provider, stream}} <- Catalog.lookup_stream(name),
+         :ok <- subject(stream, subject) do
+      subject
+    else
+      _undeclared -> Prima.Arg.undeclared(subject)
     end
   end
 
