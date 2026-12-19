@@ -298,13 +298,14 @@ describe("/account/sign", () => {
   // and nothing is signed.
   test("names the change a confirmation signs, only once its record is the one it signs", async () => {
     for (const c of words.cases) {
-      const read = readSigned(fragment(c.request), c.request.expires_at - 1)
+      const reading = async () => readSigned(fragment(c.request), c.request.expires_at - 1)
       if (c.refused) {
-        await assert.rejects(named(read), (error) => assert.deepEqual(error.toJSON(), {reason: c.refused, field: c.field}) ?? true, c.name)
+        await assert.rejects(reading().then(named), (error) => assert.deepEqual(error.toJSON(), {reason: c.refused, field: c.field}) ?? true, c.name)
         const passkey = cannedPasskey(signIn.answers.passkey_confirm, () => assert.fail(`${c.name}: a passkey was asked`))
-        await assert.rejects(sign(read, {passkeys: passkey}), {reason: c.refused}, c.name)
+        await assert.rejects(reading().then((read) => sign(read, {passkeys: passkey})), {reason: c.refused}, c.name)
         continue
       }
+      const read = await reading()
       const change = await named(read)
       assert.equal(change?.what ?? describeRequest(read), c.says, c.name)
       assert.deepEqual(change?.facts ?? [], c.facts, c.name)
@@ -324,6 +325,7 @@ describe("/account/sign", () => {
       await running
       assert.deepEqual(drawn(doc, "what"), c.refused ? {what: "", facts: []} : {what: c.says, facts: c.facts}, c.name)
       assert.deepEqual([doc.getElementById("ask").hidden, doc.getElementById("refused").hidden], [Boolean(c.refused), !c.refused], c.name)
+      if (c.refused) assert.match(doc.getElementById("refused-text").textContent, /^This page cannot show the whole change .* so nothing can be signed here\./, c.name)
     }
   })
 

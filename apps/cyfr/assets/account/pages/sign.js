@@ -47,8 +47,8 @@ export function describe(request) {
  * gets it can use it: the person is the one who stops a stranger's.
  */
 export function showAsked(doc, id, request, change) {
-  $(doc, id).textContent = change?.what ?? describe(request)
-  $(doc, `${id}-facts`).replaceChildren(...(change?.facts ?? []).flatMap((fact) => factRow(doc, fact)))
+  $(doc, id).textContent = change ? change.what : describe(request)
+  $(doc, `${id}-facts`).replaceChildren(...(change ? change.facts : []).flatMap((fact) => factRow(doc, fact)))
   $(doc, `${id}-by`).textContent = `Asked by ${cyfrAt(request.audience)}, where your answer goes. Close this page if you did not expect that.`
 }
 

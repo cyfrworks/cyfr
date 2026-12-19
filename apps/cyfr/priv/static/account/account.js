@@ -895,8 +895,10 @@
     no_public_key: "This browser's passkeys do not work here. Use Safari, Chrome or Firefox.",
     rate_limited: "Too many tries. Wait a minute and try again."
   };
+  var UNSHOWN = "This page cannot show the whole change it is asked to sign, so nothing can be signed here. Ask for the change again at your CYFR.";
   function words(error) {
     if (error instanceof Unreachable) return WORDS.unreachable;
+    if (error instanceof Refusal && ["record", "title"].includes(error.detail.field)) return UNSHOWN;
     if (error instanceof Refusal) return WORDS[error.reason] ?? "Something went wrong. Try again.";
     if (refusedPasskey(error)) return WORDS.cancelled;
     if (error?.name === "InvalidStateError") return WORDS.already_held;
@@ -1467,6 +1469,7 @@
     if (Object.hasOwn(map, "subject")) check(map, "subject", isDigest);
     if (Object.hasOwn(map, "record")) check(map, "record", isObject);
     if (Object.hasOwn(map, "title")) check(map, "title", isTitle);
+    else if (Object.hasOwn(map, "record")) refuse("missing_field", { field: "title" });
     if (Object.hasOwn(map, "registry_request")) {
       try {
         readToSign(map.registry_request);
@@ -1486,10 +1489,9 @@
     if (await digestOf(utf8(jcs(request.record))) !== request.subject) refuse("invalid_field", { field: "record" });
     const { preview } = request.record;
     const facts = isObject(preview) ? factsOf(preview) : null;
-    if (!facts) refuse("invalid_field", { field: "record" });
-    const { resource } = preview;
-    const what = [request.title, ...isText(resource) ? [resource] : []].join(" ");
-    return { what: Object.hasOwn(request, "title") ? what : null, facts };
+    const named2 = isObject(preview) && Object.hasOwn(preview, "resource") ? [preview.resource] : [];
+    if (!facts || !named2.every(isText)) refuse("invalid_field", { field: "record" });
+    return { what: [request.title, ...named2].join(" "), facts };
   }
   function factsOf({ athanor, home, details = {}, labels }) {
     if (!isObject(details) || !isText(athanor) || !isText(home)) return null;
@@ -1552,8 +1554,8 @@
     return OPERATIONS[operation](body, registry2);
   }
   function showAsked(doc, id, request, change) {
-    $(doc, id).textContent = change?.what ?? describe(request);
-    $(doc, `${id}-facts`).replaceChildren(...(change?.facts ?? []).flatMap((fact) => factRow(doc, fact)));
+    $(doc, id).textContent = change ? change.what : describe(request);
+    $(doc, `${id}-facts`).replaceChildren(...(change ? change.facts : []).flatMap((fact) => factRow(doc, fact)));
     $(doc, `${id}-by`).textContent = `Asked by ${cyfrAt(request.audience)}, where your answer goes. Close this page if you did not expect that.`;
   }
   function current(request, now) {

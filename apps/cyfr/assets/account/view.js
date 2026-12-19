@@ -40,9 +40,14 @@ const WORDS = {
   rate_limited: "Too many tries. Wait a minute and try again."
 }
 
+// A confirmation whose change cannot be shown whole: no title, or a record
+// that is not the one signed or does not read (sign_in.js).
+const UNSHOWN = "This page cannot show the whole change it is asked to sign, so nothing can be signed here. Ask for the change again at your CYFR."
+
 /** The plain words for what went wrong. */
 export function words(error) {
   if (error instanceof Unreachable) return WORDS.unreachable
+  if (error instanceof Refusal && ["record", "title"].includes(error.detail.field)) return UNSHOWN
   if (error instanceof Refusal) return WORDS[error.reason] ?? "Something went wrong. Try again."
   if (refusedPasskey(error)) return WORDS.cancelled
   if (error?.name === "InvalidStateError") return WORDS.already_held
