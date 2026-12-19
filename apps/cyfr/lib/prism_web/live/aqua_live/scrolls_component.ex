@@ -877,7 +877,7 @@ defmodule PrismWeb.AquaLive.ScrollsComponent do
               placeholder="pack-name"
               pattern="[A-Za-z0-9][A-Za-z0-9_-]*"
               required
-              class="w-full rounded-md border border-border-control bg-surface-raised px-2 py-1 font-mono text-label text-text-primary placeholder-text-muted focus:border-border-focus"
+              class="w-full rounded-md border border-border-control bg-surface-raised px-2 py-1 font-mono text-label text-text-primary placeholder-text-muted"
             />
             <input
               :if={@editor.scroll == nil}
@@ -886,7 +886,7 @@ defmodule PrismWeb.AquaLive.ScrollsComponent do
               placeholder={if @editor.pack == nil, do: "its-first-scroll", else: "scroll-name"}
               pattern="[A-Za-z0-9][A-Za-z0-9_-]*"
               required
-              class="w-full rounded-md border border-border-control bg-surface-raised px-2 py-1 font-mono text-label text-text-primary placeholder-text-muted focus:border-border-focus"
+              class="w-full rounded-md border border-border-control bg-surface-raised px-2 py-1 font-mono text-label text-text-primary placeholder-text-muted"
             />
             <span :if={@editor.scroll} class="block font-mono text-label text-text-primary">
               {@editor.pack}:{@editor.scroll}
@@ -909,7 +909,7 @@ defmodule PrismWeb.AquaLive.ScrollsComponent do
               value={@editor.description}
               placeholder="One line: when Aqua should read this"
               required
-              class="w-full rounded-md border border-border-control bg-surface-raised px-2 py-1 text-label text-text-primary placeholder-text-muted focus:border-border-focus"
+              class="w-full rounded-md border border-border-control bg-surface-raised px-2 py-1 text-label text-text-primary placeholder-text-muted"
             />
             <textarea
               id={"aqua-scroll-editor-content-#{field_key(@editor)}"}
@@ -918,7 +918,7 @@ defmodule PrismWeb.AquaLive.ScrollsComponent do
               rows="10"
               required
               placeholder="The way of working, as instructions"
-              class="w-full rounded-md border border-border-control bg-surface-raised px-3 py-2 font-mono text-label text-text-primary placeholder-text-muted focus:border-border-focus"
+              class="w-full rounded-md border border-border-control bg-surface-raised px-3 py-2 font-mono text-label text-text-primary placeholder-text-muted"
             >{@editor.content}</textarea>
             <p
               :for={note <- List.wrap(edit_note(@editor, @edited))}

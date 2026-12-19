@@ -95,6 +95,7 @@ defmodule PrismWeb.SystemLayer.Question do
   use Phoenix.Component
 
   import PrismWeb.CoreComponents, only: [local_time: 1]
+  import PrismWeb.Drawings, only: [icon: 1]
 
   alias Phoenix.LiveView.JS
   alias Prima.Question.{Caller, Line}
@@ -567,7 +568,7 @@ defmodule PrismWeb.SystemLayer.Question do
         hands for the reagent's. --%>
       <p
         :if={match?({:secret, _need}, @line)}
-        class="mb-3 rounded-md border border-status-error bg-error-surface p-3 text-note text-status-error"
+        class="mb-3 rounded-lg bg-error-surface px-4 py-3 text-note text-status-error"
         data-test="question-secret-warning"
       >
         {@subject.name} would hold this secret's value itself. CYFR could no longer keep it to the
@@ -610,14 +611,14 @@ defmodule PrismWeb.SystemLayer.Question do
           phx-mounted={JS.ignore_attributes(["open"])}
           data-test="question-details"
         >
-          <summary class="cursor-pointer rounded-md py-2 pr-24 text-note text-text-secondary hover:text-text-primary focus-visible:ring-border-focus">
+          <summary class="cursor-pointer rounded-md py-2 pr-24 text-note font-semibold text-text-primary">
             Details
           </summary>
           <div class="space-y-3 pt-1">
             <%!-- Set apart by its own border, scroll and plain text, so the
               reagent's words never pass for CYFR's or for a button. --%>
             <div
-              class="rounded-md border border-dashed border-border-control bg-surface-base p-3"
+              class="rounded-lg border border-dashed border-border-control bg-surface-base px-4 py-3"
               data-test="question-words"
             >
               <div
@@ -645,7 +646,7 @@ defmodule PrismWeb.SystemLayer.Question do
               kind and publisher, and the reagent with its publisher, so a
               reagent named like CYFR is seen for what it is. --%>
             <dl
-              class="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 text-note text-text-secondary"
+              class="grid grid-cols-[auto_1fr] gap-x-6 gap-y-2 text-note"
               data-test="question-frame"
             >
               <dt class="text-text-secondary">Started by</dt>
@@ -751,16 +752,17 @@ defmodule PrismWeb.SystemLayer.Question do
           data-allowed={entry.allowed}
           data-suggested={entry.suggested}
           class={[
-            "flex w-full min-h-11 items-center gap-2 rounded-md border px-3 py-2 text-left text-note",
+            "flex min-h-12 w-full items-center gap-3 rounded-lg border px-4 py-2 text-left text-read",
             if(identity(entry) == @chosen,
-              do: "border-border-focus text-text-primary",
-              else: "border-border-control text-text-primary hover:border-border-control"
+              do: "border-status-success bg-work-surface font-semibold text-status-success",
+              else: "border-border-control text-text-primary hover:bg-surface-overlay"
             )
           ]}
         >
           <span class="min-w-0 flex-1 [overflow-wrap:anywhere]">{entry.name}</span>
           <span :if={entry.allowed} class="text-label text-status-success">allowed</span>
           <span :if={entry.suggested} class="text-label text-text-secondary">suggested</span>
+          <.icon :if={identity(entry) == @chosen} name="check" />
         </button>
       </div>
     </div>
@@ -781,7 +783,7 @@ defmodule PrismWeb.SystemLayer.Question do
   def choices(assigns) do
     ~H"""
     <div :if={@offered != []} class="space-y-3" data-test="question-choices">
-      <p class="text-note font-medium text-text-primary" data-test="question-ask">Allow this?</p>
+      <p class="text-read font-semibold" data-test="question-ask">Allow this?</p>
 
       <fieldset class="min-w-0 border-0 p-0" data-test="question-caller-row">
         <legend class="mb-2 text-note text-text-secondary [overflow-wrap:anywhere]">

@@ -1201,7 +1201,7 @@ defmodule PrismWeb.SharedThreadLive do
             placeholder="Message"
             aria-label={"Write to " <> title(@thread)}
             aria-describedby={@thread.kind == "pair" && "shared-pair-note"}
-            class="max-h-40 flex-1 resize-none overflow-y-auto rounded-md border border-border-control bg-surface-base px-3 py-1.5 text-note text-text-primary placeholder-text-muted focus:border-border-focus"
+            class="max-h-40 flex-1 resize-none overflow-y-auto rounded-md border border-border-control bg-surface-base px-3 py-1.5 text-note text-text-primary placeholder-text-muted"
           >{@input}</textarea>
           <button
             type="submit"

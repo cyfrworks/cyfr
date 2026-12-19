@@ -543,7 +543,7 @@ defmodule PrismWeb.EntryLive do
               name="args"
               rows="4"
               placeholder="Arguments as a JSON object keyed by parameter name (optional), such as {&quot;city&quot;: &quot;Lisbon&quot;}"
-              class="w-full rounded-lg bg-surface-overlay border border-border-control px-4 py-2 font-mono text-note text-text-primary placeholder-text-muted focus:ring-border-focus"
+              class="w-full rounded-lg bg-surface-overlay border border-border-control px-4 py-2 font-mono text-note text-text-primary placeholder-text-muted"
             >{@args}</textarea>
             <.button type="submit" disabled={@running}>
               {if @running, do: "Running…", else: "Run"}

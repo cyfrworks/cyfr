@@ -92,8 +92,8 @@ defmodule PrismWeb.SystemLayer.Share do
         <p :for={line <- warning(@prompt.subject)}>{line}</p>
       </div>
       <fieldset class="space-y-1" data-test="share-audience" disabled={@sharing}>
-        <legend class="text-note font-medium">Share {@prompt.subject.name} with</legend>
-        <label class="flex items-center gap-2 text-note">
+        <legend class="text-note font-semibold">Share {@prompt.subject.name} with</legend>
+        <label class="flex min-h-11 items-center gap-3 text-read">
           <input
             type="radio"
             name="audience"
@@ -103,7 +103,10 @@ defmodule PrismWeb.SystemLayer.Share do
           />
           <span>Everyone on this CYFR</span>
         </label>
-        <label :for={thread <- @prompt.subject.threads} class="flex items-center gap-2 text-note">
+        <label
+          :for={thread <- @prompt.subject.threads}
+          class="flex min-h-11 items-center gap-3 text-read"
+        >
           <input
             type="radio"
             name="audience"
@@ -129,7 +132,7 @@ defmodule PrismWeb.SystemLayer.Share do
         </p>
       </fieldset>
       <fieldset class="space-y-2" data-test="share-caps" disabled={@sharing}>
-        <legend class="text-note font-medium">Daily caps</legend>
+        <legend class="text-note font-semibold">Daily caps</legend>
         <div class="grid grid-cols-2 gap-3">
           <label class="block text-label text-text-secondary">
             Each person, per day
@@ -141,7 +144,7 @@ defmodule PrismWeb.SystemLayer.Share do
               step="1"
               inputmode="numeric"
               data-test="share-person-daily"
-              class="mt-1 w-full rounded-md border border-border-control bg-transparent px-2 py-1 text-note"
+              class="mt-1 min-h-11 w-full rounded-md border border-border-control bg-transparent px-3 text-read text-text-primary"
             />
           </label>
           <label class="block text-label text-text-secondary">
@@ -154,7 +157,7 @@ defmodule PrismWeb.SystemLayer.Share do
               step="1"
               inputmode="numeric"
               data-test="share-total-daily"
-              class="mt-1 w-full rounded-md border border-border-control bg-transparent px-2 py-1 text-note"
+              class="mt-1 min-h-11 w-full rounded-md border border-border-control bg-transparent px-3 text-read text-text-primary"
             />
           </label>
         </div>

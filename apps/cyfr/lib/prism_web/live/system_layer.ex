@@ -3376,7 +3376,7 @@ defmodule PrismWeb.SystemLayer do
         class="space-y-2"
       >
         <input type="hidden" name="prompt_id" value={@prompt.id} />
-        <label for={"#{@id}-secret"} class="block text-note font-medium">
+        <label for={"#{@id}-secret"} class="block text-note font-semibold">
           {@prompt.subject.field} for {@prompt.subject.name}
         </label>
         <input
@@ -3386,10 +3386,10 @@ defmodule PrismWeb.SystemLayer do
           autocomplete="off"
           required
           data-test="credential-secret"
-          class="w-full rounded-md border border-border-control bg-transparent px-2 py-1 font-mono text-note focus-visible:ring-border-focus"
+          class="min-h-11 w-full rounded-md border border-border-control bg-transparent px-3 font-mono text-read"
         />
         <fieldset class="space-y-2" data-test="credential-destination">
-          <legend class="text-note font-medium">Where it may be sent</legend>
+          <legend class="text-note font-semibold">Where it may be sent</legend>
           <label for={"#{@id}-destination-hosts"} class="block text-label text-text-secondary">
             Hosts (for example api.example.com, or *.example.com)
           </label>
@@ -3400,7 +3400,7 @@ defmodule PrismWeb.SystemLayer do
             autocomplete="off"
             required
             data-test="credential-destination-hosts"
-            class="w-full rounded-md border border-border-control bg-transparent px-2 py-1 font-mono text-note focus-visible:ring-border-focus"
+            class="min-h-11 w-full rounded-md border border-border-control bg-transparent px-3 font-mono text-read"
           />
           <div class="grid grid-cols-2 gap-2">
             <div>
@@ -3410,7 +3410,7 @@ defmodule PrismWeb.SystemLayer do
               <select
                 id={"#{@id}-destination-scheme"}
                 name="destination_scheme"
-                class="w-full rounded-md border border-border-control bg-transparent px-2 py-1 text-note"
+                class="min-h-11 w-full rounded-md border border-border-control bg-transparent px-3 text-read"
               >
                 <option value="https">https</option>
                 <option value="http">http</option>
@@ -3426,7 +3426,7 @@ defmodule PrismWeb.SystemLayer do
                 type="text"
                 inputmode="numeric"
                 autocomplete="off"
-                class="w-full rounded-md border border-border-control bg-transparent px-2 py-1 font-mono text-note"
+                class="min-h-11 w-full rounded-md border border-border-control bg-transparent px-3 font-mono text-read"
               />
             </div>
           </div>
@@ -3438,7 +3438,7 @@ defmodule PrismWeb.SystemLayer do
             name="destination_methods"
             type="text"
             autocomplete="off"
-            class="w-full rounded-md border border-border-control bg-transparent px-2 py-1 font-mono text-note"
+            class="min-h-11 w-full rounded-md border border-border-control bg-transparent px-3 font-mono text-read"
           />
           <label for={"#{@id}-destination-paths"} class="block text-label text-text-secondary">
             Path prefixes (optional, for example /v1/)
@@ -3448,7 +3448,7 @@ defmodule PrismWeb.SystemLayer do
             name="destination_paths"
             type="text"
             autocomplete="off"
-            class="w-full rounded-md border border-border-control bg-transparent px-2 py-1 font-mono text-note"
+            class="min-h-11 w-full rounded-md border border-border-control bg-transparent px-3 font-mono text-read"
           />
         </fieldset>
         <label class="flex items-start gap-2 text-note">
@@ -3637,7 +3637,7 @@ defmodule PrismWeb.SystemLayer do
         phx-mounted={JS.ignore_attributes(["open"])}
         data-test="prompt-details"
       >
-        <summary class="cursor-pointer rounded-md py-1 text-note text-text-secondary hover:text-text-primary focus-visible:ring-border-focus">
+        <summary class="cursor-pointer rounded-md py-1 text-note text-text-secondary hover:text-text-primary">
           Details
         </summary>
         <dl class="mt-1 grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 text-note">
@@ -3777,7 +3777,7 @@ defmodule PrismWeb.SystemLayer do
         phx-target={@myself}
         phx-value-id={@prompt.id}
         data-test={@no.test}
-        class={button_class(false)}
+        class={button_class(:quiet)}
       >
         {@no.label}
       </button>
@@ -3926,13 +3926,14 @@ defmodule PrismWeb.SystemLayer do
     do: if(waits?(panels, prompt), do: "Put away, and decide later", else: "Close")
 
   # A button of the card: its act (`true`), an act that cannot be undone
-  # (`:danger`, a page's yes), or any other.
+  # (`:danger`, a page's yes), its no (`:quiet`), or any other.
   defp button_class(kind) do
     [
       "btn inline-flex min-h-11 items-center justify-center rounded-full px-5 py-1.5 text-read font-semibold",
       case kind do
         true -> "bg-accent-primary text-on-accent hover:bg-accent-hover"
         :danger -> "bg-error-surface text-status-error"
+        :quiet -> "-ml-5 text-text-secondary hover:bg-surface-overlay hover:text-text-primary"
         false -> "border border-border-control text-text-primary hover:bg-surface-overlay"
       end
     ]

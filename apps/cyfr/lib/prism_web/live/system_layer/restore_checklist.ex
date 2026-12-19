@@ -136,7 +136,7 @@ defmodule PrismWeb.SystemLayer.RestoreChecklist do
       aria-labelledby={"#{@id}-title"}
       class={
         [
-          "fixed bottom-[var(--canvas-foot)] right-4 z-40 max-h-[70vh] w-full max-w-md overflow-y-auto rounded-lg border border-status-warning bg-surface-raised p-4 text-note text-text-primary shadow-xl",
+          "fixed bottom-[var(--canvas-foot)] right-4 z-40 max-h-[70vh] w-full max-w-md overflow-y-auto rounded-2xl bg-surface-raised p-5 text-note text-text-primary shadow-xl",
           # In Settings' window it stands in the page's own flow, at its foot,
           # so it covers no control of the page at any width.
           "in-[.settings-overlay]:static in-[.settings-overlay]:mx-auto in-[.settings-overlay]:mt-6 in-[.settings-overlay]:max-h-none in-[.settings-overlay]:max-w-5xl in-[.settings-overlay]:shadow-none"
@@ -152,7 +152,7 @@ defmodule PrismWeb.SystemLayer.RestoreChecklist do
         class="space-y-3"
       >
         <summary class="cursor-pointer">
-          <h2 id={"#{@id}-title"} class="inline text-read font-semibold">
+          <h2 id={"#{@id}-title"} class="inline text-heading font-bold">
             This CYFR was restored from a backup
           </h2>
         </summary>
@@ -171,14 +171,14 @@ defmodule PrismWeb.SystemLayer.RestoreChecklist do
             :if={@error}
             role="alert"
             data-test="restore-checklist-error"
-            class="rounded-md border border-status-error p-2"
+            class="rounded-lg bg-error-surface px-4 py-3 text-status-error"
           >
             <span class="font-semibold">Not done:</span> {@error}
           </p>
 
           <section
             :if={@checklist[:people]}
-            class="space-y-1 rounded-md border border-status-warning p-2"
+            class="space-y-2 rounded-lg bg-warning-surface px-4 py-3"
             data-test="restore-checklist-people"
           >
             <p>People blocked or removed after this backup are in again. Look through People.</p>
@@ -204,7 +204,9 @@ defmodule PrismWeb.SystemLayer.RestoreChecklist do
           </section>
 
           <section :if={@credentials != []} aria-labelledby={"#{@id}-credentials"} class="space-y-1">
-            <h3 id={"#{@id}-credentials"} class="font-medium">API keys and webhooks to re-enable</h3>
+            <h3 id={"#{@id}-credentials"} class="font-semibold">
+              API keys and webhooks to re-enable
+            </h3>
             <ul class="divide-y divide-border-default">
               <.reenable
                 :for={{operation, item} <- @credentials}
@@ -223,7 +225,7 @@ defmodule PrismWeb.SystemLayer.RestoreChecklist do
             aria-labelledby={"#{@id}-entries"}
             class="space-y-1"
           >
-            <h3 id={"#{@id}-entries"} class="font-medium">Credentials to rotate and enter again</h3>
+            <h3 id={"#{@id}-entries"} class="font-semibold">Credentials to rotate and enter again</h3>
             <p class="text-text-secondary">
               The backup's copy of each may be known: rotate it where it came from, then enter the new value. Until then, nothing uses it.
             </p>
@@ -235,7 +237,7 @@ defmodule PrismWeb.SystemLayer.RestoreChecklist do
                 data-kind="vault"
                 data-id={entry.id}
               >
-                <p class="font-medium">{entry.name}</p>
+                <p class="font-semibold">{entry.name}</p>
                 <p class="text-label text-text-secondary">
                   A vault entry{in_place(@places, entry.athanor_id)}.
                 </p>
@@ -282,7 +284,7 @@ defmodule PrismWeb.SystemLayer.RestoreChecklist do
       data-id={@item.id}
     >
       <div>
-        <p class="font-medium">{@name}</p>
+        <p class="font-semibold">{@name}</p>
         <p :if={@detail} class="text-label text-text-secondary">{@detail}</p>
       </div>
       <button
