@@ -486,7 +486,8 @@ describe("the strip", () => {
       querySelector: (s) => ({ul: list, '[role="tab"][aria-selected="true"]': now.tab})[s] ?? null,
       querySelectorAll: (s) => (s === "button, a[href]" ? stops : [])
     }
-    const hook = Object.assign(Object.create(AquaStrip), {el})
+    const handlers = {}
+    const hook = Object.assign(Object.create(AquaStrip), {el, handleEvent: (event, fn) => (handlers[event] = fn)})
     hook.mounted()
     const press = (key, more = {}) => {
       const event = {key, target: doc.activeElement, preventDefault() { this.defaultPrevented = true }, ...more}
@@ -499,40 +500,55 @@ describe("the strip", () => {
       change()
       hook.updated()
     }
-    return {now, rows, list, aqua, chats, earlier, start, shared, settings, press, patch, doc, style, over: (target) => listeners.pointerover({target})}
+    return {now, rows, list, aqua, chats, earlier, start, shared, settings, press, patch, doc, style, over: (target) => listeners.pointerover({target}), click: (target) => listeners.click({target}), serve: (event, payload) => handlers[event](payload)}
   }
 
   afterEach(() => delete globalThis.document)
 
   test("the thread on screen is brought in sight as it comes to be shown, and never under a person scrolling", () => {
     const s = strip(40)
-    assert.equal(s.rows[0].seen, 0, "in sight as the strip is drawn")
+    assert.equal(s.rows[0].seen, 1, "as the strip is drawn")
     s.list.scrollTop = 900
     s.patch(() => {})
-    assert.equal(s.rows[0].seen, 0, "a redraw moves nothing")
+    assert.equal(s.rows[0].seen, 1, "a redraw moves nothing")
     assert.equal(s.list.scrollTop, 900)
-    s.patch(() => (s.now.shown = s.rows[35]))
-    assert.equal(s.rows[35].seen, 1)
+    s.patch(() => (s.now.shown = s.rows[30]))
+    assert.equal(s.rows[30].seen, 1)
     assert.equal(s.list.scrollTop, 900, "from where the list stood")
   })
 
-  test("a thread with a row under each of its tags moves the list only when none of them is in sight", () => {
+  test("of a thread's rows under its tags the one pressed stays where it is, and of the others one partly in sight comes before any further off", () => {
     const s = strip(40)
-    // One thread's rows, the first drawn far above the one pressed.
-    const twice = (a, b) => {
-      for (const row of [s.rows[a], s.rows[b]]) row.thread = "twice"
+    const seen = (...at) => at.map((i) => s.rows[i].seen)
+    // One thread's rows, the first drawn far above the other.
+    const twice = (a, b, name = "twice") => {
+      for (const row of [s.rows[a], s.rows[b]]) row.thread = name
       Object.assign(s.now, {shown: s.rows[a], more: [s.rows[b]]})
     }
-    s.list.scrollTop = 20 * 44
+    // The second stands at the list's foot, 13 of its 44 pixels in sight.
+    s.list.scrollTop = 25 * 44 - 440 + 13
+    s.click(s.rows[25])
     s.patch(() => twice(2, 25))
-    assert.deepEqual([s.rows[2].seen, s.rows[25].seen], [0, 0], "the row pressed is in sight")
-
-    // Its heading folded, the same thread is on screen still.
+    assert.deepEqual(seen(2, 25), [0, 0], "the row pressed")
     s.patch(() => Object.assign(s.now, {shown: s.rows[2], more: []}))
-    assert.equal(s.rows[2].seen, 0, "a fold moves nothing")
+    assert.deepEqual(seen(2, 25), [0, 0], "its heading folded")
 
-    s.patch(() => Object.assign(s.now, {shown: s.rows[0], more: [s.rows[39]]}))
-    assert.deepEqual([s.rows[0].seen, s.rows[39].seen], [1, 0], "with none in sight, the first")
+    // Come to from elsewhere, as by Aqua's word: nothing was pressed now.
+    s.patch(() => Object.assign(s.now, {shown: s.rows[20], more: []}))
+    s.patch(() => twice(2, 25, "again"))
+    assert.deepEqual(seen(2, 25), [0, 1], "the one partly in sight")
+    s.patch(() => twice(0, 39, "far"))
+    assert.deepEqual(seen(0, 39), [2, 0], "with neither in sight, the first")
+  })
+
+  test("the keyboard goes to the row a long heading names once it is drawn", () => {
+    const s = strip(9)
+    s.earlier.focus()
+    globalThis.document.getElementById = (id) => (id === "li-row7" ? {querySelector: (q) => (q === "button" ? s.rows[7] : null)} : null)
+    s.serve("aqua:row", {row: "li-row7"})
+    assert.equal(s.doc.activeElement, s.rows[7])
+    s.serve("aqua:row", {row: "gone"})
+    assert.equal(s.doc.activeElement, s.rows[7])
   })
 
   test("another tab's list begins at its top, or at the thread on screen", () => {

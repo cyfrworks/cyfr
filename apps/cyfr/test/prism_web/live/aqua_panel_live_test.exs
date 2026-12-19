@@ -4129,26 +4129,108 @@ defmodule PrismWeb.AquaPanelLiveTest do
       again = child!(settled_desktop!(conn), "aqua-panel")
       assert listed(again) == listed(panel)
 
-      # Each window turns its own heading and keeps the other's.
-      again |> element(heading("travel")) |> render_click()
-      panel |> element(heading("home")) |> render_click()
+      # What is chosen no more is kept no more.
+      again |> element(heading("home")) |> render_click()
+      again |> element(heading("travel", "more")) |> render_click()
+      assert chosen(user) == []
 
-      prefs = fn ->
-        {:ok, row} = Sanctum.Tenancy.Users.get(instance(), user.user_id)
-        Map.take(Sanctum.Tenancy.Users.prefs(row), ["panel_folded", "panel_more"])
+      Cyfr.Test.Sandbox.end_views()
+    end
+
+    # What the person's preferences keep of the headings.
+    defp chosen(user) do
+      {:ok, row} = Sanctum.Tenancy.Users.get(instance(), user.user_id)
+
+      row
+      |> Sanctum.Tenancy.Users.prefs()
+      |> Enum.filter(fn {key, _value} -> key =~ ~r/^panel_(folded|more)/ end)
+      |> Enum.sort()
+    end
+
+    test "Show more gives the keyboard to the first thread it reveals, and Show fewer to the last that stays",
+         %{conn: conn, me: me} do
+      works = for n <- 1..9, do: workspace!(me, "Trip #{n}")
+      for {work, n} <- Enum.with_index(works, 1), do: active_at!(work, n)
+      for work <- works, do: tag!(me, work, ["travel"])
+      panel = child!(settled_desktop!(conn), "aqua-panel")
+
+      for at <- [7, 6] do
+        row =
+          "aqua-strip-tag-#{Base.encode16("travel", case: :lower)}-thread-#{Enum.at(works, at).id}"
+
+        panel |> element(heading("travel", "more")) |> render_click()
+        assert has_element?(panel, "##{row} button")
+        assert_push_event(panel, "aqua:row", %{row: ^row})
       end
 
-      assert prefs.() == %{"panel_folded" => ["travel"], "panel_more" => ["travel"]}
+      Cyfr.Test.Sandbox.end_views()
+    end
 
-      # A tag out of use is forgotten at the next choice, and nothing is
-      # kept where nothing is chosen.
-      for work <- works, do: tag!(me, work, [])
-      wait_until(fn -> under.(panel, "travel") == [] end)
-      panel |> element(heading("home")) |> render_click()
-      assert prefs.()["panel_folded"] == ["home"]
-      panel |> element(heading("home")) |> render_click()
-      refute Map.has_key?(prefs.(), "panel_folded")
+    test "a choice about a tag ends with the tag, on every page that is open and in what is kept, and one that comes back begins open",
+         %{conn: conn, me: me, user: user} do
+      works = for n <- 1..8, do: workspace!(me, "Trip #{n}")
+      for {work, n} <- Enum.with_index(works, 1), do: active_at!(work, n)
+      ids = Enum.map(works, & &1.id)
+      tag_all! = fn tags -> for work <- works, do: tag!(me, work, tags) end
+      tag_all!.(["travel"])
 
+      # Both are open before anything is chosen, so the second holds no
+      # choice of the first's.
+      [panel, other] = for _ <- 1..2, do: child!(settled_desktop!(conn), "aqua-panel")
+      begun = ["daily", {"travel", true, Enum.take(ids, 7)}]
+
+      # Listed whole, then folded too; the tag goes, and comes back.
+      for what <- ["more", "fold"] do
+        panel |> element(heading("travel", what)) |> render_click()
+        assert [_ | _] = chosen(user)
+        tag_all!.([])
+
+        for page <- [panel, other],
+            do: wait_until(fn -> not has_element?(page, ".aqua-strip-heading") end)
+
+        assert chosen(user) == []
+        tag_all!.(["travel"])
+        fresh = child!(settled_desktop!(conn), "aqua-panel")
+        for page <- [panel, other, fresh], do: wait_until(fn -> listed(page) == begun end)
+      end
+
+      # Chosen in a page that is gone, and the tag gone from the one that
+      # stays and never knew of it.
+      panel |> element(heading("travel")) |> render_click()
+      GenServer.stop(panel.pid)
+      tag_all!.([])
+      wait_until(fn -> render(other) && chosen(user) == [] end)
+
+      Cyfr.Test.Sandbox.end_views()
+    end
+
+    test "two windows that fold two headings at the same moment both keep their own",
+         %{conn: conn, me: me} do
+      pairs = for n <- 1..10, do: {"left#{n}", "right#{n}"}
+      for {left, right} <- pairs, do: tag!(me, workspace!(me, "Of #{left}"), [left, right])
+      [one, two] = for _ <- 1..2, do: child!(settled_desktop!(conn), "aqua-panel")
+
+      for {left, right} <- pairs do
+        [{one, left}, {two, right}]
+        |> Enum.map(fn {page, tag} ->
+          Task.async(fn -> page |> element(heading(tag)) |> render_click() end)
+        end)
+        |> Task.await_many()
+      end
+
+      fresh = child!(settled_desktop!(conn), "aqua-panel")
+      assert ["daily" | headings] = listed(fresh)
+      assert length(headings) == 20
+      assert for({tag, true, _rows} <- headings, do: tag) == []
+
+      Cyfr.Test.Sandbox.end_views()
+    end
+
+    test "headings stand as a person reads them, accents and all", %{conn: conn, me: me} do
+      tag!(me, workspace!(me, "One"), ["fjord", "europe", "école", "ecole", "zebra", "élan"])
+      panel = child!(settled_desktop!(conn), "aqua-panel")
+      assert ["daily" | headings] = listed(panel)
+      assert Enum.map(headings, &elem(&1, 0)) == ~w(ecole école élan europe fjord zebra)
       Cyfr.Test.Sandbox.end_views()
     end
 

@@ -23,8 +23,9 @@ defmodule PrismWeb.AquaPanelLive do
   (`sections/1`), so a thread of two tags stands at both. A heading folds
   and opens (`fold`), open until the person folds it; folded, it sums the
   numbers of what is under it; and past seven rows it lists seven and a
-  row for the rest (`more`). Both are the person's own, kept as
-  `users.prefs`' `panel_folded` and `panel_more`, the tags so chosen. No
+  row for the rest (`more`). Both are the person's own, each kept as a key
+  of its own in `users.prefs` (`heading_key/2`) until its tag goes out of
+  use, so one that comes back begins open. No
   control here gives a tag: one given or taken anywhere is announced on
   the person's list, as a thread read is, and the list is read again.
   Chats' are every chat the person sits in and did
@@ -299,7 +300,7 @@ defmodule PrismWeb.AquaPanelLive do
       # thread is shown, which chooses its own.
       |> assign(:door, "aqua")
       # The tags whose heading the person folded, and those they list whole
-      # past the first few (`users.prefs`' `panel_folded`, `panel_more`).
+      # past the first few (`heading_key/2`).
       |> assign(:folded, [])
       |> assign(:more, [])
       # Whether the panel keeps a place of its own beside the strip, which
@@ -390,10 +391,25 @@ defmodule PrismWeb.AquaPanelLive do
     [
       pinned: prefs["panel_overlay"] != true,
       door: if(prefs["panel_chats"] == true, do: "chats", else: "aqua"),
-      folded: List.wrap(prefs["panel_folded"]),
-      more: List.wrap(prefs["panel_more"])
+      folded: chosen(prefs, :folded),
+      more: chosen(prefs, :more)
     ]
   end
+
+  defp chosen(prefs, which) do
+    begins = heading_key(which, "")
+
+    for {key, true} <- prefs,
+        String.starts_with?(key, begins),
+        do: String.replace_prefix(key, begins, "")
+  end
+
+  # What is chosen of one tag's heading is one key of the person's
+  # preferences, written or taken away under their row's lock
+  # (`Sanctum.Tenancy.Users.put_prefs/3`), so two windows that turn two
+  # headings at once each keep the other's.
+  defp heading_key(:folded, tag), do: "panel_folded:" <> tag
+  defp heading_key(:more, tag), do: "panel_more:" <> tag
 
   # One of those choices kept with the person's preferences, nil taking
   # the key away.
@@ -410,23 +426,39 @@ defmodule PrismWeb.AquaPanelLive do
   end
 
   # The tag's heading folded or opened (`:folded`), or listed whole or not
-  # (`:more`), and kept so. What is kept is read again for it, so another
-  # window's choice of another heading stands, and only for the tags in
-  # use: one that comes back begins open. One that cannot be kept is turned
-  # all the same.
-  defp turn_heading(%{assigns: %{context: ctx, threads: threads}} = socket, which, tag) do
-    key = %{folded: "panel_folded", more: "panel_more"}[which]
-    turned? = tag not in socket.assigns[which]
-    turn = fn tags -> if turned?, do: Enum.uniq([tag | tags]), else: List.delete(tags, tag) end
+  # (`:more`), and kept so. One that cannot be kept is turned all the same.
+  defp turn_heading(socket, which, tag) do
+    turned = socket.assigns[which]
+    turned? = tag not in turned
+    _kept = keep_choice(socket, %{heading_key(which, tag) => turned? || nil})
+    assign(socket, which, if(turned?, do: [tag | turned], else: List.delete(turned, tag)))
+  end
 
-    with {:ok, user} <- Sanctum.Tenancy.Users.get(ctx.instance, ctx.user_id) do
-      kept = List.wrap(Sanctum.Tenancy.Users.prefs(user)[key])
-      in_use = threads |> works() |> tags()
-      chosen = for kept <- turn.(kept), kept in in_use, do: kept
-      _kept = keep_choice(socket, %{key => if(chosen != [], do: chosen)})
+  # What was chosen of a tag ends with it, here and in what is kept, as a
+  # reading of the threads shows none carrying it: one this panel listed
+  # before the reading (`was`), whichever window chose, or one it was told
+  # of as it opened.
+  defp end_choices(%{assigns: %{threads: threads, folded: folded, more: more}} = socket, was) do
+    in_use = tags(works(threads))
+
+    case Enum.uniq(tags(works(was)) ++ folded ++ more) -- in_use do
+      [] ->
+        socket
+
+      ended ->
+        _kept =
+          keep_choice(
+            socket,
+            for(
+              tag <- ended,
+              which <- [:folded, :more],
+              into: %{},
+              do: {heading_key(which, tag), nil}
+            )
+          )
+
+        assign(socket, folded: folded -- ended, more: more -- ended)
     end
-
-    assign(socket, which, turn.(socket.assigns[which]))
   end
 
   # ============================================================================
@@ -865,7 +897,11 @@ defmodule PrismWeb.AquaPanelLive do
   defp read_threads(socket) do
     case Aqua.threads(socket.assigns.context, kinds: [:workspace, :shared], archived: false) do
       {:ok, threads} ->
-        socket |> assign(:threads, threads) |> keep_chats(chats(threads)) |> relabel()
+        socket
+        |> assign(:threads, threads)
+        |> end_choices(socket.assigns.threads)
+        |> keep_chats(chats(threads))
+        |> relabel()
 
       {:error, reason} ->
         socket
@@ -1336,8 +1372,14 @@ defmodule PrismWeb.AquaPanelLive do
   def handle_event("fold", %{"tag" => tag}, socket) when is_binary(tag),
     do: {:noreply, turn_heading(socket, :folded, tag)}
 
-  def handle_event("more", %{"tag" => tag}, socket) when is_binary(tag),
-    do: {:noreply, turn_heading(socket, :more, tag)}
+  # The row pressed gives the keyboard to the first thread it revealed, or
+  # with the rest put away to the last that stays.
+  def handle_event("more", %{"tag" => tag}, socket) when is_binary(tag) do
+    under = for %{tags: tags} = work <- works(socket.assigns.threads), tag in tags, do: work.id
+    at = if tag in socket.assigns.more, do: @under - 1, else: @under
+    row = heading_id(tag) <> "-thread-" <> (Enum.at(under, at) || "")
+    {:noreply, socket |> turn_heading(:more, tag) |> push_event("aqua:row", %{row: row})}
+  end
 
   # New under Chats: a card beside the strip with the people on this CYFR,
   # where a press starts a chat and New group a group.
@@ -2821,9 +2863,8 @@ defmodule PrismWeb.AquaPanelLive do
         folded? = tag in folded
         {drawn, rest} = if tag in more, do: {under, []}, else: Enum.split(under, @under)
 
-        # In hex, since a tag is any text and an id is not.
         Map.merge(summed(if(folded?, do: under, else: []), tag), %{
-          id: "aqua-strip-tag-" <> Base.encode16(tag, case: :lower),
+          id: heading_id(tag),
           tag: tag,
           folded: folded?,
           under: Enum.map(under, & &1.id),
@@ -2839,13 +2880,17 @@ defmodule PrismWeb.AquaPanelLive do
     Enum.map(sections, &Map.put(&1, :holds, not drawn? and shown in &1.under))
   end
 
-  # The tags in use, in alphabetical order, a letter's accents apart.
-  defp tags(works),
-    do:
-      works
-      |> Enum.flat_map(& &1.tags)
-      |> Enum.uniq()
-      |> Enum.sort_by(&{String.normalize(&1, :nfd), &1})
+  # In hex, since a tag is any text and an id is not.
+  defp heading_id(tag), do: "aqua-strip-tag-" <> Base.encode16(tag, case: :lower)
+
+  # The tags in use, as a person looks for them: by their letters, whatever
+  # accents those wear, which tell apart only two of the same letters.
+  defp tags(works) do
+    letters =
+      &(&1 |> String.normalize(:nfd) |> String.replace(~r/\p{Mn}/u, "") |> String.downcase())
+
+    works |> Enum.flat_map(& &1.tags) |> Enum.uniq() |> Enum.sort_by(&{letters.(&1), &1})
+  end
 
   # And those unfolded at its foot: the tab's earlier days and archived
   # ones, each reached as it is pressed, wherever it lives.

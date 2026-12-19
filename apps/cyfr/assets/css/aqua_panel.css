@@ -142,8 +142,6 @@
 /* A tag's heading: a chevron before its name, down while its threads stand
  * under it. */
 .aqua-strip-heading {
-  height: 36px;
-  margin-top: 6px;
   gap: 6px;
   padding-left: 16px;
   font-size: var(--text-note);
@@ -441,7 +439,6 @@
   .aqua-strip-doors { padding: 0 8px 4px; }
   .aqua-strip-doors > .aqua-strip-row { flex: 1 1 0; padding: 0 14px; gap: 8px; }
   .aqua-strip-row { height: auto; min-height: 48px; }
-  .aqua-strip-heading { min-height: 44px; }
   .aqua-strip-name { padding-block: 8px; white-space: normal; overflow-wrap: anywhere; }
 
   /* A thread's messages, and the head over its canvas. */

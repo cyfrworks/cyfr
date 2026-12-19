@@ -341,6 +341,9 @@ export const AquaStrip = {
     this.el.addEventListener("keydown", this.onKey)
     this.el.addEventListener("pointerover", this.onRow)
     this.el.addEventListener("focusin", this.onRow)
+    this.el.addEventListener("click", (event) => (this.pressed = event.target?.closest?.("li")?.id))
+    // The row the keyboard goes to once a heading's rest is drawn or gone.
+    this.handleEvent("aqua:row", ({row}) => byId(row)?.querySelector("button")?.focus())
     this.show()
   },
 
@@ -365,8 +368,9 @@ export const AquaStrip = {
   // Another tab's list begins at its top, and the thread on screen is
   // brought in sight as it comes to be shown, never while the person
   // scrolls past it or folds a heading. It has a row under each of its
-  // tags, so one that stands in sight already moves nothing: the row
-  // pressed, above all.
+  // tags: the one pressed stays where the finger is, however little of it
+  // is in sight; of the others, one any part of which is in sight is
+  // brought whole, before any further off.
   show() {
     const tab = this.el.querySelector('[role="tab"][aria-selected="true"]')?.id
     const list = this.el.querySelector("ul")
@@ -377,9 +381,10 @@ export const AquaStrip = {
       const {top, bottom} = list.getBoundingClientRect()
       const seen = (row) => {
         const at = row.getBoundingClientRect()
-        return at.top >= top && at.bottom <= bottom
+        return at.bottom > top && at.top < bottom
       }
-      if (!rows.some(seen)) rows[0]?.scrollIntoView({block: "nearest"})
+      if (!rows.some((row) => row.closest("li")?.id === this.pressed)) (rows.find(seen) || rows[0])?.scrollIntoView({block: "nearest"})
+      this.pressed = null
     }
     this.tab = tab
     this.shown = id

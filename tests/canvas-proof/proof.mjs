@@ -2018,17 +2018,38 @@ async function taggedThreads(page) {
   for (const name of names) await tag(name, both.includes(name) ? ["travel", "home"] : ["travel"]);
   const seven = latest.slice(0, 7);
   await becomes("both headings on the open page", (now) => is(now, [["home", true, both], ["travel", true, seven]]));
-  await page.click(more);
+  // By the keyboard: it goes on from the first thread revealed, and with the
+  // rest put away from the last that stays.
+  const at = () => page.evaluate(() => document.activeElement?.closest("li")?.querySelector("[phx-value-id]")?.getAttribute("phx-value-id") || null);
+  const focus = (name) => lib.waitFor(async () => ((await at()) === threads.get(name) ? name : null), { timeoutMs: 5_000, what: `the keyboard on ${name}` }).catch(async () => nameOf(await at()) || "elsewhere");
+  await page.focus(more);
+  await page.keyboard.press("Enter");
   await becomes("the whole of a long heading", (now) => is(now, [["home", true, both], ["travel", true, latest]]));
-  await page.click(more);
+  seen.keyboard = { more: await focus(latest[7]) };
+  await page.keyboard.press("ArrowDown");
+  seen.keyboard.then = nameOf(await at());
+  await page.focus(more);
+  await page.keyboard.press("Enter");
   await becomes("the first seven again", (now) => is(now, [["home", true, both], ["travel", true, seven]]));
+  seen.keyboard.fewer = await focus(latest[6]);
   seen.reached = { heading: await foundAt(page, heading("travel")), more: await page.locator(more).innerText() };
+  seen.tall = await page.evaluate(([h, row]) => [h, row].map((sel) => Math.round(document.querySelector(sel).getBoundingClientRect().height)), [heading("travel"), `${list} button[phx-value-id="daily"]`]);
 
+  // The row under its second heading stands at the list's foot with its top
+  // alone in sight, and its thread's other row out of it.
   const pressed = under("travel", both[1]);
-  await page.locator(pressed).scrollIntoViewIfNeeded();
+  const first = under("home", both[1]);
   const scroll = () => page.$eval(list, (el) => el.scrollTop);
+  seen.cut = await page.evaluate(([sel, row, other]) => {
+    const ul = document.querySelector(sel), foot = ul.getBoundingClientRect().bottom;
+    ul.scrollTop += document.querySelector(row).getBoundingClientRect().top - (foot - 30);
+    const box = (s) => { const r = document.querySelector(s).getBoundingClientRect(); return [r.top, r.bottom].map(Math.round); };
+    return { list: [ul.getBoundingClientRect().top, ul.getBoundingClientRect().bottom].map(Math.round), pressed: box(row), other: box(other) };
+  }, [list, pressed, first]);
   const before = await scroll();
-  await page.click(pressed);
+  const cut = await page.locator(pressed).boundingBox();
+  if (inHand(page)) await page.touchscreen.tap(cut.x + 40, cut.y + 15);
+  else await page.mouse.click(cut.x + 40, cut.y + 15);
   await showing(page, both[1], "a thread shown by its row under its second tag");
   if (inHand(page)) {
     await handAt(page, "strip");
@@ -2058,7 +2079,10 @@ async function taggedThreads(page) {
   await becomes("the last heading gone with its threads", (now) => now.length === 0);
   await handAt(page, "canvas");
 
-  const held = seen.reached.heading && seen.reached.more.includes("Show more") && seen.stays && seen.marked === 2;
+  const [foot, top] = [seen.cut.list[1], seen.cut.pressed[0]];
+  const held = seen.reached.heading && seen.reached.more.includes("Show more") && seen.tall[0] >= seen.tall[1] &&
+    seen.keyboard.more === latest[7] && seen.keyboard.then === latest[8] && seen.keyboard.fewer === latest[6] &&
+    top < foot && seen.cut.pressed[1] > foot && seen.cut.other[1] <= seen.cut.list[0] && seen.stays && seen.marked === 2;
   return { held, detail: seen };
 }
 
