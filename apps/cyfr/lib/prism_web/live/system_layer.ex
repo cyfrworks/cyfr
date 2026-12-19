@@ -3863,7 +3863,7 @@ defmodule PrismWeb.SystemLayer do
         data-status={status_name(@panel.status)}
       >
         <%= if @older_app do %>
-          This CYFR app is older than this CYFR and cannot show what is to be confirmed. To update it, choose
+          This CYFR app is older than this CYFR and cannot confirm this change. To update it, choose
           <strong class="font-semibold text-text-primary">Update CYFR</strong>
           in the menu at the app's lower left, then do this again. Or do it in a browser signed in to this CYFR, where your passkey confirms it.
         <% else %>

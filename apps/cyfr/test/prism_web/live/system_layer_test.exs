@@ -3351,8 +3351,8 @@ defmodule PrismWeb.SystemLayerTest do
                |> LazyHTML.text()
                |> String.split()
                |> Enum.join(" ") ==
-                 "This CYFR app is older than this CYFR and cannot show what is to be " <>
-                   "confirmed. To update it, choose Update CYFR in the menu at the app's lower " <>
+                 "This CYFR app is older than this CYFR and cannot confirm this change. " <>
+                   "To update it, choose Update CYFR in the menu at the app's lower " <>
                    "left, then do this again. Or do it in a browser signed in to this CYFR, " <>
                    "where your passkey confirms it."
       end
