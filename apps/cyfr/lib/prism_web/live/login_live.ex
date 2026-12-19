@@ -636,7 +636,7 @@ defmodule PrismWeb.LoginLive do
               becomes its administrator.
             </p>
             <p data-test="setup-link-where" class="text-note text-text-secondary leading-relaxed">
-              On the computer CYFR runs on, <code class="text-text-primary">cyfr up</code>
+              On the computer that runs CYFR, <code class="text-text-primary">cyfr up</code>
               prints the link; a hosted CYFR's comes from its host.
             </p>
             <p data-test="setup-over-ssh" class="text-note text-text-secondary leading-relaxed">
