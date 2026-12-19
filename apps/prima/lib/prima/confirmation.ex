@@ -280,6 +280,13 @@ defmodule Prima.Confirmation do
   @challenge_bytes 32
   @ref ~r/\Acnr_[A-Za-z0-9_-]{43}\z/
   @action ~r/\A[a-z][a-z0-9_]{0,62}\z/
+
+  # Raised to the release that carries it whenever what `confirmation.pending`
+  # answers changes so that an app before it cannot read it: such an app
+  # shows nothing and tells the CYFR nothing, so only this number has its
+  # page say why (`PrismWeb.DeviceUnlockController.older_app?/1`).
+  @first_app "0.6.0-alpha.23"
+
   @required ~w(protocol id home rp_id athanor person operation args_digest action preview challenge expires_at)
 
   @type t :: %__MODULE__{
@@ -333,6 +340,14 @@ defmodule Prima.Confirmation do
   @doc "The protocol string a record carries in the bytes it digests."
   @spec protocol() :: String.t()
   def protocol, do: @protocol
+
+  @doc """
+  The first release of the CYFR app that can show this CYFR's
+  confirmations. It chooses what a page tells a person whose app is older,
+  never what is accepted.
+  """
+  @spec first_app() :: String.t()
+  def first_app, do: @first_app
 
   @doc "The length of a record's challenge, in bytes."
   @spec challenge_bytes() :: pos_integer()

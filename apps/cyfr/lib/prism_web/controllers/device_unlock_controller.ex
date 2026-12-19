@@ -44,6 +44,29 @@ defmodule PrismWeb.DeviceUnlockController do
   def shell?(%Sanctum.Context{authenticated: true, provider: @shell_provider}), do: true
   def shell?(_context), do: false
 
+  @doc """
+  Whether `user_agent`, a page's own, is a CYFR app's of a release that
+  cannot show this CYFR's confirmations (`Prima.Confirmation.first_app/0`).
+  The app's pages name its release (`CYFR/0.6.0-alpha.22`); a package of no
+  release is versioned `0.0.x` and is no older app, as a browser is none.
+
+  It is the client's own word, so it chooses a page's words and what is
+  drawn there and nothing else: no check that decides what is accepted
+  reads it.
+  """
+  @spec older_app?(String.t() | nil) :: boolean()
+  def older_app?(user_agent) when is_binary(user_agent) do
+    with [_all, release] <- Regex.run(~r{(?:\A|\s)CYFR/(\S+)}, user_agent),
+         {:ok, %Version{} = version} <- Version.parse(release) do
+      {version.major, version.minor} != {0, 0} and
+        Version.compare(version, Prima.Confirmation.first_app()) == :lt
+    else
+      _none -> false
+    end
+  end
+
+  def older_app?(_none), do: false
+
   @doc "Where a box's screen locks: its shell's loopback `/lock`, navigated to."
   @spec lock_url() :: String.t()
   def lock_url, do: @shell_origin <> "/lock"
