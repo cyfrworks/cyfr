@@ -495,12 +495,17 @@ export function startApp({cyfr, keyStore = process.platform === "darwin" || proc
   // rail is the part that last held the keyboard only when they pressed or
   // typed in it (openRail).
   function keyboardBack() {
-    const part = keyboardHeld === "rail" && rail ? rail : accountView ?? content
-    if (part && !part.webContents.isDestroyed()) part.webContents.focus()
+    if (keyboardHeld === "rail" && rail && !updateOpen()) {
+      if (!rail.webContents.isDestroyed()) rail.webContents.focus()
+    } else keyboardToContent()
   }
   // The page the person sees: the passkey's page while it shows over the
-  // sign-in, never the sign-in under it.
+  // sign-in, never the sign-in under it. While Update CYFR is open over them
+  // the keyboard is its window's: a page focused behind it brings the app's
+  // window forward again, which takes the keyboard from Update CYFR, and
+  // where no window manager keeps it on top covers it too.
   function keyboardToContent() {
+    if (updateOpen()) return void updateWindow.focus()
     const page = accountView ?? content
     if (page && !page.webContents.isDestroyed()) page.webContents.focus()
   }
@@ -713,9 +718,10 @@ export function startApp({cyfr, keyStore = process.platform === "darwin" || proc
   // "update"): shown, or brought forward where it is. A page that failed
   // to load closes it, and one lost is loaded again; its close, the
   // person's or main's, is told to cyfr.
+  const updateOpen = () => !!updateWindow && !updateWindow.isDestroyed()
   function openUpdate(url) {
     ensureFrame()
-    if (updateWindow && !updateWindow.isDestroyed()) {
+    if (updateOpen()) {
       updateWindow.focus()
       return
     }
@@ -736,7 +742,7 @@ export function startApp({cyfr, keyStore = process.platform === "darwin" || proc
   // window, or as the cyfr that served it ends, whose read token and offer
   // end with it, so no press of it reaches the next.
   function closeUpdate() {
-    if (updateWindow && !updateWindow.isDestroyed()) updateWindow.destroy()
+    if (updateOpen()) updateWindow.destroy()
   }
 
   // The content's view, at `address` in session `ses`: what showed before
@@ -942,7 +948,7 @@ export function startApp({cyfr, keyStore = process.platform === "darwin" || proc
     if (frame && !frame.isDestroyed()) frame.contentView.removeChildView(v)
     if (alive(v)) v.webContents.close()
     // The page it stood over has the keyboard again.
-    if (alive(content)) content.webContents.focus()
+    keyboardToContent()
   }
 
   function message(text) {

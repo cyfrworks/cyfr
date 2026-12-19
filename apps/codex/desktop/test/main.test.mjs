@@ -1182,6 +1182,51 @@ test("Update CYFR's window is given the keyboard once its page is there", async 
   assert.equal(w.focused, 2, "and at each press that brings it forward")
 })
 
+// A page given the keyboard behind Update CYFR brings the app's window
+// forward again, over it: the keyboard is Update CYFR's until it closes.
+test("while Update CYFR is open the app's window gives the keyboard to it alone, and once it is closed to the part that held it", async () => {
+  for (const held of ["content", "rail"]) {
+    await signedIn()
+    frame().activate()
+    if (held === "rail") railPressed()
+    await turned()
+    press("http://127.0.0.1:7340/rail/update")
+    await turned()
+    const w = updateWindow()
+    let given = w.focused
+    world.keyboard = []
+    frame().activate()
+    assert.deepEqual([world.keyboard, w.focused], [[], ++given], "the app's window activated")
+    if (held === "content") {
+      rail().webContents.emit("focus")
+      await turned()
+      assert.deepEqual([world.keyboard, w.focused], [[], ++given], "a rail that takes it with no press")
+    }
+    w.destroy()
+    frame().activate()
+    assert.deepEqual(world.keyboard, [(held === "rail" ? rail() : content()).id], `the ${held} again, once it is closed`)
+  }
+})
+
+// As the update it started opens the app again, both windows come up at once.
+test("the app the update opened again gives the keyboard to Update CYFR, and to the sign-in once it is closed", async () => {
+  world.updatedSwitch = ""
+  try {
+    await started({account: false})
+    await settled()
+    const w = updateWindow()
+    const given = w.focused
+    world.keyboard = []
+    frame().activate()
+    assert.deepEqual([world.keyboard, w.focused], [[], given + 1])
+    w.destroy()
+    frame().activate()
+    assert.deepEqual(world.keyboard, [content().id])
+  } finally {
+    world.updatedSwitch = undefined
+  }
+})
+
 test("a load of the passkey's page given up, or a frame's that failed, ends nothing", async () => {
   const v = await signingIn()
   fails(v, OPENED, -3)
