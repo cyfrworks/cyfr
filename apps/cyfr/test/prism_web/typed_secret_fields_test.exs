@@ -397,6 +397,23 @@ defmodule PrismWeb.TypedSecretFieldsTest do
       render_async(view, 5_000)
     end
 
+    test "words after a command that do not parse are refused in the program's row, and not " <>
+           "said to have been lost",
+         %{conn: conn, ctx: ctx} do
+      program!(ctx, "claude", "terminal")
+      {view, _html} = mount_athanor(conn, "/programs")
+      view |> element(~s(tr[data-name="claude"] [data-test="settings"])) |> render_click()
+      render_async(view, 5_000)
+
+      unclosed = %{"terminal_args" => ~s(login --note "unclosed)}
+      view |> typed_form("form#open-claude", unclosed) |> render_submit()
+      html = render_async(view, 5_000)
+
+      assert html =~ "The words after the command do not read."
+      refute html =~ "unclosed"
+      refute html =~ @said
+    end
+
     test "a sign-in's code, whose page stays to take it again", %{conn: conn, ctx: ctx} do
       program!(ctx, "claude-code", "brain")
       {view, _html} = mount_athanor(conn, "/programs")
