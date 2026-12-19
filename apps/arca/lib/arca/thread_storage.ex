@@ -150,8 +150,8 @@ defmodule Arca.ThreadStorage do
   by the store's own query over every thread of the athanor before its
   order and limit; `nil` matches every thread. `:counted`, `true` for the
   threads alone that hold something a list counts, chosen the same way:
-  a post the person has not seen (`unread/2`), or work that is open or
-  waits on them.
+  a post the person has not seen (`unread/2`), a turn running there
+  (`running/1`), or work that waits on them.
   """
   @spec list(Prima.Actor.t(), keyword()) ::
           [map()] | {:error, :no_athanor | :database_error | :instance_closed}
@@ -186,7 +186,7 @@ defmodule Arca.ThreadStorage do
           tag when is_binary(tag) -> from(c in query, where: ^tagged(tag))
         end
 
-      query = if Keyword.get(opts, :counted), do: counted(query), else: query
+      query = if Keyword.get(opts, :counted), do: counted(query, actor), else: query
 
       query =
         from(c in query, order_by: [desc: coalesce(c.last_message_at, c.inserted_at), desc: c.id])
@@ -238,8 +238,8 @@ defmodule Arca.ThreadStorage do
   end
 
   # The threads holding a post the person has not seen, as `unread/2`
-  # counts them, or work open or waiting on them.
-  defp counted(query) do
+  # counts them, a turn running there, or work waiting on them.
+  defp counted(query, actor) do
     unseen =
       from(m in Message,
         where:
@@ -251,7 +251,29 @@ defmodule Arca.ThreadStorage do
 
     from(c in query,
       as: :thread,
-      where: exists(unseen) or c.workspace_state in ["open", "needs_you"]
+      where:
+        exists(unseen) or c.workspace_state == "needs_you" or
+          c.id in subquery(running_rooms(actor))
+    )
+  end
+
+  # The daily and workspace threads a turn runs in now, by the claim it
+  # holds: their own, or that of a crew thread under them. Only a turn this
+  # opening of the file runs: one an ended opening left is not running,
+  # whatever its row says, until this one takes it over.
+  defp running_rooms(%Prima.Actor{instance: instance, athanor_id: athanor_id}) do
+    me =
+      case Arca.ControlPlane.owner(instance) do
+        {:ok, activation} -> activation
+        :none -> ""
+      end
+
+    from(c in Thread,
+      join: t in Arca.Schemas.Turn,
+      on: t.id == c.active_turn_id and t.athanor_id == c.athanor_id,
+      where: c.athanor_id == ^athanor_id and t.status == "running",
+      where: t.runner_id == ^me,
+      select: coalesce(c.parent_id, c.id)
     )
   end
 
@@ -466,6 +488,24 @@ defmodule Arca.ThreadStorage do
   end
 
   def unread(%Prima.Actor{}, _thread), do: {:error, :no_athanor}
+
+  @doc """
+  The athanor's daily and workspace threads a turn is running in now, by
+  id: a turn of the thread's own, or of a crew member's under it. One set
+  down until its person answers, one accepted and not started, and one
+  whose opening ended under it run in none, whatever the thread's stored
+  state says.
+  """
+  @spec running(Prima.Actor.t()) ::
+          {:ok, [String.t()]} | {:error, :no_athanor | :database_error | :instance_closed}
+  def running(%Prima.Actor{athanor_id: athanor_id} = actor)
+      when is_binary(athanor_id) and athanor_id != "" do
+    Arca.Repo.Errors.on_file(actor, "ThreadStorage.running", fn ->
+      {:ok, actor |> running_rooms() |> distinct(true) |> Repo.all()}
+    end)
+  end
+
+  def running(%Prima.Actor{}), do: {:error, :no_athanor}
 
   @doc false
   # A thread inserted inside the caller's locking transaction, as

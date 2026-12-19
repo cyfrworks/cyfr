@@ -878,19 +878,28 @@ defmodule PrismWeb.SharedThreadLiveTest do
     Cyfr.Test.Sandbox.end_views()
   end
 
-  # The chat's header is one line: how many its people are, which unfolds
-  # into them and every control. What an act answers stays outside it.
-  test "the header is one line, its people and controls folded under how many they are, " <>
+  # The chat's people and every control stand in its menu, which the panel's
+  # head opens, so nothing of the chat stands over its messages. What an act
+  # answers stays outside it.
+  test "its people and controls are a menu, shut until it is asked for, whose acts close it, " <>
          "and the switch's words are never cut",
        %{conn: conn, alice: alice, bob: bob, thread: thread} do
     pane = open!(conn, alice, thread.id)
-    folded = "#shared-header details#shared-more:not([open])"
-    assert has_element?(pane, folded <> " > summary", "2 people and options")
+    folded = "#shared-more.aqua-panel-menu[hidden]"
+    refute has_element?(pane, "#shared-header")
 
     for control <- ~w(#shared-title #shared-rename #shared-invite #shared-archive #shared-leave
                       #shared-tell-aqua #shared-people #shared-add) do
       assert has_element?(pane, folded <> " > div " <> control), control
     end
+
+    # Each that ends what the person came to the menu for; Rename and
+    # Invitation link open their forms in it.
+    for act <- ~w(#shared-archive #shared-leave #shared-tell-aqua) ++ ["#shared-people button"],
+        do: assert(has_element?(pane, act <> "[data-menu-act]"), act)
+
+    for form <- ~w(#shared-rename #shared-invite),
+        do: refute(has_element?(pane, form <> "[data-menu-act]"), form)
 
     refute has_element?(pane, "#shared-tell-aqua.truncate")
     refute has_element?(pane, "#shared-tell-aqua.whitespace-nowrap")
@@ -901,7 +910,7 @@ defmodule PrismWeb.SharedThreadLiveTest do
 
     render_click(pane, "tell_aqua", %{})
     assert has_element?(pane, "#shared-flash-info")
-    refute has_element?(pane, "#shared-header #shared-flash-info")
+    refute has_element?(pane, "#shared-more #shared-flash-info")
 
     Cyfr.Test.Sandbox.end_views()
   end

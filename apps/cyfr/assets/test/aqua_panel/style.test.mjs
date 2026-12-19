@@ -46,6 +46,13 @@ test("while the dock stands over Settings the page and its list end above it, so
   assert.match(CHROME, /:root:has\(\.canvas-dock\[data-canvas-waits\]\) \.aqua-strip \{ padding-bottom: var\(--canvas-foot\); \}/)
 })
 
+test("the strip breaks no word inside itself where it says there is nothing, and puts a pressed row's words away", () => {
+  assert.match(CSS, /\.aqua-strip-none \{[^}]*overflow-wrap: normal;/)
+  // Icons alone leaves it 68 pixels: the line gives its sides to the words.
+  assert.match(CSS, /\.aqua-strip-none \{ padding-inline: 4px; font-size: var\(--text-label\);/)
+  assert.match(CSS, /:root\[data-strip-quiet\] \.aqua-strip-tip \{ visibility: hidden; \}/)
+})
+
 test("the width under which a screen is the hand's is said once, by the script, in the pixels it measures in, and the stylesheets read it", () => {
   const app = readFileSync(new URL("../../css/app.css", import.meta.url), "utf8")
   assert.match(app, /^@config "\.\/desk\.js";$/m)

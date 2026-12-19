@@ -88,10 +88,10 @@ import {
   today,
   told,
   week
-} from "../../../../../seed/entries/local/t/canvas/0.15.2/src/model.ts"
-import * as canvasModel from "../../../../../seed/entries/local/t/canvas/0.15.2/src/model.ts"
+} from "../../../../../seed/entries/local/t/canvas/0.15.3/src/model.ts"
+import * as canvasModel from "../../../../../seed/entries/local/t/canvas/0.15.3/src/model.ts"
 
-const VERSION = new URL("../../../../../seed/entries/local/t/canvas/0.15.2/", import.meta.url)
+const VERSION = new URL("../../../../../seed/entries/local/t/canvas/0.15.3/", import.meta.url)
 const SCAFFOLD = new URL("../../../lib/compendium/scaffold.ex", import.meta.url)
 
 const manifest = () => JSON.parse(readFileSync(new URL("cyfr-manifest.json", VERSION), "utf8"))
@@ -1600,9 +1600,9 @@ describe("the thread's cards", () => {
   test("a thread stands in the words Aqua's panel says it in, and its count says tasks", () => {
     const own = workspace.picture.find((item) => item.kind === "thread" && item.id === workspace.subject)
     const said = (status) => board(pictured(workspace, workspace.picture.map((item) => (item === own ? {...item, status} : item)))).status
-    assert.deepEqual(["open", "needs_you", "done", "stopped", "error"].map(said), ["Working", "Needs you", "Finished", "Stopped", "Error"])
+    assert.deepEqual(["open", "needs_you", "done", "stopped", "error"].map(said), ["Open", "Needs you", "Finished", "Stopped", "Error"])
     const summary = (status) => board(pictured(daily, daily.picture.map((item) => (item.id === workspace.subject ? {...item, status} : item)))).threads[0]
-    assert.deepEqual([summary("open").status, summary("done").status, summary("done").count], ["Working", "Finished", "1 of 2 tasks done"])
+    assert.deepEqual([summary("open").status, summary("done").status, summary("done").count], ["Open", "Finished", "1 of 2 tasks done"])
   })
 
   test("a thread with no task has finished nothing: one just opened says nothing of how it stands", () => {
@@ -2323,10 +2323,10 @@ describe("the page's look", () => {
 })
 
 describe("the manifest", () => {
-  test("is a tincture by its block alone: no type key, at 0.15.2, the canvas's name", () => {
+  test("is a tincture by its block alone: no type key, at 0.15.3, the canvas's name", () => {
     const declared = manifest()
     assert.equal("type" in declared, false)
-    assert.equal(declared.version, "0.15.2")
+    assert.equal(declared.version, "0.15.3")
     assert.equal(declared.name, "canvas")
     assert.equal(declared.publisher, "local")
     assert.equal(typeof declared.tincture, "object")

@@ -12,10 +12,12 @@
 // a link to a page closes it too. The server's `aqua:compose` moves the
 // focus into the message box.
 //
-// The thread's menu (`#aqua-panel-pane-menu`, the thread pane's, opened by
+// The menu of what the panel shows (the thread pane's
+// `#aqua-panel-pane-menu`, or a chat's `#shared-more`, opened by
 // the header's `data-aqua-menu-toggle`) is an element of the panel, under
 // the command palette like the rest of it. The hook shows and hides it:
-// the toggle, a press outside it, Escape inside it, the window losing
+// the toggle, a press outside it, an act of its own (`data-menu-act`) or a
+// form of it sent, Escape inside it, the window losing
 // focus, the palette opening and the server's `aqua:close_menu` (the
 // thread shown was deleted and the panel lands elsewhere) close it; the
 // panel closing removes it.
@@ -37,7 +39,8 @@
 //
 // `AquaStrip`, on the strip (`#aqua-strip`), brings the thread on screen in
 // sight in the list as it comes to be shown, by whichever of its rows, and
-// says where the words of the row under the pointer or the keyboard stand. The strip is one list to the
+// says where the words of the row under the pointer or the keyboard stand,
+// and puts them away once that row is pressed. The strip is one list to the
 // keyboard: Tab enters it at its tabs, then at their first thread, and the
 // arrows, Home and End walk all of it, the tabs, + and the foot's buttons
 // among it. An icon that moves keeps the focus it held.
@@ -70,6 +73,8 @@ const START = "aqua-strip-start"
 const STRIP = "aqua-strip"
 const SHEET = "aqua-panel-sheet"
 const PEOPLE = "aqua-panel-people"
+// The menu of a thread and of a chat, one of them open at a time.
+const MENUS = "#aqua-panel-pane-menu, #shared-more"
 const LINE = "[data-afloat-line]"
 const CHAT = "[data-afloat-chat]"
 // The chat's Insert (PrismWeb.SharedThreadLive) while its list is open, and
@@ -87,7 +92,7 @@ export const AquaPanel = {
     this.onClick = (event) => this.click(event)
     this.onOutside = (event) => {
       if (!this.menuOpen() || !event.target || !event.target.closest) return
-      if (!event.target.closest("#aqua-panel-pane-menu, [data-aqua-menu-toggle]")) this.closeMenu()
+      if (!event.target.closest(`${MENUS}, [data-aqua-menu-toggle]`)) this.closeMenu()
     }
 
     // Escape from anywhere inside, the thread's own view included, whose
@@ -128,6 +133,7 @@ export const AquaPanel = {
     if (typeof document !== "undefined") document.addEventListener("visibilitychange", this.onVisibility)
     this.el.addEventListener("keydown", this.onKey)
     this.el.addEventListener("click", this.onClick)
+    this.el.addEventListener("submit", (event) => this.acted(event))
     this.handleEvent("aqua:close_menu", () => this.closeMenu())
     this.handleEvent("aqua:compose", () => focusIn(this.el, "#aqua-panel-pane-textarea"))
     this.watchPalette()
@@ -144,13 +150,23 @@ export const AquaPanel = {
     const target = event.target
     if (!target || !target.closest) return
     if (target.closest("[data-aqua-menu-toggle]")) return this.menuOpen() ? this.closeMenu() : this.openMenu()
+    if (target.closest("[data-menu-act]")) return this.acted(event)
     // In the hand the panel covers the page a link in it opens: it gives way.
     if (target.closest(PAGE_LINK) && inHand() && !event.ctrlKey && !event.metaKey && !event.shiftKey)
       this.pushEvent("close", {})
   },
 
+  // The open menu's own act, pressed or sent: it closes, the focus back on
+  // its button, so nothing it holds is there to press on what comes next.
+  acted(event) {
+    if (!this.menuOpen() || !event.target.closest(MENUS)) return
+    this.closeMenu()
+    focusIn(this.el, "[data-aqua-menu-toggle]")
+  },
+
   menu() {
-    return typeof this.el.querySelector === "function" ? this.el.querySelector("#aqua-panel-pane-menu") : null
+    const id = this.el.dataset.to === "chat" ? "shared-more" : "aqua-panel-pane-menu"
+    return typeof this.el.querySelector === "function" ? this.el.querySelector(`#${id}`) : null
   },
 
   menuOpen() {
@@ -382,7 +398,12 @@ export const AquaStrip = {
     this.el.addEventListener("keydown", this.onKey)
     this.el.addEventListener("pointerover", this.onRow)
     this.el.addEventListener("focusin", this.onRow)
-    this.el.addEventListener("click", (event) => (this.pressed = event.target?.closest?.("li")?.id))
+    this.el.addEventListener("click", (event) => {
+      this.pressed = event.target?.closest?.("li")?.id
+      this.quiet = event.target?.closest?.(".aqua-strip-row")
+      this.tips(!this.quiet)
+    })
+    this.el.addEventListener("pointerleave", () => this.at(null))
     // The row the keyboard goes to once a heading's rest is drawn or gone,
     // or older threads are drawn.
     this.handleEvent("aqua:row", ({row}) => byId(row)?.querySelector("button")?.focus())
@@ -403,11 +424,20 @@ export const AquaStrip = {
   // Where the row's words stand: the row scrolls, they do not. And whether
   // the strip cuts its name, which they then say whole.
   at(row) {
+    if (row !== this.quiet) this.tips(true)
     if (!row) return
     const name = row.querySelector(".aqua-strip-name")
     row.toggleAttribute("data-cut", name !== null && name.scrollWidth > name.clientWidth)
     const {top, height} = row.getBoundingClientRect()
     document.documentElement.style.setProperty("--strip-tip", `${top + height / 2}px`)
+  },
+
+  // A row pressed says no more over what it opened, until the pointer or
+  // the keyboard has been elsewhere. Kept on the page, where no patch of the
+  // row takes it.
+  tips(shown) {
+    if (shown) this.quiet = null
+    document.documentElement.toggleAttribute("data-strip-quiet", !shown)
   },
 
   // Another tab's list begins at its top, and the thread on screen is

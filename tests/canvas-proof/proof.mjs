@@ -148,7 +148,7 @@ const SAMPLE_MS = 10_000;
 
 // The shipped canvas the seed installs (seed/entries/local/t/canvas/), by
 // its version.
-const SHIPPED_CANVAS = "0.15.2";
+const SHIPPED_CANVAS = "0.15.3";
 
 // ---- the record ----------------------------------------------------------------
 
@@ -2244,7 +2244,7 @@ async function besideDocked(page) {
   const made = await ask({ op: "shared", action: "create", arguments: { title: "Docked chat" } });
   if (!OK(made)) throw new Error(`the docked chat was not made: ${JSON.stringify(made)}`);
   await pressChat(page, made.ok.id);
-  await page.click('#aqua-panel-sheet[data-to="chat"] #shared-more > summary');
+  await page.click('#aqua-panel-sheet[data-to="chat"] #aqua-panel-more');
   await page.click("#shared-invite");
   await page.waitForSelector("#shared-invite-form");
   const invite = [];

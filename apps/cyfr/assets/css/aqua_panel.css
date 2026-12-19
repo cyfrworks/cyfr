@@ -122,7 +122,7 @@
 .aqua-strip-row:is([aria-current], [aria-selected="true"], .aqua-strip-start[aria-expanded="true"])::before { background: color-mix(in srgb, var(--strip-ink) 7%, transparent); }
 .aqua-strip-quiet,
 .aqua-strip-none { font-size: var(--text-note); color: color-mix(in srgb, var(--strip-ink) 78%, var(--strip-ground)); }
-.aqua-strip-none { padding: 6px 16px; }
+.aqua-strip-none { padding: 6px 16px; overflow-wrap: normal; }
 .aqua-strip-row:focus-visible { outline: none; }
 .aqua-strip-row:focus-visible::before { outline: 3px solid var(--color-border-focus); outline-offset: -3px; }
 
@@ -139,6 +139,9 @@
   font-weight: var(--font-weight-bold);
   line-height: 1;
 }
+/* A day of another month wears its month under its number. */
+.aqua-strip-icon[data-shape="day"] { align-content: center; }
+.aqua-strip-icon[data-shape="day"] > span { font-size: 0.75em; }
 .aqua-strip-icon[data-shape="people"] { border-radius: 9999px; }
 
 /* A tag's heading: a chevron before its name, down while its threads stand
@@ -201,6 +204,8 @@
   pointer-events: none;
 }
 .aqua-strip-tip > b { font-weight: var(--font-weight-semibold); }
+/* Its row was pressed (the strip's hook). */
+:root[data-strip-quiet] .aqua-strip-tip { visibility: hidden; }
 @media (width >= theme(--breakpoint-desk)) {
   .aqua-strip-row:focus-visible > .aqua-strip-tip[data-says],
   .aqua-strip-row[data-cut]:focus-visible > .aqua-strip-tip { display: flex; }
@@ -211,6 +216,7 @@
 }
 @media (width >= theme(--breakpoint-desk)) and (width < 1280px) {
   .aqua-strip-name { display: none; }
+  .aqua-strip-none { padding-inline: 4px; font-size: var(--text-label); text-align: center; }
   /* Icons alone: two presses with a gap between them, and a row's and a
    * tab's numbers on the icon's corners, unread over, working under, clear
    * of each other and of the next row's. */
@@ -370,6 +376,8 @@
   right: 8px;
   width: 20rem;
   max-width: calc(100% - 16px);
+  max-height: calc(100% - 66px);
+  overflow-y: auto;
   padding: 8px;
   border-radius: var(--radius-2xl);
   background: var(--color-surface-raised);

@@ -39,7 +39,7 @@ function panel(dataset = {}) {
     dataset: {...dataset},
     addEventListener: (type, fn) => (listeners[type] = fn),
     querySelector: (selector) =>
-      selector === "#aqua-panel-pane-menu" ? menu
+      selector === (dataset.to === "chat" ? "#shared-more" : "#aqua-panel-pane-menu") ? menu
         : selector === "[data-aqua-menu-toggle]" ? toggle
         : selector === "#aqua-panel-pane-textarea" ? box
         : selector === '#shared-insert[aria-expanded="true"]' && insert.open ? insert
@@ -176,6 +176,22 @@ describe("the thread's menu", () => {
     assert.equal(p.menu.hidden, false)
     windowListeners.pointerdown({target: OUTSIDE})
     assert.equal(p.menu.hidden, true)
+  })
+
+  // Archive leaves the thread for today's, whose own Delete would stand
+  // where the pointer is.
+  test("an act of its own closes it and gives its button the focus, pressed or sent; a press on what it only holds leaves it open", () => {
+    const IN_ACT = target("[data-menu-act]", "#aqua-panel-pane-menu", "#shared-more")
+    for (const [type, dataset] of [["click", {}], ["submit", {to: "chat"}]]) {
+      const p = panel(dataset)
+      p.fire("click", {target: TOGGLE})
+      p.fire("click", {target: target("#aqua-panel-pane-menu", "#shared-more")})
+      assert.equal(p.menu.hidden, false)
+      p.fire(type, {target: IN_ACT})
+      assert.equal(p.menu.hidden, true, type)
+      assert.equal(p.toggle.attributes["aria-expanded"], "false")
+      assert.equal(p.toggle.focused, true)
+    }
   })
 
   // The thread shown was deleted and the panel lands on another: the menu
@@ -544,10 +560,14 @@ describe("the strip", () => {
   function strip(n) {
     const listeners = {}
     const style = {}
+    const marks = new Set()
     const doc = (globalThis.document = {
       activeElement: null,
       body: {},
-      documentElement: {style: {setProperty: (name, value) => (style[name] = value)}}
+      documentElement: {
+        style: {setProperty: (name, value) => (style[name] = value)},
+        toggleAttribute: (name, on) => (on ? marks.add(name) : marks.delete(name))
+      }
     })
     const button = (id, drawn = true) => {
       const b = {id, drawn, getClientRects: () => (b.drawn ? [{}] : []), focus: () => (doc.activeElement = b), seen: 0}
@@ -591,7 +611,7 @@ describe("the strip", () => {
       change()
       hook.updated()
     }
-    return {now, rows, list, aqua, chats, earlier, start, shared, settings, press, patch, doc, style, over: (target) => listeners.pointerover({target}), click: (target) => listeners.click({target}), serve: (event, payload) => handlers[event](payload)}
+    return {now, rows, list, aqua, chats, earlier, start, shared, settings, press, patch, doc, style, quiet: () => marks.has("data-strip-quiet"), leave: () => listeners.pointerleave({}), over: (target) => listeners.pointerover({target}), click: (target) => listeners.click({target}), serve: (event, payload) => handlers[event](payload)}
   }
 
   afterEach(() => delete globalThis.document)
@@ -630,6 +650,25 @@ describe("the strip", () => {
     assert.deepEqual(seen(2, 25), [0, 1], "the one partly in sight")
     s.patch(() => twice(0, 39, "far"))
     assert.deepEqual(seen(0, 39), [2, 0], "with neither in sight, the first")
+  })
+
+  // What opened would lie under them, and a redraw of the row keeps them away.
+  test("a row's words go as it is pressed, and come again once the pointer or the keyboard has been elsewhere", () => {
+    const s = strip(3)
+    const says = (i) => Object.assign(s.rows[i], {querySelector: () => null, toggleAttribute() {}})
+    says(0), says(1)
+    s.over(s.rows[0])
+    assert.equal(s.quiet(), false)
+    s.click(s.rows[0])
+    assert.equal(s.quiet(), true)
+    s.patch(() => {})
+    s.over(s.rows[0])
+    assert.equal(s.quiet(), true, "the pointer still on it")
+    s.over(s.rows[1])
+    assert.equal(s.quiet(), false)
+    s.click(s.rows[1])
+    s.leave()
+    assert.equal(s.quiet(), false, "and off the strip")
   })
 
   test("the keyboard goes to the row a long heading names once it is drawn", () => {

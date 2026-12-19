@@ -433,6 +433,7 @@ defmodule PrismWeb.ThreadPaneLiveTest do
   test "a thread opened, coming back into sight or sent to is shown at its newest line",
        %{conn: conn, user: user, athanor: athanor, here: here, thread: thread} do
     connected!(athanor, user)
+    script_model!([model_reply("Hello.")])
     pane = open_pane(conn, athanor, thread)
     tape = pane |> render() |> then(&Regex.run(~r/id="([^"]+-thread)"/, &1)) |> List.last()
     assert_push_event(pane, "scroll:bottom", %{id: ^tape})
@@ -458,8 +459,10 @@ defmodule PrismWeb.ThreadPaneLiveTest do
     render(pane)
     refute_push_event(pane, "scroll:bottom", %{id: ^tape})
 
+    ended = hear_turns(here, today.id)
     pane |> form("form", %{"message" => "@aqua hello"}) |> render_submit()
     assert_push_event(pane, "scroll:bottom", %{id: ^tape})
+    ended.()
     Cyfr.Test.Sandbox.end_views()
   end
 
@@ -473,8 +476,11 @@ defmodule PrismWeb.ThreadPaneLiveTest do
   test "a send beside a chat carries that chat, with no box to tick",
        %{conn: conn, user: user, athanor: athanor, here: here, thread: thread} do
     connected!(athanor, user)
+    script_model!([model_reply("That the agenda is up.")])
     beside = room("sthr_studio", "Studio")
     pane = open_pane(conn, athanor, thread, %{"room" => beside, "paste_to" => [beside]})
+    {:ok, %{id: daily}} = Aqua.Day.current(here)
+    ended = hear_turns(here, daily)
 
     pane |> form("form", %{"message" => "@aqua what did Pell last say?"}) |> render_submit()
 
@@ -492,6 +498,7 @@ defmodule PrismWeb.ThreadPaneLiveTest do
     {:ok, turn} = Aqua.Tape.turn(here, asked.turn_id)
     assert Jason.decode!(turn.options)["room"] == beside
 
+    ended.()
     Cyfr.Test.Sandbox.end_views()
   end
 
@@ -647,8 +654,9 @@ defmodule PrismWeb.ThreadPaneLiveTest do
 
     assert has_element?(pane, card.(pointer), "Workspace thread")
     assert has_element?(pane, ~s(#{card.(pointer)} [data-raw-content="Moon report"]))
-    assert has_element?(pane, ~s(#{card.(pointer)} [data-state="open"]), "Working")
-    assert has_element?(pane, ~s(#{card.(report)} [data-state="open"]), "Working")
+    # Open again, with nothing running in it: no word says it is at work.
+    refute has_element?(pane, card.(pointer), "Working")
+    refute has_element?(pane, card.(report), "Working")
     refute has_element?(pane, ~s(#{card.(report)} [data-state="done"]))
 
     # The report keeps its summary, its picture and its link.
@@ -870,7 +878,7 @@ defmodule PrismWeb.ThreadPaneLiveTest do
 
     {_panel, pane} = panel_pane(conn, thread)
     card = ~s([id$="-m-#{pointer.id}"])
-    assert has_element?(pane, ~s(#{card} [data-state="open"]), "Working")
+    refute has_element?(pane, card, "Working")
     assert has_element?(pane, ~s(#{card} button[phx-click="open_thread"]))
     refute render(pane) =~ "was deleted"
   end
@@ -3010,6 +3018,19 @@ defmodule PrismWeb.ThreadPaneLiveTest do
     ctx
   end
 
+  # Hears `thread_id`'s turns from now, and answers the wait for one of them
+  # to end. A send opens a real turn, which goes on starting its model's run
+  # after the send is answered: a test that ended before it would leave the
+  # sweep a run started as it looked.
+  defp hear_turns(here, thread_id) do
+    actor = Sanctum.Context.actor(here)
+    :ok = Cyfr.Bus.subscribe(actor, Cyfr.Bus.thread(actor, thread_id))
+
+    fn ->
+      assert_receive %Cyfr.Bus.ThreadEvent{thread_id: ^thread_id, kind: :turn_finished}, 30_000
+    end
+  end
+
   # The pane read its model's status from the roster, which names no model,
   # so its empty state offered a model to connect over one connected. It
   # reads the agents with their model now.
@@ -3318,6 +3339,18 @@ defmodule PrismWeb.ThreadPaneLiveTest do
       archive = ~s([id$="-menu"] button[phx-click="archive"])
       assert has_element?(pane, archive, "Archive")
 
+      # Every act of the menu closes it and names the thread it was drawn
+      # for: one pressed as the pane turned to another thread does nothing.
+      for act <- ["archive", "ask_delete"] do
+        assert has_element?(
+                 pane,
+                 ~s(button[phx-click="#{act}"][phx-value-thread="#{thread.id}"][data-menu-act])
+               )
+
+        render_click(pane, act, %{"thread" => Prima.UUID7.generate_id("thread")})
+      end
+
+      assert {:ok, %{archived_at: nil}} = Threads.get(actor, thread.id)
       pane |> element(archive) |> render_click()
 
       assert [_] =

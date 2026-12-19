@@ -138,6 +138,7 @@ defmodule Aqua.ThreadListTest do
              title: "Going",
              tags: [],
              state: "open",
+             working: false,
              last_activity: going.last_message_at,
              waits_on_you: false,
              unread: 0,
@@ -156,7 +157,7 @@ defmodule Aqua.ThreadListTest do
     for entry <- listed do
       assert Enum.sort(Map.keys(entry)) ==
                Enum.sort(
-                 ~w(id kind title tags state last_activity waits_on_you unread archived with)a
+                 ~w(id kind title tags state working last_activity waits_on_you unread archived with)a
                )
     end
 
@@ -262,7 +263,130 @@ defmodule Aqua.ThreadListTest do
     assert id == trip.id
   end
 
-  test "those that hold something to count are asked for alone, past the window: a post unread, work open or waiting, never the person's own words nor a turn's own rows",
+  # A turn of `agent`'s in `thread`, accepted and not started.
+  defp accepted!(person, thread, agent \\ "aqua") do
+    {:ok, %{turn: turn}} =
+      Arca.TurnStorage.accept_message(person.actor, thread.id, %{
+        message: %{author: person.user.id, sent_by: "person", content: "Book the trip"},
+        turn: %{agent: agent, requested_by: person.user.id, origin: :interactive}
+      })
+
+    turn
+  end
+
+  defp started!(person, turn) do
+    {:ok, grant} = Sanctum.ExecutionStanding.capture(person.ctx)
+
+    {:ok, turn} =
+      Aqua.Tape.start_turn(person.ctx, turn, %{
+        grant: grant,
+        recovery_limit: Aqua.Runner.RecoveryPolicy.max_attempts()
+      })
+
+    turn
+  end
+
+  # Whether the person's list says `thread` is at work, and how often it
+  # announced the thread since it was last asked: a view reads again at
+  # each.
+  defp working?(person, thread) do
+    {:ok, listed} = Aqua.threads(person.ctx, title: nil)
+    Enum.find(listed, &(&1.id == thread.id)).working
+  end
+
+  defp told?(%{id: id}) do
+    receive do
+      %Cyfr.Bus.ThreadListed{id: ^id} -> true
+    after
+      0 -> false
+    end
+  end
+
+  defp untold(thread), do: if(told?(thread), do: untold(thread), else: :ok)
+
+  describe "a thread is at work only while a turn is running in it" do
+    setup %{ada: ada} do
+      [trip] = workspaces!(ada.actor, ["Trip"], 3, "open")
+      :ok = Cyfr.Bus.subscribe(ada.actor, Cyfr.Bus.threads(ada.actor, ada.user.id))
+      {:ok, trip: trip}
+    end
+
+    test "from its start, which the list is told, and not before", %{ada: ada, trip: trip} do
+      turn = accepted!(ada, trip)
+      refute working?(ada, trip)
+      untold(trip)
+      started!(ada, turn)
+      assert told?(trip)
+      assert working?(ada, trip)
+    end
+
+    test "not while it is set down until the person answers, and again once it is taken up, " <>
+           "each told",
+         %{ada: ada, trip: trip} do
+      turn = started!(ada, accepted!(ada, trip))
+      {:ok, step} = Aqua.Tape.record_model_intent(ada.ctx, turn, %{})
+      {:ok, _} = Aqua.Tape.mark_dispatched(ada.ctx, turn, step)
+      untold(trip)
+
+      {:ok, %{turn: paused}} =
+        Aqua.Tape.pause_uncertain(ada.ctx, turn, %{step_id: step.id, generation: 0})
+
+      assert told?(trip)
+      refute working?(ada, trip)
+
+      {:ok, _} =
+        Aqua.Tape.accept(ada.ctx, trip.id, %{
+          message: %{author: ada.user.id, sent_by: "person", content: "continue"},
+          steer_turn_id: paused.id
+        })
+
+      untold(trip)
+      {:ok, _} = Aqua.Tape.resume(ada.ctx, paused)
+      assert told?(trip)
+      assert working?(ada, trip)
+    end
+
+    test "until its end, though Aqua leaves the job open", %{ada: ada, trip: trip} do
+      turn = started!(ada, accepted!(ada, trip))
+      untold(trip)
+      {:ok, _} = Aqua.Tape.finish(ada.ctx, turn, "completed")
+      assert told?(trip)
+      assert {:ok, %{workspace_state: "open"}} = Threads.get(ada.actor, trip.id)
+      refute working?(ada, trip)
+    end
+
+    # The turn's row says it is running, and no process will ever end it:
+    # the opening that ran it is gone.
+    test "never by a turn that died with the opening that ran it", %{ada: ada, trip: trip} do
+      turn = started!(ada, accepted!(ada, trip))
+      assert working?(ada, trip)
+
+      {1, _} =
+        Arca.Repo.update_all(
+          from(t in Arca.Schemas.Turn, where: t.id == ^turn.id and t.status == "running"),
+          set: [runner_id: Prima.UUID7.generate_id("act")]
+        )
+
+      refute working?(ada, trip)
+      assert {:ok, []} = Threads.running(ada.actor)
+    end
+
+    test "a crew member's under it counts for it, and nobody else's athanor is read", %{
+      ada: ada,
+      bob: bob,
+      trip: trip
+    } do
+      {:ok, crew} = Threads.crew_thread(ada.actor, trip.id, "planner")
+      turn = started!(ada, accepted!(ada, crew, "planner"))
+      assert working?(ada, trip)
+      assert Threads.running(ada.actor) == {:ok, [trip.id]}
+      assert Threads.running(bob.actor) == {:ok, []}
+      {:ok, _} = Aqua.Tape.finish(ada.ctx, turn, "completed")
+      refute working?(ada, trip)
+    end
+  end
+
+  test "those that hold something to count are asked for alone, past the window: a post unread or work waiting, never an open job with nothing running, the person's own words nor a turn's own rows",
        %{ada: ada, bob: bob} do
     post = fn thread, seq, fields ->
       at = DateTime.utc_now()
@@ -314,11 +438,13 @@ defmodule Aqua.ThreadListTest do
       ids(threads)
     end
 
-    assert asked.() == ids([unread, open, waits])
+    # A job Aqua has not closed, with nothing running in it, holds nothing.
+    refute open.id in asked.()
+    assert asked.() == ids([unread, waits])
 
     {:ok, _} = SharedThreads.add(Instances.a(), ada.user.id, trip.id, user_id: bob.user.id)
     {:ok, _} = SharedThreads.post(Instances.a(), bob.user.id, trip.id, "one")
-    assert Enum.sort(asked.()) == Enum.sort(ids([trip, unread, open, waits]))
+    assert Enum.sort(asked.()) == Enum.sort(ids([trip, unread, waits]))
   end
 
   test "a title is found as a search folds text, in no post's body, past the list's window, " <>

@@ -88,7 +88,7 @@ defmodule PrismWeb.TipsLiveTest do
     assert has_element?(
              view,
              "#tip-people",
-             "open the line at its top, such as 2 people and options, where Add someone by @name seats someone here"
+             "open the menu at its top, …, where Add someone by @name seats someone here"
            )
 
     assert has_element?(

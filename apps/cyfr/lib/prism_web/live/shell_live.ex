@@ -2009,7 +2009,7 @@ defmodule PrismWeb.ShellLive do
       socket = put_frames(socket, later)
 
       if Frames.get(later, {:full, share_id}),
-        do: socket,
+        do: canvas_side(socket),
         else: visit_refused(socket, share_id)
     else
       {:own, %{publisher: publisher, name: name}} -> focus_named(socket, publisher, name)

@@ -265,7 +265,6 @@ defmodule PrismWeb.AquaPanelLive do
       |> assign(:tab, "thread")
       |> assign(:steps, nil)
       |> assign(:followed, nil)
-      |> assign(:heard, [])
       # The followed thread's new lines while the panel is closed: each row
       # it draws, its workspace threads as they are now, and the running
       # turn's text being written (`ThreadPaneLive.streamed/3`).
@@ -386,6 +385,7 @@ defmodule PrismWeb.AquaPanelLive do
       Cyfr.Bus.subscribe(actor, Cyfr.Bus.notify(actor))
       Cyfr.Bus.subscribe(actor, Cyfr.Bus.threads(actor, focused.user_id))
       Cyfr.Bus.subscribe(actor, Cyfr.Bus.cards(actor, "daily"))
+      Cyfr.Bus.subscribe(actor, Cyfr.Bus.layouts(actor, focused.user_id))
       Cyfr.Bus.subscribe_global(focused.instance, Cyfr.Bus.shared_threads(focused.user_id))
       Process.send_after(self(), :day, @day_ms)
 
@@ -447,11 +447,20 @@ defmodule PrismWeb.AquaPanelLive do
   end
 
   # The tag's heading folded or opened (`:folded`), or listed whole or not
-  # (`:more`), and kept so. One that cannot be kept is turned all the same.
+  # (`:more`), and kept so, which the person's other screens are told
+  # (`Cyfr.Bus.LayoutPublished`'s `:prefs`). One that cannot be kept is
+  # turned all the same, here alone.
   defp turn_heading(socket, which, tag) do
     turned = socket.assigns[which]
     turned? = tag not in turned
-    _kept = keep_choice(socket, %{heading_key(which, tag) => turned? || nil})
+
+    with {:ok, _user} <- keep_choice(socket, %{heading_key(which, tag) => turned? || nil}) do
+      actor = actor(socket)
+      %{user_id: user_id} = socket.assigns.context
+      payload = Cyfr.Bus.LayoutPublished.new(actor, user_id, :prefs)
+      _told = Cyfr.Bus.broadcast(actor, Cyfr.Bus.layouts(actor, user_id), payload)
+    end
+
     assign(socket, which, if(turned?, do: [tag | turned], else: List.delete(turned, tag)))
   end
 
@@ -550,7 +559,14 @@ defmodule PrismWeb.AquaPanelLive do
       {:ok, unread} -> assign(socket, today: today, unread: unread)
       {:error, _unread} -> assign(socket, :today, today)
     end
-    |> assign(:cooking, today.active_turn_id != nil)
+    |> assign(:cooking, working?(socket, today.id))
+  end
+
+  defp working?(socket, id) do
+    case Threads.running(actor(socket)) do
+      {:ok, running} -> id in running
+      {:error, _unread} -> false
+    end
   end
 
   # The panel opens on what `ref` names in the person's athanor, reading
@@ -720,28 +736,18 @@ defmodule PrismWeb.AquaPanelLive do
   # After each render the panel follows one thread's events (`follows/1`):
   # open, a workspace thread's steps are read again on them; closed, its
   # new lines float (`afloat/3`). Another thread's stop being followed,
-  # and nothing of it is being written here. Today's is heard whichever is
-  # followed, for the turns that run in it (`cooking`).
-  defp follow(%{assigns: %{phase: :ready} = assigns} = socket) do
-    id = follows(assigns)
-    heard = Enum.uniq(for %{id: id} <- [%{id: id}, assigns.today], is_binary(id), do: id)
+  # and nothing of it is being written here.
+  defp follow(%{assigns: %{phase: :ready, followed: before} = assigns} = socket) do
     actor = actor(socket)
 
-    for old <- assigns.heard -- heard,
-        do: Cyfr.Bus.unsubscribe(actor, Cyfr.Bus.thread(actor, old))
-
-    for new <- heard -- assigns.heard,
-        do: Cyfr.Bus.subscribe(actor, Cyfr.Bus.thread(actor, new))
-
-    cond do
-      id != assigns.followed ->
-        assign(socket, heard: heard, followed: id, writing: {nil, Aqua.stream_new()})
-
-      heard != assigns.heard ->
-        assign(socket, :heard, heard)
-
-      true ->
+    case follows(assigns) do
+      ^before ->
         socket
+
+      id ->
+        if before, do: Cyfr.Bus.unsubscribe(actor, Cyfr.Bus.thread(actor, before))
+        if id, do: Cyfr.Bus.subscribe(actor, Cyfr.Bus.thread(actor, id))
+        assign(socket, followed: id, writing: {nil, Aqua.stream_new()})
     end
   end
 
@@ -1875,15 +1881,6 @@ defmodule PrismWeb.AquaPanelLive do
 
   def handle_info({:open, _tab, _ref}, socket), do: {:noreply, socket}
 
-  # A turn of today's began or ended, which its row says; then as of any
-  # thread followed.
-  def handle_info(
-        %ThreadEvent{thread_id: id, kind: kind} = event,
-        %{assigns: %{today: %{id: id}, cooking: cooking}} = socket
-      )
-      when (kind == :turn_started and not cooking) or (kind == :turn_finished and cooking),
-      do: handle_info(event, assign(socket, :cooking, not cooking))
-
   # The followed thread moved. Closed, the panel floats its text being
   # written and its new rows. Open, a workspace thread's steps are read
   # again while the steps tab is open.
@@ -1959,6 +1956,17 @@ defmodule PrismWeb.AquaPanelLive do
     do: {:noreply, socket |> read_waits() |> turn_day()}
 
   def handle_info(%Cyfr.Bus.Cards{}, socket), do: {:noreply, socket}
+
+  # The person changed their preferences on any of their screens: the
+  # headings they folded or list whole are read again. The tab and the pin
+  # are each screen's own until it opens again.
+  def handle_info(
+        %Cyfr.Bus.LayoutPublished{kind: :prefs},
+        %{assigns: %{phase: :ready, context: context}} = socket
+      ),
+      do: {:noreply, assign(socket, Keyword.take(choices(context), [:folded, :more]))}
+
+  def handle_info(%Cyfr.Bus.LayoutPublished{}, socket), do: {:noreply, socket}
 
   # Someone signed in, or was signed out, as a denial does: the people New's
   # card lists are read again while it is open.
@@ -2479,19 +2487,21 @@ defmodule PrismWeb.AquaPanelLive do
                 > · Needs you</span>
               </button>
           <% end %>
-          <%!-- The thread's model, soul or role and usage: the pane's menu,
-                which the panel's hook opens and closes; none while the
-                steps or a chat hide the pane. --%>
+          <%!-- The menu of what the panel shows, which the panel's hook
+                opens and closes: the pane's, of the thread's model, soul or
+                role and usage, or the chat's, of its people and what is done
+                to it; none while the steps hide the pane. --%>
+          <% chat? = @external != nil and @to == "chat" %>
           <button
-            :if={if @external, do: @to == "aqua", else: @tab == "thread"}
+            :if={@external != nil or @tab == "thread"}
             id="aqua-panel-more"
             type="button"
             data-aqua-menu-toggle
-            aria-controls="aqua-panel-pane-menu"
+            aria-controls={if chat?, do: "shared-more", else: "aqua-panel-pane-menu"}
             aria-expanded="false"
             phx-mounted={JS.ignore_attributes(["aria-expanded"])}
-            aria-label="This thread's menu"
-            title="This thread's menu"
+            aria-label={if chat?, do: "This chat's menu", else: "This thread's menu"}
+            title={if chat?, do: "This chat's menu", else: "This thread's menu"}
             class="icon-button"
           >
             <.icon name="dots" />
@@ -2780,7 +2790,7 @@ defmodule PrismWeb.AquaPanelLive do
       data-shape={@icon.shape}
       aria-hidden="true"
     >
-      {@icon.letters}
+      {@icon.letters}<span :if={@icon.month}>{@icon.month}</span>
     </span>
     """
   end
@@ -3066,7 +3076,8 @@ defmodule PrismWeb.AquaPanelLive do
       title: "Today",
       day: assigns.day && assigns.day.day,
       date: assigns.day && Threads.day_title(assigns.day),
-      state: assigns.cooking && "open",
+      state: nil,
+      working: assigns.cooking,
       unread: assigns.unread,
       waits_on_you: assigns.daily_waits,
       archived: false,
@@ -3096,10 +3107,22 @@ defmodule PrismWeb.AquaPanelLive do
       push: push,
       shape: shape,
       letters: letters,
+      month: other_month(thread, assigns),
       shown: thread.id == on_row(assigns),
       words: icon_words(thread)
     })
   end
+
+  # An earlier day's month, which its title names (`Threads.day_title/1`),
+  # where it is not the one the person is in.
+  defp other_month(%{kind: :daily, title: title}, %{day: %Date{} = today}) do
+    with [_weekday, _number, month, year] <- String.split(title),
+         true <- "#{month} #{year}" != Calendar.strftime(today, "%b %Y"),
+         do: month,
+         else: (_this_month -> nil)
+  end
+
+  defp other_month(_thread, _assigns), do: nil
 
   # The row of the thread on screen: an earlier day's own while the panel
   # shows that day on the daily canvas, which is every day's.
@@ -3126,13 +3149,13 @@ defmodule PrismWeb.AquaPanelLive do
   end
 
   # What is counted on a row, and summed over its rows on a tab. Working:
-  # one while a run is in progress in the thread, which is all its state
-  # says, so a tab counts the threads at work. Unread: its posts the person
+  # one while a turn is running in the thread, or a crew member's under it,
+  # so a tab counts the threads at work. Unread: its posts the person
   # has not seen, a run that failed among them by the post it ends with, and
   # one at least while a question of it waits on them.
   defp counted(thread) do
     %{
-      working: if(thread.state == "open", do: 1, else: 0),
+      working: if(thread.working, do: 1, else: 0),
       unread: max(thread.unread, if(thread.waits_on_you, do: 1, else: 0))
     }
   end

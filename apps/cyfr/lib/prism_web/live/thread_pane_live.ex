@@ -136,10 +136,7 @@ defmodule PrismWeb.ThreadPaneLive do
   name or thread label of its own, and its model override, soul or crew
   member and token counts sit in a menu (`<dom>-menu`), which its host
   opens: the panel's header through the panel's hook, which also closes
-  it. A host that names its own toggle of the menu (the session's
-  `"menu_toggle"`, its DOM id) has the menu close on a press away from
-  it and on Escape, by JS commands alone, Escape giving focus back to the
-  toggle. Its status line appears only while it has something to
+  it. Its status line appears only while it has something to
   say (still being prepared, no assistant, messages queued, a turn being
   asked).
   """
@@ -190,7 +187,6 @@ defmodule PrismWeb.ThreadPaneLive do
     socket =
       socket
       |> assign(:dom, socket.id)
-      |> assign(:menu_toggle, session["menu_toggle"])
       |> beside(session)
       |> open(ctx, session)
 
@@ -956,7 +952,7 @@ defmodule PrismWeb.ThreadPaneLive do
   # threads that go, those that forget them and whether work runs there,
   # in the owner's words (`thread.delete`'s), and the delete takes back
   # exactly the ids it read, refused when they moved.
-  def handle_event("ask_delete", _params, %{assigns: %{thread: %{id: id}}} = socket) do
+  def handle_event("ask_delete", %{"thread" => id}, %{assigns: %{thread: %{id: id}}} = socket) do
     case PrismWeb.Ops.call_tool(socket, "thread.deletion", %{"thread" => id}) do
       {:ok, deletion} ->
         {:noreply,
@@ -985,8 +981,11 @@ defmodule PrismWeb.ThreadPaneLive do
   # Archived filter and changes nothing else; on a crew thread it retires
   # it. Neither while work runs there: the refusal says to stop it first.
   # The row read again says whether it took.
-  def handle_event("archive", params, %{assigns: %{thread: %{id: id} = thread}} = socket)
-      when not is_map_key(params, "thread") or :erlang.map_get("thread", params) == id do
+  def handle_event(
+        "archive",
+        %{"thread" => id},
+        %{assigns: %{thread: %{id: id} = thread}} = socket
+      ) do
     socket = run(socket, &PrismWeb.Ops.call_tool(&1, "thread.archive", %{"thread" => id}))
     {:noreply, assign(socket, :thread, thread_of(socket.assigns.context, id) || thread)}
   end
@@ -2112,15 +2111,13 @@ defmodule PrismWeb.ThreadPaneLive do
 
       <%!-- The thread's menu: the model override, the soul or crew member and
             the thread's usage. Its host's toggle shows it, so its `hidden`
-            is the browser's to keep; the panel's hook closes it, and for a
-            host that names its toggle a press away and Escape do. --%>
+            is the browser's to keep; the panel's hook closes it, as each
+            act of it is pressed too (`data-menu-act`), and an act names the
+            thread it was drawn for. --%>
       <div
         id={@dom <> "-menu"}
         hidden
         phx-mounted={JS.ignore_attributes(["hidden"])}
-        phx-click-away={@menu_toggle && close_menu(@dom, @menu_toggle)}
-        phx-window-keydown={@menu_toggle && close_menu(@dom, @menu_toggle, :focus)}
-        phx-key={@menu_toggle && "Escape"}
         role="group"
         aria-label="This thread"
         class="aqua-panel-menu"
@@ -2169,6 +2166,8 @@ defmodule PrismWeb.ThreadPaneLive do
             id={@dom <> "-archive"}
             type="button"
             phx-click="archive"
+            phx-value-thread={@thread.id}
+            data-menu-act
             title="Your list shows it under Archived; nothing else about it changes"
             class="rounded-md px-1.5 py-0.5 text-text-secondary hover:bg-surface-base hover:text-text-primary"
           >
@@ -2178,6 +2177,8 @@ defmodule PrismWeb.ThreadPaneLive do
             id={@dom <> "-delete"}
             type="button"
             phx-click="ask_delete"
+            phx-value-thread={@thread.id}
+            data-menu-act
             title="Its posts, files and turns are removed"
             class="rounded-md px-1.5 py-0.5 text-text-secondary hover:bg-surface-base hover:text-text-primary"
           >
@@ -3182,7 +3183,14 @@ defmodule PrismWeb.ThreadPaneLive do
             <span :if={@retitled} id={@id <> "-title"} class="min-w-0 truncate text-text-secondary">
               {@retitled}
             </span>
-            <span id={@id <> "-state"} data-state={state} class="text-text-secondary">
+            <%!-- A job still open says it is at work only while a turn runs
+                  in it. --%>
+            <span
+              :if={state != "open" or @work.working}
+              id={@id <> "-state"}
+              data-state={state}
+              class="text-text-secondary"
+            >
               {work_state(state)}
             </span>
             <span :if={@work.unread > 0} class="text-text-muted">· {@work.unread} new</span>
@@ -3463,20 +3471,6 @@ defmodule PrismWeb.ThreadPaneLive do
   # person reads it.
   defp outcome_words("uncertain"), do: "outcome unknown"
   defp outcome_words(outcome), do: outcome
-
-  # The menu closed for a host that names its toggle `toggle`: the toggle
-  # back in reach and no longer expanded, and, on Escape, focus on it
-  # again. The focus names the toggle while it still reads expanded, so
-  # an Escape while the menu is closed moves nothing.
-  defp close_menu(dom, toggle, focus \\ nil) do
-    toggle = "#" <> toggle
-    js = JS.remove_attribute("inert", to: toggle)
-    js = if focus, do: JS.focus(js, to: toggle <> ~s([aria-expanded="true"])), else: js
-
-    js
-    |> JS.set_attribute({"aria-expanded", "false"}, to: toggle)
-    |> JS.set_attribute({"hidden", ""}, to: "#" <> dom <> "-menu")
-  end
 
   # What the menu's Delete asks before anything goes: the owner's sentence
   # of what a delete takes (`thread.delete`'s words), then the facts its

@@ -120,8 +120,8 @@ defmodule PrismWeb.TipsLive do
           the one whose @name it names or the first to open it. Or turn on <strong>Anyone with this CYFR's link can join</strong>.
         </p>
         <p>
-          Anyone brings people into a thread from the thread itself: open the line at its top,
-          such as <strong>2 people and options</strong>, where <strong>Add someone by @name</strong>
+          Anyone brings people into a thread from the thread itself: open the menu at its top, <strong>…</strong>, where
+          <strong>Add someone by @name</strong>
           seats someone here, and makes the link to send someone who is not here yet.
         </p>
         <p :if={@context.platform_admin}>

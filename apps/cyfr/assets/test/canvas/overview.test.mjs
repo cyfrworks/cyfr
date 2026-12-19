@@ -35,10 +35,10 @@ import {
   resynced,
   snapshotted,
   start
-} from "../../../../../seed/entries/local/t/overview/2.0.1/src/model.ts"
-import * as model from "../../../../../seed/entries/local/t/overview/2.0.1/src/model.ts"
+} from "../../../../../seed/entries/local/t/overview/2.0.2/src/model.ts"
+import * as model from "../../../../../seed/entries/local/t/overview/2.0.2/src/model.ts"
 
-const VERSION = new URL("../../../../../seed/entries/local/t/overview/2.0.1/", import.meta.url)
+const VERSION = new URL("../../../../../seed/entries/local/t/overview/2.0.2/", import.meta.url)
 const SCAFFOLD = new URL("../../../lib/compendium/scaffold.ex", import.meta.url)
 
 const read = (path) => readFileSync(new URL(path, VERSION), "utf8")
@@ -661,10 +661,10 @@ describe("an open card's Edit", () => {
 })
 
 describe("the manifest", () => {
-  test("is the overview at 2.0.1, reading the cards and what waits for the person, with an answer, a dismissal and a change of a card's words its only acts", () => {
+  test("is the overview at 2.0.2, reading the cards and what waits for the person, with an answer, a dismissal and a change of a card's words its only acts", () => {
     const m = manifest()
     assert.equal(m.name, "overview")
-    assert.equal(m.version, "2.0.1")
+    assert.equal(m.version, "2.0.2")
     assert.equal(m.type, undefined)
     const block = m.tincture
     assert.deepEqual(Object.keys(block).sort(), ["build", "canvas", "entry", "icon", "tagline"])

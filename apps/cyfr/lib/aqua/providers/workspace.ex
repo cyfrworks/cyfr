@@ -822,6 +822,7 @@ defmodule Aqua.Providers.Workspace do
           title: String.t(),
           tags: [String.t()],
           state: String.t(),
+          working: boolean(),
           opened_at: DateTime.t(),
           last_activity: DateTime.t(),
           unread: non_neg_integer(),
@@ -832,29 +833,30 @@ defmodule Aqua.Providers.Workspace do
   The person's workspace threads not archived, the latest activity first,
   whatever their state and whatever the person has read: one stays
   listed until it is archived, and one archived is found in their list
-  of threads (`Aqua.threads/2`). `waits_on_you` is whether it needs the
+  of threads (`Aqua.threads/2`). `working` is whether a turn is running
+  there now (`Arca.ThreadStorage.running/1`). `waits_on_you` is whether it needs the
   person: Aqua reported it needs them.
   """
   @spec records(Context.t()) :: {:ok, [entry()]} | {:error, term()}
   def records(%Context{} = ctx) do
     actor = Context.actor(ctx)
 
-    case Arca.ThreadStorage.list(actor, kind: "workspace", archived: false) do
-      threads when is_list(threads) ->
-        threads
-        |> Enum.reduce_while({:ok, []}, fn thread, {:ok, acc} ->
-          case record_of(actor, thread) do
-            {:ok, record} -> {:cont, {:ok, [record | acc]}}
-            {:error, _} = refused -> {:halt, refused}
-          end
-        end)
-        |> case do
-          {:ok, records} -> {:ok, Enum.sort_by(records, & &1.last_activity, {:desc, DateTime})}
-          refused -> refused
+    with {:ok, running} <- Arca.ThreadStorage.running(actor),
+         threads when is_list(threads) <-
+           Arca.ThreadStorage.list(actor, kind: "workspace", archived: false) do
+      threads
+      |> Enum.reduce_while({:ok, []}, fn thread, {:ok, acc} ->
+        case record_of(actor, thread, running) do
+          {:ok, record} -> {:cont, {:ok, [record | acc]}}
+          {:error, _} = refused -> {:halt, refused}
         end
-
-      {:error, _} ->
-        {:error, {:unavailable, "Storage"}}
+      end)
+      |> case do
+        {:ok, records} -> {:ok, Enum.sort_by(records, & &1.last_activity, {:desc, DateTime})}
+        refused -> refused
+      end
+    else
+      {:error, _} -> {:error, {:unavailable, "Storage"}}
     end
   end
 
@@ -867,7 +869,8 @@ defmodule Aqua.Providers.Workspace do
     actor = Context.actor(ctx)
 
     with {:ok, %{kind: "workspace"} = thread} <- Arca.ThreadStorage.get(actor, thread_id),
-         {:ok, record} <- record_of(actor, thread) do
+         {:ok, running} <- Arca.ThreadStorage.running(actor),
+         {:ok, record} <- record_of(actor, thread, running) do
       {:ok, Map.put(record, :opened_from, thread.opened_from)}
     else
       {:ok, _other} -> {:error, :not_found}
@@ -877,7 +880,7 @@ defmodule Aqua.Providers.Workspace do
 
   # It needs the person while a card of it waits on them, which its state
   # says (`needs_you`).
-  defp record_of(actor, thread) do
+  defp record_of(actor, thread, running) do
     with {:ok, unread} <- Arca.ThreadStorage.unread(actor, thread) do
       {:ok,
        %{
@@ -888,6 +891,7 @@ defmodule Aqua.Providers.Workspace do
          opened_at: thread.inserted_at,
          last_activity: thread.last_message_at || thread.inserted_at,
          unread: unread,
+         working: thread.id in running,
          waits_on_you: thread.workspace_state == "needs_you"
        }}
     end

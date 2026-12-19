@@ -25,7 +25,8 @@ defmodule Aqua.ThreadList do
   carry none, are not read for it.
 
   `changed/2` follows the writes that move a listed thread's row as the
-  list shows it: its creation, a message accepted into it, a turn's end,
+  list shows it: its creation, a message accepted into it, a turn's start
+  and its end, its being set down and taken up again,
   its read mark moved (`mark_read/3`); an archive
   is announced by the bridge (`Cyfr.TelemetryBridge`), whoever made it.
   `removed/2` follows a committed delete. Both are
@@ -58,7 +59,8 @@ defmodule Aqua.ThreadList do
   A thread as a view lists it: its kind, its title, the one name every
   view shows (a daily thread's is its day in words, a shared thread's as
   `Sanctum.SharedThreads.listed/2` names it), a workspace thread's tags (none for the others) and its
-  `state` (nil for the others), its last
+  `state` (nil for the others), whether a turn is running in it now
+  (`working`, `Arca.ThreadStorage.running/1`), its last
   activity, whether it waits on the person, how many of its posts they
   have not seen, whether it is archived and, for a pair, the other person
   (`with`, as `Sanctum.SharedThreads.listed/2` names them; nil for every
@@ -70,6 +72,7 @@ defmodule Aqua.ThreadList do
           title: String.t() | nil,
           tags: [String.t()],
           state: String.t() | nil,
+          working: boolean(),
           last_activity: DateTime.t(),
           waits_on_you: boolean(),
           unread: non_neg_integer(),
@@ -232,7 +235,8 @@ defmodule Aqua.ThreadList do
   end
 
   # The one query: each thread as its live payload reads, with a
-  # workspace thread's state and a pair's other person beside it.
+  # workspace thread's state, whether a turn runs in it and a pair's other
+  # person beside it.
   defp read(%Context{athanor_id: athanor_id, user_id: user_id} = ctx, opts)
        when is_binary(athanor_id) and athanor_id != "" and is_binary(user_id) do
     actor = Context.actor(ctx)
@@ -249,13 +253,19 @@ defmodule Aqua.ThreadList do
     with {:ok, threads} <- windows(actor, windows, query),
          {:ok, person} <- Listing.person(actor),
          {:ok, shared} <- shared(ctx.instance, user_id, :shared in kinds, tag),
+         {:ok, running} <- Threads.running(actor),
          {:ok, items} <- items(actor, Users.public_name(ctx.instance, person), threads) do
+      items =
+        for {item, state} <- items, do: {item, %{state: state, working: item.id in running}, nil}
+
       shared =
         for %{with: other} = listing <- shared,
             titled?(listing, title),
             listing.archived in windows,
             not counted or listing.unread > 0,
-            do: {ThreadListed.new(actor, :shared, Map.delete(listing, :with)), nil, other}
+            do:
+              {ThreadListed.new(actor, :shared, Map.delete(listing, :with)),
+               %{state: nil, working: false}, other}
 
       {:ok, Enum.sort_by(items ++ shared, &elem(&1, 0).last_activity, {:desc, DateTime})}
     end
@@ -292,13 +302,14 @@ defmodule Aqua.ThreadList do
   defp holds?(text, asked),
     do: String.contains?(String.downcase(text, :ascii), String.downcase(asked, :ascii))
 
-  defp entry({%ThreadListed{} = item, state, other}) do
+  defp entry({%ThreadListed{} = item, %{state: state, working: working}, other}) do
     %{
       id: item.id,
       kind: item.kind,
       title: item.title,
       tags: item.tags || [],
       state: state,
+      working: working,
       last_activity: item.last_activity,
       waits_on_you: item.waits_on_you,
       unread: item.unread,
@@ -333,7 +344,7 @@ defmodule Aqua.ThreadList do
   defp items(actor, name, threads) do
     Enum.reduce_while(threads, {:ok, []}, fn thread, {:ok, acc} ->
       case Listing.item(actor, name, thread) do
-        {:ok, item} -> {:cont, {:ok, [{item, state(thread), nil} | acc]}}
+        {:ok, item} -> {:cont, {:ok, [{item, state(thread)} | acc]}}
         {:error, _} = unread -> {:halt, unread}
       end
     end)

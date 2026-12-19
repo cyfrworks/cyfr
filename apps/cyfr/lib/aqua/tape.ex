@@ -289,7 +289,7 @@ defmodule Aqua.Tape do
   @spec start_turn(Context.t(), turn(), map()) :: {:ok, turn()} | {:error, term()}
   def start_turn(%Context{} = ctx, turn, attrs) when is_map(attrs) do
     with {:ok, started} <- start_turn(ctx, turn, attrs, 3) do
-      Activity.started(ctx, started)
+      announce_lists(ctx, started.thread_id, {:started, started})
       {:ok, started}
     end
   end
@@ -452,13 +452,17 @@ defmodule Aqua.Tape do
   since stays paused.
   """
   @spec resume(Context.t(), turn()) :: {:ok, turn()} | {:error, term()}
-  def resume(%Context{} = ctx, turn),
-    do:
-      TurnStorage.resume(
-        Sanctum.Context.actor(ctx),
-        turn.id,
-        standing(%{fence: turn.fence}, {:current, ctx.instance})
-      )
+  def resume(%Context{} = ctx, turn) do
+    with {:ok, resumed} <-
+           TurnStorage.resume(
+             Sanctum.Context.actor(ctx),
+             turn.id,
+             standing(%{fence: turn.fence}, {:current, ctx.instance})
+           ) do
+      announce_lists(ctx, turn.thread_id, nil)
+      {:ok, resumed}
+    end
+  end
 
   # The grant a write that carries the turn's effect runs under: the stamp
   # the turn stores (`TurnStorage`'s "The turn's standing"), which must
@@ -762,6 +766,7 @@ defmodule Aqua.Tape do
              turn.id,
              attrs |> Map.put_new(:fence, turn.fence) |> standing(:retiring)
            ) do
+      announce_lists(ctx, turn.thread_id, nil)
       broadcast(ctx, turn.thread_id, :message, aborted)
       {:ok, paused}
     end
@@ -769,13 +774,17 @@ defmodule Aqua.Tape do
 
   @doc "Set down a running turn a dead runner left with an unacknowledged uncertainty (`TurnStorage.pause_recovered/3`)."
   @spec pause_recovered(Context.t(), turn(), String.t()) :: {:ok, turn()} | {:error, term()}
-  def pause_recovered(%Context{} = ctx, turn, content) when is_binary(content),
-    do:
-      TurnStorage.pause_recovered(
-        Sanctum.Context.actor(ctx),
-        turn.id,
-        standing(%{content: content, fence: turn.fence}, {:current, ctx.instance})
-      )
+  def pause_recovered(%Context{} = ctx, turn, content) when is_binary(content) do
+    with {:ok, paused} <-
+           TurnStorage.pause_recovered(
+             Sanctum.Context.actor(ctx),
+             turn.id,
+             standing(%{content: content, fence: turn.fence}, {:current, ctx.instance})
+           ) do
+      announce_lists(ctx, turn.thread_id, nil)
+      {:ok, paused}
+    end
+  end
 
   @doc "Whether the turn holds an uncertainty its sender has not acknowledged."
   @spec unacknowledged_episode?(Context.t(), turn()) :: boolean()

@@ -437,9 +437,10 @@ export interface Overview {
 // The kinds of card said by a word of their own.
 export const KINDS = ["question", "task", "note", "group"];
 
-// How a thread stands, in the words Aqua's panel says it in.
+// How a thread stands, in the words Aqua's panel says it in; one Aqua has
+// not closed is open, whether or not a turn is running in it.
 const THREAD_STATUS: Record<string, string> = {
-  open: "Working",
+  open: "Open",
   needs_you: "Needs you",
   done: "Finished",
   stopped: "Stopped",
