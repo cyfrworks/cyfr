@@ -2243,7 +2243,7 @@ defmodule PrismWeb.SystemLayerQuestionTest do
       view = screen!(setup)
       {_run, ref} = Q.open!(setup.ctx, setup.reagent)
       shows!(view, Prompt.question_id(ref))
-      assert has_element?(view, ~s(dialog[class*="backdrop:bg-black/40"]))
+      assert has_element?(view, ~s(dialog[class*="backdrop:bg-black/35"]))
       end_views()
     end
   end

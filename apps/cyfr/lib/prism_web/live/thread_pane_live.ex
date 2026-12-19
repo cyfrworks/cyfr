@@ -2349,10 +2349,10 @@ defmodule PrismWeb.ThreadPaneLive do
               its arguments or what its harness said of it. --%>
         <ul :if={running_calls(@partials) != []} class="space-y-1" data-test="tool-activity">
           <li
-            :for={entry <- running_calls(@partials)}
+            :for={{entry, at} <- Enum.with_index(running_calls(@partials))}
             class="flex items-center gap-2 text-label font-semibold text-text-secondary"
           >
-            <.bubbles live />
+            <.brew id={"#{@dom}-brew-#{at}"} />
             <span>{entry.sentence}</span>
             <span class="text-text-muted">Running</span>
           </li>
@@ -2364,7 +2364,7 @@ defmodule PrismWeb.ThreadPaneLive do
           :if={@running and Aqua.stream_texts(@partials) == [] and running_calls(@partials) == []}
           class="flex items-center gap-2 text-label font-semibold text-text-secondary"
         >
-          <.bubbles live />
+          <.brew id={@dom <> "-brew"} />
           <span>Thinking…</span>
         </div>
 
@@ -2949,7 +2949,7 @@ defmodule PrismWeb.ThreadPaneLive do
           <.local_time at={@at} clock />
         </span>
       </p>
-      <div class={["break-words text-read", role_class(@role)]}>
+      <div class={["break-words text-read", role_class(@role)]} data-role={@role}>
         <%= if @role == "assistant" do %>
           <div
             id={@id}

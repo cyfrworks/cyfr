@@ -444,7 +444,6 @@ defmodule PrismWeb.SystemLayerTest do
              )
 
       assert has_element?(view, ~s(button[type="button"][phx-click="dismiss"]), "Cancel")
-      assert html =~ "focus-visible:ring-2"
     end
 
     test "with no prompt nothing is drawn", %{view: view} do

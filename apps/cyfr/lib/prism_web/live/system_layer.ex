@@ -3154,29 +3154,12 @@ defmodule PrismWeb.SystemLayer do
         <.peek :if={@shown && @shown.kind == :question} />
         <div
           :if={@shown}
-          class="max-h-[calc(100dvh-8rem)] space-y-4 overflow-y-auto rounded-2xl bg-surface-raised px-5 pt-4 pb-6 shadow-xl sm:px-7"
+          class="relative max-h-[calc(100dvh-8rem)] space-y-4 overflow-y-auto rounded-2xl bg-surface-raised px-5 pt-4 pb-6 shadow-xl sm:px-7"
           data-kind={@shown.kind}
         >
-          <div class="flex items-center justify-between">
-            <span class="flex items-center gap-2.5 text-note font-semibold text-text-secondary">
-              <.icon name="shield" /> CYFR
-            </span>
-            <%!-- Every card's ×, for a finger as for Escape: what still
-              waits is put away and decides nothing; anything else ends as
-              its left button ends it. --%>
-            <button
-              type="button"
-              phx-click="put_away"
-              phx-target={@myself}
-              phx-value-id={@shown.id}
-              aria-label={@away_label}
-              title={@away_label}
-              data-test="prompt-close"
-              class="icon-button -mr-2"
-            >
-              <.icon name="close" />
-            </button>
-          </div>
+          <p class="flex min-h-11 items-center gap-2.5 text-note font-semibold text-text-secondary">
+            <.icon name="shield" /> CYFR
+          </p>
           <h2
             id={"#{@id}-title"}
             tabindex={if @shown.kind == :question, do: "-1"}
@@ -3203,6 +3186,21 @@ defmodule PrismWeb.SystemLayer do
                 {title(@shown)}
             <% end %>
           </h2>
+          <%!-- Every card's ×, for a finger as for Escape: what still
+              waits is put away and decides nothing; anything else ends as
+              its left button ends it. --%>
+          <button
+            type="button"
+            phx-click="put_away"
+            phx-target={@myself}
+            phx-value-id={@shown.id}
+            aria-label={@away_label}
+            title={@away_label}
+            data-test="prompt-close"
+            class="icon-button absolute top-4 right-3 sm:right-5"
+          >
+            <.icon name="close" />
+          </button>
           <%!-- A question's card says what it asks in its heading alone. --%>
           <p
             :if={@shown.kind != :question}
