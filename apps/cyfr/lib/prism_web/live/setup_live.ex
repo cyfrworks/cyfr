@@ -180,19 +180,29 @@ defmodule PrismWeb.SetupLive do
             <p :if={!@set_up?} class="text-note text-text-secondary leading-relaxed">
               This link makes you this CYFR's administrator.
             </p>
-            <p :if={@set_up?} data-test="setup-set-up" class="text-note text-text-secondary leading-relaxed">
+            <p
+              :if={@set_up?}
+              data-test="setup-set-up"
+              class="text-note text-text-secondary leading-relaxed"
+            >
               This CYFR is already set up. This link makes you one of its administrators.
             </p>
             <p data-test="account-host" class="text-note text-text-secondary leading-relaxed">
               {if @signed_in, do: "This button takes", else: "These buttons take"} you to {@directory_host} and back.
             </p>
-            <.button class="w-full" :if={@signed_in} phx-click="sign_in" data-test="setup-become">
+            <.button :if={@signed_in} class="w-full" phx-click="sign_in" data-test="setup-become">
               Become an administrator
             </.button>
-            <.button class="w-full" :if={!@signed_in} phx-click="sign_in" data-test="setup-sign-in">
+            <.button :if={!@signed_in} class="w-full" phx-click="sign_in" data-test="setup-sign-in">
               Sign in with your @name
             </.button>
-            <.button variant="secondary" class="w-full" :if={!@signed_in} phx-click="create" data-test="setup-create">
+            <.button
+              :if={!@signed_in}
+              variant="secondary"
+              class="w-full"
+              phx-click="create"
+              data-test="setup-create"
+            >
               Get your @name
             </.button>
           </div>

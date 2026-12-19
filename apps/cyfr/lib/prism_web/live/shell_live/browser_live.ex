@@ -336,7 +336,11 @@ defmodule PrismWeb.ShellLive.BrowserLive do
       <p :if={@stream == :starting} id="workspace-browser-starting" class="text-note text-text-muted">
         Opening Aqua's browser…
       </p>
-      <p :if={@stream == :waiting} id="workspace-browser-waiting" class="text-note text-text-secondary">
+      <p
+        :if={@stream == :waiting}
+        id="workspace-browser-waiting"
+        class="text-note text-text-secondary"
+      >
         Aqua has no page open in this thread yet. It shows here as soon as Aqua opens one.
       </p>
 

@@ -732,7 +732,11 @@ defmodule PrismWeb.EntryLive do
         data-line={answer.line}
         data-entry={answer_entry(answer)}
       >
-        <span :if={@named} class="font-mono text-label text-text-secondary" data-test="permission-action">
+        <span
+          :if={@named}
+          class="font-mono text-label text-text-secondary"
+          data-test="permission-action"
+        >
           {retired_words(answer.line)}:
         </span>
         <span><.answer_words answer={answer} names={@names} /></span>
@@ -847,10 +851,17 @@ defmodule PrismWeb.EntryLive do
         data-name={function["name"]}
       >
         <p class="font-mono text-note text-text-primary break-all">{signature(function)}</p>
-        <p :if={function["docs"] not in [nil, ""]} class="text-note text-text-secondary whitespace-pre-wrap">
+        <p
+          :if={function["docs"] not in [nil, ""]}
+          class="text-note text-text-secondary whitespace-pre-wrap"
+        >
           {function["docs"]}
         </p>
-        <p :if={function["json"] != true} class="text-label text-text-muted" data-test="function-no-json">
+        <p
+          :if={function["json"] != true}
+          class="text-label text-text-muted"
+          data-test="function-no-json"
+        >
           It has no JSON form, so only another reagent can call it.
         </p>
         <details :if={is_map(function["schema"])} class="text-label text-text-secondary">

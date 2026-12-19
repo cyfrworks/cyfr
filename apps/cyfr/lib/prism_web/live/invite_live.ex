@@ -247,7 +247,11 @@ defmodule PrismWeb.InviteLive do
             </.link>
           </div>
 
-          <p :if={@step == :not_whole} data-test="invite-not-whole" class="text-note text-text-secondary">
+          <p
+            :if={@step == :not_whole}
+            data-test="invite-not-whole"
+            class="text-note text-text-secondary"
+          >
             This link is not whole. Copy it again, all of it, from where it was sent to you.
           </p>
 

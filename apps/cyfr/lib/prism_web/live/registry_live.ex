@@ -838,7 +838,10 @@ defmodule PrismWeb.RegistryLive do
       <.signed_in_a_browser :if={@in_app} instance={@context.instance} />
 
       <p :if={@terms} id="registry-terms" class="text-label text-text-secondary">
-        <a href={PrismWeb.Focus.path(@athanor_route, "/legal")} class="underline hover:text-text-secondary">
+        <a
+          href={PrismWeb.Focus.path(@athanor_route, "/legal")}
+          class="underline hover:text-text-secondary"
+        >
           The account service's terms<span :if={@terms.version}>: version <span class="font-mono">{@terms.version}</span></span>{if @terms.updated,
             do: ", updated #{@terms.updated}"}
         </a>
@@ -1008,7 +1011,10 @@ defmodule PrismWeb.RegistryLive do
             <p class="text-label text-text-secondary mt-2">
               A push token lets this CYFR publish to a namespace and manage its tokens; a publisher namespace's administrators add and remove its members.
             </p>
-            <p :if={@held == [] && @damaged == [] && !@in_app} class="text-note text-text-secondary mt-3">
+            <p
+              :if={@held == [] && @damaged == [] && !@in_app}
+              class="text-note text-text-secondary mt-3"
+            >
               This CYFR holds no push token of yours: Get a push token asks the registry for one.
             </p>
             <ul :if={@held != []} class="mt-3 divide-y divide-border-default">

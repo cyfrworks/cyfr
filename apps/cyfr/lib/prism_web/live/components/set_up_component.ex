@@ -657,7 +657,11 @@ defmodule PrismWeb.SetUpComponent do
                 >
                   {if @install == :running, do: "Installing…", else: "Install"}
                 </button>
-                <span :if={@install == :asked} class="text-label text-text-secondary" data-test="set-up-asked">
+                <span
+                  :if={@install == :asked}
+                  class="text-label text-text-secondary"
+                  data-test="set-up-asked"
+                >
                   Waiting for you to confirm it.
                 </span>
                 <.said :if={match?({:refused, _}, @install)} sentence={elem(@install, 1)} />
@@ -818,7 +822,11 @@ defmodule PrismWeb.SetUpComponent do
           </div>
           <div class="px-5 py-4">
             <TerminalComponent.frame :if={@own_terminal} terminal={@terminal} />
-            <p :if={not @own_terminal} class="text-label text-text-secondary" data-test="set-up-opening">
+            <p
+              :if={not @own_terminal}
+              class="text-label text-text-secondary"
+              data-test="set-up-opening"
+            >
               {@facts[:terminal_refused] || "Opening its terminal…"}
             </p>
           </div>

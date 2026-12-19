@@ -101,7 +101,10 @@ defmodule PrismWeb.AquaLive.Section do
   @doc "What a provenance state reads as on a card: `{label, classes}`, or nil."
   @spec provenance_label(term()) :: {String.t(), String.t()} | nil
   def provenance_label("bundled"), do: {"shipped", "bg-surface-overlay text-text-secondary"}
-  def provenance_label("bundled_modified"), do: {"edited", "bg-warning-surface text-status-warning"}
+
+  def provenance_label("bundled_modified"),
+    do: {"edited", "bg-warning-surface text-status-warning"}
+
   def provenance_label("user"), do: {"yours", "bg-work-surface text-status-success"}
   def provenance_label(_unknown), do: nil
 

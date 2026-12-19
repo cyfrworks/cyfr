@@ -176,7 +176,10 @@ defmodule PrismWeb.MyReportsLive do
         You haven't filed any reports yet.
       </div>
 
-      <ul :if={@reports != []} class="divide-y divide-border-default rounded-lg border border-border-default">
+      <ul
+        :if={@reports != []}
+        class="divide-y divide-border-default rounded-lg border border-border-default"
+      >
         <li :for={r <- @reports} class="p-4 space-y-2">
           <div class="flex items-start justify-between gap-3">
             <div class="flex-1 min-w-0">
@@ -239,11 +242,14 @@ defmodule PrismWeb.MyReportsLive do
     end
   end
 
-  defp badge_class("open"), do: "bg-warning-surface text-status-warning border border-status-warning"
+  defp badge_class("open"),
+    do: "bg-warning-surface text-status-warning border border-status-warning"
 
   defp badge_class("resolved"),
     do: "bg-work-surface text-status-success border border-status-success"
 
-  defp badge_class("dismissed"), do: "bg-surface-overlay text-text-secondary border border-border-control"
+  defp badge_class("dismissed"),
+    do: "bg-surface-overlay text-text-secondary border border-border-control"
+
   defp badge_class(_), do: "bg-surface-overlay text-text-secondary border border-border-control"
 end

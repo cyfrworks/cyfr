@@ -603,7 +603,8 @@ defmodule PrismWeb.LoginLive do
             Dear Alchemist&hellip;
           </p>
           <h1 class="text-title md:text-4xl font-extrabold tracking-tight text-text-primary leading-tight">
-            Welcome to <span class="text-text-primary">CYFR</span>,<br /> your secure personal foundry.
+            Welcome to <span class="text-text-primary">CYFR</span>,<br />
+            your secure personal foundry.
           </h1>
         </div>
 
@@ -659,7 +660,10 @@ defmodule PrismWeb.LoginLive do
             <p
               role={if @registered.failed?, do: "alert", else: "status"}
               data-test="registry-done"
-              class={["text-note", if(@registered.failed?, do: "text-status-error", else: "text-text-primary")]}
+              class={[
+                "text-note",
+                if(@registered.failed?, do: "text-status-error", else: "text-text-primary")
+              ]}
             >
               <.said_line id="registry-done" line={@registered.message} />
             </p>

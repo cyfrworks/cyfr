@@ -979,7 +979,10 @@ defmodule PrismWeb.SharedThreadLive do
             aria-label="Title"
             class="flex-1 rounded-md border border-border-control bg-surface-base px-2 py-1 text-label text-text-primary"
           />
-          <button type="submit" class="rounded-md bg-accent-primary px-2 py-1 text-label text-on-accent">
+          <button
+            type="submit"
+            class="rounded-md bg-accent-primary px-2 py-1 text-label text-on-accent"
+          >
             Save
           </button>
         </form>
@@ -1003,7 +1006,10 @@ defmodule PrismWeb.SharedThreadLive do
             aria-label="Their @name"
             class="min-w-0 flex-[1_1_10rem] rounded-md border border-border-control bg-surface-base px-2 py-1 text-label text-text-primary"
           />
-          <button type="submit" class="rounded-md bg-accent-primary px-2 py-1 text-label text-on-accent">
+          <button
+            type="submit"
+            class="rounded-md bg-accent-primary px-2 py-1 text-label text-on-accent"
+          >
             Create link
           </button>
         </form>

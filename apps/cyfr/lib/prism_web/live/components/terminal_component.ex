@@ -416,7 +416,11 @@ defmodule PrismWeb.TerminalComponent do
           </button>
         </div>
       </div>
-      <p :if={@terminal.ended} class="px-4 py-2 text-label text-status-warning" data-test="terminal-ended">
+      <p
+        :if={@terminal.ended}
+        class="px-4 py-2 text-label text-status-warning"
+        data-test="terminal-ended"
+      >
         {ended_text(@terminal.ended)}
       </p>
       <%!-- A screen the page drew stays after its program ends, read-only,

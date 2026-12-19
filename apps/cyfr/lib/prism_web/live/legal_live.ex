@@ -187,7 +187,8 @@ defmodule PrismWeb.LegalLive do
     do: "bg-surface-overlay text-text-primary border-border-control"
 
   defp tab_class(false),
-    do: "text-text-secondary hover:text-text-primary border-border-default hover:border-border-control"
+    do:
+      "text-text-secondary hover:text-text-primary border-border-default hover:border-border-control"
 
   defp normalize_tab(name) when is_binary(name) do
     case Enum.find(@tabs, fn {n, _} -> n == name end) do

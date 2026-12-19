@@ -968,7 +968,10 @@ defmodule PrismWeb.AquaLive.ScrollsComponent do
                   phx-value-pack={pack.name}
                   class="min-w-0 flex-1 text-left"
                 >
-                  <span data-test="pack-name" class="font-mono text-label text-text-primary wrap-anywhere">
+                  <span
+                    data-test="pack-name"
+                    class="font-mono text-label text-text-primary wrap-anywhere"
+                  >
                     {pack.name}
                   </span>
                   <span class="block text-label text-text-muted">

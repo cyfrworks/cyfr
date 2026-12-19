@@ -3147,7 +3147,7 @@ defmodule PrismWeb.SystemLayer do
         aria-modal="true"
         aria-labelledby={"#{@id}-title"}
         aria-describedby={@shown && @shown.kind != :question && "#{@id}-description"}
-        class="m-auto w-full max-w-2xl rounded-lg border border-gray-700 bg-gray-900 p-6 text-gray-100 shadow-xl backdrop:bg-black/40"
+        class="m-auto w-full max-w-2xl rounded-lg border border-border-control bg-surface-raised p-6 text-text-primary shadow-xl backdrop:bg-black/40"
       >
         <div :if={@shown} class="space-y-4" data-kind={@shown.kind}>
           <div class="flex items-start justify-between gap-3">
@@ -3160,10 +3160,10 @@ defmodule PrismWeb.SystemLayer do
                   # A sentence of up to some four hundred characters, which a
                   # phone holds above the choices; a name is one word as long
                   # as the line at most.
-                  do: "min-w-0 text-base font-normal [overflow-wrap:anywhere] focus:outline-none",
+                  do: "min-w-0 text-read font-normal [overflow-wrap:anywhere]",
                   # A title names what it asks about, a long name wrapping
                   # within the card rather than widening it.
-                  else: "min-w-0 text-lg font-semibold [overflow-wrap:anywhere] focus:outline-none"
+                  else: "min-w-0 text-heading font-semibold [overflow-wrap:anywhere]"
               }
             >
               <%= cond do %>
@@ -3187,13 +3187,17 @@ defmodule PrismWeb.SystemLayer do
               aria-label={@away_label}
               title={@away_label}
               data-test="prompt-close"
-              class="-m-2 flex h-11 w-11 shrink-0 items-center justify-center rounded-md text-gray-300 hover:bg-gray-800 hover:text-text-primary focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-300"
+              class="-m-2 flex h-11 w-11 shrink-0 items-center justify-center rounded-md text-text-secondary hover:bg-surface-overlay hover:text-text-primary focus-visible:ring-border-focus"
             >
-              <span aria-hidden="true" class="text-2xl leading-none">×</span>
+              <span aria-hidden="true" class="text-title leading-none">×</span>
             </button>
           </div>
           <%!-- A question's card says what it asks in its heading alone. --%>
-          <p :if={@shown.kind != :question} id={"#{@id}-description"} class="text-sm text-gray-300">
+          <p
+            :if={@shown.kind != :question}
+            id={"#{@id}-description"}
+            class="text-note text-text-secondary"
+          >
             {sentence(@shown)}
           </p>
 
@@ -3210,14 +3214,14 @@ defmodule PrismWeb.SystemLayer do
 
           <.record :if={@panel} panel={@panel} kind={@shown.kind} id={@id} />
 
-          <p :if={@error} role="alert" class="rounded border border-red-500 p-2 text-sm">
+          <p :if={@error} role="alert" class="rounded-md border border-status-error p-2 text-note">
             <span class="font-semibold">Not done:</span> {@error}
           </p>
 
           <p
             :if={@said}
             role="alert"
-            class="rounded border border-red-500 p-2 text-sm"
+            class="rounded-md border border-status-error p-2 text-note"
             data-test="question-said"
           >
             {@said}
@@ -3241,7 +3245,7 @@ defmodule PrismWeb.SystemLayer do
             id={@id}
           />
 
-          <p :if={@next != []} class="text-xs text-gray-400">
+          <p :if={@next != []} class="text-label text-text-secondary">
             {waiting(@next)}
           </p>
         </div>
@@ -3290,10 +3294,10 @@ defmodule PrismWeb.SystemLayer do
       data-test="fallback-notice"
       data-notice-id={@notice.id}
       data-reason={@notice.fallback.reason}
-      class="pointer-events-auto fixed inset-auto right-2 bottom-[var(--canvas-foot)] m-0 w-max max-w-[min(22rem,calc(100vw-1rem))] rounded-lg border border-gray-700 bg-gray-900 p-3 text-sm text-gray-200 shadow-xl"
+      class="pointer-events-auto fixed inset-auto right-2 bottom-[var(--canvas-foot)] m-0 w-max max-w-[min(22rem,calc(100vw-1rem))] rounded-lg border border-border-control bg-surface-raised p-3 text-note text-text-primary shadow-xl"
     >
       <p :if={is_nil(@error)}>{@sentence}</p>
-      <p :if={@error} role="alert" class="text-red-300">{@error}</p>
+      <p :if={@error} role="alert" class="text-status-error">{@error}</p>
       <div class="mt-3 flex flex-wrap gap-2">
         <button
           :for={offered <- @offers}
@@ -3330,7 +3334,7 @@ defmodule PrismWeb.SystemLayer do
 
   defp standing(assigns) do
     ~H"""
-    <p class="text-sm" data-standing="none">
+    <p class="text-note" data-standing="none">
       This client has no person behind it, so it cannot confirm this. Confirm it from a
       signed-in browser.
     </p>
@@ -3357,7 +3361,7 @@ defmodule PrismWeb.SystemLayer do
         class="space-y-2"
       >
         <input type="hidden" name="prompt_id" value={@prompt.id} />
-        <label for={"#{@id}-secret"} class="block text-sm font-medium">
+        <label for={"#{@id}-secret"} class="block text-note font-medium">
           {@prompt.subject.field} for {@prompt.subject.name}
         </label>
         <input
@@ -3367,11 +3371,11 @@ defmodule PrismWeb.SystemLayer do
           autocomplete="off"
           required
           data-test="credential-secret"
-          class="w-full rounded-md border border-gray-600 bg-transparent px-2 py-1 font-mono text-sm focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-400"
+          class="w-full rounded-md border border-border-control bg-transparent px-2 py-1 font-mono text-note focus-visible:ring-border-focus"
         />
         <fieldset class="space-y-2" data-test="credential-destination">
-          <legend class="text-sm font-medium">Where it may be sent</legend>
-          <label for={"#{@id}-destination-hosts"} class="block text-xs text-gray-400">
+          <legend class="text-note font-medium">Where it may be sent</legend>
+          <label for={"#{@id}-destination-hosts"} class="block text-label text-text-secondary">
             Hosts (for example api.example.com, or *.example.com)
           </label>
           <input
@@ -3381,24 +3385,24 @@ defmodule PrismWeb.SystemLayer do
             autocomplete="off"
             required
             data-test="credential-destination-hosts"
-            class="w-full rounded-md border border-gray-600 bg-transparent px-2 py-1 font-mono text-sm focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-400"
+            class="w-full rounded-md border border-border-control bg-transparent px-2 py-1 font-mono text-note focus-visible:ring-border-focus"
           />
           <div class="grid grid-cols-2 gap-2">
             <div>
-              <label for={"#{@id}-destination-scheme"} class="block text-xs text-gray-400">
+              <label for={"#{@id}-destination-scheme"} class="block text-label text-text-secondary">
                 Scheme
               </label>
               <select
                 id={"#{@id}-destination-scheme"}
                 name="destination_scheme"
-                class="w-full rounded-md border border-gray-600 bg-transparent px-2 py-1 text-sm"
+                class="w-full rounded-md border border-border-control bg-transparent px-2 py-1 text-note"
               >
                 <option value="https">https</option>
                 <option value="http">http</option>
               </select>
             </div>
             <div>
-              <label for={"#{@id}-destination-port"} class="block text-xs text-gray-400">
+              <label for={"#{@id}-destination-port"} class="block text-label text-text-secondary">
                 Port (optional)
               </label>
               <input
@@ -3407,11 +3411,11 @@ defmodule PrismWeb.SystemLayer do
                 type="text"
                 inputmode="numeric"
                 autocomplete="off"
-                class="w-full rounded-md border border-gray-600 bg-transparent px-2 py-1 font-mono text-sm"
+                class="w-full rounded-md border border-border-control bg-transparent px-2 py-1 font-mono text-note"
               />
             </div>
           </div>
-          <label for={"#{@id}-destination-methods"} class="block text-xs text-gray-400">
+          <label for={"#{@id}-destination-methods"} class="block text-label text-text-secondary">
             Methods (optional, for example GET POST)
           </label>
           <input
@@ -3419,9 +3423,9 @@ defmodule PrismWeb.SystemLayer do
             name="destination_methods"
             type="text"
             autocomplete="off"
-            class="w-full rounded-md border border-gray-600 bg-transparent px-2 py-1 font-mono text-sm"
+            class="w-full rounded-md border border-border-control bg-transparent px-2 py-1 font-mono text-note"
           />
-          <label for={"#{@id}-destination-paths"} class="block text-xs text-gray-400">
+          <label for={"#{@id}-destination-paths"} class="block text-label text-text-secondary">
             Path prefixes (optional, for example /v1/)
           </label>
           <input
@@ -3429,10 +3433,10 @@ defmodule PrismWeb.SystemLayer do
             name="destination_paths"
             type="text"
             autocomplete="off"
-            class="w-full rounded-md border border-gray-600 bg-transparent px-2 py-1 font-mono text-sm"
+            class="w-full rounded-md border border-border-control bg-transparent px-2 py-1 font-mono text-note"
           />
         </fieldset>
-        <label class="flex items-start gap-2 text-sm">
+        <label class="flex items-start gap-2 text-note">
           <input
             type="checkbox"
             name="disclose"
@@ -3501,10 +3505,10 @@ defmodule PrismWeb.SystemLayer do
 
     ~H"""
     <section data-test="request-done" data-operation={@prompt.subject.operation}>
-      <p class="text-sm font-medium">Done</p>
-      <dl class="mt-1 grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 text-sm" data-test="request-receipt">
+      <p class="text-note font-medium">Done</p>
+      <dl class="mt-1 grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 text-note" data-test="request-receipt">
         <%= for {label, value} <- @receipt do %>
-          <dt class="text-gray-400">{label}</dt>
+          <dt class="text-text-secondary">{label}</dt>
           <dd class="[overflow-wrap:anywhere]"><.lines value={value} /></dd>
         <% end %>
       </dl>
@@ -3524,7 +3528,7 @@ defmodule PrismWeb.SystemLayer do
 
     ~H"""
     <section data-test="request" data-operation={@prompt.subject.operation}>
-      <p :if={is_nil(@words)} class="text-sm" data-test="request-unworded">
+      <p :if={is_nil(@words)} class="text-note" data-test="request-unworded">
         <bdi>{@prompt.subject.asker.name}</bdi>
         asks for {@prompt.subject.operation} with these values.
       </p>
@@ -3591,21 +3595,21 @@ defmodule PrismWeb.SystemLayer do
 
     ~H"""
     <div class="space-y-2" data-test={@test}>
-      <dl class="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 text-sm" data-test="confirmation-facts">
-        <dt :if={@preview["resource"]} class="text-gray-400">Concerning</dt>
+      <dl class="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 text-note" data-test="confirmation-facts">
+        <dt :if={@preview["resource"]} class="text-text-secondary">Concerning</dt>
         <dd :if={@preview["resource"]} class="[overflow-wrap:anywhere]">
           <bdi class="whitespace-pre-wrap">{@preview["resource"]}</bdi>
         </dd>
-        <dt class="text-gray-400">In</dt>
+        <dt class="text-text-secondary">In</dt>
         <dd class="[overflow-wrap:anywhere]">
           <bdi>{@preview["athanor"]}</bdi> at <bdi>{@preview["home"]}</bdi>
         </dd>
-        <dt :if={@asked_by} class="text-gray-400">Asked by</dt>
+        <dt :if={@asked_by} class="text-text-secondary">Asked by</dt>
         <dd :if={@asked_by} class="[overflow-wrap:anywhere]" data-test="confirmation-asker">
           {@asked_by}
         </dd>
         <%= for {_name, label, value} <- @open do %>
-          <dt class="text-gray-400">{label}</dt>
+          <dt class="text-text-secondary">{label}</dt>
           <dd class="[overflow-wrap:anywhere]"><.lines value={value} /></dd>
         <% end %>
       </dl>
@@ -3615,17 +3619,17 @@ defmodule PrismWeb.SystemLayer do
         phx-mounted={JS.ignore_attributes(["open"])}
         data-test="prompt-details"
       >
-        <summary class="cursor-pointer rounded py-1 text-sm text-gray-300 hover:text-text-primary focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-300">
+        <summary class="cursor-pointer rounded-md py-1 text-note text-text-secondary hover:text-text-primary focus-visible:ring-border-focus">
           Details
         </summary>
-        <dl class="mt-1 grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 text-sm">
-          <dt :if={is_nil(@words)} class="text-gray-400">Change</dt>
+        <dl class="mt-1 grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 text-note">
+          <dt :if={is_nil(@words)} class="text-text-secondary">Change</dt>
           <dd :if={is_nil(@words)} class="font-mono">{@preview["operation"]}</dd>
           <%= for {label, value} <- @details do %>
-            <dt class="text-gray-400">{label}</dt>
+            <dt class="text-text-secondary">{label}</dt>
             <dd class="[overflow-wrap:anywhere]"><.lines value={value} /></dd>
           <% end %>
-          <dt :if={@asker} class="text-gray-400">Asked by</dt>
+          <dt :if={@asker} class="text-text-secondary">Asked by</dt>
           <dd :if={@asker} class="[overflow-wrap:anywhere]" data-test="request-asker">
             <bdi>{@asker.name}</bdi> (<bdi>{@asker.ref}</bdi>)
           </dd>
@@ -3720,14 +3724,14 @@ defmodule PrismWeb.SystemLayer do
 
       <p
         :if={is_nil(@preview) and @kind != :confirmation}
-        class="text-sm"
+        class="text-note"
         data-test="confirmation-preview"
       >
         {if @words, do: @words.title, else: @panel.entry && @panel.entry[:operation]}
       </p>
 
       <p
-        class="text-sm text-gray-300"
+        class="text-note text-text-secondary"
         role="status"
         data-test="confirmation-status"
         data-status={status_name(@panel.status)}
@@ -3748,7 +3752,7 @@ defmodule PrismWeb.SystemLayer do
   # The card's one footer: on the left its no, on the right its one act.
   defp footer(assigns) do
     ~H"""
-    <div class="flex flex-wrap items-center justify-between gap-2 border-t border-gray-700 pt-4">
+    <div class="flex flex-wrap items-center justify-between gap-2 border-t border-border-control pt-4">
       <button
         type="button"
         phx-click={@no.event}
@@ -3907,12 +3911,12 @@ defmodule PrismWeb.SystemLayer do
   # (`:danger`, a page's yes), or any other.
   defp button_class(kind) do
     [
-      "rounded-md px-3 py-2 text-sm font-semibold focus:outline-none focus-visible:ring-2",
-      "focus-visible:ring-blue-300 focus-visible:ring-offset-2 focus-visible:ring-offset-gray-900",
+      "rounded-md px-3 py-2 text-note font-semibold",
+      "focus-visible:ring-border-focus",
       case kind do
-        true -> "bg-blue-600 text-white hover:bg-blue-500"
-        :danger -> "bg-red-700 text-white hover:bg-red-600"
-        false -> "border border-gray-600 text-gray-100 hover:bg-gray-800"
+        true -> "bg-accent-primary text-on-accent hover:bg-accent-hover"
+        :danger -> "bg-error-surface text-status-error"
+        false -> "border border-border-control text-text-primary hover:bg-surface-overlay"
       end
     ]
   end

@@ -557,7 +557,10 @@ defmodule PrismWeb.ExecutionsLive do
                     phx-value-id={eid}
                     class={[
                       "border-t border-border-default cursor-pointer transition-colors",
-                      if(@expanded_id == eid, do: "bg-surface-overlay", else: "hover:bg-surface-overlay")
+                      if(@expanded_id == eid,
+                        do: "bg-surface-overlay",
+                        else: "hover:bg-surface-overlay"
+                      )
                     ]}
                   >
                     <td

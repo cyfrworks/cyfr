@@ -91,7 +91,9 @@ defmodule PrismWeb.PullReceipt do
           &named/1
         )}.
       </p>
-      <p :if={@receipt.note} data-test="pull-receipt-note" class="text-status-warning">{@receipt.note}</p>
+      <p :if={@receipt.note} data-test="pull-receipt-note" class="text-status-warning">
+        {@receipt.note}
+      </p>
     </div>
     """
   end

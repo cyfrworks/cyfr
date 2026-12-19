@@ -917,7 +917,10 @@ defmodule PrismWeb.ActivitiesLive do
               </span>
               <span class="text-text-muted text-label whitespace-nowrap">{plane_label(call.plane)}</span>
               <span class="text-text-muted text-label whitespace-nowrap">{completion_label(call)}</span>
-              <span class="text-text-muted text-label font-mono whitespace-nowrap" title={call.call_id}>
+              <span
+                class="text-text-muted text-label font-mono whitespace-nowrap"
+                title={call.call_id}
+              >
                 {truncate(call.call_id, 14)}
               </span>
             </div>
@@ -950,7 +953,10 @@ defmodule PrismWeb.ActivitiesLive do
               <span class="text-text-muted text-label whitespace-nowrap w-16 text-right">
                 {format_duration(f(exec, :duration_ms))}
               </span>
-              <span class="text-text-muted text-label font-mono whitespace-nowrap" title={f(exec, :id)}>
+              <span
+                class="text-text-muted text-label font-mono whitespace-nowrap"
+                title={f(exec, :id)}
+              >
                 {truncate(f(exec, :id), 14)}
               </span>
             </div>

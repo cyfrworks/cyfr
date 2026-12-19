@@ -2066,15 +2066,15 @@ defmodule PrismWeb.ThreadPaneLive do
         class="flex items-center justify-between gap-2 border-b border-border-default px-3 py-1"
       >
         <div class="flex items-center gap-2 min-w-0">
-          <span :if={@preparing?} class="text-xs text-amber-400">
+          <span :if={@preparing?} class="text-label text-status-warning">
             Still being prepared
           </span>
-          <span :if={@roster == [] and not @preparing?} class="text-xs text-amber-400">
+          <span :if={@roster == [] and not @preparing?} class="text-label text-status-warning">
             No assistant here
           </span>
           <span
             :if={@queued > 0}
-            class="shrink-0 inline-flex items-center rounded bg-gray-800 px-1.5 py-0.5 text-xs text-gray-300"
+            class="shrink-0 inline-flex items-center rounded-md bg-surface-overlay px-1.5 py-0.5 text-label text-text-secondary"
             title="Messages waiting for Aqua"
           >
             {@queued} queued
@@ -2083,7 +2083,7 @@ defmodule PrismWeb.ThreadPaneLive do
         <div class="flex items-center gap-1">
           <span
             :if={@running and asker?(@turn_user, @context)}
-            class="text-xs text-gray-500 truncate max-w-[12rem]"
+            class="text-label text-text-muted truncate max-w-[12rem]"
           >
             {label_for(@members, @turn_user, @context)} is asking…
           </span>
@@ -2113,7 +2113,7 @@ defmodule PrismWeb.ThreadPaneLive do
                 label={model_label(@assistant, @token_usage, @running)}
                 models_by_provider={@models_by_provider}
                 model_override={@model_override}
-                class="min-w-0 max-w-[10rem] cursor-pointer truncate rounded-[7px] border border-border-default bg-surface-base px-1.5 py-0.5 font-mono text-xs text-text-primary focus:border-border-focus focus:outline-none"
+                class="min-w-0 max-w-[10rem] cursor-pointer truncate rounded-[7px] border border-border-default bg-surface-base px-1.5 py-0.5 font-mono text-label text-text-primary"
               />
             <% @models_loaded -> %>
               <span class="truncate font-mono">
@@ -2150,7 +2150,7 @@ defmodule PrismWeb.ThreadPaneLive do
             type="button"
             phx-click="archive"
             title="Your list shows it under Archived; nothing else about it changes"
-            class="rounded px-1.5 py-0.5 text-text-secondary hover:bg-surface-base hover:text-text-primary"
+            class="rounded-md px-1.5 py-0.5 text-text-secondary hover:bg-surface-base hover:text-text-primary"
           >
             Archive
           </button>
@@ -2159,7 +2159,7 @@ defmodule PrismWeb.ThreadPaneLive do
             type="button"
             phx-click="ask_delete"
             title="Its posts, files and turns are removed"
-            class="rounded px-1.5 py-0.5 text-text-secondary hover:bg-surface-base hover:text-text-primary"
+            class="rounded-md px-1.5 py-0.5 text-text-secondary hover:bg-surface-base hover:text-text-primary"
           >
             Delete
           </button>
@@ -2191,7 +2191,7 @@ defmodule PrismWeb.ThreadPaneLive do
         :if={(listed = standing(@children, @roster)) != []}
         id={@dom <> "-crew"}
         aria-label="Crew threads"
-        class="flex flex-wrap items-center gap-1.5 border-b border-gray-800 px-4 py-1.5 text-xs text-gray-500"
+        class="flex flex-wrap items-center gap-1.5 border-b border-border-default px-4 py-1.5 text-label text-text-muted"
       >
         <span>Crew</span>
         <button
@@ -2200,23 +2200,23 @@ defmodule PrismWeb.ThreadPaneLive do
           type="button"
           phx-click="open_thread"
           phx-value-id={child.id}
-          class="min-h-6 rounded bg-gray-800 px-2 py-0.5 text-gray-300 hover:bg-gray-700"
+          class="min-h-6 rounded-md bg-surface-overlay px-2 py-0.5 text-text-secondary hover:bg-surface-overlay"
         >
-          {child.agent}<span :if={child.retired_at} class="text-gray-500"> · archived</span>
+          {child.agent}<span :if={child.retired_at} class="text-text-muted"> · archived</span>
         </button>
       </nav>
 
       <div
         :if={match?(%{kind: "crew"}, @thread)}
         id={@dom <> "-crew-thread"}
-        class="flex items-center gap-2 border-b border-gray-800 px-4 py-1.5 text-xs text-gray-500"
+        class="flex items-center gap-2 border-b border-border-default px-4 py-1.5 text-label text-text-muted"
       >
         <span class="shrink-0">{@thread.agent}'s thread</span>
         <button
           type="button"
           phx-click="open_thread"
           phx-value-id={@thread.parent_id}
-          class="min-h-6 min-w-0 truncate text-blue-400 hover:text-blue-300"
+          class="min-h-6 min-w-0 truncate text-text-primary underline hover:text-text-secondary"
         >
           Back to {room_name(@parent)}
         </button>
@@ -2225,7 +2225,7 @@ defmodule PrismWeb.ThreadPaneLive do
           :if={is_nil(@thread.retired_at)}
           type="button"
           phx-click="ask_archive"
-          class="ml-auto min-h-6 shrink-0 rounded px-2 py-0.5 text-gray-400 hover:bg-gray-800 hover:text-gray-200"
+          class="ml-auto min-h-6 shrink-0 rounded-full px-2 py-0.5 text-text-secondary hover:bg-surface-overlay hover:text-text-primary"
         >
           Archive
         </button>
@@ -2235,15 +2235,15 @@ defmodule PrismWeb.ThreadPaneLive do
         id={@dom <> "-thread"}
         data-thread={@thread && @thread.id}
         phx-hook="ScrollBottom"
-        class="flex-1 overflow-y-auto px-4 py-3 space-y-3"
+        class="flex-1 space-y-4 overflow-y-auto px-[18px] py-5"
       >
         <div
           :if={not @any_messages and Aqua.stream_texts(@partials) == []}
-          class="flex flex-col items-center justify-center h-full gap-2 text-sm text-gray-500"
+          class="flex h-full flex-col items-center justify-center gap-2 text-center text-read text-text-secondary"
         >
           <%= if @preparing? do %>
             <span>{athanor_label(@athanor, @context)} is still being prepared.</span>
-            <span class="text-gray-600">Its agents and reagents are being installed.</span>
+            <span class="text-text-muted">Its agents and reagents are being installed.</span>
           <% else %>
             <%= cond do %>
               <% @model_ready == :pending -> %>
@@ -2253,7 +2253,7 @@ defmodule PrismWeb.ThreadPaneLive do
                 <.link
                   navigate={PrismWeb.Focus.path(@athanor, "/aqua")}
                   data-test="model-connect"
-                  class="text-blue-400 hover:underline"
+                  class="text-text-primary underline hover:underline"
                 >
                   Open your Aqua page.
                 </.link>
@@ -2262,7 +2262,7 @@ defmodule PrismWeb.ThreadPaneLive do
                 <.link
                   navigate={PrismWeb.Focus.path(@athanor, "/aqua#aqua-programs")}
                   data-test="model-connect"
-                  class="text-blue-400 hover:underline"
+                  class="text-text-primary underline hover:underline"
                 >
                   Connect one on your Aqua page.
                 </.link>
@@ -2296,7 +2296,7 @@ defmodule PrismWeb.ThreadPaneLive do
         <p
           :if={@nothing_earlier and not @earlier_days}
           id={@dom <> "-nothing-earlier"}
-          class="text-center text-[13px] text-text-muted"
+          class="text-center text-note text-text-muted"
         >
           Nothing earlier.
         </p>
@@ -2305,7 +2305,7 @@ defmodule PrismWeb.ThreadPaneLive do
           id={@dom <> "-earlier-days"}
           type="button"
           phx-click="earlier_days"
-          class="mx-auto block rounded-lg border border-border-default px-3 py-1 text-[13px] text-text-secondary hover:text-text-primary"
+          class="mx-auto flex min-h-9 items-center rounded-full px-4 text-note font-semibold text-text-secondary hover:bg-surface-overlay hover:text-text-primary"
         >
           Earlier days
         </button>
@@ -2317,13 +2317,13 @@ defmodule PrismWeb.ThreadPaneLive do
           phx-update="stream"
           role="log"
           aria-live="off"
-          class="space-y-3"
+          class="space-y-4"
         >
           <div :for={{dom_id, msg} <- @streams.messages} id={dom_id}>
             <p
               :if={is_map_key(msg, :divider)}
               data-day={msg.day}
-              class="flex items-center gap-3 pt-2 text-xs font-medium text-text-muted before:h-px before:flex-1 before:bg-border-default after:h-px after:flex-1 after:bg-border-default"
+              class="flex items-center gap-3.5 pt-1 text-label font-semibold text-text-muted before:h-px before:flex-1 before:bg-border-default after:h-px after:flex-1 after:bg-border-default"
             >
               {msg.divider}
             </p>
@@ -2350,11 +2350,11 @@ defmodule PrismWeb.ThreadPaneLive do
         <ul :if={running_calls(@partials) != []} class="space-y-1" data-test="tool-activity">
           <li
             :for={entry <- running_calls(@partials)}
-            class="flex items-center gap-2 text-xs text-gray-400"
+            class="flex items-center gap-2 text-label font-semibold text-text-secondary"
           >
-            <span class="inline-block h-2 w-2 shrink-0 animate-pulse rounded-full bg-blue-400" />
+            <.bubbles live />
             <span>{entry.sentence}</span>
-            <span class="text-gray-500">Running</span>
+            <span class="text-text-muted">Running</span>
           </li>
         </ul>
 
@@ -2362,18 +2362,18 @@ defmodule PrismWeb.ThreadPaneLive do
 
         <div
           :if={@running and Aqua.stream_texts(@partials) == [] and running_calls(@partials) == []}
-          class="flex items-center gap-2 text-xs text-gray-500"
+          class="flex items-center gap-2 text-label font-semibold text-text-secondary"
         >
-          <span class="inline-block h-2 w-2 animate-pulse rounded-full bg-blue-400" />
+          <.bubbles live />
           <span>Thinking…</span>
         </div>
 
         <div
           :if={@paused}
           id={@dom <> "-stopped"}
-          class="flex items-center gap-2 text-xs text-amber-700"
+          class="flex items-center gap-2 text-label text-status-warning"
         >
-          <span class="inline-block h-2 w-2 rounded-full bg-amber-500" />
+          <.icon name="alert" class="h-5 w-5 shrink-0" />
           <span>Stopped: a tool's outcome is unknown.</span>
           <span :if={@turn_user == @context.user_id}>
             Your next message continues this turn with reads only.
@@ -2386,7 +2386,7 @@ defmodule PrismWeb.ThreadPaneLive do
 
       <div
         :if={@held_send}
-        class="flex items-center gap-2 border-t border-amber-900/60 bg-amber-900/10 px-3 py-2 text-xs text-amber-200"
+        class="flex items-center gap-2 border-t border-status-warning bg-warning-surface px-3 py-2 text-label text-status-warning"
       >
         <span class="truncate">
           Still being prepared — your message is held and goes when the athanor is ready.
@@ -2394,14 +2394,14 @@ defmodule PrismWeb.ThreadPaneLive do
         <button
           type="button"
           phx-click="retry_send"
-          class="ml-auto min-h-6 rounded bg-amber-700 px-2 py-0.5 text-white hover:bg-amber-600"
+          class="ml-auto min-h-6 rounded-full bg-status-warning px-2 py-0.5 text-white hover:bg-surface-overlay"
         >
           Retry
         </button>
         <button
           type="button"
           phx-click="discard_send"
-          class="min-h-6 rounded px-2 py-0.5 text-gray-400 hover:text-gray-200"
+          class="min-h-6 rounded-full px-2 py-0.5 text-text-secondary hover:text-text-primary"
         >
           Discard
         </button>
@@ -2410,14 +2410,14 @@ defmodule PrismWeb.ThreadPaneLive do
       <div
         :if={@links != []}
         id={@dom <> "-links"}
-        class="flex flex-col gap-1 border-t border-gray-800 px-3 py-1.5 text-xs text-gray-500"
+        class="flex flex-col gap-1 border-t border-border-default px-3 py-1.5 text-label text-text-muted"
       >
         <div :for={to <- @links} class="flex min-w-0 items-center gap-2">
           <.link
             :if={tincture_of(to)}
             navigate={to}
             data-open-tincture={tincture_of(to)}
-            class="truncate rounded-md bg-blue-600 px-2.5 text-[13px] font-medium leading-7 text-white hover:bg-blue-500"
+            class="truncate rounded-md bg-accent-primary px-2.5 text-note font-medium leading-7 text-on-accent hover:bg-accent-hover"
           >
             Open {tincture_of(to)}
           </.link>
@@ -2425,7 +2425,7 @@ defmodule PrismWeb.ThreadPaneLive do
           <.link
             :if={!tincture_of(to)}
             navigate={to}
-            class="truncate leading-6 text-blue-400 hover:text-blue-300"
+            class="truncate leading-6 text-text-primary underline hover:text-text-secondary"
           >
             {to}
           </.link>
@@ -2434,9 +2434,9 @@ defmodule PrismWeb.ThreadPaneLive do
             phx-click="dismiss_link"
             phx-value-to={to}
             aria-label="Dismiss"
-            class="ml-auto min-h-6 min-w-6 shrink-0 px-1 text-gray-500 hover:text-gray-200"
+            class="ml-auto grid min-h-8 min-w-8 shrink-0 place-items-center rounded-full text-text-muted hover:text-text-primary"
           >
-            ×
+            <.icon name="close" class="h-4 w-4" />
           </button>
         </div>
       </div>
@@ -2444,7 +2444,7 @@ defmodule PrismWeb.ThreadPaneLive do
       <div
         :if={@reads_notice?}
         id={@dom <> "-reads-notice"}
-        class="flex items-start gap-2 border-t border-gray-800 px-3 py-1.5 text-xs text-gray-400"
+        class="flex items-start gap-2 border-t border-border-default px-3 py-1.5 text-label text-text-secondary"
       >
         <p class="min-w-0 flex-1">
           Aqua reads your shared threads when you ask about them. What it reads there, other people's words included, goes to your model provider.
@@ -2452,7 +2452,7 @@ defmodule PrismWeb.ThreadPaneLive do
         <button
           type="button"
           phx-click="dismiss_reads_notice"
-          class="min-h-6 shrink-0 px-1 text-gray-500 hover:text-gray-200"
+          class="min-h-6 shrink-0 px-1 text-text-muted hover:text-text-primary"
         >
           Got it
         </button>
@@ -2461,7 +2461,7 @@ defmodule PrismWeb.ThreadPaneLive do
       <p
         :if={asked_beside(@room) != nil and not crew?(@thread)}
         id={@dom <> "-read-room"}
-        class="border-t border-border-default px-3 py-1.5 text-[13px] text-text-secondary"
+        class="border-t border-border-default px-3 py-1.5 text-note text-text-secondary"
       >
         Only you see this. Aqua reads that chat when your question needs it.
       </p>
@@ -2479,15 +2479,15 @@ defmodule PrismWeb.ThreadPaneLive do
         id={@dom <> "-composer"}
         phx-submit="submit"
         phx-change="validate_upload"
-        class="space-y-2 border-t border-border-default px-3 pt-2.5 pb-3"
+        class="space-y-2 px-4 pt-3 pb-5"
       >
         <div :if={@uploads.attachments.entries != []} class="flex flex-wrap gap-1">
           <div
             :for={entry <- @uploads.attachments.entries}
-            class="flex items-center gap-1 rounded bg-gray-800 px-2 py-0.5 text-xs"
+            class="flex items-center gap-1 rounded-md bg-surface-overlay px-2 py-0.5 text-label"
           >
-            <span class="text-gray-300 truncate max-w-[12rem]">{entry.client_name}</span>
-            <span :if={entry.progress > 0 and entry.progress < 100} class="text-gray-500">
+            <span class="text-text-secondary truncate max-w-[12rem]">{entry.client_name}</span>
+            <span :if={entry.progress > 0 and entry.progress < 100} class="text-text-muted">
               {entry.progress}%
             </span>
             <.upload_refusal upload={@uploads.attachments} entry={entry} />
@@ -2495,22 +2495,22 @@ defmodule PrismWeb.ThreadPaneLive do
               type="button"
               phx-click="cancel_upload"
               phx-value-ref={entry.ref}
-              class="inline-flex min-h-6 min-w-6 items-center justify-center text-gray-500 hover:text-red-400"
+              class="grid min-h-8 min-w-8 place-items-center rounded-full text-text-muted hover:text-status-error"
               aria-label="Remove"
             >
-              ×
+              <.icon name="close" class="h-4 w-4" />
             </button>
           </div>
           <.upload_refusal upload={@uploads.attachments} />
         </div>
 
-        <div class="flex gap-2 items-end">
+        <div class="flex items-end gap-1.5 rounded-2xl border border-border-control bg-surface-raised p-2 has-[textarea:focus-visible]:outline-3 has-[textarea:focus-visible]:outline-offset-2 has-[textarea:focus-visible]:outline-border-focus">
           <label
-            class="relative grid h-9 w-8 cursor-pointer place-items-center self-end rounded-[10px] text-sm text-text-muted hover:text-text-secondary has-focus-visible:outline has-focus-visible:outline-border-focus"
+            class="icon-button relative cursor-pointer has-focus-visible:outline-3 has-focus-visible:outline-border-focus"
             title="Attach files"
           >
             <%!-- Unseen, not hidden: the keyboard's way to the files. --%>
-            <span aria-hidden="true">📎</span>
+            <.icon name="clip" />
             <.live_file_input
               upload={@uploads.attachments}
               class="sr-only"
@@ -2531,7 +2531,7 @@ defmodule PrismWeb.ThreadPaneLive do
             aria-label={
               composer_placeholder(assistant_handle(current_assistant(@assistant, @roster), @athanor))
             }
-            class="min-h-9 max-h-40 flex-1 resize-none overflow-y-auto rounded-[10px] border border-border-default bg-surface-base px-2.5 py-2 text-sm text-text-primary placeholder-text-muted placeholder:truncate focus:border-border-focus focus:outline-none focus:ring-0"
+            class="max-h-40 min-h-9 flex-1 resize-none self-center overflow-y-auto bg-transparent px-1 py-1.5 text-read text-text-primary placeholder-text-muted placeholder:truncate focus-visible:outline-none"
             disabled={@roster == [] and not @preparing?}
           >{@input}</textarea>
           <button
@@ -2542,9 +2542,9 @@ defmodule PrismWeb.ThreadPaneLive do
             }
             title="Send (Enter). Shift+Enter makes a new line."
             aria-label="Send (Enter). Shift+Enter makes a new line."
-            class="h-9 self-end rounded-[10px] bg-accent-primary px-3.5 text-sm font-semibold text-on-accent hover:bg-accent-hover disabled:cursor-not-allowed disabled:opacity-40"
+            class="btn flex min-h-9 items-center gap-1 rounded-lg bg-accent-primary px-3.5 font-semibold text-on-accent hover:bg-accent-hover"
           >
-            Send
+            Send <.icon name="send" class="h-[18px] w-[18px]" />
           </button>
           <.stop_button
             :if={@running or @paused or @queued > 0 or @stop_ends}
@@ -2602,7 +2602,7 @@ defmodule PrismWeb.ThreadPaneLive do
           type="button"
           phx-click="open_thread"
           phx-value-id={child.id}
-          class="min-h-6 px-1 text-xs text-blue-400 hover:text-blue-300"
+          class="min-h-6 px-1 text-label text-text-primary underline hover:text-text-secondary"
         >
           Open {@msg.addressee}'s thread
         </button>
@@ -2647,6 +2647,8 @@ defmodule PrismWeb.ThreadPaneLive do
             role={role_of(@msg)}
             content={named(shown_content(@msg, @members, @context), @msg, @titles)}
             author={author_label(@msg, @members, @context)}
+            at={@msg.inserted_at}
+            aqua={aqua?(@msg)}
             attachments={attachments(@msg)}
             attachment_href={&attachment_path(@athanor_route, @msg.id, &1)}
             links={Threads.payload(@msg)["links"] || []}
@@ -2717,6 +2719,7 @@ defmodule PrismWeb.ThreadPaneLive do
       role="assistant"
       content={partial.text}
       author={agent_name(partial.role || Prima.AgentRef.soul_name())}
+      aqua={is_nil(partial.role) or Prima.AgentRef.soul?(partial.role)}
     />
     """
   end
@@ -2729,7 +2732,7 @@ defmodule PrismWeb.ThreadPaneLive do
       type="button"
       phx-click="stop"
       title="Stop this turn; what waits behind it is dropped"
-      class="self-end rounded-md bg-red-600 px-4 py-2 text-sm font-medium text-white hover:bg-red-500"
+      class="btn min-h-9 rounded-lg bg-error-surface px-3.5 font-semibold text-status-error"
     >
       {if @cancel_requested, do: "Cancelling…", else: "Stop"}
     </button>
@@ -2811,8 +2814,11 @@ defmodule PrismWeb.ThreadPaneLive do
       |> assign(:folder, if(offer["folder"] == "", do: "its top", else: offer["folder"]))
 
     ~H"""
-    <div id={@id} class="rounded border border-gray-800 bg-gray-950 p-3 space-y-1 text-xs">
-      <p id={@id <> "-offer"} class="text-gray-300">
+    <div
+      id={@id}
+      class="rounded-md border border-border-default bg-surface-base p-3 space-y-1 text-label"
+    >
+      <p id={@id <> "-offer"} class="text-text-secondary">
         {"Aqua offers the pack #{@offer["pack"]}, folder #{@folder}, " <>
           "from #{@offer["owner"]}/#{@offer["repo"]} at #{@offer["ref"]}"}
       </p>
@@ -2820,7 +2826,7 @@ defmodule PrismWeb.ThreadPaneLive do
         <.link
           id={@id <> "-sheet"}
           navigate={PrismWeb.Focus.path(@athanor_route, "/aqua/tools?pack_offer=" <> @msg.id)}
-          class="min-h-6 rounded bg-blue-600 hover:bg-blue-500 px-3 py-1 font-medium text-white"
+          class="min-h-6 rounded-md bg-accent-primary hover:bg-accent-hover px-3 py-1 font-medium text-on-accent"
         >
           Read its sheet
         </.link>
@@ -2847,8 +2853,11 @@ defmodule PrismWeb.ThreadPaneLive do
       |> assign(:chat, chat_name(assigns.chats, offer["thread"]))
 
     ~H"""
-    <div id={@id} class="rounded border border-gray-800 bg-gray-950 p-3 space-y-1 text-xs">
-      <p id={@id <> "-offer"} class="text-gray-300">
+    <div
+      id={@id}
+      class="rounded-md border border-border-default bg-surface-base p-3 space-y-1 text-label"
+    >
+      <p id={@id <> "-offer"} class="text-text-secondary">
         Aqua offers to share {@tincture} with {@chat}
       </p>
       <div class="flex flex-wrap items-center justify-end gap-2">
@@ -2857,7 +2866,7 @@ defmodule PrismWeb.ThreadPaneLive do
           type="button"
           phx-click="open_share_sheet"
           phx-value-id={@msg.id}
-          class="min-h-6 rounded bg-blue-600 hover:bg-blue-500 px-3 py-1 font-medium text-white"
+          class="min-h-6 rounded-md bg-accent-primary hover:bg-accent-hover px-3 py-1 font-medium text-on-accent"
         >
           Open the sheet
         </button>
@@ -2886,6 +2895,8 @@ defmodule PrismWeb.ThreadPaneLive do
   attr :role, :string, required: true
   attr :content, :string, required: true
   attr :author, :any, default: nil
+  attr :at, :any, default: nil, doc: "when it was written; none for a line still being written"
+  attr :aqua, :boolean, default: false, doc: "whether it is Aqua's own, which its face heads"
   attr :attachments, :list, default: []
   attr :attachment_href, :any, default: nil
   attr :links, :list, default: []
@@ -2930,38 +2941,41 @@ defmodule PrismWeb.ThreadPaneLive do
       )
 
     ~H"""
-    <div class={["flex flex-col", role_align(@role)]}>
-      <span :if={@author} class="text-xs text-gray-500 mb-0.5 px-1">{@author}</span>
-      <div class={[
-        "max-w-[85%] rounded-lg px-3 py-1.5 text-sm break-words",
-        role_class(@role)
-      ]}>
+    <div class={["flex flex-col gap-1.5", role_align(@role)]}>
+      <p :if={@author} class="flex items-center gap-2 text-note font-semibold text-text-primary">
+        <.aqua :if={@aqua} class="-my-1 h-7 w-7" />
+        <span>{@author}</span>
+        <span :if={@at} class="text-label font-normal text-text-muted">
+          <.local_time at={@at} clock />
+        </span>
+      </p>
+      <div class={["break-words text-read", role_class(@role)]}>
         <%= if @role == "assistant" do %>
           <div
             id={@id}
             phx-hook="MarkdownContent"
             phx-update="ignore"
             data-raw-content={@display_content}
-            class="prose prose-invert prose-sm max-w-none"
+            class="prose max-w-[60ch]"
           >
           </div>
         <% else %>
           <span class="whitespace-pre-wrap">{@display_content}</span>
           <span :if={@words} id={@id <> "-words"} class="block whitespace-pre-wrap">{@words}</span>
         <% end %>
-        <div :if={@pictures != []} class="mt-1 flex flex-wrap gap-1">
+        <div :if={@pictures != []} class="mt-2 flex flex-wrap gap-2">
           <%= for {a, large} <- @pictures do %>
             <button
               type="button"
               phx-click={open_large(large)}
               aria-label={"Open #{a["filename"]} large"}
-              class="block min-h-6 rounded hover:opacity-90"
+              class="block min-h-6 rounded-lg hover:opacity-90"
             >
               <img
                 src={@attachment_href.(a["stored_name"])}
                 alt={a["filename"]}
                 loading="lazy"
-                class="max-h-48 max-w-full rounded"
+                class="max-h-48 max-w-full rounded-lg"
               />
             </button>
             <div id={large} class="hidden">
@@ -2985,7 +2999,7 @@ defmodule PrismWeb.ThreadPaneLive do
                   type="button"
                   phx-keydown={close_large(large)}
                   phx-key="Escape"
-                  class="min-h-6 rounded bg-gray-800 px-2 py-0.5 text-xs text-gray-200 hover:bg-gray-700"
+                  class="btn min-h-11 rounded-full bg-surface-raised px-5 font-semibold text-text-primary"
                 >
                   Close
                 </button>
@@ -2993,29 +3007,29 @@ defmodule PrismWeb.ThreadPaneLive do
             </div>
           <% end %>
         </div>
-        <div :if={@files != []} class="mt-1 flex flex-wrap gap-1">
+        <div :if={@files != []} class="mt-2 flex flex-wrap gap-2">
           <%= for a <- @files do %>
             <a
               :if={@attachment_href && a["stored_name"]}
               href={@attachment_href.(a["stored_name"])}
               download={a["filename"]}
-              class="inline-flex min-h-6 items-center rounded bg-black/20 px-1.5 py-0.5 text-xs hover:bg-black/40 underline-offset-2 hover:underline"
+              class="inline-flex min-h-11 items-center gap-2 rounded-lg border border-border-default bg-surface-raised px-3.5 text-note font-semibold text-text-primary hover:bg-surface-overlay"
             >
-              📎 {a["filename"]}
+              <.icon name="document" /> {a["filename"]}
             </a>
             <span
               :if={!(@attachment_href && a["stored_name"])}
-              class="inline-flex items-center rounded bg-black/20 px-1.5 py-0.5 text-xs"
+              class="inline-flex min-h-11 items-center gap-2 rounded-lg border border-border-default bg-surface-raised px-3.5 text-note text-text-secondary"
             >
-              📎 {a["filename"]}
+              <.icon name="document" /> {a["filename"]}
             </span>
           <% end %>
         </div>
-        <div :if={@removed != []} class="mt-1 flex flex-wrap gap-1">
+        <div :if={@removed != []} class="mt-2 flex flex-wrap gap-2">
           <span
             :for={a <- @removed}
             data-removed
-            class="inline-flex min-h-6 items-center rounded bg-black/20 px-1.5 py-0.5 text-xs text-gray-400 italic"
+            class="inline-flex min-h-9 items-center rounded-lg bg-surface-base px-3 text-label text-text-secondary"
           >
             {a["filename"]} was removed
           </span>
@@ -3026,7 +3040,7 @@ defmodule PrismWeb.ThreadPaneLive do
             href={link.url}
             target="_blank"
             rel="noopener noreferrer"
-            class="inline-flex min-h-6 items-center text-xs text-blue-300 underline hover:text-blue-200 break-all"
+            class="inline-flex min-h-6 items-center text-label text-text-primary underline hover:text-text-secondary break-all"
           >
             {link.title}
           </a>
@@ -3095,7 +3109,7 @@ defmodule PrismWeb.ThreadPaneLive do
         type="button"
         phx-click="open_thread"
         phx-value-id={@payload["from_thread"]}
-        class="min-h-6 px-1 text-xs text-blue-400 hover:text-blue-300"
+        class="min-h-6 px-1 text-label text-text-primary underline hover:text-text-secondary"
       >
         The whole answer is in {agent_name(@reply.sent_by)}'s thread
       </button>
@@ -3131,27 +3145,27 @@ defmodule PrismWeb.ThreadPaneLive do
         attachment_href={&attachment_path(@athanor_route, @msg.id, &1)}
         links={@payload["links"] || []}
       />
-      <div class={["mt-0.5 flex items-center gap-2 px-1 text-xs", role_align_row(role_of(@msg))]}>
+      <div class={["mt-0.5 flex items-center gap-2 px-1 text-label", role_align_row(role_of(@msg))]}>
         <%= case @work do %>
           <% %{id: id, state: state} -> %>
-            <span :if={@retitled} id={@id <> "-title"} class="min-w-0 truncate text-gray-300">
+            <span :if={@retitled} id={@id <> "-title"} class="min-w-0 truncate text-text-secondary">
               {@retitled}
             </span>
-            <span id={@id <> "-state"} data-state={state} class="text-gray-400">
+            <span id={@id <> "-state"} data-state={state} class="text-text-secondary">
               {work_state(state)}
             </span>
-            <span :if={@work.unread > 0} class="text-gray-500">· {@work.unread} new</span>
+            <span :if={@work.unread > 0} class="text-text-muted">· {@work.unread} new</span>
             <button
               id={@id <> "-open"}
               type="button"
               phx-click="open_thread"
               phx-value-id={id}
-              class="min-h-6 text-blue-400 hover:text-blue-300"
+              class="min-h-6 text-text-primary underline hover:text-text-secondary"
             >
               Open
             </button>
           <% _gone -> %>
-            <span id={@id <> "-state"} class="text-gray-500">
+            <span id={@id <> "-state"} class="text-text-muted">
               This workspace thread was deleted
             </span>
         <% end %>
@@ -3188,9 +3202,9 @@ defmodule PrismWeb.ThreadPaneLive do
 
     ~H"""
     <div id={@id} class="flex flex-col items-start">
-      <span class="mb-0.5 px-1 text-xs text-gray-500">From {@from}</span>
+      <span class="mb-0.5 px-1 text-label text-text-muted">From {@from}</span>
       <div class={[
-        "max-w-[85%] space-y-2 rounded-lg px-3 py-1.5 text-sm break-words",
+        "max-w-[85%] space-y-2 rounded-lg px-3 py-1.5 text-note break-words",
         role_class("server")
       ]}>
         <div
@@ -3198,7 +3212,7 @@ defmodule PrismWeb.ThreadPaneLive do
           id={@id <> "-act-" <> Integer.to_string(n)}
           class="space-y-1"
         >
-          <p class="text-xs text-sky-300">
+          <p class="text-label text-status-info">
             {act["key"]} «{act["title"]}»<span
               :if={@each?}
               id={@id <> "-act-" <> Integer.to_string(n) <> "-canvas"}
@@ -3216,9 +3230,9 @@ defmodule PrismWeb.ThreadPaneLive do
                 :for={{field, shown, size} <- set_shown(act["set"])}
                 id={@id <> "-act-" <> Integer.to_string(n) <> "-" <> field}
               >
-                <span class="text-xs text-sky-300">{field}</span>
-                <pre class="whitespace-pre-wrap font-mono text-xs [overflow-wrap:anywhere]">{shown}</pre>
-                <span :if={size} class="text-xs text-sky-300">cut, {size} bytes in all</span>
+                <span class="text-label text-status-info">{field}</span>
+                <pre class="whitespace-pre-wrap font-mono text-label [overflow-wrap:anywhere]">{shown}</pre>
+                <span :if={size} class="text-label text-status-info">cut, {size} bytes in all</span>
               </div>
           <% end %>
         </div>
@@ -3524,6 +3538,9 @@ defmodule PrismWeb.ThreadPaneLive do
 
   defp speaker(%{sent_by: agent}, _members, _ctx), do: agent_name(agent)
 
+  defp aqua?(%{author: @agent_author, sent_by: name}), do: Prima.AgentRef.soul?(name)
+  defp aqua?(_msg), do: false
+
   defp agent_name(name) do
     if Prima.AgentRef.soul?(name), do: "Aqua", else: name
   end
@@ -3557,7 +3574,7 @@ defmodule PrismWeb.ThreadPaneLive do
   # hover to reach it by on a narrow screen, so there it always shows.
   defp aloud_button_class do
     "opacity-0 group-hover/aloud:opacity-100 group-focus-within/aloud:opacity-100 " <>
-      "focus-visible:opacity-100 max-md:opacity-100 min-h-6 text-xs text-gray-500 hover:text-gray-300 px-1"
+      "focus-visible:opacity-100 max-md:opacity-100 min-h-6 text-label text-text-muted hover:text-text-secondary px-1"
   end
 
   @doc """
@@ -3695,9 +3712,21 @@ defmodule PrismWeb.ThreadPaneLive do
   defp role_align("user"), do: "items-end"
   defp role_align(_), do: "items-start"
 
-  defp role_class("user"), do: "bg-indigo-600 text-white"
-  defp role_class("error"), do: "bg-red-900/40 text-red-300 border border-red-800"
-  defp role_class("system"), do: "bg-gray-800/60 text-gray-400 border border-gray-800 italic"
-  defp role_class("server"), do: "bg-sky-950/50 text-sky-100 border border-sky-900/60"
-  defp role_class(_), do: "bg-gray-800 text-gray-200"
+  # The person's words stand in a bubble at the right; Aqua's are the page's
+  # own text; anything else says on its ground what it is.
+  defp role_class("user"),
+    do: "max-w-[87%] rounded-2xl rounded-br-md bg-surface-overlay px-4 py-2.5 text-text-primary"
+
+  defp role_class("assistant"), do: "w-full text-text-primary"
+
+  defp role_class("error"),
+    do: "max-w-[92%] rounded-lg bg-error-surface px-4 py-2.5 text-status-error"
+
+  defp role_class("server"),
+    do: "max-w-[92%] rounded-lg bg-surface-base px-4 py-2.5 text-text-primary"
+
+  defp role_class("system"),
+    do: "max-w-[92%] rounded-lg bg-surface-base px-4 py-2.5 text-text-secondary"
+
+  defp role_class(_), do: "max-w-[92%] rounded-lg bg-surface-base px-4 py-2.5 text-text-primary"
 end

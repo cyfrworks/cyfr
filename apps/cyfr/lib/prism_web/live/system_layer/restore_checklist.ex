@@ -136,7 +136,7 @@ defmodule PrismWeb.SystemLayer.RestoreChecklist do
       aria-labelledby={"#{@id}-title"}
       class={
         [
-          "fixed bottom-[var(--canvas-foot)] right-4 z-40 max-h-[70vh] w-full max-w-md overflow-y-auto rounded-lg border border-amber-500 bg-gray-900 p-4 text-sm text-gray-100 shadow-xl",
+          "fixed bottom-[var(--canvas-foot)] right-4 z-40 max-h-[70vh] w-full max-w-md overflow-y-auto rounded-lg border border-status-warning bg-surface-raised p-4 text-note text-text-primary shadow-xl",
           # In Settings' window it stands in the page's own flow, at its foot,
           # so it covers no control of the page at any width.
           "in-[.settings-overlay]:static in-[.settings-overlay]:mx-auto in-[.settings-overlay]:mt-6 in-[.settings-overlay]:max-h-none in-[.settings-overlay]:max-w-5xl in-[.settings-overlay]:shadow-none"
@@ -152,7 +152,7 @@ defmodule PrismWeb.SystemLayer.RestoreChecklist do
         class="space-y-3"
       >
         <summary class="cursor-pointer">
-          <h2 id={"#{@id}-title"} class="inline text-base font-semibold">
+          <h2 id={"#{@id}-title"} class="inline text-read font-semibold">
             This CYFR was restored from a backup
           </h2>
         </summary>
@@ -161,24 +161,24 @@ defmodule PrismWeb.SystemLayer.RestoreChecklist do
           <p>
             Your chats, pages and files are as they were when the backup was made, and anything done after that is gone. Files kept in an S3 bucket are not in a backup: they stay as they are now.
           </p>
-          <p class="text-gray-300">
+          <p class="text-text-secondary">
             You were signed out. Every Always you gave is gone, so CYFR asks you again. What you shared is no longer shared, and invitation links made before no longer work. A run that was going when the backup was made has ended; start it again.
           </p>
-          <p class="text-gray-300">What is listed here does not work until you act on it.</p>
+          <p class="text-text-secondary">What is listed here does not work until you act on it.</p>
 
           <p :if={@notice} role="status" data-test="restore-checklist-notice">{@notice}</p>
           <p
             :if={@error}
             role="alert"
             data-test="restore-checklist-error"
-            class="rounded border border-red-500 p-2"
+            class="rounded-md border border-status-error p-2"
           >
             <span class="font-semibold">Not done:</span> {@error}
           </p>
 
           <section
             :if={@checklist[:people]}
-            class="space-y-1 rounded border border-amber-500/60 p-2"
+            class="space-y-1 rounded-md border border-status-warning p-2"
             data-test="restore-checklist-people"
           >
             <p>People blocked or removed after this backup are in again. Look through People.</p>
@@ -186,7 +186,7 @@ defmodule PrismWeb.SystemLayer.RestoreChecklist do
               <.link
                 :if={@places[@athanor_id]}
                 navigate={PrismWeb.Focus.path(@places[@athanor_id].route, "/settings/people")}
-                class="text-blue-300 underline"
+                class="text-text-primary underline"
               >
                 Open People
               </.link>
@@ -205,7 +205,7 @@ defmodule PrismWeb.SystemLayer.RestoreChecklist do
 
           <section :if={@credentials != []} aria-labelledby={"#{@id}-credentials"} class="space-y-1">
             <h3 id={"#{@id}-credentials"} class="font-medium">API keys and webhooks to re-enable</h3>
-            <ul class="divide-y divide-gray-800">
+            <ul class="divide-y divide-border-default">
               <.reenable
                 :for={{operation, item} <- @credentials}
                 operation={operation}
@@ -224,10 +224,10 @@ defmodule PrismWeb.SystemLayer.RestoreChecklist do
             class="space-y-1"
           >
             <h3 id={"#{@id}-entries"} class="font-medium">Credentials to rotate and enter again</h3>
-            <p class="text-gray-300">
+            <p class="text-text-secondary">
               The backup's copy of each may be known: rotate it where it came from, then enter the new value. Until then, nothing uses it.
             </p>
-            <ul class="divide-y divide-gray-800">
+            <ul class="divide-y divide-border-default">
               <li
                 :for={entry <- @checklist.vault_entries}
                 class="space-y-1 py-2"
@@ -236,13 +236,13 @@ defmodule PrismWeb.SystemLayer.RestoreChecklist do
                 data-id={entry.id}
               >
                 <p class="font-medium">{entry.name}</p>
-                <p class="text-xs text-gray-400">
+                <p class="text-label text-text-secondary">
                   A vault entry{in_place(@places, entry.athanor_id)}.
                 </p>
                 <.link
                   :if={@places[entry.athanor_id]}
                   navigate={PrismWeb.Focus.path(@places[entry.athanor_id].route, "/vault")}
-                  class="text-blue-300 underline"
+                  class="text-text-primary underline"
                 >
                   Open the vault
                 </.link>
@@ -283,7 +283,7 @@ defmodule PrismWeb.SystemLayer.RestoreChecklist do
     >
       <div>
         <p class="font-medium">{@name}</p>
-        <p :if={@detail} class="text-xs text-gray-400">{@detail}</p>
+        <p :if={@detail} class="text-label text-text-secondary">{@detail}</p>
       </div>
       <button
         :if={@here}
@@ -299,7 +299,7 @@ defmodule PrismWeb.SystemLayer.RestoreChecklist do
       >
         Re-enable
       </button>
-      <span :if={not @here} class="shrink-0 text-xs text-gray-300">
+      <span :if={not @here} class="shrink-0 text-label text-text-secondary">
         Re-enable it from its own athanor.
       </span>
     </li>

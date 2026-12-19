@@ -569,7 +569,10 @@ defmodule PrismWeb.AquaLive.ToolsComponent do
           </.link>
           shows here with its tools, resources and prompts, off until you switch them on.
         </p>
-        <div :if={@servers != []} class="rounded-md border border-border-default divide-y divide-border-default">
+        <div
+          :if={@servers != []}
+          class="rounded-md border border-border-default divide-y divide-border-default"
+        >
           <.group
             :for={group <- @servers}
             group={group}
@@ -678,7 +681,11 @@ defmodule PrismWeb.AquaLive.ToolsComponent do
           {if @manual, do: "Manual", else: "Automatic"}
         </button>
       </div>
-      <p :if={@answers == :unread} class="text-label text-status-warning" data-test="aqua-answers-unread">
+      <p
+        :if={@answers == :unread}
+        class="text-label text-status-warning"
+        data-test="aqua-answers-unread"
+      >
         Your answers for these tools cannot be read right now.
       </p>
       <div :if={is_list(@answers) and @answers != []} data-test="aqua-answers">
@@ -1108,7 +1115,10 @@ defmodule PrismWeb.AquaLive.ToolsComponent do
       <p :if={@browser[:browser] == "turned off in Programs"} class="text-label text-status-warning">
         Aqua's browser is disabled on the Programs page; enable it there.
       </p>
-      <p :if={@browser[:browser] == "named for another program"} class="text-label text-status-warning">
+      <p
+        :if={@browser[:browser] == "named for another program"}
+        class="text-label text-status-warning"
+      >
         A program named aqua-browser is not Aqua's browser; rename or remove it on the Programs page.
       </p>
       <p

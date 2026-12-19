@@ -1137,7 +1137,11 @@ defmodule PrismWeb.CompendiumLive do
       </div>
 
       <div :if={@search_results != nil && !@search_searching}>
-        <p :if={@search_registry_empty} data-test="registry-empty" class="mb-3 text-note text-text-secondary">
+        <p
+          :if={@search_registry_empty}
+          data-test="registry-empty"
+          class="mb-3 text-note text-text-secondary"
+        >
           The registry lists nothing matching "{@search_query}".
         </p>
 
@@ -1165,8 +1169,7 @@ defmodule PrismWeb.CompendiumLive do
                   <th class="px-4 py-3 text-left text-label font-medium text-text-muted w-24">
                     Status
                   </th>
-                  <th class="px-4 py-3 text-right text-label font-medium text-text-muted w-20">
-                  </th>
+                  <th class="px-4 py-3 text-right text-label font-medium text-text-muted w-20"></th>
                 </tr>
               </thead>
               <tbody class="divide-y divide-border-default">

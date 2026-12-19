@@ -380,7 +380,8 @@ defmodule PrismWeb.BuildsLive do
               {validate_words(@build_output)}
             </p>
             <div :if={@building} class="flex items-center gap-2 text-label text-text-primary pt-1">
-              <span class="inline-block w-2 h-2 rounded-full bg-accent-primary animate-pulse" /> Building...
+              <span class="inline-block w-2 h-2 rounded-full bg-accent-primary animate-pulse" />
+              Building...
             </div>
           </div>
         </.card>

@@ -178,7 +178,10 @@ defmodule PrismWeb.SettingsLive.SystemLive do
         <div class="grid grid-cols-2 gap-4">
           <div>
             <dt class="text-label text-text-muted">Version</dt>
-            <dd data-test="version" class="text-note text-text-primary mt-1 font-mono whitespace-nowrap">
+            <dd
+              data-test="version"
+              class="text-note text-text-primary mt-1 font-mono whitespace-nowrap"
+            >
               {f(@system_status, :version) || "-"}
             </dd>
           </div>
