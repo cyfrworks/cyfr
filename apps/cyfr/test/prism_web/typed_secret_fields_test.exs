@@ -348,6 +348,35 @@ defmodule PrismWeb.TypedSecretFieldsTest do
       refute_push_event(view, "system_layer:mark", _any_form, 0)
       assert {:ok, []} = Arca.ProgramStorage.list(Sanctum.Context.actor(ctx))
     end
+
+    test "names a key pasted alone by its line, though one that ends in = reads as a name, and " <>
+           "holds it nowhere",
+         %{conn: conn, ctx: ctx} do
+      backends!()
+      {view, _html} = mount_athanor(conn, "/programs")
+      render_click(view, "toggle_add", %{"form" => "program"})
+
+      # One with the characters a name cannot have, and one that could be
+      # a name.
+      for key <- ["c2VjcmV0/K2V5+Y2FuYXJ5MTI", "c2VjcmV0a2V5Y2FuYXJ5MTIz"] do
+        typed = %{
+          "name" => "gh",
+          "command" => "npx -y @example/gh",
+          "env" => "NODE_ENV=production\n" <> key <> "="
+        }
+
+        view |> typed_form("form#add-program", typed) |> render_submit()
+        html = render_async(view, 5_000)
+        assert view |> element("#program-env-refusal") |> render() =~ "Line 2 "
+        refute html =~ key
+        refute page_state(view) =~ key
+        {:ok, %{rows: rows}} = Arca.Repo.query("SELECT * FROM call_logs")
+        assert rows != []
+        refute inspect(rows, limit: :infinity, printable_limit: :infinity) =~ key
+      end
+
+      assert open_asks(ctx) == []
+    end
   end
 
   describe "a form closed while what it asked for waits" do

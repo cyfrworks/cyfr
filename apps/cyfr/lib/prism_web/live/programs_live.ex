@@ -1230,8 +1230,9 @@ defmodule PrismWeb.ProgramsLive do
   end
 
   # One `NAME=value` per line; blank lines are skipped. A line that does not
-  # read is named by its number, never its content: a secret pasted without
-  # a name may be all of it.
+  # read, or that its owner does not take (`Definition.setting_refusal/2`), is
+  # named by its number, never its content: a secret pasted without a name
+  # may be all of it, and one that ends in `=` reads as a name.
   defp parse_env(text) do
     text
     |> String.split(~r/\R/)
@@ -1240,7 +1241,12 @@ defmodule PrismWeb.ProgramsLive do
     |> Enum.reduce_while({:ok, %{}}, fn {line, number}, {:ok, env} ->
       case line |> String.trim() |> String.split("=", parts: 2) do
         [name, value] when name != "" ->
-          {:cont, {:ok, Map.put(env, String.trim(name), String.trim(value))}}
+          {name, value} = {String.trim(name), String.trim(value)}
+
+          case Opus.Programs.Definition.setting_refusal(name, value) do
+            nil -> {:cont, {:ok, Map.put(env, name, value)}}
+            why -> {:halt, env_refused("Line #{number} #{why}.")}
+          end
 
         _ ->
           {:halt, env_refused("Each env line is NAME=value, and line #{number} is not.")}
