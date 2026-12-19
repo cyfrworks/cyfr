@@ -260,11 +260,12 @@ defmodule PrismWeb.SettingsLive.CanvasesComponent do
       </div>
       <%!-- What the last canvas pull pulled, below the offers: the offer
             it answered leaves the list once its canvas is held. A canvas
-            on a screen stays until its thread is next opened. --%>
+            on a screen stays until its thread is shown again, as it is
+            when this page closes. --%>
       <PrismWeb.PullReceipt.receipt
         :if={@said[:canvas_pulled]}
         receipt={elem(@said.canvas_pulled, 1)}
-        words="Threads on this canvas show it the next time you open them."
+        words="Threads on this canvas show it when you go back to them."
         class="text-label text-text-secondary"
       />
     </div>
