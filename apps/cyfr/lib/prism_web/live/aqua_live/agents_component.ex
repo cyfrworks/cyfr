@@ -1660,12 +1660,12 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
 
     ~H"""
     <div id="aqua-agents" class="space-y-6">
-      <%!-- What Aqua runs on, once it names a crew member or the crew
-            holds one to name: the member, its program or key and model,
-            the way to another member, and why the one named does not
-            stand. --%>
+      <%!-- What Aqua runs on, in every state: the member, its program or
+            key and model, each said once; that it runs on none yet; the
+            way to another member where there is one; and why the one
+            named does not stand. --%>
       <section
-        :if={@soul && (@named or @choices != [])}
+        :if={@soul}
         id="aqua-runs-on"
         aria-label="What Aqua runs on"
         class="rounded-lg border border-border-default bg-surface-raised p-5"
@@ -1675,7 +1675,7 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
           <p :if={@holder} data-test="aqua-runs-on" class="min-w-0 text-read text-text-secondary">
             Aqua runs on
             <b class="font-semibold text-text-primary">{member_title(@crew, @holder["name"])}</b>
-            · {runs_on(@holder, @known)}
+            · {runs_on_once(@holder, @known, member_title(@crew, @holder["name"]))}
           </p>
           <p :if={not @named} data-test="aqua-runs-on-none" class="text-read text-text-secondary">
             Aqua runs on no crew member yet.
@@ -1931,6 +1931,16 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
             else: "its default model"
 
         "#{on} · #{model}"
+    end
+  end
+
+  # What Aqua's row says after its member's name: the program or key and
+  # the model, the program or key left out where the member bears its
+  # name, so each thing is said once.
+  defp runs_on_once(agent, known, title) do
+    case String.split(runs_on(agent, known), " · ", parts: 2) do
+      [^title, model] -> model
+      _differs -> runs_on(agent, known)
     end
   end
 
@@ -2352,7 +2362,7 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
         phx-value-ref={elem(@status, 1)}
         phx-target={@myself}
         disabled={@installing != nil}
-        class="rounded bg-blue-600 hover:bg-blue-500 disabled:opacity-50 px-2 py-1 text-[11px] font-medium text-white"
+        class="rounded border border-gray-700 px-2 py-1 text-[11px] font-medium text-gray-100 hover:bg-gray-800 disabled:opacity-50"
       >
         {if @installing, do: "Installing…", else: "Install"}
       </button>

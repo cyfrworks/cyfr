@@ -20,6 +20,7 @@ import Sheet from "./hooks/sheet"
 import SettingsWindow from "./hooks/settings_window"
 import InvitationQr from "./hooks/invitation_qr"
 import RestoreFold from "./hooks/restore_fold"
+import AquaPage from "./hooks/aqua_page"
 import Canvas from "./canvas/index"
 import SystemLayer, {LocalTimes, Menu} from "./system_layer/index"
 import {completeUnlock} from "./device_unlock"
@@ -48,6 +49,7 @@ Hooks.Sheet = Sheet
 Hooks.SettingsWindow = SettingsWindow
 Hooks.InvitationQr = InvitationQr
 Hooks.RestoreFold = RestoreFold
+Hooks.AquaPage = AquaPage
 Hooks.AquaPanelKeys = AquaPanelKeys
 Hooks.AquaStrip = AquaStrip
 Hooks.AquaFloat = AquaFloat

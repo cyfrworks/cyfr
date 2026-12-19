@@ -119,25 +119,28 @@ defmodule PrismWeb.AquaKeyPasteTest do
     assert has_element?(view, input <> ~s([aria-describedby~="aqua-key-input-openai-refusal"]))
     refute view |> element(input) |> render() =~ "value="
 
-    # An empty press is refused under the field, and entering the field
-    # again takes the refusal away, sending no value.
+    # An empty press is refused under the field, and the refusal stands
+    # until the field changes: the page is told of a change by its hook,
+    # which names the key and sends nothing typed, and nothing else of the
+    # field (a focus the browser gives back after Enter among it) speaks.
     view |> form("#aqua-key-form-openai", %{"key" => "  "}) |> render_submit()
     assert words(view, input <> "-refusal") == ["Paste the key first."]
 
     assert {:ok, []} =
              Arca.PendingConfirmations.list_open(Sanctum.Context.actor(ctx), ctx.user_id)
 
-    [focus] =
-      view
-      |> render()
-      |> LazyHTML.from_fragment()
-      |> LazyHTML.query(input)
-      |> LazyHTML.attribute("phx-focus")
+    assert has_element?(
+             view,
+             ~s(#aqua-page[phx-hook="AquaPage"] #{input}[data-key-provider="openai"])
+           )
 
-    assert [["push", %{"event" => "key_touched", "value" => %{"value" => ""} = sent}]] =
-             Jason.decode!(focus)
+    for binding <- ~w(phx-focus phx-blur phx-keydown phx-keyup phx-change phx-click) do
+      refute has_element?(view, "#aqua-key-form-openai[#{binding}]")
+      refute has_element?(view, "#aqua-key-form-openai [#{binding}]")
+    end
 
-    render_hook(view, "key_touched", sent)
+    assert words(view, input <> "-refusal") == ["Paste the key first."]
+    render_hook(view, "key_touched", %{"provider" => "openai"})
     refute has_element?(view, input <> "-refusal")
 
     # The press, as pasted with the spaces a paste brings: the entry waits

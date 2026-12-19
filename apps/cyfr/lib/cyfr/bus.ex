@@ -265,6 +265,7 @@ defmodule Cyfr.Bus do
       consumers: [
         "PrismWeb.ProgramsLive",
         "PrismWeb.McpServersLive",
+        "PrismWeb.AquaLive",
         "PrismWeb.AquaToolsLive",
         "PrismWeb.ThreadPaneLive",
         "Emissary.MCP.Subscriptions"

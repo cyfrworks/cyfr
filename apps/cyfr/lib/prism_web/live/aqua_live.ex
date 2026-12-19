@@ -47,9 +47,12 @@ defmodule PrismWeb.AquaLive do
   Settings by its own close. Under them stand what Aqua runs on
   (`#aqua-runs-on`), the crew (`#aqua-crew`), the programs and keys
   folded, what Aqua remembers (`#aqua-remembers`), the row to what Aqua
-  may use (`#aqua-permissions`) and Advanced (`#aqua-advanced`); the
-  parts between the steps and Advanced are put away while Aqua is not
-  ready and the crew holds no member.
+  may use (`#aqua-permissions`) and Advanced (`#aqua-advanced`), each in
+  every state: what a person could reach before any set-up they still
+  can. The list of programs and keys always has its opener, and an
+  address that names it (`#aqua-programs`, `#aqua-keys`) opens it (the
+  `AquaPage` hook). The page hears a program's row change
+  (`Cyfr.Bus.ProgramRows`) and reads how Aqua stands again.
 
   Programs and keys: a row for each program brain CYFR ships
   (`Opus.Programs.Definition.brains/0`), then each installed model
@@ -212,6 +215,7 @@ defmodule PrismWeb.AquaLive do
       actor = Sanctum.Context.actor(socket.assigns.context)
       Cyfr.Bus.subscribe(actor, Cyfr.Bus.notify(actor))
       Cyfr.Bus.subscribe(actor, Cyfr.Bus.vault_changed(actor))
+      Cyfr.Bus.subscribe(actor, Cyfr.Bus.program_rows(actor))
       user_id = socket.assigns.context.user_id
 
       if is_binary(user_id) and user_id != "",
@@ -250,6 +254,11 @@ defmodule PrismWeb.AquaLive do
   def handle_event("connect_more", _params, socket),
     do: {:noreply, update(socket, :connect_open, &(not &1))}
 
+  # An address that names the list (`#aqua-programs`, `#aqua-keys`), which
+  # only the browser reads (the `AquaPage` hook), opens it.
+  def handle_event("connect_open", _params, socket),
+    do: {:noreply, assign(socket, :connect_open, true)}
+
   # Step 2's form changed: what it holds is kept, another program or key
   # taking its own first model, and what its last press was refused with
   # goes.
@@ -279,7 +288,8 @@ defmodule PrismWeb.AquaLive do
     {:noreply, socket |> assign(:key_open, open) |> update(:key_said, &Map.delete(&1, provider))}
   end
 
-  # The field entered again: what its last press was refused with goes.
+  # The field changed, as the browser says (the `AquaPage` hook, which
+  # sends no value): what its last press was refused with goes.
   def handle_event("key_touched", %{"provider" => provider}, socket) when is_binary(provider),
     do: {:noreply, update(socket, :key_said, &Map.delete(&1, provider))}
 
@@ -596,6 +606,17 @@ defmodule PrismWeb.AquaLive do
   # A vault entry changed, here or in another view: a key's row and each
   # member on a key read their key again, so neither keeps a copy that
   # went stale.
+  # A program's row was added, changed or removed, here or on another
+  # page: what is connected and how Aqua stands are read again, so a page
+  # left open does not go on reading Ready on a program that is gone.
+  def handle_info(%Cyfr.Bus.ProgramRows{}, socket) do
+    if socket.assigns.loading do
+      {:noreply, socket}
+    else
+      {:noreply, socket |> load_section(:setup) |> load_section(:agents)}
+    end
+  end
+
   def handle_info(%Cyfr.Bus.VaultEntryChanged{}, socket) do
     if socket.assigns.loading do
       {:noreply, socket}
@@ -1467,8 +1488,9 @@ defmodule PrismWeb.AquaLive do
   # The one field a key CYFR ships the definition of is pasted in: under it,
   # where the key goes, from that definition. The browser keeps what is
   # typed (`phx-update="ignore"`), so the form can be sent again once the
-  # entry is confirmed and the page never draws the value. Entering the
-  # field again tells the page so, with no value, and its refusal goes.
+  # entry is confirmed and the page never draws the value. A change of the
+  # field tells the page so, with no value (the `AquaPage` hook), and its
+  # refusal goes then and not before: an empty press keeps its refusal.
   defp key_field(assigns) do
     assigns = assign(assigns, :input, "aqua-key-input-" <> assigns.key.provider)
 
@@ -1489,11 +1511,7 @@ defmodule PrismWeb.AquaLive do
             autocomplete="off"
             spellcheck="false"
             aria-describedby={@input <> "-refusal " <> @input <> "-goes"}
-            phx-focus={
-              Phoenix.LiveView.JS.push("key_touched",
-                value: %{provider: @key.provider, value: ""}
-              )
-            }
+            data-key-provider={@key.provider}
             class={select_class()}
           />
         </div>
@@ -1775,16 +1793,16 @@ defmodule PrismWeb.AquaLive do
       |> assign(:brains, brains)
       |> assign(:chosen, chosen)
       |> assign(:models, chosen && run_on_models(chosen, assigns.listings))
-      # The crew, what Aqua remembers and its permissions stand once Aqua
-      # is ready or the crew holds a member; a roster that cannot be read
-      # says so there.
-      |> assign(:rest, read == nil or ready or read.crew > 0)
 
     ~H"""
-    <div id="aqua-page" class="space-y-6">
+    <div id="aqua-page" phx-hook="AquaPage" class="space-y-6">
       <.page_header
         title="Aqua"
-        explain="Aqua is this CYFR's assistant. It needs one program or key to think with."
+        explain={
+          if @ready,
+            do: "Aqua is this CYFR's assistant.",
+            else: "Aqua is this CYFR's assistant. It needs one program or key to think with."
+        }
       >
         <:actions>
           <span
@@ -1900,7 +1918,10 @@ defmodule PrismWeb.AquaLive do
         <.step id="aqua-step-ask" n={3} title="Ask Aqua" waits={true} />
       </ol>
 
-      <div id="aqua-rest" hidden={not @rest} class="space-y-6">
+      <%!-- What stands in every state: what Aqua runs on, the crew, the
+            programs and keys once Aqua is ready, what Aqua remembers and
+            the row to what it may use. --%>
+      <div id="aqua-rest" class="space-y-6">
         <.live_component
           module={AgentsComponent}
           id="aqua-agents"
@@ -1927,7 +1948,7 @@ defmodule PrismWeb.AquaLive do
         >
           <h3 class="text-heading font-semibold text-text-primary">Programs and keys</h3>
           <div class="mt-3">
-            <.connected_line brains={@brains} open={@connect_open} />
+            <.connected_line brains={@brains} open={@connect_open} always />
           </div>
           <div hidden={not @connect_open} data-test="connect-list" class="mt-3">
             <.programs_panel
@@ -2083,19 +2104,24 @@ defmodule PrismWeb.AquaLive do
 
   attr :brains, :list, required: true
   attr :open, :boolean, required: true
+  attr :always, :boolean, default: false
 
-  # What is connected, in one line, with the way to the list of programs
-  # and keys; nothing while nothing is connected, when the list stands
-  # open.
+  # What is connected, in one line, with the opener of the list of
+  # programs and keys. In the first step it stands once something is
+  # connected, the list standing open until then; on the ready page it
+  # stands `always`, so the list has its opener whatever is connected.
   defp connected_line(assigns) do
     ~H"""
     <div
-      :if={@brains != []}
+      :if={@always or @brains != []}
       data-test="connected"
       class="flex flex-wrap items-center justify-between gap-x-4 gap-y-2"
     >
-      <p class="min-w-0 text-read text-text-secondary">
+      <p :if={@brains != []} class="min-w-0 text-read text-text-secondary">
         <b class="font-semibold text-text-primary">{connected_names(@brains)}</b> connected
+      </p>
+      <p :if={@brains == []} class="min-w-0 text-read text-text-secondary">
+        Nothing here is ready to run on yet.
       </p>
       <.button
         variant="ghost"
@@ -2104,7 +2130,11 @@ defmodule PrismWeb.AquaLive do
         aria-expanded={to_string(@open)}
         data-test="connect-more"
       >
-        {if @open, do: "Close", else: "Connect another"}
+        {cond do
+          @open -> "Close"
+          @brains == [] -> "Show programs and keys"
+          true -> "Connect another"
+        end}
       </.button>
     </div>
     """
