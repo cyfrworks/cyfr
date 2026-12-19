@@ -36,6 +36,24 @@ defmodule Sanctum.Providers.Vault do
   # answers cannot be read.
   @unread "could not be read"
 
+  # Where a credential may be sent, as its confirmation says it, its
+  # provider before it and, for an account, its other addresses and its
+  # scopes after it; a stored
+  # destination that does not read admits nothing.
+  @sent [
+    {"provider", "Provider"},
+    {"destination", "May be sent to"},
+    {"hosts", "May be sent to"},
+    {"scheme", "Scheme"},
+    {"port", "Port"},
+    {"methods", "Methods"},
+    {"paths", "Paths"},
+    {"refresh_address", "Its refresh token is sent to"},
+    {"sign_in_address", "Signs you in at"},
+    {"sign_in_extras", "And asks there for"},
+    {"scopes", "Scopes"}
+  ]
+
   @doc false
   # The tool's wire definition — schema and access annotations beside the
   # handler they gate; Sanctum.Provider assembles its roster from these.
@@ -182,15 +200,7 @@ defmodule Sanctum.Providers.Vault do
             title: "Add the credential",
             sentence:
               "It is sealed in your vault, and only what you allow when you are asked may use it.",
-            labels: %{
-              "hosts" => "May be sent to",
-              "scheme" => "Scheme",
-              "port" => "Port",
-              "methods" => "Methods",
-              "paths" => "Paths",
-              "field_names" => "Stored as",
-              "disclosed" => "Reagents may read it"
-            }
+            labels: @sent ++ [{"field_names", "Stored as"}, {"disclosed", "Reagents may read it"}]
           }
         ),
         Operation.new(
@@ -289,24 +299,24 @@ defmodule Sanctum.Providers.Vault do
           words: %{
             title: "Widen the reach of the credential",
             sentence: "It may go to more places, or show its fields to what uses it, as listed.",
-            labels: %{
-              "destination" => "Destination",
-              "destination_before" => "Destination before",
-              "disclosed" => "Fields shown",
-              "disclosed_before" => "Fields shown before",
-              "field_names" => "Fields",
-              "field_names_before" => "Fields before",
-              "hosts" => "Hosts",
-              "hosts_before" => "Hosts before",
-              "methods" => "Methods",
-              "methods_before" => "Methods before",
-              "paths" => "Paths",
-              "paths_before" => "Paths before",
-              "port" => "Port",
-              "port_before" => "Port before",
-              "scheme" => "Scheme",
-              "scheme_before" => "Scheme before"
-            }
+            labels: [
+              {"destination", "Destination"},
+              {"destination_before", "Destination before"},
+              {"hosts", "Hosts"},
+              {"hosts_before", "Hosts before"},
+              {"scheme", "Scheme"},
+              {"scheme_before", "Scheme before"},
+              {"port", "Port"},
+              {"port_before", "Port before"},
+              {"methods", "Methods"},
+              {"methods_before", "Methods before"},
+              {"paths", "Paths"},
+              {"paths_before", "Paths before"},
+              {"field_names", "Fields"},
+              {"field_names_before", "Fields before"},
+              {"disclosed", "Fields shown"},
+              {"disclosed_before", "Fields shown before"}
+            ]
           }
         ),
         Operation.new(
@@ -365,7 +375,8 @@ defmodule Sanctum.Providers.Vault do
           words: %{
             title: "Connect an account as the credential",
             sentence:
-              "The account's tokens are sealed in your vault, and only what you allow when you are asked may use them."
+              "The account's tokens are sealed in your vault, and only what you allow when you are asked may use them.",
+            labels: @sent ++ [{"disclosed", "Reagents may read it"}]
           }
         ),
         Operation.new(
@@ -914,12 +925,12 @@ defmodule Sanctum.Providers.Vault do
   defp lines(lines), do: lines
 
   defp effect_labels,
-    do: %{
-      "entry" => "Credential",
-      "shares" => "Its shares",
-      "affected" => "Allowed, no longer served",
-      "value" => "Its value"
-    }
+    do: [
+      {"entry", "Credential"},
+      {"shares", "Its shares"},
+      {"affected", "Allowed, no longer served"},
+      {"value", "Its value"}
+    ]
 
   # ---------------------------------------------------------------------------
 
@@ -973,6 +984,10 @@ defmodule Sanctum.Providers.Vault do
   defp fmt(:not_found), do: "not_found"
 
   defp fmt({:invalid_argument, message} = refusal) when is_binary(message), do: refusal
+
+  # A change that cannot be shown whole where it is confirmed, as the
+  # confirmation refuses it (`Sanctum.Consent.Authz`).
+  defp fmt(%Prima.Refusal{} = refusal), do: refusal
 
   defp fmt({:provider_mismatch, hint}) when is_binary(hint),
     do: "provider_mismatch: the entry is not of the provider #{hint}"
@@ -1039,6 +1054,22 @@ defmodule Sanctum.Providers.Vault do
   defp fmt(:endpoints_must_use_https),
     do: "endpoints_must_use_https: an authorize_url and a token_url must both use https://"
 
+  defp fmt({:secret_in_endpoint, key} = reason),
+    do: %Prima.Refusal{
+      class: :invalid_argument,
+      reason: reason,
+      message:
+        "The #{address(key)} holds a user name, a password or a secret, which would be stored and " <>
+          "shown in clear. Take it out: CYFR sends the sign-in app's secret itself."
+    }
+
+  defp fmt({:unread_endpoint, key} = reason),
+    do: %Prima.Refusal{
+      class: :invalid_argument,
+      reason: reason,
+      message: "The #{address(key)} does not read as an address: type it again."
+    }
+
   defp fmt({:reserved_extra_param, name}) when is_binary(name),
     do:
       "reserved_extra_param: extra_params may not set #{inspect(name)}, " <>
@@ -1093,4 +1124,7 @@ defmodule Sanctum.Providers.Vault do
   defp destination_refusal(_other), do: "it is outside the destination grammar"
 
   defp action_enum, do: Prima.Provider.action_enum(definition())
+
+  defp address("authorize_url"), do: "Authorize URL"
+  defp address("token_url"), do: "Token URL"
 end

@@ -216,7 +216,7 @@ defmodule Prima.OperationTest do
     words = %{
       title: "Make the API key",
       sentence: "It runs what its scope allows.",
-      labels: %{"scope" => "What it may do"}
+      labels: [{"tools", "Reagents it may run"}, {"scope", "What it may do"}]
     }
 
     op =
@@ -244,13 +244,37 @@ defmodule Prima.OperationTest do
           %{title: "Make the API key"},
           %{words | title: ""},
           %{words | sentence: nil},
-          %{words | labels: %{"scope" => ""}},
-          %{words | labels: [{"scope", "What it may do"}]},
+          %{words | labels: [{"scope", ""}]},
+          %{words | labels: %{"scope" => "What it may do"}},
+          %{words | labels: [{"scope", "What it may do"}, {"scope", "Its scope"}]},
           Map.put(words, :question, "Make it?"),
           "Make the API key"
         ] do
       assert_raise ArgumentError, ~r/words are/, fn -> Operation.tool([%{op | words: bad}]) end
     end
+  end
+
+  test "a detail reads by its label, in the words' order, and by its own name where they give none" do
+    words = %{
+      title: "Make the API key",
+      sentence: "It runs what its scope allows.",
+      labels: [{"tools", "Reagents it may run"}, {"scope", "What it may do"}]
+    }
+
+    assert Operation.label(words, "scope") == "What it may do"
+    assert Operation.label(words, "expiry") == "expiry"
+    assert Operation.label(nil, "scope") == "scope"
+
+    assert Operation.labelled(words, ["until", "scope", "expiry", "tools"]) == [
+             {"tools", "Reagents it may run"},
+             {"scope", "What it may do"},
+             {"expiry", "expiry"},
+             {"until", "until"}
+           ]
+
+    assert Operation.labelled(words, ["scope"]) == [{"scope", "What it may do"}]
+    assert Operation.labelled(Map.delete(words, :labels), ["scope"]) == [{"scope", "scope"}]
+    assert Operation.labelled(nil, ["b", "a"]) == [{"a", "a"}, {"b", "b"}]
   end
 
   test "describe is {module, function}, declared with words, and absent from the views" do

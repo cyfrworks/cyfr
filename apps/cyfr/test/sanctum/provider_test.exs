@@ -641,16 +641,16 @@ defmodule Sanctum.ProviderTest do
     test "a key naming more tools than its confirmation shows is refused as the person's own, asking nothing",
          %{ctx: ctx} do
       many = for n <- 1..65, do: "r:local.tool-#{n}"
-      long = ["mcp:" <> String.duplicate("t", 1021)]
+      long = for n <- 1..30, do: "mcp:" <> String.duplicate("t", 800) <> "#{n}"
 
       for tools <- [many, long] do
         assert {:error,
                 %Prima.Refusal{
                   class: :invalid_argument,
-                  reason: :unshowable_tools,
+                  reason: {:too_long, "tools"},
                   message:
-                    "A key names at most 64 tools, each name at most 1024 bytes, so its " <>
-                      "confirmation shows them all: name fewer tools on this key"
+                    "This is too long to show in full where it is confirmed, so it is not " <>
+                      "asked. Name fewer or shorter items under “Reagents it may run”."
                 }} =
                  Sanctum.Providers.Key.handle(ctx, %{
                    "action" => "create",

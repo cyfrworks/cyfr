@@ -26,6 +26,7 @@ import {next, signWith} from "../identity.js"
 import {codeFor, drawRecovery, readCode} from "../recovery.js"
 import {appendOnce, here, listing, newPasskey, shownName} from "./common.js"
 import {goBack, readSigned, showAsked, sign} from "./sign.js"
+import {named} from "../sign_in.js"
 import {$, attempt, copyCode, drawCode, keyRow, only, say, tell} from "../view.js"
 
 export class Recovery {
@@ -124,9 +125,13 @@ export class Recovery {
 export async function run(doc, env) {
   let place
   let request = null
+  let change = null
   try {
     const params = new URLSearchParams(env.location.hash.slice(1))
-    if (params.has("request")) request = readSigned(params.get("request"), env.now())
+    if (params.has("request")) {
+      request = readSigned(params.get("request"), env.now())
+      change = await named(request)
+    }
     place = await here(env)
   } catch (error) {
     tell(doc, "refused-text", error)
@@ -173,7 +178,7 @@ export async function run(doc, env) {
     const signer = request.registry_request?.identifier
     if (signer && signer !== recovery.identifier) refuse("other_code")
     $(doc, "make-name").textContent = await recovery.name()
-    for (const id of ["make-what", "added-what"]) showAsked(doc, id, request)
+    for (const id of ["make-what", "added-what"]) showAsked(doc, id, request, change)
     only(doc, "make")
   }
 

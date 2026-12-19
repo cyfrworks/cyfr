@@ -191,7 +191,7 @@ defmodule Opus.ToolServers.Provider do
             sentence:
               "It is removed with its address and headers, and its tools stop being offered. " <>
                 "Those switched on in Aqua stay listed there as no longer here until you switch them off.",
-            labels: %{"deleted" => "Removed"}
+            labels: [{"deleted", "Removed"}]
           }
         ),
         Operation.new("connections", "list", "List connections", [],

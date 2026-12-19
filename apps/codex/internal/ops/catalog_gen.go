@@ -10824,9 +10824,8 @@ func (value *ConfirmationPendingAnswerConfirmationsItemMethodsItem) UnmarshalJSO
 }
 
 type ConfirmationPendingAnswerConfirmationsItemWords struct {
-	Title    string            `json:"title"`
-	Sentence string            `json:"sentence"`
-	Labels   map[string]string `json:"labels"`
+	Title    string `json:"title"`
+	Sentence string `json:"sentence"`
 }
 
 // UnmarshalJSON reads a required field's presence and ignores a field it does not name.

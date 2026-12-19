@@ -247,7 +247,7 @@ defmodule Sanctum.Providers.SharedThread do
             title: "Remove the seat of",
             sentence:
               "They no longer read this thread or post in it, and the windows of it they have open close; what they said stays.",
-            labels: %{"user_id" => "Person id", "person" => "Removed"}
+            labels: [{"user_id", "Person id"}, {"person", "Removed"}]
           },
           answers: [
             Arg.new(

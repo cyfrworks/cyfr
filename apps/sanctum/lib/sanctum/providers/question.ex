@@ -47,7 +47,7 @@ defmodule Sanctum.Providers.Question do
   @always_any_words %{
     title: "Always allow, for everyone, the reagent",
     sentence: "It does this action without asking anyone again.",
-    labels: %{"action" => "Action", "caller" => "For"}
+    labels: [{"action", "Action"}, {"caller", "For"}]
   }
 
   @doc false

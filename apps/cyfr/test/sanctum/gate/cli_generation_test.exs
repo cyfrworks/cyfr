@@ -180,7 +180,7 @@ defmodule Sanctum.Gate.CliGenerationTest do
         words: %{
           title: "Delete the example",
           sentence: "The example and its \"files\" are gone.",
-          labels: %{"name" => "Example", "count" => "Files removed"}
+          labels: [{"name", "Example"}, {"count", "Files removed"}]
         },
         answers: [Arg.new("answer", :json)]
       )
