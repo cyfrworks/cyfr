@@ -117,6 +117,38 @@ defmodule Compendium.Provenance do
   end
 
   @doc """
+  The manifest CYFR ships for the release `entry` (a registry row) names,
+  read from the seed itself, while the athanor's copy of that release is
+  byte for byte what ships: `{:ok, manifest}`. A copy that differs from
+  what ships by a byte, a release of the athanor's own, one pulled from a
+  registry and one the seed does not hold are each `:not_shipped`: what
+  such a release declares is its writer's word, not CYFR's. A tree that
+  cannot be read is `{:error, term}`.
+  """
+  @spec shipped_manifest(Context.t(), map()) :: {:ok, map()} | :not_shipped | {:error, term()}
+  def shipped_manifest(%Context{} = ctx, entry) do
+    with {:ok, %{provenance: :bundled, drift: :pristine}} <- status(ctx, entry),
+         {:ok, manifest} when is_map(manifest) <-
+           Arca.get_json(
+             Prima.Actor.system(ctx.instance),
+             seed_path(
+               EntryPath.manifest_path(
+                 Map.fetch!(entry, :kind),
+                 Map.get(entry, :publisher) || EntryPath.default_publisher(),
+                 entry.name,
+                 entry.version
+               )
+             )
+           ) do
+      {:ok, manifest}
+    else
+      {:ok, _changed_or_own} -> :not_shipped
+      {:error, :not_found} -> :not_shipped
+      {:error, _unread} = error -> error
+    end
+  end
+
+  @doc """
   Annotate registry rows with everything the update surfaces speak, in
   one pass: `provenance`, the `shipped_versions` this release carries for
   the name, `superseded` (the newest shipped version is strictly newer

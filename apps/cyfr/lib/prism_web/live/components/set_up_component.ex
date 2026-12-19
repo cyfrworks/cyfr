@@ -528,13 +528,7 @@ defmodule PrismWeb.SetUpComponent do
       phx-value-start={if @next != :set_up, do: @next}
       disabled={@disabled}
       data-test={@next |> to_string() |> String.replace("_", "-")}
-      class={[
-        "rounded px-3 py-1 text-xs font-medium disabled:opacity-50",
-        if(@next == :sign_in,
-          do: "bg-indigo-600 text-white hover:bg-indigo-500",
-          else: "border border-gray-700 text-gray-100 hover:bg-gray-800"
-        )
-      ]}
+      class="rounded border border-gray-700 px-3 py-1 text-xs font-medium text-gray-100 hover:bg-gray-800 disabled:opacity-50"
     >
       {next_words(@next)}
     </button>
