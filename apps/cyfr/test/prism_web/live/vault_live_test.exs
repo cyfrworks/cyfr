@@ -24,10 +24,10 @@ defmodule PrismWeb.VaultLiveTest do
 
   import Prima.Test.Wait
 
-  # What the line `number` of a form's fields is answered when its value
-  # has no name in front, `example` the field the form asks for.
+  # What the line `number` of a form's fields is answered when it is not a
+  # name and its value, `example` the field the form asks for.
   defp no_name(number, example) do
-    "Line #{number} needs a name in front of the value: type the name, an equals sign, " <>
+    "Line #{number} needs a name and a value: type the name, an equals sign, " <>
       "then the value (#{example})"
   end
 
@@ -844,6 +844,30 @@ defmodule PrismWeb.VaultLiveTest do
         if kind == "bundle",
           do: assert(material!(ctx, entry.id) == %{"KEY" => " k  v", "NOTE" => "a = b"})
       end
+    end
+
+    # A token pasted alone often ends in "=": split there, the token would be
+    # the field's name, which is stored in clear, shown and confirmed.
+    test "a bare token that ends in an equals sign never becomes a field's name",
+         %{view: view, ctx: ctx} do
+      render_click(view, "show_add", %{"mode" => "fields"})
+
+      for token <- ["c2stcGxhbnRlZC1iYXJl=", "c2stcGxhbnRlZC1iYXJl==", "c2stcGxhbnRlZC1iYXJl= "] do
+        view
+        |> form("#vault-create-form", %{
+          "name" => named("bare"),
+          "destination_hosts" => "api.example.com",
+          "fields" => "URL=https://a.example\n" <> token
+        })
+        |> render_submit()
+
+        assert [said] = texts(view, "#vault-create-fields-refusal")
+        assert said == no_name(2, "API key=…")
+        refute said =~ "c2stcGxhbnRlZC1iYXJl"
+      end
+
+      assert {:ok, []} =
+               Arca.PendingConfirmations.list_open(Sanctum.Context.actor(ctx), ctx.user_id)
     end
 
     test "a fold a refusal opened is opened again by the next refusal, the same one sent again " <>

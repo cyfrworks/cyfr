@@ -1125,7 +1125,7 @@ defmodule PrismWeb.VaultLive do
   # value pasted without its name would otherwise be shown back. The
   # example is the field the form asks for, as its box shows it.
   defp bad_line(number, example) do
-    "Line #{number} needs a name in front of the value: type the name, an equals sign, " <>
+    "Line #{number} needs a name and a value: type the name, an equals sign, " <>
       "then the value (#{example})"
   end
 
@@ -1617,14 +1617,17 @@ defmodule PrismWeb.VaultLive do
   end
 
   # Each line `FIELD=value`, split at its first `=`: a field's name is
-  # whatever precedes it, spaces inside included, and is never empty.
+  # whatever precedes it, spaces inside included, and is never empty. A line
+  # with nothing after it but more `=` is a token pasted alone, whose name
+  # would be the secret: names are stored in clear, shown and confirmed.
   defp parse_fields(text) when is_binary(text) do
     text
     |> split_lines()
     |> Enum.with_index(1)
     |> Enum.reduce_while({:ok, %{}}, fn {line, number}, {:ok, acc} ->
       with [key, value] <- String.split(line, "=", parts: 2),
-           key when key != "" <- String.trim(key) do
+           key when key != "" <- String.trim(key),
+           true <- String.trim(value, "=") != "" do
         {:cont, {:ok, Map.put(acc, key, value)}}
       else
         _ -> {:halt, {:error, number}}
