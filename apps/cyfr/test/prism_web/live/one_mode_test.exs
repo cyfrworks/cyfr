@@ -100,7 +100,7 @@ defmodule PrismWeb.OneModeTest do
 
       assert has_element?(
                strip,
-               ~s(#aqua-strip-foot #open-settings[href="/a/#{route(athanor)}/settings"]),
+               ~s(#aqua-strip-foot #open-settings[href="/a/#{route(athanor)}/aqua"]),
                "Settings"
              )
     end
