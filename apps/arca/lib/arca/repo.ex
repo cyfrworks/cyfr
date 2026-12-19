@@ -208,10 +208,13 @@ defmodule Arca.Repo do
   temporary folder (`SQLITE_TMPDIR`, `TMPDIR`, else `/var/tmp`), since a
   copy held in memory, the pools' own setting, could end the server, and
   beside the file, for the log. A rebuild not done within `limit_ms` is
-  interrupted. `{:error, sentence}` when it could not finish: the rows are
-  as they were, and the log is emptied where it can be.
+  interrupted. When it could not finish, the rows are as they were and
+  the log is emptied where it can be: `{:error, :interrupted}` at the
+  limit, `{:error, :log_in_use}` when a reader or a writer kept the log
+  from being emptied, or the driver's own reason.
   """
-  @spec rebuild(Path.t(), non_neg_integer()) :: :ok | {:error, String.t()}
+  @spec rebuild(Path.t(), non_neg_integer()) ::
+          :ok | {:error, :interrupted | :log_in_use | term()}
   def rebuild(database, limit_ms) when is_binary(database) and is_integer(limit_ms) do
     with {:ok, conn} <- Exqlite.Sqlite3.open(database, mode: :readwrite) do
       try do
@@ -224,10 +227,6 @@ defmodule Arca.Repo do
       after
         Exqlite.Sqlite3.close(conn)
       end
-    end
-    |> case do
-      :ok -> :ok
-      {:error, reason} -> {:error, to_string(reason)}
     end
   end
 
@@ -248,20 +247,20 @@ defmodule Arca.Repo do
         receive do
           {:DOWN, ^ref, :process, _pid, ended} ->
             with {:error, _interrupted} <- vacuumed(ended),
-                 do: {:error, "it did not finish within #{limit_ms} ms"}
+                 do: {:error, :interrupted}
         end
     end
   end
 
   defp vacuumed({:answered, answer}), do: answer
-  defp vacuumed(_killed), do: {:error, "its process ended"}
+  defp vacuumed(_killed), do: {:error, :killed}
 
-  # The checkpoint answers a row whose first column is 1 when a reader or
-  # a writer kept it from emptying the log.
+  # The checkpoint answers a row whose first column is 1 when it was kept
+  # from emptying the log.
   defp empty_log(conn) do
     case select_unopened(conn, "PRAGMA wal_checkpoint(TRUNCATE)", []) do
       {:ok, [[0 | _frames]]} -> :ok
-      {:ok, _busy} -> {:error, "its write-ahead log is in use and could not be emptied"}
+      {:ok, _busy} -> {:error, :log_in_use}
       {:error, _reason} = refused -> refused
     end
   end

@@ -176,7 +176,7 @@ defmodule Arca.CallLog do
 
         {:error, reason} ->
           Logger.warning(
-            "[Arca.CallLog] the database was not rebuilt (#{reason}), so #{database} may still " <>
+            "[Arca.CallLog] the database was not rebuilt (#{why(reason)}), so #{database} may still " <>
               "hold what a deleted call was given. The CYFR opens, and its next opening tries " <>
               "again: the rebuild needs #{room(database)} free beside that file " <>
               "and as much in the temporary folder"
@@ -186,6 +186,10 @@ defmodule Arca.CallLog do
       end
     end
   end
+
+  defp why(:interrupted), do: "it took longer than #{div(@rebuild_limit_ms, 1000)} s"
+  defp why(:log_in_use), do: "its write-ahead log is in use"
+  defp why(reason), do: to_string(reason)
 
   defp room(database) do
     # arca:bypass-ok=B — the size of the opening's own database file.
