@@ -379,6 +379,32 @@ defmodule Cyfr.PlatformSettingsTest do
       end
     end
 
+    # The owner words a range in the unit a value was written in by
+    # reading the validator's own sentence: every setting read in another
+    # unit than it stores has a validator whose refusal it can so word.
+    test "a number past any setting's range, written in the unit a person reads, is refused in that unit",
+         %{ctx: ctx} do
+      for %{unit: unit, shown: shown} = entry <- Roster.entries(), unit != shown do
+        assert {:error, {:invalid, key, form}} =
+                 Settings.set(ctx, entry.key, "999999999999999999", unit: "#{shown}")
+
+        assert key == entry.key
+        assert form =~ ~r/\Amust be from [\d,]+ to [\d,]+ #{shown}\z/, "#{entry.key}: #{form}"
+      end
+    end
+
+    # A write another came before is stale whatever it carries.
+    test "a stale write is refused as stale before its value is read", %{ctx: ctx} do
+      stale = revision()
+      assert {:ok, _} = Settings.set(ctx, "frame_invocation_max", "240")
+
+      for {raw, opts} <- [{"0.01", [unit: "days"]}, {"half", []}, {"2", [unit: "weeks"]}] do
+        assert Settings.set(ctx, "session_ttl_hours", raw, [revision: stale] ++ opts) ==
+                 {:error, :stale},
+               raw
+      end
+    end
+
     test "written in the stored unit, or with no unit named, is the value itself", %{ctx: ctx} do
       assert {:ok, %{value: 90_500}} =
                Settings.set(ctx, "browser_idle_ms", "90500", unit: "milliseconds")
@@ -439,10 +465,17 @@ defmodule Cyfr.PlatformSettingsTest do
       assert Settings.set(ctx, "session_ttl_hours", "2", unit: "weeks") ==
                {:error, {:invalid, "session_ttl_hours", "is written in days or hours"}}
 
-      # The range is the validator's still, on the converted value.
-      assert {:error,
-              {:invalid, "browser_idle_ms", "must be a whole number of milliseconds" <> _}} =
-               Settings.set(ctx, "browser_idle_ms", "0", unit: "minutes")
+      # The range is the validator's still, on the converted value, and is
+      # said in the unit the value was written in.
+      assert Settings.set(ctx, "browser_idle_ms", "0", unit: "minutes") ==
+               {:error, {:invalid, "browser_idle_ms", "must be from 1 to 1,440 minutes"}}
+
+      assert Settings.set(ctx, "session_ttl_hours", "999999", unit: "days") ==
+               {:error, {:invalid, "session_ttl_hours", "must be from 0 to 36,500 days"}}
+
+      # Written in the stored unit, it is the validator's own sentence.
+      assert {:error, {:invalid, "session_ttl_hours", "must be a whole number of hours" <> _}} =
+               Settings.set(ctx, "session_ttl_hours", "999999999")
 
       assert revision() == before
     end

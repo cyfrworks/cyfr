@@ -175,7 +175,7 @@ defmodule Cyfr.Platform.Settings do
     %{
       key: key,
       label: entry.label,
-      help: entry.help,
+      help: help(entry, shown_unit),
       group: Atom.to_string(entry.group),
       unit: unit_name(entry.unit),
       shown_value: shown_value,
@@ -192,6 +192,23 @@ defmodule Cyfr.Platform.Settings do
       set_at: row && row.set_at
     }
   end
+
+  # The entry's sentence beside a value read in `unit`: where that is the
+  # stored unit and not the one the sentence is written in, its "Empty
+  # goes back to" names the default in the unit read, as the placeholder
+  # does (`empty/2`).
+  defp help(%Entry{help: help, unit: unit, shown: shown, default: default} = entry, unit)
+       when unit != shown and is_integer(default) do
+    {amount, in_shown} = shown(entry, default)
+
+    String.replace(
+      help,
+      "Empty goes back to #{delimited(amount)} #{in_shown}.",
+      "Empty goes back to #{delimited(default)} #{unit}."
+    )
+  end
+
+  defp help(%Entry{help: help}, _unit), do: help
 
   @doc """
   A stored `value` of `entry` as a person reads it, with its unit: in the
@@ -228,6 +245,11 @@ defmodule Cyfr.Platform.Settings do
         {_amount, _another} -> default
       end
 
+    delimited(amount)
+  end
+
+  # A whole number with its thousands apart: "10,000".
+  defp delimited(amount) do
     amount
     |> Integer.to_string()
     |> String.reverse()
@@ -299,24 +321,29 @@ defmodule Cyfr.Platform.Settings do
   is written in, the setting's own or the one a person reads it in
   (`stored/3`); without it, the unit the setting stores.
 
-  The value passes the roster's validator first, `{:error, {:invalid,
-  key, form}}` naming the form and range it must take. A key the
-  environment pins is `{:error, :pinned}`. `opts[:revision]` is the store
-  revision the change was made against, as `list/1` answered it; without
-  it, the revision is read now. A write since that revision is `{:error,
-  :stale}`, and a store that cannot write is `{:error, :unavailable}`:
-  either way nothing changed. The change reaches new and refreshed work
+  A key the environment pins is `{:error, :pinned}`. `opts[:revision]` is
+  the store revision the change was made against, as `list/1` answered
+  it; without it, the revision is read now. A write since that revision
+  is `{:error, :stale}`, said before the value is read, so a stale write
+  is stale whatever it carries. The value then passes the roster's
+  validator, `{:error, {:invalid, key, form}}` naming the form and range
+  it must take, the range in the unit the value was written in ("must be
+  from 0 to 36,500 days"). A store that cannot write is `{:error,
+  :unavailable}`. In every refusal nothing changed. The change reaches new and refreshed work
   at once on this server.
   """
   @spec set(Sanctum.Context.t(), String.t(), term(), keyword()) ::
           {:ok, %{key: String.t(), value: Store.value(), revision: pos_integer()}}
           | {:error, refusal()}
   def set(%Sanctum.Context{} = ctx, key, raw, opts \\ []) when is_binary(key) and is_list(opts) do
+    # The revision before the value: a write another came before is stale
+    # whatever it carries, never told that its number is wrong.
     with {:ok, entry} <- fetch(key),
          :ok <- unpinned(key),
-         {:ok, raw} <- stored(entry, raw, named_unit(entry, Keyword.get(opts, :unit))),
-         {:ok, value} <- validate(entry, raw),
          {:ok, revision} <- snapshot(ctx.instance, opts),
+         unit = named_unit(entry, Keyword.get(opts, :unit)),
+         {:ok, raw} <- stored(entry, raw, unit),
+         {:ok, value} <- validate(entry, raw, unit),
          {:ok, next} <- written(Store.put(ctx.instance, key, value, revision, writer(ctx))) do
       Logger.info("[Cyfr.Platform.Settings] #{key} set by #{writer(ctx)} at revision #{next}")
 
@@ -364,12 +391,29 @@ defmodule Cyfr.Platform.Settings do
     if List.keymember?(pinned(), key, 0), do: {:error, :pinned}, else: :ok
   end
 
-  defp validate(%Entry{key: key, validator: validator}, raw) do
+  defp validate(%Entry{key: key, validator: validator} = entry, raw, unit) do
     case validator.(raw) do
       {:ok, value} -> {:ok, value}
-      {:error, form} -> {:error, {:invalid, key, form}}
+      {:error, form} -> {:error, {:invalid, key, in_unit(form, entry, unit)}}
     end
   end
+
+  # The validator words its range in the unit the setting stores. A value
+  # written in the unit a person reads is told its range in that unit: the
+  # bounds divided, the lower up and the upper down, so every number
+  # inside them is one the validator takes.
+  defp in_unit(form, %Entry{unit: stored, shown: shown}, shown) when shown != stored do
+    with factor when is_integer(factor) <- Map.get(@factors, {stored, shown}),
+         [_, low, high] <- Regex.run(~r/ from (\d+) to (\d+)\z/, form) do
+      low = div(String.to_integer(low) + factor - 1, factor)
+      high = div(String.to_integer(high), factor)
+      "must be from #{delimited(low)} to #{delimited(high)} #{shown}"
+    else
+      _no_range -> form
+    end
+  end
+
+  defp in_unit(form, _entry, _unit), do: form
 
   # The revision the write is conditioned on: the store's now, which the
   # write's compare-and-set names. A revision the caller read must be the

@@ -87,7 +87,7 @@ defmodule Cyfr.PlatformSettingsTwoCyfrsTest do
     assert {:ok, %{value: 77}} = Store.get(a, @key)
   end
 
-  test "B's Settings page does not refresh on A's change, and refreshes on its own",
+  test "B's Settings page hears nothing of A's change, and is told of its own CYFR's",
        %{a: a, b: b} do
     view_a = settings_page!(:a, a, "platform")
     view_b = settings_page!(:b, b, "platform")
@@ -101,17 +101,27 @@ defmodule Cyfr.PlatformSettingsTwoCyfrsTest do
     {:ok, _} = Cyfr.Platform.Settings.set(context(a), @key, "77")
 
     # The broadcast is sent before `set/4` answers, so a message to either
-    # page is in its mailbox; `render/1` is served after it.
-    assert revision!(view_a) == revision + 1
+    # page is in its mailbox; `render/1` is served after it. A's page is
+    # told of the change at A; its form stays as it was read, and reads
+    # again when asked to. B's page hears nothing.
+    at_a = revision!(view_a)
+    assert has_element?(view_a, ~s([data-test="settings-elsewhere"]))
+    refute has_element?(view_a, "input#setting-#{@key}[value='77']")
+    view_a |> element(~s([data-test="settings-read"])) |> render_click()
+    assert revision!(view_a) == at_a + 1
     assert has_element?(view_a, "input#setting-#{@key}[value='77']")
     assert revision!(view_b) == revision
+    refute has_element?(view_b, ~s([data-test="settings-elsewhere"]))
     refute has_element?(view_b, "input#setting-#{@key}[value='77']")
 
     {:ok, _} = Cyfr.Platform.Settings.set(context(b), @key, "55", revision: quiet)
 
+    assert has_element?(view_b, ~s([data-test="settings-elsewhere"]))
+    assert revision!(view_b) == revision
+    view_b |> element(~s([data-test="settings-read"])) |> render_click()
     assert revision!(view_b) == quiet + 1
     assert has_element?(view_b, "input#setting-#{@key}[value='55']")
-    assert revision!(view_a) == revision + 1
+    refute has_element?(view_a, ~s([data-test="settings-elsewhere"]))
   end
 
   test "B, which can have no link, makes its invitation as its browser address's link and says " <>
@@ -254,15 +264,11 @@ defmodule Cyfr.PlatformSettingsTwoCyfrsTest do
   defp address(:a, a), do: Sanctum.private_address(a)
   defp address(:b, _b), do: Instances.origin(:b)
 
+  # The store revision the page read its form at and writes against, which
+  # it holds: `render/1` first, so what it was sent has been served.
   defp revision!(view) do
-    [revision] =
-      view
-      |> element("#platform-settings input[name=revision]")
-      |> render()
-      |> LazyHTML.from_fragment()
-      |> LazyHTML.attribute("value")
-
-    String.to_integer(revision)
+    render(view)
+    :sys.get_state(view.pid).socket.assigns.settings_revision
   end
 
   # The person `id` in `instance`'s file with their account's identity
