@@ -689,7 +689,7 @@ defmodule PrismWeb.ShellWaitingTest do
       view = shell!(conn)
 
       assert has_element?(view, @stands)
-      assert has_element?(view, @line, "A newer version of this canvas is ready")
+      assert has_element?(view, @line, "A newer version of garden is ready")
 
       assert has_element?(
                view,
@@ -718,15 +718,15 @@ defmodule PrismWeb.ShellWaitingTest do
       assert has_element?(
                view,
                @line <>
-                 ~s([aria-label="A newer version of this canvas is ready"]) <>
+                 ~s([aria-label="A newer version of garden is ready"]) <>
                  " .canvas-dock-wait-long",
-               "A newer version of this canvas is ready"
+               "A newer version of garden is ready"
              )
 
       assert has_element?(
                view,
                @line <> ~s( .canvas-dock-wait-short[aria-hidden="true"]),
-               "Newer canvas"
+               "Newer garden"
              )
     end
 
@@ -737,7 +737,7 @@ defmodule PrismWeb.ShellWaitingTest do
       [_, name] = Regex.run(~r/\At:local\.(.+)\z/, Prima.Layout.default().daily)
       older!(ctx, name, "1.1.0")
       view = shell!(conn)
-      assert has_element?(view, @line, "A newer version of this canvas is ready")
+      assert has_element?(view, @line, "A newer version of #{name} is ready")
     end
 
     test "is not told of a canvas none of their threads is drawn on, until their layout names it",
@@ -823,8 +823,10 @@ defmodule PrismWeb.ShellWaitingTest do
 
       # The first puts the daily canvas's away and is told of the other,
       # which a second screen, opened then, puts away.
+      assert has_element?(one, @line, "A newer version of garden is ready")
       one |> element("#canvas-newer-close") |> render_click()
       assert has_element?(one, @line <> ~s([title^="meadow 1.1.0"]))
+      assert has_element?(one, @line, "A newer version of meadow is ready")
       two = shell!(conn)
       assert has_element?(two, @line <> ~s([title^="meadow 1.1.0"]))
       two |> element("#canvas-newer-close") |> render_click()

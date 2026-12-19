@@ -88,10 +88,10 @@ import {
   today,
   told,
   week
-} from "../../../../../seed/entries/local/t/canvas/0.15.1/src/model.ts"
-import * as canvasModel from "../../../../../seed/entries/local/t/canvas/0.15.1/src/model.ts"
+} from "../../../../../seed/entries/local/t/canvas/0.15.2/src/model.ts"
+import * as canvasModel from "../../../../../seed/entries/local/t/canvas/0.15.2/src/model.ts"
 
-const VERSION = new URL("../../../../../seed/entries/local/t/canvas/0.15.1/", import.meta.url)
+const VERSION = new URL("../../../../../seed/entries/local/t/canvas/0.15.2/", import.meta.url)
 const SCAFFOLD = new URL("../../../lib/compendium/scaffold.ex", import.meta.url)
 
 const manifest = () => JSON.parse(readFileSync(new URL("cyfr-manifest.json", VERSION), "utf8"))
@@ -943,15 +943,14 @@ describe("what needs attention", () => {
 
   // A run that stopped at a question has ended: its words say so, and only a
   // pending question (the system layer's pill) says waiting.
-  test("a held run that stopped at a question reads in the past tense, and no cause reads as waiting", () => {
+  test("a run that stopped at a question is no failure: its row says so in the past tense, and no cause reads as waiting", () => {
     const state = folded(
       failed("a", {reference: "r:local.weather:1.0.0", error: {class: "confirmation_required", cause: "stopped_at_question"}}),
       failed("b", {reference: "r:local.weather:1.0.0", error: {class: "confirmation_required", cause: "stopped_at_question"}})
     )
-    assert.deepEqual(
-      causes(state).map((c) => [c.cause, c.short, c.count]),
-      [["stopped_at_question", "Stopped at a question", 2]]
-    )
+    assert.deepEqual(causes(state), [])
+    assert.deepEqual(recentRows(state, 8).rows.map((row) => [row.status, row.reason]), [["warn", "Stopped at a question"], ["warn", "Stopped at a question"]])
+    assert.equal(today(state, new Date()).sentence, "None of your last 2 runs failed.")
     const causesOfPayload = ["failed", "cancelled", "timed_out", "refused", "needs_setup", "stopped_at_question",
       "rate_limited", "unavailable", "bad_input", "not_found", "uncertain"]
     assert.deepEqual(causesOfPayload.map(shortReason).filter((said) => /wait/i.test(said)), [])
@@ -1005,6 +1004,14 @@ describe("what needs attention", () => {
     assert.match(today(EMPTY, now).date, /30/)
   })
 
+  test("one last run that did not fail is said by how it ended", () => {
+    const said = (item) => today(folded(item), new Date()).sentence
+    assert.equal(said(run("a", "completed")), "Your last run finished.")
+    assert.equal(said({...run("a", "completed"), answered: "err"}), "Your last run ended with an error.")
+    assert.equal(said(failed("a", {error: {class: "confirmation_required", cause: "stopped_at_question"}})), "Your last run stopped at a question.")
+    assert.equal(said(run("a", "cancelled")), "Your last run was cancelled.")
+  })
+
   test("short reasons come from the cause, and a cause the canvas has no words for reads as failed", () => {
     assert.equal(shortReason("needs_setup"), "Needs setup")
     assert.equal(shortReason("timed_out"), "Timed out")
@@ -1020,20 +1027,23 @@ describe("a run that answered with an error", () => {
   // The stream's `answered`, `ok` or `err`, absent until a run has answered.
   const answered = (id, value) => ({...run(id, "completed"), answered: value})
 
-  test("is drawn as ended with an error, never as finished: its row, its square, the day's sentence and what needs attention", () => {
+  test("is drawn as ended with an error, never as finished, and is no failure: its row, its square, the day's sentence and what needs attention", () => {
     const state = folded(answered("a", "err"), answered("b", "ok"), run("c", "completed"), run("d", "started"))
-    assert.deepEqual(strip(state), ["run", "ok", "ok", "bad"])
+    assert.deepEqual(strip(state), [
+      {status: "run", said: "Running"},
+      {status: "ok", said: "Finished"},
+      {status: "ok", said: "Finished"},
+      {status: "warn", said: "Ended with an error"}
+    ])
     const rows = Object.fromEntries(recentRows(state, 8).rows.map((row) => [row.id, row]))
-    assert.deepEqual([rows.a.status, rows.a.reason], ["bad", "Ended with an error"])
+    assert.deepEqual([rows.a.status, rows.a.reason], ["warn", "Ended with an error"])
     // One that answered well, and one that carries no `answered`, read as today.
     assert.deepEqual([rows.b.status, rows.b.reason, rows.c.status, rows.c.reason], ["ok", "Finished", "ok", "Finished"])
     assert.deepEqual([answeredWithError(answered("a", "err")), answeredWithError(answered("b", "ok")), answeredWithError(run("c", "completed"))], [true, false, false])
     // A run still under way has not answered, whatever it carries.
     assert.equal(answeredWithError({...run("d", "started"), answered: "err"}), false)
-    assert.equal(today(state, new Date()).sentence, "1 of your last 3 runs failed.")
-    assert.deepEqual(causes(state).map(({cause, short, count}) => [cause, short, count]), [["answered_error", "Ended with an error", 1]])
-    // What needs attention says it ended with an error, not that it failed.
-    assert.match(component("CauseRow"), /\{cause\.cause === ANSWERED_ERROR \? "ended with an error" : "failed"\}/)
+    assert.equal(today(state, new Date()).sentence, "None of your last 3 runs failed.")
+    assert.deepEqual(causes(state), [])
   })
 
   test("names who started it and opens its run's page, as a failure does", () => {
@@ -1043,14 +1053,14 @@ describe("a run that answered with an error", () => {
     const {cyfr, calls} = shell()
     showRun(cyfr, row)
     assert.deepEqual(calls.settings, [["executions", "a"]])
-    assert.match(component("Run"), /\{row\.status === "bad" \? \(\s*<button className="link"/)
+    assert.match(component("Run"), /\{row\.status === "bad" \|\| row\.status === "warn" \? \(\s*<button className="link"/)
   })
 })
 
 describe("recent runs", () => {
   test("a strip of each held run, newest first, by its outcome", () => {
     const state = folded(run("a", "completed"), run("b", "failed"), run("c", "cancelled"), run("d", "started"))
-    assert.deepEqual(strip(state), ["run", "warn", "bad", "ok"])
+    assert.deepEqual(strip(state).map(({status}) => status), ["run", "warn", "bad", "ok"])
   })
 
   test("rows with a name, its kind and version, a short reason and a duration, then how many more", () => {
@@ -1113,7 +1123,7 @@ describe("recent runs", () => {
     const [row] = recentRows(folded(failed("exec_42", {origin: "schedule", retryable: true})), 8).rows
     showRun(cyfr, row)
     assert.deepEqual(calls.settings, [["executions", "exec_42"]])
-    assert.match(page(), /row\.status === "bad" \? \(\s*<button className="link"[^>]*onClick=\{\(\) => showRun\(cyfr, row\)\}/)
+    assert.match(page(), /row\.status === "bad" \|\| row\.status === "warn" \? \(\s*<button className="link"[^>]*onClick=\{\(\) => showRun\(cyfr, row\)\}/)
   })
 
   test("a failed run's row offers no Retry: its one tap opens its run's page, and the row reads the run alone", () => {
@@ -2231,7 +2241,7 @@ describe("the desk's layout", () => {
   test("a run's row rule names its element, so a running dot and a strip's running square keep their own size", () => {
     const css = readFileSync(new URL("src/index.css", VERSION), "utf8")
     // `run` is the row's class and the running status of a dot and a square.
-    assert.match(page(), /<div className="run">\s*<Dot status=\{row\.status\} \/>/)
+    assert.match(page(), /<div className="run">\s*<Dot status=\{row\.status\} said=\{row\.reason\} \/>/)
     assert.match(css, /^div\.run \{\n  display: grid;/m)
     assert.doesNotMatch(css, /^\.run \{/m)
   })
@@ -2309,10 +2319,10 @@ describe("the page's look", () => {
 })
 
 describe("the manifest", () => {
-  test("is a tincture by its block alone: no type key, at 0.15.1, the canvas's name", () => {
+  test("is a tincture by its block alone: no type key, at 0.15.2, the canvas's name", () => {
     const declared = manifest()
     assert.equal("type" in declared, false)
-    assert.equal(declared.version, "0.15.1")
+    assert.equal(declared.version, "0.15.2")
     assert.equal(declared.name, "canvas")
     assert.equal(declared.publisher, "local")
     assert.equal(typeof declared.tincture, "object")

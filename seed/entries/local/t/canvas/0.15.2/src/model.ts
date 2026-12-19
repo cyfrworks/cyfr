@@ -1100,33 +1100,31 @@ export interface Cause {
 }
 
 // Whether a run ran to its end and answered with an error: its `answered`
-// is `err`. CYFR ran it, so it is no failure of CYFR's, yet what the
-// person asked for did not go well, and the canvas never draws it as
-// finished. A run that has not answered carries no `answered`.
+// is `err`. CYFR ran it, so it did not fail, as Executions lists it
+// completed, yet its row says the error. A run that has not answered
+// carries no `answered`.
 export function answeredWithError(run: Item): boolean {
   return run.kind === "completed" && run.answered === "err";
 }
 
-// Whether a run went wrong for the person: it failed, or it answered with
-// an error.
-function wentWrong(run: Item): boolean {
-  return run.kind === "failed" || answeredWithError(run);
+// Whether a run failed: CYFR itself could not run it, the one thing the
+// canvas counts as a failure. One that stopped at a question for the person
+// ended there, and the dock holds the question while it waits.
+function runFailed(run: Item): boolean {
+  return run.kind === "failed" && !(isItem(run.error) && run.error.cause === "stopped_at_question");
 }
 
-// The cause a run that answered with an error reads as.
-export const ANSWERED_ERROR = "answered_error";
-
-// The held runs that went wrong, grouped by the cause they read as, each
+// The held runs that failed, grouped by the cause they read as, each
 // with the entries it hit, most often first; the causes most often first.
 // A failure with no error, or with a cause the canvas has no words for,
-// reads as `failed`, and a run that answered with an error as that. Every
-// class reads as exactly one cause (Cyfr.Bus.Payload).
+// reads as `failed`. Every class reads as exactly one cause
+// (Cyfr.Bus.Payload).
 export function causes(state: State): Cause[] {
   const groups = new Map<string, Cause>();
   for (const run of state.runs) {
-    if (!wentWrong(run)) continue;
+    if (!runFailed(run)) continue;
     const error = isItem(run.error) ? run.error : {};
-    const why = answeredWithError(run) ? ANSWERED_ERROR : SHORT_REASONS.has(text(error.cause)) ? text(error.cause) : "failed";
+    const why = SHORT_REASONS.has(text(error.cause)) ? text(error.cause) : "failed";
     const cause = groups.get(why) ?? {
       cause: why,
       short: shortReason(why),
@@ -1162,7 +1160,6 @@ const SHORT_REASONS = new Map([
   ["not_found", "Not found"],
   ["stopped_at_question", "Stopped at a question"],
   ["uncertain", "Outcome uncertain"],
-  [ANSWERED_ERROR, "Ended with an error"],
 ]);
 
 export function shortReason(cause: string): string {
@@ -1190,11 +1187,11 @@ export function dayHeading(thread: Thread | null, now: Date, zone: string | null
 export function today(state: State, now: Date): { date: string; sentence: string } {
   const date = dayHeading(state.thread, now, state.zone);
   const settled = state.runs.filter((run) => run.kind !== "started");
-  const failed = settled.filter(wentWrong).length;
+  const failed = settled.filter(runFailed).length;
   if (settled.length === 0) return { date, sentence: "" };
   const last = settled.length === 1 ? "your last run" : `your last ${settled.length} runs`;
   if (failed === 0) {
-    return { date, sentence: settled.length === 1 ? "Your last run finished." : `None of ${last} failed.` };
+    return { date, sentence: settled.length === 1 ? ended(settled[0]) : `None of ${last} failed.` };
   }
   const sentence =
     settled.length === 1
@@ -1205,18 +1202,20 @@ export function today(state: State, now: Date): { date: string; sentence: string
   return { date, sentence };
 }
 
+// How a run is drawn: finished, failed, ended short of either (stopped at a
+// question, ended with an error or cancelled), or running.
 export type Status = "ok" | "bad" | "warn" | "run";
 
 export function status(run: Item): Status {
-  if (wentWrong(run)) return "bad";
-  if (run.kind === "completed") return "ok";
-  if (run.kind === "cancelled") return "warn";
-  return "run";
+  if (run.kind === "started") return "run";
+  if (runFailed(run)) return "bad";
+  return run.kind === "completed" && !answeredWithError(run) ? "ok" : "warn";
 }
 
-// The held runs, newest first, as the strip shows them.
-export function strip(state: State): Status[] {
-  return state.runs.map(status);
+// The held runs, newest first, as the strip shows them, each with its
+// outcome in words.
+export function strip(state: State): { status: Status; said: string }[] {
+  return state.runs.map((run) => ({ status: status(run), said: outcome(run) }));
 }
 
 export interface RunRow {
@@ -1226,7 +1225,8 @@ export interface RunRow {
   detail: string;
   reason: string;
   duration: string;
-  // Who started a run that went wrong, in the canvas's words, or null.
+  // Who started a run that did not finish well, in the canvas's words, or
+  // null.
   starter: string | null;
 }
 
@@ -1246,10 +1246,15 @@ export function starter(origin: unknown): string | null {
 // How a run stands, in a few words: a failure by its cause, one that
 // answered with an error as that, never as finished.
 function outcome(run: Item): string {
-  if (answeredWithError(run)) return shortReason(ANSWERED_ERROR);
+  if (answeredWithError(run)) return "Ended with an error";
   if (run.kind === "failed") return shortReason(text(isItem(run.error) ? run.error.cause : ""));
   if (run.kind === "started") return "Running";
   return run.kind === "cancelled" ? "Cancelled" : "Finished";
+}
+
+// The day's sentence of a last run that did not fail.
+function ended(run: Item): string {
+  return `Your last run ${run.kind === "cancelled" ? "was cancelled" : outcome(run).toLowerCase()}.`;
 }
 
 // The first `limit` runs as rows, newest first, and how many more there are.
@@ -1263,7 +1268,7 @@ export function recentRows(state: State, limit: number): { rows: RunRow[]; more:
       detail: referenceDetail(reference),
       reason: outcome(run),
       duration: duration(run.duration_ms),
-      starter: wentWrong(run) ? starter(run.origin) : null,
+      starter: ["bad", "warn"].includes(status(run)) ? starter(run.origin) : null,
     };
   });
   return { rows, more: Math.max(0, state.runs.length - limit) };

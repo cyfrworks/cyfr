@@ -1,6 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import {
-  ANSWERED_ERROR,
   CARDS,
   EMPTY,
   GONE,
@@ -643,8 +642,8 @@ function CauseRow({ cause }: { cause: Cause }) {
       <Dot status="warn" />
       <div className="body">
         <div className="title">
-          {cause.count} {cause.count === 1 ? "run" : "runs"} {cause.cause === ANSWERED_ERROR ? "ended with an error" : "failed"}
-          {cause.cause !== ANSWERED_ERROR && cause.short !== "Failed" && <span className="muted"> · {cause.short.toLowerCase()}</span>}
+          {cause.count} {cause.count === 1 ? "run" : "runs"} failed
+          {cause.short !== "Failed" && <span className="muted"> · {cause.short.toLowerCase()}</span>}
         </div>
         <div className="chips">
           {cause.entries.map(({ ref, name, count }) => (
@@ -678,8 +677,8 @@ function Runs({ state }: { state: State }) {
       {rows.length > 0 && (
         <>
           <div className="strip" aria-label="Your last runs, newest first">
-            {squares.map((status, i) => (
-              <i key={i} className={status} title={label(status)} />
+            {squares.map(({ status, said }, i) => (
+              <i key={i} className={status} title={said} />
             ))}
           </div>
           {rows.map((row) => (
@@ -731,16 +730,16 @@ function Schedules({ state, now }: { state: State; now: Date }) {
   );
 }
 
-// A run's row. One that went wrong, failed or answered with an error,
-// names who started it and opens its run's page.
+// A run's row. One that failed, or ended short of finishing well, names who
+// started it and opens its run's page.
 function Run({ row }: { row: RunRow }) {
   const detail = [row.detail, row.starter].filter(Boolean).join(" · ");
   return (
     <div className="run">
-      <Dot status={row.status} />
+      <Dot status={row.status} said={row.reason} />
       <span className="name">
-        {row.status === "bad" ? (
-          <button className="link" title={`See why ${row.name} failed`} onClick={() => showRun(cyfr, row)}>
+        {row.status === "bad" || row.status === "warn" ? (
+          <button className="link" title="See this run" onClick={() => showRun(cyfr, row)}>
             <b>{row.name}</b>
           </button>
         ) : (
@@ -829,8 +828,8 @@ function useSaid<T = string>(): [T | null, (said: T | null) => void] {
   return [said, say];
 }
 
-function Dot({ status }: { status: Status }) {
-  return <span className={`dot ${status}`} aria-label={label(status)} />;
+function Dot({ status, said = label(status) }: { status: Status; said?: string }) {
+  return <span className={`dot ${status}`} aria-label={said} />;
 }
 
 function label(status: Status): string {
