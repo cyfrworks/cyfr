@@ -2722,3 +2722,26 @@ func TestALinkNotWholeIsAnsweredUnread(t *testing.T) {
 		t.Fatalf("a newer link answered %+v", got)
 	}
 }
+
+// A CYFR that could not be reached is said on the page in one sentence, and
+// why goes to the app's own output, which is all that says it.
+func TestWhyACYFRCouldNotBeReachedIsInTheAppsOutput(t *testing.T) {
+	a := newApp(t, t.TempDir(), &http.Client{})
+	stderr := os.Stderr
+	t.Cleanup(func() { os.Stderr = stderr })
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	os.Stderr = w
+	got := a.notOpened(t.Context(), a.epoch, "https://x.test", &signedIn{rec: &holder.Record{}}, fmt.Errorf("%w (connection reset)", shell.ErrUnavailable))
+	os.Stderr = stderr
+	w.Close()
+	if want := (answer{Home: "https://x.test", Error: shell.Sentence(shell.ErrUnavailable), Retry: true}); got != want {
+		t.Fatalf("the page is told %+v, not %+v", got, want)
+	}
+	said, err := io.ReadAll(r)
+	if want := "the CYFR at https://x.test did not open: CYFR could not be reached (connection reset)\n"; err != nil || string(said) != want {
+		t.Fatalf("the app's output held %q (%v), not %q", said, err, want)
+	}
+}

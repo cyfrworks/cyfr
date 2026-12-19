@@ -149,6 +149,8 @@ source "$ROOT/tests/browser/harness.sh"
 source "$ROOT/tests/identity-proof/front.sh"
 # shellcheck source=../identity-proof/cells.sh
 source "$ROOT/tests/identity-proof/cells.sh"
+# shellcheck source=refused.sh
+source "$HERE/refused.sh"
 OUT="${PROOF_OUT:-$WORK/out}"
 FIXTURE="$WORK/fixture"
 CLIENT="${PROOF_RUN_PREFIX:-}cyfr-desktop-client-$$"
@@ -170,6 +172,14 @@ cleanup() {
     [ "$code" -eq 0 ] || tail -n 30 "$APP_LOG" >&2 2>/dev/null || true
   fi
   identity_front_stop
+  # Of a script that failed, what each CYFR refused and the end of its log.
+  if [ "$code" -ne 0 ]; then
+    local cell
+    for cell in ${SERVER_CELLS[@]+"${SERVER_CELLS[@]}"}; do
+      refused_by cell_cyfr "$cell" >"$FIXTURE/out/refused-$(basename "$cell").txt" 2>&1 || true
+      tail -n 300 "$cell/boot.log" | redact_log "$cell" >"$FIXTURE/out/cyfr-$(basename "$cell").log" || true
+    done
+  fi
   ( server_stop ) || [ "$code" -ne 0 ] || code=1
   docker ps -aq --filter "name=^$CELLS-" | xargs -r docker rm -f >/dev/null 2>&1 || true
   docker network rm "$CELLS-relay" >/dev/null 2>&1 || true

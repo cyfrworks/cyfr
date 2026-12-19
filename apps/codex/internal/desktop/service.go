@@ -1220,6 +1220,11 @@ func (s *Service) notOpened(run context.Context, epoch uint64, home string, who 
 	if !s.live(epoch) {
 		return answer{Error: lockedSentence}
 	}
+	if silent {
+		// The page says only that it could not be reached: why goes to the
+		// app's own output, for whoever reads it.
+		fmt.Fprintf(os.Stderr, "the CYFR at %s did not open: %v\n", home, err)
+	}
 	return answer{Home: home, Error: shell.Sentence(err), Retry: silent}
 }
 

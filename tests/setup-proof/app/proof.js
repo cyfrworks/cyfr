@@ -327,7 +327,7 @@ lib.run("setup", {
       const listed = await rows()
       return {ok: trusted === "ok" && who === `@${NAME}` && askedSince(from).length === 0 && listed.some((l) => l.cyfr === lib.HOME && l.open),
         detail: {trusted, who, asked: askedSince(from), listed}}
-    })().catch((e) => ({ok: false, threw: String(e?.message ?? e)}))
+    })().catch(async (e) => ({ok: false, threw: String(e?.message ?? e), where: await lib.where().catch((x) => String(x))}))
     writeFileSync(path.join(FIXTURE, "second.json"), JSON.stringify(part))
     await netLog().stopLogging()
     return "quit"
