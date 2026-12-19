@@ -262,6 +262,65 @@ defmodule Aqua.ThreadListTest do
     assert id == trip.id
   end
 
+  test "those that hold something to count are asked for alone, past the window: a post unread, work open or waiting, never the person's own words nor a turn's own rows",
+       %{ada: ada, bob: bob} do
+    post = fn thread, seq, fields ->
+      at = DateTime.utc_now()
+
+      row =
+        Map.merge(
+          %{
+            id: Prima.UUID7.generate_id("msg"),
+            thread_id: thread.id,
+            athanor_id: thread.athanor_id,
+            seq: seq,
+            kind: "text",
+            author: "aqua",
+            sent_by: "agent",
+            content: "Done.",
+            inserted_at: at
+          },
+          fields
+        )
+
+      {1, _} = Arca.Repo.insert_all(Arca.Schemas.Message, [row])
+    end
+
+    _newer = workspaces!(ada.actor, for(n <- 1..205, do: "Quiet #{n}"), 10, "done", true)
+
+    [unread, read, own, steps] =
+      workspaces!(ada.actor, ~w(Unread Read Own Steps), 10_000, "done", true)
+
+    [open] = workspaces!(ada.actor, ["Open"], 10_100, "open", true)
+    [waits] = workspaces!(ada.actor, ["Waits"], 10_200, "needs_you", true)
+    [theirs] = workspaces!(bob.actor, ["Theirs"], 5, "done", true)
+    for thread <- [unread, read, theirs], do: post.(thread, 1, %{})
+    {:ok, _} = Threads.mark_read(ada.actor, read.id, 1)
+    post.(own, 1, %{author: ada.user.id, sent_by: "person"})
+    post.(steps, 1, %{kind: "tool_call"})
+
+    {:ok, trip} = SharedThreads.create(Instances.a(), ada.user.id, "Trip")
+    {:ok, _} = SharedThreads.archive(Instances.a(), ada.user.id, trip.id)
+
+    asked = fn ->
+      {:ok, threads} =
+        Aqua.threads(ada.ctx,
+          kinds: [:daily, :workspace, :shared],
+          archived: true,
+          counted: true,
+          limit: :none
+        )
+
+      ids(threads)
+    end
+
+    assert asked.() == ids([unread, open, waits])
+
+    {:ok, _} = SharedThreads.add(Instances.a(), ada.user.id, trip.id, user_id: bob.user.id)
+    {:ok, _} = SharedThreads.post(Instances.a(), bob.user.id, trip.id, "one")
+    assert Enum.sort(asked.()) == Enum.sort(ids([trip, unread, open, waits]))
+  end
+
   test "a title is found as a search folds text, in no post's body, past the list's window, " <>
          "a shared thread's too, and another athanor's never",
        %{ada: ada, bob: bob} do

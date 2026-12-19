@@ -42,8 +42,10 @@ defmodule PrismWeb.AquaPanelLive do
   of them, the one on screen brought in sight (`AquaStrip`,
   `assets/js/aqua_panel/`), and at its very foot one row unfolds the rest
   there, the latest first: earlier days and archived threads, or archived
-  chats, so many at a time with Show more at their end until the oldest is
-  listed (`read_earlier/2`).
+  chats, so many at a time with Show older at their end until the oldest is
+  listed (`read_earlier/2`). What is there is counted on the tab whether it
+  is unfolded or not, and the row that keeps it out of sight wears its
+  numbers (`read_beneath/1`).
 
   Under the list New makes the tab's kind. Under Aqua it shows today's
   thread with the box ready: a piece of work starts with what the person
@@ -257,6 +259,8 @@ defmodule PrismWeb.AquaPanelLive do
       # The earlier days and archived threads the strip lists too, while
       # the person unfolds them, `%{rows, limit, more}`; nil folded.
       |> assign(:earlier, nil)
+      # And those of both tabs that hold something to count, unfolded or not.
+      |> assign(:beneath, [])
       |> assign(:pane, nil)
       |> assign(:daily_waits, false)
       # Whether a turn runs in today's thread.
@@ -938,10 +942,10 @@ defmodule PrismWeb.AquaPanelLive do
   defp close_menu(socket), do: push_event(socket, "aqua:close_menu", %{})
 
   # What the strip lists, its rows' numbers and the tabs' sums with them
-  # (`listed/2`, `unfolded/2`): one read of all of it, at every announcement
+  # (`listed/2`, `beneath/2`): one read of all of it, at every announcement
   # of any of it, so no number of it moves without the others.
   defp read_list(socket) do
-    socket = socket |> read_today() |> read_threads()
+    socket = socket |> read_today() |> read_threads() |> read_beneath()
 
     case socket.assigns.earlier do
       %{limit: limit} -> read_earlier(socket, limit)
@@ -1003,6 +1007,20 @@ defmodule PrismWeb.AquaPanelLive do
          {:ok, shelved} <-
            Aqua.threads(ctx, kinds: [:daily, :workspace], archived: true, limit: limit + 1),
          do: {:ok, Enum.reject(days, &(today && &1.id == today.id)) ++ shelved}
+  end
+
+  # The threads of both tabs' feet that hold something to count, every one
+  # of them, so their numbers are whole however few are unfolded. Unread,
+  # what was counted stands.
+  defp read_beneath(%{assigns: %{context: ctx, today: today}} = socket) do
+    counted = &Aqua.threads(ctx, [counted: true, limit: :none] ++ &1)
+
+    with {:ok, days} <- counted.(kinds: [:daily], archived: false),
+         {:ok, shelved} <- counted.(kinds: [:daily, :workspace, :shared], archived: true) do
+      assign(socket, :beneath, Enum.reject(days ++ shelved, &(today && &1.id == today.id)))
+    else
+      {:error, _unread} -> socket
+    end
   end
 
   # The row of the thread `id` listed: what is at the strip's foot unfolds as
@@ -1663,10 +1681,10 @@ defmodule PrismWeb.AquaPanelLive do
   def handle_event("earlier", _params, socket), do: {:noreply, assign(socket, :earlier, nil)}
 
   # The row at their end: as many again.
-  def handle_event("more", _params, %{assigns: %{earlier: %{limit: limit}}} = socket),
+  def handle_event("older", _params, %{assigns: %{earlier: %{limit: limit}}} = socket),
     do: {:noreply, read_earlier(socket, limit + @earlier_page)}
 
-  def handle_event("more", _params, socket), do: {:noreply, socket}
+  def handle_event("older", _params, socket), do: {:noreply, socket}
 
   # One of those pressed: reached as any thread of the strip's is.
   def handle_event("earlier_thread", %{"id" => id}, socket) when is_binary(id) do
@@ -1924,8 +1942,8 @@ defmodule PrismWeb.AquaPanelLive do
 
   # Every change, the person's own mark moving included, reads the
   # External rows again, which tells the floating layer the chats whose
-  # lines may float (`keep_chats/2`), and the archived ones while they are
-  # unfolded. A line posted to the chat in sight is
+  # lines may float (`keep_chats/2`), and the archived ones that hold
+  # something to count, or all of them unfolded. A line posted to the chat in sight is
   # read as it lands, and one posted to the chat on screen while the panel
   # is closed floats (`float_chat/2`). Any other change of the chat picked
   # reads it again under the person's seat: renamed, archived, or no
@@ -2066,6 +2084,7 @@ defmodule PrismWeb.AquaPanelLive do
       |> assign(:sections, sections(assigns))
       |> assign(:on_row, on_row(assigns))
       |> assign(:earlier_strip, earlier_strip(assigns))
+      |> assign(:foot, foot(assigns))
       |> assign(:room, room(assigns))
       |> assign(:paste_to, paste_to(assigns))
       |> assign(:in_sight, in_sight(assigns))
@@ -2139,11 +2158,12 @@ defmodule PrismWeb.AquaPanelLive do
               phx-click="earlier"
               tabindex="-1"
               aria-expanded={to_string(@earlier != nil)}
-              aria-label={earlier_words(@door)}
+              aria-label={Enum.join(@foot.row.words, ", ")}
               class="aqua-strip-row aqua-strip-quiet"
             >
               <span class="aqua-strip-icon" aria-hidden="true"><.icon name="history" /></span>
-              <.strip_name words={[earlier_words(@door)]} />
+              <.strip_name words={@foot.row.words} />
+              <.counts of={@foot.row} />
             </button>
           </li>
           <.strip_row :for={icon <- @earlier_strip} icon={icon} />
@@ -2152,15 +2172,16 @@ defmodule PrismWeb.AquaPanelLive do
           </li>
           <li :if={@earlier != nil and @earlier.more}>
             <button
-              id="aqua-strip-more"
+              id="aqua-strip-older"
               type="button"
-              phx-click="more"
+              phx-click="older"
               tabindex="-1"
-              aria-label="Show more"
+              aria-label={Enum.join(@foot.older.words, ", ")}
               class="aqua-strip-row aqua-strip-quiet"
             >
-              <span class="aqua-strip-icon" aria-hidden="true"><.icon name="dots" /></span>
-              <.strip_name words={["Show more"]} />
+              <span class="aqua-strip-icon" aria-hidden="true"><.icon name="history" /></span>
+              <.strip_name words={@foot.older.words} />
+              <.counts of={@foot.older} />
             </button>
           </li>
         </ul>
@@ -2963,6 +2984,10 @@ defmodule PrismWeb.AquaPanelLive do
   defp unfolded(%{earlier: %{rows: rows}, door: door}, door), do: rows
   defp unfolded(_assigns, _door), do: []
 
+  # And what is there, unfolded or not, that holds something to count.
+  defp beneath(assigns, "chats"), do: chats(assigns.beneath)
+  defp beneath(assigns, _aqua), do: Enum.reject(assigns.beneath, &(&1.kind == :shared))
+
   # A heading for each tag a thread of Aqua's carries, over every thread
   # that carries it, the latest activity first as they were read. Folded it
   # draws none and sums them; long, it draws the first few until the person
@@ -3012,6 +3037,19 @@ defmodule PrismWeb.AquaPanelLive do
   defp earlier_strip(assigns) do
     for thread <- unfolded(assigns, assigns.door),
         do: %{thread_icon(thread, assigns) | push: "earlier_thread"}
+  end
+
+  # The foot's row and the one at the end of what it unfolds, each with the
+  # numbers of what it keeps out of sight: all of it folded, then the older
+  # than those unfolded.
+  defp foot(%{door: door, earlier: earlier} = assigns) do
+    beneath = beneath(assigns, door)
+    drawn = Enum.map(unfolded(assigns, door), & &1.id)
+
+    %{
+      row: summed(if(earlier, do: [], else: beneath), earlier_words(door)),
+      older: summed(Enum.reject(beneath, &(&1.id in drawn)), "Show older")
+    }
   end
 
   # New's press: under Chats it opens the card, and puts an open one away.
@@ -3174,12 +3212,12 @@ defmodule PrismWeb.AquaPanelLive do
   defp sheet_label(_external, _to), do: "Your Aqua"
 
   # The two tabs, each its name and the numbers of the threads it lists
-  # summed, those unfolded at its foot among them.
+  # summed, those at its foot among them, unfolded or not.
   defp doors(assigns),
     do: %{aqua: door("Aqua", assigns, "aqua"), chats: door("Chats", assigns, "chats")}
 
   defp door(name, assigns, door),
-    do: summed(listed(assigns, door) ++ unfolded(assigns, door), name)
+    do: summed(listed(assigns, door) ++ beneath(assigns, door), name)
 
   # The threads' numbers, each thread once, and the words that say them
   # after `name`.

@@ -2148,23 +2148,25 @@ defmodule PrismWeb.AquaPanelLiveTest do
              "today's thread and your work"
            )
 
-    # A post on an earlier day's thread is not today's.
+    # A post on an earlier day's thread is Aqua's too, and not today's.
     {:ok, earlier} = Threads.daily(Sanctum.Context.actor(me), Date.add(today.day, -1))
     fire!(me, earlier, "Weekly")
     fire!(me, today, "Morning brief")
     post = fire!(me, today, "Evening brief")
 
     wait_until(
-      fn -> has_element?(panel, ~s(#aqua-panel-button[aria-label="Aqua, 2 unread"])) end,
+      fn -> has_element?(panel, ~s(#aqua-panel-button[aria-label="Aqua, 3 unread"])) end,
       5_000,
-      "today's two posts counted on the button"
+      "today's two posts and the earlier day's counted on the button"
     )
+
+    assert says(panel, "daily") == today(me) <> ", 2 unread"
 
     # The number stands on the tab, and its words say of what, under the
     # pointer as to a screen reader.
-    assert has_element?(panel, "#aqua-panel-button .aqua-strip-unread", "2")
+    assert has_element?(panel, "#aqua-panel-button .aqua-strip-unread", "3")
     refute has_element?(panel, "#aqua-panel-button .aqua-strip-working")
-    assert has_element?(panel, "#aqua-panel-button .aqua-strip-tip", "2 unread")
+    assert has_element?(panel, "#aqua-panel-button .aqua-strip-tip", "3 unread")
 
     assert has_element?(panel, ~s(#aqua-strip-chats[aria-label="Chats, 1 unread"]))
 
@@ -2172,11 +2174,12 @@ defmodule PrismWeb.AquaPanelLiveTest do
     on_thread!(child!(panel, "aqua-panel-pane"), today.id)
 
     wait_until(
-      fn -> render(panel) && has_element?(panel, ~s(#aqua-panel-button[aria-label="Aqua"])) end,
+      fn -> says(panel, "daily") == today(me) end,
       5_000,
       "today's count cleared once today's thread is shown"
     )
 
+    assert has_element?(panel, ~s(#aqua-panel-button[aria-label="Aqua, 1 unread"]))
     assert has_element?(panel, ~s(#aqua-strip-chats[aria-label="Chats, 1 unread"]))
 
     assert {:ok, %{read_seq: seq}} = Threads.get(Sanctum.Context.actor(me), today.id)
@@ -2185,10 +2188,10 @@ defmodule PrismWeb.AquaPanelLiveTest do
     # The chats' count counts lines, not chats: a second line in the one
     # chat makes it two.
     {:ok, _} = Sanctum.SharedThreads.post(instance(), other.user_id, team.id, "one more")
-    wait_until(fn -> render(panel) && counts(panel) == {0, 2} end, 5_000, "two lines in one chat")
+    wait_until(fn -> render(panel) && counts(panel) == {1, 2} end, 5_000, "two lines in one chat")
     assert has_element?(panel, ~s(#aqua-strip-chats[aria-label="Chats, 2 unread"]))
     :ok = Sanctum.SharedThreads.mark_read(instance(), user.user_id, team.id)
-    wait_until(fn -> render(panel) && counts(panel) == {0, 0} end, 5_000, "the chat read")
+    wait_until(fn -> render(panel) && counts(panel) == {1, 0} end, 5_000, "the chat read")
 
     Cyfr.Test.Sandbox.end_views()
   end
@@ -2735,7 +2738,7 @@ defmodule PrismWeb.AquaPanelLiveTest do
     )
 
     # Midnight, as the person's day reads it: the next day's thread is
-    # today's, and the day before's count leaves the button.
+    # today's, and the day before's is counted at the list's foot.
     :ok = Aqua.put_reading(Arca.Test.SuiteBoot.instance(), me.user_id, %{"time_zone" => @east})
     next = today!(me)
     assert Date.after?(next.day, today.day)
@@ -2743,10 +2746,17 @@ defmodule PrismWeb.AquaPanelLiveTest do
     fire!(me, next, "Evening brief")
 
     wait_until(
-      fn -> counts(panel) == {2, 1} end,
+      fn -> says(panel, "daily") == today(me) <> ", 2 unread" end,
       5_000,
       "the next day's posts counted"
     )
+
+    assert counts(panel) == {3, 1}
+
+    assert has_element?(
+             panel,
+             ~s(#aqua-strip-earlier[aria-label="Earlier and archived, 1 unread"])
+           )
 
     Cyfr.Test.Sandbox.end_views()
   end
@@ -2820,10 +2830,17 @@ defmodule PrismWeb.AquaPanelLiveTest do
     fire!(me, west, "Weekly")
 
     wait_until(
-      fn -> counts(panel) == {1, 1} end,
+      fn -> says(panel, "daily") == today(me) <> ", 1 unread" end,
       5_000,
       "the western day's one post counted, not the eastern day's two"
     )
+
+    assert counts(panel) == {3, 1}
+
+    assert has_element?(
+             panel,
+             ~s(#aqua-strip-earlier[aria-label="Earlier and archived, 2 unread"])
+           )
 
     # Opened, the panel shows the day that is current now.
     {panel, _html} = open_panel(view)
@@ -3149,7 +3166,7 @@ defmodule PrismWeb.AquaPanelLiveTest do
       {unread.("#aqua-strip-threads"), unread.("#aqua-strip-doors [aria-selected=true]")}
     end
 
-    test "a tab's number is its rows' summed, the unfolded ones among them, in every window, and an earlier day read in one is read in both",
+    test "a tab's number is its rows' summed, those at its foot among them and counted once, on the foot's row folded and on their own unfolded, in every window; an earlier day read in one is read in both",
          %{conn: conn, me: me, user: user, other: other, team: team} do
       today = today!(me)
       {:ok, earlier} = Threads.daily(Sanctum.Context.actor(me), Date.add(today.day, -2))
@@ -3158,11 +3175,18 @@ defmodule PrismWeb.AquaPanelLiveTest do
       shelved = workspace!(me, "Shelved")
       _post = finished!(me, shelved)
       {:ok, _} = Threads.archive(Sanctum.Context.actor(me), shelved.id)
+      says_foot = fn panel -> panel |> element("#aqua-strip-earlier") |> render() end
 
       [a, b] = panels = for _ <- 1..2, do: child!(settled_desktop!(conn), "aqua-panel")
-      for panel <- panels, do: assert(summed(panel) == {1, 1})
-      for panel <- panels, do: earlier!(panel)
-      for panel <- panels, do: assert(summed(panel) == {3, 3})
+
+      for panel <- panels do
+        assert says_foot.(panel) =~ ~s(aria-label="Earlier and archived, 2 unread")
+        assert summed(panel) == {3, 3}
+        earlier!(panel)
+        assert says_foot.(panel) =~ ~s(aria-label="Earlier and archived")
+        refute says_foot.(panel) =~ "data-unread"
+        assert summed(panel) == {3, 3}
+      end
 
       press!(a, "#aqua-strip-thread-#{earlier.id} button")
       on_thread!(child!(a, "aqua-panel-pane"), earlier.id)
@@ -3178,27 +3202,39 @@ defmodule PrismWeb.AquaPanelLiveTest do
       fire!(me, earlier, "Weekly")
       wait_until(fn -> summed(b) == {3, 3} end, 5_000, "the post counted")
 
-      # Folded, its rows leave the sum with it; chats the same.
+      # Folded, the row has the numbers of its rows, and what comes there
+      # and is read elsewhere moves them; chats the same.
       press!(b, "#aqua-strip-earlier")
-      assert summed(b) == {1, 1}
+      assert says_foot.(b) =~ "2 unread"
+      assert summed(b) == {3, 3}
+      fire!(me, earlier, "Weekly")
+      wait_until(fn -> says_foot.(b) =~ "3 unread" end, 5_000, "the folded day's post counted")
+      assert summed(b) == {4, 4}
+      press!(a, "#aqua-strip-thread-#{earlier.id} button")
+      wait_until(fn -> says_foot.(b) =~ "1 unread" end, 5_000, "the day read in the other window")
+      assert summed(b) == {2, 2}
+
       {:ok, _} = Sanctum.SharedThreads.archive(instance(), user.user_id, team.id)
+      wait_until(fn -> counts(b) == {2, 1} end, 5_000, "the archived chat on its tab")
       chats!(b)
-      wait_until(fn -> summed(b) == {0, 0} end)
-      earlier!(b)
+      assert says_foot.(b) =~ ~s(aria-label="Archived chats, 1 unread")
       assert summed(b) == {1, 1}
       {:ok, _} = Sanctum.SharedThreads.post(instance(), other.user_id, team.id, "two")
       wait_until(fn -> summed(b) == {2, 2} end, 5_000, "the archived chat's line counted")
+      earlier!(b)
+      assert summed(b) == {2, 2}
 
       Cyfr.Test.Sandbox.end_views()
     end
 
-    test "more earlier days and archived threads than a page are all reached, the latest first, by Show more at their end, whatever else the list holds",
+    test "more earlier days and archived threads than a page are all reached, the latest first, by Show older at their end, whatever else the list holds; what is still out of sight is counted there",
          %{conn: conn, me: me, user: user} do
       today = today!(me)
       now = DateTime.utc_now()
 
       # 230 threads at work, 260 archived and 210 earlier days, each kind
-      # past the store's own window, in one order of activity.
+      # past the store's own window, in one order of activity, and the
+      # oldest of either holds a post unread.
       thread = fn n, fields ->
         at = DateTime.add(now, -n * 60, :second)
 
@@ -3243,19 +3279,43 @@ defmodule PrismWeb.AquaPanelLiveTest do
       earlier = (shelved ++ days) |> Enum.sort_by(& &1.last_message_at, {:desc, DateTime})
       ids = Enum.map(earlier, & &1.id)
 
+      for %{id: id} <- [List.last(shelved), List.last(days)] do
+        Arca.Repo.insert_all(Arca.Schemas.Message, [
+          %{
+            id: Prima.UUID7.generate_id("msg"),
+            thread_id: id,
+            athanor_id: me.athanor_id,
+            seq: 1,
+            kind: "text",
+            author: "aqua",
+            sent_by: "agent",
+            content: "Done.",
+            inserted_at: now
+          }
+        ])
+      end
+
       desktop = settled_desktop!(conn)
       panel = child!(desktop, "aqua-panel")
       assert length(works(panel)) == 230
-      more = "#aqua-strip-more"
+
+      assert has_element?(
+               panel,
+               ~s(#aqua-strip-earlier[aria-label="Earlier and archived, 2 unread"])
+             )
+
+      older = "#aqua-strip-older"
       listed = fn -> works(panel) -- Enum.map(work, & &1.id) end
 
       earlier!(panel)
       assert listed.() == Enum.take(ids, 50)
+      assert has_element?(panel, ~s(#{older}[aria-label="Show older, 2 unread"]))
 
       pages =
         Enum.reduce_while(Stream.iterate(1, &(&1 + 1)), 1, fn _n, pages ->
-          if has_element?(panel, more, "Show more") do
-            press!(panel, more)
+          if has_element?(panel, older, "Show older") do
+            assert summed(panel) == {2, 2}
+            press!(panel, older)
             {:cont, pages + 1}
           else
             {:halt, pages}
@@ -3264,6 +3324,7 @@ defmodule PrismWeb.AquaPanelLiveTest do
 
       assert pages == 10
       assert listed.() == ids
+      assert summed(panel) == {2, 2}
 
       # The oldest of each opens.
       for %{id: id} <- [List.last(shelved), List.last(days)] do
@@ -3284,9 +3345,9 @@ defmodule PrismWeb.AquaPanelLiveTest do
       kept = strip(panel)
       earlier!(panel)
       assert length(strip(panel) -- kept) == 50
-      press!(panel, more)
+      press!(panel, older)
       assert Enum.sort(strip(panel) -- kept) == Enum.sort(chats)
-      refute has_element?(panel, more)
+      refute has_element?(panel, older)
 
       Cyfr.Test.Sandbox.end_views()
     end
