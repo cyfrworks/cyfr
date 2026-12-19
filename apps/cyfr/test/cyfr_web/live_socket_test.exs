@@ -125,24 +125,61 @@ defmodule CyfrWeb.LiveSocketTest do
       Process.exit(b_socket, :kill)
     end
 
-    test "of an activation ends that opening's sockets and not a later opening's", %{a: a} do
+    test "of an earlier activation leaves the current opening's sockets connected", %{a: a} do
       earlier = %{a | activation: Prima.Instance.new_activation()}
-
-      {:ok, earlier_socket} = socket!(fn -> CyfrWeb.LiveInstances.register(:socket, earlier) end)
-
       {{:ok, _}, current_socket} = live_socket!(:a)
-      earlier_ref = Process.monitor(earlier_socket)
-      current_ref = Process.monitor(current_socket)
 
-      # The current opening's disconnect leaves the earlier one's socket.
-      :ok = LiveSocket.disconnect(a)
-      assert_receive {:DOWN, ^current_ref, :process, _, {:shutdown, :disconnected}}, 5_000
-      assert Process.alive?(earlier_socket)
-      refute_received {:DOWN, ^earlier_ref, _, _, _}
-
-      # The earlier opening's ends its own.
       :ok = LiveSocket.disconnect(earlier)
-      assert_receive {:DOWN, ^earlier_ref, :process, _, {:shutdown, :disconnected}}, 5_000
+      :ok = LiveSocket.close(earlier)
+
+      assert Process.alive?(current_socket)
+      assert CyfrWeb.LiveInstances.pids(:socket, a) == [current_socket]
+      Process.exit(current_socket, :kill)
+    end
+  end
+
+  describe "an opening's end" do
+    test "waits for its connections to go, and ends one that does not answer, however many " <>
+           "there are, within its bound",
+         %{a: a, b: b} do
+      test = self()
+
+      # Connections whose processes read nothing, as one blocked sending to
+      # a client that reads nothing.
+      stuck =
+        for _n <- 1..3 do
+          pid =
+            spawn(fn ->
+              :ok = CyfrWeb.LiveInstances.register(:socket, a)
+              send(test, {:stuck, self()})
+              Process.sleep(:infinity)
+            end)
+
+          on_exit(fn -> Process.exit(pid, :kill) end)
+          assert_receive {:stuck, ^pid}, 5_000
+          Process.monitor(pid)
+        end
+
+      {{:ok, _}, answers} = live_socket!(:a)
+      {{:ok, _}, beside} = live_socket!(:b)
+      answers = Process.monitor(answers)
+
+      began = System.monotonic_time(:millisecond)
+      :ok = LiveSocket.close(a)
+      assert System.monotonic_time(:millisecond) - began < 2_500
+
+      assert_receive {:DOWN, ^answers, :process, _, {:shutdown, :disconnected}}, 5_000
+      for ref <- stuck, do: assert_receive({:DOWN, ^ref, :process, _, :killed}, 5_000)
+      assert CyfrWeb.LiveInstances.pids(:socket, b) == [beside]
+      Process.exit(beside, :kill)
+    end
+
+    test "ends a connection admitted before it that registers after", %{a: a} do
+      ended = %{a | activation: Prima.Instance.new_activation()}
+      {:ok, socket} = socket!(fn -> CyfrWeb.LiveInstances.register(:socket, ended) end)
+      ref = Process.monitor(socket)
+      assert_receive {:DOWN, ^ref, :process, ^socket, reason}, 5_000
+      assert reason in [{:shutdown, :disconnected}, :noproc]
     end
   end
 

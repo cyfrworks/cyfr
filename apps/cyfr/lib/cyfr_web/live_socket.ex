@@ -26,14 +26,25 @@ defmodule CyfrWeb.LiveSocket do
   does, rather than `use` it: the `use` hands LiveView's connect the
   connect info as the transport gave it.
 
-  At a close of its CYFR's opening the socket is a participant
-  (`Prima.InstanceParticipant`): an operator's close ends the opening's
-  sockets (`quiesce/1`, which is `disconnect/1`), and asks again while it
-  waits.
+  An opening's connections end with it, however it ends, and this module
+  is their participant (`Prima.InstanceParticipant`): its console sockets,
+  its device channels, its frames' streams and the link service's control
+  channel (`CyfrWeb.LiveInstances`). Each was admitted to one opening and
+  asks that one for as long as it lives, so one left open would go on
+  asking an opening that answers nothing. An operator's close tells them
+  while the opening still serves (`quiesce/1`, which is `disconnect/1`),
+  and asks again while it waits; every end, one whose lease was lost
+  among them, waits for them to have gone (`close/1`) before the next
+  opening starts. Each then connects again by itself, as after a broken
+  connection, and the gate admits it to the opening there is.
   """
 
   use Phoenix.Socket
   use Prima.InstanceParticipant
+
+  # How long an opening's end waits for its connections to go before it
+  # ends them itself.
+  @close_ms 1_000
 
   channel "lvu:*", CyfrWeb.UploadChannel
   channel "lv:*", Phoenix.LiveView.Channel
@@ -57,26 +68,44 @@ defmodule CyfrWeb.LiveSocket do
   defdelegate id(socket), to: Phoenix.LiveView.Socket
 
   @doc """
-  End every socket `instance`'s opening holds, and no other's: each
-  console socket and device socket of that CYFR and activation
-  (`CyfrWeb.LiveInstances`) is told `"disconnect"`, which Phoenix's socket
-  stops on, ending its LiveViews or its device channel and returning its
-  gate ticket. A tab reconnects as any other does, and is
-  admitted or refused by its CYFR's gate then. The sockets carry no id, so
-  no broadcast by id could reach them.
+  End every connection `instance`'s opening holds, and no other's: each
+  one of that CYFR and activation (`CyfrWeb.LiveInstances.connections/1`)
+  is told `"disconnect"`, which it stops on, a console socket's LiveViews
+  with it, returning its gate ticket. Its client connects again as after
+  any broken connection, and is admitted or refused by its CYFR's gate
+  then. Asking again only repeats it.
   """
   @spec disconnect(Prima.Instance.t()) :: :ok
   def disconnect(%Prima.Instance{} = instance) do
-    message = %Phoenix.Socket.Broadcast{topic: nil, event: "disconnect", payload: %{}}
-
-    for kind <- [:socket, :device],
-        pid <- CyfrWeb.LiveInstances.pids(kind, instance),
-        do: send(pid, message)
-
-    :ok
+    instance
+    |> CyfrWeb.LiveInstances.connections()
+    |> Enum.each(&send(&1, CyfrWeb.LiveInstances.disconnect()))
   end
 
   @doc "At an operator's close (`Prima.InstanceParticipant`): `disconnect/1`."
   @impl Prima.InstanceParticipant
   def quiesce(%Prima.Instance{} = instance), do: disconnect(instance)
+
+  @doc """
+  At the end of `instance`'s opening (`Prima.InstanceParticipant`): its
+  connections are told to go (`disconnect/1`), and one still there
+  #{@close_ms} ms after, its client reading nothing say, is killed, so the
+  end waits that long at most, however many there are.
+  """
+  @impl Prima.InstanceParticipant
+  def close(%Prima.Instance{} = instance) do
+    monitors = Enum.map(CyfrWeb.LiveInstances.connections(instance), &{&1, Process.monitor(&1)})
+    :ok = disconnect(instance)
+    deadline = System.monotonic_time(:millisecond) + @close_ms
+
+    Enum.each(monitors, fn {pid, monitor} ->
+      receive do
+        {:DOWN, ^monitor, :process, ^pid, _reason} -> :ok
+      after
+        max(deadline - System.monotonic_time(:millisecond), 0) ->
+          Process.demonitor(monitor, [:flush])
+          Process.exit(pid, :kill)
+      end
+    end)
+  end
 end

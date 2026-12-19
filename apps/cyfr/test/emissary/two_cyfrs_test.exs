@@ -49,26 +49,28 @@ defmodule Emissary.TwoCyfrsTest do
 
     test "ends A's opening's frame connections, and no other opening's, however often it is asked" do
       a = Instances.a()
-      earlier = %{a | activation: Prima.Instance.new_activation()}
       at_a = Socket.connect(:shared, Prima.UUID7.request_id(), instance: a)
 
       at_b =
         Socket.connect(:shared, Prima.UUID7.request_id(), instance: Instances.b(), entry: :proxy)
 
-      at_earlier = Socket.connect(:shared, Prima.UUID7.request_id(), instance: earlier)
-
       # Each answers once its start has run, so each is registered.
-      for socket <- [at_a, at_b, at_earlier], do: Socket.state(socket)
+      for socket <- [at_a, at_b], do: Socket.state(socket)
       assert CyfrWeb.LiveInstances.pids(:frame, a) == [at_a]
 
-      assert :ok = Emissary.Web.FrameSocket.quiesce(a)
+      assert :ok = CyfrWeb.LiveSocket.quiesce(a)
       assert_receive {:socket_closed, ^at_a, 1001, "closing"}, @answer_ms
 
-      assert :ok = Emissary.Web.FrameSocket.quiesce(a)
+      assert :ok = CyfrWeb.LiveSocket.quiesce(a)
       assert %{instance: b} = Socket.state(at_b)
       assert b == Instances.b()
-      assert %{instance: ^earlier} = Socket.state(at_earlier)
       refute_received {:socket_closed, _socket, _code, _reason}
+    end
+
+    test "that came before a frame's connection registered ends it all the same" do
+      ended = %{Instances.a() | activation: Prima.Instance.new_activation()}
+      late = Socket.connect(:shared, Prima.UUID7.request_id(), instance: ended)
+      assert_receive {:socket_closed, ^late, 1001, "closing"}, @answer_ms
     end
 
     test "ends A's opening's device channels on the disconnect its live sockets are sent, and not B's" do

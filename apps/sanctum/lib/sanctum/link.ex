@@ -214,7 +214,12 @@ defmodule Sanctum.Link do
   @doc "The reach of the peer `peer` (the module doc); `nil` reaches nothing."
   @spec reach(Prima.Instance.t(), ClientIp.peer() | nil) :: reach()
   def reach(instance, peer) do
-    if ClientIp.peer?(peer), do: memoized(instance, peer), else: :refused
+    with true <- ClientIp.peer?(peer),
+         {:ok, reach} <- memoized(instance, peer) do
+      reach
+    else
+      _no_peer_or_unread -> :refused
+    end
   end
 
   @doc """
@@ -285,8 +290,8 @@ defmodule Sanctum.Link do
   end
 
   # A reach read from the store, a standing one memoized for what the
-  # session memo is bound to (the module doc). A store that does not
-  # answer refuses.
+  # session memo is bound to (the module doc), or `:error` from a store
+  # that does not answer, which `reach/2` reads as refused.
   defp memoized(instance, peer) do
     now = System.monotonic_time(:millisecond)
 
@@ -294,24 +299,16 @@ defmodule Sanctum.Link do
 
     case lookup({instance.id, :reach, peer}) do
       {^activation, reach, until} when until > now ->
-        reach
+        {:ok, reach}
 
       _miss ->
-        case read(instance, peer) do
-          {:ok, {:standing, _install} = reach} ->
-            ttl = Sanctum.Caller.memo_ttl_ms()
+        with {:ok, {:standing, _install} = reach} <- read(instance, peer) do
+          ttl = Sanctum.Caller.memo_ttl_ms()
 
-            if ttl > 0,
-              do:
-                :ets.insert(@memo, {{instance.id, :reach, peer}, {activation, reach, now + ttl}})
+          if ttl > 0,
+            do: :ets.insert(@memo, {{instance.id, :reach, peer}, {activation, reach, now + ttl}})
 
-            reach
-
-          {:ok, reach} ->
-            reach
-
-          :error ->
-            :refused
+          {:ok, reach}
         end
     end
   end
@@ -419,21 +416,27 @@ defmodule Sanctum.Link do
   The control channel's `admit`: yes for a peer that stands or is
   provisional, yes for a joining one while fewer than #{@joining_peers}
   keys are joining (the module doc's Joining's bounds), no for any other.
-  A refused or joining key is kept as a pending request.
+  A refused or joining key is kept as a pending request. `:unread` when
+  the store did not say how the key stands, an opening that has ended
+  among the reasons: that is no refusal, so the key is told neither, kept
+  as nothing, and asks again.
   """
-  @spec admit(Prima.Instance.t(), ClientIp.peer()) :: boolean()
+  @spec admit(Prima.Instance.t(), ClientIp.peer()) :: boolean() | :unread
   def admit(instance, peer) do
-    case reach(instance, peer) do
-      :refused ->
+    case memoized(instance, peer) do
+      {:ok, :refused} ->
         pend(instance, peer)
         false
 
-      :joining ->
+      {:ok, :joining} ->
         pend(instance, peer)
         GenServer.call(__MODULE__, {:join, instance, peer})
 
-      _standing_or_provisional ->
+      {:ok, _standing_or_provisional} ->
         true
+
+      :error ->
+        :unread
     end
   end
 
