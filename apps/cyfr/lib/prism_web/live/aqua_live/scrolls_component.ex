@@ -655,7 +655,7 @@ defmodule PrismWeb.AquaLive.ScrollsComponent do
         <label
           :if={@pack.origin == "brought"}
           for={@upload}
-          class="block w-full cursor-pointer rounded-md px-2 py-1 text-left text-label text-text-primary underline hover:bg-surface-overlay"
+          class="block w-full cursor-pointer rounded-md px-2 py-1 text-left text-label text-text-primary hover:bg-surface-overlay"
         >
           Add a newer file
         </label>
@@ -712,7 +712,7 @@ defmodule PrismWeb.AquaLive.ScrollsComponent do
               >
                 <label
                   for={@uploads.pack.ref}
-                  class="cursor-pointer rounded-md px-2 py-1 text-label text-text-primary underline hover:bg-surface-overlay hover:text-text-secondary"
+                  class="cursor-pointer rounded-md px-2 py-1 text-label text-text-primary hover:bg-surface-overlay hover:text-text-secondary"
                 >
                   Bring in a pack
                 </label>

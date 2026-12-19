@@ -1175,13 +1175,13 @@ defmodule PrismWeb.CompendiumLive do
                   <% status =
                     search_install_status(group.latest, group, @search_refreshing) %>
                   <tr
-                    class={"cursor-pointer hover:bg-gray-800/50 #{if @search_expanded == group.name, do: "bg-gray-800/40"}"}
+                    class={"cursor-pointer hover:bg-surface-overlay #{if @search_expanded == group.name, do: "bg-surface-overlay"}"}
                     phx-click="toggle_search_expand"
                     phx-value-name={group.name}
                   >
                     <td class="px-4 py-3 text-note whitespace-nowrap">
                       <span class="inline-flex items-center gap-1.5">
-                        <span class="text-text-primary underline font-mono text-label">{group.name}</span>
+                        <span class="text-text-primary font-mono text-label">{group.name}</span>
                         <span
                           :if={group.version_count > 1}
                           class="text-label text-text-muted"
@@ -1304,7 +1304,7 @@ defmodule PrismWeb.CompendiumLive do
           <button
             phx-click="filter_kind"
             phx-value-kind=""
-            class={"inline-flex items-center px-3 py-1.5 rounded-full text-sm font-medium transition-colors #{if is_nil(@kind_filter), do: "bg-gray-700 text-text-primary", else: "bg-gray-800 text-gray-400 hover:text-gray-300"}"}
+            class={"inline-flex items-center px-3 py-1.5 rounded-full text-note font-semibold transition-colors #{if is_nil(@kind_filter), do: "bg-accent-primary text-on-accent", else: "bg-surface-overlay text-text-secondary hover:text-text-secondary"}"}
           >
             All
           </button>
@@ -1312,7 +1312,7 @@ defmodule PrismWeb.CompendiumLive do
             :for={kind <- Prima.EntryRef.kinds()}
             phx-click="filter_kind"
             phx-value-kind={kind}
-            class={"inline-flex items-center px-3 py-1.5 rounded-full text-sm font-medium transition-colors #{if @kind_filter == kind, do: kind_badge_color(kind), else: "bg-gray-800 text-gray-400 hover:text-gray-300"}"}
+            class={"inline-flex items-center px-3 py-1.5 rounded-full text-note font-semibold transition-colors #{if @kind_filter == kind, do: kind_badge_color(kind), else: "bg-surface-overlay text-text-secondary hover:text-text-secondary"}"}
           >
             {kind_label(kind)}
           </button>
@@ -1339,7 +1339,7 @@ defmodule PrismWeb.CompendiumLive do
         <section :for={{kind, groups} <- @sorted_groups} data-kind={kind}>
           <div class="flex items-center gap-2 mb-1">
             <h3 class="text-note font-semibold text-text-primary">{kind_label(kind)}</h3>
-            <span class={"inline-flex items-center px-2 py-0.5 rounded text-xs font-medium #{kind_badge_color(kind)}"}>
+            <span class={"inline-flex items-center px-2 py-0.5 rounded-full text-label font-semibold #{kind_badge_color(kind)}"}>
               {length(groups)}
             </span>
           </div>
@@ -1367,11 +1367,11 @@ defmodule PrismWeb.CompendiumLive do
                     <tr
                       phx-click="toggle_expand"
                       phx-value-ref={group.name_ref}
-                      class={"cursor-pointer transition-colors #{if @expanded_ref == group.name_ref, do: "bg-gray-800/80", else: "hover:bg-gray-800/50"}"}
+                      class={"cursor-pointer transition-colors #{if @expanded_ref == group.name_ref, do: "bg-surface-overlay", else: "hover:bg-surface-overlay"}"}
                     >
                       <td class="px-4 py-3 text-note whitespace-nowrap">
                         <span class="inline-flex items-center gap-1.5">
-                          <span class="text-text-primary underline font-mono text-label">
+                          <span class="text-text-primary font-mono text-label">
                             {extract_name(group.name_ref)}
                           </span>
                           <span
@@ -1467,14 +1467,14 @@ defmodule PrismWeb.CompendiumLive do
                                         </span>
                                         <span
                                           :if={idx == 0}
-                                          class="ml-1.5 inline-flex items-center px-1.5 py-0.5 rounded-md text-label font-medium bg-surface-overlay text-text-primary underline"
+                                          class="ml-1.5 inline-flex items-center px-1.5 py-0.5 rounded-md text-label font-medium bg-surface-overlay text-text-primary"
                                         >
                                           latest
                                         </span>
                                         <% badge = provenance_badge(entry_field(ver, :provenance)) %>
                                         <span
                                           :if={badge}
-                                          class={"ml-1.5 inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-medium #{elem(badge, 1)}"}
+                                          class={"ml-1.5 inline-flex items-center px-1.5 py-0.5 rounded-full text-label font-semibold #{elem(badge, 1)}"}
                                         >
                                           {elem(badge, 0)}
                                         </span>
@@ -1517,7 +1517,7 @@ defmodule PrismWeb.CompendiumLive do
                                           </.button>
                                           <span
                                             :if={@pushing == ver_ref}
-                                            class="text-label text-text-primary underline animate-pulse"
+                                            class="text-label text-text-primary animate-pulse"
                                           >
                                             Pushing...
                                           </span>

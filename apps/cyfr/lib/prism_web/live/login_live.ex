@@ -598,16 +598,12 @@ defmodule PrismWeb.LoginLive do
     >
       <div class="max-w-md w-full space-y-8">
         <div class="text-center space-y-3">
-          <img
-            src={~p"/images/logo.jpg"}
-            alt="Aqua"
-            class="h-14 w-14 rounded-full mx-auto ring-2 ring-border-focus"
-          />
-          <p class="text-note text-text-primary underline tracking-[0.3em] mb-4">
+          <.aqua class="mx-auto h-20 w-20" />
+          <p class="text-note text-text-primary tracking-[0.3em] mb-4">
             Dear Alchemist&hellip;
           </p>
-          <h1 class="text-title md:text-4xl font-extrabold tracking-tight text-text-primary underline leading-tight">
-            Welcome to <span class="text-text-primary underline">CYFR</span>,<br /> your secure personal foundry.
+          <h1 class="text-title md:text-4xl font-extrabold tracking-tight text-text-primary leading-tight">
+            Welcome to <span class="text-text-primary">CYFR</span>,<br /> your secure personal foundry.
           </h1>
         </div>
 
@@ -615,7 +611,7 @@ defmodule PrismWeb.LoginLive do
               that hands this page the answer in the fragment. --%>
         <div id="account-return" phx-hook="SystemLayer" data-account="return" hidden></div>
 
-        <div class="bg-surface-raised rounded-lg shadow-xl p-8 space-y-4">
+        <div class="space-y-4 rounded-2xl bg-surface-raised p-8 shadow-xl">
           <%!-- A refusal is said whether or not the CYFR has a person yet. --%>
           <div
             :if={@error && !@checking && !@confirmed && !@registered}
@@ -701,14 +697,9 @@ defmodule PrismWeb.LoginLive do
                 Read the terms
               </a>
             </p>
-            <button
-              type="button"
-              phx-click="registered_seen"
-              data-test="registered-continue"
-              class="block w-full text-center px-4 py-3 bg-surface-overlay hover:bg-surface-overlay text-white rounded-full border border-border-focus transition-colors cursor-pointer"
-            >
+            <.button phx-click="registered_seen" data-test="registered-continue" class="w-full">
               Continue
-            </button>
+            </.button>
           </div>
 
           <div :if={@confirmed} role="status" data-test="confirmed" class="space-y-2 text-center">
@@ -727,7 +718,7 @@ defmodule PrismWeb.LoginLive do
             <p class="text-note text-text-primary">You are signed in.</p>
             <.link
               navigate={~p"/"}
-              class="block w-full px-4 py-3 bg-surface-overlay hover:bg-surface-overlay text-white rounded-lg border border-border-focus transition-colors"
+              class="btn flex min-h-11 w-full items-center justify-center rounded-full bg-accent-primary px-5 font-semibold text-on-accent hover:bg-accent-hover"
             >
               Go to CYFR
             </.link>
@@ -761,14 +752,9 @@ defmodule PrismWeb.LoginLive do
               </p>
             </div>
 
-            <button
-              type="button"
-              phx-click="sign_in"
-              data-test="sign-in"
-              class="flex items-center justify-center gap-3 w-full px-4 py-3 bg-surface-overlay hover:bg-surface-overlay text-white rounded-full border border-border-focus transition-colors cursor-pointer"
-            >
+            <.button phx-click="sign_in" data-test="sign-in" class="w-full">
               Sign in with your @name
-            </button>
+            </.button>
             <p
               :if={@invitation_only}
               data-test="invitation-only"
@@ -776,14 +762,9 @@ defmodule PrismWeb.LoginLive do
             >
               Only people with an invitation can join this CYFR.
             </p>
-            <button
-              type="button"
-              phx-click="create"
-              data-test="create-account"
-              class="w-full px-4 py-3 bg-surface-overlay hover:bg-surface-overlay text-text-primary rounded-full border border-border-control transition-colors cursor-pointer"
-            >
+            <.button variant="secondary" phx-click="create" data-test="create-account" class="w-full">
               Get your @name
-            </button>
+            </.button>
           </div>
         </div>
       </div>

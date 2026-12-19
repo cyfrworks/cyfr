@@ -187,7 +187,7 @@ defmodule PrismWeb.InviteLive do
           />
           <%!-- Said only of an invitation that still admits: a link that can no
                 longer be used, or one still being read, is not one. --%>
-          <h1 data-test="invite-heading" class="text-title font-bold tracking-tight text-text-primary underline">
+          <h1 data-test="invite-heading" class="text-title font-bold tracking-tight text-text-primary">
             {if @step == :invited, do: "You are invited to CYFR", else: "An invitation to CYFR"}
           </h1>
         </div>

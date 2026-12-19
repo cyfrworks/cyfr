@@ -738,7 +738,7 @@ defmodule PrismWeb.ActivitiesLive do
                   <span :if={fan_out == 0} class="text-text-muted">—</span>
                 </td>
                 <td class="overflow-hidden whitespace-nowrap p-0 invisible @3xl:visible @3xl:whitespace-normal @3xl:px-4 @3xl:py-2 text-note break-words">
-                  <span class="text-text-primary underline font-mono text-label" title={id}>{truncate(id, 14)}</span>
+                  <span class="text-text-primary font-mono text-label" title={id}>{truncate(id, 14)}</span>
                 </td>
               </tr>
 

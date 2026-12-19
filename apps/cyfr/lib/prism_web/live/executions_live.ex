@@ -526,7 +526,7 @@ defmodule PrismWeb.ExecutionsLive do
                       <span class="text-text-muted font-mono w-3 text-center">
                         {if collapsed, do: "▶", else: "▼"}
                       </span>
-                      <span class="text-text-primary underline font-mono truncate" title={group.request_id}>
+                      <span class="text-text-primary font-mono truncate" title={group.request_id}>
                         {group.request_id}
                       </span>
                       <span
@@ -605,7 +605,7 @@ defmodule PrismWeb.ExecutionsLive do
                       {format_duration(f(exec, :duration_ms))}
                     </td>
                     <td class="hidden px-4 py-2 text-note break-words @xl:table-cell">
-                      <span class="text-text-primary underline font-mono text-label" title={eid}>{short(eid)}</span>
+                      <span class="text-text-primary font-mono text-label" title={eid}>{short(eid)}</span>
                     </td>
                     <td class="hidden px-4 py-2 text-note break-words @xl:table-cell">
                       <span class="text-label text-text-secondary">

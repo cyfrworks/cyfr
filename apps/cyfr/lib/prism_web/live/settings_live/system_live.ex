@@ -238,7 +238,7 @@ defmodule PrismWeb.SettingsLive.SystemLive do
               data-test="stats-refused"
             >
               <dt class="text-label text-text-muted">Refused</dt>
-              <dd class={"text-2xl font-bold mt-1 #{if @log_stats.refused > 0, do: "text-red-400", else: "text-green-400"}"}>
+              <dd class={"text-title font-bold mt-1 #{if @log_stats.refused > 0, do: "text-status-error", else: "text-status-success"}"}>
                 {@log_stats.refused}
               </dd>
             </.link>
@@ -247,7 +247,7 @@ defmodule PrismWeb.SettingsLive.SystemLive do
               data-test="stats-failed"
             >
               <dt class="text-label text-text-muted">Failed</dt>
-              <dd class={"text-2xl font-bold mt-1 #{if @log_stats.failed > 0, do: "text-red-400", else: "text-green-400"}"}>
+              <dd class={"text-title font-bold mt-1 #{if @log_stats.failed > 0, do: "text-status-error", else: "text-status-success"}"}>
                 {@log_stats.failed}
               </dd>
             </.link>

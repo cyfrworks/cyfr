@@ -165,7 +165,7 @@ defmodule PrismWeb.SetupLive do
             alt="Aqua"
             class="h-14 w-14 rounded-full mx-auto ring-2 ring-border-focus"
           />
-          <h1 class="text-title font-bold tracking-tight text-text-primary underline">
+          <h1 class="text-title font-bold tracking-tight text-text-primary">
             {if @set_up?, do: "Become an administrator", else: "Set up CYFR"}
           </h1>
         </div>

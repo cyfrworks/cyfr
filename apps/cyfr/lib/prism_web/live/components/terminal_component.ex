@@ -370,7 +370,7 @@ defmodule PrismWeb.TerminalComponent do
     >
       <div class="flex flex-wrap items-center justify-between gap-2 border-b border-border-default px-4 py-2">
         <span class="text-note text-text-secondary" data-test="terminal-name">
-          <span class="font-mono text-text-primary underline">{@terminal.name}</span>
+          <span class="font-mono text-text-primary">{@terminal.name}</span>
           — a terminal CYFR runs in the program's own folder<span
             :if={@terminal[:opened_at]}
             class="tabular-nums"
