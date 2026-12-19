@@ -67,28 +67,21 @@ defmodule CyfrWeb.LiveSerializer do
   defp change?(%{"meta" => %{"_target" => _field}}), do: true
   defp change?(_submit), do: false
 
-  # Pair by pair, so every pair that is not marked goes on as it came.
+  # Pair by pair, so every pair that is not marked goes on as it came. Text
+  # that is no encoding decodes to itself.
   defp pairs(form, swap) do
     form
     |> String.split("&")
     |> Enum.map_join("&", fn pair ->
       case String.split(pair, "=", parts: 2) do
         [name, value] when value != "" ->
-          if TypedSecrets.marked?(decoded(name)),
-            do: name <> "=" <> swap.(decoded(value)),
+          if TypedSecrets.marked?(URI.decode_www_form(name)),
+            do: name <> "=" <> swap.(URI.decode_www_form(value)),
             else: pair
 
         _no_value ->
           pair
       end
     end)
-  end
-
-  # Text that does not decode is taken as it stands: raising here would
-  # put it in the socket's own crash report.
-  defp decoded(text) do
-    URI.decode_www_form(text)
-  rescue
-    ArgumentError -> text
   end
 end
