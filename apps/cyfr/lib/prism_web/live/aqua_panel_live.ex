@@ -8,21 +8,23 @@ defmodule PrismWeb.AquaPanelLive do
   drawn over it.
 
   On the desk the strip (`#aqua-strip`) stands at the screen's left edge
-  whether or not the panel is open. Its row holds today's daily thread
+  whether or not the panel is open. CYFR's mark and the person's @name
+  head it. Its row holds today's daily thread
   first, then every workspace thread not archived and every chat, the
   latest activity first, in one order (`strip/1`): an icon of two letters
-  of the thread's name at most on a colour its id gives, square for a
-  thread of the person's own and round for people, with how many posts are
-  new and a mark while it waits on the person, and its name beside it where
-  the strip has room (`assets/css/aqua_panel.css`); its label is the whole
-  of it. Its place is its last activity, the time of the last post written
+  of the thread's name at most on a tint its id gives, square for a
+  thread of the person's own and round for people, with one star
+  (`PrismWeb.Drawings.sparkle/1`) while any post in it is new or it waits
+  on the person, and its name beside it where the strip has room
+  (`assets/css/aqua_panel.css`). Its words say which, and how many, to a
+  screen reader, and under the pointer or the keyboard. Its place is its last activity, the time of the last post written
   in it, the person's own included, or its making before any, and the
   order, the counts and the lists' rows are one read (`read_threads/1`). A
   press is that row's. The strip draws as many as fit (`AquaStrip`,
   `assets/js/aqua_panel/`). After them + offers new work with Aqua
   (`new_work`) and a new chat (`people`). At its foot stand Aqua's button,
-  with CYFR's logo and today's new posts, Chats, with the chats' new
-  lines, Tinctures, which opens the shell's door to them (`#shell-door`,
+  with Aqua's face, and Chats, each with the same star and the words of
+  all that stands behind it (`doors/1`), Tinctures, which opens the shell's door to them (`#shell-door`,
   `PrismWeb.ShellLive.Door`), and Settings. A person with no athanor of
   their own has the foot's last two alone, and the door's button only
   while something is shared with them. In the hand the foot
@@ -187,7 +189,7 @@ defmodule PrismWeb.AquaPanelLive do
   fails; once the person no longer sits in a chat, or it is archived,
   every line of it is taken down there. The layer's hook destroyed, as a
   lost connection destroys it, takes every line with it. Another thread's
-  lines count on its icon.
+  lines are counted in its words, under its star.
 
   Nested in the desktop, which stays while the person moves between the
   pages drawn over it, so the panel stays open across them; it remounts
