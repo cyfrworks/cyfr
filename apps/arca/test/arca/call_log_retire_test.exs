@@ -36,7 +36,7 @@ defmodule Arca.CallLogRetireTest do
     }
 
     target = %Arca.Instance.Target{
-      database: Path.join(dir, "cyfr.db"),
+      database: Path.join(dir, "data/cyfr.db"),
       storage: {:local, Path.join(dir, "data")}
     }
 
@@ -88,9 +88,13 @@ defmodule Arca.CallLogRetireTest do
     assert [_before, said] =
              String.split(log, "the old calls that could hold a typed key are deleted")
 
-    assert said =~ "their bytes may remain in " <> database
+    assert said =~ "their bytes may remain in the database file until it is rebuilt"
     assert said =~ "is not tried again"
-    assert said =~ "stop this CYFR and run sqlite3 on that file with the statement VACUUM"
+
+    # What a person runs, with the file where they find it, then the
+    # server's own name for it.
+    assert said =~ "stop CYFR with cyfr down, run sqlite3 data/cyfr.db VACUUM in CYFR's folder"
+    assert said =~ "The server names the file " <> database
     assert literal?(database)
 
     # With all the time it needs, the next opening leaves the file alone.

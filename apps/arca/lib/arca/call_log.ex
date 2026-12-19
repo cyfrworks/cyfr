@@ -181,19 +181,23 @@ defmodule Arca.CallLog do
         {:error, :interrupted} ->
           Logger.warning(
             "[Arca.CallLog] the old calls that could hold a typed key are deleted, but their " <>
-              "bytes may remain in #{database} until it is rebuilt, which did not finish within " <>
-              "#{div(limit_ms, 1000)} s and is not tried again. To rebuild it, stop this CYFR " <>
-              "and run sqlite3 on that file with the statement VACUUM"
+              "bytes may remain in the database file until it is rebuilt, which did not finish " <>
+              "within #{div(limit_ms, 1000)} s and is not tried again. To rebuild it: stop CYFR " <>
+              "with cyfr down, run sqlite3 #{from_data(database)} VACUUM in CYFR's folder " <>
+              "(~/cyfr, or the one CYFR_FOLDER names; with sudo on Linux), then start it with " <>
+              "cyfr up. sqlite3 is SQLite's own program, which CYFR does not install. The " <>
+              "server names the file #{database}"
           )
 
           settle(instance, @not_rebuilt)
 
         {:error, reason} ->
           Logger.warning(
-            "[Arca.CallLog] the database was not rebuilt (#{why(reason)}), so #{database} may " <>
-              "still hold what a deleted call was given. The CYFR opens, and its next opening " <>
-              "tries again: the rebuild needs #{room(database)} free beside that file and as " <>
-              "much in the temporary folder"
+            "[Arca.CallLog] the database was not rebuilt (#{why(reason)}), so " <>
+              "#{from_data(database)} in CYFR's folder (#{database} to the server) may still " <>
+              "hold what a deleted call was given. The CYFR opens, and its next opening tries " <>
+              "again: the rebuild needs #{room(database)} free beside that file and as much in " <>
+              "the temporary folder"
           )
 
           :ok
@@ -205,6 +209,16 @@ defmodule Arca.CallLog do
   defp settle(instance, record) do
     _written = Arca.ServerMetaStorage.compare_and_put(instance, @retired_key, @deleted, record)
     :ok
+  end
+
+  # The file as a person finds it: every install keeps its data in `data`
+  # in CYFR's folder, which the server may see at another place (the
+  # image, at `/app/data`).
+  defp from_data(database) do
+    case String.split(database, "/data/") do
+      [elsewhere] -> elsewhere
+      parts -> "data/" <> List.last(parts)
+    end
   end
 
   defp why(:log_in_use), do: "its write-ahead log is in use"
