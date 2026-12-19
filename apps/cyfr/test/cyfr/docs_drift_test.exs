@@ -49,7 +49,7 @@ defmodule Cyfr.DocsDriftTest do
     refute paragraph =~ "tick OpenCode"
   end
 
-  test "README's invitation paragraph says, as the link made says, that a browser opens a link only on this computer until the CYFR has a browser address" do
+  test "README's invitation paragraph says, as the link made says, that a browser opens a link only on the computer that runs CYFR until the CYFR has a browser address" do
     doc = SourceTree.read(@readme)
 
     made =
@@ -60,7 +60,7 @@ defmodule Cyfr.DocsDriftTest do
     [paragraph] = Regex.run(~r/\*\*Let someone else in\.\*\*[^\n]*/, doc)
 
     assert paragraph =~
-             "until `cyfr access browser` gives it one, a browser opens an invitation link only on this computer"
+             "until `cyfr access browser` gives it one, a browser opens an invitation link only on the computer that runs CYFR"
 
     assert made =~
              ~r/data-test="invitation-local">\s*This address opens only on the computer that runs CYFR/
@@ -217,7 +217,7 @@ defmodule Cyfr.DocsDriftTest do
 
     # API Keys is an icon of Settings, which the strip's foot opens.
     assert run =~
-             "on the **API Keys** page, in **Settings**, which the button at the top left opens",
+             "on the **API Keys** page, in **Settings**, at the foot of the strip on the left,",
            "README's first run does not say where the API Keys page is"
 
     refute run =~ "behind the gear", "README sends a person to the gear for API Keys"

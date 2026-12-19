@@ -126,7 +126,7 @@ func TestScreenOnRunsTheCommandsThroughOneSudo(t *testing.T) {
 	want := append([]string{
 		"apt-get update",
 		appCommand(dir, hex.EncodeToString(sum[:])),
-		"apt-get install -y --no-install-recommends labwc wvkbd swayidle",
+		"apt-get install -y --no-install-recommends labwc wvkbd fonts-noto-mono swayidle",
 	}, screenCommandsIn(dir)...)
 	if len(s.applied) != 1 || !slices.Equal(s.applied[0], want) {
 		t.Fatalf("applied %q, want one %q", s.applied, want)
@@ -153,7 +153,7 @@ func TestScreenOnRunsTheCommandsThroughOneSudo(t *testing.T) {
 	}
 
 	s.applied = nil
-	s.installed, s.app = []string{"labwc", "wvkbd", "swayidle", appPackage}, "0.6.0"
+	s.installed, s.app = []string{"labwc", "wvkbd", "fonts-noto-mono", "swayidle", appPackage}, "0.6.0"
 	if err := screenOn(context.Background(), &out); err != nil {
 		t.Fatal(err)
 	}
@@ -166,7 +166,7 @@ func TestScreenOnRunsTheCommandsThroughOneSudo(t *testing.T) {
 // hyphens among them, is not fetched again.
 func TestScreenOnTakesTheAppThatAnswersThisRelease(t *testing.T) {
 	s := screenProject(t)
-	s.installed, s.app = []string{"labwc", "wvkbd", "swayidle", appPackage}, "0.6.0-alpha-test.15"
+	s.installed, s.app = []string{"labwc", "wvkbd", "fonts-noto-mono", "swayidle", appPackage}, "0.6.0-alpha-test.15"
 	fetched := fetchesTheApp(t, "0.6.0-alpha-test.15", []byte("the app"), nil)
 	askInput = noInput{t}
 	var out bytes.Buffer
@@ -262,7 +262,7 @@ func TestScreenOnInterruptedChangesNothing(t *testing.T) {
 	for _, at := range []string{"sudo's prompt", "the download", "the checksums' read"} {
 		t.Run(at, func(t *testing.T) {
 			s := screenProject(t)
-			s.installed, s.app = []string{"labwc", "wvkbd", "swayidle"}, ""
+			s.installed, s.app = []string{"labwc", "wvkbd", "fonts-noto-mono", "swayidle"}, ""
 			fetched := fetchesTheApp(t, "0.6.0", []byte("the app"), nil)
 			askInput = noInput{t}
 			dir, _ := os.Getwd()

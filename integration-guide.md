@@ -1457,7 +1457,7 @@ export CYFR_TOKEN=cyfr_sk_...
 # 2b. Or create a new reagent from scratch
 cyfr new reagent my-api
 #     Edit entries/local/r/my-api/0.1.0/src/src/lib.rs on the console's Files page,
-#     or at a terminal with cyfr call file
+#     or at a terminal with cyfr call file (reagent-guide.md, Scaffold)
 cyfr build compile r:local.my-api:0.1.0
 
 # 3. Create an API key for your app (confirm it in Prism or on the box)

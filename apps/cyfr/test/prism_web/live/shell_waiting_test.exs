@@ -689,7 +689,7 @@ defmodule PrismWeb.ShellWaitingTest do
       view = shell!(conn)
 
       assert has_element?(view, @stands)
-      assert has_element?(view, @line, "A newer version of this canvas is ready")
+      assert has_element?(view, @line, "A newer version of garden is ready")
 
       assert has_element?(
                view,
@@ -718,15 +718,15 @@ defmodule PrismWeb.ShellWaitingTest do
       assert has_element?(
                view,
                @line <>
-                 ~s([aria-label="A newer version of this canvas is ready"]) <>
+                 ~s([aria-label="A newer version of garden is ready"]) <>
                  " .canvas-dock-wait-long",
-               "A newer version of this canvas is ready"
+               "A newer version of garden is ready"
              )
 
       assert has_element?(
                view,
                @line <> ~s( .canvas-dock-wait-short[aria-hidden="true"]),
-               "Newer canvas"
+               "Newer garden"
              )
     end
 
@@ -737,7 +737,7 @@ defmodule PrismWeb.ShellWaitingTest do
       [_, name] = Regex.run(~r/\At:local\.(.+)\z/, Prima.Layout.default().daily)
       older!(ctx, name, "1.1.0")
       view = shell!(conn)
-      assert has_element?(view, @line, "A newer version of this canvas is ready")
+      assert has_element?(view, @line, "A newer version of #{name} is ready")
     end
 
     test "is not told of a canvas none of their threads is drawn on, until their layout names it",
@@ -768,6 +768,65 @@ defmodule PrismWeb.ShellWaitingTest do
 
       untold!(view)
       assert put_away(user) == %{}
+    end
+
+    # Update is pressed on Preferences, a page over the desktop: closing it
+    # shows the canvas again, at the version taken, or at the old one when
+    # that version does not start.
+    for {verb, args, shown} <- [
+          {:ready, %{}, "1.1.0"},
+          {:failed, %{"stage" => "load"}, "1.0.0"}
+        ] do
+      test "taken under Settings, is tried when Settings closes, and #{shown} shows once it says #{verb}",
+           %{conn: conn, ctx: ctx, user: user, athanor: athanor} do
+        older!(ctx, "garden", "1.1.0")
+        layout!(user, athanor, "t:local.garden")
+        view = shell!(conn)
+        old = canvas(view)
+
+        render_hook(view, "page_shown", %{"path" => "/a/@me/settings/preferences"})
+
+        assert {:ok, _pulled} =
+                 PrismWeb.Ops.call_tool(person(user, athanor), "entry.pull", %{
+                   "reference" => "t:local.garden:1.1.0"
+                 })
+
+        untold!(view)
+        assert canvas(view).id == old.id
+
+        render_hook(view, "page_shown", %{"path" => "/a/@me"})
+
+        assert %{reference: %{version: "1.1.0"}} =
+                 trial = Frames.get(assigns(view).frames, {:validation, "daily"})
+
+        canvas_verb!(view, trial.id, unquote(verb), unquote(Macro.escape(args)))
+
+        assert %{state: :live, visible: true, reference: %{version: unquote(shown)}} =
+                 canvas(view)
+
+        assert assigns(view).fallbacks == %{}
+      end
+    end
+
+    # The iframe is untouched, so the page keeps what it holds, an open card
+    # edit among it.
+    test "is all a closing page looks for: with nothing newer taken, the canvas keeps its very frame",
+         %{conn: conn, ctx: ctx, user: user, athanor: athanor} do
+      older!(ctx, "garden", "1.1.0")
+      layout!(user, athanor, "t:local.garden")
+      view = shell!(conn)
+      held = canvas(view)
+      iframe = ~s(iframe[data-frame-id="#{held.id}"])
+      drawn = view |> element(iframe) |> render()
+
+      render_hook(view, "page_shown", %{"path" => "/a/@me/settings/preferences"})
+      render_hook(view, "page_shown", %{"path" => "/a/@me"})
+
+      assert canvas(view) == held
+      assert view |> element(iframe) |> render() == drawn
+      assert Frames.get(assigns(view).frames, {:validation, "daily"}) == nil
+      refute_push_event(view, "frame_state", %{})
+      refute_push_event(view, "frame_credential", %{})
     end
 
     test "put away, is not told again for that version, and is for a later one",
@@ -823,8 +882,10 @@ defmodule PrismWeb.ShellWaitingTest do
 
       # The first puts the daily canvas's away and is told of the other,
       # which a second screen, opened then, puts away.
+      assert has_element?(one, @line, "A newer version of garden is ready")
       one |> element("#canvas-newer-close") |> render_click()
       assert has_element?(one, @line <> ~s([title^="meadow 1.1.0"]))
+      assert has_element?(one, @line, "A newer version of meadow is ready")
       two = shell!(conn)
       assert has_element?(two, @line <> ~s([title^="meadow 1.1.0"]))
       two |> element("#canvas-newer-close") |> render_click()

@@ -140,6 +140,12 @@ const (
 	// restore's start: a release's migrations run in that start.
 	startHealth = 900 * time.Second
 
+	// callsDetailDeleted is the release whose first opening of a database
+	// deletes every call stored before it and rebuilds the file
+	// (Arca.CallLog.retire/1), so an update of a CYFR on an older one says
+	// so before it asks.
+	callsDetailDeleted = "0.6.0-alpha.23"
+
 	// appWorkdir is the cyfr image's WORKDIR, against which the server
 	// expands a relative path setting.
 	appWorkdir = "/app"
@@ -750,7 +756,7 @@ func (u *updater) change() (text, edits, none string, err error) {
 	} else {
 		fmt.Fprintf(&b, "\nThis CYFR's docker-compose.yml names no release (%s); this cyfr is release %s.\n", plan.cyfrImage(), u.version)
 	}
-	fmt.Fprintf(&b, "Updating it stops the stack, snapshots it into backups/, replaces docker-compose.yml with release %s's own, the snapshot keeping this one with any edits you made to it, and starts it. ", u.version)
+	fmt.Fprintf(&b, "Updating it keeps what is in it: its people, threads, files, keys and settings. It stops CYFR, takes a snapshot of it into backups/, puts release %s's own docker-compose.yml in place of this one, which the snapshot keeps with any edits you made to it, and starts it. ", u.version)
 	if changes := imageChanges(plan.managed); len(changes) == 0 {
 		fmt.Fprintln(&b, "Its images do not change.")
 	} else {
@@ -771,7 +777,11 @@ func (u *updater) change() (text, edits, none string, err error) {
 	case off:
 		fmt.Fprintln(&b, devicesGone("update"))
 	}
-	fmt.Fprintf(&b, "Before it stops anything it checks that this CYFR's database was built from release %s's schema, since there is no upgrade path between schemas; once it has started the release, only the snapshot takes CYFR back. Read the release notes first: %s/tag/%s\n", u.version, releasesPage, u.version)
+	if release.IsNewer(callsDetailDeleted, u.leaving) {
+		fmt.Fprintf(&b, "The first time release %s opens the database it deletes, once, the stored detail of every call made until then: what each was given and what it answered, where a password or a key somebody typed could stand. Activities still lists those calls. It then rebuilds the database, so that nothing of that detail stays in its file: that can take up to a minute for each gigabyte of it, and CYFR answers nothing meanwhile. Where the rebuild cannot finish, for want of free room say, CYFR starts all the same, the file may still hold some of that detail, and every later start tries again: 'docker compose logs cyfr', run in CYFR's folder, then says \"the database was not rebuilt\" and why.\n", u.version)
+		fmt.Fprintln(&b, "A copy in backups/ holds the detail of the calls made before that copy, the snapshot this update takes among them. Once the database is rebuilt and you are sure you will not go back, make a new copy with 'cyfr backup' and delete the older ones.")
+	}
+	fmt.Fprintf(&b, "Once release %s has started, only the snapshot takes CYFR back. Read the release notes first: %s/tag/%s\n", u.version, releasesPage, u.version)
 	return b.String(), edits, "", nil
 }
 

@@ -145,7 +145,15 @@ world reagent {
 
 It runs once it is compiled, the last of the next steps `cyfr new` prints: `cyfr build compile r:local.my-api:0.1.0` builds it and registers what it built. Then `cyfr run r:local.my-api api#greet --args '{"name": "world"}'` answers `"Hello, world!"`.
 
-Edit the files on the console's Files page or at a terminal with `cyfr call file`. The sections below describe each file.
+Edit the files on the console's Files page, or at a terminal with the `file` tool, which reads and writes a file whole. To edit the source in your own editor, read it into a file of yours, change it there and write it back (`jq` puts it in the call):
+
+```bash
+SOURCE=entries/local/r/my-api/0.1.0/src/src/lib.rs
+cyfr call file '{"action":"read","path":"'$SOURCE'"}' | jq -j .content > lib.rs
+cyfr call file "$(jq -n --arg path $SOURCE --rawfile content lib.rs '{action: "write", $path, $content}')"
+```
+
+`{"action":"list","path":"entries/local/r/my-api/0.1.0"}` lists a folder. A key reads with the permission `storage_read` and writes with `storage_write`, which the preset **Build reagents and tinctures** gives. The sections below describe each file.
 
 ### Cargo.toml
 
