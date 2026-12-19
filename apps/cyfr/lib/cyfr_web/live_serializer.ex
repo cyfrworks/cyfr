@@ -11,11 +11,14 @@ defmodule CyfrWeb.LiveSerializer do
 
   It runs on the raw frame, ahead of the page, its telemetry and its
   logger. It is the socket's only protocol, so a client cannot choose one
-  that skips it.
+  that skips it. Phoenix decodes a large frame in a process the socket
+  spawns for it and waits on (`:max_parse_heap_size`): what that frame
+  carries is held for the socket all the same.
   """
 
   @behaviour Phoenix.Socket.Serializer
 
+  alias CyfrWeb.LiveInstances
   alias CyfrWeb.TypedSecrets
   alias Phoenix.Socket.Message
   alias Phoenix.Socket.V2.JSONSerializer
@@ -37,11 +40,27 @@ defmodule CyfrWeb.LiveSerializer do
          } = message
        )
        when is_binary(form) do
-    swap = if change?(payload), do: fn _value -> "" end, else: &TypedSecrets.hold(topic, &1)
+    swap =
+      if change?(payload),
+        do: fn _value -> "" end,
+        else: &TypedSecrets.hold(socket(), topic, &1)
+
     %{message | payload: %{payload | "value" => pairs(form, swap)}}
   end
 
   defp kept(message), do: message
+
+  # The socket this frame came in on: the process that spawned this one when
+  # that is a socket's, and this one otherwise.
+  defp socket do
+    case Process.info(self(), :parent) do
+      {:parent, parent} when is_pid(parent) ->
+        if LiveInstances.socket?(parent), do: parent, else: self()
+
+      _none ->
+        self()
+    end
+  end
 
   # What LiveView's client sends of a changed field names the field, and a
   # submit names none.

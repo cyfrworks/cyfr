@@ -208,7 +208,7 @@ A run reaches only what its manifest declares; a call outside it is refused unas
 
 ### 5.5 Credentials
 
-A reagent's credential lives in one vault entry bound to its destination, attached to its request, sent once to the pinned address. Only a run whose person answered its secret line holds it, recorded by the run's attempt before the value reaches it; a share's material and an attach-only entry's never reach a run; a run disclosed one or dispensed one since calls no reagent, itself included, and no tool, and its output is masked of it (`Prima.Authority.credential_holder?/1`). A registry push token lives outside the vault (`Sanctum.RegistryCredentials`), as does a program's sign-in, in its kept folder, which CYFR opens only to snapshot and restore; its page passes through unlogged. A typed secret reaches its page as a one-use token (`CyfrWeb.TypedSecrets`).
+A reagent's credential lives in one vault entry bound to its destination, attached to its request, sent once to the pinned address. Only a run whose person answered its secret line holds it, recorded by the run's attempt before the value reaches it; a share's material and an attach-only entry's never reach a run; a run disclosed one or dispensed one since calls no reagent, itself included, and no tool, and its output is masked of it (`Prima.Authority.credential_holder?/1`). A registry push token lives outside the vault (`Sanctum.RegistryCredentials`), as does a program's sign-in, in its kept folder, which CYFR opens only to snapshot and restore, its page and code unlogged. A typed secret reaches its page as a one-use token (`CyfrWeb.TypedSecrets`).
 
 ### 5.6 Egress
 
