@@ -79,8 +79,8 @@ test("under Settings the desktop and Aqua hear no key, and a focus that lands th
     el: {dataset: {}, addEventListener() {}}, pushEvent: (event) => pushed.push(event), handleEvent() {}
   })
   aqua.mounted()
-  // What it says first is the screen's width.
-  assert.deepEqual(pushed.splice(0), ["posture"])
+  // What it says first is the screen.
+  assert.deepEqual(pushed.splice(0), ["screen"])
   const toggle = new Event("keydown", {cancelable: true})
   Object.assign(toggle, {key: "j", ctrlKey: true, altKey: false, shiftKey: false, metaKey: false})
   globalThis.window.dispatchEvent(toggle)

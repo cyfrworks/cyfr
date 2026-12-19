@@ -272,12 +272,17 @@ defmodule PrismWeb.AquaPanelLive do
       |> assign(:external, nil)
       |> assign(:to, "aqua")
       |> assign(:pending, nil)
-      # Whether the screen is the hand's, as the root's hook says
-      # (`posture`), nil until it has; and what the hand shows, one at a time: the
+      # What the page is to the person, as the root's hook says (`screen`):
+      # whether their browser shows it at all, and whether it is the
+      # hand's, nil until it has said; whether a page of Prism's covers the
+      # desktop (the shell says, `{:covered, _}`), taken so until it has;
+      # and what the hand shows, one at a time: the
       # strip ("list"), or the thread on screen ("thread"), its messages
       # while the panel is open and its canvas while it is closed. The desk
       # shows all three and reads neither.
+      |> assign(:shown, false)
       |> assign(:hand, nil)
+      |> assign(:covered, true)
       |> assign(:showing, "list")
       # Whether New's card, of people and a group to make, is open.
       |> assign(:starting, false)
@@ -312,6 +317,8 @@ defmodule PrismWeb.AquaPanelLive do
       # What the pane was last told, `{room, paste_to}` and in sight.
       |> assign(:told_room, nil)
       |> assign(:told_sight, nil)
+      # The chat last marked read as it came before the person.
+      |> assign(:chat_seen, nil)
       # The asks each chat placed on the layer, by the chat's process.
       |> assign(:chat_asks, %{})
 
@@ -324,6 +331,7 @@ defmodule PrismWeb.AquaPanelLive do
         |> own(token)
         |> restore()
         |> attach_hook(:tell_pane, :after_render, &tell_pane/1)
+        |> attach_hook(:see_chat, :after_render, &see_chat/1)
         |> attach_hook(:follow, :after_render, &follow/1)
 
       {:ok, socket, layout: false}
@@ -487,10 +495,16 @@ defmodule PrismWeb.AquaPanelLive do
     |> remember()
   end
 
-  # Whether the thread picked is before the person: in the hand only while
-  # it shows its messages.
+  # Whether the screen's layout shows the messages of the thread picked: in
+  # the hand only while it is at them.
   defp messages?(%{open: open, hand: true, showing: showing}), do: open and showing == "thread"
   defp messages?(%{open: open}), do: open
+
+  # Whether messages the layout shows are before the person, who then has
+  # seen them: the page has said how it is laid out, their browser shows
+  # it, and no page of Prism's covers it.
+  defp before_person?(%{shown: shown, hand: hand, covered: covered}),
+    do: shown and hand != nil and not covered
 
   # Whether a card of the daily thread waits on the person, read through
   # a daily thread, since any one reads every day's cards: the one the
@@ -877,8 +891,10 @@ defmodule PrismWeb.AquaPanelLive do
 
   # The pane is one, turned to a thread by message once it has reported
   # in; closed, the panel has no pane, and the next open mounts one on the
-  # thread shown.
-  defp switch_pane(%{assigns: %{pane: pid}} = socket, thread) when is_pid(pid) do
+  # thread shown. A pane the turn puts out of sight hears so before its
+  # switch, which would read the thread it turns to.
+  defp switch_pane(%{assigns: %{pane: pid} = assigns} = socket, thread) when is_pid(pid) do
+    socket = if in_sight(assigns) == true, do: socket, else: tell_sight(socket)
     send(pid, {:switch_thread, thread && thread.id})
     socket
   end
@@ -997,7 +1013,6 @@ defmodule PrismWeb.AquaPanelLive do
         |> end_news()
         |> assign(:error, nil)
         |> show_today()
-        |> mark_read()
 
       {:error, sentence} ->
         socket |> assign(:pending, nil) |> assign(:error, sentence)
@@ -1034,36 +1049,44 @@ defmodule PrismWeb.AquaPanelLive do
   defp pending_tab(%{pending: {_id, to}}, _default), do: to
   defp pending_tab(_assigns, default), do: default
 
-  # The person has the chat in front of them: everything in it is read. A
-  # mark that cannot move is left for the next showing; the count stays as
-  # the store last said.
-  defp mark_read(%{assigns: %{external: %{id: id}} = assigns} = socket) do
-    if chat_in_sight?(assigns) do
-      ctx = socket.assigns.context
-
-      case Sanctum.SharedThreads.mark_read(ctx.instance, ctx.user_id, id) do
-        :ok -> update(socket, :threads, &read_row(&1, id))
-        {:error, _not_marked} -> socket
-      end
-    else
-      socket
+  # After each render: a chat come before the person is read. One already
+  # there is read as its lines land (`mark_read/1`).
+  defp see_chat(%{assigns: %{chat_seen: seen} = assigns} = socket) do
+    case if(chat_in_sight?(assigns), do: assigns.external.id) do
+      ^seen -> socket
+      now -> socket |> assign(:chat_seen, now) |> mark_read()
     end
+  end
+
+  # The person has the chat in front of them: everything in it is read, and
+  # its rows are read again as the mark's move is announced. A mark that
+  # cannot move is left for the next showing.
+  defp mark_read(%{assigns: %{external: %{id: id}, context: ctx} = assigns} = socket) do
+    if chat_in_sight?(assigns),
+      do: _ = Sanctum.SharedThreads.mark_read(ctx.instance, ctx.user_id, id)
+
+    socket
   end
 
   defp mark_read(socket), do: socket
 
-  defp read_row(nil, _id), do: nil
-  defp read_row(rows, id), do: Enum.map(rows, &if(&1.id == id, do: %{&1 | unread: 0}, else: &1))
+  defp chat_in_sight?(%{to: "chat", external: %{}} = assigns),
+    do: messages?(assigns) and before_person?(assigns)
 
-  defp chat_in_sight?(%{to: "chat", external: %{}} = assigns), do: messages?(assigns)
   defp chat_in_sight?(_assigns), do: false
 
-  # The pane shows: the panel open on a thread, its posts tab, and on an
-  # External thread while Aqua is asked about it.
-  defp in_sight?(%{tab: "thread"} = assigns),
-    do: messages?(assigns) and (is_nil(assigns.external) or assigns.to == "aqua")
+  # Whether the pane is in sight: the panel open on a thread, its posts
+  # tab, and on an External thread while Aqua is asked about it; `:behind`
+  # while that is so and the page itself is not before the person.
+  defp in_sight(%{tab: "thread", external: external, to: to} = assigns) do
+    cond do
+      not messages?(assigns) or (external != nil and to != "aqua") -> false
+      before_person?(assigns) -> true
+      true -> :behind
+    end
+  end
 
-  defp in_sight?(_assigns), do: false
+  defp in_sight(_assigns), do: false
 
   # The chat Aqua is asked about, which each send from the pane carries:
   # the chat picked, once "Ask Aqua about this chat" was pressed in it.
@@ -1080,7 +1103,6 @@ defmodule PrismWeb.AquaPanelLive do
   # whether it is in sight, whenever either changed since it was last told.
   defp tell_pane(%{assigns: %{pane: pid} = assigns} = socket) when is_pid(pid) do
     room = {room(assigns), paste_to(assigns)}
-    sight = in_sight?(assigns)
 
     socket =
       if assigns.told_room == room do
@@ -1090,15 +1112,21 @@ defmodule PrismWeb.AquaPanelLive do
         assign(socket, :told_room, room)
       end
 
-    if assigns.told_sight == sight do
-      socket
-    else
-      send(pid, {:in_sight, sight})
-      assign(socket, :told_sight, sight)
-    end
+    tell_sight(socket)
   end
 
   defp tell_pane(socket), do: socket
+
+  defp tell_sight(%{assigns: %{pane: pid, told_sight: told} = assigns} = socket) do
+    case in_sight(assigns) do
+      ^told ->
+        socket
+
+      sight ->
+        send(pid, {:in_sight, sight})
+        assign(socket, :told_sight, sight)
+    end
+  end
 
   # The External thread on screen moved: renamed, archived, or no longer
   # the person's.
@@ -1259,16 +1287,17 @@ defmodule PrismWeb.AquaPanelLive do
 
   def handle_event("side", %{"side" => "canvas"}, socket), do: {:noreply, to_canvas(socket)}
 
-  # Whether the screen is the hand's. The first word of it decides what the
-  # hand begins with: the strip, or, where the page's address named a
-  # thread, its messages. A desk made narrow keeps what it showed.
+  # What the page is to the person: whether their browser shows it, and
+  # whether it is the hand's. The first word of that decides what the hand
+  # begins with: the strip, or, where the page's address named a thread, its
+  # messages. A desk made narrow keeps what it showed.
   def handle_event(
-        "posture",
-        %{"posture" => posture},
+        "screen",
+        %{"posture" => posture, "shown" => shown},
         %{assigns: %{phase: :ready, hand: was}} = socket
       )
-      when posture in ["hand", "desk"] do
-    socket = assign(socket, :hand, posture == "hand")
+      when posture in ["hand", "desk"] and is_boolean(shown) do
+    socket = assign(socket, hand: posture == "hand", shown: shown)
 
     {:noreply,
      case {was, socket.assigns} do
@@ -1286,7 +1315,7 @@ defmodule PrismWeb.AquaPanelLive do
      end}
   end
 
-  def handle_event("posture", _params, socket), do: {:noreply, socket}
+  def handle_event("screen", _params, socket), do: {:noreply, socket}
 
   # A tab at the strip's head, pressed: the strip turns to its threads,
   # Aqua's the person's own, Chats' the ones they share with people.
@@ -1333,7 +1362,7 @@ defmodule PrismWeb.AquaPanelLive do
 
   # Back from Aqua to the chat it was asked about.
   def handle_event("to_chat", _params, %{assigns: %{external: %{}}} = socket),
-    do: {:noreply, socket |> land("chat") |> mark_read()}
+    do: {:noreply, land(socket, "chat")}
 
   def handle_event("to_chat", _params, socket), do: {:noreply, socket}
 
@@ -1633,6 +1662,10 @@ defmodule PrismWeb.AquaPanelLive do
     end
   end
 
+  # A page of Prism's over the desktop, and the panel with it, or none.
+  def handle_info({:covered, covered}, socket) when is_boolean(covered),
+    do: {:noreply, assign(socket, :covered, covered)}
+
   # A tincture opened in the hand: the canvas it stands on is shown.
   def handle_info(:canvas, %{assigns: %{phase: :ready, hand: true}} = socket),
     do: {:noreply, to_canvas(socket)}
@@ -1771,7 +1804,6 @@ defmodule PrismWeb.AquaPanelLive do
       shared?(subject) and match?(%{id: ^subject}, assigns.external) ->
         socket
         |> land(pending_tab(assigns, assigns.to))
-        |> mark_read()
 
       is_nil(assigns.external) and assigns.thread != nil and
           lives_in(socket, assigns.thread) == subject ->
@@ -1817,7 +1849,7 @@ defmodule PrismWeb.AquaPanelLive do
     do: socket |> assign(to: "aqua", showing: "thread", door: "aqua") |> show_today()
 
   defp on_tab(%{assigns: %{external: %{}}} = socket, :chat),
-    do: socket |> assign(to: "chat", showing: "thread") |> mark_read()
+    do: assign(socket, to: "chat", showing: "thread")
 
   defp on_tab(socket, _tab), do: socket
 
@@ -1890,7 +1922,7 @@ defmodule PrismWeb.AquaPanelLive do
       |> assign(:earlier_strip, earlier_strip(assigns))
       |> assign(:room, room(assigns))
       |> assign(:paste_to, paste_to(assigns))
-      |> assign(:in_sight, in_sight?(assigns))
+      |> assign(:in_sight, in_sight(assigns))
 
     ~H"""
     <div

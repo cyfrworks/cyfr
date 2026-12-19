@@ -447,6 +447,12 @@ defmodule PrismWeb.ThreadPaneLiveTest do
     send(pane.pid, {:in_sight, true})
     assert_push_event(pane, "scroll:bottom", %{id: ^tape})
 
+    # Only behind another page, it leaves the person where they scrolled.
+    send(pane.pid, {:in_sight, :behind})
+    send(pane.pid, {:in_sight, true})
+    render(pane)
+    refute_push_event(pane, "scroll:bottom", %{id: ^tape})
+
     # Told again what it knows, it leaves the person where they scrolled.
     send(pane.pid, {:in_sight, true})
     render(pane)

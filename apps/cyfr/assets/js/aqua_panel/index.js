@@ -21,9 +21,9 @@
 // panel closing removes it.
 //
 // `AquaPanelKeys`, on the panel's root, which is drawn open or closed,
-// tells the panel whether the screen is the hand's (`posture`), and sends
-// `toggle` on Ctrl+J while no modal prompt is open and Settings does not
-// cover it. New's card takes the focus as it opens, on its People
+// tells the panel what the page is to the person (`screen`): whether it is
+// the hand's, and whether their browser shows it. It sends `toggle` on
+// Ctrl+J while no modal prompt is open and Settings does not cover it. New's card takes the focus as it opens, on its People
 // (`aqua:people`); Escape inside it and a press on the canvas, whose frame
 // takes the focus, close it and nothing beneath it, and
 // a focus that went with it goes back to New (`aqua:left`), one the person
@@ -275,8 +275,9 @@ export const AquaPanelKeys = {
     this.onBlur = () => {
       if (byId(CARD) && focused()?.tagName === "IFRAME") this.pushEvent("close_people", {})
     }
-    this.onResize = () => this.tell()
-    window.addEventListener("resize", this.onResize)
+    this.onScreen = () => this.tell()
+    window.addEventListener("resize", this.onScreen)
+    document.addEventListener("visibilitychange", this.onScreen)
     window.addEventListener("keydown", this.onKey)
     window.addEventListener("blur", this.onBlur)
     this.el.addEventListener("keydown", this.onCardKey)
@@ -294,20 +295,20 @@ export const AquaPanelKeys = {
 
   // The panel's view is another after a reconnect, and knows nothing yet.
   disconnected() {
-    this.posture = null
+    this.told = null
   },
 
   reconnected() {
     this.tell()
   },
 
-  // Whether the screen is the hand's or the desk's, said first and at each
-  // turn: the view decides by it what the hand shows.
+  // Said first and at each turn: the view decides by the posture what the
+  // hand shows, and marks nothing read in a page the browser does not show.
   tell() {
-    const posture = postureFor(window.innerWidth)
-    if (posture === this.posture) return
-    this.posture = posture
-    this.pushEvent("posture", {posture})
+    const screen = {posture: postureFor(window.innerWidth), shown: document.visibilityState !== "hidden"}
+    if (this.told && screen.posture === this.told.posture && screen.shown === this.told.shown) return
+    this.told = screen
+    this.pushEvent("screen", screen)
   },
 
   updated() {
@@ -321,7 +322,8 @@ export const AquaPanelKeys = {
   destroyed() {
     window.removeEventListener("keydown", this.onKey)
     window.removeEventListener("blur", this.onBlur)
-    window.removeEventListener("resize", this.onResize)
+    window.removeEventListener("resize", this.onScreen)
+    document.removeEventListener("visibilitychange", this.onScreen)
   }
 }
 

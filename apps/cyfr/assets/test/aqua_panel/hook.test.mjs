@@ -9,6 +9,7 @@ import {shownTime} from "../../js/local_time.js"
 
 // A window of `width` by `height`, with no document.
 let windowListeners
+const documentListeners = {}
 function screen(width, height) {
   windowListeners = {}
   globalThis.window = {
@@ -253,7 +254,7 @@ describe("Ctrl+J", () => {
     let prevented = false
     windowListeners.keydown(key({ctrlKey: true, preventDefault: () => (prevented = true)}))
     windowListeners.keydown(key({preventDefault: () => assert.fail("a plain j is the page's")}))
-    assert.deepEqual(pushed, ["posture", "toggle"])
+    assert.deepEqual(pushed, ["screen", "toggle"])
     assert.equal(prevented, true)
     hook.destroyed()
     assert.equal(windowListeners.keydown, undefined)
@@ -284,6 +285,9 @@ describe("the panel's root", () => {
     const doc = {
       body: {},
       activeElement: null,
+      visibilityState: "visible",
+      addEventListener: (type, fn) => (documentListeners[type] = fn),
+      removeEventListener: (type) => delete documentListeners[type],
       querySelector: () => null,
       getElementById: (id) => parts[id] ?? null
     }
@@ -301,7 +305,7 @@ describe("the panel's root", () => {
       handleEvent: (event, fn) => (handlers[event] = fn)
     })
     hook.mounted()
-    assert.deepEqual(pushed.splice(0), ["posture"], "said first")
+    assert.deepEqual(pushed.splice(0), ["screen"], "said first")
     return {
       hook, parts, pushed, focused, doc,
       at: () => doc.activeElement?.id,
@@ -318,23 +322,29 @@ describe("the panel's root", () => {
 
   afterEach(() => delete globalThis.document)
 
-  test("says whether the screen is the hand's at first, at each turn of it, and again to a view that came back", () => {
+  test("says what the page is to the person at first, at each turn of it, and again to a view that came back", () => {
     const said = []
     screen(390, 800)
     const b = before()
-    b.hook.pushEvent = (event, {posture}) => said.push([event, posture])
+    b.hook.pushEvent = (event, of) => said.push([event, of.posture, of.shown])
     windowListeners.resize()
     assert.deepEqual(said, [], "the same screen says nothing")
     window.innerWidth = 1024
     windowListeners.resize()
     window.innerWidth = 1023
     windowListeners.resize()
-    assert.deepEqual(said.splice(0), [["posture", "desk"], ["posture", "hand"]])
+    assert.deepEqual(said.splice(0), [["screen", "desk", true], ["screen", "hand", true]])
+    b.doc.visibilityState = "hidden"
+    documentListeners.visibilitychange()
+    b.doc.visibilityState = "visible"
+    documentListeners.visibilitychange()
+    assert.deepEqual(said.splice(0), [["screen", "hand", false], ["screen", "hand", true]])
     b.hook.disconnected()
     b.hook.reconnected()
-    assert.deepEqual(said, [["posture", "hand"]])
+    assert.deepEqual(said, [["screen", "hand", true]])
     b.hook.destroyed()
     assert.equal(windowListeners.resize, undefined)
+    assert.equal(documentListeners.visibilitychange, undefined)
   })
 
   test("New's card takes the focus on its People, and Escape inside it puts the card away and nothing beneath it", () => {

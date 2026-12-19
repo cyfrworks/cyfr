@@ -37,9 +37,11 @@ defmodule PrismWeb.ThreadPaneLive do
   While the pane shows a thread and is in sight the person has seen it:
   the read mark moves to the newest row when the thread opens and as each
   row lands (`Aqua.mark_read/3`, forward only). The host says whether the
-  pane shows, `in_sight` in the session (a pane with no host is in sight)
-  and `{:in_sight, boolean}` after; out of sight the mark holds, and it
-  moves to the newest row shown once the pane shows again.
+  pane is in sight, `in_sight` in the session (a pane with no host is) and
+  `{:in_sight, sight}` after: true, false while the host hides it, or
+  `:behind` while it is drawn and the page is not before the person. Only
+  in sight does the mark move, and to the newest row shown once the pane
+  is so again.
 
   The pane's own yes or no (`PrismWeb.SystemLayer.Prompt.ask/2`) is sent
   to the view that renders the pane, never past it: `{:prompt, pid,
@@ -207,14 +209,14 @@ defmodule PrismWeb.ThreadPaneLive do
   # What the panel hands the pane at its mount: the External thread it
   # picked (`room`), which each send carries, as it is when a room comes;
   # the chats a line may be pasted onto (`paste_to`); and whether the
-  # pane shows (`in_sight`), which a pane with no host does.
+  # pane is in sight (`in_sight`), which a pane with no host is.
   defp beside(socket, session) do
     room = session["room"]
 
     socket
     |> assign(:room, room)
     |> assign(:paste_to, List.wrap(session["paste_to"]))
-    |> assign(:in_sight, session["in_sight"] != false)
+    |> assign(:in_sight, Map.get(session, "in_sight", true))
     |> assign(:reads_notice?, not reads_notice_seen?(socket.assigns.context))
     |> assign(:after_delete, nil)
   end
@@ -1235,11 +1237,13 @@ defmodule PrismWeb.ThreadPaneLive do
     {:noreply, if(chats?, do: redraw_rows(socket), else: socket)}
   end
 
-  # Whether the pane shows: its read mark moves only while it does, and to
-  # the newest row shown once it shows again, which is the row it shows.
-  def handle_info({:in_sight, in_sight}, socket) when is_boolean(in_sight) do
-    back? = in_sight and not socket.assigns.in_sight
-    socket = socket |> assign(:in_sight, in_sight) |> mark_seen()
+  # Whether the pane is in sight: its read mark moves only while it is, and
+  # to the newest row shown once it is again. A pane its host hid shows its
+  # newest row as it is drawn again; one only behind another page stays
+  # where the person left it.
+  def handle_info({:in_sight, sight}, socket) when sight in [true, false, :behind] do
+    back? = sight != false and socket.assigns.in_sight == false
+    socket = socket |> assign(:in_sight, sight) |> mark_seen()
     {:noreply, if(back?, do: to_newest(socket), else: socket)}
   end
 

@@ -788,8 +788,12 @@ defmodule PrismWeb.ShellLive do
   # Whether a Dashboard page is drawn over the desktop now: the page's
   # address, as the desktop's own hook reads it after each move and at a
   # rejoin, read as the join's is (`covered_at?/1`).
-  def handle_event("page_shown", %{"path" => path}, socket) when is_binary(path),
-    do: {:noreply, assign(socket, :covered, covered_at?(path))}
+  # Aqua's panel, which the page covers too, is told.
+  def handle_event("page_shown", %{"path" => path}, socket) when is_binary(path) do
+    covered = covered_at?(path)
+    if pid = socket.assigns.aqua_panel, do: send(pid, {:covered, covered})
+    {:noreply, assign(socket, :covered, covered)}
+  end
 
   # What the person's system shows moved between light and dark while the
   # page is open (the desktop's own hook): where they left the choice to
@@ -4665,6 +4669,7 @@ defmodule PrismWeb.ShellLive do
   # Aqua's panel reports in once connected: a desktop's `settings` of
   # `aqua`, `chat` or `threads` opens it.
   def handle_info({:aqua_panel, pid}, socket) when is_pid(pid) do
+    send(pid, {:covered, socket.assigns.covered})
     if subject = socket.assigns.shown, do: send(pid, {:shown, subject})
     {:noreply, assign(socket, :aqua_panel, pid)}
   end
