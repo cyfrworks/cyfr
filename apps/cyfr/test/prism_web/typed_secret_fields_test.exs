@@ -381,9 +381,9 @@ defmodule PrismWeb.TypedSecretFieldsTest do
 
   describe "a form closed while what it asked for waits" do
     # A program at rest, its Edit open, its command changed and saved, and
-    # the confirmation that asks for, by its ref.
+    # the confirmation that asks for, by its ref; and the service.
     defp waiting_edit!(conn, ctx) do
-      backends!()
+      fake = backends!()
       for name <- ~w(first second), do: program!(ctx, name, "mcp")
       {view, _html} = mount_athanor(conn, "/programs")
       edit_program!(view, "first")
@@ -391,7 +391,7 @@ defmodule PrismWeb.TypedSecretFieldsTest do
       view |> typed_form("form[id^=edit-program-]", typed) |> render_submit()
       render_async(view, 5_000)
       assert [%{ref: ref, operation: "programs.update"}] = open_asks(ctx)
-      {view, ref}
+      {view, ref, fake}
     end
 
     defp edit_program!(view, name) do
@@ -418,6 +418,103 @@ defmodule PrismWeb.TypedSecretFieldsTest do
       row.command
     end
 
+    # The second row's folder emptied, its answer held by the service: the
+    # process that holds it, which a `:go` lets answer.
+    defp held_call!(view, ctx, fake) do
+      {:ok, row} = Arca.ProgramStorage.get(Sanctum.Context.actor(ctx), "second")
+      Cyfr.Test.ScriptedBackends.hold(fake, "home", 30_000)
+      render_click(view, "reset_home", %{"name" => "second", "id" => row.id})
+      assert_receive {:held, "home", service}, 5_000
+      assert has_element?(view, ~s([data-test="programs-working"]), "Emptying the folder…")
+      service
+    end
+
+    # The approval lands, and the browser sends the form it names, once.
+    defp approved!(view, ctx, ref) do
+      Sanctum.TestContext.prove!(ctx, ref)
+      wait_until(fn -> resubmitted?(view) end)
+    end
+
+    # Two programs, the second's hosts saved and waiting to be confirmed, by
+    # the ref of what that asks for; and the service.
+    defp waiting_hosts!(conn, ctx) do
+      fake = backends!()
+      for name <- ~w(first second), do: program!(ctx, name, "mcp")
+      {view, _html} = mount_athanor(conn, "/programs")
+      view |> element(~s(tr[data-name="second"] [data-test="settings"])) |> render_click()
+      render_async(view, 5_000)
+      render_submit(view, "set_hosts", %{"name" => "second", "hosts" => "api.example.com"})
+      render_async(view, 5_000)
+      assert [%{ref: hosts}] = open_asks(ctx)
+      {view, hosts, fake}
+    end
+
+    # The first program's Edit saved beside it, by its own ref.
+    defp save_first!(view, ctx, hosts) do
+      edit_program!(view, "first")
+      typed = %{"command" => "npx -y @example/changed", "env" => "LOG_LEVEL=debug"}
+      view |> typed_form("form[id^=edit-program-]", typed) |> render_submit()
+      render_async(view, 5_000)
+      assert [%{ref: ref}] = Enum.reject(open_asks(ctx), &(&1.ref == hosts))
+      ref
+    end
+
+    test "an approval while another row's call runs makes the change, and the call is answered too",
+         %{conn: conn, ctx: ctx} do
+      {view, ref, fake} = waiting_edit!(conn, ctx)
+      service = held_call!(view, ctx, fake)
+      approved!(view, ctx, ref)
+
+      wait_until(fn -> command(ctx, "first") == "npx -y @example/changed" end)
+      assert state(ctx, ref) == "consumed"
+      wait_until(fn -> not has_element?(view, "form[id^=edit-program-]") end)
+
+      # What still runs is still said, and answers in its own row.
+      assert has_element?(view, ~s([data-test="programs-working"]), "Emptying the folder…")
+      send(service, :go)
+      assert render_async(view, 5_000) =~ "Emptied second&#39;s folder."
+      refute has_element?(view, ~s([data-test="programs-working"]))
+      refute resubmitted?(view)
+    end
+
+    test "two changes approved together are both made, and neither's card waits on",
+         %{conn: conn, ctx: ctx} do
+      {view, hosts, fake} = waiting_hosts!(conn, ctx)
+      ref = save_first!(view, ctx, hosts)
+
+      # The Edit is stored, and its answer waits for the service.
+      Cyfr.Test.ScriptedBackends.hold(fake, "open", 30_000)
+      approved!(view, ctx, ref)
+      assert_receive {:held, "open", service}, 5_000
+      Sanctum.TestContext.prove!(ctx, hosts)
+      # The page reads its list meanwhile, which asks the held service too.
+      wait_until(fn -> state(ctx, hosts) == "consumed" end, 15_000)
+      send(service, :go)
+      render_async(view, 10_000)
+      assert command(ctx, "first") == "npx -y @example/changed"
+      refute render(view) =~ "Completing the change."
+      refute page_state(view) =~ "cnf_"
+    end
+
+    test "a press of Save while a call runs is dropped, when nothing of its form was asked",
+         %{conn: conn, ctx: ctx} do
+      {view, ref, fake} = waiting_edit!(conn, ctx)
+      view |> element(~s(form[id^=edit-program-] [data-test="form-cancel"])) |> render_click()
+      withdrawn!(view, ctx, ref)
+      service = held_call!(view, ctx, fake)
+      view |> element(~s(button[data-test="edit"])) |> render_click()
+
+      view
+      |> typed_form("form[id^=edit-program-]", %{"command" => "npx -y @example/other"})
+      |> render_submit()
+
+      assert open_asks(ctx) == []
+      send(service, :go)
+      render_async(view, 5_000)
+      assert open_asks(ctx) == []
+      assert has_element?(view, "form[id^=edit-program-]")
+    end
+
     for {how, close} <- [
           {"its Cancel", ~s(form[id^=edit-program-] [data-test="form-cancel"])},
           {"its row's Settings", ~s(tr[data-name="first"] [data-test="settings"])}
@@ -426,7 +523,7 @@ defmodule PrismWeb.TypedSecretFieldsTest do
         conn: conn,
         ctx: ctx
       } do
-        {view, ref} = waiting_edit!(conn, ctx)
+        {view, ref, _fake} = waiting_edit!(conn, ctx)
         view |> element(unquote(close)) |> render_click()
         refute has_element?(view, "form[id^=edit-program-]")
         withdrawn!(view, ctx, ref)
@@ -436,7 +533,7 @@ defmodule PrismWeb.TypedSecretFieldsTest do
 
     test "a program's Edit, another row's opened: the other, half typed, is never sent in its place",
          %{conn: conn, ctx: ctx} do
-      {view, ref} = waiting_edit!(conn, ctx)
+      {view, ref, _fake} = waiting_edit!(conn, ctx)
       [first] = form_ids(view)
       edit_program!(view, "second")
       view |> typed_form("form[id^=edit-program-]", %{"command" => "half ty"}) |> render_change()
@@ -784,6 +881,7 @@ defmodule PrismWeb.TypedSecretFieldsTest do
     )
 
     assert_receive {:control, "reconcile", _reconcile, _fields}, 2_000
+    fake
   end
 
   # A connection at rest, and the key its reference names.

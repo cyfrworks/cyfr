@@ -181,10 +181,10 @@ defmodule PrismWeb.ProgramsLive do
 
   @forms ~w(add program)
 
-  # The events that call off the page's process, one at a time. While one
-  # runs, every control that sends one is drawn disabled, so a press is
-  # never dropped unseen.
-  @calls ~w(add_program delete toggle_enabled test refresh restart reset_home upgrade set_hosts open set_up)
+  # The events that call off the page's process, one at a time, and so does
+  # `add_program` (`free?/2`). While one runs, every control that sends one
+  # is drawn disabled, so a press is never dropped unseen.
+  @calls ~w(delete toggle_enabled test refresh restart reset_home upgrade set_hosts open set_up)
 
   # How CYFR talks to a program, as the program form offers it.
   @talks ~w(terminal mcp brain browser)
@@ -233,7 +233,10 @@ defmodule PrismWeb.ProgramsLive do
       # Whether a terminal this page opens adds the way back to Aqua.
       |> assign(:from_aqua, false)
       # What the page is doing until a call's answer comes; nil when idle.
+      # `:calls` is the words of every call that runs, the newest first:
+      # one, and an approved change's beside it.
       |> assign(:working, nil)
+      |> assign(:calls, [])
       # The row an Update or a Reset folder runs on, `{:upgrade | :reset_home,
       # name}`, which offers nothing else meanwhile; nil when none runs.
       |> assign(:acting, nil)
@@ -346,10 +349,10 @@ defmodule PrismWeb.ProgramsLive do
   # nothing is sent; the env is opened by the call that saves (`save/4`).
   def handle_event("add_program", params, socket) do
     %{editing: editing} = socket.assigns
-    socket = pressed(socket)
     name = form_name(socket, params)
 
-    with {:filled, true} <- {:filled, name != "" and trimmed(params, "command") != ""},
+    with {:free, true} <- {:free, free?(socket, name)},
+         {:filled, true} <- {:filled, name != "" and trimmed(params, "command") != ""},
          {:ok, program} <- program_config(params),
          {:ok, reach} <- reach(form_talk(socket, params), params, editing) do
       program = Map.put(program, "command", trimmed(params, "command"))
@@ -362,13 +365,16 @@ defmodule PrismWeb.ProgramsLive do
         |> talk(editing, params)
       end
 
-      {:noreply, save(socket, name, params, config)}
+      {:noreply, socket |> pressed() |> save(name, params, config)}
     else
+      {:free, false} ->
+        {:noreply, socket}
+
       {:filled, false} ->
-        {:noreply, not_sent(socket, name, "Name and command are required.")}
+        {:noreply, socket |> pressed() |> not_sent(name, "Name and command are required.")}
 
       {:error, refusal} ->
-        {:noreply, not_sent(socket, name, refusal)}
+        {:noreply, socket |> pressed() |> not_sent(name, refusal)}
     end
   end
 
@@ -645,10 +651,10 @@ defmodule PrismWeb.ProgramsLive do
   end
 
   @impl true
-  def handle_async(:call, {:ok, {tag, call, outcome}}, socket),
+  def handle_async({:call, working}, {:ok, {tag, call, outcome}}, socket),
     do:
       CyfrWeb.ContextGuard.deliver(
-        assign(socket, working: nil, acting: nil),
+        ended(socket, working),
         tag,
         &{:noreply, called(&1, call, outcome)}
       )
@@ -656,9 +662,17 @@ defmodule PrismWeb.ProgramsLive do
   # Only the node's shutdown stops a call (`run_to_end/2`), and an answer
   # is taken only through the guard, with the focus it was started under:
   # a stopped call carries none, so nothing is changed for it.
-  def handle_async(:call, {:exit, _reason}, socket), do: {:noreply, socket}
+  def handle_async({:call, _working}, {:exit, _reason}, socket), do: {:noreply, socket}
 
   # ————— a row's call —————
+
+  # The call `working` names has ended: what the page says is what still
+  # runs, if anything does.
+  defp ended(socket, working) do
+    calls = List.delete(socket.assigns.calls, working)
+    acting = if calls != [], do: socket.assigns.acting
+    assign(socket, calls: calls, working: List.first(calls), acting: acting)
+  end
 
   # The call, off the event and run to its end, then the list read again,
   # and the row it names read again when it is the one expanded. A change
@@ -666,6 +680,9 @@ defmodule PrismWeb.ProgramsLive do
   # (`PrismWeb.SystemLayer.repeating/2`), and its answer is the layer's to
   # settle (`settle/3`). `dispatch` makes the call when its arguments are
   # not all `args`: what it adds to them stays in the call's own process.
+  # An approved change goes beside a call that still runs, each named by its
+  # words, so neither's answer takes the other's place: an approved change
+  # whose answer never came would leave its card waiting for it.
   defp call(socket, working, answer, tool, args, dispatch \\ &call_tool/4) do
     ctx = socket.assigns.context
     tag = CyfrWeb.ContextGuard.capture(ctx)
@@ -673,9 +690,9 @@ defmodule PrismWeb.ProgramsLive do
     repeat = if confirmed?(answer), do: SystemLayer.repeating(socket, answer), else: []
 
     socket
-    |> assign(:working, working)
+    |> assign(working: working, calls: [working | List.delete(socket.assigns.calls, working)])
     |> start_async(
-      :call,
+      {:call, working},
       fn ->
         outcome =
           run_to_end(ctx.instance, fn ->
@@ -1031,11 +1048,23 @@ defmodule PrismWeb.ProgramsLive do
     end
   end
 
+  # The change the program form saves, as it stands.
+  defp saving(socket, name), do: {if(socket.assigns.editing, do: :update, else: :create), name}
+
+  # Whether the form is saved now: a press waits for the call that runs, but
+  # a form whose confirmation the page holds goes beside it, since the
+  # browser sends an approved form once. Never beside its own save.
+  defp free?(%{assigns: %{working: nil}}, _name), do: true
+
+  defp free?(%{assigns: %{calls: calls}} = socket, name) do
+    change = saving(socket, name)
+    SystemLayer.repeating(socket, change) != [] and working(change) not in calls
+  end
+
   # The form is refused before anything is sent. A confirmation held for it,
   # whose form the browser sent again, is let go.
   defp not_sent(socket, name, refusal) do
-    answer = {if(socket.assigns.editing, do: :update, else: :create), name}
-    {_released, socket} = SystemLayer.release(socket, answer, :form_unreadable)
+    {_released, socket} = SystemLayer.release(socket, saving(socket, name), :form_unreadable)
     refuse_form(socket, refusal)
   end
 
