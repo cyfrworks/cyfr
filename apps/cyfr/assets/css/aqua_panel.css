@@ -353,8 +353,9 @@
   #aqua-strip-threads,
   .aqua-strip-start,
   .aqua-strip-new { display: none; }
-  .aqua-strip-foot { flex: 1; flex-direction: row; margin: 0; padding: 0; border-top: 0; }
-  .aqua-strip-row { flex: 1; flex-direction: column; justify-content: center; gap: 2px; height: auto; padding: 0; border-radius: 0; }
+  .aqua-strip-foot { flex: 1; flex-direction: row; justify-content: center; margin: 0; padding: 0; border-top: 0; }
+  /* Whole pixels, for the mark on its icon (sparkle.css). */
+  .aqua-strip-row { flex: 0 0 round(down, 25%, 2px); flex-direction: column; justify-content: center; gap: 3px; height: auto; padding: 0; border-radius: 0; }
   .aqua-strip-foot .aqua-strip-icon { height: 26px; }
   .aqua-strip-foot .aqua-strip-icon > .sparkle { top: 4px; right: 1px; }
   .aqua-strip-foot #aqua-panel-waits.sparkle { top: 2px; right: -6px; }

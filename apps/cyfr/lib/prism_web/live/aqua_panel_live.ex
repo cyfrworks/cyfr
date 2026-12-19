@@ -2319,7 +2319,7 @@ defmodule PrismWeb.AquaPanelLive do
                       words={[work_state(work.state)]}
                       unread={work.unread}
                       waits={work.waits_on_you}
-                      works={work.state == "open"}
+                      works={work.state == "open" && "brew-" <> work.id}
                     />
                   </button>
                 </li>
@@ -2930,7 +2930,7 @@ defmodule PrismWeb.AquaPanelLive do
   attr :words, :list, default: []
   attr :unread, :integer, required: true
   attr :waits, :boolean, default: false
-  attr :works, :boolean, default: false
+  attr :works, :string, default: nil, doc: "the id of its flask, while Aqua is at it"
 
   defp state(assigns) do
     assigns =
@@ -2950,7 +2950,7 @@ defmodule PrismWeb.AquaPanelLive do
         if(@waits, do: "text-magic", else: "text-text-secondary")
       ]}
     >
-      <.bubbles :if={@works} live />
+      <.brew :if={@works} id={@works} />
       {Enum.join(@said, ", ")}
     </span>
     """
