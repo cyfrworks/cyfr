@@ -102,8 +102,8 @@ defmodule Sanctum.Vault.OAuthGrant do
     with {:ok, :interactive} <- Authz.authorize_interactive(ctx),
          {:ok, target} <- resolve_target(ctx, params),
          {:ok, creds} <- provider_creds(ctx.instance, ctx.athanor_id, target.provider),
-         :ok <- Authz.confirm(ctx, :credential_entry, change(params, target)),
-         {:ok, endpoints} <- VaultOAuth.validate_endpoints(target.endpoints) do
+         :ok <- Authz.confirm(ctx, :credential_entry, change(params, target)) do
+      endpoints = target.endpoints
       state = Base.url_encode64(:crypto.strong_rand_bytes(32), padding: false)
       code_verifier = Base.url_encode64(:crypto.strong_rand_bytes(32), padding: false)
 
@@ -307,17 +307,19 @@ defmodule Sanctum.Vault.OAuthGrant do
           {:error, :provider_unknown}
 
         true ->
-          {:ok,
-           %{
-             kind: :existing,
-             entry_id: entry.id,
-             name: entry.name,
-             provider: entry.provider_hint,
-             endpoints: decode_map(entry.oauth_endpoints),
-             scopes: Map.get(params, :scopes) || decode_list(entry.oauth_scopes),
-             destination: entry.destination,
-             attach_only: entry.attach_only != false
-           }}
+          with {:ok, endpoints} <- stored_endpoints(entry) do
+            {:ok,
+             %{
+               kind: :existing,
+               entry_id: entry.id,
+               name: entry.name,
+               provider: entry.provider_hint,
+               endpoints: endpoints,
+               scopes: Map.get(params, :scopes) || decode_list(entry.oauth_scopes),
+               destination: entry.destination,
+               attach_only: entry.attach_only != false
+             }}
+          end
       end
     end
   end
@@ -346,6 +348,23 @@ defmodule Sanctum.Vault.OAuthGrant do
 
   defp resolve_target(_ctx, _params),
     do: {:error, :target_required}
+
+  # A stored entry's endpoints, held to the rule before they are shown. They
+  # are fixed, so one that carries a secret, as an entry made before the rule
+  # may, is connected again only as another.
+  defp stored_endpoints(entry) do
+    case VaultOAuth.validate_endpoints(decode_map(entry.oauth_endpoints)) do
+      {:error, {reason, _key}} when reason in [:secret_in_endpoint, :unread_endpoint] ->
+        {:error,
+         {:invalid_argument,
+          "This credential's addresses hold a user name, a password or a secret, or do not read, " <>
+            "so they cannot be shown. Connect the account as a new credential without it, then " <>
+            "delete this one."}}
+
+      held_or_refused ->
+        held_or_refused
+    end
+  end
 
   defp no_new_endpoints(params) do
     if is_nil(Map.get(params, :endpoints)), do: :ok, else: {:error, :endpoints_immutable}

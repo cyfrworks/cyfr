@@ -1847,6 +1847,110 @@ defmodule Sanctum.VaultTest do
       end
     end
 
+    # Endpoints are stored in clear and shown where an account is confirmed,
+    # so an address that carries a secret is refused where it is read, here
+    # and where an account is connected, and nothing is asked.
+    test "an address that carries a secret, or does not read, is refused by its name",
+         %{ctx: ctx} do
+      {person, _user} = Sanctum.TestContext.person!(ctx)
+      :ok = Sanctum.TestContext.put_provider_credentials(person, "acme", "cid", "csec")
+
+      account = %{
+        "name" => "acme",
+        "provider_hint" => "acme",
+        "oauth_scopes" => ["read"],
+        "destination" => %{"hosts" => ["api.acme.example"]}
+      }
+
+      fine = %{
+        "authorize_url" => "https://acme.example/authorize?tenant=one",
+        "token_url" => "https://acme.example/token"
+      }
+
+      for {key, address, reason} <- [
+            {"token_url", "https://u:pw@acme.example/token?client_secret=planted",
+             :secret_in_endpoint},
+            {"token_url", "https://u@acme.example/token", :secret_in_endpoint},
+            {"token_url", "https://acme.example/token?a=1&client%5Fsecret=planted",
+             :secret_in_endpoint},
+            {"authorize_url", "https://u:planted@acme.example/authorize", :secret_in_endpoint},
+            {"authorize_url", "https://acme.example/a?key=planted", :secret_in_endpoint},
+            {"authorize_url", "https://acme.example/a#access_token=planted", :secret_in_endpoint},
+            {"token_url", "https://acme.example/to\nken", :unread_endpoint},
+            {"authorize_url", "https://", :unread_endpoint}
+          ],
+          {action, more} <- [
+            {"authorize", %{}},
+            {"create", %{"kind" => "oauth", "fields" => %{}}}
+          ] do
+        args =
+          account
+          |> Map.merge(more)
+          |> Map.merge(%{"action" => action, "oauth_endpoints" => Map.put(fine, key, address)})
+
+        assert {:error, %Prima.Refusal{class: :invalid_argument} = refused} =
+                 Sanctum.Gate.call_external("vault", person, args),
+               address
+
+        assert refused.reason == {reason, key}, address
+
+        assert refused.message =~
+                 if(key == "token_url", do: "The Token URL", else: "The Authorize URL")
+
+        refute refused.message =~ "planted"
+      end
+
+      assert {:ok, []} = Arca.PendingConfirmations.list_open(actor(person), person.user_id)
+
+      assert {:error, {:confirmation_required, _asked}} =
+               Sanctum.Gate.call_external(
+                 "vault",
+                 person,
+                 Map.merge(account, %{"action" => "authorize", "oauth_endpoints" => fine})
+               )
+    end
+
+    # An account an earlier CYFR connected with such an address is never
+    # shown with it: connecting it again says to make another, which asks.
+    test "an account stored with a secret in an address is connected again as a new one",
+         %{ctx: ctx} do
+      {person, _user} = Sanctum.TestContext.person!(ctx)
+      :ok = Sanctum.TestContext.put_provider_credentials(person, "acme", "cid", "csec")
+
+      fine = %{
+        "authorize_url" => "https://acme.example/authorize",
+        "token_url" => "https://acme.example/token"
+      }
+
+      entry = create!(person, oauth_params(%{provider_hint: "acme", oauth_endpoints: fine}))
+      held = Jason.encode!(%{fine | "token_url" => "https://u:planted@acme.example/token"})
+
+      {1, _} =
+        Arca.Repo.update_all(
+          Ecto.Query.from(e in Arca.Schemas.VaultEntry, where: e.id == ^entry.id),
+          set: [oauth_endpoints: held]
+        )
+
+      assert {:error, {:invalid_argument, sentence}} =
+               Sanctum.Vault.OAuthGrant.authorize_url(person, %{entry_id: entry.id})
+
+      assert sentence =~
+               "Connect the account as a new credential without it, then delete this one."
+
+      refute sentence =~ "planted"
+
+      assert {:error, {:confirmation_required, _asked}} =
+               Sanctum.Vault.OAuthGrant.authorize_url(person, %{
+                 name: "anew",
+                 provider: "acme",
+                 scopes: ["read"],
+                 endpoints: fine,
+                 destination: @destination
+               })
+
+      assert {:ok, _deleted} = Vault.delete(person, entry.id)
+    end
+
     test "another kind stores no endpoints, whatever it is given", %{ctx: ctx} do
       view = create!(ctx, %{oauth_endpoints: %{"token_url" => "https://other.example/token"}})
 

@@ -1943,6 +1943,23 @@ defmodule PrismWeb.VaultLiveTest do
       assert long =~ "too long to show in full" and long =~ "“Scopes”"
       assert open_asks(ctx) == []
 
+      # An address that carries a secret is refused under its own field.
+      view
+      |> form("form[phx-submit=authorize_new]", %{
+        "name" => "Acme",
+        "provider" => "acme",
+        "scopes" => "read",
+        "destination_hosts" => "api.acme.example",
+        "authorize_url" => "https://acme.example/authorize",
+        "token_url" => "https://u:pw@tokens.acme.example/token?client_secret=planted"
+      })
+      |> render_submit()
+
+      assert [secret] = texts(view, "#vault-oauth-token-refusal")
+      assert secret =~ "The Token URL holds a user name, a password or a secret"
+      refute has_element?(view, "#vault-oauth-authorize-refusal")
+      assert open_asks(ctx) == []
+
       ask.(["read", "write"])
       assert [%{ref: ref, operation: "vault.authorize"}] = open_asks(ctx)
       waiting_card(view, ref)

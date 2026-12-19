@@ -1083,6 +1083,11 @@ defmodule PrismWeb.VaultLive do
     Map.get(form_fields(form), argument)
   end
 
+  # An address that does not read or carries a secret is refused by its key.
+  defp field_of(%Prima.Refusal{reason: {unfit, key}}, form)
+       when unfit in [:secret_in_endpoint, :unread_endpoint],
+       do: Map.get(form_fields(form), "oauth_endpoints." <> key)
+
   defp field_of(reason, form) do
     words = error_message(reason)
 

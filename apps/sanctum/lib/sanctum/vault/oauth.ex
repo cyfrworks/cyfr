@@ -154,8 +154,11 @@ defmodule Sanctum.Vault.OAuth do
 
   @doc """
   Hold explicit endpoints to the endpoint rule: an `authorize_url` and a
-  `token_url`, both https, and no `extra_params` naming a parameter this
-  server owns. Answers the endpoints as an entry stores them, its endpoint
+  `token_url`, both https addresses that read and carry no secret, since
+  an entry stores them in clear and a confirmation shows them (no user
+  name or password, and no parameter named as a secret is,
+  `Prima.Sanitizer.sensitive_key?/1`), and no `extra_params` naming a
+  parameter this server owns. Answers the endpoints as an entry stores them, its endpoint
   keys alone (`authorize_url`, `token_url`, `auth_style`, `extra_params`).
   """
   @spec validate_endpoints(term()) ::
@@ -163,12 +166,16 @@ defmodule Sanctum.Vault.OAuth do
           | {:error,
              :endpoints_required
              | :endpoints_must_use_https
+             | {:unread_endpoint | :secret_in_endpoint, String.t()}
              | {:reserved_extra_param, String.t()}}
   def validate_endpoints(%{"authorize_url" => auth, "token_url" => token} = endpoints)
       when is_binary(auth) and is_binary(token) do
     cond do
       not (String.starts_with?(auth, "https://") and String.starts_with?(token, "https://")) ->
         {:error, :endpoints_must_use_https}
+
+      refused = Enum.find_value(~w(authorize_url token_url), &unfit(&1, endpoints[&1])) ->
+        {:error, refused}
 
       reserved = reserved_extra_param(endpoints) ->
         {:error, {:reserved_extra_param, reserved}}
@@ -179,6 +186,26 @@ defmodule Sanctum.Vault.OAuth do
   end
 
   def validate_endpoints(_endpoints), do: {:error, :endpoints_required}
+
+  # Why the address `url` under `key` is not one an entry stores, or nil.
+  defp unfit(key, url) do
+    case URI.new(url) do
+      {:ok, %URI{host: host} = uri} when is_binary(host) and host != "" ->
+        if uri.userinfo || Enum.any?(parameters(uri), &Prima.Sanitizer.sensitive_key?/1),
+          do: {:secret_in_endpoint, key}
+
+      _unread ->
+        {:unread_endpoint, key}
+    end
+  end
+
+  # The names of the parameters an address's query and fragment hold.
+  defp parameters(%URI{query: query, fragment: fragment}) do
+    for part <- [query, fragment],
+        part != nil,
+        parameter <- String.split(part, ["&", ";"], trim: true),
+        do: parameter |> String.split("=") |> hd() |> URI.decode_www_form()
+  end
 
   defp reserved_extra_param(endpoints) do
     case endpoints["extra_params"] do

@@ -1054,6 +1054,22 @@ defmodule Sanctum.Providers.Vault do
   defp fmt(:endpoints_must_use_https),
     do: "endpoints_must_use_https: an authorize_url and a token_url must both use https://"
 
+  defp fmt({:secret_in_endpoint, key} = reason),
+    do: %Prima.Refusal{
+      class: :invalid_argument,
+      reason: reason,
+      message:
+        "The #{address(key)} holds a user name, a password or a secret, which would be stored and " <>
+          "shown in clear. Take it out: CYFR sends the sign-in app's secret itself."
+    }
+
+  defp fmt({:unread_endpoint, key} = reason),
+    do: %Prima.Refusal{
+      class: :invalid_argument,
+      reason: reason,
+      message: "The #{address(key)} does not read as an address: type it again."
+    }
+
   defp fmt({:reserved_extra_param, name}) when is_binary(name),
     do:
       "reserved_extra_param: extra_params may not set #{inspect(name)}, " <>
@@ -1108,4 +1124,7 @@ defmodule Sanctum.Providers.Vault do
   defp destination_refusal(_other), do: "it is outside the destination grammar"
 
   defp action_enum, do: Prima.Provider.action_enum(definition())
+
+  defp address("authorize_url"), do: "Authorize URL"
+  defp address("token_url"), do: "Token URL"
 end
