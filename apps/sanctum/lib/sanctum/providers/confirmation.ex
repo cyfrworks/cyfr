@@ -202,7 +202,9 @@ defmodule Sanctum.Providers.Confirmation do
   defp state,
     do: Arg.new("state", :string, required: true, description: "The record's state")
 
-  # An open record as a client of its person reads it (`pending/2` below).
+  # An open record as a client of its person reads it (`pending/3` below),
+  # the CYFR app among them: a field an older app requires and no longer
+  # finds raises `Prima.Confirmation.first_app/0`.
   defp open_fields do
     text = fn name, opts -> Arg.new(name, :string, [required: true] ++ opts) end
 

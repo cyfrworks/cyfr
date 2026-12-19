@@ -27,12 +27,18 @@ defmodule PrismWeb.SystemLayer.Hook do
   back as `{:system_layer_ask, event, params}`, the event and params the
   view named as it asked, and runs as that event (`handle_event/3`).
 
+  On the CYFR app's own pages the layer asks which app it is drawn in
+  (`{:system_layer_app, layer}`), which only a page's mount can read: the
+  hook reads it there (`PrismWeb.DeviceUnlockController.older_app?/1`) and
+  tells the layer where the app is an older one.
+
   The hook is mounted after `CyfrWeb.ContextGuard`, so the guard's
   freshness rule has run on the view's context before a report can
   repeat a change under it. The layer's id is the view's own choice, in
   the embed; the hook reads no id.
   """
 
+  alias Phoenix.LiveView
   alias Phoenix.LiveView.Socket
   alias PrismWeb.SystemLayer
 
@@ -55,8 +61,22 @@ defmodule PrismWeb.SystemLayer.Hook do
   @optional_callbacks system_layer_report: 3, system_layer_repeat: 4
 
   @doc false
-  def on_mount(:default, _params, _session, socket),
-    do: {:cont, Phoenix.LiveView.attach_hook(socket, __MODULE__, :handle_info, &on_info/2)}
+  def on_mount(:default, _params, _session, socket) do
+    # A nested view has connect info of its own only once connected, and the
+    # layer asks only then.
+    older =
+      LiveView.connected?(socket) and
+        PrismWeb.DeviceUnlockController.older_app?(LiveView.get_connect_info(socket, :user_agent))
+
+    {:cont, LiveView.attach_hook(socket, __MODULE__, :handle_info, &on_info(&1, &2, older))}
+  end
+
+  defp on_info({:system_layer_app, layer}, socket, older) do
+    if older, do: LiveView.send_update(layer, older_app: true)
+    {:halt, socket}
+  end
+
+  defp on_info(message, socket, _older), do: on_info(message, socket)
 
   defp on_info({:system_layer, id, outcome} = report, socket) do
     case SystemLayer.relayed(socket, report) do

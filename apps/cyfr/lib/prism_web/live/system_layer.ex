@@ -236,7 +236,10 @@ defmodule PrismWeb.SystemLayer do
   browser, that one step opens the passkey's tab during the press. A tab
   or a window that did not open brings the card back (`"not_opened"`), and
   a press again on what asked, while the record waits, opens its surface
-  again: the card, or the device's own window.
+  again: the card, or the device's own window. In a CYFR app of a release
+  that cannot show the record (`PrismWeb.DeviceUnlockController.older_app?/1`)
+  no window opens: the card stands, says so and how to update the app, and
+  offers no proof.
 
   The layer listens on `prompt.changes` while it is mounted on a
   connected page with a person behind it, unless it was mounted with
@@ -788,6 +791,8 @@ defmodule PrismWeb.SystemLayer do
        restore_error: nil,
        reenabling: %{},
        answered_here: MapSet.new(),
+       app_asked: false,
+       older_app: false,
        tab: %{away: MapSet.new()},
        waiting: nil
      )}
@@ -880,6 +885,8 @@ defmodule PrismWeb.SystemLayer do
   # in the CYFR the request was held in (`confirmation_ended/3`).
   def update(%{expire: ref}, socket), do: {:ok, expire(socket, ref)}
 
+  def update(%{older_app: older}, socket), do: {:ok, assign(socket, :older_app, older)}
+
   def update(%{listen: :ended}, socket) do
     socket = assign(socket, :listening, nil)
     {:noreply, socket} = CyfrWeb.ContextGuard.guard(socket, &{:noreply, listen(&1)})
@@ -900,10 +907,24 @@ defmodule PrismWeb.SystemLayer do
     socket = assign(socket, assigns)
 
     {:noreply, socket} =
-      CyfrWeb.ContextGuard.guard(socket, &{:noreply, &1 |> listen() |> read_checklist()})
+      CyfrWeb.ContextGuard.guard(
+        socket,
+        &{:noreply, &1 |> ask_app() |> listen() |> read_checklist()}
+      )
 
     {:ok, socket}
   end
+
+  # Which app the layer is drawn in, asked once of the view, whose mount
+  # alone reads it (`PrismWeb.SystemLayer.Hook`), on the app's own pages.
+  defp ask_app(%{assigns: %{app_asked: false}} = socket) do
+    if connected?(socket) and PrismWeb.DeviceUnlockController.shell?(socket.assigns[:context]),
+      do: send(self(), {:system_layer_app, socket.assigns.myself})
+
+    assign(socket, :app_asked, true)
+  end
+
+  defp ask_app(socket), do: socket
 
   # ---------------------------------------------------------------------------
   # The stream
@@ -1408,12 +1429,13 @@ defmodule PrismWeb.SystemLayer do
   # showing only where the device has none: `one_step`); in a browser, for
   # that one step alone, the passkey's page in a tab opened during the
   # press, the card coming back where the browser refused the tab
-  # (`"not_opened"`). A record already confirmed asks nothing more.
+  # (`"not_opened"`). A record already confirmed asks nothing more, and an
+  # app too old to show it opens nothing: its card stands and says so.
   defp confirm_elsewhere(socket, ref, entry, prompt_id) do
     one_step = Map.get(entry, :one_step) == true
 
     cond do
-      Map.get(entry, :state) == "confirmed" ->
+      Map.get(entry, :state) == "confirmed" or socket.assigns.older_app ->
         socket
 
       PrismWeb.DeviceUnlockController.shell?(socket.assigns[:context]) ->
@@ -1499,9 +1521,10 @@ defmodule PrismWeb.SystemLayer do
       panel when outcome == :waiting ->
         socket = set_status(socket, ref, outcome)
 
-        if PrismWeb.DeviceUnlockController.shell?(socket.assigns[:context]),
-          do: confirm_here(socket, ref, panel.entry, panel.prompt_id),
-          else: to_front(socket, panel.prompt_id)
+        if PrismWeb.DeviceUnlockController.shell?(socket.assigns[:context]) and
+             not socket.assigns.older_app,
+           do: confirm_here(socket, ref, panel.entry, panel.prompt_id),
+           else: to_front(socket, panel.prompt_id)
 
       _panel ->
         set_status(socket, ref, outcome)
@@ -3157,7 +3180,7 @@ defmodule PrismWeb.SystemLayer do
     proves = panel != nil and can_prove?(assigns[:context])
     shell = PrismWeb.DeviceUnlockController.shell?(assigns[:context])
     no = shown && no(shown, panel)
-    act = shown && act(shown, panel, may, proves, shell)
+    act = shown && act(shown, panel, may, proves and not assigns.older_app, shell)
 
     assigns =
       assign(assigns,
@@ -3282,7 +3305,13 @@ defmodule PrismWeb.SystemLayer do
             not_arrived={@not_arrived}
           />
 
-          <.record :if={@panel} panel={@panel} kind={@shown.kind} id={@id} />
+          <.record
+            :if={@panel}
+            panel={@panel}
+            kind={@shown.kind}
+            id={@id}
+            older_app={@older_app}
+          />
 
           <p
             :if={@error}
@@ -3789,6 +3818,7 @@ defmodule PrismWeb.SystemLayer do
   attr :panel, :map, required: true
   attr :kind, :atom, required: true
   attr :id, :string, required: true
+  attr :older_app, :boolean, required: true
 
   # The record a card asks about, or a change it made waits on: its facts
   # (a frame's request draws its own call's above) and its status line.
@@ -3798,7 +3828,8 @@ defmodule PrismWeb.SystemLayer do
     assigns =
       assign(assigns,
         preview: entry && entry[:preview],
-        words: words_of(%{subject: entry || %{}})
+        words: words_of(%{subject: entry || %{}}),
+        older_app: assigns.older_app and assigns.panel.status in [:pending, :waiting]
       )
 
     ~H"""
@@ -3831,7 +3862,13 @@ defmodule PrismWeb.SystemLayer do
         data-test="confirmation-status"
         data-status={status_name(@panel.status)}
       >
-        {status(@panel)}
+        <%= if @older_app do %>
+          This CYFR app is older than this CYFR and cannot show what is to be confirmed. To update it, choose
+          <strong class="font-semibold text-text-primary">Update CYFR</strong>
+          in the menu at the app's lower left, then do this again. Or do it in a browser signed in to this CYFR, where your passkey confirms it.
+        <% else %>
+          {status(@panel)}
+        <% end %>
       </p>
     </section>
     """
@@ -3955,8 +3992,8 @@ defmodule PrismWeb.SystemLayer do
   # The card's one act, on its footer's right: while a record waits for a
   # proof this client can give, that proof (on a box's own screen, its
   # device; elsewhere, a passkey where the record's methods offer one);
-  # while it waits for another client, none; otherwise what the card's
-  # kind does.
+  # while it waits for another client, or in an app too old to show the
+  # record, none; otherwise what the card's kind does.
   defp act(_prompt, %{status: status, entry: %{} = entry}, _may, true, shell)
        when status in [:pending, :waiting] do
     cond do
