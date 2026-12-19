@@ -88,22 +88,23 @@ test("under Settings the desktop and Aqua hear no key, and a focus that lands th
 
   focus(inside("#settings-overlay"))
   focus(inside("#command-palette"))
+  focus(inside("#walkthrough-card"))
   assert.equal(heard.focused, 0)
   focus(inside("#canvas-dock"))
   assert.equal(heard.focused, 1)
 })
 
-// Settings with three controls and the dock's two words of what waits drawn
+// Settings with three controls and one in a folded part, and the dock's two words of what waits drawn
 // over it from outside: what holds the focus, and a Tab pressed there.
 function tabs({waits = 2} = {}) {
   const win = new EventTarget()
   const doc = new EventTarget()
-  const control = (name) => ({name, getAttribute: () => null, getClientRects: () => [{}], focus: () => (doc.activeElement = at[name])})
+  const control = (name) => ({name, getAttribute: () => null, checkVisibility: () => name !== "folded", focus: () => (doc.activeElement = at[name])})
   const at = {}
-  for (const name of ["crumb", "close", "legal", "sentinel", "waiting", "offers"]) at[name] = control(name)
+  for (const name of ["crumb", "close", "legal", "folded", "sentinel", "waiting", "offers"]) at[name] = control(name)
   at.sentinel.getAttribute = (attr) => (attr === "aria-hidden" ? "true" : null)
   const outside = [at.waiting, at.offers].slice(0, waits)
-  const el = {id: "settings-overlay", querySelector: () => at.crumb, querySelectorAll: () => [at.sentinel, at.crumb, at.close, at.legal]}
+  const el = {id: "settings-overlay", querySelector: () => at.crumb, querySelectorAll: () => [at.sentinel, at.crumb, at.close, at.legal, at.folded]}
   doc.getElementById = (id) => (id === "settings-overlay" ? el : null)
   doc.querySelector = () => null
   doc.querySelectorAll = (selector) => (selector.includes("#canvas-dock-waits") ? outside : [])

@@ -26,6 +26,7 @@ import ScrollBottom from "./hooks/scroll_bottom"
 import AquaPage from "./hooks/aqua_page"
 import Canvas from "./canvas/index"
 import SystemLayer, {LocalTimes, Menu} from "./system_layer/index"
+import Walkthrough from "./system_layer/walkthrough"
 import {completeUnlock} from "./device_unlock"
 
 // A protected device's unlock page posts the ticket its fragment carries,
@@ -59,6 +60,7 @@ Hooks.AquaFloat = AquaFloat
 Hooks.MarkdownContent = MarkdownContent
 Hooks.Canvas = Canvas
 Hooks.SystemLayer = SystemLayer
+Hooks.Walkthrough = Walkthrough
 Hooks.LocalTimes = LocalTimes
 Hooks.Menu = Menu
 

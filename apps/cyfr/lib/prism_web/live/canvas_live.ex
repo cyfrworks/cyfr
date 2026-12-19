@@ -32,7 +32,8 @@ defmodule PrismWeb.CanvasLive do
   strip and the panel (70, `PrismWeb.AquaPanelLive`; 71 in the hand,
   where a list or the panel covers the strip's bar); Settings, over all of these
   (72, `PrismWeb.Layouts`); the dock while something waits for the
-  person, over Settings too (73); the command palette (80); and
+  person, over Settings too (73); a walkthrough's ring and card, over both
+  (74, `PrismWeb.SystemLayer.Walkthrough`); the command palette (80); and
   the system layer's prompts, which the
   browser draws in its top layer above every z-index. Raising an app
   restyles its wrapper and never moves it. A window or tile raised above a

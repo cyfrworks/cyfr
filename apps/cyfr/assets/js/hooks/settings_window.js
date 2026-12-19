@@ -22,7 +22,7 @@ const SettingsWindow = {
     this._release = hold(this.el, {
       open: settingsOpen,
       first: "a[href], button",
-      beside: "#canvas-dock-waits button, #canvas-dock-waits a",
+      beside: "#canvas-dock-waits button, #canvas-dock-waits a, #walkthrough-card button",
       // The close as the page holds it now, never one kept from a draw before.
       close: () => document.getElementById("settings-close")?.click()
     })

@@ -88,7 +88,7 @@ export function themeColors(metas, theme, grounds) {
 }
 
 const KEYS = new Set(["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown", "Enter", "Escape"])
-const OVER = "#page-layer, #aqua-strip, #aqua-strip-people, #aqua-panel-sheet, #shell-large-view, dialog[open]"
+const OVER = "#page-layer, #aqua-strip, #aqua-strip-people, #aqua-panel-sheet, #shell-large-view, #walkthrough, dialog[open]"
 
 // Whether a key event is the desktop's to hear.
 export function desktopKey(event) {

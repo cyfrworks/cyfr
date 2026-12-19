@@ -1,0 +1,311 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 CYFR Works Inc.
+
+/**
+ * Walkthrough hook: the browser half of a walkthrough's card
+ * (`PrismWeb.SystemLayer.Walkthrough`), on the component's root, which
+ * names the step's place (`data-place`, and for a page its address,
+ * `data-page`), what it points at (`data-targets`, selectors, the first
+ * drawn one counting) and how many moves a press has made (`data-moves`).
+ *
+ * While a step shows, every animation frame measures the target and writes
+ * where the ring and the card stand, so both follow a page that scrolls,
+ * resizes or is drawn again. The card stands beside the target and never
+ * over it; only a target that leaves no room beside it, the canvas or a
+ * long list on a narrow screen, has the card in the corner at its foot
+ * (`cardPlace`). Over Settings the page then gets that much more to scroll
+ * (`--walkthrough-room`).
+ *
+ * A step a press came to is gone to, by the presses the pages have: a
+ * page of Settings is opened; Settings is closed for anything else, and
+ * the hand's screen turned to the strip, the messages or the canvas. A
+ * step the page opens on goes nowhere. A target that is not on the screen
+ * (its page closed, another thread shown, scrolled away) is said by
+ * `data-away`, and "Take me there" goes the same way. One that is only
+ * being drawn again, or on its way after a press, is waited for first. The
+ * offer nobody has answered (`data-offer`) follows nobody: it is drawn only
+ * where what it points at is.
+ *
+ * Escape leaves the walkthrough while the card has the focus and is
+ * nothing to it elsewhere. A step a press came to has the focus on its
+ * main button; the card a page opens with takes it only where nothing has.
+ */
+
+import {postureFor} from "../canvas/geometry.js"
+import {settingsOpen} from "../hooks/cover.js"
+
+const SETTINGS = "#settings-overlay"
+const STRIP = "#aqua-strip"
+const PANEL = "#aqua-panel-root"
+
+// The ring's distance from what it is round, the card's from the ring, and
+// each one's from the screen's edge.
+const RING = 5
+const GAP = 14
+const EDGE = 16
+// How much of a target has to be in sight for the ring to stand round it.
+const SEEN = 24
+
+// How long a target that is gone is waited for, as a page is drawn again
+// and after a press that goes to it.
+export const LOST_MS = 600
+export const GOING_MS = 8000
+// How long a target newly pointed at is kept in sight while the page it is
+// on still draws itself, unless the person moves the page first.
+export const REVEAL_MS = 3000
+const MOVES = ["wheel", "touchstart", "pointerdown", "keydown"]
+
+const box = (left, top, right, bottom) => ({left, top, right, bottom, width: right - left, height: bottom - top})
+const cut = (a, b) => box(Math.max(a.left, b.left), Math.max(a.top, b.top), Math.min(a.right, b.right), Math.min(a.bottom, b.bottom))
+
+/**
+ * Where a card of `width` by `height` stands for the `ring`, in the `view`
+ * it has (what the screen shows, above the dock): `{left, top, side, tip}`,
+ * `side` the side of the ring it is at and `tip` where along that edge its
+ * tip points, both absent for a card in the corner. `clear` is the box the
+ * card keeps off beside the ring (the strip). In the hand it is above or
+ * below only. With no ring, or no room on any side, the corner.
+ */
+export function cardPlace({ring, width, height, view, clear = null, hand = false}) {
+  const corner = {left: Math.max(view.left + EDGE, hand ? 0 : (clear?.right ?? 0) + GAP), top: view.bottom - EDGE - height}
+  if (!ring) return corner
+
+  const within = (at, size, from, to) => Math.min(Math.max(at, from + EDGE), to - EDGE - size)
+  const beside = within(ring.top, height, view.top, view.bottom)
+  const along = within(ring.left, width, view.left, view.right)
+  const pointed = (middle, start, size) => Math.min(Math.max(middle - start - 7, 20), size - 34)
+  const down = pointed((ring.top + ring.bottom) / 2, beside, height)
+  const across = pointed((ring.left + Math.min(ring.right, ring.left + width)) / 2, along, width)
+
+  const sides = [
+    {side: "right", left: Math.max(ring.right, clear?.right ?? 0) + GAP, top: beside, tip: down},
+    {side: "left", left: ring.left - GAP - width, top: beside, tip: down},
+    {side: "below", left: along, top: ring.bottom + GAP, tip: across},
+    {side: "above", left: along, top: ring.top - GAP - height, tip: across}
+  ]
+  const fits = ({left, top}) =>
+    left >= view.left + 8 && top >= view.top + 8 && left + width <= view.right - 8 && top + height <= view.bottom - 8
+  return sides.slice(hand ? 2 : 0).find(fits) || corner
+}
+
+const find = (selector) => document.querySelector(selector)
+const drawn = (el) => el !== null && el.getClientRects().length > 0 && getComputedStyle(el).visibility !== "hidden"
+
+// What the screen shows of itself, above the keyboard a phone raised.
+function screenBox() {
+  const seen = window.visualViewport
+  return seen
+    ? box(seen.offsetLeft, seen.offsetTop, seen.offsetLeft + seen.width, seen.offsetTop + seen.height)
+    : box(0, 0, window.innerWidth, window.innerHeight)
+}
+
+// What scrolls `el`, or null.
+function scroller(el) {
+  for (let up = el.parentElement; up; up = up.parentElement) {
+    if (/auto|scroll/.test(getComputedStyle(up).overflowY)) return up
+  }
+  return null
+}
+
+const Walkthrough = {
+  mounted() {
+    this.moves = this.el.dataset.moves
+    this.onKey = (event) => {
+      if (event.key !== "Escape" || event.defaultPrevented || event.isComposing) return
+      event.preventDefault()
+      this.card()?.querySelector('[data-test="walkthrough-leave"]')?.click()
+    }
+    this.onClick = (event) => {
+      if (event.target?.closest?.('[data-test="walkthrough-go"]')) this.go()
+    }
+    this.onMove = () => { this.revealing = 0 }
+    for (const type of MOVES) window.addEventListener(type, this.onMove, {capture: true, passive: true})
+    this.el.addEventListener("keydown", this.onKey)
+    this.el.addEventListener("click", this.onClick)
+    this.show()
+  },
+
+  updated() {
+    // A view that joined again counts from none: no press, so no move.
+    const moved = Number(this.el.dataset.moves) > Number(this.moves || 0)
+    this.moves = this.el.dataset.moves
+    this.show()
+    if (moved) this.go()
+  },
+
+  destroyed() {
+    cancelAnimationFrame(this.frame)
+    for (const type of MOVES) window.removeEventListener(type, this.onMove, {capture: true})
+    this.room(0)
+  },
+
+  card() {
+    return this.el.querySelector("#walkthrough-card")
+  },
+
+  // Begins and ends with the card.
+  show() {
+    const on = this.card() !== null
+    if (on && !this.frame) {
+      this.until = performance.now() + GOING_MS
+      this.focusing = "card"
+      const each = () => {
+        this.frame = requestAnimationFrame(each)
+        this.follow()
+      }
+      this.frame = requestAnimationFrame(each)
+    } else if (!on && this.frame) {
+      cancelAnimationFrame(this.frame)
+      this.frame = null
+      this.seen = null
+      this.going = null
+      this.room(0)
+    }
+  },
+
+  // To the step's place, step by step as each has happened (`follow`).
+  go() {
+    this.until = performance.now() + GOING_MS
+    this.going = {}
+    this.seen = null
+    this.focusing = "button"
+  },
+
+  // One thing at a time: a page's address; Settings closed; then, under no
+  // page, the hand's screen, and the panel on today's thread. The panel moves
+  // the focus as it turns, so the card waits for its answer before its own.
+  travel() {
+    const {place, page} = this.el.dataset
+    const once = (name, act) => {
+      if (this.going[name]) return
+      this.going[name] = true
+      act()
+    }
+    if (place === "page") {
+      if (window.location.pathname === new URL(page, window.location.origin).pathname) this.going = null
+      else once("page", () => this.js().navigate(page))
+    } else if (settingsOpen()) {
+      once("close", () => this.pushEventTo("#shell-page", "show_canvas", {}))
+    } else if (place === "messages" || this.hand()) {
+      const asked = {messages: ["today", {}], strip: ["strip", {}], canvas: ["side", {side: "canvas"}]}[place]
+      const going = this.going
+      once("turn", () => this.pushEventTo(PANEL, ...asked, () => {
+        if (this.going === going) this.going = null
+      }))
+    } else this.going = null
+  },
+
+  hand() {
+    return postureFor(window.innerWidth) === "hand"
+  },
+
+  // What the step points at, as `{selector, el}`, or null: under Settings
+  // nothing but a part of it is before the person.
+  target() {
+    const over = settingsOpen()
+    for (const selector of JSON.parse(this.el.dataset.targets)) {
+      const el = find(selector)
+      if (drawn(el) && (!over || el.closest(SETTINGS))) return {selector, el}
+    }
+    return null
+  },
+
+  follow() {
+    const card = this.card()
+    if (!card) return
+    if (this.going) this.travel()
+    this.flag("met", this.el.dataset.metBy !== undefined && find(this.el.dataset.metBy) !== null)
+
+    const hand = this.hand()
+    const over = settingsOpen()
+    const view = screenBox()
+    // The dock, where it is before the person: over Settings while it waits.
+    const dock = find(over ? "#canvas-dock[data-canvas-waits]" : "#canvas-dock")
+    const {width, height} = card.getBoundingClientRect()
+    const target = this.target()
+    const now = performance.now()
+    let ring = null
+
+    if (target) {
+      const within = scroller(target.el)
+      const seen = within ? cut(view, within.getBoundingClientRect()) : view
+      const foot = over ? height + EDGE : 0
+      if (this.seen !== target.selector) {
+        this.seen = target.selector
+        this.revealing = now + REVEAL_MS
+      }
+      if (now < this.revealing) this.reveal(target.el, within, seen, hand ? foot : 0)
+      const at = target.el.getBoundingClientRect()
+      const shown = cut(at, seen)
+      if (shown.height >= Math.min(SEEN, at.height) && shown.width > 0) {
+        const held = cut(box(at.left - RING, at.top - RING, at.right + RING, at.bottom + RING), seen)
+        ring = cut(held, box(view.left + 3, view.top + 3, view.right - 3, view.bottom - 3))
+      }
+    }
+
+    if (ring) this.until = now + LOST_MS
+    const offer = this.el.dataset.offer !== undefined
+    this.flag("away", !ring && !offer && now > this.until)
+
+    this.draw(this.el.querySelector("#walkthrough-ring"), ring && {
+      left: ring.left, top: ring.top, width: ring.width, height: ring.height
+    })
+    const strip = !over && !hand && find(STRIP)
+    const floor = drawn(dock) ? Math.min(view.bottom, dock.getBoundingClientRect().top + 8) : view.bottom
+    const place = cardPlace({
+      ring, width, height, hand,
+      view: box(view.left, view.top, view.right, floor),
+      clear: strip ? strip.getBoundingClientRect() : null
+    })
+    const shown = ring !== null || !offer
+    this.draw(card, shown ? {left: place.left, top: place.top} : null)
+    const tip = this.el.querySelector("#walkthrough-tip")
+    if (tip.dataset.side !== place.side) place.side ? (tip.dataset.side = place.side) : delete tip.dataset.side
+    const tall = place.side === "right" || place.side === "left"
+    this.write(tip, "top", tall && place.side ? `${Math.round(place.tip)}px` : "")
+    this.write(tip, "left", !tall && place.side ? `${Math.round(place.tip)}px` : "")
+    this.room(over && shown ? Math.ceil(height + EDGE) : 0)
+    if (now > this.until) this.going = null
+    if (shown && !this.going && (ring || now > this.until || this.focusing === "card")) this.focus(card)
+  },
+
+  // Brought in sight as it comes to be pointed at: the strip's and the
+  // canvas's always are.
+  reveal(el, within, seen, foot) {
+    if (!within) return
+    const at = el.getBoundingClientRect()
+    if (at.top >= seen.top + RING && at.bottom <= seen.bottom - foot - RING) return
+    within.scrollTop += at.top - seen.top - 24
+  },
+
+  focus(card) {
+    const how = this.focusing
+    if (!how || document.querySelector("dialog:modal")) return
+    this.focusing = null
+    const at = document.activeElement
+    if (how === "card" && at && at !== document.body) return
+    const button = ["walkthrough-go", "walkthrough-next"].map((name) => card.querySelector(`[data-test="${name}"]`)).find(drawn)
+    ;(how === "card" ? card : button || card).focus({preventScroll: true})
+  },
+
+  draw(el, at) {
+    this.write(el, "visibility", at ? "visible" : "hidden")
+    for (const [name, value] of Object.entries(at || {})) this.write(el, name, `${Math.round(value)}px`)
+  },
+
+  write(el, name, value) {
+    if (el.style[name] !== value) el.style[name] = value
+  },
+
+  flag(name, on) {
+    if (on !== (this.el.dataset[name] !== undefined)) on ? (this.el.dataset[name] = "true") : delete this.el.dataset[name]
+  },
+
+  room(px) {
+    const style = document.documentElement.style
+    const value = px ? `${px}px` : ""
+    if (style.getPropertyValue("--walkthrough-room") !== value) style.setProperty("--walkthrough-room", value)
+  }
+}
+
+export default Walkthrough

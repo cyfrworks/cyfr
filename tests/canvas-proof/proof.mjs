@@ -109,6 +109,7 @@ const STEPS = [
   ["disconnect", ["chromium"]],
   ["failed_fire", ["chromium"]],
   ["page_reload", ["chromium"]],
+  ["walkthrough", ALL],
 ];
 
 // The order a browser runs its steps in. The browser-behaviour steps run on
@@ -122,7 +123,7 @@ const ORDER = [
   "hidden_canvas", "aqua_afloat", "aqua_docked", "controls", "kanban_members", "state_board", "card_link",
   "request", "connection_allowlist", "policy", "playground",
   "card_double_click", "question_double_click",
-  "validation_failures", "crash_fallback", "disconnect", "failed_fire", "page_reload",
+  "validation_failures", "crash_fallback", "disconnect", "failed_fire", "page_reload", "walkthrough",
 ];
 
 const VIEWPORTS = {
@@ -4786,6 +4787,108 @@ async function stepPageReload(page, name) {
     });
 }
 
+// walkthrough: the first one, taken again from Tips and pressed through to
+// its end. At each step the ring is round what the step points at, the card
+// is on the screen whole and off its target, save over the canvas and a list
+// longer than the screen leaves room beside (`corner`), and, in Chromium,
+// whose tree can be read, the card over Settings is inside Settings' dialog.
+// A press beside the card reaches the page under it, a reload goes on from
+// the step reached, and Escape in the card leaves Settings open.
+async function stepWalkthrough(page, name) {
+  const card = "#walkthrough-card";
+  const pressCard = (what) => page.click(`${card} [data-test="walkthrough-${what}"]`);
+  const at = () => page.evaluate(() => {
+    const root = document.querySelector("#walkthrough");
+    const ring = document.querySelector("#walkthrough-ring");
+    if (!ring || ring.style.visibility !== "visible" || root.dataset.away) return null;
+    const box = (el) => { const { left, top, right, bottom } = el.getBoundingClientRect(); return { left, top, right, bottom }; };
+    const over = document.querySelector("#settings-overlay");
+    const target = JSON.parse(root.dataset.targets).map((s) => document.querySelector(s)).find((el) => el && el.getClientRects().length > 0 && (!over || over.contains(el)));
+    if (!target) return null;
+    const [it, r, c] = [box(target), box(ring), box(document.querySelector("#walkthrough-card"))];
+    const apart = c.right <= it.left || c.left >= it.right || c.bottom <= it.top || c.top >= it.bottom;
+    return {
+      title: document.querySelector("#walkthrough-title").innerText,
+      round: r.left >= 0 && r.top >= 0 && r.left <= Math.max(it.left, 3) && r.right >= Math.min(it.right, innerWidth - 4) && Math.abs(r.top - Math.max(it.top - 5, 3)) <= 60,
+      whole: c.left >= 0 && c.top >= 0 && c.right <= innerWidth && c.bottom <= innerHeight,
+      beside: apart,
+      corner: !document.querySelector("#walkthrough-tip").dataset.side,
+      focus: document.activeElement?.dataset?.test || document.activeElement?.id || document.activeElement?.tagName || null,
+    };
+  });
+  // A step in its place: the same box twice, so nothing still moves.
+  const settled = async (n) => {
+    let last = null;
+    return lib.waitFor(async () => {
+      const now = await at();
+      const same = now && n === (await page.locator(".walkthrough-count").textContent()).trim() && now.focus === "walkthrough-next" && JSON.stringify(now) === last;
+      last = JSON.stringify(now);
+      return same ? now : null;
+    }, { timeoutMs: 20_000, stepMs: 150, what: `walkthrough ${n}` }).catch((error) => {
+      throw new Error(`${error.message}; last seen ${last}`);
+    });
+  };
+
+  await page.goto(`${SHELL_URL}/tips`);
+  await page.waitForSelector("#walkthrough", { state: "attached", timeout: 30_000 });
+  await page.waitForSelector("#tips-walkthrough");
+  await lib.waitFor(async () => {
+    await page.click("#tips-walkthrough", { timeout: 2_000 }).catch(() => null);
+    return (await page.$(card)) ? true : null;
+  }, { timeoutMs: 15_000, stepMs: 300, what: "the walkthrough started from Tips" });
+
+  const seen = [];
+  let inSettings = null;
+  let live = null;
+  for (let n = 1; n <= 7; n++) {
+    const step = await settled(`${n} of 7`);
+    seen.push(step);
+    if (n === 2 && name === "chromium") {
+      const cdp = await page.context().newCDPSession(page);
+      const { nodes } = await cdp.send("Accessibility.getFullAXTree");
+      const by = new Map(nodes.map((node) => [node.nodeId, node]));
+      let up = nodes.find((node) => node.role?.value === "dialog" && node.name?.value === step.title);
+      const described = up?.description?.value || "";
+      inSettings = false;
+      while (up && !inSettings) {
+        up = by.get(up.parentId);
+        inSettings = up?.role?.value === "dialog" && up?.name?.value === "Aqua" && described !== "";
+      }
+      await cdp.detach();
+    }
+    if (n === 4) {
+      // The page beside the card is the person's: a tab of the strip takes
+      // the press, and the reload after it goes on from here.
+      await page.click("#aqua-strip-chats");
+      live = await page.waitForSelector('#aqua-strip-chats[aria-selected="true"]', { timeout: 10_000 }).then(() => true, () => false);
+      await page.click("#aqua-panel-button");
+      await page.reload();
+      await page.waitForSelector(card, { timeout: 30_000 });
+      const on = (await page.locator(".walkthrough-count").textContent()).trim();
+      live = live && on === "4 of 7";
+    }
+    await pressCard("next");
+  }
+  await page.waitForSelector(card, { state: "detached", timeout: 10_000 });
+
+  await page.goto(`${SHELL_URL}/aqua`);
+  await page.waitForSelector("#aqua-step-connect", { timeout: 30_000 });
+  await lib.waitFor(async () => {
+    await page.click("#aqua-walkthrough", { timeout: 2_000 }).catch(() => null);
+    return (await page.$(card)) ? true : null;
+  }, { timeoutMs: 15_000, stepMs: 300, what: "Aqua's own walkthrough" });
+  const own = await settled("1 of 4");
+  await page.keyboard.press("Escape");
+  const left = await page.waitForSelector(card, { state: "detached", timeout: 10_000 }).then(() => true, () => false);
+  const stands = (await page.$("#settings-overlay")) !== null;
+
+  await openShell(page);
+  if (!inHand(page) && (await page.$("#aqua-panel-close"))) await page.click("#aqua-panel-close");
+  const held = seen.every((step, i) => step.round && step.whole && (step.beside || (step.corner && [1, 4].includes(i))));
+  note("walkthrough", name, held && live && left && stands && (name !== "chromium" || inSettings),
+    { steps: seen, over_settings_in_its_dialog: inSettings, page_beside_is_live_and_reload_resumes: live, escape: { on: own.title, card_gone: left, settings_stands: stands } });
+}
+
 // failed_fire: the scheduler's own failed fire leaves the fixture's claim
 // acceptable (fixture.exs `failed_fire`).
 async function stepFailedFire(page, name) {
@@ -5068,6 +5171,7 @@ const STEP_FNS = {
   disconnect: (page, name, { proxy, viewport }) => stepDisconnect(page, name, proxy, viewport),
   failed_fire: (page, name) => stepFailedFire(page, name),
   page_reload: (page, name) => stepPageReload(page, name),
+  walkthrough: (page, name) => stepWalkthrough(page, name),
 };
 
 let BASE = null;

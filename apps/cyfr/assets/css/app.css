@@ -11,6 +11,8 @@
 @import "./door.css";
 /* The mark on a thread's icon. */
 @import "./sparkle.css";
+/* The walkthrough's ring and card. */
+@import "./walkthrough.css";
 
 /* =============================================================================
  * Colour. Every colour a page draws with has a light and a dark value,

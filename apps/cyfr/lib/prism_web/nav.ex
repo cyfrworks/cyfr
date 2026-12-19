@@ -301,7 +301,7 @@ defmodule PrismWeb.Nav do
       path: "/tips",
       icon: "bulb",
       section: :about,
-      words: ~w(help guide how)
+      words: ~w(help guide how walkthrough tour)
     },
     %{
       key: "legal",

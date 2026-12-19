@@ -10,6 +10,9 @@
 
 const SETTINGS = "settings-overlay"
 const PALETTE = "#command-palette"
+// The walkthrough's card, which stands over Settings too and may hold the
+// focus itself, not its buttons alone.
+const WALKTHROUGH = "#walkthrough-card"
 const OVER = `dialog:modal, ${PALETTE}[data-open="true"]`
 
 const byId = (id) => (typeof document !== "undefined" && document.getElementById?.(id)) || null
@@ -25,11 +28,12 @@ export function covered() {
 }
 
 // What Tab reaches inside an element: its links and controls that are drawn,
-// without the sentinels a focus wrap keeps at its ends.
+// none in a folded part (which has a box all the same), without the sentinels
+// a focus wrap keeps at its ends.
 const TABBABLE =
   'a[href], button:not([disabled]), input:not([disabled]):not([type="hidden"]), select:not([disabled]), ' +
   'textarea:not([disabled]), [tabindex]:not([tabindex="-1"])'
-const drawn = (node) => typeof node.getClientRects !== "function" || node.getClientRects().length > 0
+const drawn = (node) => (typeof node.checkVisibility === "function" ? node.checkVisibility() : true)
 const tabbable = (root) =>
   Array.from(root.querySelectorAll(TABBABLE)).filter((node) => drawn(node) && node.getAttribute?.("aria-hidden") !== "true")
 
@@ -77,7 +81,7 @@ export function hold(el, {open, first, close, beside = null}) {
   }
   const onFocus = (event) => {
     if (gone()) return
-    if (!open() || event.target?.closest?.(`#${el.id}, ${PALETTE}, dialog`)) return
+    if (!open() || event.target?.closest?.(`#${el.id}, ${PALETTE}, dialog, ${WALKTHROUGH}`)) return
     if (beside && outside().includes(event.target)) return
     el.querySelector(first)?.focus()
   }

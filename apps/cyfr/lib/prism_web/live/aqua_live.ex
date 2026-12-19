@@ -1862,6 +1862,14 @@ defmodule PrismWeb.AquaLive do
           >
             {if @ready, do: "Ready", else: "Not set up"}
           </span>
+          <.button
+            id="aqua-walkthrough"
+            variant="ghost"
+            size="sm"
+            phx-click={PrismWeb.SystemLayer.Walkthrough.start("aqua")}
+          >
+            Show me around
+          </.button>
           <%!-- The panel's own open, and Settings' own close: the two
                 presses a person would make, in one. --%>
           <.button

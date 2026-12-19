@@ -26,12 +26,16 @@
         open page at its right; where the two do not fit beside each other
         it shows the list at Settings' own address and the page at a page's
         (`data-at`, `assets/css/app.css`). --%>
+  <%!-- The walkthrough's card, the desktop's, stands over the window while
+        one is open: the window owns it, so a screen reader kept inside the
+        window comes to it. --%>
   <section
     :if={overlay?}
     id="settings-overlay"
     phx-hook="SettingsWindow"
     role="dialog"
     aria-modal="true"
+    aria-owns="walkthrough-card"
     aria-label={assigns[:page_title] || "Settings"}
     class="settings-overlay @container pointer-events-auto overflow-hidden bg-surface-raised text-text-primary"
   >
