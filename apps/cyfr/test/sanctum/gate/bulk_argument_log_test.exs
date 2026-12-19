@@ -4,7 +4,7 @@
 defmodule Sanctum.Gate.BulkArgumentLogTest do
   @moduledoc """
   An argument an operation declares as bulk content (`Prima.Arg`'s
-  `bulk: true`) is what a log records as its size and digest, never its
+  `bulk: true`) is what a log records as its length, never its
   bytes, and the catalog's bulk positions are exactly the arguments whose
   content is kept out of the log: file content, a state value, which
   reaches the gate declared bulk, a registry report's words and the
@@ -17,14 +17,9 @@ defmodule Sanctum.Gate.BulkArgumentLogTest do
 
   alias Prima.Arg
 
-  defp measured(value) do
-    bytes = if is_binary(value), do: value, else: :erlang.term_to_binary(value)
-
-    %{
-      "size" => byte_size(bytes),
-      "digest" => "sha256:" <> Base.encode16(:crypto.hash(:sha256, bytes), case: :lower)
-    }
-  end
+  # A value that is no text is as long as its JSON.
+  defp measured(value) when is_binary(value), do: %{"not_kept_bytes" => byte_size(value)}
+  defp measured(value), do: value |> Jason.encode!() |> measured()
 
   defp files do
     Arg.new(
@@ -61,7 +56,7 @@ defmodule Sanctum.Gate.BulkArgumentLogTest do
 
       # An array of something other than the records it declares: each item
       # is measured whole.
-      assert %{"files" => [%{"size" => _, "digest" => "sha256:" <> _}]} =
+      assert %{"files" => [%{"not_kept_bytes" => _}]} =
                logged = Arg.logged([files()], %{"files" => [["bbbb"]]})
 
       refute inspect(logged) =~ "bbbb"
@@ -142,7 +137,7 @@ defmodule Sanctum.Gate.BulkArgumentLogTest do
 
       # aqua.create takes no content: only the soul has a prompt, and it is
       # edited with update, never created. A state value, a frame's or
-      # Aqua's, is logged by its size and digest as a file's content is, and
+      # Aqua's, is logged by its length as a file's content is, and
       # so are a registry report's words and whom it names. A connection's
       # headers and a program's environment keep their vault references.
       assert Enum.sort(Enum.uniq(positions)) == [

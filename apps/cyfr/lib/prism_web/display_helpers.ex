@@ -128,6 +128,39 @@ defmodule PrismWeb.DisplayHelpers do
   def format_json(data), do: inspect(data, pretty: true)
 
   @doc """
+  A call's input as the call log holds it, for display: as `format_json/1`
+  prints it, with each place the log keeps no value (`Prima.Arg.unkept/1`)
+  said in words, alone when that is the whole of it.
+  """
+  def format_input(data) when is_binary(data) do
+    case Jason.decode(data) do
+      {:ok, decoded} -> format_input(decoded)
+      {:error, _} -> data
+    end
+  end
+
+  def format_input(data) do
+    case unkept_said(data) do
+      words when is_binary(words) -> words
+      said -> format_json(said)
+    end
+  end
+
+  defp unkept_said(%{} = map) do
+    case Prima.Arg.unkept(map) do
+      {:ok, bytes, rest} when rest == %{} -> unkept_words(bytes)
+      {:ok, bytes, rest} -> rest |> unkept_said() |> Map.put("not kept", unkept_words(bytes))
+      :error -> Map.new(map, fn {key, value} -> {key, unkept_said(value)} end)
+    end
+  end
+
+  defp unkept_said(list) when is_list(list), do: Enum.map(list, &unkept_said/1)
+  defp unkept_said(value), do: value
+
+  defp unkept_words(1), do: "CYFR does not keep what was sent here: 1 byte."
+  defp unkept_words(bytes), do: "CYFR does not keep what was sent here: #{bytes} bytes."
+
+  @doc """
   How long ago, or how far ahead, a timestamp (a `DateTime` or ISO 8601)
   is, as `PrismWeb.CoreComponents.ago/1` shows it. The spans are elapsed
   time, never the clock's days, so no zone decides them:

@@ -506,7 +506,7 @@ defmodule Emissary.Web.FrameSocket do
 
   # Charged as an invoke is, and in a shared thread to the seat, then the
   # gate's: the value travels as compact JSON text, which the operation
-  # declares bulk, so the log holds its size and digest alone.
+  # declares bulk, so the log holds its length alone.
   defp admitted_put(%{key: key, value: value, base: base, send: send}, grant, caller) do
     with :ok <- FrameAdmission.charge(caller),
          :ok <- seat_allowance(caller.ctx, grant) do

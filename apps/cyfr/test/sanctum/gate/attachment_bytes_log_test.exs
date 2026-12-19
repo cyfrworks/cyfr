@@ -3,8 +3,7 @@
 
 defmodule Sanctum.Gate.AttachmentBytesLogTest do
   @moduledoc """
-  A file attached to a message reaches the call log as its size and
-  digest, never its bytes, whether the gate admits the call or refuses it
+  A file attached to a message reaches the call log as its length, never its bytes, whether the gate admits the call or refuses it
   at admission (`thread.attach`, whose `files[].data` the operation
   declares as bulk content).
   """
@@ -18,11 +17,7 @@ defmodule Sanctum.Gate.AttachmentBytesLogTest do
     {:ok, ctx: ctx, thread: thread}
   end
 
-  defp measured(bytes),
-    do: %{
-      "size" => byte_size(bytes),
-      "digest" => "sha256:" <> Base.encode16(:crypto.hash(:sha256, bytes), case: :lower)
-    }
+  defp measured(bytes), do: %{"not_kept_bytes" => byte_size(bytes)}
 
   defp logged_input(call_id) do
     %{input: input} = Arca.Repo.get(Arca.Schemas.CallLog, call_id)
@@ -30,7 +25,7 @@ defmodule Sanctum.Gate.AttachmentBytesLogTest do
   end
 
   describe "a file attached to a message" do
-    test "reaches the call log as its size and digest, never its bytes", %{
+    test "reaches the call log as its length, never its bytes", %{
       ctx: ctx,
       thread: thread
     } do

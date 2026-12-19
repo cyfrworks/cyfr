@@ -3,8 +3,8 @@
 
 defmodule Sanctum.Gate.BulkContentRefusalLogTest do
   @moduledoc """
-  A refused call's call row holds its bulk content as size and
-  digest too: a note's body, a canvas's files the handler refuses, a
+  A refused call's call row holds its bulk content as its
+  length too: a note's body, a canvas's files the handler refuses, a
   source edit the handler refuses (whose sentence names the edit by
   position and kind, never its content), and a call refused at admission
   whose arguments are valid.
@@ -31,7 +31,7 @@ defmodule Sanctum.Gate.BulkContentRefusalLogTest do
     {:ok, ctx: Sanctum.TestContext.local(:prism)}
   end
 
-  test "a canvas's files the handler refuses are logged each as its size and digest", %{
+  test "a canvas's files the handler refuses are logged each as its length", %{
     ctx: ctx
   } do
     page = "<html><body>BULK_CANVAS_PAGE_CONTENT_MARKER</body></html>"
@@ -112,7 +112,7 @@ defmodule Sanctum.Gate.BulkContentRefusalLogTest do
     refute error =~ content
   end
 
-  test "an admission refusal retains a valid bulk argument's size and digest", %{ctx: ctx} do
+  test "an admission refusal retains a valid bulk argument's length", %{ctx: ctx} do
     content = "BULK_REFUSED_SOURCE_CONTENT_MARKER"
 
     args = %{
@@ -139,7 +139,7 @@ defmodule Sanctum.Gate.BulkContentRefusalLogTest do
 
   for action <- ["keep", "pin"] do
     @action action
-    test "a note's body a refused notes.#{action} carries is logged as its size and digest", %{
+    test "a note's body a refused notes.#{action} carries is logged as its length", %{
       ctx: ctx
     } do
       content = "BULK_NOTE_BODY_MARKER"
@@ -174,10 +174,5 @@ defmodule Sanctum.Gate.BulkContentRefusalLogTest do
     authority
   end
 
-  defp measured(bytes) do
-    %{
-      "size" => byte_size(bytes),
-      "digest" => "sha256:" <> Base.encode16(:crypto.hash(:sha256, bytes), case: :lower)
-    }
-  end
+  defp measured(bytes), do: %{"not_kept_bytes" => byte_size(bytes)}
 end

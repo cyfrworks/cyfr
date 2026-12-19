@@ -130,7 +130,7 @@ defmodule Compendium.Providers.CanvasTest do
       assert args.("write")["template"].enum == ~w(vanilla react)
 
       # An object from each file's path to its text, every text bulk
-      # content: a log records each file by its size and digest.
+      # content: a log records the length of each file.
       assert {:map, %Prima.Arg{type: :string, bulk: true}} = args.("write")["files"].type
 
       assert args.("activate")["outcome"].enum == ~w(ready not_ready died)

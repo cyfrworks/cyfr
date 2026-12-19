@@ -54,13 +54,15 @@ defmodule Sanctum.CallLog do
   under sensitive key names are redacted, and so is every credential of a
   shape the platform issues wherever a string carries it, whatever its
   key. A refused call's row also holds no argument its declaration
-  refuses (`Sanctum.Catalog`). The decision a row projects, and a
-  completion's text, reach it already sanitized (`Sanctum.Decisions`), so
-  a row's action and error are its decision's. Every text column the row
-  stores passes the same redaction once more here, as the columns are
-  built (`opened/3`, `closed/3`): a completion's routing label, or any
-  column added later, carries no credential of a shape the platform
-  issues, whichever caller supplied it.
+  refuses, and what no declaration names, an argument or a whole call's,
+  is its length alone (`Sanctum.Catalog.logged_input/2`). The
+  decision a row projects, and a completion's text, reach it already
+  sanitized (`Sanctum.Decisions`), so a row's action and error are its
+  decision's. Every text column the row stores passes the same redaction
+  once more here, as the columns are built (`opened/3`, `closed/3`): a
+  completion's routing label, or any column added later, carries no
+  credential of a shape the platform issues, whichever caller supplied
+  it.
   """
 
   alias Prima.Decision

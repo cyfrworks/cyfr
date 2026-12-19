@@ -5,7 +5,7 @@ defmodule Sanctum.Gate.LiteralValueLogTest do
   @moduledoc """
   A secret written as a connection's header or a program's setting, where a
   vault reference belongs, is in no row the call leaves, whatever the header
-  or the setting is called: the call log holds its size and digest, whether
+  or the setting is called: the call log holds its length, whether
   the owner refuses it or stores it, and the reference beside it as it was
   written.
 
@@ -22,8 +22,7 @@ defmodule Sanctum.Gate.LiteralValueLogTest do
     {:ok, ctx: Sanctum.TestContext.local(:prism)}
   end
 
-  defp measured(value),
-    do: %{"size" => byte_size(value), "digest" => Prima.Digest.sha256(value)}
+  defp measured(bytes), do: %{"not_kept_bytes" => byte_size(bytes)}
 
   # The call's answer and its row, every column of it as text.
   defp called(ctx, tool, args) do

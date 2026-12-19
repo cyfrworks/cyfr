@@ -43,7 +43,7 @@ defmodule Cyfr.Providers.FrameState do
   action's among them, is refused `forbidden` before anything is read or
   written, and Compendium refuses the action in `tincture.actions`.
   `value` is the key's new value as compact JSON text, declared bulk so a
-  log records its size and digest alone; `null` removes the key. A
+  log records its length alone; `null` removes the key. A
   `stale` refusal carries the key's revision and value as they stand in
   its reason, which the socket answers the frame with, while the log
   keeps its class and words.

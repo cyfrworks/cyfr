@@ -889,9 +889,9 @@ defmodule Compendium.Providers.RegistryTest do
     end
 
     # A complaint's words and whom it names are the person's alone: the
-    # athanor's call log keeps each as its size and digest, and the answer
+    # athanor's call log keeps the length of each, and the answer
     # it keeps is the registry's receipt, the report's id.
-    test "the call log keeps a report's text and target as their size and digest, never their words",
+    test "the call log keeps the length of a report's text and target, never their words",
          %{ctx: ctx} do
       details = "It copies my published work."
 
@@ -907,11 +907,8 @@ defmodule Compendium.Providers.RegistryTest do
                "action" => "report",
                "category" => "dmca",
                "attestations_signed" => true,
-               "details" => %{
-                 "size" => byte_size(details),
-                 "digest" => Prima.Digest.sha256(details)
-               },
-               "target_namespace" => %{"size" => 5, "digest" => Prima.Digest.sha256("alice")}
+               "details" => %{"not_kept_bytes" => byte_size(details)},
+               "target_namespace" => %{"not_kept_bytes" => 5}
              } == Jason.decode!(log.input)
 
       assert %{"id" => "rep_1"} == Jason.decode!(log.output)
