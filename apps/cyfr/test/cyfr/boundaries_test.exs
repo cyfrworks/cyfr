@@ -717,7 +717,7 @@ defmodule Cyfr.BoundariesTest do
 
           def kept(key), do: Arca.Cache.get(key)
           def taken(key), do: Arca.Cache.take(key)
-          def threads(actor, thread), do: Threads.unread(actor, thread)
+          def threads(actor, id), do: Threads.get(actor, id)
           def all_threads(actor), do: Threads.list(actor)
           def runs, do: &Arca.Execution.list/2
           def consultations(actor), do: Arca.PolicyLog.list(actor, [])
@@ -727,7 +727,7 @@ defmodule Cyfr.BoundariesTest do
       :code.purge(PrismWeb.PlantedSurfaceLive)
       :code.delete(PrismWeb.PlantedSurfaceLive)
 
-      # Spoken as the panel, which reads the cache and a thread's unread count
+      # Spoken as the panel, which reads the cache and a thread by its id
       # and writes the cache with `put` alone: a `take` it was never rostered
       # for is reported though its row names a read of the same store, and so
       # are a thread list its row does not name and every store it has no row
