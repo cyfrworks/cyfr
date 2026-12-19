@@ -2314,6 +2314,7 @@ defmodule PrismWeb.ThreadPaneLive do
               above speaks the coherent updates, not every streamed delta. --%>
         <div
           id={@dom <> "-messages"}
+          phx-hook="LocalTimes"
           phx-update="stream"
           role="log"
           aria-live="off"
