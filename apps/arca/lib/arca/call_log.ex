@@ -136,16 +136,13 @@ defmodule Arca.CallLog do
   rebuild is tried after. One that fails is logged with the room it needs
   and answers `:ok` all the same, and every later opening tries the
   rebuild alone until one succeeds.
-
-  `opts[:limit_ms]` bounds the rebuild.
   """
-  @spec retire(Prima.Instance.t(), [String.t()], [String.t()], keyword()) ::
+  @spec retire(Prima.Instance.t(), [String.t()], [String.t()]) ::
           :ok | {:error, :database_error | :not_owner | :instance_closed}
-  def retire(%Prima.Instance{} = instance, tools, actions, opts \\ [])
-      when is_list(tools) and is_list(actions) and is_list(opts) do
-    with {:ok, @deleted} <- delete_once(instance, tools, actions) do
-      rebuild(instance, Keyword.get(opts, :limit_ms, @rebuild_limit_ms))
-    else
+  def retire(%Prima.Instance{} = instance, tools, actions)
+      when is_list(tools) and is_list(actions) do
+    case delete_once(instance, tools, actions) do
+      {:ok, @deleted} -> rebuild(instance)
       {:ok, @rebuilt} -> :ok
       {:error, _reason} = refused -> refused
     end
@@ -168,9 +165,9 @@ defmodule Arca.CallLog do
     end)
   end
 
-  defp rebuild(instance, limit_ms) do
+  defp rebuild(instance) do
     with {:ok, %{database: database}} <- Arca.Instance.target(instance) do
-      case Arca.Repo.rebuild(database, limit_ms) do
+      case Arca.Repo.rebuild(database, @rebuild_limit_ms) do
         :ok ->
           _recorded =
             Arca.ServerMetaStorage.compare_and_put(instance, @retired_key, @deleted, @rebuilt)

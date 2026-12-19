@@ -180,9 +180,9 @@ defmodule Arca.Repo do
   end
 
   @doc """
-  One statement on a raw connection, such as `read_unopened/2` lends, its `args` bound
-  in order: the rows it answers, each a list of column values as SQLite
-  holds them, or `{:error, reason}`.
+  One statement on a connection outside the pools, as `read_unopened/2`
+  lends one, its `args` bound in order: the rows it answers, each a list
+  of column values as SQLite holds them, or `{:error, reason}`.
   """
   @spec select_unopened(Exqlite.Sqlite3.db(), String.t(), list()) ::
           {:ok, [list()]} | {:error, term()}
