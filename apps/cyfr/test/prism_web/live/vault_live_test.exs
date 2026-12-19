@@ -996,7 +996,7 @@ defmodule PrismWeb.VaultLiveTest do
       |> render_submit()
 
       assert [many] = texts(view, "#vault-create-paths-refusal")
-      assert many =~ ~r/^Not added: This .*at most 32$/
+      assert many =~ ~r/^Not added: this .*at most 32$/
       assert refusals.() == [many]
       change.("destination_paths")
       assert refusals.() == []

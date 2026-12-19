@@ -200,6 +200,23 @@ test("a list that leaves the card no room is read and pressed above it: the page
   }
 })
 
+test("where Settings' list is all the screen shows, the card and its way there are on the screen", () => {
+  for (const [width, height] of [[390, 844], [360, 640], [700, 900]]) {
+    Object.assign(globalThis.window, {innerWidth: width, innerHeight: height})
+    page.on.set("#settings-overlay", element(box(0, 0, width, height)))
+    page.on.set("#settings-list", element(box(0, 0, width, height)))
+    const {card, el, hook} = step({place: "page", page: "/a/x/aqua"})
+    card.rect = box(0, 0, Math.min(CARD.width, width - 32), CARD.height)
+    frame()
+    frame(GOING_MS + 100)
+    const left = parseInt(card.style.left)
+    assert.equal(el.dataset.away, "true")
+    assert.equal(card.style.visibility, "visible")
+    assert.ok(left >= 8 && left + card.rect.width <= width - 8, `${width}: from ${left}`)
+    hook.destroyed()
+  }
+})
+
 test("over Settings a card beside its target takes nothing of the page's end", () => {
   settings(1280, 800, {list: box(0, 0, 240, 800), rows: box(345, 170, 890, 120)})
   const {tip} = step()

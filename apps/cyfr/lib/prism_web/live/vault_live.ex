@@ -1046,9 +1046,9 @@ defmodule PrismWeb.VaultLive do
   end
 
   # A refusal as it stands under the field it is about, which its place
-  # names: the admission's `Field '<argument>'` there is "This".
+  # names: the admission's `Field '<argument>'` there is "this".
   defp under(nil, words), do: words
-  defp under(_field, words), do: String.replace(words, ~r/Field '[^']+'/, "This", global: false)
+  defp under(_field, words), do: String.replace(words, ~r/Field '[^']+'/, "this", global: false)
 
   # Each refusal that lands in a fold is counted for it, so each draws the
   # fold anew (`fold_id/2`).

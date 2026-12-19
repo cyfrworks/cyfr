@@ -1569,7 +1569,7 @@ defmodule PrismWeb.EntryLiveTest do
       assert Enum.uniq(rows) == rows
     end
 
-    # A standing answer for a host line, written as a question's answer
+    # A standing answer for a host line of `reacher!/1`'s reagent, written as a question's answer
     # leaves it: for the person, under the line's own digest.
     defp put_line!(person, line, attrs \\ %{}) do
       {:ok, row} =
@@ -1579,7 +1579,7 @@ defmodule PrismWeb.EntryLiveTest do
             %{
               publisher: "local",
               kind: "r",
-              name: "tables",
+              name: "reacher",
               line: line,
               declaration_digest: Sanctum.Questions.line_digest(line),
               caller: "person",
@@ -1607,70 +1607,9 @@ defmodule PrismWeb.EntryLiveTest do
       entry
     end
 
-    test "a host line's answers are listed by what it reaches, a credential's by the entry " <>
-           "it allows, each apart, and one is removed alone",
-         %{conn: conn, person: person} do
-      work = key!(person, "work key")
-      home = key!(person, "home key")
-      credential = "credential api_key api.example.com"
-
-      put_line!(person, "http api.example.com")
-      put_line!(person, "storage read data/", %{effect: "deny"})
-      put_line!(person, credential, %{vault_entry_id: work.id})
-      put_line!(person, credential, %{vault_entry_id: home.id})
-
-      {view, _html} = mount_athanor(conn, @page)
-      line = &~s([data-test="permission-line"][data-line="#{&1}"])
-
-      assert has_element?(
-               view,
-               line.("http api.example.com") <> " p",
-               "tables wants to reach api.example.com"
-             )
-
-      assert has_element?(
-               view,
-               line.("storage read data/") <> " p",
-               "tables wants to read something under data/"
-             )
-
-      assert has_element?(view, line.("storage read data/"), "Never allowed when you start it")
-
-      assert has_element?(
-               view,
-               line.(credential) <> " p",
-               "tables wants to use its api_key at api.example.com"
-             )
-
-      for entry <- [work, home] do
-        assert has_element?(
-                 view,
-                 line.(credential) <>
-                   ~s( [data-entry="#{entry.id}"] [data-test="permission-entry"]),
-                 "with #{entry.name}"
-               )
-      end
-
-      # No line is listed as an action, nor apart.
-      refute has_element?(view, ~s([data-test="permissions-retired"]))
-
-      view
-      |> element(
-        line.(credential) <> ~s( [data-entry="#{work.id}"] [data-test="permission-forget"])
-      )
-      |> render_click()
-
-      refute has_element?(view, ~s([data-entry="#{work.id}"]))
-      assert has_element?(view, ~s([data-entry="#{home.id}"]))
-
-      assert [%{vault_entry_id: home_id}] =
-               for(%{line: ^credential} = row <- Q.standing(person), do: row)
-
-      assert home_id == home.id
-    end
-
-    test "every host line the manifest admits is listed, with no answer kept and beside one that is",
-         %{conn: conn, person: person, ctx: ctx} do
+    # A reagent that declares hosts, a pattern among them, a credential CYFR
+    # attaches, a secret it reads itself and a storage path.
+    defp reacher!(ctx) do
       publish!(ctx, "reacher", %{
         "name" => "reacher",
         "version" => "1.0.0",
@@ -1695,8 +1634,75 @@ defmodule PrismWeb.EntryLiveTest do
           }
         }
       })
+    end
 
-      put_line!(person, "http api.example.com", %{name: "reacher"})
+    test "a host line's answers are listed by what it reaches, a credential's by the entry " <>
+           "it allows, each apart, and one is removed alone",
+         %{conn: conn, person: person, ctx: ctx} do
+      reacher!(ctx)
+      work = key!(person, "work key")
+      home = key!(person, "home key")
+      credential = "credential api_key api.example.com"
+
+      put_line!(person, "http api.example.com")
+      put_line!(person, "storage read data/", %{effect: "deny"})
+      put_line!(person, credential, %{vault_entry_id: work.id})
+      put_line!(person, credential, %{vault_entry_id: home.id})
+
+      {view, _html} = mount_athanor(conn, "/compendium/r:local.reacher:1.0.0")
+      line = &~s([data-test="permission-line"][data-line="#{&1}"])
+
+      assert has_element?(
+               view,
+               line.("http api.example.com") <> " p",
+               "reacher wants to reach api.example.com"
+             )
+
+      assert has_element?(
+               view,
+               line.("storage read data/") <> " p",
+               "reacher wants to read something under data/"
+             )
+
+      assert has_element?(view, line.("storage read data/"), "Never allowed when you start it")
+
+      assert has_element?(
+               view,
+               line.(credential) <> " p",
+               "reacher wants to use its api_key at api.example.com"
+             )
+
+      for entry <- [work, home] do
+        assert has_element?(
+                 view,
+                 line.(credential) <>
+                   ~s( [data-entry="#{entry.id}"] [data-test="permission-entry"]),
+                 "with #{entry.name}"
+               )
+      end
+
+      # No line is listed as an action, nor apart.
+      refute has_element?(view, ~s([data-test="permissions-retired"]))
+
+      view
+      |> element(
+        line.(credential) <> ~s( [data-entry="#{work.id}"] [data-test="permission-forget"])
+      )
+      |> render_click()
+
+      refute has_element?(view, ~s([data-entry="#{work.id}"]))
+      assert has_element?(view, ~s([data-entry="#{home.id}"]))
+
+      assert [%{vault_entry_id: home_id}] =
+               for(%{line: ^credential} = row <- Q.standing(person, "reacher"), do: row)
+
+      assert home_id == home.id
+    end
+
+    test "every host line the manifest admits is listed, with no answer kept and beside one that is",
+         %{conn: conn, person: person, ctx: ctx} do
+      reacher!(ctx)
+      put_line!(person, "http api.example.com")
       {view, _html} = mount_athanor(conn, "/compendium/r:local.reacher:1.0.0")
 
       lines =
@@ -1744,6 +1750,48 @@ defmodule PrismWeb.EntryLiveTest do
              )
 
       refute has_element?(view, ~s([data-test="permissions-asks"]))
+      refute has_element?(view, ~s([data-test="permissions-retired"]))
+    end
+
+    # CYFR refuses a host the manifest no longer names without asking, so an
+    # answer kept for one, from an earlier version, is said as covering
+    # nothing; one for a host a declared pattern names is asked about still.
+    test "an answer kept for a host no longer declared stands apart, one under a pattern among the rest",
+         %{conn: conn, person: person, ctx: ctx} do
+      reacher!(ctx)
+
+      for line <- ["http gone.example.com", "http a.example.org"],
+          do: put_line!(person, line)
+
+      put_line!(person, "credential api_key gone.example.com", %{effect: "deny"})
+
+      {view, _html} = mount_athanor(conn, "/compendium/r:local.reacher:1.0.0")
+      asked = &~s([data-test="permission-line"][data-line="#{&1}"])
+
+      apart =
+        &~s([data-test="permissions-retired"] [data-test="permission-answer"][data-line="#{&1}"])
+
+      assert has_element?(
+               view,
+               asked.("http a.example.org"),
+               "reacher wants to reach a.example.org"
+             )
+
+      refute has_element?(view, apart.("http a.example.org"))
+
+      for {line, words} <- [
+            {"http gone.example.com", "reach gone.example.com:"},
+            {"credential api_key gone.example.com", "use its api_key at gone.example.com:"}
+          ] do
+        assert has_element?(view, apart.(line), words)
+        refute has_element?(view, asked.(line))
+      end
+
+      assert has_element?(
+               view,
+               ~s([data-test="permissions-retired"] p),
+               "reacher no longer asks about these, so these answers cover nothing."
+             )
     end
 
     test "a reagent that declares no action and keeps no answer lists no permissions", %{

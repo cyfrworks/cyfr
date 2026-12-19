@@ -74,10 +74,12 @@ const cut = (a, b) => box(Math.max(a.left, b.left), Math.max(a.top, b.top), Math
  * tip points, both absent for a card in the corner. `keep` is the box the
  * card stays off, the ring and what is beside it; `clear` one it keeps off
  * at the ring's left (the strip, or Settings' list). In the hand it is above or
- * below only. With no ring, or no room on any side, the corner.
+ * below only. With no ring, or no room on any side, the corner, on the
+ * screen whole: where Settings' list is all there is, over it.
  */
 export function cardPlace({ring, keep = ring, width, height, view, clear = null, hand = false}) {
-  const corner = {left: Math.max(view.left + EDGE, (clear?.right ?? 0) + GAP), top: view.bottom - EDGE - height}
+  const after = Math.min((clear?.right ?? 0) + GAP, view.right - EDGE - width)
+  const corner = {left: Math.max(view.left + EDGE, after), top: view.bottom - EDGE - height}
   if (!ring) return corner
 
   const within = (at, size, from, to) => Math.min(Math.max(at, from + EDGE), to - EDGE - size)

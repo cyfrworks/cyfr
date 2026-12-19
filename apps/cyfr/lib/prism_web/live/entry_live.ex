@@ -29,7 +29,8 @@ defmodule PrismWeb.EntryLive do
   credential or secret answer by the entry or share it allows; an answer
   is told apart by its line and its entry or share. Every host line the
   manifest admits is listed (`reaches/1`), answered or not, since CYFR
-  asks before each, and beside them a line kept that it no longer names.
+  asks before each. A kept line no declared one covers is apart with the
+  answers for actions no longer declared: CYFR refuses it without asking.
   Only a reagent asks, so a tincture's page has none; the panel is absent
   too when the reagent declares no action and no reach and keeps no
   answer. A person sets an `ask` line's
@@ -656,20 +657,19 @@ defmodule PrismWeb.EntryLive do
   attr :error, :string, default: nil
 
   # Each declared action with the person's answers for its `ask` line and
-  # a way to set one; then each host line its manifest admits or an answer
-  # names, by what it reaches, with its answers; then the answers for
-  # actions it no longer declares.
+  # a way to set one; then each host line its manifest admits, by what it
+  # reaches, with its answers, one kept for a host under a declared pattern
+  # after them; then the answers for what it no longer declares.
   defp permissions(assigns) do
     declared = MapSet.new(assigns.permissions.declared, &ask_line/1)
-    by_kind = Enum.group_by(assigns.permissions.answers, &line_kind(&1.line, declared))
-
-    kept = Enum.group_by(Map.get(by_kind, :reach, []), & &1.line)
     lines = assigns.permissions.reaches
-    unnamed = Enum.sort(Map.keys(kept) -- lines)
+    by_kind = Enum.group_by(assigns.permissions.answers, &line_kind(&1.line, declared, lines))
+    kept = Enum.group_by(Map.get(by_kind, :reach, []), & &1.line)
+    under_pattern = Enum.sort(Map.keys(kept) -- lines)
 
     assigns =
       assign(assigns,
-        reaches: for(line <- lines ++ unnamed, do: {line, Map.get(kept, line, [])}),
+        reaches: for(line <- lines ++ under_pattern, do: {line, Map.get(kept, line, [])}),
         retired: Map.get(by_kind, :retired, [])
       )
 
@@ -861,13 +861,30 @@ defmodule PrismWeb.EntryLive do
   defp ask_line(%{name: name}), do: Line.encode({:ask, name})
 
   # Where an answer is listed: under its declared action, among the host
-  # lines by what each reaches, or apart as covering nothing (an action no
-  # longer declared, or a line the page does not read).
-  defp line_kind(line, declared) do
-    case Line.decode(line) do
-      {:ok, {:ask, _action}} -> if MapSet.member?(declared, line), do: :declared, else: :retired
-      {:ok, {kind, _subject}} when kind in [:http, :credential, :storage, :secret] -> :reach
-      _other -> :retired
+  # lines by what each reaches, or apart as covering nothing (an action or
+  # a host line no longer declared, or a line the page does not read).
+  defp line_kind(line, declared, reaches) do
+    cond do
+      MapSet.member?(declared, line) -> :declared
+      Enum.any?(reaches, &covers?(&1, line)) -> :reach
+      true -> :retired
+    end
+  end
+
+  # Whether the declared host line `declared` is `line`, or names its host
+  # by a pattern.
+  defp covers?(line, line), do: true
+
+  defp covers?(declared, line) do
+    case {Line.decode(declared), Line.decode(line)} do
+      {{:ok, {:http, pattern}}, {:ok, {:http, host}}} ->
+        Prima.Network.domain_allowed?(host, [pattern])
+
+      {{:ok, {:credential, {need, pattern}}}, {:ok, {:credential, {need, host}}}} ->
+        Prima.Network.domain_allowed?(host, [pattern])
+
+      _two_lines ->
+        false
     end
   end
 
@@ -879,11 +896,13 @@ defmodule PrismWeb.EntryLive do
     end
   end
 
-  # An answer listed apart names its action, or its line when it is none.
+  # An answer listed apart names its action, what it reached, or its line
+  # when the page does not read it.
   defp retired_words(line) do
     case Line.decode(line) do
       {:ok, {:ask, action}} -> action
-      _other -> line
+      {:ok, _reach} -> reach_words(line)
+      {:error, _unread} -> line
     end
   end
 
