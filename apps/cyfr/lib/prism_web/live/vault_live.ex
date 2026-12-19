@@ -1075,7 +1075,7 @@ defmodule PrismWeb.VaultLive do
       case part do
         "provider" -> "provider_hint"
         "scopes" -> "oauth_scopes"
-        "renewed_at" -> "oauth_endpoints.token_url"
+        "refresh_address" -> "oauth_endpoints.token_url"
         part -> "destination." <> part
       end
 

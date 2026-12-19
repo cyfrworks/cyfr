@@ -157,7 +157,7 @@
             "hosts": [
               "api.acme.example"
             ],
-            "renewed_at": "https://tokens.acme.example/token",
+            "refresh_address": "https://tokens.acme.example/token",
             "scopes": [
               "read",
               "write"
@@ -174,7 +174,7 @@
               "May be sent to"
             ],
             [
-              "renewed_at",
+              "refresh_address",
               "Its refresh token is sent to"
             ],
             [

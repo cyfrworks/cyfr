@@ -355,7 +355,7 @@
                 "api.acme.example"
               ],
               "provider": "acme",
-              "renewed_at": "https://tokens.acme.example/token",
+              "refresh_address": "https://tokens.acme.example/token",
               "scopes": [
                 "read",
                 "write"
@@ -372,7 +372,7 @@
                 "May be sent to"
               ],
               [
-                "renewed_at",
+                "refresh_address",
                 "Its refresh token is sent to"
               ],
               [
@@ -391,7 +391,7 @@
           "rp_id": "alice.example"
         },
         "return": "https://alice.example/login",
-        "subject": "sha256:f81d17bf5280df471d3b6757af460877a9ec189155535519636990740f1b32f3",
+        "subject": "sha256:8db8b161e9917171b1e90fe51b26786635ca09c995718f0f79372460ec91b3c4",
         "title": "Connect an account as the credential"
       },
       "says": "Connect an account as the credential acme"

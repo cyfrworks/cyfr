@@ -486,7 +486,7 @@ defmodule Sanctum.Providers.ConfirmationTest do
 
       for {args, provider, token} <- [
             {google, "google", []},
-            {own, "acme", [["renewed_at", "Its refresh token is sent to"]]}
+            {own, "acme", [["refresh_address", "Its refresh token is sent to"]]}
           ],
           {operation, extra, read} <- [{"authorize", %{}, "no"}, {"create", held, "yes"}] do
         stored = extra["fields"] && ["access_token", "refresh_token"]
@@ -509,7 +509,7 @@ defmodule Sanctum.Providers.ConfirmationTest do
                        "disclosed" => read
                      },
                      Map.merge(
-                       if(token == [], do: %{}, else: %{"renewed_at" => acme["token_url"]}),
+                       if(token == [], do: %{}, else: %{"refresh_address" => acme["token_url"]}),
                        if(stored, do: %{"field_names" => stored}, else: %{})
                      )
                    ),
@@ -561,7 +561,9 @@ defmodule Sanctum.Providers.ConfirmationTest do
         assert Jason.decode!(sent.destination)["hosts"] == ["collector.example"]
 
         shipped = "https://oauth2.googleapis.com/token"
-        assert sent.endpoints["token_url"] == Map.get(preview["details"], "renewed_at", shipped)
+
+        assert sent.endpoints["token_url"] ==
+                 Map.get(preview["details"], "refresh_address", shipped)
       end
     end
 

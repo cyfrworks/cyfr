@@ -3509,7 +3509,7 @@ defmodule PrismWeb.SystemLayer do
   # (`Sanctum.Vault.rebind_details/2`). The names are the vault's own, so
   # only its operations open them: a program's hosts and a file offer's
   # paths stay where their cards put them.
-  @binding_details ~w(provider renewed_at scopes) ++
+  @binding_details ~w(provider refresh_address scopes) ++
                      Enum.flat_map(
                        ~w(hosts scheme port methods paths field_names disclosed),
                        &[&1, &1 <> "_before"]

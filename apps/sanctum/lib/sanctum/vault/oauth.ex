@@ -116,7 +116,7 @@ defmodule Sanctum.Vault.OAuth do
   sent (`Prima.Confirmation.Preview`'s details): its provider, the scopes
   it is asked for and, unless it is the one CYFR ships for that provider,
   the token address `endpoints` names, which is sent the refresh token
-  and the sign-in app's secret (`renewed_at`, since a preview takes no
+  and the sign-in app's secret (`refresh_address`: a preview takes no
   detail named for a token).
   """
   @spec account_details(String.t(), map(), [String.t()]) ::
@@ -126,7 +126,7 @@ defmodule Sanctum.Vault.OAuth do
 
     case {endpoints["token_url"], preset(provider)} do
       {shipped, %{endpoints: %{"token_url" => shipped}}} -> details
-      {token_url, _not_shipped} -> Map.put(details, "renewed_at", token_url)
+      {token_url, _not_shipped} -> Map.put(details, "refresh_address", token_url)
     end
   end
 

@@ -47,7 +47,7 @@ defmodule Sanctum.Providers.Vault do
     {"port", "Port"},
     {"methods", "Methods"},
     {"paths", "Paths"},
-    {"renewed_at", "Its refresh token is sent to"},
+    {"refresh_address", "Its refresh token is sent to"},
     {"scopes", "Scopes"}
   ]
 
