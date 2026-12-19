@@ -155,6 +155,10 @@ defmodule Sanctum.Providers.Confirmation do
           kind: :read,
           planes: [:external],
           consent: :interactive,
+          # A person's own screen and paired device read it, no key, each
+          # time the stream speaks; its previews hold what the change holds,
+          # a program's command whole among it, which no log keeps.
+          recorded: false,
           answers: [
             Arg.new(
               "open",

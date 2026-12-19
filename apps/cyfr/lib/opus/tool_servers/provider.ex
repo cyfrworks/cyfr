@@ -687,9 +687,12 @@ defmodule Opus.ToolServers.Provider do
   @no_credential ~w(state fields fragment stripe)
 
   # The address is stored and shown as it is, so it carries no credential by
-  # name. The refusal repeats nothing of it: what was typed may be the key.
+  # name. It is read by the parser that accepts it (`Prima.Network.pin/3`'s),
+  # so nothing one reads is passed over by the other, and one that does not
+  # read is refused. The refusal repeats nothing of it: what was typed may be
+  # the key.
   defp validate_address_credentials(url) do
-    with {:ok, uri} <- URI.new(url),
+    with {:ok, uri} <- Prima.Network.parse_url(url),
          true <- Enum.any?(Prima.Network.parameter_names(uri), &credential_parameter?/1) do
       {:error,
        {:invalid_argument,
@@ -698,7 +701,8 @@ defmodule Opus.ToolServers.Provider do
           "one that is no secret. Leave the parameter out. If the server takes its key in a " <>
           "header, add the header with Edit and give its value from the Vault: vault:ENTRY."}}
     else
-      _unread_or_none -> :ok
+      false -> :ok
+      {:error, _type, reason} -> {:error, {:invalid_argument, "Invalid URL: #{reason}"}}
     end
   end
 

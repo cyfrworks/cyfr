@@ -456,7 +456,7 @@ defmodule Opus.ToolServers.Server do
   end
 
   defp masked({:ok, result}, state), do: {:ok, mask_credentials(result, state)}
-  defp masked({:error, reason}, state), do: {:error, mask_credentials(reason, state)}
+  defp masked({:error, reason}, state), do: {:error, mask_failure(reason, state)}
 
   @impl true
   def handle_info({:DOWN, ref, :process, pid, reason}, state) do
@@ -601,9 +601,9 @@ defmodule Opus.ToolServers.Server do
   # the server's own words still tagged as its own, any other reason its
   # sentence.
   defp failure({:outside_error, words}, state),
-    do: {:outside_error, Prima.Sanitizer.foreign(mask_credentials(words, state))}
+    do: {:outside_error, Prima.Sanitizer.foreign(mask_failure(words, state))}
 
-  defp failure(reason, state), do: mask_credentials(failure_sentence(reason), state)
+  defp failure(reason, state), do: mask_failure(failure_sentence(reason), state)
 
   defp error_line(state, {:outside_error, words}), do: Prima.Refusal.said(state.name, words)
   defp error_line(_state, sentence), do: sentence
@@ -1462,6 +1462,30 @@ defmodule Opus.ToolServers.Server do
     |> Enum.uniq()
   end
 
+  # What a failure says has the connection's own address masked out of it
+  # too, since a key may stand anywhere in one and a server may repeat what
+  # it was asked: the address whole, its target, its path, its query, and
+  # each part of either as long as a header's value has to be. An answer that
+  # is no failure keeps it: there the address may be what was asked for.
+  defp mask_failure(term, state), do: mask_term(term, failure_values(state))
+
+  defp failure_values(state), do: sensitive_header_values(state) ++ address_values(state.url)
+
+  defp address_values(url) when is_binary(url) do
+    %URI{path: path, query: query} = URI.parse(url)
+    target = Enum.join([path || "/" | List.wrap(query)], "?")
+
+    parts =
+      for part <- String.split(target, ["/", "?", "&", ";"]),
+          do: part |> String.split("=", parts: 2) |> List.last()
+
+    [url, target, path, query | parts]
+    |> Enum.filter(&(is_binary(&1) and byte_size(&1) >= @min_masked_bytes))
+    |> Enum.uniq()
+  end
+
+  defp address_values(_none), do: []
+
   # "Bearer sk-..." should also mask the bare token after the scheme prefix.
   defp with_bare_token(value) do
     case String.split(value, " ") do
@@ -1482,7 +1506,7 @@ defmodule Opus.ToolServers.Server do
   # masked once more for a value the term held as a charlist.
 
   defp log_reason(reason, state) do
-    values = sensitive_header_values(state)
+    values = failure_values(state)
 
     reason
     |> mask_term(values)
