@@ -21,7 +21,8 @@ nothing of a page's insides.
 A picture or a tesseract that fails exits 2, so that no failed read
 passes for words not shown. Words are read on the output's grey, on its
 inverse and on its bright pixels alone, twice its size: the app's light
-words on its dark pages and white on its buttons' colour alike; a word is
+words on its dark pages and white on its buttons' colour alike, and each
+button's own words alone, dark on light or light on dark (boxes.py); a word is
 compared by its letters and digits alone."""
 
 import os
@@ -32,6 +33,8 @@ import tempfile
 from PIL import Image, ImageOps
 
 HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HERE)
+from boxes import boxed  # noqa: E402
 
 
 def picture():
@@ -42,11 +45,11 @@ def picture():
             return img.convert("RGB")
 
 
-def tesseract(img):
+def tesseract(img, psm=11):
     with tempfile.TemporaryDirectory() as d:
         path = os.path.join(d, "read.png")
         img.save(path)
-        out = subprocess.run(["tesseract", path, "-", "--psm", "11", "tsv"],
+        out = subprocess.run(["tesseract", path, "-", "--psm", str(psm), "tsv"],
                              capture_output=True, text=True, check=True).stdout
     rows = []
     for line in out.splitlines()[1:]:
@@ -66,6 +69,8 @@ def words(img, scale=2):
     for n, variant in enumerate((grey, ImageOps.invert(grey), grey.point(lambda v: 0 if v > 200 else 255))):
         for text, x, y, w, h, line in tesseract(variant):
             found.append((text, x // scale, y // scale, (x + w) // scale, (y + h) // scale, (n,) + line))
+    for side, (text, x0, y0, x1, y1, line) in boxed(img, scale, tesseract):
+        found.append((text, x0, y0, x1, y1, (side,) + line))
     return found
 
 

@@ -34,12 +34,12 @@ test("the token file's block is the console's roles, token for token, each a lig
 test("the console's core button and input draw with the roles the token file declares, and no other colour", () => {
   const core = read("../../../cyfr/lib/prism_web/components/core_components.ex")
   // The core button's own classes and its primary and secondary variants,
-  // the two the app's pages draw (button and .quiet), and the core input.
+  // the two the app's pages draw (button and .quiet), and the core field.
   const drawn = [
     core.match(/def button\(assigns\) do[\s\S]*?"(btn inline-flex[^"]*)"/)?.[1],
     core.match(/defp button_variant_class\("primary"\),\s*do:\s*"([^"]*)"/)?.[1],
     core.match(/defp button_variant_class\("secondary"\),\s*do:\s*"([^"]*)"/)?.[1],
-    core.match(/def input\(assigns\) do[\s\S]*?"(w-full[^"]*)"/)?.[1]
+    core.match(/def field_class,\s*do:\s*"([^"]*)"/)?.[1]
   ]
   assert.ok(drawn.every(Boolean), "the core button's classes, its two variants and the core input's classes")
   const declaredNames = new Set(roots[0].map(([name]) => name))
@@ -53,11 +53,11 @@ test("the console's core button and input draw with the roles the token file dec
 // The pages' own styles and the app's window name no colour of their own:
 // a hex, rgb, hsl or oklch value is the token file's alone. A CYFR's
 // tile takes its hue from its address (rail.js), at the one tone the rail
-// gives every CYFR. What the device's pages print (device.css) is black on
+// gives every CYFR. What the device's pages print (device.css, screen.css) is black on
 // the paper's white.
 test("the pages' own styles and the window's ground write no colour but the token file's", () => {
   const value = /#[0-9a-f]{3,8}\b|\b(?:rgba?|hsla?|oklch|lab|lch|color-mix)\(/gi
-  for (const name of ["chooser.css", "rail.css", "update.css", "device.css"]) {
+  for (const name of ["chooser.css", "rail.css", "update.css", "device.css", "screen.css"]) {
     const own = asset(name).replaceAll("hsl(var(--hue) 38% 30%)", "").replace(/@media print\{(?:[^{}]*\{[^{}]*\})*\}/, "")
     assert.deepEqual(own.match(value) ?? [], [], name)
     for (const [, used] of own.matchAll(/var\((--[a-z0-9-]+)\)/g)) {

@@ -195,7 +195,9 @@ defmodule PrismWeb.InviteLiveTest do
     render_hook(view, "account_token", %{"token" => code})
     refute has_element?(view, ~s([data-test="invite-refused"]))
     assert has_element?(view, ~s([data-test="invite-from"]))
-    assert has_element?(view, ~s([data-test="invite-sign-in"]))
+
+    for act <- ~w(invite-sign-in invite-create),
+        do: assert(has_element?(view, ~s([data-test="#{act}"].min-h-12)))
 
     render_hook(view, "account_token", %{"token" => unknown()})
     assert has_element?(view, ~s([data-test="invite-refused"]))

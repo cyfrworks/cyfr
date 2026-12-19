@@ -66,7 +66,7 @@ defmodule PrismWeb.PullReceipt do
   def receipt(assigns) do
     ~H"""
     <div data-test="pull-receipt" class={["space-y-1", @class]}>
-      <p role="status" class="text-emerald-400">
+      <p role="status" class="text-status-success">
         Pulled {named(@receipt.entry)}. {@words}
       </p>
       <p :if={@receipt.pulled != []} data-test="pull-receipt-pulled">
@@ -76,7 +76,7 @@ defmodule PrismWeb.PullReceipt do
         :if={@receipt.failed != []}
         role="alert"
         data-test="pull-receipt-failed"
-        class="text-amber-400"
+        class="text-status-warning"
       >
         Could not pull its {dependencies(@receipt.failed)} {Enum.map_join(
           @receipt.failed,
@@ -91,7 +91,9 @@ defmodule PrismWeb.PullReceipt do
           &named/1
         )}.
       </p>
-      <p :if={@receipt.note} data-test="pull-receipt-note" class="text-amber-400">{@receipt.note}</p>
+      <p :if={@receipt.note} data-test="pull-receipt-note" class="text-status-warning">
+        {@receipt.note}
+      </p>
     </div>
     """
   end

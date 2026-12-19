@@ -88,7 +88,7 @@ defmodule PrismWeb.Layouts do
           type="button"
           id="settings-search"
           phx-click={JS.push("toggle", target: "#command-palette")}
-          class="flex min-h-11 min-w-0 flex-1 items-center gap-2 rounded-lg border border-border-control bg-surface-raised px-3 text-read text-text-secondary hover:border-text-muted @3xl:order-last @3xl:basis-full"
+          class={["min-w-0 flex-1 @3xl:order-last @3xl:basis-full", button_class("secondary")]}
         >
           <.icon name="search" class="h-[18px] w-[18px] shrink-0" /> Search
           <%!-- The client marks a Mac on the page's root (platform.js). --%>
@@ -101,7 +101,7 @@ defmodule PrismWeb.Layouts do
           :if={@lock?}
           href={PrismWeb.DeviceUnlockController.lock_url()}
           data-test="device-lock"
-          class="flex min-h-9 shrink-0 items-center gap-2 rounded-full px-3 text-note font-semibold text-text-secondary hover:bg-surface-overlay hover:text-text-primary"
+          class={["shrink-0", button_class("ghost", "sm")]}
         >
           <.icon name="lock" class="h-[18px] w-[18px]" /> Lock
         </a>

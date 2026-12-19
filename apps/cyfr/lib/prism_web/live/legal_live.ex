@@ -112,30 +112,30 @@ defmodule PrismWeb.LegalLive do
     ~H"""
     <div class="space-y-6">
       <div>
-        <h2 class="text-lg font-semibold text-text-primary">Legal</h2>
-        <p class="text-sm text-gray-400 mt-1">
+        <h2 class="text-heading font-semibold text-text-primary">Legal</h2>
+        <p class="text-note text-text-secondary mt-1">
           Policy text published by {@publisher || "the registry"}. Lawyer-drafted final copy
           replaces placeholders before public launch.
         </p>
       </div>
 
-      <nav class="flex gap-2 flex-wrap border-b border-gray-800 pb-2">
+      <nav class="flex gap-2 flex-wrap border-b border-border-default pb-2">
         <button
           :for={{name, label} <- @tabs}
           type="button"
           phx-click="select-tab"
           phx-value-name={name}
-          class={"text-xs px-3 py-1.5 rounded-lg border " <> tab_class(name == @active_tab)}
+          class={"text-label px-3 py-1.5 rounded-lg " <> tab_class(name == @active_tab)}
         >
           {label}
         </button>
       </nav>
 
-      <div :if={@loading} class="text-sm text-gray-500">Loading…</div>
+      <div :if={@loading} class="text-note text-text-muted">Loading…</div>
 
       <div
         :if={@error}
-        class="rounded-lg border border-red-900/40 bg-red-950/20 p-3 text-xs text-red-300"
+        class="rounded-lg bg-error-surface p-3 text-label text-status-error"
       >
         Couldn't load page: {@error}
       </div>
@@ -143,9 +143,9 @@ defmodule PrismWeb.LegalLive do
       <section
         :if={@active_tab == "privacy"}
         id="who-reads"
-        class="rounded-lg border border-gray-800 bg-gray-900/60 p-4 text-sm text-gray-300"
+        class="rounded-lg border border-border-default bg-surface-raised p-4 text-note text-text-secondary"
       >
-        <h3 class="text-base font-semibold text-text-primary mb-2">Who can read what on this CYFR</h3>
+        <h3 class="text-read font-semibold text-text-primary mb-2">Who can read what on this CYFR</h3>
         <p>
           Whoever runs the machine this CYFR runs on can read what it keeps there: your files,
           your vault's values and your messages among them. The people of a thread see its
@@ -159,7 +159,7 @@ defmodule PrismWeb.LegalLive do
 
       <div :if={!@loading && !@error}>
         <%!-- A policy that opens with its own heading is named once, by it. --%>
-        <h3 :if={!own_heading?(@markdown)} class="text-base font-semibold text-text-primary mb-3">
+        <h3 :if={!own_heading?(@markdown)} class="text-read font-semibold text-text-primary mb-3">
           {@title}
         </h3>
         <div
@@ -169,7 +169,7 @@ defmodule PrismWeb.LegalLive do
           data-raw-content={@markdown}
           data-link-base={@link_base}
           data-flow
-          class="text-gray-300 prose prose-invert max-w-none"
+          class="text-text-secondary prose max-w-none"
         >
         </div>
       </div>
@@ -184,10 +184,11 @@ defmodule PrismWeb.LegalLive do
   end
 
   defp tab_class(true),
-    do: "bg-gray-800 text-text-primary border-gray-700"
+    do: "bg-surface-overlay text-text-primary border-border-control"
 
   defp tab_class(false),
-    do: "text-gray-400 hover:text-text-primary border-gray-800 hover:border-gray-700"
+    do:
+      "text-text-secondary hover:text-text-primary border-border-default hover:border-border-control"
 
   defp normalize_tab(name) when is_binary(name) do
     case Enum.find(@tabs, fn {n, _} -> n == name end) do

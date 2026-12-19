@@ -59,7 +59,7 @@ defmodule PrismWeb.AnswersKeysTest do
     # On a page that made no key, so only the rotation can show a secret.
     test "a key rotated, answered its least answer, shows the secret it answered",
          %{view: view} do
-      refute render(view) =~ "text-green-400 font-mono break-all"
+      assert shown_secret(view) == ""
       %{api_key: rotated} = least("key", "rotate", "rotated")
       serve(fn -> render_click(view, "rotate", %{"id" => "least"}) end)
       assert shown_secret(view) == rotated

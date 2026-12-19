@@ -49,6 +49,7 @@ import time
 from PIL import Image, ImageOps
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from boxes import boxed  # noqa: E402
 from qmp import Qmp, QmpError  # noqa: E402
 
 
@@ -88,41 +89,9 @@ def words(img, scales=(2, 3)):
         for n, variant in enumerate((grey, ImageOps.invert(grey), grey.point(lambda v: 0 if v > 200 else 255))):
             for text, x, y, w, h, line in tesseract(variant, 11):
                 found.append((text, x // scale, y // scale, (x + w) // scale, (y + h) // scale, (scale, n) + line))
-    # Dark words on a light box drawn on a dark page, and light words on a
-    # dark box on a light one, the app's main button in either mode,
-    # tesseract passes over in every variant above: each such box is read
-    # alone, as one line, dark on light.
-    scale = scales[0]
-    light = img.convert("L")
-    for side, shown in (("light", light), ("dark", ImageOps.invert(light))):
-        grey = shown.resize((img.width * scale, img.height * scale), Image.LANCZOS)
-        for b, (x0, y0, x1, y1) in enumerate(light_boxes(shown)):
-            inner = grey.crop((x0 * scale, y0 * scale, x1 * scale, y1 * scale))
-            for text, x, y, w, h, line in tesseract(ImageOps.expand(inner, border=20, fill=255), 7):
-                x, y = x - 20 + x0 * scale, y - 20 + y0 * scale
-                found.append((text, x // scale, y // scale, (x + w) // scale, (y + h) // scale, (side, b) + line[1:]))
+    for name, (text, x0, y0, x1, y1, line) in boxed(img, scales[0], tesseract):
+        found.append((text, x0, y0, x1, y1, (name,) + line))
     return found
-
-
-def light_boxes(img, least=(40, 20)):
-    """Each light box on the display at least `least` wide and high: its
-    top edge and left edge light from its top left corner, as a button's
-    are, where its words are not."""
-    px = img.convert("L").load()
-    W, H = img.size
-    boxes = []
-    for y in range(0, H, 2):
-        for x in range(0, W, 2):
-            if px[x, y] <= 200 or any(b[0] <= x <= b[2] and b[1] <= y <= b[3] for b in boxes):
-                continue
-            x1, y1 = x, y
-            while x1 + 1 < W and px[x1 + 1, y] > 200:
-                x1 += 1
-            while y1 + 1 < H and px[x, y1 + 1] > 200:
-                y1 += 1
-            if x1 - x >= least[0] and y1 - y >= least[1]:
-                boxes.append((x, y, x1, y1))
-    return boxes
 
 
 def plain(text):

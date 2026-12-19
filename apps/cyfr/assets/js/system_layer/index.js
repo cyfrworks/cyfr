@@ -707,20 +707,15 @@ export function firstFocus(dialog, stops) {
 
 /**
  * Mark a prompt's buttons and choices as held (`on`), not yet pressable and
- * drawn dimmed, or take the marks off. The marks are the hold's alone: no
- * render of the server's gives a prompt's control `aria-disabled` or an
- * inline opacity.
+ * drawn in the ink of what takes no press (`app.css`), or take the mark off.
+ * The mark is the hold's alone: no render of the server's gives a prompt's
+ * control `aria-disabled`.
  */
 function holdControls(dialog, on) {
   if (!dialog || typeof dialog.querySelectorAll !== "function") return
   for (const control of dialog.querySelectorAll(HELD)) {
-    if (on) {
-      control.setAttribute("aria-disabled", "true")
-      control.style.opacity = "0.5"
-    } else {
-      control.removeAttribute("aria-disabled")
-      control.style.removeProperty("opacity")
-    }
+    if (on) control.setAttribute("aria-disabled", "true")
+    else control.removeAttribute("aria-disabled")
   }
 }
 

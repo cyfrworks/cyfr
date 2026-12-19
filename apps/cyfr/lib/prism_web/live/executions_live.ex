@@ -416,10 +416,10 @@ defmodule PrismWeb.ExecutionsLive do
     <div id="executions-page" class="space-y-6" phx-hook="LocalTimes">
       <.page_header title="Executions">
         <:actions>
-          <span class="flex items-center gap-1.5 text-xs text-green-400">
-            <span class="h-2 w-2 rounded-full bg-green-400 animate-pulse" /> Live
+          <span class="flex items-center gap-1.5 text-label text-status-success">
+            <span class="h-2 w-2 rounded-full bg-status-success animate-pulse" /> Live
           </span>
-          <span :if={running_count(@executions) > 0} class="text-xs text-amber-400">
+          <span :if={running_count(@executions) > 0} class="text-label text-status-warning">
             {running_count(@executions)} running
           </span>
           <.button size="sm" variant="secondary" phx-click="refresh">Refresh</.button>
@@ -427,10 +427,11 @@ defmodule PrismWeb.ExecutionsLive do
       </.page_header>
 
       <div class="flex items-center gap-3 flex-wrap">
-        <form id="executions-filter" phx-change="filter" class="flex gap-3">
+        <form id="executions-filter" phx-change="filter" class="flex flex-wrap gap-3">
           <select
             name="status"
-            class="bg-gray-800 text-gray-300 text-sm rounded-md border-gray-700 px-3 py-1.5"
+            aria-label="Status"
+            class={field_class()}
           >
             <option value="" selected={is_nil(@status_filter)}>All statuses</option>
             <option
@@ -454,17 +455,17 @@ defmodule PrismWeb.ExecutionsLive do
       <div
         :if={!@loading && @linked_id}
         id="execution-focus"
-        class="rounded-lg border border-gray-800 bg-gray-900/60 px-4 py-4"
+        class="rounded-lg border border-border-default bg-surface-raised px-4 py-4"
       >
         <div class="flex items-center justify-between gap-3 mb-3">
-          <h3 class="min-w-0 text-sm font-medium text-gray-200 break-words">
+          <h3 class="min-w-0 text-note font-medium text-text-primary break-words">
             {linked_title(@expanded_detail)}
           </h3>
           <button
             type="button"
             phx-click="toggle_expand"
             phx-value-id={@linked_id}
-            class="text-xs text-gray-400 hover:text-text-primary"
+            class="text-label text-text-secondary hover:text-text-primary"
           >
             Close
           </button>
@@ -474,7 +475,7 @@ defmodule PrismWeb.ExecutionsLive do
 
       <div
         :if={!@loading && !@error && @groups != []}
-        class="overflow-x-auto rounded-lg border border-gray-800 bg-gray-900"
+        class="overflow-x-auto rounded-lg border border-border-default bg-surface-raised"
       >
         <%!-- Fixed to the card's width: Status is as wide as its longest
               word ("completed"), Duration as a run of seconds ("15000ms", a
@@ -489,24 +490,24 @@ defmodule PrismWeb.ExecutionsLive do
               the run's row above says its count, time and age, and a row's
               detail its ids. --%>
         <table class="w-full table-fixed">
-          <thead class="border-b border-gray-800 bg-gray-900/60">
+          <thead class="border-b border-border-default bg-surface-raised">
             <tr>
-              <th class="w-[30%] px-4 py-2 text-left text-[10px] font-medium uppercase tracking-wider text-gray-500 @xl:w-auto">
+              <th class="w-[30%] px-4 py-2 text-left text-label font-medium text-text-muted @xl:w-auto">
                 Reference
               </th>
-              <th class="w-[24%] px-4 py-2 text-left text-[10px] font-medium uppercase tracking-wider text-gray-500 @xl:w-[18%]">
+              <th class="w-[24%] px-4 py-2 text-left text-label font-medium text-text-muted @xl:w-[18%]">
                 Function
               </th>
-              <th class="w-32 px-4 py-2 text-left text-[10px] font-medium uppercase tracking-wider text-gray-500">
+              <th class="w-32 px-4 py-2 text-left text-label font-medium text-text-muted">
                 Status
               </th>
-              <th class="hidden w-0 py-2 @xl:w-24 @xl:px-4 text-left text-[10px] font-medium uppercase tracking-wider text-gray-500 @xl:table-cell">
+              <th class="hidden w-0 py-2 @xl:w-24 @xl:px-4 text-left text-label font-medium text-text-muted @xl:table-cell">
                 Duration
               </th>
-              <th class="hidden w-0 py-2 @xl:w-[15%] @xl:px-4 text-left text-[10px] font-medium uppercase tracking-wider text-gray-500 @xl:table-cell">
+              <th class="hidden w-0 py-2 @xl:w-[15%] @xl:px-4 text-left text-label font-medium text-text-muted @xl:table-cell">
                 Execution
               </th>
-              <th class="hidden w-0 py-2 @xl:w-[11%] @xl:px-4 text-left text-[10px] font-medium uppercase tracking-wider text-gray-500 @xl:table-cell">
+              <th class="hidden w-0 py-2 @xl:w-[11%] @xl:px-4 text-left text-label font-medium text-text-muted @xl:table-cell">
                 Started
               </th>
             </tr>
@@ -514,30 +515,30 @@ defmodule PrismWeb.ExecutionsLive do
           <tbody>
             <%= for group <- @groups do %>
               <% collapsed = MapSet.member?(@collapsed_groups, group.request_id) %>
-              <tr class="border-t border-gray-800 bg-gray-800/30 hover:bg-gray-800/50 cursor-pointer">
+              <tr class="border-t border-border-default bg-surface-overlay cursor-pointer">
                 <td
                   colspan="6"
                   class="px-4 py-1.5"
                   phx-click="toggle_group"
                   phx-value-id={group.request_id}
                 >
-                  <div class="flex items-center justify-between gap-3 text-xs">
+                  <div class="flex items-center justify-between gap-3 text-label">
                     <div class="flex items-center gap-2 min-w-0">
-                      <span class="text-gray-500 font-mono w-3 text-center">
+                      <span class="text-text-muted font-mono w-3 text-center">
                         {if collapsed, do: "▶", else: "▼"}
                       </span>
-                      <span class="text-blue-400 font-mono truncate" title={group.request_id}>
+                      <span class="text-text-primary font-mono truncate" title={group.request_id}>
                         {group.request_id}
                       </span>
                       <span
                         :if={group.running > 0}
-                        class="inline-flex items-center gap-1 text-amber-400"
+                        class="inline-flex items-center gap-1 text-status-warning"
                       >
-                        <span class="h-1.5 w-1.5 rounded-full bg-amber-400 animate-pulse" />
+                        <span class="h-1.5 w-1.5 rounded-full bg-status-warning animate-pulse" />
                         {group.running} running
                       </span>
                     </div>
-                    <div class="flex items-center gap-3 text-gray-500 whitespace-nowrap">
+                    <div class="flex items-center gap-3 text-text-muted whitespace-nowrap">
                       <span>{group.count} {if group.count == 1, do: "exec", else: "execs"}</span>
                       <span :if={group.total_duration_ms > 0}>
                         {format_duration(group.total_duration_ms)}
@@ -556,36 +557,39 @@ defmodule PrismWeb.ExecutionsLive do
                     phx-click="toggle_expand"
                     phx-value-id={eid}
                     class={[
-                      "border-t border-gray-800/60 cursor-pointer transition-colors",
-                      if(@expanded_id == eid, do: "bg-gray-800/80", else: "hover:bg-gray-800/40")
+                      "border-t border-border-default cursor-pointer transition-colors",
+                      if(@expanded_id == eid,
+                        do: "bg-surface-overlay",
+                        else: "hover:bg-surface-overlay"
+                      )
                     ]}
                   >
                     <td
-                      class="py-2 text-sm text-gray-300 truncate max-w-0"
+                      class="py-2 text-note text-text-secondary truncate max-w-0"
                       style={depth_padding(depth)}
                       title={format_ref(f(exec, :reference))}
                     >
-                      <span :if={depth > 0} class="text-gray-600 mr-1">↳</span>
+                      <span :if={depth > 0} class="text-text-muted mr-1">↳</span>
                       {format_ref(f(exec, :reference))}
                       <span
                         :if={f(exec, :visitor)}
-                        class="ml-2 text-xs text-gray-400"
+                        class="ml-2 text-label text-text-secondary"
                         data-test="execution-visitor"
                       >
                         visited by {f(exec, :visitor)}
                       </span>
                     </td>
                     <td
-                      class="px-4 py-2 font-mono text-xs text-gray-300 truncate max-w-0"
+                      class="px-4 py-2 font-mono text-label text-text-secondary truncate max-w-0"
                       title={f(exec, :function)}
                       data-test="execution-function"
                     >
                       {f(exec, :function) || "—"}
                     </td>
-                    <td class="px-4 py-2 text-sm break-words">
+                    <td class="px-4 py-2 text-note break-words">
                       <span
                         :if={f(exec, :answered) == "err"}
-                        class="block text-sm text-red-300"
+                        class="block text-note text-status-error"
                         data-test="execution-outcome"
                       >
                         Ended with an error
@@ -596,19 +600,19 @@ defmodule PrismWeb.ExecutionsLive do
                         phx-click="cancel"
                         phx-value-id={eid}
                         onclick="event.stopPropagation()"
-                        class="ml-2 text-xs text-red-400 underline hover:text-red-300"
+                        class="ml-2 text-label text-status-error underline"
                       >
                         cancel
                       </button>
                     </td>
-                    <td class="hidden px-4 py-2 text-sm text-gray-300 break-words @xl:table-cell">
+                    <td class="hidden px-4 py-2 text-note text-text-secondary break-words @xl:table-cell">
                       {format_duration(f(exec, :duration_ms))}
                     </td>
-                    <td class="hidden px-4 py-2 text-sm break-words @xl:table-cell">
-                      <span class="text-blue-400 font-mono text-xs" title={eid}>{short(eid)}</span>
+                    <td class="hidden px-4 py-2 text-note break-words @xl:table-cell">
+                      <span class="text-text-primary font-mono text-label" title={eid}>{short(eid)}</span>
                     </td>
-                    <td class="hidden px-4 py-2 text-sm break-words @xl:table-cell">
-                      <span class="text-xs text-gray-400">
+                    <td class="hidden px-4 py-2 text-note break-words @xl:table-cell">
+                      <span class="text-label text-text-secondary">
                         <.ago at={f(exec, :started_at)} />
                       </span>
                     </td>
@@ -616,7 +620,7 @@ defmodule PrismWeb.ExecutionsLive do
 
                   <tr
                     :if={@expanded_id == eid and @linked_id != eid}
-                    class="border-t border-gray-800/60 bg-gray-900/60"
+                    class="border-t border-border-default bg-surface-raised"
                   >
                     <td colspan="6" class="px-4 py-4">
                       <.run_detail loading={@expanded_loading} detail={@expanded_detail} />
@@ -681,19 +685,19 @@ defmodule PrismWeb.ExecutionsLive do
 
     ~H"""
     <div class="space-y-4">
-      <p :if={@err} class="text-sm text-red-300" data-test="execution-err">
+      <p :if={@err} class="text-note text-status-error" data-test="execution-err">
         Ended with an error: {@err}
       </p>
-      <dl class="grid grid-cols-2 md:grid-cols-4 gap-3 text-sm">
+      <dl class="grid grid-cols-2 md:grid-cols-4 gap-3 text-note">
         <div class="min-w-0">
-          <dt class="text-xs text-gray-500 uppercase">Execution ID</dt>
-          <dd class="text-text-primary mt-0.5 font-mono text-xs flex items-center gap-1.5">
+          <dt class="text-label text-text-muted">Execution ID</dt>
+          <dd class="text-text-primary mt-0.5 font-mono text-label flex items-center gap-1.5">
             <span class="truncate" title={f(@detail, :execution_id)}>
               {f(@detail, :execution_id)}
             </span>
             <button
               phx-click={JS.dispatch("phx:clipboard", detail: %{text: f(@detail, :execution_id)})}
-              class="text-gray-500 hover:text-gray-300 shrink-0"
+              class="text-text-muted hover:text-text-secondary shrink-0"
               title="Copy"
             >
               <.icon name="clipboard" class="h-3.5 w-3.5" />
@@ -701,15 +705,15 @@ defmodule PrismWeb.ExecutionsLive do
           </dd>
         </div>
         <div class="min-w-0">
-          <dt class="text-xs text-gray-500 uppercase">Request ID</dt>
-          <dd class="text-text-primary mt-0.5 font-mono text-xs flex items-center gap-1.5">
+          <dt class="text-label text-text-muted">Request ID</dt>
+          <dd class="text-text-primary mt-0.5 font-mono text-label flex items-center gap-1.5">
             <span class="truncate" title={f(@detail, :request_id)}>
               {f(@detail, :request_id) || "—"}
             </span>
             <button
               :if={f(@detail, :request_id)}
               phx-click={JS.dispatch("phx:clipboard", detail: %{text: f(@detail, :request_id)})}
-              class="text-gray-500 hover:text-gray-300 shrink-0"
+              class="text-text-muted hover:text-text-secondary shrink-0"
               title="Copy"
             >
               <.icon name="clipboard" class="h-3.5 w-3.5" />
@@ -717,14 +721,14 @@ defmodule PrismWeb.ExecutionsLive do
           </dd>
         </div>
         <div class="min-w-0">
-          <dt class="text-xs text-gray-500 uppercase">Started</dt>
-          <dd class="text-text-primary mt-0.5 text-xs truncate">
+          <dt class="text-label text-text-muted">Started</dt>
+          <dd class="text-text-primary mt-0.5 text-label truncate">
             <.local_time at={f(@detail, :started_at)} seconds />
           </dd>
         </div>
         <div class="min-w-0">
-          <dt class="text-xs text-gray-500 uppercase">Completed</dt>
-          <dd class="text-text-primary mt-0.5 text-xs truncate">
+          <dt class="text-label text-text-muted">Completed</dt>
+          <dd class="text-text-primary mt-0.5 text-label truncate">
             <.local_time at={f(@detail, :completed_at)} seconds />{if !f(@detail, :completed_at),
               do: "—"}
           </dd>
@@ -732,8 +736,8 @@ defmodule PrismWeb.ExecutionsLive do
         <%!-- The table leaves Duration out on a narrow page; a run's own
               detail always says it. --%>
         <div class="min-w-0">
-          <dt class="text-xs text-gray-500 uppercase">Duration</dt>
-          <dd class="text-text-primary mt-0.5 text-xs truncate" data-test="execution-duration">
+          <dt class="text-label text-text-muted">Duration</dt>
+          <dd class="text-text-primary mt-0.5 text-label truncate" data-test="execution-duration">
             {format_duration(f(@detail, :duration_ms))}
           </dd>
         </div>
@@ -742,61 +746,61 @@ defmodule PrismWeb.ExecutionsLive do
       <div :if={@has_input or @has_right} class="grid gap-4 md:grid-cols-2">
         <section :if={@has_input} class={if !@has_right, do: "md:col-span-2", else: ""}>
           <div class="flex items-center justify-between mb-1">
-            <h4 class="text-xs font-medium text-gray-400">Input</h4>
+            <h4 class="text-label font-medium text-text-secondary">Input</h4>
             <button
               phx-click={
                 JS.dispatch("phx:clipboard", detail: %{text: format_json(f(@detail, :input))})
               }
-              class="text-gray-500 hover:text-gray-300"
+              class="text-text-muted hover:text-text-secondary"
               title="Copy"
             >
               <.icon name="clipboard" class="h-3.5 w-3.5" />
             </button>
           </div>
-          <pre class="text-xs text-gray-300 bg-gray-950 rounded p-3 overflow-auto max-h-48 whitespace-pre-wrap break-all"><code>{format_json(f(@detail, :input))}</code></pre>
+          <pre class="text-label text-text-secondary bg-surface-base rounded-md p-3 overflow-auto max-h-48 whitespace-pre-wrap break-all"><code>{format_json(f(@detail, :input))}</code></pre>
         </section>
         <section :if={@has_output} class={if !@has_input, do: "md:col-span-2", else: ""}>
           <div class="flex items-center justify-between mb-1">
-            <h4 class="text-xs font-medium text-gray-400">Output</h4>
+            <h4 class="text-label font-medium text-text-secondary">Output</h4>
             <button
               phx-click={
                 JS.dispatch("phx:clipboard", detail: %{text: format_json(f(@detail, :output))})
               }
-              class="text-gray-500 hover:text-gray-300"
+              class="text-text-muted hover:text-text-secondary"
               title="Copy"
             >
               <.icon name="clipboard" class="h-3.5 w-3.5" />
             </button>
           </div>
-          <pre class="text-xs text-gray-300 bg-gray-950 rounded p-3 overflow-auto max-h-48 whitespace-pre-wrap break-all"><code>{format_json(f(@detail, :output))}</code></pre>
+          <pre class="text-label text-text-secondary bg-surface-base rounded-md p-3 overflow-auto max-h-48 whitespace-pre-wrap break-all"><code>{format_json(f(@detail, :output))}</code></pre>
         </section>
         <section :if={@show_error} class={if !@has_input, do: "md:col-span-2", else: ""}>
           <div class="flex items-center justify-between mb-1">
-            <h4 class="text-xs font-medium text-red-400">Error</h4>
+            <h4 class="text-label font-medium text-status-error">Error</h4>
             <button
               phx-click={JS.dispatch("phx:clipboard", detail: %{text: to_string(f(@detail, :error))})}
-              class="text-gray-500 hover:text-gray-300"
+              class="text-text-muted hover:text-text-secondary"
               title="Copy"
             >
               <.icon name="clipboard" class="h-3.5 w-3.5" />
             </button>
           </div>
-          <pre class="text-xs text-red-300 bg-red-950/40 rounded p-3 border border-red-900/50 overflow-auto max-h-48 whitespace-pre-wrap break-all"><code>{f(@detail, :error)}</code></pre>
+          <pre class="text-label text-status-error bg-error-surface rounded-md p-3 overflow-auto max-h-48 whitespace-pre-wrap break-all"><code>{f(@detail, :error)}</code></pre>
         </section>
       </div>
 
       <section :if={f(@detail, :logs) not in [nil, "", []]}>
         <div class="flex items-center justify-between mb-1">
-          <h4 class="text-xs font-medium text-gray-400">Logs</h4>
+          <h4 class="text-label font-medium text-text-secondary">Logs</h4>
           <button
             phx-click={JS.dispatch("phx:clipboard", detail: %{text: to_string(f(@detail, :logs))})}
-            class="text-gray-500 hover:text-gray-300"
+            class="text-text-muted hover:text-text-secondary"
             title="Copy"
           >
             <.icon name="clipboard" class="h-3.5 w-3.5" />
           </button>
         </div>
-        <pre class="text-xs text-gray-300 bg-gray-950 rounded p-3 overflow-auto max-h-48 whitespace-pre-wrap break-all"><code>{f(@detail, :logs)}</code></pre>
+        <pre class="text-label text-text-secondary bg-surface-base rounded-md p-3 overflow-auto max-h-48 whitespace-pre-wrap break-all"><code>{f(@detail, :logs)}</code></pre>
       </section>
     </div>
     """

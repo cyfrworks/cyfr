@@ -1415,7 +1415,7 @@ defmodule PrismWeb.CompendiumLiveTest do
 
     {view, _html} = listed_page(conn)
     render_click(view, "toggle_expand", %{"ref" => "r:local.described-tool"})
-    html = view |> element(~s(tr[class="bg-gray-900/60"])) |> render()
+    html = view |> element(~s(tr[class="bg-surface-raised"])) |> render()
 
     assert html =~ "A distinctive description"
     assert html =~ "distinctive-tag"

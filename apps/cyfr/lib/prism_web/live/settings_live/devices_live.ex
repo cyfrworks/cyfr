@@ -498,7 +498,7 @@ defmodule PrismWeb.SettingsLive.DevicesLive do
               autocomplete="off"
               spellcheck="false"
               aria-describedby="pairing-install-entry-refusal"
-              class="min-w-0 flex-1 rounded-lg border border-border-default bg-surface-base px-3 py-2 font-mono text-read text-text-primary focus:border-border-focus focus:outline-none focus:ring-1 focus:ring-border-focus"
+              class={["min-w-0 flex-1 font-mono", field_class()]}
               data-test="pairing-install-entry"
             />
             <.button type="submit" phx-disable-with="Checking…" data-test="pairing-install-submit">
@@ -562,7 +562,7 @@ defmodule PrismWeb.SettingsLive.DevicesLive do
           target="_blank"
           rel="noopener noreferrer"
           data-test="pairing-approve"
-          class="inline-block rounded-lg bg-accent-primary px-4 py-2 text-read font-medium text-on-accent hover:bg-accent-hover"
+          class={button_class("primary")}
         >
           Approve
         </a>

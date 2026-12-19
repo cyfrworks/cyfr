@@ -126,12 +126,12 @@ defmodule PrismWeb.AquaLive.RestoreComponent do
       <section
         :if={@loaded}
         id="aqua-restore"
-        class="rounded-lg border border-gray-800 bg-gray-900/40 p-4 space-y-3"
+        class="rounded-lg border border-border-default bg-surface-raised p-4 space-y-3"
       >
         <div class="flex flex-wrap items-center justify-between gap-3">
           <div>
-            <h4 class="text-sm font-medium text-gray-200">Shipped files</h4>
-            <p class="text-[11px] text-gray-500">
+            <h4 class="text-note font-medium text-text-primary">Shipped files</h4>
+            <p class="text-label text-text-muted">
               Aqua's own file and your rules file, aqua/rules.md, come with CYFR. Restoring puts an edited copy of either back to what shipped; crew members this athanor made are kept, and so are your packs of scrolls.
             </p>
           </div>
@@ -139,7 +139,7 @@ defmodule PrismWeb.AquaLive.RestoreComponent do
             type="button"
             phx-click="ask_restore_shipped"
             phx-target={@myself}
-            class="shrink-0 rounded border border-gray-700 px-3 py-1 text-xs text-gray-200 hover:bg-gray-800"
+            class={["shrink-0", button_class("secondary", "sm")]}
           >
             Restore shipped files
           </button>
@@ -147,10 +147,10 @@ defmodule PrismWeb.AquaLive.RestoreComponent do
         <div
           :if={@reset_result}
           id="aqua-restore-result"
-          class="rounded border border-gray-800 bg-gray-950 p-3 space-y-1 text-xs"
+          class="rounded-md border border-border-default bg-surface-base p-3 space-y-1 text-label"
         >
           <div class="flex items-center justify-between gap-2">
-            <span class="text-gray-300">
+            <span class="text-text-secondary">
               {if @reset_result.all?,
                 do: "Restored to the shipped set.",
                 else: "Restored the shipped files."}
@@ -159,31 +159,29 @@ defmodule PrismWeb.AquaLive.RestoreComponent do
               type="button"
               phx-click="restore_dismiss"
               phx-target={@myself}
-              class="text-gray-500 hover:text-gray-300"
+              class="icon-button"
               aria-label="Close"
-            >
-              ×
-            </button>
+            ><.icon name="close" /></button>
           </div>
-          <p class="text-gray-500">
+          <p class="text-text-muted">
             {if @reset_result.all?, do: "Reverted or removed", else: "Reverted"} ({length(
               @reset_result.reverted
             )}):
-            <span :if={@reset_result.reverted == []} class="text-gray-600">nothing was edited</span>
-            <code :for={path <- @reset_result.reverted} class="font-mono text-gray-300 mr-2">
+            <span :if={@reset_result.reverted == []} class="text-text-muted">nothing was edited</span>
+            <code :for={path <- @reset_result.reverted} class="font-mono text-text-secondary mr-2">
               {path}
             </code>
           </p>
-          <p class="text-gray-500">
+          <p class="text-text-muted">
             Kept ({length(@reset_result.kept)}):
-            <span :if={@reset_result.kept == []} class="text-gray-600">
+            <span :if={@reset_result.kept == []} class="text-text-muted">
               nothing this athanor made
             </span>
-            <code :for={path <- @reset_result.kept} class="font-mono text-gray-300 mr-2">{path}</code>
+            <code :for={path <- @reset_result.kept} class="font-mono text-text-secondary mr-2">{path}</code>
           </p>
         </div>
-        <div class="border-t border-gray-800 pt-3 flex flex-wrap items-center justify-between gap-3">
-          <p class="text-[11px] text-gray-500">
+        <div class="border-t border-border-default pt-3 flex flex-wrap items-center justify-between gap-3">
+          <p class="text-label text-text-muted">
             Or start over: revert every edited copy <em>and</em>
             delete every crew member this athanor made. About you, your packs of scrolls, and what Aqua may use, are kept.
           </p>
@@ -191,7 +189,7 @@ defmodule PrismWeb.AquaLive.RestoreComponent do
             type="button"
             phx-click="ask_restore_all"
             phx-target={@myself}
-            class="shrink-0 rounded px-3 py-1 text-xs text-red-300 hover:bg-red-900/40"
+            class={["shrink-0", button_class("danger", "sm")]}
           >
             Remove everything this athanor made too
           </button>
