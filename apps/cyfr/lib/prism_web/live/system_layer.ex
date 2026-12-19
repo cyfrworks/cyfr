@@ -621,7 +621,8 @@ defmodule PrismWeb.SystemLayer do
   The form whose DOM id is `form` closes: what it asked for and waits to
   be confirmed is released (`release/3`), since the browser has no form to
   send again for it, and must never send another in its place. Nothing
-  when the form asked for nothing.
+  when the form asked for nothing, or when its approval is already used:
+  the change is then being made, and its answer settles it (`answer/6`).
   """
   @spec form_closed(Phoenix.LiveView.Socket.t(), String.t()) :: Phoenix.LiveView.Socket.t()
   def form_closed(socket, form) when is_binary(form) do
@@ -630,10 +631,16 @@ defmodule PrismWeb.SystemLayer do
     |> Map.values()
     |> Enum.filter(&(&1.form in [form, {:kept, form}]))
     |> Enum.reduce(socket, fn held, socket ->
-      {_released, socket} = release_held(socket, held, {:refused, :form_closed})
+      {_released, socket} =
+        release_held(socket, held, {:refused, :form_closed}, &closed_unwithdrawn/1)
+
       socket
     end)
   end
+
+  defp closed_unwithdrawn(%Prima.Refusal{reason: :not_pending}), do: :keep
+  defp closed_unwithdrawn(:not_pending), do: :keep
+  defp closed_unwithdrawn(_cancel_refused), do: {:refused, :withdraw_failed}
 
   defp asks(socket), do: Map.get(socket.assigns, @asks, %{})
 
@@ -713,7 +720,7 @@ defmodule PrismWeb.SystemLayer do
   # prompt told what came of it — `outcome` once the cancel landed, and
   # what `unwithdrawn` makes of the cancel's refusal when it did not
   # (by default, that the approval could not be withdrawn) — and its
-  # secret dropped either way.
+  # secret dropped either way, unless `unwithdrawn` keeps the ask as it is.
   defp release_held(
          socket,
          held,
@@ -722,17 +729,17 @@ defmodule PrismWeb.SystemLayer do
        ) do
     # Cancelled while this page still stands registered as its asker, so
     # no other page takes the record as left before it ends (`left?/1`).
-    cancelled = Ops.call_tool(socket, "confirmation.cancel", %{"ref" => held.ref})
-    socket_after = drop_ask(socket, Prompt.confirmation_id(held.ref))
+    {released, outcome} =
+      case Ops.call_tool(socket, "confirmation.cancel", %{"ref" => held.ref}) do
+        {:ok, _} -> {:released, outcome}
+        {:error, cancel_refused} -> {:cancel_failed, unwithdrawn.(cancel_refused)}
+      end
 
-    case cancelled do
-      {:ok, _} ->
-        outcome(held, outcome)
-        {:released, socket_after}
-
-      {:error, cancel_refused} ->
-        outcome(held, unwithdrawn.(cancel_refused))
-        {:cancel_failed, socket_after}
+    if outcome == :keep do
+      {released, socket}
+    else
+      outcome(held, outcome)
+      {released, drop_ask(socket, Prompt.confirmation_id(held.ref))}
     end
   end
 

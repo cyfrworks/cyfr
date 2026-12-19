@@ -547,6 +547,67 @@ defmodule PrismWeb.TypedSecretFieldsTest do
       assert has_element?(view, ~s(form[id^=edit-program-] input[value="half ty"]))
     end
 
+    test "a program's Edit, its row removed here: the request is withdrawn and says so",
+         %{conn: conn, ctx: ctx} do
+      {view, ref, _fake} = waiting_edit!(conn, ctx)
+      view |> element(~s([data-settings="first"] [data-test="remove-program"])) |> render_click()
+      render_async(view, 5_000)
+      assert [%{ref: removal}] = Enum.reject(open_asks(ctx), &(&1.ref == ref))
+      Sanctum.TestContext.prove!(ctx, removal)
+      wait_until(fn -> not has_element?(view, ~s(tr[data-name="first"])) end)
+      render_async(view, 5_000)
+      withdrawn!(view, ctx, ref)
+      assert has_element?(view, ~s([data-test="add-a-program"]))
+    end
+
+    test "a program's Edit, its row gone from a list read again: the request is withdrawn and " <>
+           "says so",
+         %{conn: conn, ctx: ctx} do
+      {view, ref, _fake} = waiting_edit!(conn, ctx)
+      actor = Sanctum.Context.actor(ctx)
+      {:ok, _gone} = Arca.ProgramStorage.delete(actor, "first")
+      send(view.pid, :load)
+      refute has_element?(view, "form[id^=edit-program-]")
+      withdrawn!(view, ctx, ref)
+    end
+
+    test "a program's Edit stays as another row's approved hosts are saved", %{
+      conn: conn,
+      ctx: ctx
+    } do
+      {view, hosts, _fake} = waiting_hosts!(conn, ctx)
+      ref = save_first!(view, ctx, hosts)
+      Sanctum.TestContext.prove!(ctx, hosts)
+      wait_until(fn -> state(ctx, hosts) == "consumed" end)
+      render_async(view, 5_000)
+      assert has_element?(view, ~s([data-settings="first"] form[id^=edit-program-]))
+
+      approved!(view, ctx, ref)
+      wait_until(fn -> command(ctx, "first") == "npx -y @example/changed" end)
+    end
+
+    test "a program's Edit closed while its approved change is made: the card never says nothing " <>
+           "was changed, and another row's Edit stands",
+         %{conn: conn, ctx: ctx} do
+      {view, ref, fake} = waiting_edit!(conn, ctx)
+      # The change is stored, and its row's answer waits for the service.
+      Cyfr.Test.ScriptedBackends.hold(fake, "open", 30_000)
+      approved!(view, ctx, ref)
+      assert_receive {:held, "open", service}, 5_000
+      assert state(ctx, ref) == "consumed"
+      view |> element(~s(form[id^=edit-program-] [data-test="form-cancel"])) |> render_click()
+      refute render(view) =~ "Nothing was changed."
+      # Another row's Edit, opened meanwhile, is the person's.
+      view |> element(~s(tr[data-name="second"] [data-test="settings"])) |> render_click()
+      view |> element(~s(button[data-test="edit"])) |> render_click()
+      send(service, :go)
+      render_async(view, 10_000)
+      refute render(view) =~ "Nothing was changed."
+      assert has_element?(view, ~s([data-settings="second"] form[id^=edit-program-]))
+      refute page_state(view) =~ "cnf_"
+      assert command(ctx, "first") == "npx -y @example/changed"
+    end
+
     defp form_ids(view) do
       view
       |> render()

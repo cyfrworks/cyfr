@@ -735,6 +735,25 @@ defmodule PrismWeb.ProgramsLive do
   defp row_closed(%{assigns: %{editing: %{}}} = socket), do: form_closed(socket, nil)
   defp row_closed(socket), do: socket
 
+  # An Edit is drawn in its row: one whose row the list no longer holds, or
+  # whose list could not be read, closes. While a call runs it waits for the
+  # answer, which may be its own.
+  defp edit_listed(%{assigns: %{editing: %{id: id}, working: nil}} = socket) do
+    if Enum.any?(socket.assigns.servers, &(&1[:id] == id)),
+      do: socket,
+      else: form_closed(socket, nil)
+  end
+
+  defp edit_listed(socket), do: socket
+
+  # A save answered closes its own form; another that stands by now is the
+  # person's.
+  defp saved(%{assigns: %{editing: editing}} = socket, {kind, name}) do
+    if {kind, editing[:name]} in [{:update, name}, {:create, nil}],
+      do: form_closed(socket, nil),
+      else: socket
+  end
+
   # A save that asks after its form was closed has no form to be sent again
   # from.
   defp form_kept(socket, {:kept, form}) do
@@ -777,13 +796,14 @@ defmodule PrismWeb.ProgramsLive do
   defp called(socket, {answer, _tool, _args} = call, {result, servers, detail}) do
     socket = put_servers(socket, servers)
 
+    # The row it read, only while that is still the one open: another's
+    # Settings, and an Edit in them, stay as the person has them.
     socket =
-      case expanded_after(answer) do
-        name when is_binary(name) and is_map(detail) -> expanded(socket, name, detail)
-        _none -> socket
-      end
+      if is_map(detail) and expanded_after(answer) == socket.assigns.expanded_name,
+        do: expanded(socket, socket.assigns.expanded_name, detail),
+        else: socket
 
-    settle(socket, call, result)
+    socket |> settle(call, result) |> edit_listed()
   end
 
   # A change that may need confirming is the system layer's to settle: it
@@ -913,23 +933,14 @@ defmodule PrismWeb.ProgramsLive do
     do: row_refused(socket, name, "Failed: #{error_message(reason)}")
 
   defp answered(socket, {:update, name}, {:ok, result}) do
-    socket
-    |> assign(:show_add, nil)
-    |> assign(:form_error, nil)
-    |> assign(:prefill, %{})
-    |> assign(:editing, nil)
-    |> done(name, "saved", result)
+    socket |> saved({:update, name}) |> done(name, "saved", result)
   end
 
   defp answered(socket, {:update, name}, {:error, reason}),
     do: form_refused(socket, :update, name, "Failed to save: #{error_message(reason)}")
 
   defp answered(socket, {:create, name}, {:ok, result}) do
-    socket
-    |> assign(:show_add, nil)
-    |> assign(:form_error, nil)
-    |> assign(:prefill, %{})
-    |> done(name, "added", result)
+    socket |> saved({:create, name}) |> done(name, "added", result)
   end
 
   defp answered(socket, {:open, _name}, {:ok, %{session: session}}),
@@ -1069,11 +1080,7 @@ defmodule PrismWeb.ProgramsLive do
   end
 
   defp unchanged(socket, name) do
-    socket
-    |> assign(:show_add, nil)
-    |> assign(:editing, nil)
-    |> assign(:prefill, %{})
-    |> row_said(name, ["Nothing changed in '#{name}'."])
+    socket |> saved({:update, name}) |> row_said(name, ["Nothing changed in '#{name}'."])
   end
 
   defp ended_words([]), do: "no session"
@@ -1469,7 +1476,7 @@ defmodule PrismWeb.ProgramsLive do
     |> assign(:detail, detail)
   end
 
-  defp refresh_servers(socket), do: put_servers(socket, servers(socket))
+  defp refresh_servers(socket), do: socket |> put_servers(servers(socket)) |> edit_listed()
 
   # A refused list is not an empty one: the page says it could not be
   # read, with the owner's reason, and lists nothing.
