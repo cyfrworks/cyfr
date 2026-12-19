@@ -218,7 +218,7 @@ defmodule Opus.Schedules.ProviderTest do
             %{"missed_runs" => "skip", "catch_up_limit" => 2},
             %{"catch_up_limit" => 2}
           ] do
-        assert {:error, {:invalid_argument, _}} = create!(ctx, extra), inspect(extra)
+        assert {:error, {:invalid_argument, _}} = heard(create!(ctx, extra)), inspect(extra)
       end
 
       # A policy outside the declared two never reaches the handler.
@@ -260,7 +260,7 @@ defmodule Opus.Schedules.ProviderTest do
       assert {:ok, %{catch_up_limit: 5}} = update.(%{"catch_up_limit" => 5})
 
       for extra <- [%{"catch_up_limit" => 0}, %{"catch_up_limit" => nil}] do
-        assert {:error, {:invalid_argument, _}} = update.(extra)
+        assert {:error, {:invalid_argument, _}} = heard(update.(extra))
       end
 
       assert {:ok, %{missed_runs: "catch_up", catch_up_limit: 5}} =
@@ -467,7 +467,7 @@ defmodule Opus.Schedules.ProviderTest do
       }
 
       assert {:error, {:invalid_argument, "Invalid cron" <> _}} =
-               Provider.handle("schedule", ctx, args)
+               heard(Provider.handle("schedule", ctx, args))
     end
 
     test "rejects missing required fields", %{ctx: ctx} do
@@ -481,7 +481,7 @@ defmodule Opus.Schedules.ProviderTest do
       assert {:ok, first} = Provider.handle("schedule", ctx, schedule_args("taken"))
 
       assert {:error, {:conflict, "a live schedule is named taken"}} =
-               Provider.handle("schedule", ctx, schedule_args("taken"))
+               heard(Provider.handle("schedule", ctx, schedule_args("taken")))
 
       assert {:ok, _} =
                Provider.handle("schedule", ctx, %{
@@ -490,7 +490,7 @@ defmodule Opus.Schedules.ProviderTest do
                })
 
       assert {:error, {:conflict, "a live schedule is named taken"}} =
-               Provider.handle("schedule", ctx, schedule_args("taken"))
+               heard(Provider.handle("schedule", ctx, schedule_args("taken")))
 
       assert {:ok, 1} = Arca.Test.CronSlots.occupied(Context.actor(ctx), "schedule")
     end
@@ -564,7 +564,7 @@ defmodule Opus.Schedules.ProviderTest do
           do: assert({:error, {:invalid_argument, "Missing required field: input"}} = cast(args)),
           else: assert({:ok, _} = cast(args))
 
-        assert Provider.handle("schedule", ctx, args) ==
+        assert heard(Provider.handle("schedule", ctx, args)) ==
                  {:error, {:invalid_argument, @call_input}},
                inspect(input)
 
@@ -583,7 +583,8 @@ defmodule Opus.Schedules.ProviderTest do
         name = "misnamed-#{n}"
         args = Map.put(schedule_args(name), "input", %{"function" => function, "args" => %{}})
 
-        assert Provider.handle("schedule", ctx, args) == {:error, {:invalid_argument, sentence}},
+        assert heard(Provider.handle("schedule", ctx, args)) ==
+                 {:error, {:invalid_argument, sentence}},
                inspect(function)
 
         assert {:error, :not_found} =
@@ -616,8 +617,8 @@ defmodule Opus.Schedules.ProviderTest do
       }
 
       refused = {:invalid_argument, "r:local.test:1.0.0 has no function api#nonsense"}
-      assert Provider.handle("schedule", ctx, create) == {:error, refused}
-      assert Provider.described_create(ctx, create) == {:error, refused}
+      assert heard(Provider.handle("schedule", ctx, create)) == {:error, refused}
+      assert heard(Provider.described_create(ctx, create)) == {:error, refused}
       assert {:ok, %{schedules: []}} = Provider.handle("schedule", ctx, %{"action" => "list"})
 
       {:ok, %{schedule_id: id, definition: read} = made} =
@@ -631,7 +632,8 @@ defmodule Opus.Schedules.ProviderTest do
         update =
           Map.merge(change, %{"action" => "update", "schedule_id" => id, "definition" => read})
 
-        assert {change, Provider.handle("schedule", ctx, update)} == {change, {:error, reason}}
+        assert {change, heard(Provider.handle("schedule", ctx, update))} ==
+                 {change, {:error, reason}}
       end
 
       # A newer version without the function the schedule calls.
@@ -677,7 +679,7 @@ defmodule Opus.Schedules.ProviderTest do
 
       assert {:error, _} = cast(update)
 
-      assert Provider.handle("schedule", ctx, update) ==
+      assert heard(Provider.handle("schedule", ctx, update)) ==
                {:error, {:invalid_argument, @call_input}}
 
       {:ok, read} = Provider.handle("schedule", ctx, %{"action" => "get", "schedule_id" => id})
@@ -995,13 +997,13 @@ defmodule Opus.Schedules.ProviderTest do
     test "one sooner than a minute, later than a year, unreadable, beside a cron or with neither is refused",
          %{ctx: ctx} do
       assert {:error, {:invalid_argument, "at must be at least a minute ahead"}} =
-               once!(ctx, DateTime.to_iso8601(ahead(20)))
+               heard(once!(ctx, DateTime.to_iso8601(ahead(20))))
 
       assert {:error, {:invalid_argument, "at must be at most a year ahead" <> _}} =
-               once!(ctx, DateTime.to_iso8601(ahead(370 * 86_400)))
+               heard(once!(ctx, DateTime.to_iso8601(ahead(370 * 86_400))))
 
       assert {:error, {:invalid_argument, "at is an ISO 8601 time" <> _}} =
-               once!(ctx, "tomorrow at nine")
+               heard(once!(ctx, "tomorrow at nine"))
 
       assert {:error,
               {:invalid_argument, "A schedule names a cron_expression or an at, not both"}} =
@@ -1167,7 +1169,7 @@ defmodule Opus.Schedules.ProviderTest do
         "input" => @call
       }
 
-      assert {:error, msg} = Provider.handle("schedule", ctx, args)
+      assert {:error, {:internal, msg}} = heard(Provider.handle("schedule", ctx, args))
       assert msg =~ "Cannot create schedule"
       assert msg =~ "failed to resolve"
     end
@@ -1181,7 +1183,7 @@ defmodule Opus.Schedules.ProviderTest do
         "input" => @call
       }
 
-      assert {:error, msg} = Provider.handle("schedule", ctx, args)
+      assert {:error, {:internal, msg}} = heard(Provider.handle("schedule", ctx, args))
       assert msg =~ "not found in the Compendium"
     end
   end
@@ -1197,13 +1199,15 @@ defmodule Opus.Schedules.ProviderTest do
           "input" => @call
         })
 
-      assert {:error, msg} =
-               Provider.handle("schedule", ctx, %{
-                 "action" => "update",
-                 "schedule_id" => created.schedule_id,
-                 "reference" => "r:local.nonexistent-reagent",
-                 "definition" => read!(ctx, created.schedule_id)
-               })
+      assert {:error, {:internal, msg}} =
+               heard(
+                 Provider.handle("schedule", ctx, %{
+                   "action" => "update",
+                   "schedule_id" => created.schedule_id,
+                   "reference" => "r:local.nonexistent-reagent",
+                   "definition" => read!(ctx, created.schedule_id)
+                 })
+               )
 
       assert msg =~ "Cannot update schedule reference"
       assert msg =~ "failed to resolve"
@@ -1545,7 +1549,7 @@ defmodule Opus.Schedules.ProviderTest do
             Map.put(base, "missed_runs", "catch_up")
           ] do
         assert {:error, {:invalid_argument, _}} =
-                 Compendium.desktop_request(ctx, "schedule.create", args),
+                 heard(Compendium.desktop_request(ctx, "schedule.create", args)),
                inspect(args)
       end
 
@@ -1740,6 +1744,42 @@ defmodule Opus.Schedules.ProviderTest do
     :ok
   end
 
+  describe "a refusal of one argument" do
+    test "names the argument in its reason, with what the owner holds of it, and reads as before",
+         %{ctx: ctx} do
+      most = Opus.Schedules.Scheduler.max_catch_up()
+      create = &Provider.handle("schedule", ctx, Map.merge(schedule_args("named"), &1))
+
+      for {args, argument, detail, said} <- [
+            {%{"name" => "sched_mine"}, "name",
+             "may not begin with sched_ or feed_, as only an id does",
+             "name: may not begin with sched_ or feed_, as only an id does"},
+            {%{"cron_expression" => "bad"}, "cron_expression", nil, "Invalid cron expression"},
+            {%{"missed_runs" => "catch_up", "catch_up_limit" => 0}, "catch_up_limit", most,
+             "missed_runs catch_up needs a catch_up_limit of 1 to #{most}"},
+            {%{"catch_up_limit" => 2}, "catch_up_limit", nil,
+             "catch_up_limit applies only to missed_runs catch_up"},
+            {%{"reference" => "r:local.nonexistent:1.0.0"}, "reference", nil,
+             "not found in the Compendium"},
+            {%{"input" => %{"function" => "api#", "args" => %{}}}, "input.function", nil,
+             "function must be a canonical function name"},
+            {%{"input" => %{"function" => "api#run", "args" => []}}, "input.args", nil,
+             "args must be a JSON object"},
+            {%{"input" => %{"function" => "api#run"}}, "input", nil, @call_input}
+          ] do
+        assert {:error, %Prima.Refusal{reason: {:schedule_argument, ^argument, held}} = refusal} =
+                 create.(args),
+               inspect(args)
+
+        assert refusal.message =~ said
+        assert held == detail
+      end
+
+      assert {:error, :not_found} =
+               Arca.CronSchedule.get_by_id_or_name(Context.actor(ctx), "named")
+    end
+  end
+
   defp race(action) do
     id = make_ref()
 
@@ -1752,6 +1792,11 @@ defmodule Opus.Schedules.ProviderTest do
 
   # The definition the schedule `id` holds now, as a caller reads it
   # (`get` answers it) before it updates.
+  # A refusal as a caller reads it, its class and its sentence; the
+  # argument a refusal names is asserted where it is the point.
+  defp heard({:error, %Prima.Refusal{class: class, message: said}}), do: {:error, {class, said}}
+  defp heard(other), do: other
+
   defp read!(ctx, id) do
     {:ok, row} = Arca.CronSchedule.get(Context.actor(ctx), id)
     Arca.CronSchedule.definition(row)

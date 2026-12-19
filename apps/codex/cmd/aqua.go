@@ -123,7 +123,7 @@ var aquaStatusCmd = &cobra.Command{
 	Short: "Which files are shipped, edited or yours",
 	Long: `Show every file in the athanor's aqua tree and where it comes from:
 
-  bundled   as shipped with the server
+  bundled   as it comes with CYFR
   edited    a shipped file the athanor changed
   yours     a crew member the athanor made
 

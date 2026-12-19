@@ -570,15 +570,14 @@ defmodule Arca.Files do
   end
 
   defp above_unit_message([@entries_root | _], segments) do
-    "'#{join(segments)}' is outside any entry: an entry's files live inside a version " <>
-      "directory (#{@entries_root}/local/{kind}/{name}/{version}/…, the kind r for a reagent " <>
-      "or t for a tincture) — scaffold or pull one from the Compendium (in the dev view: " <>
-      "Settings, Preferences, Mode)"
+    "'#{join(segments)}' is outside any reagent or tincture: its files live inside its " <>
+      "version's folder (#{@entries_root}/local/{kind}/{name}/{version}/…, the kind r for a " <>
+      "reagent or t for a tincture) — make or pull one in the Compendium, under Settings"
   end
 
   defp above_unit_message(["aqua" | _], segments) do
-    "'#{join(segments)}' is outside any Aqua unit: the soul is aqua/aqua.md, the rules file " <>
-      "is aqua/rules.md, a crew member is aqua/crew/{name}.md, a scroll is " <>
+    "'#{join(segments)}' is none of Aqua's files: Aqua's instructions are aqua/aqua.md, the " <>
+      "rules file is aqua/rules.md, a crew member is aqua/crew/{name}.md, a scroll is " <>
       "aqua/scrolls/{pack}/skills/{name}/SKILL.md in a pack named with letters, digits, '_' " <>
       "and '-' — create one from the Aqua page"
   end
@@ -764,7 +763,7 @@ defmodule Arca.Files do
         {:error, refusal}
 
       {:reserved_path, _} ->
-        {:error, {:invalid_argument, "'#{path}' is written by the server alone"}}
+        reserved(path)
 
       reason when reason in [:eisdir, :enotdir] ->
         {:error, clash(path)}
@@ -816,16 +815,26 @@ defmodule Arca.Files do
   # The store's refusal of a delete, in the words a person reads; any
   # other answer is the store's failure.
   defp delete_refusal(path, :bundled),
-    do: {:error, {:invalid_argument, "'#{path}' ships with the server and cannot be deleted"}}
+    do: {:error, {:invalid_argument, "'#{path}' comes with CYFR and cannot be deleted"}}
 
   defp delete_refusal(path, :above_unit),
-    do: {:error, {:invalid_argument, "'#{path}' holds units — remove them one at a time"}}
+    do: {:error, {:invalid_argument, "'#{path}' holds #{held(path)} — remove them one at a time"}}
 
-  defp delete_refusal(path, {:reserved_path, _}),
-    do: {:error, {:invalid_argument, "'#{path}' is written by the server alone"}}
+  defp delete_refusal(path, {:reserved_path, _}), do: reserved(path)
 
   defp delete_refusal(_path, {:invalid_argument, _} = refusal), do: {:error, refusal}
   defp delete_refusal(path, reason), do: storage_error("delete", path, reason)
+
+  # A record CYFR keeps for itself (a pack's own, say) is no file of a
+  # person's to write or delete: one sentence for both refusals.
+  defp reserved(path), do: {:error, {:invalid_argument, "'#{path}' is written by CYFR alone"}}
+
+  # What a folder above the things a person removes holds, by its path.
+  defp held("aqua/crew" <> _), do: "crew members"
+  defp held("aqua/scrolls"), do: "packs of scrolls"
+  defp held("aqua/scrolls/" <> _), do: "scrolls"
+  defp held("aqua" <> _), do: "Aqua's files"
+  defp held(_entries), do: "reagents and tinctures"
 
   @doc """
   The refusal of a file and a folder that would share a name at `path`,

@@ -981,8 +981,8 @@ defmodule Opus.Schedules.Provider do
   end
 
   defp name_allowed(name) do
-    with {:error, reason} <- Arca.CronSchedule.name_allowed(name),
-         do: {:error, format_store_error(reason)}
+    with {:error, {:validation, %{name: said}} = reason} <- Arca.CronSchedule.name_allowed(name),
+         do: of("name", {:error, format_store_error(reason)}, Enum.join(said, ", "))
   end
 
   # The version a reagent's schedule runs, resolved as the create binds
@@ -994,7 +994,7 @@ defmodule Opus.Schedules.Provider do
     with :ok <- key_admits(ctx, args["reference"]),
          {:ok, reference, resolved} <-
            resolve_for_schedule(ctx, args["reference"], "create schedule"),
-         :ok <- verify_call(ctx, resolved, args["input"]),
+         :ok <- named(verify_call(ctx, resolved, args["input"])),
          do: {:ok, %{reference: reference, resolved_reference: resolved}}
   end
 
@@ -1028,7 +1028,10 @@ defmodule Opus.Schedules.Provider do
     end
   end
 
-  defp validate_cron(expr) do
+  defp validate_cron(expr),
+    do: with({:error, _} = refused <- cron_read(expr), do: of("cron_expression", refused))
+
+  defp cron_read(expr) do
     case Opus.Schedules.Cron.parse(expr) do
       {:ok, _} ->
         case Opus.Schedules.Cron.min_interval_seconds(expr) do
@@ -1071,14 +1074,21 @@ defmodule Opus.Schedules.Provider do
         {:ok, %{missed_runs: "skip", catch_up_limit: nil}}
 
       {"skip", _limit} ->
-        {:error, {:invalid_argument, "catch_up_limit applies only to missed_runs catch_up"}}
+        of(
+          "catch_up_limit",
+          {:error, {:invalid_argument, "catch_up_limit applies only to missed_runs catch_up"}}
+        )
 
       {"catch_up", limit} when is_integer(limit) and limit >= 1 and limit <= max ->
         {:ok, %{missed_runs: "catch_up", catch_up_limit: limit}}
 
       {"catch_up", _limit} ->
-        {:error,
-         {:invalid_argument, "missed_runs catch_up needs a catch_up_limit of 1 to #{max}"}}
+        of(
+          "catch_up_limit",
+          {:error,
+           {:invalid_argument, "missed_runs catch_up needs a catch_up_limit of 1 to #{max}"}},
+          max
+        )
     end
   end
 
@@ -1100,7 +1110,7 @@ defmodule Opus.Schedules.Provider do
           {:error, "Schedule limit reached (#{cap} per athanor)"}
 
         {:error, :conflict} ->
-          {:error, {:conflict, "a live schedule is named #{attrs.name}"}}
+          of("name", {:error, {:conflict, "a live schedule is named #{attrs.name}"}})
 
         {:error, reason} ->
           store_refusal(reason, nil)
@@ -1179,9 +1189,21 @@ defmodule Opus.Schedules.Provider do
 
   # The store's own refusal of what a fire would say (`fire_fits/1`, asked
   # in its write's transaction) is answered as the tool's.
-  defp store_refusal({:invalid_argument, _said} = refused, _id), do: {:error, refused}
+  defp store_refusal({:invalid_argument, _said} = refused, _id),
+    do: of("input.line", {:error, refused})
 
   defp store_refusal(reason, id), do: {:error, format_store_error(reason, id)}
+
+  # A refusal of one argument. The caller reads the sentence and the class
+  # it read before; the refusal's reason names the argument, by its name
+  # in the declaration (a member of `input` as `input.<member>`), and
+  # `detail`, what of it the owner holds as data: the store's words on a
+  # name, the most runs a catch-up takes. A page says such a refusal at
+  # that argument's field, never by reading the sentence.
+  @spec of(String.t(), {:error, term()}, term()) :: {:error, Prima.Refusal.t()}
+  defp of(argument, {:error, reason}, detail \\ nil) do
+    {:error, %{Refusals.classify(reason) | reason: {:schedule_argument, argument, detail}}}
+  end
 
   defp format_store_error(reason, id \\ nil)
   defp format_store_error(:not_found, nil), do: :not_found
@@ -1202,7 +1224,11 @@ defmodule Opus.Schedules.Provider do
         {:ok, pinned, pinned}
 
       {:error, reason} ->
-        {:error, "Cannot #{label}: failed to resolve '#{reference}'. #{Refusals.render(reason)}"}
+        of(
+          "reference",
+          {:error,
+           "Cannot #{label}: failed to resolve '#{reference}'. #{Refusals.render(reason)}"}
+        )
     end
   end
 
@@ -1211,7 +1237,7 @@ defmodule Opus.Schedules.Provider do
   # write is rendered as a storage error.
   defp re_resolve_to(ctx, schedule, pinned, id) do
     with {:ok, call} <- stored_call(schedule),
-         :ok <- verify_call(ctx, pinned, call) do
+         :ok <- unnamed(verify_call(ctx, pinned, call)) do
       case Arca.CronSchedule.update(
              Sanctum.Context.actor(ctx),
              schedule.id,
@@ -1238,16 +1264,28 @@ defmodule Opus.Schedules.Provider do
       {:ok, entry} ->
         if Enum.any?(entry["functions"] || [], &(&1["name"] == function)),
           do: :ok,
-          else: {:error, {:invalid_argument, "#{resolved_reference} has no function #{function}"}}
+          else:
+            {:refused, "input.function",
+             {:error, {:invalid_argument, "#{resolved_reference} has no function #{function}"}}}
 
       {:error, {:not_found, _}} ->
-        {:error,
-         "Reagent '#{resolved_reference}' not found in the Compendium. Build or pull it first."}
+        {:refused, "reference",
+         {:error,
+          "Reagent '#{resolved_reference}' not found in the Compendium. Build or pull it first."}}
 
       {:error, _} = refused ->
         refused
     end
   end
+
+  # `verify_call/3`'s answer for a write that named the reagent and its
+  # call, whose refusal names the argument at fault; and for a re-resolve,
+  # which names neither.
+  defp named({:refused, argument, refused}), do: of(argument, refused)
+  defp named(answer), do: answer
+
+  defp unnamed({:refused, _argument, refused}), do: refused
+  defp unnamed(answer), do: answer
 
   # The call a reagent's schedule holds, as its last write stored it; one
   # that no longer reads is refused as an input that is no call, since
@@ -1373,7 +1411,8 @@ defmodule Opus.Schedules.Provider do
        when is_binary(cron) and is_binary(at),
        do: {:error, {:invalid_argument, "A schedule names a cron_expression or an at, not both"}}
 
-  defp timing(%{"at" => at}, _current) when is_binary(at), do: once_at(at)
+  defp timing(%{"at" => at}, _current) when is_binary(at),
+    do: with({:error, _} = refused <- once_at(at), do: of("at", refused))
 
   defp timing(%{"cron_expression" => cron}, _current) when is_binary(cron) do
     with :ok <- validate_cron(cron),
@@ -1502,15 +1541,20 @@ defmodule Opus.Schedules.Provider do
   # A reagent's schedule's input: its call document, exactly the function
   # and its args, written as the run reads it (`Prima.Call`).
   defp call_input(%{"function" => function, "args" => args} = input) when map_size(input) == 2 do
-    with {:ok, call} <- Opus.Provider.call(function, args) do
-      case Prima.Call.encode(call) do
-        {:ok, text} -> {:ok, text}
-        {:error, :unencodable} -> {:error, {:invalid_argument, @call_input}}
-      end
+    case Prima.Call.new(function, args) do
+      {:ok, call} ->
+        case Prima.Call.encode(call) do
+          {:ok, text} -> {:ok, text}
+          {:error, :unencodable} -> of("input.args", {:error, {:invalid_argument, @call_input}})
+        end
+
+      # The sentences are the run's own for the same call (`Opus.Provider.call/2`).
+      {:error, part} ->
+        of("input.#{part}", Opus.Provider.call(function, args))
     end
   end
 
-  defp call_input(_input), do: {:error, {:invalid_argument, @call_input}}
+  defp call_input(_input), do: of("input", {:error, {:invalid_argument, @call_input}})
 
   # The line is the input's one field: a non-empty text a person could send.
   defp aqua_input(%{"input" => %{"line" => line} = input})
@@ -1518,19 +1562,29 @@ defmodule Opus.Schedules.Provider do
     line = String.trim(line)
 
     cond do
-      line == "" -> {:error, {:invalid_argument, "A line for Aqua must say something"}}
-      byte_size(line) > @max_line_bytes -> {:error, {:invalid_argument, "The line is too long"}}
-      true -> {:ok, safe_encode(%{"line" => line})}
+      line == "" ->
+        of("input.line", {:error, {:invalid_argument, "A line for Aqua must say something"}})
+
+      byte_size(line) > @max_line_bytes ->
+        of("input.line", {:error, {:invalid_argument, "The line is too long"}})
+
+      true ->
+        {:ok, safe_encode(%{"line" => line})}
     end
   end
 
   defp aqua_input(_args),
-    do: {:error, {:invalid_argument, "A line for Aqua is the input {\"line\": text}"}}
+    do:
+      of("input", {:error, {:invalid_argument, "A line for Aqua is the input {\"line\": text}"}})
 
   # Aqua is the one agent a schedule holds a line for.
   defp no_other_agent(reference) do
     if Prima.AgentRef.agent_ref?(reference),
-      do: {:error, {:invalid_argument, "A schedule holds a line only for Aqua (#{@aqua_line})"}},
+      do:
+        of(
+          "reference",
+          {:error, {:invalid_argument, "A schedule holds a line only for Aqua (#{@aqua_line})"}}
+        ),
       else: :ok
   end
 
@@ -1621,7 +1675,7 @@ defmodule Opus.Schedules.Provider do
       left = Map.merge(Map.take(schedule, [:resolved_reference, :input]), update_attrs)
 
       with {:ok, call} <- stored_call(left),
-           do: verify_call(ctx, left.resolved_reference, call)
+           do: named(verify_call(ctx, left.resolved_reference, call))
     else
       :ok
     end

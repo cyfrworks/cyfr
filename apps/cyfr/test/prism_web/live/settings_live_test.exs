@@ -594,8 +594,11 @@ defmodule PrismWeb.SettingsLiveTest do
       assert asked?(view, revoke_ask("uj-oren"))
       answer_ask(view)
 
-      # The act runs once the page has the answer; its row then says so.
+      # The act runs once the page has the answer; its row then says so,
+      # marked where it stands, and no notice says it again.
       assert has_element?(view, ~s(#invite-cyfr tr), ~r/uj-oren\s*Crew thread\s*\S.*cancelled/)
+      assert has_element?(view, ~s(#invite-cyfr [data-test="invitation-name"].made), "uj-oren")
+      refute has_element?(view, "#flash-info")
       assert %DateTime{} = Arca.Repo.get!(Arca.Schemas.Invitation, invitation.id).revoked_at
     end
   end
@@ -750,8 +753,10 @@ defmodule PrismWeb.SettingsLiveTest do
     # Every session's, the CYFR app's among them: no browser is named.
     {account, _html} = mount_athanor(conn, "/settings/account")
 
-    assert account |> element(~s([data-test="auth-method"])) |> render() |> words() ==
-             "your account"
+    # The account's own sign-in is the plain case: the page says nothing
+    # of how the person signed in.
+    refute has_element?(account, ~s([data-test="auth-method"]))
+    refute render(account) =~ "Signed in with"
 
     # I12: no provider's name stands for how the person signed in.
     refute has_element?(account, "dt", "Provider")
@@ -2863,7 +2868,35 @@ defmodule PrismWeb.SettingsLiveTest do
       assert view |> element(~s([data-test="identity-name"])) |> render() =~
                "@" <> person.namespace
 
-      assert view |> element(~s([data-test="identity-identifier"])) |> render() =~ identifier
+      # The account's identifier and the person's id here stand under
+      # Details, each with its Copy, and nowhere else on the page.
+      details = "details#account-details"
+
+      assert view |> element(details <> ~s( [data-test="identity-identifier"])) |> render() =~
+               identifier
+
+      assert view |> element(details <> ~s( [data-test="identity-user-id"])) |> render() =~
+               person.user_id
+
+      refute has_element?(view, details <> "[open]")
+
+      for {id, what} <- [{identifier, "your account id"}, {person.user_id, "your user id"}] do
+        assert view
+               |> element(details <> ~s( button[data-copy][aria-label="Copy #{what}"]))
+               |> render() =~ id
+      end
+
+      outside =
+        view
+        |> render()
+        |> LazyHTML.from_fragment()
+        |> LazyHTML.query("#settings-body")
+        |> LazyHTML.to_html()
+        |> String.replace(~r{<details id="account-details".*?</details>}s, "")
+
+      refute outside =~ identifier
+      refute outside =~ person.user_id
+      refute outside =~ ~r/\b(per|usr)_[0-9a-z]/
 
       PrismWeb.Vocabulary.refute_vocabulary(
         view
@@ -2871,9 +2904,61 @@ defmodule PrismWeb.SettingsLiveTest do
         |> render()
       )
     end
+
+    test "the page is one sentence, the name and the way out: no profile card, and no solid button",
+         %{conn: conn} do
+      {view, _html} = conn |> log_in_user(test_user()) |> mount_athanor("/settings/account")
+      body = view |> element("#settings-body") |> render()
+
+      assert has_element?(
+               view,
+               "#settings header [data-explain], #settings [data-explain]",
+               "Who you are on this CYFR."
+             )
+
+      refute body =~ "User Profile"
+      refute has_element?(view, "#settings-body dt", "Namespace")
+      refute has_element?(view, "#settings-body dt", "Email")
+      refute has_element?(view, ~s(#settings-body [data-test="auth-method"]))
+
+      # Sign out says what it ends, and is a quiet control: with a name
+      # recorded nothing on the page is the solid button.
+      assert has_element?(
+               view,
+               "#account-sign-out",
+               "Ends your sign-in in this browser. Signing in again with your @name brings everything back."
+             )
+
+      # The browser's own POST, with its token, by the shared button.
+      sign_out =
+        ~s(#account-sign-out form#settings-sign-out[method="post"][action="/auth/logout"])
+
+      assert has_element?(view, sign_out <> ~s( button.btn[type="submit"]), "Sign out")
+      assert has_element?(view, sign_out <> ~s( input[type="hidden"][name="_csrf_token"]))
+
+      refute body =~ "bg-accent-primary"
+    end
   end
 
   describe "finishing your name" do
+    # The shell's rule for a page's fields: a label and a refusal are tied
+    # to their field by `form_field`, never written raw beside a control.
+    test "the page and its name form write no label or refusal by hand" do
+      for file <- ~w(live/settings_live/account_live.ex components/identity_card.ex) do
+        source = File.read!(Path.expand("../../../lib/prism_web/" <> file, __DIR__))
+        refute source =~ "<label", file
+        refute source =~ ~s(role="alert"), file
+      end
+
+      card =
+        File.read!(Path.expand("../../../lib/prism_web/components/identity_card.ex", __DIR__))
+
+      assert card =~
+               ~s(<.form_field label="Your @name" for="identity-name-input" refusal={@error}>)
+
+      assert card =~ ~s(phx-change="identity_name_changed")
+    end
+
     test "a person with no name here types theirs, and it is recorded once cyfr.run says it is theirs",
          %{conn: conn} do
       person = test_user()
@@ -2891,6 +2976,17 @@ defmodule PrismWeb.SettingsLiveTest do
       refute has_element?(view, ~s([data-test="identity-name"]))
       card = view |> element(~s([data-test="identity"])) |> render()
       assert card =~ "Finish getting your @name"
+
+      # The form's is the one solid button of the page.
+      assert [solid] =
+               view
+               |> element("#settings-body")
+               |> render()
+               |> LazyHTML.from_fragment()
+               |> LazyHTML.query(".bg-accent-primary")
+               |> Enum.to_list()
+
+      assert solid |> LazyHTML.text() |> String.trim() == "Finish getting your @name"
       PrismWeb.Vocabulary.refute_vocabulary(card)
 
       for {typed, sentence} <- [
@@ -2901,8 +2997,22 @@ defmodule PrismWeb.SettingsLiveTest do
         |> element(~s([data-test="identity-name-form"]))
         |> render_submit(%{"name" => typed})
 
-        error = view |> element(~s([data-test="identity-name-error"])) |> render()
+        # The refusal stands under the field it is about, tied to it, and
+        # goes as the field changes.
+        refusal = ~s([data-test="identity-name-form"] #identity-name-input-refusal[role="alert"])
+        error = view |> element(refusal) |> render()
         assert error =~ sentence
+
+        assert has_element?(
+                 view,
+                 ~s([data-test="identity-name-form"] label[for="identity-name-input"])
+               )
+
+        view
+        |> element(~s([data-test="identity-name-form"]))
+        |> render_change(%{"name" => typed <> "x"})
+
+        refute has_element?(view, refusal)
         PrismWeb.Vocabulary.refute_vocabulary(error)
       end
 
@@ -3001,10 +3111,13 @@ defmodule PrismWeb.SettingsLiveTest do
     defp text(view, selector),
       do: view |> element(selector) |> render() |> String.replace(~r/\s+/, " ")
 
-    # When a key was added, as its row's time names the instant, in ms.
+    # When a key was added, as its row's Details name the instant, in ms.
     defp added_at(view, kid) do
-      [at | _signed_in] =
-        view |> element(~s([data-test="device"][data-kid="#{kid}"])) |> render() |> times()
+      [at] =
+        view
+        |> element(~s([data-test="device"][data-kid="#{kid}"] [data-test="device-added"]))
+        |> render()
+        |> times()
 
       {:ok, at, 0} = DateTime.from_iso8601(at)
       DateTime.to_unix(at, :millisecond)
@@ -3024,7 +3137,7 @@ defmodule PrismWeb.SettingsLiveTest do
 
       conn = log_in_user(conn, person)
       named_device!(person, device, "Moon's terminal")
-      {own, _own_id} = keyed_session!(person, passkey_kid, @safari)
+      {own, own_id} = keyed_session!(person, passkey_kid, @safari)
       {_terminal, terminal_id} = keyed_session!(person, device_kid, nil)
 
       {view, _html} = conn |> signed_in_as(own) |> mount_athanor("/settings/devices")
@@ -3037,14 +3150,76 @@ defmodule PrismWeb.SettingsLiveTest do
       )
 
       passkey_row = text(view, ~s([data-test="device"][data-kid="#{passkey_kid}"]))
-      assert passkey_row =~ "Apple Passwords passkey, added"
+
+      assert text(view, ~s([data-kid="#{passkey_kid}"] [data-test="device-name"])) =~
+               ~r/>\s*Apple Passwords passkey\s*</
+
       assert added_at(view, passkey_kid) == passkey_added.at
       assert passkey_row =~ "Safari on macOS"
-      assert passkey_row =~ "(this session)"
+      assert passkey_row =~ "this browser"
 
       device_row = text(view, ~s([data-test="device"][data-kid="#{device_kid}"]))
-      assert device_row =~ "Moon&#39;s terminal, added"
+
+      assert text(view, ~s([data-kid="#{device_kid}"] [data-test="device-name"])) =~
+               ~r/>\s*Moon&#39;s terminal\s*</
+
       assert added_at(view, device_kid) == device_added.at
+
+      # The session the page stands on comes first, its key's row before the
+      # other's.
+      assert view
+             |> render()
+             |> LazyHTML.from_fragment()
+             |> LazyHTML.query(~s([data-test="device"]))
+             |> LazyHTML.attribute("data-kid") == [passkey_kid, device_kid]
+
+      # A key's code and when it was added are under its row's Details, and
+      # nowhere else in the row.
+      for kid <- [passkey_kid, device_kid] do
+        row = view |> element(~s([data-test="device"][data-kid="#{kid}"])) |> render()
+        doc = LazyHTML.from_fragment(row)
+        [code] = doc |> LazyHTML.query(~s(details [data-test="device-code"])) |> Enum.to_list()
+        code = String.trim(LazyHTML.text(code))
+        assert code =~ ~r/\A[0-9a-f]{16}\z/
+
+        outside =
+          row
+          |> String.replace(~r{<details.*?</details>}s, "")
+          |> LazyHTML.from_fragment()
+          |> LazyHTML.text()
+
+        refute outside =~ code
+        refute outside =~ "added"
+      end
+
+      # Each way to leave names what it ends, with its sentence beside it.
+      own_session = ~s([data-test="session"][data-id="#{own_id}"] [data-test="session-end"])
+      assert text(view, own_session) =~ ~r/>\s*Sign out this browser\s*</
+
+      assert has_element?(
+               view,
+               ~s([data-kid="#{passkey_kid}"] [data-test="session-scope"]),
+               "Signing out ends that sign-in here. Signing in again brings it back."
+             )
+
+      assert has_element?(
+               view,
+               ~s([data-kid="#{device_kid}"] [data-test="pairing-scope"]),
+               "keeps it out until you allow it again. A passkey made on this device still " <>
+                 "signs you in here."
+             )
+
+      assert has_element?(
+               view,
+               ~s([data-kid="#{device_kid}"] [data-test="device-everywhere"]),
+               "ends this device everywhere, on your account's own page."
+             )
+
+      assert has_element?(
+               view,
+               ~s([data-kid="#{passkey_kid}"] [data-test="device-everywhere"]),
+               "ends this passkey everywhere, on your account's own page."
+             )
 
       # Every time on the card is the browser's to show, in the one form a
       # person reads a time, in their own zone: none is written in UTC here
@@ -3054,7 +3229,7 @@ defmodule PrismWeb.SettingsLiveTest do
       for time <- view |> element(~s([data-test="devices"])) |> render() |> times(),
           do: assert({:ok, _at, 0} = DateTime.from_iso8601(time))
 
-      refute device_row =~ "(this session)"
+      refute device_row =~ "this browser"
 
       # One row for the device's key, its client here and its session: the
       # two lists join on the key.
@@ -3080,7 +3255,9 @@ defmodule PrismWeb.SettingsLiveTest do
 
       refute has_element?(view, ~s([data-test="session"][data-id="#{terminal_id}"]))
       assert has_element?(view, ~s([data-test="device"][data-kid="#{device_kid}"]))
-      assert render(view) =~ "Signed out."
+      # Its leaving the list is the answer: no notice says it again.
+      refute render(view) =~ "Signed out."
+      refute has_element?(view, "#flash-info")
     end
 
     test "signing out the session the page stands on leaves the page", %{conn: conn} do

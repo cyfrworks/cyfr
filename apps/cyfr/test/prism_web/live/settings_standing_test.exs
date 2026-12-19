@@ -124,7 +124,7 @@ defmodule PrismWeb.SettingsStandingTest do
 
     {view, _} = mount_athanor(conn, "/settings/devices")
     button = ~s([data-client="#{key.id}"] [data-test="pairing-remove"])
-    assert has_element?(view, button, "Sign out this passkey")
+    assert view |> element(button) |> render() =~ ~r/>\s*Sign out this passkey here\s*</
     view |> element(button) |> render_click()
     assert has_element?(view, ~s([data-test="confirm-passkey"]))
     refute has_element?(view, "#system-layer", "until you allow it again")
@@ -174,7 +174,12 @@ defmodule PrismWeb.SettingsStandingTest do
     {view, _} = mount_athanor(conn, "/settings/devices", athanor)
     assert PrismWeb.DeviceUnlockController.shell?(:sys.get_state(view.pid).socket.assigns.context)
     row = ~s([data-test="session"][data-id="#{answer.session_id}"])
-    assert has_element?(view, row, "(this session)")
+    assert has_element?(view, row, "this browser")
     refute has_element?(view, row <> " button", "Sign out")
+
+    # Account, on the same screen, offers no Sign out of the page's own.
+    {account_page, _} = mount_athanor(conn, "/settings/account", athanor)
+    refute has_element?(account_page, "#settings-sign-out")
+    refute has_element?(account_page, "#account-sign-out")
   end
 end
