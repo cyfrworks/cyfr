@@ -63,7 +63,7 @@ defmodule Cyfr.DocsDriftTest do
              "until `cyfr access browser` gives it one, a browser opens an invitation link only on the computer that runs CYFR"
 
     assert made =~
-             ~r/data-test="invitation-local">\s*This address opens only on this computer/
+             ~r/data-test="invitation-local">\s*This address opens only on the computer that runs CYFR/
   end
 
   # README's opening says what the switches bind, as the Aqua page's

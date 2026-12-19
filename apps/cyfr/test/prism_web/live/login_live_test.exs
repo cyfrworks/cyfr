@@ -89,7 +89,7 @@ defmodule PrismWeb.LoginLiveTest do
     assert has_element?(view, ~s([data-test="not-set-up"]))
     # A person at the address alone learns where the setup link is printed.
     assert view |> element(~s([data-test="setup-link-where"])) |> render() =~
-             ~r/<code[^>]*>cyfr up<\/code>\s+prints the link;/
+             ~r/On the computer that runs CYFR, <code[^>]*>cyfr up<\/code>\s+prints the link;/
 
     # Over SSH that link is held back, so the page says what gets a person in.
     over_ssh = view |> element(~s([data-test="setup-over-ssh"])) |> render()

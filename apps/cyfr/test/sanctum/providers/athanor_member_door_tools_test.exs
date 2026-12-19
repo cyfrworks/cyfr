@@ -115,9 +115,14 @@ defmodule Sanctum.Providers.AthanorMemberDoorToolsTest do
 
     assert {:ok, :allowed} = Sanctum.Door.admit_person(instance(), carol)
 
-    # A deny names a person and ejects them, sticky against `*`.
-    assert {:ok, %{kind: "person", effect: "deny", ejected: 0, id: deny_id}} =
+    # A deny of a person names their account and ejects them, sticky
+    # against `*`.
+    assert {:ok,
+            %{kind: "identifier", value: ^carol_identifier, effect: "deny", ejected: 0} = deny} =
              call(admin, "door", %{"action" => "deny", "value" => carol.id})
+
+    assert deny.person == carol.id
+    deny_id = deny.id
 
     assert {:error, :denied} = Sanctum.Door.admit_person(instance(), carol)
     assert {:ok, %{status: "denied"}} = Users.get(instance(), carol.id)
@@ -569,14 +574,18 @@ defmodule Sanctum.Providers.AthanorMemberDoorToolsTest do
     assert {:ok, %{removed: true, restored: 1, message: removed}} =
              call(operator, "door", %{"action" => "remove", "id" => deny_id, "effect" => "deny"})
 
-    # Letting her back says what comes back and who gives back the rest;
-    # the allow of her account, which her admission wrote, admits her again.
+    # Unblocked, she is not in: her block took the allow her admission
+    # wrote. The answer says so, what comes back and who gives back the rest.
     assert removed ==
-             "The entry is removed. Their own athanor is reopened and their private chats open " <>
-               "again when they are back; somebody in a group gives them back its seat."
+             "The entry is removed; they still may not sign in here. Their own athanor is " <>
+               "reopened and their private chats open again when they are back; somebody in a " <>
+               "group gives them back its seat."
+
+    assert {:error, :not_allowed} = Sanctum.Door.admit_person(instance(), %{id: alice})
 
     assert {:ok, %{status: "active"}} = Users.get(instance(), alice)
     assert {:ok, %{status: "active"}} = Athanors.get(instance(), personal.id)
+    Sanctum.Test.People.admit!(alice)
     assert {:ok, %{athanor_id: focused}} = Context.focus(ctx.(alice, nil, []), personal.id)
     assert focused == personal.id
   end
@@ -780,10 +789,24 @@ defmodule Sanctum.Providers.AthanorMemberDoorToolsTest do
       assert unchecked >= 1
     end
 
+    test "a block by the person's id and one by their account are one entry",
+         %{admin: admin, alice: alice, identifier: identifier} do
+      {:ok, %{id: id}} = call(admin, "door", %{"action" => "deny", "value" => identifier})
+      assert {:ok, %{id: ^id}} = call(admin, "door", %{"action" => "deny", "value" => alice})
+      assert {:ok, %{blocked: [%{id: ^id}]}} = call(admin, "door", %{"action" => "list"})
+    end
+
+    # An older door's deny of a person's id, and one of their account since.
     test "removing one of two denies says the other still holds, naming it",
          %{admin: admin, alice: alice, identifier: identifier} do
       {:ok, _} = call(admin, "door", %{"action" => "deny", "value" => identifier})
-      {:ok, _} = call(admin, "door", %{"action" => "deny", "value" => alice})
+
+      {:ok, _} =
+        Arca.Doors.insert(Prima.Actor.system(instance()), %{
+          kind: "person",
+          value: alice,
+          effect: "deny"
+        })
 
       assert {:ok, %{message: message}} =
                call(admin, "door", removal(entry_id(identifier), "deny"))
@@ -814,6 +837,53 @@ defmodule Sanctum.Providers.AthanorMemberDoorToolsTest do
       shown = Sanctum.Tenancy.Users.public_name(instance(), alice)
       assert message =~ "1 of 1 known people were not ejected — #{shown}: "
       refute message =~ alice
+    end
+
+    # The block is written and its ending fails, so her key stands; the
+    # unblock asks the door about everyone, as a removal does, and ends it.
+    # Bob, whom the door admits, loses nothing.
+    test "an unblock ends what a block could not, and nothing of anyone the door admits",
+         %{admin: admin, alice: alice, bob: bob, ops: ops} do
+      [theirs, own] =
+        for who <- [alice, bob] do
+          own = %{Sanctum.TestContext.local() | user_id: who, athanor_id: personal!(who).id}
+          {:ok, _} = Sanctum.TestContext.create_key(own, %{name: "kept", scope: ["execute"]})
+          session_for(who)
+          own
+        end
+
+      {:ok, thread} = Sanctum.SharedThreads.create(instance(), ops, "Plans")
+
+      {:ok, :added} =
+        Sanctum.SharedThreads.add(instance(), ops, thread.id, user_id: bob)
+
+      {:ok, before} = Users.get(instance(), bob)
+
+      Arca.Repo.query!(
+        "CREATE TRIGGER failed_signout BEFORE DELETE ON sessions " <>
+          "BEGIN SELECT RAISE(ABORT, 'test write unavailable'); END"
+      )
+
+      assert {{:error, %Prima.Refusal{}}, _log} =
+               ExUnit.CaptureLog.with_log(fn ->
+                 call(admin, "door", %{"action" => "deny", "value" => alice})
+               end)
+
+      Arca.Repo.query!("DROP TRIGGER failed_signout")
+      assert {:ok, _kept} = Sanctum.ApiKey.get(theirs, "kept")
+
+      assert {:ok, %{blocked: [%{id: deny}]}} = call(admin, "door", %{"action" => "list"})
+
+      assert {:ok, %{removed: true, ejected: 1}} = call(admin, "door", removal(deny, "deny"))
+
+      assert {:error, :not_found} = Sanctum.ApiKey.get(theirs, "kept")
+      assert live_sessions(alice) == 0
+
+      assert {:ok, _kept} = Sanctum.ApiKey.get(own, "kept")
+      assert live_sessions(bob) == 1
+      assert {:ok, ^before} = Users.get(instance(), bob)
+      {:ok, seated} = Sanctum.SharedThreads.people(instance(), ops, thread.id)
+      assert Enum.any?(seated, &(&1.user_id == bob))
     end
 
     test "door.list refuses when the people cannot be read, never an empty list",
