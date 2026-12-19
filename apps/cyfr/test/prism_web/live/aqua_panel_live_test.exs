@@ -4197,6 +4197,81 @@ defmodule PrismWeb.AquaPanelLiveTest do
       Cyfr.Test.Sandbox.end_views()
     end
 
+    test "the tab the person pressed holds across a reload with the panel open on today's thread, in both layouts; an address that names a thread chooses its own",
+         %{conn: conn, me: me, team: team} do
+      work = workspace!(me, "Moon report")
+
+      for posture <- ["desk", "hand"] do
+        panel = child!(settled_desktop!(conn, posture), "aqua-panel")
+        pick_own!(panel, :today)
+        assert has_element?(panel, "#aqua-panel-sheet")
+
+        if posture == "hand",
+          do: panel |> element("#aqua-panel-sheet [data-test=to-strip]") |> render_click()
+
+        chats!(panel)
+
+        # `/` again.
+        panel = child!(settled_desktop!(conn, posture), "aqua-panel")
+        assert tab(panel) == "chats"
+        assert strip(panel) == [team.id]
+
+        for {thread, tab} <- [{work, "aqua"}, {team, "chats"}] do
+          desktop = settled_desktop!(conn, nil)
+          Cyfr.Test.ShellAddress.address(desktop, %{"canvas" => thread.id})
+          panel = child!(desktop, "aqua-panel")
+          screen!(panel, posture)
+          wait_until(fn -> render(panel) && marked(panel) == [thread.id] end)
+          assert tab(panel) == tab
+        end
+
+        panel |> aqua!() |> chats!()
+      end
+
+      Cyfr.Test.Sandbox.end_views()
+    end
+
+    test "an address that names an archived thread or chat unfolds the strip's foot as far as its row, and one that names an active thread unfolds nothing",
+         %{conn: conn, me: me, user: user, team: team} do
+      now = DateTime.utc_now()
+
+      shelved =
+        for n <- 1..120 do
+          at = DateTime.add(now, -n * 60, :second)
+
+          %{
+            id: Prima.UUID7.generate_id("thread"),
+            athanor_id: me.athanor_id,
+            kind: "workspace",
+            workspace_state: "done",
+            title: "Archived #{n}",
+            created_by: me.user_id,
+            last_message_at: at,
+            archived_at: now,
+            inserted_at: at,
+            updated_at: at
+          }
+        end
+
+      Arca.Repo.insert_all(Arca.Schemas.Thread, shelved)
+      {:ok, _} = Sanctum.SharedThreads.archive(instance(), user.user_id, team.id)
+      work = workspace!(me, "Moon report")
+
+      for {id, open?} <- [
+            {List.last(shelved).id, true},
+            {team.id, true},
+            {work.id, false}
+          ] do
+        desktop = settled_desktop!(conn)
+        Cyfr.Test.ShellAddress.address(desktop, %{"canvas" => id})
+        panel = child!(desktop, "aqua-panel")
+        wait_until(fn -> render(panel) && marked(panel) == [id] end, 5_000, "the row of #{id}")
+        assert has_element?(panel, "#aqua-strip-earlier[aria-expanded=#{open?}]")
+      end
+
+      Cyfr.Test.Sandbox.end_views()
+    end
+
     test "a row's number and a tab's stand side by side, what is at work first, each up to nine and then 9+, and none at none",
          %{conn: conn, me: me, user: user, other: other, team: team} do
       for n <- 1..2, do: workspace!(me, "Work #{n}")

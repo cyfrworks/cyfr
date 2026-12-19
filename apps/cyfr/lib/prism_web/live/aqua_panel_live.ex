@@ -549,6 +549,7 @@ defmodule PrismWeb.AquaPanelLive do
       nil -> turn_own(socket, thread)
       subject -> socket |> ask_screen(subject) |> turn_own(thread)
     end
+    |> reveal(thread.id)
   end
 
   defp ask_screen(socket, subject) do
@@ -599,9 +600,10 @@ defmodule PrismWeb.AquaPanelLive do
   end
 
   # A thread of the person's athanor picked: the panel leaves any External
-  # thread and shows it.
+  # thread and shows it. The strip's tab is the person's, or the screen's
+  # as it moves (`{:shown, _}`).
   defp turn_own(socket, thread),
-    do: socket |> drop_external() |> assign(showing: "thread", door: "aqua") |> show(thread)
+    do: socket |> drop_external() |> assign(:showing, "thread") |> show(thread)
 
   # What the red line says of where the person is, ended: dismissed,
   # or they left the chat or turned to another thread.
@@ -905,6 +907,30 @@ defmodule PrismWeb.AquaPanelLive do
          {:ok, shelved} <-
            Aqua.threads(ctx, kinds: [:daily, :workspace], archived: true, limit: limit + 1),
          do: {:ok, Enum.reject(days, &(today && &1.id == today.id)) ++ shelved}
+  end
+
+  # The row of the thread `id` listed: what is at the strip's foot unfolds as
+  # far as it, where it is there. One of the other tab's, or of no row of
+  # its own (today's, a crew member's), changes nothing.
+  defp reveal(%{assigns: %{phase: :ready, door: door, today: today} = assigns} = socket, id) do
+    own_tab? = shared?(id) == (door == "chats")
+    rows = [%{id: "daily"}, %{id: today && today.id}] ++ listed(assigns, door)
+
+    if own_tab? and not Enum.any?(rows ++ unfolded(assigns, door), &(&1.id == id)),
+      do: unfold_to(socket, id, @earlier_page),
+      else: socket
+  end
+
+  defp reveal(socket, _id), do: socket
+
+  defp unfold_to(%{assigns: %{earlier: before}} = socket, id, limit) do
+    %{assigns: %{earlier: %{rows: rows, more: more}}} = unfolded = read_earlier(socket, limit)
+
+    cond do
+      Enum.any?(rows, &(&1.id == id)) -> unfolded
+      more -> unfold_to(socket, id, limit * 2)
+      true -> assign(socket, :earlier, before)
+    end
   end
 
   # A thread of the person's own athanor, read under the panel's context:
@@ -1657,8 +1683,8 @@ defmodule PrismWeb.AquaPanelLive do
     do: {:noreply, update(socket, :unadded, &List.keydelete(&1, name, 0))}
 
   # The screen shows another subject: its kind's tab is chosen, whoever
-  # opened it, so the strip lists it and marks it, and an open panel
-  # turns to it unless the thread it shows belongs there; a closed one
+  # opened it, so the strip lists it and marks it, unfolding the row at its
+  # foot for one listed there (`reveal/2`), and an open panel turns to it unless the thread it shows belongs there; a closed one
   # opens on the External thread it picked, and on any other subject next.
   # A pick waiting on the shell goes when the shell shows another thread,
   # which is how it answers a pick it refuses. In the hand at the strip,
@@ -1678,6 +1704,8 @@ defmodule PrismWeb.AquaPanelLive do
     socket =
       socket
       |> assign(screen: subject, door: door)
+      |> then(&if(door == socket.assigns.door, do: &1, else: assign(&1, :earlier, nil)))
+      |> reveal(subject)
       |> drop_other_pick(subject)
       |> left_chat(subject)
 
