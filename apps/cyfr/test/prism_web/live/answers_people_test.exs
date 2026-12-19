@@ -66,7 +66,7 @@ defmodule PrismWeb.AnswersPeopleTest do
         render_click(view, "invitation_revoke", %{"id" => "inv_least"})
       end)
 
-      assert flash(view, "#flash-info") == message
+      assert text(view, ~s([data-test="row-answer"])) == message
     end
 
     test "a change of the door answered its least says what it did", %{view: view} do
@@ -82,7 +82,7 @@ defmodule PrismWeb.AnswersPeopleTest do
         # A block is said for a person: who is blocked, of what the least
         # answer holds; the others in the owner's words.
         said = if action == "deny", do: "usr_least is blocked.", else: message
-        assert flash(view, "#flash-info") == said, action
+        assert text(view, ~s([data-test="row-answer"])) == said, action
       end
     end
 
@@ -102,13 +102,13 @@ defmodule PrismWeb.AnswersPeopleTest do
         Sanctum.TestContext.prove!(person, ref)
 
         wait_until(
-          fn -> render(view) && has_element?(view, "#flash-info") end,
+          fn -> render(view) && has_element?(view, ~s([data-test="row-answer"])) end,
           5_000,
           "the mark's sentence"
         )
       end)
 
-      assert flash(view, "#flash-info") == message
+      assert text(view, ~s([data-test="row-answer"])) == message
     end
 
     # The layer opens the account pages with a proof's request when its

@@ -68,7 +68,7 @@ defmodule PrismWeb.LinkScreensTest do
       {view, _html} = conn |> log_in_user(ops) |> mount_athanor("/settings/people")
       refute has_element?(view, ~s(#invitation-form input[name="request"]))
 
-      assert view |> element(~s([data-test="invitation-name-words"])) |> render() |> words() ==
+      assert view |> element("#invitation-form") |> render() |> words() =~
                "With an @name, only that person can use the link. Leave it empty and the first " <>
                  "person to open it gets in."
 
@@ -260,14 +260,14 @@ defmodule PrismWeb.LinkScreensTest do
       # it goes as the field is changed.
       assert has_element?(
                view,
-               "#invitation-form ~ #invitation-refusal[role=alert]",
+               "#invitation-form #invitation-name-0-refusal[role=alert]",
                "Could not create the link"
              )
 
       refute has_element?(view, "#flash-error")
       assert field(view, "#invitation-form", "name") == "Not A Name"
       view |> form("#invitation-form", %{"name" => "nora"}) |> render_change()
-      refute has_element?(view, "#invitation-refusal")
+      refute has_element?(view, "#invitation-form [data-refusal]")
       view |> form("#invitation-form", %{"name" => "Not A Name"}) |> render_change()
 
       alice = test_user()

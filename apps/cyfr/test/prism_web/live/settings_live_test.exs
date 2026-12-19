@@ -237,26 +237,25 @@ defmodule PrismWeb.SettingsLiveTest do
     assert Sanctum.Door.Store.here(instance) |> elem(1) |> length() == here |> elem(1) |> length()
   end
 
-  # The page's one sentence of what it refused, as a person reads it.
-  defp error_text(view) do
-    view
-    |> element("#flash-error")
-    |> render()
-    |> LazyHTML.from_fragment()
-    |> LazyHTML.text()
-    |> String.replace("×", "")
-    |> String.replace(~r/\s+/, " ")
-    |> String.trim()
-  end
+  @refused ~s([data-test="row-answer"][data-kind="refused"])
+  @said ~s([data-test="row-answer"][data-kind="said"])
+
+  # The page's one sentence of what it refused, as a person reads it,
+  # where it was pressed: no toast says it.
+  defp error_text(view), do: answer_text(view, @refused)
 
   # The page's one sentence of what it did, as a person reads it.
-  defp flash_text(view) do
+  defp flash_text(view), do: answer_text(view, @said)
+
+  defp answer_text(view, selector) do
+    refute has_element?(view, "#flash-info")
+    refute has_element?(view, "#flash-error")
+
     view
-    |> element("#flash-info")
+    |> element(selector)
     |> render()
     |> LazyHTML.from_fragment()
     |> LazyHTML.text()
-    |> String.replace("×", "")
     |> String.replace(~r/\s+/, " ")
     |> String.trim()
   end
@@ -333,8 +332,20 @@ defmodule PrismWeb.SettingsLiveTest do
       # The name binds the link to that person (`Sanctum.Invitations`).
       assert has_element?(
                view,
-               ~s([data-test="invitation-name-words"]),
+               "#invitation-form",
                "With an @name, only that person can use the link."
+             )
+
+      # The field's label is tied to it, and its refusal's place named by it.
+      assert has_element?(
+               view,
+               ~s(#invitation-form label[for="invitation-name-0"]),
+               "Their @name"
+             )
+
+      assert has_element?(
+               view,
+               ~s(#invitation-name-0[aria-describedby="invitation-name-0-refusal"])
              )
 
       view |> form("#invitation-form", %{"name" => "uj-wren"}) |> render_submit()
@@ -750,15 +761,30 @@ defmodule PrismWeb.SettingsLiveTest do
     # I12: no provider's name stands for how the person signed in.
     refute has_element?(account, "dt", "Provider")
 
-    {:ok, %Cyfr.Platform.Settings.Roster.Entry{doc: doc}} =
+    {:ok, %Cyfr.Platform.Settings.Roster.Entry{help: help}} =
       Cyfr.Platform.Settings.Roster.fetch("max_athanors")
 
     {platform, _html} = mount_athanor(conn, "/settings/platform")
-    assert has_element?(platform, ~s([data-test="setting-doc"]), doc)
+
+    assert has_element?(
+             platform,
+             "#row-max_athanors",
+             help
+           )
+
+    assert has_element?(platform, "#row-max_athanors label", "People on this CYFR")
+    PrismWeb.Vocabulary.refute_vocabulary(platform |> element("#platform-settings") |> render())
 
     {view, _html} = mount_athanor(conn, "/settings/people")
     row = ~s([data-test="person"][data-id="#{mira.user_id}"])
     view |> element(row <> ~s( [data-test="person-menu"])) |> render_click()
+    # The menu names its act and the person by their @name.
+    assert has_element?(
+             view,
+             row <> ~s( [data-test="person-make-admin"]),
+             "Make @#{mira.namespace} an administrator"
+           )
+
     view |> element(row <> ~s( [data-test="person-remove"])) |> render_click()
 
     assert %{title: title, label: "Remove", sentence: sentence} = ask_card(view)
@@ -820,6 +846,82 @@ defmodule PrismWeb.SettingsLiveTest do
     refute has_element?(view, row <> ~s( [data-test="person-remove"]))
     assert has_element?(view, row <> ~s( [data-test="person-block"]))
     assert has_element?(view, row <> ~s( [data-test="person-open-words"]), "block them instead")
+  end
+
+  test "People opens on who may join, a menu names each act and its person, and every act " <>
+         "answers where it was pressed until the next press",
+       %{conn: conn} do
+    instance = Arca.Test.SuiteBoot.instance()
+    ops = test_user()
+    {:ok, _} = Sanctum.TestContext.ensure_platform(ops.user_id)
+    second = test_user()
+    Sanctum.Test.People.admit!(second.user_id)
+    {:ok, second_row} = Sanctum.Tenancy.Users.get(instance, second.user_id)
+    {:ok, _} = Sanctum.Tenancy.Users.mark_platform_admin(instance, second_row, ops.user_id)
+    mira = test_user()
+    {:ok, identifier} = Sanctum.Tenancy.Users.identifier(instance, mira.user_id)
+    {:ok, _} = Sanctum.Door.Store.allow(instance, "identifier", identifier, ops.user_id)
+
+    {view, html} = conn |> log_in_user(ops) |> mount_athanor("/settings/people")
+    answer = ~s([data-test="row-answer"])
+    here = fn user -> ~s([data-test="person"][data-id="#{user.user_id}"]) end
+
+    # Who may join is the page's first part, above the invitation.
+    assert has_element?(view, "#door-switch h3", "Who may join")
+    [before, _after] = String.split(html, ~s(id="invite-cyfr"), parts: 2)
+    assert before =~ ~s(id="door-switch")
+
+    # A menu's item says what it does, to whom: none reads as done already.
+    view |> element(here.(second) <> ~s( [data-test="person-menu"])) |> render_click()
+
+    assert has_element?(
+             view,
+             here.(second) <> ~s( [data-test="person-clear-admin"]),
+             ~r/Remove\s+this person\s+as administrator/
+           )
+
+    refute render(view) =~ "No longer an administrator"
+    view |> element(here.(mira) <> ~s( [data-test="person-menu"])) |> render_click()
+
+    actions =
+      view |> element(here.(mira) <> ~s( [data-test="person-actions"])) |> render() |> words()
+
+    # These two hold no @name here, and no id stands in a sentence for one.
+    assert actions =~ "Make this person an administrator Remove this person Block this person"
+    refute actions =~ "usr_"
+
+    # A block answers in the row the person now has, under Blocked.
+    view |> element(here.(mira) <> ~s( [data-test="person-block"])) |> render_click()
+    answer_ask(view)
+    blocked = ~s([data-test="blocked-row"])
+    assert has_element?(view, blocked <> " " <> answer, "is blocked.")
+
+    assert view |> render() |> LazyHTML.from_fragment() |> LazyHTML.query(answer) |> Enum.count() ==
+             1
+
+    refute has_element?(view, "#flash-info")
+
+    # The next press takes the answer away.
+    view |> element(blocked <> ~s( [data-test="blocked-menu"])) |> render_click()
+    refute has_element?(view, answer)
+
+    # The blocked row's menu names its acts' person as the members' does.
+    menu = view |> element(blocked <> ~s( [data-test="blocked-actions"])) |> render() |> words()
+    assert menu =~ "Unblock this person"
+    assert menu =~ "Remove this person's disk"
+
+    # An unblock leaves no row to answer in: it answers at Blocked's head.
+    view |> element(blocked <> ~s( [data-test="unblock"])) |> render_click()
+    answer_ask(view)
+    refute has_element?(view, blocked)
+    assert has_element?(view, "#blocked " <> answer, "is unblocked.")
+
+    # The switch answers in its own part.
+    view |> element(~s([data-test="door-switch-toggle"])) |> render_click()
+    answer_ask(view)
+    assert has_element?(view, "#door-switch " <> answer)
+    refute has_element?(view, "#blocked " <> answer)
+    refute has_element?(view, "#flash-info")
   end
 
   describe "System's Running now" do
@@ -1319,12 +1421,32 @@ defmodule PrismWeb.SettingsLiveTest do
     # the question is about the account it stands for, and the field stays
     # open.
     view |> element(~s([data-test="block-name-open"])) |> render_click()
-    html = view |> form("#block-name-form", %{"name" => nobody}) |> render_submit()
+    view |> form("#block-name-form", %{"name" => nobody}) |> render_submit()
     assert ask_card(view) == nil
-    assert html =~ "No one has that @name yet: check the spelling, or ask them to get one."
 
+    # Said under the field it is about, which its label and the field name.
+    field = view |> element(~s(#block-name-form input[name="name"])) |> render()
+    [id] = field |> LazyHTML.from_fragment() |> LazyHTML.attribute("id")
+    assert field =~ ~s(aria-describedby="#{id}-refusal")
+    assert has_element?(view, ~s(#block-name-form label[for="#{id}"]), "The @name to block")
+
+    assert has_element?(
+             view,
+             "##{id}-refusal[role=alert]",
+             "No one has that @name yet: check the spelling, or ask them to get one."
+           )
+
+    refute has_element?(view, "#flash-error")
     assert [%{label: ^lou}] = denies.()
     assert has_element?(view, "#block-name-form")
+
+    # It goes when the field is changed, and when the form is sent again.
+    view |> form("#block-name-form", %{"name" => nobody <> "x"}) |> render_change()
+    refute has_element?(view, "#block-name-form [data-refusal]")
+    view |> form("#block-name-form", %{"name" => nobody}) |> render_submit()
+    assert has_element?(view, "#block-name-form [data-refusal]")
+    view |> form("#block-name-form", %{"name" => "@" <> lou}) |> render_submit()
+    refute has_element?(view, "#block-name-form [data-refusal]")
   end
 
   test "an @name field is one field: its ring is drawn around the whole of it, never inside " <>
@@ -1340,7 +1462,7 @@ defmodule PrismWeb.SettingsLiveTest do
         view
         |> render()
         |> LazyHTML.from_document()
-        |> LazyHTML.query("label:has(#{field})")
+        |> LazyHTML.query("div:has(> #{field})")
         |> Enum.to_list()
 
       label_classes = label |> LazyHTML.attribute("class") |> hd() |> String.split()
@@ -1354,7 +1476,7 @@ defmodule PrismWeb.SettingsLiveTest do
         |> hd()
         |> String.split()
 
-      assert "focus-within:ring-2" in label_classes, field
+      assert "focus-within:ring-1" in label_classes, field
       assert "outline-none" in input_classes, field
       assert "focus:ring-0" in input_classes, field
       refute Enum.any?(input_classes, &String.starts_with?(&1, "focus:ring-2")), field
@@ -1414,6 +1536,36 @@ defmodule PrismWeb.SettingsLiveTest do
     refute has_element?(view, ~s([data-test="waiting-cancel"][phx-value-id="#{allow.id}"]))
   end
 
+  # No page test has a CYFR of its own to find nobody invited in: the
+  # part is drawn alone, with none.
+  test "the Invited part says nobody is invited when no invitation waits and no place is kept, and never beside one" do
+    part = fn assigns ->
+      Phoenix.LiveViewTest.render_component(
+        &PrismWeb.SettingsLive.PeopleLive.invited/1,
+        Keyword.merge([invitations: [], waiting: [], people: []], assigns)
+      )
+      |> LazyHTML.from_fragment()
+    end
+
+    none = part.([])
+    words = none |> LazyHTML.query(~s(#invited [data-test="invited-none"])) |> LazyHTML.text()
+    assert String.trim(words) == "Nobody is invited now."
+    assert none |> LazyHTML.query("li") |> Enum.count() == 0
+
+    # An invitation used or cancelled is none waiting.
+    used = part.(invitations: [%{id: "inv_1", state: "revoked", name: "ada"}])
+    assert used |> LazyHTML.query(~s([data-test="invited-none"])) |> Enum.count() == 1
+
+    waiting = part.(waiting: [%{id: "dor_1", name: "gil"}])
+    assert waiting |> LazyHTML.query(~s([data-test="invited-none"])) |> Enum.count() == 0
+    assert waiting |> LazyHTML.query(~s([data-test="waiting-row"])) |> Enum.count() == 1
+
+    # A list that could not be read is said so, never as nobody.
+    unread = part.(unread: "The invitations could not be read: the store is unavailable")
+    assert unread |> LazyHTML.query(~s([data-test="invited-none"])) |> Enum.count() == 0
+    assert unread |> LazyHTML.query(~s([data-test="invitations-unread"])) |> Enum.count() == 1
+  end
+
   # A question is about what it showed: where that is another thing at
   # the yes, nothing is done, and the page says so and shows it as it is.
   describe "a question answered after what it showed changed" do
@@ -1459,7 +1611,7 @@ defmodule PrismWeb.SettingsLiveTest do
       RegistryStub.handles!(%{name => second.identifier}, directory.url)
       answer_ask(view)
 
-      assert view |> element("#flash-error") |> render() =~
+      assert view |> element(@refused) |> render() =~
                "@#{name} belongs to another account now than when you were asked, so nobody was " <>
                  "blocked"
 
@@ -1520,7 +1672,7 @@ defmodule PrismWeb.SettingsLiveTest do
       assert error_text(view) ==
                "Anyone with this CYFR's link can join now, so @#{person.namespace} was not removed."
 
-      refute has_element?(view, "#flash-info")
+      refute has_element?(view, @said)
       assert {:ok, :allowed} = Sanctum.Door.admit_person(instance, %{id: person.user_id})
       {:ok, own} = Sanctum.Tenancy.Users.identifier(instance, person.user_id)
       assert {:ok, true} = Sanctum.Door.Store.allowed(instance, "identifier", own)
@@ -1551,7 +1703,7 @@ defmodule PrismWeb.SettingsLiveTest do
       {:ok, _} = Sanctum.Door.Store.allow(instance, "wildcard", "*", ops.user_id)
       answer_ask(view)
 
-      assert view |> element("#flash-error") |> render() =~ "someone turned it on meanwhile"
+      assert view |> element(@refused) |> render() =~ "someone turned it on meanwhile"
 
       assert view |> element(~s([data-test="door-switch-toggle"])) |> render() =~
                ~s(aria-checked="true")
@@ -1938,7 +2090,7 @@ defmodule PrismWeb.SettingsLiveTest do
            "setting to save",
          %{conn: conn} do
       {view, _html} = mount_athanor(conn, "/settings/platform")
-      assert has_element?(view, "#settings-revision", ~r/Store revision \d+/)
+      assert has_element?(view, "#platform-settings")
       Arca.Repo.query!("ALTER TABLE platform_settings RENAME TO platform_settings_unavailable")
       read_again(view)
 
@@ -1948,9 +2100,9 @@ defmodule PrismWeb.SettingsLiveTest do
                "The platform settings could not be read"
              )
 
-      refute has_element?(view, "#settings-revision", ~r/Store revision \d+/)
-      refute has_element?(view, ~s([data-test="setting-doc"]))
-      refute has_element?(view, ~s(form[phx-submit="setting_save"]))
+      refute has_element?(view, "#platform-settings")
+      refute has_element?(view, ~s([data-test="setting"]))
+      refute has_element?(view, ~s([data-test="settings-save"]))
     end
 
     test "the host's decisions that could not be read say so, never that there are none",
@@ -2156,134 +2308,464 @@ defmodule PrismWeb.SettingsLiveTest do
     gone.(invited_row, "@" <> kit, "the invitation the block took back", views)
   end
 
-  test "the platform settings card is the operator's, saves against its revision, and shows a pin read-only",
-       %{conn: conn} do
-    pinned = Application.get_env(:cyfr, :deployment_pinned)
-
-    on_exit(fn ->
-      if pinned,
-        do: Application.put_env(:cyfr, :deployment_pinned, pinned),
-        else: Application.delete_env(:cyfr, :deployment_pinned)
-    end)
-
-    Application.put_env(:cyfr, :deployment_pinned, [{"max_athanors", 5}])
-
-    person = test_user()
-    {_view, html} = conn |> log_in_user(person) |> mount_athanor("/settings/platform")
-    refute html =~ "Platform settings"
-
-    ops = test_user()
-    {:ok, _} = Sanctum.TestContext.ensure_platform(ops.user_id)
-    {view, html} = build_conn() |> log_in_user(ops) |> mount_athanor("/settings/platform")
-
-    assert html =~ "Platform settings"
-    assert html =~ "reaches new and refreshed work at once"
-    # What acts on the whole machine is the operator's: no row offers it.
-    refute has_element?(view, "#setting-log_level")
-    refute has_element?(view, "#setting-mcp_rate_limit_max")
-
-    # A pinned key is the environment's: no form, and the card says so.
-    refute has_element?(view, "#setting-max_athanors")
-    assert html =~ "set in this server&#39;s environment"
-
-    view |> form("#setting-frame_invocation_max", %{"value" => "240"}) |> render_submit()
-
-    assert Arca.PlatformSettings.effective(Arca.Test.SuiteBoot.instance(), "frame_invocation_max") ==
-             {:ok, 240}
-
-    assert render(view) =~ "frame_invocation_max saved."
-
-    # A stored value is the administrator's, never named the operator's.
-    row = view |> element("tbody tr", "frame_invocation_max") |> render()
-    assert row =~ "administrator"
-    refute row =~ "operator"
-
-    # A value under the floor is refused with its range, and nothing moves.
-    view |> form("#setting-frame_invocation_max", %{"value" => "0"}) |> render_submit()
-    assert render(view) =~ "from 1 to 1000000000"
-
-    assert Arca.PlatformSettings.effective(Arca.Test.SuiteBoot.instance(), "frame_invocation_max") ==
-             {:ok, 240}
-
-    # A write this card has not heard of since it listed refuses its next
-    # change, and the card lists again, so the one after goes through.
-    {:ok, %{revision: revision}} = Arca.PlatformSettings.all(Arca.Test.SuiteBoot.instance())
-
-    {:ok, _} =
-      Arca.PlatformSettings.put(
-        Arca.Test.SuiteBoot.instance(),
-        "device_label",
-        "elsewhere",
-        revision,
-        "other"
-      )
-
-    reset = "button[phx-click=setting_reset][phx-value-key=frame_invocation_max]"
-    view |> element(reset) |> render_click()
-    assert render(view) =~ "changed since they were read"
-
-    assert Arca.PlatformSettings.effective(Arca.Test.SuiteBoot.instance(), "frame_invocation_max") ==
-             {:ok, 240}
-
-    view |> element(reset) |> render_click()
-
-    assert Arca.PlatformSettings.get(Arca.Test.SuiteBoot.instance(), "frame_invocation_max") ==
-             {:error, :not_found}
-  end
-
-  # A form drawn before another administrator's save carries the revision
-  # it was drawn at, and its save or reset is refused: the other save stands.
-  for act <- ["setting_save", "setting_reset"] do
-    test "a #{act} from a card drawn before another administrator's save leaves that save" do
+  describe "the platform settings" do
+    setup do
+      pinned = Application.get_env(:cyfr, :deployment_pinned)
       instance = Arca.Test.SuiteBoot.instance()
-      on_exit(fn -> Arca.PlatformSettings.invalidate(instance, :all) end)
 
-      [a, b] =
-        for _ <- 1..2 do
-          ops = test_user()
-          {:ok, _} = Sanctum.TestContext.ensure_platform(ops.user_id)
-          {view, _} = build_conn() |> log_in_user(ops) |> mount_athanor("/settings/platform")
-          view
-        end
+      on_exit(fn ->
+        Arca.PlatformSettings.invalidate(instance, :all)
 
-      a |> form("#setting-frame_invocation_max", %{"value" => "241"}) |> render_submit()
+        if pinned,
+          do: Application.put_env(:cyfr, :deployment_pinned, pinned),
+          else: Application.delete_env(:cyfr, :deployment_pinned)
+      end)
 
-      wait_until(
-        fn -> has_element?(b, "#setting-frame_invocation_max input[value='241']") end,
-        2_000,
-        "241 shown on the second card"
-      )
+      {:ok, instance: instance}
+    end
 
-      # What A's card holds now is what its next press sends.
-      drawn = settings_revision!(a)
+    defp administrator_at_platform do
+      ops = test_user()
+      {:ok, _} = Sanctum.TestContext.ensure_platform(ops.user_id)
+      build_conn() |> log_in_user(ops) |> mount_athanor("/settings/platform")
+    end
 
-      event =
-        case unquote(act) do
-          "setting_save" -> %{"key" => "frame_invocation_max", "value" => "200"}
-          "setting_reset" -> %{"key" => "frame_invocation_max"}
-        end
-        |> Map.put("revision", Integer.to_string(drawn))
+    defp save(view, values),
+      do: view |> form("#platform-settings", %{"value" => values}) |> render_submit()
 
-      b |> form("#setting-frame_invocation_max", %{"value" => "242"}) |> render_submit()
-      assert Arca.PlatformSettings.effective(instance, "frame_invocation_max") == {:ok, 242}
+    # What the row answered: what it did as its own line, a refusal under
+    # its field.
+    defp answer(view, key),
+      do:
+        view
+        |> element(~s(#row-#{key} [data-test="row-answer"], #setting-#{key}-refusal))
+        |> render()
 
-      wait_until(fn -> settings_revision!(a) != drawn end, 2_000, "A's card heard B's save")
+    # The store revision the page read its form at and writes against,
+    # which it holds: `render/1` first, so what it was sent has been served.
+    defp settings_revision!(view) do
+      render(view)
+      :sys.get_state(view.pid).socket.assigns.settings_revision
+    end
 
-      case unquote(act) do
-        "setting_save" -> render_submit(a, "setting_save", event)
-        "setting_reset" -> render_click(a, "setting_reset", event)
+    @elsewhere ~s([data-test="settings-elsewhere"])
+    @stale "Not saved: these settings were changed elsewhere."
+
+    # Another administrator's write, made at the owner and told on the bus.
+    defp elsewhere!(instance, key, value) do
+      {:ok, _} = Cyfr.Platform.Settings.set(Sanctum.system_context(instance), key, value)
+      :ok
+    end
+
+    defp field(key), do: "input[name='value[#{key}]']"
+
+    test "are the administrator's, each by a person's name in its part, a pin read-only, and no machine setting among them",
+         %{conn: conn} do
+      Application.put_env(:cyfr, :deployment_pinned, [{"max_athanors", 5}])
+
+      person = test_user()
+      {view, html} = conn |> log_in_user(person) |> mount_athanor("/settings/platform")
+      refute html =~ "People and chats"
+      refute has_element?(view, "#platform-settings")
+
+      {view, html} = administrator_at_platform()
+
+      for {part, title} <- Cyfr.Platform.Settings.Roster.groups() do
+        heading = if part == :advanced, do: "summary", else: "h3"
+        assert has_element?(view, "#settings-#{part} #{heading}", title)
       end
 
-      assert Arca.PlatformSettings.effective(instance, "frame_invocation_max") == {:ok, 242}
-      assert render(a) =~ "changed since they were read"
+      assert html =~ "A change applies to new work at once"
+      refute html =~ "Store revision"
+
+      # A name and a sentence a person reads; the key and the variable
+      # only once the page's one switch shows them, for every row at once.
+      row = view |> element("#row-session_ttl_hours") |> render()
+      assert row =~ "Signed out after idle"
+      assert row =~ "0 never signs anyone out"
+
+      assert has_element?(
+               view,
+               "#row-session_ttl_hours input[name='value[session_ttl_hours]'][value='30']"
+             )
+
+      assert has_element?(view, ~s(#row-session_ttl_hours [data-test="setting-unit"]), "days")
+
+      refute html =~ "CYFR_SESSION_TTL_HOURS"
+      refute has_element?(view, "#platform-settings details:not(#settings-advanced)")
+      refute has_element?(view, ~s([data-test="setting-own-name"]))
+
+      switch = element(view, ~s([data-test="settings-own-names"]))
+      assert render(switch) =~ "Show each setting&#39;s own name"
+      render_click(switch)
+
+      assert has_element?(
+               view,
+               ~s(#row-session_ttl_hours [data-test="setting-own-name"]),
+               "session_ttl_hours · CYFR_SESSION_TTL_HOURS · in hours"
+             )
+
+      names = view |> render() |> LazyHTML.from_fragment()
+      shown = LazyHTML.query(names, ~s([data-test="setting-own-name"]))
+      assert Enum.count(shown) == Enum.count(LazyHTML.query(names, ~s([data-test="setting"])))
+
+      render_click(switch)
+      refute has_element?(view, ~s([data-test="setting-own-name"]))
+
+      # An empty field says what empty is: no limit, or the default as the
+      # page shows it.
+      assert has_element?(
+               view,
+               "input[name='value[max_people_per_thread]'][placeholder='No limit']"
+             )
+
+      assert has_element?(view, "input[name='value[session_ttl_hours]'][placeholder='30']")
+      assert has_element?(view, "input[name='value[max_feeds_per_athanor]'][placeholder='1,000']")
+
+      # What acts on the whole machine is the operator's: no row offers it.
+      refute has_element?(view, "#row-log_level")
+      refute has_element?(view, "#row-mcp_rate_limit_max")
+
+      # A pinned key is the environment's: its value, and no field.
+      assert has_element?(
+               view,
+               ~s(#row-max_athanors [data-test="setting-pinned"]),
+               "Set on the server"
+             )
+
+      assert has_element?(view, ~s(#row-max_athanors [data-test="setting-value"]), "5")
+      refute has_element?(view, "input[name='value[max_athanors]']")
     end
-  end
 
-  defp settings_revision!(view) do
-    [_, revision] =
-      Regex.run(~r/Store revision (\d+)/, view |> element("#settings-revision") |> render())
+    test "one Save sends only the fields that changed, in the unit shown, and each row says what became of it",
+         %{instance: instance} do
+      {view, _html} = administrator_at_platform()
+      drawn = settings_revision!(view)
+      {:ok, %{settings: rows_before}} = Arca.PlatformSettings.all(instance)
 
-    String.to_integer(revision)
+      # Nothing changed: no Save is offered, and a submit writes nothing,
+      # so no setting on its default becomes an administrator's.
+      refute has_element?(view, ~s([data-test="settings-save"]))
+      save(view, %{})
+      assert settings_revision!(view) == drawn
+
+      assert {:ok, %{settings: ^rows_before, revision: ^drawn}} =
+               Arca.PlatformSettings.all(instance)
+
+      view
+      |> form("#platform-settings", %{"value" => %{"session_ttl_hours" => "7"}})
+      |> render_change()
+
+      assert has_element?(view, ~s([data-test="settings-save"]), "Save changes")
+      assert has_element?(view, ~s([data-test="settings-changed-count"]), "1 changed")
+
+      save(view, %{"session_ttl_hours" => "7", "frame_invocation_max" => "240"})
+
+      assert Arca.PlatformSettings.effective(instance, "session_ttl_hours") == {:ok, 168}
+      assert Arca.PlatformSettings.effective(instance, "frame_invocation_max") == {:ok, 240}
+      assert {:ok, %{settings: rows}} = Arca.PlatformSettings.all(instance)
+
+      assert Enum.sort(Enum.map(rows -- rows_before, & &1.key)) ==
+               ~w(frame_invocation_max session_ttl_hours)
+
+      for key <- ~w(session_ttl_hours frame_invocation_max) do
+        assert answer(view, key) =~ "Saved."
+        assert has_element?(view, ~s(#row-#{key} [data-test="setting-changed"]), "Changed")
+      end
+
+      refute has_element?(view, ~s([data-test="settings-save"]))
+      refute render(view) =~ "frame_invocation_max saved"
+
+      # A stored value that is the default's own is no change to show,
+      # and can still be taken back.
+      save(view, %{"session_ttl_hours" => "30"})
+      assert {:ok, %{value: 720}} = Arca.PlatformSettings.get(instance, "session_ttl_hours")
+      refute has_element?(view, ~s(#row-session_ttl_hours [data-test="setting-changed"]))
+      assert has_element?(view, ~s(#row-session_ttl_hours [data-test="setting-reset"]))
+
+      # An emptied field is the default again.
+      save(view, %{"frame_invocation_max" => ""})
+      assert Arca.PlatformSettings.get(instance, "frame_invocation_max") == {:error, :not_found}
+      assert answer(view, "frame_invocation_max") =~ "Back to its default."
+      assert has_element?(view, "input[name='value[frame_invocation_max]'][value='120']")
+    end
+
+    test "a refused change says why under its field, the changes after it are not sent and say so, and the ones before it are saved",
+         %{instance: instance} do
+      {view, _html} = administrator_at_platform()
+
+      save(view, %{
+        "max_people_per_thread" => "12",
+        "session_ttl_hours" => "0.01",
+        "mcp_subscription_max_concurrent" => "9"
+      })
+
+      assert Arca.PlatformSettings.effective(instance, "max_people_per_thread") == {:ok, 12}
+      assert answer(view, "max_people_per_thread") =~ "Saved."
+
+      refused = answer(view, "session_ttl_hours")
+      assert refused =~ "Not saved: it must come to a whole number of hours."
+
+      # The refusal stands under its field, tied to it as its label is.
+      assert has_element?(view, "#setting-session_ttl_hours-refusal[role=alert]")
+
+      assert has_element?(
+               view,
+               ~s(#setting-session_ttl_hours[aria-describedby="setting-session_ttl_hours-refusal"])
+             )
+
+      assert has_element?(
+               view,
+               ~s(#row-session_ttl_hours label[for="setting-session_ttl_hours"]),
+               "Signed out after idle"
+             )
+
+      # No press is left at work once it was answered, refused or not.
+      refute has_element?(view, "#platform-settings [data-busy]")
+      refute has_element?(view, "#platform-settings button[disabled]")
+      assert Arca.PlatformSettings.get(instance, "session_ttl_hours") == {:error, :not_found}
+
+      assert answer(view, "mcp_subscription_max_concurrent") =~
+               "Not saved: a change before it was refused."
+
+      assert Arca.PlatformSettings.get(instance, "mcp_subscription_max_concurrent") ==
+               {:error, :not_found}
+
+      # What was not saved keeps the person's words, and Save is still there.
+      assert has_element?(view, "input[name='value[session_ttl_hours]'][value='0.01']")
+      assert has_element?(view, "input[name='value[mcp_subscription_max_concurrent]'][value='9']")
+      assert has_element?(view, ~s([data-test="settings-changed-count"]), "2 changed")
+
+      # A refusal goes when its own field is changed, and no other's does.
+      view
+      |> form("#platform-settings", %{
+        "value" => %{"session_ttl_hours" => "2", "mcp_subscription_max_concurrent" => "9"}
+      })
+      |> render_change()
+
+      refute has_element?(view, "#setting-session_ttl_hours-refusal")
+      assert has_element?(view, "#setting-mcp_subscription_max_concurrent-refusal")
+
+      # And when the form is sent again: what is said then is that send's.
+      save(view, %{"session_ttl_hours" => "2", "mcp_subscription_max_concurrent" => "9"})
+      refute has_element?(view, "#platform-settings [data-refusal]")
+      assert answer(view, "mcp_subscription_max_concurrent") =~ "Saved."
+
+      # A value under the floor is refused with its range.
+      save(view, %{"session_ttl_hours" => "30", "frame_invocation_max" => "0"})
+      assert answer(view, "frame_invocation_max") =~ "from 1 to 1000000000"
+      assert Arca.PlatformSettings.get(instance, "frame_invocation_max") == {:error, :not_found}
+    end
+
+    # A form is what it was read as, until the person asks for it again.
+    test "a change made elsewhere is told in one line, the fields stay as they were read, and the button reads them again",
+         %{instance: instance} do
+      {view, _html} = administrator_at_platform()
+      read_at = settings_revision!(view)
+      refute has_element?(view, @elsewhere)
+
+      elsewhere!(instance, "max_athanors", "888")
+      elsewhere!(instance, "session_ttl_hours", "49")
+
+      # Nothing of it is taken in: no value, no unit, no revision.
+      assert settings_revision!(view) == read_at
+      assert has_element?(view, field("max_athanors") <> "[value='10000']")
+      assert has_element?(view, field("session_ttl_hours") <> "[value='30'][placeholder='30']")
+      assert has_element?(view, ~s(#row-session_ttl_hours [data-test="setting-unit"]), "days")
+
+      # It is told at the Save bar, with the way to read them again; with
+      # nothing typed there is nothing to save and nothing to lose.
+      assert has_element?(view, @elsewhere, "These settings were changed elsewhere.")
+      assert has_element?(view, ~s([data-test="settings-read"]), "Show them as they are now")
+      refute has_element?(view, ~s([data-test="settings-save"]))
+      refute has_element?(view, ~s([data-test="settings-read-loses"]))
+
+      view |> element(~s([data-test="settings-read"])) |> render_click()
+
+      refute has_element?(view, @elsewhere)
+      assert settings_revision!(view) == read_at + 2
+      assert has_element?(view, field("max_athanors") <> "[value='888']")
+
+      # 49 hours is no whole number of days: the field, its placeholder and
+      # its sentence all read in hours.
+      assert has_element?(view, field("session_ttl_hours") <> "[value='49'][placeholder='720']")
+      assert has_element?(view, ~s(#row-session_ttl_hours [data-test="setting-unit"]), "hours")
+      row = view |> element("#row-session_ttl_hours") |> render()
+      assert row =~ "Empty goes back to 720 hours."
+      refute row =~ "30 days"
+    end
+
+    test "the button that reads again says a draft will be lost, and drops it",
+         %{instance: instance} do
+      {view, _html} = administrator_at_platform()
+
+      view
+      |> form("#platform-settings", %{"value" => %{"max_people_per_thread" => "12"}})
+      |> render_change()
+
+      elsewhere!(instance, "max_athanors", "888")
+
+      assert has_element?(view, ~s([data-test="settings-save"]))
+
+      assert has_element?(
+               view,
+               ~s([data-test="settings-read-loses"]),
+               "Your unsaved changes here will be lost."
+             )
+
+      view |> element(~s([data-test="settings-read"])) |> render_click()
+
+      assert has_element?(view, field("max_people_per_thread") <> "[value='']")
+      assert has_element?(view, field("max_athanors") <> "[value='888']")
+      refute has_element?(view, ~s([data-test="settings-save-bar"]))
+      assert Arca.PlatformSettings.get(instance, "max_people_per_thread") == {:error, :not_found}
+    end
+
+    # The reviewer's first case. The row this page did not touch still
+    # holds what was read, as a focused field does in a browser: it is no
+    # draft, and nothing of it is written.
+    test "a Save of one row after a save elsewhere to another writes nothing: neither the row typed nor the row untouched",
+         %{instance: instance} do
+      elsewhere!(instance, "session_ttl_hours", "49")
+      {view, _html} = administrator_at_platform()
+      assert has_element?(view, field("session_ttl_hours") <> "[value='49']")
+
+      elsewhere!(instance, "session_ttl_hours", "72")
+
+      save(view, %{"max_people_per_thread" => "12"})
+
+      assert Arca.PlatformSettings.effective(instance, "session_ttl_hours") == {:ok, 72}
+      assert Arca.PlatformSettings.get(instance, "max_people_per_thread") == {:error, :not_found}
+      assert answer(view, "max_people_per_thread") =~ @stale
+      refute has_element?(view, ~s(#row-session_ttl_hours [data-test="row-answer"]))
+      refute has_element?(view, "#setting-session_ttl_hours-refusal")
+      assert has_element?(view, @elsewhere)
+
+      # The form is still the one read: the row untouched, the draft kept.
+      assert has_element?(view, field("session_ttl_hours") <> "[value='49']")
+      assert has_element?(view, ~s(#row-session_ttl_hours [data-test="setting-unit"]), "hours")
+      assert has_element?(view, field("max_people_per_thread") <> "[value='12']")
+    end
+
+    # The second: a stale write is stale whatever it carries.
+    test "a draft that is no valid value is told it is stale, not that its number is wrong, and keeps its field and unit as read",
+         %{instance: instance} do
+      {view, _html} = administrator_at_platform()
+
+      view
+      |> form("#platform-settings", %{"value" => %{"session_ttl_hours" => "0.01"}})
+      |> render_change()
+
+      elsewhere!(instance, "session_ttl_hours", "49")
+      save(view, %{"session_ttl_hours" => "0.01"})
+
+      refusal = answer(view, "session_ttl_hours")
+      assert refusal =~ @stale
+      refute refusal =~ "whole number"
+      assert Arca.PlatformSettings.effective(instance, "session_ttl_hours") == {:ok, 49}
+      assert has_element?(view, field("session_ttl_hours") <> "[value='0.01'][placeholder='30']")
+      assert has_element?(view, ~s(#row-session_ttl_hours [data-test="setting-unit"]), "days")
+      assert has_element?(view, @elsewhere)
+    end
+
+    test "5 typed as days is never saved as 5 hours", %{instance: instance} do
+      {view, _html} = administrator_at_platform()
+
+      view
+      |> form("#platform-settings", %{"value" => %{"session_ttl_hours" => "5"}})
+      |> render_change()
+
+      elsewhere!(instance, "session_ttl_hours", "49")
+      save(view, %{"session_ttl_hours" => "5"})
+
+      assert Arca.PlatformSettings.effective(instance, "session_ttl_hours") == {:ok, 49}
+      assert answer(view, "session_ttl_hours") =~ @stale
+
+      # Read again and typed again, it is 5 hours only if hours is what the field says.
+      view |> element(~s([data-test="settings-read"])) |> render_click()
+      assert has_element?(view, ~s(#row-session_ttl_hours [data-test="setting-unit"]), "hours")
+      save(view, %{"session_ttl_hours" => "120"})
+      assert Arca.PlatformSettings.effective(instance, "session_ttl_hours") == {:ok, 120}
+    end
+
+    # The third: every write carries the revision, a reset from an emptied
+    # field and from a row's own control among them.
+    test "an emptied field after a save elsewhere is refused as stale, and says nothing of a default",
+         %{instance: instance} do
+      {view, _html} = administrator_at_platform()
+      assert has_element?(view, field("max_athanors") <> "[value='10000']")
+
+      elsewhere!(instance, "max_athanors", "888")
+      save(view, %{"max_athanors" => ""})
+
+      assert Arca.PlatformSettings.effective(instance, "max_athanors") == {:ok, 888}
+      refusal = answer(view, "max_athanors")
+      assert refusal =~ @stale
+      refute render(view) =~ "Back to its default."
+      assert has_element?(view, @elsewhere)
+    end
+
+    test "Back to default after a write elsewhere is refused as stale, and goes through once the page has read again",
+         %{instance: instance} do
+      {view, _html} = administrator_at_platform()
+      save(view, %{"frame_invocation_max" => "240"})
+      {:ok, %{revision: revision}} = Arca.PlatformSettings.all(instance)
+
+      # A write nothing announces: the page has not heard of it.
+      {:ok, _} =
+        Arca.PlatformSettings.put(instance, "device_label", "elsewhere", revision, "other")
+
+      reset = "button[phx-click=setting_reset][phx-value-key=frame_invocation_max]"
+      view |> element(reset) |> render_click()
+      assert answer(view, "frame_invocation_max") =~ @stale
+      assert Arca.PlatformSettings.effective(instance, "frame_invocation_max") == {:ok, 240}
+      assert has_element?(view, @elsewhere)
+
+      view |> element(~s([data-test="settings-read"])) |> render_click()
+      view |> element(reset) |> render_click()
+      assert Arca.PlatformSettings.get(instance, "frame_invocation_max") == {:error, :not_found}
+      assert answer(view, "frame_invocation_max") =~ "Back to its default."
+      assert has_element?(view, field("frame_invocation_max") <> "[value='120']")
+    end
+
+    # The fourth: a range is said in the unit the number was typed in.
+    test "a number past a setting's range is refused with the range in the unit of its field",
+         %{instance: instance} do
+      {view, _html} = administrator_at_platform()
+      save(view, %{"session_ttl_hours" => "999999"})
+
+      refusal = answer(view, "session_ttl_hours")
+      assert refusal =~ "Not saved: it must be from 0 to 36,500 days."
+      refute words(refusal) =~ "hours"
+      assert Arca.PlatformSettings.get(instance, "session_ttl_hours") == {:error, :not_found}
+    end
+
+    test "the page's own writes move its revision and set the row they wrote, and nothing is read from the store for them",
+         %{instance: instance} do
+      {view, _html} = administrator_at_platform()
+      read_at = settings_revision!(view)
+
+      save(view, %{"session_ttl_hours" => "0.5", "max_people_per_thread" => "12"})
+
+      assert Arca.PlatformSettings.effective(instance, "session_ttl_hours") == {:ok, 12}
+      assert settings_revision!(view) == read_at + 2
+      # Its own writes are not a change made elsewhere.
+      refute has_element?(view, @elsewhere)
+      # The row reads as it was written, in the unit it was read in.
+      assert has_element?(view, field("session_ttl_hours") <> "[value='0.5']")
+      assert has_element?(view, ~s(#row-session_ttl_hours [data-test="setting-unit"]), "days")
+      refute has_element?(view, ~s([data-test="settings-save"]))
+
+      # A second administrator's page was told, and saves only after reading again.
+      {other, _html} = administrator_at_platform()
+      save(view, %{"max_people_per_thread" => "13"})
+      assert has_element?(other, @elsewhere)
+      save(other, %{"max_people_per_thread" => "20"})
+      assert Arca.PlatformSettings.effective(instance, "max_people_per_thread") == {:ok, 13}
+      other |> element(~s([data-test="settings-read"])) |> render_click()
+      save(other, %{"max_people_per_thread" => "20"})
+      assert Arca.PlatformSettings.effective(instance, "max_people_per_thread") == {:ok, 20}
+    end
   end
 
   describe "Appearance" do
@@ -2856,72 +3338,76 @@ defmodule PrismWeb.SettingsLiveTest do
       |> Enum.map(&(&1 |> LazyHTML.text() |> String.replace(~r/\s+/, " ") |> String.trim()))
     end
 
-    test "How this CYFR is reached shows the browser address's kind and both addresses, " <>
-           "and changes nothing" do
+    test "How people reach this CYFR says who can come in, shows both addresses, and changes nothing" do
       admin = person!(true)
+      instance = Arca.Test.SuiteBoot.instance()
+      state = ~s([data-test="setup-reach"] [data-test="setup-state"])
+
       Cyfr.Test.SanctumValues.browser!({:tailnet, "https://cyfr.tail1234.ts.net"})
       {view, _html} = mount_athanor(admin.conn, "/settings/setup", admin.own)
 
       # With a browser address, a link opens anywhere, and the form says nothing of this computer.
       refute has_element?(view, ~s([data-test="invitation-form-local"]))
 
+      assert texts(view, state) == ["Your devices on Tailscale"]
+      assert has_element?(view, state <> ~s([data-done="true"]))
+
       assert texts(view, ~s([data-test="setup-reach-now"] dt)) ==
-               ["Kind", "On the machine that runs it", "Browser address"]
+               ["On this computer", "From other computers"]
 
       assert texts(view, ~s([data-test="setup-reach-now"] dd)) ==
-               [
-                 "tailnet",
-                 Sanctum.private_address(Arca.Test.SuiteBoot.instance()),
-                 "https://cyfr.tail1234.ts.net"
-               ]
+               [Sanctum.private_address(instance), "https://cyfr.tail1234.ts.net"]
 
-      refute has_element?(view, ~s([data-test="setup-reach"] button))
+      refute has_element?(view, ~s|[data-test="setup-reach"] button:not([data-copy])|)
       refute has_element?(view, ~s([data-test="setup-reach"] form))
 
       assert texts(view, ~s([data-test="setup-reach-how"])) == [
-               "People come in from a browser at its browser address, where an invitation " <>
-                 "link opens. This CYFR's link, the CYFR app's way in, is not connected. On the " <>
-                 "machine that runs CYFR, the CYFR app's Ways in, or cyfr access, changes how it " <>
-                 "is reached."
+               "People open it in a browser at its address. The CYFR app's link to it is " <>
+                 "not connected."
              ]
 
-      # With no browser address the kind is none and the address says so.
+      # The command that changes it is folded away, with a Copy.
+      assert has_element?(view, "#setup-reach-change:not([open])", "cyfr access")
+
+      assert has_element?(
+               view,
+               ~s(#setup-reach-change [data-copy][aria-label="Copy cyfr access"])
+             )
+
+      # With no browser address nobody else can come in, and the step says so first.
       Cyfr.Test.SanctumValues.browser!(nil)
       {view, _html} = mount_athanor(admin.conn, "/settings/setup", admin.own)
 
+      assert texts(view, state) == ["Only this computer"]
+      assert has_element?(view, state <> ~s([data-done="false"]))
+
       assert texts(view, ~s([data-test="setup-reach-now"] dd)) ==
-               ["none", Sanctum.private_address(Arca.Test.SuiteBoot.instance()), "None"]
+               [Sanctum.private_address(instance), "No address yet"]
 
-      assert texts(view, ~s([data-test="setup-reach-how"])) == [
-               "No one on another computer can come in yet: this CYFR has no browser address, " <>
-                 "and its link is not connected. A browser needs a browser address: cyfr access " <>
-                 "gives it one. On the machine that runs CYFR, the CYFR app's Ways in, or " <>
-                 "cyfr access, changes how it is reached."
-             ]
+      assert texts(view, ~s([data-test="setup-reach-how"])) ==
+               ["No one on another computer can come in yet."]
 
+      refute render(view) =~ "Kind"
       PrismWeb.Vocabulary.refute_vocabulary(view |> element(~s([data-test="setup"])) |> render())
 
       # With the link connected, the usual case since the first run turns
       # it on, people come in with the CYFR app by it, from anywhere.
-      :ok = Sanctum.Link.channel_open(Arca.Test.SuiteBoot.instance(), "cyfr://link/1/4000/setup")
+      :ok = Sanctum.Link.channel_open(instance, "cyfr://link/1/4000/setup")
       {view, _html} = mount_athanor(admin.conn, "/settings/setup", admin.own)
+      assert has_element?(view, state <> ~s([data-done="true"]))
+      # Reached by the app's link alone, it is not "Only this computer".
+      assert texts(view, state) == ["With the CYFR app"]
 
       assert texts(view, ~s([data-test="setup-reach-how"])) == [
-               "People come in with the CYFR app by this CYFR's link: send them a link from " <>
-                 "the invitation form, which they paste in their CYFR app, under Connect to " <>
-                 "CYFR Server. A browser needs a browser address: cyfr access " <>
-                 "gives it one. On the machine that runs CYFR, the CYFR app's Ways in, or cyfr " <>
-                 "access, changes how it is reached."
+               "People come in with the CYFR app: send them an invitation link, which they " <>
+                 "paste under Connect to CYFR Server. A browser needs an address of its own."
              ]
 
       Cyfr.Test.SanctumValues.browser!({:tailnet, "https://cyfr.tail1234.ts.net"})
       {view, _html} = mount_athanor(admin.conn, "/settings/setup", admin.own)
 
-      assert texts(view, ~s([data-test="setup-reach-how"])) == [
-               "People come in from a browser at its browser address, where an invitation " <>
-                 "link opens, and with the CYFR app by this CYFR's link. On the machine that " <>
-                 "runs CYFR, the CYFR app's Ways in, or cyfr access, changes how it is reached."
-             ]
+      assert texts(view, ~s([data-test="setup-reach-how"])) ==
+               ["People open it in a browser at its address, or with the CYFR app."]
 
       PrismWeb.Vocabulary.refute_vocabulary(view |> element(~s([data-test="setup"])) |> render())
     end
@@ -2946,83 +3432,134 @@ defmodule PrismWeb.SettingsLiveTest do
       refute setup =~ "cyfr backup"
       refute setup =~ "cyfr access"
 
+      # Nor is it told of the CYFR app's link, which a hosted CYFR has none of.
+      assert texts(view, ~s([data-test="setup-reach-how"])) ==
+               ["People open it in a browser at its address."]
+
       assert texts(view, ~s([data-test="setup-backup-hosted"])) == [
                "Your CYFR is hosted, so its host keeps the copies: ask them how often one is " <>
                  "made, and how to have one put back."
              ]
     end
 
-    test "opens for an administrator, and says each step" do
+    test "opens for an administrator, and says each step in one sentence, the rest folded away" do
       admin = person!(true)
       {view, _html} = mount_athanor(admin.conn, "/settings/setup", admin.own)
 
       assert has_element?(view, ~s([data-test="setup"]))
+      assert has_element?(view, "[data-explain]", "What to do before other people come in")
 
-      assert texts(view, ~s([data-test="setup"] ol > li > span:first-of-type)) == [
-               "Share a key with everyone.",
-               "Let people in.",
-               "How this CYFR is reached.",
-               "What only administrators can do."
+      assert texts(view, ~s([data-test="setup"] > li [data-test="setup-title"])) == [
+               "1. How people reach this CYFR",
+               "2. Invite people",
+               "3. Share a key (optional)",
+               "4. A second administrator",
+               "5. Keep a copy"
              ]
 
-      [share, let_in, reach, administrators] =
-        texts(view, ~s([data-test="setup"] ol > li > p:first-of-type))
+      [_reach, let_in, share, administrators, copy] =
+        texts(view, ~s([data-test="setup"] > li [data-test="setup-says"]))
 
+      assert let_in =~ "An invitation link lets one new person in, once."
+      assert let_in =~ "anyone with this CYFR's link"
       assert share =~ "what each new person's Aqua uses when it fits"
-      assert share =~ "daily cap per person filled in"
-      assert let_in =~ "invitation link"
-      assert let_in =~ "Anyone with this CYFR"
-      assert reach =~ "cyfr access"
-      assert reach =~ "Ways in"
-      assert reach =~ "A browser needs a browser address"
-      assert administrators =~ "second administrator"
-      assert administrators =~ "cyfr backup"
+      assert share =~ "a daily cap per person before you confirm"
+      assert administrators =~ "Make a second one"
+      assert copy =~ "the database, the files stored on this machine"
+      assert copy =~ "keep it as safe as CYFR itself"
+
       # Inviting is not theirs alone: anyone here invites into a chat.
-      refute administrators =~ "invite people"
-      assert administrators =~ "Anyone here can invite someone into a chat they are in."
+      [more] = texts(view, ~s([data-test="setup-administrators-more"]))
+      refute more =~ "invite people"
+      assert more =~ "Anyone here can invite someone into a chat they are in."
+      assert has_element?(view, "#setup-administrators-more:not([open])")
 
-      assert administrators =~
-               "A running CYFR stops for the snapshot and starts again afterwards."
+      # The commands are folded away, each with a Copy.
+      [how] = texts(view, ~s([data-test="setup-backup-how"]))
+      assert how =~ "A running CYFR stops for the snapshot and starts again afterwards."
+      assert how =~ "Files kept in S3 storage are not in it"
+      refute how =~ "everything"
+      assert has_element?(view, "#setup-backup-how:not([open])")
 
-      assert administrators =~ "the database, the files stored on that machine"
-      assert administrators =~ "Files kept in S3 storage are not in it"
-      refute administrators =~ "everything"
+      for command <- ["cyfr backup", "cyfr restore"] do
+        assert has_element?(view, ~s(#setup-backup-how [data-copy][aria-label="Copy #{command}"]))
+      end
+
       assert has_element?(view, ~s([data-test="setup"] a[href$="/settings/people#people-here"]))
       assert has_element?(view, ~s([data-test="setup"] a[href$="/settings/people#invite-cyfr"]))
       assert has_element?(view, ~s([data-test="setup"] a[href$="/settings/people#door-switch"]))
+
       PrismWeb.Vocabulary.refute_vocabulary(view |> element(~s([data-test="setup"])) |> render())
 
-      # No key yet: the first step says where one is connected.
+      # No key yet: the step says where one is connected, and is marked neither way.
       assert has_element?(view, ~s([data-test="setup-no-key"]), "Connect one on your Aqua page.")
-
+      refute has_element?(view, ~s([data-test="setup-share"] [data-test="setup-state"]))
       Cyfr.Test.Sandbox.end_views()
     end
 
-    test "each step says it is done once its store says so, and not before" do
+    test "each step says what is true once its store says so, inviting never done while nobody can reach this CYFR, and the next step to do has the one solid button" do
       admin = person!(true)
       Sanctum.Test.People.admit!(admin.user.user_id)
       Cyfr.Test.SanctumValues.browser!(nil)
 
-      done = fn view, step ->
-        has_element?(view, ~s([data-test="#{step}"] [data-test="setup-done"]))
+      state = fn view, step ->
+        ~s([data-test="#{step}"] [data-test="setup-state"]) |> then(&texts(view, &1))
       end
 
-      steps = ~w(setup-share setup-let-in setup-reach setup-administrators)
+      done = fn view, step ->
+        has_element?(view, ~s([data-test="#{step}"] [data-test="setup-state"][data-done="true"]))
+      end
+
+      solid = fn view -> texts(view, ~s([data-test="setup"] a[data-solid="true"])) end
+      steps = ~w(setup-reach setup-let-in setup-share setup-administrators)
+
       {view, _html} = mount_athanor(admin.conn, "/settings/setup", admin.own)
       render(view)
-      for step <- steps, do: refute(done.(view, step), step)
 
+      for step <- steps, do: refute(done.(view, step), step)
+      assert state.(view, "setup-administrators") == ["Only you"]
+      # Reaching it is the first thing to do, and has no button here.
+      assert solid.(view) == []
+
+      # An invitation made while nobody can reach this CYFR lets nobody in.
       {people, _html} = mount_athanor(admin.conn, "/settings/people", admin.own)
       people |> form("#invitation-form") |> render_submit()
 
+      {view, _html} = mount_athanor(admin.conn, "/settings/setup", admin.own)
+      render(view)
+      refute done.(view, "setup-let-in")
+      assert state.(view, "setup-let-in") == ["Nobody can reach this CYFR yet"]
+
       Cyfr.Test.SanctumValues.browser!({:tailnet, "https://cyfr.tail1234.ts.net"})
+      {view, _html} = mount_athanor(admin.conn, "/settings/setup", admin.own)
+      render(view)
+      assert done.(view, "setup-let-in")
+      assert state.(view, "setup-let-in") == ["1 invitation waiting"]
+      assert solid.(view) == ["Choose someone"]
+
+      # That invitation cancelled, nobody is invited: a cancelled one is
+      # not counted, and inviting is the next thing to do again.
+      people |> element(~s([data-test="invitation-revoke"])) |> render_click()
+      answer_ask(people)
+      {view, _html} = mount_athanor(admin.conn, "/settings/setup", admin.own)
+      render(view)
+      refute done.(view, "setup-let-in")
+      assert state.(view, "setup-let-in") == ["Nobody invited yet"]
+      assert solid.(view) == ["Invite someone"]
+      people |> form("#invitation-form") |> render_submit()
+
       second = test_user()
       {:ok, _} = Sanctum.TestContext.ensure_platform(second.user_id)
       Sanctum.Test.People.admit!(second.user_id)
+
       {view, _html} = mount_athanor(admin.conn, "/settings/setup", admin.own)
       render(view)
+
       for step <- steps -- ["setup-share"], do: assert(done.(view, step), step)
+      assert state.(view, "setup-let-in") == ["1 other person here, 1 invitation waiting"]
+      assert state.(view, "setup-administrators") == ["2 administrators"]
       refute done.(view, "setup-share")
+      assert solid.(view) == []
       Cyfr.Test.Sandbox.end_views()
     end
 
@@ -3301,6 +3838,15 @@ defmodule PrismWeb.SettingsLiveTest do
       section = view |> element("#memory-use") |> render()
 
       assert section =~ "Memory use"
+
+      # Whose memory this is, and where a person's own is.
+      assert render(view) =~ "Everyone&#39;s memory on this CYFR, by person."
+
+      assert has_element?(
+               view,
+               ~s(#memory-use [data-test="memory-whose"] a[href$="/programs"]),
+               "Programs"
+             )
 
       assert section =~
                "In use: 1000.0 MB / 4.7 GB, of which the work listed below uses 540.0 MB now; " <>
@@ -3806,9 +4352,15 @@ defmodule PrismWeb.SettingsLiveTest do
         {view, html} = build_conn() |> log_in_user(ops) |> mount_athanor("/settings/memory")
         assert wall_lines(view) == lines, inspect(wall)
 
-        # Above the numbers, which come from the same read.
-        [before, _after] = String.split(render(view), ~s(data-test="memory-use"), parts: 2)
-        assert before =~ ~s(data-test="programs-wall"), inspect(wall)
+        # Under the numbers, which come from the same read and are what
+        # the page is opened for; what is past the first sentence is
+        # folded away.
+        [_before, later] = String.split(render(view), ~s(data-test="memory-use"), parts: 2)
+        assert later =~ ~s(data-test="programs-wall"), inspect(wall)
+
+        assert has_element?(view, "#programs-wall-more:not([open])") == length(lines) > 1,
+               inspect(wall)
+
         refute Enum.join(wall_lines(view), " ") =~ ~r/\b(VM|KVM|namespace|wall|keeper|guest)\b/i
         assert html =~ ~s(data-test="programs-wall")
       end
