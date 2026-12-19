@@ -3173,7 +3173,17 @@ defmodule PrismWeb.SystemLayer do
         <.peek :if={@shown && @shown.kind == :question} />
         <div
           :if={@shown}
-          class="relative max-h-[calc(100dvh-8rem)] space-y-4 overflow-y-auto rounded-2xl bg-surface-raised px-5 pt-4 pb-6 shadow-xl sm:px-7"
+          class={
+            [
+              "relative space-y-4 overflow-y-auto rounded-2xl bg-surface-raised px-5 pt-4 pb-6 shadow-xl sm:px-7",
+              # A question leaves Aqua room over its edge, above and, the card
+              # being centred, below.
+              if(@shown.kind == :question,
+                do: "max-h-[calc(100dvh-11rem)]",
+                else: "max-h-[calc(100dvh-8rem)]"
+              )
+            ]
+          }
           data-kind={@shown.kind}
         >
           <p class="flex min-h-11 items-center gap-2.5 text-note font-semibold text-text-secondary">

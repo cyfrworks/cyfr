@@ -648,10 +648,8 @@ defmodule PrismWeb.SetUpComponent do
               phx-click="close"
               phx-target={@myself}
               aria-label="Close"
-              class={button_class("ghost", "sm")}
-            >
-              ×
-            </button>
+              class="icon-button"
+            ><.icon name="close" /></button>
           </div>
 
           <div class="overflow-y-auto divide-y divide-border-default">
@@ -796,7 +794,7 @@ defmodule PrismWeb.SetUpComponent do
                 phx-target={@myself}
                 disabled={not @installed?}
                 data-test="set-up-terminal"
-                class="text-text-primary underline hover:text-text-secondary disabled:text-text-muted disabled:no-underline"
+                class="min-h-8 text-text-primary underline hover:text-text-secondary disabled:text-text-muted disabled:no-underline"
               >
                 Use its own terminal
               </button>
@@ -805,7 +803,7 @@ defmodule PrismWeb.SetUpComponent do
                 :if={@keys}
                 navigate={@keys}
                 data-test="set-up-key"
-                class="text-text-primary underline hover:text-text-secondary"
+                class="min-h-8 text-text-primary underline hover:text-text-secondary"
               >
                 Use an API key instead
               </.link>
@@ -814,7 +812,7 @@ defmodule PrismWeb.SetUpComponent do
                 type="button"
                 phx-click={JS.push("close", target: @myself) |> JS.focus_first(to: "#aqua-keys")}
                 data-test="set-up-key"
-                class="text-text-primary underline hover:text-text-secondary"
+                class="min-h-8 text-text-primary underline hover:text-text-secondary"
               >
                 Use an API key instead
               </button>

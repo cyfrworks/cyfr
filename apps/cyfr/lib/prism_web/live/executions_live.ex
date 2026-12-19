@@ -427,7 +427,7 @@ defmodule PrismWeb.ExecutionsLive do
       </.page_header>
 
       <div class="flex items-center gap-3 flex-wrap">
-        <form id="executions-filter" phx-change="filter" class="flex gap-3">
+        <form id="executions-filter" phx-change="filter" class="flex flex-wrap gap-3">
           <select
             name="status"
             class={field_class()}

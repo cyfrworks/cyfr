@@ -456,11 +456,9 @@ defmodule PrismWeb.AquaLive.NotesComponent do
                 type="button"
                 phx-click="note_close"
                 phx-target={@myself}
-                class="text-text-muted hover:text-text-secondary"
+                class="icon-button"
                 aria-label="Close"
-              >
-                ×
-              </button>
+              ><.icon name="close" /></button>
             </div>
             <p class="text-label text-text-muted">{provenance_line(@note_open, @context.instance)}</p>
             <pre class="whitespace-pre-wrap text-label text-text-secondary font-sans">{@note_open.content}</pre>

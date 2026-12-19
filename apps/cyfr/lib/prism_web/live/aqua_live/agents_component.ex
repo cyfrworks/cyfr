@@ -1840,11 +1840,9 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
             type="button"
             phx-click="editor_cancel_prompt"
             phx-target={@myself}
-            class="text-text-muted hover:text-text-secondary"
+            class="icon-button"
             aria-label="Close"
-          >
-            ×
-          </button>
+          ><.icon name="close" /></button>
         </div>
         <form
           phx-submit="editor_save_prompt"

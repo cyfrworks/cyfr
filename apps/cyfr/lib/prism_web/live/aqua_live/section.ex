@@ -19,6 +19,8 @@ defmodule PrismWeb.AquaLive.Section do
 
   use Phoenix.Component
 
+  import PrismWeb.Drawings, only: [icon: 1]
+
   attr :flash, :map, required: true
   attr :target, :any, required: true
 
@@ -41,11 +43,9 @@ defmodule PrismWeb.AquaLive.Section do
         type="button"
         phx-click="dismiss_flash"
         phx-target={@target}
-        class="shrink-0 opacity-70 hover:opacity-100"
+        class="icon-button"
         aria-label="Dismiss"
-      >
-        ×
-      </button>
+      ><.icon name="close" /></button>
     </div>
     """
   end

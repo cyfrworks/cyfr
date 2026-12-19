@@ -159,11 +159,9 @@ defmodule PrismWeb.AquaLive.RestoreComponent do
               type="button"
               phx-click="restore_dismiss"
               phx-target={@myself}
-              class="text-text-muted hover:text-text-secondary"
+              class="icon-button"
               aria-label="Close"
-            >
-              ×
-            </button>
+            ><.icon name="close" /></button>
           </div>
           <p class="text-text-muted">
             {if @reset_result.all?, do: "Reverted or removed", else: "Reverted"} ({length(

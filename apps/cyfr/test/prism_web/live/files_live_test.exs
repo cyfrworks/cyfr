@@ -124,7 +124,7 @@ defmodule PrismWeb.FilesLiveTest do
     [cancel] =
       row |> LazyHTML.query(~s(button[phx-click="cancel_upload"])) |> LazyHTML.attribute("class")
 
-    assert cancel =~ "shrink-0"
+    assert cancel == "icon-button"
   end
 
   test "the root lists the folders in their tiers and nothing of the server's", %{conn: conn} do

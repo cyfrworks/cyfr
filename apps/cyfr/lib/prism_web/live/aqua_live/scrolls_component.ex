@@ -1119,11 +1119,9 @@ defmodule PrismWeb.AquaLive.ScrollsComponent do
                   type="button"
                   phx-click="scroll_close"
                   phx-target={@myself}
-                  class="px-1 text-text-muted hover:text-text-secondary"
+                  class="icon-button"
                   aria-label="Close"
-                >
-                  ×
-                </button>
+                ><.icon name="close" /></button>
               </div>
             </div>
             <p :if={@scroll_open.kept} class="text-label text-text-muted">used when named</p>

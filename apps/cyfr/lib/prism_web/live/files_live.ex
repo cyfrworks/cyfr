@@ -1291,10 +1291,8 @@ defmodule PrismWeb.FilesLive do
                 phx-click="cancel_upload"
                 phx-value-ref={entry.ref}
                 aria-label={"Do not upload #{entry.client_name}"}
-                class="shrink-0 text-text-muted hover:text-text-primary"
-              >
-                ×
-              </button>
+                class="icon-button"
+              ><.icon name="close" /></button>
             </div>
             <.upload_refusal upload={@uploads.files} />
             <.answer_at answer={@answer} at={:upload} id="files-upload-answer" />
@@ -1324,11 +1322,9 @@ defmodule PrismWeb.FilesLive do
                 <button
                   type="button"
                   phx-click="close"
-                  class="px-1 text-text-muted hover:text-text-primary"
+                  class="icon-button"
                   aria-label="Close"
-                >
-                  ×
-                </button>
+                ><.icon name="close" /></button>
               </div>
             </div>
 

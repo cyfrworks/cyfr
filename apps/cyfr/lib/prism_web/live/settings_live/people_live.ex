@@ -1101,12 +1101,10 @@ defmodule PrismWeb.SettingsLive.PeopleLive do
           type="button"
           id="administers-close"
           phx-click="administers_close"
-          class={["shrink-0", button_class("ghost", "sm")]}
+          class="icon-button"
           aria-label="Do not show this again"
           title="Do not show this again"
-        >
-          ×
-        </button>
+        ><.icon name="close" /></button>
       </p>
       <.row_answer :if={at_head(@answer, :administers, assigns)} answer={@answer} />
 
