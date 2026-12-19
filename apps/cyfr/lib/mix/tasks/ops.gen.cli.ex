@@ -204,7 +204,7 @@ defmodule Mix.Tasks.Ops.Gen.Cli do
 
         labels =
           words
-          |> Map.get(:labels, %{})
+          |> Map.get(:labels, [])
           |> Enum.sort()
           |> Enum.map_join(", ", fn {field, label} ->
             "#{Jason.encode!(field)}: #{Jason.encode!(label)}"

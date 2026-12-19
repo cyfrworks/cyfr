@@ -340,7 +340,7 @@ defmodule Sanctum.Vault do
            Authz.confirm(
              ctx,
              :credential_entry,
-             creation(params, name, destination, fields, disclose)
+             creation(params, name, destination, fields, disclose, endpoints)
            ),
          :ok <- check_name_free(ctx, name),
          {:ok, json} <- Payload.encode_material(fields, Map.get(params, :oauth)),
@@ -568,6 +568,26 @@ defmodule Sanctum.Vault do
     end
   end
 
+  # What a rebind's confirmation shows that the rebind cannot shorten: what
+  # each part was, the names of fields sealed already, and, where it leaves
+  # the destination as it is, where the credential may go. A narrower
+  # binding asks nothing, so narrowing first always leaves room.
+  @narrow "It holds what this credential allows today beside what you ask. First narrow it to less, " <>
+            "which needs no confirmation, then make this change."
+  @stored %{
+    "hosts_before" => @narrow,
+    "paths_before" => @narrow,
+    "field_names_before" => @narrow,
+    "field_names" =>
+      "This credential holds more field names than can be shown. Add its fields again as two " <>
+        "credentials or more, then delete this one."
+  }
+
+  defp stored(%{destination: same}, %{destination: same}),
+    do: Map.merge(@stored, %{"hosts" => @narrow, "paths" => @narrow})
+
+  defp stored(_entry, _rebound), do: @stored
+
   # The confirmation a rebind of `entry` to `rebound`, whose binding digest
   # is `digest`, needs, as the options of its binding move
   # (`Arca.VaultStorage.move_binding/5`): none when it narrows or keeps
@@ -585,7 +605,8 @@ defmodule Sanctum.Vault do
         operation: operation,
         arguments: %{"entry" => entry.id, "from" => entry.binding_digest, "to" => digest},
         resource: entry.name,
-        details: rebind_details(entry, rebound)
+        details: rebind_details(entry, rebound),
+        stored: stored(entry, rebound)
       }
 
       with :ok <- Authz.check(ctx, :credential_entry, change),
@@ -648,25 +669,41 @@ defmodule Sanctum.Vault do
   @doc """
   The change a create of `params` confirms (`Sanctum.Consent.Authz`'s
   `credential_entry`): the arguments its proof binds, the entry's name, and
-  what its preview shows of the binding (`create_details/3`). Refused as
-  `create/2` refuses a name, a destination or a disclosure it cannot hold.
+  what its preview shows of the binding: the provider it names, where it
+  may go (`create_details/3`) and what an account asks for
+  (`Sanctum.Vault.OAuth.account_details/3`).
+  Refused as `create/2` refuses a name, endpoints, a destination or a
+  disclosure it cannot hold.
   """
   @spec create_change(map()) :: {:ok, map()} | {:error, term()}
   def create_change(params) when is_map(params) do
     with {:ok, name} <- required_name(params),
+         {:ok, endpoints} <- create_endpoints(Map.get(params, :kind), params),
          {:ok, destination} <- required_destination(params),
          {:ok, disclose} <- disclose_param(params) do
-      {:ok, creation(params, name, destination, Map.get(params, :fields, %{}), disclose)}
+      fields = Map.get(params, :fields, %{})
+      {:ok, creation(params, name, destination, fields, disclose, endpoints)}
     end
   end
 
-  defp creation(params, name, destination, fields, disclose) do
+  defp creation(params, name, destination, fields, disclose, endpoints) do
+    binding = create_details(destination, fields, disclose)
+    provider = Map.get(params, :provider_hint)
+    named = if provider in [nil, ""], do: %{}, else: %{"provider" => provider}
+    account = if endpoints, do: account(params, endpoints), else: %{}
+
     %{
       operation: "vault.create",
       arguments: params,
       resource: name,
-      details: create_details(destination, fields, disclose)
+      details: named |> Map.merge(account) |> Map.merge(binding)
     }
+  end
+
+  # Only an account has endpoints (`create_endpoints/2`).
+  defp account(params, endpoints) do
+    scopes = Map.get(params, :oauth_scopes) || []
+    Sanctum.Vault.OAuth.account_details(params.provider_hint, endpoints, scopes)
   end
 
   @doc false
@@ -940,17 +977,20 @@ defmodule Sanctum.Vault do
         Prima.Identity.Encoding.text?(name, Prima.Confirmation.Preview.max_text())
 
   # A name is the resource every confirmation about its entry previews
-  # (`Prima.Confirmation.Preview`): create's confirmation holds it to the
-  # preview's text rule before anything is stored, and a rename is held to
-  # the same rule, so no entry carries a name its later rotation, rebind or
+  # (`Prima.Confirmation.Preview`): a new entry's and a rename's are held to
+  # the preview's text rule before anything is asked, so no entry carries a name its later rotation, rebind or
   # grant could not ask about.
-  defp previewable_name(name) do
+  @doc false
+  @spec previewable_name(term()) :: :ok | {:error, {:invalid_argument, String.t()}}
+  def previewable_name(name) do
     if valid_name?(name),
       do: :ok,
       else: {:error, {:invalid_argument, @name_rule}}
   end
 
-  defp required_name(%{name: name}) when is_binary(name) and name != "", do: {:ok, name}
+  defp required_name(%{name: name}) when is_binary(name) and name != "",
+    do: with(:ok <- previewable_name(name), do: {:ok, name})
+
   defp required_name(_), do: {:error, :name_required}
 
   defp required_kind(%{kind: kind}) when kind in @kinds, do: {:ok, kind}

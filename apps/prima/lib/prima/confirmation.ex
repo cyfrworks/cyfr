@@ -12,26 +12,51 @@ defmodule Prima.Confirmation.Preview do
   `operation` (`tool.action`) and, when there is one, the affected
   `resource` by name. `details` holds any further public facts the change
   binds, such as a derived public recovery set or a genesis digest: each a
-  lowercase name and a string or list of strings. `known`, `true` or
+  lowercase name and a string or list of strings. `labels` gives each
+  detail what a person reads for it, as `{name, label}` in the order they
+  are read, one for every detail and for nothing else; a preview without
+  them has its details read by their own names. `known`, `true` or
   absent, marks a change CYFR itself ships, asked for on its own screen,
   as the deciding site found it (`Opus.Programs.Operations` for a program
   CYFR knows): the digest binds it, so a confirming client reads it from
-  the stored record alone. It never carries a
-  secret: a detail whose name `Prima.Sanitizer` treats as sensitive
-  (`recovery_secret`, a token, a password, ...) is refused, and the
-  deciding site never places a secret argument's value in it. It carries
-  no sentence of its own; the words are the surface's.
+  the stored record alone.
+
+  The labels are the only words it carries. They are the operation's own
+  (`Prima.Operation`'s `words.labels`), written in code, and they are here
+  because the record's digest binds the preview: every surface a person
+  confirms on, the card, the device's window and the account pages, draws
+  the same facts in the same words and order from what is signed. The
+  title and the sentence stay the surface's, beside the record.
+
+  It never carries a secret. A detail whose name `Prima.Sanitizer` treats
+  as sensitive (`recovery_secret`, a token, a password, ...) is refused
+  here; nothing here can tell a secret under any other name, so the
+  deciding site never places a secret argument's value in a detail.
+
+  It is shown whole wherever it is confirmed, so it is refused as
+  `{:too_long, name}`, `name` its longest detail, past any of its bounds:
+  `max_details/0` details (no name then), `max_list/0` items in a list
+  and `max_bytes/0` in all, which alone decides how long one text may be.
+  A detail whose text is empty or holds a control character (a line break,
+  a tab) could not be drawn as it is, and is refused as
+  `{:not_shown, name}`.
   """
 
   alias Prima.Identity.Encoding
   alias Prima.OperationName
 
   @required ~w(home athanor operation)
-  @optional ~w(resource details known)
+  @optional ~w(resource details labels known)
   @detail_name ~r/\A[a-z][a-z0-9_]{0,63}\z/
   @max_text 1024
   @max_details 32
   @max_list 64
+  @max_label 255
+
+  # What a confirm request carries beside the preview, at its longest: the
+  # rest of the record, the request's own fields and its title.
+  @beside_bytes 3_072
+  @max_bytes div(Prima.SignIn.max_fragment_bytes() * 3, 4) - @beside_bytes
 
   @type details :: %{optional(String.t()) => String.t() | [String.t()]}
   @type t :: %__MODULE__{
@@ -40,14 +65,22 @@ defmodule Prima.Confirmation.Preview do
           operation: String.t(),
           resource: String.t() | nil,
           details: details(),
+          labels: [{String.t(), String.t()}],
           known: boolean()
         }
 
+  @typedoc "Why a preview is refused."
+  @type reason ::
+          Encoding.reason()
+          | :secret_in_preview
+          | {:too_long, String.t() | nil}
+          | {:not_shown, String.t()}
+
   @enforce_keys [:home, :athanor, :operation]
-  defstruct [:home, :athanor, :operation, resource: nil, details: %{}, known: false]
+  defstruct [:home, :athanor, :operation, resource: nil, details: %{}, labels: [], known: false]
 
   @doc "A preview from its fields (atom keys)."
-  @spec new(map() | keyword()) :: {:ok, t()} | {:error, Encoding.reason() | :secret_in_preview}
+  @spec new(map() | keyword()) :: {:ok, t()} | {:error, reason()}
   def new(attrs) do
     attrs = Map.new(attrs)
 
@@ -57,6 +90,7 @@ defmodule Prima.Confirmation.Preview do
       "operation" => attrs[:operation],
       "resource" => attrs[:resource],
       "details" => if(attrs[:details] in [nil, %{}], do: nil, else: attrs[:details]),
+      "labels" => pairs(attrs[:labels]),
       "known" => if(attrs[:known] == true, do: true)
     }
     |> Encoding.compact()
@@ -64,7 +98,7 @@ defmodule Prima.Confirmation.Preview do
   end
 
   @doc "Read a preview from its JSON map."
-  @spec decode(term()) :: {:ok, t()} | {:error, Encoding.reason() | :secret_in_preview}
+  @spec decode(term()) :: {:ok, t()} | {:error, reason()}
   def decode(map) when is_map(map) and not is_struct(map) do
     with :ok <- Encoding.fields(map, @required, @optional),
          {:ok, home} <- Encoding.check(map, "home", &Encoding.home?/1),
@@ -73,7 +107,9 @@ defmodule Prima.Confirmation.Preview do
            Encoding.check(map, "operation", &(OperationName.parse(&1) != :error)),
          {:ok, resource} <- Encoding.optional(map, "resource", &Encoding.text?(&1, @max_text)),
          {:ok, details} <- details(Map.get(map, "details", %{})),
-         {:ok, known} <- Encoding.optional(map, "known", &(&1 == true)) do
+         {:ok, labels} <- labels(Map.get(map, "labels"), details),
+         {:ok, known} <- Encoding.optional(map, "known", &(&1 == true)),
+         :ok <- whole(map, details) do
       {:ok,
        %__MODULE__{
          home: home,
@@ -81,6 +117,7 @@ defmodule Prima.Confirmation.Preview do
          operation: operation,
          resource: resource,
          details: details,
+         labels: labels,
          known: known == true
        }}
     end
@@ -89,10 +126,8 @@ defmodule Prima.Confirmation.Preview do
   def decode(_value), do: {:error, {:invalid_field, "preview"}}
 
   @doc """
-  The longest text a preview holds, in bytes: its `athanor`, its
-  `resource` and each detail value or list item. A value a change must
-  name in its preview, such as an enrollment's directory URL, fits within
-  it or the change cannot be previewed.
+  The longest name a preview holds, in bytes: its `athanor`'s and its
+  `resource`'s. A detail's text is held by `max_bytes/0` alone.
   """
   @spec max_text() :: pos_integer()
   def max_text, do: @max_text
@@ -101,18 +136,22 @@ defmodule Prima.Confirmation.Preview do
   @spec max_details() :: pos_integer()
   def max_details, do: @max_details
 
-  @doc "The most items a list detail holds, each text of at most `max_text/0` bytes."
+  @doc "The most items a list detail holds."
   @spec max_list() :: pos_integer()
   def max_list, do: @max_list
 
-  @doc "Whether `value` is a list a detail holds: at most `max_list/0` items, each its text."
-  @spec list?(term()) :: boolean()
-  def list?(value),
-    do:
-      is_list(value) and length(value) <= @max_list and
-        Enum.all?(value, &Encoding.text?(&1, @max_text))
+  @doc """
+  The most a preview holds in all, in bytes of its JCS form: what the link
+  to the account pages carries (`Prima.SignIn.max_fragment_bytes/0`) with
+  the rest of the request at its longest taken off.
+  """
+  @spec max_bytes() :: pos_integer()
+  def max_bytes, do: @max_bytes
 
-  @doc "The JSON map of a preview; `resource`, empty `details` and a `known` not set are absent."
+  @doc """
+  The JSON map of a preview; `resource`, empty `details`, its `labels` when
+  it has none and a `known` not set are absent.
+  """
   @spec encode(t()) :: map()
   def encode(%__MODULE__{} = preview) do
     Encoding.compact(%{
@@ -121,23 +160,34 @@ defmodule Prima.Confirmation.Preview do
       "operation" => preview.operation,
       "resource" => preview.resource,
       "details" => if(preview.details == %{}, do: nil, else: preview.details),
+      "labels" => pairs(preview.labels),
       "known" => if(preview.known, do: true)
     })
   end
 
+  # Labels as JSON holds them, a name and its label a pair; none is absent.
+  defp pairs(none) when none in [nil, []], do: nil
+  defp pairs(labels), do: Enum.map(labels, fn {name, label} -> [name, label] end)
+
   defp details(details) when is_map(details) and not is_struct(details) do
     cond do
-      map_size(details) > @max_details ->
-        {:error, {:invalid_field, "details"}}
-
       Enum.any?(Map.keys(details), &Prima.Sanitizer.sensitive_key?/1) ->
         {:error, :secret_in_preview}
 
-      Enum.all?(details, &detail?/1) ->
-        {:ok, details}
+      not Enum.all?(details, &detail?/1) ->
+        {:error, {:invalid_field, "details"}}
+
+      unread = Enum.find(Enum.sort(details), fn {_name, value} -> not shown?(value) end) ->
+        {:error, {:not_shown, elem(unread, 0)}}
+
+      map_size(details) > @max_details ->
+        {:error, {:too_long, nil}}
+
+      long = Enum.find(Enum.sort(details), fn {_name, value} -> long?(value) end) ->
+        {:error, {:too_long, elem(long, 0)}}
 
       true ->
-        {:error, {:invalid_field, "details"}}
+        {:ok, details}
     end
   end
 
@@ -145,10 +195,43 @@ defmodule Prima.Confirmation.Preview do
 
   defp detail?({name, value}) when is_binary(name) do
     Regex.match?(@detail_name, name) and
-      (Encoding.text?(value, @max_text) or list?(value))
+      ((is_list(value) and Enum.all?(value, &is_binary/1)) or is_binary(value))
   end
 
   defp detail?(_detail), do: false
+
+  defp shown?(value) when is_list(value), do: Enum.all?(value, &shown?/1)
+  defp shown?(value), do: Encoding.text?(value, max(byte_size(value), 1))
+
+  defp long?(value), do: is_list(value) and length(value) > @max_list
+
+  # One label for each detail and none for anything else, in their order:
+  # no detail goes unnamed and no label names what is not there.
+  defp labels(nil, _details), do: {:ok, []}
+
+  defp labels([_ | _] = labels, details) do
+    if Enum.all?(labels, &label?/1) and
+         Enum.sort(Enum.map(labels, &hd/1)) == Enum.sort(Map.keys(details)),
+       do: {:ok, Enum.map(labels, fn [name, label] -> {name, label} end)},
+       else: {:error, {:invalid_field, "labels"}}
+  end
+
+  defp labels(_labels, _details), do: {:error, {:invalid_field, "labels"}}
+
+  defp label?([name, label]), do: is_binary(name) and Encoding.text?(label, @max_label)
+  defp label?(_label), do: false
+
+  # The whole preview within its bound, its longest detail named otherwise.
+  defp whole(map, details) do
+    if byte_size(Encoding.jcs!(map)) <= @max_bytes do
+      :ok
+    else
+      {name, _value} =
+        Enum.max_by(details, &byte_size(Encoding.jcs!(elem(&1, 1))), fn -> {nil, nil} end)
+
+      {:error, {:too_long, name}}
+    end
+  end
 end
 
 defmodule Prima.Confirmation do
@@ -218,7 +301,7 @@ defmodule Prima.Confirmation do
           | :wrong_protocol
           | :invalid_rp_id
           | :preview_mismatch
-          | :secret_in_preview
+          | Preview.reason()
 
   @enforce_keys [
     :id,

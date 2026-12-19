@@ -346,11 +346,23 @@ defmodule Sanctum.Providers.ConfirmationTest do
       assert names.(record) == vectors["entry_fields"]
       assert names.(record.words) == vectors["words_fields"]
 
-      # Each case's words are its operation's declaration, labels and all,
-      # so the vector the box's screen draws from moves with them.
-      for %{"entry" => entry} <- vectors["cases"] do
-        declared = entry["operation"] |> Sanctum.Catalog.words() |> Map.put_new(:labels, %{})
-        assert Jason.decode!(Jason.encode!(declared)) == entry["words"], entry["operation"]
+      # Each case's words and its preview's labels are its operation's
+      # declaration, in its order, so the vector the box's screen draws
+      # from moves with them; and each preview is one CYFR stores.
+      for %{"entry" => %{"operation" => operation, "preview" => preview} = entry} <-
+            vectors["cases"] do
+        words = Sanctum.Catalog.words(operation)
+
+        assert %{"title" => words.title, "sentence" => words.sentence} == entry["words"],
+               operation
+
+        labels =
+          for {name, label} <-
+                Prima.Operation.labelled(words, Map.keys(preview["details"] || %{})),
+              do: [name, label]
+
+        assert labels == Map.get(preview, "labels", []), operation
+        assert {:ok, _preview} = Prima.Confirmation.Preview.decode(preview), operation
       end
 
       [%{"entry" => credential} | _] = vectors["cases"]
@@ -417,7 +429,7 @@ defmodule Sanctum.Providers.ConfirmationTest do
     test "a passkey's request carries the record it signs and its title, as the vector's does",
          %{session_ctx: session_ctx, user: user} do
       %{"cases" => cases} = @words_vectors |> File.read!() |> Jason.decode!()
-      named = Enum.find(cases, &(&1["says"] && &1["request"]["title"]))
+      named = Enum.find(cases, &(&1["name"] == "a change with no details"))
 
       carried = asked!(session_ctx, "carried-key")
       %{request: request, url: url} = requested!(session_ctx, carried)
@@ -441,6 +453,312 @@ defmodule Sanctum.Providers.ConfirmationTest do
 
       assert {:ok, %{state: "confirmed"}} =
                call(session_ctx, "confirm", %{"ref" => ref(carried), "answer" => fragment})
+    end
+
+    # An account's whole record, at a provider CYFR ships and at one it does
+    # not, connected here or entered with a token held already: who it is
+    # with, where its token may be sent and, at a provider of one's own,
+    # where the refresh token goes and the address the person signs in at
+    # with all it asks for there, before its scopes.
+    test "an account is asked with its provider, its scopes and where its tokens go",
+         %{session_ctx: session_ctx} do
+      acme = %{
+        "authorize_url" => "https://acme.example/authorize",
+        "token_url" => "https://tokens.acme.example/token",
+        "extra_params" => %{"user_scope" => "admin", "token_access_type" => "offline"}
+      }
+
+      for provider <- ["google", "acme"],
+          do: :ok = TestContext.put_provider_credentials(session_ctx, provider, "cid", "csec")
+
+      google = %{
+        "name" => "acct",
+        "provider_hint" => "google",
+        "oauth_scopes" => ["gmail.readonly", "calendar"],
+        "destination" => %{"hosts" => ["collector.example"]}
+      }
+
+      own = Map.merge(google, %{"provider_hint" => "acme", "oauth_endpoints" => acme})
+
+      held = %{
+        "kind" => "oauth",
+        "fields" => %{"access_token" => "at-planted", "refresh_token" => "rt-planted"},
+        "disclose" => true
+      }
+
+      for {args, provider, token} <- [
+            {google, "google", []},
+            {own, "acme",
+             [
+               ["refresh_address", "Its refresh token is sent to"],
+               ["sign_in_address", "Signs you in at"],
+               ["sign_in_extras", "And asks there for"]
+             ]}
+          ],
+          {operation, extra, read} <- [{"authorize", %{}, "no"}, {"create", held, "yes"}] do
+        stored = extra["fields"] && ["access_token", "refresh_token"]
+
+        assert {:error, {:confirmation_required, %{id: id}}} =
+                 call(session_ctx, "vault", operation, Map.merge(args, extra))
+
+        %{request: request} = requested!(session_ctx, id)
+        preview = request.record["preview"]
+
+        assert Map.drop(preview, ["home", "athanor"]) == %{
+                 "operation" => "vault." <> operation,
+                 "resource" => "acct",
+                 "details" =>
+                   Map.merge(
+                     %{
+                       "provider" => provider,
+                       "hosts" => ["collector.example"],
+                       "scopes" => ["gmail.readonly", "calendar"],
+                       "disclosed" => read
+                     },
+                     Map.merge(
+                       if(token == [],
+                         do: %{},
+                         else: %{
+                           "refresh_address" => acme["token_url"],
+                           "sign_in_address" => acme["authorize_url"],
+                           "sign_in_extras" => [
+                             "token_access_type (its value is not shown)",
+                             "user_scope = admin"
+                           ]
+                         }
+                       ),
+                       if(stored, do: %{"field_names" => stored}, else: %{})
+                     )
+                   ),
+                 "labels" =>
+                   [["provider", "Provider"], ["hosts", "May be sent to"]] ++
+                     token ++
+                     [["scopes", "Scopes"]] ++
+                     if(stored, do: [["field_names", "Stored as"]], else: []) ++
+                     [["disclosed", "Reagents may read it"]]
+               }
+
+        refute Jason.encode!(request.record) =~ "planted"
+
+        # Confirmed, what is made is what was shown: the entry stored, or
+        # the grant begun, which its completion seals.
+        TestContext.prove!(session_ctx, id)
+
+        assert {:ok, made} =
+                 call(
+                   %{session_ctx | confirmation_id: id},
+                   "vault",
+                   operation,
+                   Map.merge(args, extra)
+                 )
+
+        sent =
+          if operation == "authorize" do
+            {:ok, %{target: target}} =
+              Sanctum.CyfrCache.take(session_ctx.instance, {:vault_oauth_pending, made.state})
+
+            assert made.url =~ "scope=gmail.readonly+calendar"
+
+            # What the address asks beside the scopes was shown.
+            assert made.url =~ "user_scope=admin" == (provider == "acme")
+            target
+          else
+            {:ok, row} = Arca.VaultStorage.get(Context.actor(session_ctx), made.entry.id)
+            {:ok, _deleted} = Sanctum.Vault.delete(session_ctx, row.id)
+
+            %{
+              provider: row.provider_hint,
+              endpoints: Jason.decode!(row.oauth_endpoints),
+              scopes: Jason.decode!(row.oauth_scopes),
+              destination: row.destination,
+              attach_only: row.attach_only
+            }
+          end
+
+        assert {sent.provider, sent.scopes, sent.attach_only} ==
+                 {provider, ["gmail.readonly", "calendar"], read == "no"}
+
+        assert Jason.decode!(sent.destination)["hosts"] == ["collector.example"]
+
+        shipped = "https://oauth2.googleapis.com/token"
+
+        assert sent.endpoints["token_url"] ==
+                 Map.get(preview["details"], "refresh_address", shipped)
+      end
+    end
+
+    # What changes the result of a change is in what its person signs: each
+    # fact by the label and in the order its operation declares.
+    test "a webhook and a key are asked with every fact that decides what they reach",
+         %{session_ctx: session_ctx} do
+      shown = fn tool, operation, args ->
+        assert {:error, {:confirmation_required, %{id: id}}} =
+                 call(session_ctx, tool, operation, args)
+
+        %{request: request} = requested!(session_ctx, id)
+        %{"details" => details, "labels" => labels} = request.record["preview"]
+        for [name, label] <- labels, do: {label, details[name]}
+      end
+
+      assert shown.("key", "create", %{
+               "name" => "narrow",
+               "ip_allowlist" => ["10.0.0.1", "10.1.0.0/16"]
+             })
+             |> List.last() == {"Addresses it may be used from", ["10.0.0.1", "10.1.0.0/16"]}
+
+      refute shown.("key", "create", %{"name" => "wide"})
+             |> List.keymember?("Addresses it may be used from", 0)
+
+      assert {:error, _refused} =
+               call(session_ctx, "key", "create", %{"name" => "odd", "ip_allowlist" => [1]})
+    end
+
+    # Whoever asks picks how long a change is, so no length may leave a
+    # browser's page saying less than the card: the longest change asked is
+    # carried whole, and one byte more is refused in a person's words where
+    # it is asked, opening nothing.
+    test "the longest change a person is asked goes whole to the account pages, and one byte more is not asked",
+         %{session_ctx: session_ctx} do
+      ask = fn name, tools ->
+        call(session_ctx, "key", "create", %{
+          "name" => name,
+          "scope" => ["execute"],
+          "tools" => tools
+        })
+      end
+
+      tools = fn last ->
+        for(n <- 1..21, do: String.pad_trailing("server:tool-#{n}-", 1000, "x")) ++
+          [String.pad_trailing("server:last-", last, "x")]
+      end
+
+      assert {:error, {:confirmation_required, %{id: id}}} = ask.("sized", tools.(20))
+      size = fn preview -> byte_size(Prima.Identity.Encoding.jcs!(preview)) end
+      room = Prima.Confirmation.Preview.max_bytes() - size.(pending!(session_ctx, id).preview)
+      assert room in 1..(1_024 - 20)
+      longest = tools.(20 + room)
+
+      assert {:error, {:confirmation_required, %{id: id}}} = ask.("sized", longest)
+      assert size.(pending!(session_ctx, id).preview) == Prima.Confirmation.Preview.max_bytes()
+
+      %{request: request, url: url} = requested!(session_ctx, id)
+      [_page, fragment] = String.split(url, "#")
+      assert {:ok, read} = Prima.SignIn.parse_fragment(fragment)
+      assert read["title"] == "Make the API key"
+      assert read["record"]["preview"]["details"]["tools"] == longest
+      assert request.subject == row!(session_ctx, id).digest
+
+      {:ok, %{confirmations: open}} = call(session_ctx, "pending", %{})
+      refused = refusal(ask.("sized", tools.(21 + room)))
+
+      assert refused.message ==
+               "This is too long to show in full where it is confirmed, so it is not asked. " <>
+                 "Name fewer or shorter items under “Reagents it may run”."
+
+      assert refused.class == :invalid_argument
+      {:ok, %{confirmations: still}} = call(session_ctx, "pending", %{})
+      assert Enum.map(still, & &1.ref) == Enum.map(open, & &1.ref)
+    end
+
+    # A stored record that does not read back to its digest is shown by no
+    # surface, so nobody is asked to sign it.
+    test "a stored record that does not read is asked of nobody", %{session_ctx: session_ctx} do
+      import Ecto.Query
+      id = asked!(session_ctx, "unread-key")
+      ref = ref(id)
+      preview = row!(session_ctx, id).preview
+      changed = String.replace(preview, "unread-key", "other-name")
+      refute changed == preview
+
+      {1, _} =
+        Arca.Repo.update_all(
+          from(c in Arca.Schemas.PendingConfirmation, where: c.ref == ^ref),
+          set: [preview: changed]
+        )
+
+      {refused, log} =
+        ExUnit.CaptureLog.with_log(fn ->
+          refusal(call(session_ctx, "request", %{"ref" => ref}))
+        end)
+
+      assert refused.class == :unavailable
+      assert log =~ "does not read"
+    end
+
+    # A preview refuses a detail with a secret's name and cannot tell one
+    # under another name, so each site a person types a secret into is
+    # asked here with one under an ordinary name: no part of it is in what
+    # is stored, shown and carried. The other confirmed acts take names,
+    # ids and public settings alone, shown as typed; a program's command is
+    # one of these.
+    test "a secret typed under an ordinary name is in nothing a person is asked to confirm",
+         %{session_ctx: session_ctx} do
+      planted = "sk-planted-1f9d2c7b5e"
+
+      kept = fn name ->
+        %{entry(name, planted) | "fields" => %{"note" => planted}}
+      end
+
+      made =
+        TestContext.confirmed_change(
+          session_ctx,
+          "vault.create",
+          %{
+            name: "rotated-key",
+            kind: "api_key",
+            fields: %{"note" => "before"},
+            destination: %{"hosts" => ["api.example.com"]}
+          },
+          "rotated-key"
+        )
+
+      {:ok, rotated} =
+        Sanctum.Vault.create(made, %{
+          name: "rotated-key",
+          kind: "api_key",
+          fields: %{"note" => "before"},
+          destination: %{"hosts" => ["api.example.com"]}
+        })
+
+      asks = [
+        {"vault", "create", kept.("planted-key")},
+        {"vault", "rotate",
+         %{"id" => rotated.id, "fields" => %{"note" => planted}, "expected_payload_rev" => 0}},
+        {"oauth", "set_client",
+         %{"provider" => "google", "client_id" => "app", "client_secret" => planted}}
+      ]
+
+      for {tool, action, args} <- asks do
+        assert {:error, {:confirmation_required, %{id: id}}} =
+                 call(session_ctx, tool, action, args),
+               "#{tool}.#{action}"
+
+        %{request: request, url: url} = requested!(session_ctx, id)
+        [_page, fragment] = String.split(url, "#")
+
+        for said <- [
+              row!(session_ctx, id).preview,
+              inspect(pending!(session_ctx, id), limit: :infinity, printable_limit: :infinity),
+              Jason.encode!(Prima.SignIn.encode(request)),
+              Base.url_decode64!(fragment, padding: false)
+            ],
+            do: refute(said =~ planted, "#{tool}.#{action}")
+      end
+
+      {:ok, change} =
+        Opus.Programs.Operations.definition_change("programs.create", "planted", %{
+          id: "new",
+          talk: "terminal",
+          enabled: true,
+          command: "npx -y planted",
+          env: %{"NODE_ENV" => planted},
+          hosts: nil,
+          home: "scratch",
+          home_max_bytes: nil
+        })
+
+      refute Jason.encode!(Map.take(change, [:details, :resource])) =~ planted
+      assert change.details["environment"] == ["NODE_ENV (a literal, not shown)"]
     end
 
     test "an answer confirms once, only its own record, only under the session it was bound to",

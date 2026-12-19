@@ -669,6 +669,23 @@ defmodule PrismWeb.ApiKeysLiveTest do
       refute has_element?(view, under)
     end
 
+    test "more tools than a confirmation shows whole are refused under the tools, and none is asked",
+         %{conn: conn} do
+      {view, _} = conn |> log_in_user(test_user()) |> mount_athanor("/api-keys")
+      render_click(view, "toggle_create")
+      tools = Enum.map_join(1..65, ", ", &"r:local.tool-#{&1}")
+      render_change(view, "form_changed", %{"name" => "wide", "tools" => tools})
+      render_submit(view, "create", %{"name" => "wide", "tools" => tools})
+
+      under = ~s(#api-key-tools-refusal[role="alert"])
+      wait_until(fn -> has_element?(view, under) end, 2_000, "the refusal under the field")
+
+      said = view |> element(under) |> render() |> LazyHTML.from_fragment() |> LazyHTML.text()
+      assert said =~ "too long to show in full where it is confirmed, so it is not asked"
+      assert said =~ "“Reagents it may run”"
+      refute has_element?(view, "#api-key-refusal")
+    end
+
     test "every label is tied to its control, and the submit row stays in sight" do
       page = File.read!(Path.expand("../../../lib/prism_web/live/api_keys_live.ex", __DIR__))
 

@@ -128,12 +128,7 @@ defmodule Sanctum.Webhook do
          :ok <- target_exists(ctx, ref, target_ref),
          :ok <- WebhookStorage.name_free(actor!(ctx), name),
          {:ok, hold} <- Sanctum.Issuance.device_hold(ctx),
-         :ok <-
-           Sanctum.Consent.Authz.confirm(ctx, :credential_issuance, %{
-             operation: "webhook.create",
-             arguments: opts,
-             resource: name
-           }),
+         :ok <- Sanctum.Consent.Authz.confirm(ctx, :credential_issuance, creation(opts)),
          {:ok, secret} <- generate_secret(),
          {:ok, secret_encrypted} <-
            Sanctum.Cipher.encrypt(
@@ -176,6 +171,31 @@ defmodule Sanctum.Webhook do
   end
 
   def create(_ctx, _opts), do: {:error, "name, target_ref and function are required"}
+
+  @doc """
+  The sensitive change `create/2` asks the person to confirm for `opts`
+  (`t:Sanctum.Consent.Authz.change/0`): `webhook.create` with `opts` as its
+  arguments, the webhook by name, and as details the function a delivery
+  runs and each argument it is given on every delivery, beside the delivery. A value under a secret's name, and a credential of CYFR's own
+  shape, is not shown (`Prima.Sanitizer.sanitize/1`); the arguments bind it.
+  """
+  @spec creation(map()) :: map()
+  def creation(%{name: name, target_ref: target_ref, function: function} = opts) do
+    given =
+      for {parameter, value} <-
+            Enum.sort(Prima.Sanitizer.sanitize(opts[:args_template] || %{})),
+          do: "#{parameter} = #{Jason.encode!(value)}"
+
+    %{
+      operation: "webhook.create",
+      arguments: opts,
+      resource: name,
+      details: %{
+        "runs" => "#{function} of #{target_ref}",
+        "given" => if(given == [], do: "nothing beside the delivery", else: given)
+      }
+    }
+  end
 
   # A signature proves the body came from someone holding the secret. It
   # says nothing about WHEN, so on its own it stays valid for a captured

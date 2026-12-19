@@ -299,11 +299,7 @@ defmodule Sanctum.DeviceWriteWindowTest do
       }
 
       confirmed =
-        Sanctum.TestContext.confirmed(ctx, :credential_issuance, %{
-          operation: "webhook.create",
-          arguments: opts,
-          resource: "glass-hook"
-        })
+        Sanctum.TestContext.confirmed_change(ctx, "webhook.create", opts, opts.name)
 
       assert {:error, :not_standing} =
                revoked_in_window(session_ctx, client_id, &confirmed_point/2, fn ->
@@ -348,11 +344,7 @@ defmodule Sanctum.DeviceWriteWindowTest do
       }
 
       confirmed =
-        Sanctum.TestContext.confirmed(ctx, :credential_issuance, %{
-          operation: "webhook.create",
-          arguments: opts,
-          resource: "glass-hook-standing"
-        })
+        Sanctum.TestContext.confirmed_change(ctx, "webhook.create", opts, opts.name)
 
       assert {:ok, %{name: "glass-hook-standing", secret: "whsec_" <> _}} =
                Sanctum.Webhook.create(confirmed, opts)

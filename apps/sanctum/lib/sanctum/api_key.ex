@@ -212,9 +212,8 @@ defmodule Sanctum.ApiKey do
   - `:tools` - The tools it may run, each a reagent's reference without
     its version (`r:local.ship`); absent or empty, any tool its person
     granted. One that is not such a reference is
-    `{:error, {:invalid_tool, name}}`; more tools, or a longer name, than
-    the confirmation can show (`Prima.Confirmation.Preview.max_list/0`,
-    `max_text/0`) is `{:error, :unshowable_tools}`.
+    `{:error, {:invalid_tool, name}}`; more than the confirmation shows
+    whole is refused where it is asked (`Sanctum.Consent.Authz.confirm/3`).
   - `:ip_allowlist` - List of allowed IPs/CIDRs (e.g., ["192.168.1.0/24", "10.0.0.1"])
   """
   def create(ctx, opts, issuance \\ [])
@@ -227,6 +226,7 @@ defmodule Sanctum.ApiKey do
          :ok <- named(name),
          {:ok, scope_list} <- permissions_of(Map.get(opts, :scope)),
          {:ok, tools} <- tools_of(Map.get(opts, :tools)),
+         {:ok, _addresses} <- encode_allowlist(Map.get(opts, :ip_allowlist)),
          :ok <-
            Sanctum.Consent.Authz.confirm(
              ctx,
@@ -246,7 +246,7 @@ defmodule Sanctum.ApiKey do
   arguments, the key by name, and as details what the permissions it will
   hold let it do (`scope`, in `permissions/0`'s words) and, when it is
   narrowed to them, the tools it may run (`tools`) as the key will store
-  them. `{:error, reason}` for options
+  them and the addresses it may be used from (`used_from`). `{:error, reason}` for options
   that make no key, as `create/3` refuses them.
   """
   @spec creation(map()) :: {:ok, map()} | {:error, term()}
@@ -254,6 +254,7 @@ defmodule Sanctum.ApiKey do
     with :ok <- named(name),
          {:ok, scope_list} <- permissions_of(Map.get(opts, :scope)),
          {:ok, tools} <- tools_of(Map.get(opts, :tools)),
+         {:ok, _addresses} <- encode_allowlist(Map.get(opts, :ip_allowlist)),
          do: {:ok, creation(opts, scope_list, tools)}
   end
 
@@ -263,7 +264,14 @@ defmodule Sanctum.ApiKey do
       arguments: opts,
       resource: opts.name,
       details:
-        Map.reject(%{"scope" => scope_words(scope_list), "tools" => tools}, &match?({_, []}, &1))
+        Map.reject(
+          %{
+            "scope" => scope_words(scope_list),
+            "tools" => tools,
+            "used_from" => opts[:ip_allowlist] || []
+          },
+          &match?({_, []}, &1)
+        )
     }
   end
 
@@ -863,20 +871,12 @@ defmodule Sanctum.ApiKey do
       end
     end)
     |> case do
-      {:ok, names} -> shown(names |> Enum.reverse() |> Enum.uniq())
+      {:ok, names} -> {:ok, names |> Enum.reverse() |> Enum.uniq()}
       refused -> refused
     end
   end
 
   defp tools_of(other), do: {:error, {:invalid_tool, other}}
-
-  # The key's confirmation shows every tool it may run, so a key names no
-  # more tools, nor longer names, than the confirmation's list holds.
-  defp shown(names) do
-    if Prima.Confirmation.Preview.list?(names),
-      do: {:ok, names},
-      else: {:error, :unshowable_tools}
-  end
 
   # A listed tool is one of two kinds, told apart by what precedes its
   # first `:`. A reference's kind there (`r`, `t`, or a source kind)

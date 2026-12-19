@@ -102,13 +102,8 @@ defmodule Sanctum.Vault.OAuthGrant do
     with {:ok, :interactive} <- Authz.authorize_interactive(ctx),
          {:ok, target} <- resolve_target(ctx, params),
          {:ok, creds} <- provider_creds(ctx.instance, ctx.athanor_id, target.provider),
-         :ok <-
-           Authz.confirm(ctx, :credential_entry, %{
-             operation: "vault.authorize",
-             arguments: params,
-             resource: target.name
-           }),
-         {:ok, endpoints} <- VaultOAuth.validate_endpoints(target.endpoints) do
+         :ok <- Authz.confirm(ctx, :credential_entry, change(params, target)) do
+      endpoints = target.endpoints
       state = Base.url_encode64(:crypto.strong_rand_bytes(32), padding: false)
       code_verifier = Base.url_encode64(:crypto.strong_rand_bytes(32), padding: false)
 
@@ -149,6 +144,50 @@ defmodule Sanctum.Vault.OAuthGrant do
       url = endpoints["authorize_url"] <> "?" <> URI.encode_query(query)
       {:ok, %{url: url, state: state, redirect_uri: redirect_uri}}
     end
+  end
+
+  @doc """
+  The change starting the grant `params` names confirms
+  (`Sanctum.Consent.Authz`'s `credential_entry`), refused as
+  `authorize_url/2` refuses a grant that cannot start.
+  """
+  @spec authorize_change(Context.t(), map()) :: {:ok, map()} | {:error, term()}
+  def authorize_change(%Context{} = ctx, params) when is_map(params) do
+    with {:ok, target} <- resolve_target(ctx, params), do: {:ok, change(params, target)}
+  end
+
+  # What a re-authorization shows and cannot shorten: where the stored
+  # entry may go, which a rebind narrows without a confirmation.
+  @narrow "It holds what this credential allows today. First narrow it to less, which needs no " <>
+            "confirmation, then connect it again."
+
+  # The scopes a re-authorization asks again when it names none are the
+  # stored entry's, which only a new grant changes.
+  @fewer "It asks for every scope this credential holds. Connect the account as a new credential " <>
+           "that asks for fewer, then delete this one."
+
+  # The entry by name, its provider and scopes, where its token may be sent
+  # and whether a reagent may read it, as a new credential's confirmation
+  # shows them: a new entry's as the request names them, a stored one's as
+  # it stands.
+  defp change(params, target) do
+    account = VaultOAuth.account_details(target.provider, target.endpoints, target.scopes)
+    binding = Sanctum.Vault.create_details(target.destination, %{}, not target.attach_only)
+
+    %{
+      operation: "vault.authorize",
+      arguments: params,
+      resource: target.name,
+      details: Map.merge(account, binding),
+      stored: stored(params, target)
+    }
+  end
+
+  defp stored(_params, %{kind: :new}), do: %{}
+
+  defp stored(params, %{kind: :existing}) do
+    binding = %{"hosts" => @narrow, "paths" => @narrow}
+    if Map.get(params, :scopes), do: binding, else: Map.put(binding, "scopes", @fewer)
   end
 
   @doc """
@@ -268,15 +307,19 @@ defmodule Sanctum.Vault.OAuthGrant do
           {:error, :provider_unknown}
 
         true ->
-          {:ok,
-           %{
-             kind: :existing,
-             entry_id: entry.id,
-             name: entry.name,
-             provider: entry.provider_hint,
-             endpoints: decode_map(entry.oauth_endpoints),
-             scopes: Map.get(params, :scopes) || decode_list(entry.oauth_scopes)
-           }}
+          with {:ok, endpoints} <- stored_endpoints(entry) do
+            {:ok,
+             %{
+               kind: :existing,
+               entry_id: entry.id,
+               name: entry.name,
+               provider: entry.provider_hint,
+               endpoints: endpoints,
+               scopes: Map.get(params, :scopes) || decode_list(entry.oauth_scopes),
+               destination: entry.destination,
+               attach_only: entry.attach_only != false
+             }}
+          end
       end
     end
   end
@@ -285,7 +328,8 @@ defmodule Sanctum.Vault.OAuthGrant do
   # with none, the ones the request names; never both and never neither.
   defp resolve_target(_ctx, %{name: name, provider: provider} = params)
        when is_binary(name) and name != "" and is_binary(provider) and provider != "" do
-    with {:ok, endpoints} <- new_endpoints(provider, Map.get(params, :endpoints)),
+    with :ok <- Sanctum.Vault.previewable_name(name),
+         {:ok, endpoints} <- new_endpoints(provider, Map.get(params, :endpoints)),
          {:ok, destination} <- new_destination(params),
          {:ok, disclose} <- Sanctum.Vault.disclose_param(params) do
       {:ok,
@@ -304,6 +348,23 @@ defmodule Sanctum.Vault.OAuthGrant do
 
   defp resolve_target(_ctx, _params),
     do: {:error, :target_required}
+
+  # A stored entry's endpoints, held to the rule before they are shown. They
+  # are fixed, so one that carries a secret, as an entry made before the rule
+  # may, is connected again only as another.
+  defp stored_endpoints(entry) do
+    case VaultOAuth.validate_endpoints(decode_map(entry.oauth_endpoints)) do
+      {:error, {reason, _key}} when reason in [:secret_in_endpoint, :unread_endpoint] ->
+        {:error,
+         {:invalid_argument,
+          "This credential's addresses hold a user name, a password or a secret, or do not read, " <>
+            "so they cannot be shown. Connect the account as a new credential without it, then " <>
+            "delete this one."}}
+
+      held_or_refused ->
+        held_or_refused
+    end
+  end
 
   defp no_new_endpoints(params) do
     if is_nil(Map.get(params, :endpoints)), do: :ok, else: {:error, :endpoints_immutable}

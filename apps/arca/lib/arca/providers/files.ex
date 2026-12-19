@@ -218,15 +218,15 @@ defmodule Arca.Providers.Files do
           words: %{
             title: "Send a copy of the files",
             sentence: "The person gets a copy to accept or decline; your files stay as they are.",
-            labels: %{
-              "paths" => "Files",
-              "to" => "Person id",
-              "digests" => "Exactly",
-              "recipient" => "To",
-              "contents" => "Sending",
-              "files" => "Sent",
-              "expires" => "Open until"
-            }
+            labels: [
+              {"paths", "Files"},
+              {"to", "Person id"},
+              {"digests", "Exactly"},
+              {"recipient", "To"},
+              {"contents", "Sending"},
+              {"files", "Sent"},
+              {"expires", "Open until"}
+            ]
           }
         ),
         Operation.new(
@@ -279,12 +279,12 @@ defmodule Arca.Providers.Files do
           words: %{
             title: "Accept the files",
             sentence: "A copy of each file lands in the folder; the sender keeps theirs.",
-            labels: %{
-              "offer_id" => "Offer",
-              "folder" => "Folder",
-              "sender" => "From",
-              "files" => "Files"
-            }
+            labels: [
+              {"offer_id", "Offer"},
+              {"folder", "Folder"},
+              {"sender", "From"},
+              {"files", "Files"}
+            ]
           }
         ),
         Operation.new("file", "decline", "Decline an offer sent to you", [offer_id],
@@ -297,12 +297,12 @@ defmodule Arca.Providers.Files do
           words: %{
             title: "Decline the files",
             sentence: "Nothing lands, and the sender sees the offer declined.",
-            labels: %{
-              "offer_id" => "Offer",
-              "sender" => "From",
-              "files" => "Files",
-              "status" => "Offer"
-            }
+            labels: [
+              {"offer_id", "Offer"},
+              {"sender", "From"},
+              {"files", "Files"},
+              {"status", "Offer"}
+            ]
           }
         ),
         Operation.new(

@@ -24,10 +24,10 @@ defmodule PrismWeb.VaultLiveTest do
 
   import Prima.Test.Wait
 
-  # What the line `number` of a form's fields is answered when its value
-  # has no name in front, `example` the field the form asks for.
+  # What the line `number` of a form's fields is answered when it is not a
+  # name and its value, `example` the field the form asks for.
   defp no_name(number, example) do
-    "Line #{number} needs a name in front of the value: type the name, an equals sign, " <>
+    "Line #{number} needs a name and a value: type the name, an equals sign, " <>
       "then the value (#{example})"
   end
 
@@ -853,6 +853,30 @@ defmodule PrismWeb.VaultLiveTest do
       end
     end
 
+    # A token pasted alone often ends in "=": split there, the token would be
+    # the field's name, which is stored in clear, shown and confirmed.
+    test "a bare token that ends in an equals sign never becomes a field's name",
+         %{view: view, ctx: ctx} do
+      render_click(view, "show_add", %{"mode" => "fields"})
+
+      for token <- ["c2stcGxhbnRlZC1iYXJl=", "c2stcGxhbnRlZC1iYXJl==", "c2stcGxhbnRlZC1iYXJl= "] do
+        view
+        |> typed_form("#vault-create-form", %{
+          "name" => named("bare"),
+          "destination_hosts" => "api.example.com",
+          "fields" => "URL=https://a.example\n" <> token
+        })
+        |> render_submit()
+
+        assert [said] = texts(view, "#vault-create-fields-refusal")
+        assert said == no_name(2, "API key=…")
+        refute said =~ "c2stcGxhbnRlZC1iYXJl"
+      end
+
+      assert {:ok, []} =
+               Arca.PendingConfirmations.list_open(Sanctum.Context.actor(ctx), ctx.user_id)
+    end
+
     test "a fold a refusal opened is opened again by the next refusal, the same one sent again " <>
            "among them",
          %{view: view} do
@@ -938,6 +962,24 @@ defmodule PrismWeb.VaultLiveTest do
       assert refusals.() == [port]
       refute has_element?(view, "#vault-create-refusal")
       change.("destination_port")
+      assert refusals.() == []
+
+      # Paths too long for the confirmation to show whole: nothing is asked,
+      # and the owner's sentence stands under Paths.
+      paths = Enum.map_join(10..41, " ", &"/#{&1}#{String.duplicate("p", 1_000)}")
+
+      view
+      |> typed_form(
+        "#vault-create-form",
+        Map.merge(typed, %{"value" => "v", "destination_paths" => paths})
+      )
+      |> render_submit()
+
+      assert [long] = texts(view, "#vault-create-paths-refusal")
+      assert long =~ "too long to show in full where it is confirmed, so it is not asked"
+      assert long =~ "“Paths”"
+      assert refusals.() == [long]
+      change.("destination_paths")
       assert refusals.() == []
 
       # A refusal about no one field is the form's own, which the form
@@ -1877,6 +1919,69 @@ defmodule PrismWeb.VaultLiveTest do
       refute has_element?(view, "#vault-answer-oauth")
       refute has_element?(view, "#vault-oauth [data-refusal]", "endpoints_required")
       refute has_element?(view, "#flash-error")
+
+      # More scopes than a confirmation shows whole: said under Scopes, and
+      # nothing is asked. Fewer are asked on a card that says, with Details
+      # closed, who the account is with and where its tokens go.
+      :ok = Sanctum.TestContext.put_provider_credentials(ctx, "acme", "cid", "csec")
+
+      ask = fn scopes ->
+        view
+        |> form("form[phx-submit=authorize_new]", %{
+          "name" => "Acme",
+          "provider" => "acme",
+          "scopes" => Enum.join(scopes, "\n"),
+          "destination_hosts" => "api.acme.example",
+          "authorize_url" => "https://acme.example/authorize",
+          "token_url" => "https://tokens.acme.example/token"
+        })
+        |> render_submit()
+      end
+
+      ask.(for n <- 1..65, do: "scope.#{n}")
+      assert [long] = texts(view, "#vault-oauth-scopes-refusal")
+      assert long =~ "too long to show in full" and long =~ "“Scopes”"
+      assert open_asks(ctx) == []
+
+      # An address that carries a secret is refused under its own field.
+      view
+      |> form("form[phx-submit=authorize_new]", %{
+        "name" => "Acme",
+        "provider" => "acme",
+        "scopes" => "read",
+        "destination_hosts" => "api.acme.example",
+        "authorize_url" => "https://acme.example/authorize",
+        "token_url" => "https://u:pw@tokens.acme.example/token?client_secret=planted"
+      })
+      |> render_submit()
+
+      assert [secret] = texts(view, "#vault-oauth-token-refusal")
+      assert secret =~ "The Token URL holds a user name, a password or a secret"
+      refute has_element?(view, "#vault-oauth-authorize-refusal")
+      assert open_asks(ctx) == []
+
+      ask.(["read", "write"])
+      assert [%{ref: ref, operation: "vault.authorize"}] = open_asks(ctx)
+      waiting_card(view, ref)
+      open = "[data-test=confirmation-facts]"
+
+      assert Enum.take(texts(view, open <> " dt"), -6) == [
+               "Provider",
+               "May be sent to",
+               "Its refresh token is sent to",
+               "Signs you in at",
+               "Scopes",
+               "Reagents may read it"
+             ]
+
+      assert texts(view, open <> " dd bdi.block") ==
+               ["acme", "api.acme.example", "https://tokens.acme.example/token"] ++
+                 ["https://acme.example/authorize", "read", "write", "no"]
+
+      {:ok, _ended} =
+        Sanctum.Gate.call_external("confirmation", ctx, %{"action" => "cancel", "ref" => ref})
+
+      render(view)
 
       view
       |> form("form[phx-submit=authorize_new]", %{
