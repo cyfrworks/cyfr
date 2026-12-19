@@ -580,8 +580,9 @@ defmodule Cyfr.Application do
       CyfrWeb.LiveInstances,
       {Registry, keys: :duplicate, name: PrismWeb.SystemLayer.Askers},
       # The secrets typed into the console's forms, held for the pages that
-      # open them, before the endpoint whose sockets hold them.
-      CyfrWeb.TypedSecrets,
+      # open them, before the endpoint whose sockets hold them. 5 s: its
+      # stop, which holds no work in flight.
+      Supervisor.child_spec(CyfrWeb.TypedSecrets, shutdown: 5_000),
       CyfrWeb.Endpoint
     ]
   end
