@@ -30,7 +30,7 @@ defmodule Opus.MemoryOpeningsTest do
     # Its first poll, sent at its start, has run once its state reads.
     _state = :sys.get_state(poller)
 
-    assert {:ok, %{owner: owner} = held} =
+    assert {:ok, %{owner: owner}} =
              JobClaims.read(first, "memory", JobClaims.instance_key())
 
     assert owner == first.activation
@@ -39,8 +39,9 @@ defmodule Opus.MemoryOpeningsTest do
     {:ok, second} = Cyfr.Instances.open(description)
     assert second.activation != first.activation
 
-    # The ended activation's claim given up, as its lease would lapse.
-    :ok = JobClaims.release(second, held)
+    # The ended activation's claim went with its opening.
+    assert JobClaims.read(second, "memory", JobClaims.instance_key()) == {:error, :not_found}
+
     send(poller, :poll)
     _state = :sys.get_state(poller)
 

@@ -59,8 +59,11 @@ defmodule Cyfr.RetentionScheduler do
   acts (`Arca.ControlPlane.owner?/2`), a cycle that spans a reopening
   included. An opening that finds another live owner holding it answers
   `{:busy, owner}` and does nothing; it does not take a live claim. The claim is leased for five minutes and
-  renewed about once a minute, so an opening that ends mid-cycle is
-  succeeded within a lease and one tick.
+  renewed about once a minute, so an opening that loses its file
+  mid-cycle is succeeded within a lease and one tick, from the cursor
+  below; one that closes, or stops with its server, deletes its claims
+  (`Arca.JobClaims.close/1`), the cursor with them, and the next opening
+  begins a fresh cycle.
 
   Losing the claim stops the cycle where it stands rather than letting it
   finish under a claim somebody else holds. The two ways to lose mean
