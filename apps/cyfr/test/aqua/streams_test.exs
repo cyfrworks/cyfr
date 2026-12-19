@@ -196,7 +196,10 @@ defmodule Aqua.StreamsTest do
       turn = asked!(ada, work)
       assert heard(ada, id) == listed_as(ada, id, shown)
 
-      _started = asks!(ada, turn, "Which account?")
+      # Told as its turn starts, and again as its card asks.
+      started = started!(ada.ctx, turn)
+      assert heard(ada, id) == listed_as(ada, id, shown)
+      asks!(ada, started, "Which account?")
       assert {:ok, %{workspace_state: "needs_you"}} = Threads.get(ada.actor, id)
 
       assert heard(ada, id) == listed_as(ada, id, Map.put(shown, "waits_on_you", true))
@@ -232,7 +235,10 @@ defmodule Aqua.StreamsTest do
 
       turn = asked!(ada, work)
       assert heard(ada, id) == listed_as(ada, id, shown)
-      _started = asks!(ada, turn, "Which account?")
+      # Told as its turn starts, and again as its card asks.
+      started = started!(ada.ctx, turn)
+      assert heard(ada, id) == listed_as(ada, id, shown)
+      asks!(ada, started, "Which account?")
       assert heard(ada, id) == listed_as(ada, id, Map.put(shown, "waits_on_you", true))
 
       [card] = for %{kind: "card", card_id: nil} = row <- Threads.messages(ada.actor, id), do: row
@@ -818,11 +824,9 @@ defmodule Aqua.StreamsTest do
     turn
   end
 
-  # Aqua's card that asks the person, put by its turn's own call, the
-  # turn started as the loop starts it. Answers the turn.
-  defp asks!(person, turn, title) do
-    started = started!(person.ctx, turn)
-
+  # Aqua's card that asks the person, put by its running turn's own call.
+  # Answers the turn.
+  defp asks!(person, started, title) do
     {:ok, %{cards: [_]}} =
       Aqua.Providers.Card.handle("card", Sanctum.Context.enter_guest(person.ctx), %{
         "action" => "put",
@@ -838,7 +842,7 @@ defmodule Aqua.StreamsTest do
   # A workspace thread whose card waits on its person, its work done.
   defp waiting!(person, title) do
     work = workspace!(person.actor, title)
-    turn = asks!(person, asked!(person, work), title)
+    turn = asks!(person, started!(person.ctx, asked!(person, work)), title)
 
     {:ok, %{workspace_state: "needs_you"}} =
       Tape.report_workspace(person.ctx, turn, "done", %{summary: title})

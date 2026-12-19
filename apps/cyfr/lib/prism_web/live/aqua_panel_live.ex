@@ -554,18 +554,15 @@ defmodule PrismWeb.AquaPanelLive do
     end
   end
 
+  # Its numbers as Aqua's list has them, found there by the name its day
+  # gives it.
   defp held_today(socket, today) do
-    case Threads.unread(actor(socket), today) do
-      {:ok, unread} -> assign(socket, today: today, unread: unread)
-      {:error, _unread} -> assign(socket, :today, today)
-    end
-    |> assign(:cooking, working?(socket, today.id))
-  end
-
-  defp working?(socket, id) do
-    case Threads.running(actor(socket)) do
-      {:ok, running} -> id in running
-      {:error, _unread} -> false
+    with {:ok, days} <-
+           Aqua.threads(socket.assigns.context, kinds: [:daily], title: today.title),
+         %{unread: unread, working: working} <- Enum.find(days, &(&1.id == today.id)) do
+      assign(socket, today: today, unread: unread, cooking: working)
+    else
+      _unread -> assign(socket, :today, today)
     end
   end
 
