@@ -116,9 +116,12 @@ defmodule PrismWeb.VaultLiveTest do
       refute form =~ "phx-update", form
     end
 
-    labels = opening_tags("label")
-    assert length(labels) == 2
-    for label <- labels, do: assert(label =~ ~r/\bfor=/, label)
+    # No label is written by hand: a field's is `form_field/1`'s, a tick
+    # box's `tick_field/1`'s, each naming its control.
+    assert opening_tags("label") == []
+    ticks = opening_tags(".tick_field")
+    assert length(ticks) == 2
+    for tick <- ticks, do: assert(tick =~ ~r/\bfor=/, tick)
   end
 
   describe "GET /vault (unauthenticated)" do
@@ -843,6 +846,33 @@ defmodule PrismWeb.VaultLiveTest do
       end
     end
 
+    test "a fold a refusal opened is opened again by the next refusal, the same one sent again " <>
+           "among them",
+         %{view: view} do
+      render_click(view, "show_add", %{"mode" => "fields"})
+
+      sent = %{
+        "name" => named("again"),
+        "destination_hosts" => "api.example.com",
+        "fields" => "sk-no-name"
+      }
+
+      # The fold keeps the state a person leaves it in under one id, so
+      # each refusal draws it under another, open: one closed since the
+      # last refusal is not left closed over the next.
+      for refusals <- 1..3 do
+        view |> form("#vault-create-form", sent) |> render_submit()
+        fold = "#vault-create-advanced-open-#{refusals}"
+
+        assert texts(view, fold <> "[open] #vault-create-fields-refusal") == [
+                 no_name(1, "API key=…")
+               ]
+
+        refute has_element?(view, "#vault-create-advanced-open-#{refusals - 1}")
+        refute has_element?(view, "#vault-create-advanced")
+      end
+    end
+
     test "a refusal about a field under Advanced opens Advanced and stands under that field, " <>
            "until the field changes",
          %{view: view, ctx: ctx} do
@@ -856,7 +886,7 @@ defmodule PrismWeb.VaultLiveTest do
       |> form("#vault-create-form", Map.put(typed, "fields", "sk-no-name"))
       |> render_submit()
 
-      assert texts(view, "#vault-create-advanced-open[open] #vault-create-fields-refusal") ==
+      assert texts(view, "#vault-create-advanced-open-1[open] #vault-create-fields-refusal") ==
                [no_name(1, "API key=…")]
 
       # It is the one refusal: nothing stands under the whole form, and the
@@ -882,9 +912,10 @@ defmodule PrismWeb.VaultLiveTest do
       assert refusals.() == [no_name(1, "API key=…")]
       change.("fields")
       assert refusals.() == []
-      assert has_element?(view, "#vault-create-advanced-open[open]")
+      assert has_element?(view, "#vault-create-advanced-open-1[open]")
 
-      # A port the vault refuses, said under Port.
+      # A port the vault refuses, said under Port, in the fold drawn anew
+      # for it: open again, had the person closed it meanwhile.
       view
       |> form(
         "#vault-create-form",
@@ -892,7 +923,10 @@ defmodule PrismWeb.VaultLiveTest do
       )
       |> render_submit()
 
-      assert [port] = texts(view, "#vault-create-advanced-open[open] #vault-create-port-refusal")
+      assert [port] =
+               texts(view, "#vault-create-advanced-open-2[open] #vault-create-port-refusal")
+
+      refute has_element?(view, "#vault-create-advanced-open-1")
       assert port =~ "Not added: "
       assert refusals.() == [port]
       refute has_element?(view, "#vault-create-refusal")
@@ -965,7 +999,7 @@ defmodule PrismWeb.VaultLiveTest do
       |> render_submit()
 
       # The fields are under Advanced, which the refusal opens.
-      assert texts(view, "#vault-create-advanced-open[open] #vault-create-fields-refusal") ==
+      assert texts(view, "#vault-create-advanced-open-1[open] #vault-create-fields-refusal") ==
                ["Paste the key above, or type its fields here, not both"]
 
       assert texts(view, "#vault-create-form [data-refusal]") ==
@@ -1821,10 +1855,11 @@ defmodule PrismWeb.VaultLiveTest do
       |> render_submit()
 
       # Said under the first of the two, in the fold it opens.
-      assert texts(view, "#vault-oauth-endpoints-open[open] #vault-oauth-authorize-refusal") == [
-               "Authorization failed: CYFR does not know this provider's addresses. Fill in " <>
-                 "its Authorize URL and Token URL."
-             ]
+      assert texts(view, "#vault-oauth-endpoints-open-1[open] #vault-oauth-authorize-refusal") ==
+               [
+                 "Authorization failed: CYFR does not know this provider's addresses. Fill in " <>
+                   "its Authorize URL and Token URL."
+               ]
 
       refute has_element?(view, "#vault-answer-oauth")
       refute has_element?(view, "#vault-oauth [data-refusal]", "endpoints_required")

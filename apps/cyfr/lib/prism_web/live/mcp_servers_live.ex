@@ -653,7 +653,8 @@ defmodule PrismWeb.McpServersLive do
   defp older?(%{id: id, epoch: epoch}, %{id: id, epoch: shown}), do: epoch < shown
   defp older?(_read, _shown), do: false
 
-  # One `Name: value` per line; blank lines are skipped.
+  # One `Name: value` per line; blank lines are skipped. A line that is
+  # none is refused as the headers' own (`refused/2`), under that field.
   defp parse_headers(text) do
     text
     |> String.split(~r/\R/)
@@ -665,7 +666,8 @@ defmodule PrismWeb.McpServersLive do
           {:cont, {:ok, headers ++ [{String.trim(name), String.trim(value)}]}}
 
         _ ->
-          {:halt, {:error, "Each header line is Name: value — #{inspect(line)} is not."}}
+          {:halt,
+           {:error, {"headers", "Each header line is Name: value — #{inspect(line)} is not."}}}
       end
     end)
   end
@@ -804,7 +806,11 @@ defmodule PrismWeb.McpServersLive do
   def reach_fields(assigns) do
     ~H"""
     <div class="space-y-3" data-test="reach">
-      <label for="reach-console" class="flex items-center gap-2 text-read text-text-secondary">
+      <.tick_field
+        label="Its tools may be called from the command line (cyfr call)"
+        for="reach-console"
+        refusal={refused(@refused, "console")}
+      >
         <input type="hidden" name="console" value="false" />
         <input
           id="reach-console"
@@ -812,12 +818,10 @@ defmodule PrismWeb.McpServersLive do
           name="console"
           value="true"
           checked={@prefill["console"] == "true"}
-          class="rounded border-border-default bg-surface-base"
+          aria-describedby={refused(@refused, "console") && "reach-console-refusal"}
+          class="mt-1 rounded border-border-default bg-surface-base"
         />
-        <span>
-          Its tools may be called from the command line (<code class="text-text-secondary">cyfr call</code>)
-        </span>
-      </label>
+      </.tick_field>
       <.form_field
         label="Tools it offers (one name or pattern per line; empty, every tool)"
         for="reach-tool-patterns"
@@ -1124,10 +1128,15 @@ defmodule PrismWeb.McpServersLive do
             class="font-mono"
           />
         </.form_field>
-        <.form_field label="Headers (Name: value per line)" for="edit-connection-headers">
+        <.form_field
+          label="Headers (Name: value per line)"
+          for="edit-connection-headers"
+          refusal={refused(@form_error, "headers")}
+        >
           <textarea
             id="edit-connection-headers"
             name="headers"
+            aria-describedby={refused(@form_error, "headers") && "edit-connection-headers-refusal"}
             rows="4"
             class="w-full rounded-lg bg-surface-base border border-border-default px-4 py-2 text-read text-text-primary placeholder:text-text-muted focus:border-border-focus focus:outline-none font-mono"
           >{@prefill["headers"]}</textarea>

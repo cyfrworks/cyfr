@@ -16,9 +16,10 @@ defmodule PrismWeb.VaultKey do
   One rule on what a person typed or pasted, kept here for every page
   that stores a credential: a credential's name (`name/1`) and a
   one-value key's value are taken without the spaces and line ends
-  around them. The values of a key of several fields are stored as
-  typed, since a certificate or a block of several lines is such a
-  value; a page storing one takes only its name from here.
+  around them. The values of a key of several fields are not this
+  module's: a page storing one takes only its name from here, and reads
+  the fields by its own rule (the Vault's form takes each `FIELD=value`
+  line without the spaces around the line).
   """
 
   @field "API_KEY"

@@ -400,14 +400,19 @@ defmodule PrismWeb.WebhooksLiveTest do
 
       assert hook.target_ref == "r:local.loose-target"
 
-      # Edited, a reagent the picker does not list stands in the typed field.
+      # Edited, a reagent the picker does not list stands in the field
+      # that names what it runs, chosen and in words, never hidden in the
+      # fold with that field reading empty.
       render_click(view, "edit", %{"id" => hook.name})
 
-      assert has_element?(
-               view,
-               ~s(#webhook-form input[name="typed_ref"][value="r:local.loose-target"])
+      assert view
+             |> element(
+               ~s(#webhook-form select[name="target_ref"] option[value="r:local.loose-target"][selected])
              )
+             |> render() =~ ~r/>\s*loose-target\s*</
 
+      assert has_element?(view, ~s(#webhook-form input[name="typed_ref"][value=""]))
+      refute has_element?(view, "#webhook-form details[open]")
       assert offered(view, "function") |> Enum.member?("api#run")
       Cyfr.Test.Sandbox.end_views()
     end
@@ -436,7 +441,7 @@ defmodule PrismWeb.WebhooksLiveTest do
                ~s|#webhook-form select[name="function"] option[selected]:not([value=""])|
              )
 
-      assert offered(view, "function") == held.().functions
+      assert {:read, offered(view, "function")} == held.().functions
 
       # A function that is not the named reagent's, sent by hand as a page
       # could once send it: refused under the field, and nothing waits to
@@ -584,15 +589,125 @@ defmodule PrismWeb.WebhooksLiveTest do
       refute has_element?(view, "#webhook-typed-refusal")
     end
 
-    test "every label is tied to its field, and the form's own refusal to the form" do
+    test "every label is tied to its field by the shared parts, and the form's own refusal to the form",
+         %{conn: conn} do
       source = File.read!(Path.expand("../../../lib/prism_web/live/webhooks_live.ex", __DIR__))
 
-      for [label] <- Regex.scan(~r/<label\b[^>]*>/, source),
-          do: assert(label =~ ~r/\bfor=/, label)
+      # No label is written by hand: a field's is `form_field`'s, the tick
+      # box's `tick_field`'s.
+      refute source =~ ~r/<label\b/
+      assert source =~ ~s(<.tick_field\n)
+
+      view = opened!(conn)
+      assert has_element?(view, ~s(#webhook-form input#webhook-accept-replays[type="checkbox"]))
+
+      assert has_element?(
+               view,
+               ~s(#webhook-form label[for="webhook-accept-replays"]),
+               "Accept replayed deliveries"
+             )
+
+      assert render(view) =~ "Only where the sender sends neither header"
 
       assert source =~ ~s(aria-describedby={@form_error && "webhook-form-error"})
       assert source =~ ~s(<.field_refusal :if={@form_error} id="webhook-form-error">)
       refute source =~ "offered(@functions"
+    end
+
+    test "a reagent read to have no function a webhook can run is refused under Function, whatever is typed",
+         %{conn: conn, ctx: ctx} do
+      # A reagent registered with no function a JSON caller can call: its
+      # functions document, as the registry holds it, lists none.
+      publish!(ctx, "no-json-target")
+      require Ecto.Query
+
+      {1, _} =
+        Arca.Repo.update_all(
+          Ecto.Query.where(Arca.Schemas.Entry, name: "no-json-target"),
+          set: [functions: "[]"]
+        )
+
+      view = opened!(conn)
+      [ref] = Enum.filter(offered(view, "target_ref"), &(&1 =~ "no-json-target"))
+      view |> form("#webhook-form", %{"target_ref" => ref}) |> render_change()
+
+      # Its functions were read: none is offered, and the form says so
+      # before a press, not that they could not be read.
+      none = "no-json-target 0.1.0 has no function a webhook can run. Choose another reagent."
+      assert offered(view, "function") == []
+      refute has_element?(view, ~s(#webhook-form input[name="function"]))
+      assert render(view) =~ none
+      refute render(view) =~ "could not be read"
+
+      name = "no-json-#{System.unique_integer([:positive])}"
+
+      render_submit(view, "submit", %{
+        "name" => name,
+        "target_ref" => ref,
+        "function" => "api#wrong",
+        "accept_replays" => "on",
+        "args_template" => "{}"
+      })
+
+      assert has_element?(view, ~s(#webhook-function-refusal[role="alert"]), none)
+      refute has_element?(view, "#webhook-form-error")
+
+      assert {:ok, []} =
+               Arca.PendingConfirmations.list_open(Sanctum.Context.actor(ctx), ctx.user_id)
+
+      assert {:error, :not_found} = Sanctum.Webhook.get(ctx, name)
+      Cyfr.Test.Sandbox.end_views()
+    end
+
+    test "where a reagent's functions could not be read the form says the page cannot check the one typed",
+         %{conn: conn, ctx: ctx} do
+      publish!(ctx, "listed-target")
+      view = opened!(conn)
+      refute render(view) =~ "cannot check"
+
+      # A reference no reagent answers to: its functions cannot be read.
+      view |> form("#webhook-form", %{"typed_ref" => "r:local.unread-target"}) |> render_change()
+      assert has_element?(view, ~s(#webhook-form input[name="function"]))
+
+      assert render(view) =~
+               "Its functions could not be read, so this page cannot check the one you type."
+
+      # The function typed is taken: the page refuses nothing of it, and
+      # the owner answers for the reagent.
+      render_submit(view, "submit", %{
+        "name" => "unread-#{System.unique_integer([:positive])}",
+        "typed_ref" => "r:local.unread-target",
+        "function" => "api#anything",
+        "accept_replays" => "on",
+        "args_template" => "{}"
+      })
+
+      refute has_element?(view, "#webhook-function-refusal")
+      assert has_element?(view, ~s(#webhook-typed-refusal[role="alert"]), "unread-target")
+    end
+
+    test "with no reagent to list, a target the owner refuses is refused under the field it was typed in",
+         %{conn: conn, ctx: ctx} do
+      view = opened!(conn)
+      refute has_element?(view, ~s(#webhook-form input[name="typed_ref"]))
+      name = "typed-here-#{System.unique_integer([:positive])}"
+
+      fields = %{
+        "name" => name,
+        "target_ref" => "r:local.not-installed",
+        "function" => "api#run",
+        "accept_replays" => "on",
+        "args_template" => "{}"
+      }
+
+      render_submit(view, "submit", fields)
+
+      assert has_element?(view, ~s(#webhook-target-refusal[role="alert"]), "not-installed")
+      refute has_element?(view, "#webhook-form-error")
+      assert {:error, :not_found} = Sanctum.Webhook.get(ctx, name)
+
+      render_change(view, "form_changed", Map.put(fields, "target_ref", "r:local.other"))
+      refute has_element?(view, "#webhook-target-refusal")
     end
 
     test "with no reagent to list, what it runs and its function are typed", %{conn: conn} do
@@ -1054,10 +1169,58 @@ defmodule PrismWeb.WebhooksLiveTest do
           "args_template" => "{}"
         })
 
-        said = :sys.get_state(view.pid).socket.assigns.form_error
+        # It is said under the field that names what it runs, not under
+        # the form.
+        said = view |> element(~s(#webhook-target-refusal[role="alert"])) |> render()
         assert said =~ target
         refute said =~ "Failed to update"
+        refute has_element?(view, "#webhook-form-error")
       end
+    end
+
+    test "Edit shows the stored reagent where the list could not be read, and a save keeps it",
+         %{view: view, name: name, ctx: ctx} do
+      # The reagents' list fails while the webhooks' own list is read.
+      Arca.Repo.query!("ALTER TABLE entries RENAME TO entries_unavailable")
+
+      try do
+        ExUnit.CaptureLog.capture_log(fn ->
+          send(view.pid, :load_data)
+          render(view)
+          render_click(view, "edit", %{"id" => name})
+        end)
+
+        # What it runs holds the stored reference, said in words under it;
+        # nothing is folded away with the field reading empty.
+        refute has_element?(view, "#webhook-form select[name=\"target_ref\"]")
+
+        assert has_element?(
+                 view,
+                 ~s(#webhook-form input[name="target_ref"][value="r:local.edited-target"])
+               )
+
+        assert render(view) =~ "Now edited-target. No reagent could be listed"
+        refute has_element?(view, ~s(#webhook-form input[name="typed_ref"]))
+      after
+        Arca.Repo.query!("ALTER TABLE entries_unavailable RENAME TO entries")
+      end
+
+      # Saved as it stands, with another field changed: the stored reagent
+      # and function are kept.
+      ExUnit.CaptureLog.capture_log(fn ->
+        view
+        |> form("#webhook-form", %{"description" => "after"})
+        |> render_submit()
+      end)
+
+      wait_until(
+        fn -> match?({:ok, %{description: "after"}}, Sanctum.Webhook.get(ctx, name)) end,
+        2_000,
+        "the save"
+      )
+
+      assert {:ok, %{target_ref: "r:local.edited-target", function: "api#run"}} =
+               Sanctum.Webhook.get(ctx, name)
     end
 
     test "emptying the only replay header with the box unticked is refused at Save changes in " <>

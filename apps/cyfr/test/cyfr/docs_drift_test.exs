@@ -120,7 +120,7 @@ defmodule Cyfr.DocsDriftTest do
     assert section =~ "under **URL or command**, its URL"
     assert page =~ ~s|label="Headers (Name: value per line)"|
     assert section =~ "one `Name: value` per line"
-    assert page =~ ~r/>\s*Its tools may be called from the command line \(/
+    assert page =~ ~s|label="Its tools may be called from the command line (cyfr call)"|
     assert section =~ "Edit's **Its tools may be called from the command line** is ticked"
     refute section =~ "the page does not set"
     refute section =~ ~s({"url")

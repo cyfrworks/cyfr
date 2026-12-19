@@ -26,8 +26,12 @@ defmodule PrismWeb.WebhooksLive do
   is the reagent named. Naming another reagent lets go of the function
   chosen, and a submit whose function is not one of the named reagent's
   is refused under the field, with nothing asked, wherever those
-  functions could be read. A refusal about one field stands under it and
-  goes at the form's next change. What few change, the signature header,
+  functions could be read: a reagent read to have none is refused there
+  too. Where they could not be read the function typed is taken, and the
+  form says the page could not check it. An edit shows the webhook's
+  stored reagent in the field that names what it runs, whether or not
+  the list holds it. A refusal about one field stands under it and goes
+  at the form's next change. What few change, the signature header,
   the rate limit, the description and the arguments template, is folded
   under Advanced, and a refusal about a field in there opens the fold.
 
@@ -102,7 +106,9 @@ defmodule PrismWeb.WebhooksLive do
      |> assign(:form_args_template, "{}")
      |> assign(:form_error, nil)
      |> assign(:reagents, [])
-     |> assign(:functions, [])
+     # The named reagent's functions: `{:read, names}`, or `:unread` where
+     # none is named or they could not be read.
+     |> assign(:functions, :unread)
      |> assign(:form_typed_ref, "")
      |> assign(:refusals, %{})
      |> assign(:advanced_refused, 0)
@@ -337,8 +343,9 @@ defmodule PrismWeb.WebhooksLive do
   end
 
   # The owner's refusal, under the field whose argument it names: the
-  # arguments template, or the reference typed when one was. Its words
-  # about anything else are the form's own.
+  # arguments template, or the reagent, in the field the person named it
+  # in: the reference typed under Advanced when one was, else what it
+  # runs. Its words about anything else are the form's own.
   defp owner_refused(socket, reason) do
     words = error_message(reason)
     typed? = String.trim(socket.assigns.form_typed_ref) != ""
@@ -347,8 +354,8 @@ defmodule PrismWeb.WebhooksLive do
       String.starts_with?(words, "args_template") ->
         refused(socket, "args_template", words)
 
-      typed? and (words =~ "target_ref" or String.starts_with?(words, "Reagent '")) ->
-        refused(socket, "typed_ref", words)
+      words =~ "target_ref" or String.starts_with?(words, "Reagent '") ->
+        refused(socket, if(typed?, do: "typed_ref", else: "target_ref"), words)
 
       true ->
         assign(socket, :form_error, words)
@@ -394,18 +401,23 @@ defmodule PrismWeb.WebhooksLive do
   defp reagent_named(_params), do: :ok
 
   # The function is one of the named reagent's, wherever those could be
-  # read; where they could not, the owner's own check stands.
+  # read, and a reagent read to have none a delivery can run is refused
+  # whatever is typed; where they could not be read, the owner's own check
+  # stands.
   defp function_of_reagent(socket, %{"target_ref" => ref} = params) do
     function = String.trim(params["function"] || "")
 
     case functions_of(socket, ref) do
-      [] ->
+      :unread ->
         :ok
 
-      _listed when function == "" ->
+      {:read, []} ->
+        {:refused, "function", no_function(ref)}
+
+      {:read, _listed} when function == "" ->
         {:refused, "function", "Choose which function it runs."}
 
-      listed ->
+      {:read, listed} ->
         if function in listed,
           do: :ok,
           else:
@@ -413,6 +425,29 @@ defmodule PrismWeb.WebhooksLive do
              "#{reagent_words(ref)} has no function #{function}. Choose one of its own."}
     end
   end
+
+  defp no_function(ref),
+    do: "#{reagent_words(ref)} has no function a webhook can run. Choose another reagent."
+
+  # What the form says under Function before a press: that the named
+  # reagent has none, or that its functions could not be read, so the one
+  # typed goes unchecked by the page.
+  defp function_hint({:read, []}, ref) when ref != "", do: no_function(ref)
+
+  defp function_hint(:unread, ref) when ref != "",
+    do:
+      "Its functions could not be read, so this page cannot check the one you type. " <>
+        "Type one, such as api#on-push."
+
+  defp function_hint(_functions, _ref), do: nil
+
+  # The reagents the picker offers: the installed ones, and the one the
+  # form holds when the list lacks it (an edited webhook's stored reagent
+  # that names no version, or one since removed).
+  defp offered_reagents(reagents, held) when held == "", do: reagents
+
+  defp offered_reagents(reagents, held),
+    do: if(held in reagents, do: reagents, else: [held | reagents])
 
   # Minting a webhook's secret needs a fresh confirmation: asked for
   # through the system layer, and repeated from `system_layer_repeat/4`
@@ -540,7 +575,7 @@ defmodule PrismWeb.WebhooksLive do
     |> assign(:form_function, "")
     |> assign(:form_args_template, "{}")
     |> assign(:form_error, nil)
-    |> assign(:functions, [])
+    |> assign(:functions, :unread)
   end
 
   defp blank?(value), do: is_nil(value) or value == ""
@@ -733,9 +768,16 @@ defmodule PrismWeb.WebhooksLive do
             for="webhook-target"
             refusal={@refusals["target_ref"]}
             hint={
-              if @reagents == [],
-                do:
+              cond do
+                @reagents != [] ->
+                  nil
+
+                @editing_name && @form_target_ref != "" ->
+                  "Now #{reagent_words(@form_target_ref)}. No reagent could be listed: to change it, type another reference."
+
+                true ->
                   "No reagent could be listed. Type its reference, such as r:local.handle-github-push."
+              end
             }
           >
             <select
@@ -747,7 +789,7 @@ defmodule PrismWeb.WebhooksLive do
             >
               <option value="" selected={@form_target_ref == ""}>Choose a reagent…</option>
               <option
-                :for={ref <- @reagents}
+                :for={ref <- offered_reagents(@reagents, @form_target_ref)}
                 value={ref}
                 selected={@form_target_ref == ref}
               >
@@ -769,14 +811,10 @@ defmodule PrismWeb.WebhooksLive do
             label="Which function"
             for="webhook-function"
             refusal={@refusals["function"]}
-            hint={
-              if @functions == [] and @reagents != [] and
-                   target(@form_target_ref, @form_typed_ref) != "",
-                 do: "Its functions could not be listed. Type one, such as api#on-push."
-            }
+            hint={function_hint(@functions, target(@form_target_ref, @form_typed_ref))}
           >
             <select
-              :if={@functions != []}
+              :if={@functions != :unread}
               id="webhook-function"
               name="function"
               aria-describedby={@refusals["function"] && "webhook-function-refusal"}
@@ -784,7 +822,7 @@ defmodule PrismWeb.WebhooksLive do
             >
               <option value="" selected={@form_function == ""}>Choose a function…</option>
               <option
-                :for={name <- @functions}
+                :for={name <- elem(@functions, 1)}
                 value={name}
                 selected={@form_function == name}
               >
@@ -792,7 +830,7 @@ defmodule PrismWeb.WebhooksLive do
               </option>
             </select>
             <.input
-              :if={@functions == []}
+              :if={@functions == :unread}
               id="webhook-function"
               name="function"
               value={@form_function}
@@ -837,25 +875,25 @@ defmodule PrismWeb.WebhooksLive do
                 placeholder="None set, for example X-Cyfr-Delivery"
               />
             </.form_field>
-            <div class="flex items-start gap-3 rounded-lg border border-border-default px-4 py-3">
+            <.tick_field
+              label="Accept replayed deliveries"
+              for="webhook-accept-replays"
+              hint="Only where the sender sends neither header: a captured delivery sent again runs again."
+              class="rounded-lg border border-border-default px-4 py-3"
+            >
               <input
                 type="checkbox"
                 id="webhook-accept-replays"
                 name="accept_replays"
                 checked={@form_accept_replays}
-                aria-describedby="webhook-accept-replays-words"
+                aria-describedby={
+                  if @refusals["replays"],
+                    do: "webhook-replays-refusal",
+                    else: "webhook-accept-replays-hint"
+                }
                 class="mt-0.5 h-4 w-4 rounded border-border-default"
               />
-              <div class="text-note text-text-secondary">
-                <label for="webhook-accept-replays" class="block text-read text-text-primary">
-                  Accept replayed deliveries
-                </label>
-                <span id="webhook-accept-replays-words">
-                  Only where the sender sends neither header: a captured delivery sent again runs
-                  again.
-                </span>
-              </div>
-            </div>
+            </.tick_field>
             <.field_refusal :if={@refusals["replays"]} id="webhook-replays-refusal">
               {@refusals["replays"]}
             </.field_refusal>
@@ -1059,14 +1097,10 @@ defmodule PrismWeb.WebhooksLive do
 
   defp reference(hook), do: hook[:target_ref] || "-"
 
-  # An edited webhook's reagent as its form holds it: picked where the
-  # picker lists it, and typed where it does not (one that names no
-  # version, one since removed).
-  defp held_target(socket, ref) do
-    if ref in socket.assigns.reagents,
-      do: assign(socket, form_target_ref: ref, form_typed_ref: ""),
-      else: assign(socket, form_target_ref: "", form_typed_ref: ref)
-  end
+  # An edited webhook's stored reagent stands in the field that names
+  # what it runs, whether the list holds it or not (`offered_reagents/2`),
+  # or could not be read at all.
+  defp held_target(socket, ref), do: assign(socket, form_target_ref: ref, form_typed_ref: "")
 
   # The installed reagents the form offers to run, by their references; a
   # list that could not be read is none, and the form takes a typed one.
@@ -1082,19 +1116,20 @@ defmodule PrismWeb.WebhooksLive do
   end
 
   # The functions of reagent `ref` a delivery can run, those with a JSON
-  # form, by name; none where they could not be read, and the form takes a
-  # typed one.
+  # form, by name: `{:read, names}`, which may be none, or `:unread` where
+  # no reagent is named or its functions could not be read, and the form
+  # takes a typed one.
   defp fetch_functions(socket, ref), do: assign(socket, :functions, functions_of(socket, ref))
 
   defp functions_of(socket, ref) when is_binary(ref) and ref != "" do
     case call_tool(socket, "entry.inspect", %{"reference" => ref}) do
       {:ok, %{"functions" => functions}} when is_list(functions) ->
-        for %{"name" => name, "json" => true} <- functions, do: name
+        {:read, for(%{"name" => name, "json" => true} <- functions, do: name)}
 
       _unread ->
-        []
+        :unread
     end
   end
 
-  defp functions_of(_socket, _none), do: []
+  defp functions_of(_socket, _none), do: :unread
 end

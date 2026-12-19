@@ -1396,9 +1396,31 @@ defmodule PrismWeb.McpServersLiveTest do
       refute has_element?(view, ~s(button[data-test="add-mcp-server"]))
       refute has_element?(view, "form#edit-connection [role=alert]")
 
+      # A line that is no header is refused under Headers, tied to the
+      # box, with nothing under the whole form; it goes as the box changes.
       view |> form("form#edit-connection", %{"headers" => "no colon"}) |> render_submit()
-      assert has_element?(view, "form#edit-connection #mcp-edit-refusal[role=alert]")
-      assert has_element?(view, ~s(form#edit-connection[aria-describedby="mcp-edit-refusal"]))
+
+      assert has_element?(
+               view,
+               "form#edit-connection #edit-connection-headers-refusal[role=alert]",
+               "Each header line is Name: value"
+             )
+
+      assert has_element?(
+               view,
+               ~s(#edit-connection-headers[aria-describedby="edit-connection-headers-refusal"])
+             )
+
+      refute has_element?(view, "#mcp-edit-refusal")
+      refute has_element?(view, "form#edit-connection[aria-describedby]")
+
+      view
+      |> form("form#edit-connection", %{"headers" => "X-One: 1"})
+      |> render_change(%{"_target" => ["headers"]})
+
+      refute has_element?(view, "form#edit-connection [role=alert]")
+      view |> form("form#edit-connection", %{"headers" => "no colon"}) |> render_submit()
+      assert has_element?(view, "#edit-connection-headers-refusal")
 
       # Add opened closes the Edit, and holds nothing of either form.
       render_click(view, "toggle_add", %{})
@@ -1453,8 +1475,10 @@ defmodule PrismWeb.McpServersLiveTest do
         Path.join(__DIR__, "../../../lib/prism_web/live/mcp_servers_live.ex")
       )
 
-    labels = Regex.scan(~r/<label\b[^>]*>/s, source)
-    assert Enum.reject(labels, fn [label] -> label =~ "for=" end) == []
+    # No label is written by hand: a field's is the shared field's, a tick
+    # box's the shared tick row's.
+    assert Regex.scan(~r/<label\b[^>]*>/s, source) == []
+    assert source =~ ~s(<.tick_field)
 
     connection!(athanor)
     {view, _html} = mount_athanor(conn, "/mcp-servers", athanor)
@@ -1470,5 +1494,31 @@ defmodule PrismWeb.McpServersLiveTest do
       assert has_element?(view, ~s(form#edit-connection label[for="#{id}"]), words)
       assert has_element?(view, ~s(form#edit-connection ##{id}))
     end
+  end
+
+  # A row's call is work of the CYFR's opening (`PrismWeb.Ops.run_to_end/2`).
+  # One the opening does not admit, as when it closes, or its registry is
+  # gone with its tree, runs nothing and answers a refusal: the page ends
+  # the wait and says it in the row pressed.
+  test "a call the CYFR's opening does not admit ends the wait and is said in the row",
+       %{conn: conn, athanor: athanor} do
+    connection!(athanor)
+    instance = Arca.Test.SuiteBoot.instance()
+    {view, _html} = mount_athanor(conn, "/mcp-servers", athanor)
+
+    on_exit(fn -> Cyfr.Instances.Gate.reopen(instance) end)
+    assert {:ok, _out} = Cyfr.Instances.Gate.begin_close(instance)
+
+    render_click(view, "test", %{"name" => "relay"})
+    answered(view)
+
+    refute has_element?(view, ~s([data-test="mcp-working"]))
+    assert answered_in(view) == "relay"
+
+    assert has_element?(
+             view,
+             ~s(tr[data-answer="relay"] [role="alert"]),
+             "This CYFR is resting. Try again in a moment."
+           )
   end
 end
