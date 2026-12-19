@@ -4,24 +4,24 @@
      setting until CYFR tells a frame the person's choice, which then sets
      `color-scheme` here to `light` or `dark` and nothing else. */
   color-scheme: light dark;
-  --base: light-dark(#f5f5fa, #0f0f1a);
-  --raised: light-dark(#ffffff, #1a1a2e);
-  --overlay: light-dark(#eaebf4, #252540);
-  --accent: light-dark(#4f46e5, #6366f1);
-  --accent-2: light-dark(#4338ca, #818cf8);
-  --t1: light-dark(#1b1b2f, #e2e8f0);
-  --t2: light-dark(#4a5068, #94a3b8);
-  --t3: light-dark(#5f657d, #64748b);
-  --line: light-dark(#d5d7e6, #2d2d4a);
-  --ok: light-dark(#166534, #22c55e);
-  --bad: light-dark(#b91c1c, #ef4444);
-  --warn: light-dark(#92400e, #f59e0b);
-  --info: light-dark(#1d4ed8, #3b82f6);
+  --base: light-dark(#f6f6f3, #1d1e1c);
+  --raised: light-dark(#ffffff, #262725);
+  --overlay: light-dark(#eaece7, #383a37);
+  --accent: light-dark(#0b655f, #78d5c8);
+  --accent-2: light-dark(#084b47, #a3e6dc);
+  --t1: light-dark(#212821, #f4f5ef);
+  --t2: light-dark(#49534d, #c9cec6);
+  --t3: light-dark(#5b645d, #b4bcb2);
+  --line: light-dark(#dfe2db, #414440);
+  --ok: light-dark(#0b655f, #78d5c8);
+  --bad: light-dark(#a72c42, #ffacb5);
+  --warn: light-dark(#764d00, #f6cc4c);
+  --info: light-dark(#155577, #9dd9f1);
   /* What is written on a filled accent, and on the warm mark. */
-  --on-accent: light-dark(#ffffff, #ffffff);
-  --on-warn: light-dark(#ffffff, #0f0f1a);
+  --on-accent: light-dark(#ffffff, #19221c);
+  --on-warn: light-dark(#ffffff, #19221c);
   /* A raised surface's shadow and the light along its top edge. */
-  --shade: light-dark(rgb(27 27 47 / 0.12), rgb(0 0 0 / 0.35));
+  --shade: light-dark(rgb(39 40 32 / 0.12), rgb(0 0 0 / 0.35));
   --sheen: light-dark(rgb(255 255 255 / 0.7), rgb(255 255 255 / 0.04));
   /* The village's own, over its scene: the heading's words and their edge,
      what is pressed there, a label, a group's sign, and the strip. */
@@ -35,7 +35,7 @@
   --strip-ink: light-dark(#123020, #d5e4dc);
   --strip-strong: light-dark(#061f10, #ffffff);
   --scrim: light-dark(rgb(255 255 255 / 0.28), rgb(11 11 22 / 0.4));
-  --pop-shade: light-dark(rgb(27 27 47 / 0.25), rgb(0 0 0 / 0.45));
+  --pop-shade: light-dark(rgb(39 40 32 / 0.25), rgb(0 0 0 / 0.45));
   /* The scene's palette, each `--v-<role>` a role of paint.ts: a day under
      light, the night under dark. */
   --v-coat-0: light-dark(#818cf8, #818cf8);

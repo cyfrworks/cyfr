@@ -1,78 +1,78 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1600 900" width="1600" height="900" font-family="system-ui, -apple-system, 'Segoe UI', sans-serif">
   <defs>
     <radialGradient id="glow-a" cx="240" cy="90" r="900" gradientUnits="userSpaceOnUse">
-      <stop offset="0" stop-color="#6366f1" stop-opacity=".22"/><stop offset=".6" stop-color="#6366f1" stop-opacity="0"/>
+      <stop offset="0" stop-color="#78d5c8" stop-opacity=".22"/><stop offset=".6" stop-color="#78d5c8" stop-opacity="0"/>
     </radialGradient>
     <radialGradient id="glow-b" cx="1440" cy="860" r="700" gradientUnits="userSpaceOnUse">
-      <stop offset="0" stop-color="#3b82f6" stop-opacity=".12"/><stop offset=".6" stop-color="#3b82f6" stop-opacity="0"/>
+      <stop offset="0" stop-color="#9dd9f1" stop-opacity=".12"/><stop offset=".6" stop-color="#9dd9f1" stop-opacity="0"/>
     </radialGradient>
   </defs>
-  <rect width="1600" height="900" fill="#0f0f1a"/>
+  <rect width="1600" height="900" fill="#1d1e1c"/>
   <rect width="1600" height="900" fill="url(#glow-a)"/>
   <rect width="1600" height="900" fill="url(#glow-b)"/>
 
   <!-- the day in one sentence -->
-  <text x="40" y="66" font-size="27" font-weight="600" fill="#e2e8f0">Friday, December 18</text>
-  <text x="322" y="66" font-size="16.5" fill="#94a3b8">1 of your last 3 runs failed.</text>
+  <text x="40" y="66" font-size="27" font-weight="600" fill="#f4f5ef">Friday, December 18</text>
+  <text x="322" y="66" font-size="16.5" fill="#c9cec6">1 of your last 3 runs failed.</text>
 
   <!-- the thread's cards, the one that waits first -->
-  <text x="40" y="112" font-size="13.5" font-weight="600" letter-spacing="1.2" fill="#64748b">CARDS</text><text x="102.5" y="112" font-size="14" fill="#94a3b8">4 open</text>
-  <rect x="40" y="128" width="372" height="236" rx="12" fill="#252540" fill-opacity=".62" stroke="#f59e0b" stroke-opacity=".8"/>
-  <text x="58" y="162" font-size="17" font-weight="600" fill="#e2e8f0">When should lunch be?</text>
-  <rect x="263.2" y="145" width="92" height="24" rx="12" fill="#f59e0b"/><text x="309.2" y="162" font-size="13.5" font-weight="600" text-anchor="middle" fill="#0f0f1a">Needs you</text>
-  <text x="58" y="192" font-size="16" fill="#94a3b8">Lunch at 12:00 or at 13:00?</text>
-  <rect x="58" y="206" width="84" height="36" rx="18" fill="#6366f1" fill-opacity=".28" stroke="#818cf8" stroke-opacity=".6"/><text x="100.0" y="230" font-size="15" font-weight="500" text-anchor="middle" fill="#e2e8f0">12:00</text>
-  <rect x="152" y="206" width="84" height="36" rx="18" fill="#6366f1" fill-opacity=".28" stroke="#818cf8" stroke-opacity=".6"/><text x="194.0" y="230" font-size="15" font-weight="500" text-anchor="middle" fill="#e2e8f0">13:00</text>
-  <rect x="58" y="254" width="336" height="58" rx="9" fill="#0f0f1a" fill-opacity=".55" stroke="#2d2d4a"/><text x="72" y="278" font-size="15" fill="#64748b">Or say it in words</text>
-  <text x="58" y="346" font-size="14.5" fill="#94a3b8">Edit</text>
-  <text x="108" y="346" font-size="14.5" fill="#94a3b8">Dismiss</text>
-  <rect x="428" y="128" width="372" height="150" rx="12" fill="#252540" fill-opacity=".62" stroke="#2d2d4a" stroke-opacity=".6"/>
-  <text x="446" y="162" font-size="17" font-weight="600" fill="#e2e8f0">Book the dentist</text>
-  <text x="446" y="192" font-size="16" fill="#94a3b8">Call before Thursday; mornings suit.</text>
-  <text x="446" y="254" font-size="14.5" fill="#94a3b8">Edit</text>
-  <text x="496" y="254" font-size="14.5" fill="#94a3b8">Dismiss</text>
-  <rect x="816" y="128" width="372" height="176" rx="12" fill="#252540" fill-opacity=".62" stroke="#2d2d4a" stroke-opacity=".6"/>
-  <text x="834" y="162" font-size="17" font-weight="600" fill="#e2e8f0">Draft the newsletter</text>
-  <text x="834" y="192" font-size="16" fill="#94a3b8">Three short pieces and the photo.</text>
-  <text x="834" y="220" font-size="14.5" fill="#e2e8f0" font-weight="600">Ada</text><text x="868" y="220" font-size="14.5" fill="#64748b">at work 9:33 PM</text>
-  <text x="834" y="280" font-size="14.5" fill="#94a3b8">Edit</text>
-  <text x="884" y="280" font-size="14.5" fill="#94a3b8">Dismiss</text>
-  <rect x="1204" y="128" width="356" height="112" rx="12" fill="#252540" fill-opacity=".62" stroke="#2d2d4a" stroke-opacity=".6"/>
-  <text x="1222" y="162" font-size="17" font-weight="600" fill="#e2e8f0">Wifi code is on the fridge</text>
-  <text x="1222" y="216" font-size="14.5" fill="#94a3b8">Edit</text>
-  <text x="1272" y="216" font-size="14.5" fill="#94a3b8">Dismiss</text>
-  <text x="40" y="408" font-size="15" font-weight="600" fill="#e2e8f0">Finished · 2</text><text x="140" y="408" font-size="15" fill="#94a3b8">Pay the water bill, Pick the theme</text>
-  <rect x="1484" y="384" width="76" height="36" rx="18" fill="#252540" fill-opacity="1" stroke="#2d2d4a" stroke-opacity=".6"/><text x="1522.0" y="408" font-size="15" font-weight="500" text-anchor="middle" fill="#e2e8f0">Show</text>
+  <text x="40" y="112" font-size="13.5" font-weight="600" letter-spacing="1.2" fill="#b4bcb2">CARDS</text><text x="102.5" y="112" font-size="14" fill="#c9cec6">4 open</text>
+  <rect x="40" y="128" width="372" height="236" rx="12" fill="#383a37" fill-opacity=".62" stroke="#f6cc4c" stroke-opacity=".8"/>
+  <text x="58" y="162" font-size="17" font-weight="600" fill="#f4f5ef">When should lunch be?</text>
+  <rect x="263.2" y="145" width="92" height="24" rx="12" fill="#f6cc4c"/><text x="309.2" y="162" font-size="13.5" font-weight="600" text-anchor="middle" fill="#1d1e1c">Needs you</text>
+  <text x="58" y="192" font-size="16" fill="#c9cec6">Lunch at 12:00 or at 13:00?</text>
+  <rect x="58" y="206" width="84" height="36" rx="18" fill="#78d5c8" fill-opacity=".28" stroke="#78d5c8" stroke-opacity=".6"/><text x="100.0" y="230" font-size="15" font-weight="500" text-anchor="middle" fill="#f4f5ef">12:00</text>
+  <rect x="152" y="206" width="84" height="36" rx="18" fill="#78d5c8" fill-opacity=".28" stroke="#78d5c8" stroke-opacity=".6"/><text x="194.0" y="230" font-size="15" font-weight="500" text-anchor="middle" fill="#f4f5ef">13:00</text>
+  <rect x="58" y="254" width="336" height="58" rx="9" fill="#1d1e1c" fill-opacity=".55" stroke="#414440"/><text x="72" y="278" font-size="15" fill="#b4bcb2">Or say it in words</text>
+  <text x="58" y="346" font-size="14.5" fill="#c9cec6">Edit</text>
+  <text x="108" y="346" font-size="14.5" fill="#c9cec6">Dismiss</text>
+  <rect x="428" y="128" width="372" height="150" rx="12" fill="#383a37" fill-opacity=".62" stroke="#414440" stroke-opacity=".6"/>
+  <text x="446" y="162" font-size="17" font-weight="600" fill="#f4f5ef">Book the dentist</text>
+  <text x="446" y="192" font-size="16" fill="#c9cec6">Call before Thursday; mornings suit.</text>
+  <text x="446" y="254" font-size="14.5" fill="#c9cec6">Edit</text>
+  <text x="496" y="254" font-size="14.5" fill="#c9cec6">Dismiss</text>
+  <rect x="816" y="128" width="372" height="176" rx="12" fill="#383a37" fill-opacity=".62" stroke="#414440" stroke-opacity=".6"/>
+  <text x="834" y="162" font-size="17" font-weight="600" fill="#f4f5ef">Draft the newsletter</text>
+  <text x="834" y="192" font-size="16" fill="#c9cec6">Three short pieces and the photo.</text>
+  <text x="834" y="220" font-size="14.5" fill="#f4f5ef" font-weight="600">Ada</text><text x="868" y="220" font-size="14.5" fill="#b4bcb2">at work 9:33 PM</text>
+  <text x="834" y="280" font-size="14.5" fill="#c9cec6">Edit</text>
+  <text x="884" y="280" font-size="14.5" fill="#c9cec6">Dismiss</text>
+  <rect x="1204" y="128" width="356" height="112" rx="12" fill="#383a37" fill-opacity=".62" stroke="#414440" stroke-opacity=".6"/>
+  <text x="1222" y="162" font-size="17" font-weight="600" fill="#f4f5ef">Wifi code is on the fridge</text>
+  <text x="1222" y="216" font-size="14.5" fill="#c9cec6">Edit</text>
+  <text x="1272" y="216" font-size="14.5" fill="#c9cec6">Dismiss</text>
+  <text x="40" y="408" font-size="15" font-weight="600" fill="#f4f5ef">Finished · 2</text><text x="140" y="408" font-size="15" fill="#c9cec6">Pay the water bill, Pick the theme</text>
+  <rect x="1484" y="384" width="76" height="36" rx="18" fill="#383a37" fill-opacity="1" stroke="#414440" stroke-opacity=".6"/><text x="1522.0" y="408" font-size="15" font-weight="500" text-anchor="middle" fill="#f4f5ef">Show</text>
 
   <!-- the workspace threads -->
-  <rect x="40" y="440" width="1520" height="128" rx="16" fill="#1a1a2e" fill-opacity=".8"/>
-  <text x="60" y="474" font-size="13.5" font-weight="600" letter-spacing="1.2" fill="#64748b">THREADS</text><text x="143.5" y="474" font-size="14" fill="#94a3b8">2</text>
-  <text x="60" y="512" font-size="16.5" font-weight="600" fill="#e2e8f0">Move the blog</text><rect x="186" y="494" width="92" height="24" rx="12" fill="#f59e0b"/><text x="232" y="511" font-size="13.5" font-weight="600" text-anchor="middle" fill="#0f0f1a">Needs you</text><text x="292" y="512" font-size="15" fill="#94a3b8">1 of 2 tasks done · Ada at work</text>
-  <rect x="40" y="528" width="1520" height="1" fill="#2d2d4a" fill-opacity=".7"/><text x="60" y="554" font-size="16.5" font-weight="600" fill="#e2e8f0">Garden plan</text>
+  <rect x="40" y="440" width="1520" height="128" rx="16" fill="#262725" fill-opacity=".8"/>
+  <text x="60" y="474" font-size="13.5" font-weight="600" letter-spacing="1.2" fill="#b4bcb2">THREADS</text><text x="143.5" y="474" font-size="14" fill="#c9cec6">2</text>
+  <text x="60" y="512" font-size="16.5" font-weight="600" fill="#f4f5ef">Move the blog</text><rect x="186" y="494" width="92" height="24" rx="12" fill="#f6cc4c"/><text x="232" y="511" font-size="13.5" font-weight="600" text-anchor="middle" fill="#1d1e1c">Needs you</text><text x="292" y="512" font-size="15" fill="#c9cec6">1 of 2 tasks done · Ada at work</text>
+  <rect x="40" y="528" width="1520" height="1" fill="#414440" fill-opacity=".7"/><text x="60" y="554" font-size="16.5" font-weight="600" fill="#f4f5ef">Garden plan</text>
 
   <!-- recent runs: only a failure takes a colour -->
-  <rect x="40" y="596" width="748" height="264" rx="16" fill="#1a1a2e" fill-opacity=".8"/>
-  <text x="60" y="630" font-size="13.5" font-weight="600" letter-spacing="1.2" fill="#64748b">RECENT RUNS</text><text x="185.5" y="630" font-size="14" fill="#94a3b8">last 3</text>
-  <text x="768" y="630" font-size="14" text-anchor="end" fill="#64748b">Hide</text>
-  <rect x="60" y="646" width="30" height="15" rx="3" fill="#64748b" fill-opacity=".6"/>
-  <rect x="94" y="646" width="30" height="15" rx="3" fill="#ef4444" fill-opacity=".6"/>
-  <rect x="128" y="646" width="30" height="15" rx="3" fill="#64748b" fill-opacity=".6"/>
-  <circle cx="66" cy="695" r="5" fill="#64748b"/><text x="86" y="700" font-size="16" font-weight="600" fill="#e2e8f0">files</text><text x="144.0" y="700" font-size="14.5" fill="#64748b">reagent · 1.0.3</text><text x="690" y="700" font-size="14.5" text-anchor="end" fill="#94a3b8">Finished</text><text x="768" y="700" font-size="14.5" text-anchor="end" fill="#64748b">35 ms</text>
-  <circle cx="66" cy="737" r="5" fill="#ef4444"/><text x="86" y="742" font-size="16" font-weight="600" fill="#e2e8f0" text-decoration="underline">openai</text><text x="153.6" y="742" font-size="14.5" fill="#64748b">reagent · 2.0.3 · by a schedule</text><text x="690" y="742" font-size="14.5" text-anchor="end" fill="#f87171">Needs setup</text><text x="768" y="742" font-size="14.5" text-anchor="end" fill="#64748b">1.8 s</text>
-  <circle cx="66" cy="779" r="5" fill="#64748b"/><text x="86" y="784" font-size="16" font-weight="600" fill="#e2e8f0">http</text><text x="134.4" y="784" font-size="14.5" fill="#64748b">reagent · 2.0.4</text><text x="690" y="784" font-size="14.5" text-anchor="end" fill="#94a3b8">Finished</text><text x="768" y="784" font-size="14.5" text-anchor="end" fill="#64748b">420 ms</text>
+  <rect x="40" y="596" width="748" height="264" rx="16" fill="#262725" fill-opacity=".8"/>
+  <text x="60" y="630" font-size="13.5" font-weight="600" letter-spacing="1.2" fill="#b4bcb2">RECENT RUNS</text><text x="185.5" y="630" font-size="14" fill="#c9cec6">last 3</text>
+  <text x="768" y="630" font-size="14" text-anchor="end" fill="#b4bcb2">Hide</text>
+  <rect x="60" y="646" width="30" height="15" rx="3" fill="#b4bcb2" fill-opacity=".6"/>
+  <rect x="94" y="646" width="30" height="15" rx="3" fill="#ffacb5" fill-opacity=".6"/>
+  <rect x="128" y="646" width="30" height="15" rx="3" fill="#b4bcb2" fill-opacity=".6"/>
+  <circle cx="66" cy="695" r="5" fill="#b4bcb2"/><text x="86" y="700" font-size="16" font-weight="600" fill="#f4f5ef">files</text><text x="144.0" y="700" font-size="14.5" fill="#b4bcb2">reagent · 1.0.3</text><text x="690" y="700" font-size="14.5" text-anchor="end" fill="#c9cec6">Finished</text><text x="768" y="700" font-size="14.5" text-anchor="end" fill="#b4bcb2">35 ms</text>
+  <circle cx="66" cy="737" r="5" fill="#ffacb5"/><text x="86" y="742" font-size="16" font-weight="600" fill="#f4f5ef" text-decoration="underline">openai</text><text x="153.6" y="742" font-size="14.5" fill="#b4bcb2">reagent · 2.0.3 · by a schedule</text><text x="690" y="742" font-size="14.5" text-anchor="end" fill="#ffacb5">Needs setup</text><text x="768" y="742" font-size="14.5" text-anchor="end" fill="#b4bcb2">1.8 s</text>
+  <circle cx="66" cy="779" r="5" fill="#b4bcb2"/><text x="86" y="784" font-size="16" font-weight="600" fill="#f4f5ef">http</text><text x="134.4" y="784" font-size="14.5" fill="#b4bcb2">reagent · 2.0.4</text><text x="690" y="784" font-size="14.5" text-anchor="end" fill="#c9cec6">Finished</text><text x="768" y="784" font-size="14.5" text-anchor="end" fill="#b4bcb2">420 ms</text>
 
   <!-- the schedules and the week ahead -->
-  <rect x="812" y="596" width="748" height="264" rx="16" fill="#1a1a2e" fill-opacity=".8"/>
-  <text x="832" y="630" font-size="13.5" font-weight="600" letter-spacing="1.2" fill="#64748b">SCHEDULES</text><text x="936.5" y="630" font-size="14" fill="#94a3b8">1</text>
-  <text x="1540" y="630" font-size="14" text-anchor="end" fill="#64748b">Hide</text>
-  <circle cx="838" cy="667" r="5" fill="#64748b"/><text x="858" y="672" font-size="16" font-weight="600" fill="#e2e8f0">Morning summary</text><text x="858" y="696" font-size="14.5" fill="#94a3b8">next in 10 hours · last 14 hours ago · 3 runs, 0 errors</text>
-  <rect x="832" y="716" width="708" height="1" fill="#2d2d4a" fill-opacity=".7"/>
-  <rect x="832" y="730" width="94" height="96" rx="10" fill="#6366f1" fill-opacity=".16"/>
-  <text x="879" y="760" font-size="13.5" text-anchor="middle" fill="#64748b">Fri</text><text x="879" y="786" font-size="15" font-weight="500" text-anchor="middle" fill="#e2e8f0">18</text><circle cx="879" cy="806" r="1.2" fill="#64748b"/>
-  <text x="981" y="760" font-size="13.5" text-anchor="middle" fill="#64748b">Sat</text><text x="981" y="786" font-size="15" font-weight="500" text-anchor="middle" fill="#94a3b8">19</text><circle cx="981" cy="806" r="3" fill="#818cf8"/>
-  <text x="1083" y="760" font-size="13.5" text-anchor="middle" fill="#64748b">Sun</text><text x="1083" y="786" font-size="15" font-weight="500" text-anchor="middle" fill="#94a3b8">20</text><circle cx="1083" cy="806" r="1.2" fill="#64748b"/>
-  <text x="1185" y="760" font-size="13.5" text-anchor="middle" fill="#64748b">Mon</text><text x="1185" y="786" font-size="15" font-weight="500" text-anchor="middle" fill="#94a3b8">21</text><circle cx="1185" cy="806" r="1.2" fill="#64748b"/>
-  <text x="1287" y="760" font-size="13.5" text-anchor="middle" fill="#64748b">Tue</text><text x="1287" y="786" font-size="15" font-weight="500" text-anchor="middle" fill="#94a3b8">22</text><circle cx="1287" cy="806" r="1.2" fill="#64748b"/>
-  <text x="1389" y="760" font-size="13.5" text-anchor="middle" fill="#64748b">Wed</text><text x="1389" y="786" font-size="15" font-weight="500" text-anchor="middle" fill="#94a3b8">23</text><circle cx="1389" cy="806" r="1.2" fill="#64748b"/>
-  <text x="1491" y="760" font-size="13.5" text-anchor="middle" fill="#64748b">Thu</text><text x="1491" y="786" font-size="15" font-weight="500" text-anchor="middle" fill="#94a3b8">24</text><circle cx="1491" cy="806" r="1.2" fill="#64748b"/>
+  <rect x="812" y="596" width="748" height="264" rx="16" fill="#262725" fill-opacity=".8"/>
+  <text x="832" y="630" font-size="13.5" font-weight="600" letter-spacing="1.2" fill="#b4bcb2">SCHEDULES</text><text x="936.5" y="630" font-size="14" fill="#c9cec6">1</text>
+  <text x="1540" y="630" font-size="14" text-anchor="end" fill="#b4bcb2">Hide</text>
+  <circle cx="838" cy="667" r="5" fill="#b4bcb2"/><text x="858" y="672" font-size="16" font-weight="600" fill="#f4f5ef">Morning summary</text><text x="858" y="696" font-size="14.5" fill="#c9cec6">next in 10 hours · last 14 hours ago · 3 runs, 0 errors</text>
+  <rect x="832" y="716" width="708" height="1" fill="#414440" fill-opacity=".7"/>
+  <rect x="832" y="730" width="94" height="96" rx="10" fill="#78d5c8" fill-opacity=".16"/>
+  <text x="879" y="760" font-size="13.5" text-anchor="middle" fill="#b4bcb2">Fri</text><text x="879" y="786" font-size="15" font-weight="500" text-anchor="middle" fill="#f4f5ef">18</text><circle cx="879" cy="806" r="1.2" fill="#b4bcb2"/>
+  <text x="981" y="760" font-size="13.5" text-anchor="middle" fill="#b4bcb2">Sat</text><text x="981" y="786" font-size="15" font-weight="500" text-anchor="middle" fill="#c9cec6">19</text><circle cx="981" cy="806" r="3" fill="#78d5c8"/>
+  <text x="1083" y="760" font-size="13.5" text-anchor="middle" fill="#b4bcb2">Sun</text><text x="1083" y="786" font-size="15" font-weight="500" text-anchor="middle" fill="#c9cec6">20</text><circle cx="1083" cy="806" r="1.2" fill="#b4bcb2"/>
+  <text x="1185" y="760" font-size="13.5" text-anchor="middle" fill="#b4bcb2">Mon</text><text x="1185" y="786" font-size="15" font-weight="500" text-anchor="middle" fill="#c9cec6">21</text><circle cx="1185" cy="806" r="1.2" fill="#b4bcb2"/>
+  <text x="1287" y="760" font-size="13.5" text-anchor="middle" fill="#b4bcb2">Tue</text><text x="1287" y="786" font-size="15" font-weight="500" text-anchor="middle" fill="#c9cec6">22</text><circle cx="1287" cy="806" r="1.2" fill="#b4bcb2"/>
+  <text x="1389" y="760" font-size="13.5" text-anchor="middle" fill="#b4bcb2">Wed</text><text x="1389" y="786" font-size="15" font-weight="500" text-anchor="middle" fill="#c9cec6">23</text><circle cx="1389" cy="806" r="1.2" fill="#b4bcb2"/>
+  <text x="1491" y="760" font-size="13.5" text-anchor="middle" fill="#b4bcb2">Thu</text><text x="1491" y="786" font-size="15" font-weight="500" text-anchor="middle" fill="#c9cec6">24</text><circle cx="1491" cy="806" r="1.2" fill="#b4bcb2"/>
 </svg>
