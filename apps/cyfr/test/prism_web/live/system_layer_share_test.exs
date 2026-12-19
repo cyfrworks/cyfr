@@ -637,12 +637,12 @@ defmodule PrismWeb.SystemLayerShareTest do
     end
 
     test "the owner's sheet shares a tincture with a chat: its card shows the audience, " <>
-           "answers by kind, 64 of 65 addresses and one more, the later always, no secret",
+           "answers by kind, every one of 64 addresses, the later always, no secret",
          %{ctx: ctx, view: view, plans: plans, threads: threads} do
       key = key!(ctx)
       reference = tincture!(ctx, "atlas", ["r:acme.weather"])
       weather!(ctx)
-      for n <- 1..64, do: answered!(ctx, %{line: "http host#{100 + n}.example"})
+      for n <- 1..63, do: answered!(ctx, %{line: "http host#{100 + n}.example"})
       answered!(ctx, %{line: "http ads.example", effect: "deny"})
 
       answered!(ctx, %{
@@ -678,7 +678,6 @@ defmodule PrismWeb.SystemLayerShareTest do
 
       assert card["Reagents it runs"] == "r:acme.weather"
       assert length(String.split(card["Addresses it may reach"], ", ")) == 64
-      assert card["More addresses"] == "1 more"
       assert card["Keys it may use"] == "weather_key for api.weather.example: " <> key.name
 
       # Read before the passkey, with Details closed: the chat and every
@@ -702,6 +701,26 @@ defmodule PrismWeb.SystemLayerShareTest do
       assert [%{tincture: ^reference, audience: "thread", thread_id: thread_id}] = shares(ctx)
       assert thread_id == plans.id
       assert lines(ctx, plans) == [owner(ctx) <> " shared atlas here: " <> link(ctx, shares(ctx))]
+    end
+
+    test "a share too long to show whole asks nothing, and its sheet says so and where to shorten it",
+         %{ctx: ctx, view: view, threads: threads} do
+      reference = tincture!(ctx, "atlas", ["r:acme.weather"])
+      weather!(ctx)
+      for n <- 1..65, do: answered!(ctx, %{line: "http host#{100 + n}.example"})
+
+      show!(view, Share.prompt(%{tincture: reference, name: "atlas"}, threads))
+      sheet = ~s(#system-layer-dialog [data-kind="share"] form#system-layer-share)
+
+      view
+      |> form(sheet, %{"audience" => "everyone", "person_daily" => "1", "total_daily" => "1"})
+      |> render_submit()
+
+      said = "too long to show in full where it is confirmed, so it is not asked"
+      wait_until(fn -> render(view) =~ said end, 2_000, "the refusal on the sheet")
+      assert render(view) =~ "under Permissions, then share it again."
+      assert {:ok, []} = pending(ctx)
+      assert shares(ctx) == []
     end
 
     test "two sheets of one tincture for two chats each show their chat before the " <>

@@ -194,7 +194,6 @@ defmodule Sanctum.Providers.Share do
                     {"to", "From now on offered to"},
                     {"line", "Its link is posted in"},
                     {"visits", "Visits that end"},
-                    {"visits_more", "More visits that end"},
                     {"warnings", "Before you share"}
                   ] ++ card_labels()
             },
@@ -642,15 +641,10 @@ defmodule Sanctum.Providers.Share do
   defp card_labels do
     [
       {"reagents", "Reagents it runs"},
-      {"reagents_more", "More reagents"},
       {"addresses", "Addresses it may reach"},
-      {"addresses_more", "More addresses"},
       {"keys", "Keys it may use"},
-      {"keys_more", "More keys"},
       {"storage", "Storage it may use"},
-      {"storage_more", "More storage"},
-      {"secrets", "Secrets it is handed"},
-      {"secrets_more", "More secrets"}
+      {"secrets", "Secrets it is handed"}
     ]
   end
 

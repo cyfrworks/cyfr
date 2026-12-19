@@ -127,13 +127,17 @@ defmodule Sanctum.Consent.Authz do
   @typedoc """
   What a sensitive change is: the operation as `tool.action`, its exact
   arguments, and, for the preview, the affected resource by name and any
-  public facts (never a secret argument's value).
+  public facts (never a secret argument's value). `stored` names, by
+  detail, what the request cannot shorten because it is stored, with the
+  sentence that says where it is shortened: what a person reads when that
+  detail is what makes the change too long to ask.
   """
   @type change :: %{
           required(:operation) => String.t(),
           required(:arguments) => map(),
           optional(:resource) => String.t(),
           optional(:details) => %{optional(String.t()) => String.t() | [String.t()]},
+          optional(:stored) => %{optional(String.t()) => String.t()},
           optional(:known) => boolean()
         }
 
@@ -435,7 +439,7 @@ defmodule Sanctum.Consent.Authz do
   defp change(instance, %{operation: operation, arguments: arguments} = change)
        when is_binary(operation) and is_map(arguments) do
     with {:ok, _named} <- Prima.OperationName.parse(operation),
-         [] <- Map.keys(change) -- [:operation, :arguments, :resource, :details, :known],
+         [] <- Map.keys(change) -- [:operation, :arguments, :resource, :details, :stored, :known],
          {:ok, digest} <- args_digest(instance, arguments) do
       {:ok, Map.put(change, :args_digest, digest)}
     else
@@ -501,21 +505,29 @@ defmodule Sanctum.Consent.Authz do
              labels: Prima.Operation.labelled(words, Map.keys(details)),
              known: Map.get(change, :known) == true
            ) do
-        {:ok, preview} -> {:ok, preview}
-        {:error, {:too_long, name}} -> {:error, too_long(words, name)}
-        {:error, _malformed} -> {:error, :invalid_request}
+        {:ok, preview} ->
+          {:ok, preview}
+
+        {:error, {:too_long, name}} ->
+          {:error, too_long(words, name, Map.get(change, :stored, %{}))}
+
+        {:error, _malformed} ->
+          {:error, :invalid_request}
       end
     end
   end
 
   # The refusal of a change too long to ask, naming its longest part: the
-  # detail in its reason, for a form to place it by, and in its sentence as
-  # a person reads that detail.
-  defp too_long(words, name) do
+  # detail in its reason, for a form to place it by, and in its sentence
+  # what shortens it: the detail as a person reads it, where the request
+  # names it, and the site's own words (`stored`) where it is stored.
+  defp too_long(words, name, stored) do
     shorten =
-      if name,
-        do: "Name fewer or shorter items under “#{Prima.Operation.label(words, name)}”.",
-        else: "Name fewer things in it."
+      case stored do
+        %{^name => way_out} -> way_out
+        _asked when is_nil(name) -> "Name fewer things in it."
+        _asked -> "Name fewer or shorter items under “#{Prima.Operation.label(words, name)}”."
+      end
 
     %Prima.Refusal{
       class: :invalid_argument,
@@ -562,7 +574,7 @@ defmodule Sanctum.Consent.Authz do
           {:ok, preview}
 
         {:error, {:too_long, name}} ->
-          {:error, too_long(Sanctum.Catalog.words(operation), name)}
+          {:error, too_long(Sanctum.Catalog.words(operation), name, %{})}
 
         {:error, _unheld} ->
           {:error, {:invalid_argument, unpreviewable()}}
