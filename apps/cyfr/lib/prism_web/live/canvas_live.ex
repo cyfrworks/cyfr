@@ -696,7 +696,7 @@ defmodule PrismWeb.CanvasLive do
             title="Your canvas: what happened, and what you can do"
             class="canvas-dock-wait"
           >
-            <.waits /> {notice_words(@notice)}
+            {notice_words(@notice)}
           </button>
           <button
             :if={@waiting.answers > 0}
@@ -706,7 +706,7 @@ defmodule PrismWeb.CanvasLive do
             title="Waiting for your answer: open it again"
             class="canvas-dock-wait"
           >
-            <.waits /> {@waiting.answers} waiting
+            {@waiting.answers} waiting
           </button>
           <.link
             :if={@waiting.passkeys > 0}
@@ -715,7 +715,7 @@ defmodule PrismWeb.CanvasLive do
             title="A browser asks to add a passkey to your account"
             class="canvas-dock-wait"
           >
-            <.waits /> Passkey waiting
+            Passkey waiting
           </.link>
           <.link
             :if={@waiting.offers > 0}
@@ -724,7 +724,7 @@ defmodule PrismWeb.CanvasLive do
             title="Files offered to you"
             class="canvas-dock-wait"
           >
-            <.waits /> {@waiting.offers} {if @waiting.offers == 1, do: "offer", else: "offers"}
+            {@waiting.offers} {if @waiting.offers == 1, do: "offer", else: "offers"}
           </.link>
           <span :if={@waiting.canvas} class="canvas-dock-wait canvas-dock-wait-closes">
             <button
@@ -734,7 +734,6 @@ defmodule PrismWeb.CanvasLive do
               title={"#{@waiting.canvas.name} #{@waiting.canvas.version}: update it in Preferences"}
               aria-label="A newer version of this canvas is ready"
             >
-              <.waits />
               <span class="canvas-dock-wait-long">A newer version of this canvas is ready</span>
               <span class="canvas-dock-wait-short" aria-hidden="true">Newer canvas</span>
             </button>

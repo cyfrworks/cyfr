@@ -74,15 +74,13 @@ test("under Settings the desktop and Aqua hear no key, and a focus that lands th
   assert.equal(settingsOpen(), true)
   for (const key of ["Escape", "Enter", "ArrowLeft"]) assert.equal(desktopKey({key, target: inside()}), false, key)
 
-  // The clock of the marks, which the same hook runs, finds none here.
-  globalThis.window.matchMedia = () => new EventTarget()
-  globalThis.IntersectionObserver = class {}
   const pushed = []
   const aqua = Object.assign(Object.create(AquaPanelKeys), {
-    el: {dataset: {}, addEventListener() {}, querySelectorAll: () => []}, pushEvent: (event) => pushed.push(event), handleEvent() {}
+    el: {dataset: {}, addEventListener() {}}, pushEvent: (event) => pushed.push(event), handleEvent() {}
   })
   aqua.mounted()
-  delete globalThis.IntersectionObserver
+  // What it says first is the screen's width.
+  assert.deepEqual(pushed.splice(0), ["posture"])
   const toggle = new Event("keydown", {cancelable: true})
   Object.assign(toggle, {key: "j", ctrlKey: true, altKey: false, shiftKey: false, metaKey: false})
   globalThis.window.dispatchEvent(toggle)

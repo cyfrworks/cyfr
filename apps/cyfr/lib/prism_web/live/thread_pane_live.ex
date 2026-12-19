@@ -2361,11 +2361,14 @@ defmodule PrismWeb.ThreadPaneLive do
 
         <.writing dom={@dom} partials={@partials} />
 
+        <%!-- The turn's, with nothing of it written yet and no step of it
+              up: the fizz, where its reply will stand. A step up says itself
+              with its flask above, so the two are never shown together. --%>
         <div
           :if={@running and Aqua.stream_texts(@partials) == [] and running_calls(@partials) == []}
           class="flex items-center gap-2 text-label font-semibold text-text-secondary"
         >
-          <.brew id={@dom <> "-brew"} />
+          <.fizz id={@dom <> "-fizz"} />
           <span>Thinking…</span>
         </div>
 

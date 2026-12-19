@@ -2,8 +2,7 @@
 // Copyright 2026 CYFR Works Inc.
 
 // The Aqua panel's hooks (PrismWeb.AquaPanelLive). aqua_panel.css places
-// the strip, the list, the panel and its floating lines at every width;
-// these wire the keyboard and the page to them.
+// the strip, the panel and its floating lines at every width; these wire the keyboard and the page to them.
 //
 // `AquaPanel`, on the panel (`#aqua-panel-sheet`), mounts each time a
 // thread or a chat opens. Escape from inside closes the panel and gives focus
@@ -22,20 +21,22 @@
 // panel closing removes it.
 //
 // `AquaPanelKeys`, on the panel's root, which is drawn open or closed,
-// sends `toggle` on Ctrl+J while no modal prompt is open and Settings does
-// not cover it. While the root says `data-showing="list"` a door's list is
-// before the person. It takes the focus as it comes in: the list itself in
-// the hand, its search on the desk, or its People at the server's
-// `aqua:people`. Escape inside it leaves it (`leave_list`), and in the hand
-// closes the panel. Left without a pick (`aqua:left`), the focus is the
-// door's that opened it; at a pick, the panel's. It runs the clock of the
-// marks in the strip and the lists (`sparkle.js`).
+// tells the panel whether the screen is the hand's (`posture`), and sends
+// `toggle` on Ctrl+J while no modal prompt is open and Settings does not
+// cover it. New's card takes the focus as it opens, on its People
+// (`aqua:people`); Escape inside it and a press on the canvas, whose frame
+// takes the focus, close it and nothing beneath it, and
+// a focus that went with it goes back to New (`aqua:left`), one the person
+// put elsewhere staying. Back at the strip
+// (`aqua:strip`) the focus is the row's of the thread on screen, else the
+// chosen tab's; in the hand, a thread come before the person takes it.
 //
-// `AquaStrip`, on the strip (`#aqua-strip`), hides the icons that do not
-// fit whole, the latest staying. The strip is one list to the keyboard:
-// Tab enters it at today, and the arrows, Home and End walk what is shown,
-// + and the foot's buttons among it. An icon that moves keeps the focus it
-// held.
+// `AquaStrip`, on the strip (`#aqua-strip`), brings the thread on screen in
+// sight in the list as it comes to be shown, and says where the words of the
+// row under the pointer or the keyboard stand. The strip is one list to the
+// keyboard: Tab enters it at its tabs, then at their first thread, and the
+// arrows, Home and End walk all of it, the tabs, + and the foot's buttons
+// among it. An icon that moves keeps the focus it held.
 //
 // `AquaFloat`, on the closed panel's floating lines (`#aqua-panel-afloat`,
 // inert, so the page under it takes every press), mounts each time the
@@ -56,11 +57,12 @@
 import {postureFor} from "./geometry.js"
 import {settingsOpen} from "../hooks/cover.js"
 import {localTimes} from "../system_layer/index.js"
-import {sparkles} from "./sparkle.js"
 
 const BUTTON = "aqua-panel-button"
 const PALETTE = "command-palette"
-const LIST = "aqua-panel-list"
+const CARD = "aqua-strip-people"
+const START = "aqua-strip-start"
+const STRIP = "aqua-strip"
 const SHEET = "aqua-panel-sheet"
 const PEOPLE = "aqua-panel-people"
 const LINE = "[data-afloat-line]"
@@ -103,6 +105,7 @@ export const AquaPanel = {
         insert.click()
         return insert.focus()
       }
+      if (inHand()) return this.pushEvent("strip", {})
       focusButton()
       this.pushEvent("close", {})
     }
@@ -255,63 +258,81 @@ export const AquaPanelKeys = {
       if (!isToggle(event) || modalOpen()) return
       event.preventDefault()
       if (settingsOpen()) return
-      // Closing from inside the panel or a list gives focus back to Aqua's
-      // button, as Escape does; a close from the page leaves focus where
-      // it was.
-      if ([byId(SHEET), byId(LIST)].some((el) => el && el.contains(focused()))) focusButton()
+      // Closing from inside the panel gives focus back to Aqua's tab, as
+      // Escape does; a close from the page leaves focus where it was.
+      if (byId(SHEET)?.contains(focused())) focusButton()
       this.pushEvent("toggle", {})
     }
-    // Escape inside the list leaves it, and nothing beneath it.
-    this.onListKey = (event) => {
+    this.onCardKey = (event) => {
       if (event.key !== "Escape" || event.defaultPrevented || event.isComposing) return
-      if (!event.target?.closest?.(`#${LIST}`) || this.el.dataset?.showing !== "list") return
+      if (!event.target?.closest?.(`#${CARD}`)) return
       event.preventDefault()
-      if (!inHand()) return this.pushEvent("leave_list", {})
-      focusButton()
-      this.pushEvent("close", {})
+      this.pushEvent("close_people", {})
     }
+    // A press on the canvas is its frame's, which the page never hears: the
+    // frame takes the focus instead. One outside the card within the page is
+    // the card's own (`phx-click-away`).
+    this.onBlur = () => {
+      if (byId(CARD) && focused()?.tagName === "IFRAME") this.pushEvent("close_people", {})
+    }
+    this.onResize = () => this.tell()
+    window.addEventListener("resize", this.onResize)
     window.addEventListener("keydown", this.onKey)
-    this.el.addEventListener("keydown", this.onListKey)
+    window.addEventListener("blur", this.onBlur)
+    this.el.addEventListener("keydown", this.onCardKey)
     this.handleEvent("aqua:people", () => byId(PEOPLE)?.focus())
-    this.handleEvent("aqua:left", ({to}) => byId(to)?.focus())
-    this.sparkles = sparkles(this.el)
+    this.handleEvent("aqua:left", () => {
+      if (lost()) byId(START)?.focus()
+    })
+    this.handleEvent("aqua:strip", () => {
+      const strip = byId(STRIP)
+      const at = strip?.querySelector("ul [aria-current]") || strip?.querySelector('[role="tab"][aria-selected="true"]')
+      at?.focus()
+    })
+    this.tell()
+  },
+
+  // The panel's view is another after a reconnect, and knows nothing yet.
+  disconnected() {
+    this.posture = null
+  },
+
+  reconnected() {
+    this.tell()
+  },
+
+  // Whether the screen is the hand's or the desk's, said first and at each
+  // turn: the view decides by it what the hand shows.
+  tell() {
+    const posture = postureFor(window.innerWidth)
+    if (posture === this.posture) return
+    this.posture = posture
+    this.pushEvent("posture", {posture})
   },
 
   updated() {
-    this.sparkles.updated()
     const showing = this.el.dataset?.showing
     const turned = showing !== this.showing
     this.showing = showing
-    if (!turned) return
-    if (showing === "list") return this.enter()
-    // A pick: the focus goes from the list to the panel it opened. A list
-    // left without one names where the focus goes next (`aqua:left`).
-    const at = focused()
-    if (!at || at === document.body || byId(LIST)?.contains(at)) byId(SHEET)?.focus()
+    if (!turned || showing !== "thread" || !inHand()) return
+    if (lost() || byId(STRIP)?.contains(focused())) byId(SHEET)?.focus()
   },
 
   destroyed() {
     window.removeEventListener("keydown", this.onKey)
-    this.sparkles.destroyed()
-  },
-
-  enter() {
-    const list = byId(LIST)
-    if (!list) return
-    if (inHand()) list.focus()
-    else focusIn(list, 'input[type="search"]')
+    window.removeEventListener("blur", this.onBlur)
+    window.removeEventListener("resize", this.onResize)
   }
 }
 
 export const AquaStrip = {
   mounted() {
     this.onKey = (event) => this.walk(event)
+    this.onRow = (event) => this.at(event.target?.closest?.(".aqua-strip-row"))
     this.el.addEventListener("keydown", this.onKey)
-    if (typeof ResizeObserver === "function") {
-      this.sized = new ResizeObserver(() => this.fit())
-      this.sized.observe(this.el)
-    }
-    this.fit()
+    this.el.addEventListener("pointerover", this.onRow)
+    this.el.addEventListener("focusin", this.onRow)
+    this.show()
   },
 
   beforeUpdate() {
@@ -320,39 +341,37 @@ export const AquaStrip = {
 
   updated() {
     // Only a focus the patch lost: one moved elsewhere meanwhile stays.
-    const at = focused()
-    if (this.held && (!at || at === document.body)) this.held.focus()
+    if (this.held && lost()) this.held.focus()
     this.held = null
-    this.fit()
+    this.show()
   },
 
-  destroyed() {
-    if (this.sized) this.sized.disconnect()
+  // Where the row's words stand: the row scrolls, they do not.
+  at(row) {
+    if (!row) return
+    const {top, height} = row.getBoundingClientRect()
+    document.documentElement.style.setProperty("--strip-tip", `${top + height / 2}px`)
   },
 
-  // Today's icon always stands; after it the first that ends past the foot
-  // of the room the strip leaves them goes, with every one after it. The
-  // doors at the foot count what is new behind them, shown or not.
-  fit() {
-    const threads = this.el.querySelector("ul")
-    if (!threads) return
-    const icons = Array.from(threads.children)
-    for (const icon of icons) icon.hidden = false
-    const room = threads.clientHeight
-    const past = icons.findIndex((icon, i) => i > 0 && icon.offsetTop + icon.offsetHeight > room + 1)
-    const hidden = past === -1 ? [] : icons.slice(past)
-    const at = focused()
-    if (hidden.some((icon) => icon.contains(at))) focusButton()
-    for (const icon of hidden) icon.hidden = true
+  // Another tab's list begins at its top, and the thread on screen is
+  // brought in sight as it comes to be shown, never while the person
+  // scrolls past it.
+  show() {
+    const tab = this.el.querySelector('[role="tab"][aria-selected="true"]')?.id
+    const shown = this.el.querySelector("ul [aria-current]")
+    const id = shown?.closest("li")?.id
+    if (tab !== this.tab) {
+      const list = this.el.querySelector("ul")
+      if (list) list.scrollTop = 0
+    }
+    if (shown && (tab !== this.tab || id !== this.shown)) shown.scrollIntoView({block: "nearest"})
+    this.tab = tab
+    this.shown = id
   },
 
   // What the arrows walk, in order.
   stops() {
-    return Array.from(this.el.querySelectorAll("button, a[href]")).filter(
-      (stop) =>
-        !stop.closest("[hidden], [popover]:not(:popover-open)") &&
-        (typeof stop.getClientRects !== "function" || stop.getClientRects().length > 0)
-    )
+    return Array.from(this.el.querySelectorAll("button, a[href]")).filter((stop) => stop.getClientRects().length > 0)
   },
 
   walk(event) {
@@ -395,6 +414,8 @@ function focusIn(root, selector) {
 
 const byId = (id) => (typeof document !== "undefined" && document.getElementById(id)) || null
 const focused = () => (typeof document !== "undefined" && document.activeElement) || null
+// No element has the focus, as after a patch took the one that had it.
+const lost = () => !focused() || focused() === document.body
 const inHand = () => postureFor(window.innerWidth) === "hand"
 
 function focusButton() {

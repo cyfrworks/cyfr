@@ -184,7 +184,7 @@
 :root {
   --canvas-dock-height: 48px;
   --canvas-dock-top: calc(8px + var(--canvas-dock-height));
-  --canvas-foot: calc(var(--strip-foot, 0px) + var(--canvas-dock-top) + 8px);
+  --canvas-foot: calc(var(--canvas-dock-top) + 8px);
 }
 
 /* The dock: the open tinctures in the middle of the foot, as wide as they
@@ -237,21 +237,16 @@
   pointer-events: auto;
   touch-action: none;
 }
-/* A touch browser gives a finger's press to the nearest thing that answers
- * a press, and the hand's bar stands right under the edge: a style of its
- * own while pressed makes the edge such a thing, so a swipe begun on it is
- * the edge's and not a button's below. */
-.canvas-dock-edge:active { outline-color: transparent; }
 
 /* The desktop's area (PrismWeb.Layouts' root): the screen after the strip
  * on the desk (--thread-list, aqua_panel.css) and after the panel while it
  * is pinned and shows anything (--aqua-docked, the same file's), and in the
- * hand above the bar at the screen's bottom (--strip-foot). The dock is
+ * hand under the canvas's own head (--hand-head). The dock is
  * inside it, so it stands in the middle of what the canvas has, and a dock
  * hidden below the foot is clipped, never scrolled to. */
 .canvas-shell {
   position: absolute;
-  inset: 0 0 var(--strip-foot, 0px) calc(var(--thread-list, 0px) + var(--aqua-docked, 0px));
+  inset: var(--hand-head, 0px) 0 0 calc(var(--thread-list, 0px) + var(--aqua-docked, 0px));
   overflow: clip;
 }
 
@@ -262,9 +257,14 @@
 .settings-overlay { position: fixed; inset: 0; z-index: 72; }
 
 /* While something waits for the person the dock stands over Settings'
- * window too (72), so a card put away is never out of sight. Over nothing
- * else: the panel, which in the hand takes the screen, covers it. */
+ * window too (72), so a card put away is never out of sight, and in the
+ * hand over the strip, which is there the whole screen. Over nothing else:
+ * the panel, which in the hand takes the screen, covers it. */
 :root:has(#settings-overlay) .canvas-dock[data-canvas-waits] { z-index: 73; }
+@media (width < theme(--breakpoint-desk)) {
+  :root:has(#aqua-panel-root[data-showing="list"]):not(:has(#aqua-strip-people)) .canvas-dock[data-canvas-waits] { z-index: 73; }
+  :root:has(.canvas-dock[data-canvas-waits]) .aqua-strip { padding-bottom: var(--canvas-foot); }
+}
 /* The page and the list beside it then end above the dock, so it covers
  * nothing of either: not a last line, nor a bar a page keeps at its foot. */
 :root:has(.canvas-dock[data-canvas-waits]) :is(.settings-page, .settings-list) { padding-bottom: var(--canvas-foot); }
@@ -338,7 +338,7 @@
 
 /* In the hand an open app shows as its icon, its name in its title and
  * label. */
-@media (width < 1024px) {
+@media (width < theme(--breakpoint-desk)) {
   .canvas-dock-edge { height: 12px; }
   .canvas-dock-app { gap: 0; padding: 0 8px; }
   .canvas-dock-app-name { display: none; }

@@ -55,11 +55,11 @@ defmodule PrismWeb.ShellLive do
 
   At the screen's left edge is the frame's left side
   (`PrismWeb.AquaPanelLive`): the strip of the person's threads and
-  chats, with Aqua's button, Chats and Settings at its foot, the two
-  doors' lists, and the one panel that holds what is picked, a
-  thread of the person's own or a chat. It is this view's nested LiveView, so it
-  too stays while the pages change. It gets no frame's port, and no
-  message body enters a frame.
+  chats, with the tabs Aqua and Chats over them and Settings at its foot,
+  and the one panel that holds what is picked, a thread of the person's
+  own or a chat. It is this view's nested LiveView, so it too stays while
+  the pages change. It gets no frame's port, and no message body enters a
+  frame.
 
   The document's end ends the shell: `terminate/2` writes any gesture
   still waiting to be written (once more on the newer layout when another
@@ -1382,9 +1382,16 @@ defmodule PrismWeb.ShellLive do
   # stands and was not refused.
   defp opened_once(socket, key, id) do
     case Frames.get(socket.assigns.frames, key) do
-      %{state: state} when state != :refused -> mark_door(socket, %{id => nil})
+      %{state: state} when state != :refused -> socket |> mark_door(%{id => nil}) |> canvas_side()
       _not_opened -> socket
     end
+  end
+
+  # A tincture opened: the panel, which in the hand shows a thread's
+  # messages or its canvas, turns to the canvas it stands on.
+  defp canvas_side(socket) do
+    if pid = socket.assigns.aqua_panel, do: send(pid, :canvas)
+    socket
   end
 
   # The listing was read again, by whichever reader: what it holds now and

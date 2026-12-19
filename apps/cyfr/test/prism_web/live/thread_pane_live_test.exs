@@ -4746,6 +4746,26 @@ defmodule PrismWeb.ThreadPaneLiveTest do
 
     @rows ~s([data-test="tool-activity"])
 
+    # The fizz says a reply is on its way and the flask that a step is
+    # under way: never both, and neither once the turn has ended.
+    test "the fizz stands at the foot until the turn writes or takes a step up, whose line has the flask in its place",
+         %{conn: conn, athanor: athanor, thread: thread, user: user} do
+      pane = open_pane(conn, athanor, thread)
+      told = told(pane, thread)
+      shown = fn -> {has_element?(pane, ".sparkle"), has_element?(pane, @rows <> " .brew")} end
+      assert shown.() == {false, false}
+
+      runs(told, user, "trn_a")
+      assert shown.() == {true, false}
+      told.(:tool_activity, listed("trn_a", 1, [ran("Read a file", :running)]))
+      assert shown.() == {false, true}
+      told.(:tool_activity, listed("trn_a", 1, []))
+      assert shown.() == {true, false}
+      told.(:turn_finished, nil)
+      assert shown.() == {false, false}
+      Cyfr.Test.Sandbox.end_views()
+    end
+
     test "a list of an ended turn, of another turn or of an earlier holder of the running one " <>
            "shows no rows; the running turn's own does",
          %{conn: conn, athanor: athanor, thread: thread, user: user} do
