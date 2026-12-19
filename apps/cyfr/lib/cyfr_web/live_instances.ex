@@ -7,8 +7,9 @@ defmodule CyfrWeb.LiveInstances do
   serves: every `/live` socket's transport process
   (`CyfrWeb.LiveSocket.connect/3`), every connected LiveView
   (`CyfrWeb.ContextGuard`'s mount hooks), every device channel
-  (`Emissary.Web.DeviceChannel`) and every frame's stream connection
-  (`Emissary.Web.FrameSocket`) registers here under its CYFR's id,
+  (`Emissary.Web.DeviceChannel`), every frame's stream connection
+  (`Emissary.Web.FrameSocket`) and the link service's control channel
+  (`CyfrWeb.Ingress.LinkControl`) registers here under its CYFR's id,
   holding its kind and the opening's activation. An entry ends with its
   process.
 
@@ -16,38 +17,55 @@ defmodule CyfrWeb.LiveInstances do
   only for a LiveView registered under the CYFR and activation its own
   socket was admitted for, so an upload token one CYFR's page signed
   registers nothing at another's, whose endpoint secret is the same.
-  `CyfrWeb.LiveSocket.disconnect/1` ends every socket one opening holds,
-  and no other's: the sockets carry no id a broadcast could reach. The
-  opening's close ends its device channels and frame connections the same
-  way, by their kinds here. And the console's serializer
+  `CyfrWeb.LiveSocket` ends every connection of an opening that ends, and
+  no other's (`connections/1`): they carry no id a broadcast could reach.
+  And the console's serializer
   (`CyfrWeb.LiveSerializer`) knows by `socket?/1` whether the process that
   spawned it is the socket a frame came in on.
   """
 
   @typedoc """
   What a registered process is: a `/live` socket's transport, a LiveView,
-  a device channel or a frame's stream connection.
+  a device channel, a frame's stream connection or the link service's
+  control channel. Every kind but a LiveView, which ends with its socket,
+  is a connection: its process ends on `disconnect/0`.
   """
-  @type kind :: :socket | :view | :device | :frame
+  @type kind :: :socket | :view | :device | :frame | :link
 
-  @kinds [:socket, :view, :device, :frame]
+  @connections [:socket, :device, :frame, :link]
+  @kinds [:view | @connections]
 
   @doc false
   def child_spec(_arg), do: Registry.child_spec(keys: :duplicate, name: __MODULE__)
 
   @doc """
   Register the calling process as a `kind` serving `instance`'s opening,
-  for its life. Registering again under the same opening is a no-op.
+  for its life. Registering again under the same opening is a no-op. A
+  connection whose opening ended between its admission and this, after
+  that opening's connections were read to be ended, is told to end.
   """
   @spec register(kind(), Prima.Instance.t()) :: :ok
   def register(kind, %Prima.Instance{id: id, activation: activation} = instance)
       when kind in @kinds do
     unless registered?(self(), kind, instance) do
       {:ok, _owner} = Registry.register(__MODULE__, id, {kind, activation})
+
+      if kind in @connections and Cyfr.Instances.Gate.state(instance) == :closed,
+        do: send(self(), disconnect())
     end
 
     :ok
   end
+
+  @doc """
+  The message a connection's process ends on: the one Phoenix drains its
+  own sockets with as a server restarts, which closes a page's socket 1012,
+  so the page connects again where it stands. Phoenix's other,
+  `"disconnect"`, closes it 1000, at which LiveView loads the page afresh,
+  seconds later.
+  """
+  @spec disconnect() :: :socket_drain
+  def disconnect, do: :socket_drain
 
   @doc "Whether `pid` is registered as a `kind` serving `instance`'s opening."
   @spec registered?(pid(), kind(), Prima.Instance.t()) :: boolean()
@@ -69,4 +87,9 @@ defmodule CyfrWeb.LiveInstances do
   def pids(kind, %Prima.Instance{id: id, activation: activation}) do
     for {pid, {^kind, ^activation}} <- Registry.lookup(__MODULE__, id), do: pid
   end
+
+  @doc "The connections of every kind that serve `instance`'s opening."
+  @spec connections(Prima.Instance.t()) :: [pid()]
+  def connections(%Prima.Instance{} = instance),
+    do: Enum.flat_map(@connections, &pids(&1, instance))
 end

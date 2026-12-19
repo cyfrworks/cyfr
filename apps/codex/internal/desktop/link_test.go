@@ -691,13 +691,18 @@ func TestASetupLinkNotLetInAsksBeforeItShowsItsRequest(t *testing.T) {
 
 // An invitation's link whose CYFR does not let this computer in says why
 // that may be, never its request: a CYFR lets in any computer while an
-// invitation is open, so this one was used, cancelled or expired, or too
-// many are joining at once. A plain link's refusal still shows the request.
+// invitation is open, so it is starting again or too many are joining at
+// once, which a minute mends and which is said first, or this one was used,
+// cancelled or expired. A plain link's refusal still shows the request.
 func TestAnInvitationsLinkNotLetInSaysWhyAndShowsNoRequest(t *testing.T) {
 	la := newLinkedApp(t, t.TempDir())
 	text, _ := linkVector(t, "invite")
 	if got := la.post(t, "/bootstrap/connect", paste(text)); got.Join != nil || got.Error != InvitationRefused || la.tunnels[0].asks != 1 {
 		t.Fatalf("answered %+v after %d asks", got, la.tunnels[0].asks)
+	}
+	wait, spent := strings.Index(InvitationRefused, "try again in a minute"), strings.Index(InvitationRefused, "been used")
+	if wait < 0 || spent < wait {
+		t.Fatalf("the sentence blames the invitation before it says to try again: %s", InvitationRefused)
 	}
 	text, _ = linkVector(t, "")
 	if got := la.post(t, "/bootstrap/connect", paste(text)); got.Join == nil || got.Error != "" {

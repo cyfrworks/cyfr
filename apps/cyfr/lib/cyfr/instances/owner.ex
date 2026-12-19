@@ -93,7 +93,8 @@ defmodule Cyfr.Instances.Owner do
 
   A piece's exit ends the opening: the lease lost, the file's supervisor
   gone. The opening's supervisor then stops every piece in reverse order,
-  every participant's `close/1` deletes what was that activation's and
+  every participant's `close/1` ends what still asks that activation, its
+  connections among them (`CyfrWeb.LiveSocket`), and deletes what was its and
   can still reach (the job claims it took cannot be deleted once the
   file's pools have stopped, and are left to lapse with their leases),
   `:closed` is published, and the owner exits, so its supervisor

@@ -221,10 +221,9 @@ defmodule Emissary.Web.DeviceChannel do
       again; the recorded sentence says whether it was the address's and
       the installation's or this device's own).
     * `closing`, 1001 (`closing`) — the opening of this CYFR that admitted
-      the channel is closing: the channel's process registers under it
-      (`CyfrWeb.LiveInstances`, kind `:device`) and ends on the
-      `"disconnect"` the close sends its connections
-      (`%Phoenix.Socket.Broadcast{}`), as a `/live` socket does.
+      the channel is ending: the channel's process registers under it
+      (`CyfrWeb.LiveInstances`, kind `:device`) and ends on the message
+      that ends every connection of it (`CyfrWeb.LiveSocket`).
 
   A renewal the gate refused was recorded by the gate; the close records
   nothing more.
@@ -423,7 +422,7 @@ defmodule Emissary.Web.DeviceChannel do
 
   # The opening's close: the channel ends, its streams with it, and a
   # reconnect meets the gate. Nothing is refused, so nothing is recorded.
-  def handle_info(%Phoenix.Socket.Broadcast{event: "disconnect"}, state),
+  def handle_info(:socket_drain, state),
     do: {:stop, :normal, {Device.close_code(:closing), "closing"}, state}
 
   def handle_info(

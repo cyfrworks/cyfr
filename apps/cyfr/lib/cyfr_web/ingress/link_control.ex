@@ -17,7 +17,9 @@ defmodule CyfrWeb.Ingress.LinkControl do
 
     * from the service, `link {text}` when the channel opens, kept for
       whoever shows the link (`Sanctum.Link.channel_open/2`); `admit
-      {key}`, answered `answer {key, admit}` (`Sanctum.Link.admit/2`);
+      {key}`, answered `answer {key, admit}` (`Sanctum.Link.admit/2`), or
+      not at all when this CYFR could not read whether the key stands,
+      which the service takes as no answer and remembers as no refusal;
       `peers {keys, paths}`, each reported peer that does not stand
       dropped and each one's path kept for the device list
       (`Sanctum.Link.reconcile/2`);
@@ -27,6 +29,10 @@ defmodule CyfrWeb.Ingress.LinkControl do
   A frame that is no such message from the service, one before `link`,
   or a binary frame closes the channel: the service opens it again, and
   admits no one new meanwhile.
+
+  A channel asks the one opening its upgrade was admitted to, and ends
+  with it (`CyfrWeb.LiveInstances`, kind `:link`; `CyfrWeb.LiveSocket`):
+  the service opens it again, and the new one asks the opening there is.
   """
 
   @behaviour WebSock
@@ -65,7 +71,10 @@ defmodule CyfrWeb.Ingress.LinkControl do
   end
 
   @impl WebSock
-  def init(state), do: {:ok, state}
+  def init(state) do
+    :ok = CyfrWeb.LiveInstances.register(:link, state.instance)
+    {:ok, state}
+  end
 
   @impl WebSock
   def handle_in({text, opcode: :text}, state) do
@@ -75,10 +84,10 @@ defmodule CyfrWeb.Ingress.LinkControl do
         {:ok, %{state | open: true}}
 
       {{:ok, %{"type" => "admit", "key" => key}}, true} ->
-        reply(
-          %{"type" => "answer", "key" => key, "admit" => Sanctum.Link.admit(state.instance, key)},
-          state
-        )
+        case Sanctum.Link.admit(state.instance, key) do
+          :unread -> {:ok, state}
+          admit -> reply(%{"type" => "answer", "key" => key, "admit" => admit}, state)
+        end
 
       {{:ok, %{"type" => "peers", "keys" => keys, "paths" => paths}}, true} ->
         :ok = Sanctum.Link.reconcile(state.instance, Map.new(Enum.zip(keys, paths)))
@@ -94,6 +103,11 @@ defmodule CyfrWeb.Ingress.LinkControl do
 
   @impl WebSock
   def handle_info({:link_drop, key}, state), do: reply(%{"type" => "drop", "key" => key}, state)
+
+  # Its opening ended: 1001, going away.
+  def handle_info(:socket_drain, state),
+    do: {:stop, :normal, {1001, "closing"}, state}
+
   def handle_info(_other, state), do: {:ok, state}
 
   defp reply(message, state), do: {:push, {:text, Jason.encode!(message)}, state}

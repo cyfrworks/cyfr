@@ -38,8 +38,7 @@ defmodule Emissary do
 
   @doc """
   Every module of Emissary that holds work for a CYFR between requests
-  (`Prima.InstanceParticipant`): the MCP subscriptions. Its web layer's
-  are `Emissary.Web.participants/0`.
+  (`Prima.InstanceParticipant`): the MCP subscriptions.
   """
   @spec participants() :: [module()]
   def participants, do: [Emissary.MCP.Subscriptions]

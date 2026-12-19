@@ -345,6 +345,25 @@ defmodule Sanctum.LinkTest do
     end
   end
 
+  describe "a key the store does not speak for" do
+    # An opening that has ended reads nothing, as a store that does not
+    # answer: the channel says neither yes nor no, so the link service
+    # remembers no refusal, and the key is asked about again.
+    test "is answered nothing at the control channel, and is refused everywhere else" do
+      ended = %{instance() | activation: Prima.Instance.new_activation()}
+      peer = hex(key())
+      ask = {Jason.encode!(%{"type" => "admit", "key" => peer}), opcode: :text}
+      state = %{instance: ended, open: true}
+
+      assert CyfrWeb.Ingress.LinkControl.handle_in(ask, state) == {:ok, state}
+      assert Link.admit(ended, peer) == :unread
+      assert Link.reach(ended, peer) == :refused
+
+      :sys.get_state(Link)
+      assert Link.resolve(ended, Link.code(peer).code) == {:error, :no_match}
+    end
+  end
+
   describe "the control channel's messages" do
     test "every service message decodes, and every refusal is no message" do
       for %{"from" => "service", "message" => message, "why" => why} <- @vectors["messages"],

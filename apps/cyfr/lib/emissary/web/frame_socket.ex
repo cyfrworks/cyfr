@@ -30,9 +30,9 @@ defmodule Emissary.Web.FrameSocket do
   never looks idle to an intermediary, and one that answers nothing for a
   minute is closed. A connection registers under the opening its upgrade
   was admitted for (`CyfrWeb.LiveInstances`, kind `:frame`), and that
-  opening's close ends it (`quiesce/1`, `closing`), a close the frame's
-  client opens again after as after a broken connection, where the
-  CYFR's gate admits or refuses it.
+  opening's end ends it (`CyfrWeb.LiveSocket`, `closing`), a close the
+  frame's client opens again after as after a broken connection, where
+  the CYFR's gate admits or refuses it.
 
   ## A subscription
 
@@ -181,8 +181,6 @@ defmodule Emissary.Web.FrameSocket do
   not cover.
   """
 
-  use Prima.InstanceParticipant
-
   @behaviour WebSock
 
   alias Cyfr.Bus.{
@@ -288,17 +286,6 @@ defmodule Emissary.Web.FrameSocket do
     conn
     |> Plug.Conn.upgrade_adapter(:websocket, {__MODULE__, state, opts})
     |> Plug.Conn.halt()
-  end
-
-  @doc """
-  At `instance`'s opening's close, end every stream connection that
-  opening admitted, bound to a frame or not; another opening's, of the
-  CYFR or of another, stay. Each is told to close and closes as it reads
-  the message, so asking again while the close waits only repeats it.
-  """
-  @impl Prima.InstanceParticipant
-  def quiesce(%Prima.Instance{} = instance) do
-    Enum.each(CyfrWeb.LiveInstances.pids(:frame, instance), &send(&1, {__MODULE__, :closing}))
   end
 
   @doc "The refusal every subscription of a connection that fell too far behind ends with."
@@ -430,7 +417,7 @@ defmodule Emissary.Web.FrameSocket do
   def handle_info({__MODULE__, :replaced}, state),
     do: {:stop, :normal, {TinctureWire.close_code(:replaced), "replaced"}, state}
 
-  def handle_info({__MODULE__, :closing}, state),
+  def handle_info(:socket_drain, state),
     do: {:stop, :normal, {TinctureWire.close_code(:closing), "closing"}, state}
 
   # Its own frame credential suspended or revoked, and its person's
