@@ -21,15 +21,23 @@ defmodule Prism.AppearanceTest do
 
   @app_css Path.expand("../../assets/css/app.css", __DIR__)
 
-  test "the accent is the console's own in each mode, as app.css spells the pair" do
-    [_, light, dark] =
-      Regex.run(
-        ~r/--color-accent-primary:\s*light-dark\((#[0-9a-f]{6}),\s*(#[0-9a-f]{6})\);/,
-        File.read!(@app_css)
-      )
+  test "the accent a canvas is told is the look's teal, and white is read on it in each mode" do
+    [_, teal] = Regex.run(~r/--color-border-focus:\s*light-dark\((#[0-9a-f]{6}),/, File.read!(@app_css))
 
-    assert %{"accent" => ^light, "mode" => "light"} = Appearance.block(%{}, "light")
-    assert %{"accent" => ^dark, "mode" => "dark"} = Appearance.block(%{}, "dark")
+    assert %{"accent" => ^teal, "mode" => "light"} = Appearance.block(%{}, "light")
+    assert %{"accent" => dark, "mode" => "dark"} = Appearance.block(%{}, "dark")
+
+    for accent <- [teal, dark], do: assert(1.05 / (luminance(accent) + 0.05) >= 4.5, accent)
+  end
+
+  defp luminance("#" <> hex) do
+    [r, g, b] =
+      for <<pair::binary-size(2) <- hex>> do
+        c = String.to_integer(pair, 16) / 255
+        if c <= 0.03928, do: c / 12.92, else: :math.pow((c + 0.055) / 1.055, 2.4)
+      end
+
+    0.2126 * r + 0.7152 * g + 0.0722 * b
   end
 
   test "the mode is the person's choice, else what their browser says the system shows, else dark" do
@@ -59,7 +67,7 @@ defmodule Prism.AppearanceTest do
              "dark"
            ) == %{
              "mode" => "dark",
-             "accent" => "#6366f1",
+             "accent" => "#187d75",
              "locale" => "pt-PT",
              "time_zone" => "Europe/Lisbon",
              "safe_areas" => %{"top" => 47, "right" => 0, "bottom" => 34, "left" => 512}

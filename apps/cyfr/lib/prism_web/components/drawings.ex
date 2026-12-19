@@ -232,23 +232,41 @@ defmodule PrismWeb.Drawings do
     """
   end
 
-  # The square star of the hat, on a 7-unit grid.
-  @star "M3 0h1v2h1v1h2v1H5v1H4v2H3V5H2V4H0V3h2V2h1z"
+  # The one star of the look, round and flat, about its middle: each size
+  # drawn for itself. What it says is its colour: gold waits, purple is new.
+  @stars %{
+    whole:
+      "M-.45 -9.08C-.23 -9.59 .3 -9.91 .86 -9.86C1.42 -9.81 1.89 -9.41 2.02 -8.86C2.46 -6.92 2.55 -4.69 3.77 -3.28C4.88 -2.01 6.74 -1.42 8.41 -.75C8.97 -.52 9.32 .04 9.28 .65C9.24 1.25 8.81 1.76 8.22 1.91C6.43 2.36 4.42 2.56 3.09 3.68C1.65 4.88 1.08 6.99 .27 8.81C.05 9.31 -.46 9.6 -1 9.55C-1.54 9.49 -1.98 9.09 -2.1 8.56C-2.49 6.71 -2.76 4.65 -3.91 3.28C-4.92 2.07 -6.62 1.44 -8.17 .81C-8.76 .58 -9.12 -.01 -9.08 -.63C-9.03 -1.26 -8.59 -1.79 -7.98 -1.94C-6.29 -2.36 -4.36 -2.51 -3.12 -3.58C-1.64 -4.87 -1.26 -7.16 -.45 -9.08Z",
+    mid:
+      "M-1.45 -5.17C-1.38 -5.54 -1.08 -5.81 -.72 -5.86C-.35 -5.9 -0 -5.71 .15 -5.37C.67 -4.28 .91 -2.93 1.79 -2.21C2.5 -1.64 3.57 -1.59 4.52 -1.38C4.93 -1.3 5.23 -.96 5.27 -.55C5.31 -.14 5.09 .25 4.71 .41C3.79 .82 2.68 1.01 2.07 1.74C1.38 2.55 1.45 3.85 1.2 4.96C1.12 5.3 .83 5.55 .49 5.58C.14 5.61 -.18 5.41 -.32 5.09C-.75 4.07 -1.06 2.89 -1.86 2.22C-2.55 1.65 -3.55 1.45 -4.47 1.22C-4.87 1.12 -5.16 .77 -5.19 .36C-5.22 -.05 -4.98 -.43 -4.6 -.58C-3.71 -.94 -2.63 -1.09 -2.04 -1.77C-1.31 -2.61 -1.67 -4.02 -1.45 -5.17Z",
+    small:
+      "M.13 -3.9C.26 -4.14 .54 -4.27 .82 -4.22C1.1 -4.17 1.31 -3.94 1.34 -3.66C1.45 -2.82 1.22 -1.83 1.68 -1.18C2.05 -.65 2.77 -.42 3.37 -.1C3.65 .05 3.8 .35 3.74 .66C3.69 .97 3.44 1.2 3.13 1.25C2.43 1.35 1.64 1.25 1.09 1.62C.44 2.06 .23 2.99 -.19 3.71C-.32 3.95 -.59 4.07 -.85 4.01C-1.12 3.95 -1.31 3.74 -1.34 3.47C-1.42 2.68 -1.32 1.79 -1.74 1.17C-2.08 .67 -2.75 .41 -3.32 .11C-3.6 -.04 -3.75 -.34 -3.69 -.65C-3.64 -.96 -3.39 -1.2 -3.08 -1.24C-2.41 -1.33 -1.64 -1.23 -1.12 -1.6C-.43 -2.08 -.3 -3.12 .13 -3.9Z",
+    grain:
+      "M-.2 -2.83C-.11 -3.03 .11 -3.16 .33 -3.13C.55 -3.11 .74 -2.94 .78 -2.72C.91 -2.13 .84 -1.42 1.2 -.98C1.49 -.62 2.01 -.49 2.44 -.3C2.67 -.2 2.81 .04 2.78 .29C2.76 .54 2.57 .75 2.33 .8C1.85 .9 1.29 .86 .93 1.15C.5 1.5 .4 2.16 .15 2.69C.06 2.89 -.15 3 -.37 2.98C-.58 2.95 -.75 2.79 -.8 2.58C-.9 2.02 -.92 1.39 -1.25 .97C-1.51 .64 -1.98 .49 -2.39 .3C-2.62 .2 -2.76 -.04 -2.73 -.29C-2.71 -.54 -2.52 -.74 -2.28 -.79C-1.82 -.89 -1.28 -.87 -.93 -1.15C-.48 -1.52 -.45 -2.26 -.2 -2.83Z"
+  }
+
+  attr :size, :atom, default: :whole, values: ~w(whole mid small grain)a
+  attr :colour, :string, default: "var(--star)"
+  attr :rest, :global, include: ~w(transform)
+
+  defp star(assigns) do
+    assigns = assign(assigns, :d, Map.fetch!(@stars, assigns.size))
+
+    ~H"""
+    <path d={@d} fill={@colour} {@rest} />
+    """
+  end
 
   attr :class, :any, default: "h-3.5 w-3.5"
 
   @doc "The star beside the word New."
   def new_star(assigns) do
-    assigns = assign(assigns, :star, @star)
-
     ~H"""
-    <svg class={[@class, "shrink-0"]} viewBox="0 0 7 7" aria-hidden="true">
-      <path d={@star} fill="currentColor" shape-rendering="crispEdges" />
+    <svg class={[@class, "shrink-0"]} viewBox="-10 -10 20 20" aria-hidden="true">
+      <.star colour="var(--color-magic)" />
     </svg>
     """
   end
-
-  @gold "M0.5 -4.5L0.5 -3.5L0.5 -2.5L1.5 -2.5L1.5 -1.5L2.5 -1.5L2.5 -0.5L4.5 -0.5L4.5 0.5L2.5 0.5L2.5 1.5L1.5 1.5L1.5 2.5L0.5 2.5L0.5 3.5L0.5 4.5L-0.5 4.5L-0.5 3.5L-0.5 2.5L-1.5 2.5L-1.5 1.5L-2.5 1.5L-2.5 0.5L-4.5 0.5L-4.5 -0.5L-2.5 -0.5L-2.5 -1.5L-1.5 -1.5L-1.5 -2.5L-0.5 -2.5L-0.5 -3.5L-0.5 -4.5Z"
 
   attr :class, :any, default: "h-[18px] w-[18px]"
 
@@ -259,7 +277,7 @@ defmodule PrismWeb.Drawings do
   def waits(assigns) do
     ~H"""
     <svg class={[@class, "shrink-0 overflow-visible"]} viewBox="-10 -10 20 20" aria-hidden="true">
-      <.gold_star />
+      <.star />
     </svg>
     """
   end
@@ -310,40 +328,25 @@ defmodule PrismWeb.Drawings do
           <.grain kind={kind} />
         </g>
         <g class="sparkle-star">
-          <.gold_star />
+          <.star />
         </g>
       </svg>
     </span>
     """
   end
 
-  # The gold star itself, 18 units across about its middle.
-  defp gold_star(assigns) do
-    assigns = assign(assigns, :gold, @gold)
-
-    ~H"""
-    <g transform="scale(2)">
-      <path d={@gold} fill="var(--hat-line)" stroke="var(--hat-line)" />
-      <path d={@gold} fill="var(--yuzu)" />
-    </g>
-    """
-  end
-
   defp grain(%{kind: :dust} = assigns) do
     ~H"""
-    <path d="M-1.3 -1.3H1.3V1.3H-1.3Z" fill="var(--color-magic)" />
+    <path
+      d="M-.15 -1.65C.85 -1.72 1.62 -.95 1.6 .05C1.57 1.05 .8 1.7 -.15 1.62C-1.1 1.55 -1.66 .85 -1.6 -.12C-1.55 -.95 -1 -1.58 -.15 -1.65Z"
+      fill="var(--color-magic)"
+    />
     """
   end
 
   defp grain(assigns) do
     ~H"""
-    <path
-      d="M0.75 -2.25V-0.75H2.25V0.75H0.75V2.25H-0.75V0.75H-2.25V-0.75H-0.75V-2.25Z"
-      fill="var(--yuzu)"
-      stroke="var(--hat-line)"
-      stroke-width="1.5"
-      paint-order="stroke"
-    />
+    <.star size={:grain} />
     """
   end
 
@@ -366,8 +369,6 @@ defmodule PrismWeb.Drawings do
 
   @doc "Aqua in its bath, with three yuzu: where nothing is made yet."
   def bath(assigns) do
-    assigns = assign(assigns, :star, @star)
-
     ~H"""
     <svg
       class={@class}
@@ -441,11 +442,9 @@ defmodule PrismWeb.Drawings do
           stroke-linecap="round"
         />
       </g>
-      <g fill="var(--color-magic)" style="color:var(--color-magic)">
-        <path transform="translate(898 104) scale(5)" d={@star} />
-        <path transform="translate(944 148) scale(3)" d={@star} />
-        <path transform="translate(880 64) scale(3)" d={@star} />
-      </g>
+      <.star colour="var(--color-magic)" transform="translate(915.5 121.5) scale(2)" />
+      <.star size={:mid} colour="var(--color-magic)" transform="translate(954.5 158.5) scale(2.1)" />
+      <.star size={:small} colour="var(--color-magic)" transform="translate(890.5 74.5) scale(2.8)" />
       <path
         d="M-10 356C40 356 40 344 92 344S144 356 196 356S248 344 300 344S352 356 404 356S456 344 508 344S560 356 612 356S664 344 716 344S768 356 820 356S872 344 924 344S976 356 1028 356S1080 344 1130 344V570H-10Z"
         fill="var(--water)"
