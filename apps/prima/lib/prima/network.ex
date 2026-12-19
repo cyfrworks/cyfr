@@ -363,6 +363,18 @@ defmodule Prima.Network do
   def credential_header?(_name), do: false
 
   @doc """
+  The names of the parameters an address's query and fragment hold,
+  decoded. Whether a name is a credential's is `Prima.Sanitizer.sensitive_key?/1`'s.
+  """
+  @spec parameter_names(URI.t()) :: [String.t()]
+  def parameter_names(%URI{query: query, fragment: fragment}) do
+    for part <- [query, fragment],
+        part != nil,
+        parameter <- String.split(part, ["&", ";"], trim: true),
+        do: parameter |> String.split("=") |> hd() |> URI.decode_www_form()
+  end
+
+  @doc """
   Whether `host` matches one of the `egress.domains` `patterns`.
 
   `"*"` matches any host. `"*.example.com"` matches every name below

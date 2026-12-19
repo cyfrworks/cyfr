@@ -123,6 +123,16 @@ defmodule Sanctum.Gate.DecisionsTest do
       refute Catalog.recorded?("system", "status")
     end
 
+    # A person's own screen or device reads what waits for them; what they do
+    # with it is theirs to see, and a key's try at it is a refusal, recorded.
+    test "a person's read of their own pending confirmations is not recorded; acting on one is" do
+      refute Catalog.recorded?("confirmation", "pending")
+
+      for action <- ~w(request confirm cancel) do
+        assert Catalog.recorded?("confirmation", action), "confirmation.#{action} is not recorded"
+      end
+    end
+
     # The shell reads the caller's own inbox on every navigation and every
     # offer message; what the person does with an offer is theirs to see.
     test "the shell's read of the caller's own offers is not recorded; acting on one is" do
@@ -145,7 +155,7 @@ defmodule Sanctum.Gate.DecisionsTest do
              |> Enum.map(fn {tool, action, _} -> "#{tool}.#{action}" end)
              |> Enum.sort() ==
                ~w(call_log.correlate call_log.get call_log.list call_log.stats
-                  decision.correlate decision.get decision.get_global decision.list
+                  confirmation.pending decision.correlate decision.get decision.get_global decision.list
                   decision.list_global file.offers record.get record.list record.payload
                   system.status tools.list)
     end

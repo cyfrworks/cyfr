@@ -762,13 +762,19 @@ defmodule Sanctum.Dispatch do
 
   defp settle(audit, {:admitted, result, meta, elapsed}) do
     Sanctum.Decisions.close(audit.ctx, audit.call_id, %{
-      result: result,
+      result: logged_result(audit, result),
       duration_ms: elapsed,
       routed_to: Map.get(meta, :routed_to)
     })
 
     result
   end
+
+  # What the log holds of an answer, beside what it holds of the arguments.
+  defp logged_result(audit, {:ok, answer}),
+    do: {:ok, Catalog.logged_answer(audit.name, audit.raw_input["action"], answer)}
+
+  defp logged_result(_audit, refused), do: refused
 
   # A chain's call: the calling execution's standing, the in-chain plane,
   # the caller's own authorization, the cast, and then the authority's
