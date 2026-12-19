@@ -498,7 +498,7 @@ defmodule PrismWeb.SettingsLive.DevicesLive do
               autocomplete="off"
               spellcheck="false"
               aria-describedby="pairing-install-entry-refusal"
-              class="min-w-0 min-h-11 flex-1 rounded-md border border-border-control bg-surface-base px-3 font-mono text-read text-text-primary"
+              class="min-w-0 flex-1 font-mono min-h-11 rounded-md border border-border-control bg-surface-raised px-3 text-read text-text-primary"
               data-test="pairing-install-entry"
             />
             <.button type="submit" phx-disable-with="Checking…" data-test="pairing-install-submit">

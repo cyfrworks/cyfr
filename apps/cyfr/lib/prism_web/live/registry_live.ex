@@ -809,8 +809,8 @@ defmodule PrismWeb.RegistryLive do
   def render(assigns) do
     ~H"""
     <div id="registry-page" class="space-y-6" phx-hook="LocalTimes">
-      <div class="flex items-start justify-between gap-4">
-        <div>
+      <div class="flex flex-wrap items-start justify-between gap-4">
+        <div class="min-w-0 flex-[1_1_20rem]">
           <h2 class="text-heading font-semibold text-text-primary">My Registry</h2>
           <p class="text-note text-text-secondary mt-1">
             Entries you've published to the registry. Deprecate marks a version as deprecated at the registry, with your reason; people can still install it, and nothing warns them when they do. Yank takes a version out of search, so that only someone who names that version can still install it.
@@ -862,7 +862,7 @@ defmodule PrismWeb.RegistryLive do
               name="slug"
               required
               placeholder="example.com"
-              class="w-full mt-1 rounded-lg bg-surface-overlay border border-border-control px-3 py-2 text-note text-text-primary"
+              class="w-full mt-1 min-h-11 rounded-md border border-border-control bg-surface-raised px-3 text-read text-text-primary"
             />
             <button
               type="submit"
@@ -879,7 +879,7 @@ defmodule PrismWeb.RegistryLive do
               name="slug"
               required
               placeholder="example.com"
-              class="w-full mt-1 rounded-lg bg-surface-overlay border border-border-control px-3 py-2 text-note text-text-primary"
+              class="w-full mt-1 min-h-11 rounded-md border border-border-control bg-surface-raised px-3 text-read text-text-primary"
             />
             <button
               type="submit"
@@ -1085,7 +1085,7 @@ defmodule PrismWeb.RegistryLive do
                 name="label"
                 maxlength="64"
                 placeholder="e.g. build server"
-                class="w-full mt-1 rounded-lg bg-surface-overlay border border-border-control px-3 py-2 text-note text-text-primary"
+                class="w-full mt-1 min-h-11 rounded-md border border-border-control bg-surface-raised px-3 text-read text-text-primary"
               />
             </div>
             <button
@@ -1117,7 +1117,7 @@ defmodule PrismWeb.RegistryLive do
                   <input type="hidden" name="handle" value={member["handle"]} />
                   <select
                     name="role"
-                    class="rounded-md bg-surface-overlay border border-border-control px-2 py-1 text-label text-text-primary"
+                    class="min-h-11 rounded-md border border-border-control bg-surface-raised px-3 text-read text-text-primary"
                   >
                     <option
                       :for={role <- ~w(admin member)}
@@ -1155,12 +1155,12 @@ defmodule PrismWeb.RegistryLive do
                   name="handle"
                   required
                   placeholder="their personal namespace"
-                  class="w-full mt-1 rounded-lg bg-surface-overlay border border-border-control px-3 py-2 text-note text-text-primary"
+                  class="w-full mt-1 min-h-11 rounded-md border border-border-control bg-surface-raised px-3 text-read text-text-primary"
                 />
               </div>
               <select
                 name="role"
-                class="rounded-md bg-surface-overlay border border-border-control px-2 py-2 text-label text-text-primary"
+                class="min-h-11 rounded-md border border-border-control bg-surface-raised px-3 text-read text-text-primary"
               >
                 <option value="member">{role_label("member")}</option>
                 <option value="admin">{role_label("admin")}</option>
@@ -1191,7 +1191,7 @@ defmodule PrismWeb.RegistryLive do
               name="slug"
               required
               placeholder="example.com"
-              class="w-full mt-1 rounded-lg bg-surface-overlay border border-border-control px-3 py-2 text-note text-text-primary"
+              class="w-full mt-1 min-h-11 rounded-md border border-border-control bg-surface-raised px-3 text-read text-text-primary"
             />
           </div>
           <button
@@ -1236,7 +1236,7 @@ defmodule PrismWeb.RegistryLive do
                 name="reason"
                 rows="3"
                 placeholder="e.g. accidental publish, broken build"
-                class="w-full mt-1 rounded-lg bg-surface-overlay border border-border-control px-3 py-2 text-note text-text-primary focus:border-status-error"
+                class="w-full mt-1 min-h-11 rounded-md border border-border-control bg-surface-raised px-3 py-2.5 text-read text-text-primary"
                 autofocus
               ></textarea>
             </div>
@@ -1294,7 +1294,7 @@ defmodule PrismWeb.RegistryLive do
                 rows="5"
                 maxlength="4000"
                 placeholder="Why should this takedown be reversed? (max 4000 characters)"
-                class="w-full mt-1 rounded-lg bg-surface-overlay border border-border-control px-3 py-2 text-note text-text-primary"
+                class="w-full mt-1 min-h-11 rounded-md border border-border-control bg-surface-raised px-3 py-2.5 text-read text-text-primary"
               >{@appeal_argument}</textarea>
             </div>
             <div class="flex justify-end gap-2">
@@ -1352,7 +1352,7 @@ defmodule PrismWeb.RegistryLive do
                 required
                 rows="3"
                 placeholder="e.g. superseded by v2, security fix in 1.1.0"
-                class="w-full mt-1 rounded-lg bg-surface-overlay border border-border-control px-3 py-2 text-note text-text-primary focus:border-status-warning"
+                class="w-full mt-1 min-h-11 rounded-md border border-border-control bg-surface-raised px-3 py-2.5 text-read text-text-primary"
                 autofocus
               ></textarea>
             </div>

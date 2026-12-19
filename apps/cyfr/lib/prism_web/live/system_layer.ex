@@ -3382,7 +3382,7 @@ defmodule PrismWeb.SystemLayer do
           autocomplete="off"
           required
           data-test="credential-secret"
-          class="min-h-11 w-full rounded-md border border-border-control bg-transparent px-3 font-mono text-read"
+          class="w-full font-mono min-h-11 rounded-md border border-border-control bg-surface-raised px-3 text-read text-text-primary"
         />
         <fieldset class="space-y-2" data-test="credential-destination">
           <legend class="text-note font-semibold">Where it may be sent</legend>
@@ -3396,7 +3396,7 @@ defmodule PrismWeb.SystemLayer do
             autocomplete="off"
             required
             data-test="credential-destination-hosts"
-            class="min-h-11 w-full rounded-md border border-border-control bg-transparent px-3 font-mono text-read"
+            class="w-full font-mono min-h-11 rounded-md border border-border-control bg-surface-raised px-3 text-read text-text-primary"
           />
           <div class="grid grid-cols-2 gap-2">
             <div>
@@ -3406,7 +3406,7 @@ defmodule PrismWeb.SystemLayer do
               <select
                 id={"#{@id}-destination-scheme"}
                 name="destination_scheme"
-                class="min-h-11 w-full rounded-md border border-border-control bg-transparent px-3 text-read"
+                class="w-full min-h-11 rounded-md border border-border-control bg-surface-raised px-3 text-read text-text-primary"
               >
                 <option value="https">https</option>
                 <option value="http">http</option>
@@ -3422,7 +3422,7 @@ defmodule PrismWeb.SystemLayer do
                 type="text"
                 inputmode="numeric"
                 autocomplete="off"
-                class="min-h-11 w-full rounded-md border border-border-control bg-transparent px-3 font-mono text-read"
+                class="w-full font-mono min-h-11 rounded-md border border-border-control bg-surface-raised px-3 text-read text-text-primary"
               />
             </div>
           </div>
@@ -3434,7 +3434,7 @@ defmodule PrismWeb.SystemLayer do
             name="destination_methods"
             type="text"
             autocomplete="off"
-            class="min-h-11 w-full rounded-md border border-border-control bg-transparent px-3 font-mono text-read"
+            class="w-full font-mono min-h-11 rounded-md border border-border-control bg-surface-raised px-3 text-read text-text-primary"
           />
           <label for={"#{@id}-destination-paths"} class="block text-label text-text-secondary">
             Path prefixes (optional, for example /v1/)
@@ -3444,7 +3444,7 @@ defmodule PrismWeb.SystemLayer do
             name="destination_paths"
             type="text"
             autocomplete="off"
-            class="min-h-11 w-full rounded-md border border-border-control bg-transparent px-3 font-mono text-read"
+            class="w-full font-mono min-h-11 rounded-md border border-border-control bg-surface-raised px-3 text-read text-text-primary"
           />
         </fieldset>
         <label class="flex items-start gap-2 text-note">

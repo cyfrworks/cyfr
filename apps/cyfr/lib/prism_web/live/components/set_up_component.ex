@@ -978,7 +978,7 @@ defmodule PrismWeb.SetUpComponent do
           placeholder="Paste the code"
           autocomplete="off"
           spellcheck="false"
-          class="min-w-0 flex-1 rounded-md bg-surface-base border border-border-control min-h-11 px-3.5 text-read text-text-primary placeholder-text-muted"
+          class="min-w-0 flex-1 placeholder-text-muted min-h-11 rounded-md border border-border-control bg-surface-raised px-3 text-read text-text-primary"
         />
         <button
           type="submit"

@@ -1707,7 +1707,7 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
               id="aqua-runs-on-member"
               name="member"
               aria-describedby="aqua-runs-on-member-refusal"
-              class="w-full rounded-lg border border-border-control bg-surface-raised px-3.5 py-2 text-read text-text-primary"
+              class="w-full min-h-11 rounded-md border border-border-control bg-surface-raised px-3 text-read text-text-primary"
             >
               <option :if={not @named} value="">Choose a crew member</option>
               <option
@@ -1853,7 +1853,7 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
         >
           <textarea
             name="content"
-            class="flex-1 rounded-md bg-surface-base border border-border-control px-3 py-2 text-note text-text-primary font-mono resize-none focus:border-border-focus"
+            class="flex-1 font-mono resize-none min-h-11 rounded-md border border-border-control bg-surface-raised px-3 py-2.5 text-read text-text-primary"
             rows="20"
           >{@editor_prompt_content}</textarea>
           <div class="flex items-center justify-end gap-2">
@@ -2107,7 +2107,7 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
             value={@agent[field]}
             phx-debounce="blur"
             placeholder={placeholder}
-            class="w-full rounded-md bg-surface-base border border-border-control min-h-11 px-3 text-read text-text-primary placeholder-text-muted"
+            class="w-full placeholder-text-muted min-h-11 rounded-md border border-border-control bg-surface-raised px-3 text-read text-text-primary"
           />
         </form>
 
@@ -2126,7 +2126,7 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
           <select
             name="harness"
             aria-label="Program or key"
-            class="w-full md:w-1/2 rounded-md bg-surface-base border border-border-control min-h-11 px-3 text-read text-text-primary"
+            class="w-full md:w-1/2 min-h-11 rounded-md border border-border-control bg-surface-raised px-3 text-read text-text-primary"
           >
             <option :if={is_nil(@shown)} value="" selected>Choose a program or key</option>
             <option
@@ -2169,7 +2169,7 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
           <select
             name="value"
             aria-label="Model"
-            class="w-full md:w-1/2 rounded-md bg-surface-base border border-border-control min-h-11 px-3 text-read text-text-primary"
+            class="w-full md:w-1/2 min-h-11 rounded-md border border-border-control bg-surface-raised px-3 text-read text-text-primary"
           >
             <option :if={@moving_to} value="-" selected>Choose a model</option>
             <option value="" selected={is_nil(@moving_to) and is_nil(@agent["model"])}>
@@ -2199,7 +2199,7 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
           <select
             name="value"
             aria-label="Model"
-            class="w-full md:w-1/2 rounded-md bg-surface-base border border-border-control min-h-11 px-3 text-read text-text-primary"
+            class="w-full md:w-1/2 min-h-11 rounded-md border border-border-control bg-surface-raised px-3 text-read text-text-primary"
           >
             <option :if={is_nil(@chosen_model)} value="-" selected>Choose a model</option>
             <option
@@ -2533,7 +2533,7 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
       name={@name}
       aria-label={@option["name"]}
       disabled={@choices == []}
-      class="flex-1 rounded-md bg-surface-base border border-border-control min-h-11 px-3 text-read text-text-primary disabled:cursor-not-allowed disabled:opacity-70"
+      class="flex-1 disabled:cursor-not-allowed disabled:opacity-70 min-h-11 rounded-md border border-border-control bg-surface-raised px-3 text-read text-text-primary"
     >
       <option value="" selected={is_nil(@value)}>default{default_label(@option)}</option>
       <option :for={choice <- @choices} value={choice} selected={to_string(@value) == choice}>
@@ -2555,7 +2555,7 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
       phx-debounce="blur"
       aria-label={@option["name"]}
       placeholder={"default" <> default_label(@option)}
-      class="flex-1 rounded-md bg-surface-base border border-border-control min-h-11 px-3 text-read text-text-primary placeholder-text-muted"
+      class="flex-1 placeholder-text-muted min-h-11 rounded-md border border-border-control bg-surface-raised px-3 text-read text-text-primary"
     />
     """
   end
@@ -2694,12 +2694,12 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
           pattern="[A-Za-z0-9][A-Za-z0-9_-]*"
           title="Letters, digits, - and _"
           required
-          class="rounded-md bg-surface-base border border-border-control min-h-11 px-3 text-read text-text-primary placeholder-text-muted"
+          class="placeholder-text-muted min-h-11 rounded-md border border-border-control bg-surface-raised px-3 text-read text-text-primary"
         />
         <select
           name="brain"
           aria-label="Program or key"
-          class="rounded-md bg-surface-base border border-border-control min-h-11 px-3 text-read text-text-primary"
+          class="min-h-11 rounded-md border border-border-control bg-surface-raised px-3 text-read text-text-primary"
         >
           <option value="">Choose a program or key</option>
           <.withdrawn :if={@program} brains={@brains} value={@params["brain"]} />
@@ -2710,7 +2710,7 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
           :if={@models}
           name="model"
           aria-label="Model"
-          class="rounded-md bg-surface-base border border-border-control min-h-11 px-3 text-read text-text-primary"
+          class="min-h-11 rounded-md border border-border-control bg-surface-raised px-3 text-read text-text-primary"
         >
           <option value="">Choose a model</option>
           <option :for={{id, name} <- @models} value={id} selected={id == @params["model"]}>
@@ -2741,7 +2741,7 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
           value={@params["description"]}
           aria-label="Good at"
           placeholder="Good at (optional)"
-          class="rounded-md bg-surface-base border border-border-control min-h-11 px-3 text-read text-text-primary placeholder-text-muted"
+          class="placeholder-text-muted min-h-11 rounded-md border border-border-control bg-surface-raised px-3 text-read text-text-primary"
         />
         <input
           type="text"
@@ -2749,7 +2749,7 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
           value={@params["avoid"]}
           aria-label="Avoid"
           placeholder="Avoid (optional)"
-          class="rounded-md bg-surface-base border border-border-control min-h-11 px-3 text-read text-text-primary placeholder-text-muted"
+          class="placeholder-text-muted min-h-11 rounded-md border border-border-control bg-surface-raised px-3 text-read text-text-primary"
         />
         <button
           type="submit"
@@ -2794,7 +2794,7 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
         name={@name}
         aria-label={@label}
         data-test="access"
-        class="rounded-md bg-surface-base border border-border-control min-h-11 px-3 text-read text-text-primary"
+        class="min-h-11 rounded-md border border-border-control bg-surface-raised px-3 text-read text-text-primary"
       >
         <option :for={choice <- @access} value={choice.id} selected={choice.id == @value}>
           {choice.name}

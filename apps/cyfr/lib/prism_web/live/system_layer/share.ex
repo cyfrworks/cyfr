@@ -144,7 +144,7 @@ defmodule PrismWeb.SystemLayer.Share do
               step="1"
               inputmode="numeric"
               data-test="share-person-daily"
-              class="mt-1 min-h-11 w-full rounded-md border border-border-control bg-transparent px-3 text-read text-text-primary"
+              class="mt-1 w-full min-h-11 rounded-md border border-border-control bg-surface-raised px-3 text-read text-text-primary"
             />
           </label>
           <label class="block text-label text-text-secondary">
@@ -157,7 +157,7 @@ defmodule PrismWeb.SystemLayer.Share do
               step="1"
               inputmode="numeric"
               data-test="share-total-daily"
-              class="mt-1 min-h-11 w-full rounded-md border border-border-control bg-transparent px-3 text-read text-text-primary"
+              class="mt-1 w-full min-h-11 rounded-md border border-border-control bg-surface-raised px-3 text-read text-text-primary"
             />
           </label>
         </div>

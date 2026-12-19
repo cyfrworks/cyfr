@@ -766,7 +766,7 @@ defmodule PrismWeb.AquaLive.ScrollsComponent do
                 <label class="block text-label text-text-secondary">This archive holds more than one pack. Which one?</label>
                 <select
                   name="folder"
-                  class="w-full rounded-md border border-border-control bg-surface-raised px-2 py-1 text-label text-text-primary"
+                  class="w-full min-h-11 rounded-md border border-border-control bg-surface-raised px-3 text-read text-text-primary"
                 >
                   <option
                     :for={c <- sheet.candidates}
@@ -784,7 +784,7 @@ defmodule PrismWeb.AquaLive.ScrollsComponent do
                   name="name"
                   value={sheet.name}
                   readonly={sheet.named_by_manifest}
-                  class="w-full rounded-md border border-border-control bg-surface-raised px-2 py-1 font-mono text-label text-text-primary"
+                  class="w-full font-mono min-h-11 rounded-md border border-border-control bg-surface-raised px-3 text-read text-text-primary"
                 />
                 <p :if={sheet.named_by_manifest} class="text-label text-text-muted">
                   Its manifest names it, as Claude Code lists it.
@@ -877,7 +877,7 @@ defmodule PrismWeb.AquaLive.ScrollsComponent do
               placeholder="pack-name"
               pattern="[A-Za-z0-9][A-Za-z0-9_-]*"
               required
-              class="w-full rounded-md border border-border-control bg-surface-raised px-2 py-1 font-mono text-label text-text-primary placeholder-text-muted"
+              class="w-full font-mono placeholder-text-muted min-h-11 rounded-md border border-border-control bg-surface-raised px-3 text-read text-text-primary"
             />
             <input
               :if={@editor.scroll == nil}
@@ -886,7 +886,7 @@ defmodule PrismWeb.AquaLive.ScrollsComponent do
               placeholder={if @editor.pack == nil, do: "its-first-scroll", else: "scroll-name"}
               pattern="[A-Za-z0-9][A-Za-z0-9_-]*"
               required
-              class="w-full rounded-md border border-border-control bg-surface-raised px-2 py-1 font-mono text-label text-text-primary placeholder-text-muted"
+              class="w-full font-mono placeholder-text-muted min-h-11 rounded-md border border-border-control bg-surface-raised px-3 text-read text-text-primary"
             />
             <span :if={@editor.scroll} class="block font-mono text-label text-text-primary">
               {@editor.pack}:{@editor.scroll}
@@ -909,7 +909,7 @@ defmodule PrismWeb.AquaLive.ScrollsComponent do
               value={@editor.description}
               placeholder="One line: when Aqua should read this"
               required
-              class="w-full rounded-md border border-border-control bg-surface-raised px-2 py-1 text-label text-text-primary placeholder-text-muted"
+              class="w-full placeholder-text-muted min-h-11 rounded-md border border-border-control bg-surface-raised px-3 text-read text-text-primary"
             />
             <textarea
               id={"aqua-scroll-editor-content-#{field_key(@editor)}"}
@@ -918,7 +918,7 @@ defmodule PrismWeb.AquaLive.ScrollsComponent do
               rows="10"
               required
               placeholder="The way of working, as instructions"
-              class="w-full rounded-md border border-border-control bg-surface-raised px-3 py-2 font-mono text-label text-text-primary placeholder-text-muted"
+              class="w-full font-mono placeholder-text-muted min-h-11 rounded-md border border-border-control bg-surface-raised px-3 py-2.5 text-read text-text-primary"
             >{@editor.content}</textarea>
             <p
               :for={note <- List.wrap(edit_note(@editor, @edited))}

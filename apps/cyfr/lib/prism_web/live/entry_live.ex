@@ -528,7 +528,7 @@ defmodule PrismWeb.EntryLive do
               Function
               <select
                 name="function"
-                class="mt-1 block w-full rounded-lg bg-surface-overlay border border-border-control px-3 py-2 font-mono text-note text-text-primary"
+                class="mt-1 block w-full font-mono min-h-11 rounded-md border border-border-control bg-surface-raised px-3 text-read text-text-primary"
               >
                 <option
                   :for={function <- runnable(@entry)}
@@ -543,7 +543,7 @@ defmodule PrismWeb.EntryLive do
               name="args"
               rows="4"
               placeholder="Arguments as a JSON object keyed by parameter name (optional), such as {&quot;city&quot;: &quot;Lisbon&quot;}"
-              class="w-full rounded-lg bg-surface-overlay border border-border-control px-4 py-2 font-mono text-note text-text-primary placeholder-text-muted"
+              class="w-full font-mono placeholder-text-muted min-h-11 rounded-md border border-border-control bg-surface-raised px-3 py-2.5 text-read text-text-primary"
             >{@args}</textarea>
             <.button type="submit" disabled={@running}>
               {if @running, do: "Running…", else: "Run"}
@@ -661,17 +661,26 @@ defmodule PrismWeb.EntryLive do
         >
           <input type="hidden" name="line" value={ask_line(action)} />
           <input type="hidden" name="declaration_digest" value={Asks.digest(action)} />
-          <select name="effect" class="rounded-md bg-surface-overlay px-2 py-1 text-text-primary">
+          <select
+            name="effect"
+            class="min-h-11 rounded-md border border-border-control bg-surface-raised px-3 text-read text-text-primary"
+          >
             <option value="allow">Allow</option>
             <option value="deny">Deny</option>
           </select>
-          <select name="caller" class="rounded-md bg-surface-overlay px-2 py-1 text-text-primary">
+          <select
+            name="caller"
+            class="min-h-11 rounded-md border border-border-control bg-surface-raised px-3 text-read text-text-primary"
+          >
             <option value="any">when anyone starts it</option>
             <option :for={caller <- @permissions.callers} value={caller}>
               {when_words(caller, @permissions.names)}
             </option>
           </select>
-          <select name="lasts" class="rounded-md bg-surface-overlay px-2 py-1 text-text-primary">
+          <select
+            name="lasts"
+            class="min-h-11 rounded-md border border-border-control bg-surface-raised px-3 text-read text-text-primary"
+          >
             <option value="always">always</option>
             <option value="hour">for an hour</option>
           </select>

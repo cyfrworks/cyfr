@@ -430,7 +430,7 @@ defmodule PrismWeb.ExecutionsLive do
         <form id="executions-filter" phx-change="filter" class="flex gap-3">
           <select
             name="status"
-            class="bg-surface-overlay text-text-secondary text-note rounded-md border-border-control px-3 py-1.5"
+            class="min-h-11 rounded-md border border-border-control bg-surface-raised px-3 text-read text-text-primary"
           >
             <option value="" selected={is_nil(@status_filter)}>All statuses</option>
             <option

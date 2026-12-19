@@ -979,7 +979,7 @@ defmodule PrismWeb.SharedThreadLive do
             required
             maxlength="200"
             aria-label="Title"
-            class="flex-1 rounded-md border border-border-control bg-surface-base min-h-11 px-3 text-read text-text-primary"
+            class="flex-1 min-h-11 rounded-md border border-border-control bg-surface-raised px-3 text-read text-text-primary"
           />
           <button
             type="submit"
@@ -1006,7 +1006,7 @@ defmodule PrismWeb.SharedThreadLive do
             maxlength="39"
             placeholder="Their @name"
             aria-label="Their @name"
-            class="min-w-0 flex-[1_1_10rem] rounded-md border border-border-control bg-surface-base min-h-11 px-3 text-read text-text-primary"
+            class="min-w-0 flex-[1_1_10rem] min-h-11 rounded-md border border-border-control bg-surface-raised px-3 text-read text-text-primary"
           />
           <button
             type="submit"
@@ -1063,7 +1063,7 @@ defmodule PrismWeb.SharedThreadLive do
             name="person"
             placeholder="Add someone by @name"
             aria-label="Add someone by @name"
-            class="flex-1 rounded-md border border-border-control bg-surface-base min-h-11 px-3 text-read text-text-primary placeholder-text-muted"
+            class="flex-1 placeholder-text-muted min-h-11 rounded-md border border-border-control bg-surface-raised px-3 text-read text-text-primary"
           />
           <button
             type="submit"
