@@ -779,7 +779,7 @@ type pageData struct {
 	Close        template.JS
 	Keep         template.JS
 	Unlocking    template.JS
-	Fields       [][2]string
+	Fields       []Fact
 	// One is a confirmation's one step: the page Prism opened for a change
 	// this device's own press asked for, which the CYFR's record says is a
 	// change CYFR ships, on a device whose key the system's store opens.
@@ -919,15 +919,15 @@ func warnings(r disk.Report) []string {
 // by the labels the preview carries and in their order
 // (Prima.Confirmation.Preview). A detail they do not name, as in a record
 // stored without labels, follows by its own name, so none goes undrawn.
-func PreviewFields(preview map[string]any) [][2]string {
-	var fields [][2]string
+func PreviewFields(preview map[string]any) []Fact {
+	var fields []Fact
 	athanor, _ := preview["athanor"].(string)
 	home, _ := preview["home"].(string)
 	switch {
 	case athanor != "" && home != "":
-		fields = append(fields, [2]string{"In", athanor + " at " + home})
+		fields = append(fields, Fact{"In", []string{athanor + " at " + home}})
 	case athanor+home != "":
-		fields = append(fields, [2]string{"In", athanor + home})
+		fields = append(fields, Fact{"In", []string{athanor + home}})
 	}
 	details, _ := preview["details"].(map[string]any)
 	details = maps.Clone(details)
@@ -940,14 +940,33 @@ func PreviewFields(preview map[string]any) [][2]string {
 		name, _ := pair[0].(string)
 		label, _ := pair[1].(string)
 		if value, named := details[name]; named && label != "" {
-			fields = append(fields, [2]string{label, display(value)})
+			fields = append(fields, Fact{label, lines(value)})
 			delete(details, name)
 		}
 	}
 	for _, name := range slices.Sorted(maps.Keys(details)) {
-		fields = append(fields, [2]string{name, display(details[name])})
+		fields = append(fields, Fact{name, lines(details[name])})
 	}
 	return fields
+}
+
+// Fact is one fact of a change: its label, and its value a line an item, so
+// an item that holds a comma never reads as two.
+type Fact struct {
+	Label string
+	Lines []string
+}
+
+func lines(value any) []string {
+	list, many := value.([]any)
+	if !many {
+		return []string{display(value)}
+	}
+	items := make([]string, len(list))
+	for i, item := range list {
+		items[i] = display(item)
+	}
+	return items
 }
 
 func display(v any) string {

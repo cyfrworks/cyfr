@@ -1596,14 +1596,17 @@ func TestConfirm_AnotherConfirmationOpensWithoutAWrongPassphrasesSentence(t *tes
 // declares, as the CYFR's record carries them and
 // tests/fixtures/confirmation_pending.json holds them: its title and
 // resource as one question, then where it was asked and each detail by
-// the label its preview carries, in the labels' order, and nowhere the
-// operation's tool.action name.
+// the label its preview carries, in the labels' order, a list a line an
+// item, and nowhere the operation's tool.action name.
 func TestConfirm_AsksTheChangeInItsOperationsWords(t *testing.T) {
 	var v struct {
 		Cases []struct {
 			Entry    map[string]any `json:"entry"`
 			Question string         `json:"question"`
-			Rows     [][2]string    `json:"rows"`
+			Rows     []struct {
+				Label string   `json:"label"`
+				Lines []string `json:"lines"`
+			} `json:"rows"`
 		} `json:"cases"`
 	}
 	fixture(t, "confirmation_pending.json", &v)
@@ -1623,9 +1626,9 @@ func TestConfirm_AsksTheChangeInItsOperationsWords(t *testing.T) {
 		}
 		rest := page
 		for _, row := range c.Rows {
-			_, after, drawn := strings.Cut(rest, "<dt>"+row[0]+"</dt><dd>"+row[1]+"</dd>")
+			_, after, drawn := strings.Cut(rest, "<dt>"+row.Label+"</dt><dd><div>"+strings.Join(row.Lines, "</div><div>")+"</div></dd>")
 			if !drawn {
-				t.Fatalf("%s does not draw %q as %q, in the preview's order:\n%s", operation, row[1], row[0], page)
+				t.Fatalf("%s does not draw %q as %q, a line an item and in the preview's order:\n%s", operation, row.Lines, row.Label, page)
 			}
 			rest = after
 		}
@@ -1648,7 +1651,7 @@ func TestConfirm_DrawsWhatARemovalOfAPersonsDiskTakes(t *testing.T) {
 	home.mu.Unlock()
 	page := html.UnescapeString(body(b.do(http.MethodGet, "/confirm?ref=cnr_2", "", nil)))
 	// Its preview, stored without labels, reads by the details' own names.
-	if !strings.Contains(page, "<dt>consequences</dt><dd>"+said+"</dd>") {
+	if !strings.Contains(page, "<dt>consequences</dt><dd><div>"+said+"</div></dd>") {
 		t.Fatalf("the confirmation page does not say what goes:\n%s", page)
 	}
 }

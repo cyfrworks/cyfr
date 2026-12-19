@@ -92,38 +92,54 @@
       },
       "question": "Add the credential prod-key?",
       "rows": [
-        [
-          "In",
-          "Household at https://cyfr.example"
-        ],
-        [
-          "May be sent to",
-          "api.example.com"
-        ],
-        [
-          "Scheme",
-          "http"
-        ],
-        [
-          "Port",
-          "8080"
-        ],
-        [
-          "Methods",
-          "POST"
-        ],
-        [
-          "Paths",
-          "/v1/"
-        ],
-        [
-          "Stored as",
-          "API_KEY"
-        ],
-        [
-          "Reagents may read it",
-          "no"
-        ]
+        {
+          "label": "In",
+          "lines": [
+            "Household at https://cyfr.example"
+          ]
+        },
+        {
+          "label": "May be sent to",
+          "lines": [
+            "api.example.com"
+          ]
+        },
+        {
+          "label": "Scheme",
+          "lines": [
+            "http"
+          ]
+        },
+        {
+          "label": "Port",
+          "lines": [
+            "8080"
+          ]
+        },
+        {
+          "label": "Methods",
+          "lines": [
+            "POST"
+          ]
+        },
+        {
+          "label": "Paths",
+          "lines": [
+            "/v1/"
+          ]
+        },
+        {
+          "label": "Stored as",
+          "lines": [
+            "API_KEY"
+          ]
+        },
+        {
+          "label": "Reagents may read it",
+          "lines": [
+            "no"
+          ]
+        }
       ]
     },
     {
@@ -142,7 +158,9 @@
               "Read files, runs and logs"
             ],
             "tools": [
-              "r:local.tables"
+              "r:local.tables",
+              "mail:send, then file",
+              "notes:add"
             ]
           },
           "labels": [
@@ -174,18 +192,27 @@
       },
       "question": "Make the API key deploy?",
       "rows": [
-        [
-          "In",
-          "Household at https://cyfr.example"
-        ],
-        [
-          "What it may do",
-          "Run tools, Read files, runs and logs"
-        ],
-        [
-          "Reagents it may run",
-          "r:local.tables"
-        ]
+        {
+          "label": "In",
+          "lines": [
+            "Household at https://cyfr.example"
+          ]
+        },
+        {
+          "label": "What it may do",
+          "lines": [
+            "Run tools",
+            "Read files, runs and logs"
+          ]
+        },
+        {
+          "label": "Reagents it may run",
+          "lines": [
+            "r:local.tables",
+            "mail:send, then file",
+            "notes:add"
+          ]
+        }
       ]
     },
     {
@@ -242,26 +269,36 @@
       },
       "question": "Add the program antigravity?",
       "rows": [
-        [
-          "In",
-          "Household at https://cyfr.example"
-        ],
-        [
-          "Command",
-          "antigravity"
-        ],
-        [
-          "Hosts it may reach",
-          "every public host"
-        ],
-        [
-          "Keeps its files in",
-          "a folder of its own on this CYFR, made now"
-        ],
-        [
-          "Folder size limit",
-          "no limit of its own"
-        ]
+        {
+          "label": "In",
+          "lines": [
+            "Household at https://cyfr.example"
+          ]
+        },
+        {
+          "label": "Command",
+          "lines": [
+            "antigravity"
+          ]
+        },
+        {
+          "label": "Hosts it may reach",
+          "lines": [
+            "every public host"
+          ]
+        },
+        {
+          "label": "Keeps its files in",
+          "lines": [
+            "a folder of its own on this CYFR, made now"
+          ]
+        },
+        {
+          "label": "Folder size limit",
+          "lines": [
+            "no limit of its own"
+          ]
+        }
       ]
     }
   ]
