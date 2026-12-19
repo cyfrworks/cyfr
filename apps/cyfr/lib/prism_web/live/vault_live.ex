@@ -125,7 +125,9 @@ defmodule PrismWeb.VaultLive do
   (`PrismWeb.SystemLayer.call/5`), which shows the request as this page's
   own. A typed value is never held here while it waits: the forms keep
   what was typed in the browser, which submits the same form again once
-  the record is confirmed, and the page makes the change then. A grant,
+  the record is confirmed, and the page makes the change then. No event
+  carries one either: a submit carries a token for it, which the page
+  opens as it hands the value over (`CyfrWeb.TypedSecrets`). A grant,
   which carries no typed secret, the page starts again itself.
   """
 
@@ -134,6 +136,7 @@ defmodule PrismWeb.VaultLive do
   @behaviour PrismWeb.SystemLayer.Hook
   on_mount PrismWeb.SystemLayer.Hook
 
+  alias CyfrWeb.TypedSecrets
   alias Phoenix.LiveView.JS
   alias PrismWeb.SystemLayer
   alias PrismWeb.SystemLayer.Share
@@ -309,17 +312,19 @@ defmodule PrismWeb.VaultLive do
         %{"provider" => provider, "client_id" => client_id} = params,
         socket
       ) do
-    args =
-      Map.merge(
-        %{"provider" => String.trim(provider), "client_id" => String.trim(client_id)},
-        client_secret(params)
-      )
+    named = %{"provider" => String.trim(provider), "client_id" => String.trim(client_id)}
 
-    case SystemLayer.call(socket, :set_client, "oauth.set_client", args, form: client_form()) do
+    opened =
+      TypedSecrets.open(socket, params, fn typed ->
+        args = Map.merge(named, client_secret(params, typed))
+        SystemLayer.call(socket, :set_client, "oauth.set_client", args, form: client_form())
+      end)
+
+    case opened do
       {:ok, _, socket} ->
         # A grant that was refused for want of this client is offered again:
         # a new entry's form opens again, a re-authorization is asked again.
-        stored = args["provider"]
+        stored = named["provider"]
 
         waited =
           case socket.assigns.client_needed do
@@ -335,10 +340,13 @@ defmodule PrismWeb.VaultLive do
            client_needed: nil,
            client_provider: nil
          )
-         |> said(:clients, client_stored(args["provider"], waited))}
+         |> said(:clients, client_stored(stored, waited))}
 
       {:asked, socket} ->
         {:noreply, socket}
+
+      {:error, {:not_arrived, field}} ->
+        {:noreply, unreadable(socket, :set_client, :clients, TypedSecrets.not_arrived(), field)}
 
       {:error, reason, socket} ->
         {:noreply,
@@ -397,22 +405,9 @@ defmodule PrismWeb.VaultLive do
   # value, of the kind chosen.
   def handle_event("create", %{"name" => name} = params, socket) do
     with {:ok, kind} <- form_kind(params["kind"]),
-         {:ok, args} <- create_args(kind, name, params, socket.assigns.need_hint) do
-      case SystemLayer.call(socket, :create, "vault.create", args, form: create_form()) do
-        {:ok, answer, socket} ->
-          {:noreply,
-           socket
-           |> fetch_entries()
-           |> assign(show_add: nil, unfolded: %{})
-           |> made(answer)}
-
-        {:asked, socket} ->
-          {:noreply, socket}
-
-        {:error, reason, socket} ->
-          {:noreply,
-           refused(socket, :create, "Not added: #{fmt(reason)}", field_of(reason, :create))}
-      end
+         {:noreply, _socket} = made <-
+           TypedSecrets.open(socket, params, &create(socket, kind, name, params, &1)) do
+      made
     else
       :not_a_kind ->
         {:noreply,
@@ -436,6 +431,9 @@ defmodule PrismWeb.VaultLive do
            "Paste the key above, or type its fields here, not both",
            "fields"
          )}
+
+      {:error, {:not_arrived, field}} ->
+        {:noreply, unreadable(socket, :create, :create, TypedSecrets.not_arrived(), field)}
 
       {:error, number} ->
         {:noreply,
@@ -499,28 +497,17 @@ defmodule PrismWeb.VaultLive do
   # A key of one field is replaced by its new value alone, stored under
   # the field the vault holds for it; one of several by every field, as
   # FIELD=value lines.
-  def handle_event("rotate", %{"entry_id" => id, "value" => value} = params, socket) do
-    held = for %{id: ^id, field_names: [name]} <- socket.assigns.entries, do: name
+  def handle_event("rotate", %{"entry_id" => id} = params, socket) do
+    rev = params["payload_rev"]
 
-    case {held, String.trim(value)} do
-      {[_field], ""} ->
-        {:noreply, unreadable(socket, {:rotate, id}, id, "Paste the new key", "value")}
+    case TypedSecrets.open(socket, params, &rotate_typed(socket, id, &1, rev)) do
+      {:noreply, socket} ->
+        {:noreply, socket}
 
-      {[field], new} ->
-        rotate(socket, id, {:ok, %{field => new}}, params["payload_rev"])
-
-      {_none_or_several, _value} ->
-        {:noreply,
-         unreadable(socket, {:rotate, id}, id, "Rotate failed: this key holds several fields")}
+      {:error, {:not_arrived, field}} ->
+        {:noreply, unreadable(socket, {:rotate, id}, id, TypedSecrets.not_arrived(), field)}
     end
   end
-
-  def handle_event(
-        "rotate",
-        %{"entry_id" => id, "fields" => fields_text, "payload_rev" => rev},
-        socket
-      ),
-      do: rotate(socket, id, parse_fields(fields_text), rev)
 
   # The readers named in the form are read as it opens, so a program or
   # connection made since the page loaded is named.
@@ -798,6 +785,46 @@ defmodule PrismWeb.VaultLive do
     end
   end
 
+  # A new key, of what the form names and what was typed into it.
+  defp create(socket, kind, name, params, typed) do
+    with {:ok, args} <- create_args(kind, name, params, typed, socket.assigns.need_hint) do
+      case SystemLayer.call(socket, :create, "vault.create", args, form: create_form()) do
+        {:ok, answer, socket} ->
+          {:noreply,
+           socket
+           |> fetch_entries()
+           |> assign(show_add: nil, unfolded: %{})
+           |> made(answer)}
+
+        {:asked, socket} ->
+          {:noreply, socket}
+
+        {:error, reason, socket} ->
+          {:noreply,
+           refused(socket, :create, "Not added: #{fmt(reason)}", field_of(reason, :create))}
+      end
+    end
+  end
+
+  defp rotate_typed(socket, id, %{"value" => value}, rev) do
+    held = for %{id: ^id, field_names: [name]} <- socket.assigns.entries, do: name
+
+    case {held, String.trim(value)} do
+      {[_field], ""} ->
+        {:noreply, unreadable(socket, {:rotate, id}, id, "Paste the new key", "value")}
+
+      {[field], new} ->
+        rotate(socket, id, {:ok, %{field => new}}, rev)
+
+      {_none_or_several, _value} ->
+        {:noreply,
+         unreadable(socket, {:rotate, id}, id, "Rotate failed: this key holds several fields")}
+    end
+  end
+
+  defp rotate_typed(socket, id, typed, rev),
+    do: rotate(socket, id, parse_fields(typed["fields"] || ""), rev)
+
   # A key's value replaced, with the fields read from its form.
   defp rotate(socket, id, read, rev) do
     with {:ok, fields} <- read,
@@ -889,7 +916,7 @@ defmodule PrismWeb.VaultLive do
   # line without the spaces around it and its value otherwise as typed
   # (`split_lines/1`), under the name as the builder names every
   # credential.
-  defp create_args(kind, name, params, need) do
+  defp create_args(kind, name, params, typed, need) do
     advanced = %{
       "destination" => SystemLayer.destination_params(params),
       "disclose" => SystemLayer.disclose_param(params)
@@ -898,9 +925,9 @@ defmodule PrismWeb.VaultLive do
     hint = String.trim(params["provider_hint"] || "")
     # The builder takes the value as pasted and trims it; here only whether
     # one was pasted is read.
-    value = params["value"] || ""
+    value = typed["value"] || ""
 
-    case {String.trim(params["fields"] || ""), String.trim(value)} do
+    case {String.trim(typed["fields"] || ""), String.trim(value)} do
       {"", ""} ->
         :no_key
 
@@ -908,7 +935,7 @@ defmodule PrismWeb.VaultLive do
         field =
           case String.trim(params["field"] || "") do
             "" -> key_field(need)
-            typed -> typed
+            named -> named
           end
 
         {:ok,
@@ -924,7 +951,7 @@ defmodule PrismWeb.VaultLive do
          |> Map.put("kind", kind)}
 
       {_lines, ""} ->
-        with {:ok, fields} <- parse_fields(params["fields"]) do
+        with {:ok, fields} <- parse_fields(typed["fields"]) do
           {:ok,
            %{"name" => PrismWeb.VaultKey.name(name), "kind" => kind, "fields" => fields}
            |> Map.merge(advanced)
@@ -970,7 +997,8 @@ defmodule PrismWeb.VaultLive do
         refused(
           socket,
           at,
-          message <> ". The approval could not be withdrawn; it ends when it expires.",
+          String.trim_trailing(message, ".") <>
+            ". The approval could not be withdrawn; it ends when it expires.",
           field
         )
 
@@ -1601,10 +1629,10 @@ defmodule PrismWeb.VaultLive do
   # as null; a secret typed is sent as typed; a box left blank without that
   # choice is left out, for the owner to refuse, so a stored secret is
   # never erased by an empty box.
-  defp client_secret(%{"public_client" => "true"}), do: %{"client_secret" => nil}
+  defp client_secret(%{"public_client" => "true"}, _typed), do: %{"client_secret" => nil}
 
-  defp client_secret(params) do
-    case blank_to_nil(params["client_secret"]) do
+  defp client_secret(_params, typed) do
+    case blank_to_nil(typed["client_secret"]) do
       nil -> %{}
       secret -> %{"client_secret" => secret}
     end
@@ -1795,7 +1823,7 @@ defmodule PrismWeb.VaultLive do
             refusal={refusal_of(@answer, :create, "value")}
           >
             <.typed id="vault-create-value-typed">
-              <.input id="vault-create-value" name="value" type="password" />
+              <.secret_field id="vault-create-value" field="value" />
             </.typed>
           </.form_field>
           <.hosts_field
@@ -1871,9 +1899,10 @@ defmodule PrismWeb.VaultLive do
                 refusal={refusal_of(@answer, :create, "fields")}
               >
                 <.typed id="vault-create-fields-typed">
-                  <.textarea
+                  <.secret_field
                     id="vault-create-fields"
-                    name="fields"
+                    field="fields"
+                    as="lines"
                     rows="3"
                     placeholder={fields_placeholder(@need_hint)}
                     class="font-mono"
@@ -2290,10 +2319,9 @@ defmodule PrismWeb.VaultLive do
                   refusal={refusal_of(@answer, entry.id, "value")}
                 >
                   <.typed id={rotate_form(entry.id) <> "-value-typed"}>
-                    <.input
+                    <.secret_field
                       id={rotate_form(entry.id) <> "-value"}
-                      name="value"
-                      type="password"
+                      field="value"
                       required
                       phx-mounted={JS.focus()}
                     />
@@ -2309,9 +2337,10 @@ defmodule PrismWeb.VaultLive do
                   refusal={refusal_of(@answer, entry.id, "fields")}
                 >
                   <.typed id={rotate_form(entry.id) <> "-fields-typed"}>
-                    <.textarea
+                    <.secret_field
                       id={rotate_form(entry.id) <> "-fields"}
-                      name="fields"
+                      field="fields"
+                      as="lines"
                       rows="3"
                       required
                       phx-mounted={JS.focus()}
@@ -2669,7 +2698,7 @@ defmodule PrismWeb.VaultLive do
             refusal={refusal_of(@answer, :clients, "client_secret")}
           >
             <.typed id="vault-client-secret-typed">
-              <.input id="vault-client-secret" name="client_secret" type="password" required />
+              <.secret_field id="vault-client-secret" field="client_secret" required />
             </.typed>
           </.form_field>
           <%!-- The secret is required until the public choice, which takes the

@@ -62,6 +62,7 @@ defmodule Cyfr.ApplicationTest do
     Cyfr.ReleaseChannel => 5_000,
     Cyfr.StorageReserve.Readings => 5_000,
     Emissary.Web.TaskSupervisor => 30_000,
+    CyfrWeb.TypedSecrets => 5_000,
     Cyfr.SeedOffer => 5_000
   }
 

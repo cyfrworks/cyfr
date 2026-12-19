@@ -720,7 +720,7 @@ async function createKey(page, vault, spec) {
   await page.locator(`${form} #vault-create-advanced > summary`).click();
   await page.locator(`${form} select[name="kind"]`).selectOption("api_key");
   await page.locator(`${form} input[name="provider_hint"]`).fill(spec.provider);
-  await page.locator(`${form} textarea[name="fields"]`).fill(`${FIELD}=${spec.key}`);
+  await page.locator(`${form} #vault-create-fields`).fill(`${FIELD}=${spec.key}`);
   await page.locator(`${form} input[name="destination_hosts"]`).fill(spec.hosts);
   await page.locator(`${form} input[name="destination_methods"]`).fill(spec.methods);
   await page.locator(`${form} input[name="destination_paths"]`).fill(spec.paths);

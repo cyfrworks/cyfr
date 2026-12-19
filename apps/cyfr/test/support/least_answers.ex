@@ -9,7 +9,8 @@ defmodule Cyfr.Test.LeastAnswers do
   its declaration requires. During `serve/3` the provider's tools keep
   their declarations and their names, and every call of them is
   answered that entry: the one `entries` names for `"tool.action"`, or
-  the action's first. The configured provider is back when the block
+  the action's first. An entry that is a function answers the call
+  itself, from its arguments. The configured provider is back when the block
   returns, and when its caller is killed inside it: the restore, the
   configured catalog's load, is registered with the test before anything
   is planted. A test that serves it runs `async: false`, as every test
@@ -22,7 +23,8 @@ defmodule Cyfr.Test.LeastAnswers do
   @served {__MODULE__, :served}
 
   @doc "Runs `fun` with `provider`'s tools answering their least answers."
-  @spec serve(module(), %{optional(String.t()) => String.t()}, (-> result)) :: result
+  @spec serve(module(), %{optional(String.t()) => String.t() | (map() -> term())}, (-> result)) ::
+          result
         when result: term()
   def serve(provider, entries \\ %{}, fun) when is_map(entries) and is_function(fun, 0) do
     # A killed caller runs no `after` of `with_providers/3`.
@@ -57,16 +59,23 @@ defmodule Cyfr.Test.LeastAnswers do
   end
 
   @impl true
-  def handle(tool, _ctx, %{"action" => action}) do
+  def handle(tool, _ctx, %{"action" => action} = args) do
     {provider, entries} = :persistent_term.get(@served)
 
+    case Map.get(entries, "#{tool}.#{action}") do
+      answer when is_function(answer, 1) -> answer.(args)
+      entry -> least(provider, tool, action, entry)
+    end
+  end
+
+  defp least(provider, tool, action, entry) do
     operation =
       Enum.find_value(provider.tools(), fn
         %{name: ^tool, operations: operations} -> Enum.find(operations, &(&1.action == action))
         _other -> nil
       end)
 
-    entry = Map.get(entries, "#{tool}.#{action}", hd(operation.answers).name)
+    entry = entry || hd(operation.answers).name
     {:ok, Prima.Operation.example_answer(operation, entry, :least)}
   end
 
