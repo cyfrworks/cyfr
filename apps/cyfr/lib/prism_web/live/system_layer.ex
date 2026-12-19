@@ -261,7 +261,7 @@ defmodule PrismWeb.SystemLayer do
   browser resubmits a typed credential's form (the hook answers
   `system_layer:resubmit`, so the server never holds the value; a page's
   own form that typed one is marked with the prompt it asks under, and
-  emptied when that prompt ends), and a
+  its secrets emptied when that prompt ends), and a
   page is told `{:system_layer, id, :confirmed}` and repeats through
   `call/5`. A repeat answered `confirmation_required` with the same secret
   is still waiting; a repeat refused cancels its record, and the prompt
@@ -505,9 +505,9 @@ defmodule PrismWeb.SystemLayer do
   `opts`: `:form`, the DOM id of the form that typed the change, when its
   values must not stay on the server: the browser resubmits it once the
   record is confirmed, and the page dispatches it again as it arrives;
-  the form is emptied when the request ends. `{:kept, id}` is a form that
-  is left as the person has it then, for one that is more than the secret
-  it may hold. A page that closes the form says so (`form_closed/2`).
+  the form's secret fields are emptied when the request ends, and what
+  else was typed stays. `{:kept, id}` is a form that is left as the person
+  has it then, its secret fields too. A page that closes the form says so (`form_closed/2`).
   Without one, the page repeats from `reported/2`, which its hook hands
   to the page's `c:PrismWeb.SystemLayer.Hook.system_layer_repeat/4`. `:layer`, the id of
   the page's layer (`layer_id/0` when absent). `reported/2` needs no id:
@@ -1541,9 +1541,10 @@ defmodule PrismWeb.SystemLayer do
 
   # A page's form that typed a credential is marked, in the browser, with
   # the prompt it asks under; when that prompt ends — completed, dismissed,
-  # cancelled, voided or expired — every form so marked is emptied, so the
-  # typed value leaves the page with it. A form kept as the person has it
-  # is neither marked nor emptied.
+  # cancelled, voided or expired — every form so marked is emptied of its
+  # secrets, so the typed value leaves the page with it; what else the
+  # person typed stays, and a page whose change was made closes the form. A
+  # form kept as the person has it is neither marked nor emptied.
   defp mark_form(socket, nil, _prompt_id), do: socket
   defp mark_form(socket, {:kept, _form}, _prompt_id), do: socket
 

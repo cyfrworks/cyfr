@@ -78,7 +78,7 @@ defmodule PrismWeb.TipsLive do
         <p data-glossary="tincture">{Prima.Glossary.sentence(:tincture)}</p>
         <p data-glossary="canvas">{Prima.Glossary.sentence(:canvas)}</p>
         <p>
-          Or ask Aqua: press Aqua's button, at the bottom left (Ctrl+J), and say what you want to see. It
+          Or ask Aqua: press Aqua's button, at the top left (Ctrl+J), and say what you want to see. It
           changes either choice,
           names another canvas for one workspace thread, or writes a new version of a canvas,
           which is checked to start before it shows.
@@ -120,13 +120,13 @@ defmodule PrismWeb.TipsLive do
           the one whose @name it names or the first to open it. Or turn on <strong>Anyone with this CYFR's link can join</strong>.
         </p>
         <p>
-          Anyone brings people into a thread from the thread itself:
-          <strong>Add someone by @name</strong>
+          Anyone brings people into a thread from the thread itself: open the line at its top,
+          such as <strong>2 people and options</strong>, where <strong>Add someone by @name</strong>
           seats someone here, and makes the link to send someone who is not here yet.
         </p>
         <p :if={@context.platform_admin}>
-          While CYFR has no browser address, an invitation link for a browser opens only on this
-          computer: <code>cyfr access</code>
+          While CYFR has no browser address, an invitation link for a browser opens only on the
+          computer that runs CYFR: <code>cyfr access</code>
           gives it one. Someone who uses the CYFR app pastes the same link under Connect to CYFR
           Server, or shows it the QR code.
         </p>

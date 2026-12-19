@@ -146,7 +146,8 @@ defmodule PrismWeb.SystemLayer.Walkthrough do
         place: "/aqua",
         target: "#aqua-remembers",
         title: "What Aqua remembers",
-        words: "What you tell it about yourself, and the notes it keeps. You can change both."
+        words:
+          "What you tell it about yourself, which you can edit, and the notes it keeps, which you can read or forget."
       },
       %{
         place: "/aqua",

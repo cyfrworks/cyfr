@@ -12,7 +12,7 @@ defmodule PrismWeb.WebhooksLive do
   The webhook URL is absolute, at the server's shared address
   (`Sanctum.Webhook`), so users can copy the full URL into their external
   service (GitHub, Stripe, etc). Where this CYFR has no browser address
-  that address is the private one, which nothing off this computer
+  that address is the private one, which only the computer that runs CYFR
   reaches, and the page says so beside it and names `cyfr access`; at a
   tailnet browser address it says that only devices on that tailnet
   reach it. The form says who reaches the address before a webhook is
@@ -643,21 +643,21 @@ defmodule PrismWeb.WebhooksLive do
   # Render
   # ============================================================================
 
-  # Who reaches the webhook's address: this computer alone with no browser
-  # address, the tailnet's devices at a tailnet one, else anyone.
+  # Who reaches the webhook's address: the computer that runs CYFR alone
+  # with no browser address, the tailnet's devices at a tailnet one, else anyone.
   defp reach(:none), do: :local
   defp reach(:tailnet), do: :tailnet
   defp reach(_domain_or_proxy), do: :public
 
   attr :reach, :atom, required: true
 
-  # The private address said as an invitation's says it
-  # (`PrismWeb.SettingsLive.InvitationLinks`).
+  # The page may be read on any computer, so the one the private address
+  # opens on is named by what it runs.
   defp reach_note(%{reach: :local} = assigns) do
     ~H"""
     <p class="max-w-prose-line text-note text-status-warning" data-test="webhook-local">
-      This address opens only on this computer: a service elsewhere cannot reach it. Make CYFR
-      reachable first with <code>cyfr access</code>.
+      This address opens only on the computer that runs CYFR: a service elsewhere cannot
+      reach it. Make CYFR reachable first with <code>cyfr access</code>.
     </p>
     """
   end
