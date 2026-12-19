@@ -98,6 +98,30 @@ defmodule PrismWeb.DeviceUnlockControllerTest do
     assert Arca.Repo.get(Arca.Schemas.Session, answer.session_id) == nil
   end
 
+  test "an older app is one whose release cannot show this CYFR's confirmations" do
+    older? = &PrismWeb.DeviceUnlockController.older_app?("Mozilla/5.0 #{&1} Chrome/156.0.0.0")
+
+    for product <- ["CYFR/0.6.0-alpha.22", "CYFR/0.6.0-alpha.9", "CYFR/0.5.0"],
+        do: assert(older?.(product), product)
+
+    for product <- [
+          "CYFR/#{Prima.Confirmation.first_app()}",
+          "CYFR/0.6.0-alpha.100",
+          "CYFR/0.6.0",
+          # A package of no release: CI's, a rehearsal's, the source's own.
+          "CYFR/0.0.0-ci",
+          "CYFR/0.0.1-ci",
+          "CYFR/0.0.0",
+          "CYFR/unreadable",
+          "CYFR-App/1",
+          "NotCYFR/0.6.0-alpha.22",
+          ""
+        ],
+        do: refute(older?.(product), product)
+
+    refute PrismWeb.DeviceUnlockController.older_app?(nil)
+  end
+
   # The box's shell is the fixture's exchange.shell on the Go side too
   # (apps/codex/internal/shell/server_test.go): its origin, the Lock it
   # takes, and the two pages Prism opens with a public ref alone.
