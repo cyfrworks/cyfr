@@ -951,7 +951,10 @@ defmodule PrismWeb.SettingsLive.PeopleLive do
   # are `form_field/1`'s, which the input names as `input/1` does.
   defp name_field(assigns) do
     ~H"""
-    <div class="flex min-w-0 flex-[1_1_12rem] items-center gap-2 rounded-lg border border-border-default bg-surface-base px-3 focus-within:border-border-focus focus-within:ring-1 focus-within:ring-border-focus">
+    <div
+      data-field
+      class="flex min-w-0 flex-[1_1_12rem] items-center gap-2 rounded-lg border border-border-control bg-surface-raised px-3.5 has-focus-visible:outline-3 has-focus-visible:outline-offset-2 has-focus-visible:outline-border-focus"
+    >
       <span class="text-text-muted" aria-hidden="true">@</span>
       <input
         type="text"
@@ -962,7 +965,7 @@ defmodule PrismWeb.SettingsLive.PeopleLive do
         aria-describedby={@id <> "-refusal"}
         autocomplete="off"
         spellcheck="false"
-        class="min-w-0 flex-1 border-0 bg-transparent py-2 text-read text-text-primary outline-none placeholder:text-text-muted focus:outline-none focus:ring-0 focus-visible:outline-none"
+        class="min-w-0 flex-1 border-0 bg-transparent py-2 text-read text-text-primary placeholder:text-text-muted focus-visible:outline-none"
       />
     </div>
     """
@@ -1231,9 +1234,9 @@ defmodule PrismWeb.SettingsLive.PeopleLive do
                   aria-haspopup="menu"
                   aria-controls={"person-actions-" <> p.user_id}
                   data-test="person-menu"
-                  class="rounded px-2 py-1 text-text-secondary hover:bg-surface-overlay hover:text-text-primary"
+                  class="icon-button"
                 >
-                  ⋯
+                  <.icon name="dots" />
                 </button>
                 <div
                   :if={@menu == p.user_id}
@@ -1241,7 +1244,7 @@ defmodule PrismWeb.SettingsLive.PeopleLive do
                   role="menu"
                   aria-label={"What to do about " <> shown(p)}
                   phx-hook="Menu"
-                  class="absolute right-0 z-10 mt-1 flex w-56 flex-col rounded-lg border border-border-default bg-surface-raised py-1 shadow-lg"
+                  class="menu absolute right-0 z-10 mt-1 w-max max-w-[min(20rem,80vw)]"
                   data-test="person-actions"
                 >
                   <button
@@ -1251,7 +1254,6 @@ defmodule PrismWeb.SettingsLive.PeopleLive do
                     phx-value-id={p.user_id}
                     role="menuitem"
                     data-test="person-make-admin"
-                    class="px-3 py-2 text-left text-read text-text-primary hover:bg-surface-overlay"
                   >
                     Make {whom(p)} an administrator
                   </button>
@@ -1262,7 +1264,6 @@ defmodule PrismWeb.SettingsLive.PeopleLive do
                     phx-value-id={p.user_id}
                     role="menuitem"
                     data-test="person-clear-admin"
-                    class="px-3 py-2 text-left text-read text-text-primary hover:bg-surface-overlay"
                   >
                     Remove {whom(p)} as administrator
                   </button>
@@ -1273,7 +1274,6 @@ defmodule PrismWeb.SettingsLive.PeopleLive do
                     phx-value-id={p.user_id}
                     role="menuitem"
                     data-test="person-remove"
-                    class="px-3 py-2 text-left text-read text-text-primary hover:bg-surface-overlay"
                   >
                     Remove {whom(p)}
                   </button>
@@ -1284,7 +1284,7 @@ defmodule PrismWeb.SettingsLive.PeopleLive do
                     phx-value-id={p.user_id}
                     role="menuitem"
                     data-test="person-block"
-                    class="px-3 py-2 text-left text-read text-status-error hover:bg-surface-overlay"
+                    class="text-status-error"
                   >
                     Block {whom(p)}
                   </button>
@@ -1375,9 +1375,9 @@ defmodule PrismWeb.SettingsLive.PeopleLive do
                   aria-haspopup="menu"
                   aria-controls={"blocked-actions-" <> b.id}
                   data-test="blocked-menu"
-                  class="rounded px-2 py-1 text-text-secondary hover:bg-surface-overlay hover:text-text-primary"
+                  class="icon-button"
                 >
-                  ⋯
+                  <.icon name="dots" />
                 </button>
                 <div
                   :if={@menu == b.id}
@@ -1394,7 +1394,6 @@ defmodule PrismWeb.SettingsLive.PeopleLive do
                     phx-value-id={b.id}
                     role="menuitem"
                     data-test="unblock"
-                    class="px-3 py-2 text-left text-read text-text-primary hover:bg-surface-overlay"
                   >
                     Unblock {whom(b)}
                   </button>

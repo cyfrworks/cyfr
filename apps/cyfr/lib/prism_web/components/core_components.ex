@@ -261,7 +261,7 @@ defmodule PrismWeb.CoreComponents do
       data-busy={@busy}
       aria-busy={@busy && "true"}
       class={[
-        "btn inline-flex items-center justify-center gap-2 rounded-full font-semibold transition duration-150 enabled:active:scale-[0.97] disabled:cursor-default disabled:not-aria-busy:bg-surface-overlay disabled:not-aria-busy:text-text-muted motion-reduce:transition-none",
+        "btn inline-flex items-center justify-center gap-2 rounded-full font-semibold transition duration-150 enabled:active:scale-[0.97] disabled:cursor-default motion-reduce:transition-none",
         button_size_class(@size),
         button_variant_class(@variant),
         @class
@@ -775,7 +775,7 @@ defmodule PrismWeb.CoreComponents do
     ~H"""
     <div class={[
       "space-y-2",
-      @refusal && "[&_:is(input,textarea,select)]:border-status-error",
+      @refusal && "[&_:is(input,textarea,select,[data-field])]:border-status-error",
       @class
     ]}>
       <label for={@for} class={form_label_class(@setting)}>{@label}</label>

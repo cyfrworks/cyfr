@@ -2027,7 +2027,7 @@ defmodule PrismWeb.AquaPanelLive do
           <span class="aqua-strip-icon" aria-hidden="true"><.icon name="plus" /></span>
           <.strip_name words={["New"]} />
         </button>
-        <div :if={@phase == :ready} id="aqua-strip-new" popover class="aqua-strip-new">
+        <div :if={@phase == :ready} id="aqua-strip-new" popover class="menu aqua-strip-new">
           <button
             type="button"
             id="aqua-strip-new-work"
