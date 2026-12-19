@@ -94,8 +94,9 @@
 .aqua-strip:has(.aqua-strip-new:popover-open) .aqua-strip-start { background: color-mix(in srgb, var(--strip-ink) 7%, transparent); font-weight: var(--font-weight-semibold); }
 .aqua-strip-row:focus-visible { outline-offset: -3px; }
 
-/* A thread's mark, in the strip and in a list: a chat's round, today's
- * and a thread's square. Its mark stands on its corner. */
+/* A thread's icon, in the strip and in a list: a chat's round, today's
+ * and a thread's square. The mark that it holds something stands on its
+ * corner (sparkle.css). */
 .aqua-strip-icon {
   position: relative;
   flex-shrink: 0;

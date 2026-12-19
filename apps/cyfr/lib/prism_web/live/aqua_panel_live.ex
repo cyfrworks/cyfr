@@ -2008,7 +2008,7 @@ defmodule PrismWeb.AquaPanelLive do
               aria-label={Enum.join(icon.words, ", ")}
               class="aqua-strip-row"
             >
-              <.mark icon={icon} at="strip" />
+              <.thread_mark icon={icon} at="strip" />
               <.strip_name words={icon.words} />
             </button>
           </li>
@@ -2281,7 +2281,7 @@ defmodule PrismWeb.AquaPanelLive do
                 aria-current={@today && @marked == @today.id && "true"}
                 class={row_class(@today && @marked == @today.id)}
               >
-                <.mark icon={hd(@strip)} at="list" />
+                <.thread_mark icon={hd(@strip)} at="list" />
                 <span class="min-w-0 flex-1">
                   <span class="block truncate">Today</span>
                   <span class="block text-label font-normal text-text-muted">
@@ -2313,7 +2313,7 @@ defmodule PrismWeb.AquaPanelLive do
                     aria-current={@screen == work.id && "true"}
                     class={row_class(@screen == work.id)}
                   >
-                    <.mark icon={thread_icon(work, @screen)} at="list" />
+                    <.thread_mark icon={thread_icon(work, @screen)} at="list" />
                     <span class="min-w-0 flex-1 truncate">{work.title}</span>
                     <.state
                       words={[work_state(work.state)]}
@@ -2341,7 +2341,7 @@ defmodule PrismWeb.AquaPanelLive do
                     aria-current={@screen == row.id && "true"}
                     class={row_class(@screen == row.id)}
                   >
-                    <.mark icon={thread_icon(row, @screen)} at="list" />
+                    <.thread_mark icon={thread_icon(row, @screen)} at="list" />
                     <span title={row.title} class="min-w-0 flex-1 break-words">{row.title}</span>
                     <span
                       :if={row.with}
@@ -2889,7 +2889,7 @@ defmodule PrismWeb.AquaPanelLive do
   attr :icon, :map, required: true
   attr :at, :string, required: true, doc: "where it stands, which its mark's id is made of"
 
-  defp mark(assigns) do
+  defp thread_mark(assigns) do
     ~H"""
     <span
       class={[

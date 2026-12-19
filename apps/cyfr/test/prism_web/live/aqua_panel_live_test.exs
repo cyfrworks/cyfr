@@ -1434,7 +1434,7 @@ defmodule PrismWeb.AquaPanelLiveTest do
       # No title here holds a day's or a month's word, which a daily
       # thread's name holds. The list is Aqua's: no chat is in it.
       moon = workspace!(me, "Moon report")
-      sun = workspace!(me, "Mark report")
+      sun = workspace!(me, "Star report")
       sunset = workspace!(me, "Starlight")
       plain = workspace!(me, "Plain")
       {:ok, _} = Threads.tag_workspace(actor, moon.id, ["space", "moon"])
@@ -1583,8 +1583,8 @@ defmodule PrismWeb.AquaPanelLiveTest do
       assert tags_on(panel, sun) == ["solar", "space"]
 
       # Aqua's change, written elsewhere, reaches the open list.
-      {:ok, _} = Threads.tag_workspace(actor, sun.id, ["mark"])
-      wait_until(fn -> tags_on(panel, sun) == ["mark"] end)
+      {:ok, _} = Threads.tag_workspace(actor, sun.id, ["star"])
+      wait_until(fn -> tags_on(panel, sun) == ["star"] end)
 
       # A save with no text for the tags, or a value that is not text,
       # writes nothing and calls nothing.
@@ -1593,16 +1593,16 @@ defmodule PrismWeb.AquaPanelLiveTest do
       render_hook(panel, "save_tags", %{"thread" => sun.id, "tags" => ["moon"]})
 
       assert tag_decisions(user_id) == called
-      assert {:ok, %{tags: ["mark"]}} = Threads.get(actor, sun.id)
-      assert tags_on(panel, sun) == ["mark"]
+      assert {:ok, %{tags: ["star"]}} = Threads.get(actor, sun.id)
+      assert tags_on(panel, sun) == ["star"]
 
       # A doubled or a trailing comma is the box's own; the rest goes as
       # typed, for the action's rule.
       edit_tags(panel, sun, "moon, ,sun")
       assert {:ok, %{tags: ["moon", "sun"]}} = Threads.get(actor, sun.id)
 
-      {:ok, _} = Threads.tag_workspace(actor, sun.id, ["mark"])
-      wait_until(fn -> tags_on(panel, sun) == ["mark"] end)
+      {:ok, _} = Threads.tag_workspace(actor, sun.id, ["star"])
+      wait_until(fn -> tags_on(panel, sun) == ["star"] end)
 
       edit_tags(panel, sun, "moon, sun,")
       assert {:ok, %{tags: ["moon", "sun"]}} = Threads.get(actor, sun.id)
@@ -1676,21 +1676,22 @@ defmodule PrismWeb.AquaPanelLiveTest do
     Cyfr.Test.Sandbox.end_views()
   end
 
-  test "reading a workspace thread leaves today's count as it is",
+  test "reading a workspace thread takes its lines from Aqua's door and leaves today's",
        %{conn: conn, me: me} do
     workspace = workspace!(me, "Elsewhere")
     seen = finished!(me, workspace)
     view = desktop!(conn)
     panel = child!(view, "aqua-panel")
     fire!(me, today!(me), "Morning brief")
-    # Today's one post and the setup's External thread with an unread line.
-    wait_until(fn -> counts(panel) == {1, 1} end)
+    # Today's one post and the workspace thread's, behind Aqua's door, and the
+    # setup's External thread with an unread line.
+    wait_until(fn -> counts(panel) == {2, 1} end)
 
     :ok = Aqua.mark_read(me, workspace.id, seen.seq)
 
-    # The workspace thread's announcement is heard, and today's count stands.
-    render(panel)
-    assert counts(panel) == {1, 1}
+    # The workspace thread's announcement is heard, and today's line stands.
+    wait_until(fn -> render(panel) && counts(panel) == {1, 1} end)
+    assert has_element?(panel, ~s(#aqua-strip-thread-daily button[aria-label="Today, 1 new"]))
 
     Cyfr.Test.Sandbox.end_views()
   end
@@ -2354,7 +2355,7 @@ defmodule PrismWeb.AquaPanelLiveTest do
       "today's two posts counted on the button"
     )
 
-    # The mark marks the door, and its words say how many, under the pointer
+    # The mark stands on the door, and its words say how many, under the pointer
     # as to a screen reader.
     assert has_element?(panel, "#aqua-panel-button [data-sparkle]")
     assert has_element?(panel, "#aqua-panel-button .aqua-strip-tip", "2 new")
