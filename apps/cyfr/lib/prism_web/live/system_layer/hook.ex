@@ -27,10 +27,10 @@ defmodule PrismWeb.SystemLayer.Hook do
   back as `{:system_layer_ask, event, params}`, the event and params the
   view named as it asked, and runs as that event (`handle_event/3`).
 
-  On the CYFR app's own pages the layer asks which app it is drawn in
-  (`{:system_layer_app, layer}`), which only a page's mount can read: the
-  hook reads it there (`PrismWeb.DeviceUnlockController.older_app?/1`) and
-  tells the layer where the app is an older one.
+  Only a view's mount can read which app its page is drawn in, and a
+  component's cannot. The hook reads it before the layer mounts and keeps
+  it for the view's process (`older_app?/0`), so the layer knows it before
+  it draws its first card.
 
   The hook is mounted after `CyfrWeb.ContextGuard`, so the guard's
   freshness rule has run on the view's context before a report can
@@ -40,7 +40,10 @@ defmodule PrismWeb.SystemLayer.Hook do
 
   alias Phoenix.LiveView
   alias Phoenix.LiveView.Socket
+  alias PrismWeb.DeviceUnlockController
   alias PrismWeb.SystemLayer
+
+  @older_app {__MODULE__, :older_app}
 
   @doc """
   A report on a prompt the view placed and follows itself: `{:noreply,
@@ -63,20 +66,22 @@ defmodule PrismWeb.SystemLayer.Hook do
   @doc false
   def on_mount(:default, _params, _session, socket) do
     # A nested view has connect info of its own only once connected, and the
-    # layer asks only then.
+    # layer reads what waits only then.
     older =
       LiveView.connected?(socket) and
-        PrismWeb.DeviceUnlockController.older_app?(LiveView.get_connect_info(socket, :user_agent))
+        DeviceUnlockController.shell?(socket.assigns[:context]) and
+        DeviceUnlockController.older_app?(LiveView.get_connect_info(socket, :user_agent))
 
-    {:cont, LiveView.attach_hook(socket, __MODULE__, :handle_info, &on_info(&1, &2, older))}
+    Process.put(@older_app, older)
+    {:cont, LiveView.attach_hook(socket, __MODULE__, :handle_info, &on_info/2)}
   end
 
-  defp on_info({:system_layer_app, layer}, socket, older) do
-    if older, do: LiveView.send_update(layer, older_app: true)
-    {:halt, socket}
-  end
-
-  defp on_info(message, socket, _older), do: on_info(message, socket)
+  @doc """
+  Whether the view this process runs is the page of a CYFR app too old to
+  show a confirmation.
+  """
+  @spec older_app?() :: boolean()
+  def older_app?, do: Process.get(@older_app, false)
 
   defp on_info({:system_layer, id, outcome} = report, socket) do
     case SystemLayer.relayed(socket, report) do

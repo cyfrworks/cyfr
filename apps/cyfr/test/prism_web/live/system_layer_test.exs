@@ -3396,6 +3396,27 @@ defmodule PrismWeb.SystemLayerTest do
       Cyfr.Test.Sandbox.end_views()
     end
 
+    test "an older app's first render with a pending confirmation offers only the update" do
+      user = test_user()
+      older_agent = agent("CYFR/0.6.0-alpha.22 ")
+      {_asking, _name} = key_asked(user, older_agent)
+
+      conn =
+        Phoenix.ConnTest.build_conn()
+        |> Plug.Conn.put_req_header("user-agent", older_agent)
+        |> log_in_user(user, provider: "unlock")
+
+      {:ok, view, first_html} = live(conn, athanor_path("/api-keys"))
+
+      first = LazyHTML.from_document(first_html)
+      drawn = &(first |> LazyHTML.query(~s([data-test="#{&1}"])) |> LazyHTML.text())
+
+      assert drawn.("confirmation-status") =~ "older than this CYFR"
+      assert drawn.("confirm-device") == ""
+      refute_push_event(view, "system_layer:confirm_here", %{})
+      Cyfr.Test.Sandbox.end_views()
+    end
+
     test "an app that can show a confirmation, and one of no release, open the device's window" do
       for product <- ["CYFR/#{Prima.Confirmation.first_app()} ", "CYFR/0.0.0-ci ", ""] do
         {view, _name} = key_asked(test_user(), agent(product))

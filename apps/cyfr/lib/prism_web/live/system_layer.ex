@@ -791,8 +791,7 @@ defmodule PrismWeb.SystemLayer do
        restore_error: nil,
        reenabling: %{},
        answered_here: MapSet.new(),
-       app_asked: false,
-       older_app: false,
+       older_app: PrismWeb.SystemLayer.Hook.older_app?(),
        tab: %{away: MapSet.new()},
        waiting: nil
      )}
@@ -885,8 +884,6 @@ defmodule PrismWeb.SystemLayer do
   # in the CYFR the request was held in (`confirmation_ended/3`).
   def update(%{expire: ref}, socket), do: {:ok, expire(socket, ref)}
 
-  def update(%{older_app: older}, socket), do: {:ok, assign(socket, :older_app, older)}
-
   def update(%{listen: :ended}, socket) do
     socket = assign(socket, :listening, nil)
     {:noreply, socket} = CyfrWeb.ContextGuard.guard(socket, &{:noreply, listen(&1)})
@@ -907,24 +904,10 @@ defmodule PrismWeb.SystemLayer do
     socket = assign(socket, assigns)
 
     {:noreply, socket} =
-      CyfrWeb.ContextGuard.guard(
-        socket,
-        &{:noreply, &1 |> ask_app() |> listen() |> read_checklist()}
-      )
+      CyfrWeb.ContextGuard.guard(socket, &{:noreply, &1 |> listen() |> read_checklist()})
 
     {:ok, socket}
   end
-
-  # Which app the layer is drawn in, asked once of the view, whose mount
-  # alone reads it (`PrismWeb.SystemLayer.Hook`), on the app's own pages.
-  defp ask_app(%{assigns: %{app_asked: false}} = socket) do
-    if connected?(socket) and PrismWeb.DeviceUnlockController.shell?(socket.assigns[:context]),
-      do: send(self(), {:system_layer_app, socket.assigns.myself})
-
-    assign(socket, :app_asked, true)
-  end
-
-  defp ask_app(socket), do: socket
 
   # ---------------------------------------------------------------------------
   # The stream

@@ -375,7 +375,8 @@ defmodule Sanctum.Providers.ConfirmationTest do
     # from, and one that cannot read it shows nothing. A changed shape here
     # asks: can the app at `first_app/0` still read it? Where it cannot,
     # the number is raised with the shape.
-    test "the shape an app reads is the one its first release was named for" do
+    test "the shape an app reads is the one its first release was named for",
+         %{session_ctx: session_ctx} do
       pending =
         Enum.find(
           Sanctum.Providers.Confirmation.definition().operations,
@@ -405,12 +406,40 @@ defmodule Sanctum.Providers.ConfirmationTest do
                   "open.confirmations._.words.sentence string!"
                 ]}
 
-      assert %Prima.Confirmation.Preview{home: "", athanor: "", operation: ""}
-             |> Map.from_struct()
-             |> Map.keys()
-             |> Enum.sort() ==
-               [:athanor, :details, :home, :known, :labels, :operation, :resource]
+      # What the declaration leaves open, as an answer carries it.
+      record = pending!(session_ctx, asked!(session_ctx))
+
+      assert drawn(%{"preview" => record.preview, "asker" => record.asker}) == %{
+               "asker" => %{
+                 "kind" => "text",
+                 "name" => "text",
+                 "since" => "text",
+                 "via" => "text"
+               },
+               "preview" => %{
+                 "athanor" => "text",
+                 "details" => %{
+                   "disclosed" => "text",
+                   "field_names" => ["text"],
+                   "hosts" => ["text"]
+                 },
+                 "home" => "text",
+                 "labels" => [["text", "text"], ["text", "text"], ["text", "text"]],
+                 "operation" => "text",
+                 "resource" => "text"
+               }
+             }
+
+      # A pair is a detail's name, then what a person reads for it.
+      named = for [name, _label] <- record.preview["labels"], do: name
+      assert Enum.sort(named) == Enum.sort(Map.keys(record.preview["details"]))
     end
+
+    # A JSON value with each text as "text", its lists and their lengths kept.
+    defp drawn(%{} = map), do: Map.new(map, fn {name, value} -> {name, drawn(value)} end)
+    defp drawn(list) when is_list(list), do: Enum.map(list, &drawn/1)
+    defp drawn(text) when is_binary(text), do: "text"
+    defp drawn(other), do: other
 
     # A declaration a line a value: its path, its type, `!` where an app
     # requires it and `?` where it may be null.
