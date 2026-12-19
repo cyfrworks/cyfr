@@ -591,8 +591,8 @@ defmodule Sanctum.Invitations do
   this CYFR already knows by their identifier, through the tunnel peer
   `peer` or none (the module doc): after `redeemable_hash/2` agreed, in
   one transaction, the conditional write `Arca.Invitations.redeem/3`
-  makes, then the seat, the installation, the allow and the deny read
-  once more (the module doc). Answers the redeemed invitation. One closed
+  makes, then the allow, the seat and the installation (the module doc).
+  Answers the redeemed invitation. One closed
   meanwhile, or by another redemption first, is `:invitation_invalid`; a
   deny is `{:door, :denied}`; either writes nothing.
 

@@ -316,7 +316,9 @@ defmodule Sanctum.Tenancy.Users do
   every roster the denial changed is told, the link's among them
   (`Sanctum.Link`), which ends what their installations hold open.
   Denying a person already
-  denied re-runs the retirement and checks it.
+  denied re-runs the retirement and checks it. `while` is asked inside the
+  transaction, before anything is written, whether the caller's reason to
+  deny them still holds; its refusal is the answer, and nothing is written.
 
   Answers the person as the denial left them, with `ended`, how many of
   their live sessions and API keys this call ended: none for a person an
@@ -324,13 +326,14 @@ defmodule Sanctum.Tenancy.Users do
   already expired; and with `invitations`, how many open invitations the
   denial withdrew: those they made and those open for their @name.
   """
-  @spec deny(Prima.Instance.t(), user()) :: {:ok, user()} | {:error, term()}
-  def deny(instance, %{id: user_id} = user) do
+  @spec deny(Prima.Instance.t(), user(), (-> :ok | {:error, term()})) ::
+          {:ok, user()} | {:error, term()}
+  def deny(instance, %{id: user_id} = user, while \\ fn -> :ok end) do
     with {:ok, slot} <- Arca.ControlPlane.member_slot(instance),
          {:ok, change} <-
            Arca.SecurityTransitions.deny_user(server(instance), user_id,
              slot: slot,
-             verify: fn _rows -> :ok end
+             verify: fn _rows -> while.() end
            ) do
       Sanctum.Session.announce_revoked(instance, user_id, change.revoked_session_hashes, :denied)
       {:ok, _change} = relinked(instance, {:ok, change})

@@ -839,51 +839,176 @@ defmodule Sanctum.Providers.AthanorMemberDoorToolsTest do
       refute message =~ alice
     end
 
-    # The block is written and its ending fails, so her key stands; the
-    # unblock asks the door about everyone, as a removal does, and ends it.
-    # Bob, whom the door admits, loses nothing.
-    test "an unblock ends what a block could not, and nothing of anyone the door admits",
-         %{admin: admin, alice: alice, bob: bob, ops: ops} do
-      [theirs, own] =
-        for who <- [alice, bob] do
-          own = %{Sanctum.TestContext.local() | user_id: who, athanor_id: personal!(who).id}
-          {:ok, _} = Sanctum.TestContext.create_key(own, %{name: "kept", scope: ["execute"]})
-          session_for(who)
-          own
-        end
-
-      {:ok, thread} = Sanctum.SharedThreads.create(instance(), ops, "Plans")
-
-      {:ok, :added} =
-        Sanctum.SharedThreads.add(instance(), ops, thread.id, user_id: bob)
-
-      {:ok, before} = Users.get(instance(), bob)
-
+    # Whatever `fun` ends fails at the sessions, and all of it with them.
+    defp unending(fun) do
       Arca.Repo.query!(
         "CREATE TRIGGER failed_signout BEFORE DELETE ON sessions " <>
           "BEGIN SELECT RAISE(ABORT, 'test write unavailable'); END"
       )
 
-      assert {{:error, %Prima.Refusal{}}, _log} =
-               ExUnit.CaptureLog.with_log(fn ->
-                 call(admin, "door", %{"action" => "deny", "value" => alice})
-               end)
-
+      {answer, _log} = ExUnit.CaptureLog.with_log(fun)
       Arca.Repo.query!("DROP TRIGGER failed_signout")
-      assert {:ok, _kept} = Sanctum.ApiKey.get(theirs, "kept")
+      answer
+    end
 
-      assert {:ok, %{blocked: [%{id: deny}]}} = call(admin, "door", %{"action" => "list"})
+    # The block is written and its ending fails, so she is still active and
+    # her key and session stand. With the switch on, the door admits her the
+    # moment the deny goes: the block is finished before it does. Bob, whom
+    # the door admits, loses nothing.
+    for open <- [false, true] do
+      test "nothing from before a block works after its unblock, though the block's ending " <>
+             "failed, with the switch #{if open, do: "on", else: "off"}; nobody else loses anything",
+           %{admin: admin, alice: alice, bob: bob, ops: ops} do
+        [theirs, own] =
+          for who <- [alice, bob] do
+            own = %{Sanctum.TestContext.local() | user_id: who, athanor_id: personal!(who).id}
+            {:ok, _} = Sanctum.TestContext.create_key(own, %{name: "kept", scope: ["execute"]})
+            session_for(who)
+            own
+          end
 
-      assert {:ok, %{removed: true, ejected: 1}} = call(admin, "door", removal(deny, "deny"))
+        {:ok, thread} = Sanctum.SharedThreads.create(instance(), ops, "Plans")
 
-      assert {:error, :not_found} = Sanctum.ApiKey.get(theirs, "kept")
-      assert live_sessions(alice) == 0
+        {:ok, :added} =
+          Sanctum.SharedThreads.add(instance(), ops, thread.id, user_id: bob)
 
-      assert {:ok, _kept} = Sanctum.ApiKey.get(own, "kept")
-      assert live_sessions(bob) == 1
-      assert {:ok, ^before} = Users.get(instance(), bob)
-      {:ok, seated} = Sanctum.SharedThreads.people(instance(), ops, thread.id)
-      assert Enum.any?(seated, &(&1.user_id == bob))
+        {:ok, before} = Users.get(instance(), bob)
+
+        if unquote(open),
+          do: {:ok, _} = call(admin, "door", %{"action" => "switch", "open" => true})
+
+        assert {:error, %Prima.Refusal{}} =
+                 unending(fn ->
+                   call(admin, "door", %{"action" => "deny", "value" => alice})
+                 end)
+
+        assert {:ok, %{status: "active"}} = Users.get(instance(), alice)
+        assert {:ok, _kept} = Sanctum.ApiKey.get(theirs, "kept")
+        assert {:ok, %{blocked: [%{id: deny}]}} = call(admin, "door", %{"action" => "list"})
+
+        # An unblock that cannot finish the block lifts nothing.
+        assert {:error, {:unavailable, "The sign-in allowlist"}} =
+                 unending(fn -> call(admin, "door", removal(deny, "deny")) end)
+
+        assert {:ok, %{blocked: [%{id: ^deny}]}} = call(admin, "door", %{"action" => "list"})
+        assert {:error, :denied} = Sanctum.Door.admit_person(instance(), %{id: alice})
+
+        standing = if unquote(open), do: "admitted", else: "not_allowed"
+
+        assert {:ok, %{removed: true, ejected: 0, restored: 1, standing: ^standing}} =
+                 call(admin, "door", removal(deny, "deny"))
+
+        assert {:ok, %{status: "active"}} = Users.get(instance(), alice)
+        assert {:error, :not_found} = Sanctum.ApiKey.get(theirs, "kept")
+        assert live_sessions(alice) == 0
+
+        assert {:ok, _kept} = Sanctum.ApiKey.get(own, "kept")
+        assert live_sessions(bob) == 1
+        assert {:ok, ^before} = Users.get(instance(), bob)
+        {:ok, seated} = Sanctum.SharedThreads.people(instance(), ops, thread.id)
+        assert Enum.any?(seated, &(&1.user_id == bob))
+      end
+    end
+
+    # Another administrator's unblock lands between this one's read of the
+    # entry and its finishing the block: nothing is left to finish, and she
+    # is not denied with no entry to say why.
+    test "an unblock another one overtakes denies nobody", %{admin: admin, alice: alice} do
+      session_for(alice)
+
+      assert {:error, %Prima.Refusal{}} =
+               unending(fn -> call(admin, "door", %{"action" => "deny", "value" => alice}) end)
+
+      {:ok, %{blocked: [%{id: deny}]}} = call(admin, "door", %{"action" => "list"})
+      handler = "door-overtaken-#{System.unique_integer([:positive])}"
+
+      # As this one has read whom the entry names, the other removes it.
+      :ok =
+        :telemetry.attach(
+          handler,
+          [:arca, :repo, :query],
+          fn _event, _measurements, metadata, unblocking ->
+            if self() == unblocking and metadata[:source] == "person_identities" and
+                 Process.get(:overtaken) != true do
+              Process.put(:overtaken, true)
+              {:ok, _} = Sanctum.Door.Store.remove(instance(), deny, "deny")
+            end
+          end,
+          self()
+        )
+
+      on_exit(fn -> :telemetry.detach(handler) end)
+
+      assert {:error, {:not_found, "Allowlist entry", ^deny}} =
+               Sanctum.Providers.Door.handle(admin, removal(deny, "deny"))
+
+      :telemetry.detach(handler)
+      assert Process.get(:overtaken)
+      assert {:ok, %{status: "active"}} = Users.get(instance(), alice)
+    end
+
+    test "an older door's deny and one of the account leave nothing, removed in either order",
+         %{admin: admin, alice: alice, ops: ops, identifier: identifier} do
+      for order <- [[:old, :new], [:new, :old]] do
+        Sanctum.Test.People.admit!(alice)
+
+        {:ok, old} =
+          Arca.Doors.insert(Prima.Actor.system(instance()), %{
+            kind: "person",
+            value: alice,
+            effect: "deny"
+          })
+
+        {:ok, new} = Sanctum.Door.Store.deny(instance(), "identifier", identifier, ops)
+        ids = %{old: old.id, new: new.id}
+        for which <- order, do: {:ok, _} = call(admin, "door", removal(ids[which], "deny"))
+
+        {:ok, rows} = Sanctum.Door.Store.list(instance())
+        refute Enum.any?(rows, &(&1.value in [alice, identifier]))
+        assert {:error, :not_allowed} = Sanctum.Door.admit_person(instance(), %{id: alice})
+      end
+    end
+
+    test "an administrator is blocked by neither their id nor their account",
+         %{admin: admin, ops: ops} do
+      {:ok, identifier} = Users.identifier(instance(), ops)
+
+      for value <- [ops, identifier] do
+        assert {:error, refusal} = call(admin, "door", %{"action" => "deny", "value" => value})
+        assert Refusals.render(refusal) =~ "platform administrator"
+      end
+
+      assert {:ok, :allowed} = Sanctum.Door.admit_person(instance(), %{id: ops})
+    end
+
+    test "an invitation used as its person is blocked leaves the block alone, and the unblock " <>
+           "lets nobody in",
+         %{admin: admin, alice: alice, identifier: identifier} do
+      for _ <- 1..25 do
+        Sanctum.Test.People.admit!(alice)
+        {:ok, _} = call(admin, "door", removal(entry_id(identifier), "allow"))
+        {:ok, %{code: code}} = Sanctum.Invitations.create(admin, nil)
+        {:ok, hash} = Sanctum.Invitations.code_hash(code)
+
+        [_redeemed, {:ok, %{id: deny}}] =
+          Task.await_many(
+            [
+              Task.async(fn -> Sanctum.Invitations.redeem_for(instance(), hash, alice) end),
+              Task.async(fn -> call(admin, "door", %{"action" => "deny", "value" => alice}) end)
+            ],
+            30_000
+          )
+
+        {:ok, rows} = Sanctum.Door.Store.list(instance())
+
+        assert [%{id: ^deny, effect: "deny"}] =
+                 Enum.filter(rows, &(&1.value in [alice, identifier]))
+
+        assert {:error, :denied} = Sanctum.Door.admit_person(instance(), %{id: alice})
+        {:ok, _} = call(admin, "door", removal(deny, "deny"))
+        assert {:error, :not_allowed} = Sanctum.Door.admit_person(instance(), %{id: alice})
+        assert {:ok, %{status: "active"}} = Users.get(instance(), alice)
+      end
     end
 
     test "door.list refuses when the people cannot be read, never an empty list",

@@ -615,13 +615,13 @@ defmodule Sanctum.DoorTest do
     end
 
     @tag :capture_log
-    test "an unblock whose people cannot be read stands and says none was restored" do
+    test "an unblock whose person cannot be read lifts nothing, so that it can be asked again" do
       denied = remote!(40)
       {:ok, deny} = Store.deny(instance(), "identifier", identifier(40), "ops")
       {:ok, _} = Sanctum.Tenancy.Users.deny(instance(), denied)
       ctx = Sanctum.TestContext.local() |> Map.put(:platform_admin, true)
 
-      assert {:error, %Prima.Refusal{message: message}} =
+      assert {:error, {:unavailable, "The sign-in allowlist"}} =
                unreadable("person_identities", fn ->
                  Sanctum.Providers.Door.handle(ctx, %{
                    "action" => "remove",
@@ -630,8 +630,7 @@ defmodule Sanctum.DoorTest do
                  })
                end)
 
-      assert message =~ "The entry is removed, but the people it names could not be read"
-      assert {:ok, false} = Store.denied(instance(), nil, identifier(40))
+      assert {:ok, true} = Store.denied(instance(), nil, identifier(40))
       assert {:ok, %{status: "denied"}} = Sanctum.Tenancy.Users.get(instance(), denied.id)
     end
 

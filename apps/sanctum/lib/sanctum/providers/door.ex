@@ -24,19 +24,20 @@ defmodule Sanctum.Providers.Door do
   `deny` (block) writes a sticky exclusion of a person or an identifier,
   which takes their allow whichever way it named them
   (`Sanctum.Door.Store.deny/5`), read from its value
-  (`Sanctum.Door.entry/2`): a person's id, an identifier, or a handle (`@name`) resolved at the registry before
-  anything is written and written as an identifier entry labelled with
-  the handle. It ejects the person when they are already known
+  (`Sanctum.Door.entry/2`): a person's id, an identifier, or a handle
+  (`@name`) resolved at the registry before anything is written and
+  written as an identifier entry labelled with the handle. It ejects the person when they are already known
   (`Sanctum.Tenancy.Users.deny/2`), whether or not they were ever here, and
   takes back every invitation open for the @name its entry is labelled
   with (`Sanctum.Invitations.revoke_named/2`). `remove` deletes an
   entry: a person's own allow (Remove), an allow waiting (Cancel) or a
   deny (Unblock), which lifts the block and lets nobody in: they come in
-  again with an invitation, or while the switch is on. Either ejects
-  everyone the door now refuses (`Sanctum.Door.reconcile/1`), someone
-  unblocked whom their block did not sign out among them, and ends their
-  apps' reach, since an installation stands only while the door admits its
-  person. The switch
+  again with an invitation, or while the switch is on, and nothing of
+  theirs from before the block works again: a block whose ending failed is
+  finished first, and one that cannot be finished is not lifted. Removing
+  an allow ejects everyone the door now refuses
+  (`Sanctum.Door.reconcile/1`) and ends their apps' reach, since an
+  installation stands only while the door admits its person. The switch
   is never removed: it is turned off.
 
   `mark_admin` makes another person of this CYFR a platform administrator
@@ -530,49 +531,37 @@ defmodule Sanctum.Providers.Door do
     # was removed, read in the removal's own transaction, which removes it
     # only while it is what its remover was shown: its effect, whether its
     # person had come in, and the switch.
-    with {:ok, entry} <- Store.remove(instance, id, effect, asked(args)) |> as_it_is(args) do
-      # Removing a deny is letting the person back through: undo what the
-      # deny did to their account, exactly as `allow` does — otherwise they
-      # stay `denied` with no entry left to explain why.
-      restored =
-        if entry.effect == "deny",
-          do: denied_users(instance, entry.kind, entry.value),
-          else: {:ok, []}
-
+    with {:ok, blocked} <- blocked(instance, id, effect),
+         {:ok, entry} <- Store.remove(instance, id, effect, asked(args)) |> as_it_is(args) do
       # Removing an allow is closing the door on whoever it admitted, and the
-      # credentials it issued would otherwise outlive it by their whole TTL;
-      # so would the ones of someone unblocked whose block was written and
-      # whose ending failed. `Door.reconcile/1` re-asks the door about
-      # everyone rather than guess which entry admitted whom. Standing is
-      # untouched: this closes a door, it does not deny a person.
-      {:ok, walked} = Door.reconcile(instance)
+      # credentials it issued would otherwise outlive it by their whole TTL.
+      # `Door.reconcile/1` re-asks the door about everyone rather than guess
+      # which entry admitted whom. Standing is untouched: this closes a
+      # door, it does not deny a person.
+      {:ok, walked} =
+        if entry.effect == "allow",
+          do: Door.reconcile(instance),
+          else: {:ok, %{signed_out: 0, failed: [], unchecked: 0, unread: false}}
 
       Sanctum.Notify.people_changed(instance)
 
-      case restored do
-        {:ok, restored} ->
-          failed = refused(restored, &Users.allow(instance, &1))
+      # Removing a deny undoes what it did to the person's account:
+      # otherwise they stay `denied` with no entry left to explain why.
+      failed = refused(blocked, &Users.allow(instance, &1))
 
-          with :ok <- signed_out(walked, "The entry is removed"),
-               {:ok, done, standing} <- removal_said(instance, entry, walked.signed_out) do
-            partial(
-              instance,
-              failed,
-              restored,
-              String.trim_trailing(done, "."),
-              @not_restored,
-              %{id: id, removed: true, ejected: walked.signed_out}
-              |> Prima.MapUtil.put_present(:standing, standing)
-              |> with_restore_note(restored)
-              |> said(done)
-            )
-          end
-
-        {:error, :unavailable} ->
-          unread(
-            "The entry is removed",
-            "a blocked one stays out; block and unblock them again once it answers"
-          )
+      with :ok <- signed_out(walked, "The entry is removed"),
+           {:ok, done, standing} <- removal_said(instance, entry, walked.signed_out) do
+        partial(
+          instance,
+          failed,
+          blocked,
+          String.trim_trailing(done, "."),
+          @not_restored,
+          %{id: id, removed: true, ejected: walked.signed_out}
+          |> Prima.MapUtil.put_present(:standing, standing)
+          |> with_restore_note(blocked)
+          |> said(done)
+        )
       end
     else
       {:error, reason} -> refusal("remove", id, reason)
@@ -936,9 +925,35 @@ defmodule Sanctum.Providers.Door do
   defp people({:error, :not_found}), do: {:ok, []}
   defp people({:error, _unanswered}), do: {:error, :unavailable}
 
-  defp denied_users(instance, kind, value) do
-    with {:ok, people} <- known_users(instance, kind, value),
-         do: {:ok, Enum.filter(people, &(&1.status == "denied"))}
+  # Whom the deny `id` keeps out, denied with everything that ends, before
+  # it is removed. A block writes its entry, then ends what its person
+  # holds; where that failed they are still active, and while the switch is
+  # on the removal alone would give them all of it back. So it is finished
+  # here, while the entry stands, read again inside the denial: one removed
+  # meanwhile denies nobody (`:not_found`), and one that cannot be finished
+  # is not removed.
+  defp blocked(_instance, _id, "allow"), do: {:ok, []}
+
+  defp blocked(instance, id, "deny") do
+    with {:ok, %{kind: kind, value: value}} <- standing_deny(instance, id),
+         {:ok, people} <- known_users(instance, kind, value),
+         :ok <- finished(instance, id, people),
+         do: {:ok, people}
+  end
+
+  defp finished(instance, id, [%{status: "active"} = user]) do
+    stands = fn -> with {:ok, _deny} <- standing_deny(instance, id), do: :ok end
+    with {:ok, _denied} <- Users.deny(instance, user, stands), do: :ok
+  end
+
+  defp finished(_instance, _id, _denied_or_nobody), do: :ok
+
+  defp standing_deny(instance, id) do
+    case Store.get(instance, id) do
+      {:ok, %{effect: "deny"} = deny} -> {:ok, deny}
+      {:ok, _allow} -> {:error, :changed}
+      {:error, _reason} = refused -> refused
+    end
   end
 
   # A person of this CYFR, by their id, their account's identifier or the
