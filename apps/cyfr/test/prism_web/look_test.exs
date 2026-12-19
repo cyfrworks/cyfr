@@ -229,6 +229,24 @@ defmodule PrismWeb.LookTest do
     end
   end
 
+  describe "the dock" do
+    test "says a tincture is minimised in an ink that is read, never by fading its name" do
+      css = File.read!(Path.expand("../../assets/css/canvas_chrome.css", __DIR__))
+
+      [[_, name]] =
+        Regex.scan(~r/\n\.canvas-dock-app\[data-canvas-minimised="true"\] \{([^}]*)\}/, css)
+
+      assert [_, ink] = Regex.run(~r/^\s*color: var\(--color-([a-z-]+)\);\s*$/, name)
+      roles = roles()
+
+      for side <- [0, 1], ground <- ~w(surface-raised surface-overlay) do
+        of = &elem(roles["--color-" <> &1], side)
+        ratio = contrast(of.(ink), of.(ground))
+        assert ratio >= 4.5, "#{ink} on #{ground}: #{Float.round(ratio, 2)}"
+      end
+    end
+  end
+
   describe "an avatar" do
     test "draws its letter in an ink that is read on its ground, on every tint, in light and in dark" do
       roles = roles()
