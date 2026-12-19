@@ -430,6 +430,7 @@ defmodule PrismWeb.ExecutionsLive do
         <form id="executions-filter" phx-change="filter" class="flex flex-wrap gap-3">
           <select
             name="status"
+            aria-label="Status"
             class={field_class()}
           >
             <option value="" selected={is_nil(@status_filter)}>All statuses</option>

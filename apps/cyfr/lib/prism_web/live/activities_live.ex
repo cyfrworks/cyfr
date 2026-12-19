@@ -534,6 +534,7 @@ defmodule PrismWeb.ActivitiesLive do
         <form id="activities-filter" phx-change="filter" class="flex flex-wrap gap-3">
           <select
             name="source"
+            aria-label="Source"
             class={field_class()}
           >
             <option value="" selected={is_nil(@source_filter)}>All Sources</option>
@@ -546,6 +547,7 @@ defmodule PrismWeb.ActivitiesLive do
           </select>
           <select
             name="admission"
+            aria-label="Decision"
             class={field_class()}
           >
             <option value="" selected={is_nil(@admission_filter)}>All Decisions</option>

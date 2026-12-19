@@ -238,6 +238,7 @@ defmodule PrismWeb.EnforcementsLive do
       <form id="enforcements-filter" phx-change="filter" class="flex items-center gap-3 flex-wrap">
         <select
           name="event_type"
+          aria-label="Event"
           class={field_class()}
         >
           <option
@@ -250,6 +251,7 @@ defmodule PrismWeb.EnforcementsLive do
         </select>
         <select
           name="decision"
+          aria-label="Decision"
           class={field_class()}
         >
           <option value="" selected={is_nil(@decision_filter)}>All decisions</option>

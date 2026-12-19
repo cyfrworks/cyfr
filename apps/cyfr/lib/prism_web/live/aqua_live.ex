@@ -1550,7 +1550,7 @@ defmodule PrismWeb.AquaLive do
           <.secret_field
             id={@input}
             field="key"
-            aria-describedby={@input <> "-refusal " <> @input <> "-goes"}
+            aria-describedby={@input <> "-goes"}
             data-key-provider={@key.provider}
           />
         </div>

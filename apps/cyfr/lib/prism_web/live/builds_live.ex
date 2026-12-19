@@ -310,8 +310,11 @@ defmodule PrismWeb.BuildsLive do
           <h3 class="text-note font-medium text-text-secondary mb-4">Build an Entry</h3>
           <form phx-submit="compile" class="space-y-4">
             <div>
-              <label class="block text-label text-text-muted mb-1">Entry Reference</label>
+              <label for="build-reference" class="block text-label text-text-muted mb-1">
+                Entry Reference
+              </label>
               <select
+                id="build-reference"
                 name="reference"
                 class={["w-full", field_class()]}
               >

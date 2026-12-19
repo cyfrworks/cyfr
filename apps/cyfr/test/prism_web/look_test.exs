@@ -463,6 +463,19 @@ defmodule PrismWeb.LookTest do
                "name-refusal"
              ]
 
+      # And whatever else its form says describes it: one attribute, both read.
+      for field <- [
+            &CoreComponents.input/1,
+            &CoreComponents.textarea/1,
+            &CoreComponents.secret_field(Map.put(&1, :field, "key"))
+          ] do
+        html = render_component(field, id: "key", "aria-describedby": "key-goes")
+
+        assert Regex.scan(~r/aria-describedby="([^"]*)"/, html) == [
+                 [~s(aria-describedby="key-refusal key-goes"), "key-refusal key-goes"]
+               ]
+      end
+
       fine = render.(nil)
       assert fine |> LazyHTML.query("[role=alert]") |> Enum.count() == 0
       assert LazyHTML.text(fine) =~ "Letters and digits."

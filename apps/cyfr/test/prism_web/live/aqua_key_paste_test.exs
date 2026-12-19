@@ -122,6 +122,7 @@ defmodule PrismWeb.AquaKeyPasteTest do
 
     assert has_element?(view, input <> ~s([autocomplete="off"]))
     assert has_element?(view, input <> ~s([aria-describedby~="aqua-key-input-openai-refusal"]))
+    assert has_element?(view, input <> ~s([aria-describedby~="aqua-key-input-openai-goes"]))
     refute view |> element(input) |> render() =~ "value="
 
     # An empty press is refused under the field, and the refusal stands

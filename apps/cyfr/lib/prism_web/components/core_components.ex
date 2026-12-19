@@ -751,10 +751,17 @@ defmodule PrismWeb.CoreComponents do
         field_class(),
         @class
       ]}
-      aria-describedby={@rest[:id] && @rest[:id] <> "-refusal"}
-      {@rest}
+      aria-describedby={described_by(@rest)}
+      {Map.delete(@rest, :"aria-describedby")}
     />
     """
+  end
+
+  # What describes a field: the refusal that may stand under it, and
+  # whatever else its form names. An element takes one `aria-describedby`.
+  defp described_by(rest) do
+    ids = [rest[:id] && rest[:id] <> "-refusal", rest[:"aria-describedby"]]
+    ids |> Enum.filter(&is_binary/1) |> Enum.uniq() |> Enum.join(" ")
   end
 
   attr :class, :string, default: ""
@@ -770,8 +777,8 @@ defmodule PrismWeb.CoreComponents do
         field_class(),
         @class
       ]}
-      aria-describedby={@rest[:id] && @rest[:id] <> "-refusal"}
-      {@rest}
+      aria-describedby={described_by(@rest)}
+      {Map.delete(@rest, :"aria-describedby")}
     ></textarea>
     """
   end
