@@ -968,6 +968,108 @@ defmodule PrismWeb.SettingsLive.PeopleLive do
     """
   end
 
+  @doc """
+  The Invited part: every invitation still to be used and every allow
+  whose person never came, each with its Cancel, or, with none of either,
+  that nobody is invited now. `head` is the answer drawn at the part's
+  head, `answer` the one a row draws when it is about that row.
+  """
+  attr :invitations, :list, required: true
+  attr :waiting, :list, required: true
+  attr :people, :list, required: true
+  attr :me, :string, default: nil
+  attr :unread, :string, default: nil
+  attr :head, :map, default: nil
+  attr :answer, :map, default: nil
+
+  def invited(assigns) do
+    ~H"""
+    <div data-test="invited">
+      <.part id="invited" title="Invited">
+        <div :if={@head} class="mb-3">
+          <.row_answer answer={@head} />
+        </div>
+        <p
+          :if={@unread}
+          class="text-read py-2"
+          role="alert"
+          data-test="invitations-unread"
+        >
+          {@unread}
+        </p>
+        <p
+          :if={pending(@invitations) == [] and @waiting == [] and is_nil(@unread)}
+          class="text-read text-text-secondary py-2"
+          data-test="invited-none"
+        >
+          Nobody is invited now.
+        </p>
+        <ul class="divide-y divide-border-default">
+          <li
+            :for={i <- pending(@invitations)}
+            class="flex flex-wrap items-center gap-3 py-3"
+            data-test="invited-row"
+          >
+            <.avatar name={i[:name]} />
+            <div class="min-w-0 flex-1">
+              <p
+                class="truncate text-read font-medium text-text-primary"
+                data-test="invitation-name"
+              >
+                {if i[:name], do: "@" <> i.name, else: "Anyone with the link"}
+              </p>
+              <%!-- The line wraps rather than cut: when a link was made is what
+                  tells two alike apart, so no title hides it. --%>
+              <p
+                class="text-note text-text-secondary [overflow-wrap:anywhere]"
+                data-test="invited-line"
+              >
+                {issuer(i, @me, @people)}{if i[:thread_title],
+                  do: " · into " <> i.thread_title} · made
+                <.local_time at={i.made_at} clock data-test="invitation-made" /> · until
+                <.local_time at={i.expires_at} day />
+              </p>
+            </div>
+            <.button
+              variant="ghost"
+              phx-click="ask_invitation_revoke"
+              phx-value-id={i.id}
+              data-test="invitation-revoke"
+            >
+              Cancel
+            </.button>
+            <div :if={in_row(@answer, i)} class="w-full pl-12">
+              <.row_answer answer={@answer} />
+            </div>
+          </li>
+          <li
+            :for={w <- @waiting}
+            class="flex flex-wrap items-center gap-3 py-3"
+            data-test="waiting-row"
+          >
+            <.avatar name={w[:name]} />
+            <div class="min-w-0 flex-1">
+              <p class="truncate text-read font-medium text-text-primary">{entry_name(w)}</p>
+              <p class="text-note text-text-secondary">Can join, not joined yet</p>
+            </div>
+            <.button
+              variant="ghost"
+              phx-click="ask_cancel_waiting"
+              phx-value-id={w.id}
+              data-test="waiting-cancel"
+            >
+              Cancel
+            </.button>
+            <div :if={in_row(@answer, w)} class="w-full pl-12">
+              <.row_answer answer={@answer} />
+            </div>
+          </li>
+        </ul>
+      </.part>
+    </div>
+    """
+  end
+
   @impl true
   def render(assigns) do
     ~H"""
@@ -1078,89 +1180,15 @@ defmodule PrismWeb.SettingsLive.PeopleLive do
         </.part>
       </div>
 
-      <div data-test="invited">
-        <.part id="invited" title="Invited">
-          <div :if={at_head(@answer, :invited, assigns)} class="mb-3">
-            <.row_answer answer={@answer} />
-          </div>
-          <p
-            :if={@unread[:invitations]}
-            class="text-read py-2"
-            role="alert"
-            data-test="invitations-unread"
-          >
-            {@unread[:invitations]}
-          </p>
-          <p
-            :if={pending(@invitations) == [] and @waiting == [] and is_nil(@unread[:invitations])}
-            class="text-read text-text-secondary py-2"
-            data-test="invited-none"
-          >
-            Nobody is invited now.
-          </p>
-          <ul class="divide-y divide-border-default">
-            <li
-              :for={i <- pending(@invitations)}
-              class="flex flex-wrap items-center gap-3 py-3"
-              data-test="invited-row"
-            >
-              <.avatar name={i[:name]} />
-              <div class="min-w-0 flex-1">
-                <p
-                  class="truncate text-read font-medium text-text-primary"
-                  data-test="invitation-name"
-                >
-                  {if i[:name], do: "@" <> i.name, else: "Anyone with the link"}
-                </p>
-                <%!-- The line wraps rather than cut: when a link was made is what
-                      tells two alike apart, so no title hides it. --%>
-                <p
-                  class="text-note text-text-secondary [overflow-wrap:anywhere]"
-                  data-test="invited-line"
-                >
-                  {issuer(i, @context.user_id, @people)}{if i[:thread_title],
-                    do: " · into " <> i.thread_title} · made
-                  <.local_time at={i.made_at} clock data-test="invitation-made" /> · until
-                  <.local_time at={i.expires_at} day />
-                </p>
-              </div>
-              <.button
-                variant="ghost"
-                phx-click="ask_invitation_revoke"
-                phx-value-id={i.id}
-                data-test="invitation-revoke"
-              >
-                Cancel
-              </.button>
-              <div :if={in_row(@answer, i)} class="w-full pl-12">
-                <.row_answer answer={@answer} />
-              </div>
-            </li>
-            <li
-              :for={w <- @waiting}
-              class="flex flex-wrap items-center gap-3 py-3"
-              data-test="waiting-row"
-            >
-              <.avatar name={w[:name]} />
-              <div class="min-w-0 flex-1">
-                <p class="truncate text-read font-medium text-text-primary">{entry_name(w)}</p>
-                <p class="text-note text-text-secondary">Can join, not joined yet</p>
-              </div>
-              <.button
-                variant="ghost"
-                phx-click="ask_cancel_waiting"
-                phx-value-id={w.id}
-                data-test="waiting-cancel"
-              >
-                Cancel
-              </.button>
-              <div :if={in_row(@answer, w)} class="w-full pl-12">
-                <.row_answer answer={@answer} />
-              </div>
-            </li>
-          </ul>
-        </.part>
-      </div>
+      <.invited
+        invitations={@invitations}
+        waiting={@waiting}
+        people={@people}
+        me={@context.user_id}
+        unread={@unread[:invitations]}
+        head={at_head(@answer, :invited, assigns)}
+        answer={@answer}
+      />
 
       <div data-test="people-here">
         <.part id="people-here" title="People here">

@@ -1526,8 +1526,39 @@ defmodule PrismWeb.SettingsLiveTest do
     assert flash_text(view) == "@gil's place here is cancelled."
     assert {:error, :not_found} = Sanctum.Door.Store.get(instance, allow.id)
     assert {:error, :not_allowed} = Sanctum.Door.admit_identifier(instance, id)
-    refute has_element?(view, ~s([data-test="waiting-row"]))
-    assert has_element?(view, ~s([data-test="invited-none"]), "Nobody is invited now.")
+    # The door's list is the whole suite's CYFR's: this test answers for
+    # the place it made, whoever else is waiting there.
+    refute has_element?(view, ~s([data-test="waiting-cancel"][phx-value-id="#{allow.id}"]))
+  end
+
+  # No page test has a CYFR of its own to find nobody invited in: the
+  # part is drawn alone, with none.
+  test "the Invited part says nobody is invited when no invitation waits and no place is kept, and never beside one" do
+    part = fn assigns ->
+      Phoenix.LiveViewTest.render_component(
+        &PrismWeb.SettingsLive.PeopleLive.invited/1,
+        Keyword.merge([invitations: [], waiting: [], people: []], assigns)
+      )
+      |> LazyHTML.from_fragment()
+    end
+
+    none = part.([])
+    words = none |> LazyHTML.query(~s(#invited [data-test="invited-none"])) |> LazyHTML.text()
+    assert String.trim(words) == "Nobody is invited now."
+    assert none |> LazyHTML.query("li") |> Enum.count() == 0
+
+    # An invitation used or cancelled is none waiting.
+    used = part.(invitations: [%{id: "inv_1", state: "revoked", name: "ada"}])
+    assert used |> LazyHTML.query(~s([data-test="invited-none"])) |> Enum.count() == 1
+
+    waiting = part.(waiting: [%{id: "dor_1", name: "gil"}])
+    assert waiting |> LazyHTML.query(~s([data-test="invited-none"])) |> Enum.count() == 0
+    assert waiting |> LazyHTML.query(~s([data-test="waiting-row"])) |> Enum.count() == 1
+
+    # A list that could not be read is said so, never as nobody.
+    unread = part.(unread: "The invitations could not be read: the store is unavailable")
+    assert unread |> LazyHTML.query(~s([data-test="invited-none"])) |> Enum.count() == 0
+    assert unread |> LazyHTML.query(~s([data-test="invitations-unread"])) |> Enum.count() == 1
   end
 
   # A question is about what it showed: where that is another thing at
