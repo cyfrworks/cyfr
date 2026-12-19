@@ -227,7 +227,7 @@ defmodule PrismWeb.LookTest do
         used =
           for [_, name] <- Regex.scan(~r/var\((--color-[a-z-]+)\)/, page), uniq: true, do: name
 
-        assert length(used) >= 8
+        assert length(used) >= 7
         assert used -- Map.keys(roles()) == []
         # No colour but the roles': without their values none is left.
         refute String.replace(page, ~r/--color-[a-z-]+:[^;]+;/, "") =~

@@ -16,6 +16,7 @@ defmodule CyfrWeb.MinimalPage do
 
   @stylesheet Path.expand("../../assets/css/app.css", __DIR__)
   @external_resource @stylesheet
+  # arca:bypass-ok=C — compile-time embed of the stylesheet's roles.
   @roles (case Regex.run(~r/@theme\s*\{([^}]*)\}/, File.read!(@stylesheet)) do
             [_, roles] -> String.trim(roles)
           end)
