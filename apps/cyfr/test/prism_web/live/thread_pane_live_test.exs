@@ -1704,7 +1704,7 @@ defmodule PrismWeb.ThreadPaneLiveTest do
       )
     end)
 
-    assert has_element?(pane, ~s([id$="-m-msg_nudge"] [data-role="system"]))
+    assert has_element?(pane, ~s([id$="-m-msg_nudge"] [data-role="system"].text-text-secondary))
     refute has_element?(pane, ~s([id$="-m-msg_nudge"] [data-role="user"]))
   end
 
@@ -2112,6 +2112,14 @@ defmodule PrismWeb.ThreadPaneLiveTest do
     refute html =~ @under_12px
     refute html =~ @inline_style
     assert has_element?(pane, "p.text-note span", "You")
+    # The person's words in their bubble at the right, and when, at the hour.
+    assert has_element?(
+             pane,
+             ~s(.items-end > [data-role="user"].rounded-2xl.bg-surface-overlay),
+             "hello"
+           )
+
+    assert has_element?(pane, ~s(.items-end > p time[data-local="clock"]))
     assert has_element?(pane, "button.min-h-6.text-label", "Paste to Plans")
     assert has_element?(pane, ~s(p[id$="-read-room"].text-note))
   end
@@ -2134,7 +2142,10 @@ defmodule PrismWeb.ThreadPaneLiveTest do
     refute source =~ @inline_style
 
     for click <- ~w(retry_send discard_send dismiss_link dismiss_reads_notice) do
-      assert source =~ ~r/phx-click="#{click}"[^>]*(class="[^"]*min-h-\d|button_class\()/,
+      [drawn] = Regex.run(~r/phx-click="#{click}"[^>]*/, source)
+      size = Regex.run(~r/min-h-(\d+)/, drawn, capture: :all_but_first)
+
+      assert drawn =~ "button_class(" or (size && String.to_integer(hd(size)) >= 6),
              "the #{click} control is under 24 px"
     end
 
@@ -4792,8 +4803,9 @@ defmodule PrismWeb.ThreadPaneLiveTest do
                |> Enum.map(&String.trim(LazyHTML.text(&1)))
 
       assert entry == "Used a tool" <> "Running"
-      html = pane |> element(@rows) |> render()
-      for said <- ["tool_name", "echo", ">old<", "alert"], do: refute(html =~ said)
+      # Everything the row holds but its classes' names, one of them "bold".
+      html = pane |> element(@rows) |> render() |> String.replace(~r/class="[^"]*"/, "")
+      for said <- ["tool_name", "echo", "old", "alert"], do: refute(html =~ said)
 
       told.(:tool_activity, listed("trn_a", 1, [ran("Used a tool", :done, [start, change])]))
       refute has_element?(pane, @rows)
