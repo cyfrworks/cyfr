@@ -668,6 +668,14 @@ defmodule PrismWeb.CoreComponents do
   # ============================================================================
 
   @doc """
+  The look of a field a person types or chooses in (`input/1`,
+  `textarea/1`), for one drawn outside them.
+  """
+  def field_class,
+    do:
+      "rounded-lg border border-border-control bg-surface-raised px-3.5 py-2 text-read text-text-primary placeholder:text-text-muted hover:border-text-muted"
+
+  @doc """
   A page's title, the one sentence that says what the page is for
   (`explain`), and the acts that belong to the whole page.
   """
@@ -734,7 +742,8 @@ defmodule PrismWeb.CoreComponents do
     <input
       type={@type}
       class={[
-        "w-full rounded-lg border border-border-control bg-surface-raised px-3.5 py-2 text-read text-text-primary placeholder:text-text-muted hover:border-text-muted",
+        "w-full",
+        field_class(),
         @class
       ]}
       aria-describedby={@rest[:id] && @rest[:id] <> "-refusal"}
@@ -752,12 +761,44 @@ defmodule PrismWeb.CoreComponents do
     ~H"""
     <textarea
       class={[
-        "w-full rounded-lg border border-border-control bg-surface-raised px-3.5 py-2 text-read text-text-primary placeholder:text-text-muted hover:border-text-muted",
+        "w-full",
+        field_class(),
         @class
       ]}
       aria-describedby={@rest[:id] && @rest[:id] <> "-refusal"}
       {@rest}
     ></textarea>
+    """
+  end
+
+  @doc """
+  The control a person types a secret into, the one way a form asks for
+  one: a password, a pasted key or code, lines of `FIELD=value`. It sends
+  its value under a marked name, which the socket takes out of the event
+  (`CyfrWeb.TypedSecrets`), so a form's change holds nothing of it and its
+  submit a token the page opens with `CyfrWeb.TypedSecrets.open/3`, under
+  `field`. A browser keeps what was typed, so the control takes no value
+  to draw.
+
+  `as` is how it is drawn: `password`, hidden as it is typed; `text`, for
+  what a person checks by eye; or `lines`, a text area. It looks as
+  `input/1` or `textarea/1` does, with `class` added.
+  """
+  attr :id, :string, required: true
+  attr :field, :string, required: true
+  attr :as, :string, default: "password", values: ~w(password text lines)
+  attr :class, :string, default: ""
+
+  attr :rest, :global,
+    default: %{autocomplete: "off", spellcheck: "false"},
+    include: ~w(required placeholder rows)
+
+  def secret_field(assigns) do
+    assigns = assign(assigns, :name, CyfrWeb.TypedSecrets.name(assigns.field))
+
+    ~H"""
+    <.textarea :if={@as == "lines"} id={@id} name={@name} class={@class} {@rest} />
+    <.input :if={@as != "lines"} id={@id} name={@name} type={@as} class={@class} {@rest} />
     """
   end
 

@@ -871,11 +871,6 @@ defmodule PrismWeb.FilesLive do
   defp answered?(%{at: at}, at), do: true
   defp answered?(_answer, _at), do: false
 
-  # A field drawn as `input/1` draws one, in the page's own forms.
-  defp field_class,
-    do:
-      "min-h-11 rounded-md border border-border-control bg-surface-base px-3 font-mono text-read text-text-primary"
-
   # ---- render ---------------------------------------------------------------
 
   attr :answer, :any, required: true

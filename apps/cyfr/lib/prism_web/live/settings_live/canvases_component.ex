@@ -308,7 +308,7 @@ defmodule PrismWeb.SettingsLive.CanvasesComponent do
         :if={@choices != [] or @missing}
         id={"aqua-canvas-" <> @key <> "-ref"}
         name="ref"
-        class="w-full md:w-1/2 min-h-11 rounded-md border border-border-control bg-surface-raised px-3 text-read text-text-primary"
+        class={["w-full md:w-1/2", field_class()]}
       >
         <option :if={@missing} value={@named} selected>{@missing}, not installed</option>
         <option :for={choice <- @choices} value={choice.ref} selected={choice.ref == @named}>

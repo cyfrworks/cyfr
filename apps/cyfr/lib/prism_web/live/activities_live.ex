@@ -534,7 +534,7 @@ defmodule PrismWeb.ActivitiesLive do
         <form id="activities-filter" phx-change="filter" class="flex gap-3">
           <select
             name="source"
-            class="min-h-11 rounded-md border border-border-control bg-surface-raised px-3 text-read text-text-primary"
+            class={field_class()}
           >
             <option value="" selected={is_nil(@source_filter)}>All Sources</option>
             <option value="tincture" selected={@source_filter == "tincture"}>Tinctures</option>
@@ -546,7 +546,7 @@ defmodule PrismWeb.ActivitiesLive do
           </select>
           <select
             name="admission"
-            class="min-h-11 rounded-md border border-border-control bg-surface-raised px-3 text-read text-text-primary"
+            class={field_class()}
           >
             <option value="" selected={is_nil(@admission_filter)}>All Decisions</option>
             <option value="admitted" selected={@admission_filter == "admitted"}>admitted</option>
@@ -561,7 +561,7 @@ defmodule PrismWeb.ActivitiesLive do
             aria-label="Search activity"
             phx-debounce="300"
             maxlength="100"
-            class="min-h-11 rounded-md border border-border-control bg-surface-raised px-3 text-read text-text-primary"
+            class={field_class()}
           />
           <label class="flex items-center gap-2 text-note text-text-secondary">
             <input type="hidden" name="all" value="0" />

@@ -450,7 +450,7 @@ defmodule PrismWeb.ProgramsLiveTest do
 
   defp open!(view, name, args \\ "") do
     settings!(view, "#{name}")
-    view |> form("form#open-#{name}", %{"terminal_args" => args}) |> render_submit()
+    view |> typed_form("form#open-#{name}", %{"terminal_args" => args}) |> render_submit()
     answered(view)
     opened_session(view)
   end
@@ -749,7 +749,7 @@ defmodule PrismWeb.ProgramsLiveTest do
     on_exit(fn -> Cyfr.Instances.Gate.reopen(instance) end)
     assert {:ok, out} = Cyfr.Instances.Gate.begin_close(instance)
 
-    view |> form("form#open-claude", %{"terminal_args" => ""}) |> render_submit()
+    view |> typed_form("form#open-claude", %{"terminal_args" => ""}) |> render_submit()
     answered(view)
 
     assert said(view, "error") ==
@@ -794,7 +794,7 @@ defmodule PrismWeb.ProgramsLiveTest do
     base = Cyfr.Instances.Gate.tickets(instance)
 
     Scripted.hold(fake, "sync")
-    view |> form("form#open-claude", %{"terminal_args" => ""}) |> render_submit()
+    view |> typed_form("form#open-claude", %{"terminal_args" => ""}) |> render_submit()
     assert_receive {:held, "sync", service}, 5_000
     # The call's ticket (`PrismWeb.Ops.run_to_end/2`) and the terminal's.
     assert Cyfr.Instances.Gate.tickets(instance) == base + 2
@@ -1691,7 +1691,7 @@ defmodule PrismWeb.ProgramsLiveTest do
           assert has_element?(view, ~s(#set-up-code a[data-test="set-up-open"][href="#{page}"]))
           waiting = render(view)
           held_waiting = held(set_up_assigns(view))
-          view |> form("#set-up-code", %{"code" => pasted}) |> render_submit()
+          view |> typed_form("#set-up-code", %{"code" => pasted}) |> render_submit()
           {session, line} = sent!("code")
 
           Scripted.write_session(

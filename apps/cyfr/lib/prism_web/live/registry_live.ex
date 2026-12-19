@@ -862,7 +862,7 @@ defmodule PrismWeb.RegistryLive do
               name="slug"
               required
               placeholder="example.com"
-              class="w-full mt-1 min-h-11 rounded-md border border-border-control bg-surface-raised px-3 text-read text-text-primary"
+              class={["w-full mt-1", field_class()]}
             />
             <button
               type="submit"
@@ -879,7 +879,7 @@ defmodule PrismWeb.RegistryLive do
               name="slug"
               required
               placeholder="example.com"
-              class="w-full mt-1 min-h-11 rounded-md border border-border-control bg-surface-raised px-3 text-read text-text-primary"
+              class={["w-full mt-1", field_class()]}
             />
             <button
               type="submit"
@@ -1085,7 +1085,7 @@ defmodule PrismWeb.RegistryLive do
                 name="label"
                 maxlength="64"
                 placeholder="e.g. build server"
-                class="w-full mt-1 min-h-11 rounded-md border border-border-control bg-surface-raised px-3 text-read text-text-primary"
+                class={["w-full mt-1", field_class()]}
               />
             </div>
             <button
@@ -1117,7 +1117,7 @@ defmodule PrismWeb.RegistryLive do
                   <input type="hidden" name="handle" value={member["handle"]} />
                   <select
                     name="role"
-                    class="min-h-11 rounded-md border border-border-control bg-surface-raised px-3 text-read text-text-primary"
+                    class={field_class()}
                   >
                     <option
                       :for={role <- ~w(admin member)}
@@ -1155,12 +1155,12 @@ defmodule PrismWeb.RegistryLive do
                   name="handle"
                   required
                   placeholder="their personal namespace"
-                  class="w-full mt-1 min-h-11 rounded-md border border-border-control bg-surface-raised px-3 text-read text-text-primary"
+                  class={["w-full mt-1", field_class()]}
                 />
               </div>
               <select
                 name="role"
-                class="min-h-11 rounded-md border border-border-control bg-surface-raised px-3 text-read text-text-primary"
+                class={field_class()}
               >
                 <option value="member">{role_label("member")}</option>
                 <option value="admin">{role_label("admin")}</option>
@@ -1191,7 +1191,7 @@ defmodule PrismWeb.RegistryLive do
               name="slug"
               required
               placeholder="example.com"
-              class="w-full mt-1 min-h-11 rounded-md border border-border-control bg-surface-raised px-3 text-read text-text-primary"
+              class={["w-full mt-1", field_class()]}
             />
           </div>
           <button
@@ -1236,7 +1236,7 @@ defmodule PrismWeb.RegistryLive do
                 name="reason"
                 rows="3"
                 placeholder="e.g. accidental publish, broken build"
-                class="w-full mt-1 min-h-11 rounded-md border border-border-control bg-surface-raised px-3 py-2.5 text-read text-text-primary"
+                class={["w-full mt-1", field_class()]}
                 autofocus
               ></textarea>
             </div>
@@ -1294,7 +1294,7 @@ defmodule PrismWeb.RegistryLive do
                 rows="5"
                 maxlength="4000"
                 placeholder="Why should this takedown be reversed? (max 4000 characters)"
-                class="w-full mt-1 min-h-11 rounded-md border border-border-control bg-surface-raised px-3 py-2.5 text-read text-text-primary"
+                class={["w-full mt-1", field_class()]}
               >{@appeal_argument}</textarea>
             </div>
             <div class="flex justify-end gap-2">
@@ -1352,7 +1352,7 @@ defmodule PrismWeb.RegistryLive do
                 required
                 rows="3"
                 placeholder="e.g. superseded by v2, security fix in 1.1.0"
-                class="w-full mt-1 min-h-11 rounded-md border border-border-control bg-surface-raised px-3 py-2.5 text-read text-text-primary"
+                class={["w-full mt-1", field_class()]}
                 autofocus
               ></textarea>
             </div>

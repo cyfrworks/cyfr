@@ -327,7 +327,10 @@
   background: color-mix(in srgb, var(--chrome-accent, var(--color-text-primary)) 9%, transparent);
   font-weight: var(--font-weight-semibold);
 }
-.canvas-dock-app[data-canvas-minimised="true"] { opacity: 0.5; }
+/* Minimised is said by a quieter ink, which is still read, and a fainter
+ * icon. */
+.canvas-dock-app[data-canvas-minimised="true"] { color: var(--color-text-muted); }
+.canvas-dock-app[data-canvas-minimised="true"] .canvas-app-icon { opacity: 0.6; }
 
 /* The open apps, one row that scrolls sideways once it is wider than the
  * screen. */
@@ -347,6 +350,7 @@
 :root[data-chrome-colours] .canvas-tile,
 :root[data-chrome-colours] .canvas-titlebar,
 :root[data-chrome-colours] .canvas-dock { border-color: color-mix(in srgb, var(--chrome-ink) 16%, var(--chrome-surface)); }
+:root[data-chrome-colours] .canvas-dock-app[data-canvas-minimised="true"] { color: var(--chrome-ink); }
 :root[data-chrome-colours] .canvas-titlebar { background-color: var(--chrome-surface); }
 :root[data-chrome-colours] .canvas-ghost:hover,
 :root[data-chrome-colours] .canvas-dock-app:hover { background: color-mix(in srgb, var(--chrome-ink) 10%, transparent); }

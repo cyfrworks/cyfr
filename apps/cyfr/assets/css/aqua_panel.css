@@ -53,7 +53,7 @@
   width: var(--thread-list);
   display: flex;
   flex-direction: column;
-  padding: 10px 8px;
+  padding: 10px 0;
   border-right: 1px solid var(--strip-line);
   background: var(--strip-ground);
   color: var(--strip-ink);
@@ -64,7 +64,7 @@
  * shown under the pointer or the keyboard is read over an open list. */
 @media (width >= 1024px) { .aqua-strip { z-index: 71; } }
 
-.aqua-strip-brand { display: flex; flex: none; align-items: center; gap: 8px; height: 48px; padding: 0 12px; }
+.aqua-strip-brand { display: flex; flex: none; align-items: center; gap: 8px; height: 48px; padding: 0 20px; }
 .aqua-strip-brand-name { font-size: var(--text-heading); font-weight: 900; letter-spacing: -0.03em; }
 .aqua-strip-person { min-width: 0; margin-left: auto; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-size: var(--text-label); font-weight: var(--font-weight-medium); opacity: 0.8; }
 
@@ -74,7 +74,8 @@
 #aqua-strip-threads > li { flex-shrink: 0; }
 #aqua-strip-threads > li[hidden] { display: none; }
 
-/* One row: an icon and, where there is room, its name. */
+/* One row: an icon and, where there is room, its name. It takes a press
+ * across the strip's whole width, and shows itself a little inside it. */
 .aqua-strip-row {
   position: relative;
   display: flex;
@@ -82,17 +83,25 @@
   gap: 12px;
   width: 100%;
   height: 44px;
-  padding: 0 10px;
-  border-radius: var(--radius-lg);
+  padding: 0 18px;
   color: inherit;
   font-weight: var(--font-weight-medium);
   text-align: left;
   cursor: pointer;
 }
-.aqua-strip-row:hover { background: color-mix(in srgb, var(--strip-ink) 4%, transparent); }
+.aqua-strip-row::before {
+  content: "";
+  position: absolute;
+  inset: 0 8px;
+  border-radius: var(--radius-lg);
+}
+.aqua-strip-row:hover::before { background: color-mix(in srgb, var(--strip-ink) 4%, transparent); }
 .aqua-strip-row:is([aria-current], [aria-expanded="true"]),
-.aqua-strip:has(.aqua-strip-new:popover-open) .aqua-strip-start { background: color-mix(in srgb, var(--strip-ink) 7%, transparent); font-weight: var(--font-weight-semibold); }
-.aqua-strip-row:focus-visible { outline-offset: -3px; }
+.aqua-strip:has(.aqua-strip-new:popover-open) .aqua-strip-start { font-weight: var(--font-weight-semibold); }
+.aqua-strip-row:is([aria-current], [aria-expanded="true"])::before,
+.aqua-strip:has(.aqua-strip-new:popover-open) .aqua-strip-start::before { background: color-mix(in srgb, var(--strip-ink) 7%, transparent); }
+.aqua-strip-row:focus-visible { outline: none; }
+.aqua-strip-row:focus-visible::before { outline: 3px solid var(--color-border-focus); outline-offset: -3px; }
 
 /* A thread's icon, in the strip and in a list: a chat's round, today's
  * and a thread's square. The mark that it holds something stands on its
@@ -156,7 +165,13 @@
  * they leave. */
 .aqua-strip-start,
 .aqua-strip-foot { flex: none; }
-.aqua-strip-foot { margin-top: auto; padding-top: 8px; border-top: 1px solid var(--strip-line); display: flex; flex-direction: column; }
+.aqua-strip-foot {
+  display: flex;
+  flex-direction: column;
+  margin-top: auto;
+  padding-top: 9px;
+  background: linear-gradient(var(--strip-line), var(--strip-line)) 8px 0 / calc(100% - 16px) 1px no-repeat;
+}
 
 /* New work or a new chat, beside +. */
 .aqua-strip-start { anchor-name: --strip-start; }
@@ -357,10 +372,13 @@
   #aqua-strip-threads,
   .aqua-strip-start,
   .aqua-strip-new { display: none; }
-  .aqua-strip-foot { flex: 1; flex-direction: row; justify-content: center; margin: 0; padding: 0; border-top: 0; }
-  /* Whole pixels, for the mark on its icon (sparkle.css). */
-  .aqua-strip-row { flex: 0 0 round(down, 25%, 2px); flex-direction: column; justify-content: center; gap: 3px; height: auto; padding: 0; border-radius: 0; }
-  .aqua-strip-foot .aqua-strip-icon { height: 26px; }
+  .aqua-strip-foot { flex: 1; display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; margin: 0; padding: 0; background: none; }
+  /* Whole pixels, for the mark on its icon (sparkle.css): the four share
+   * the bar's whole width, the last taking what is over. */
+  .aqua-strip-foot:has(#aqua-panel-button) { grid-template-columns: repeat(3, round(down, 25%, 1px)) 1fr; }
+  .aqua-strip-row { flex-direction: column; justify-content: center; gap: 3px; height: auto; padding: 0; }
+  .aqua-strip-row::before { inset: 0; border-radius: 0; }
+  .aqua-strip-foot .aqua-strip-icon { align-self: flex-start; height: 26px; margin-left: round(down, calc(50% - 16px), 1px); }
   .aqua-strip-foot .aqua-strip-icon > .sparkle { top: 4px; right: 1px; }
   .aqua-strip-foot #aqua-panel-waits.sparkle { top: 2px; right: -6px; }
   .aqua-strip-name { flex: none; font-size: var(--text-label); line-height: var(--text-label--line-height); }

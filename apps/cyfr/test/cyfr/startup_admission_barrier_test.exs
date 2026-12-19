@@ -165,6 +165,7 @@ defmodule Cyfr.StartupAdmissionBarrierTest do
     Emissary.Web.TaskSupervisor,
     CyfrWeb.LiveInstances,
     PrismWeb.SystemLayer.Askers,
+    CyfrWeb.TypedSecrets,
     CyfrWeb.Endpoint
   ]
 
@@ -175,6 +176,7 @@ defmodule Cyfr.StartupAdmissionBarrierTest do
   # foundations.
   @stop_order [
     CyfrWeb.Endpoint,
+    CyfrWeb.TypedSecrets,
     PrismWeb.SystemLayer.Askers,
     CyfrWeb.LiveInstances,
     Emissary.Web.TaskSupervisor,

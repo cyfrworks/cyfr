@@ -1110,7 +1110,7 @@ defmodule Cyfr.Boundaries do
         CyfrWeb CyfrWeb.ContextGuard CyfrWeb.Endpoint CyfrWeb.Ingress CyfrWeb.MinimalPage
         CyfrWeb.Pipelines CyfrWeb.Plugs.ApiSecurityHeaders CyfrWeb.Plugs.AuthRateLimit
         CyfrWeb.Plugs.CallIdentity CyfrWeb.Plugs.FrameRequest
-        CyfrWeb.Router CyfrWeb.SessionCookie CyfrWeb.SignInResponse
+        CyfrWeb.Router CyfrWeb.SessionCookie CyfrWeb.SignInResponse CyfrWeb.TypedSecrets
       ),
       reason:
         "the console reads the host's shared web tier and the composition triple its " <>
@@ -1120,7 +1120,8 @@ defmodule Cyfr.Boundaries do
           "admission entry does (`CyfrWeb.Plugs.CallIdentity`). A route before " <>
           "authentication names the CYFR the ingress admitted it to " <>
           "(`CyfrWeb.Ingress.instance!/1`), and a reader of the session cookie takes its " <>
-          "token only for that CYFR (`CyfrWeb.SessionCookie`). " <>
+          "token only for that CYFR (`CyfrWeb.SessionCookie`). A page opens there the secret its " <>
+          "own socket took out of a form's event (`CyfrWeb.TypedSecrets`). " <>
           "`PrismWeb.verified_routes/0` " <>
           "names the endpoint and the router beside `CyfrWeb.static_paths/0`, because " <>
           "that is the triple `use Phoenix.VerifiedRoutes` takes, and `Prism.Router` " <>

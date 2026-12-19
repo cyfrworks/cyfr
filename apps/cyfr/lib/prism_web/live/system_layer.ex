@@ -351,6 +351,7 @@ defmodule PrismWeb.SystemLayer do
 
   use PrismWeb, :live_component
 
+  alias CyfrWeb.TypedSecrets
   alias Phoenix.LiveView.JS
   alias Prism.Fallback
   alias PrismWeb.Ops
@@ -745,6 +746,7 @@ defmodule PrismWeb.SystemLayer do
        current: nil,
        queue: [],
        error: nil,
+       not_arrived: nil,
        covered: false,
        listen: true,
        listening: nil,
@@ -1900,8 +1902,9 @@ defmodule PrismWeb.SystemLayer do
     end)
   end
 
-  # The value is read out of the event's parameters and handed to the
-  # dispatch; nothing here assigns, renders or logs it. A credential that
+  # The event carries a token for the value, opened and handed to the
+  # dispatch (`CyfrWeb.TypedSecrets`); nothing here assigns, renders or
+  # logs it. A credential that
   # needs a fresh confirmation is typed again by the browser, which keeps
   # the form filled until its record is confirmed.
   def handle_event("enter_credential", %{"prompt_id" => id} = params, socket) do
@@ -2053,8 +2056,24 @@ defmodule PrismWeb.SystemLayer do
     {:noreply, socket}
   end
 
-  defp enter_credential(socket, %{subject: subject} = prompt, params) do
-    secret = Map.get(params, "secret")
+  defp enter_credential(socket, prompt, params) do
+    socket = assign(socket, :not_arrived, nil)
+
+    case TypedSecrets.open(socket, params, &save_credential(socket, prompt, params, &1)) do
+      {:error, {:not_arrived, _secret}} ->
+        # The browser sends the form again for a record already confirmed:
+        # that proof ends, as it does for any change that is not made.
+        held = held_of(socket, prompt.id, :resubmit)
+        if held, do: cancel_held(socket, held)
+        socket |> drop_prompt_asks(prompt.id) |> assign(error: nil, not_arrived: prompt.id)
+
+      %Phoenix.LiveView.Socket{} = socket ->
+        socket
+    end
+  end
+
+  defp save_credential(socket, %{subject: subject} = prompt, params, typed) do
+    secret = typed["secret"]
     destination = destination_params(params)
 
     cond do
@@ -3219,6 +3238,7 @@ defmodule PrismWeb.SystemLayer do
             id={@id}
             context={assigns[:context]}
             sharing={sharing?(@held, @shown.id)}
+            not_arrived={@not_arrived}
           />
 
           <.record :if={@panel} panel={@panel} kind={@shown.kind} id={@id} />
@@ -3358,32 +3378,37 @@ defmodule PrismWeb.SystemLayer do
   attr :id, :string, required: true
   attr :context, :any, default: nil
   attr :sharing, :boolean, default: false
+  attr :not_arrived, :string, default: nil
 
-  # The form is the browser's: kept as typed across every update, so the
-  # value can be submitted again once its record is confirmed, and gone
-  # with the prompt.
+  # What the form holds is the browser's: kept as typed across every
+  # update, so the value can be submitted again once its record is
+  # confirmed, and gone with the prompt. The form draws one thing itself,
+  # under the secret: that it did not arrive.
   defp body(%{prompt: %{kind: :credential_entry}} = assigns) do
     ~H"""
-    <div id={"#{@id}-credential-#{@prompt.id}"} phx-update="ignore">
-      <form
-        id={"#{@id}-credential"}
-        phx-submit="enter_credential"
-        phx-target={@myself}
-        class="space-y-2"
-      >
+    <form
+      id={"#{@id}-credential"}
+      phx-submit="enter_credential"
+      phx-target={@myself}
+      class="space-y-2"
+    >
+      <div id={"#{@id}-credential-#{@prompt.id}"} phx-update="ignore" class="space-y-2">
         <input type="hidden" name="prompt_id" value={@prompt.id} />
         <label for={"#{@id}-secret"} class="block text-note font-semibold">
           {@prompt.subject.field} for {@prompt.subject.name}
         </label>
-        <input
+        <.secret_field
           id={"#{@id}-secret"}
-          name="secret"
-          type="password"
-          autocomplete="off"
+          field="secret"
           required
           data-test="credential-secret"
-          class="w-full font-mono min-h-11 rounded-md border border-border-control bg-surface-raised px-3 text-read text-text-primary"
+          class="font-mono"
         />
+      </div>
+      <.field_refusal :if={@not_arrived == @prompt.id} id={"#{@id}-secret-refusal"}>
+        {TypedSecrets.not_arrived()}
+      </.field_refusal>
+      <div id={"#{@id}-destination-#{@prompt.id}"} phx-update="ignore" class="space-y-2">
         <fieldset class="space-y-2" data-test="credential-destination">
           <legend class="text-note font-semibold">Where it may be sent</legend>
           <label for={"#{@id}-destination-hosts"} class="block text-label text-text-secondary">
@@ -3396,7 +3421,7 @@ defmodule PrismWeb.SystemLayer do
             autocomplete="off"
             required
             data-test="credential-destination-hosts"
-            class="w-full font-mono min-h-11 rounded-md border border-border-control bg-surface-raised px-3 text-read text-text-primary"
+            class={["w-full font-mono", field_class()]}
           />
           <div class="grid grid-cols-2 gap-2">
             <div>
@@ -3406,7 +3431,7 @@ defmodule PrismWeb.SystemLayer do
               <select
                 id={"#{@id}-destination-scheme"}
                 name="destination_scheme"
-                class="w-full min-h-11 rounded-md border border-border-control bg-surface-raised px-3 text-read text-text-primary"
+                class={["w-full", field_class()]}
               >
                 <option value="https">https</option>
                 <option value="http">http</option>
@@ -3422,7 +3447,7 @@ defmodule PrismWeb.SystemLayer do
                 type="text"
                 inputmode="numeric"
                 autocomplete="off"
-                class="w-full font-mono min-h-11 rounded-md border border-border-control bg-surface-raised px-3 text-read text-text-primary"
+                class={["w-full font-mono", field_class()]}
               />
             </div>
           </div>
@@ -3434,7 +3459,7 @@ defmodule PrismWeb.SystemLayer do
             name="destination_methods"
             type="text"
             autocomplete="off"
-            class="w-full font-mono min-h-11 rounded-md border border-border-control bg-surface-raised px-3 text-read text-text-primary"
+            class={["w-full font-mono", field_class()]}
           />
           <label for={"#{@id}-destination-paths"} class="block text-label text-text-secondary">
             Path prefixes (optional, for example /v1/)
@@ -3444,7 +3469,7 @@ defmodule PrismWeb.SystemLayer do
             name="destination_paths"
             type="text"
             autocomplete="off"
-            class="w-full font-mono min-h-11 rounded-md border border-border-control bg-surface-raised px-3 text-read text-text-primary"
+            class={["w-full font-mono", field_class()]}
           />
         </fieldset>
         <label class="flex items-start gap-2 text-note">
@@ -3461,8 +3486,8 @@ defmodule PrismWeb.SystemLayer do
             for the value itself is refused.
           </span>
         </label>
-      </form>
-    </div>
+      </div>
+    </form>
     """
   end
 

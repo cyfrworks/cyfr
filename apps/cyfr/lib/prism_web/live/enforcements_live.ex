@@ -238,7 +238,7 @@ defmodule PrismWeb.EnforcementsLive do
       <form id="enforcements-filter" phx-change="filter" class="flex items-center gap-3 flex-wrap">
         <select
           name="event_type"
-          class="min-h-11 rounded-md border border-border-control bg-surface-raised px-3 text-read text-text-primary"
+          class={field_class()}
         >
           <option
             :for={{label, value} <- @event_types}
@@ -250,7 +250,7 @@ defmodule PrismWeb.EnforcementsLive do
         </select>
         <select
           name="decision"
-          class="min-h-11 rounded-md border border-border-control bg-surface-raised px-3 text-read text-text-primary"
+          class={field_class()}
         >
           <option value="" selected={is_nil(@decision_filter)}>All decisions</option>
           <option value="allowed" selected={@decision_filter == "allowed"}>allowed</option>
@@ -262,7 +262,7 @@ defmodule PrismWeb.EnforcementsLive do
           name="entry"
           value={@entry_filter}
           placeholder="Filter by entry…"
-          class="placeholder-text-muted w-64 min-h-11 rounded-md border border-border-control bg-surface-raised px-3 text-read text-text-primary"
+          class={["w-64", field_class()]}
           phx-debounce="300"
         />
       </form>

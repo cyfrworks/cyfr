@@ -314,7 +314,7 @@ defmodule PrismWeb.BuildsLive do
               <label class="block text-label text-text-muted mb-1">Entry Reference</label>
               <select
                 name="reference"
-                class="w-full min-h-11 rounded-md border border-border-control bg-surface-raised px-3 text-read text-text-primary"
+                class={["w-full", field_class()]}
               >
                 <option value="" selected={@reference == ""}>Select an entry...</option>
                 <option :for={ref <- @entries} value={ref} selected={@reference == ref}>

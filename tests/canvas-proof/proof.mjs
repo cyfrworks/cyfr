@@ -94,6 +94,7 @@ const STEPS = [
   ["hidden_canvas", ["chromium"]],
   ["aqua_afloat", ["chromium"]],
   ["aqua_docked", ["chromium"]],
+  ["controls", ["chromium"]],
   ["kanban_members", ["chromium"]],
   ["state_board", ["chromium"]],
   ["validation_failures", ["chromium"]],
@@ -118,7 +119,7 @@ const ORDER = [
   "two_canvases", "attention_moves", "finished_fold", "kanban_layout", "kanban_move", "overview_layout", "overview_answer",
   "village_layout", "village_act",
   "switch", "written_canvas", "feed_chart", "app_over_canvas", "dock", "window_drag", "tile_narrows", "covered_windows", "frame_kept",
-  "hidden_canvas", "aqua_afloat", "aqua_docked", "kanban_members", "state_board", "card_link",
+  "hidden_canvas", "aqua_afloat", "aqua_docked", "controls", "kanban_members", "state_board", "card_link",
   "request", "connection_allowlist", "policy", "playground",
   "card_double_click", "question_double_click",
   "validation_failures", "crash_fallback", "disconnect", "failed_fire", "page_reload",
@@ -1619,6 +1620,119 @@ async function stepAquaDocked(page, name, viewport) {
     keys,
     closed_again: { area: after.area },
   });
+}
+
+// controls: every control the frame shows has a name a screen reader hears
+// and a place large enough to press, at the widths the frame draws itself
+// otherwise: on the desk 1280 pixels (the strip with its names) and 1100
+// (its icons alone), in the hand 720 and 390 (the bar). Read on the canvas
+// with a tincture minimised in the dock, with each door's list open, with
+// the panel open and with the door to the tinctures open: the browser's
+// accessibility tree holds no button, link, switch or field without a name,
+// and none of them is under 24 pixels either way. A row of the strip takes
+// a press across the strip's whole width, 44 pixels high on the desk; in the
+// hand the bar's four share its width whole. The door's Close is 40 by 40 or
+// more, and the switch on the People page 44 by 44.
+const CONTROL_WIDTHS = { desk: [1280, 1100], hand: [720, 390] };
+const NAMED = ["button", "link", "switch", "searchbox", "textbox", "checkbox", "menuitem", "tab"];
+
+async function unnamedControls(cdp) {
+  const { nodes } = await cdp.send("Accessibility.getFullAXTree");
+  const out = [];
+  for (const n of nodes) {
+    if (n.ignored || !NAMED.includes(n.role?.value) || (n.name?.value || "").trim() !== "") continue;
+    const { node } = await cdp.send("DOM.describeNode", { backendNodeId: n.backendDOMNodeId });
+    out.push(`${n.role.value} ${(node.attributes || []).slice(0, 6).join(" ")}`.slice(0, 120));
+  }
+  return out;
+}
+
+const smallControls = (page) => page.evaluate(() =>
+  [...document.querySelectorAll("#aqua-panel-root, #canvas-dock, #shell-door:popover-open")]
+    .flatMap((root) => [...root.querySelectorAll("button, a[href], input:not([type=hidden]):not(.sr-only), [role=switch]")])
+    .filter((el) => el.checkVisibility({ visibilityProperty: true }) && !el.closest("[inert], .sr-only"))
+    .map((el) => ({ control: el.id || el.getAttribute("aria-label") || el.textContent.trim().slice(0, 30), box: el.getBoundingClientRect() }))
+    .filter(({ box }) => box.width < 23.5 || box.height < 23.5)
+    .map(({ control, box }) => `${control} ${Math.round(box.width)}x${Math.round(box.height)}`));
+
+async function stepControls(page, name, viewport) {
+  const hand = viewport.posture === "hand";
+  const start = await showCanvas(page, "start");
+  await until(start.frame, shippedDrawing, (d) => d.title !== "", "the shipped canvas drawn");
+  await openOver(page, start, "canvas-full");
+  const app = '[data-canvas-shown="true"]:not([data-canvas-place="canvas"])';
+  await page.waitForSelector(`${app} iframe[data-frame-id]`, { timeout: 20_000 });
+  if (await page.$(`${app} .canvas-titlebar`)) await page.click(`${app} .canvas-titlebar [data-canvas-action="minimise"]`);
+  else {
+    await page.click(`${app} [data-canvas-action="more"]`);
+    await page.click(`${app} [data-canvas-menu="minimise"]`);
+  }
+  const docked = '#canvas-dock-apps [data-canvas-dock-app="t:local.canvas-full"]';
+  await page.waitForSelector(`${docked}[data-canvas-minimised="true"]`);
+
+  const cdp = await page.context().newCDPSession(page);
+  await cdp.send("Accessibility.enable");
+  await cdp.send("DOM.enable");
+  const seen = {};
+  let held = true;
+  for (const width of CONTROL_WIDTHS[hand ? "hand" : "desk"]) {
+    await page.setViewportSize({ width, height: viewport.height });
+    await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
+    const at = (seen[width] = { unnamed: [], small: [] });
+    const read = async (where) => {
+      at.unnamed.push(...(await unnamedControls(cdp)).map((c) => `${where}: ${c}`));
+      at.small.push(...(await smallControls(page)).map((c) => `${where}: ${c}`));
+    };
+    await read("the canvas");
+    at.rows = await page.evaluate(() => {
+      const strip = document.getElementById("aqua-strip");
+      const rows = [...strip.querySelectorAll(".aqua-strip-row")].map((e) => e.getBoundingClientRect()).filter((r) => r.width > 0);
+      return { strip: strip.clientWidth, width: rows.map((r) => r.width), height: rows.map((r) => r.height), left: rows.map((r) => r.left) };
+    });
+    for (const door of ["#aqua-panel-button", "#aqua-strip-chats"]) {
+      await page.click(door);
+      await page.waitForSelector(LISTED, { state: "attached" });
+      await read(door);
+      await page.click("#aqua-panel-list-close");
+      await page.waitForSelector(LISTED, { state: "detached" });
+    }
+    await page.keyboard.press("Control+j");
+    await page.waitForSelector("#aqua-panel-sheet");
+    await read("the panel");
+    await page.click("#aqua-panel-close");
+    await page.waitForSelector("#aqua-panel-sheet", { state: "detached" });
+    await page.click("#shell-door-button");
+    await page.waitForSelector("#shell-door:popover-open");
+    await read("the door");
+    const close = await boxOn(page, '#shell-door [aria-label="Close"]');
+    at.door_close = { width: close.width, height: close.height };
+    await page.click('#shell-door [aria-label="Close"]');
+    await page.waitForSelector("#shell-door:popover-open", { state: "detached" });
+
+    const whole = hand
+      ? near(at.rows.width.reduce((a, b) => a + b, 0), at.rows.strip, 0.5) && at.rows.left.every((x) => Number.isInteger(x))
+      : at.rows.width.every((w) => near(w, at.rows.strip, 0.5)) && at.rows.height.every((h) => h >= 44);
+    held &&= at.unnamed.length === 0 && at.small.length === 0 && whole && at.door_close.width >= 40 && at.door_close.height >= 40;
+  }
+  await cdp.detach();
+  await page.setViewportSize({ width: viewport.width, height: viewport.height });
+
+  await page.click("#open-settings");
+  await page.click("#settings-icon-people");
+  const toggle = '[data-test="door-switch-toggle"]';
+  await page.waitForSelector(toggle, { timeout: 15_000 });
+  const box = await boxOn(page, toggle);
+  seen.people_switch = { width: box.width, height: box.height };
+  held &&= box.width >= 44 && box.height >= 44;
+  await page.click("#settings-close");
+  await page.waitForSelector("#settings-overlay", { state: "detached", timeout: 15_000 });
+
+  await page.click(docked);
+  await page.waitForSelector(`${app} iframe[data-frame-id]`);
+  await page.click(`${app} .canvas-titlebar [data-canvas-action="close"], button[phx-click="close_active_tincture"]:visible`);
+  await page.waitForSelector(`${app} iframe[data-frame-id]`, { state: "detached", timeout: 15_000 });
+  await showCanvas(page, "start");
+  note("controls", name, held, seen);
 }
 
 // A door's list before the person, as the panel's root says it.
@@ -4739,6 +4853,7 @@ const STEP_FNS = {
   hidden_canvas: (page, name) => stepHiddenCanvas(page, name),
   aqua_afloat: (page, name, { viewport }) => stepAquaAfloat(page, name, viewport),
   aqua_docked: (page, name, { viewport }) => stepAquaDocked(page, name, viewport),
+  controls: (page, name, { viewport }) => stepControls(page, name, viewport),
   kanban_members: (page, name, { viewport }) => stepKanbanMembers(page, name, viewport),
   state_board: (page, name, { viewport }) => stepStateBoard(page, name, viewport),
   card_link: (page, name, { viewport, receiver }) => stepCardLink(page, name, viewport, receiver),

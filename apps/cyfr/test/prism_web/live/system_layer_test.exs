@@ -382,7 +382,7 @@ defmodule PrismWeb.SystemLayerTest do
   # layer dispatches it, and the operation refuses it before any record.
   defp submit_refused_port!(view) do
     view
-    |> form("#system-layer-credential", %{
+    |> typed_form("#system-layer-credential", %{
       "secret" => "sk-refused-port",
       "destination_hosts" => "api.example.com",
       "destination_port" => "eighty"
@@ -517,11 +517,13 @@ defmodule PrismWeb.SystemLayerTest do
 
       view
       |> layer()
-      |> render_submit("enter_credential", %{
-        "prompt_id" => "n3",
-        "secret" => "sk-none",
-        "destination_hosts" => "api.example.com"
-      })
+      |> render_submit(
+        "enter_credential",
+        Map.merge(
+          %{"prompt_id" => "n3", "destination_hosts" => "api.example.com"},
+          sent_secrets(view, %{"secret" => "sk-none"})
+        )
+      )
 
       assert {:refused, _reason} = outcome("n3")
       refute render(view) =~ "sk-none"
@@ -796,7 +798,7 @@ defmodule PrismWeb.SystemLayerTest do
 
       assert has_element?(
                view,
-               ~s(input#system-layer-secret[type="password"][autocomplete="off"][name="secret"])
+               ~s(input#system-layer-secret[type="password"][autocomplete="off"][name="typed_secret[secret]"])
              )
 
       assert has_element?(view, ~s(label[for="system-layer-secret"]), "API_KEY for #{name}")
@@ -817,7 +819,7 @@ defmodule PrismWeb.SystemLayerTest do
       {id, log} =
         with_log([level: :debug], fn ->
           view
-          |> form("#system-layer-credential", %{
+          |> typed_form("#system-layer-credential", %{
             "secret" => secret,
             "destination_hosts" => "API.example.com"
           })
@@ -855,7 +857,7 @@ defmodule PrismWeb.SystemLayerTest do
 
       # The asking submission was logged, with the value under its redacted
       # name, and the value nowhere.
-      assert log =~ ~s("secret" => "[FILTERED]")
+      assert log =~ ~s("typed_secret" => "[FILTERED]")
       refute log =~ secret
 
       refute inspect(:sys.get_state(view.pid), limit: :infinity, printable_limit: :infinity) =~
@@ -890,7 +892,7 @@ defmodule PrismWeb.SystemLayerTest do
       log =
         capture_log([level: :debug], fn ->
           view
-          |> form("#system-layer-credential", %{
+          |> typed_form("#system-layer-credential", %{
             "secret" => secret,
             "destination_hosts" => "API.example.com"
           })
@@ -903,7 +905,7 @@ defmodule PrismWeb.SystemLayerTest do
       Logger.configure(level: previous)
 
       # The event was logged, with the value under its redacted name.
-      assert log =~ ~s("secret" => "[FILTERED]")
+      assert log =~ ~s("typed_secret" => "[FILTERED]")
       refute log =~ secret
       refute log =~ id
       assert open_prompt(view) == nil
@@ -929,7 +931,7 @@ defmodule PrismWeb.SystemLayerTest do
 
       submit = fn ->
         view
-        |> form("#system-layer-credential", %{
+        |> typed_form("#system-layer-credential", %{
           "secret" => "sk-early",
           "destination_hosts" => "api.example.com"
         })
@@ -955,7 +957,7 @@ defmodule PrismWeb.SystemLayerTest do
       prompt(view, credential("c4", "system-layer-cancel-#{System.unique_integer([:positive])}"))
 
       view
-      |> form("#system-layer-credential", %{
+      |> typed_form("#system-layer-credential", %{
         "secret" => "sk-cancel",
         "destination_hosts" => "api.example.com"
       })
@@ -977,7 +979,7 @@ defmodule PrismWeb.SystemLayerTest do
       prompt(view, credential("c5", "system-layer-close-#{System.unique_integer([:positive])}"))
 
       view
-      |> form("#system-layer-credential", %{
+      |> typed_form("#system-layer-credential", %{
         "secret" => "sk-close",
         "destination_hosts" => "api.example.com"
       })
@@ -1001,7 +1003,7 @@ defmodule PrismWeb.SystemLayerTest do
 
       submit = fn ->
         view
-        |> form("#system-layer-credential", %{
+        |> typed_form("#system-layer-credential", %{
           "secret" => "sk-unheard",
           "destination_hosts" => "api.example.com"
         })
@@ -1025,7 +1027,8 @@ defmodule PrismWeb.SystemLayerTest do
     test "an empty value is asked for again and dispatches nothing", %{view: view} do
       prompt(view, credential("c2", "empty-entry"))
 
-      html = view |> form("#system-layer-credential", %{"secret" => "   "}) |> render_submit()
+      html =
+        view |> typed_form("#system-layer-credential", %{"secret" => "   "}) |> render_submit()
 
       assert html =~ "Enter the credential to save it."
       assert open_prompt(view) == "c2"
@@ -1039,7 +1042,7 @@ defmodule PrismWeb.SystemLayerTest do
       prompt(view, credential("c8", " #{name} "))
 
       view
-      |> form("#system-layer-credential", %{
+      |> typed_form("#system-layer-credential", %{
         "secret" => "  sk-work\n",
         "destination_hosts" => "api.example.com"
       })
@@ -1073,7 +1076,7 @@ defmodule PrismWeb.SystemLayerTest do
 
       html =
         view
-        |> form("#system-layer-credential", %{
+        |> typed_form("#system-layer-credential", %{
           "secret" => "sk-nowhere",
           "destination_hosts" => " "
         })
@@ -1239,7 +1242,7 @@ defmodule PrismWeb.SystemLayerTest do
       prompt(view, credential(id, name))
 
       view
-      |> form("#system-layer-credential", %{
+      |> typed_form("#system-layer-credential", %{
         "secret" => "sk-layer-change",
         "destination_hosts" => "api.example.com"
       })
@@ -1306,7 +1309,7 @@ defmodule PrismWeb.SystemLayerTest do
       )
 
       asking
-      |> form("#system-layer-credential", %{
+      |> typed_form("#system-layer-credential", %{
         "secret" => "sk-layer-change",
         "destination_hosts" => "api.example.com"
       })
@@ -1339,7 +1342,7 @@ defmodule PrismWeb.SystemLayerTest do
       )
 
       asking
-      |> form("#system-layer-credential", %{
+      |> typed_form("#system-layer-credential", %{
         "secret" => "sk-layer-change",
         "destination_hosts" => "api.example.com"
       })

@@ -230,7 +230,7 @@ defmodule PrismWeb.ReportComponent do
               <select
                 name="category"
                 required
-                class="w-full mt-1 min-h-11 rounded-md border border-border-control bg-surface-raised px-3 text-read text-text-primary"
+                class={["w-full mt-1", field_class()]}
               >
                 <option value="">Select…</option>
                 <option
@@ -251,7 +251,7 @@ defmodule PrismWeb.ReportComponent do
                 rows="4"
                 maxlength={@details_max}
                 placeholder="What's wrong? Include URLs, commit hashes, screenshots…"
-                class="w-full mt-1 min-h-11 rounded-md border border-border-control bg-surface-raised px-3 py-2.5 text-read text-text-primary"
+                class={["w-full mt-1", field_class()]}
                 autofocus
               >{@details}</textarea>
             </div>

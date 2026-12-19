@@ -145,6 +145,8 @@ defmodule PrismWeb.AquaLive do
   @behaviour PrismWeb.TerminalComponent
   on_mount PrismWeb.TerminalComponent
 
+  alias CyfrWeb.TypedSecrets
+
   alias PrismWeb.AquaLive.{
     AgentsComponent,
     NotesComponent,
@@ -325,19 +327,18 @@ defmodule PrismWeb.AquaLive do
   # taken from the page or from what was sent; the arguments are the ones
   # the Vault's form builds (`PrismWeb.VaultKey.create_args/1`), and the
   # person confirms the entry in the page's layer as they do there. The
-  # value is read from this event alone: the browser keeps the field and
-  # sends it again once the confirmation is given, and nothing here holds
-  # it. Storing a key grants Aqua nothing. A definition that is no longer
+  # event carries a token for the value, opened as it is handed over
+  # (`CyfrWeb.TypedSecrets`): the browser keeps the field and sends it
+  # again once the confirmation is given, and nothing here holds it. Storing a key grants Aqua nothing. A definition that is no longer
   # CYFR's own at the press leads to the Vault's form, where the person
   # names where the key goes.
   def handle_event("paste_key", %{"provider" => provider} = params, socket)
       when is_binary(provider) do
     CyfrWeb.ContextGuard.guard(socket, fn socket ->
       tag = {:paste_key, provider}
-      value = if is_binary(params["key"]), do: params["key"], else: ""
 
-      case {Aqua.shipped_key(socket.assigns.context, provider), String.trim(value)} do
-        {:not_shipped, _value} ->
+      case Aqua.shipped_key(socket.assigns.context, provider) do
+        :not_shipped ->
           {_released, socket} = SystemLayer.release(socket, tag, :form_unreadable)
 
           {:noreply,
@@ -349,31 +350,12 @@ defmodule PrismWeb.AquaLive do
                )
            )}
 
-        {{:ok, _key}, ""} ->
-          {:noreply, key_refused(socket, tag, provider, "Paste the key first.")}
+        {:ok, key} ->
+          opened =
+            TypedSecrets.open(socket, params, &save_key(socket, tag, provider, key, &1["key"]))
 
-        {{:ok, key}, _pasted} ->
-          args = key |> Map.put(:value, value) |> PrismWeb.VaultKey.create_args()
-
-          case SystemLayer.call(socket, tag, "vault.create", args, form: key_form(provider)) do
-            {:ok, _stored, socket} ->
-              {:noreply,
-               socket
-               |> assign(:key_open, nil)
-               |> update(:key_said, &Map.delete(&1, provider))
-               |> load_section(:setup)}
-
-            {:asked, socket} ->
-              {:noreply, update(socket, :key_said, &Map.delete(&1, provider))}
-
-            {:error, reason, socket} ->
-              {:noreply,
-               update(
-                 socket,
-                 :key_said,
-                 &Map.put(&1, provider, "Not saved: #{error_message(reason)}")
-               )}
-          end
+          with {:error, {:not_arrived, _key}} <- opened,
+               do: {:noreply, key_refused(socket, tag, provider, TypedSecrets.not_arrived())}
       end
     end)
   end
@@ -417,6 +399,36 @@ defmodule PrismWeb.AquaLive do
     case listable(socket.assigns, provider) do
       %{ref: ref} -> {:noreply, list_models(socket, provider, ref)}
       nil -> {:noreply, socket}
+    end
+  end
+
+  # The key `pasted`, open here alone, handed to the vault under what CYFR
+  # ships of it.
+  defp save_key(socket, tag, provider, key, pasted) do
+    if String.trim(pasted || "") == "" do
+      {:noreply, key_refused(socket, tag, provider, "Paste the key first.")}
+    else
+      args = key |> Map.put(:value, pasted) |> PrismWeb.VaultKey.create_args()
+
+      case SystemLayer.call(socket, tag, "vault.create", args, form: key_form(provider)) do
+        {:ok, _stored, socket} ->
+          {:noreply,
+           socket
+           |> assign(:key_open, nil)
+           |> update(:key_said, &Map.delete(&1, provider))
+           |> load_section(:setup)}
+
+        {:asked, socket} ->
+          {:noreply, update(socket, :key_said, &Map.delete(&1, provider))}
+
+        {:error, reason, socket} ->
+          {:noreply,
+           update(
+             socket,
+             :key_said,
+             &Map.put(&1, provider, "Not saved: #{error_message(reason)}")
+           )}
+      end
     end
   end
 
@@ -1329,7 +1341,11 @@ defmodule PrismWeb.AquaLive do
             class="py-2 text-note text-status-warning"
           >
             The models these keys list cannot be read right now.
-            <button type="button" phx-click="read_models" class="text-accent-hover hover:underline">
+            <button
+              type="button"
+              phx-click="read_models"
+              class="text-text-primary underline hover:text-text-secondary"
+            >
               Try again
             </button>
           </p>
@@ -1341,7 +1357,7 @@ defmodule PrismWeb.AquaLive do
             No key here yet ·
             <.link
               navigate={PrismWeb.Focus.path(@athanor, "/compendium")}
-              class="text-accent-hover hover:underline"
+              class="text-text-primary underline hover:text-text-secondary"
             >
               Add a model from the Compendium
             </.link>
@@ -1401,7 +1417,7 @@ defmodule PrismWeb.AquaLive do
               If the key is wrong,
               <.link
                 navigate={PrismWeb.Focus.path(@athanor, "/vault")}
-                class="text-accent-hover hover:underline"
+                class="text-text-primary underline hover:text-text-secondary"
               >replace it in the Vault</.link> with its Rotate button.
             </p>
           </div>
@@ -1443,7 +1459,7 @@ defmodule PrismWeb.AquaLive do
         )
       }
       data-test="open-program"
-      class="text-note text-accent-hover hover:underline"
+      class="text-note text-text-primary underline hover:text-text-secondary"
     >
       Open in Programs
     </.link>
@@ -1531,15 +1547,11 @@ defmodule PrismWeb.AquaLive do
       <input type="hidden" name="provider" value={@key.provider} />
       <.form_field label={key_title(@key)} for={@input} refusal={@refusal}>
         <div id={@input <> "-kept"} phx-update="ignore">
-          <input
+          <.secret_field
             id={@input}
-            name="key"
-            type="password"
-            autocomplete="off"
-            spellcheck="false"
+            field="key"
             aria-describedby={@input <> "-refusal " <> @input <> "-goes"}
             data-key-provider={@key.provider}
-            class={select_class()}
           />
         </div>
       </.form_field>
@@ -1911,7 +1923,7 @@ defmodule PrismWeb.AquaLive do
             class="max-w-sm space-y-4"
           >
             <.form_field :if={length(@brains) > 1} label="Program or key" for="aqua-run-on-brain">
-              <select id="aqua-run-on-brain" name="brain" class={select_class()}>
+              <select id="aqua-run-on-brain" name="brain" class={["w-full", field_class()]}>
                 <option
                   :for={brain <- @brains}
                   value={brain.value}
@@ -1927,7 +1939,7 @@ defmodule PrismWeb.AquaLive do
                 id="aqua-run-on-model"
                 name="model"
                 aria-describedby="aqua-run-on-model-refusal"
-                class={select_class()}
+                class={["w-full", field_class()]}
               >
                 <option
                   :for={{id, name} <- @models}
@@ -2072,12 +2084,6 @@ defmodule PrismWeb.AquaLive do
     </div>
     """
   end
-
-  defp select_class,
-    do:
-      "w-full rounded-lg border border-border-control bg-surface-raised px-3.5 py-2 text-read " <>
-        "text-text-primary focus:outline-none focus:ring-1 " <>
-        "focus:ring-border-focus"
 
   attr :id, :string, required: true
   attr :n, :integer, required: true

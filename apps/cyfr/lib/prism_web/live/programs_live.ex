@@ -164,6 +164,7 @@ defmodule PrismWeb.ProgramsLive do
   @behaviour PrismWeb.TerminalComponent
   on_mount PrismWeb.TerminalComponent
 
+  alias CyfrWeb.TypedSecrets
   alias PrismWeb.{McpServersLive, MemoryWords, SetUpComponent, SystemLayer, TerminalComponent}
 
   @mib 1_048_576
@@ -442,15 +443,7 @@ defmodule PrismWeb.ProgramsLive do
 
   # The row's command on a terminal, followed by the words the person typed.
   def handle_event("open", %{"name" => name} = params, socket) do
-    socket = pressed(socket)
-
-    case words(params["terminal_args"] || "") do
-      {:ok, args} ->
-        {:noreply, open_program(socket, name, args)}
-
-      :error ->
-        {:noreply, row_refused(socket, name, "The words after the command do not read.")}
-    end
+    {:noreply, socket |> pressed() |> open_program(name, params)}
   end
 
   def handle_event("show_terminal", %{"session" => session}, socket),
@@ -677,8 +670,9 @@ defmodule PrismWeb.ProgramsLive do
   # and the row it names read again when it is the one expanded. A change
   # a program's definition confirms carries the ask the page holds for it
   # (`PrismWeb.SystemLayer.repeating/2`), and its answer is the layer's to
-  # settle (`settle/3`).
-  defp call(socket, working, answer, tool, args) do
+  # settle (`settle/3`). `dispatch` makes the call when its arguments are
+  # not all `args`: what it adds to them stays in the call's own process.
+  defp call(socket, working, answer, tool, args, dispatch \\ &call_tool/4) do
     ctx = socket.assigns.context
     tag = CyfrWeb.ContextGuard.capture(ctx)
     expand = expanded_after(answer)
@@ -691,7 +685,7 @@ defmodule PrismWeb.ProgramsLive do
       fn ->
         outcome =
           run_to_end(ctx.instance, fn ->
-            result = call_tool(ctx, tool, args, repeat)
+            result = dispatch.(ctx, tool, args, repeat)
             {result, servers(ctx), expand && detail(ctx, expand)}
           end)
 
@@ -881,6 +875,14 @@ defmodule PrismWeb.ProgramsLive do
     do: push_patch(socket, to: terminal_path(socket, session))
 
   defp answered(socket, {:set_up_terminal, name}, result), do: set_up_opened(socket, name, result)
+
+  defp answered(socket, {:open, name}, {:error, :words_unread}),
+    do: row_refused(socket, name, "The words after the command do not read.")
+
+  defp answered(socket, {:open, name}, {:error, {:not_arrived, field}}) do
+    answer = %{at: name, kind: :refused, field: field, lines: [TypedSecrets.not_arrived()]}
+    assign(socket, :answer, answer)
+  end
 
   defp answered(socket, {:open, name}, {:error, reason}),
     do: row_refused(socket, name, "Failed to open #{name}: #{error_message(reason)}")
@@ -1196,9 +1198,24 @@ defmodule PrismWeb.ProgramsLive do
 
   # The row's terminal, started through the gate as the person's act; its
   # answer shows it (`answered/3`).
-  defp open_program(socket, name, args) do
-    params = %{"name" => name, "terminal_args" => args, "rows" => 24, "cols" => 80}
-    call(socket, working({:open, name}), {:open, name}, "programs.open", params)
+  #
+  # The words that follow the command may be a password, so they are
+  # opened (`CyfrWeb.TypedSecrets`) in the call's own process and handed
+  # on from there: the page never holds them.
+  defp open_program(socket, name, params) do
+    page = TypedSecrets.page(socket)
+    args = %{"name" => name, "rows" => 24, "cols" => 80}
+
+    opened = fn ctx, tool, args, repeat ->
+      TypedSecrets.open(page, params, fn typed ->
+        case words(typed["terminal_args"] || "") do
+          {:ok, words} -> call_tool(ctx, tool, Map.put(args, "terminal_args", words), repeat)
+          :error -> {:error, :words_unread}
+        end
+      end)
+    end
+
+    call(socket, working({:open, name}), {:open, name}, "programs.open", args, opened)
   end
 
   # The words a person typed after the command, split as a shell splits
@@ -1695,7 +1712,7 @@ defmodule PrismWeb.ProgramsLive do
                 </tr>
                 <%!-- What the last press on this row answered, under it. --%>
                 <tr
-                  :if={@answer && @answer.at == server[:name]}
+                  :if={@answer && @answer.at == server[:name] && !@answer[:field]}
                   class="block @4xl:table-row"
                   data-answer={server[:name]}
                 >
@@ -1718,6 +1735,7 @@ defmodule PrismWeb.ProgramsLive do
                       working={@working}
                       acting={@acting}
                       lines={@lines}
+                      answer={@answer}
                     />
                     <.card :if={@editing && @editing.name == server[:name]} class="mt-4">
                       <.program_form
@@ -1852,6 +1870,7 @@ defmodule PrismWeb.ProgramsLive do
   attr :working, :any, required: true
   attr :acting, :any, required: true
   attr :lines, :map, required: true
+  attr :answer, :map, default: nil
 
   # A row's Settings: what the row's details say, its fields and the
   # changes it offers.
@@ -1971,6 +1990,7 @@ defmodule PrismWeb.ProgramsLive do
         running={sessions(@running, @server[:name])}
         shown={shown_session(@terminal)}
         working={@working != nil}
+        answer={@answer}
       />
       <.home_actions
         :if={!acting?(@acting, @server)}
@@ -2283,6 +2303,7 @@ defmodule PrismWeb.ProgramsLive do
   attr :running, :list, required: true
   attr :shown, :string, default: nil
   attr :working, :boolean, default: false
+  attr :answer, :map, default: nil
 
   # A program's terminal: Open with the words to follow its command, and
   # each of the person's running sessions of it, to show again or close.
@@ -2308,12 +2329,13 @@ defmodule PrismWeb.ProgramsLive do
         <.form_field
           label="Words after its command"
           for={"terminal-args-" <> @server[:name]}
+          refusal={words_refusal(@answer, @server[:name])}
           class="grow"
         >
-          <.input
+          <.secret_field
             id={"terminal-args-" <> @server[:name]}
-            name="terminal_args"
-            value=""
+            field="terminal_args"
+            as="text"
             placeholder="none, or such as login"
             class="font-mono"
           />
@@ -2331,6 +2353,11 @@ defmodule PrismWeb.ProgramsLive do
     </div>
     """
   end
+
+  defp words_refusal(%{at: name, field: "terminal_args", lines: lines}, name),
+    do: Enum.join(lines, " ")
+
+  defp words_refusal(_answer, _name), do: nil
 
   attr :session, :map, required: true
   attr :shown, :string, default: nil

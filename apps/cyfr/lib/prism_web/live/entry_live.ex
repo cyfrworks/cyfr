@@ -528,7 +528,7 @@ defmodule PrismWeb.EntryLive do
               Function
               <select
                 name="function"
-                class="mt-1 block w-full font-mono min-h-11 rounded-md border border-border-control bg-surface-raised px-3 text-read text-text-primary"
+                class={["mt-1 block w-full font-mono", field_class()]}
               >
                 <option
                   :for={function <- runnable(@entry)}
@@ -543,7 +543,7 @@ defmodule PrismWeb.EntryLive do
               name="args"
               rows="4"
               placeholder="Arguments as a JSON object keyed by parameter name (optional), such as {&quot;city&quot;: &quot;Lisbon&quot;}"
-              class="w-full font-mono placeholder-text-muted min-h-11 rounded-md border border-border-control bg-surface-raised px-3 py-2.5 text-read text-text-primary"
+              class={["w-full font-mono", field_class()]}
             >{@args}</textarea>
             <.button type="submit" disabled={@running}>
               {if @running, do: "Running…", else: "Run"}
@@ -663,14 +663,14 @@ defmodule PrismWeb.EntryLive do
           <input type="hidden" name="declaration_digest" value={Asks.digest(action)} />
           <select
             name="effect"
-            class="min-h-11 rounded-md border border-border-control bg-surface-raised px-3 text-read text-text-primary"
+            class={field_class()}
           >
             <option value="allow">Allow</option>
             <option value="deny">Deny</option>
           </select>
           <select
             name="caller"
-            class="min-h-11 rounded-md border border-border-control bg-surface-raised px-3 text-read text-text-primary"
+            class={field_class()}
           >
             <option value="any">when anyone starts it</option>
             <option :for={caller <- @permissions.callers} value={caller}>
@@ -679,7 +679,7 @@ defmodule PrismWeb.EntryLive do
           </select>
           <select
             name="lasts"
-            class="min-h-11 rounded-md border border-border-control bg-surface-raised px-3 text-read text-text-primary"
+            class={field_class()}
           >
             <option value="always">always</option>
             <option value="hour">for an hour</option>

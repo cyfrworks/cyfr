@@ -785,7 +785,7 @@ defmodule PrismWeb.WebhooksLive do
               id="webhook-target"
               name="target_ref"
               aria-describedby={@refusals["target_ref"] && "webhook-target-refusal"}
-              class="w-full min-h-11 rounded-md border border-border-control bg-surface-raised px-3 text-read text-text-primary"
+              class={["w-full", field_class()]}
             >
               <option value="" selected={@form_target_ref == ""}>Choose a reagent…</option>
               <option
@@ -818,7 +818,7 @@ defmodule PrismWeb.WebhooksLive do
               id="webhook-function"
               name="function"
               aria-describedby={@refusals["function"] && "webhook-function-refusal"}
-              class="w-full font-mono min-h-11 rounded-md border border-border-control bg-surface-raised px-3 text-read text-text-primary"
+              class={["w-full font-mono", field_class()]}
             >
               <option value="" selected={@form_function == ""}>Choose a function…</option>
               <option
@@ -950,7 +950,7 @@ defmodule PrismWeb.WebhooksLive do
                   id="webhook-template"
                   name="args_template"
                   rows="6"
-                  class="w-full font-mono min-h-11 rounded-md border border-border-control bg-surface-raised px-3 py-2.5 text-read text-text-primary"
+                  class={["w-full font-mono", field_class()]}
                   phx-debounce="250"
                   aria-describedby={@refusals["args_template"] && "webhook-template-refusal"}
                 >{@form_args_template}</textarea>

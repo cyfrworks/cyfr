@@ -55,6 +55,30 @@ function strip(...marks) {
   return {root, clock, moving: () => root.marks.filter((s) => s.moves).map((s) => `${s.name} ${s.moves}`)}
 }
 
+test("a turn comes every eight seconds", () => {
+  assert.equal(GAP_MS, 8000)
+  const s = strip(mark("a"), mark("b"))
+  mock.timers.tick(7999)
+  assert.deepEqual(s.moving(), [])
+  mock.timers.tick(1)
+  assert.deepEqual(s.moving(), ["a turn"])
+  mock.timers.tick(7999)
+  assert.deepEqual(s.moving(), [])
+  mock.timers.tick(1)
+  assert.deepEqual(s.moving(), ["b turn"])
+})
+
+test("a mark scrolled away in the middle of its turn stops, while another stays in sight", () => {
+  const [a, b] = [mark("a"), mark("b")]
+  const s = strip(a, b)
+  mock.timers.tick(GAP_MS)
+  assert.deepEqual(s.moving(), ["a turn"])
+  sight.see(a, false)
+  assert.deepEqual(s.moving(), [], "its turn ends as it leaves")
+  mock.timers.tick(GAP_MS)
+  assert.deepEqual(s.moving(), ["b turn"], "the next turn is one in sight's")
+})
+
 test("of several that wait one moves at a time, each in its turn, and between turns none", () => {
   const s = strip(mark("a"), mark("b"), mark("c"))
   assert.deepEqual(s.moving(), [], "a mark there at the first paint brings no arrival")
