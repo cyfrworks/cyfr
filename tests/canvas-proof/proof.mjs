@@ -573,7 +573,7 @@ async function handAt(page, at) {
   if (at === "strip") await page.click('[data-test="to-strip"]:visible');
   else if (now === "strip") {
     // Its row is under its own tab, which another may have been chosen over.
-    const row = page.locator('#aqua-strip-threads [aria-current="true"]');
+    const row = page.locator('#aqua-strip-threads [phx-value-id][aria-current="true"]').first();
     for (const tab of [aquaTab, chatsTab]) {
       if (!(await row.count())) await chooseTab(page, tab);
     }
@@ -1590,7 +1590,8 @@ const PANEL_WIDTH = 360;
 async function stepAquaDocked(page, name, viewport) {
   if (viewport.posture === "hand") {
     const hand = await handOneAtATime(page);
-    return note("aqua_docked", name, hand.held, { viewport: `${viewport.width}x${viewport.height}`, ...hand.detail });
+    const tagged = await taggedThreads(page);
+    return note("aqua_docked", name, hand.held && tagged.held, { viewport: `${viewport.width}x${viewport.height}`, ...hand.detail, tagged: tagged.detail });
   }
   const edges = () => page.evaluate(() => {
     const box = (el) => {
@@ -1651,8 +1652,9 @@ async function stepAquaDocked(page, name, viewport) {
     settings !== null && settings.page !== null && settings.page.left === 0 && settings.page.top === 0 &&
     settings.page.right === open.width && settings.page.bottom === open.height && settings.close && beside.held;
   const strip = await stripOfThreads(page);
+  const tagged = await taggedThreads(page);
   const card = await cardHoldsKeys(page);
-  const held = begins(closed) && docked && begins(over) && JSON.stringify(over.panel) === JSON.stringify(p) && begins(after) && strip.held && card.held;
+  const held = begins(closed) && docked && begins(over) && JSON.stringify(over.panel) === JSON.stringify(p) && begins(after) && strip.held && tagged.held && card.held;
   note("aqua_docked", name, held, {
     viewport: `${viewport.width}x${viewport.height}`,
     closed: { strip: closed.strip, area: closed.area },
@@ -1661,6 +1663,7 @@ async function stepAquaDocked(page, name, viewport) {
     not_pinned: { panel: over.panel, area: over.area },
     beside: beside && beside.detail,
     strip: strip.detail,
+    tagged: tagged.detail,
     card: card.detail,
     closed_again: { area: after.area },
   });
@@ -1967,6 +1970,89 @@ async function stripOfThreads(page) {
   const held = whole(closed) && closed.in_sight.length < closed.listed.length && ids.every((id) => closed.listed.includes(id)) &&
     latest.every((id, i) => closed.listed[i + 1] === id) && named && pressed.in_sight && reloaded && whole(risen);
   return { held, detail: { edge: closed.right, canvas_begins: closed.area, listed: closed.listed.length, in_sight: closed.in_sight.length, whole: whole(closed), name, oldest_pressed: pressed, reloaded_in_sight: reloaded, risen: whole(risen) } };
+}
+
+// Nine threads tagged while the page stands open, two of them with a second
+// tag: each tag's heading comes with no reload, in alphabetical order under
+// the threads with none, and the long one lists seven and the rest as asked.
+// A thread pressed under its second heading is shown by a list that did not
+// move, and in the hand the way back is to the row pressed; a heading folded
+// stays folded across a reload; and a tag no thread has left has no heading.
+async function taggedThreads(page) {
+  const names = Array.from({ length: 9 }, (_, i) => `tagged-${i}`);
+  for (const name of names) await makeThread(name, "t:local.canvas");
+  const latest = [...names].reverse();
+  const both = [latest[0], latest[4]];
+  const tag = async (name, tags) => {
+    const answer = await ask({ op: "tags", arguments: { thread: threads.get(name), tags } });
+    if (!answer || answer.error) throw new Error(`${name} was not tagged: ${JSON.stringify(answer)}`);
+  };
+  const atStrip = async () => { await handAt(page, "strip"); await chooseTab(page, aquaTab); };
+  const list = "#aqua-strip-threads";
+  const heading = (t) => `${list} [phx-click="fold"][phx-value-tag="${t}"]`;
+  const more = `${list} [phx-click="more"][phx-value-tag="travel"]`;
+  const under = (t, name) => `${list} li:has(> ${heading(t).slice(list.length + 1)}) button[phx-value-id="${threads.get(name)}"]`;
+  const read = async () => {
+    const drawn = await page.evaluate((sel) => [...document.querySelectorAll(`${sel} [phx-click="fold"]`)].map((h) => ({
+      tag: h.getAttribute("phx-value-tag"), open: h.getAttribute("aria-expanded") === "true", says: h.getAttribute("aria-label"),
+      rows: [...h.closest("li").querySelectorAll("ul [phx-value-id]")].map((row) => row.getAttribute("phx-value-id")),
+    })), list);
+    return drawn.map((h) => ({ ...h, rows: h.rows.map((id) => nameOf(id) || id) }));
+  };
+  const becomes = (what, held) => lib.waitFor(async () => { const now = await read(); return held(now) ? now : null; }, { timeoutMs: 20_000, what })
+    .catch(async (error) => { throw Object.assign(error, { facts: await read() }); });
+  const is = (now, want) => JSON.stringify(now.map((h) => [h.tag, h.open, h.rows])) === JSON.stringify(want);
+  const seen = {};
+
+  await atStrip();
+  for (const name of names) await tag(name, both.includes(name) ? ["travel", "home"] : ["travel"]);
+  const seven = latest.slice(0, 7);
+  await becomes("both headings on the open page", (now) => is(now, [["home", true, both], ["travel", true, seven]]));
+  await page.click(more);
+  await becomes("the whole of a long heading", (now) => is(now, [["home", true, both], ["travel", true, latest]]));
+  await page.click(more);
+  await becomes("the first seven again", (now) => is(now, [["home", true, both], ["travel", true, seven]]));
+  seen.reached = { heading: await foundAt(page, heading("travel")), more: await page.locator(more).innerText() };
+
+  const pressed = under("travel", both[1]);
+  await page.locator(pressed).scrollIntoViewIfNeeded();
+  const scroll = () => page.$eval(list, (el) => el.scrollTop);
+  const before = await scroll();
+  await page.click(pressed);
+  await showing(page, both[1], "a thread shown by its row under its second tag");
+  if (inHand(page)) {
+    await handAt(page, "strip");
+    seen.pressed = { back_on: await page.evaluate(() => document.activeElement?.closest("li")?.id || null), row: await page.$eval(pressed, (row) => row.closest("li").id) };
+    seen.stays = seen.pressed.back_on === seen.pressed.row;
+  } else {
+    seen.pressed = { before, after: await scroll() };
+    seen.stays = near(before, seen.pressed.after, 1);
+  }
+  seen.marked = await page.locator(`${list} [phx-value-id="${threads.get(both[1])}"][aria-current="true"]`).count();
+
+  await page.click(heading("travel"));
+  await becomes("a heading folded", (now) => is(now, [["home", true, both], ["travel", false, []]]));
+  await page.reload();
+  await page.waitForSelector("#aqua-strip-doors", { state: "attached", timeout: 30_000 });
+  // The hand opens a thread's address on its messages.
+  if (inHand(page)) await lib.waitFor(async () => ((await handShows(page)) === "messages" ? true : null), { timeoutMs: 15_000, what: "the reloaded thread's messages" });
+  await atStrip();
+  seen.reloaded = await becomes("the heading folded still", (now) => is(now, [["home", true, both], ["travel", false, []]]));
+  await page.click(heading("travel"));
+  await becomes("the heading open again", (now) => is(now, [["home", true, both], ["travel", true, seven]]));
+
+  for (const name of both) await tag(name, ["travel"]);
+  await becomes("a tag no thread has gone from the open page", (now) => is(now, [["travel", true, seven]]));
+  if (!inHand(page)) await closePanel(page);
+  await openShell(page);
+  await showCanvas(page, "start");
+  for (const name of names) await archiveThread(page, name);
+  await handAt(page, "strip");
+  await becomes("the last heading gone with its threads", (now) => now.length === 0);
+  await handAt(page, "canvas");
+
+  const held = seen.reached.heading && seen.reached.more.includes("Show more") && seen.stays && seen.marked === 2;
+  return { held, detail: seen };
 }
 
 // New under Chats, on the desk, with a tincture full under it: its card has
