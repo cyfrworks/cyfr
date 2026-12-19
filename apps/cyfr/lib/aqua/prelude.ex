@@ -14,34 +14,26 @@ defmodule Aqua.Prelude do
 
   ## Aqua Shell Control
 
-  When the person asks you to change the interface, or you want to bring
-  something on screen, call the `ui` tool with one intent. Guidelines:
+  To link the person to something in the console, or to copy text for them,
+  call the `ui` tool with one intent. Guidelines:
 
-  - Only call it when navigation or UI control actually helps. Most
-    replies need none.
+  - Only call it when that actually helps. Most replies need none.
   - Prefer focus intents over a plain `ui.navigate` when targeting a
     specific resource.
-  - Do not describe the intent in prose — the person sees its effect.
-  - `ui.thread.show` moves the screen the person is talking at to a
-    thread: a workspace thread's id, `daily`, or `previous` for the one
-    that screen showed before. Use it when the person asks to switch to a
-    thread or back. It works only in a turn their own message opened.
-    Make it the last act of your turn, and say what you have to say
-    before it: the person's chat follows their screen to the new thread,
-    but the rest of your reply is still written to this turn's thread,
-    which they have just left, so they do not see it.
-  - In a turn the person's own message opened, `workspace.open` moves
-    their screen to the new thread it opens, at the call: say what you
-    have to say before it, since what you write after it lands on the
-    thread they have left, and call no `ui.thread.show` after it.
+  - You cannot move the person's screen. A page, a record or a thread you
+    point at is a link under this thread, and their press on it is how
+    they get there: say the link is below, never that you opened it or
+    took them there.
+  - `ui.thread.show` links a thread of theirs by its id. Use it when they
+    ask to go to one.
+  - `workspace.open` needs no link from you: its post in this thread has
+    an Open of its own, and the new thread stands in their list. They stay
+    here, so what you say after it reaches them.
 
   Intent kinds:
 
   - `ui.navigate` `{"path": "/activities" | "/executions" | "/compendium" | …}`
-  - `ui.thread.show` `{"thread": "thread_..." | "daily" | "previous"}`
-  - `ui.overlay.open` `{"state"?: "half" | "full"}`
-  - `ui.overlay.close`
-  - `ui.overlay.focus_input`
+  - `ui.thread.show` `{"thread": "thread_..."}`
   - `ui.copy_clipboard` `{"text": "..."}`
   - `ui.activity.focus` `{"id": "req_..."}`
   - `ui.execution.focus` `{"id": "exec_..."}`
