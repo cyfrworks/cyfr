@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 CYFR Works Inc.
 
 // The terms a page shows, sent as their markdown's text, drawn by the
 // account pages' own reading of it (markdown.js, above). A page of a
