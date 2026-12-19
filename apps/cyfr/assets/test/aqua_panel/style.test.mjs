@@ -30,6 +30,15 @@ test("the dock stands over Settings alone while something waits, never over the 
   assert.match(CHROME, /\.canvas-dock\s*\{[^}]*z-index:\s*66;/)
 })
 
+test("while the dock stands over Settings the page and its list end above it, so it covers no bar a page keeps at its foot", () => {
+  assert.match(
+    CHROME,
+    /:root:has\(\.canvas-dock\[data-canvas-waits\]\) :is\(\.settings-page, \.settings-list\) \{ padding-bottom: var\(--canvas-foot\); \}/
+  )
+  // The room the dock takes, its own height and the hand's bar among it.
+  assert.match(CHROME, /--canvas-foot: calc\(var\(--strip-foot, 0px\) \+ var\(--canvas-dock-top\) \+ 8px\);/)
+})
+
 test("on the desk the strip stands above the list beside it, whose place a row's name is shown over", () => {
   assert.match(CSS, /@media \(width >= 1024px\) \{ \.aqua-strip \{ z-index: 71; \} \}/)
   assert.match(CSS, /#aqua-panel-list,\s*\.aqua-panel\s*\{[^}]*z-index:\s*70;/)

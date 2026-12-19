@@ -773,11 +773,7 @@ defmodule PrismWeb.CoreComponents do
 
   def form_field(assigns) do
     ~H"""
-    <div class={[
-      "space-y-2",
-      @refusal && "[&_:is(input,textarea,select,[data-field])]:border-status-error",
-      @class
-    ]}>
+    <div class={["space-y-2", @class]}>
       <label for={@for} class={form_label_class(@setting)}>{@label}</label>
       {render_slot(@inner_block)}
       <p :if={@hint && !@refusal} class="max-w-prose-line text-note text-text-muted">{@hint}</p>
