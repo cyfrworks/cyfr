@@ -96,7 +96,7 @@ on every exit, a kept or outside `PROOF_OUT` included, since a `state`
 question carries digests of the keys she typed.
 
 **The screenshot.** The proof types a key in one place alone: the Vault
-page create form's fields (`textarea[name="fields"]`, `FIELD=<key>` in
+page create form's fields (`#vault-create-fields`, `FIELD=<key>` in
 plain text), for OpenAI Work, OpenAI Home and My OpenRouter key. It holds a
 flag from the moment it fills a key in until it has read, on the page, that
 no field's value and none of the page's text holds any key it typed; a step

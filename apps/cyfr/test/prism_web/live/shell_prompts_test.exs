@@ -234,7 +234,7 @@ defmodule PrismWeb.ShellPromptsTest do
     }
 
     view
-    |> form("#system-layer-desktop-credential", typed)
+    |> typed_form("#system-layer-desktop-credential", typed)
     |> render_submit()
 
     assert {:ok, [%{ref: ref, operation: "vault.create"}]} =
@@ -253,7 +253,7 @@ defmodule PrismWeb.ShellPromptsTest do
     )
 
     view
-    |> form("#system-layer-desktop-credential", typed)
+    |> typed_form("#system-layer-desktop-credential", typed)
     |> render_submit()
   end
 
@@ -555,7 +555,7 @@ defmodule PrismWeb.ShellPromptsTest do
       "destination_hosts" => "api.example.com"
     }
 
-    view |> form("#system-layer-desktop-credential", typed) |> render_submit()
+    view |> typed_form("#system-layer-desktop-credential", typed) |> render_submit()
 
     assert {:ok, [%{ref: ref}]} =
              Arca.PendingConfirmations.list_open(Sanctum.Context.actor(ctx), ctx.user_id)
@@ -601,7 +601,7 @@ defmodule PrismWeb.ShellPromptsTest do
         2_000
       )
 
-      view |> form("#system-layer-desktop-credential", typed) |> render_submit()
+      view |> typed_form("#system-layer-desktop-credential", typed) |> render_submit()
       assert_push_event(view, "frame_credential", %{frame: ^keeper, saved: true}, 2_000)
 
       wait_until(
@@ -780,7 +780,7 @@ defmodule PrismWeb.ShellPromptsTest do
         "destination_hosts" => "api.example.com"
       }
 
-      view |> form("#system-layer-desktop-credential", typed) |> render_submit()
+      view |> typed_form("#system-layer-desktop-credential", typed) |> render_submit()
 
       assert {:ok, [%{ref: ref}]} =
                Arca.PendingConfirmations.list_open(Sanctum.Context.actor(ctx), ctx.user_id)
@@ -812,7 +812,7 @@ defmodule PrismWeb.ShellPromptsTest do
 
       # The value is typed again, the browser having cleared the closed
       # prompt's form, and the confirmed record saves it.
-      view |> form("#system-layer-desktop-credential", typed) |> render_submit()
+      view |> typed_form("#system-layer-desktop-credential", typed) |> render_submit()
       assert_push_event(view, "frame_credential", %{frame: ^keeper, saved: true}, 2_000)
       assert {:ok, entries} = Sanctum.Vault.list(ctx)
       assert Enum.any?(entries, &(&1.name == "kept-wait"))

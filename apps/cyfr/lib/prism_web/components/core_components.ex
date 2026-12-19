@@ -1088,6 +1088,47 @@ defmodule PrismWeb.CoreComponents do
   end
 
   @doc """
+  The control a person types a secret into, the one way a form asks for
+  one: a password, a pasted key or code, lines of `FIELD=value`. It sends
+  its value under a marked name, which the socket takes out of the event
+  (`CyfrWeb.TypedSecrets`), so a form's change holds nothing of it and its
+  submit a token the page opens with `CyfrWeb.TypedSecrets.open/3`, under
+  `field`. A browser keeps what was typed, so the control takes no value
+  to draw.
+
+  `as` is how it is drawn: `password`, hidden as it is typed; `text`, for
+  what a person checks by eye; or `lines`, a text area. It looks as
+  `input/1` or `textarea/1` does, with `class` added; `look` is the whole
+  look of one drawn otherwise.
+  """
+  attr :id, :string, required: true
+  attr :field, :string, required: true
+  attr :as, :string, default: "password", values: ~w(password text lines)
+  attr :look, :string, default: nil
+  attr :class, :string, default: ""
+
+  attr :rest, :global,
+    default: %{autocomplete: "off", spellcheck: "false"},
+    include: ~w(required placeholder rows)
+
+  def secret_field(assigns) do
+    assigns = assign(assigns, :name, CyfrWeb.TypedSecrets.name(assigns.field))
+
+    ~H"""
+    <.textarea :if={@as == "lines"} id={@id} name={@name} class={@class} {@rest} />
+    <.input :if={@as != "lines" && !@look} id={@id} name={@name} type={@as} class={@class} {@rest} />
+    <input
+      :if={@as != "lines" && @look}
+      id={@id}
+      name={@name}
+      type={@as}
+      class={@look}
+      {Map.put_new(@rest, :"aria-describedby", @id <> "-refusal")}
+    />
+    """
+  end
+
+  @doc """
   A field of a form: its label, the control, at most one line of help
   under it, and, when the press was refused for what this field holds,
   the refusal under it (`refusal`), which the form clears as the field

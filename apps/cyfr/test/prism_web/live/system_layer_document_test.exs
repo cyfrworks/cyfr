@@ -82,7 +82,7 @@ defmodule PrismWeb.SystemLayerDocumentTest do
     render_click(vault, "show_add", %{"mode" => "fields"})
 
     vault
-    |> form("#vault-create-form", %{
+    |> typed_form("#vault-create-form", %{
       "name" => "left-behind",
       "kind" => "api_key",
       "fields" => "KEY=sk-left-behind",
