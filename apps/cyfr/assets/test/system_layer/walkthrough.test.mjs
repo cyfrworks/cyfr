@@ -182,7 +182,9 @@ function settings(width, height, {list, rows}) {
 test("a list that leaves the card no room is read and pressed above it: the page ends where the card begins", () => {
   for (const [width, height, at] of [
     [1280, 800, {list: box(0, 0, 240, 800), rows: box(345, 170, 890, 574)}],
-    [390, 844, {list: null, rows: box(16, 80, 358, 900)}]
+    [390, 844, {list: null, rows: box(16, 80, 358, 900)}],
+    // In the hand and still wide enough for Settings' list beside the page.
+    [844, 600, {list: box(0, 0, 240, 600), rows: box(272, 170, 540, 574)}]
   ]) {
     const main = settings(width, height, at)
     const {card, ring, hook} = step()

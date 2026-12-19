@@ -77,7 +77,7 @@ const cut = (a, b) => box(Math.max(a.left, b.left), Math.max(a.top, b.top), Math
  * below only. With no ring, or no room on any side, the corner.
  */
 export function cardPlace({ring, keep = ring, width, height, view, clear = null, hand = false}) {
-  const corner = {left: Math.max(view.left + EDGE, hand ? 0 : (clear?.right ?? 0) + GAP), top: view.bottom - EDGE - height}
+  const corner = {left: Math.max(view.left + EDGE, (clear?.right ?? 0) + GAP), top: view.bottom - EDGE - height}
   if (!ring) return corner
 
   const within = (at, size, from, to) => Math.min(Math.max(at, from + EDGE), to - EDGE - size)
@@ -276,7 +276,7 @@ const Walkthrough = {
     this.draw(this.el.querySelector("#walkthrough-ring"), ring && {
       left: ring.left, top: ring.top, width: ring.width, height: ring.height
     })
-    const side = hand ? null : find(over ? LIST : STRIP)
+    const side = over ? find(LIST) : hand ? null : find(STRIP)
     const floor = shows(dock) ? Math.min(view.bottom, dock.getBoundingClientRect().top + 8) : view.bottom
     const place = cardPlace({
       ring: whole, keep, width, height, hand,
