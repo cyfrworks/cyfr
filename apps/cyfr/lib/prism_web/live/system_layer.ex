@@ -351,6 +351,7 @@ defmodule PrismWeb.SystemLayer do
 
   use PrismWeb, :live_component
 
+  alias CyfrWeb.TypedSecrets
   alias Phoenix.LiveView.JS
   alias Prism.Fallback
   alias PrismWeb.Ops
@@ -745,6 +746,7 @@ defmodule PrismWeb.SystemLayer do
        current: nil,
        queue: [],
        error: nil,
+       not_arrived: nil,
        covered: false,
        listen: true,
        listening: nil,
@@ -1900,8 +1902,9 @@ defmodule PrismWeb.SystemLayer do
     end)
   end
 
-  # The value is read out of the event's parameters and handed to the
-  # dispatch; nothing here assigns, renders or logs it. A credential that
+  # The event carries a token for the value, opened and handed to the
+  # dispatch (`CyfrWeb.TypedSecrets`); nothing here assigns, renders or
+  # logs it. A credential that
   # needs a fresh confirmation is typed again by the browser, which keeps
   # the form filled until its record is confirmed.
   def handle_event("enter_credential", %{"prompt_id" => id} = params, socket) do
@@ -2053,8 +2056,24 @@ defmodule PrismWeb.SystemLayer do
     {:noreply, socket}
   end
 
-  defp enter_credential(socket, %{subject: subject} = prompt, params) do
-    secret = Map.get(params, "secret")
+  defp enter_credential(socket, prompt, params) do
+    socket = assign(socket, :not_arrived, nil)
+
+    case TypedSecrets.open(socket, params, &save_credential(socket, prompt, params, &1)) do
+      {:error, {:not_arrived, _secret}} ->
+        # The browser sends the form again for a record already confirmed:
+        # that proof ends, as it does for any change that is not made.
+        held = held_of(socket, prompt.id, :resubmit)
+        if held, do: cancel_held(socket, held)
+        socket |> drop_prompt_asks(prompt.id) |> assign(error: nil, not_arrived: prompt.id)
+
+      %Phoenix.LiveView.Socket{} = socket ->
+        socket
+    end
+  end
+
+  defp save_credential(socket, %{subject: subject} = prompt, params, typed) do
+    secret = typed["secret"]
     destination = destination_params(params)
 
     cond do
@@ -3206,6 +3225,7 @@ defmodule PrismWeb.SystemLayer do
             id={@id}
             context={assigns[:context]}
             sharing={sharing?(@held, @shown.id)}
+            not_arrived={@not_arrived}
           />
 
           <.record :if={@panel} panel={@panel} kind={@shown.kind} id={@id} />
@@ -3343,32 +3363,37 @@ defmodule PrismWeb.SystemLayer do
   attr :id, :string, required: true
   attr :context, :any, default: nil
   attr :sharing, :boolean, default: false
+  attr :not_arrived, :string, default: nil
 
-  # The form is the browser's: kept as typed across every update, so the
-  # value can be submitted again once its record is confirmed, and gone
-  # with the prompt.
+  # What the form holds is the browser's: kept as typed across every
+  # update, so the value can be submitted again once its record is
+  # confirmed, and gone with the prompt. The form draws one thing itself,
+  # under the secret: that it did not arrive.
   defp body(%{prompt: %{kind: :credential_entry}} = assigns) do
     ~H"""
-    <div id={"#{@id}-credential-#{@prompt.id}"} phx-update="ignore">
-      <form
-        id={"#{@id}-credential"}
-        phx-submit="enter_credential"
-        phx-target={@myself}
-        class="space-y-2"
-      >
+    <form
+      id={"#{@id}-credential"}
+      phx-submit="enter_credential"
+      phx-target={@myself}
+      class="space-y-2"
+    >
+      <div id={"#{@id}-credential-#{@prompt.id}"} phx-update="ignore" class="space-y-2">
         <input type="hidden" name="prompt_id" value={@prompt.id} />
         <label for={"#{@id}-secret"} class="block text-sm font-medium">
           {@prompt.subject.field} for {@prompt.subject.name}
         </label>
-        <input
+        <.secret_field
           id={"#{@id}-secret"}
-          name="secret"
-          type="password"
-          autocomplete="off"
+          field="secret"
           required
           data-test="credential-secret"
-          class="w-full rounded-md border border-gray-600 bg-transparent px-2 py-1 font-mono text-sm focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-400"
+          look="w-full rounded-md border border-gray-600 bg-transparent px-2 py-1 font-mono text-sm focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-400"
         />
+      </div>
+      <.field_refusal :if={@not_arrived == @prompt.id} id={"#{@id}-secret-refusal"}>
+        {TypedSecrets.not_arrived()}
+      </.field_refusal>
+      <div id={"#{@id}-destination-#{@prompt.id}"} phx-update="ignore" class="space-y-2">
         <fieldset class="space-y-2" data-test="credential-destination">
           <legend class="text-sm font-medium">Where it may be sent</legend>
           <label for={"#{@id}-destination-hosts"} class="block text-xs text-gray-400">
@@ -3446,8 +3471,8 @@ defmodule PrismWeb.SystemLayer do
             for the value itself is refused.
           </span>
         </label>
-      </form>
-    </div>
+      </div>
+    </form>
     """
   end
 

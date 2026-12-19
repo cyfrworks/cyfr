@@ -100,9 +100,14 @@ defmodule CyfrWeb.Endpoint do
 
   # The socket refuses every connect once a graceful stop begins, as
   # every gate closes (`Cyfr.Application.prep_stop/1`). Like every socket here it is a
-  # WebSocket alone (`CyfrWeb.Ingress.socket_transports/1`).
+  # WebSocket alone (`CyfrWeb.Ingress.socket_transports/1`). Its one serializer
+  # takes the secrets a person typed out of an event (`CyfrWeb.TypedSecrets`).
   socket "/live", CyfrWeb.LiveSocket,
-    websocket: [connect_info: @live_connect_info, max_frame_size: @live_max_message_bytes],
+    websocket: [
+      connect_info: @live_connect_info,
+      max_frame_size: @live_max_message_bytes,
+      serializer: [{CyfrWeb.LiveSerializer, "~> 2.0.0"}]
+    ],
     longpoll: false
 
   # A paired glass's device channel: the device protocol over a raw

@@ -42,20 +42,23 @@ defmodule PrismWeb.SetUpComponent do
   Neither is put in a URL, a flash, an
   event's value, the page title or anything the page keeps, and both leave
   the window's assigns once the sign-in ends, whichever way. The pasted
-  code is the form's `code` field, a parameter every log redacts
-  (`Prima.Sanitizer`), and is never kept: one call per paste, its button
-  held while it waits, and none repeated after a time-out.
+  code reaches this window as a token, opened once by the call that hands
+  it to the login (`CyfrWeb.TypedSecrets`), and is never kept: one call
+  per paste, its button held while it waits, and none repeated after a
+  time-out.
   """
 
   use PrismWeb, :live_component
 
+  alias CyfrWeb.TypedSecrets
   alias Phoenix.LiveView.JS
   alias PrismWeb.TerminalComponent
 
   # A step's state: nil before it ran, `:running`, `{:done, detail}` or
   # `{:refused, sentence}`. The sign-in also stands `{:waiting, page}`
   # while its login waits on the person, `page` the link, its host, the
-  # way and a device code, and `:finishing` while its code's call runs.
+  # way and a device code, `:finishing` while its code's call runs, and
+  # `:code_refused` what stands under the code's field.
   @impl true
   def mount(socket) do
     {:ok,
@@ -73,6 +76,7 @@ defmodule PrismWeb.SetUpComponent do
     |> assign(:install, nil)
     |> assign(:sign_in, nil)
     |> assign(:finishing, false)
+    |> assign(:code_refused, nil)
     |> assign(:check, nil)
   end
 
@@ -150,18 +154,12 @@ defmodule PrismWeb.SetUpComponent do
         params,
         %{assigns: %{sign_in: {:waiting, page}, finishing: false}} = socket
       ) do
-    code =
-      case params["code"] do
-        code when is_binary(code) -> String.trim(code)
-        _none -> ""
-      end
-
-    if page.way == "link_code" and code == "" do
+    if page.way == "link_code" and blank?(params) do
       {:noreply, socket}
     else
       CyfrWeb.ContextGuard.guard(
         socket,
-        &{:noreply, finish(&1, if(page.way == "link_code", do: code))}
+        &{:noreply, finish(&1, if(page.way == "link_code", do: params))}
       )
     end
   end
@@ -177,7 +175,7 @@ defmodule PrismWeb.SetUpComponent do
     {:noreply,
      socket
      |> cancel_async(:code)
-     |> assign(sign_in: nil, finishing: false, shown: :terminal)}
+     |> assign(sign_in: nil, finishing: false, code_refused: nil, shown: :terminal)}
   end
 
   def handle_event("steps", _params, socket) do
@@ -214,7 +212,7 @@ defmodule PrismWeb.SetUpComponent do
 
     socket
     |> cancel_async(:code)
-    |> assign(sign_in: :running, finishing: false)
+    |> assign(sign_in: :running, finishing: false, code_refused: nil)
     |> start_async(:sign_in, fn ->
       {tag,
        with {:ok, args} <- shown(ctx, name) do
@@ -223,24 +221,37 @@ defmodule PrismWeb.SetUpComponent do
     end)
   end
 
+  # A field left empty is sent empty (`CyfrWeb.TypedSecrets`).
+  defp blank?(%{"typed_secret" => %{"code" => typed}}), do: typed == ""
+  defp blank?(_no_code), do: true
+
   # The call that hands the login its code, or none for a login that
   # learns of the sign-in itself, is watched by the login: it ends when the
-  # window cancels it or the page goes.
-  defp finish(socket, code) do
+  # window cancels it or the page goes. The code is opened in the call's
+  # own process (`CyfrWeb.TypedSecrets`) from `pasted`, the form's event,
+  # and handed on from there: the window never holds it.
+  defp finish(socket, pasted) do
     %{context: ctx, program: %{name: name}} = socket.assigns
     tag = CyfrWeb.ContextGuard.capture(ctx)
+    page = TypedSecrets.page(socket)
 
     socket
-    |> assign(:finishing, true)
+    |> assign(finishing: true, code_refused: nil)
     |> start_async(:code, fn ->
       {tag,
        with {:ok, args} <- shown(ctx, name) do
          # A login that takes no code is sent none: the field is a string.
-         args = if code, do: Map.put(args, "code", code), else: args
-         PrismWeb.Ops.call_tool(ctx, "programs.sign_in_code", args)
+         if pasted,
+           do: TypedSecrets.open(page, pasted, &send_code(ctx, args, String.trim(&1["code"]))),
+           else: PrismWeb.Ops.call_tool(ctx, "programs.sign_in_code", args)
        end}
     end)
   end
+
+  defp send_code(_ctx, _args, ""), do: {:error, :no_code}
+
+  defp send_code(ctx, args, code),
+    do: PrismWeb.Ops.call_tool(ctx, "programs.sign_in_code", Map.put(args, "code", code))
 
   defp check(socket) do
     %{context: ctx, program: %{name: name}} = socket.assigns
@@ -329,6 +340,13 @@ defmodule PrismWeb.SetUpComponent do
 
   defp coded(socket, {:ok, _no_account}),
     do: ended(socket, "Its own account answer does not say it signed in.")
+
+  # Nothing reached the login, so it still waits, and its page stays: a
+  # paste of spaces alone is as none.
+  defp coded(socket, {:error, :no_code}), do: assign(socket, :finishing, false)
+
+  defp coded(socket, {:error, {:not_arrived, _code}}),
+    do: assign(socket, finishing: false, code_refused: TypedSecrets.not_arrived())
 
   defp coded(socket, {:error, reason}), do: ended(socket, error_message(reason))
 
@@ -695,7 +713,12 @@ defmodule PrismWeb.SetUpComponent do
               >
                 <%= case @sign_in do %>
                   <% {:waiting, page} -> %>
-                    <.sign_in_page page={page} myself={@myself} finishing={@finishing} />
+                    <.sign_in_page
+                      page={page}
+                      myself={@myself}
+                      finishing={@finishing}
+                      refused={@code_refused}
+                    />
                   <% state -> %>
                     <button
                       type="button"
@@ -925,6 +948,7 @@ defmodule PrismWeb.SetUpComponent do
   attr :page, :map, required: true
   attr :myself, :any, required: true
   attr :finishing, :boolean, required: true
+  attr :refused, :string, default: nil
 
   # The page as a link the person opens, its host apart from it; a device
   # code in its own box; the paste field, named code. The field is the
@@ -961,16 +985,14 @@ defmodule PrismWeb.SetUpComponent do
         >
           Open {@page.host}
         </a>
-        <input
+        <.secret_field
           id="set-up-code-field"
+          field="code"
+          as="text"
           phx-update="ignore"
-          type="text"
-          name="code"
           aria-label="The code"
           placeholder="Paste the code"
-          autocomplete="off"
-          spellcheck="false"
-          class="min-w-0 flex-1 rounded bg-gray-950 border border-gray-700 px-3 py-1.5 text-xs text-gray-200 placeholder-gray-500 focus:border-indigo-500 focus:outline-none"
+          look="min-w-0 flex-1 rounded bg-gray-950 border border-gray-700 px-3 py-1.5 text-xs text-gray-200 placeholder-gray-500 focus:border-indigo-500 focus:outline-none"
         />
         <button
           type="submit"
@@ -981,6 +1003,9 @@ defmodule PrismWeb.SetUpComponent do
         >
           {if @finishing, do: "Checking the code…", else: "Finish"}
         </button>
+        <.field_refusal :if={@refused} id="set-up-code-field-refusal" class="basis-full">
+          {@refused}
+        </.field_refusal>
       </form>
       <div :if={@page.way != "link_code"} class="flex flex-wrap items-center gap-3">
         <a
