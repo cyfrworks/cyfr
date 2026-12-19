@@ -59,7 +59,7 @@
 // takes every line away with it: none stays with nothing left to fade it.
 
 import {postureFor} from "./geometry.js"
-import {settingsOpen} from "../hooks/cover.js"
+import {clear, settingsOpen} from "../hooks/cover.js"
 import {threadOf} from "../hooks/shell_page.js"
 import {localTimes} from "../system_layer/index.js"
 
@@ -359,9 +359,8 @@ export const AquaPanelKeys = {
   // tincture full on it, no page, prompt, menu or picture.
   atCanvas() {
     return (
-      inHand() && this.el.dataset.showing === "thread" && !byId(SHEET) && !settingsOpen() && !modalOpen() &&
-      !byId("shell-page")?.dataset.frame &&
-      !document.querySelector(':popover-open, #shell-large-view, #command-palette[data-open="true"]')
+      inHand() && this.el.dataset.showing === "thread" && !byId(SHEET) && clear() &&
+      !byId("shell-page")?.dataset.frame
     )
   },
 

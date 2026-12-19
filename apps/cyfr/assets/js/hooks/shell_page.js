@@ -10,7 +10,10 @@
 // LiveView to the Dashboard page named, which opens as the overlay over
 // the desktop, the desktop and its frames untouched; with `replace` the
 // move takes the current address's place in the history, as the shell's
-// own move to the address of the thread it shows does. The desktop's own
+// own move to the address of the thread it shows does. A move that names
+// the thread it leaves (`left`, Aqua's showing of another) keeps that in
+// the entry left, so Back to an address that names no thread, the daily
+// thread's, is to it. The desktop's own
 // address with `?publisher=&tincture_name=` (the palette's and Aqua's focus
 // on a tincture, PrismWeb.DesktopLive) is handed to the shell as
 // `focus_named`, once: the shell's answer names the address of the thread
@@ -220,9 +223,10 @@ const ShellPage = {
     // sends the page to is kept until the page's address next changes
     // (`_going`).
     this._seen = 0
-    this.handleEvent("navigate", ({to, replace, move}) => {
+    this.handleEvent("navigate", ({to, replace, move, left}) => {
       if (Number.isInteger(move)) this._seen = move
       if (typeof to === "string" && to.startsWith("/") && !to.startsWith("//")) {
+        if (typeof left === "string") history.replaceState({...(history.state || {}), left}, "")
         this._going = new URL(to, window.location.origin).href
         this.js().navigate(to, {replace: replace === true})
       }
@@ -344,7 +348,8 @@ const ShellPage = {
       const own = detail.pop !== true && href === this._going
       this._going = undefined
       shown(href)
-      const thread = !own && threadOf(href, window.location.origin)
+      const left = detail.pop === true && desktopUrl(href, window.location.origin) && history.state?.left
+      const thread = !own && (threadOf(href, window.location.origin) || left)
       if (thread) this.pushEvent("switch_canvas", {canvas: thread, seen: this._seen})
     }
     window.addEventListener("phx:navigate", this._onNavigate)

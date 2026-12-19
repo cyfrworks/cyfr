@@ -1915,8 +1915,9 @@ defmodule PrismWeb.ThreadPaneLiveTest do
     assert links(pane) == []
   end
 
-  test "a thread Aqua's turn shows is asked of the host by the sender's pane on the turn's " <>
-         "thread, with no link; another person's pane and a pane on another thread ask nothing",
+  test "a thread Aqua's turn shows is asked of the browser by the sender's pane on the turn's " <>
+         "thread, with no link, and of the host once it answers; another person's pane and a " <>
+         "pane on another thread ask nothing",
        %{conn: conn, athanor: athanor, here: here, thread: thread} do
     actor = Sanctum.Context.actor(here)
 
@@ -1966,14 +1967,20 @@ defmodule PrismWeb.ThreadPaneLiveTest do
 
     heard.(thread.id, "someone-else")
     heard.(workspace.id, here.user_id)
-    assert shown.() == "daily"
+    refute_push_event(pane, "aqua:intents", %{intents: _})
 
     heard.(thread.id, here.user_id)
-    assert shown.() == workspace.id
+    from = thread.id
+    assert_push_event(pane, "aqua:intents", %{from: ^from, intents: ^show})
     assert links(pane) == []
-    refute_push_event(pane, "aqua:intents", %{intents: _})
+    assert shown.() == "daily"
+
+    render_hook(pane, "aqua_shows", %{"from" => from, "thread" => workspace.id})
+    render(panel)
+    render(desktop)
+    assert shown.() == workspace.id
     to = PrismWeb.DesktopLive.thread_path(route(athanor), workspace.id)
-    assert_push_event(desktop, "navigate", %{to: ^to, replace: true})
+    assert_push_event(desktop, "navigate", %{to: ^to, left: "daily"})
 
     Cyfr.Test.Sandbox.end_views()
   end

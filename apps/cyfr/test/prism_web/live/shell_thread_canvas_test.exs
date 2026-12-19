@@ -1466,13 +1466,31 @@ defmodule PrismWeb.ShellThreadCanvasTest do
       })
     end
 
-    # What was announced, handled down the chain: the pane, the panel, the
-    # screen, and the panel again.
+    # What was announced, handled down the chain: the pane, whose browser
+    # (`Thread`, assets/js/hooks/thread.js) finds the person there to see it
+    # and answers each, the panel, the screen, and the panel again.
     defp heard!(view) do
-      render(pane(view))
+      pane = pane(view)
+      render(pane)
+      for answer <- asked_of_browser(pane), do: render_hook(pane, "aqua_shows", answer)
       render(panel(view))
       render(view)
       followed!(view)
+    end
+
+    # What the pane asked its browser that would move the person's screen,
+    # each as the browser answers it.
+    defp asked_of_browser(%{proxy: {ref, _topic, _pid}} = pane) do
+      receive do
+        {^ref, {:push_event, "aqua:intents", %{from: from, intents: intents}}} ->
+          for(%{kind: kind} = intent <- intents, kind in ["thread_show", "page_open"]) do
+            for {key, value} <- Map.put(intent, :from, from),
+                into: %{},
+                do: {to_string(key), value}
+          end ++ asked_of_browser(pane)
+      after
+        0 -> []
+      end
     end
 
     test "a workspace thread the lookup admits is shown, the oldest of 201 among them, and an " <>
@@ -1495,7 +1513,10 @@ defmodule PrismWeb.ShellThreadCanvasTest do
       to =
         PrismWeb.DesktopLive.thread_path(Sanctum.Tenancy.Athanors.route_slug(athanor), oldest.id)
 
-      assert_push_event(view, "navigate", %{to: ^to, replace: true})
+      # A new entry of the history, which keeps the thread left: Back
+      # returns to it.
+      assert_push_event(view, "navigate", %{to: ^to, left: "daily"} = move)
+      refute Map.has_key?(move, :replace)
 
       for id <- [theirs.id, Prima.UUID7.generate_id("thread")] do
         aqua_asks!(view, person, id)
@@ -1537,6 +1558,79 @@ defmodule PrismWeb.ShellThreadCanvasTest do
 
       links = :sys.get_state(pane(view).pid).socket.assigns.links
       assert links == [to, plain]
+    end
+
+    # The stranger walk's finding: the person was filling in the Vault's
+    # "Add a key" as Aqua opened a thread for a job, and their screen went
+    # to it. Their browser answers nothing while Settings is over the thread.
+    test "leaves a person at Settings with a form half filled where they are: no address moves, " <>
+           "and the thread stands in the strip with its number",
+         %{conn: conn, athanor: athanor, person: person, actor: actor} do
+      edit!(person, %{"daily" => "t:local.no-canvas", "workspace" => "t:local.no-canvas"})
+      view = conn |> shell!() |> aqua!()
+
+      vault = PrismWeb.Focus.path(Sanctum.Tenancy.Athanors.route_slug(athanor), "/vault")
+      {:ok, page, _html} = live(conn, vault)
+      render_hook(view, "page_shown", %{"path" => vault})
+      page |> element("button", "Add a key") |> render_click()
+      page |> form("#vault-create-form", %{"name" => "my seed shop"}) |> render_change()
+
+      today = pane_thread(view)
+
+      {:ok, %{message: ask}} =
+        Arca.TurnStorage.accept_message(actor, today.id, %{
+          message: %{author: person.user_id, sent_by: "person", content: "a job of its own"}
+        })
+
+      {:ok, %{workspace: lakes}} =
+        Aqua.Providers.Workspace.handle("workspace", %{person | origin: :interactive}, %{
+          "action" => "open",
+          "thread" => today.id,
+          "refs" => [ask.id],
+          "title" => "Lake District",
+          "ask" => "plan five days of walking"
+        })
+
+      aqua_asks!(view, person, lakes)
+      render(pane(view))
+      render(panel(view))
+      render(view)
+
+      refute_push_event(view, "navigate", %{}, 50)
+      assert shown(view) == "daily"
+      assert has_element?(page, "#vault-create-form")
+
+      row = "#aqua-strip-thread-" <> lakes
+
+      wait_until(
+        fn -> has_element?(panel(view), row <> " .aqua-strip-counts") end,
+        5_000,
+        "the thread's row in the strip with its number"
+      )
+
+      assert has_element?(panel(view), row, "Lake District")
+      assert shown(view) == "daily"
+    end
+
+    test "moves nothing answered after the person went to another thread, nor to a page it did " <>
+           "not offer",
+         %{conn: conn, athanor: athanor, person: person} do
+      edit!(person, %{"daily" => "t:local.no-canvas", "workspace" => "t:local.no-canvas"})
+      [a, b] = workspaces!(athanor.id, ["A", "B"], 1)
+      view = conn |> shell!() |> aqua!()
+      from = pane_thread(view).id
+
+      render_hook(pane(view), "aqua_shows", %{"from" => from, "to" => "/settings"})
+      render(panel(view))
+      render(view)
+      refute_push_event(view, "navigate", %{}, 50)
+
+      show!(view, a.id)
+      followed!(view)
+      render_hook(pane(view), "aqua_shows", %{"from" => from, "thread" => b.id})
+      render(panel(view))
+      render(view)
+      assert shown(view) == a.id
     end
 
     test "is kept nowhere: one asked with no screen open is not shown by a screen opened " <>

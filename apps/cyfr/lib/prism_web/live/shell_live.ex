@@ -160,9 +160,11 @@ defmodule PrismWeb.ShellLive do
   to; one the page reached before it took this view's latest move of it
   is stale and moves nothing (`seen`), so the address and the screen end
   on the same thread whatever crosses within a round trip, and Aqua's
-  panel picks the thread a press in it reaches, or one a
-  turn of Aqua's shows (`{:show_thread, subject}`); Aqua may name
-  `previous`, the pick before the one shown, a shared thread too,
+  panel picks the thread a press in it reaches (`{:show_thread, subject}`).
+  A thread a turn of Aqua's shows (`{:aqua_shows, subject}`) reaches this
+  view only where the person's browser found them at the turn's thread
+  with nothing over it and nothing unsent (`PrismWeb.ThreadPaneLive`); Aqua
+  may name `previous`, the pick before the one shown, a shared thread too,
   which the view holds and stores nowhere. A workspace thread, named or
   the one a direction reaches, is shown only as the lookup by its id finds it
   (`Aqua.workspace_thread/2`), never as the list held it; an archived
@@ -174,7 +176,9 @@ defmodule PrismWeb.ShellLive do
   answers as a missing workspace thread. Naming the
   thread picked places it as it now stands. Nothing else switches the
   screen. After a move by a direction or the panel the page's address
-  names the thread then picked, in place of the one before it; Aqua's
+  names the thread then picked, in place of the one before it; after
+  Aqua's, as a new entry of the history, so Back returns to the thread the
+  person was at; Aqua's
   panel is told each thread picked (`{:shown, subject}`) and follows it.
   A seat that ends or a shared thread closed reaches this view on the
   person's `Cyfr.Bus.shared_threads/1` topic (`Cyfr.Bus.SharedThreadChanged`):
@@ -3472,13 +3476,13 @@ defmodule PrismWeb.ShellLive do
 
   # A change the page's address did not ask for: when it picks another
   # thread, the address follows it.
-  defp followed(socket, change) do
+  defp followed(socket, change, opts \\ [replace: true]) do
     leaving = socket.assigns.shown
     socket = change.(socket)
 
     if socket.assigns.shown == leaving,
       do: socket,
-      else: follow_address(socket)
+      else: follow_address(socket, opts)
   end
 
   # A thread asked to be shown (`{:show_thread, subject}`), switched to as
@@ -3510,26 +3514,27 @@ defmodule PrismWeb.ShellLive do
     do: String.ends_with?(URI.decode(path), "/workspace/" <> subject)
 
   # The page moves to the address of the thread picked, in the current
-  # address's place, so a reload shows that thread, and a Dashboard page
-  # over the canvas closes.
-  defp follow_address(socket) do
+  # address's place unless `opts` say otherwise, so a reload shows that
+  # thread, and a Dashboard page over the canvas closes.
+  defp follow_address(socket, opts \\ [replace: true]) do
     case socket.assigns.shown do
       nil -> socket
-      _subject -> move_page(socket, shown_path(socket), replace: true)
+      _subject -> move_page(socket, shown_path(socket), opts)
     end
   end
 
   # The page's LiveView moved to `to` by this view's hook (`navigate`), as
   # a new entry of the history or, with `replace`, in the current one's
-  # place: every move of the page this view makes goes through here,
+  # place. With `left` the entry the page leaves keeps that thread, which
+  # Back to it hands back where its address names none (the daily
+  # thread's): every move of the page this view makes goes through here,
   # numbered (`moves`) and named by its number (`move`), which the hook
   # keeps and hands back with each address the page reports
   # (`switch_canvas`'s `seen`), so one reached before this view's latest
   # move is known.
   defp move_page(socket, to, opts \\ []) do
     move = socket.assigns.moves + 1
-    payload = %{to: to, move: move}
-    payload = if opts[:replace], do: Map.put(payload, :replace, true), else: payload
+    payload = Map.merge(%{to: to, move: move}, Map.new(opts))
 
     socket
     |> assign(:moves, move)
@@ -4690,24 +4695,30 @@ defmodule PrismWeb.ShellLive do
   end
 
   # Aqua's panel picks a thread, `daily`, a workspace thread's id or a
-  # shared thread's, on the person's press or for Aqua's turn: shown as
-  # the lookup admits it, and the page moves to its address. This screen
-  # alone moves. The thread already picked, asked while a page covers its
-  # canvas, moves the page to its address too, which closes the page
-  # (`shown_asked/2`). Aqua may also name `previous`, the pick before the
-  # one shown, held in this view alone and picked as the lookup still
-  # admits it; a screen that showed none stays. A pick the lookup refuses
-  # is answered with the thread this screen shows (`{:shown, subject}`),
-  # so the panel lets go of the pick it held waiting.
-  def handle_info({:show_thread, "previous"}, socket) do
-    case socket.assigns.previous do
-      nil -> {:noreply, socket}
-      subject -> {:noreply, shown_asked(socket, subject)}
-    end
-  end
-
+  # shared thread's, on the person's press: shown as the lookup admits it,
+  # and the page moves to its address. This screen alone moves. The thread
+  # already picked, asked while a page covers its canvas, moves the page to
+  # its address too, which closes the page (`shown_asked/2`). A pick the
+  # lookup refuses is answered with the thread this screen shows
+  # (`{:shown, subject}`), so the panel lets go of the pick it held waiting.
   def handle_info({:show_thread, subject}, socket) when is_binary(subject),
     do: {:noreply, socket |> shown_asked(subject) |> answer_unshown(subject)}
+
+  # A thread a turn of Aqua's shows, switched to as the lookup admits it,
+  # with the page moved to its address as a new entry, so Back returns to
+  # the thread left. Aqua may name `previous`, the pick before the one
+  # shown, held in this view alone; a screen that showed none stays.
+  def handle_info({:aqua_shows, "previous"}, %{assigns: %{previous: nil}} = socket),
+    do: {:noreply, socket}
+
+  def handle_info({:aqua_shows, "previous"}, %{assigns: %{previous: subject}} = socket),
+    do: handle_info({:aqua_shows, subject}, socket)
+
+  def handle_info({:aqua_shows, subject}, %{assigns: %{shown: left}} = socket)
+      when is_binary(subject) do
+    switch = &(&1 |> switch_target(%{"canvas" => subject}) |> switch_canvas())
+    {:noreply, followed(socket, switch, left: left)}
+  end
 
   # A page a turn of Aqua's opened for the person through the pane and
   # Aqua's panel (`{:open_page, href}`, the Schedules form it filled): it

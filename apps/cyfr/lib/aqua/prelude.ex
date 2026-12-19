@@ -30,6 +30,9 @@ defmodule Aqua.Prelude do
     before it: the person's chat follows their screen to the new thread,
     but the rest of your reply is still written to this turn's thread,
     which they have just left, so they do not see it.
+  - A move waits on the person: while they are elsewhere, have something
+    open over this thread or are writing in its box, their screen stays,
+    and the thread stands in their list. So never say their screen moved.
   - In a turn the person's own message opened, `workspace.open` moves
     their screen to the new thread it opens, at the call: say what you
     have to say before it, since what you write after it lands on the

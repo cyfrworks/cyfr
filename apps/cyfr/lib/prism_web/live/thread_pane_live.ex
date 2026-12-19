@@ -129,12 +129,16 @@ defmodule PrismWeb.ThreadPaneLive do
   the page the person is reading stays, a tincture's as a button, "Open
   ‹name›", whose one press opens it on the desktop, but for one the loop marks `open`
   (the Schedules form Aqua filled for the person to press Create on,
-  `Aqua.Loop`), which is also handed to the host, `{:open_page, href}`,
-  whose screen opens it; a thread it shows
-  (`ui.thread.show`) is handed to the host, `{:show_thread, subject}`
-  with `daily`, `previous` or a workspace thread's id, whose screen
-  decides what it shows; every other intent is pushed as `aqua:intents`
-  naming this pane.
+  `Aqua.Loop`), which may open by itself too. Every other intent is pushed
+  as `aqua:intents` naming this pane. What would move the person's screen,
+  such a page and a thread it shows (`ui.thread.show`: `daily`, `previous`
+  or a workspace thread's id), is pushed there as well and moves nothing
+  unless the browser answers `aqua_shows`, naming the thread it was asked
+  on (`from`): it alone knows whether the person is at this thread with
+  nothing over it and nothing unsent (the `Thread` hook). Answered while
+  the pane is still on that thread, the thread is handed to the host,
+  `{:aqua_shows, subject}`, whose screen decides what it shows, and the
+  page, one of the links still offered, as `{:open_page, href}`.
 
   The panel's own header names Aqua and the thread, so the pane draws no
   name or thread label of its own, and its model override, soul or crew
@@ -930,6 +934,25 @@ defmodule PrismWeb.ThreadPaneLive do
   def handle_event("select_model", %{"model" => model}, socket) do
     {:noreply, assign(socket, :model_override, if(model == "", do: nil, else: model))}
   end
+
+  # The browser found the person at this thread with nothing over it and
+  # nothing unsent, so what Aqua's turn shows there may move their screen
+  # (`push_intents/2`). A pane turned to another thread since moves nothing.
+  def handle_event(
+        "aqua_shows",
+        %{"from" => from} = shown,
+        %{assigns: %{thread: %{id: from}, links: links}} = socket
+      ) do
+    case shown do
+      %{"thread" => subject} when is_binary(subject) -> tell_host(socket, {:aqua_shows, subject})
+      %{"to" => to} -> if to in links, do: tell_host(socket, {:open_page, to})
+      _neither -> :ok
+    end
+
+    {:noreply, socket}
+  end
+
+  def handle_event("aqua_shows", _params, socket), do: {:noreply, socket}
 
   # A crew thread, or its room: the host opens it, as it opens any thread.
   def handle_event("open_thread", %{"id" => id}, socket) do
@@ -1982,17 +2005,14 @@ defmodule PrismWeb.ThreadPaneLive do
   # Navigate intents are page paths (`/activities`); the athanor this pane
   # is on is added here, so the assistant never addresses another athanor's
   # pages. A navigate never moves the page the person is reading: it is
-  # offered as a link line, theirs to take or leave. A thread shown is the
-  # host's to decide, as the person's own press is. Every other intent is
+  # offered as a link line, theirs to take or leave. Every other intent is
   # pushed, naming this pane: the client acts only on `%{pane: <its
-  # section id>}`.
+  # section id>}`. A thread shown and a page marked `open` are among them,
+  # for the client to answer (`aqua_shows`).
   defp push_intents(socket, []), do: socket
 
   defp push_intents(socket, intents) do
     route = socket.assigns.athanor_route
-
-    {shows, intents} = Enum.split_with(intents, &(&1.kind == "thread_show"))
-    Enum.each(shows, &tell_host(socket, {:show_thread, &1.thread}))
 
     {navigates, rest} =
       intents
@@ -2004,16 +2024,19 @@ defmodule PrismWeb.ThreadPaneLive do
       |> Enum.filter(&served?/1)
       |> Enum.split_with(&(&1.kind == "navigate"))
 
-    for %{open: true, to: to} <- navigates, do: tell_host(socket, {:open_page, to})
+    opens = for %{open: true, to: to} <- navigates, do: %{kind: "page_open", to: to}
+    pushed = opens ++ rest
+    from = socket.assigns.thread && socket.assigns.thread.id
 
     socket =
       Enum.reduce(navigates, socket, fn %{to: to}, socket ->
         assign(socket, :links, Enum.take(Enum.uniq([to | socket.assigns.links]), @max_links))
       end)
 
-    if rest == [],
+    if pushed == [],
       do: socket,
-      else: push_event(socket, "aqua:intents", %{pane: pane_id(socket), intents: rest})
+      else:
+        push_event(socket, "aqua:intents", %{pane: pane_id(socket), from: from, intents: pushed})
   end
 
   defp pane_id(socket), do: socket.assigns.dom <> "-pane"

@@ -71,8 +71,8 @@ defmodule Aqua.Loop do
   the call asked (`PrismWeb.SchedulesLive`'s `?new`), is offered to the
   turn's sender as
   a `navigate` intent: the link every `ui.navigate` makes under their
-  chat. It is marked `open`, which their screen follows at once, only in a
-  turn that may move the screen as `ui.thread.show` may: Aqua's own,
+  chat. It is marked `open`, which their screen follows while they are there
+  to see it (`PrismWeb.ThreadPaneLive`), only in a turn that may move the screen as `ui.thread.show` may: Aqua's own,
   opened by the person's message, by its own call. The person's own Create
   makes the schedule through their session. Nothing waits: a sender who is
   not on the thread now sees no form and no link. The ask is read first,
@@ -150,8 +150,8 @@ defmodule Aqua.Loop do
   @schedule_form_long "The arguments are too long for the person's Schedules form to open with " <>
                         "them: the person can make this schedule on the Schedules page themself"
   @schedule_form_offered "The New Schedule form, filled in with this, is linked under the chat; " <>
-                           "when the person's own message asked for it and this thread is open on " <>
-                           "their screen, it opens there too. Nothing is scheduled until they " <>
+                           "when the person's own message asked for it and they are at this " <>
+                           "thread with nothing else open, it opens there too. Nothing is scheduled until they " <>
                            "press Create on it."
 
   # The sentence a move of the screen is refused with (`may_announce/3`).

@@ -6179,7 +6179,7 @@ defmodule PrismWeb.ShellCanvasTest do
       assert %{id: ^daily, visible: false} = canvas(view)
 
       # The thread before it.
-      send(view.pid, {:show_thread, "previous"})
+      send(view.pid, {:aqua_shows, "previous"})
       settle!(view, fn -> assigns(view).shown == "daily" end)
       assert assigns(view).previous == team.id
       settle!(view, fn -> playground_id(view) != nil end)

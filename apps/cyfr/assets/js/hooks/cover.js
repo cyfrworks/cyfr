@@ -27,6 +27,13 @@ export function covered() {
   return settingsOpen()
 }
 
+// Whether nothing stands over the desktop: no page of Settings, no prompt,
+// set-up window, menu, large picture, palette or card of New's.
+const ANYTHING = `${OVER}, :popover-open, #shell-large-view, #aqua-strip-people`
+export function clear() {
+  return !settingsOpen() && document.querySelector(ANYTHING) === null
+}
+
 // Whether an element is before the person: drawn, not made invisible, and in
 // no folded part, which keeps its box all the same.
 export const visible = (node) => node.checkVisibility({visibilityProperty: true})

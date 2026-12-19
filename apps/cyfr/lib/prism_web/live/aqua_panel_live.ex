@@ -96,8 +96,8 @@ defmodule PrismWeb.AquaPanelLive do
   it when the shell answers. A thread the panel shows already that belongs
   to the thread shown stays: an earlier day on the daily thread's canvas,
   a crew member's thread in its room's. A thread Aqua's turn shows
-  (`ui.thread.show`), which the pane hands on, is asked of the shell as it
-  is named, and the panel follows the screen. A page the pane hands on to
+  (`ui.thread.show`), which the pane hands on (`{:aqua_shows, subject}`),
+  is handed to the shell as Aqua's, and the panel follows the screen. A page the pane hands on to
   open (`{:open_page, href}`) is asked of the shell, which opens it over
   the canvas as it opens any page.
 
@@ -1772,10 +1772,12 @@ defmodule PrismWeb.AquaPanelLive do
   end
 
   # A thread a turn of Aqua's showed (`ui.thread.show`): `daily`,
-  # `previous` or a workspace thread's id, asked of the shell, which
-  # decides it as it decides a press; the panel follows what it shows.
-  def handle_info({:pane, _pane, {:show_thread, subject}}, socket) when is_binary(subject),
-    do: {:noreply, ask_screen(socket, subject)}
+  # `previous` or a workspace thread's id, handed to the shell as Aqua's;
+  # the panel follows what it shows.
+  def handle_info({:pane, _pane, {:aqua_shows, subject}}, socket) when is_binary(subject) do
+    if socket.parent_pid, do: send(socket.parent_pid, {:aqua_shows, subject})
+    {:noreply, socket}
+  end
 
   # A page Aqua's turn opened for the person (`{:open_page, href}`), asked
   # of the shell, which holds the page's address.
