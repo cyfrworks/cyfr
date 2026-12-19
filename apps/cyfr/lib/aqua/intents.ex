@@ -12,21 +12,15 @@ defmodule Aqua.Intents do
   host, no dot segments — and whether the console serves it is the web
   adapter's decision (`PrismWeb.Nav.page?/1`): the engine names a page, it
   does not read the router. Resource-focus intents compute their target
-  paths. `ui.thread.show` names the thread a screen is to show, `daily`,
-  `previous` or a workspace thread's id, checked for shape alone: which
-  turn may ask it is the loop's (`Aqua.Loop`), and what the screen then
-  shows is its shell's.
+  paths, and so does `ui.thread.show`, of one thread by its id. Each is a
+  link the person presses (`PrismWeb.ThreadPaneLive`): no intent moves
+  their screen or takes their keyboard.
 
   The vocabulary, exactly the kinds `validate/1` reads (any other is
-  refused as unknown), moves the browser and nothing else: no
+  refused as unknown), reaches the browser and nothing else: no
   intent writes a person's state. Arranging the canvases is the `layout`
   tool's `edit`, called through the gate like any tool.
   """
-
-  @allowed_overlay_states ~w(half full)
-
-  @thread_show_shape "ui.thread.show: 'thread' must be a workspace thread's id, " <>
-                       "\"daily\" or \"previous\""
 
   # One optional colon: an external MCP server's tool is proposed as
   # `server:tool`, the shape `kind_for/2`'s `:external` branch speaks.
@@ -45,41 +39,12 @@ defmodule Aqua.Intents do
   end
 
   def validate(%{"kind" => "ui.thread.show"} = obj) do
-    case Map.get(obj, "thread") do
-      thread when thread in ["daily", "previous"] ->
-        {:ok, %{kind: "thread_show", thread: thread}}
-
-      thread when is_binary(thread) ->
-        if Prima.UUID7.id?(thread, "thread"),
-          do: {:ok, %{kind: "thread_show", thread: thread}},
-          else: {:error, @thread_show_shape}
-
-      _other ->
-        {:error, @thread_show_shape}
+    with {:ok, id} <- string_field(obj, "thread") do
+      if Prima.UUID7.id?(id, "thread"),
+        do: {:ok, %{kind: "navigate", to: "/?shell=threads&ref=" <> id}},
+        else: {:error, "ui.thread.show: 'thread' must be a thread's id"}
     end
   end
-
-  def validate(%{"kind" => "ui.overlay.open"} = obj) do
-    case Map.get(obj, "state") do
-      nil ->
-        {:ok, %{kind: "overlay_open"}}
-
-      state when is_binary(state) ->
-        if state in @allowed_overlay_states do
-          {:ok, %{kind: "overlay_open", state: state}}
-        else
-          {:error, "ui.overlay.open: state must be \"half\" or \"full\""}
-        end
-
-      _other ->
-        {:error, "ui.overlay.open: state must be a string"}
-    end
-  end
-
-  def validate(%{"kind" => "ui.overlay.close"} = _obj), do: {:ok, %{kind: "overlay_close"}}
-
-  def validate(%{"kind" => "ui.overlay.focus_input"} = _obj),
-    do: {:ok, %{kind: "overlay_focus_input"}}
 
   def validate(%{"kind" => "ui.copy_clipboard"} = obj) do
     case Map.get(obj, "text") do
