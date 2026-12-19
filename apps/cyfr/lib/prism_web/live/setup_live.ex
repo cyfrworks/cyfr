@@ -190,14 +190,27 @@ defmodule PrismWeb.SetupLive do
             <p data-test="account-host" class="text-note text-text-secondary leading-relaxed">
               {if @signed_in, do: "This button takes", else: "These buttons take"} you to {@directory_host} and back.
             </p>
-            <.button :if={@signed_in} class="w-full" phx-click="sign_in" data-test="setup-become">
+            <.button
+              :if={@signed_in}
+              size="lg"
+              class="w-full"
+              phx-click="sign_in"
+              data-test="setup-become"
+            >
               Become an administrator
             </.button>
-            <.button :if={!@signed_in} class="w-full" phx-click="sign_in" data-test="setup-sign-in">
+            <.button
+              :if={!@signed_in}
+              size="lg"
+              class="w-full"
+              phx-click="sign_in"
+              data-test="setup-sign-in"
+            >
               Sign in with your @name
             </.button>
             <.button
               :if={!@signed_in}
+              size="lg"
               variant="secondary"
               class="w-full"
               phx-click="create"

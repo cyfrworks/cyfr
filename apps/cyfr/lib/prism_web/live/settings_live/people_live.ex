@@ -965,7 +965,7 @@ defmodule PrismWeb.SettingsLive.PeopleLive do
         aria-describedby={@id <> "-refusal"}
         autocomplete="off"
         spellcheck="false"
-        class="min-w-0 flex-1 border-0 bg-transparent py-2 text-read text-text-primary placeholder:text-text-muted focus-visible:outline-none"
+        class="min-w-0 flex-1 border-0 bg-transparent py-2.5 text-read text-text-primary placeholder:text-text-muted focus-visible:outline-none"
       />
     </div>
     """

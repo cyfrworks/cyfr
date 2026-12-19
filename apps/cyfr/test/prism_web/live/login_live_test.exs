@@ -160,6 +160,9 @@ defmodule PrismWeb.LoginLiveTest do
     assert html =~ "Sign in with your @name"
     refute_vocabulary(html)
 
+    for act <- ~w(sign-in create-account),
+        do: assert(has_element?(view, ~s([data-test="#{act}"].min-h-12)))
+
     view |> element(~s([data-test="sign-in"])) |> render_click()
     assert_push_event(view, "account:hop", %{url: url})
 

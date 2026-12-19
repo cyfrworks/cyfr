@@ -1204,14 +1204,14 @@ defmodule PrismWeb.SharedThreadLive do
             aria-describedby={@thread.kind == "pair" && "shared-pair-note"}
             class="max-h-40 min-h-9 min-w-0 flex-1 resize-none self-center overflow-y-auto bg-transparent px-1 py-1.5 text-read text-text-primary placeholder-text-muted focus-visible:outline-none"
           >{@input}</textarea>
-          <button
+          <.button
             type="submit"
+            size="sm"
             title="Send (Enter). Shift+Enter makes a new line."
             aria-label="Send (Enter). Shift+Enter makes a new line."
-            class={button_class("primary", "sm")}
           >
             Send <.icon name="send" class="h-[18px] w-[18px]" />
-          </button>
+          </.button>
         </div>
       </form>
     </div>

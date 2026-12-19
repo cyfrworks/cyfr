@@ -229,10 +229,16 @@ defmodule PrismWeb.InviteLive do
             <p data-test="account-host" class="text-note text-text-secondary leading-relaxed">
               These buttons take you to {@directory_host} and back.
             </p>
-            <.button class="w-full" phx-click="sign_in" data-test="invite-sign-in">
+            <.button size="lg" class="w-full" phx-click="sign_in" data-test="invite-sign-in">
               Sign in with your @name
             </.button>
-            <.button variant="secondary" class="w-full" phx-click="create" data-test="invite-create">
+            <.button
+              size="lg"
+              variant="secondary"
+              class="w-full"
+              phx-click="create"
+              data-test="invite-create"
+            >
               Get your @name
             </.button>
           </div>

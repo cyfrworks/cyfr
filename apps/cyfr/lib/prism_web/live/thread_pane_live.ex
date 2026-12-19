@@ -2535,18 +2535,18 @@ defmodule PrismWeb.ThreadPaneLive do
             class="max-h-40 min-h-9 flex-1 resize-none self-center overflow-y-auto bg-transparent px-1 py-1.5 text-read text-text-primary placeholder-text-muted placeholder:truncate focus-visible:outline-none"
             disabled={@roster == [] and not @preparing?}
           >{@input}</textarea>
-          <button
+          <.button
             type="submit"
+            size="sm"
             disabled={
               (@roster == [] and not @preparing?) or
                 (@input == "" and @uploads.attachments.entries == [])
             }
             title="Send (Enter). Shift+Enter makes a new line."
             aria-label="Send (Enter). Shift+Enter makes a new line."
-            class={button_class("primary", "sm")}
           >
             Send <.icon name="send" class="h-[18px] w-[18px]" />
-          </button>
+          </.button>
           <.stop_button
             :if={@running or @paused or @queued > 0 or @stop_ends}
             cancel_requested={@cancel_requested}

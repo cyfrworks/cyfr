@@ -387,6 +387,13 @@ defmodule PrismWeb.LookTest do
       end
     end
 
+    test "a button is as high as a press needs: 40 beside a field, 44, and 48 for a page's one act" do
+      class = &(button(%{size: &1}) |> LazyHTML.attribute("class") |> hd())
+      assert class.("sm") =~ "min-h-10"
+      assert class.("md") =~ "min-h-11"
+      assert class.("lg") =~ "min-h-12"
+    end
+
     test "a press that takes more than a moment says what it is doing, and takes no second press" do
       busy = button(%{busy: true, busy_label: "Checking the code…"})
       assert String.trim(LazyHTML.text(busy)) == "Checking the code…"

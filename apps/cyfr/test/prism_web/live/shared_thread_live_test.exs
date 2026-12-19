@@ -167,6 +167,9 @@ defmodule PrismWeb.SharedThreadLiveTest do
              ~s(#shared-m-#{said.id} time[data-local][datetime="#{DateTime.to_iso8601(at)}"])
            )
 
+    # While a post is on its way, Send turns its spinner.
+    assert has_element?(alice_pane, ~s(#shared-composer .btn[type="submit"] > .btn-spinner))
+
     listen!(bob)
     bob_id = bob.user_id
     thread_id = thread.id

@@ -756,7 +756,7 @@ defmodule PrismWeb.LoginLive do
               </p>
             </div>
 
-            <.button phx-click="sign_in" data-test="sign-in" class="w-full">
+            <.button size="lg" phx-click="sign_in" data-test="sign-in" class="w-full">
               Sign in with your @name
             </.button>
             <p
@@ -766,7 +766,13 @@ defmodule PrismWeb.LoginLive do
             >
               Only people with an invitation can join this CYFR.
             </p>
-            <.button variant="secondary" phx-click="create" data-test="create-account" class="w-full">
+            <.button
+              size="lg"
+              variant="secondary"
+              phx-click="create"
+              data-test="create-account"
+              class="w-full"
+            >
               Get your @name
             </.button>
           </div>

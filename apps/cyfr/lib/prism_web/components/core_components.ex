@@ -282,7 +282,8 @@ defmodule PrismWeb.CoreComponents do
       button_variant_class(variant)
     ]
 
-  defp button_size_class("sm"), do: "min-h-9 px-3.5 py-1 text-note"
+  defp button_size_class("sm"), do: "min-h-10 px-3.5 py-1 text-note"
+  defp button_size_class("lg"), do: "min-h-12 px-5 py-1.5 text-read"
   defp button_size_class(_), do: "min-h-11 px-5 py-1.5 text-read"
 
   defp button_variant_class("primary"),
