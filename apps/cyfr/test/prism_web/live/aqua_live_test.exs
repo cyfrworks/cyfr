@@ -1073,6 +1073,8 @@ defmodule PrismWeb.AquaLiveTest do
 
       at_limit = fn view ->
         settled(fn -> has_element?(view, @pill, "Check failed") end, "the failed check")
+        # Said once: the member's own row, right under it, says the state alone.
+        assert texts(view, ~s([data-test="program-why"])) == [said]
         assert texts(view, why) == [said]
         assert has_element?(view, @runs_on, "OpenCode")
 

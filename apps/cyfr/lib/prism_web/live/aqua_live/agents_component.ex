@@ -2065,6 +2065,7 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
         known={@known}
         listings={@listings}
         checking={@checking}
+        told={@aqua?}
       />
       <.notice said={@said[{:member, @agent["name"]}]} />
 
@@ -2311,6 +2312,8 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
   attr :known, :map, default: %{}
   attr :listings, :map, default: %{}
   attr :checking, :boolean, default: false
+  # Whether Aqua's own line above already says this member's program's words.
+  attr :told, :boolean, default: false
 
   # Why a crew member, or Aqua through the member it runs on, does not
   # stand, in the sentence a turn on it is refused with, and the one
@@ -2320,7 +2323,13 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
       assigns
       |> assign(:program, program_of(assigns.agent))
       |> assign(:whose, brain_title(assigns.agent, assigns.crew, assigns.is_soul))
-      |> then(&assign(&1, :why, why(&1.standing, &1.known[&1.program], &1.listings[&1.program])))
+      |> then(
+        &assign(
+          &1,
+          :why,
+          if(not &1.told, do: why(&1.standing, &1.known[&1.program], &1.listings[&1.program]))
+        )
+      )
 
     ~H"""
     <div class="flex flex-wrap items-center gap-2 text-label">
@@ -2356,11 +2365,11 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
       <span :if={@why} data-test="program-why" class="min-w-0 text-status-warning wrap-anywhere">
         {@why}
       </span>
-      <span :if={@standing == :check_failed} class="text-text-secondary">
+      <span :if={@why && @standing == :check_failed} class="text-text-secondary">
         Checked <.local_time at={@known[@program].checked.at} />
       </span>
       <button
-        :if={@standing == :check_failed}
+        :if={@why && @standing == :check_failed}
         type="button"
         phx-click="check_all"
         phx-value-program={@program}

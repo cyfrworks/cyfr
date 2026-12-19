@@ -294,10 +294,13 @@ defmodule PrismWeb.SetUpComponent do
 
   # Each answer is taken in the focus its step was started in, or dropped.
   @impl true
-  def handle_async({:install, name}, {:ok, {tag, result}}, socket) do
-    socket = update(socket, :installing, &MapSet.delete(&1, name))
-    CyfrWeb.ContextGuard.deliver(socket, tag, &{:noreply, installed(&1, name, result)})
-  end
+  def handle_async({:install, name}, {:ok, {tag, result}}, socket),
+    do:
+      CyfrWeb.ContextGuard.deliver(
+        install_over(socket, name),
+        tag,
+        &{:noreply, installed(&1, name, result)}
+      )
 
   def handle_async(:sign_in, {:ok, {tag, result}}, socket),
     do: CyfrWeb.ContextGuard.deliver(socket, tag, &{:noreply, signing_in(&1, result)})
@@ -307,11 +310,6 @@ defmodule PrismWeb.SetUpComponent do
 
   def handle_async(:check, {:ok, {tag, result}}, socket),
     do: CyfrWeb.ContextGuard.deliver(socket, tag, &{:noreply, answered(&1, result)})
-
-  def handle_async({:install, name}, {:exit, _reason}, socket) do
-    socket = update(socket, :installing, &MapSet.delete(&1, name))
-    {:noreply, installed(socket, name, {:error, :unavailable})}
-  end
 
   # A call cancelled answered nothing: what cancelled it set the window
   # as it goes on (a new sign-in, its own terminal, a close).
@@ -396,6 +394,10 @@ defmodule PrismWeb.SetUpComponent do
     moved(socket.assigns.program.name)
     assign(socket, :check, {:refused, error_message(reason)})
   end
+
+  # An install under way no longer is.
+  defp install_over(socket, name),
+    do: update(socket, :installing, &MapSet.delete(&1, name))
 
   # A sign-in that ended is said, and its page and code leave the window.
   defp ended(socket, sentence),
