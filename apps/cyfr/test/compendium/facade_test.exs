@@ -85,6 +85,11 @@ defmodule Compendium.FacadeTest do
     resolve_activation: 2,
     resolve_verified_activation: 2,
     shipped_canvases: 1,
+    # The manifest CYFR ships for a release, read from the seed while the
+    # athanor's copy is byte for byte what ships, else `:not_shipped`
+    # (`Compendium.Provenance.shipped_manifest/2`): what `Aqua.shipped_key/2`
+    # reads a shipped key's definition from.
+    shipped_manifest: 2,
     shipped_versions: 3,
     sync_seeds: 1,
     tincture_allow_attribute: 1,

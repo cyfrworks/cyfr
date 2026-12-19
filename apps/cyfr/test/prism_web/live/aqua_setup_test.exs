@@ -83,13 +83,9 @@ defmodule PrismWeb.AquaSetupTest do
 
     {view, _html} = mount_athanor(conn, "/aqua")
 
-    # Aqua's member's brain is connected by the shared key, so Aqua reads
-    # ready.
-    wait_until(
-      fn -> has_element?(view, ~s(#aqua-header [data-test="aqua-state"]), "Key saved") end,
-      10_000,
-      "Aqua ready"
-    )
+    # The seed seats Aqua on a member whose brain the shared key connects,
+    # so Aqua reads ready.
+    wait_until(fn -> has_element?(view, "#aqua-pill", "Ready") end, 10_000, "Aqua ready")
 
     refute render(view) =~ "changed since"
 
@@ -128,7 +124,7 @@ defmodule PrismWeb.AquaSetupTest do
     view |> form("#aqua-card-scout-model", %{"value" => choice}) |> render_change()
 
     # The member Aqua runs on, chosen on its row, asks nothing either.
-    view |> element(~s(#aqua-card-scout [data-test="run-aqua-on"])) |> render_click()
+    view |> form("#aqua-runs-on-form", %{"member" => "scout"}) |> render_change()
 
     wait_until(
       fn -> has_element?(view, ~s(#aqua-card-scout [data-test="aqua-runs-here"])) end,
@@ -211,7 +207,7 @@ defmodule PrismWeb.AquaSetupTest do
     key = "reagent:openai"
     new = "#aqua-new-member"
     card = "#aqua-card-" <> member
-    aqua = ~s(#aqua-header [data-test="aqua-state"])
+    aqua = "#aqua-pill"
 
     conn =
       log_in_user(conn, %{user_id: ctx.user_id, email: "newcomer@example.com", namespace: nil},
@@ -226,11 +222,7 @@ defmodule PrismWeb.AquaSetupTest do
     # says it runs on no one.
     assert has_element?(view, ~s(#aqua-key-openai[data-state="ready"]))
 
-    assert has_element?(
-             view,
-             ~s(#aqua-card-aqua [data-test="aqua-runs-on-refused"]),
-             "Aqua isn't set up yet — set up a program or add a key"
-           )
+    assert has_element?(view, aqua, "Not set up")
 
     wait_until(fn -> has_element?(view, new <> "-open") end, 10_000, "New crew member")
     view |> element(new <> "-open") |> render_click()
@@ -266,9 +258,7 @@ defmodule PrismWeb.AquaSetupTest do
     )
 
     # Chosen for Aqua, it asks nothing either.
-    view
-    |> element(card <> ~s( [data-test="run-aqua-on"]), "Run Aqua on #{member}")
-    |> render_click()
+    view |> form("#aqua-runs-on-form", %{"member" => member}) |> render_change()
 
     wait_until(
       fn ->
@@ -278,7 +268,7 @@ defmodule PrismWeb.AquaSetupTest do
       "Aqua on #{member}"
     )
 
-    wait_until(fn -> has_element?(view, aqua, "Key saved") end, 10_000, "Aqua seated")
+    wait_until(fn -> has_element?(view, aqua, "Ready") end, 10_000, "Aqua seated")
 
     # Aqua answers through the key it was shared, attached on the way to
     # the upstream.

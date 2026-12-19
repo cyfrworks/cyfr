@@ -93,6 +93,10 @@ defmodule Aqua do
   @spec providers(Context.t()) :: {:ok, [Models.provider()]} | {:error, :forbidden | :unavailable}
   defdelegate providers(ctx), to: Models
 
+  @doc "A key as CYFR's shipped definition declares it. See `Aqua.Models.shipped_key/2`."
+  @spec shipped_key(Context.t(), String.t()) :: {:ok, Models.shipped_key()} | :not_shipped
+  defdelegate shipped_key(ctx, provider), to: Models
+
   @doc "Whether each agent's brain is ready, by name. See `Aqua.Models.model_status/2`."
   @spec model_status(Context.t() | nil, [map()]) :: %{String.t() => {atom(), String.t()}}
   defdelegate model_status(ctx, agents), to: Models
