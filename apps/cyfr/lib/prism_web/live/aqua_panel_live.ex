@@ -1973,6 +1973,7 @@ defmodule PrismWeb.AquaPanelLive do
       |> assign(:strip, strip(assigns))
       |> assign(:works, works(assigns.threads))
       |> assign(:chats, chats(assigns.threads))
+      |> assign(:today_row, today_row(assigns))
       |> assign(:room, room(assigns))
       |> assign(:paste_to, paste_to(assigns))
       |> assign(:in_sight, in_sight?(assigns))
@@ -2195,23 +2196,12 @@ defmodule PrismWeb.AquaPanelLive do
                 data-kind={to_string(listed.kind)}
                 data-archived={to_string(listed.archived)}
               >
-                <button
-                  type="button"
-                  phx-click="choose_thread"
-                  phx-value-id={listed.id}
-                  aria-current={listed_marked?(listed, @screen, @marked) && "true"}
-                  class={row_class(listed_marked?(listed, @screen, @marked))}
-                >
-                  <%!-- A name wraps, never cut: two places of one title read
-                        apart only by its end. --%>
-                  <span class="min-w-0 flex-1 break-words" title={listed.title}>
-                    {listed.title}
-                  </span>
-                  <.state
-                    words={[listed_kind(listed), listed.archived && "Archived"]}
-                    unread={listed.unread}
-                  />
-                </button>
+                <.thread_row
+                  thread={listed}
+                  at="found"
+                  push="choose_thread"
+                  marked={listed_marked?(listed, @screen, @marked)}
+                />
                 <%!-- A workspace thread's tags, each pressed to narrow the
                       list to it, and the edit of them. --%>
                 <div
@@ -2274,26 +2264,14 @@ defmodule PrismWeb.AquaPanelLive do
 
           <%= if is_nil(@all) and @door == "aqua" do %>
             <section id="aqua-panel-daily" aria-label="Today">
-              <button
+              <.thread_row
                 id="aqua-panel-daily-row"
-                type="button"
-                phx-click="today"
-                aria-current={@today && @marked == @today.id && "true"}
-                class={row_class(@today && @marked == @today.id)}
-              >
-                <.thread_mark icon={hd(@strip)} at="list" />
-                <span class="min-w-0 flex-1">
-                  <span class="block truncate">Today</span>
-                  <span class="block text-label font-normal text-text-muted">
-                    {daily_name(@today, @day)}
-                  </span>
-                </span>
-                <.state
-                  words={[@daily_waits && work_state("needs_you")]}
-                  unread={@unread}
-                  waits={@daily_waits}
-                />
-              </button>
+                thread={@today_row}
+                at="list"
+                push="today"
+                under={daily_name(@today, @day)}
+                marked={@today != nil and @marked == @today.id}
+              />
             </section>
 
             <%!-- Every workspace thread not archived, whatever its state; a
@@ -2305,23 +2283,12 @@ defmodule PrismWeb.AquaPanelLive do
               </p>
               <ul :if={@works != []} id="aqua-panel-works" aria-label="Workspace threads">
                 <li :for={work <- @works} id={"aqua-panel-work-" <> work.id} data-state={work.state}>
-                  <button
-                    type="button"
-                    phx-click="show_thread"
-                    phx-value-id={work.id}
-                    title={work.title}
-                    aria-current={@screen == work.id && "true"}
-                    class={row_class(@screen == work.id)}
-                  >
-                    <.thread_mark icon={thread_icon(work, @screen)} at="list" />
-                    <span class="min-w-0 flex-1 truncate">{work.title}</span>
-                    <.state
-                      words={[work_state(work.state)]}
-                      unread={work.unread}
-                      waits={work.waits_on_you}
-                      works={work.state == "open" && "brew-" <> work.id}
-                    />
-                  </button>
+                  <.thread_row
+                    thread={work}
+                    at="list"
+                    push="show_thread"
+                    marked={@screen == work.id}
+                  />
                 </li>
               </ul>
             </section>
@@ -2334,24 +2301,12 @@ defmodule PrismWeb.AquaPanelLive do
               </p>
               <ul :if={@chats != []}>
                 <li :for={row <- @chats} id={"shared-thread-" <> row.id}>
-                  <button
-                    type="button"
-                    phx-click="open_shared"
-                    phx-value-id={row.id}
-                    aria-current={@screen == row.id && "true"}
-                    class={row_class(@screen == row.id)}
-                  >
-                    <.thread_mark icon={thread_icon(row, @screen)} at="list" />
-                    <span title={row.title} class="min-w-0 flex-1 break-words">{row.title}</span>
-                    <span
-                      :if={row.with}
-                      class="shrink-0 text-label font-normal text-text-muted"
-                      title={dm_note()}
-                    >
-                      DM
-                    </span>
-                    <.state unread={row.unread} />
-                  </button>
+                  <.thread_row
+                    thread={row}
+                    at="list"
+                    push="open_shared"
+                    marked={@screen == row.id}
+                  />
                 </li>
               </ul>
             </section>
@@ -2726,9 +2681,11 @@ defmodule PrismWeb.AquaPanelLive do
               class="flex min-h-9 items-center gap-2 text-note"
             >
               <span class="min-w-0 flex-1 truncate text-text-primary">{step.sentence}</span>
+              <.brew :if={step.status == :running} id={"brew-step-" <> step.id} />
               <span :if={words = step_words(step.status)} class="shrink-0 text-text-secondary">
                 {words}
               </span>
+              <.done :if={is_nil(step_words(step.status))} />
               <span class="shrink-0 text-text-muted"><.local_time at={step.at} clock /></span>
             </li>
           </ol>
@@ -2927,34 +2884,72 @@ defmodule PrismWeb.AquaPanelLive do
     """
   end
 
-  # What a row of a list says of its thread, in words: the list is a
-  # phone's, which has no pointer to show them under.
-  attr :words, :list, default: []
-  attr :unread, :integer, required: true
-  attr :waits, :boolean, default: false
-  attr :works, :string, default: nil, doc: "the id of its flask, while Aqua is at it"
+  # A thread's row in a list, the one way it is drawn wherever it is listed,
+  # found by a search or not: its mark, its name, which wraps and is never
+  # cut (two places of one title read apart only by its end), and what it
+  # says of itself.
+  attr :id, :string, default: nil
+  attr :thread, :map, required: true
+
+  attr :at, :string,
+    required: true,
+    doc: "the list it stands in, which its marks' ids are made of"
+
+  attr :push, :string, required: true
+  attr :under, :string, default: nil, doc: "a second line under its name"
+  attr :marked, :boolean, default: false
+
+  defp thread_row(assigns) do
+    ~H"""
+    <button
+      id={@id}
+      type="button"
+      phx-click={@push}
+      phx-value-id={@thread.id}
+      aria-current={@marked && "true"}
+      class={row_class(@marked)}
+    >
+      <.thread_mark icon={thread_icon(@thread, nil)} at={@at} />
+      <span class="min-w-0 flex-1" title={@thread.title}>
+        <span class="block break-words">{@thread.title}</span>
+        <span :if={@under} class="block text-label font-normal text-text-muted">{@under}</span>
+      </span>
+      <.state thread={@thread} at={@at} />
+    </button>
+    """
+  end
+
+  # What a row says of its thread, in words: the list is a phone's, which
+  # has no pointer to show them under. Beside them the flask while Aqua
+  # works there, and a check once it is done.
+  attr :thread, :map, required: true
+  attr :at, :string, required: true
 
   defp state(assigns) do
-    assigns =
-      assign(
-        assigns,
-        :said,
-        Enum.filter(assigns.words ++ [assigns.unread > 0 && "#{assigns.unread} new"], & &1)
-      )
+    assigns = assign(assigns, :said, said(assigns.thread))
 
     ~H"""
     <span
       :if={@said != []}
       data-test="row-state"
-      data-unread={@unread > 0 && @unread}
+      data-unread={@thread.unread > 0 && @thread.unread}
+      title={@thread.with && dm_note()}
       class={[
         "flex shrink-0 items-center gap-1.5 text-label font-semibold",
-        if(@waits, do: "text-magic", else: "text-text-secondary")
+        if(@thread.waits_on_you, do: "text-magic", else: "text-text-secondary")
       ]}
     >
-      <.brew :if={@works} id={@works} />
+      <.brew :if={@thread.state == "open"} id={"brew-#{@at}-#{@thread.id}"} />
       {Enum.join(@said, ", ")}
+      <.done :if={@thread.state == "done"} />
     </span>
+    """
+  end
+
+  # That a piece of work is done, after the words that say what it was.
+  defp done(assigns) do
+    ~H"""
+    <span class="shrink-0 text-status-success" data-test="done"><.icon name="check" /></span>
     """
   end
 
@@ -3001,16 +2996,37 @@ defmodule PrismWeb.AquaPanelLive do
   defp strip(assigns),
     do: [day_icon(assigns) | Enum.map(assigns.threads || [], &thread_icon(&1, assigns.screen))]
 
-  defp day_icon(%{day: day} = assigns) do
+  defp day_icon(assigns) do
+    %{thread_icon(today_row(assigns), nil) | shown: assigns.screen == "daily"}
+  end
+
+  # Today's thread as a list lists a thread, under the name it has there.
+  defp today_row(assigns) do
     %{
       id: "daily",
+      kind: :daily,
+      title: "Today",
+      day: assigns.day && assigns.day.day,
+      state: nil,
+      unread: assigns.unread,
+      waits_on_you: assigns.daily_waits,
+      archived: false,
+      with: nil
+    }
+  end
+
+  # A daily thread wears its day: today's, or the one its title names
+  # (`Threads.day_title/1`).
+  defp thread_icon(%{kind: :daily} = thread, _screen) do
+    %{
+      id: thread.id,
       push: "today",
       shape: "day",
-      letters: day && day.day,
-      shown: assigns.screen == "daily",
-      unread: assigns.unread,
-      waits: assigns.daily_waits,
-      words: icon_words("Today", assigns.unread, assigns.daily_waits)
+      letters: thread[:day] || thread.title |> String.split() |> Enum.at(1),
+      shown: false,
+      unread: thread.unread,
+      waits: thread.waits_on_you,
+      words: icon_words(thread.title, thread.unread, thread.waits_on_you)
     }
   end
 
@@ -3144,10 +3160,22 @@ defmodule PrismWeb.AquaPanelLive do
   defp thread_name(%{kind: "crew", agent: agent}), do: "#{agent}'s thread"
   defp thread_name(%{title: title}), do: title
 
-  defp listed_kind(%{kind: :shared, with: %{}}), do: "DM"
-  defp listed_kind(%{kind: :shared}), do: "Shared"
-  defp listed_kind(%{kind: :workspace, state: state}), do: work_state(state)
-  defp listed_kind(_daily), do: nil
+  # What a list's row says of its thread: what it is, or how its work
+  # stands, whether it is archived, and how much in it is new.
+  defp said(thread) do
+    kind =
+      case thread do
+        %{kind: :workspace, state: state} -> work_state(state)
+        %{kind: :daily, waits_on_you: true} -> work_state("needs_you")
+        %{kind: :shared, with: %{}} -> "DM"
+        _none -> nil
+      end
+
+    Enum.filter(
+      [kind, thread.archived && "Archived", thread.unread > 0 && "#{thread.unread} new"],
+      & &1
+    )
+  end
 
   @doc "The id of the panel's own system layer, beside the page's."
   @spec layer_id() :: String.t()

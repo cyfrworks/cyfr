@@ -1213,6 +1213,12 @@ defmodule PrismWeb.AquaPanelLiveTest do
     assert has_element?(panel, "#aqua-panel-step-#{wrote}", "Wrote a file")
     assert has_element?(panel, "#aqua-panel-step-#{read}", "Read a page on the web")
 
+    # A step done is its words and a check, with no flask.
+    for step <- [wrote, read] do
+      assert has_element?(panel, "#aqua-panel-step-#{step} [data-test=done]")
+      refute has_element?(panel, "#aqua-panel-step-#{step} .brew")
+    end
+
     # The menu is the pane's, which the steps hide, so none is offered.
     refute has_element?(panel, "#aqua-panel-more")
 
