@@ -452,6 +452,10 @@ body {
   .icon-button { width: 44px; height: 44px; }
 }
 
+/* The field a refusal stands under (`form_field/1`) is edged in its ink. */
+:has(> [data-refusal]) > :is(input, textarea, select),
+:has(> [data-refusal]) [data-field] { border-color: var(--color-status-error); }
+
 /* A menu: what floats beside its button, a row for each act. */
 .menu {
   padding: 8px;
