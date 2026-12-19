@@ -47,7 +47,6 @@ defmodule Aqua.FacadeTest do
     participants: 0,
     pin_max_bytes: 0,
     pinned_note_page: 1,
-    program_checking?: 2,
     program_listing: 2,
     providers: 1,
     put_reading: 3,
@@ -83,6 +82,7 @@ defmodule Aqua.FacadeTest do
     tool_title: 1,
     turn_reachable?: 2,
     virtual_tool_catalog: 0,
+    watch_check: 2,
     workspace: 2,
     workspace_thread: 2,
     workspace_threads: 1

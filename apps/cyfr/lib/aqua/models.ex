@@ -290,15 +290,15 @@ defmodule Aqua.Models do
     do: %{account: nil, listing: nil, version: nil, checked: nil}
 
   @doc """
-  Whether a check of the program `agent` names is out, whoever asked it
-  (`Opus.Brain.checking?/3`): one a page left, say, which another page
-  joins by checking it.
+  Watch the check of the program `agent` names that is out, whoever asked
+  it (`Opus.Brain.watch_check/3`), nil when none is: one a page left, say,
+  which another page waits for and never sends again.
   """
-  @spec program_checking?(Context.t(), map()) :: boolean()
-  def program_checking?(%Context{} = ctx, %{"program" => name}) when is_binary(name) do
+  @spec watch_check(Context.t(), map()) :: reference() | nil
+  def watch_check(%Context{} = ctx, %{"program" => name}) when is_binary(name) do
     case program(ctx, name) do
-      {:ok, %{row: row_id, epoch: epoch}} -> Opus.Brain.checking?(ctx, row_id, epoch)
-      {:error, _not_standing} -> false
+      {:ok, %{row: row_id, epoch: epoch}} -> Opus.Brain.watch_check(ctx, row_id, epoch)
+      {:error, _not_standing} -> nil
     end
   end
 

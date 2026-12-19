@@ -2171,12 +2171,14 @@ defmodule Opus.BrainTest do
       say(fake, row, %{"t" => "refused", "id" => id, "reason" => "not listed"})
       assert Task.await(task, 10_000) == {:error, {:refused, "not listed"}}
 
-      assert Brain.known(ctx, row.id, row.epoch) == %{
+      # A refusal is known with its words and its time, and changes nothing
+      # else that was.
+      assert %{
                account: nil,
                listing: @listing,
                version: nil,
-               checked: nil
-             }
+               checked: %{at: %DateTime{}, ready: false, reason: "not listed"}
+             } = Brain.known(ctx, row.id, row.epoch)
     end
 
     test "a listing names the model the program takes by default, and is known with it",
@@ -2233,12 +2235,12 @@ defmodule Opus.BrainTest do
       # A refusal and a listing that name no account clear nothing.
       assert ask.(refused) == {:error, {:refused, "Sign it in."}}
 
-      assert Brain.known(ctx, row.id, row.epoch) == %{
+      assert %{
                account: :signed_out,
                listing: nil,
                version: nil,
-               checked: nil
-             }
+               checked: %{ready: false, reason: "Sign it in."}
+             } = Brain.known(ctx, row.id, row.epoch)
 
       assert ask.(listed) == {:ok, Map.put(@listing, :account, nil)}
 
@@ -2319,14 +2321,14 @@ defmodule Opus.BrainTest do
            "and keeps its answer",
          %{fake: fake, ctx: ctx, row: row} do
       test = self()
-      refute Brain.checking?(ctx, row.id, row.epoch)
+      assert Brain.watch_check(ctx, row.id, row.epoch) == nil
       asker = spawn(fn -> Brain.check(ctx, row.id, row.epoch) end)
       %{"t" => "check", "id" => id} = once_driver!(fake, row)
       written_and_reading!()
       watch = Process.monitor(asker)
       Process.exit(asker, :kill)
       assert_receive {:DOWN, ^watch, :process, ^asker, :killed}, 5_000
-      assert Brain.checking?(ctx, row.id, row.epoch)
+      assert is_reference(Brain.watch_check(ctx, row.id, row.epoch))
 
       spawn(fn -> send(test, {:joined, Brain.check(ctx, row.id, row.epoch)}) end)
       refute_receive {:session, "open", _another, _fields}, 300
@@ -2339,10 +2341,60 @@ defmodule Opus.BrainTest do
       on_exit(fn -> Enum.each(registry, &:sys.resume/1) end)
       say(fake, row, %{"t" => "refused", "id" => id, "reason" => words})
       assert_receive {:joined, {:error, {:refused, ^words}}}, 5_000
-      refute Brain.checking?(ctx, row.id, row.epoch)
+      assert Brain.watch_check(ctx, row.id, row.epoch) == nil
       Enum.each(registry, &:sys.resume/1)
 
       assert %{checked: %{ready: false, reason: ^words}} = Brain.known(ctx, row.id, row.epoch)
+    end
+
+    # How a question ended is known however it ended: one with no answer
+    # says so and when, a failed check stands until a check answers, and a
+    # failed discovery until any answer.
+    test "a discovery or a check that got no answer is known so, until its program answers",
+         %{fake: fake, ctx: ctx, row: row} do
+      checked = fn -> Brain.known(ctx, row.id, row.epoch).checked end
+
+      ask = fn ask, answer ->
+        task = Task.async(ask)
+        %{"id" => id} = once_driver!(fake, row)
+        written_and_reading!()
+        answer.(id)
+        {Task.await(task, 10_000), id}
+      end
+
+      models = fn -> Brain.models(ctx, row.id) end
+      check = fn -> Brain.check(ctx, row.id, row.epoch) end
+      ends = fn _id -> Scripted.end_sessions(fake, row.id) end
+      ready = &say(fake, row, %{"t" => "ready", "id" => &1})
+      lists = &answered!(fake, row, &1)
+
+      assert {{:error, :lost}, _} = ask.(models, ends)
+      assert %{at: %DateTime{}, ready: false, reason: nil} = checked.()
+      assert {{:ok, _}, _} = ask.(models, lists)
+      assert checked.() == nil
+
+      assert {{:error, :lost}, _} = ask.(check, ends)
+      assert %{at: %DateTime{}, ready: false, reason: nil} = checked.()
+      assert {{:ok, _}, _} = ask.(models, lists)
+      assert %{ready: false} = checked.()
+      assert {:ok, _} = ask.(check, ready)
+      assert %{ready: true} = checked.()
+    end
+
+    # The bound the Aqua page states: 60 seconds for the question and its
+    # answer, and the holder's way out after it. A driver gives up on its
+    # program's answer before that, so its own words come first.
+    test "a check has a minute in all, its driver's own bound inside it",
+         %{fake: fake, ctx: ctx, row: row} do
+      asker = spawn(fn -> Brain.check(ctx, row.id, row.epoch) end)
+      %{"id" => id} = once_driver!(fake, row)
+      holder = Brain.whereis(ctx.instance, ctx.athanor_id, "check:#{row.id}:#{row.epoch}")
+      %{until: until} = :sys.get_state(holder)
+      assert (until - System.monotonic_time(:millisecond)) in 50_000..60_000
+      assert Wire.check_wait_ms() < 60_000
+      watch = Process.monitor(asker)
+      say(fake, row, %{"t" => "ready", "id" => id})
+      assert_receive {:DOWN, ^watch, :process, ^asker, :normal}, 5_000
     end
 
     test "a cleanup whose caller dies while its session opens writes nothing, all given back",

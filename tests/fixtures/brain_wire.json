@@ -25,7 +25,7 @@
   "link_wait_ms": 60000,
   "sign_in_wait_ms": 900000,
   "code_wait_ms": 60000,
-  "check_wait_ms": 120000,
+  "check_wait_ms": 50000,
   "config": {
     "model": "string",
     "effort": "string",

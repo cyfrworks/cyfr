@@ -87,10 +87,17 @@ defmodule PrismWeb.SystemLayer.Walkthrough do
             target: "#aqua-runs-on",
             title: "Aqua can't answer right now",
             words:
-              "It is set up, and the reason stands here. If the page says “Check failed”, press Check again. If it says “Needs sign-in”, press Sign in."
+              "It is set up, and the reason stands here. If the page says “Check failed” or “No answer”, press Check again. If it says “Needs sign-in”, press Sign in."
           },
           %{
-            when: "#aqua-ask",
+            when: ~s(#aqua-pill[data-state="checking"]),
+            target: "#aqua-runs-on",
+            title: "Aqua is being checked",
+            words:
+              "The page is waiting for an answer from what Aqua runs on. It says here how that ends."
+          },
+          %{
+            when: ~s(#aqua-pill[data-state="ready"]),
             target: "#aqua-runs-on",
             title: "Aqua is ready",
             words: "What it runs on, its crew and what it may use are all on this page."

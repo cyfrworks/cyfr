@@ -50,7 +50,7 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
   with Try again, and what is stored stands.
 
   A row reads Ready only for a key whose models answered or a program the
-  page's ask found signed in (`known/3`). It offers Sign in while that ask
+  page's ask found signed in (`known/4`). It offers Sign in while that ask
   found its program signed out, and Set up while the athanor has no row
   of its program's name, each opening the page's Set up window
   (`PrismWeb.SetUpComponent`). What a press caused is said beside its
@@ -104,7 +104,8 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
      |> assign(:editing, %{})
      |> assign(:standing, [])
      |> assign(:program_listings, %{})
-     |> assign(:checking, false)
+     |> assign(:heard, %{})
+     |> assign(:checking, [])
      |> assign(:program_accounts, %{})
      |> assign(:installing, nil)
      # What each press said, by the place beside the button that caused
@@ -966,11 +967,12 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
   else `:checking`, or `:not_checked` where the page marks it `:unasked`,
   nothing being out or waiting for it. Beside it, what
   `Aqua.known_program/2` keeps: the `listing` it last gave, which names a
-  stored choice and grants nothing, the `version` it last named and its
-  last check, `checked`.
+  stored choice and grants nothing, the `version` it last named and how it
+  last answered, `checked`; and `checking`, whether it is one of the
+  programs the page names as being checked now.
   """
-  @spec known(term(), [String.t()], map()) :: map()
-  def known(ctx, programs, accounts) do
+  @spec known(term(), [String.t()], map(), [String.t()]) :: map()
+  def known(ctx, programs, accounts, checking) do
     Map.new(programs, fn program ->
       known = Aqua.known_program(ctx, %{"program" => program})
 
@@ -979,17 +981,20 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
          account: account(Map.fetch(accounts, program), known),
          listing: known.listing,
          version: known.version,
-         checked: known.checked
+         checked: known.checked,
+         checking: program in checking
        }}
     end)
   end
 
   # A program the page has not heard from yet stands as it was last known:
   # signed in or out as its driver said, neither where it listed without
-  # saying, and where nothing is known of it checking while it is asked.
+  # saying, not checked where it last gave no answer, and where nothing is
+  # known of it checking while it is asked.
   defp account({:ok, answered}, _known) when answered != :unasked, do: answered
   defp account(_unheard, %{account: account}) when account != nil, do: account
   defp account(_unheard, %{listing: listing}) when listing != nil, do: nil
+  defp account(_unheard, %{checked: %{ready: false}}), do: :not_checked
   defp account({:ok, :unasked}, _nothing_known), do: :not_checked
   defp account(:error, _nothing_known), do: :checking
 
@@ -1002,20 +1007,20 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
 
   @doc """
   Whether the page's ask found the program named `program` signed out
-  (`known/3`), the one thing that greys: never one not yet answered, and
+  (`known/4`), the one thing that greys: never one not yet answered, and
   never an error's reading.
   """
   @spec signed_out?(map(), String.t() | nil) :: boolean()
   def signed_out?(_known, nil), do: false
   def signed_out?(known, program), do: get_in(known, [program, :account]) == :signed_out
 
-  # How a brain stands on its card: a program found signed out, whatever
-  # else it waits on, since what is known is a
+  # How a brain stands on its card: a program being checked, as that; one
+  # found signed out, whatever else it waits on, since what is known is a
   # standing row's alone; a ready reagent as the page's read of its key
   # row says (`key_standing/2`); a ready program as the
-  # page's ask was answered (`known/3`), its last check having failed
-  # said before that, as the program's own row says it
-  # (`PrismWeb.SetUpComponent.state_words/2`), and when it said neither,
+  # page's ask was answered (`known/4`), its last answer having failed or
+  # not come said before that, as the program's own row says it
+  # (`PrismWeb.SetUpComponent.unanswered/1`), and when it said neither,
   # needing no sign-in for a program that answers unsigned, else
   # installed.
   defp standing(status, agent, known, providers) do
@@ -1023,18 +1028,16 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
     ready? = match?({:ready, _name}, status)
 
     cond do
+      ready? and match?(%{checking: true}, known[program]) -> :checking
       signed_out?(known, program) -> :signed_out
       not ready? -> nil
       is_nil(program) -> key_standing(agent, providers)
-      true -> checked_standing(get_in(known, [program, :account]), known[program], program)
+      true -> answered_standing(known[program], program)
     end
   end
 
-  defp checked_standing(account, %{checked: %{ready: false}}, _program)
-       when account in [nil, :signed_in],
-       do: :check_failed
-
-  defp checked_standing(account, _known, program), do: account || unsigned(program)
+  defp answered_standing(known, program),
+    do: PrismWeb.SetUpComponent.unanswered(known) || known[:account] || unsigned(program)
 
   # A reagent member's key as the page last read its brain's row
   # (`Aqua.providers/1`): a brain that declares no need needs no key, one
@@ -1441,7 +1444,7 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
         refs,
         runnable(
           assigns.standing,
-          known(assigns.context, assigns.standing, assigns.program_accounts)
+          known(assigns.context, assigns.standing, assigns.program_accounts, assigns.checking)
         ),
         assigns[:providers]
       )
@@ -1616,7 +1619,7 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
   @impl true
   def render(assigns) do
     # Read here, for a render the roster makes of its own too.
-    known = known(assigns.context, assigns.standing, assigns.program_accounts)
+    known = known(assigns.context, assigns.standing, assigns.program_accounts, assigns.checking)
     soul_status = assigns.soul && Map.get(assigns.model_status, assigns.soul["name"])
 
     assigns =
@@ -1739,7 +1742,7 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
             crew={@crew}
             said={@said}
             known={@known}
-            listings={@program_listings}
+            heard={@heard}
             checking={@checking}
           />
         </div>
@@ -1794,6 +1797,7 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
             crew={@crew}
             said={@said}
             made={@made == member["name"]}
+            heard={@heard}
             checking={@checking}
           />
           <div
@@ -1903,6 +1907,7 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
       :signed_out -> "Needs sign-in"
       :no_sign_in -> "No sign-in needed"
       :check_failed -> "Check failed"
+      :no_answer -> "No answer"
       :installed -> "Installed"
       :checking -> "Checking…"
       :installing -> "Installing…"
@@ -1974,7 +1979,8 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
   attr :crew, :list, default: []
   attr :said, :map, default: %{}
   attr :made, :boolean, default: false
-  attr :checking, :boolean, default: false
+  attr :checking, :list, default: []
+  attr :heard, :map, default: %{}
 
   # One crew member's row: its name, what it runs on, how it stands, and
   # Aqua's mark or the button that puts Aqua on it. Edit opens the member
@@ -2063,7 +2069,7 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
         crew={@crew}
         said={@said}
         known={@known}
-        listings={@listings}
+        heard={@heard}
         checking={@checking}
         told={@aqua?}
       />
@@ -2294,7 +2300,7 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
 
   defp state_class(:ready), do: "text-status-success"
 
-  defp state_class(state) when state in [:not_ready, :signed_out, :check_failed],
+  defp state_class(state) when state in [:not_ready, :signed_out, :check_failed, :no_answer],
     do: "text-status-warning"
 
   defp state_class(_waiting), do: "text-text-secondary"
@@ -2310,8 +2316,9 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
   attr :crew, :list, default: []
   attr :said, :map, default: %{}
   attr :known, :map, default: %{}
-  attr :listings, :map, default: %{}
-  attr :checking, :boolean, default: false
+  # What the page heard of each program beyond what is known of it.
+  attr :heard, :map, default: %{}
+  attr :checking, :list, default: []
   # Whether Aqua's own line above already says this member's program's words.
   attr :told, :boolean, default: false
 
@@ -2327,7 +2334,7 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
         &assign(
           &1,
           :why,
-          if(not &1.told, do: why(&1.standing, &1.known[&1.program], &1.listings[&1.program]))
+          if(not &1.told, do: why(&1.standing, &1.known[&1.program], &1.heard[&1.program]))
         )
       )
 
@@ -2361,23 +2368,30 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
       >
         Sign in
       </button>
+      <%!-- A check is out: how long it can take. --%>
+      <span
+        :if={@standing == :checking and @program in @checking and not @told}
+        data-test="check-takes"
+        class="text-text-secondary"
+      >
+        {program_title(@program)} has up to 90 seconds to answer.
+      </span>
       <%!-- What the program said when it last did not answer, and when. --%>
       <span :if={@why} data-test="program-why" class="min-w-0 text-status-warning wrap-anywhere">
         {@why}
       </span>
-      <span :if={@why && @standing == :check_failed} class="text-text-secondary">
+      <span :if={@why && @standing in [:check_failed, :no_answer]} class="text-text-secondary">
         Checked <.local_time at={@known[@program].checked.at} />
       </span>
       <button
-        :if={@why && @standing == :check_failed}
+        :if={@why && @standing in [:check_failed, :no_answer]}
         type="button"
         phx-click="check_all"
         phx-value-program={@program}
-        disabled={@checking}
         data-test="check-failed-again"
-        class="min-h-6 text-text-primary underline hover:text-text-secondary"
+        class={button_class("secondary", "sm")}
       >
-        {if @checking, do: "Checking…", else: "Check again"}
+        Check again
       </button>
       <button
         :if={@standing == :not_checked}
@@ -2467,13 +2481,15 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
     """
   end
 
-  # What a program said as it last did not answer: its check's words, or why
-  # the page's ask of it gave no list.
-  defp why(:check_failed, %{checked: %{} = checked}, _listing),
-    do: checked[:reason] || "It did not answer its last check."
+  # Why a program last did not answer: its own words, else what the page
+  # heard, else that no answer came.
+  defp why(:check_failed, %{checked: checked}, _heard), do: checked.reason
 
-  defp why(:not_checked, _known, {:error, sentence}), do: sentence
-  defp why(_standing, _known, _listing), do: nil
+  defp why(:no_answer, %{checked: checked}, heard),
+    do: heard || PrismWeb.SetUpComponent.unanswered_words(checked)
+
+  defp why(:not_checked, _known, heard), do: heard
+  defp why(_standing, _known, _heard), do: nil
 
   # The program or key an editor shows: the one chosen in it to move the
   # member to, else the member's.

@@ -253,6 +253,8 @@ defmodule PrismWeb.ProgramsLive do
       |> assign(:set_up, nil)
       |> assign(:set_up_start, nil)
       |> assign(:terminal_refused, nil)
+      # The programs Set up installs now, its window closed or not.
+      |> assign(:installing, [])
 
     {:ok, socket}
   end
@@ -626,12 +628,22 @@ defmodule PrismWeb.ProgramsLive do
   # program's row made, which the person confirms; the list read again
   # once a step moved the program or its sign-in finished; its own
   # terminal opened in the window, or given up; the window closed, its
-  # terminal given up with it.
+  # terminal given up with it. An install runs on when the window closes,
+  # so the program's row says that it runs, and why it was refused.
   def handle_info({:set_up, :create, name}, socket),
     do: {:noreply, socket |> SetUpComponent.create(name) |> created()}
 
-  def handle_info({:set_up, moved, _name}, socket) when moved in [:moved, :signed_in],
-    do: {:noreply, refresh_servers(socket)}
+  def handle_info({:set_up, moved, name}, socket) when moved in [:moved, :signed_in],
+    do: {:noreply, socket |> update(:installing, &List.delete(&1, name)) |> refresh_servers()}
+
+  def handle_info({:set_up, :installing, name}, socket),
+    do: {:noreply, update(socket, :installing, &[name | &1])}
+
+  # With no sentence the window says it, open on the program.
+  def handle_info({:set_up, :install_refused, name, sentence}, socket) do
+    socket = update(socket, :installing, &List.delete(&1, name))
+    {:noreply, if(sentence, do: row_refused(socket, name, sentence), else: socket)}
+  end
 
   def handle_info({:set_up, :terminal, name}, socket),
     do: {:noreply, socket |> assign(:terminal_refused, nil) |> set_up_terminal(name)}
@@ -1560,6 +1572,7 @@ defmodule PrismWeb.ProgramsLive do
       |> assign(:placeholder_env, @placeholder_env)
       |> assign(:set_up_program, assigns.set_up && Opus.Programs.Definition.brain(assigns.set_up))
       |> assign(:set_up_facts, assigns.set_up && set_up_facts(assigns, assigns.set_up))
+      |> assign(:servers, Enum.map(assigns.servers, &installing(&1, assigns.installing)))
 
     ~H"""
     <div id="programs-page" class="space-y-6" phx-hook="LocalTimes">
@@ -1962,6 +1975,16 @@ defmodule PrismWeb.ProgramsLive do
   defp brain_program(_server), do: nil
 
   defp known(%{name: name, brain: %{known: known}}), do: %{name => known}
+
+  # A program Set up installs, and of which no version is known yet, stands
+  # as that.
+  defp installing(%{name: name, brain: %{known: %{version: nil}}} = server, installing) do
+    if name in installing,
+      do: put_in(server.brain.known.account, :installing),
+      else: server
+  end
+
+  defp installing(server, _installing), do: server
 
   defp title(server) do
     case server[:brain] && Opus.Programs.Definition.brain(server[:name]) do

@@ -477,7 +477,7 @@ defmodule PrismWeb.AnswersRunsTest do
           aqua(conn, athanor),
           "claude-code",
           %{},
-          {:install, "claude-code"},
+          {:install, {"claude-code", nil}},
           least("upgrade", "versions")
         )
 
