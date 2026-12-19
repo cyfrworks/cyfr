@@ -584,6 +584,16 @@ async function handAt(page, at) {
   await turned(at);
 }
 
+// The page loaded again at the address of a thread or a chat. The hand
+// draws its strip until the page has said whose screen it is, and then turns
+// to the thread's messages: what is pressed on the strip before that turn is
+// gone under the finger, so nothing is until it has come.
+async function reloadThread(page) {
+  await page.reload();
+  await page.waitForSelector(".phx-connected", { timeout: 30_000 });
+  if (inHand(page)) await lib.waitFor(async () => ((await handShows(page)) === "messages" ? true : null), { timeoutMs: 15_000, stepMs: 50, what: "the reloaded thread's messages" });
+}
+
 // The shown canvas frame: its frame id, state and inertness, and the
 // Playwright frame once its page has loaded.
 async function shownCanvasFrame(page) {
@@ -2032,10 +2042,7 @@ async function taggedThreads(page) {
 
   await page.click(heading("travel"));
   await becomes("a heading folded", (now) => is(now, [["home", true, both], ["travel", false, []]]));
-  await page.reload();
-  await page.waitForSelector("#aqua-strip-doors", { state: "attached", timeout: 30_000 });
-  // The hand opens a thread's address on its messages.
-  if (inHand(page)) await lib.waitFor(async () => ((await handShows(page)) === "messages" ? true : null), { timeoutMs: 15_000, what: "the reloaded thread's messages" });
+  await reloadThread(page);
   await atStrip();
   seen.reloaded = await becomes("the heading folded still", (now) => is(now, [["home", true, both], ["travel", false, []]]));
   await page.click(heading("travel"));
@@ -2512,8 +2519,7 @@ async function stepStateBoard(page, name, viewport) {
     observed.second_kept.answer = await answer(theirs, observed.second_kept.first_sees);
 
     // The second's reload draws what is kept.
-    await member.reload();
-    await member.waitForSelector(".phx-connected", { timeout: 30_000 });
+    await reloadThread(member);
     theirs = await showShared(member, board.thread);
     observed.second_reloaded = await ready(theirs).then((b) => (b.value === "2" ? b : null), () => null);
 
@@ -2523,8 +2529,7 @@ async function stepStateBoard(page, name, viewport) {
     observed.removed = { first_sees: await shows(mine, "none", "the removal on the first's screen") };
     observed.removed.answer = await answer(theirs, observed.removed.first_sees);
     observed.removed.second = await boardState(theirs.frame);
-    await page.reload();
-    await page.waitForSelector(".phx-connected", { timeout: 30_000 });
+    await reloadThread(page);
     mine = await showShared(page, board.thread);
     observed.first_reloaded = await ready(mine).then((b) => (b.value === "none" ? b : null), () => null);
 
