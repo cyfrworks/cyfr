@@ -400,7 +400,7 @@ defmodule PrismWeb.McpServersLive do
 
   # An Edit is sent again by the browser once it is confirmed, which holds
   # its headers; the page repeats any other change itself.
-  defp form_of({:update, _name}, %{"id" => id}), do: form_id(%{id: id})
+  defp form_of({:update, _name}, %{"id" => id}), do: {:kept, form_id(%{id: id})}
   defp form_of(_answer, _args), do: nil
 
   # A row's Edit is a form of its own, so one row's change is never sent

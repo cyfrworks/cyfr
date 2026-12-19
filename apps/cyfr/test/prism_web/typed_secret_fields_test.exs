@@ -307,6 +307,47 @@ defmodule PrismWeb.TypedSecretFieldsTest do
       refute html =~ "sk-env-canary"
       refute page_state(view) =~ "sk-env-canary"
     end
+
+    test "keeps its text when the confirmation is cancelled or a line then does not read, and " <>
+           "the page holds no change to repeat",
+         %{conn: conn, ctx: ctx} do
+      backends!()
+      {view, _html} = mount_athanor(conn, "/programs")
+      render_click(view, "toggle_add", %{"form" => "program"})
+
+      typed = %{
+        "name" => "gh",
+        "command" => "npx -y @example/gh",
+        "env" => "LOG_LEVEL=env-canary"
+      }
+
+      submit = fn typed ->
+        view |> typed_form("form#add-program", typed) |> render_submit()
+        render_async(view, 5_000)
+      end
+
+      submit.(typed)
+      assert [%{ref: ref}] = open_asks(ctx)
+      refute page_state(view) =~ "env-canary"
+
+      {:ok, _} = PrismWeb.Ops.call_tool(ctx, "confirmation.cancel", %{"ref" => ref})
+      render(view)
+      assert [] = open_asks(ctx)
+
+      # Asked again, and sent with a line that does not read: the request
+      # goes, and the box holds the line to mend.
+      submit.(typed)
+      assert [%{ref: again}] = open_asks(ctx)
+      submit.(%{typed | "env" => "LOG_LEVEL=env-canary\nno name"})
+      assert view |> element("#program-env-refusal") |> render() =~ "line 2 is not"
+      assert state(ctx, again) == "cancelled"
+      refute page_state(view) =~ "env-canary"
+
+      # The browser is told to empty no form, at either end.
+      refute_push_event(view, "system_layer:clear", _any_form, 200)
+      refute_push_event(view, "system_layer:mark", _any_form, 0)
+      assert {:ok, []} = Arca.ProgramStorage.list(Sanctum.Context.actor(ctx))
+    end
   end
 
   describe "a form closed while what it asked for waits" do

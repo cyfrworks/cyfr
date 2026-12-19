@@ -694,9 +694,11 @@ defmodule PrismWeb.ProgramsLive do
   defp confirmed?(_answer), do: false
 
   # The form the browser sends again once the change is confirmed, or none
-  # for a change the page repeats itself.
-  defp form_of({:create, _name}, _args), do: form_id(nil)
-  defp form_of({:update, _name}, %{"id" => id}), do: form_id(%{id: id})
+  # for a change the page repeats itself. It is kept as the person has it
+  # when its confirmation ends: it is a whole definition, and the env no
+  # more than a line of it.
+  defp form_of({:create, _name}, _args), do: {:kept, form_id(nil)}
+  defp form_of({:update, _name}, %{"id" => id}), do: {:kept, form_id(%{id: id})}
   defp form_of(_answer, _args), do: nil
 
   # A row's Edit is a form of its own, so one row's change is never sent
@@ -718,7 +720,7 @@ defmodule PrismWeb.ProgramsLive do
 
   # A save that asks after its form was closed has no form to be sent again
   # from.
-  defp form_kept(socket, form) when is_binary(form) do
+  defp form_kept(socket, {:kept, form}) do
     %{show_add: show, editing: editing} = socket.assigns
 
     if show == "program" and form_id(editing) == form,
