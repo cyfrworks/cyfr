@@ -2000,7 +2000,8 @@ defmodule PrismWeb.ThreadPaneLiveTest do
 
     on_exit(fn -> PrismWeb.ModelCatalog.forget(here.instance, athanor.id) end)
 
-    pane |> element(~s([data-test="models-unread"] button)) |> render_click()
+    # It closes the menu it stands in, as each act there does.
+    pane |> element(~s([data-test="models-unread"] button[data-menu-act])) |> render_click()
     assert has_element?(pane, ~s(select[name="model"] option[value="kept-model-1"]))
     refute has_element?(pane, ~s([data-test="models-unread"]))
   end

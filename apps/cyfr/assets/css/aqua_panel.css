@@ -141,7 +141,6 @@
 }
 /* A day of another month wears its month under its number. */
 .aqua-strip-icon[data-shape="day"] { align-content: center; }
-.aqua-strip-icon[data-shape="day"] > span { font-size: 0.75em; }
 .aqua-strip-icon[data-shape="people"] { border-radius: 9999px; }
 
 /* A tag's heading: a chevron before its name, down while its threads stand
@@ -386,6 +385,8 @@
   font-size: var(--text-note);
 }
 .aqua-panel-menu[hidden] { display: none; }
+/* It takes the focus as it opens, which what it holds shows from there. */
+.aqua-panel-menu:focus { outline: none; }
 .aqua-panel-menu-row {
   display: flex;
   align-items: center;

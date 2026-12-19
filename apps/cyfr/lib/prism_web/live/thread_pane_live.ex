@@ -2112,14 +2112,16 @@ defmodule PrismWeb.ThreadPaneLive do
       <%!-- The thread's menu: the model override, the soul or crew member and
             the thread's usage. Its host's toggle shows it, so its `hidden`
             is the browser's to keep; the panel's hook closes it, as each
-            act of it is pressed too (`data-menu-act`), and an act names the
-            thread it was drawn for. --%>
+            act of it is pressed (`data-menu-act`) or chosen
+            (`data-menu-choice`) too, and an act names the thread it was
+            drawn for. --%>
       <div
         id={@dom <> "-menu"}
         hidden
         phx-mounted={JS.ignore_attributes(["hidden"])}
         role="group"
         aria-label="This thread"
+        tabindex="-1"
         class="aqua-panel-menu"
       >
         <div class="aqua-panel-menu-row">
@@ -2144,7 +2146,9 @@ defmodule PrismWeb.ThreadPaneLive do
               sentence must wrap so its button stays inside the menu. --%>
         <p :if={@models_unread} data-test="models-unread" class="px-1.5 py-1">
           The list of models cannot be read right now.
-          <button type="button" phx-click="read_models" class="underline">Try again</button>
+          <button type="button" phx-click="read_models" data-menu-act class="underline">
+            Try again
+          </button>
         </p>
         <div class="aqua-panel-menu-row" title="Aqua or the crew member this thread is on">
           <span>Aqua or crew member</span>
@@ -2782,6 +2786,7 @@ defmodule PrismWeb.ThreadPaneLive do
     ~H"""
     <select
       phx-change="select_model"
+      data-menu-choice
       name="model"
       class={@class}
       title="Override model"

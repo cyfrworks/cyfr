@@ -361,7 +361,8 @@ defmodule Aqua.ThreadListTest do
 
     # The turn's row says it is running, and no process will ever end it:
     # the opening that ran it is gone.
-    test "never by a turn that died with the opening that ran it", %{ada: ada, trip: trip} do
+    test "never by a turn that died with the opening that ran it, until this one takes it over",
+         %{ada: ada, trip: trip} do
       turn = started!(ada, accepted!(ada, trip))
       assert working?(ada, trip)
 
@@ -373,6 +374,39 @@ defmodule Aqua.ThreadListTest do
 
       refute working?(ada, trip)
       assert {:ok, []} = Threads.running(ada.actor)
+
+      # This opening takes it over, which the list is told.
+      {:ok, left} = Arca.TurnStorage.get(ada.actor, turn.id)
+      untold(trip)
+      {:ok, _taken} = Aqua.Tape.bump_recovery(ada.ctx, left)
+      assert told?(trip)
+      assert working?(ada, trip)
+    end
+
+    test "again once taken up, though the opening that set it down is gone", %{
+      ada: ada,
+      trip: trip
+    } do
+      turn = started!(ada, accepted!(ada, trip))
+      {:ok, step} = Aqua.Tape.record_model_intent(ada.ctx, turn, %{})
+      {:ok, _} = Aqua.Tape.mark_dispatched(ada.ctx, turn, step)
+
+      {:ok, %{turn: paused}} =
+        Aqua.Tape.pause_uncertain(ada.ctx, turn, %{step_id: step.id, generation: 0})
+
+      {1, _} =
+        Arca.Repo.update_all(from(t in Arca.Schemas.Turn, where: t.id == ^turn.id),
+          set: [runner_id: Prima.UUID7.generate_id("act")]
+        )
+
+      {:ok, _} =
+        Aqua.Tape.accept(ada.ctx, trip.id, %{
+          message: %{author: ada.user.id, sent_by: "person", content: "continue"},
+          steer_turn_id: paused.id
+        })
+
+      {:ok, _} = Aqua.Tape.resume(ada.ctx, paused)
+      assert working?(ada, trip)
     end
 
     test "a crew member's under it counts for it, and nobody else's athanor is read", %{

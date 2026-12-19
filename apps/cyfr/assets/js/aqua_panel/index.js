@@ -16,11 +16,13 @@
 // `#aqua-panel-pane-menu`, or a chat's `#shared-more`, opened by
 // the header's `data-aqua-menu-toggle`) is an element of the panel, under
 // the command palette like the rest of it. The hook shows and hides it:
-// the toggle, a press outside it, an act of its own (`data-menu-act`) or a
-// form of it sent, Escape inside it, the window losing
-// focus, the palette opening and the server's `aqua:close_menu` (the
-// thread shown was deleted and the panel lands elsewhere) close it; the
-// panel closing removes it.
+// the toggle opens it and gives it the focus, and the toggle again, a press
+// outside it, the focus coming to anything but it and its toggle, an act of
+// its own (`data-menu-act`), a choice of its own (`data-menu-choice`) or a
+// form of it sent, Escape inside it, the window losing focus and the palette
+// opening close it. So does the panel showing another thread or chat
+// (`data-subject`), by whatever road: the acts of an open menu are redrawn
+// for the one that came. The panel closing removes it.
 //
 // `AquaPanelKeys`, on the panel's root, which is drawn open or closed,
 // tells the panel what the page is to the person (`screen`): whether it is
@@ -75,6 +77,7 @@ const SHEET = "aqua-panel-sheet"
 const PEOPLE = "aqua-panel-people"
 // The menu of a thread and of a chat, one of them open at a time.
 const MENUS = "#aqua-panel-pane-menu, #shared-more"
+const TOGGLE = "[data-aqua-menu-toggle]"
 const LINE = "[data-afloat-line]"
 const CHAT = "[data-afloat-chat]"
 // The chat's Insert (PrismWeb.SharedThreadLive) while its list is open, and
@@ -90,9 +93,10 @@ const FADE_MS = 600
 export const AquaPanel = {
   mounted() {
     this.onClick = (event) => this.click(event)
+    this.subject = this.el.dataset.subject
     this.onOutside = (event) => {
       if (!this.menuOpen() || !event.target || !event.target.closest) return
-      if (!event.target.closest(`${MENUS}, [data-aqua-menu-toggle]`)) this.closeMenu()
+      if (!event.target.closest(`${MENUS}, ${TOGGLE}`)) this.closeMenu()
     }
 
     // Escape from anywhere inside, the thread's own view included, whose
@@ -107,7 +111,7 @@ export const AquaPanel = {
       // An open menu takes the Escape alone.
       if (this.menuOpen()) {
         this.closeMenu()
-        return focusIn(this.el, "[data-aqua-menu-toggle]")
+        return focusIn(this.el, TOGGLE)
       }
       // So does the chat's open Insert list.
       const insert = this.el.dataset.to === "chat" && this.el.querySelector(INSERT_OPEN)
@@ -130,18 +134,28 @@ export const AquaPanel = {
 
     window.addEventListener("blur", this.onBlur)
     window.addEventListener("pointerdown", this.onOutside, true)
+    window.addEventListener("focusin", this.onOutside, true)
     if (typeof document !== "undefined") document.addEventListener("visibilitychange", this.onVisibility)
     this.el.addEventListener("keydown", this.onKey)
     this.el.addEventListener("click", this.onClick)
     this.el.addEventListener("submit", (event) => this.acted(event))
-    this.handleEvent("aqua:close_menu", () => this.closeMenu())
+    this.el.addEventListener("change", (event) => event.target?.closest?.("[data-menu-choice]") && this.acted(event))
     this.handleEvent("aqua:compose", () => focusIn(this.el, "#aqua-panel-pane-textarea"))
     this.watchPalette()
+  },
+
+  updated() {
+    if (this.el.dataset.subject === this.subject) return
+    this.subject = this.el.dataset.subject
+    const held = focused()?.closest?.(MENUS)
+    this.closeMenu()
+    if (held) focusIn(this.el, TOGGLE)
   },
 
   destroyed() {
     window.removeEventListener("blur", this.onBlur)
     window.removeEventListener("pointerdown", this.onOutside, true)
+    window.removeEventListener("focusin", this.onOutside, true)
     if (typeof document !== "undefined") document.removeEventListener("visibilitychange", this.onVisibility)
     if (this.palette) this.palette.disconnect()
   },
@@ -149,19 +163,20 @@ export const AquaPanel = {
   click(event) {
     const target = event.target
     if (!target || !target.closest) return
-    if (target.closest("[data-aqua-menu-toggle]")) return this.menuOpen() ? this.closeMenu() : this.openMenu()
+    if (target.closest(TOGGLE)) return this.menuOpen() ? this.closeMenu() : this.openMenu()
     if (target.closest("[data-menu-act]")) return this.acted(event)
     // In the hand the panel covers the page a link in it opens: it gives way.
     if (target.closest(PAGE_LINK) && inHand() && !event.ctrlKey && !event.metaKey && !event.shiftKey)
       this.pushEvent("close", {})
   },
 
-  // The open menu's own act, pressed or sent: it closes, the focus back on
-  // its button, so nothing it holds is there to press on what comes next.
+  // The open menu's own act, pressed, chosen or sent: it closes, the focus
+  // back on its button, so nothing it holds is there to press on what comes
+  // next.
   acted(event) {
     if (!this.menuOpen() || !event.target.closest(MENUS)) return
     this.closeMenu()
-    focusIn(this.el, "[data-aqua-menu-toggle]")
+    focusIn(this.el, TOGGLE)
   },
 
   menu() {
@@ -179,17 +194,17 @@ export const AquaPanel = {
     if (!menu) return
     menu.hidden = false
     this.markToggle(true)
+    menu.focus()
   },
 
+  // Both menus, since the one left open may be the other side's.
   closeMenu() {
-    const menu = this.menu()
-    if (!menu || menu.hidden) return
-    menu.hidden = true
+    for (const menu of this.el.querySelectorAll(MENUS)) menu.hidden = true
     this.markToggle(false)
   },
 
   markToggle(open) {
-    const toggle = this.el.querySelector("[data-aqua-menu-toggle]")
+    const toggle = this.el.querySelector(TOGGLE)
     if (toggle) toggle.setAttribute("aria-expanded", String(open))
   },
 

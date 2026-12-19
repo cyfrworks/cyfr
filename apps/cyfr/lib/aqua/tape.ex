@@ -436,15 +436,20 @@ defmodule Aqua.Tape do
   Take over a turn another runner lost: the new fence and the recovery
   count (`TurnStorage.takeover/3`), from the fence
   `turn` was read with. Refused once the turn's stored limit is spent.
+  The lists are told: a turn no opening ran is at work again.
   """
   @spec bump_recovery(Context.t(), turn()) :: {:ok, turn()} | {:error, term()}
-  def bump_recovery(%Context{} = ctx, turn),
-    do:
-      TurnStorage.takeover(
-        Sanctum.Context.actor(ctx),
-        turn.id,
-        standing(%{fence: turn.fence}, {:current, ctx.instance})
-      )
+  def bump_recovery(%Context{} = ctx, turn) do
+    with {:ok, taken} <-
+           TurnStorage.takeover(
+             Sanctum.Context.actor(ctx),
+             turn.id,
+             standing(%{fence: turn.fence}, {:current, ctx.instance})
+           ) do
+      announce_lists(ctx, taken.thread_id, nil)
+      {:ok, taken}
+    end
+  end
 
   @doc """
   Resume a paused turn (`TurnStorage.resume/3`) under its stored

@@ -77,6 +77,11 @@ test("in the hand the strip, the messages and the canvas are one at a time, each
   assert.match(hand, /#aqua-panel-root:is\(\[data-showing="list"\], \[data-open\]\) \.aqua-canvas-head \{ display: none; \}/)
 })
 
+test("a day's month is a label's size, the smallest text there is", () => {
+  assert.match(CSS, /\.aqua-strip-icon\s*\{[^}]*font-size:\s*var\(--text-label\);/)
+  assert.doesNotMatch(CSS, /\.aqua-strip-icon[^{]*span[^{]*\{[^}]*font-size/)
+})
+
 test("in the hand the switch stands in one place: a head with no menu's button after it keeps that button's room, and a day that waits leaves it on the first line", () => {
   const hand = CSS.slice(CSS.lastIndexOf("@media (width < theme(--breakpoint-desk))"))
   assert.match(hand, /\.aqua-sides:not\(:has\(\+ #aqua-panel-more\)\) \{ margin-right: 48px; \}/)

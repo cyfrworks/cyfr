@@ -31,7 +31,7 @@ afterEach(() => delete globalThis.window)
 function panel(dataset = {}) {
   const listeners = {}
   const box = {focused: false, focus() { this.focused = true }}
-  const menu = {hidden: true}
+  const menu = {hidden: true, focused: false, focus() { this.focused = true }}
   const toggle = {attributes: {}, focused: false, setAttribute(k, v) { this.attributes[k] = v }, focus() { this.focused = true }}
   // The chat's Insert, its list open or not.
   const insert = {open: false, clicks: 0, focused: false, click() { this.clicks++ }, focus() { this.focused = true }}
@@ -43,7 +43,8 @@ function panel(dataset = {}) {
         : selector === "[data-aqua-menu-toggle]" ? toggle
         : selector === "#aqua-panel-pane-textarea" ? box
         : selector === '#shared-insert[aria-expanded="true"]' && insert.open ? insert
-        : null
+        : null,
+    querySelectorAll: (selector) => (selector === "#aqua-panel-pane-menu, #shared-more" ? [menu] : [])
   }
   const pushed = []
   const handlers = {}
@@ -194,15 +195,47 @@ describe("the thread's menu", () => {
     }
   })
 
-  // The thread shown was deleted and the panel lands on another: the menu
-  // of the thread that went does not stand over it.
-  test("the server's close_menu, sent where a deleted thread's panel lands, closes it", () => {
+  // Its Archive and Delete are redrawn for the thread that came: pressed by
+  // the keyboard, landed on after a delete, or shown by the server.
+  test("another thread or chat shown while it is open closes it, the focus it held back on its button; the same one drawn again leaves it open", () => {
+    for (const [was, now] of [[{subject: "thread_work"}, {subject: "thread_today"}], [{to: "chat", subject: "sth_a"}, {to: "aqua", subject: "thread_today"}]]) {
+      const p = panel(was)
+      p.fire("click", {target: TOGGLE})
+      p.hook.updated()
+      assert.equal(p.menu.hidden, false, "drawn again")
+      globalThis.document = {activeElement: target("#aqua-panel-pane-menu", "#shared-more")}
+      try {
+        Object.assign(p.el.dataset, now)
+        p.hook.updated()
+      } finally {
+        delete globalThis.document
+      }
+      assert.equal(p.menu.hidden, true)
+      assert.equal(p.toggle.attributes["aria-expanded"], "false")
+      assert.equal(p.toggle.focused, true)
+    }
+  })
+
+  test("it takes the focus as it opens, and the focus come to anything but it and its button closes it, so nothing under it is ever the one focused", () => {
+    const p = panel({to: "chat"})
+    p.fire("click", {target: TOGGLE})
+    assert.equal(p.menu.focused, true)
+    windowListeners.focusin({target: IN_MENU})
+    windowListeners.focusin({target: TOGGLE})
+    assert.equal(p.menu.hidden, false)
+    windowListeners.focusin({target: OUTSIDE})
+    assert.equal(p.menu.hidden, true)
+    assert.equal(p.toggle.focused, false, "the focus stays where the person took it")
+  })
+
+  test("a model chosen closes it and gives its button the focus; a field of it typed in leaves it open", () => {
     const p = panel()
     p.fire("click", {target: TOGGLE})
+    p.fire("change", {target: target("#aqua-panel-pane-menu, #shared-more", "#aqua-panel-pane-menu")})
     assert.equal(p.menu.hidden, false)
-    p.serve("aqua:close_menu")
+    p.fire("change", {target: target("[data-menu-choice]", "#aqua-panel-pane-menu")})
     assert.equal(p.menu.hidden, true)
-    assert.equal(p.toggle.attributes["aria-expanded"], "false")
+    assert.equal(p.toggle.focused, true)
   })
 
   test("the window losing focus, to a frame whose presses the page never hears, closes it", () => {

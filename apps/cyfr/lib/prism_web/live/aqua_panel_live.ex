@@ -921,9 +921,7 @@ defmodule PrismWeb.AquaPanelLive do
   # member's thread whose room stands goes back to that room, and any
   # other to today's thread as the panel holds it, or to the blank slate
   # when today's is the one gone, where the next post makes it again. A
-  # closed panel only keeps where its next open lands. An open one closes
-  # the thread's menu, which its hook shows and hides, so the menu of the
-  # thread that went does not stand over the one it lands on.
+  # closed panel only keeps where its next open lands.
   defp leave(socket, removed) do
     landing =
       case socket.assigns.thread do
@@ -931,14 +929,8 @@ defmodule PrismWeb.AquaPanelLive do
         _room -> nil
       end || socket.assigns.today
 
-    cond do
-      not socket.assigns.open -> assign(socket, :thread, landing)
-      landing -> socket |> close_menu() |> show(landing)
-      true -> socket |> close_menu() |> show(nil)
-    end
+    if socket.assigns.open, do: show(socket, landing), else: assign(socket, :thread, landing)
   end
-
-  defp close_menu(socket), do: push_event(socket, "aqua:close_menu", %{})
 
   # What the strip lists, its rows' numbers and the tabs' sums with them
   # (`listed/2`, `beneath/2`): one read of all of it, at every announcement
@@ -2434,6 +2426,7 @@ defmodule PrismWeb.AquaPanelLive do
         tabindex="-1"
         phx-hook="AquaPanel"
         data-to={@to}
+        data-subject={subject_id(assigns)}
         data-today={today?(@thread, @today) && "true"}
         class="aqua-panel flex flex-col text-text-primary focus:outline-none"
       >
@@ -2498,8 +2491,8 @@ defmodule PrismWeb.AquaPanelLive do
             aria-controls={if chat?, do: "shared-more", else: "aqua-panel-pane-menu"}
             aria-expanded="false"
             phx-mounted={JS.ignore_attributes(["aria-expanded"])}
-            aria-label={if chat?, do: "This chat's menu", else: "This thread's menu"}
-            title={if chat?, do: "This chat's menu", else: "This thread's menu"}
+            aria-label={menu_label(chat?)}
+            title={menu_label(chat?)}
             class="icon-button"
           >
             <.icon name="dots" />
@@ -3225,6 +3218,14 @@ defmodule PrismWeb.AquaPanelLive do
     >{@tells}</span></span>
     """
   end
+
+  defp menu_label(true), do: "People and options for this chat"
+  defp menu_label(false), do: "This thread's menu"
+
+  # The chat or thread the panel shows, whose menu its head opens.
+  defp subject_id(%{external: %{id: id}, to: "chat"}), do: id
+  defp subject_id(%{thread: %{id: id}}), do: id
+  defp subject_id(_assigns), do: nil
 
   defp sheet_label(%{label: label}, "chat"), do: label
   defp sheet_label(_external, _to), do: "Your Aqua"

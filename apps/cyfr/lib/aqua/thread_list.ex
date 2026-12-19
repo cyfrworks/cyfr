@@ -108,7 +108,8 @@ defmodule Aqua.ThreadList do
   letters folded to lower case (`:tag`); nil asks for none. `kinds:` asks
   for those kinds alone, `archived:` true for the archived ones alone and
   false for those not archived, `counted:` true for those alone that hold
-  something to count, a post unread or work open or waiting on them, and
+  something to count, a post unread, a turn running or work waiting on
+  them, and
   `limit:` for the latest so many of the
   athanor's own threads asked for, the store choosing them after every
   other option, so a caller that asks for more reaches the oldest, and

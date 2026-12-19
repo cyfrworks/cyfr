@@ -904,7 +904,8 @@ defmodule PrismWeb.SharedThreadLive do
         id="shared-more"
         hidden
         phx-mounted={JS.ignore_attributes(["hidden"])}
-        aria-label="This chat"
+        aria-label="People and options for this chat"
+        tabindex="-1"
         class="aqua-panel-menu"
       >
         <div class="space-y-2 p-2">
