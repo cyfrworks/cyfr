@@ -537,7 +537,7 @@ let SHELL_URL = null;
 
 async function openShell(page, url = SHELL_URL) {
   await page.goto(url);
-  await page.waitForSelector("#canvas", { timeout: 30_000 });
+  await page.waitForSelector("#canvas", { state: "attached", timeout: 30_000 });
   await page.waitForSelector(".phx-connected", { timeout: 30_000 });
   await page.waitForSelector("#aqua-strip-doors", { state: "attached", timeout: 30_000 });
   await handAt(page, "canvas");
@@ -1729,24 +1729,27 @@ async function handOneAtATime(page) {
     }));
   }
 
-  const markets = `#aqua-strip-thread-${threads.get("markets")} button`;
-  await page.click(markets);
+  const shows = (at, by) => lib.waitFor(async () => ((await handShows(page)) === at ? true : null), { timeoutMs: 10_000, stepMs: 50, what: `the ${at} by ${by}` }).then(() => true, () => false);
+  const pressMarkets = async () => {
+    await page.click(`#aqua-strip-thread-${threads.get("markets")} button`);
+    await shows("messages", "the row of markets");
+  };
+  await pressMarkets();
   await showing(page, "markets", "markets shown by its row");
   seen.messages = { at: await handShows(page), ...(await read()) };
   // The browser's Back, from the messages and from the canvas, and Escape
   // on the canvas, are to the strip.
-  const strip = (by) => lib.waitFor(async () => ((await handShows(page)) === "strip" ? true : null), { timeoutMs: 10_000, stepMs: 50, what: `the strip by ${by}` }).then(() => true, () => false);
   await page.goBack();
-  seen.back_from_messages = await strip("Back from messages");
-  await page.click(markets);
+  seen.back_from_messages = await shows("strip", "Back from messages");
+  await pressMarkets();
   await handAt(page, "canvas");
   await page.goBack();
-  seen.back_from_canvas = await strip("Back from a canvas");
-  await page.click(markets);
+  seen.back_from_canvas = await shows("strip", "Back from a canvas");
+  await pressMarkets();
   await handAt(page, "canvas");
   await page.keyboard.press("Escape");
-  seen.escape_from_canvas = await strip("Escape on a canvas");
-  await page.click(markets);
+  seen.escape_from_canvas = await shows("strip", "Escape on a canvas");
+  await pressMarkets();
   await handAt(page, "canvas");
   await showing(page, "markets", "markets shown on its canvas");
   seen.canvas = await read();
