@@ -30,7 +30,6 @@ defmodule PrismWeb.TypedSecretFieldsTest do
     {"live/vault_live.ex", "token_url"} => "a provider's address",
     {"live/vault_live.ex", "{name}"} => "a share's caps, which are numbers",
     {"live/programs_live.ex", "{field}"} => "a browser's definition, sent back as it was drawn",
-    {"live/settings_live/platform_live.ex", "key"} => "the name of a setting",
     {"live/settings_live/platform_live.ex", ~S|{"value[#{@setting.key}]"}|} =>
       "a setting whose value the page shows as it stands",
     {"live/settings_live/canvases_component.ex", "key"} => "the name of a thread",

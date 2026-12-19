@@ -161,27 +161,24 @@ defmodule PrismWeb.TypedSecretFramesTest do
       nil
     )
 
-    saved = Application.get_all_env(:opentelemetry)
+    # Started afresh under this exporter, and again after the test under
+    # what stood before, which is restored first.
+    restart = fn ->
+      _ = Application.stop(:opentelemetry)
+      {:ok, _} = Application.ensure_all_started(:opentelemetry)
+    end
 
     on_exit(fn ->
       :telemetry.detach(id)
       :telemetry.detach({OpentelemetryPhoenix, :live_view})
-      _ = Application.stop(:opentelemetry)
-
-      for {key, _} <- Application.get_all_env(:opentelemetry),
-          do: Application.delete_env(:opentelemetry, key)
-
-      Application.put_all_env(opentelemetry: saved)
-      {:ok, _} = Application.ensure_all_started(:opentelemetry)
+      restart.()
     end)
 
-    :ok = Application.stop(:opentelemetry)
-
-    Application.put_env(:opentelemetry, :processors, [
+    Prima.Test.Env.put_app_env(:opentelemetry, :processors, [
       {:otel_simple_processor, %{exporter: {:otel_exporter_pid, test}}}
     ])
 
-    {:ok, _} = Application.ensure_all_started(:opentelemetry)
+    restart.()
     OpentelemetryPhoenix.attach_liveview_handlers()
   end
 

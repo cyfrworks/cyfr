@@ -188,7 +188,10 @@ defmodule CyfrWeb.TypedSecrets do
   end
 
   defp was(:error, reason, stacktrace),
-    do: inspect(Exception.normalize(:error, reason, stacktrace).__struct__)
+    do:
+      Exception.normalize(:error, reason, stacktrace).__struct__
+      |> Module.split()
+      |> Enum.join(".")
 
   defp was(kind, _reason, _stacktrace), do: to_string(kind)
 
