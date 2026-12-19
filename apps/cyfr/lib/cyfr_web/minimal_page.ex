@@ -62,6 +62,7 @@ defmodule CyfrWeb.MinimalPage do
           align-items: center;
           justify-content: center;
           min-height: 100vh;
+          overflow-wrap: anywhere;
         }
         .card { text-align: center; max-width: 420px; padding: 3rem 2rem; }
         .icon {

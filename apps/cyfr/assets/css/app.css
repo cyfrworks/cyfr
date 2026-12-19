@@ -177,6 +177,20 @@ body {
 /* One ring says where the keyboard is, on every control, and one colour a
  * tick. A link in a sentence is its ink, underlined. */
 @layer base {
+  /* A word no line holds, an address or a file's name, breaks, so what a
+   * person or a server wrote never makes a page wider than its screen. A
+   * button gives way only to a name longer than its line, and a table's
+   * columns keep their words whole. */
+  body {
+    overflow-wrap: anywhere;
+  }
+  :is(summary, table) {
+    overflow-wrap: break-word;
+  }
+  .btn {
+    flex-shrink: 0;
+    max-width: 100%;
+  }
   :focus-visible {
     outline: 3px solid var(--color-border-focus);
     outline-offset: 2px;

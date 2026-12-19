@@ -116,7 +116,7 @@ defmodule PrismWeb.SystemLayer.Share do
             checked={@choice["audience"] == thread_value(thread.id)}
             data-thread={thread.id}
           />
-          <span>{thread.name}</span>
+          <span class="min-w-0">{thread.name}</span>
         </label>
         <p
           :if={@prompt.subject.threads == []}
