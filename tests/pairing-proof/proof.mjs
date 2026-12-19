@@ -142,7 +142,7 @@ async function main(browser) {
   const segment = (await peopleAt(X)).find((p) => p.identifier === identifier)?.segment;
   await laptop.goto(`${X.origin}/a/${encodeURIComponent(segment)}/api-keys`);
   await laptop.waitForSelector(".phx-connected", { timeout: 60_000 });
-  await laptop.locator("button", { hasText: "Create Key" }).click();
+  await laptop.locator('[data-test="api-key-new"]').click();
   await laptop.locator('#api-key-form input[name="name"]').fill("pairing-proof");
   await laptop.locator('#api-key-form button[type="submit"]').click();
   await laptop.waitForSelector(`${layer} [data-test="confirmation"][data-own="true"]`, { timeout: 30_000 });
@@ -155,7 +155,7 @@ async function main(browser) {
     const signed = answer(device, requested.result.request, { home: X.origin, purpose: "confirm" });
     confirmedByDevice = await ch.intent("confirmation.confirm", { ref: waiting.ref, answer: signed });
   }
-  const keyShown = await laptop.waitForFunction(() => document.body.innerText.includes("It will not be shown again"), null,
+  const keyShown = await laptop.waitForSelector('#api-key-made [data-test="shown-secret"]',
     { timeout: 30_000 }).then(() => true).catch(() => false);
   record.device_confirm = {
     pending: waiting ? { operation: waiting.operation, methods: waiting.methods } : null,

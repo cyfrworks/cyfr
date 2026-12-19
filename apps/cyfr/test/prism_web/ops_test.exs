@@ -264,6 +264,22 @@ defmodule PrismWeb.OpsTest do
       refute_received :ran
     end
 
+    # The openings' registry restarts with its tree while the web's pages
+    # live on (`Cyfr.Application`): a call asked in between finds no
+    # registry. A second VM with the same code and no registry started is
+    # that moment, without ending the suite's own openings.
+    test "with the openings' registry gone answers the lost control plane, and no task of a page raises" do
+      paths = Enum.flat_map(:code.get_path(), &[~c"-pa", &1])
+      # Linked: the second VM ends with the test.
+      {:ok, vm, _node} = :peer.start_link(%{connection: :standard_io, args: paths})
+      instance = %Prima.Instance{id: "sample", activation: String.duplicate("1", 16)}
+
+      assert :peer.call(vm, Process, :whereis, [Cyfr.Instances.Registry]) == nil
+
+      assert :peer.call(vm, Ops, :run_to_end, [instance, &:erlang.self/0]) ==
+               {:error, :control_plane_lost}
+    end
+
     test "of an open CYFR holds a ticket until it returns, counted by an idle close as busy" do
       instance = Arca.Test.SuiteBoot.instance()
       test = self()

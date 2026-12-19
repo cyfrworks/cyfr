@@ -181,7 +181,16 @@ defmodule Sanctum.Providers.Vault do
           words: %{
             title: "Add the credential",
             sentence:
-              "It is sealed in your vault, and only what you allow when you are asked may use it."
+              "It is sealed in your vault, and only what you allow when you are asked may use it.",
+            labels: %{
+              "hosts" => "May be sent to",
+              "scheme" => "Scheme",
+              "port" => "Port",
+              "methods" => "Methods",
+              "paths" => "Paths",
+              "field_names" => "Stored as",
+              "disclosed" => "Reagents may read it"
+            }
           }
         ),
         Operation.new(

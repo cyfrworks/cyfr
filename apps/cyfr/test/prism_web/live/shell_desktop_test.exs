@@ -1256,11 +1256,7 @@ defmodule PrismWeb.ShellDesktopTest do
       }
 
       entering =
-        Sanctum.TestContext.confirmed(person, :credential_entry, %{
-          operation: "vault.create",
-          arguments: params,
-          resource: params.name
-        })
+        Sanctum.TestContext.confirmed_change(person, "vault.create", params, params.name)
 
       {:ok, entry} = Sanctum.Vault.create(entering, params)
       view = shell!(conn)

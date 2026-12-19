@@ -32,7 +32,8 @@ defmodule PrismWeb.CoreComponents do
     * A busy button's state is ended on every outcome, a refusal and a
       dropped connection among them.
     * A field's label and its refusal are tied to the field by
-      `form_field/1`, never by raw markup beside it: the label by `for`,
+      `form_field/1`, a tick box's by `tick_field/1`, never by raw
+      markup beside it: the label by `for`,
       and the refusal by the id `input/1` and `textarea/1` name in their
       `aria-describedby` (`<the control's id>-refusal`).
   """
@@ -1111,6 +1112,39 @@ defmodule PrismWeb.CoreComponents do
   end
 
   @doc """
+  A tick-box row of a form: the box (the slot), its label beside it, at
+  most one line of help under the label, and the refusal for what the box
+  holds, tied to the box as `form_field/1` ties a field's. `for` is the
+  box's id; the help is `<for>-hint` and the refusal `<for>-refusal`, for
+  the box's `aria-describedby`.
+  """
+  attr :label, :string, required: true
+  attr :for, :string, required: true
+  attr :hint, :string, default: nil
+  attr :refusal, :string, default: nil
+  attr :class, :string, default: ""
+  slot :inner_block, required: true
+
+  def tick_field(assigns) do
+    ~H"""
+    <div class={["flex items-start gap-2", @class]}>
+      {render_slot(@inner_block)}
+      <div class="min-w-0 space-y-1">
+        <label for={@for} class="block cursor-pointer text-read text-text-primary">{@label}</label>
+        <p
+          :if={@hint && !@refusal}
+          id={@for <> "-hint"}
+          class="max-w-prose-line text-note text-text-muted"
+        >
+          {@hint}
+        </p>
+        <.field_refusal :if={@refusal} id={@for <> "-refusal"}>{@refusal}</.field_refusal>
+      </div>
+    </div>
+    """
+  end
+
+  @doc """
   One of a few, chosen by a press: the chosen one shows itself, which is
   the press's whole answer. Each option is `{value, words}`; a press sends
   `event` with the value under `param`.
@@ -1163,6 +1197,95 @@ defmodule PrismWeb.CoreComponents do
     >
       {render_slot(@inner_block)}
     </p>
+    """
+  end
+
+  @doc """
+  A quiet button that copies `text`: an address, a key shown once. `what`
+  names what is copied for a reader who cannot see what it stands beside.
+  The press is answered on the button, by the browser (`assets/js/clipboard.js`):
+  it reads "Copied" for a moment, or "Could not copy", and a reader hears
+  the same from its status element.
+  """
+  attr :text, :string, required: true
+  attr :what, :string, default: nil
+  attr :label, :string, default: "Copy"
+  attr :rest, :global
+
+  def copy_button(assigns) do
+    ~H"""
+    <.button
+      type="button"
+      variant="secondary"
+      size="sm"
+      data-copy
+      aria-label={@what && "Copy #{@what}"}
+      phx-click={JS.dispatch("phx:clipboard", detail: %{text: @text})}
+      phx-mounted={JS.ignore_attributes(["data-copied"])}
+      {@rest}
+    >
+      <span data-copy-label>{@label}</span><span
+        data-copy-said
+        role="status"
+        aria-live="polite"
+        class="sr-only"
+      ></span>
+    </.button>
+    """
+  end
+
+  @doc """
+  What few people need, folded under a word that names it: an identifier
+  under "Details", the rest of a form under "Advanced". It stays as the
+  person left it, open or closed, while the page draws again; `open`
+  draws it open from the start.
+  """
+  attr :id, :string, required: true
+  attr :summary, :string, default: "Details"
+  attr :open, :boolean, default: false
+  attr :class, :string, default: nil
+  slot :inner_block, required: true
+
+  def details_fold(assigns) do
+    ~H"""
+    <details
+      id={@id}
+      open={@open}
+      phx-mounted={JS.ignore_attributes(["open"])}
+      class={["text-note text-text-secondary", @class]}
+    >
+      <summary class="cursor-pointer select-none text-text-muted hover:text-text-primary">
+        {@summary}
+      </summary>
+      <div class="mt-3">{render_slot(@inner_block)}</div>
+    </details>
+    """
+  end
+
+  @doc """
+  What a press on a row answered, drawn in that row: a refusal as one, what
+  was done as a plain line, each of its lines by itself, another party's
+  words in an element of their own (`said_line/1`). One answer is drawn at
+  a time: `%{kind: :refused | :said, lines: [words]}`.
+  """
+  attr :answer, :map, required: true
+
+  def row_answer(assigns) do
+    ~H"""
+    <div data-test="row-answer" data-kind={@answer.kind} class="space-y-1">
+      <%= for {line, at} <- Enum.with_index(@answer.lines) do %>
+        <.field_refusal :if={@answer.kind == :refused and at == 0}>
+          <.said_line id={"row-answer-#{at}"} line={line} />
+        </.field_refusal>
+        <p
+          :if={@answer.kind != :refused or at > 0}
+          role="status"
+          class="max-w-prose-line text-note text-text-secondary"
+        >
+          <.said_line id={"row-answer-#{at}"} line={line} />
+        </p>
+      <% end %>
+    </div>
     """
   end
 

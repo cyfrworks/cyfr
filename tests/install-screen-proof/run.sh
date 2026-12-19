@@ -846,18 +846,19 @@ screen_confirms() {
   sleep 3
   screen_press 'API Keys' last || fail "the search listed no API Keys result to press ($GUEST_DIR/screen-press.txt)"
   sleep 8
-  check "the search's API Keys result opens the API Keys page, its Create Key shown" screen_shows 'Create Key' 10
+  check "the search's API Keys result opens the API Keys page, its Create key shown" screen_shows 'Create key' 10
   check "screenshot screen-api-keys.png" guest_screenshot screen-api-keys.png
-  # Create Key opens the form; Tab reaches its name, and Enter there
-  # submits it, which asks the fresh confirmation.
-  screen_press 'Create Key' || fail "the screen did not press Create Key ($GUEST_DIR/screen-press.txt)"
+  # Create key opens the form, and the header's button goes; Tab reaches
+  # the form's name, and Enter there submits it, which asks the fresh
+  # confirmation.
+  screen_press 'Create key' || fail "the screen did not press Create key ($GUEST_DIR/screen-press.txt)"
   sleep 3
   since=$(guest_ssh 'date +%s')
   printf '\tproof-key\n' | guest_keys || fail "QMP did not type the key's name"
   sleep 6
   check "screenshot screen-confirm-asked.png" guest_screenshot screen-confirm-asked.png
   confirm_page_until confirm-drawn "$since" 60
-  check "Create Key opened the screen's own page by itself, which asks for the key CYFR is asked to make in its words" \
+  check "Create key opened the screen's own page by itself, which asks for the key CYFR is asked to make in its words" \
     sh -c 'grep -q "action=\"/confirm/decide\"" "$1" && grep -qF "Make the API key proof-key?" "$1"' sh "$GUEST_DIR/shell-confirm-drawn.html"
   check "screenshot screen-confirm-drawn.png" guest_screenshot screen-confirm-drawn.png
   ref=$CONFIRM_REF
@@ -883,9 +884,10 @@ screen_confirms() {
 
   step "a wrong PIN, then the PIN again, confirm it on this screen"
   since=$(guest_ssh 'date +%s')
-  screen_press 'Create API Key' || fail "the screen did not press the key's Create API Key again ($GUEST_DIR/screen-press.txt)"
+  # The one Create key on the screen now is the form's own.
+  screen_press 'Create key' || fail "the screen did not press the form's Create key again ($GUEST_DIR/screen-press.txt)"
   confirm_page_until confirm-again "$since" 60
-  check "Create API Key pressed again opens the screen's own page for the same request" \
+  check "Create key pressed again opens the screen's own page for the same request" \
     sh -c 'grep -qF "Make the API key proof-key?" "$1" && grep -qF "$2" "$1"' sh "$GUEST_DIR/shell-confirm-again.html" "$ref"
   check "a wrong PIN, 000000, is tapped into the confirmation and its Confirm tapped" confirm_tapped 000000
   sleep 6

@@ -2065,14 +2065,12 @@ defmodule PrismWeb.SystemLayer do
         assign(socket, :error, "Name the host the credential may be sent to.")
 
       true ->
+        # A key of one value, built where every page builds one; what the
+        # prompt's form says of its destination and disclosure is laid over.
         args =
-          %{
-            "name" => subject.name,
-            "kind" => "api_key",
-            "fields" => %{subject.field => secret},
-            "destination" => destination,
-            "disclose" => disclose_param(params)
-          }
+          %{name: subject.name, value: secret, hosts: destination["hosts"], field: subject.field}
+          |> PrismWeb.VaultKey.create_args()
+          |> Map.merge(%{"destination" => destination, "disclose" => disclose_param(params)})
 
         case layer_call(socket, prompt, :resubmit, "vault.create", args) do
           {:asked, socket} -> socket
@@ -3475,6 +3473,18 @@ defmodule PrismWeb.SystemLayer do
   # holds the rest, a long list among them.
   @open_details ~w(audience chat direction from to stored warnings consequences)
 
+  # A credential's binding is read before it is confirmed too, never under
+  # Details: where its material may be sent, what it is stored as and
+  # whether reagents may read it (`Sanctum.Vault.create_details/3`), and
+  # for a change of destination each part with what it was
+  # (`Sanctum.Vault.rebind_details/2`). The names are the vault's own, so
+  # only its operations open them: a program's hosts and a file offer's
+  # paths stay where their cards put them.
+  @binding_details Enum.flat_map(
+                     ~w(hosts scheme port methods paths field_names disclosed),
+                     &[&1, &1 <> "_before"]
+                   )
+
   # A frame's request: CYFR's preview of the call that runs, every value
   # it binds open, the values its operation's owner bound first
   # (`Sanctum.Catalog.describe/3`), and under Details the frame that asked
@@ -3540,13 +3550,17 @@ defmodule PrismWeb.SystemLayer do
 
   defp body(assigns), do: ~H""
 
+  # The details a card of `preview` draws open, where its caller names none.
+  defp open_details(%{"operation" => "vault." <> _action}), do: @open_details ++ @binding_details
+  defp open_details(_preview), do: @open_details
+
   attr :preview, :map, required: true
   attr :words, :map, default: nil
   attr :asker, :map, default: nil
   attr :asked_by, :string, default: nil
   attr :id, :string, required: true
   attr :test, :string, required: true
-  attr :open, :list, default: @open_details
+  attr :open, :list, default: nil
 
   # A change as CYFR stored or built it: the facts its approval binds
   # open (what it concerns, where, a share's chat and its warnings, and
@@ -3556,6 +3570,8 @@ defmodule PrismWeb.SystemLayer do
   # card opens and left as the person sets it: a share's confirm is the
   # share, so who it reaches and its warnings are read before the passkey.
   defp facts(assigns) do
+    assigns = assign(assigns, :open, assigns.open || open_details(assigns.preview))
+
     {open, closed} =
       (assigns.preview["details"] || %{})
       |> Enum.sort()

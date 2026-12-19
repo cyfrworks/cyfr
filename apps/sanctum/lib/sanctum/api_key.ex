@@ -54,10 +54,88 @@ defmodule Sanctum.ApiKey do
     {"storage_read", "Read files, runs and logs"},
     {"entry_manage", "Add, reset and delete reagents and tinctures"},
     {"storage_write", "Write files itself, while a reagent it runs asks you first"},
-    {"admin", "Manage keys, webhooks and programs"},
+    {"admin", "Manage keys, webhooks, programs and MCP servers"},
     {"vault_read", "List OAuth clients"}
   ]
   @permission_names Enum.map(@permissions, &elem(&1, 0))
+
+  # What each permission lets a key do, line by line in a person's words:
+  # what a page lists before a key is made. Each line names the
+  # operations it speaks for, so the words are held to the operations'
+  # own gates: a test walks every provider's operations and fails when one
+  # a key can call under a permission is spoken for by no line of that
+  # permission, or a line names one that permission does not gate. A gate
+  # is the permission an operation declares, or one its handling asks for
+  # in code. An operation only a person signed in can call (`consent:
+  # :interactive`) is no key's, and no line names one. `needs` names a
+  # second permission that gates every operation the line names; an
+  # operation two permissions gate is named under each, or on a line that
+  # says the second. `check` names a file that asks for the permission in
+  # code, where no operation declares it. Words only: nothing here decides
+  # what a key may call.
+  @with_runs "With “Read files, runs and logs” too: "
+  @lets %{
+    "execute" => [
+      {"Run reagents, and list and follow their runs",
+       ~w(execution.run execution.run_stream execution.status execution.list)},
+      {@with_runs <>
+         "read a run's log, stop a run, and run again a failed run that a schedule or a feed started",
+       ~w(execution.logs execution.cancel execution.retry), needs: "storage_read"},
+      {"Make, change, pause and delete schedules",
+       ~w(schedule.create schedule.update schedule.get schedule.list schedule.pause
+          schedule.resume schedule.re_resolve schedule.delete)},
+      {"Start builds and read how they stand", ~w(build.compile build.status)},
+      {"Write a canvas's page", ~w(canvas.write)},
+      {"Set, press and remove feeds", ~w(feed.bind feed.press feed.remove)}
+    ],
+    "entry_read" => [
+      {"Read the metadata and files of reagents and tinctures",
+       ~w(entry.get_blob entry.read_resource)},
+      {"Discover published ones", ~w(entry.discover)},
+      {"List the models Aqua can use", [], check: "apps/cyfr/lib/aqua/models.ex"}
+    ],
+    "storage_read" => [
+      {"Read files, and the source of reagents and tinctures",
+       ~w(file.list file.read resource.read source.read source.tree source.grep)},
+      {"Read runs, with their events and logs",
+       ~w(record.get record.list record.payload execution.read_resource)},
+      {"Read the logs of calls and of what was refused",
+       ~w(call_log.list call_log.get call_log.stats call_log.correlate decision.list
+          decision.get decision.correlate decision.list_global decision.get_global
+          policy_log.list policy_log.get policy_log.correlate)},
+      {"Read your webhooks' settings, never a secret, and how long records are kept",
+       ~w(webhook.list webhook.get retention.get)}
+    ],
+    "entry_manage" => [
+      {"Add, reset and delete reagents and tinctures; publishing one takes you, signed in",
+       ~w(entry.create entry.fork entry.pull entry.reset entry.delete entry.removal)}
+    ],
+    "storage_write" => [
+      {"Write, move and delete files, Aqua's own instructions among them; a reagent it runs still asks you first",
+       ~w(file.write file.move file.delete)},
+      {"Change the source of reagents and tinctures", ~w(source.write source.edit source.delete)},
+      {"Withdraw a file you offered", ~w(file.withdraw)},
+      {"Set how long records are kept", ~w(retention.set)}
+    ],
+    "admin" => [
+      {"Make, replace and revoke API keys, and read which keys there are, never a key itself",
+       ~w(key.create key.rotate key.revoke key.list key.get)},
+      {"Make, change and revoke webhooks, and replace a webhook's secret",
+       ~w(webhook.create webhook.update webhook.revoke webhook.rotate)},
+      {"Read, check, refresh, enable, disable and remove your saved programs and MCP servers, and restart a program; adding or changing one takes you, signed in",
+       ~w(programs.get programs.test programs.refresh programs.enable programs.disable
+          programs.delete programs.restart connections.get connections.test
+          connections.refresh connections.enable connections.disable connections.delete)},
+      {"Send a notice to a webhook it names", ~w(system.notify)},
+      {"Run the cleanup of old records", ~w(retention.cleanup)},
+      {@with_runs <> "read every stored file of yours, not only threads and data",
+       ~w(resource.read), needs: "storage_read"}
+    ],
+    "vault_read" => [
+      {"List the providers you set an OAuth app for, with who set each and when, never a secret",
+       ~w(oauth.list)}
+    ]
+  }
 
   @run ["execute", "entry_read", "storage_read"]
 
@@ -65,7 +143,7 @@ defmodule Sanctum.ApiKey do
   @presets [
     {"Run tools and read their runs", @run},
     {"Build reagents and tinctures", @run ++ ["entry_manage", "storage_write"]},
-    {"Manage keys and webhooks", ["admin"]}
+    {"Manage keys, webhooks, programs and MCP servers", ["admin"]}
   ]
 
   # ============================================================================
@@ -75,6 +153,42 @@ defmodule Sanctum.ApiKey do
   @doc "The permissions a key may hold, each with what it lets the key do, in reading order."
   @spec permissions() :: [{String.t(), String.t()}]
   def permissions, do: @permissions
+
+  @doc """
+  What each permission lets a key do, line by line, in reading order:
+  every permission of `permissions/0` with at least one line.
+  """
+  @spec lets() :: [{String.t(), [String.t()]}]
+  def lets, do: for({name, lines} <- spoken(), do: {name, Enum.map(lines, & &1.line)})
+
+  @doc """
+  `lets/0` with what holds each line to the operations: the operations
+  the line speaks for (`operations`, as `tool.action`), a second
+  permission that gates them as well (`needs`, or nil), and a file that asks
+  for the permission in code where no operation declares it (`check`, or
+  nil).
+  """
+  @spec spoken() :: [
+          {String.t(),
+           [
+             %{
+               line: String.t(),
+               operations: [String.t()],
+               needs: String.t() | nil,
+               check: String.t() | nil
+             }
+           ]}
+        ]
+  def spoken do
+    for name <- @permission_names do
+      {name, @lets |> Map.get(name, []) |> Enum.map(&spoken_line/1)}
+    end
+  end
+
+  defp spoken_line({line, operations}), do: spoken_line({line, operations, []})
+
+  defp spoken_line({line, operations, opts}),
+    do: %{line: line, operations: operations, needs: opts[:needs], check: opts[:check]}
 
   @doc """
   The presets a person ticks a key's permissions from, each its name and
