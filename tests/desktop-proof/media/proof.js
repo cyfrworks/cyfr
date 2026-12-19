@@ -130,15 +130,11 @@ const draft = (wc) => js(wc, `(() => {
   return {waiting: refs("data-phx-active-refs"), uploaded: refs("data-phx-done-refs"), sent: (${SENT}).length}
 })()`)
 
-// Aqua's composer: Aqua's button shows its list, whose Today opens the
-// panel on today's thread.
+// Aqua's composer: today's row of the strip opens the panel on today's
+// thread, at any width.
 async function openComposer(wc) {
-  await waitFor(() => js(wc, `!!document.querySelector("#aqua-panel-button")`), "Aqua's button")
-  if (!(await js(wc, `!!${COMPOSER}`))) {
-    await js(wc, `document.querySelector("#aqua-panel-button").click(); true`)
-    await waitFor(() => js(wc, `!!document.querySelector('#aqua-panel-root[data-showing="list"] #aqua-panel-daily-row')`), "Aqua's list")
-    await js(wc, `document.querySelector("#aqua-panel-daily-row").click(); true`)
-  }
+  await waitFor(() => js(wc, `!!document.querySelector("#aqua-strip-thread-daily")`), "today's row")
+  if (!(await js(wc, `!!${COMPOSER}`))) await js(wc, `document.querySelector("#aqua-strip-thread-daily button").click(); true`)
   await waitFor(() => js(wc, `!!${COMPOSER} && !${COMPOSER}.disabled`), "Aqua's composer")
 }
 

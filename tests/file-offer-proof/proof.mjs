@@ -372,51 +372,51 @@ async function threadPosition(page, post) {
   });
 }
 
-// The one panel (PrismWeb.AquaPanelLive) and Chats' list, which the strip's
-// Chats opens in the panel's place: the chat while the panel says `chat`,
+// The one panel (PrismWeb.AquaPanelLive): the chat while it says `chat`,
 // today's thread with the chat named over it while it says `aqua`.
 const present = (page, selector) => page.locator(selector).count().then((n) => n > 0);
 const chatPane = '#aqua-panel-sheet[data-to="chat"]';
 const aquaPane = '#aqua-panel-sheet[data-to="aqua"]';
-const LISTED = '#aqua-panel-root[data-showing="list"]';
 
-// The shared thread picked from Chats' list, its chat shown. Chats is at
-// the strip's foot, which in the hand an open list or panel covers, so
-// whatever is open is closed first.
+// The shared thread pressed on the strip, under Chats, its chat shown. In
+// the hand, where a thread takes the screen, the way back in its head is to
+// the strip.
 async function openShared(page) {
-  const chats = `${LISTED}[data-door="chats"]`;
-  if (!(await present(page, chats))) {
-    const close = page.locator("#aqua-panel-list-close:visible, #aqua-panel-close:visible").first();
-    if (await close.count()) {
-      await close.click();
-      await page.waitForSelector("#aqua-panel-root:not([data-open])", { state: "attached" });
-    }
-    await page.locator("#aqua-strip-chats").click();
-    await page.waitForSelector(chats, { state: "attached" });
-  }
-  await page.locator("#aqua-panel-list").getByText(setup.thread.title).first().click();
-  await page.waitForSelector(LISTED, { state: "detached" });
+  await page.waitForSelector("#aqua-strip-doors", { state: "attached" });
+  const back = page.locator('[data-test="to-strip"]:visible');
+  if (await back.count()) await back.click();
+  await page.locator("#aqua-strip-chats").click();
+  await page.locator("#aqua-strip-threads").getByText(setup.thread.title, { exact: true }).first().click();
   await page.waitForSelector(`${chatPane} #shared-messages`);
+}
+
+// The chat put away: by the panel's × on the desk, and in the hand by the
+// switch to the thread's canvas.
+async function closeChat(page) {
+  const canvas = page.locator('[data-test="sides"] [phx-value-side="canvas"]:visible');
+  await ((await canvas.count()) ? canvas : page.locator("#aqua-panel-close")).click();
+  await page.waitForSelector("#aqua-panel-sheet", { state: "detached" });
 }
 
 // Where the canvas begins and ends beside the open panel: on the desk the
 // panel stands at the strip's right edge and the canvas begins at the
-// panel's; in the hand the canvas has the screen's width and ends at the top
-// of the strip's bar.
+// panel's; in the hand the panel is the whole screen, and the canvas under
+// it has that but for the head it stands under.
 const canvasEdge = (page) => page.evaluate(() => {
   const box = (el) => (el ? el.getBoundingClientRect() : null);
   const strip = box(document.getElementById("aqua-strip"));
   const panel = box(document.getElementById("aqua-panel-sheet"));
   const canvas = box(document.querySelector(".canvas-shell"));
   return {
-    hand: window.innerWidth < 1024, strip_right: strip && strip.right, strip_top: strip && strip.top,
-    panel_left: panel && panel.left, panel_right: panel && panel.right,
-    canvas_left: canvas && canvas.left, canvas_bottom: canvas && canvas.bottom,
+    hand: window.innerWidth < 1024, screen: [window.innerWidth, window.innerHeight], strip_right: strip && strip.right,
+    panel_left: panel && panel.left, panel_right: panel && panel.right, panel_top: panel && panel.top, panel_bottom: panel && panel.bottom,
+    canvas_left: canvas && canvas.left, canvas_right: canvas && canvas.right, canvas_top: canvas && canvas.top, canvas_bottom: canvas && canvas.bottom,
   };
 });
 const afterStrip = (e) =>
   e.hand
-    ? e.canvas_left === 0 && e.strip_top > 0 && Math.abs(e.canvas_bottom - e.strip_top) <= 1
+    ? e.panel_left === 0 && e.panel_top === 0 && e.panel_right === e.screen[0] && e.panel_bottom === e.screen[1] &&
+      e.canvas_left === 0 && e.canvas_right === e.screen[0] && e.canvas_top === 48 && e.canvas_bottom === e.screen[1]
     : e.strip_right > 0 && Math.abs(e.panel_left - e.strip_right) <= 1 && Math.abs(e.canvas_left - e.panel_right) <= 1;
 
 async function checkThreadScroll(sender, recipient) {
@@ -447,8 +447,7 @@ async function checkThreadScroll(sender, recipient) {
   await send(latest);
   await Promise.all(views.map(({ page }) => threadPosition(page, latest)));
   for (const { page } of views) {
-    await page.locator("#aqua-panel-close").click();
-    await page.waitForSelector("#aqua-panel-sheet", { state: "detached" });
+    await closeChat(page);
     await openShared(page);
   }
   const reopened = await Promise.all(views.map(({ page }) => threadPosition(page, latest)));
@@ -500,30 +499,47 @@ async function checkThreadScroll(sender, recipient) {
 
   row("thread_scroll", edges.every(afterStrip) && [...reopened, ...posted, ...reloaded, narrowed, switchFocused, addFocused].every(
     ({ top, end, visible }) => end > 0 && end - top <= 1 && visible,
-  ), "the canvas begins after the strip and the open panel on the desk and ends above the strip's bar in the hand; the shared thread opened from Chats' list shows its newest post after reopening the panel, Send from earlier history, reload, narrowing the window, and focusing the state switch and the add field there",
+  ), "the canvas begins after the strip and the open panel on the desk, and in the hand the panel is the whole screen; the shared thread pressed on the strip shows its newest post after reopening the panel, Send from earlier history, reload, narrowing the window, and focusing the state switch and the add field there",
   { edges, reopened, posted, reloaded, narrowed, switchFocused, addFocused });
 }
 
-// chat_escape: Escape pressed with the focus inside the panel's chat
-// closes the panel and gives the focus back to Aqua's button at the strip's
-// foot, as its × does: from the chat's write box and from the ×. With the
-// focus outside the panel, on that button, Escape leaves it open. In the
-// hand, where a list takes the screen, the panel's way back brings Chats'
-// list in with the focus, Escape there closes the panel, and so does the
-// list's own ×, the focus back on Aqua's button.
+// chat_escape: on the desk Escape pressed with the focus inside the
+// panel's chat closes the panel and gives the focus back to Aqua's tab on
+// the strip, as its × does: from the chat's write box and from the ×. With
+// the focus outside the panel, on that tab, Escape leaves it open. In the
+// hand Escape, and the way back in the chat's head, are to the strip, the
+// focus on the chat's row.
 async function checkChatEscape({ page }) {
-  const becomes = (selector, want, what, timeoutMs = 5_000) =>
-    waitFor(async () => ((await present(page, selector)) === want ? true : null), { what, timeoutMs }).then(() => true, () => false);
-  const focused = () => page.evaluate(() => document.activeElement?.id || null);
+  const becomes = (read, what, timeoutMs = 5_000) =>
+    waitFor(async () => ((await read()) ? true : null), { what, timeoutMs }).then(() => true, () => false);
+  const focused = () => page.evaluate(() => {
+    const at = document.activeElement;
+    return at?.id || at?.closest("[id^=aqua-strip-thread-]")?.id || null;
+  });
+
+  if (viewport.width < 1024) {
+    const back = [];
+    for (const by of ["Escape", '[data-test="to-strip"]']) {
+      await openShared(page);
+      await page.locator("#shared-input").focus();
+      if (by === "Escape") await page.keyboard.press("Escape");
+      else await page.locator(`${by}:visible`).click();
+      const strip = await becomes(() => page.locator("#aqua-strip-threads").isVisible(), `the strip by ${by}`);
+      const onRow = await becomes(async () => (await focused()) === `aqua-strip-thread-${setup.thread.id}`, "the focus on the chat's row");
+      back.push({ by, strip, on_row: onRow, focus_after: await focused() });
+    }
+    return row("chat_escape", back.every((b) => b.strip && b.on_row),
+      "in the hand Escape in the chat, and the way back in its head, show the strip with the focus on the chat's row", { back });
+  }
+
+  const closes = () => becomes(async () => !(await present(page, "#aqua-panel-sheet")), "the panel closed");
   const escapeFrom = async (selector) => {
     await openShared(page);
     await page.locator(selector).first().focus();
     const at = await focused();
     await page.keyboard.press("Escape");
-    const closed = await becomes("#aqua-panel-sheet", false, `the panel closed by Escape from ${selector}`);
-    return { from: selector, focused_at_press: at, closed, focus_after: await focused() };
+    return { from: selector, focused_at_press: at, closed: await closes(), focus_after: await focused() };
   };
-
   const inside = [await escapeFrom("#shared-input"), await escapeFrom("#aqua-panel-close")];
 
   await openShared(page);
@@ -531,31 +547,14 @@ async function checkChatEscape({ page }) {
   await page.keyboard.press("Escape");
   const outside = {
     from: "#aqua-panel-button",
-    open_after: !(await becomes("#aqua-panel-sheet", false, "the panel closed by Escape from outside it", 2_000)),
+    open_after: !(await becomes(async () => !(await present(page, "#aqua-panel-sheet")), "the panel closed by Escape from outside it", 2_000)),
   };
-  await page.locator("#aqua-panel-close").click();
-  await becomes("#aqua-panel-sheet", false, "the panel closed by its ×");
-
-  const hand = viewport.width < 1024;
-  const listed = [];
-  for (const by of hand ? ["Escape", "#aqua-panel-list-close"] : []) {
-    await openShared(page);
-    await page.locator("#aqua-panel-back").click();
-    await page.locator("#aqua-panel-list").waitFor({ state: "visible" });
-    const listFocused = await waitFor(async () => ((await focused()) === "aqua-panel-list" ? true : null),
-      { what: "the focus in the list the way back brought in", timeoutMs: 5_000 }).then(() => true, () => false);
-    if (by === "Escape") await page.keyboard.press("Escape");
-    else await page.locator(by).click();
-    const closed = await becomes("#aqua-panel-sheet", false, `the panel closed by ${by} from the list`);
-    listed.push({ by, list_focused: listFocused, closed, focus_after: await focused() });
-  }
+  await closeChat(page);
 
   row("chat_escape",
-    inside.every((i) => i.closed && i.focus_after === "aqua-panel-button") && outside.open_after &&
-      listed.length === (hand ? 2 : 0) &&
-      listed.every((l) => l.list_focused && l.closed && l.focus_after === "aqua-panel-button"),
-    "Escape with the focus inside the panel's chat, or on its ×, closes the panel, the focus back on Aqua's button; outside the panel it leaves it open; in the hand the list the way back brings in takes the focus, and Escape there, or its ×, closes the panel with the focus back on Aqua's button",
-    { inside, outside, listed });
+    inside.every((i) => i.closed && i.focus_after === "aqua-panel-button") && outside.open_after,
+    "Escape with the focus inside the panel's chat, or on its ×, closes the panel, the focus back on Aqua's tab; outside the panel it leaves it open",
+    { inside, outside });
 }
 
 // ask_aqua: one draft typed in the chat and one in today's thread, reached
@@ -596,8 +595,7 @@ async function checkAskAqua({ page }) {
 
   counts.push(await toChat());
   const chatText = await page.locator("#shared-messages").innerText();
-  await page.locator("#aqua-panel-close").click();
-  await page.waitForSelector("#aqua-panel-sheet", { state: "detached" });
+  await closeChat(page);
 
   const where = {
     chat_in_chat: chatText.includes(chatDraft), aqua_in_chat: chatText.includes(aquaDraft),
