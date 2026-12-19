@@ -4865,6 +4865,19 @@ defmodule PrismWeb.AquaPanelLiveTest do
       Cyfr.Test.Sandbox.end_views()
     end
 
+    # Settings at its list moves on to its first page where the two stand
+    # side by side, and a press on its close made meanwhile was lost.
+    test "Settings opens at its first page from the desk's strip, and at its list in the hand",
+         %{conn: conn, mine: mine} do
+      for {posture, path} <- [{"desk", "/aqua"}, {"hand", "/settings"}] do
+        panel = child!(settled_desktop!(conn, posture), "aqua-panel")
+        href = PrismWeb.Focus.path(route(mine), path)
+        assert has_element?(panel, ~s(#open-settings[href="#{href}"])), posture
+      end
+
+      Cyfr.Test.Sandbox.end_views()
+    end
+
     test "a thread opened again after Back left its address takes it again, and one at its address moves nothing",
          %{conn: conn, me: me, mine: mine} do
       work = workspace!(me, "Moon report")

@@ -2196,7 +2196,7 @@ defmodule PrismWeb.AquaPanelLive do
         </button>
 
         <div id="aqua-strip-foot" class="aqua-strip-foot">
-          <.strip_links context={@context} />
+          <.strip_links context={@context} hand={@hand} />
         </div>
       </nav>
 
@@ -2733,6 +2733,7 @@ defmodule PrismWeb.AquaPanelLive do
   # them, which the door's root says (aqua_panel.css).
   attr :context, :any, required: true
   attr :own, :boolean, default: true
+  attr :hand, :boolean, default: nil
 
   defp strip_links(assigns) do
     ~H"""
@@ -2749,7 +2750,7 @@ defmodule PrismWeb.AquaPanelLive do
     </button>
     <.link
       id="open-settings"
-      navigate={PrismWeb.Nav.href("/settings", PrismWeb.Focus.route_of(@context))}
+      navigate={PrismWeb.Nav.href(settings_page(@hand), PrismWeb.Focus.route_of(@context))}
       aria-label="Settings"
       class="aqua-strip-row"
     >
@@ -2758,6 +2759,12 @@ defmodule PrismWeb.AquaPanelLive do
     </.link>
     """
   end
+
+  # Where the strip opens Settings: at the desk its first page, which stands
+  # beside the list there, so the window is not drawn again under a press
+  # on its close; else the list, until the page has said what screen it is.
+  defp settings_page(false), do: PrismWeb.Nav.first()
+  defp settings_page(_hand), do: "/settings"
 
   # What a thread is known by: today's date on
   # ink, a chat's letters on a round tint and a thread's on a square one.
