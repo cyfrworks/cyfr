@@ -207,6 +207,16 @@ defmodule Prima.ConfirmationTest do
     end
   end
 
+  test "a preview's detail that could not be drawn as it is is refused by its name" do
+    preview = vectors()["record"]["preview"]
+
+    for value <- ["", "two\nlines", "a\ttab", ["fine", "two\nlines"], [""], "\u007f"] do
+      assert Preview.decode(Map.put(preview, "details", %{"note" => value, "ok" => "x"})) ==
+               {:error, {:not_shown, "note"}},
+             inspect(value)
+    end
+  end
+
   test "a preview too long to show whole is refused by its longest detail's name" do
     preview = vectors()["record"]["preview"]
     text = &String.duplicate("x", &1)

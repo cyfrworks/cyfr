@@ -982,9 +982,9 @@ defmodule Sanctum.Providers.Vault do
 
   defp fmt({:invalid_argument, message} = refusal) when is_binary(message), do: refusal
 
-  # A change too long to show whole where it is confirmed, as the
+  # A change that cannot be shown whole where it is confirmed, as the
   # confirmation refuses it (`Sanctum.Consent.Authz`).
-  defp fmt(%Prima.Refusal{reason: {:too_long, _part}} = refusal), do: refusal
+  defp fmt(%Prima.Refusal{} = refusal), do: refusal
 
   defp fmt({:provider_mismatch, hint}) when is_binary(hint),
     do: "provider_mismatch: the entry is not of the provider #{hint}"

@@ -1424,12 +1424,8 @@ defmodule Opus.Programs.Operations do
     end
   end
 
-  defp confirmed(ctx, {:ok, change}) do
-    case Sanctum.Consent.confirm_program_definition(ctx, change) do
-      {:error, :invalid_request} -> {:error, unshowable()}
-      decided -> decided
-    end
-  end
+  defp confirmed(ctx, {:ok, change}),
+    do: Sanctum.Consent.confirm_program_definition(ctx, change)
 
   defp confirmed(_ctx, {:error, _unrecorded}), do: {:error, unshowable()}
 
@@ -1437,8 +1433,7 @@ defmodule Opus.Programs.Operations do
     do:
       {:invalid_argument,
        "This program cannot be shown in full in its confirmation, so it is not asked: its " <>
-         "command or a setting holds a line break or another control character, or its stored " <>
-         "settings do not read."}
+         "stored settings do not read."}
 
   @doc """
   The `program_definition` change `operation` (`programs.create` or

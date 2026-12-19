@@ -209,10 +209,11 @@ defmodule Sanctum.Consent.Authz do
   consent signal `{:error, {:confirmation_required, %{id, operation,
   expires_at}}}`, its `id` the record's secret.
   `{:error, :invalid_request}` names an action outside the table or a
-  malformed change, and a `t:Prima.Refusal.t/0` whose reason is
-  `{:too_long, name}` refuses a change too long to show whole where it is
-  confirmed, `name` its longest detail, and opens nothing
-  (`Prima.Confirmation.Preview`'s bounds).
+  malformed change, and a `t:Prima.Refusal.t/0` refuses one that could not
+  be shown as it is where it is confirmed, and opens nothing
+  (`Prima.Confirmation.Preview`'s bounds): its reason is `{:too_long,
+  name}`, `name` the longest detail, or `{:not_shown, name}`, the detail
+  that is empty or holds a control character.
   """
   @spec confirm(Context.t(), Sanctum.Pairing.action(), change()) ::
           :ok | {:error, refusal() | {:confirmation_required, map()}}
@@ -511,6 +512,9 @@ defmodule Sanctum.Consent.Authz do
         {:error, {:too_long, name}} ->
           {:error, too_long(words, name, Map.get(change, :stored, %{}))}
 
+        {:error, {:not_shown, name}} ->
+          {:error, not_shown(words, name)}
+
         {:error, _malformed} ->
           {:error, :invalid_request}
       end
@@ -534,6 +538,18 @@ defmodule Sanctum.Consent.Authz do
       reason: {:too_long, name},
       message:
         "This is too long to show in full where it is confirmed, so it is not asked. " <> shorten
+    }
+  end
+
+  # The refusal of a change whose detail `name` could not be drawn as it is.
+  defp not_shown(words, name) do
+    %Prima.Refusal{
+      class: :invalid_argument,
+      reason: {:not_shown, name},
+      message:
+        "“#{Prima.Operation.label(words, name)}” cannot be shown as it is, so this is not asked: it " <>
+          "is empty, or holds a line break, a tab or another control character. Type it again " <>
+          "without it."
     }
   end
 
@@ -575,6 +591,9 @@ defmodule Sanctum.Consent.Authz do
 
         {:error, {:too_long, name}} ->
           {:error, too_long(Sanctum.Catalog.words(operation), name, %{})}
+
+        {:error, {:not_shown, name}} ->
+          {:error, not_shown(Sanctum.Catalog.words(operation), name)}
 
         {:error, _unheld} ->
           {:error, {:invalid_argument, unpreviewable()}}

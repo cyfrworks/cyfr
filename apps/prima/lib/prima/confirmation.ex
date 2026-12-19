@@ -37,6 +37,9 @@ defmodule Prima.Confirmation.Preview do
   `{:too_long, name}`, `name` its longest detail, past any of its bounds:
   `max_details/0` details (no name then), `max_list/0` items in a list
   and `max_bytes/0` in all, which alone decides how long one text may be.
+  A detail whose text is empty or holds a control character (a line break,
+  a tab) could not be drawn as it is, and is refused as
+  `{:not_shown, name}`.
   """
 
   alias Prima.Identity.Encoding
@@ -67,7 +70,11 @@ defmodule Prima.Confirmation.Preview do
         }
 
   @typedoc "Why a preview is refused."
-  @type reason :: Encoding.reason() | :secret_in_preview | {:too_long, String.t() | nil}
+  @type reason ::
+          Encoding.reason()
+          | :secret_in_preview
+          | {:too_long, String.t() | nil}
+          | {:not_shown, String.t()}
 
   @enforce_keys [:home, :athanor, :operation]
   defstruct [:home, :athanor, :operation, resource: nil, details: %{}, labels: [], known: false]
@@ -170,6 +177,9 @@ defmodule Prima.Confirmation.Preview do
       not Enum.all?(details, &detail?/1) ->
         {:error, {:invalid_field, "details"}}
 
+      unread = Enum.find(Enum.sort(details), fn {_name, value} -> not shown?(value) end) ->
+        {:error, {:not_shown, elem(unread, 0)}}
+
       map_size(details) > @max_details ->
         {:error, {:too_long, nil}}
 
@@ -185,12 +195,13 @@ defmodule Prima.Confirmation.Preview do
 
   defp detail?({name, value}) when is_binary(name) do
     Regex.match?(@detail_name, name) and
-      ((is_list(value) and Enum.all?(value, &text?/1)) or text?(value))
+      ((is_list(value) and Enum.all?(value, &is_binary/1)) or is_binary(value))
   end
 
   defp detail?(_detail), do: false
 
-  defp text?(value), do: is_binary(value) and Encoding.text?(value, max(byte_size(value), 1))
+  defp shown?(value) when is_list(value), do: Enum.all?(value, &shown?/1)
+  defp shown?(value), do: Encoding.text?(value, max(byte_size(value), 1))
 
   defp long?(value), do: is_list(value) and length(value) > @max_list
 

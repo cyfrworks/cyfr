@@ -438,7 +438,7 @@ defmodule Sanctum.Providers.Webhook do
         {:error, template_refusal(reason)}
 
       # A target or a function the webhook cannot call, in its sentence.
-      {:error, %Prima.Refusal{reason: {:too_long, _part}}} = refused ->
+      {:error, %Prima.Refusal{}} = refused ->
         refused
 
       {:error, {:invalid_argument, message}} = refused when is_binary(message) ->

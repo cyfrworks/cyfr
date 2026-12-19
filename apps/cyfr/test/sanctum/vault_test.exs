@@ -1549,6 +1549,41 @@ defmodule Sanctum.VaultTest do
     end
   end
 
+  describe "an account whose value cannot be shown as it is" do
+    test "is refused by that value's name, through the vault tool, and nothing is asked",
+         %{ctx: ctx} do
+      {person, _user} = Sanctum.TestContext.person!(ctx)
+
+      for p <- ["google", "acme"],
+          do: :ok = Sanctum.TestContext.put_provider_credentials(person, p, "c", "s")
+
+      account = %{
+        "name" => "odd",
+        "provider_hint" => "google",
+        "oauth_scopes" => ["read"],
+        "destination" => @destination
+      }
+
+      for {action, more} <- [
+            {"authorize", %{}},
+            {"create", %{"kind" => "oauth", "fields" => %{}}}
+          ] do
+        args =
+          account
+          |> Map.merge(more)
+          |> Map.merge(%{"action" => action, "oauth_scopes" => ["re\tad"]})
+
+        assert {:error, %Prima.Refusal{reason: {:not_shown, "scopes"}, message: sentence}} =
+                 Sanctum.Gate.call_external("vault", person, args)
+
+        assert sentence =~ "“Scopes” cannot be shown as it is"
+        assert sentence =~ "a line break, a tab or another control character"
+      end
+
+      assert {:ok, []} = Arca.PendingConfirmations.list_open(actor(person), person.user_id)
+    end
+  end
+
   # What a widening shows of the binding as it stands is not the person's to
   # shorten in that ask, so its refusal says how to make room, and each way
   # out, taken, asks the change.

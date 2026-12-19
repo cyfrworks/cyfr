@@ -1066,10 +1066,11 @@ defmodule PrismWeb.VaultLive do
   # The field of `form` a refusal is about, by the argument its owner
   # names in it: the admission's `Field '<argument>'`, the destination
   # part the vault's sentence names, or the word its refusal leads with.
-  # One too long to show whole where it is confirmed names the detail that
-  # makes it so. A refusal that names none, or one the form does not ask, is
+  # One that cannot be shown whole where it is confirmed names the detail
+  # that makes it so. A refusal that names none, or one the form does not ask, is
   # the form's own.
-  defp field_of(%Prima.Refusal{reason: {:too_long, part}}, form) when is_binary(part) do
+  defp field_of(%Prima.Refusal{reason: {unshown, part}}, form)
+       when unshown in [:too_long, :not_shown] and is_binary(part) do
     argument =
       case part do
         "provider" -> "provider_hint"

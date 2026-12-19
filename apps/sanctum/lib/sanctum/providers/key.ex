@@ -340,7 +340,7 @@ defmodule Sanctum.Providers.Key do
                "with no line break, tab or other control character, so its confirmation shows it"
          }}
 
-      {:error, %Prima.Refusal{reason: {:too_long, _part}}} = refused ->
+      {:error, %Prima.Refusal{}} = refused ->
         refused
 
       {:error, reason} when Sanctum.Issuance.standing_refusal?(reason) ->
