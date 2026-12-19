@@ -54,6 +54,11 @@ defmodule Aqua.FacadeTest do
     roster: 1,
     scroll_view: 3,
     share_offer: 1,
+    # A key as CYFR's own shipped definition declares it, for the one-field
+    # paste on Aqua's page (`Aqua.Models.shipped_key/2`): its name, field
+    # and hosts, or `:not_shipped`. It reads the seed and the brain's
+    # installed release; nothing of a stored key.
+    shipped_key: 2,
     skill: 2,
     skill_bound: 0,
     steps: 2,

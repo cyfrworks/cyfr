@@ -3,14 +3,14 @@
 
 defmodule PrismWeb.AquaLive.AgentsComponent do
   @moduledoc """
-  The soul and its crew, drawn as the page's header and the crew's rows;
-  its root lays them into the page's grid. The soul has a prompt, whose
+  The soul and its crew, drawn as the row of what Aqua runs on and the
+  crew's rows. The soul has a prompt, whose
   editor this section holds and the page's Advanced opens
   (`editor_edit_prompt`, sent here from the page), and the
   tools every crew member is offered too, kept on the page of what Aqua
-  may use (`PrismWeb.AquaLive.ToolsComponent`), and runs on the crew member whose row bears "Aqua runs on", chosen
-  with another row's "Run Aqua on", whose brain, model and options it
-  takes; while that member does not stand, the header says why in the
+  may use (`PrismWeb.AquaLive.ToolsComponent`), and runs on the crew member its row names, chosen
+  with that row's Change or by the page's second step (`run_aqua_on`), whose brain, model and options it
+  takes; while that member does not stand, the row says why in the
   sentence Aqua's turn is refused with. Choosing Aqua's member, making a
   member or picking its brain or model asks nothing, and a member is
   ready once its brain is connected. A crew member has a brain, what it
@@ -94,6 +94,9 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
      # sent it, once a press opened it: the options of a model picked on a
      # key are read with the open editors'.
      |> assign(:making, false)
+     # The member the last Make wrote, marked on its row until the next
+     # press here.
+     |> assign(:made, nil)
      |> assign(:draft, %{})
      # The editors a press opened, by member: each with the program or key
      # chosen in it to move the member to (`to`, or nil) and the programs
@@ -492,11 +495,11 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
 
       case result do
         {:ok, _} ->
-          {:noreply, socket}
+          {:noreply, update(socket, :said, &Map.delete(&1, {:member, :choice}))}
 
         {:error, reason} ->
           {:noreply,
-           say(socket, {:member, value}, :error, "Update failed: #{error_message(reason)}")}
+           say(socket, {:member, :choice}, :error, "Not changed: #{error_message(reason)}")}
       end
     end)
   end
@@ -580,6 +583,131 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
     end)
   end
 
+  # Step 2 of the page's set-up, in one press: Aqua is put on a crew
+  # member of the program or key chosen, the one that already runs on
+  # that model if the crew holds one, else one made now and named for the
+  # program or the provider. A key's model is one its provider listed; a
+  # program's is one its list of this view names, or its own default
+  # when none is picked. Nothing is asked: making a member and choosing
+  # Aqua's ask nothing.
+  def handle_event("run_aqua_on", %{"brain" => brain} = params, socket) when is_binary(brain) do
+    CyfrWeb.ContextGuard.guard(socket, fn socket ->
+      model = if params["model"] in [nil, ""], do: nil, else: params["model"]
+      ctx = socket.assigns.context
+
+      with {:ok, named} <- named(brain, socket),
+           :ok <- runnable_model(socket, brain, model),
+           {:ok, member} <- member_on(socket, named, brain, model),
+           {:ok, _updated} <-
+             call_aqua(ctx, "update", %{
+               "name" => Prima.AgentRef.soul_name(),
+               "member" => member
+             }) do
+        send(self(), {:refresh, :agents})
+        send(self(), {:refresh, :setup})
+        send(self(), {:run_on_said, nil})
+        {:noreply, assign(socket, :made, nil)}
+      else
+        :error ->
+          send(self(), {:refresh, :setup})
+          run_on_refused(socket, @not_connected)
+
+        :unlisted ->
+          run_on_refused(socket, @unlisted)
+
+        :not_offered ->
+          run_on_refused(socket, @not_offered)
+
+        {:error, reason} ->
+          send(self(), {:refresh, :agents})
+          run_on_refused(socket, "Aqua was not put on it: #{error_message(reason)}")
+      end
+    end)
+  end
+
+  defp run_on_refused(socket, sentence) do
+    send(self(), {:run_on_said, sentence})
+    {:noreply, socket}
+  end
+
+  defp runnable_model(socket, "reagent:" <> provider, model) do
+    if is_binary(model) and model in List.wrap(socket.assigns.models_by_provider[provider]),
+      do: :ok,
+      else: :not_offered
+  end
+
+  defp runnable_model(_socket, "program:" <> _program, nil), do: :ok
+
+  defp runnable_model(socket, "program:" <> program, model) do
+    case listed(socket.assigns.program_listings, program) do
+      nil -> :unlisted
+      listing -> if Enum.any?(listing.models, &(&1.id == model)), do: :ok, else: :not_offered
+    end
+  end
+
+  # The crew member Aqua is put on: one that stands on this program or
+  # key and model already, else one made on it.
+  defp member_on(socket, named, brain, model) do
+    on = Map.put(named, "model", model)
+
+    case Enum.find(socket.assigns.crew, &(&1["disabled"] != true and brain_of(&1) == on)) do
+      %{"name" => name} ->
+        {:ok, name}
+
+      nil ->
+        {name, title} = new_name(socket.assigns.agents, brain)
+
+        created =
+          call_aqua(
+            socket.assigns.context,
+            "create",
+            named
+            |> Map.reject(fn {_brain, value} -> is_nil(value) end)
+            |> Map.merge(%{"name" => name, "title" => title, "options" => %{}})
+            |> Prima.MapUtil.put_present("model", model)
+          )
+
+        with {:ok, _created} <- created, do: {:ok, name}
+    end
+  end
+
+  # A made member's name and title: its program's or provider's, numbered
+  # from 2 while an agent holds that name. A name is letters, digits, `_`
+  # and `-`, so what else a title holds reads `-` in it.
+  defp new_name(agents, brain) do
+    title = brain_name(brain)
+    base = title |> String.replace(~r/[^A-Za-z0-9_-]+/, "-") |> String.trim("-")
+    base = if base == "", do: "Aqua-member", else: base
+    taken = MapSet.new(agents, & &1["name"])
+
+    1
+    |> Stream.iterate(&(&1 + 1))
+    |> Enum.find_value(fn
+      1 -> not MapSet.member?(taken, base) && {base, title}
+      n -> not MapSet.member?(taken, "#{base}-#{n}") && {"#{base}-#{n}", "#{title} #{n}"}
+    end)
+  end
+
+  defp brain_name("program:" <> program), do: program_title(program)
+  defp brain_name("reagent:" <> provider), do: provider
+
+  @doc """
+  How Aqua stands, read from the roster's last read (`read`, as the page
+  holds it) and what the page knows now: `:none` while it names no crew
+  member that stands in the crew, else the state its member's row reads
+  (`:ready`, `:key_saved`, `:signed_out`, `:not_ready` and the rest).
+  """
+  @spec aqua_state(map() | nil, map(), term(), map()) :: atom()
+  def aqua_state(%{aqua: %{} = soul, holder: %{} = holder} = read, known, providers, down) do
+    member_state(
+      soul,
+      standing(read.holder_status, holder, known, providers),
+      down[holder["name"]]
+    )
+  end
+
+  def aqua_state(_no_member, _known, _providers, _down), do: :none
+
   @impl true
   def handle_async(:brain_options, {:ok, {tag, options}}, socket),
     do:
@@ -596,6 +724,10 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
   # A later one said there replaces it.
   defp paths_or_nothing([]), do: "nothing"
   defp paths_or_nothing(paths), do: Enum.join(paths, ", ")
+
+  # A notice's sentence where it is a refusal, for the field it stands under.
+  defp said_refusal({:error, sentence}), do: sentence
+  defp said_refusal(_none), do: nil
 
   defp say(socket, place, kind, text),
     do: update(socket, :said, &Map.put(&1, place, {kind, text}))
@@ -691,6 +823,12 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
       soul_state: soul && state_of(status[soul["name"]]),
       soul_program: soul && program_of(soul),
       member: soul && soul["member"],
+      # Aqua as its file stands, the member it names, and how that
+      # member's brain reads (`aqua_state/4`).
+      aqua: soul,
+      holder: soul && Enum.find(crew, &(&1["name"] == soul["member"])),
+      holder_status: soul && status[soul["name"]],
+      crew: length(crew),
       members:
         for(
           m <- crew,
@@ -1228,7 +1366,8 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
        socket
        |> assign(:draft, %{})
        |> assign(:making, false)
-       |> say("new_member", :info, "Made #{name}.")}
+       |> assign(:made, name)
+       |> update(:said, &Map.delete(&1, "new_member"))}
     else
       :error ->
         send(self(), {:refresh, :setup})
@@ -1494,6 +1633,20 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
         assigns.soul && Enum.find(assigns.crew, &(&1["name"] == assigns.soul["member"]))
       )
       |> assign(:providers, assigns[:providers])
+      |> assign(:named, assigns.soul != nil and assigns.soul["member"] not in [nil, ""])
+      # The members Aqua can be put on in the holder's place: each enabled
+      # one whose program is not known signed out and whose key reads up.
+      |> assign(
+        :choices,
+        for(
+          member <- assigns.crew,
+          assigns.soul != nil and member["name"] != assigns.soul["member"],
+          member["disabled"] != true,
+          not signed_out?(known, program_of(member)),
+          assigns.down[member["name"]] == nil,
+          do: member
+        )
+      )
       |> assign(
         :soul_standing,
         assigns.soul &&
@@ -1506,31 +1659,69 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
       )
 
     ~H"""
-    <div id="aqua-agents" class="contents">
-      <header
-        id="aqua-header"
-        class="order-first flex flex-wrap items-center gap-x-3 gap-y-1"
+    <div id="aqua-agents" class="space-y-6">
+      <%!-- What Aqua runs on, in every state: the member, its program or
+            key and model, each said once; that it runs on none yet; the
+            way to another member where there is one; and why the one
+            named does not stand. --%>
+      <section
+        :if={@soul}
+        id="aqua-runs-on"
+        aria-label="What Aqua runs on"
+        class="rounded-lg border border-border-default bg-surface-raised p-5"
       >
-        <h2 class="text-lg font-medium text-gray-100">Aqua</h2>
-        <span
-          :if={@soul}
-          data-test="aqua-state"
-          class={[
-            "rounded px-2 py-0.5 text-[11px] font-medium",
-            tag_class(@soul, @soul_standing, @down[@soul["member"]])
-          ]}
+        <div class="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
+          <%!-- Names a member the crew holds, never one it lacks. --%>
+          <p :if={@holder} data-test="aqua-runs-on" class="min-w-0 text-read text-text-secondary">
+            Aqua runs on
+            <b class="font-semibold text-text-primary">{member_title(@crew, @holder["name"])}</b>
+            · {runs_on_once(@holder, @known, member_title(@crew, @holder["name"]))}
+          </p>
+          <p :if={not @named} data-test="aqua-runs-on-none" class="text-read text-text-secondary">
+            Aqua runs on no crew member yet.
+          </p>
+          <.button
+            :if={@named and @choices != []}
+            variant="ghost"
+            size="sm"
+            id="aqua-runs-on-change"
+            phx-click={JS.toggle(to: "#aqua-runs-on-form") |> JS.focus(to: "#aqua-runs-on-member")}
+            aria-controls="aqua-runs-on-form"
+          >
+            Change
+          </.button>
+        </div>
+        <form
+          :if={@choices != []}
+          id="aqua-runs-on-form"
+          phx-change="editor_set_member"
+          phx-target={@myself}
+          class={["mt-4 max-w-sm", @named && "hidden"]}
         >
-          {member_words(@soul, @soul_standing, @down[@soul["member"]])}
-        </span>
-        <p
-          :if={@holder}
-          data-test="aqua-runs-on"
-          class="ml-auto min-w-0 text-xs text-gray-400"
-        >
-          Runs on <b class="font-medium text-gray-100">{member_title(@crew, @holder["name"])}</b>
-          · {runs_on(@holder, @known)}
-        </p>
-        <div :if={@soul} id="aqua-card-aqua" class="basis-full space-y-1">
+          <.form_field
+            label="Crew member"
+            for="aqua-runs-on-member"
+            refusal={said_refusal(@said[{:member, :choice}])}
+          >
+            <select
+              id="aqua-runs-on-member"
+              name="member"
+              aria-describedby="aqua-runs-on-member-refusal"
+              class="w-full rounded-lg border border-border-default bg-surface-base px-3 py-2 text-read text-text-primary focus:border-border-focus focus:outline-none focus:ring-1 focus:ring-border-focus"
+            >
+              <option :if={not @named} value="">Choose a crew member</option>
+              <option
+                :for={member <- [@holder | @choices]}
+                :if={member}
+                value={member["name"]}
+                selected={member["name"] == @soul["member"]}
+              >
+                {member["title"] || member["name"]}
+              </option>
+            </select>
+          </.form_field>
+        </form>
+        <div id="aqua-card-aqua" class="mt-2 space-y-1 empty:mt-0">
           <.member_line
             myself={@myself}
             agent={@soul}
@@ -1544,7 +1735,7 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
             said={@said}
           />
         </div>
-      </header>
+      </section>
 
       <section
         id="aqua-crew"
@@ -1554,7 +1745,7 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
         <div class="flex flex-wrap items-baseline gap-x-4 gap-y-1 border-b border-gray-800 px-4 py-3">
           <h3 id="aqua-crew-title" class="text-sm font-medium text-gray-100">Crew</h3>
           <p class="text-xs text-gray-400">
-            Each crew member is a model on one of the programs or keys above.
+            Each crew member is a model on one of your programs or keys.
           </p>
         </div>
 
@@ -1594,6 +1785,7 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
             brains={@brains}
             crew={@crew}
             said={@said}
+            made={@made == member["name"]}
           />
           <div
             :for={member <- @refused}
@@ -1621,7 +1813,7 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
           <%!-- Said only while no form is open: an open one says what its
                 program needs, its Sign in among it. --%>
           <p :if={@brains == [] and not @making} data-test="new-member-waits" class="text-gray-400">
-            Set up a program or add a key above to make a crew member.
+            Connect a program or add a key to make a crew member.
           </p>
           <.notice said={@said["new_member"]} />
           <.notice said={@said["crew"]} />
@@ -1720,19 +1912,6 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
   defp standing_state(nil), do: :not_ready
   defp standing_state(standing), do: standing
 
-  defp tag_class(agent, standing, down) do
-    case member_state(agent, standing, down) do
-      :ready ->
-        "bg-emerald-900/40 text-emerald-300"
-
-      state when state in [:not_ready, :signed_out, :check_failed] ->
-        "bg-amber-900/40 text-amber-300"
-
-      _waiting ->
-        "bg-gray-800 text-gray-300"
-    end
-  end
-
   # A crew member's program or key and model, as its row shows them: the
   # model by the name last known for it and by its id while none is.
   defp runs_on(agent, known) do
@@ -1755,6 +1934,16 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
     end
   end
 
+  # What Aqua's row says after its member's name: the program or key and
+  # the model, the program or key left out where the member bears its
+  # name, so each thing is said once.
+  defp runs_on_once(agent, known, title) do
+    case String.split(runs_on(agent, known), " · ", parts: 2) do
+      [^title, model] -> model
+      _differs -> runs_on(agent, known)
+    end
+  end
+
   attr :myself, :any, required: true
   attr :agent, :map, required: true
   attr :soul, :map, default: nil
@@ -1771,6 +1960,7 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
   attr :brains, :list, default: []
   attr :crew, :list, default: []
   attr :said, :map, default: %{}
+  attr :made, :boolean, default: false
 
   # One crew member's row: its name, what it runs on, how it stands, and
   # Aqua's mark or the button that puts Aqua on it. Edit opens the member
@@ -1801,7 +1991,8 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
     <div
       id={"aqua-card-#{@agent["name"]}"}
       data-test="crew-row"
-      class={["px-4 py-3 space-y-2", @disabled? && "opacity-60"]}
+      data-made={@made}
+      class={["px-4 py-3 space-y-2", @disabled? && "opacity-60", made_class(@made)]}
     >
       <div class="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-1 @md:grid-cols-[7rem_minmax(0,1fr)_minmax(0,8rem)_auto]">
         <span class="truncate text-sm font-medium text-gray-100">
@@ -1827,18 +2018,6 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
           >
             Aqua runs on {@agent["title"] || @agent["name"]}
           </span>
-          <button
-            :if={@soul != nil and not @aqua? and not @disabled?}
-            type="button"
-            phx-click="editor_set_member"
-            phx-value-member={@agent["name"]}
-            phx-target={@myself}
-            disabled={signed_out?(@known, @program) or @down != nil}
-            data-test="run-aqua-on"
-            class="rounded border border-gray-700 px-2 py-1 text-[11px] text-gray-100 hover:bg-gray-800 disabled:opacity-50"
-          >
-            Run Aqua on {@agent["title"] || @agent["name"]}
-          </button>
           <button
             id={"aqua-card-#{@agent["name"]}-edit"}
             type="button"
@@ -2119,19 +2298,15 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
     ~H"""
     <div class="flex flex-wrap items-center gap-2 text-[11px]">
       <%!-- Aqua runs on a crew member, whose brain, model and options it
-            takes: while the member does not stand, the sentence Aqua's
-            turn is refused with says why; with no member named, said here
-            as the steps on this page, which that sentence sends to. --%>
+            takes: while the member named does not stand, the sentence
+            Aqua's turn is refused with says why. With none named the
+            page's steps say what is left, and this says nothing. --%>
       <span
-        :if={@is_soul and @agent["member_refusal"]}
+        :if={(@is_soul and @agent["member_refusal"]) && @agent["member"] not in [nil, ""]}
         data-test="aqua-runs-on-refused"
         class="text-amber-300"
       >
-        {if @agent["member"] in [nil, ""],
-          do:
-            "Aqua isn't set up yet — set up a program or add a key, make a crew member and " <>
-              "choose the one Aqua runs on",
-          else: @agent["member_refusal"]}
+        {@agent["member_refusal"]}
       </span>
       <span :if={@down} data-test="member-down" class="text-amber-300">{@down}</span>
       <%!-- A real sign-out alone, as its driver read it: Sign in opens
@@ -2187,7 +2362,7 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
         phx-value-ref={elem(@status, 1)}
         phx-target={@myself}
         disabled={@installing != nil}
-        class="rounded bg-blue-600 hover:bg-blue-500 disabled:opacity-50 px-2 py-1 text-[11px] font-medium text-white"
+        class="rounded border border-gray-700 px-2 py-1 text-[11px] font-medium text-gray-100 hover:bg-gray-800 disabled:opacity-50"
       >
         {if @installing, do: "Installing…", else: "Install"}
       </button>
@@ -2440,7 +2615,7 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
       type="button"
       phx-click="new_member"
       phx-target="#aqua-agents"
-      class="rounded bg-blue-600 hover:bg-blue-500 px-2 py-0.5 text-[11px] font-medium text-white"
+      class="rounded-lg border border-border-default bg-surface-overlay px-3 py-1.5 text-note font-medium text-text-primary hover:bg-border-default"
     >
       New crew member
     </button>
@@ -2567,7 +2742,7 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
         <button
           type="submit"
           disabled={@asking?}
-          class="rounded bg-blue-600 hover:bg-blue-500 px-2 py-0.5 text-[11px] font-medium text-white disabled:opacity-50"
+          class="rounded-lg border border-border-default bg-surface-overlay px-3 py-1.5 text-note font-medium text-text-primary hover:bg-border-default disabled:opacity-50"
         >
           Make crew member
         </button>

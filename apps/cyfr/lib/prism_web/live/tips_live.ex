@@ -19,7 +19,7 @@ defmodule PrismWeb.TipsLive do
   # Each tip's "Show me", by the tip's id: a path under the athanor,
   # linked through `PrismWeb.Nav.href/2`.
   @show_me [
-    {"aqua", "/aqua#aqua-programs"},
+    {"aqua", "/aqua"},
     {"canvases", "/settings/preferences#canvases"},
     {"cards", "/"},
     {"developer", "/activities"},
@@ -53,10 +53,9 @@ defmodule PrismWeb.TipsLive do
 
       <.tip id="aqua" title="Aqua's first answer" athanor_route={@athanor_route}>
         <p>
-          Aqua answers once it runs on a crew member. On Aqua's page, under <strong>Programs and keys</strong>, connect a program with its
-          <strong>Set up</strong>
-          or add a key; then make a crew member on it with <strong>New crew member</strong>, and
-          press <strong>Run Aqua on</strong> on its row.
+          Aqua answers once it runs on a program or a key. On Aqua's page, connect a program
+          with its <strong>Set up</strong>
+          or add a key, then press <strong>Run Aqua on</strong> it in the second step.
         </p>
         <p>
           With no key and no plan of your own, set up OpenCode: its own free models need no key

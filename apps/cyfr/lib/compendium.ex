@@ -465,6 +465,30 @@ defmodule Compendium do
   # ---------------------------------------------------------------------------
 
   @doc """
+  The manifest CYFR ships for the release `reference` names (a reference
+  with its version), while the athanor's copy of it is byte for byte what
+  ships (`Compendium.Provenance.shipped_manifest/2`): `{:ok, manifest}`,
+  read from the seed. `:not_shipped` for a copy that differs, a release
+  of the athanor's own or from a registry, one not installed and a
+  reference that names no version; `{:error, term}` when the tree or the
+  registry cannot be read.
+  """
+  @spec shipped_manifest(Context.t(), String.t()) ::
+          {:ok, map()} | :not_shipped | {:error, term()}
+  def shipped_manifest(%Context{} = ctx, reference) when is_binary(reference) do
+    with {:ok, %{version: version} = ref} when is_binary(version) <-
+           Prima.EntryRef.parse(reference),
+         {:ok, entry} <-
+           Compendium.Registry.get(ctx, ref.name, ref.version, ref.namespace, ref.kind) do
+      Compendium.Provenance.shipped_manifest(ctx, entry)
+    else
+      {:ok, _versionless} -> :not_shipped
+      {:error, :not_found} -> :not_shipped
+      {:error, _unread} = error -> error
+    end
+  end
+
+  @doc """
   An entry's row by reference, with its functions and their schemas
   (`Compendium.Entry.inspect_entry/2`).
   """
