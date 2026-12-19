@@ -180,11 +180,7 @@ defmodule PrismWeb.InviteLive do
     <div class="min-h-screen flex items-center justify-center bg-surface-base px-4 py-8">
       <div class="max-w-md w-full space-y-6">
         <div class="text-center space-y-3">
-          <img
-            src={~p"/images/logo.jpg"}
-            alt="Aqua"
-            class="h-14 w-14 rounded-full mx-auto ring-2 ring-border-focus"
-          />
+          <.aqua class="mx-auto h-20 w-20" />
           <%!-- Said only of an invitation that still admits: a link that can no
                 longer be used, or one still being read, is not one. --%>
           <h1 data-test="invite-heading" class="text-title font-bold tracking-tight text-text-primary">
@@ -196,7 +192,7 @@ defmodule PrismWeb.InviteLive do
           id="invite-account"
           phx-hook="SystemLayer"
           data-account="invite"
-          class="bg-surface-raised rounded-lg shadow-xl p-6 space-y-4"
+          class="rounded-2xl bg-surface-raised shadow-xl p-6 space-y-4"
         >
           <p :if={@step == :reading} class="text-note text-text-secondary">Reading the invitation.</p>
           <p :if={@error} role="alert" data-test="invite-error" class="text-note text-status-error">
@@ -233,29 +229,19 @@ defmodule PrismWeb.InviteLive do
             <p data-test="account-host" class="text-note text-text-secondary leading-relaxed">
               These buttons take you to {@directory_host} and back.
             </p>
-            <button
-              type="button"
-              phx-click="sign_in"
-              data-test="invite-sign-in"
-              class="w-full px-4 py-3 bg-accent-primary hover:bg-accent-hover text-on-accent rounded-full transition-colors cursor-pointer"
-            >
+            <.button class="w-full" phx-click="sign_in" data-test="invite-sign-in">
               Sign in with your @name
-            </button>
-            <button
-              type="button"
-              phx-click="create"
-              data-test="invite-create"
-              class="w-full px-4 py-3 bg-surface-overlay hover:bg-surface-overlay text-text-primary rounded-full border border-border-control transition-colors cursor-pointer"
-            >
+            </.button>
+            <.button variant="secondary" class="w-full" phx-click="create" data-test="invite-create">
               Get your @name
-            </button>
+            </.button>
           </div>
 
           <div :if={@step == :refused} data-test="invite-refused" class="space-y-4">
             <p class="text-note text-text-secondary">{@refusal}</p>
             <.link
               navigate={~p"/login"}
-              class="block w-full text-center px-4 py-3 text-note text-text-secondary hover:text-text-primary border border-border-control rounded-lg"
+              class="btn flex min-h-11 w-full items-center justify-center rounded-full border border-border-control px-5 font-semibold text-text-primary hover:bg-surface-overlay"
             >
               Already in this CYFR? Sign in
             </.link>
@@ -270,7 +256,7 @@ defmodule PrismWeb.InviteLive do
             <.link
               href={@place.to}
               data-test="invite-open"
-              class="block w-full text-center px-4 py-3 bg-accent-primary hover:bg-accent-hover text-on-accent rounded-lg"
+              class="btn flex min-h-11 w-full items-center justify-center rounded-full bg-accent-primary px-5 font-semibold text-on-accent hover:bg-accent-hover"
             >
               {if @place.name, do: "Open " <> @place.name, else: "Open CYFR"}
             </.link>
