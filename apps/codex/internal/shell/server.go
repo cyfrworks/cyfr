@@ -198,7 +198,10 @@ const (
 
 // markdownScript is the account pages' reading of the terms, a copy of
 // apps/cyfr/assets/account/markdown.js (desktop/test/terms.test.mjs holds
-// it to that file), and drawTerms draws a page's terms with it.
+// it to that file), and drawTerms draws a page's terms with it. It is a
+// copy because go:embed reads this module's files alone, and moving the
+// original here would change the account pages' built bundle, which the
+// account service carries byte for byte.
 var (
 	//go:embed markdown.js
 	markdownScript string

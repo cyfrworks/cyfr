@@ -365,32 +365,24 @@ defmodule Prima.Arg do
   defp bounds_error(_arg, nil, _path), do: nil
 
   defp bounds_error(%{min: min, max: max}, value, path) do
-    {size, under, over} =
+    size =
       cond do
-        is_number(value) ->
-          {value, "must be at least #{min}", "must be at most #{max}"}
-
-        is_binary(value) ->
-          {length(String.codepoints(value)), "is too short: give at least #{counted(min)}",
-           "is too long: give at most #{counted(max)}"}
-
-        is_list(value) or is_map(value) ->
-          {Enum.count(value), "has too few items: give at least #{min}",
-           "has too many items: give at most #{max}"}
-
-        true ->
-          {nil, nil, nil}
+        is_number(value) -> value
+        is_binary(value) -> length(String.codepoints(value))
+        is_list(value) -> length(value)
+        is_map(value) -> map_size(value)
+        true -> nil
       end
 
     cond do
-      min != nil and size < min -> "Field '#{path}' #{under}"
-      max != nil and size > max -> "Field '#{path}' #{over}"
+      min != nil and size < min -> "Field '#{path}' must be at least #{min}"
+      max != nil and size > max -> "Field '#{path}' #{over(value, max)}"
       true -> nil
     end
   end
 
-  defp counted(1), do: "1 character"
-  defp counted(bound), do: "#{bound} characters"
+  defp over(value, max) when is_list(value), do: "has too many items: give at most #{max}"
+  defp over(_value, max), do: "must be at most #{max}"
 
   defp pattern_error(%{pattern: nil}, _value, _path), do: nil
 

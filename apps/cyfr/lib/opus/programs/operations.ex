@@ -1198,9 +1198,11 @@ defmodule Opus.Programs.Operations do
            false <- Sanctum.Vault.disclosed?(ctx, entry) do
         {:error,
          {:invalid_argument,
-          "#{var} names a key this program cannot be given: either the Vault holds no such " <>
-            "key in use, or reagents may not read it. On the Vault page, add the key or turn " <>
-            "on “Let reagents read the value itself”, then try again."}}
+          "#{var} names a key this program cannot be given. On the Vault page, add the key if " <>
+            "it is not there. If it is, press Manage, then Replace key where it says “enter it " <>
+            "again”, Sign in again where it says “sign in again”, Delete where it says " <>
+            "“revoked”, to add it anew, or Change destination to turn on “Let reagents read the " <>
+            "value itself”. Then try again."}}
       else
         _literal_or_disclosed -> nil
       end

@@ -778,8 +778,8 @@ func (u *updater) change() (text, edits, none string, err error) {
 		fmt.Fprintln(&b, devicesGone("update"))
 	}
 	if release.IsNewer(callsDetailDeleted, u.leaving) {
-		fmt.Fprintf(&b, "The first time release %s opens the database it deletes, once, the stored detail of every call made until then: what each was given and what it answered, where a password or a key somebody typed could stand. Activities still lists those calls. It then rebuilds the database, which can take up to a minute for each gigabyte of it, and CYFR answers nothing until that is done.\n", u.version)
-		fmt.Fprintln(&b, "Every copy in backups/ made before that, the snapshot this update takes among them, still holds that detail. Once you are sure you will not go back, make a new copy with 'cyfr backup' and delete the older ones.")
+		fmt.Fprintf(&b, "The first time release %s opens the database it deletes, once, the stored detail of every call made until then: what each was given and what it answered, where a password or a key somebody typed could stand. Activities still lists those calls. It then rebuilds the database, so that nothing of that detail stays in its file: that can take up to a minute for each gigabyte of it, and CYFR answers nothing meanwhile. Where the rebuild cannot finish, for want of free room say, CYFR starts all the same, the file may still hold some of that detail, and every later start tries again: 'docker compose logs cyfr', run in CYFR's folder, then says \"the database was not rebuilt\" and why.\n", u.version)
+		fmt.Fprintln(&b, "A copy in backups/ holds the detail of the calls made before that copy, the snapshot this update takes among them. Once the database is rebuilt and you are sure you will not go back, make a new copy with 'cyfr backup' and delete the older ones.")
 	}
 	fmt.Fprintf(&b, "Once release %s has started, only the snapshot takes CYFR back. Read the release notes first: %s/tag/%s\n", u.version, releasesPage, u.version)
 	return b.String(), edits, "", nil
