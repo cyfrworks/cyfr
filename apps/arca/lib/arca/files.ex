@@ -763,7 +763,7 @@ defmodule Arca.Files do
         {:error, refusal}
 
       {:reserved_path, _} ->
-        {:error, {:invalid_argument, "'#{path}' is written by the server alone"}}
+        reserved(path)
 
       reason when reason in [:eisdir, :enotdir] ->
         {:error, clash(path)}
@@ -820,11 +820,14 @@ defmodule Arca.Files do
   defp delete_refusal(path, :above_unit),
     do: {:error, {:invalid_argument, "'#{path}' holds #{held(path)} — remove them one at a time"}}
 
-  defp delete_refusal(path, {:reserved_path, _}),
-    do: {:error, {:invalid_argument, "'#{path}' is written by CYFR alone"}}
+  defp delete_refusal(path, {:reserved_path, _}), do: reserved(path)
 
   defp delete_refusal(_path, {:invalid_argument, _} = refusal), do: {:error, refusal}
   defp delete_refusal(path, reason), do: storage_error("delete", path, reason)
+
+  # A record CYFR keeps for itself (a pack's own, say) is no file of a
+  # person's to write or delete: one sentence for both refusals.
+  defp reserved(path), do: {:error, {:invalid_argument, "'#{path}' is written by CYFR alone"}}
 
   # What a folder above the things a person removes holds, by its path.
   defp held("aqua/crew" <> _), do: "crew members"
