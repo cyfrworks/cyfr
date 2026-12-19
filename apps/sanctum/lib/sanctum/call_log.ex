@@ -133,6 +133,25 @@ defmodule Sanctum.CallLog do
     do: Arca.CallLog.list(Context.actor(ctx), opts)
 
   @doc """
+  Why `decision`'s call has no row among `rows`, in words, where it has
+  none because an update took it (`retire/1`): the one sentence of
+  `:call_not_kept`. `nil` for a call whose row is there, or is missing for
+  another reason.
+  """
+  @spec not_kept(Prima.Actor.t(), Decision.t(), [map()]) ::
+          {:ok, String.t() | nil} | {:error, :database_error | :instance_closed}
+  def not_kept(%Prima.Actor{} = actor, %Decision{} = decision, rows) when is_list(rows) do
+    if Enum.any?(rows, &(&1.id == decision.call_id)) do
+      {:ok, nil}
+    else
+      with {:ok, at} <- Arca.CallLog.retired_before(actor) do
+        taken? = at != nil and DateTime.before?(decision.inserted_at, at)
+        {:ok, if(taken?, do: Prima.Refusal.message(:call_not_kept))}
+      end
+    end
+  end
+
+  @doc """
   An opening's step before it admits anyone: every stored call is deleted
   once, since one written before typed values were kept out can hold one,
   and the file rebuilt (`Arca.CallLog.retire/1`). Their decisions stay.

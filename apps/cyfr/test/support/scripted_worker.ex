@@ -92,6 +92,9 @@ defmodule Cyfr.Test.ScriptedWorker do
   - `{:output, value}` — the run completes with exactly `value` as its
     output: a result of any other shape.
   - `{:error, message}` — the run fails with `message`, CYFR's error.
+  - `{:call_refused, message}` — the run fails with `message`, its call
+    refused before the reagent ran, as a runner refuses an argument not of
+    its parameter's type.
   - `{:emit, events}` — push the events (maps) on the run's stream before
     the next item.
   - `{:ask, ask}` — the run's one guarded host call: its guest's
@@ -844,6 +847,9 @@ defmodule Cyfr.Test.ScriptedWorker do
       {:error, message} ->
         {:fail, message}
 
+      {:call_refused, message} ->
+        {:call_refused, message}
+
       {:declined, %{"kind" => _} = declined} ->
         completed(%{"err" => declined(declined)}, crash_after?)
 
@@ -864,8 +870,12 @@ defmodule Cyfr.Test.ScriptedWorker do
   defp completed(output, false), do: {:complete, output}
 
   defp close(runner, {:complete, output}), do: complete(runner, output)
-  defp close(runner, {:fail, message}), do: fail(runner, message, false)
-  defp close(runner, {:abandoned, message}), do: fail(runner, message, true)
+  defp close(runner, {:fail, message}), do: fail(runner, message, %{"abandoned" => false})
+  defp close(runner, {:abandoned, message}), do: fail(runner, message, %{"abandoned" => true})
+
+  defp close(runner, {:call_refused, message}),
+    do: fail(runner, message, %{"abandoned" => false, "call_refused" => true})
+
   defp close(_runner, :ended_by_host), do: :normal
 
   defp close(runner, {:complete_then_kill_waiter, output}) do
@@ -982,8 +992,8 @@ defmodule Cyfr.Test.ScriptedWorker do
     end
   end
 
-  defp fail(runner, message, abandoned?) do
-    fields = %{"error" => to_string(message), "abandoned" => abandoned?}
+  defp fail(runner, message, marks) do
+    fields = Map.put(marks, "error", to_string(message))
 
     case host(runner, :fail, %{"outcome" => outcome(runner, "failed", fields)}) do
       %{"ok" => message} when is_binary(message) -> :normal

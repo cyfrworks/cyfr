@@ -5,6 +5,8 @@ package cmd
 
 import (
 	"errors"
+	"fmt"
+	"os"
 	"strconv"
 
 	"github.com/cyfr/codex/internal/ops"
@@ -99,6 +101,11 @@ var logListCmd = &cobra.Command{
 			})
 		}
 		output.Table(headers, rows)
+		// Why the list holds no older call, after the rows and beside them,
+		// so a pipe carries rows alone.
+		if why, ok := listed.NotKept.Get(); ok {
+			fmt.Fprintln(os.Stderr, why)
+		}
 		return nil
 	},
 }

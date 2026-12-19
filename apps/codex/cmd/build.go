@@ -83,7 +83,7 @@ resolve afresh and keep the new lock.`,
 			return nil
 		}
 		fmt.Printf("Status: %s\n", built.Status)
-		fmt.Printf("Reference: %s\n", normalized)
+		fmt.Printf("Reference: %s\n", built.Reference)
 		if digest, ok := built.Digest.Get(); ok {
 			fmt.Printf("Digest: %s\n", digest)
 		}

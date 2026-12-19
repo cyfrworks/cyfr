@@ -1743,6 +1743,9 @@ defmodule Opus.Attempt do
 
       close_run(state, &failed_answer/1, fn ->
         cond do
+          outcome.call_refused and is_binary(outcome.error) ->
+            Close.fail(state.close, masking_set(state), outcome.error, :invalid_argument)
+
           not outcome.abandoned ->
             Close.fail(state.close, masking_set(state), outcome.error)
 

@@ -705,6 +705,29 @@ defmodule PrismWeb.CoreComponents do
   end
 
   # ============================================================================
+  # Machine names
+  # ============================================================================
+
+  @doc """
+  A name the machine reads (an operation, a reference, an id), whole: it
+  wraps after one of its marks (`.`, `_`, `:`, `/`, `#`, `@`, `-`), never
+  inside a word, and copies as it is.
+  """
+  attr :text, :string, required: true
+
+  def machine_name(assigns) do
+    # Written as one text, since a space between two parts would be one in
+    # the name.
+    name =
+      ~r/(?<=[._:\/#@-])(?=.)/
+      |> Regex.split(assigns.text)
+      |> Enum.intersperse({:safe, "<wbr/>"})
+
+    assigns = assign(assigns, :name, name)
+    ~H"{@name}"
+  end
+
+  # ============================================================================
   # Filter Pill
   # ============================================================================
 

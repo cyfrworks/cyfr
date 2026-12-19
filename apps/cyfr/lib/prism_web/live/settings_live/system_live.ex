@@ -169,7 +169,12 @@ defmodule PrismWeb.SettingsLive.SystemLive do
       |> assign(:mcp, mcp)
 
     ~H"""
-    <.page title="System" context={@context} loading={@loading}>
+    <.page
+      title="System"
+      explain="How this CYFR is doing: its version, its services and what it is running now."
+      context={@context}
+      loading={@loading}
+    >
       <.card>
         <h3 class="text-note font-medium text-text-secondary mb-4">System Status</h3>
         <%!-- Two to a row at every width: the page opens in a window narrower

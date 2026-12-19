@@ -144,6 +144,27 @@ defmodule Arca.CallLog do
     end
   end
 
+  @doc """
+  When `retire/1` took the rows of calls the actor's athanor still has
+  the decisions of: a decision older than this instant has no row here
+  because of it. `nil` where it took none of the athanor's, a CYFR that
+  was never updated over it among them, or its decisions are gone too. A
+  rebuild that failed at first moves the instant on to the opening that
+  made it.
+  """
+  @spec retired_before(Prima.Actor.t()) ::
+          {:ok, DateTime.t() | nil} | {:error, :database_error | :instance_closed}
+  def retired_before(%Prima.Actor{} = actor) do
+    with {:ok, at} <- Arca.ServerMetaStorage.written_at(actor.instance, @retired_key),
+         {:ok, [_older | _]} <- Arca.DecisionLog.list(actor, limit: 1, before: {at, ""}) do
+      {:ok, at}
+    else
+      {:ok, []} -> {:ok, nil}
+      {:error, none} when none in [:not_found, :no_athanor] -> {:ok, nil}
+      {:error, _reason} = error -> error
+    end
+  end
+
   # No bound: the delete reads every page of the table, which a slow disk
   # makes longer than the pool's own.
   defp delete_once(instance, slot) do

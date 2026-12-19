@@ -3131,6 +3131,9 @@ defmodule Aqua.Loop do
   def describe({:describe_failed, message}) when is_binary(message),
     do: "The model could not be described: #{message}"
 
+  def describe({:describe_failed, %Prima.Refusal{message: message}}),
+    do: describe({:describe_failed, message})
+
   def describe(:misfit), do: "The brain's answer was not model:chat's, so it was not used"
 
   def describe({:unknown_model, model}), do: "#{model} is not a model its brain knows"

@@ -77,6 +77,30 @@ defmodule PrismWeb.EnforcementsLiveTest do
     settled_render(view)
   end
 
+  test "a row's entry and reason are whole, its names wrapping after their marks", %{conn: conn} do
+    reason =
+      "The request to a.long.example.com was refused: " <> String.duplicate("why ", 20) <> "."
+
+    {:ok, row} =
+      Arca.PolicyLog.record(Arca.Test.SuiteBoot.instance(), %{
+        id: Prima.UUID7.generate_id("pl"),
+        athanor_id: seated_athanor().id,
+        user_id: "user_enforcements",
+        timestamp: DateTime.utc_now(),
+        event_type: "domain_blocked",
+        entry_ref: "r:local.weather-report:0.1.0",
+        decision: "denied",
+        decision_reason: reason
+      })
+
+    assert row.decision_reason == reason
+    {view, _html} = mount_athanor(conn, "/enforcements")
+    html = settled_render(view)
+
+    assert html =~ reason
+    assert html =~ "r:<wbr/>local.<wbr/>weather-<wbr/>report:<wbr/>0.<wbr/>1.<wbr/>0"
+  end
+
   test "a row's link opens the activities page on its request", %{conn: conn} do
     # A call the gate admitted, and the policy row its request recorded.
     ctx = %{

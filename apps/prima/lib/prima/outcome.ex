@@ -14,7 +14,9 @@ defmodule Prima.Outcome do
   stopped the guest's component call before it returned (a timeout, a
   lost lease or a cancel): the call's native work may still be running,
   and CYFR counts the kill against the athanor, unless the run waited at a
-  question. An outcome names the
+  question. It is `call_refused` when the runner refused the call itself,
+  its function or an argument, and nothing of the reagent ran. An outcome
+  names the
   attempt it closes, and CYFR refuses one whose attempt is not the calling
   attempt.
 
@@ -32,7 +34,8 @@ defmodule Prima.Outcome do
     :output,
     :error,
     :uncertain,
-    abandoned: false
+    abandoned: false,
+    call_refused: false
   ]
 
   @typedoc """
@@ -49,6 +52,7 @@ defmodule Prima.Outcome do
           output: term(),
           error: String.t() | nil,
           abandoned: boolean(),
+          call_refused: boolean(),
           uncertain: [post()]
         }
 end

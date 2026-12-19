@@ -179,6 +179,33 @@ defmodule Arca.CallLogTest do
     end
   end
 
+  describe "retired_before/1" do
+    test "is when the rows went, where the athanor has a decision from before, else nil" do
+      actor = Arca.Test.Actor.in_athanor("ath_test")
+      assert {:ok, nil} = CallLog.retired_before(actor)
+      :ok = Arca.Test.CallLogs.retired!()
+      {:ok, _now} = seed()
+      assert {:ok, nil} = CallLog.retired_before(actor)
+
+      old =
+        Prima.Decision.new(
+          call_id: Prima.UUID7.generate_id("call"),
+          request_id: Prima.UUID7.request_id(),
+          plane: :external,
+          tool: "schedule",
+          action: "create",
+          inserted_at: ~U[2020-01-01 00:00:00.000000Z],
+          admission: :admitted
+        )
+
+      :ok = Arca.DecisionLog.append(actor, old)
+
+      assert {:ok, %DateTime{} = at} = CallLog.retired_before(actor)
+      assert DateTime.after?(at, old.inserted_at)
+      assert {:ok, nil} = CallLog.retired_before(Arca.Test.Actor.in_athanor("ath_other"))
+    end
+  end
+
   describe "delete_before/3" do
     test "deletes logs before cutoff scoped by tenant" do
       old_time = DateTime.add(DateTime.utc_now(), -7200, :second)

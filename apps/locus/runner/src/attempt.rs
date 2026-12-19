@@ -20,7 +20,9 @@
 //!    closes the attempt: `complete` with the function's result in its
 //!    JSON form, whatever its type says, or `fail` with a sentence
 //!    (`crate::words`), marked `abandoned` when the runner stopped the
-//!    reagent's call, at its budget or a lost lease. A result whose
+//!    reagent's call, at its budget or a lost lease, or `call_refused`
+//!    when the call document is not one the function takes and nothing of
+//!    the reagent ran. A result whose
 //!    complete is past the host's bound on a call's body
 //!    (`crate::host::MAX_BODY_BYTES`) is closed with `fail` instead. Either
 //!    names what the attempt cannot know the effect of (`uncertain`): each
@@ -551,6 +553,8 @@ impl<P: Post> Post for Naming<'_, P> {
 enum Run_ {
     Output(Json),
     Failed(String),
+    /// Its call document was refused before anything of it ran.
+    CallRefused(String),
     Stopped(String),
 }
 
@@ -793,6 +797,7 @@ async fn execute(
         // it, whichever of the two the attempt reads first.
         Err(Failure::Stopped) => Run_::Stopped(words::CANCELLED.to_owned()),
         Err(Failure::Refused(sentence)) => Run_::Failed(sentence),
+        Err(Failure::Call(sentence)) => Run_::CallRefused(sentence),
     }
 }
 
@@ -834,6 +839,11 @@ async fn close(host: &Host, outcome: Run_) -> (Ended, Answer) {
             false,
         ),
         Run_::Failed(sentence) => ("fail", failed(sentence, false), false),
+        Run_::CallRefused(sentence) => {
+            let mut fields = failed(sentence, false);
+            fields.push(("call_refused", Value::Bool(true)));
+            ("fail", fields, false)
+        }
         Run_::Stopped(sentence) => ("fail", failed(sentence, true), true),
     };
     // What the runner itself knows of the run, should CYFR not record it.

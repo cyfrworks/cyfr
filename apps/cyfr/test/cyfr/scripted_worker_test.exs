@@ -198,6 +198,62 @@ defmodule Cyfr.Test.ScriptedWorkerTest do
     wait_until(fn -> Prima.Slots.status(Opus.Slots).root_active == roots end)
   end
 
+  # What a person reads in Activities and Executions, a canvas in its
+  # cause, and a client in its answer is one class: the argument's fault is
+  # the caller's, and a reagent that broke is not.
+  test "a call its runner refused is kept and answered as an argument not accepted", %{ctx: ctx} do
+    sentence = "args/quantity: a u32 is an integer from 0 to 4294967295"
+    start_supervised!({ScriptedWorker, ref: @scripted, script: []})
+
+    for {item, said, class} <- [
+          {{:call_refused, sentence}, sentence, "invalid_argument"},
+          {{:error, "The reagent broke."}, "The reagent broke.", "internal"}
+        ] do
+      ScriptedWorker.script([item])
+      ctx = %{ctx | request_id: Prima.UUID7.request_id()}
+
+      assert {:error, reason} =
+               Sanctum.Gate.call_external("execution", ctx, %{
+                 "action" => "run",
+                 "reference" => "#{@scripted}:1.0.0",
+                 "function" => "api#run",
+                 "args" => %{"quantity" => "six"}
+               })
+
+      refusal = Sanctum.Refusals.classify(reason)
+      assert {Atom.to_string(refusal.class), refusal.message} == {class, said}
+
+      {:ok, [decision]} = Sanctum.Decisions.correlate(ctx, ctx.request_id)
+      assert {decision.completion, Atom.to_string(decision.completion_class)} == {:failed, class}
+
+      assert {:ok, %{executions: executions}} =
+               Opus.Provider.handle("execution", ctx, %{"action" => "list"})
+
+      run = Enum.find(executions, &(&1.request_id == ctx.request_id))
+      assert {run.status, run.error, run.error_class} == {"failed", said, class}
+    end
+  end
+
+  # A terminal fills in the version it asks for and a script does not: what
+  # ran is the answer's to say.
+  test "a run answers the version that ran, whatever its caller named", %{ctx: ctx} do
+    start_supervised!({ScriptedWorker, ref: @scripted, script: [{:ok, 1}, {:ok, 1}]})
+
+    for named <- [@scripted, "#{@scripted}:1.0.0"] do
+      assert {:ok, %{reference: "#{@scripted}:1.0.0"}} ==
+               with(
+                 {:ok, run} <-
+                   Sanctum.Gate.call_external("execution", ctx, %{
+                     "action" => "run",
+                     "reference" => named,
+                     "function" => "api#run",
+                     "args" => %{}
+                   }),
+                 do: {:ok, Map.take(run, [:reference])}
+               )
+    end
+  end
+
   test "an exhausted script fails the run and gives back its slot", %{ctx: ctx} do
     start_supervised!({ScriptedWorker, ref: @scripted, script: []})
     roots = Prima.Slots.status(Opus.Slots).root_active

@@ -426,6 +426,8 @@ defmodule PrismWeb.CompendiumLiveTest do
     {:ok, %{errors: 0}} = Compendium.AutoIndexer.scan(ctx: ctx)
     {view, _html} = listed_page(conn)
 
+    assert has_element?(view, "h2", "Compendium")
+
     for {word, key} <- [compendium: "compendium", entry: "entry", reference: "reference"] do
       assert has_element?(view, ~s([data-glossary="#{key}"]), Prima.Glossary.sentence(word))
     end
@@ -1415,7 +1417,7 @@ defmodule PrismWeb.CompendiumLiveTest do
 
     {view, _html} = listed_page(conn)
     render_click(view, "toggle_expand", %{"ref" => "r:local.described-tool"})
-    html = view |> element(~s(tr[class="bg-surface-raised"])) |> render()
+    html = view |> element(~s(tr[data-test="entry-detail"])) |> render()
 
     assert html =~ "A distinctive description"
     assert html =~ "distinctive-tag"

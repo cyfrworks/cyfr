@@ -27,6 +27,22 @@ defmodule PrismWeb.SettingsLiveTest do
         do: item.key
   end
 
+  test "each page of what was recorded and built says in one line what it is for", %{conn: conn} do
+    conn = log_in_user(conn, test_user())
+
+    for {path, title} <- [
+          {"/activities", "Activities"},
+          {"/executions", "Executions"},
+          {"/builds", "Builds"},
+          {"/settings/system", "System"}
+        ] do
+      {view, _html} = mount_athanor(conn, path)
+      settled_render(view)
+      assert has_element?(view, "h2", title), path
+      assert has_element?(view, "h2 + [data-explain]"), path
+    end
+  end
+
   describe "the window" do
     test "lists every page at its left, the Developer ones for everybody, the administrators' for an administrator alone",
          %{conn: conn} do

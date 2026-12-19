@@ -296,7 +296,10 @@ defmodule PrismWeb.BuildsLive do
   def render(assigns) do
     ~H"""
     <div class="space-y-6">
-      <.page_header title="Builds" />
+      <.page_header
+        title="Builds"
+        explain="Build an entry from its source, or check a finished WASM file."
+      />
 
       <p :if={@in_flight != []} id="builds-in-flight" class="text-read text-text-secondary">
         Building now: {Enum.map_join(@in_flight, ", ", &(&1.reference || &1.build_id))}
@@ -357,7 +360,7 @@ defmodule PrismWeb.BuildsLive do
                 build_phase_color(entry.phase)
               ]} />
               <span class={[
-                "break-all",
+                "min-w-0 break-words",
                 if(entry.phase == :output, do: "text-text-muted", else: "text-text-secondary")
               ]}>
                 {entry.message}
