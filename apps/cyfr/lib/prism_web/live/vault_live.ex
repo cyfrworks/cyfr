@@ -1035,15 +1035,20 @@ defmodule PrismWeb.VaultLive do
   defp refused(socket, at, words, field) when is_binary(at) do
     # A key the page does not list has no row to answer in.
     if Enum.any?(socket.assigns.entries, &(&1.id == at)),
-      do: assign(socket, :answer, %{at: at, refusal: words, field: field}),
+      do: assign(socket, :answer, %{at: at, refusal: under(field, words), field: field}),
       else: put_flash(socket, :error, words)
   end
 
   defp refused(socket, at, words, field) do
     socket
-    |> assign(:answer, %{at: at, refusal: words, field: field})
+    |> assign(:answer, %{at: at, refusal: under(field, words), field: field})
     |> unfold(fold_of(at, field))
   end
+
+  # A refusal as it stands under the field it is about, which its place
+  # names: the admission's `Field '<argument>'` there is "This".
+  defp under(nil, words), do: words
+  defp under(_field, words), do: String.replace(words, ~r/Field '[^']+'/, "This", global: false)
 
   # Each refusal that lands in a fold is counted for it, so each draws the
   # fold anew (`fold_id/2`).

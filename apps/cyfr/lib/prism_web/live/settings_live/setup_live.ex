@@ -489,7 +489,13 @@ defmodule PrismWeb.SettingsLive.SetupLive do
                 in S3 storage are not in it.
               </p>
               <p>
-                To put a copy back, run <.command command="cyfr restore" />
+                To put a copy back, run there the <code>cyfr restore</code>
+                command that <code>cyfr backup</code> printed.
+              </p>
+              <p>
+                What was made since the copy is gone, and everyone signs in again. API keys and
+                webhooks wait to be enabled again, every key in the Vault to be entered again,
+                and a shared key to be shared again. People blocked or removed since are in again.
               </p>
             </div>
           </.details_fold>

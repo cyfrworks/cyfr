@@ -3480,16 +3480,22 @@ defmodule PrismWeb.SettingsLiveTest do
       assert more =~ "Anyone here can invite someone into a chat they are in."
       assert has_element?(view, "#setup-administrators-more:not([open])")
 
-      # The commands are folded away, each with a Copy.
+      # What to run, and what putting a copy back costs, are folded away.
       [how] = texts(view, ~s([data-test="setup-backup-how"]))
       assert how =~ "A running CYFR stops for the snapshot and starts again afterwards."
       assert how =~ "Files kept in S3 storage are not in it"
       refute how =~ "everything"
       assert has_element?(view, "#setup-backup-how:not([open])")
 
-      for command <- ["cyfr backup", "cyfr restore"] do
-        assert has_element?(view, ~s(#setup-backup-how [data-copy][aria-label="Copy #{command}"]))
-      end
+      assert has_element?(view, ~s(#setup-backup-how [data-copy][aria-label="Copy cyfr backup"]))
+      # `cyfr restore` alone names no copy, so it is not one to run.
+      refute has_element?(view, ~s(#setup-backup-how [data-copy][aria-label="Copy cyfr restore"]))
+      assert how =~ "run there the cyfr restore command that cyfr backup printed."
+
+      assert how =~
+               "What was made since the copy is gone, and everyone signs in again. API keys and " <>
+                 "webhooks wait to be enabled again, every key in the Vault to be entered again, " <>
+                 "and a shared key to be shared again. People blocked or removed since are in again."
 
       assert has_element?(view, ~s([data-test="setup"] a[href$="/settings/people#people-here"]))
       assert has_element?(view, ~s([data-test="setup"] a[href$="/settings/people#invite-cyfr"]))

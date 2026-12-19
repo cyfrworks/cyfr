@@ -983,6 +983,24 @@ defmodule PrismWeb.VaultLiveTest do
       change.("destination_paths")
       assert refusals.() == []
 
+      # More paths than an entry holds: the admission's refusal names the
+      # argument, which the field it stands under says already.
+      view
+      |> typed_form(
+        "#vault-create-form",
+        Map.merge(typed, %{
+          "value" => "v",
+          "destination_paths" => Enum.map_join(1..33, " ", &"/#{&1}")
+        })
+      )
+      |> render_submit()
+
+      assert [many] = texts(view, "#vault-create-paths-refusal")
+      assert many =~ ~r/^Not added: This .*at most 32$/
+      assert refusals.() == [many]
+      change.("destination_paths")
+      assert refusals.() == []
+
       # A refusal about no one field is the form's own, which the form
       # names as what describes it.
       assert has_element?(view, ~s(#vault-create-form[aria-describedby="vault-create-refusal"]))
