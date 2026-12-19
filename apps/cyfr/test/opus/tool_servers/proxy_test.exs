@@ -28,7 +28,7 @@ defmodule Opus.ToolServers.ProxyTest do
     |> Phoenix.HTML.Safe.to_iodata()
     |> IO.iodata_to_binary()
     |> LazyHTML.from_fragment()
-    |> LazyHTML.query("label span")
+    |> LazyHTML.query(~s(label[for="reach-console"]))
     |> LazyHTML.text()
     |> String.split()
     |> Enum.join(" ")
