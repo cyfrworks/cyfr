@@ -33,6 +33,8 @@ defmodule PrismWeb.SystemLayer.RestoreChecklist do
 
   use Phoenix.Component
 
+  import PrismWeb.CoreComponents, only: [button_class: 2]
+
   # Each operation: the argument naming
   # the item, and the checklist's list of such items.
   @operations %{
@@ -103,7 +105,6 @@ defmodule PrismWeb.SystemLayer.RestoreChecklist do
   attr :notice, :string, default: nil
   attr :error, :string, default: nil
   attr :myself, :any, required: true
-  attr :button_class, :any, required: true
 
   # What the checklist lists, named for its fold (`js/hooks/restore_fold.js`):
   # a list that changes is another key, and opens again.
@@ -136,7 +137,7 @@ defmodule PrismWeb.SystemLayer.RestoreChecklist do
       aria-labelledby={"#{@id}-title"}
       class={
         [
-          "fixed bottom-[var(--canvas-foot)] right-4 z-40 max-h-[70vh] w-full max-w-md overflow-y-auto rounded-lg border border-amber-500 bg-gray-900 p-4 text-sm text-gray-100 shadow-xl",
+          "fixed bottom-[var(--canvas-foot)] right-4 z-40 max-h-[70vh] w-full max-w-md overflow-y-auto rounded-2xl bg-surface-raised p-5 text-note text-text-primary shadow-xl",
           # In Settings' window it stands in the page's own flow, at its foot,
           # so it covers no control of the page at any width.
           "in-[.settings-overlay]:static in-[.settings-overlay]:mx-auto in-[.settings-overlay]:mt-6 in-[.settings-overlay]:max-h-none in-[.settings-overlay]:max-w-5xl in-[.settings-overlay]:shadow-none"
@@ -152,7 +153,7 @@ defmodule PrismWeb.SystemLayer.RestoreChecklist do
         class="space-y-3"
       >
         <summary class="cursor-pointer">
-          <h2 id={"#{@id}-title"} class="inline text-base font-semibold">
+          <h2 id={"#{@id}-title"} class="inline text-heading font-bold">
             This CYFR was restored from a backup
           </h2>
         </summary>
@@ -161,24 +162,24 @@ defmodule PrismWeb.SystemLayer.RestoreChecklist do
           <p>
             Your chats, pages and files are as they were when the backup was made, and anything done after that is gone. Files kept in an S3 bucket are not in a backup: they stay as they are now.
           </p>
-          <p class="text-gray-300">
+          <p class="text-text-secondary">
             You were signed out. Every Always you gave is gone, so CYFR asks you again. What you shared is no longer shared, and invitation links made before no longer work. A run that was going when the backup was made has ended; start it again.
           </p>
-          <p class="text-gray-300">What is listed here does not work until you act on it.</p>
+          <p class="text-text-secondary">What is listed here does not work until you act on it.</p>
 
           <p :if={@notice} role="status" data-test="restore-checklist-notice">{@notice}</p>
           <p
             :if={@error}
             role="alert"
             data-test="restore-checklist-error"
-            class="rounded border border-red-500 p-2"
+            class="rounded-lg bg-error-surface px-4 py-3 text-status-error"
           >
             <span class="font-semibold">Not done:</span> {@error}
           </p>
 
           <section
             :if={@checklist[:people]}
-            class="space-y-1 rounded border border-amber-500/60 p-2"
+            class="space-y-2 rounded-lg bg-warning-surface px-4 py-3"
             data-test="restore-checklist-people"
           >
             <p>People blocked or removed after this backup are in again. Look through People.</p>
@@ -186,7 +187,7 @@ defmodule PrismWeb.SystemLayer.RestoreChecklist do
               <.link
                 :if={@places[@athanor_id]}
                 navigate={PrismWeb.Focus.path(@places[@athanor_id].route, "/settings/people")}
-                class="text-blue-300 underline"
+                class="text-text-primary underline"
               >
                 Open People
               </.link>
@@ -196,7 +197,7 @@ defmodule PrismWeb.SystemLayer.RestoreChecklist do
                 phx-target={@myself}
                 phx-value-id={@checklist[:people]}
                 data-test="restore-people-put-away"
-                class={@button_class}
+                class={button_class("secondary", "sm")}
               >
                 Put away
               </button>
@@ -204,8 +205,10 @@ defmodule PrismWeb.SystemLayer.RestoreChecklist do
           </section>
 
           <section :if={@credentials != []} aria-labelledby={"#{@id}-credentials"} class="space-y-1">
-            <h3 id={"#{@id}-credentials"} class="font-medium">API keys and webhooks to re-enable</h3>
-            <ul class="divide-y divide-gray-800">
+            <h3 id={"#{@id}-credentials"} class="font-semibold">
+              API keys and webhooks to re-enable
+            </h3>
+            <ul class="divide-y divide-border-default">
               <.reenable
                 :for={{operation, item} <- @credentials}
                 operation={operation}
@@ -213,7 +216,6 @@ defmodule PrismWeb.SystemLayer.RestoreChecklist do
                 athanor_id={@athanor_id}
                 places={@places}
                 myself={@myself}
-                button_class={@button_class}
               />
             </ul>
           </section>
@@ -223,11 +225,11 @@ defmodule PrismWeb.SystemLayer.RestoreChecklist do
             aria-labelledby={"#{@id}-entries"}
             class="space-y-1"
           >
-            <h3 id={"#{@id}-entries"} class="font-medium">Credentials to rotate and enter again</h3>
-            <p class="text-gray-300">
+            <h3 id={"#{@id}-entries"} class="font-semibold">Credentials to rotate and enter again</h3>
+            <p class="text-text-secondary">
               The backup's copy of each may be known: rotate it where it came from, then enter the new value. Until then, nothing uses it.
             </p>
-            <ul class="divide-y divide-gray-800">
+            <ul class="divide-y divide-border-default">
               <li
                 :for={entry <- @checklist.vault_entries}
                 class="space-y-1 py-2"
@@ -235,14 +237,14 @@ defmodule PrismWeb.SystemLayer.RestoreChecklist do
                 data-kind="vault"
                 data-id={entry.id}
               >
-                <p class="font-medium">{entry.name}</p>
-                <p class="text-xs text-gray-400">
+                <p class="font-semibold">{entry.name}</p>
+                <p class="text-label text-text-secondary">
                   A vault entry{in_place(@places, entry.athanor_id)}.
                 </p>
                 <.link
                   :if={@places[entry.athanor_id]}
                   navigate={PrismWeb.Focus.path(@places[entry.athanor_id].route, "/vault")}
-                  class="text-blue-300 underline"
+                  class="text-text-primary underline"
                 >
                   Open the vault
                 </.link>
@@ -260,7 +262,6 @@ defmodule PrismWeb.SystemLayer.RestoreChecklist do
   attr :athanor_id, :string, default: nil
   attr :places, :map, required: true
   attr :myself, :any, required: true
-  attr :button_class, :any, required: true
 
   # One suspended item: its control where this page reaches it, else
   # where it is re-enabled from.
@@ -282,8 +283,8 @@ defmodule PrismWeb.SystemLayer.RestoreChecklist do
       data-id={@item.id}
     >
       <div>
-        <p class="font-medium">{@name}</p>
-        <p :if={@detail} class="text-xs text-gray-400">{@detail}</p>
+        <p class="font-semibold">{@name}</p>
+        <p :if={@detail} class="text-label text-text-secondary">{@detail}</p>
       </div>
       <button
         :if={@here}
@@ -295,11 +296,11 @@ defmodule PrismWeb.SystemLayer.RestoreChecklist do
         data-test="restore-reenable"
         data-operation={@operation}
         data-id={@item.id}
-        class={@button_class}
+        class={button_class("secondary", "sm")}
       >
         Re-enable
       </button>
-      <span :if={not @here} class="shrink-0 text-xs text-gray-300">
+      <span :if={not @here} class="shrink-0 text-label text-text-secondary">
         Re-enable it from its own athanor.
       </span>
     </li>

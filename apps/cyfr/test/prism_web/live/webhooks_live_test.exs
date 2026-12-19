@@ -737,7 +737,7 @@ defmodule PrismWeb.WebhooksLiveTest do
                ) && [1, 2, 3]
 
       refute has_element?(view, "#webhook-form-error")
-      refute has_element?(view, "#webhook-form .text-amber-500")
+      refute has_element?(view, "#webhook-form fieldset .text-status-warning")
 
       for field <- ~w(signature_header rate_limit description args_template) do
         assert has_element?(view, ~s(#webhook-form details#webhook-advanced [name="#{field}"])),

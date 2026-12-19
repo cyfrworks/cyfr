@@ -439,18 +439,18 @@ defmodule PrismWeb.EntryLive do
         <div>
           <a
             href={PrismWeb.Focus.path(@athanor_route, "/compendium")}
-            class="text-sm text-gray-500 hover:text-gray-300"
+            class="text-note text-text-muted hover:text-text-secondary"
           >
             &larr; Back to the Compendium
           </a>
-          <h2 class="text-lg font-semibold text-text-primary mt-1">{@ref}</h2>
-          <p :if={@kind == "r"} class="mt-1 text-sm text-gray-400" data-glossary="reagent">
+          <h2 class="text-heading font-semibold text-text-primary mt-1">{@ref}</h2>
+          <p :if={@kind == "r"} class="mt-1 text-note text-text-secondary" data-glossary="reagent">
             {Prima.Glossary.sentence(:reagent)}
           </p>
-          <p :if={@kind == "t"} class="mt-1 text-sm text-gray-400" data-glossary="tincture">
+          <p :if={@kind == "t"} class="mt-1 text-note text-text-secondary" data-glossary="tincture">
             {Prima.Glossary.sentence(:tincture)}
           </p>
-          <p class="text-sm text-gray-500" data-glossary="reference">
+          <p class="text-note text-text-muted" data-glossary="reference">
             {Prima.Glossary.sentence(:reference)}
           </p>
         </div>
@@ -460,13 +460,13 @@ defmodule PrismWeb.EntryLive do
             type="button"
             phx-click="share"
             data-test="entry-share"
-            class="px-3 py-1.5 text-xs rounded border border-gray-700 bg-gray-800 text-gray-300 hover:bg-gray-700 hover:text-text-primary"
+            class={button_class("secondary", "sm")}
           >
             Share
           </button>
           <button
             phx-click="open_report"
-            class="px-3 py-1.5 text-xs rounded border border-gray-700 bg-gray-800 text-gray-300 hover:bg-red-900/40 hover:text-red-200 hover:border-red-800"
+            class={button_class("danger", "sm")}
             title="Report this entry to the registry's moderators"
           >
             Report
@@ -474,33 +474,33 @@ defmodule PrismWeb.EntryLive do
         </div>
       </div>
 
-      <div :if={@loading} class="text-center text-gray-500 py-12">Loading...</div>
+      <div :if={@loading} class="text-center text-text-muted py-12">Loading...</div>
 
       <div :if={!@loading && @entry} class="space-y-6">
         <!-- Metadata -->
         <.card>
           <dl class="grid grid-cols-2 md:grid-cols-4 gap-4">
             <div>
-              <dt class="text-xs text-gray-500 uppercase">Name</dt>
-              <dd class="text-sm text-text-primary mt-1">
+              <dt class="text-label text-text-muted">Name</dt>
+              <dd class="text-note text-text-primary mt-1">
                 {@entry["name"] || "-"}
               </dd>
             </div>
             <div>
-              <dt class="text-xs text-gray-500 uppercase">Version</dt>
-              <dd class="text-sm text-text-primary mt-1">
+              <dt class="text-label text-text-muted">Version</dt>
+              <dd class="text-note text-text-primary mt-1">
                 {@entry["version"] || "-"}
               </dd>
             </div>
             <div>
-              <dt class="text-xs text-gray-500 uppercase">Category</dt>
-              <dd class="text-sm text-text-primary mt-1">
+              <dt class="text-label text-text-muted">Category</dt>
+              <dd class="text-note text-text-primary mt-1">
                 {@entry["category"] || "-"}
               </dd>
             </div>
             <div>
-              <dt class="text-xs text-gray-500 uppercase">Language</dt>
-              <dd class="text-sm text-text-primary mt-1">
+              <dt class="text-label text-text-muted">Language</dt>
+              <dd class="text-note text-text-primary mt-1">
                 {@entry["language"] || "-"}
               </dd>
             </div>
@@ -509,8 +509,8 @@ defmodule PrismWeb.EntryLive do
 
         <!-- Description -->
         <.card :if={@entry["description"]}>
-          <h3 class="text-sm font-medium text-gray-400 mb-2">Description</h3>
-          <p class="text-sm text-gray-300">
+          <h3 class="text-note font-medium text-text-secondary mb-2">Description</h3>
+          <p class="text-note text-text-secondary">
             {@entry["description"]}
           </p>
         </.card>
@@ -522,13 +522,13 @@ defmodule PrismWeb.EntryLive do
 
         <!-- Run -->
         <.card :if={runnable(@entry) != []}>
-          <h3 class="text-sm font-medium text-gray-400 mb-3">Run</h3>
+          <h3 class="text-note font-medium text-text-secondary mb-3">Run</h3>
           <form id="run-form" phx-submit="execute" class="space-y-3">
-            <label class="block text-sm text-gray-300">
+            <label class="block text-note text-text-secondary">
               Function
               <select
                 name="function"
-                class="mt-1 block w-full rounded-lg bg-gray-800 border border-gray-700 px-3 py-2 font-mono text-sm text-text-primary"
+                class={["mt-1 block w-full font-mono", field_class()]}
               >
                 <option
                   :for={function <- runnable(@entry)}
@@ -543,27 +543,27 @@ defmodule PrismWeb.EntryLive do
               name="args"
               rows="4"
               placeholder="Arguments as a JSON object keyed by parameter name (optional), such as {&quot;city&quot;: &quot;Lisbon&quot;}"
-              class="w-full rounded-lg bg-gray-800 border border-gray-700 px-4 py-2 font-mono text-sm text-text-primary placeholder-gray-500 focus:border-blue-500 focus:ring-1 focus:ring-blue-500"
+              class={["w-full font-mono", field_class()]}
             >{@args}</textarea>
             <.button type="submit" disabled={@running}>
               {if @running, do: "Running…", else: "Run"}
             </.button>
           </form>
-          <p :if={@running} id="run-going" role="status" class="mt-3 text-sm text-gray-300">
+          <p :if={@running} id="run-going" role="status" class="mt-3 text-note text-text-secondary">
             The run is going. A question it asks you appears in front of this page.
           </p>
-          <p :if={@run_error} id="run-error" class="mt-3 text-sm text-red-300">{@run_error}</p>
+          <p :if={@run_error} id="run-error" class="mt-3 text-note text-status-error">{@run_error}</p>
           <div :if={@run} id="run-result" class="mt-4 space-y-2">
-            <p class="text-sm text-gray-300">
+            <p class="text-note text-text-secondary">
               {String.capitalize(to_string(@run[:status]))}
-              <span :if={@run[:duration_ms]} class="text-gray-500">in {@run[:duration_ms]} ms</span>
+              <span :if={@run[:duration_ms]} class="text-text-muted">in {@run[:duration_ms]} ms</span>
               ·
               <.link
                 navigate={PrismWeb.Focus.path(@athanor_route, "/executions?id=#{@run.execution_id}")}
-                class="text-blue-400 hover:underline"
+                class="text-text-primary underline hover:text-text-secondary"
               >run {@run.execution_id}</.link>
             </p>
-            <pre class="max-h-96 overflow-auto rounded bg-gray-950 p-3 text-xs text-gray-200 whitespace-pre-wrap">{result_json(@run[:result])}</pre>
+            <pre class="max-h-96 overflow-auto rounded-md bg-surface-base p-3 text-label text-text-primary whitespace-pre-wrap">{result_json(@run[:result])}</pre>
           </div>
         </.card>
 
@@ -573,23 +573,23 @@ defmodule PrismWeb.EntryLive do
         </.card>
 
         <.card :if={@permissions_refusal}>
-          <h3 class="text-sm font-medium text-gray-400 mb-2">Permissions</h3>
-          <p role="alert" data-test="permissions-refusal" class="text-sm text-red-400">
+          <h3 class="text-note font-medium text-text-secondary mb-2">Permissions</h3>
+          <p role="alert" data-test="permissions-refusal" class="text-note text-status-error">
             Your answers for it could not be read: {@permissions_refusal}
           </p>
         </.card>
 
         <!-- README -->
         <.card :if={@readme}>
-          <h3 class="text-sm font-medium text-gray-400 mb-2">README</h3>
-          <div class="prose prose-invert prose-sm max-w-none">
-            <pre class="text-xs text-gray-300 whitespace-pre-wrap">{@readme}</pre>
+          <h3 class="text-note font-medium text-text-secondary mb-2">README</h3>
+          <div class="prose max-w-none">
+            <pre class="text-label text-text-secondary whitespace-pre-wrap">{@readme}</pre>
           </div>
         </.card>
 
         <!-- Dependencies -->
         <.card :if={@entry["dependencies"]}>
-          <h3 class="text-sm font-medium text-gray-400 mb-2">Dependencies</h3>
+          <h3 class="text-note font-medium text-text-secondary mb-2">Dependencies</h3>
           <.dependencies nodes={@entry["dependencies"]} />
         </.card>
       </div>
@@ -630,24 +630,24 @@ defmodule PrismWeb.EntryLive do
     ~H"""
     <section id="permissions" phx-hook="LocalTimes" class="space-y-4" data-test="permissions">
       <div>
-        <h3 class="text-sm font-medium text-gray-400">Permissions</h3>
-        <p class="mt-1 text-sm text-gray-400">
+        <h3 class="text-note font-medium text-text-secondary">Permissions</h3>
+        <p class="mt-1 text-note text-text-secondary">
           The developer says {@permissions.name} asks you before each of these. An answer
           that lasts is kept here, where you can change or remove it.
         </p>
       </div>
 
-      <p :if={@error} role="alert" class="text-sm text-red-300" data-test="permission-error">
+      <p :if={@error} role="alert" class="text-note text-status-error" data-test="permission-error">
         <.said_line id="permission-error" line={@error} />
       </p>
 
       <div
         :for={action <- @permissions.declared}
-        class="space-y-2 rounded border border-gray-800 p-3"
+        class="space-y-2 rounded-md border border-border-default p-3"
         data-test="permission"
         data-action={action.name}
       >
-        <p class="text-sm text-text-primary">{@permissions.name} wants to {action.title}</p>
+        <p class="text-note text-text-primary">{@permissions.name} wants to {action.title}</p>
         <.answers
           answers={for a <- @permissions.answers, a.line == ask_line(action), do: a}
           declared={action}
@@ -656,22 +656,31 @@ defmodule PrismWeb.EntryLive do
         />
         <form
           phx-submit="set_permission"
-          class="flex flex-wrap items-center gap-2 text-sm"
+          class="flex flex-wrap items-center gap-2 text-note"
           data-test="permission-set"
         >
           <input type="hidden" name="line" value={ask_line(action)} />
           <input type="hidden" name="declaration_digest" value={Asks.digest(action)} />
-          <select name="effect" class="rounded bg-gray-800 px-2 py-1 text-text-primary">
+          <select
+            name="effect"
+            class={field_class()}
+          >
             <option value="allow">Allow</option>
             <option value="deny">Deny</option>
           </select>
-          <select name="caller" class="rounded bg-gray-800 px-2 py-1 text-text-primary">
+          <select
+            name="caller"
+            class={field_class()}
+          >
             <option value="any">when anyone starts it</option>
             <option :for={caller <- @permissions.callers} value={caller}>
               {when_words(caller, @permissions.names)}
             </option>
           </select>
-          <select name="lasts" class="rounded bg-gray-800 px-2 py-1 text-text-primary">
+          <select
+            name="lasts"
+            class={field_class()}
+          >
             <option value="always">always</option>
             <option value="hour">for an hour</option>
           </select>
@@ -681,11 +690,11 @@ defmodule PrismWeb.EntryLive do
 
       <div
         :for={{line, answers} <- @reaches}
-        class="space-y-2 rounded border border-gray-800 p-3"
+        class="space-y-2 rounded-md border border-border-default p-3"
         data-test="permission-line"
         data-line={line}
       >
-        <p class="text-sm text-text-primary">{@permissions.name} wants to {reach_words(line)}</p>
+        <p class="text-note text-text-primary">{@permissions.name} wants to {reach_words(line)}</p>
         <.answers
           answers={answers}
           declared={nil}
@@ -695,7 +704,7 @@ defmodule PrismWeb.EntryLive do
       </div>
 
       <div :if={@retired != []} class="space-y-2" data-test="permissions-retired">
-        <p class="text-sm text-gray-400">
+        <p class="text-note text-text-secondary">
           {@permissions.name} no longer asks about these, so these answers cover nothing.
         </p>
         <.answers
@@ -718,13 +727,13 @@ defmodule PrismWeb.EntryLive do
 
   defp answers(assigns) do
     ~H"""
-    <p :if={@answers == []} class="text-xs text-gray-500" data-test="permission-none">
+    <p :if={@answers == []} class="text-label text-text-muted" data-test="permission-none">
       No answer is kept. It asks you each time.
     </p>
     <ul :if={@answers != []} class="space-y-1">
       <li
         :for={answer <- @answers}
-        class="flex flex-wrap items-center gap-2 text-sm text-gray-300"
+        class="flex flex-wrap items-center gap-2 text-note text-text-secondary"
         data-test="permission-answer"
         data-id={answer.id}
         data-caller={answer.caller}
@@ -732,7 +741,11 @@ defmodule PrismWeb.EntryLive do
         data-line={answer.line}
         data-entry={answer_entry(answer)}
       >
-        <span :if={@named} class="font-mono text-xs text-gray-400" data-test="permission-action">
+        <span
+          :if={@named}
+          class="font-mono text-label text-text-secondary"
+          data-test="permission-action"
+        >
           {retired_words(answer.line)}:
         </span>
         <span><.answer_words answer={answer} names={@names} /></span>
@@ -741,7 +754,7 @@ defmodule PrismWeb.EntryLive do
         </span>
         <span
           :if={reworded?(answer, @declared)}
-          class="text-xs text-amber-300"
+          class="text-label text-status-warning"
           data-test="permission-reworded"
         >
           The action was reworded since, so it asks again.
@@ -751,7 +764,7 @@ defmodule PrismWeb.EntryLive do
           phx-click="forget_permission"
           phx-value-id={answer.id}
           data-test="permission-forget"
-          class="text-xs text-blue-300 underline underline-offset-2 hover:text-blue-200"
+          class="text-label text-text-primary underline underline-offset-2 hover:text-text-secondary"
         >
           Remove
         </button>
@@ -839,23 +852,30 @@ defmodule PrismWeb.EntryLive do
   defp functions(assigns) do
     ~H"""
     <section id="functions" class="space-y-3" data-test="functions">
-      <h3 class="text-sm font-medium text-gray-400">Functions</h3>
+      <h3 class="text-note font-medium text-text-secondary">Functions</h3>
       <div
         :for={function <- @functions}
-        class="space-y-1 rounded border border-gray-800 p-3"
+        class="space-y-1 rounded-md border border-border-default p-3"
         data-test="function"
         data-name={function["name"]}
       >
-        <p class="font-mono text-sm text-text-primary break-all">{signature(function)}</p>
-        <p :if={function["docs"] not in [nil, ""]} class="text-sm text-gray-300 whitespace-pre-wrap">
+        <p class="font-mono text-note text-text-primary break-all">{signature(function)}</p>
+        <p
+          :if={function["docs"] not in [nil, ""]}
+          class="text-note text-text-secondary whitespace-pre-wrap"
+        >
           {function["docs"]}
         </p>
-        <p :if={function["json"] != true} class="text-xs text-gray-500" data-test="function-no-json">
+        <p
+          :if={function["json"] != true}
+          class="text-label text-text-muted"
+          data-test="function-no-json"
+        >
           It has no JSON form, so only another reagent can call it.
         </p>
-        <details :if={is_map(function["schema"])} class="text-xs text-gray-400">
+        <details :if={is_map(function["schema"])} class="text-label text-text-secondary">
           <summary class="cursor-pointer">Its arguments as JSON</summary>
-          <pre class="mt-2 max-h-64 overflow-auto rounded bg-gray-950 p-2 text-gray-300 whitespace-pre-wrap">{result_json(function["schema"]["args"])}</pre>
+          <pre class="mt-2 max-h-64 overflow-auto rounded-md bg-surface-base p-2 text-text-secondary whitespace-pre-wrap">{result_json(function["schema"]["args"])}</pre>
         </details>
       </div>
     </section>
@@ -912,10 +932,10 @@ defmodule PrismWeb.EntryLive do
   defp dependencies(assigns) do
     ~H"""
     <ul class="space-y-1">
-      <li :for={node <- @nodes} class="text-sm text-gray-300">
+      <li :for={node <- @nodes} class="text-note text-text-secondary">
         <span class="font-mono">{node.dependency_ref}</span>
-        <span :if={node.optional} class="text-xs text-gray-500">optional</span>
-        <span :if={node.cycle} class="text-xs text-gray-500">cycle</span>
+        <span :if={node.optional} class="text-label text-text-muted">optional</span>
+        <span :if={node.cycle} class="text-label text-text-muted">cycle</span>
         <div :if={node.children != []} class="ml-4 mt-1">
           <.dependencies nodes={node.children} />
         </div>

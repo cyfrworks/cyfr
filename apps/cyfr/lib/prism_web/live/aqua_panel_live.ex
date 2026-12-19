@@ -2762,6 +2762,7 @@ defmodule PrismWeb.AquaPanelLive do
               <SharedThreadLive.line
                 msg={row.chat}
                 name={row.name}
+                mine={SharedThreadLive.mine?(row.chat, @context.user_id)}
                 thread_id={row.thread_id}
                 addresses={@addresses}
               />

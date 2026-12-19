@@ -94,6 +94,8 @@ const adminKeys = passkeys();
 const codes = [];
 let adminSegment = null;
 const layer = "#system-layer-dialog";
+// The shared thread the narrowing names: a word no line of a card holds.
+const TRADERS = `Traders-${"a".repeat(82)}`;
 const rows = [];
 const record = { viewport: { name: viewportName, ...viewport } };
 
@@ -781,6 +783,30 @@ async function shareKey(page, vault, entryId, spec) {
   return { asked, shown, chosen, capped, shared, confirmation, key_on_page: holdsKey(await page.content()) };
 }
 
+// The sheet that shares `entryId`, read at a phone's 390 pixels with the
+// shared thread's name, longer than a line, among whom it can be shared
+// with, and closed again: what each part is wide, and what it shows.
+async function shareCardAt390(page, vault, entryId, threadId) {
+  const wide = page.viewportSize();
+  await open(page, vault);
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.locator(`[data-test="entry-manage"][phx-value-id="${entryId}"]`).click({ timeout: 30_000 });
+  await page.locator(`[data-test="entry-share"][phx-value-id="${entryId}"]`).click({ timeout: 30_000 });
+  await page.waitForSelector(`${layer}[open] input[data-thread="${threadId}"]`, { timeout: 30_000 });
+  const read = await page.evaluate(([layer, threadId]) => {
+    const card = document.querySelector(`${layer} > div`);
+    const named = document.querySelector(`${layer} input[data-thread="${threadId}"]`).closest("label");
+    return {
+      card: [card.scrollWidth, card.clientWidth], page: document.documentElement.scrollWidth,
+      right: named.getBoundingClientRect().right, name: named.innerText.trim(),
+    };
+  }, [layer, threadId]);
+  await page.locator(`${layer} [data-test="prompt-close"]:not([aria-disabled])`).click();
+  await page.waitForSelector(`${layer}:not([open])`, { state: "attached" });
+  await page.setViewportSize(wide);
+  return { ...read, held: read.card[0] <= read.card[1] && read.page <= 390 && read.right <= 390 };
+}
+
 // The door's form on Settings' People page, its value typed, then `action`
 // (allow or deny) clicked once the button carries it.
 // The switch "Anyone with this CYFR's link can join" turned on, asked
@@ -1189,10 +1215,10 @@ async function main() {
     // Bea signs in once and is seated with the administrator in a shared
     // thread, Traders, which the narrowing names.
     bea = await ask({ op: "sign_in", name: "bea" });
-    const traders = await ask({ op: "thread", member: bea.user_id, name: "Traders" });
+    const traders = await ask({ op: "thread", member: bea.user_id, name: TRADERS });
     // Traders as the administrator's sheet and Shared by you name it: its
     // title, its other people and the day it was made.
-    const tradersName = `Traders, with @share-proof-bea, made ${traders.made}`;
+    const tradersName = `${TRADERS}, with @share-proof-bea, made ${traders.made}`;
     await open(admin, vault);
     const audience = admin.locator(`${byYouRow(ai.share)} form[data-test="share-audience-form"]`);
     const offeredTraders = await audience.locator(`option[value="shared_thread:${traders.thread_id}"]`)
@@ -1207,6 +1233,7 @@ async function main() {
     const claim = await claimOf(ai.share, AI, 1);
     await open(anaPage, pagePath(ana.segment, "/vault"));
     const afterNarrow = await sharedWithYou(anaPage);
+    const card = await shareCardAt390(admin, vault, ai.id, traders.thread_id);
     // Her next run (root B) asks its line: her standing answer names a share
     // not offered to her, so it covers nothing, and the card that
     // opens offers no entry that fits and no allow; she answers "Don't
@@ -1266,17 +1293,17 @@ async function main() {
     ]);
     const narrowedState = await stateHolds();
     record.narrow_audience = {
-      traders, offered_traders: offeredTraders, saved, sent, shared_by_you: narrowedLines, claim,
+      card, traders, offered_traders: offeredTraders, saved, sent, shared_by_you: narrowedLines, claim,
       shown: afterNarrow, root_b: rootB, card_b: cardB, dismissed, decided_b: decidedB, state: narrowedState.compared,
     };
     if (!row("narrow_audience",
       offeredTraders && saved && sentExpected && same(narrowedLines, linesNarrowed) && claimAnswer(claim, notOffered) &&
         same(ids(afterNarrow), model.ana.shared) && opened(rootB) && cardHolds(cardB, cardBShown) && dismissed &&
-        same(decidedB, { answer: "denied" }) && narrowedState.held,
-      "Company AI's share narrowed to Traders on Shared by you, sent with the audience the row showed: Ana's claim " +
+        same(decidedB, { answer: "denied" }) && narrowedState.held && card.held && card.name === tradersName,
+      "the sheet that shares an entry names a thread of 90 unbroken letters within a phone's 390 pixels; Company AI's share narrowed to Traders on Shared by you, sent with the audience the row showed: Ana's claim " +
         "refused, her vault drops it, and her next run's line is asked again on a card with no entry and no allow, " +
         "which she does not allow; the whole state is the model",
-      { sent_expected: sentExpected, shared_by_you: narrowedLines, claim, shown: ids(afterNarrow), root_b: rootB,
+      { card, sent_expected: sentExpected, shared_by_you: narrowedLines, claim, shown: ids(afterNarrow), root_b: rootB,
         card_b: cardB, dismissed, decided_b: decidedB, state: narrowedState.compared })) return;
 
     // -----------------------------------------------------------------------
@@ -1360,7 +1387,7 @@ async function main() {
     model.bea.shared = { refused: "denied" };
     // A denial ends her seat in Traders, so its name no longer counts her.
     const linesDenied = byYouLines([
-      [ai.share, "active", `Company AI, shared with Traders, made ${traders.made}, 4 today, at most 3 a person a day`],
+      [ai.share, "active", `Company AI, shared with ${TRADERS}, made ${traders.made}, 4 today, at most 3 a person a day`],
       [mail.share, "revoked", "Company Mail, shared with everyone, revoked"],
     ]);
     const deniedState = await stateHolds();

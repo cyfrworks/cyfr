@@ -40,7 +40,7 @@ defmodule PrismWeb.ExecutionsStoppedAtQuestionTest do
   defp detail(conn, id) do
     {view, _} = mount_athanor(conn, "/executions")
     render_click(view, "toggle_expand", %{"id" => id})
-    selector = "#executions-page section pre.text-red-300 code"
+    selector = "#executions-page section pre.text-status-error code"
     Prima.Test.Wait.wait_until(fn -> has_element?(view, selector) end, 3_000, "the run's error")
     view |> element(selector) |> render() |> LazyHTML.from_fragment() |> LazyHTML.text()
   end

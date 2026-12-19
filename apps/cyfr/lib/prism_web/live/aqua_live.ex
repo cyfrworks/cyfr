@@ -1344,7 +1344,11 @@ defmodule PrismWeb.AquaLive do
             class="py-2 text-note text-status-warning"
           >
             The models these keys list cannot be read right now.
-            <button type="button" phx-click="read_models" class="text-accent-hover hover:underline">
+            <button
+              type="button"
+              phx-click="read_models"
+              class="text-text-primary underline hover:text-text-secondary"
+            >
               Try again
             </button>
           </p>
@@ -1356,7 +1360,7 @@ defmodule PrismWeb.AquaLive do
             No key here yet ·
             <.link
               navigate={PrismWeb.Focus.path(@athanor, "/compendium")}
-              class="text-accent-hover hover:underline"
+              class="text-text-primary underline hover:text-text-secondary"
             >
               Add a model from the Compendium
             </.link>
@@ -1416,7 +1420,7 @@ defmodule PrismWeb.AquaLive do
               If the key is wrong,
               <.link
                 navigate={PrismWeb.Focus.path(@athanor, "/vault")}
-                class="text-accent-hover hover:underline"
+                class="text-text-primary underline hover:text-text-secondary"
               >replace it in the Vault</.link> with its Rotate button.
             </p>
           </div>
@@ -1458,7 +1462,7 @@ defmodule PrismWeb.AquaLive do
         )
       }
       data-test="open-program"
-      class="text-note text-accent-hover hover:underline"
+      class="text-note text-text-primary underline hover:text-text-secondary"
     >
       Open in Programs
     </.link>
@@ -1506,7 +1510,7 @@ defmodule PrismWeb.AquaLive do
         <.link
           navigate={vault_path(@athanor, @key)}
           data-test="add-key"
-          class="rounded-lg border border-border-default bg-surface-overlay px-3 py-1.5 text-note font-medium text-text-primary hover:bg-border-default"
+          class={button_class("secondary", "sm")}
         >
           Add key
         </.link>
@@ -1514,7 +1518,7 @@ defmodule PrismWeb.AquaLive do
         <.link
           navigate={vault_path(@athanor, @key)}
           data-test="change-key"
-          class="rounded-lg px-3 py-1.5 text-note text-text-secondary hover:bg-surface-overlay hover:text-text-primary"
+          class={button_class("ghost", "sm")}
         >
           Change key
         </.link>
@@ -1549,9 +1553,8 @@ defmodule PrismWeb.AquaLive do
           <.secret_field
             id={@input}
             field="key"
-            aria-describedby={@input <> "-refusal " <> @input <> "-goes"}
+            aria-describedby={@input <> "-goes"}
             data-key-provider={@key.provider}
-            look={select_class()}
           />
         </div>
       </.form_field>
@@ -1923,7 +1926,7 @@ defmodule PrismWeb.AquaLive do
             class="max-w-sm space-y-4"
           >
             <.form_field :if={length(@brains) > 1} label="Program or key" for="aqua-run-on-brain">
-              <select id="aqua-run-on-brain" name="brain" class={select_class()}>
+              <select id="aqua-run-on-brain" name="brain" class={["w-full", field_class()]}>
                 <option
                   :for={brain <- @brains}
                   value={brain.value}
@@ -1939,7 +1942,7 @@ defmodule PrismWeb.AquaLive do
                 id="aqua-run-on-model"
                 name="model"
                 aria-describedby="aqua-run-on-model-refusal"
-                class={select_class()}
+                class={["w-full", field_class()]}
               >
                 <option
                   :for={{id, name} <- @models}
@@ -2025,7 +2028,7 @@ defmodule PrismWeb.AquaLive do
           <.link
             navigate={PrismWeb.Focus.path(@athanor, "/aqua/tools")}
             data-test="aqua-tools-link"
-            class="rounded-lg border border-border-default bg-surface-overlay px-3 py-1.5 text-note font-medium text-text-primary hover:bg-border-default"
+            class={button_class("secondary", "sm")}
           >
             Open
           </.link>
@@ -2037,19 +2040,19 @@ defmodule PrismWeb.AquaLive do
       <details
         id="aqua-advanced"
         phx-mounted={Phoenix.LiveView.JS.ignore_attributes(["open"])}
-        class="rounded-lg border border-gray-800 bg-gray-900/60"
+        class="rounded-lg border border-border-default bg-surface-raised"
       >
-        <summary class="cursor-pointer px-4 py-3 text-sm font-medium text-gray-100">
+        <summary class="cursor-pointer px-4 py-3 text-note font-medium text-text-primary">
           Advanced
         </summary>
-        <div class="space-y-4 border-t border-gray-800 px-4 py-3">
+        <div class="space-y-4 border-t border-border-default px-4 py-3">
           <button
             :if={@agents_read && @agents_read.soul}
             type="button"
             phx-click="editor_edit_prompt"
             phx-target="#aqua-agents"
             phx-value-name={@agents_read.soul}
-            class="rounded px-2 py-1 text-[11px] text-blue-400 hover:bg-gray-800 hover:text-blue-300"
+            class="rounded-full px-2 py-1 text-label text-text-primary underline hover:bg-surface-overlay hover:text-text-secondary"
           >
             Edit prompt
           </button>
@@ -2085,12 +2088,6 @@ defmodule PrismWeb.AquaLive do
     """
   end
 
-  defp select_class,
-    do:
-      "w-full rounded-lg border border-border-control bg-surface-raised px-3.5 py-2 text-read " <>
-        "text-text-primary focus:border-border-focus focus:outline-none focus:ring-1 " <>
-        "focus:ring-border-focus"
-
   attr :id, :string, required: true
   attr :n, :integer, required: true
   attr :title, :string, required: true
@@ -2113,10 +2110,7 @@ defmodule PrismWeb.AquaLive do
           true -> "open"
         end
       }
-      class={[
-        "rounded-lg border border-border-default bg-surface-raised p-5",
-        @waits && "opacity-70"
-      ]}
+      class="rounded-lg border border-border-default bg-surface-raised p-5"
     >
       <div class="flex items-baseline gap-3">
         <span
@@ -2126,7 +2120,10 @@ defmodule PrismWeb.AquaLive do
           {@n}
         </span>
         <div class="min-w-0">
-          <h3 class="text-heading font-semibold text-text-primary">
+          <h3 class={[
+            "text-heading font-semibold",
+            if(@waits, do: "text-text-muted", else: "text-text-primary")
+          ]}>
             <span class="sr-only">Step {@n}: </span>{@title}
           </h3>
           <p :if={@explain} data-explain class="mt-1 max-w-prose-line text-note text-text-secondary">

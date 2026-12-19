@@ -894,7 +894,7 @@ defmodule PrismWeb.McpServersLive do
               do: "reach-tool-patterns-refusal tool-patterns-rule",
               else: "tool-patterns-rule"
           }
-          class="w-full rounded-lg bg-surface-raised border border-border-control px-3.5 py-2 text-read text-text-primary placeholder:text-text-muted font-mono"
+          class={["w-full font-mono", field_class()]}
         >{@prefill["tool_patterns"]}</textarea>
         <p
           id="tool-patterns-rule"
@@ -947,7 +947,7 @@ defmodule PrismWeb.McpServersLive do
       >
         A server you add is off for Aqua until you switch it on, under <.link
           navigate={PrismWeb.Focus.path(@athanor_route, "/aqua/tools")}
-          class="text-accent-primary hover:underline"
+          class="text-text-primary underline hover:text-text-secondary"
         >What Aqua may use</.link>, in Settings.
       </p>
 
@@ -1145,7 +1145,7 @@ defmodule PrismWeb.McpServersLive do
             :for={tool <- @detail[:tools] || []}
             class="flex min-w-0 items-baseline gap-2 text-read px-2 py-1 rounded bg-surface-base/50"
           >
-            <span class="max-w-full shrink-0 font-mono text-accent-primary wrap-anywhere">{tool[
+            <span class="max-w-full shrink-0 font-mono font-semibold text-text-primary wrap-anywhere">{tool[
               "name"
             ]}</span>
             <span class="text-text-muted text-note truncate">{tool["description"]}</span>
@@ -1158,7 +1158,7 @@ defmodule PrismWeb.McpServersLive do
           navigate={
             PrismWeb.Focus.path(@athanor_route, "/programs?name=" <> URI.encode_www_form(@row[:name]))
           }
-          class="text-accent-primary hover:text-accent-primary"
+          class="text-text-primary underline hover:text-text-secondary"
           data-test="programs-link"
         >
           Open it on the Programs page

@@ -5,8 +5,8 @@ defmodule PrismWeb.LookTest do
   @moduledoc """
   The one look every page shares: the roles a page's colours are, each
   with a light and a dark value that can be read; the one scale of text;
-  and the shared components, which draw with those alone and answer a
-  press in one way (`PrismWeb.CoreComponents`).
+  no page that draws with another; and the shared components, which answer
+  a press in one way (`PrismWeb.CoreComponents`).
   """
 
   use ExUnit.Case, async: true
@@ -18,42 +18,13 @@ defmodule PrismWeb.LookTest do
 
   @css File.read!(Path.expand("../../assets/css/app.css", __DIR__))
 
-  # What every page shares: the components, Settings' window and its pages'
-  # frame, and the search.
-  @shared ~w(
-    components/core_components.ex
-    components/drawings.ex
-    components/layouts.ex
-    components/layouts/app.html.heex
-    components/layouts/root.html.heex
-    components/layouts/desktop.html.heex
-    live/settings_live.ex
-    live/settings_live/page.ex
-    live/settings_live/preferences_live.ex
-    live/settings_live/people_live.ex
-    live/settings_live/platform_live.ex
-    live/settings_live/memory_live.ex
-    live/settings_live/setup_live.ex
-    live/vault_live.ex
-    live/api_keys_live.ex
-    live/webhooks_live.ex
-    live/programs_live.ex
-    live/mcp_servers_live.ex
-    live/settings_live/people_live.ex
-    live/settings_live/platform_live.ex
-    live/settings_live/setup_live.ex
-    live/settings_live/memory_live.ex
-    live/command_palette_live_component.ex
-    live/aqua_panel_live.ex
-    live/shell_live/door.ex
-  )
+  # Every page, its parts and its frames.
+  defp pages do
+    root = Path.expand("../../lib/prism_web", __DIR__)
 
-  defp shared,
-    do:
-      for(
-        file <- @shared,
-        do: {file, File.read!(Path.expand("../../lib/prism_web/" <> file, __DIR__))}
-      )
+    for file <- Path.wildcard(root <> "/**/*.{ex,heex}"),
+        do: {Path.relative_to(file, root), File.read!(file)}
+  end
 
   # A block's `--name: light-dark(a, b);` declarations.
   defp pairs(css),
@@ -96,7 +67,7 @@ defmodule PrismWeb.LookTest do
                      accent-muted on-accent text-primary text-secondary text-muted border-default
                      border-control border-focus status-success status-error status-warning
                      status-info work-surface warning-surface error-surface magic
-                     wait wait-surface) do
+                     wait wait-surface scrim) do
         assert {"#" <> _, "#" <> _} = roles["--color-" <> name], name
       end
 
@@ -179,54 +150,6 @@ defmodule PrismWeb.LookTest do
       assert %{"background_color" => ^dark, "theme_color" => ^dark} =
                Jason.decode!(read.("priv/static/manifest.webmanifest"))
     end
-
-    # A page not yet moved to the roles draws with Tailwind's greys and hues:
-    # each has a light value, the shade that does on a light ground what its
-    # own does on a dark one, so no page is left dark, or unreadable, in light.
-    test "every grey and hue a page still draws with has a light value" do
-      ramps = pairs(@css)
-
-      light_of = %{
-        50 => 950,
-        100 => 900,
-        200 => 800,
-        300 => 700,
-        400 => 600,
-        500 => 600,
-        600 => 700,
-        700 => 800,
-        800 => 200,
-        900 => 100,
-        950 => 50
-      }
-
-      for hue <- ~w(blue red amber green emerald yellow indigo purple sky orange rose teal violet),
-          {shade, other} <- light_of do
-        {light, _dark} = ramps["--color-#{hue}-#{shade}"]
-        {_light, dark} = ramps["--color-#{hue}-#{other}"]
-        assert light == dark, "#{hue}-#{shade} in light is #{hue}-#{other}"
-      end
-
-      roles = roles()
-      {ground, _} = roles["--color-surface-base"]
-      {raised, _} = roles["--color-surface-raised"]
-      assert {^ground, _} = ramps["--color-gray-950"]
-      assert {^raised, _} = ramps["--color-gray-900"]
-
-      for shade <- [100, 200, 300, 400, 500], surface <- [ground, raised] do
-        {ink, _} = ramps["--color-gray-#{shade}"]
-        assert contrast(ink, surface) >= 4.5, "gray-#{shade} on #{surface}"
-      end
-
-      # The values copied are those of the Tailwind the build pins.
-      [_, pinned] =
-        Regex.run(
-          ~r/config :tailwind,\s*version: "([^"]+)"/,
-          File.read!(Path.expand("../../../../config/config.exs", __DIR__))
-        )
-
-      assert @css =~ "The values are\n * Tailwind #{pinned}'s"
-    end
   end
 
   describe "the dock" do
@@ -287,32 +210,118 @@ defmodule PrismWeb.LookTest do
     end
   end
 
-  describe "what every page shares" do
-    test "names its colours by the roles, never by a grey or a hue of Tailwind's" do
-      for {file, source} <- shared() do
-        found =
-          Regex.scan(
-            ~r/\b(?:bg|text|border|ring|divide|outline|placeholder|from|to|fill|stroke)-(?:gray|slate|zinc|blue|red|amber|green|emerald|yellow|indigo|purple|sky|orange|rose|teal|violet)-\d{2,3}\b|\b(?:text|bg|border)-white\b/,
-            source
-          )
+  describe "every page" do
+    test "with no session draws with the same roles, which it carries whole" do
+      for outcome <- [nil, :done, :failed] do
+        page =
+          CyfrWeb.MinimalPage.send_page(
+            Plug.Test.conn(:get, "/"),
+            200,
+            "Connected",
+            "<p>Close this window.</p>",
+            outcome: outcome
+          ).resp_body
 
-        assert found == [], "#{file} draws with #{inspect(Enum.uniq(found))}"
+        assert pairs(page) == roles()
+
+        used =
+          for [_, name] <- Regex.scan(~r/var\((--color-[a-z-]+)\)/, page), uniq: true, do: name
+
+        assert length(used) >= 7
+        assert used -- Map.keys(roles()) == []
+        # No colour but the roles': without their values none is left.
+        refute String.replace(page, ~r/--color-[a-z-]+:[^;]+;/, "") =~
+                 ~r/#[0-9a-f]{3,8}\b|rgba?\(/i
       end
     end
 
-    test "sets text in the scale's sizes alone: 16 for what is read, 15, 14 for a label, nothing smaller" do
+    # What a page may not draw with: a colour named or written out, whoever
+    # names it, and a size beside the scale's.
+    @drawn "bg|text|border|ring|divide|outline|placeholder|from|via|to|fill|stroke|shadow|accent|caret|decoration"
+    @hues "gray|slate|zinc|neutral|stone|red|orange|amber|yellow|lime|green|emerald|teal|cyan|sky|blue|indigo|violet|purple|fuchsia|pink|rose"
+    @raw Regex.compile!(
+           "(?<![\\w-])(?:(?:#{@drawn})(?:-[xytrbl])?-(?:(?:#{@hues})-\\d{2,3}|black|white|\\[[^\\]\\s]*\\])" <>
+             "|text-(?:xs|sm|base|lg|xl|[2-9]xl)" <>
+             "|\\[(?:color|background[a-z-]*|border[a-z-]*color|fill|stroke|font|font-size):[^\\]\\s]*\\]" <>
+             "|style=\"[^\"]*\")(?![\\w-])"
+         )
+
+    defp raw(source), do: @raw |> Regex.scan(source) |> List.flatten() |> Enum.uniq()
+
+    test "draws with the roles and the scale alone: no colour named or written out, and no size of its own" do
+      # The guard itself, on each way there is round it, and on what is no colour.
+      ways =
+        ~w|bg-[white] bg-[#ff0000] text-black text-[11pt] text-[clamp(10px,2vw,12px)] text-red-500
+           text-xs bg-white border-t-[red] from-teal-200 [color:red] [font-size:11px]| ++
+          [~s(style="color: red")]
+
+      assert raw("hover:" <> Enum.join(ways, " md:")) == ways
+
+      assert raw(
+               "text-read bg-scrim/35 border-current text-inherit bg-transparent w-[3px] " <>
+                 "border-t [&>svg]:block [overflow-wrap:anywhere] text-text-primary"
+             ) == []
+
       for {name, rem} <- [{"read", "1"}, {"note", "0.9375"}, {"label", "0.875"}] do
         assert @css =~ "--text-#{name}: #{rem}rem;", name
       end
 
-      for {file, source} <- shared() do
-        found =
-          Regex.scan(
-            ~r/\btext-(?:xs|sm|base|lg|xl|[2-9]xl|\[[0-9.]+(?:px|rem|em)\])(?![\w-])/,
-            source
-          )
+      for {file, source} <- pages() do
+        # A QR code is read by a camera, dark on white in either mode: the
+        # one ground that is no role.
+        allowed =
+          if file == "live/settings_live/invitation_links.ex", do: ["bg-[white]"], else: []
 
-        assert found == [], "#{file} sets text in #{inspect(Enum.uniq(found))}"
+        assert raw(source) == allowed, file
+      end
+    end
+
+    # A faded word is read worse than its ink says, and no role holds it.
+    test "says held, waiting and off in an ink, never by fading the words" do
+      faded =
+        for {file, source} <- pages(),
+            [class] <- Regex.scan(~r/(?<![\w-])(?:[a-z-]+:)*opacity-(?!0\b|100\b)[^\s"]+/, source),
+            do: {file, class}
+
+      # A spinner's two rings, the blurred picture behind a tincture that
+      # opens, and a thread's picture under the pointer: none holds a word.
+      assert Enum.sort(faded) == [
+               {"live/compendium_live.ex", "opacity-25"},
+               {"live/compendium_live.ex", "opacity-75"},
+               {"live/registry_live.ex", "opacity-25"},
+               {"live/registry_live.ex", "opacity-75"},
+               {"live/shell_live.ex", "opacity-60"},
+               {"live/thread_pane_live.ex", "hover:opacity-90"}
+             ]
+
+      # A card's controls, held as it opens, are in the muted ink, which is
+      # read on every ground, and the solid one on a ground it is read on.
+      assert @css =~
+               ~r/\n\.system-card \[aria-disabled="true"\],\n\.system-card \[aria-disabled="true"\] \* \{\s*color: var\(--color-text-muted\);\s*\}/
+
+      assert @css =~
+               ~r/\n\.system-card \.bg-accent-primary\[aria-disabled="true"\] \{\s*background: var\(--color-surface-overlay\);\s*\}/
+    end
+
+    test "marks a state in a colour that is seen on the page's grounds" do
+      roles = roles()
+
+      marks =
+        for {file, source} <- pages(),
+            [_, role] <-
+              Regex.scan(
+                ~r/defp \w*(?:_dot|_dot_class|phase_color)\([^)]*\), do: "bg-([a-z-]+)/,
+                source
+              ),
+            uniq: true,
+            do: {file, role}
+
+      assert length(marks) >= 12
+
+      for {file, role} <- marks, side <- [0, 1], ground <- ~w(surface-base surface-raised) do
+        of = &elem(roles["--color-" <> &1], side)
+        ratio = contrast(of.(role), of.(ground))
+        assert ratio >= 3.0, "#{file}: #{role} on #{ground}: #{Float.round(ratio, 2)}"
       end
     end
   end
@@ -376,6 +385,13 @@ defmodule PrismWeb.LookTest do
         refute class.(button(%{variant: quiet})) =~ "bg-accent-primary", quiet
         refute class.(button(%{variant: quiet})) =~ "text-on-accent", quiet
       end
+    end
+
+    test "a button is as high as a press needs: 40 beside a field, 44, and 48 for a page's one act" do
+      class = &(button(%{size: &1}) |> LazyHTML.attribute("class") |> hd())
+      assert class.("sm") =~ "min-h-10"
+      assert class.("md") =~ "min-h-11"
+      assert class.("lg") =~ "min-h-12"
     end
 
     test "a press that takes more than a moment says what it is doing, and takes no second press" do
@@ -446,6 +462,19 @@ defmodule PrismWeb.LookTest do
       assert LazyHTML.attribute(LazyHTML.query(refused, "input#name"), "aria-describedby") == [
                "name-refusal"
              ]
+
+      # And whatever else its form says describes it: one attribute, both read.
+      for field <- [
+            &CoreComponents.input/1,
+            &CoreComponents.textarea/1,
+            &CoreComponents.secret_field(Map.put(&1, :field, "key"))
+          ] do
+        html = render_component(field, id: "key", "aria-describedby": "key-goes")
+
+        assert Regex.scan(~r/aria-describedby="([^"]*)"/, html) == [
+                 [~s(aria-describedby="key-refusal key-goes"), "key-refusal key-goes"]
+               ]
+      end
 
       fine = render.(nil)
       assert fine |> LazyHTML.query("[role=alert]") |> Enum.count() == 0

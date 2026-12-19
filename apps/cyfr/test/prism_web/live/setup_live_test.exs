@@ -45,6 +45,9 @@ defmodule PrismWeb.SetupLiveTest do
 
     refute_vocabulary(html)
 
+    for act <- ~w(setup-sign-in setup-create),
+        do: assert(has_element?(view, ~s([data-test="#{act}"].min-h-12)))
+
     view |> element(~s([data-test="setup-sign-in"])) |> render_click()
     assert_push_event(view, "account:hop", %{url: sign})
     assert String.starts_with?(sign, "https://dir.example/account/sign#")
@@ -212,7 +215,7 @@ defmodule PrismWeb.SetupLiveTest do
     {:ok, view, _html} = live(conn, ~p"/setup")
     html = render_hook(view, "account_token", %{"token" => @token})
 
-    assert has_element?(view, ~s([data-test="setup-become"]), "Become an administrator")
+    assert has_element?(view, ~s([data-test="setup-become"].min-h-12), "Become an administrator")
     refute html =~ "Get your @name"
     refute_vocabulary(html)
 

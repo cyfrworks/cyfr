@@ -1707,7 +1707,7 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
               id="aqua-runs-on-member"
               name="member"
               aria-describedby="aqua-runs-on-member-refusal"
-              class="w-full rounded-lg border border-border-control bg-surface-raised px-3.5 py-2 text-read text-text-primary"
+              class={["w-full", field_class()]}
             >
               <option :if={not @named} value="">Choose a crew member</option>
               <option
@@ -1740,11 +1740,11 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
       <section
         id="aqua-crew"
         aria-labelledby="aqua-crew-title"
-        class="@container rounded-lg border border-gray-800 bg-gray-900/60"
+        class="@container rounded-lg border border-border-default bg-surface-raised"
       >
-        <div class="flex flex-wrap items-baseline gap-x-4 gap-y-1 border-b border-gray-800 px-4 py-3">
-          <h3 id="aqua-crew-title" class="text-sm font-medium text-gray-100">Crew</h3>
-          <p class="text-xs text-gray-400">
+        <div class="flex flex-wrap items-baseline gap-x-4 gap-y-1 border-b border-border-default px-4 py-3">
+          <h3 id="aqua-crew-title" class="text-note font-medium text-text-primary">Crew</h3>
+          <p class="text-label text-text-secondary">
             Each crew member is a model on one of your programs or keys.
           </p>
         </div>
@@ -1755,18 +1755,18 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
         <p
           :if={@loaded and @agents_unread != nil}
           data-test="agents-unavailable"
-          class="px-4 py-6 text-center text-xs text-amber-300"
+          class="px-4 py-6 text-center text-label text-status-warning"
         >
           {@agents_unread}
         </p>
         <p
           :if={@loaded and @soul == nil and is_nil(@agents_unread)}
-          class="px-4 py-6 text-center text-xs text-gray-500"
+          class="px-4 py-6 text-center text-label text-text-muted"
         >
           Aqua's own file is missing. It comes with CYFR — restore the shipped files below to bring it back.
         </p>
 
-        <div class="divide-y divide-gray-800/70">
+        <div class="divide-y divide-border-default">
           <.crew_row
             :for={member <- @crew}
             myself={@myself}
@@ -1791,7 +1791,7 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
             :for={member <- @refused}
             id={"aqua-refused-#{member.name}"}
             data-test="crew-refused"
-            class="px-4 py-3 text-xs text-amber-300"
+            class="px-4 py-3 text-label text-status-warning"
           >
             {member.reason}
           </div>
@@ -1801,7 +1801,7 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
               crew member, and what its last Make or removal said. --%>
         <div
           :if={@loaded and is_nil(@agents_unread)}
-          class="space-y-1 border-t border-gray-800 px-4 py-3 text-xs text-gray-300"
+          class="space-y-1 border-t border-border-default px-4 py-3 text-label text-text-secondary"
         >
           <.member_form
             id="aqua-new-member"
@@ -1812,7 +1812,11 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
           />
           <%!-- Said only while no form is open: an open one says what its
                 program needs, its Sign in among it. --%>
-          <p :if={@brains == [] and not @making} data-test="new-member-waits" class="text-gray-400">
+          <p
+            :if={@brains == [] and not @making}
+            data-test="new-member-waits"
+            class="text-text-secondary"
+          >
             Connect a program or add a key to make a crew member.
           </p>
           <.notice said={@said["new_member"]} />
@@ -1827,19 +1831,18 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
         size="wide"
         on_cancel={JS.push("editor_cancel_prompt", target: @myself)}
       >
-        <div class="flex items-center justify-between border-b border-gray-800 px-4 py-3">
-          <h3 class="text-sm font-medium text-gray-200">
-            Edit prompt — <code class="font-mono text-blue-400">{@editor_editing_prompt}</code>
+        <div class="flex items-center justify-between border-b border-border-default px-4 py-3">
+          <h3 class="text-note font-medium text-text-primary">
+            Edit prompt —
+            <code class="font-mono text-text-primary underline">{@editor_editing_prompt}</code>
           </h3>
           <button
             type="button"
             phx-click="editor_cancel_prompt"
             phx-target={@myself}
-            class="text-gray-500 hover:text-gray-300"
+            class="icon-button"
             aria-label="Close"
-          >
-            ×
-          </button>
+          ><.icon name="close" /></button>
         </div>
         <form
           phx-submit="editor_save_prompt"
@@ -1848,7 +1851,7 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
         >
           <textarea
             name="content"
-            class="flex-1 rounded bg-gray-950 border border-gray-700 px-3 py-2 text-sm text-gray-200 font-mono resize-none focus:border-blue-500 focus:outline-none"
+            class={["flex-1 font-mono resize-none", field_class()]}
             rows="20"
           >{@editor_prompt_content}</textarea>
           <div class="flex items-center justify-end gap-2">
@@ -1857,13 +1860,13 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
               type="button"
               phx-click="editor_cancel_prompt"
               phx-target={@myself}
-              class="rounded px-3 py-1.5 text-xs text-gray-300 hover:bg-gray-800"
+              class={button_class("ghost", "sm")}
             >
               Cancel
             </button>
             <button
               type="submit"
-              class="rounded bg-blue-600 hover:bg-blue-500 px-3 py-1.5 text-xs font-medium text-white"
+              class={button_class("primary", "sm")}
             >
               Save
             </button>
@@ -1992,18 +1995,21 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
       id={"aqua-card-#{@agent["name"]}"}
       data-test="crew-row"
       data-made={@made}
-      class={["px-4 py-3 space-y-2", @disabled? && "opacity-60", made_class(@made)]}
+      class={["px-4 py-3 space-y-2", made_class(@made)]}
     >
       <div class="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-1 @md:grid-cols-[7rem_minmax(0,1fr)_minmax(0,8rem)_auto]">
-        <span class="truncate text-sm font-medium text-gray-100">
+        <span class={[
+          "truncate text-note font-medium",
+          if(@disabled?, do: "text-text-muted", else: "text-text-primary")
+        ]}>
           {@agent["title"] || @agent["name"]}
         </span>
-        <span class="hidden truncate text-xs text-gray-400 @md:block" data-test="runs-on">
+        <span class="hidden truncate text-label text-text-secondary @md:block" data-test="runs-on">
           {runs_on(@agent, @known)}
         </span>
         <span
           class={[
-            "order-last col-span-2 text-xs @md:order-none @md:col-span-1",
+            "order-last col-span-2 text-label @md:order-none @md:col-span-1",
             state_class(member_state(@agent, @standing, @down))
           ]}
           data-test="member-state"
@@ -2014,7 +2020,7 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
           <span
             :if={@aqua?}
             data-test="aqua-runs-here"
-            class="rounded bg-purple-900/40 px-2 py-1 text-[11px] font-medium text-purple-300"
+            class="rounded-md bg-surface-overlay px-2 py-1 text-label font-medium text-text-secondary"
           >
             Aqua runs on {@agent["title"] || @agent["name"]}
           </span>
@@ -2025,14 +2031,14 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
             phx-value-name={@agent["name"]}
             phx-target={@myself}
             aria-expanded={to_string(@editing)}
-            class="rounded px-2 py-1 text-[11px] text-blue-400 hover:bg-gray-800 hover:text-blue-300"
+            class="rounded-full px-2 py-1 text-label text-text-primary underline hover:bg-surface-overlay hover:text-text-secondary"
           >
             Edit
           </button>
         </span>
       </div>
 
-      <span class="block truncate text-xs text-gray-400 @md:hidden">{runs_on(@agent, @known)}</span>
+      <span class="block truncate text-label text-text-secondary @md:hidden">{runs_on(@agent, @known)}</span>
 
       <.member_line
         myself={@myself}
@@ -2048,9 +2054,12 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
       />
       <.notice said={@said[{:member, @agent["name"]}]} />
 
-      <div :if={@editing} class="space-y-3 rounded border border-gray-800 bg-gray-950/40 p-3">
+      <div
+        :if={@editing}
+        class="space-y-3 rounded-md border border-border-default bg-surface-base p-3"
+      >
         <div class="flex flex-wrap items-center gap-2">
-          <code class="text-[11px] text-gray-500 font-mono">{@agent["name"]}</code>
+          <code class="text-label text-text-muted font-mono">{@agent["name"]}</code>
           <.provenance_chip state={@agent["provenance"]} />
           <span class="ml-auto flex items-center gap-1">
             <button
@@ -2059,7 +2068,7 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
               phx-target={@myself}
               phx-value-name={@agent["name"]}
               phx-value-disabled={if @disabled?, do: "false", else: "true"}
-              class="rounded px-2 py-1 text-[11px] text-gray-400 hover:bg-gray-800 hover:text-gray-200"
+              class={button_class("ghost", "sm")}
             >
               {if @disabled?, do: "Enable", else: "Disable"}
             </button>
@@ -2069,7 +2078,7 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
               phx-click="ask_removal"
               phx-target={@myself}
               phx-value-name={@agent["name"]}
-              class="rounded px-2 py-1 text-[11px] text-gray-500 hover:bg-red-900/40 hover:text-red-300"
+              class={button_class("danger", "sm")}
             >
               {elem(@removal, 0)}
             </button>
@@ -2092,14 +2101,14 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
         >
           <input type="hidden" name="name" value={@agent["name"]} />
           <input type="hidden" name="field" value={field} />
-          <label class="block text-[10px] uppercase tracking-wider text-gray-500">{label}</label>
+          <label class="block text-label text-text-muted">{label}</label>
           <input
             type="text"
             name="value"
             value={@agent[field]}
             phx-debounce="blur"
             placeholder={placeholder}
-            class="w-full rounded bg-gray-950 border border-gray-700 px-2 py-1 text-xs text-gray-200 placeholder-gray-600 focus:border-blue-500 focus:outline-none"
+            class={["w-full", field_class()]}
           />
         </form>
 
@@ -2114,11 +2123,11 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
           phx-target={@myself}
         >
           <input type="hidden" name="name" value={@agent["name"]} />
-          <p class="block text-[10px] uppercase tracking-wider text-gray-500 mb-1">Program or key</p>
+          <p class="block text-label text-text-muted mb-1">Program or key</p>
           <select
             name="harness"
             aria-label="Program or key"
-            class="w-full md:w-1/2 rounded bg-gray-950 border border-gray-700 px-2 py-1 text-xs text-gray-200 focus:border-blue-500 focus:outline-none"
+            class={["w-full md:w-1/2", field_class()]}
           >
             <option :if={is_nil(@shown)} value="" selected>Choose a program or key</option>
             <option
@@ -2157,11 +2166,11 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
           <input type="hidden" name="name" value={@agent["name"]} />
           <input type="hidden" name="brain" value="program" />
           <input type="hidden" name="program" value={@chosen_program} />
-          <p class="block text-[10px] uppercase tracking-wider text-gray-500 mb-1">Model</p>
+          <p class="block text-label text-text-muted mb-1">Model</p>
           <select
             name="value"
             aria-label="Model"
-            class="w-full md:w-1/2 rounded bg-gray-950 border border-gray-700 px-2 py-1 text-xs text-gray-200 focus:border-blue-500 focus:outline-none"
+            class={["w-full md:w-1/2", field_class()]}
           >
             <option :if={@moving_to} value="-" selected>Choose a model</option>
             <option value="" selected={is_nil(@moving_to) and is_nil(@agent["model"])}>
@@ -2187,11 +2196,11 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
           phx-target={@myself}
         >
           <input type="hidden" name="name" value={@agent["name"]} />
-          <p class="block text-[10px] uppercase tracking-wider text-gray-500 mb-1">Model</p>
+          <p class="block text-label text-text-muted mb-1">Model</p>
           <select
             name="value"
             aria-label="Model"
-            class="w-full md:w-1/2 rounded bg-gray-950 border border-gray-700 px-2 py-1 text-xs text-gray-200 focus:border-blue-500 focus:outline-none"
+            class={["w-full md:w-1/2", field_class()]}
           >
             <option :if={is_nil(@chosen_model)} value="-" selected>Choose a model</option>
             <option
@@ -2205,9 +2214,9 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
         </form>
 
         <div :if={@options_here != []} id={"aqua-card-#{@agent["name"]}-options"}>
-          <p class="block text-[10px] uppercase tracking-wider text-gray-500 mb-1">
+          <p class="block text-label text-text-muted mb-1">
             Options
-            <span class="normal-case text-gray-600">
+            <span class="normal-case text-text-muted">
               — what every request may set; empty keeps the default.
             </span>
           </p>
@@ -2222,7 +2231,7 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
             >
               <input type="hidden" name="name" value={@agent["name"]} />
               <input type="hidden" name="option" value={option["name"]} />
-              <label class="text-[11px] font-mono text-gray-400 w-32 shrink-0">{option["name"]}</label>
+              <label class="text-label font-mono text-text-secondary w-32 shrink-0">{option["name"]}</label>
               <.option_input
                 option={option}
                 name="value"
@@ -2257,23 +2266,23 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
             phx-click="close_editor"
             phx-value-name={@agent["name"]}
             phx-target={@myself}
-            class="rounded px-2 py-1 text-[11px] text-gray-300 hover:bg-gray-800"
+            class={button_class("ghost", "sm")}
           >
             Done
           </button>
-          <p class="text-[11px] text-gray-500">Offered Aqua's tools on every job.</p>
+          <p class="text-label text-text-muted">Offered Aqua's tools on every job.</p>
         </div>
       </div>
     </div>
     """
   end
 
-  defp state_class(:ready), do: "text-emerald-400"
+  defp state_class(:ready), do: "text-status-success"
 
   defp state_class(state) when state in [:not_ready, :signed_out, :check_failed],
-    do: "text-amber-300"
+    do: "text-status-warning"
 
-  defp state_class(_waiting), do: "text-gray-400"
+  defp state_class(_waiting), do: "text-text-secondary"
 
   attr :myself, :any, required: true
   attr :agent, :map, required: true
@@ -2296,7 +2305,7 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
       |> assign(:whose, brain_title(assigns.agent, assigns.crew, assigns.is_soul))
 
     ~H"""
-    <div class="flex flex-wrap items-center gap-2 text-[11px]">
+    <div class="flex flex-wrap items-center gap-2 text-label">
       <%!-- Aqua runs on a crew member, whose brain, model and options it
             takes: while the member named does not stand, the sentence
             Aqua's turn is refused with says why. With none named the
@@ -2304,14 +2313,14 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
       <span
         :if={(@is_soul and @agent["member_refusal"]) && @agent["member"] not in [nil, ""]}
         data-test="aqua-runs-on-refused"
-        class="text-amber-300"
+        class="text-status-warning"
       >
         {@agent["member_refusal"]}
       </span>
-      <span :if={@down} data-test="member-down" class="text-amber-300">{@down}</span>
+      <span :if={@down} data-test="member-down" class="text-status-warning">{@down}</span>
       <%!-- A real sign-out alone, as its driver read it: Sign in opens
             the program's Set up at its sign-in step. --%>
-      <span :if={@standing == :signed_out} class="text-amber-300" data-test="program-signed-out">
+      <span :if={@standing == :signed_out} class="text-status-warning" data-test="program-signed-out">
         {@whose}'s program is signed out. Sign it in, or choose another.
       </span>
       <button
@@ -2320,7 +2329,7 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
         phx-click="set_up"
         phx-value-program={@program}
         phx-value-start="sign_in"
-        class="text-blue-400 hover:underline"
+        class="text-text-primary underline hover:text-text-secondary"
         data-test="sign-in"
       >
         Sign in
@@ -2332,27 +2341,31 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
         phx-value-program={@program}
         phx-target={@myself}
         data-test="check-again"
-        class="text-blue-400 hover:underline"
+        class="text-text-primary underline hover:text-text-secondary"
       >
         Try again
       </button>
-      <span :if={match?({:needs_key, _}, @status)} class="text-amber-300">
+      <span :if={match?({:needs_key, _}, @status)} class="text-status-warning">
         Not connected — the model has no key yet
       </span>
       <.link
         :if={match?({:needs_key, _}, @status)}
         href="#aqua-keys"
         data-test="connect"
-        class="text-blue-400 hover:underline"
+        class="text-text-primary underline hover:text-text-secondary"
       >
         Connect
       </.link>
       <%!-- A key with no model chosen on it runs nothing: said as a job
             handed to the member is refused. --%>
-      <span :if={match?({:needs_model, _}, @status)} data-test="needs-model" class="text-amber-300">
+      <span
+        :if={match?({:needs_model, _}, @status)}
+        data-test="needs-model"
+        class="text-status-warning"
+      >
         {Prima.Refusal.message({:crew_unready, @whose, :no_model})}
       </span>
-      <span :if={match?({:missing, _}, @status)} class="text-amber-300">
+      <span :if={match?({:missing, _}, @status)} class="text-status-warning">
         The model's reagent is not installed here yet
       </span>
       <button
@@ -2362,7 +2375,7 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
         phx-value-ref={elem(@status, 1)}
         phx-target={@myself}
         disabled={@installing != nil}
-        class="rounded border border-gray-700 px-2 py-1 text-[11px] font-medium text-gray-100 hover:bg-gray-800 disabled:opacity-50"
+        class={button_class("secondary", "sm")}
       >
         {if @installing, do: "Installing…", else: "Install"}
       </button>
@@ -2376,7 +2389,7 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
       <span
         :if={program_said?(@status)}
         data-test="program-refused"
-        class="text-amber-300"
+        class="text-status-warning"
       >
         {Prima.Refusal.message({:crew_unready, @whose, elem(@status, 0)})}
       </span>
@@ -2386,7 +2399,7 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
         phx-click="set_up"
         phx-value-program={@program}
         data-test="set-up"
-        class="text-blue-400 hover:underline"
+        class="text-text-primary underline hover:text-text-secondary"
       >
         Set up {program_title(@program)}
       </button>
@@ -2396,13 +2409,13 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
           PrismWeb.Focus.path(@athanor, "/programs?" <> URI.encode_query(%{"name" => @program}))
         }
         data-test="open-program"
-        class="text-blue-400 hover:underline"
+        class="text-text-primary underline hover:text-text-secondary"
       >
         open {@program}
       </.link>
       <%!-- A model whose reagents or setup could not be read may well be
             installed: nothing is offered but to try again. --%>
-      <span :if={match?({:model_unavailable, _}, @status)} class="text-amber-300">
+      <span :if={match?({:model_unavailable, _}, @status)} class="text-status-warning">
         This model cannot be read right now — try again.
       </span>
     </div>
@@ -2461,17 +2474,17 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
 
   defp listing_line(%{listing: :asking} = assigns) do
     ~H"""
-    <p class="text-[11px] text-gray-400">Asking {program_title(@program)}…</p>
+    <p class="text-label text-text-secondary">Asking {program_title(@program)}…</p>
     """
   end
 
   defp listing_line(assigns) do
     ~H"""
-    <p class="flex flex-wrap items-center gap-2 text-[11px]">
+    <p class="flex flex-wrap items-center gap-2 text-label">
       <span
         :if={match?({kind, _} when kind in [:error, :signed_out], @listing)}
         data-test="listing-failed"
-        class="text-amber-300"
+        class="text-status-warning"
       >
         {elem(@listing, 1)}
       </span>
@@ -2482,7 +2495,7 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
         phx-value-program={@program}
         phx-value-start="sign_in"
         data-test="listing-sign-in"
-        class="text-blue-400 hover:underline"
+        class="text-text-primary underline hover:text-text-secondary"
       >
         Sign in
       </button>
@@ -2493,7 +2506,7 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
         phx-value-member={@member}
         phx-target={@myself}
         data-test="list-again"
-        class="text-blue-400 hover:underline"
+        class="text-text-primary underline hover:text-text-secondary"
       >
         Try again
       </button>
@@ -2521,7 +2534,7 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
       name={@name}
       aria-label={@option["name"]}
       disabled={@choices == []}
-      class="flex-1 rounded bg-gray-950 border border-gray-700 px-2 py-1 text-xs text-gray-200 focus:border-blue-500 focus:outline-none disabled:cursor-not-allowed disabled:opacity-70"
+      class={["flex-1 disabled:cursor-not-allowed", field_class()]}
     >
       <option value="" selected={is_nil(@value)}>default{default_label(@option)}</option>
       <option :for={choice <- @choices} value={choice} selected={to_string(@value) == choice}>
@@ -2543,7 +2556,7 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
       phx-debounce="blur"
       aria-label={@option["name"]}
       placeholder={"default" <> default_label(@option)}
-      class="flex-1 rounded bg-gray-950 border border-gray-700 px-2 py-1 text-xs text-gray-200 placeholder-gray-600 focus:border-blue-500 focus:outline-none"
+      class={["flex-1", field_class()]}
     />
     """
   end
@@ -2615,7 +2628,7 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
       type="button"
       phx-click="new_member"
       phx-target="#aqua-agents"
-      class="rounded-lg border border-border-default bg-surface-overlay px-3 py-1.5 text-note font-medium text-text-primary hover:bg-border-default"
+      class={button_class("secondary", "sm")}
     >
       New crew member
     </button>
@@ -2671,7 +2684,7 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
       phx-target="#aqua-agents"
       class="space-y-1"
     >
-      <p class="font-medium text-gray-100">New crew member</p>
+      <p class="font-medium text-text-primary">New crew member</p>
       <div class="flex flex-wrap items-center gap-2">
         <input
           type="text"
@@ -2682,12 +2695,12 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
           pattern="[A-Za-z0-9][A-Za-z0-9_-]*"
           title="Letters, digits, - and _"
           required
-          class="rounded bg-gray-950 border border-gray-700 px-2 py-1 text-xs text-gray-200 placeholder-gray-600 focus:border-blue-500 focus:outline-none"
+          class={field_class()}
         />
         <select
           name="brain"
           aria-label="Program or key"
-          class="rounded bg-gray-950 border border-gray-700 px-2 py-1 text-xs text-gray-200 focus:border-blue-500 focus:outline-none"
+          class={field_class()}
         >
           <option value="">Choose a program or key</option>
           <.withdrawn :if={@program} brains={@brains} value={@params["brain"]} />
@@ -2698,7 +2711,7 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
           :if={@models}
           name="model"
           aria-label="Model"
-          class="rounded bg-gray-950 border border-gray-700 px-2 py-1 text-xs text-gray-200 focus:border-blue-500 focus:outline-none"
+          class={field_class()}
         >
           <option value="">Choose a model</option>
           <option :for={{id, name} <- @models} value={id} selected={id == @params["model"]}>
@@ -2707,9 +2720,9 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
         </select>
         <label
           :for={option <- @options}
-          class="flex items-center gap-2 text-[11px] text-gray-400"
+          class="flex items-center gap-2 text-label text-text-secondary"
         >
-          <span class="text-[10px] uppercase tracking-wider text-gray-500">{option["name"]}</span>
+          <span class="text-label text-text-muted">{option["name"]}</span>
           <.option_input
             option={option}
             name={"options[" <> option["name"] <> "]"}
@@ -2729,7 +2742,7 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
           value={@params["description"]}
           aria-label="Good at"
           placeholder="Good at (optional)"
-          class="rounded bg-gray-950 border border-gray-700 px-2 py-1 text-xs text-gray-200 placeholder-gray-600 focus:border-blue-500 focus:outline-none"
+          class={field_class()}
         />
         <input
           type="text"
@@ -2737,16 +2750,16 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
           value={@params["avoid"]}
           aria-label="Avoid"
           placeholder="Avoid (optional)"
-          class="rounded bg-gray-950 border border-gray-700 px-2 py-1 text-xs text-gray-200 placeholder-gray-600 focus:border-blue-500 focus:outline-none"
+          class={field_class()}
         />
         <button
           type="submit"
           disabled={@asking?}
-          class="rounded-lg border border-border-default bg-surface-overlay px-3 py-1.5 text-note font-medium text-text-primary hover:bg-border-default disabled:opacity-50"
+          class={button_class("secondary", "sm")}
         >
           Make crew member
         </button>
-        <p :if={@asking?} data-test="make-waits" class="text-[11px] text-gray-400">
+        <p :if={@asking?} data-test="make-waits" class="text-label text-text-secondary">
           Its list is being read again. You can make the crew member once it is here.
         </p>
       </div>
@@ -2776,13 +2789,13 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
 
   def access_select(assigns) do
     ~H"""
-    <label class="flex items-center gap-2 text-[11px] text-gray-400">
-      <span class="text-[10px] uppercase tracking-wider text-gray-500">Access</span>
+    <label class="flex items-center gap-2 text-label text-text-secondary">
+      <span class="text-label text-text-muted">Access</span>
       <select
         name={@name}
         aria-label={@label}
         data-test="access"
-        class="rounded bg-gray-950 border border-gray-700 px-2 py-1 text-xs text-gray-200 focus:border-blue-500 focus:outline-none"
+        class={field_class()}
       >
         <option :for={choice <- @access} value={choice.id} selected={choice.id == @value}>
           {choice.name}

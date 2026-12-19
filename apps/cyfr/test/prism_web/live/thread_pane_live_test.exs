@@ -31,9 +31,9 @@ defmodule PrismWeb.ThreadPaneLiveTest do
 
   # A text size under the 12 px a 720×720 glass is held to (WCAG 2.2 AA at
   # that viewport). A test here renders markup and sees no stylesheet: it
-  # holds the pane to the shared size classes (`text-xs` and up, `min-h-6`
-  # targets) with nothing beside them that could size an element
-  # differently — an arbitrary size under 12 px, or an inline style, which
+  # holds the pane to the shared size classes (the scale's names, and
+  # `min-h-6` and up for targets) with nothing beside them that could size
+  # an element differently — an arbitrary size under 12 px, or an inline style, which
   # outranks every class. The size the classes come to is a browser's to
   # measure.
   @under_12px ~r/text-\[(?:\d|1[01])(?:\.\d+)?px\]/
@@ -293,7 +293,7 @@ defmodule PrismWeb.ThreadPaneLiveTest do
     assert has_element?(pane, shown, "summarise what is unread")
     assert has_element?(pane, "#{shown} .items-start")
     refute has_element?(pane, "#{shown} .items-end")
-    refute has_element?(pane, "#{shown} .bg-indigo-600")
+    refute has_element?(pane, ~s(#{shown} [data-role="user"]))
     refute has_element?(pane, ~s(#{shown} button[phx-click="paste"]))
 
     # The person's own line beside it is theirs, and theirs to paste.
@@ -1098,9 +1098,14 @@ defmodule PrismWeb.ThreadPaneLiveTest do
     Prima.Test.Wait.wait_until(fn -> has_element?(pane, last, said) end)
 
     for pane <- [pane, open_pane(conn, athanor, thread)], {landed, said} <- lines do
-      text = pane |> element(landed <> " .italic") |> render() |> LazyHTML.from_fragment()
+      text =
+        pane
+        |> element(landed <> ~s( [data-role="system"]))
+        |> render()
+        |> LazyHTML.from_fragment()
+
       assert String.trim(LazyHTML.text(text)) == said
-      refute has_element?(pane, landed <> " .bg-indigo-600")
+      refute has_element?(pane, landed <> ~s( [data-role="user"]))
       refute has_element?(pane, landed <> " .items-end")
     end
   end
@@ -1699,8 +1704,8 @@ defmodule PrismWeb.ThreadPaneLiveTest do
       )
     end)
 
-    assert has_element?(pane, ~s([id$="-m-msg_nudge"] .italic))
-    refute has_element?(pane, ~s([id$="-m-msg_nudge"] .bg-indigo-600))
+    assert has_element?(pane, ~s([id$="-m-msg_nudge"] [data-role="system"].text-text-secondary))
+    refute has_element?(pane, ~s([id$="-m-msg_nudge"] [data-role="user"]))
   end
 
   test "a post of the server's own on a daily thread counts as unread, and is drawn as the server's " <>
@@ -1733,10 +1738,10 @@ defmodule PrismWeb.ThreadPaneLiveTest do
     for row <- [kept, landed] do
       shown = ~s([id$="-m-#{row.id}"])
       assert has_element?(pane, shown, row.content)
-      assert has_element?(pane, ~s(#{shown} [class*="bg-sky-950"]))
+      assert has_element?(pane, ~s(#{shown} [data-role="server"]))
       assert has_element?(pane, "#{shown} .items-start")
       refute has_element?(pane, "#{shown} .items-end")
-      refute has_element?(pane, "#{shown} .bg-indigo-600")
+      refute has_element?(pane, ~s(#{shown} [data-role="user"]))
       refute has_element?(pane, ~s(#{shown} [phx-hook="MarkdownContent"]))
       refute has_element?(pane, shown, "Schedule ·")
     end
@@ -2100,15 +2105,23 @@ defmodule PrismWeb.ThreadPaneLiveTest do
     html = render(pane)
     assert html =~ "hello"
 
-    # Every text class the pane draws is `text-xs` or larger, and its small
+    # Every text class the pane draws is one of the scale's, and its small
     # targets carry `min-h-6`: the line's author and its paste onto a
     # shared thread; the line that says Aqua reads the chat it is asked
-    # about is 13 px. Nothing is sized inline.
+    # about is a note. Nothing is sized inline.
     refute html =~ @under_12px
     refute html =~ @inline_style
-    assert has_element?(pane, "span.text-xs", "You")
-    assert has_element?(pane, "button.min-h-6.text-xs", "Paste to Plans")
-    assert has_element?(pane, ~s(p[id$="-read-room"][class~="text-[13px]"]))
+    assert has_element?(pane, "p.text-note span", "You")
+    # The person's words in their bubble at the right, and when, at the hour.
+    assert has_element?(
+             pane,
+             ~s(.items-end > [data-role="user"].rounded-2xl.bg-surface-overlay),
+             "hello"
+           )
+
+    assert has_element?(pane, ~s(.items-end > p time[data-local="clock"]))
+    assert has_element?(pane, "button.min-h-6.text-label", "Paste to Plans")
+    assert has_element?(pane, ~s(p[id$="-read-room"].text-note))
   end
 
   test "at 720×720 every state the pane draws holds the same size classes", %{
@@ -2129,7 +2142,10 @@ defmodule PrismWeb.ThreadPaneLiveTest do
     refute source =~ @inline_style
 
     for click <- ~w(retry_send discard_send dismiss_link dismiss_reads_notice) do
-      assert source =~ ~r/phx-click="#{click}"[^>]*class="[^"]*min-h-6/,
+      [drawn] = Regex.run(~r/phx-click="#{click}"[^>]*/, source)
+      size = Regex.run(~r/min-h-(\d+)/, drawn, capture: :all_but_first)
+
+      assert drawn =~ "button_class(" or (size && String.to_integer(hd(size)) >= 6),
              "the #{click} control is under 24 px"
     end
 
@@ -2194,9 +2210,9 @@ defmodule PrismWeb.ThreadPaneLiveTest do
     refute html =~ @under_12px
     refute html =~ @inline_style
 
-    assert has_element?(pane, ~s(button.min-h-6.min-w-6[phx-click="cancel_upload"]))
-    assert has_element?(pane, "a.min-h-6.text-xs[download]", "notes.md")
-    assert has_element?(pane, "span.text-xs", "kept-elsewhere.txt")
+    assert has_element?(pane, ~s(button.min-h-8.min-w-8[phx-click="cancel_upload"]))
+    assert has_element?(pane, "a.min-h-11[download]", "notes.md")
+    assert has_element?(pane, "span.min-h-11.text-note", "kept-elsewhere.txt")
   end
 
   test "a file the composer refuses says why beside it, until it is removed", %{
@@ -2395,19 +2411,19 @@ defmodule PrismWeb.ThreadPaneLiveTest do
                  ~s(#{large}.hidden [role=dialog][aria-label="shot #{n}.png"] img[src="#{picture}"])
                )
 
-        assert has_element?(pane, ~s(#{large} button[id$="-picture-0-close"].min-h-6), "Close")
+        assert has_element?(pane, ~s(#{large} button[id$="-picture-0-close"].min-h-11), "Close")
         refute has_element?(pane, ~s(a[download="shot #{n}.png"]))
 
         # An SVG runs script and a PDF is no picture: each is a chip that
         # downloads.
         assert has_element?(
                  pane,
-                 ~s(a.min-h-6[href="#{href.("1-logo.svg")}"][download="logo.svg"])
+                 ~s(a.min-h-11[href="#{href.("1-logo.svg")}"][download="logo.svg"])
                )
 
         assert has_element?(
                  pane,
-                 ~s(a.min-h-6[href="#{href.("2-report.pdf")}"][download="report.pdf"])
+                 ~s(a.min-h-11[href="#{href.("2-report.pdf")}"][download="report.pdf"])
                )
 
         refute has_element?(pane, ~s(img[src="#{href.("1-logo.svg")}"]))
@@ -2425,7 +2441,7 @@ defmodule PrismWeb.ThreadPaneLiveTest do
       end
 
       # A file not stored is a chip with no address.
-      assert has_element?(pane, "span.text-xs", "gone.png")
+      assert has_element?(pane, "span.min-h-11", "gone.png")
       refute has_element?(pane, ~s(a[download="gone.png"]))
 
       html = render(pane)
@@ -4787,7 +4803,8 @@ defmodule PrismWeb.ThreadPaneLiveTest do
                |> Enum.map(&String.trim(LazyHTML.text(&1)))
 
       assert entry == "Used a tool" <> "Running"
-      html = pane |> element(@rows) |> render()
+      # Everything the row holds but its classes' names, one of them "bold".
+      html = pane |> element(@rows) |> render() |> String.replace(~r/class="[^"]*"/, "")
       for said <- ["tool_name", "echo", "old", "alert"], do: refute(html =~ said)
 
       told.(:tool_activity, listed("trn_a", 1, [ran("Used a tool", :done, [start, change])]))

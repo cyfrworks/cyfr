@@ -260,12 +260,7 @@ defmodule PrismWeb.CoreComponents do
       disabled={@disabled}
       data-busy={@busy}
       aria-busy={@busy && "true"}
-      class={[
-        "btn inline-flex items-center justify-center gap-2 rounded-full font-semibold transition duration-150 enabled:active:scale-[0.97] disabled:cursor-default motion-reduce:transition-none",
-        button_size_class(@size),
-        button_variant_class(@variant),
-        @class
-      ]}
+      class={[button_class(@variant, @size), @class]}
       {@rest}
     >
       <span
@@ -276,21 +271,33 @@ defmodule PrismWeb.CoreComponents do
     """
   end
 
-  defp button_size_class("sm"), do: "min-h-9 px-3.5 py-1 text-note"
+  @doc """
+  The look of a button (`button/1`), for a link that is pressed as one and
+  for a button that draws its own inside.
+  """
+  def button_class(variant, size \\ "md"),
+    do: [
+      "btn inline-flex items-center justify-center gap-2 rounded-full font-semibold transition duration-150 enabled:active:scale-[0.97] disabled:cursor-default motion-reduce:transition-none",
+      button_size_class(size),
+      button_variant_class(variant)
+    ]
+
+  defp button_size_class("sm"), do: "min-h-10 px-3.5 py-1 text-note"
+  defp button_size_class("lg"), do: "min-h-12 px-5 py-1.5 text-read"
   defp button_size_class(_), do: "min-h-11 px-5 py-1.5 text-read"
 
   defp button_variant_class("primary"),
-    do: "bg-accent-primary text-on-accent enabled:hover:bg-accent-hover"
+    do: "bg-accent-primary text-on-accent hover:bg-accent-hover"
 
   defp button_variant_class("secondary"),
     do:
-      "border border-border-control bg-surface-raised text-text-primary enabled:hover:bg-surface-overlay"
+      "border border-border-control bg-surface-raised text-text-primary hover:bg-surface-overlay"
 
   defp button_variant_class("danger"),
-    do: "border border-border-control text-status-error enabled:hover:bg-error-surface"
+    do: "border border-border-control text-status-error hover:bg-error-surface"
 
   defp button_variant_class("ghost"),
-    do: "text-text-secondary enabled:hover:bg-surface-overlay enabled:hover:text-text-primary"
+    do: "text-text-secondary hover:bg-surface-overlay hover:text-text-primary"
 
   # ============================================================================
   # Badges
@@ -530,7 +537,7 @@ defmodule PrismWeb.CoreComponents do
     >
       <.focus_wrap id={@id <> "-wrap"} class="flex h-full items-center justify-center">
         <div
-          class="fixed inset-0 bg-black/35"
+          class="fixed inset-0 bg-scrim/35"
           phx-click={@on_cancel}
         />
         <div
@@ -662,6 +669,18 @@ defmodule PrismWeb.CoreComponents do
   # ============================================================================
 
   @doc """
+  The look of a field a person types or chooses in (`input/1`,
+  `textarea/1`), for one drawn outside them.
+  """
+  def field_class,
+    do:
+      "rounded-lg border border-border-control bg-surface-raised px-3.5 py-2.5 text-read text-text-primary placeholder:text-text-muted hover:border-text-muted"
+
+  @doc "The bubble the reader's own words stand in, in a thread and in a chat."
+  def bubble_class,
+    do: "max-w-[87%] rounded-2xl rounded-br-md bg-surface-overlay px-4 py-2.5 text-text-primary"
+
+  @doc """
   A page's title, the one sentence that says what the page is for
   (`explain`), and the acts that belong to the whole page.
   """
@@ -728,13 +747,21 @@ defmodule PrismWeb.CoreComponents do
     <input
       type={@type}
       class={[
-        "w-full rounded-lg border border-border-control bg-surface-raised px-3.5 py-2 text-read text-text-primary placeholder:text-text-muted hover:border-text-muted",
+        "w-full",
+        field_class(),
         @class
       ]}
-      aria-describedby={@rest[:id] && @rest[:id] <> "-refusal"}
-      {@rest}
+      aria-describedby={described_by(@rest)}
+      {Map.delete(@rest, :"aria-describedby")}
     />
     """
+  end
+
+  # What describes a field: the refusal that may stand under it, and
+  # whatever else its form names. An element takes one `aria-describedby`.
+  defp described_by(rest) do
+    ids = [rest[:id] && rest[:id] <> "-refusal", rest[:"aria-describedby"]]
+    ids |> Enum.filter(&is_binary/1) |> Enum.uniq() |> Enum.join(" ")
   end
 
   attr :value, :string, default: nil, doc: "the text it is drawn with"
@@ -747,11 +774,12 @@ defmodule PrismWeb.CoreComponents do
     ~H"""
     <textarea
       class={[
-        "w-full rounded-lg border border-border-control bg-surface-raised px-3.5 py-2 text-read text-text-primary placeholder:text-text-muted hover:border-text-muted",
+        "w-full",
+        field_class(),
         @class
       ]}
-      aria-describedby={@rest[:id] && @rest[:id] <> "-refusal"}
-      {@rest}
+      aria-describedby={described_by(@rest)}
+      {Map.delete(@rest, :"aria-describedby")}
     >{@value}</textarea>
     """
   end
@@ -770,14 +798,12 @@ defmodule PrismWeb.CoreComponents do
 
   `as` is how it is drawn: `password`, hidden as it is typed; `text`, for
   what a person checks by eye; or `lines`, a text area. It looks as
-  `input/1` or `textarea/1` does, with `class` added; `look` is the whole
-  look of one drawn otherwise.
+  `input/1` or `textarea/1` does, with `class` added.
   """
   attr :id, :string, required: true
   attr :field, :string, required: true
   attr :as, :string, default: "password", values: ~w(password text lines)
   attr :shown, :string, default: nil
-  attr :look, :string, default: nil
   attr :class, :string, default: ""
 
   attr :rest, :global,
@@ -796,15 +822,7 @@ defmodule PrismWeb.CoreComponents do
       class={@class}
       {@rest}
     />
-    <.input :if={@as != "lines" && !@look} id={@id} name={@name} type={@as} class={@class} {@rest} />
-    <input
-      :if={@as != "lines" && @look}
-      id={@id}
-      name={@name}
-      type={@as}
-      class={@look}
-      {Map.put_new(@rest, :"aria-describedby", @id <> "-refusal")}
-    />
+    <.input :if={@as != "lines"} id={@id} name={@name} type={@as} class={@class} {@rest} />
     """
   end
 

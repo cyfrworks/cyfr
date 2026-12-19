@@ -161,7 +161,7 @@ func TestPages_RunOnlyTheHashedScripts(t *testing.T) {
 		if got != want || strings.Count(page, "<script") != len(c.scripts) {
 			t.Errorf("%s runs %s", name, got)
 		}
-		if !strings.Contains(page, "<style>"+style+"</style>") {
+		if !strings.Contains(page, "<style>main{margin:0}</style>") {
 			t.Errorf("%s: the style is not the hashed one", name)
 		}
 		csp := c.page.Header().Get("Content-Security-Policy")

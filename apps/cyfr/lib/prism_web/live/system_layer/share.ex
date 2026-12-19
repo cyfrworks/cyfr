@@ -43,6 +43,8 @@ defmodule PrismWeb.SystemLayer.Share do
 
   use Phoenix.Component
 
+  import PrismWeb.CoreComponents, only: [field_class: 0]
+
   require Logger
 
   @everyone "everyone"
@@ -88,12 +90,12 @@ defmodule PrismWeb.SystemLayer.Share do
       data-test="share-sheet"
     >
       <input type="hidden" name="prompt_id" value={@prompt.id} />
-      <div class="space-y-1 text-xs text-gray-300" data-test="share-warning">
+      <div class="space-y-1 text-label text-text-secondary" data-test="share-warning">
         <p :for={line <- warning(@prompt.subject)}>{line}</p>
       </div>
       <fieldset class="space-y-1" data-test="share-audience" disabled={@sharing}>
-        <legend class="text-sm font-medium">Share {@prompt.subject.name} with</legend>
-        <label class="flex items-center gap-2 text-sm">
+        <legend class="text-note font-semibold">Share {@prompt.subject.name} with</legend>
+        <label class="flex min-h-11 items-center gap-3 text-read">
           <input
             type="radio"
             name="audience"
@@ -103,7 +105,10 @@ defmodule PrismWeb.SystemLayer.Share do
           />
           <span>Everyone on this CYFR</span>
         </label>
-        <label :for={thread <- @prompt.subject.threads} class="flex items-center gap-2 text-sm">
+        <label
+          :for={thread <- @prompt.subject.threads}
+          class="flex min-h-11 items-center gap-3 text-read"
+        >
           <input
             type="radio"
             name="audience"
@@ -111,27 +116,27 @@ defmodule PrismWeb.SystemLayer.Share do
             checked={@choice["audience"] == thread_value(thread.id)}
             data-thread={thread.id}
           />
-          <span>{thread.name}</span>
+          <span class="min-w-0">{thread.name}</span>
         </label>
         <p
           :if={@prompt.subject.threads == []}
-          class="text-xs text-gray-400"
+          class="text-label text-text-secondary"
           data-test="share-no-threads"
         >
           You are in no shared thread, so it can be shared with everyone alone.
         </p>
         <p
           :if={chat_shown?(@prompt.subject, @choice)}
-          class="text-xs text-gray-300"
+          class="text-label text-text-secondary"
           data-test="share-chat"
         >
           {chat_words()}
         </p>
       </fieldset>
       <fieldset class="space-y-2" data-test="share-caps" disabled={@sharing}>
-        <legend class="text-sm font-medium">Daily caps</legend>
+        <legend class="text-note font-semibold">Daily caps</legend>
         <div class="grid grid-cols-2 gap-3">
-          <label class="block text-xs text-gray-300">
+          <label class="block text-label text-text-secondary">
             Each person, per day
             <input
               type="number"
@@ -141,10 +146,10 @@ defmodule PrismWeb.SystemLayer.Share do
               step="1"
               inputmode="numeric"
               data-test="share-person-daily"
-              class="mt-1 w-full rounded-md border border-gray-600 bg-transparent px-2 py-1 text-sm"
+              class={["mt-1 w-full", field_class()]}
             />
           </label>
-          <label class="block text-xs text-gray-300">
+          <label class="block text-label text-text-secondary">
             Everyone together, per day
             <input
               type="number"
@@ -154,16 +159,16 @@ defmodule PrismWeb.SystemLayer.Share do
               step="1"
               inputmode="numeric"
               data-test="share-total-daily"
-              class="mt-1 w-full rounded-md border border-gray-600 bg-transparent px-2 py-1 text-sm"
+              class={["mt-1 w-full", field_class()]}
             />
           </label>
         </div>
-        <p class="text-xs text-gray-300" data-test="share-caps-meaning">
+        <p class="text-label text-text-secondary" data-test="share-caps-meaning">
           An empty cap is no limit. 0 admits no use. A number is the most requests that day; a day ends at midnight UTC.
         </p>
         <p
           :if={everyone_words(@administrator, @prompt.subject, @choice)}
-          class="text-xs text-gray-300"
+          class="text-label text-text-secondary"
           data-test="share-everyone"
         >
           {everyone_words(@administrator, @prompt.subject, @choice)}
