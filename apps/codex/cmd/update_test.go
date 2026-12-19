@@ -1437,7 +1437,7 @@ func TestUpdateWritesTheReleasesComposeFile(t *testing.T) {
 		t.Errorf("the update said %d times %q:\n%s", n, sentence, out)
 	}
 	for _, line := range []string{
-		"replaces docker-compose.yml with release 0.9.0's own",
+		"puts release 0.9.0's own docker-compose.yml in place of this one",
 		"Image lines cyfr update does not manage, which release 0.9.0's docker-compose.yml does not keep:\n  sidecar: alpine:3.22\n",
 	} {
 		if !strings.Contains(out, line) {
