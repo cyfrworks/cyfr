@@ -1047,7 +1047,8 @@ defmodule PrismWeb.AquaLiveTest do
       brain = "#aqua-program-opencode"
       why = "OpenCode did not answer, so its list of models is not shown."
       {view, _html} = mount_athanor(conn, "/aqua")
-      assert_receive {:session, "open", %{"mode" => "run"}, _fields}, 5_000
+      # A session stands once its first read arrives.
+      assert_receive {:session, "recv", %{"after" => 0}, _fields}, 5_000
       ScriptedBackends.end_sessions(fake, row.id)
       settled(fn -> has_element?(view, brain, "Not checked") end, "the ask's end")
       assert texts(view, brain <> ~s( [data-test="row-said"])) == [why]
