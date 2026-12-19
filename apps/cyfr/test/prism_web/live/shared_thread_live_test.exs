@@ -878,6 +878,61 @@ defmodule PrismWeb.SharedThreadLiveTest do
     Cyfr.Test.Sandbox.end_views()
   end
 
+  # The chat's header is one line: how many its people are, which unfolds
+  # into them and every control. What an act answers stays outside it.
+  test "the header is one line, its people and controls folded under how many they are, " <>
+         "and the switch's words are never cut",
+       %{conn: conn, alice: alice, bob: bob, thread: thread} do
+    pane = open!(conn, alice, thread.id)
+    folded = "#shared-header details#shared-more:not([open])"
+    assert has_element?(pane, folded <> " > summary", "2 people and options")
+
+    for control <- ~w(#shared-title #shared-rename #shared-invite #shared-archive #shared-leave
+                      #shared-tell-aqua #shared-people #shared-add) do
+      assert has_element?(pane, folded <> " > div " <> control), control
+    end
+
+    refute has_element?(pane, "#shared-tell-aqua.truncate")
+    refute has_element?(pane, "#shared-tell-aqua.whitespace-nowrap")
+
+    # Each Remove names whom it removes, for one who hears it alone.
+    name = Sanctum.Tenancy.Users.public_name(Arca.Test.SuiteBoot.instance(), bob.user_id)
+    assert has_element?(pane, ~s(#shared-people button[aria-label="Remove #{name}"]), "Remove")
+
+    render_click(pane, "tell_aqua", %{})
+    assert has_element?(pane, "#shared-header #shared-flash-info")
+    refute has_element?(pane, "#shared-more #shared-flash-info")
+
+    Cyfr.Test.Sandbox.end_views()
+  end
+
+  # The box to write in is the one a thread with Aqua has: its line holds
+  # attach, the words and Send, and nothing that takes the words' width.
+  test "a chat's box has the line of the box of a thread with Aqua, Insert standing over it",
+       %{conn: conn, alice: alice, thread: thread} do
+    {panel, chat} = panel!(conn, alice, thread.id)
+    aqua = child!(panel, "aqua-panel-pane")
+
+    line = fn view, box ->
+      page = view |> render() |> LazyHTML.from_fragment()
+      row = "div:has(> #{box})"
+
+      {page |> LazyHTML.query(row) |> attribute("class"),
+       page |> LazyHTML.query(row <> " > *") |> LazyHTML.tag()}
+    end
+
+    assert {_class, ["label", "textarea", "button"]} =
+             aquas = line.(aqua, "#aqua-panel-pane-textarea")
+
+    assert {_class, ["label", "textarea", "button"]} = chats = line.(chat, "#shared-input")
+    words = fn {class, _children} -> class |> String.split() |> Enum.sort() end
+    assert words.(chats) -- words.(aquas) == ["shrink-0"]
+    assert words.(aquas) -- words.(chats) == []
+
+    assert has_element?(chat, "#shared-composer #shared-insert")
+    Cyfr.Test.Sandbox.end_views()
+  end
+
   test "nothing runs in a shared thread: no agent, approval, grant or follow among its controls",
        %{conn: conn, alice: alice, bob: bob, thread: thread} do
     {:ok, _} = SharedThreads.post(Arca.Test.SuiteBoot.instance(), bob.user_id, thread.id, "hello")
@@ -900,8 +955,10 @@ defmodule PrismWeb.SharedThreadLiveTest do
     assert MapSet.subset?(events, allowed),
            "unexpected controls: #{inspect(MapSet.difference(events, allowed) |> MapSet.to_list())}"
 
-    refute html =~ ~r/approv|@aqua|follow/i
-    refute html =~ ~r/\b(workspace|group|room)s?\b/i
+    # What the page says, not the names of its styles.
+    said = String.replace(html, ~r/ class="[^"]*"/, "")
+    refute said =~ ~r/approv|@aqua|follow/i
+    refute said =~ ~r/\b(workspace|group|room)s?\b/i
 
     Cyfr.Test.Sandbox.end_views()
   end

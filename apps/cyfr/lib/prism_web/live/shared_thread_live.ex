@@ -8,7 +8,8 @@ defmodule PrismWeb.SharedThreadLive do
   nested LiveView of its own: what its people said, with their
   names, files and times in the reader's own zone
   (`PrismWeb.CoreComponents.local_time/1`), a composer that posts words
-  and files, and a header with the thread's people and invitations.
+  and files, and a header of one line that says how many its people are
+  and unfolds into them and the chat's controls.
 
   Nothing runs in a shared thread: there is no agent to pick, no grant
   and no follow — being in the thread is the follow. Every control goes
@@ -35,7 +36,7 @@ defmodule PrismWeb.SharedThreadLive do
   its only control is Archive: it has no leave. The composer's words,
   "Write to" the thread, are its box's label too.
 
-  Under the title, one switch, "Tell my Aqua when a card or the canvas changes", the
+  Among them, one switch, "Tell my Aqua when a card or the canvas changes", the
   person's own (`shared_thread.tell_aqua`), drawn from their own entry
   among the people: on, any member's change to the thread's state, the
   person's own among them, reaches their Aqua. It stays out of `line/1`,
@@ -43,7 +44,7 @@ defmodule PrismWeb.SharedThreadLive do
 
   A line's links are drawn as links, whoever wrote the line (`line/1`):
   a visit of this CYFR as a live navigation to it, a web address in a new
-  tab; every other word stays text. Insert, beside attach, lists the
+  tab; every other word stays text. Insert, over the box, lists the
   person's own tinctures, canvases left out
   (`Prism.TinctureRegistry.list_tinctures/2`), and choosing one opens the
   sharing sheet on the panel's layer, preset with that tincture and this
@@ -763,11 +764,11 @@ defmodule PrismWeb.SharedThreadLive do
   def title(%{name: name}) when is_binary(name), do: name
   def title(_thread), do: "Thread"
 
-  # Whether the name says more than the title: another chat has that title.
-  defp shares_title?(%{title: title, name: name}),
-    do: match?({_head, <<_, _::binary>>}, Sanctum.SharedThreads.name_parts(title, name))
-
-  defp shares_title?(_thread), do: false
+  # The line the chat's people and controls fold under: a pair's other
+  # person is its name, so it counts nobody.
+  defp more_words(%{kind: "pair"}, _people), do: "Options"
+  defp more_words(_thread, [_one]), do: "1 person and options"
+  defp more_words(_thread, people), do: "#{length(people)} people and options"
 
   defp pair?(%{kind: "pair"}), do: true
   defp pair?(_thread), do: false
@@ -821,7 +822,7 @@ defmodule PrismWeb.SharedThreadLive do
     <div class={["flex flex-col gap-1", if(@mine, do: "items-end", else: "items-start")]}>
       <p class="flex items-center gap-2 text-note font-semibold text-text-primary">
         <span data-test="line-author">{People.credit(@name, @msg.shared_agent)}</span>
-        <span class="text-label font-normal text-text-muted">
+        <span class="shrink-0 text-label font-normal text-text-muted">
           <.local_time at={DateTime.to_iso8601(@msg.inserted_at)} clock />
         </span>
       </p>
@@ -882,217 +883,212 @@ defmodule PrismWeb.SharedThreadLive do
   def render(assigns) do
     ~H"""
     <div id="shared-thread" phx-hook="LocalTimes" class="flex h-full min-h-0 flex-1 flex-col">
-      <%!-- The header scrolls within half the chat at most, so a link
-            just made, with its code, never pushes the lines and the box
-            to write in out of reach. --%>
+      <%!-- The header is half the chat high at most, what it holds scrolling
+            within it, so a link just made, with its code, never pushes the
+            lines and the box to write in out of reach; what an act answers
+            stands under what scrolls, in sight wherever it was pressed. --%>
       <header
         id="shared-header"
-        class="max-h-[50%] shrink-0 space-y-2 overflow-y-auto border-b border-border-default px-4 py-2"
+        class="flex max-h-[50%] shrink-0 flex-col border-b border-border-default"
         aria-label="Thread"
       >
-        <%!-- The title keeps at least 8rem: beside the docked panel the
-              actions wrap onto a line of their own below it. It is one
-              line at every width, so the header keeps its height; a name
-              that shares its title is cut at its start, its end being what
-              tells it apart. --%>
-        <div class="flex flex-wrap items-center gap-x-2 gap-y-1">
-          <h2
-            id="shared-title"
-            title={@thread && title(@thread)}
-            class={[
-              "min-w-32 flex-1 truncate text-left text-note font-medium text-text-primary",
-              shares_title?(@thread) && "[direction:rtl]"
-            ]}
-          >
-            <bdi dir="ltr">{if @thread, do: title(@thread), else: "Thread"}</bdi>
-          </h2>
-          <div :if={@thread != nil and is_nil(@gone)} class="flex flex-wrap items-center gap-1">
-            <button
-              :if={not pair?(@thread)}
-              type="button"
-              id="shared-rename"
-              phx-click="toggle_rename"
-              class={button_class("ghost", "sm")}
-            >
-              Rename
-            </button>
-            <button
-              :if={not pair?(@thread)}
-              type="button"
-              id="shared-invite"
-              phx-click="toggle_invite"
-              class={button_class("ghost", "sm")}
-            >
-              Invitation link
-            </button>
-            <button
-              :if={not @thread.archived_by_you}
-              type="button"
-              id="shared-archive"
-              phx-click="ask_archive"
-              class={button_class("ghost", "sm")}
-            >
-              Archive
-            </button>
-            <button
-              :if={@thread.archived_by_you}
-              type="button"
-              id="shared-unarchive"
-              phx-click="unarchive"
-              class={button_class("ghost", "sm")}
-            >
-              Bring back
-            </button>
-            <button
-              :if={not pair?(@thread)}
-              type="button"
-              id="shared-leave"
-              phx-click="ask_leave"
-              class={button_class("danger", "sm")}
-            >
-              Leave
-            </button>
-          </div>
-        </div>
-
-        <%!-- One line at every width, not wrapping, its words whole within
-      a phone's 288 pixels and the docked panel's at 1024, and nothing
-      more drawn here on point, focus or tap, so the header never moves
-      the chat below; the rest of what it means is the switch's
-      described-by text, and what it costs is said as it is turned on. --%>
-        <button
-          :if={@thread != nil and is_nil(@gone)}
-          type="button"
-          id="shared-tell-aqua"
-          role="switch"
-          aria-checked={to_string(tell_aqua?(assigns))}
-          aria-describedby="shared-tell-aqua-note"
-          phx-click="tell_aqua"
-          class={[
-            "min-h-9 max-w-full truncate whitespace-nowrap rounded-full px-2.5 text-label",
-            if(tell_aqua?(assigns),
-              do: "bg-work-surface font-semibold text-status-success",
-              else: "border border-border-control text-text-secondary hover:bg-surface-overlay"
-            )
-          ]}
-        >
-          Tell my Aqua when a card or the canvas changes
-        </button>
-        <p
-          :if={@thread != nil and is_nil(@gone)}
-          id="shared-tell-aqua-note"
-          class="sr-only"
-        >
-          Aqua gets CYFR's note that it changed, never anyone's words.
-        </p>
-
-        <form
-          :if={@renaming? and @thread != nil and is_nil(@gone)}
-          id="shared-rename-form"
-          phx-submit="rename"
-          class="flex gap-2"
-        >
-          <input
-            type="text"
-            name="title"
-            value={@thread.title}
-            required
-            maxlength="200"
-            aria-label="Title"
-            class={["flex-1", field_class()]}
+        <div class="min-h-0 space-y-2 overflow-y-auto px-4 py-0.5">
+          <InvitationLinks.made_link
+            :if={@invite_made}
+            id="shared-invite-link"
+            made={@invite_made}
+            close="invite_close"
+            reads={seat_gives()}
           />
-          <button
-            type="submit"
-            class={button_class("primary", "sm")}
-          >
-            Save
-          </button>
-        </form>
 
-        <form
-          :if={@inviting? and @thread != nil and is_nil(@gone)}
-          id="shared-invite-form"
-          phx-change="invite_form_changed"
-          phx-submit="invite_link"
-          class="flex flex-wrap gap-2"
-        >
-          <%!-- The form follows the width it is given: beside the docked
+          <%!-- One line until it is opened: the panel's head over it names the
+              chat, and its people and what is done to it stand behind how
+              many they are. --%>
+          <.details_fold
+            :if={@thread != nil and is_nil(@gone)}
+            id="shared-more"
+            summary={more_words(@thread, @people)}
+          >
+            <div class="space-y-2 pb-2">
+              <h2 id="shared-title" class="break-words text-read font-semibold text-text-primary">
+                {title(@thread)}
+              </h2>
+              <div class="flex flex-wrap items-center gap-1">
+                <button
+                  :if={not pair?(@thread)}
+                  type="button"
+                  id="shared-rename"
+                  phx-click="toggle_rename"
+                  class={button_class("ghost", "sm")}
+                >
+                  Rename
+                </button>
+                <button
+                  :if={not pair?(@thread)}
+                  type="button"
+                  id="shared-invite"
+                  phx-click="toggle_invite"
+                  class={button_class("ghost", "sm")}
+                >
+                  Invitation link
+                </button>
+                <button
+                  :if={not @thread.archived_by_you}
+                  type="button"
+                  id="shared-archive"
+                  phx-click="ask_archive"
+                  class={button_class("ghost", "sm")}
+                >
+                  Archive
+                </button>
+                <button
+                  :if={@thread.archived_by_you}
+                  type="button"
+                  id="shared-unarchive"
+                  phx-click="unarchive"
+                  class={button_class("ghost", "sm")}
+                >
+                  Bring back
+                </button>
+                <button
+                  :if={not pair?(@thread)}
+                  type="button"
+                  id="shared-leave"
+                  phx-click="ask_leave"
+                  class={button_class("danger", "sm")}
+                >
+                  Leave
+                </button>
+              </div>
+
+              <%!-- Its words are whole at every width, on a second line where one
+              does not hold them; the rest of what it means is the switch's
+              described-by text, and what it costs is said as it is turned
+              on. --%>
+              <button
+                type="button"
+                id="shared-tell-aqua"
+                role="switch"
+                aria-checked={to_string(tell_aqua?(assigns))}
+                aria-describedby="shared-tell-aqua-note"
+                phx-click="tell_aqua"
+                class={[
+                  "min-h-9 rounded-2xl px-2.5 py-1.5 text-left text-label",
+                  if(tell_aqua?(assigns),
+                    do: "bg-work-surface font-semibold text-status-success",
+                    else: "border border-border-control text-text-secondary hover:bg-surface-overlay"
+                  )
+                ]}
+              >
+                Tell my Aqua when a card or the canvas changes
+              </button>
+              <p id="shared-tell-aqua-note" class="sr-only">
+                Aqua gets CYFR's note that it changed, never anyone's words.
+              </p>
+
+              <form
+                :if={@renaming?}
+                id="shared-rename-form"
+                phx-submit="rename"
+                class="flex gap-2"
+              >
+                <input
+                  type="text"
+                  name="title"
+                  value={@thread.title}
+                  required
+                  maxlength="200"
+                  aria-label="Title"
+                  class={["flex-1", field_class()]}
+                />
+                <button
+                  type="submit"
+                  class={button_class("primary", "sm")}
+                >
+                  Save
+                </button>
+              </form>
+
+              <form
+                :if={@inviting?}
+                id="shared-invite-form"
+                phx-change="invite_form_changed"
+                phx-submit="invite_link"
+                class="flex flex-wrap gap-2"
+              >
+                <%!-- The form follows the width it is given: beside the docked
               panel its fields and its button wrap onto lines of their
               own. --%>
-          <input
-            type="text"
-            name="name"
-            value={@invite_typed["name"]}
-            maxlength="39"
-            placeholder="Their @name"
-            aria-label="Their @name"
-            class={["min-w-0 flex-[1_1_10rem]", field_class()]}
-          />
-          <button
-            type="submit"
-            class={button_class("primary", "sm")}
-          >
-            Create link
-          </button>
-        </form>
-        <p
-          :if={@inviting? and @thread != nil and is_nil(@gone)}
-          id="shared-invite-words"
-          class="text-label text-text-secondary"
-        >
-          With an @name, only that person can use the link. Leave it empty and the first person
-          to open it gets in.
-        </p>
+                <input
+                  type="text"
+                  name="name"
+                  value={@invite_typed["name"]}
+                  maxlength="39"
+                  placeholder="Their @name"
+                  aria-label="Their @name"
+                  class={["min-w-0 flex-[1_1_10rem]", field_class()]}
+                />
+                <button
+                  type="submit"
+                  class={button_class("primary", "sm")}
+                >
+                  Create link
+                </button>
+              </form>
+              <p
+                :if={@inviting?}
+                id="shared-invite-words"
+                class="text-label text-text-secondary"
+              >
+                With an @name, only that person can use the link. Leave it empty and the first person
+                to open it gets in.
+              </p>
 
-        <InvitationLinks.made_link
-          :if={@invite_made}
-          id="shared-invite-link"
-          made={@invite_made}
-          close="invite_close"
-          reads={seat_gives()}
-        />
+              <form
+                :if={not pair?(@thread)}
+                id="shared-add"
+                phx-submit="add"
+                class="flex gap-2"
+              >
+                <input
+                  type="text"
+                  name="person"
+                  placeholder="Add someone by @name"
+                  aria-label="Add someone by @name"
+                  class={["flex-1", field_class()]}
+                />
+                <button
+                  type="submit"
+                  disabled={@adding?}
+                  class={button_class("secondary", "sm")}
+                >
+                  {if @adding?, do: "Adding…", else: "Add"}
+                </button>
+              </form>
 
-        <ul :if={@people != []} id="shared-people" class="flex flex-wrap gap-1" aria-label="People">
-          <li
-            :for={person <- @people}
-            class="flex items-center gap-1 rounded-md bg-surface-overlay px-2 py-0.5 text-label text-text-secondary"
-          >
-            <span class="truncate max-w-[14rem]">
-              {if person.user_id == @context.user_id, do: "You", else: person.name}
-            </span>
-            <button
-              :if={not pair?(@thread) and person.user_id != @context.user_id}
-              type="button"
-              phx-click="ask_remove"
-              phx-value-user-id={person.user_id}
-              class="text-text-muted hover:text-status-error"
-            >
-              Remove
-            </button>
-          </li>
-        </ul>
-
-        <form
-          :if={@thread != nil and is_nil(@gone) and not pair?(@thread)}
-          id="shared-add"
-          phx-submit="add"
-          class="flex gap-2"
-        >
-          <input
-            type="text"
-            name="person"
-            placeholder="Add someone by @name"
-            aria-label="Add someone by @name"
-            class={["flex-1", field_class()]}
-          />
-          <button
-            type="submit"
-            disabled={@adding?}
-            class={button_class("secondary", "sm")}
-          >
-            {if @adding?, do: "Adding…", else: "Add"}
-          </button>
-        </form>
+              <ul :if={@people != []} id="shared-people" aria-label="People">
+                <li
+                  :for={person <- @people}
+                  class="flex min-h-10 items-center gap-2 text-note text-text-primary"
+                >
+                  <span class="min-w-0 flex-1 break-words">
+                    {if person.user_id == @context.user_id, do: "You", else: person.name}
+                  </span>
+                  <button
+                    :if={not pair?(@thread) and person.user_id != @context.user_id}
+                    type="button"
+                    phx-click="ask_remove"
+                    phx-value-user-id={person.user_id}
+                    aria-label={"Remove " <> person.name}
+                    class={button_class("ghost", "sm")}
+                  >
+                    Remove
+                  </button>
+                </li>
+              </ul>
+            </div>
+          </.details_fold>
+        </div>
 
         <%!-- The chat is nested in the panel, whose page draws no flash of
            the chat's own: its messages are drawn here. --%>
@@ -1132,13 +1128,6 @@ defmodule PrismWeb.SharedThreadLive do
         phx-change="validate"
         class="flex min-h-0 flex-col gap-2 px-4 pt-3 pb-5"
       >
-        <p
-          :if={@thread.kind == "pair"}
-          id="shared-pair-note"
-          class="text-label leading-snug text-text-muted"
-        >
-          {dm_note()}
-        </p>
         <%!-- The waiting files and the insert's list scroll; attach, Insert,
              the box and Send below them never leave the panel. It is drawn
              empty too: put in front of them it would have the browser make
@@ -1190,6 +1179,27 @@ defmodule PrismWeb.SharedThreadLive do
             </li>
           </ul>
         </div>
+        <%!-- Insert stands over the box, so the box's own line is the one
+              Aqua's has: attach, the words and Send. --%>
+        <div class="flex shrink-0 items-center gap-2">
+          <p
+            :if={@thread.kind == "pair"}
+            id="shared-pair-note"
+            class="min-w-0 flex-1 text-label leading-snug text-text-muted"
+          >
+            {dm_note()}
+          </p>
+          <button
+            type="button"
+            id="shared-insert"
+            phx-click="toggle_insert"
+            aria-expanded={to_string(@inserts != nil)}
+            title="Share a tincture in this chat"
+            class={["ml-auto", button_class("ghost", "sm")]}
+          >
+            Insert
+          </button>
+        </div>
         <div class="flex shrink-0 items-end gap-1.5 rounded-2xl border border-border-control bg-surface-raised p-2 has-[textarea:focus-visible]:outline-3 has-[textarea:focus-visible]:outline-offset-2 has-[textarea:focus-visible]:outline-border-focus">
           <label
             class="icon-button relative cursor-pointer has-focus-visible:outline-3 has-focus-visible:outline-border-focus"
@@ -1203,16 +1213,6 @@ defmodule PrismWeb.SharedThreadLive do
               aria-label="Attach files"
             />
           </label>
-          <button
-            type="button"
-            id="shared-insert"
-            phx-click="toggle_insert"
-            aria-expanded={to_string(@inserts != nil)}
-            title="Share a tincture in this chat"
-            class={button_class("ghost", "sm")}
-          >
-            Insert
-          </button>
           <textarea
             id="shared-input"
             name="content"

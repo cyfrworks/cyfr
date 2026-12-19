@@ -493,17 +493,20 @@ async function checkThreadScroll(sender, recipient) {
   }));
   const narrowed = await threadPosition(recipient.page, next);
 
-  // At the phone's window, the chat's header keeps its height with either
-  // of its controls focused: the switch, and the add form's field.
+  // At the phone's window, the newest post stays in sight with the chat's
+  // header unfolded and either of its controls focused: the switch, its
+  // words whole, and the add form's field.
+  await recipient.page.locator("#shared-more > summary").click();
+  const switchCut = await recipient.page.locator("#shared-tell-aqua").evaluate((el) => el.scrollWidth > el.clientWidth);
   await recipient.page.locator("#shared-tell-aqua").focus();
   const switchFocused = await threadPosition(recipient.page, next);
   await recipient.page.locator('#shared-add input[name="person"]').focus();
   const addFocused = await threadPosition(recipient.page, next);
 
-  row("thread_scroll", edges.every(afterStrip) && [...reopened, ...posted, ...reloaded, narrowed, switchFocused, addFocused].every(
+  row("thread_scroll", !switchCut && edges.every(afterStrip) && [...reopened, ...posted, ...reloaded, narrowed, switchFocused, addFocused].every(
     ({ top, end, visible }) => end > 0 && end - top <= 1 && visible,
-  ), "the canvas begins after the strip and the open panel on the desk, and in the hand the panel is the whole screen; the shared thread pressed on the strip shows its newest post after reopening the panel, Send from earlier history, reload, narrowing the window, and focusing the state switch and the add field there",
-  { edges, reopened, posted, reloaded, narrowed, switchFocused, addFocused });
+  ), "the canvas begins after the strip and the open panel on the desk, and in the hand the panel is the whole screen; the shared thread pressed on the strip shows its newest post after reopening the panel, Send from earlier history, reload, narrowing the window, and focusing the state switch, its words whole, and the add field there",
+  { edges, reopened, posted, reloaded, narrowed, switchCut, switchFocused, addFocused });
 }
 
 // chat_escape: on the desk Escape pressed with the focus inside the
@@ -564,7 +567,7 @@ async function checkChatEscape({ page }) {
 // by the chat's "Ask Aqua about this chat", which names the chat over it,
 // and left by "Back to the chat": one box seen each time, each draft kept
 // where it was typed, and each, sent, found there: the chat's in the shared
-// thread, Aqua's in Aqua's own thread.
+// thread, Aqua's in Aqua's own thread. The chat's box is as wide as Aqua's.
 async function checkAskAqua({ page }) {
   const boxes = () => page.locator("#aqua-panel-sheet textarea:visible").count();
   const turn = async (button, selector) => {
@@ -580,9 +583,12 @@ async function checkAskAqua({ page }) {
   await openShared(page);
   const ask = (await page.locator("#aqua-panel-ask-aqua").innerText()).trim();
   await page.locator("#shared-input").fill(chatDraft);
+  const wide = (box) => page.locator(box).evaluate((el) => el.offsetWidth);
+  const widths = { chat: await wide("#shared-input") };
   const counts = [await boxes()];
   counts.push(await toAqua());
   const about = (await page.locator("#aqua-panel-about").innerText()).replace(/\s+/g, " ").trim();
+  widths.aqua = await wide("#aqua-panel-pane-textarea");
   await page.locator("#aqua-panel-pane-textarea").fill(aquaDraft);
   counts.push(await toChat());
   const keptChat = await page.locator("#shared-input").inputValue();
@@ -605,11 +611,11 @@ async function checkAskAqua({ page }) {
     aqua_in_aqua: inAqua, chat_in_aqua: aquaText.includes(chatDraft),
   };
   row("ask_aqua",
-    counts.every((n) => n === 1) && keptChat === chatDraft && keptAqua === aquaDraft &&
+    widths.chat === widths.aqua && counts.every((n) => n === 1) && keptChat === chatDraft && keptAqua === aquaDraft &&
       ask === "Ask Aqua about this chat" && about.startsWith(`About ${setup.thread.title}`) && about.endsWith("Back to the chat") &&
       where.chat_in_chat && !where.aqua_in_chat && where.aqua_in_aqua && !where.chat_in_aqua,
-    "a draft typed in the chat and one typed to Aqua, asked about this chat, each stay where they were typed as the person goes to Aqua and back, one box shows each time, and each, sent, lands where it was typed",
-    { said: { ask, about }, counts, kept: { chat: keptChat, aqua: keptAqua }, where });
+    "a draft typed in the chat and one typed to Aqua, asked about this chat, each stay where they were typed as the person goes to Aqua and back, one box shows each time, the chat's as wide as Aqua's, and each, sent, lands where it was typed",
+    { said: { ask, about }, widths, counts, kept: { chat: keptChat, aqua: keptAqua }, where });
 }
 
 // long_words: a word no line holds, in each place a person or another
@@ -637,6 +643,7 @@ async function checkLongWords({ page }) {
   const chat = await fits("#shared-messages");
   const send = await page.locator("#shared-composer button[type=submit]").evaluate((el) => el.offsetHeight);
 
+  await page.locator("#shared-more > summary").click();
   await page.locator("#shared-rename").click();
   await page.locator('#shared-rename-form input[name="title"]').fill(letters);
   await page.locator("#shared-rename-form button[type=submit]").click();
