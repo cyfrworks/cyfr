@@ -677,7 +677,7 @@ defmodule PrismWeb.EntryLive do
       <div>
         <h3 class="text-note font-medium text-text-secondary">Permissions</h3>
         <p class="mt-1 text-note text-text-secondary">
-          An answer that lasts is kept here, where you can change or remove it.
+          An answer that lasts is kept here, where you can remove it.
         </p>
       </div>
 
