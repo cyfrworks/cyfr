@@ -3227,7 +3227,7 @@ defmodule PrismWeb.AquaPanelLiveTest do
       Cyfr.Test.Sandbox.end_views()
     end
 
-    test "more earlier days and archived threads than a page are all reached, the latest first, by Show older at their end, whatever else the list holds; what is still out of sight is counted there",
+    test "Show older reaches every earlier day and archived thread, the latest first, counts those still out of sight, and gives the keyboard to the first it reveals",
          %{conn: conn, me: me, user: user} do
       today = today!(me)
       now = DateTime.utc_now()
@@ -3316,6 +3316,9 @@ defmodule PrismWeb.AquaPanelLiveTest do
           if has_element?(panel, older, "Show older") do
             assert summed(panel) == {2, 2}
             press!(panel, older)
+            row = "aqua-strip-thread-#{Enum.at(ids, pages * 50)}"
+            assert has_element?(panel, "##{row} button")
+            assert_push_event(panel, "aqua:row", %{row: ^row})
             {:cont, pages + 1}
           else
             {:halt, pages}

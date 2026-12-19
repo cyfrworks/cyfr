@@ -383,7 +383,8 @@ export const AquaStrip = {
     this.el.addEventListener("pointerover", this.onRow)
     this.el.addEventListener("focusin", this.onRow)
     this.el.addEventListener("click", (event) => (this.pressed = event.target?.closest?.("li")?.id))
-    // The row the keyboard goes to once a heading's rest is drawn or gone.
+    // The row the keyboard goes to once a heading's rest is drawn or gone,
+    // or older threads are drawn.
     this.handleEvent("aqua:row", ({row}) => byId(row)?.querySelector("button")?.focus())
     this.show()
   },

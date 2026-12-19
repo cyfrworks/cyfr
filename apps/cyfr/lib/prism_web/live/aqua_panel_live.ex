@@ -1680,9 +1680,16 @@ defmodule PrismWeb.AquaPanelLive do
 
   def handle_event("earlier", _params, socket), do: {:noreply, assign(socket, :earlier, nil)}
 
-  # The row at their end: as many again.
-  def handle_event("older", _params, %{assigns: %{earlier: %{limit: limit}}} = socket),
-    do: {:noreply, read_earlier(socket, limit + @earlier_page)}
+  # The row at their end: as many again, the keyboard given to the first of
+  # them, since the row itself goes with the oldest.
+  def handle_event("older", _params, %{assigns: %{earlier: %{limit: limit}}} = socket) do
+    socket = read_earlier(socket, limit + @earlier_page)
+
+    case Enum.at(socket.assigns.earlier.rows, limit) do
+      %{id: id} -> {:noreply, push_event(socket, "aqua:row", %{row: "aqua-strip-thread-" <> id})}
+      nil -> {:noreply, socket}
+    end
+  end
 
   def handle_event("older", _params, socket), do: {:noreply, socket}
 
