@@ -329,6 +329,18 @@ describe("/account/sign", () => {
     }
   })
 
+  // An older CYFR's request carries no facts: its page is as it was before
+  // there were any, so the empty list is left empty and takes no room.
+  test("a request with no facts leaves their list empty, which takes no room", async () => {
+    const c = words.cases.find(({request}) => !Object.hasOwn(request, "record"))
+    const doc = documentFor("sign")
+    await run_sign(doc, {location: {hash: `#${fragment(c.request)}`}, now: () => c.request.expires_at - 1})
+    assert.equal(doc.getElementById("what-facts").children.length, 0)
+    const read = (name) => readFileSync(new URL(`../../account/${name}`, import.meta.url), "utf8")
+    for (const page of ["sign", "recover"]) assert.doesNotMatch(read(`${page}.html`), /<dl class="facts"[^>]*>[^<]/, `${page}: white space is content`)
+    assert.match(read("account.css"), /\.facts:empty \{\s*display: none;/)
+  })
+
   // A change of any size a CYFR asks (its bound, the vector's
   // max_preview_bytes) is read and drawn whole, beside the longest address
   // and title a request carries.
