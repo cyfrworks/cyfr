@@ -84,6 +84,13 @@ defmodule PrismWeb.TipsLiveTest do
 
     assert has_element?(view, "#tip-people code", "cyfr access")
 
+    # A thread's people stand behind its top line (`PrismWeb.SharedThreadLive`).
+    assert has_element?(
+             view,
+             "#tip-people",
+             "open the line at its top, such as 2 people and options, where Add someone by @name seats someone here"
+           )
+
     assert has_element?(
              view,
              "#tip-people",
