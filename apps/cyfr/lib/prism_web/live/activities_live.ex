@@ -993,14 +993,14 @@ defmodule PrismWeb.ActivitiesLive do
           <div class="flex items-center justify-between mb-1">
             <h4 class="text-label font-medium text-text-secondary">Input</h4>
             <button
-              phx-click={JS.dispatch("phx:clipboard", detail: %{text: format_json(f(@log, :input))})}
+              phx-click={JS.dispatch("phx:clipboard", detail: %{text: format_input(f(@log, :input))})}
               class="text-text-muted hover:text-text-secondary"
               title="Copy"
             >
               <.icon name="clipboard" class="h-3.5 w-3.5" />
             </button>
           </div>
-          <pre class="text-label text-text-secondary bg-surface-base rounded-md p-3 overflow-auto max-h-48 whitespace-pre-wrap break-all"><code>{format_json(f(@log, :input))}</code></pre>
+          <pre class="text-label text-text-secondary bg-surface-base rounded-md p-3 overflow-auto max-h-48 whitespace-pre-wrap break-all"><code data-test="call-input">{format_input(f(@log, :input))}</code></pre>
         </section>
         <section :if={@has_output} class={if !@has_input, do: "md:col-span-2", else: ""}>
           <div class="flex items-center justify-between mb-1">

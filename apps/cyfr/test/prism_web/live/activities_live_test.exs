@@ -106,8 +106,8 @@ defmodule PrismWeb.ActivitiesLiveTest do
     assert html =~ "probe-input"
   end
 
-  test "a call whose header was a literal is drawn with the reference beside it and the literal's " <>
-         "size and digest",
+  test "a call whose header was a literal is drawn with the reference beside it and in the literal's " <>
+         "place how long it was",
        %{conn: conn} do
     ctx = athanor_context()
     secret = "sk-drawn-canary-0123456789"
@@ -128,11 +128,13 @@ defmodule PrismWeb.ActivitiesLiveTest do
 
     assert html =~ "connections.create"
     assert html =~ "vault:hub-entry"
-    assert html =~ Prima.Digest.sha256(secret)
+    said = "CYFR does not keep what was sent here: #{byte_size(secret)} bytes."
+    assert html =~ "X-Key&quot;: &quot;#{said}&quot;"
+    refute html =~ "not_kept_bytes"
     refute html =~ secret
   end
 
-  test "a call of a tool there is not is drawn by its name, with its arguments' size and digest",
+  test "a call of a tool there is not is drawn by its name, and says its arguments are not kept",
        %{conn: conn} do
     ctx = athanor_context()
     secret = "sk-undrawn-canary-0123456789"
@@ -144,8 +146,37 @@ defmodule PrismWeb.ActivitiesLiveTest do
     html = settled_render(view)
 
     assert html =~ "connection.create"
-    assert html =~ Prima.Digest.sha256(:erlang.term_to_binary(args))
+    sent = byte_size(Jason.encode!(args))
+
+    assert view
+           |> element(~s([data-test="call-input"]))
+           |> render()
+           |> LazyHTML.from_fragment()
+           |> LazyHTML.text() ==
+             "CYFR does not keep what was sent here: #{sent} bytes."
+
     refute html =~ secret
+  end
+
+  # A reagent's call carries its lineage beside the mark, and what a tool
+  # was truly sent is drawn as it was.
+  test "an input is drawn with words wherever the log keeps no value, and there alone" do
+    said = fn input -> PrismWeb.DisplayHelpers.format_input(Jason.encode!(input)) end
+
+    assert said.(%{"not_kept_bytes" => 9, "thread_id" => "thr_1"}) |> Jason.decode!() ==
+             %{
+               "not kept" => "CYFR does not keep what was sent here: 9 bytes.",
+               "thread_id" => "thr_1"
+             }
+
+    assert said.(%{"files" => [%{"data" => %{"not_kept_bytes" => 1}}]}) |> Jason.decode!() ==
+             %{"files" => [%{"data" => "CYFR does not keep what was sent here: 1 byte."}]}
+
+    assert said.(%{"image" => %{"size" => 12}}) |> Jason.decode!() == %{
+             "image" => %{"size" => 12}
+           }
+
+    assert PrismWeb.DisplayHelpers.format_input("no JSON") == "no JSON"
   end
 
   test "the expansion shows the request's policy rows and executions, never another athanor's",
