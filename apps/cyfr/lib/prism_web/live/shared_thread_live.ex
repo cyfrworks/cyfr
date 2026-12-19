@@ -935,11 +935,10 @@ defmodule PrismWeb.SharedThreadLive do
         </div>
 
         <%!-- One line at every width, not wrapping, its words whole within
-      a phone's 288 pixels and the docked panel's at 1024: the chat below
-      follows its newest post through a narrowing only while this header's
-      height holds, so nothing more is drawn here on point, focus or tap;
-      the rest of what it means is the switch's described-by text, and what
-      it costs is said as it is turned on. --%>
+      a phone's 288 pixels and the docked panel's at 1024, and nothing
+      more drawn here on point, focus or tap, so the header never moves
+      the chat below; the rest of what it means is the switch's
+      described-by text, and what it costs is said as it is turned on. --%>
         <button
           :if={@thread != nil and is_nil(@gone)}
           type="button"
