@@ -1243,15 +1243,32 @@ defmodule Aqua.PromptTest do
       assert cue =~ "While you wait on something outside, such as a build or a run elsewhere"
       assert cue =~ "say so in a post here"
 
-      # Its first turn names a better title or a fitting canvas and tags the
-      # thread, a tag in use first, and later ones change them on the
-      # person's word; the thread keeps no notes.
+      # Its first turn names the thread as the person's others are named.
       assert cue =~
-               "On your first turn here, read what was asked: if a better title, or a canvas " <>
-                 "that fits the work, would serve, set them with `workspace.canvas`, and leave " <>
-                 "the person's default when none fits better. Tag the thread there too, with " <>
-                 "one to three words, taking a tag `workspace.list` already shows before a new " <>
-                 "one. After that, change any of them on the person's word. A canvas is a row of `entry.list` with `kind` `t` whose " <>
+               "On your first turn here, read what was asked, and see with `workspace.list` how " <>
+                 "the person's other threads are named and tagged. With `workspace.canvas`, give " <>
+                 "this one a title like theirs, as long as they are and worded as they are, and"
+
+      # A tag of theirs fits: that one, and one alone.
+      assert cue =~ "and the one tag of theirs that fits it. Where"
+
+      # None fits: it stays without one.
+      assert cue =~
+               "Where none fits, leave it without a tag: no thread is tagged for the sake of " <>
+                 "having one."
+
+      # A new one for a group of its own, or on the person's word, as more
+      # than one is.
+      assert cue =~
+               "Make a new tag only when the work clearly begins a group of its own or the " <>
+                 "person asks for it, and give more than one only when they ask."
+
+      # A fitting canvas too; later turns change them on the person's word,
+      # and the thread keeps no notes.
+      assert cue =~
+               "If a canvas that fits the work would serve, set it there too, and leave the " <>
+                 "person's default when none fits better. After that, change any of them on the " <>
+                 "person's word. A canvas is a row of `entry.list` with `kind` `t` whose " <>
                  "manifest carries the `tincture.canvas` block: read it with `entry.inspect` by " <>
                  "its `entry_ref` exactly as the list answered it. `workspace.canvas` takes no " <>
                  "`entry_ref`: its `canvas` names the canvas without a version, as `t:`, its " <>

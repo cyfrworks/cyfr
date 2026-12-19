@@ -1892,6 +1892,14 @@ defmodule Aqua.Providers.WorkspaceTest do
              }
     end
 
+    # What a model reads as it opens one says what its prompt says of a tag.
+    test "open asks for a tag the person's threads already carry, or none" do
+      {:ok, {_provider, %{operations: operations}}} = Sanctum.Catalog.lookup("workspace")
+      %{args: args} = Enum.find(operations, &(&1.action == "open"))
+      %{description: said, required: false} = Enum.find(args, &(&1.name == "tags"))
+      assert said =~ "give one they already use, and leave this out where none fits"
+    end
+
     test "canvas with tags alone changes them and leaves the title and the canvas; left out " <>
            "they stay and an empty list clears them; each change is announced once",
          %{ctx: ctx, daily: daily} do

@@ -104,9 +104,12 @@ defmodule Aqua.ThreadList do
   thread of theirs before the window, archived ones among them, ASCII
   letters folded to lower case (`:tag`); nil asks for none. `kinds:` asks
   for those kinds alone, `archived:` true for the archived ones alone and
-  false for those not archived, and `limit:` for the latest so many of the
+  false for those not archived, `counted:` true for those alone that hold
+  something to count, a post unread or work open or waiting on them, and
+  `limit:` for the latest so many of the
   athanor's own threads asked for, the store choosing them after every
-  other option, so a caller that asks for more reaches the oldest. With no
+  other option, so a caller that asks for more reaches the oldest, and
+  `:none` for every one. With no
   limit, the workspace threads not archived asked for without the daily
   ones are read whole, in no window, as the shared threads always are.
   These are the reads behind Aqua's panel, its strip's rows and its counts.
@@ -240,7 +243,8 @@ defmodule Aqua.ThreadList do
     windows = opts |> Keyword.get(:archived, [false, true]) |> List.wrap()
     limit = Keyword.take(opts, [:limit])
     limit = if limit == [], do: whole(own, windows), else: limit
-    query = [kind: own, title: title, tag: tag] ++ limit
+    counted = Keyword.get(opts, :counted, false)
+    query = [kind: own, title: title, tag: tag, counted: counted] ++ limit
 
     with {:ok, threads} <- windows(actor, windows, query),
          {:ok, person} <- Listing.person(actor),
@@ -250,6 +254,7 @@ defmodule Aqua.ThreadList do
         for %{with: other} = listing <- shared,
             titled?(listing, title),
             listing.archived in windows,
+            not counted or listing.unread > 0,
             do: {ThreadListed.new(actor, :shared, Map.delete(listing, :with)), nil, other}
 
       {:ok, Enum.sort_by(items ++ shared, &elem(&1, 0).last_activity, {:desc, DateTime})}

@@ -141,6 +141,19 @@
 }
 .aqua-strip-icon[data-shape="people"] { border-radius: 9999px; }
 
+/* A tag's heading: a chevron before its name, down while its threads stand
+ * under it. */
+.aqua-strip-heading {
+  gap: 6px;
+  padding-left: 16px;
+  font-size: var(--text-note);
+  font-weight: var(--font-weight-semibold);
+  color: color-mix(in srgb, var(--strip-ink) 78%, var(--strip-ground));
+}
+.aqua-strip-heading > svg { position: relative; flex: none; width: 16px; height: 16px; transition: rotate 150ms ease-out; }
+.aqua-strip-heading[aria-expanded="true"] > svg { rotate: 90deg; }
+@media (prefers-reduced-motion: reduce) { .aqua-strip-heading > svg { transition: none; } }
+
 /* Two numbers, what is being worked on and what is unread, each on the tint
  * of what it counts. They stand at the row's right end, so the unread ones
  * are one column, and a long name ends before them. */
@@ -207,6 +220,14 @@
   .aqua-strip-doors .aqua-strip-counts { right: 0; }
   .aqua-strip-counts > .aqua-strip-working:only-child { margin-top: auto; }
   .aqua-strip-counts > .aqua-strip-unread:only-child { margin-bottom: auto; }
+  /* A heading keeps as much of its name as fits beside its chevron, and
+   * folded has its numbers under it. */
+  .aqua-strip-heading { flex-wrap: wrap; align-content: center; gap: 1px; padding: 0 6px; font-size: var(--text-label); }
+  .aqua-strip-heading::before { inset: 0 2px; }
+  .aqua-strip-heading > svg { width: 13px; height: 13px; }
+  .aqua-strip-heading .aqua-strip-name { display: block; text-overflow: clip; }
+  .aqua-strip-heading:has(.aqua-strip-counts) { height: 50px; }
+  .aqua-strip-heading .aqua-strip-counts { position: relative; inset: auto; flex: 0 0 100%; flex-direction: row; justify-content: center; }
   .aqua-strip-row:focus-visible > .aqua-strip-tip { display: flex; }
   @media (hover: hover) { .aqua-strip-row:hover > .aqua-strip-tip { display: flex; } }
 }

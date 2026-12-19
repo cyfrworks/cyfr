@@ -111,6 +111,17 @@ test("the floating lines keep the newest in sight, in the hand as on the desk", 
   assert.doesNotMatch(CSS, /\.aqua-afloat\s*\{[^}]*justify-content:\s*flex-start/)
 })
 
+test("a tag's heading takes a press as tall as a row's", () => {
+  for (const [, rule] of CSS.matchAll(/\.aqua-strip-heading \{([^}]*)\}/g)) assert.doesNotMatch(rule, /\bheight:/)
+})
+
+test("where the strip is narrow a tag's heading keeps its name, cut, and its numbers have a line of their own", () => {
+  const narrow = CSS.slice(CSS.indexOf("(width >= theme(--breakpoint-desk)) and (width < 1280px)"))
+  assert.match(narrow, /\.aqua-strip-name \{ display: none; \}/)
+  assert.match(narrow, /\.aqua-strip-heading \.aqua-strip-name \{ display: block;/)
+  assert.match(narrow, /\.aqua-strip-heading \.aqua-strip-counts \{ position: relative;[^}]*flex: 0 0 100%;/)
+})
+
 test("the strip's tabs, New and its foot keep their height whatever number of threads there are, which scroll between them", () => {
   assert.match(CSS, /\.aqua-strip-start,\s*\.aqua-strip-foot\s*\{\s*flex:\s*none;\s*\}/)
   assert.match(CSS, /\.aqua-strip-doors\s*\{[^}]*\bflex:\s*none;/)

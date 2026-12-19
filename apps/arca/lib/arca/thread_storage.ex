@@ -148,7 +148,10 @@ defmodule Arca.ThreadStorage do
   title. `:tag`, one tag a workspace thread carries, an element of its
   list equal to the text whole once it is written in lower case, matched
   by the store's own query over every thread of the athanor before its
-  order and limit; `nil` matches every thread.
+  order and limit; `nil` matches every thread. `:counted`, `true` for the
+  threads alone that hold something a list counts, chosen the same way:
+  a post the person has not seen (`unread/2`), or work that is open or
+  waits on them.
   """
   @spec list(Prima.Actor.t(), keyword()) ::
           [map()] | {:error, :no_athanor | :database_error | :instance_closed}
@@ -182,6 +185,8 @@ defmodule Arca.ThreadStorage do
           nil -> query
           tag when is_binary(tag) -> from(c in query, where: ^tagged(tag))
         end
+
+      query = if Keyword.get(opts, :counted), do: counted(query), else: query
 
       query =
         from(c in query, order_by: [desc: coalesce(c.last_message_at, c.inserted_at), desc: c.id])
@@ -229,6 +234,34 @@ defmodule Arca.ThreadStorage do
         c.tags,
         ^String.downcase(tag)
       )
+    )
+  end
+
+  # The threads holding a post the person has not seen, as `unread/2`
+  # counts them, or work open or waiting on them.
+  defp counted(query) do
+    unseen =
+      from(m in Message,
+        where:
+          m.thread_id == parent_as(:thread).id and
+            m.athanor_id == parent_as(:thread).athanor_id and
+            m.seq > parent_as(:thread).read_seq,
+        where: ^unseen_kind()
+      )
+
+    from(c in query,
+      as: :thread,
+      where: exists(unseen) or c.workspace_state in ["open", "needs_you"]
+    )
+  end
+
+  # A message that counts as unseen past a read mark: a post, and not the
+  # person's own words.
+  defp unseen_kind do
+    dynamic(
+      [m],
+      m.kind in ^@post_kinds and
+        (m.sent_by != "person" or m.author in ^[@agent_author, @system_author])
     )
   end
 
@@ -422,8 +455,8 @@ defmodule Arca.ThreadStorage do
     Arca.Repo.Errors.on_file(actor, "ThreadStorage.unread", fn ->
       count =
         from(m in Message,
-          where: m.thread_id == ^thread_id and m.seq > ^mark and m.kind in ^@post_kinds,
-          where: m.sent_by != "person" or m.author in ^[@agent_author, @system_author]
+          where: m.thread_id == ^thread_id and m.seq > ^mark,
+          where: ^unseen_kind()
         )
         |> QueryHelpers.where_tenant(actor)
         |> Repo.aggregate(:count)
