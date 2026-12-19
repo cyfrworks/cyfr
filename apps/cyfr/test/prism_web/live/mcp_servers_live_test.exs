@@ -1471,4 +1471,30 @@ defmodule PrismWeb.McpServersLiveTest do
       assert has_element?(view, ~s(form#edit-connection ##{id}))
     end
   end
+
+  # A row's call is work of the CYFR's opening (`PrismWeb.Ops.run_to_end/2`).
+  # One the opening does not admit, as when it closes, or its registry is
+  # gone with its tree, runs nothing and answers a refusal: the page ends
+  # the wait and says it in the row pressed.
+  test "a call the CYFR's opening does not admit ends the wait and is said in the row",
+       %{conn: conn, athanor: athanor} do
+    connection!(athanor)
+    instance = Arca.Test.SuiteBoot.instance()
+    {view, _html} = mount_athanor(conn, "/mcp-servers", athanor)
+
+    on_exit(fn -> Cyfr.Instances.Gate.reopen(instance) end)
+    assert {:ok, _out} = Cyfr.Instances.Gate.begin_close(instance)
+
+    render_click(view, "test", %{"name" => "relay"})
+    answered(view)
+
+    refute has_element?(view, ~s([data-test="mcp-working"]))
+    assert answered_in(view) == "relay"
+
+    assert has_element?(
+             view,
+             ~s(tr[data-answer="relay"] [role="alert"]),
+             "This CYFR is resting. Try again in a moment."
+           )
+  end
 end
