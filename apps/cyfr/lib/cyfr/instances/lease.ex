@@ -50,8 +50,14 @@ defmodule Cyfr.Instances.Lease do
   Take the lease for `instance`'s activation and hold it. Options, each
   defaulting to the opening's own: `:lease_ms` and `:renew_ms`, `:node_name`
   (the node the row is stamped with), `:release` (stamped on the row,
-  `Prima.Version.current/0`) and `:nodes` (the connected nodes,
-  `Node.list/0`).
+  `Prima.Version.current/0`), `:nodes` (the connected nodes,
+  `Node.list/0`) and `:once_held`, none by default: a function run here,
+  under the row just taken and before the renewal's first tick, for work
+  that holds the file's write lock longer than a lease lasts, which a
+  renewal would wait on until it lost the row. The row is taken again
+  after it, so one that lapsed meanwhile is this opening's again unless
+  another took it. `{:error, reason}` from it gives the row up and
+  refuses the opening.
   """
   @spec start_link({Instance.t(), keyword()}) :: GenServer.on_start()
   def start_link({%Instance{} = instance, opts}),
@@ -78,10 +84,14 @@ defmodule Cyfr.Instances.Lease do
       release: Keyword.get_lazy(opts, :release, &Prima.Version.current/0)
     }
 
-    case take_or_wait(state) do
+    case held(state, Keyword.get(opts, :once_held)) do
       {:ok, _won} ->
         Process.send_after(self(), :renew, state.renew_ms)
         {:ok, state}
+
+      {:refused, reason} ->
+        :ok = terminate(:refused, state)
+        {:stop, reason}
 
       {:busy, row} ->
         Logger.error(
@@ -155,6 +165,17 @@ defmodule Cyfr.Instances.Lease do
 
     :ok = Gate.shut(state.instance)
     {:stop, {:lease_lost, why}, state}
+  end
+
+  defp held(state, nil), do: take_or_wait(state)
+
+  defp held(state, once_held) do
+    with {:ok, _won} <- take_or_wait(state) do
+      case once_held.() do
+        :ok -> take(state)
+        {:error, reason} -> {:refused, reason}
+      end
+    end
   end
 
   # A live row of another activation belongs to a live opening or a dead

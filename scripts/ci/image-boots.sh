@@ -125,7 +125,7 @@ failed() {
   exit 1
 }
 
-# The app image's start period is 60 s with a 10 s interval: healthy comes
+# The app image's probe runs every 10 s from its start: healthy comes
 # within a minute of a good boot; three minutes bound a slow runner.
 health="" closes=$((SECONDS + 180))
 while [ "$SECONDS" -lt "$closes" ]; do

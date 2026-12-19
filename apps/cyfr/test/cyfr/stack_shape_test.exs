@@ -2043,6 +2043,18 @@ defmodule Cyfr.StackShapeTest do
     assert dockerfile =~ ~s|curl -f "http://$addr:${CYFR_PORT:-#{port}}/api/health/ready"|
   end
 
+  # The first start after an update can rebuild the whole database before
+  # anything answers. A container is unhealthy three failed probes after
+  # its start period, and `cyfr update` stops a stack whose cyfr is
+  # unhealthy, so the period is as long as that command waits.
+  test "the image's start period gives a start as long as cyfr update waits for it" do
+    [_, waits] =
+      Regex.run(~r/^\tstartHealth = (\d+) \* time\.Second$/m, read!("apps/codex/cmd/update.go"))
+
+    assert [[_, ^waits]] =
+             Regex.scan(~r/^HEALTHCHECK .*--start-period=(\d+)s /m, read!("Dockerfile"))
+  end
+
   test "the image carries the seed tree and the release reads it there" do
     # A bare image boot (no host bind mount) must still be able to provision
     # an athanor from its seed: the bundle rides in the image inside the seed
