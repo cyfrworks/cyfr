@@ -321,29 +321,33 @@ defmodule Aqua.ThreadListTest do
     end
 
     test "not while it is set down until the person answers, and again once it is taken up, " <>
-           "each told",
+           "each told, a job's as today's, which no state of its own tells",
          %{ada: ada, trip: trip} do
-      turn = started!(ada, accepted!(ada, trip))
-      {:ok, step} = Aqua.Tape.record_model_intent(ada.ctx, turn, %{})
-      {:ok, _} = Aqua.Tape.mark_dispatched(ada.ctx, turn, step)
-      untold(trip)
+      {:ok, today} = Threads.daily(ada.actor, Aqua.today(ada.ctx))
 
-      {:ok, %{turn: paused}} =
-        Aqua.Tape.pause_uncertain(ada.ctx, turn, %{step_id: step.id, generation: 0})
+      for thread <- [trip, today] do
+        turn = started!(ada, accepted!(ada, thread))
+        {:ok, step} = Aqua.Tape.record_model_intent(ada.ctx, turn, %{})
+        {:ok, _} = Aqua.Tape.mark_dispatched(ada.ctx, turn, step)
+        untold(thread)
 
-      assert told?(trip)
-      refute working?(ada, trip)
+        {:ok, %{turn: paused}} =
+          Aqua.Tape.pause_uncertain(ada.ctx, turn, %{step_id: step.id, generation: 0})
 
-      {:ok, _} =
-        Aqua.Tape.accept(ada.ctx, trip.id, %{
-          message: %{author: ada.user.id, sent_by: "person", content: "continue"},
-          steer_turn_id: paused.id
-        })
+        assert told?(thread)
+        refute working?(ada, thread)
 
-      untold(trip)
-      {:ok, _} = Aqua.Tape.resume(ada.ctx, paused)
-      assert told?(trip)
-      assert working?(ada, trip)
+        {:ok, _} =
+          Aqua.Tape.accept(ada.ctx, thread.id, %{
+            message: %{author: ada.user.id, sent_by: "person", content: "continue"},
+            steer_turn_id: paused.id
+          })
+
+        untold(thread)
+        {:ok, _} = Aqua.Tape.resume(ada.ctx, paused)
+        assert told?(thread)
+        assert working?(ada, thread)
+      end
     end
 
     test "until its end, though Aqua leaves the job open", %{ada: ada, trip: trip} do
