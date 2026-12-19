@@ -341,6 +341,88 @@ defmodule Sanctum.SignInTest do
       assert listed.(una_id)
     end
 
+    # Unblock lifts the block and lets nobody in, whichever way the block
+    # named them: the person's row sends their id, the @name field the
+    # identifier it stands for. The old row is the one an older door wrote
+    # for an id, beside the allow it left.
+    for road <- [:person, :identifier, :old_row] do
+      test "a person blocked (#{road}) and unblocked is not in until an invitation or the " <>
+             "switch lets them in",
+           %{dir: dir, account: account} do
+        first = first!(account)
+        una = dir.dir |> DirectoryServer.account!(dir.url) |> passkey!(dir)
+        {:ok, _entry} = Sanctum.Door.Store.allow(instance(), "wildcard", "*", first.id)
+        {request, _url} = minted(:sign_in, @browser)
+        {:ok, %{user: %{id: una_id}}} = answered(answer(request, una), @browser)
+        :ok = Sanctum.Door.Store.switch_off(instance())
+        admin = first.id |> Sanctum.TestContext.session!() |> Map.put(:platform_admin, true)
+        door = &Sanctum.Provider.handle("door", admin, &1)
+
+        here? = fn ->
+          {:ok, %{people: people}} = door.(%{"action" => "list"})
+          Enum.any?(people, &(&1.user_id == una_id))
+        end
+
+        signed_in = fn opts ->
+          {request, _url} = minted(:sign_in, @browser, opts)
+          answered(answer(request, una), @browser)
+        end
+
+        block_and_unblock = fn ->
+          assert here?.()
+
+          case unquote(road) do
+            :person -> {:ok, _} = door.(%{"action" => "deny", "value" => una_id})
+            :identifier -> {:ok, _} = door.(%{"action" => "deny", "value" => una.identifier})
+            :old_row -> old_block!(una_id, first.id)
+          end
+
+          assert {:error, {:not_invited, _name}} = signed_in.([])
+
+          {:ok, %{blocked: [%{id: deny, person: ^una_id}]}} = door.(%{"action" => "list"})
+
+          assert {:ok, %{restored: 1, standing: "not_allowed"}} =
+                   door.(%{"action" => "remove", "id" => deny, "effect" => "deny"})
+
+          # Nothing of theirs is left at the door, and nobody is blocked.
+          assert {:ok, %{blocked: [], waiting: []}} = door.(%{"action" => "list"})
+          {:ok, entries} = Sanctum.Door.Store.list(instance())
+          refute Enum.any?(entries, &(&1.value in [una_id, una.identifier]))
+          refute here?.()
+          assert {:error, {:not_invited, _name}} = signed_in.([])
+          assert sessions(una_id) == []
+        end
+
+        block_and_unblock.()
+
+        {:ok, %{code: code}} = Sanctum.Invitations.create(admin, nil)
+        {:ok, hash} = Sanctum.Invitations.code_hash(code)
+
+        assert {:ok, %{user: %{id: ^una_id}}} = signed_in.(admission: {:invitation, hash})
+        block_and_unblock.()
+
+        {:ok, _entry} = Sanctum.Door.Store.allow(instance(), "wildcard", "*", first.id)
+        assert {:ok, %{user: %{id: ^una_id}}} = signed_in.([])
+        assert here?.()
+      end
+    end
+
+    # What an older door's block of a person's id left: a deny of the id,
+    # the allow of their account beside it, and the person denied.
+    defp old_block!(user_id, by) do
+      {:ok, _deny} =
+        Arca.Doors.insert(Prima.Actor.system(instance()), %{
+          kind: "person",
+          value: user_id,
+          effect: "deny",
+          status: "allowed",
+          added_by: by
+        })
+
+      {:ok, row} = Users.get(instance(), user_id)
+      {:ok, _denied} = Users.deny(instance(), row)
+    end
+
     # Removed, then back in while anyone may join: the sign-in writes
     # their own allow, so the switch going off keeps them; one removed
     # who did not come back holds none and is out.

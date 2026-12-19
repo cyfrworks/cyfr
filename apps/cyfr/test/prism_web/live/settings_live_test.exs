@@ -398,7 +398,11 @@ defmodule PrismWeb.SettingsLiveTest do
 
       # A test CYFR's address is this computer's loopback, which the link
       # opens nowhere else than.
-      assert has_element?(view, ~s([data-test="invitation-local"]), "opens only on this computer")
+      assert has_element?(
+               view,
+               ~s([data-test="invitation-local"]),
+               "opens only on the computer that runs CYFR"
+             )
 
       [%{id: id, issued_by: issuer, name: "uj-wren"}] =
         Arca.Repo.all(from(i in Arca.Schemas.Invitation, where: is_nil(i.thread_id)))
@@ -1341,7 +1345,7 @@ defmodule PrismWeb.SettingsLiveTest do
     [%{id: deny_id}] =
       for %{effect: "deny", value: value} = entry <-
             elem({:ok, _} = Sanctum.Door.Store.list(instance), 1),
-          value == person.user_id,
+          value == identifier,
           do: entry
 
     blocked = ~s([data-test="blocked-row"][data-id="#{deny_id}"])
@@ -1360,11 +1364,12 @@ defmodule PrismWeb.SettingsLiveTest do
     answer_ask(view)
 
     assert flash_text(view) ==
-             "#{name} is unblocked. Their private chats open again when they are back; " <>
-               "somebody in a group gives them back its seat."
+             "#{name} is unblocked. They come in only with an invitation, or while anyone may join."
 
-    assert {:ok, :allowed} = Sanctum.Door.admit_person(instance, %{id: person.user_id})
-    assert has_element?(view, row)
+    # As the question said: unblocked, they are not here, and are asked in
+    # as anyone is.
+    assert {:error, :not_allowed} = Sanctum.Door.admit_person(instance, %{id: person.user_id})
+    refute has_element?(view, row)
   end
 
   test "an @name of someone never here is blocked from the Blocked part, which always offers " <>

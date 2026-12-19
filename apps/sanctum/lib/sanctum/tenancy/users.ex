@@ -179,14 +179,13 @@ defmodule Sanctum.Tenancy.Users do
   end
 
   # Inside the marking, under the administrators' lock it took first: a
-  # deny of the person by their id, written under that same lock
-  # (`Sanctum.Door.Store.deny/5`), is read once it committed, and a deny
-  # of their identifier is the row the allow will not overwrite. A person
+  # deny of the person or of their identifier, written under that same lock
+  # (`Sanctum.Door.Store.deny/5`), is read once it committed. A person
   # the door does not admit now, removed after the question, is refused
   # (`:not_in`) where their allow would be written, under the lock a
   # removal takes too, so the mark never brings anyone back.
   defp admin_allowed(instance, %{id: user_id} = user, identifier, by) do
-    with {:ok, false} <- Sanctum.Door.Store.denied(instance, user_id, nil),
+    with {:ok, false} <- Sanctum.Door.Store.denied(instance, user_id, identifier),
          {:ok, true} <- admitted_now(instance, user_id),
          {:ok, _entry} <-
            Sanctum.Door.Store.allow_unless_denied(instance, "identifier", identifier, by,

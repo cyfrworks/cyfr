@@ -1248,7 +1248,8 @@ account service this CYFR names. Every admission, setup's too, and every sign-in
 switch let in writes an allow of the account's identifier (`per_…`), by which it signs in
 later, so the switch turned off keeps everyone here; a person removed (`door.remove` of
 that allow) comes back only by an invitation, or while the switch is on, and is out once
-it goes off. A deny (block) always wins, and a deny given a
+it goes off. A deny (block) always wins and takes the person's allow, so one unblocked (`door.remove` of the
+deny) comes back as one removed does, and a deny given a
 name keeps the identifier the registry answers for it, with the name beside it. A change asked about
 what a person was shown carries it (`resolved`: the identifier a name stood for, whether an allow's person had
 come in, the switch as it stood; `open` beside a removal) and is refused, changing nothing, where that is
@@ -1261,7 +1262,7 @@ thread's invitation for the name, whose link the add answers.
 | `list` | — | The people let in by an allow of their own (each with their name, the administrator's mark and that allow's id), the allows waiting for someone who has not come, the denies, and whether the switch is on |
 | `switch` | `open`, optional `resolved` | `true`: anyone with this CYFR's link can join; `false`: only people with an invitation; everyone with an allow of their own stays, and someone whose own allow was removed is out and signed out |
 | `deny` | `value` | Block a person (`usr_…`), an identifier or an @name, someone never here too: ends their sessions, keys and apps here, archives their athanor, takes their seats in group chats and closes their private chats, which open again for both when they sign in again; every block takes back the invitations open for the person's @name and those they made |
-| `remove` | `id`, `effect`, optional `resolved`, `open` | Remove a person's own allow, an allow waiting, or a deny (unblock); never the switch |
+| `remove` | `id`, `effect`, optional `resolved`, `open` | Remove a person's own allow, an allow waiting, or a deny (unblock: they come in again with an invitation, or while the switch is on); never the switch |
 | `mark_admin`, `clear_admin` | `person` | Give or take the platform administrator's mark, never the last one; the mark is refused for someone blocked or no longer in this CYFR, checked where it writes their allow |
 
 ### Invitations (`invitation` tool)
@@ -1272,7 +1273,7 @@ after seven days, and its code is shown only when it is made.
 
 | Action | Key args | What it does |
 |--------|----------|--------------|
-| `create` | optional `thread_id`, `name` | Make an invitation. With `thread_id`, a shared thread you sit in while it is active (never a pair), it seats its newcomer there; without, it names no thread, and only the platform administrator makes one (**Settings → People**, under **Invite someone**, **Create link**). `name` is the @name of the one person who can use it, refused while that @name is blocked here; without one, the first to open it gets in. Answers the invitation and its code once, with `invitation_url`, this CYFR's link with `/invite#<code>` that the CYFR app opens, else its browser address's; `browser_url`, the browser address's beside the app's link; `unheld: true` where the registry answers that nobody has the @name yet; and `local_only: true` while CYFR's address is this computer's alone, so the link opens nowhere else |
+| `create` | optional `thread_id`, `name` | Make an invitation. With `thread_id`, a shared thread you sit in while it is active (never a pair), it seats its newcomer there; without, it names no thread, and only the platform administrator makes one (**Settings → People**, under **Invite someone**, **Create link**). `name` is the @name of the one person who can use it, refused while that @name is blocked here; without one, the first to open it gets in. Answers the invitation and its code once, with `invitation_url`, this CYFR's link with `/invite#<code>` that the CYFR app opens, else its browser address's; `browser_url`, the browser address's beside the app's link; `unheld: true` where the registry answers that nobody has the @name yet; and `local_only: true` while only the computer that runs CYFR opens its address, so the link opens nowhere else |
 | `list` | optional `pending` | The invitations you made, or every one for the platform administrator, newest first (with `pending: true`, only those still to be used): each with its `state` (`pending`, `redeemed`, `revoked`, `expired`), when it was made (`made_at`), its expiry, the `name` it is for, once used who came in by it and when (`used_by`, `used_at`), and the `thread_id` and, to a viewer seated there, `thread_title` it names |
 | `revoke` | `invitation_id` | Close a pending invitation, as its issuer or the platform administrator |
 
@@ -1282,7 +1283,8 @@ An operator keeps their keys in their own vault, as everyone does, and offers on
 
 A deny archives the person's own athanor: its keys are revoked and its
 running work is cancelled, and its storage tree (`data/athanors/<id>/`) and
-rows stay in place, so unblocking the person reopens it intact.
+rows stay in place, so unblocking the person reopens it intact, and it is
+theirs again once an invitation or the switch lets them in.
 
 ### One server per database
 

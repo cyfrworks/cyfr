@@ -33,7 +33,7 @@ defmodule Sanctum.Invitations do
   the CYFR app opens, while the link service is connected, and its
   browser address with `/invite#<code>`, which a browser opens, when it
   has one. The code is one: whichever opens it first spends it. With
-  neither, the private address names this computer alone (`local_only`);
+  neither, the private address names the computer that runs CYFR alone (`local_only`);
   while the link is on and not connected and there is no browser address,
   no invitation is made (`:link_unavailable`), since its link would open
   nowhere.
@@ -101,10 +101,9 @@ defmodule Sanctum.Invitations do
   (`Sanctum.Door.Store.allow_unless_denied/5`), the row `door.allow`
   writes, added by the issuer, noting the invitation, labelled with the
   person's name here when they have one. A browser at a browser address
-  spends the same code and installs nothing. A deny of the identifier,
-  even one committed a moment before, refuses the allow, and a deny of
-  the person or the identifier read again before the commit refuses it
-  too: either rolls the redemption back with the invitation unspent and
+  spends the same code and installs nothing. A deny of the person or of
+  the identifier, even one committed a moment before, refuses the allow:
+  it rolls the redemption back with the invitation unspent and
   no seat, and the person is refused `{:door, :denied}`. Later sign-ins
   are admitted by that allow, which any later deny outranks. Each
   redemption and revocation, once it commits, has the link read every
@@ -683,8 +682,8 @@ defmodule Sanctum.Invitations do
   Redeem the invitation `code_hash` names for `person`, a remote person
   the admission is making, through the tunnel peer `peer` or none, in the
   admission's transaction after `redeemable_hash/2` agreed (the module
-  doc): the conditional write, then the seat, the installation, the allow
-  and the deny read once more. Answers `:ok`; one closed meanwhile is
+  doc): the conditional write, then the allow, the seat and the
+  installation. Answers `:ok`; one closed meanwhile is
   `:invitation_invalid` and a deny `{:door, :denied}`, each rolling the
   admission back.
   """
@@ -748,27 +747,18 @@ defmodule Sanctum.Invitations do
 
   # What a redemption writes in its transaction, after the invitation's
   # conditional write (the module doc): the identifier's allow, which puts
-  # the person in this CYFR, the door's deny read once more, then the seat
-  # the invitation names, when it names one, which takes only a person in
-  # it, and the installation it came through.
+  # the person in this CYFR or refuses them where a deny stands, then the
+  # seat the invitation names, when it names one, which takes only a person
+  # in it, and the installation it came through.
   defp seat_and_allow(
          instance,
          invitation,
-         %{user_id: user_id, identifier: identifier} = person,
+         %{user_id: user_id} = person,
          peer
        ) do
     with :ok <- allowed(instance, invitation, person),
-         :ok <- not_denied(instance, user_id, identifier),
          :ok <- invited_seat(instance, invitation, user_id),
          do: installed(instance, peer, user_id)
-  end
-
-  defp not_denied(instance, user_id, identifier) do
-    case Sanctum.Door.Store.denied(instance, user_id, identifier) do
-      {:ok, false} -> :ok
-      {:ok, true} -> {:error, {:door, :denied}}
-      {:error, :unavailable} -> {:error, :unavailable}
-    end
   end
 
   @doc """

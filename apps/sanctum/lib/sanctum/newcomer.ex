@@ -57,9 +57,9 @@ defmodule Sanctum.Newcomer do
 
   The invitation is the admitting act, so the door's allow rule is not
   asked, but a deny of the identifier still wins: the redemption writes
-  the identifier's allow only where no deny stands, and reads the deny
-  again before the commit, so a deny committed meanwhile rolls the whole
-  admission back, makes no person and leaves the invitation unspent.
+  the identifier's allow only where no deny stands, so a deny committed
+  meanwhile rolls the whole admission back, makes no person and leaves the
+  invitation unspent.
   Every refusal of the invitation itself is `:invitation_invalid`. Its
   athanor caps are the open admission's. The seat's announcement follows
   the commit.
@@ -282,20 +282,8 @@ defmodule Sanctum.Newcomer do
   # The promoted person's identifier is allowed where no deny stands, as
   # setup allows a new person's; a deny of the person or the identifier
   # refuses the promotion.
-  defp setup_allowed(instance, %{id: user_id} = user, identifier) do
-    with {:ok, false} <- Sanctum.Door.Store.denied(instance, user_id, nil),
-         {:ok, _entry} <-
-           Sanctum.Door.Store.allow_unless_denied(instance, "identifier", identifier, user_id,
-             note: "setup",
-             label: user[:namespace]
-           ) do
-      :ok
-    else
-      {:ok, true} -> {:error, {:door, :denied}}
-      {:error, :denied} -> {:error, {:door, :denied}}
-      {:error, reason} -> {:error, reason}
-    end
-  end
+  defp setup_allowed(instance, %{id: user_id} = user, identifier),
+    do: allowed(instance, %{identifier: identifier}, user[:namespace], user_id, "setup")
 
   # ---- before the transaction ----------------------------------------------
 

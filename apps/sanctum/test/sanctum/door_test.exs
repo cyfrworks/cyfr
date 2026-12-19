@@ -539,10 +539,79 @@ defmodule Sanctum.DoorTest do
         assert id == own.id
       end
 
-      assert {:error, :unavailable} =
-               unreadable("users", fn -> Store.deny(instance(), "person", operator.id, "ops") end)
+      # A block by the person's id that cannot read their account writes
+      # nothing either, rather than a deny that leaves their allow.
+      for table <- ~w(person_identities users) do
+        assert {:error, :unavailable} =
+                 unreadable(table, fn -> Store.deny(instance(), "person", operator.id, "ops") end)
 
-      assert [%{effect: "allow"}] = elem({:ok, _} = Store.list(instance()), 1)
+        assert [%{effect: "allow"}] = elem({:ok, _} = Store.list(instance()), 1)
+      end
+    end
+
+    @tag :capture_log
+    test "an older door's deny of a person goes with the allow it left, or not at all" do
+      carol = remote!(70)
+      {:ok, allow} = Store.allow(instance(), "identifier", identifier(70), "ops")
+
+      {:ok, deny} =
+        Arca.Doors.insert(Prima.Actor.system(instance()), %{
+          kind: "person",
+          value: carol.id,
+          effect: "deny"
+        })
+
+      # The account unread, whether an allow stands beside it is not known.
+      assert {:error, :unavailable} =
+               unreadable("person_identities", fn -> Store.remove(instance(), deny.id, "deny") end)
+
+      assert {:ok, [_, _]} = Store.list(instance())
+      assert {:error, :denied} = Door.admit_person(instance(), carol)
+
+      assert {:ok, %{id: id}} = Store.remove(instance(), deny.id, "deny")
+      assert id == deny.id
+      assert {:error, :not_found} = Store.get(instance(), allow.id)
+      assert {:error, :not_allowed} = Door.admit_person(instance(), carol)
+    end
+
+    test "an older door's deny beside an administrator's allow leaves that allow" do
+      operator = remote!(71)
+      {:ok, _} = Store.allow(instance(), "identifier", identifier(71), "setup")
+      {:ok, _} = Sanctum.TestContext.ensure_platform(operator.id)
+
+      {:ok, deny} =
+        Arca.Doors.insert(Prima.Actor.system(instance()), %{
+          kind: "person",
+          value: operator.id,
+          effect: "deny"
+        })
+
+      assert {:ok, _} = Store.remove(instance(), deny.id, "deny")
+      assert {:ok, :allowed} = Door.admit_person(instance(), operator)
+    end
+
+    # No admission makes a person with no account; an id typed by hand can
+    # name nobody at all.
+    test "a deny of an id that names no account keeps the id, and its removal lets nobody in" do
+      alice = local!(72)
+      nobody = Prima.UUID7.generate_id(Prima.PersonId.prefix())
+      ctx = Sanctum.TestContext.local() |> Map.put(:platform_admin, true)
+
+      for id <- [alice.id, nobody] do
+        assert {:ok, %{kind: "person", value: ^id, id: deny}} =
+                 Sanctum.Provider.handle("door", ctx, %{"action" => "deny", "value" => id})
+
+        assert {:ok, %{standing: "not_allowed"}} =
+                 Sanctum.Provider.handle("door", ctx, %{
+                   "action" => "remove",
+                   "id" => deny,
+                   "effect" => "deny"
+                 })
+
+        assert {:error, :not_allowed} = Door.admit_person(instance(), %{id: id})
+      end
+
+      assert {:ok, []} = Store.list(instance())
     end
 
     @tag :capture_log

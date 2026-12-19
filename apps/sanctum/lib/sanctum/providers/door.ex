@@ -22,17 +22,21 @@ defmodule Sanctum.Providers.Door do
   names (`programs.remove_disk`); and whether the switch is on.
 
   `deny` (block) writes a sticky exclusion of a person or an identifier,
-  read from its value (`Sanctum.Door.entry/2`): a person's id, an
-  identifier, or a handle (`@name`) resolved at the registry before
+  which takes their allow whichever way it named them
+  (`Sanctum.Door.Store.deny/5`), read from its value
+  (`Sanctum.Door.entry/2`): a person's id, an identifier, or a handle (`@name`) resolved at the registry before
   anything is written and written as an identifier entry labelled with
   the handle. It ejects the person when they are already known
   (`Sanctum.Tenancy.Users.deny/2`), whether or not they were ever here, and
   takes back every invitation open for the @name its entry is labelled
   with (`Sanctum.Invitations.revoke_named/2`). `remove` deletes an
   entry: a person's own allow (Remove), an allow waiting (Cancel) or a
-  deny (Unblock); removing an allow ejects everyone the door now refuses
-  (`Sanctum.Door.reconcile/1`) and ends their apps' reach, since an
-  installation stands only while the door admits its person. The switch
+  deny (Unblock), which lifts the block and lets nobody in: they come in
+  again with an invitation, or while the switch is on. Either ejects
+  everyone the door now refuses (`Sanctum.Door.reconcile/1`), someone
+  unblocked whom their block did not sign out among them, and ends their
+  apps' reach, since an installation stands only while the door admits its
+  person. The switch
   is never removed: it is turned off.
 
   `mark_admin` makes another person of this CYFR a platform administrator
@@ -226,9 +230,9 @@ defmodule Sanctum.Providers.Door do
               "Removing someone's allow signs them out, ending their sessions, API keys and " <>
                 "apps here; they leave their group chats and their private chats close. They " <>
                 "come back only with an invitation, or while anyone may join, and their " <>
-                "private chats open again then. Unblocking someone lets them in again where an " <>
-                "allow or the switch admits them; their private chats open again when they are " <>
-                "back, and somebody in a group gives them back its seat."
+                "private chats open again then. Unblocking someone lets them come in again with " <>
+                "an invitation, or while anyone may join; their private chats open again when " <>
+                "they are back, and somebody in a group gives them back its seat."
           },
           answers: [
             Arg.new(
@@ -536,14 +540,12 @@ defmodule Sanctum.Providers.Door do
           else: {:ok, []}
 
       # Removing an allow is closing the door on whoever it admitted, and the
-      # credentials it issued would otherwise outlive it by their whole TTL.
-      # `Door.reconcile/1` re-asks the door about everyone rather than guess
-      # which entry admitted whom. Standing is untouched: this closes a
-      # door, it does not deny a person.
-      {:ok, walked} =
-        if entry.effect == "allow",
-          do: Door.reconcile(instance),
-          else: {:ok, %{signed_out: 0, failed: [], unchecked: 0, unread: false}}
+      # credentials it issued would otherwise outlive it by their whole TTL;
+      # so would the ones of someone unblocked whose block was written and
+      # whose ending failed. `Door.reconcile/1` re-asks the door about
+      # everyone rather than guess which entry admitted whom. Standing is
+      # untouched: this closes a door, it does not deny a person.
+      {:ok, walked} = Door.reconcile(instance)
 
       Sanctum.Notify.people_changed(instance)
 
@@ -837,8 +839,10 @@ defmodule Sanctum.Providers.Door do
         {:ok, []} when kind == "identifier" ->
           {Door.admit_identifier(instance, value), nil, value}
 
+        # An id nobody here holds names no account, and the door admits
+        # people by their account.
         {:ok, []} ->
-          {{:ok, :allowed}, nil, value}
+          {{:error, :not_allowed}, nil, value}
 
         {:error, :unavailable} ->
           {{:error, :unavailable}, nil, value}

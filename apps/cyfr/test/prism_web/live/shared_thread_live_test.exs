@@ -487,7 +487,7 @@ defmodule PrismWeb.SharedThreadLiveTest do
     assert has_element?(
              pane,
              ~s(#shared-invite-link [data-test="invitation-local"]),
-             "opens only on this computer"
+             "opens only on the computer that runs CYFR"
            )
 
     {:ok, %{invitations: invitations}} =
