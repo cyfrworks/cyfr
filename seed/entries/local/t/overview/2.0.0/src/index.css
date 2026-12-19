@@ -19,9 +19,11 @@
   --bad: light-dark(#a72c42, #ffacb5);
   --warn: light-dark(#764d00, #f6cc4c);
   --info: light-dark(#155577, #9dd9f1);
-  /* What is written on a filled accent, and on the warm mark. */
+  /* What waits for the person, which the frame around the page says so too. */
+  --wait: light-dark(#6b34a3, #cba6f3);
+  /* What is written on a filled accent, and on the mark of what waits. */
   --on-accent: light-dark(#ffffff, #19221c);
-  --on-warn: light-dark(#ffffff, #19221c);
+  --on-wait: light-dark(#ffffff, #19221c);
   /* A raised surface's shadow and the light along its top edge. */
   --shade: light-dark(rgb(39 40 32 / 0.12), rgb(0 0 0 / 0.35));
   --sheen: light-dark(rgb(255 255 255 / 0.7), rgb(255 255 255 / 0.04));
@@ -99,8 +101,8 @@ main {
 }
 
 .tag.waits {
-  color: var(--on-warn);
-  background: var(--warn);
+  color: var(--on-wait);
+  background: var(--wait);
   font-weight: 600;
 }
 
@@ -402,12 +404,12 @@ input:focus-visible {
 /* What waits on the person: each question, then its answer. */
 .sec.waiting {
   box-shadow:
-    0 0 0 1px var(--warn) inset,
+    0 0 0 1px var(--wait) inset,
     0 10px 30px var(--shade);
 }
 
 .sec.waiting .sh {
-  color: var(--warn);
+  color: var(--wait);
 }
 
 /* The question beside its answer while both fit, the answer under it

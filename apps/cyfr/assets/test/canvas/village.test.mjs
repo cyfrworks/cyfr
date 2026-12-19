@@ -581,7 +581,7 @@ describe("the family's rules", () => {
     const css = read("src/index.css")
     const block = css.match(/^:root \{[\s\S]*?\n\}/)[0]
     assert.ok(css.startsWith(":root {\n  /* Every colour is a role with a light and a dark value, `light-dark(light, dark)`."))
-    const family = ["base", "raised", "overlay", "accent", "accent-2", "t1", "t2", "t3", "line", "ok", "bad", "warn", "info", "on-accent", "on-warn", "shade", "sheen"]
+    const family = ["base", "raised", "overlay", "accent", "accent-2", "t1", "t2", "t3", "line", "ok", "bad", "warn", "info", "wait", "on-accent", "on-wait", "shade", "sheen"]
     assert.deepEqual([...block.matchAll(/^ {2}--([\w-]+):/gm)].map((m) => m[1]).slice(0, family.length), family)
     assert.match(block, /color-scheme: light dark;/)
     // Every role has two values.

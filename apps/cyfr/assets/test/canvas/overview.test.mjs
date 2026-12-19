@@ -737,7 +737,7 @@ describe("the sources", () => {
     const roles = [...block[1].matchAll(/^ {2}(--[\w-]+): (.*);$/gm)]
     assert.ok(roles.length >= 17)
     for (const [, name, value] of roles) assert.match(value, /^light-dark\((#[0-9a-f]{6}|rgb\([^)]*\)), (#[0-9a-f]{6}|rgb\([^)]*\))\)$/, name)
-    for (const name of ["base", "raised", "overlay", "accent", "accent-2", "t1", "t2", "t3", "line", "ok", "bad", "warn", "info", "on-accent", "on-warn", "shade", "sheen", "hue-0", "hue-7"]) {
+    for (const name of ["base", "raised", "overlay", "accent", "accent-2", "t1", "t2", "t3", "line", "ok", "bad", "warn", "info", "wait", "on-accent", "on-wait", "shade", "sheen", "hue-0", "hue-7"]) {
       assert.ok(roles.some(([, role]) => role === `--${name}`), name)
     }
     const rest = css.slice(block.index + block[0].length).replace(/\/\*[\s\S]*?\*\//g, "")

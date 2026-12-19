@@ -2286,7 +2286,7 @@ describe("the page's look", () => {
     assert.match(roles, /^  color-scheme: light dark;$/m)
     const declared = [...roles.matchAll(/^  (--[\w-]+): (.*);$/gm)]
     const colours = declared.filter(([, name]) => name !== "--control")
-    assert.equal(colours.length, 17)
+    assert.equal(colours.length, 18)
     for (const [, name, value] of colours) assert.match(value, /^light-dark\((#[0-9a-f]{6}|rgb\([^)]*\)), (#[0-9a-f]{6}|rgb\([^)]*\))\)$/, name)
     assert.doesNotMatch(rest, /#[0-9a-fA-F]{3,8}\b|\brgba?\(|\bhsla?\(|color-scheme|prefers-color-scheme/)
     // Each colour used is a role the block declares.
