@@ -357,14 +357,15 @@ func (a fetchedApp) remove() {
 }
 
 // screenCommands are the commands `cyfr access screen on` runs, the packages'
-// only if needed: app is the sha256 of the CYFR app's package fetched into
-// the project, or "" where the machine has it. The package is the
+// only if needed. fonts-noto-mono has the small arrow wvkbd draws on its key
+// to figures, which the app's fonts lack. app is the sha256 of the CYFR app's
+// package fetched into the project, or "" where the machine has it. The package is the
 // account's file, so root takes its bytes from a process of the
 // account's and installs them only once it has checked them against app,
 // in a folder only root may enter: a package changed after the fetch is
 // never installed (stageApp).
 func screenCommands(dir, account, app string) []string {
-	base := machine.installed("labwc") && machine.installed("wvkbd") && machine.installed("swayidle")
+	base := machine.installed("labwc") && machine.installed("wvkbd") && machine.installed("fonts-noto-mono") && machine.installed("swayidle")
 	var commands []string
 	if !base || app != "" {
 		commands = append(commands, "apt-get update")
@@ -373,7 +374,7 @@ func screenCommands(dir, account, app string) []string {
 		commands = append(commands, stageApp(filepath.Join(dir, screenAppFile), app, account))
 	}
 	if !base {
-		commands = append(commands, "apt-get install -y --no-install-recommends labwc wvkbd swayidle")
+		commands = append(commands, "apt-get install -y --no-install-recommends labwc wvkbd fonts-noto-mono swayidle")
 	}
 	files := shellQuote([]string{filepath.Join(dir, screenDir)})
 	return append(commands,

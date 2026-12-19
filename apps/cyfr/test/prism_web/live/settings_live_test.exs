@@ -3375,7 +3375,7 @@ defmodule PrismWeb.SettingsLiveTest do
       assert has_element?(view, state <> ~s([data-done="true"]))
 
       assert texts(view, ~s([data-test="setup-reach-now"] dt)) ==
-               ["On this computer", "From other computers"]
+               ["On the computer that runs CYFR", "From other computers"]
 
       assert texts(view, ~s([data-test="setup-reach-now"] dd)) ==
                [Sanctum.private_address(instance), "https://cyfr.tail1234.ts.net"]
@@ -3400,7 +3400,7 @@ defmodule PrismWeb.SettingsLiveTest do
       Cyfr.Test.SanctumValues.browser!(nil)
       {view, _html} = mount_athanor(admin.conn, "/settings/setup", admin.own)
 
-      assert texts(view, state) == ["Only this computer"]
+      assert texts(view, state) == ["Only the computer that runs CYFR"]
       assert has_element?(view, state <> ~s([data-done="false"]))
 
       assert texts(view, ~s([data-test="setup-reach-now"] dd)) ==
@@ -3417,7 +3417,7 @@ defmodule PrismWeb.SettingsLiveTest do
       :ok = Sanctum.Link.channel_open(instance, "cyfr://link/1/4000/setup")
       {view, _html} = mount_athanor(admin.conn, "/settings/setup", admin.own)
       assert has_element?(view, state <> ~s([data-done="true"]))
-      # Reached by the app's link alone, it is not "Only this computer".
+      # Reached by the app's link alone, it is not that computer alone.
       assert texts(view, state) == ["With the CYFR app"]
 
       assert texts(view, ~s([data-test="setup-reach-how"])) == [
@@ -3496,16 +3496,23 @@ defmodule PrismWeb.SettingsLiveTest do
       assert more =~ "Anyone here can invite someone into a chat they are in."
       assert has_element?(view, "#setup-administrators-more:not([open])")
 
-      # The commands are folded away, each with a Copy.
+      # What to run, and what putting a copy back costs, are folded away.
       [how] = texts(view, ~s([data-test="setup-backup-how"]))
       assert how =~ "A running CYFR stops for the snapshot and starts again afterwards."
       assert how =~ "Files kept in S3 storage are not in it"
       refute how =~ "everything"
       assert has_element?(view, "#setup-backup-how:not([open])")
 
-      for command <- ["cyfr backup", "cyfr restore"] do
-        assert has_element?(view, ~s(#setup-backup-how [data-copy][aria-label="Copy #{command}"]))
-      end
+      assert has_element?(view, ~s(#setup-backup-how [data-copy][aria-label="Copy cyfr backup"]))
+      # `cyfr restore` alone names no copy, so it is not one to run.
+      refute has_element?(view, ~s(#setup-backup-how [data-copy][aria-label="Copy cyfr restore"]))
+      assert how =~ "run there the cyfr restore command that cyfr backup printed."
+
+      assert how =~
+               "What was made since the copy is gone, and everyone signs in again. API keys and " <>
+                 "webhooks wait to be enabled again, every key in the Vault to be entered again, " <>
+                 "and a shared key to be shared again. CYFR asks again where someone had answered " <>
+                 "Always. People blocked or removed since are in again."
 
       assert has_element?(view, ~s([data-test="setup"] a[href$="/settings/people#people-here"]))
       assert has_element?(view, ~s([data-test="setup"] a[href$="/settings/people#invite-cyfr"]))

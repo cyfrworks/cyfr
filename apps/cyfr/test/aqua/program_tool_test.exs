@@ -136,7 +136,8 @@ defmodule Aqua.ProgramToolTest do
                {id, Map.take(step(ctx, turn, id), [:outcome, :error])}
              end) == %{
                "c1" => refused("Error: Field 'terminal_args[0]' must be at most 256"),
-               "c2" => refused("Error: Field 'terminal_args' must be at most 32"),
+               "c2" =>
+                 refused("Error: Field 'terminal_args' has too many items: give at most 32"),
                "c4" => refused(unreadable),
                "c5" => refused(unreadable),
                "c3" => refused("Error: The program changed since it was shown; ask again"),

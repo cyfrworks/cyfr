@@ -1285,8 +1285,11 @@ defmodule Opus.ProgramsTest do
     adding = &Map.put(naming.(&1), "talk", "mcp")
 
     refusal =
-      "config.env GITHUB_TOKEN names no active disclosed vault entry; " <>
-        "a program's environment takes only a disclosed entry"
+      "GITHUB_TOKEN names a key this program cannot be given. On the Vault page, add the key if " <>
+        "it is not there. If it is, press Manage, then Replace key where it says “enter it " <>
+        "again”, Sign in again where it says “sign in again”, Delete where it says " <>
+        "“revoked”, to add it anew, or Change destination to turn on “Let reagents read the " <>
+        "value itself”. Then try again."
 
     # Neither definition verb stores it, and neither names the entry.
     assert {:error, {:invalid_argument, ^refusal}} =
@@ -1342,17 +1345,33 @@ defmodule Opus.ProgramsTest do
     # Nothing of the entry was unsealed.
     assert {:ok, %{last_used_at: nil}} = Arca.VaultStorage.get(actor, attached.id)
 
-    # A disclosed entry is admitted at create and reaches the backend's env.
-    vault_entry(ctx, %{name: "gh-disclosed"})
+    # A disclosed entry is admitted at create and reaches the backend's env;
+    # one a restore set aside is refused until Replace key, as the refusal
+    # says.
+    disclosed = vault_entry(ctx, %{name: "gh-disclosed"})
+    {:ok, _} = Arca.VaultStorage.set_status(actor, disclosed.id, "needs_reauth")
+
+    create_disclosed = fn person ->
+      Operations.handle("programs", person, %{
+        "action" => "create",
+        "name" => "disclosed",
+        "config" => adding.("gh-disclosed")
+      })
+    end
+
+    assert {:error, {:invalid_argument, ^refusal}} = create_disclosed.(admin)
+
+    {:ok, _rev} =
+      Sanctum.TestContext.confirming(admin, fn person ->
+        Sanctum.Vault.rotate(person, %{
+          id: disclosed.id,
+          fields: %{"token" => @secret},
+          expected_payload_rev: disclosed.payload_rev
+        })
+      end)
 
     assert {:ok, %{status: "ready"}} =
-             Sanctum.TestContext.confirming(admin, fn person ->
-               Operations.handle("programs", person, %{
-                 "action" => "create",
-                 "name" => "disclosed",
-                 "config" => adding.("gh-disclosed")
-               })
-             end)
+             Sanctum.TestContext.confirming(admin, create_disclosed)
 
     assert_receive {:sealed_env, _server, %{"program" => %{"GITHUB_TOKEN" => @secret}}}, 2_000
   end

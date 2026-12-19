@@ -120,7 +120,7 @@ defmodule Aqua.Providers.Card do
            Arg.new("title", :string, description: "the card's title, one line"),
            Arg.new("text", :string,
              description:
-               "the card's text: what it is, why, how to tell it is done, the command to run; \"\" clears it"
+               "the card's text, in plain words with no Markdown and a link as its bare address: what it is, why, how to tell it is done, the command to run; \"\" clears it"
            ),
            Arg.new("kind", :string,
              description:

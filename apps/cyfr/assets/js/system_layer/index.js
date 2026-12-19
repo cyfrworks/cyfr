@@ -474,8 +474,8 @@ export default {
     // was typed, is submitted again.
     on("system_layer:resubmit", ({form}) => resubmit(globalThis.document, form))
 
-    // A page's form marked with the prompt it asks under, and emptied when
-    // that prompt ends.
+    // A page's form marked with the prompt it asks under, and emptied of its
+    // secrets when that prompt ends.
     on("system_layer:mark", ({form, prompt}) => markForm(this.marks, form, prompt))
     on("system_layer:clear", ({prompt, form}) => clearMarked(globalThis.document, this.marks, prompt, form))
   },
@@ -487,8 +487,8 @@ export default {
   },
 
   // A reconnect is a new page process: every request this page was waiting
-  // on ended with the old one, so every form it typed for is emptied, and
-  // the new layer is handed what this tab put away.
+  // on ended with the old one, so every form it typed for is emptied of its
+  // secrets, and the new layer is handed what this tab put away.
   reconnected() {
     // A setup or invitation page's new process holds no token: hand it
     // over again. A return's answer was taken once and is not.
@@ -913,25 +913,29 @@ export function markForm(marks, id, prompt) {
   marks.set(prompt, ids)
 }
 
-// The forms `prompt` asked under, and the one its end names, emptied and
-// unmarked.
+// The forms `prompt` asked under, and the one its end names, emptied of
+// their secrets and unmarked.
 export function clearMarked(doc, marks, prompt, form) {
   const ids = new Set(marks && marks.get(prompt))
   if (typeof form === "string" && form !== "") ids.add(form)
   if (marks) marks.delete(prompt)
-  for (const id of ids) resetForm(doc, id)
+  for (const id of ids) emptySecrets(doc, id)
 }
 
-// Every marked form emptied: their prompts ended with the page process.
+// Every marked form emptied of its secrets: their prompts ended with the
+// page process.
 export function clearAllMarked(doc, marks) {
   if (!marks) return
-  for (const ids of marks.values()) for (const id of ids) resetForm(doc, id)
+  for (const ids of marks.values()) for (const id of ids) emptySecrets(doc, id)
   marks.clear()
 }
 
-function resetForm(doc, id) {
+// A page form's secret fields as the page first drew them, by the name that
+// marks one (`CyfrWeb.TypedSecrets.name/1`); what else the person typed stays.
+function emptySecrets(doc, id) {
   const form = doc && typeof doc.getElementById === "function" ? doc.getElementById(id) : null
-  if (form && typeof form.reset === "function") form.reset()
+  if (!form || typeof form.querySelectorAll !== "function") return
+  for (const field of form.querySelectorAll('[name^="typed_secret["]')) field.value = field.defaultValue
 }
 
 // Every form in a prompt, emptied as the prompt closes.

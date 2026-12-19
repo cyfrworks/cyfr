@@ -899,13 +899,19 @@ defmodule Opus.ToolServers.ProviderTest do
     test "credential-shaped custom headers are rejected too" do
       ctx = Sanctum.TestContext.local()
 
-      for header <- ["X-Api-Key", "X-Access-Token", "My-Secret"] do
-        assert {:error, _} =
+      for header <-
+            ["X-Api-Key", "X-Access-Token", "My-Secret"] ++
+              ["X-Office-Password", "x-passwd-office", "OFFICEPWD"] do
+        assert {:error, message} =
                  Provider.handle(
                    "connections",
                    ctx,
                    create_args(%{header => "literal-value"})
-                 )
+                 ),
+               header
+
+        assert message =~ "Header '#{header}' looks like a credential"
+        refute message =~ "literal-value"
       end
     end
 

@@ -572,12 +572,12 @@ defmodule PrismWeb.SettingsLive.DevicesLive do
       </div>
     </.card>
 
-    <%!-- The list's one sentence says what the list is for, and what an
-         installation is where the word first stands. --%>
+    <%!-- What the list is for, what an installation is where the word
+         first stands, and why one computer can have two rows. --%>
     <.part
       id="devices-list"
       title="Your devices and passkeys"
-      explain="Only installations on this list can connect to this CYFR through its link; an installation is the CYFR app on one device."
+      explain="Only installations on this list can connect to this CYFR through its link; an installation is the CYFR app on one device. A computer can stand here twice, once for its own key and once for the CYFR app installed on it, each with its own Remove."
     >
       <section class="space-y-3" aria-label="Your devices and passkeys" data-test="devices">
         <div

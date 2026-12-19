@@ -376,10 +376,13 @@ defmodule Prima.Arg do
 
     cond do
       min != nil and size < min -> "Field '#{path}' must be at least #{min}"
-      max != nil and size > max -> "Field '#{path}' must be at most #{max}"
+      max != nil and size > max -> "Field '#{path}' #{over(value, max)}"
       true -> nil
     end
   end
+
+  defp over(value, max) when is_list(value), do: "has too many items: give at most #{max}"
+  defp over(_value, max), do: "must be at most #{max}"
 
   defp pattern_error(%{pattern: nil}, _value, _path), do: nil
 

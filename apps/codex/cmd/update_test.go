@@ -1437,7 +1437,7 @@ func TestUpdateWritesTheReleasesComposeFile(t *testing.T) {
 		t.Errorf("the update said %d times %q:\n%s", n, sentence, out)
 	}
 	for _, line := range []string{
-		"replaces docker-compose.yml with release 0.9.0's own",
+		"puts release 0.9.0's own docker-compose.yml in place of this one",
 		"Image lines cyfr update does not manage, which release 0.9.0's docker-compose.yml does not keep:\n  sidecar: alpine:3.22\n",
 	} {
 		if !strings.Contains(out, line) {
@@ -3075,7 +3075,7 @@ func TestTheOfferListsNoImageWhoseDigestStays(t *testing.T) {
 				repository, _, _ := strings.Cut(line, ":")
 				return strings.SplitN(line, "@", 2)[0] + "@" + map[string]string{"caddy": digestCaddy, "tailscale/tailscale": digestTailscale}[repository]
 			}),
-			"and starts it. Its images do not change.\nBefore it stops"},
+			"and starts it. Its images do not change.\nOnce release 0.9.0 has started, only the snapshot takes CYFR back. "},
 	} {
 		t.Run(name, func(t *testing.T) {
 			newUpdateScenario(t, []byte(c.compose), nil)
@@ -3086,6 +3086,42 @@ func TestTheOfferListsNoImageWhoseDigestStays(t *testing.T) {
 			}
 			if !strings.Contains(out.String(), c.says) || strings.Contains(out.String(), "cyfr-locus: ") {
 				t.Errorf("the offer lacks %q, or lists the locus image:\n%s", c.says, out.String())
+			}
+		})
+	}
+}
+
+// An update from a release that stored the detail of calls as given says,
+// before it asks, that the first start deletes it and rebuilds the
+// database, how a rebuild that did not finish is told, and which copies in
+// backups/ still hold it; one from that release or later, which deleted it
+// already, says neither.
+func TestTheOfferSaysWhatTheFirstStartDeletes(t *testing.T) {
+	const (
+		deletes = "The first time release 0.9.0 opens the database it deletes, once, the stored detail of every call made until then: what each was given and what it answered, where a password or a key somebody typed could stand. Activities still lists those calls. It then rebuilds the database, so that nothing of that detail stays in its file: that can take up to a minute for each gigabyte of it, and CYFR answers nothing meanwhile. Where the rebuild cannot finish, for want of free room say, CYFR starts all the same, the file may still hold some of that detail, and every later start tries again: 'docker compose logs cyfr', run in CYFR's folder, then says \"the database was not rebuilt\" and why.\n"
+		copies  = "A copy in backups/ holds the detail of the calls made before that copy, the snapshot this update takes among them. Once the database is rebuilt and you are sure you will not go back, make a new copy with 'cyfr backup' and delete the older ones.\n"
+	)
+	for leaving, says := range map[string]bool{"0.5.9": true, "0.6.0-alpha.22": true, "0.6.0-alpha.23": false, "0.8.0": false} {
+		t.Run(leaving, func(t *testing.T) {
+			compose := strings.ReplaceAll(string(shippedCompose(t)), "image: ghcr.io/cyfrworks/cyfr:latest", "image: ghcr.io/cyfrworks/cyfr:"+leaving+"@"+digestOld)
+			s := newUpdateScenario(t, []byte(compose), nil)
+			s.answer("schema.out", "CYFR_SCHEMA="+schemaRelease+"\nCYFR_RELEASE="+leaving+"\n")
+			askWith(t, true, strings.NewReader("no\n"))
+			var out bytes.Buffer
+			if err := runHomeUpdate(context.Background(), &out, &out, updateOptions{}); err != nil {
+				t.Fatalf("the update answered %v:\n%s", err, out.String())
+			}
+			before, _, asked := strings.Cut(out.String(), "Update this CYFR? (yes/no) [no]: ")
+			if !asked {
+				t.Fatalf("the update asked nothing:\n%s", out.String())
+			}
+			for _, paragraph := range []string{deletes, copies} {
+				if strings.Contains(before, paragraph) != says {
+					t.Errorf("the offer from %s says %q: want %v:\n%s", leaving, paragraph, says, out.String())
+				}
+			}
+			if !says && (strings.Contains(before, "stored detail") || strings.Contains(before, "copy in backups/")) {
+				t.Errorf("the offer from %s still speaks of the calls' detail:\n%s", leaving, out.String())
 			}
 		})
 	}
@@ -3132,7 +3168,7 @@ func TestUpdateShowsTheChangeAndAsks(t *testing.T) {
 			}
 			for _, line := range []string{
 				"This CYFR is on release 0.8.0; this cyfr is release 0.9.0.\n",
-				"Updating it stops the stack, snapshots it into backups/, replaces docker-compose.yml with release 0.9.0's own, the snapshot keeping this one with any edits you made to it, and starts it. Its images change:\n",
+				"Updating it keeps what is in it: its people, threads, files, keys and settings. It stops CYFR, takes a snapshot of it into backups/, puts release 0.9.0's own docker-compose.yml in place of this one, which the snapshot keeps with any edits you made to it, and starts it. Its images change:\n",
 				"  ghcr.io/cyfrworks/cyfr: 0.8.0@sha256:" + strings.Repeat("c", 12) + "… → 0.9.0@sha256:" + strings.Repeat("a", 12) + "…\n",
 				"  ghcr.io/cyfrworks/cyfr-locus: latest → 0.9.0@sha256:" + strings.Repeat("b", 12) + "…\n",
 				"Read the release notes first: https://github.com/cyfrworks/cyfr/releases/tag/0.9.0\n",
