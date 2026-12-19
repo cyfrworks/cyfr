@@ -254,7 +254,7 @@ defmodule Emissary.MCP.Router do
   # no resource — is the request's admission decision, recorded under its
   # call id (the pipeline's, or one minted here for a caller that arrived
   # with none) with the names the request said and no more of its
-  # arguments than their size and digest (`Prima.Arg.undeclared/1`), and
+  # arguments than their length (`Prima.Arg.undeclared/1`), and
   # answered as the protocol error it is, `message` naming what the
   # request said.
   defp refused(ctx, reason, message, tool, arguments) do

@@ -6,7 +6,7 @@ defmodule Sanctum.Gate.UndeclaredCallLogTest do
   What no declaration names is in no row a call leaves: the whole input of
   a call whose tool the catalog does not hold or whose action its tool does
   not declare, and an argument its action does not declare, are each logged
-  by size and digest, whichever entry the call came in by. Each is refused,
+  by length alone, whichever entry the call came in by. Each is refused,
   and its row still names the tool and the action that were asked for. A
   declared call, and one an outside server's tool answers, are logged as
   they were.
@@ -70,10 +70,9 @@ defmodule Sanctum.Gate.UndeclaredCallLogTest do
 
   defp text(term), do: inspect(term, limit: :infinity, printable_limit: :infinity)
 
-  defp measured(term) do
-    bytes = :erlang.term_to_binary(term)
-    %{"size" => byte_size(bytes), "digest" => Prima.Digest.sha256(bytes)}
-  end
+  # A value that is no text is as long as its JSON.
+  defp measured(value) when is_binary(value), do: %{"not_kept_bytes" => byte_size(value)}
+  defp measured(value), do: value |> Jason.encode!() |> measured()
 
   # The tables whose rows hold `value`, among all the store's schemas.
   defp holding(value) do
@@ -103,8 +102,8 @@ defmodule Sanctum.Gate.UndeclaredCallLogTest do
         {"mcp_servers", "update"},
         {"connection", "create"}
       ] do
-    test "#{tool} with the action #{inspect(action)}, through #{through}: the size and digest " <>
-           "of the whole",
+    test "#{tool} with the action #{inspect(action)}, through #{through}: the length of " <>
+           "the whole",
          %{ctx: ctx} do
       {tool, action} = {unquote(tool), unquote(action)}
       named = for action <- List.wrap(action), into: %{}, do: {"action", action}
@@ -120,8 +119,8 @@ defmodule Sanctum.Gate.UndeclaredCallLogTest do
   end
 
   for {entry, through} <- [gate: "the gate", mcp: "the MCP router"] do
-    test "an argument a declared action does not declare, through #{through}: its size and " <>
-           "digest beside what the action declares",
+    test "an argument a declared action does not declare, through #{through}: its length " <>
+           "beside what the action declares",
          %{ctx: ctx} do
       args = %{"action" => "test", "name" => "hub", "config" => @config}
       {answer, row, text} = called(ctx, unquote(entry), "connections", args)
@@ -135,11 +134,51 @@ defmodule Sanctum.Gate.UndeclaredCallLogTest do
     end
   end
 
+  # A digest of a short value is the value, to whoever tries them all.
+  test "two short values of one length leave the same rows, wherever they were typed", %{ctx: ctx} do
+    for {tool, call} <- [
+          {"connections", &header("create", &1)},
+          {"connections", &header("test", &1)},
+          {"connections", &header("add", &1)},
+          {"connection", &header("create", &1)},
+          {"notes", &%{"action" => "keep", "name" => "../not-a-note", "content" => &1}}
+        ] do
+      [one, other] = for value <- ["4821", "7360"], do: left(ctx, tool, call.(value))
+      assert one == other
+      assert one =~ "not_kept_bytes"
+      refute one =~ "sha256:"
+    end
+  end
+
+  defp header(action, value),
+    do: %{
+      "action" => action,
+      "name" => "hub",
+      "config" => %{"url" => "https://127.0.0.1:9/mcp", "headers" => %{"X-Key" => value}}
+    }
+
+  # What a call left in its row and its decision, all but their own ids
+  # and times.
+  defp left(ctx, tool, args) do
+    {{:error, _refused}, row, _text} = called(ctx, :gate, tool, args)
+    decision = Arca.Repo.get_by!(Arca.Schemas.DecisionLog, call_id: row.id)
+
+    [row, decision]
+    |> Enum.map(fn %schema{} = kept ->
+      Map.take(
+        kept,
+        schema.__schema__(:fields) --
+          ~w(id call_id timestamp inserted_at completed_at duration_ms request_id)a
+      )
+    end)
+    |> text()
+  end
+
   test "an MCP call that names no tool", %{ctx: ctx} do
     for arguments <- [%{"config" => @config}, @secret, [@secret]] do
       {answer, row, text} = called(ctx, :mcp, nil, arguments)
       assert elem(answer, 0) == :error
-      assert Map.keys(Jason.decode!(row.input)) == ["digest", "size"]
+      assert Map.keys(Jason.decode!(row.input)) == ["not_kept_bytes"]
       refute text =~ @secret
     end
 
@@ -159,7 +198,7 @@ defmodule Sanctum.Gate.UndeclaredCallLogTest do
       :ok
     end
 
-    test "that no server answers for is logged by size and digest", %{ctx: ctx} do
+    test "that no server answers for is logged by length alone", %{ctx: ctx} do
       args = %{"config" => @config}
 
       for tool <- ["none:create", "hub:off"], entry <- [:gate, :mcp] do

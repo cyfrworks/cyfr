@@ -33,7 +33,7 @@ var logCmd = &cobra.Command{
 	Long: "List, inspect, and correlate the call log. Each call recorded as an admission decision in " +
 		"your athanor has a row: where it came in, its tool and action, its sanitized input and output, " +
 		"its status and its duration. Admitted discovery and the audit's own reads are not recorded, " +
-		"and an argument that carries file content is kept as its size and digest.",
+		"and of file content, or a value that can be a secret, only the length is kept (not_kept_bytes).",
 }
 
 var logListCmd = &cobra.Command{

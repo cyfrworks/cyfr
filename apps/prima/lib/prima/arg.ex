@@ -18,16 +18,18 @@ defmodule Prima.Arg do
 
   A string declared `bulk: true` carries content (a file's bytes, a
   binary, a file's text) rather than a value a reader of the call needs:
-  `logged/2` is the call as a log records it, each bulk value replaced by
-  its size and digest, so no log holds the content itself. One declared
-  `bulk: :literal` is a value a person may write a secret in where a vault
-  reference belongs (`Prima.VaultRef`). It is logged as it is only when
-  the whole of it is `vault:NAME` or `Bearer vault:NAME`, NAME without
-  whitespace, and anything else by its size and digest, whatever the value
-  is called: words before or after a reference, and an entry's name that
-  holds a space, which cannot be told from them. What stays: a secret
-  written as `vault:<secret>`, without whitespace, is logged as written,
-  since it cannot be told from a name.
+  `logged/2` is the call as a log records it, each bulk value replaced
+  by a mark that holds its length and nothing else of it, so no log
+  holds the content itself. No digest either: a short value is found
+  again from one. One declared `bulk: :literal` is a value a person may
+  write a secret in where a vault reference belongs (`Prima.VaultRef`).
+  It is logged as it is only when the whole of it is `vault:NAME` or
+  `Bearer vault:NAME`, NAME without whitespace, and anything else by its
+  length, whatever the value is called: words before or after a
+  reference, and an entry's name that holds a space, which cannot be
+  told from them. What stays: a secret written as `vault:<secret>`,
+  without whitespace, is logged as written, since it cannot be told from
+  a name.
 
   An answer's field the example generator cannot make a value for (a
   string a pattern constrains) carries its own `example`, which the
@@ -90,7 +92,7 @@ defmodule Prima.Arg do
 
   @doc """
   `input` as a log records it: every value at a position `args` declares
-  `bulk: true` is replaced by `%{"size" => bytes, "digest" => "sha256:…"}`,
+  `bulk: true` is replaced by `%{"not_kept_bytes" => bytes}` (`unkept/1`),
   nested arrays, records and maps included; one at a position declared
   `bulk: :literal` is too, unless the whole of it is a vault reference to a
   name without whitespace, which is kept. A value whose shape does not
@@ -113,8 +115,8 @@ defmodule Prima.Arg do
   @doc """
   `input` as a log records it when no declaration names it, that of an
   undeclared tool, action or argument: nothing says what it holds, so
-  nothing of it is kept but its size and digest, as for bulk content. An
-  empty object is kept.
+  nothing of it is kept but its length, as for bulk content. An empty
+  object is kept.
   """
   @spec undeclared(term()) :: map()
   def undeclared(input) when input == %{}, do: input
@@ -161,18 +163,25 @@ defmodule Prima.Arg do
 
   defp logged_nested(_type, value), do: measured(value)
 
-  defp measured(value) do
-    bytes =
-      case value do
-        binary when is_binary(binary) -> binary
-        other -> :erlang.term_to_binary(other)
-      end
+  # The mark names itself, since `%{"size" => 1}` may be what a call sent.
+  @unkept "not_kept_bytes"
 
-    %{
-      "size" => byte_size(bytes),
-      "digest" => Prima.Digest.sha256(bytes)
-    }
+  # A value of another shape is as long as its JSON text.
+  defp measured(value) do
+    text = if is_binary(value), do: value, else: Prima.Json.safe_encode(value)
+    %{@unkept => byte_size(text)}
   end
+
+  @doc """
+  What a log did not keep at `logged`, a place in what it holds: the
+  length in bytes, with what else stands there (a whole call's lineage),
+  or `:error` where it kept what was sent.
+  """
+  @spec unkept(term()) :: {:ok, non_neg_integer(), map()} | :error
+  def unkept(%{@unkept => bytes} = logged) when is_integer(bytes),
+    do: {:ok, bytes, Map.delete(logged, @unkept)}
+
+  def unkept(_kept), do: :error
 
   @doc "Validate a closed object and normalize declared integers, or return a safe error."
   @spec cast([t()], term()) :: {:ok, map()} | {:error, String.t()}
