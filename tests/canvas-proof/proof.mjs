@@ -1661,7 +1661,9 @@ async function stripOfThreads(page) {
   const closed = await order(latest[0]);
 
   await page.hover(`#aqua-strip-thread-${latest[0]} button`);
-  const name = await page.$eval(`#aqua-strip-thread-${latest[0]} .aqua-strip-name`, (el) => {
+  // Beside its icon where the strip has room, in the row's tip where it has none.
+  const says = page.viewportSize().width >= 1280 ? ".aqua-strip-name" : ".aqua-strip-tip";
+  const name = await page.$eval(`#aqua-strip-thread-${latest[0]} ${says}`, (el) => {
     const r = el.getBoundingClientRect();
     const style = getComputedStyle(el);
     return { text: el.textContent.trim(), left: r.left, right: r.right, shown: style.display !== "none" && r.width > 0 };

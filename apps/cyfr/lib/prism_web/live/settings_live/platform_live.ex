@@ -455,7 +455,7 @@ defmodule PrismWeb.SettingsLive.PlatformLive do
               it. --%>
         <div
           :if={changed?(@typed) or @elsewhere}
-          class="page-bar flex flex-wrap items-center gap-x-3 gap-y-2"
+          class="page-bar bg-surface-raised flex flex-wrap items-center gap-x-3 gap-y-2"
           data-test="settings-save-bar"
         >
           <.button :if={changed?(@typed)} type="submit" data-test="settings-save">

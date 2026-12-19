@@ -389,7 +389,7 @@ defmodule PrismWeb.ApiKeysLive do
                (`.page-bar`, app.css). --%>
           <div
             data-test="api-key-submit-row"
-            class="page-bar flex flex-wrap items-center gap-2"
+            class="page-bar bg-surface-base flex flex-wrap items-center gap-2"
           >
             <.button type="submit" disabled={@checked_scopes == []} phx-disable-with="Creating…">
               Create key

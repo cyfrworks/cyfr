@@ -367,7 +367,7 @@ defmodule PrismWeb.CanvasLive do
         <div
           data-canvas-connection="connected"
           hidden
-          class="absolute left-1/2 top-3 z-[69] -translate-x-1/2 rounded-full bg-black/70 px-3 py-1 text-xs text-white/90"
+          class="absolute left-1/2 top-3 z-[69] -translate-x-1/2 rounded-full bg-surface-raised px-4 py-1.5 text-label font-medium text-text-primary shadow-lg"
         >
           Disconnected. Reconnecting…
         </div>
@@ -424,7 +424,7 @@ defmodule PrismWeb.CanvasLive do
             id={"tincture_state_#{frame.id}"}
             data-tincture-state={frame.refusal}
             class={[
-              "flex items-center justify-center p-4 text-center text-sm text-text-muted",
+              "flex items-center justify-center p-4 text-center text-note text-text-muted",
               if(chrome?(frame), do: "canvas-app-body", else: "h-full w-full")
             ]}
           >
@@ -435,7 +435,7 @@ defmodule PrismWeb.CanvasLive do
           <p
             :if={trial_shown?(frame, @visible)}
             data-canvas-trial={frame.reference.version}
-            class="text-sm text-text-muted"
+            class="text-note text-text-muted"
           >
             Trying {frame.reference.name} {frame.reference.version}…
           </p>
@@ -477,27 +477,19 @@ defmodule PrismWeb.CanvasLive do
         >
           <div
             :if={@browser.shown and @posture == "hand"}
-            class="absolute right-4 top-4 z-30 flex items-center rounded-full border border-white/10 bg-black/55 shadow-lg backdrop-blur-md"
+            class="absolute right-4 top-4 z-30 flex items-center rounded-full bg-surface-raised shadow-lg"
             role="toolbar"
             aria-label="Aqua's browser controls"
           >
             <button
               type="button"
-              class="flex h-8 w-10 items-center justify-center rounded-full text-text-secondary transition-colors hover:bg-white/5 hover:text-text-primary"
+              class="flex h-8 w-10 items-center justify-center rounded-full text-text-secondary transition-colors hover:bg-surface-overlay hover:text-text-primary"
               data-canvas-action="minimise"
               phx-click={JS.push("frame_minimise", value: %{frame: "browser"})}
               aria-label="Minimise"
               title="Minimise"
             >
-              <svg
-                class="h-4 w-4"
-                fill="none"
-                viewBox="0 0 24 24"
-                stroke="currentColor"
-                stroke-width="2"
-              >
-                <path stroke-linecap="round" d="M6 16h12" />
-              </svg>
+              <.icon name="minimise" />
             </button>
           </div>
           <div
@@ -568,27 +560,19 @@ defmodule PrismWeb.CanvasLive do
           />
           <div
             :if={@posture == "hand"}
-            class="absolute right-4 top-4 z-30 flex items-center rounded-full border border-white/10 bg-black/55 shadow-lg backdrop-blur-md"
+            class="absolute right-4 top-4 z-30 flex items-center rounded-full bg-surface-raised shadow-lg"
             role="toolbar"
             aria-label="Playground controls"
           >
             <button
               type="button"
-              class="flex h-8 w-10 items-center justify-center rounded-full text-text-secondary transition-colors hover:bg-white/5 hover:text-text-primary"
+              class="flex h-8 w-10 items-center justify-center rounded-full text-text-secondary transition-colors hover:bg-surface-overlay hover:text-text-primary"
               data-canvas-action="minimise"
               phx-click={JS.push("frame_minimise", value: %{frame: "playground"})}
               aria-label="Minimise"
               title="Minimise"
             >
-              <svg
-                class="h-4 w-4"
-                fill="none"
-                viewBox="0 0 24 24"
-                stroke="currentColor"
-                stroke-width="2"
-              >
-                <path stroke-linecap="round" d="M6 16h12" />
-              </svg>
+              <.icon name="minimise" />
             </button>
           </div>
           <div :if={@posture != "hand"} class="canvas-titlebar" data-canvas-grip="playground">
@@ -637,7 +621,7 @@ defmodule PrismWeb.CanvasLive do
         :if={@layout_unavailable}
         data-canvas-layout="unavailable"
         inert={@covering != nil}
-        class="absolute bottom-16 left-3 z-[68] text-xs text-text-muted"
+        class="absolute bottom-16 left-3 z-[68] text-label text-text-muted"
       >
         Your layout can't be read right now.
       </p>
@@ -901,20 +885,20 @@ defmodule PrismWeb.CanvasLive do
     ~H"""
     <div
       id={"capsule-#{@frame.id}"}
-      class="absolute right-4 top-4 z-30 flex items-center rounded-full border border-white/10 bg-black/55 shadow-lg backdrop-blur-md"
+      class="absolute right-4 top-4 z-30 flex items-center rounded-full bg-surface-raised shadow-lg"
       role="toolbar"
       aria-label="Tincture controls"
     >
       <span
         :if={@owner}
         data-canvas-owner
-        class="max-w-[12rem] truncate pl-3 pr-1 text-xs text-text-secondary"
+        class="max-w-[12rem] truncate pl-3 pr-1 text-label text-text-secondary"
       >
         {@frame.reference.name}, {@owner}'s
       </span>
       <button
         type="button"
-        class="flex h-8 w-10 items-center justify-center rounded-l-full text-text-secondary transition-colors hover:bg-white/5 hover:text-text-primary"
+        class="flex h-8 w-10 items-center justify-center rounded-l-full text-text-secondary transition-colors hover:bg-surface-overlay hover:text-text-primary"
         title="More"
         aria-label="More options"
         aria-haspopup="menu"
@@ -928,23 +912,17 @@ defmodule PrismWeb.CanvasLive do
           |> JS.toggle_attribute({"aria-expanded", "true", "false"})
         }
       >
-        <svg class="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
-          <circle cx="5" cy="12" r="1" fill="currentColor" />
-          <circle cx="12" cy="12" r="1" fill="currentColor" />
-          <circle cx="19" cy="12" r="1" fill="currentColor" />
-        </svg>
+        <.icon name="dots" />
       </button>
-      <span class="h-4 w-px bg-white/15" aria-hidden="true"></span>
+      <span class="h-4 w-px bg-border-default" aria-hidden="true"></span>
       <button
         phx-click="close_active_tincture"
         phx-value-frame={@frame.id}
-        class="flex h-8 w-10 items-center justify-center rounded-r-full text-text-secondary transition-colors hover:bg-white/5 hover:text-text-primary"
+        class="flex h-8 w-10 items-center justify-center rounded-r-full text-text-secondary transition-colors hover:bg-surface-overlay hover:text-text-primary"
         title="Close (Esc)"
         aria-label="Close tincture"
       >
-        <svg class="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
-          <path stroke-linecap="round" stroke-linejoin="round" d="M6 18 18 6M6 6l12 12" />
-        </svg>
+        <.icon name="close" />
       </button>
       <div
         id={@menu}
@@ -952,7 +930,7 @@ defmodule PrismWeb.CanvasLive do
         aria-label="More options"
         phx-window-keydown={shut_menu(@frame.id)}
         phx-key="Escape"
-        class="hidden absolute right-0 top-10 min-w-[12rem] max-w-[calc(100vw-2rem)] max-h-[calc(100dvh-var(--canvas-dock-top)-7.5rem)] overflow-y-auto overflow-x-hidden overscroll-contain rounded-lg border border-white/10 bg-gray-950 py-1 text-sm text-text-secondary shadow-xl"
+        class="hidden absolute right-0 top-10 min-w-[12rem] max-w-[calc(100vw-2rem)] max-h-[calc(100dvh-var(--canvas-dock-top)-7.5rem)] overflow-y-auto overflow-x-hidden overscroll-contain rounded-2xl bg-surface-raised p-2 text-note font-medium text-text-primary shadow-xl"
       >
         <button
           type="button"
@@ -961,7 +939,7 @@ defmodule PrismWeb.CanvasLive do
           phx-key="Escape"
           data-canvas-menu="minimise"
           phx-click={shut_menu(@frame.id) |> JS.push("frame_minimise", value: %{frame: @frame.id})}
-          class="block w-full px-3 py-2 text-left hover:bg-white/10 hover:text-text-primary"
+          class="block min-h-11 w-full rounded-lg px-3.5 py-2 text-left hover:bg-surface-overlay focus-visible:-outline-offset-3"
         >
           Minimise
         </button>
@@ -973,7 +951,7 @@ defmodule PrismWeb.CanvasLive do
           phx-key="Escape"
           data-canvas-menu="window"
           phx-click={shut_menu(@window, @frame.id)}
-          class="block w-full px-3 py-2 text-left hover:bg-white/10 hover:text-text-primary"
+          class="block min-h-11 w-full rounded-lg px-3.5 py-2 text-left hover:bg-surface-overlay focus-visible:-outline-offset-3"
         >
           Back to window
         </button>
@@ -985,7 +963,7 @@ defmodule PrismWeb.CanvasLive do
           phx-key="Escape"
           data-canvas-menu="share"
           phx-click={shut_menu(@frame.id) |> JS.push("share_tincture", value: %{frame: @frame.id})}
-          class="block w-full px-3 py-2 text-left hover:bg-white/10 hover:text-text-primary"
+          class="block min-h-11 w-full rounded-lg px-3.5 py-2 text-left hover:bg-surface-overlay focus-visible:-outline-offset-3"
         >
           Share
         </button>
@@ -998,11 +976,11 @@ defmodule PrismWeb.CanvasLive do
           phx-click={
             shut_menu(@frame.id) |> JS.push("close_active_tincture", value: %{frame: @frame.id})
           }
-          class="block w-full px-3 py-2 text-left hover:bg-white/10 hover:text-text-primary"
+          class="block min-h-11 w-full rounded-lg px-3.5 py-2 text-left hover:bg-surface-overlay focus-visible:-outline-offset-3"
         >
           Close
         </button>
-        <div :if={@others != []} class="my-1 border-t border-white/10" role="separator"></div>
+        <div :if={@others != []} class="my-1 border-t border-border-default" role="separator"></div>
         <button
           :for={other <- @others}
           type="button"
@@ -1013,7 +991,7 @@ defmodule PrismWeb.CanvasLive do
           phx-click={shut_menu(other.push, @frame.id)}
           aria-label={other.title}
           title={other.title}
-          class="flex w-full items-center gap-2 px-3 py-2 text-left hover:bg-white/10 hover:text-text-primary"
+          class="flex min-h-11 w-full items-center gap-2 rounded-lg px-3.5 py-2 text-left hover:bg-surface-overlay focus-visible:-outline-offset-3"
         >
           <span class="canvas-app-icon" aria-hidden="true">{other.icon}</span>
           <span class="min-w-0 truncate">{other.name}</span>

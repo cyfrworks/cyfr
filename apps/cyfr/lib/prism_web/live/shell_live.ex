@@ -4640,33 +4640,6 @@ defmodule PrismWeb.ShellLive do
 
   defp emoji_from_hint(_), do: nil
 
-  # Stable per-tincture gradient for the preview-fallback area when there are
-  # no preview images.
-  @gradients [
-    "linear-gradient(135deg, #6366f1 0%, #8b5cf6 100%)",
-    "linear-gradient(135deg, #ec4899 0%, #f43f5e 100%)",
-    "linear-gradient(135deg, #06b6d4 0%, #3b82f6 100%)",
-    "linear-gradient(135deg, #10b981 0%, #14b8a6 100%)",
-    "linear-gradient(135deg, #f59e0b 0%, #ef4444 100%)",
-    "linear-gradient(135deg, #8b5cf6 0%, #d946ef 100%)",
-    "linear-gradient(135deg, #f43f5e 0%, #f97316 100%)",
-    "linear-gradient(135deg, #14b8a6 0%, #0ea5e9 100%)"
-  ]
-
-  defp gradient_for(%{publisher: pub, name: name}) do
-    seed = "#{pub}/#{name}"
-    Enum.at(@gradients, Integer.mod(:erlang.phash2(seed), length(@gradients)))
-  end
-
-  defp first_letter(%{title: title, name: name}) do
-    str = if title && title != "", do: title, else: name
-
-    case str |> String.trim() |> String.first() do
-      nil -> "?"
-      ch -> String.upcase(ch)
-    end
-  end
-
   # Every prompt the shell shows is its own: the fallback's notice,
   # a credential entry, a frame's request.
   @impl PrismWeb.SystemLayer.Hook
@@ -5104,7 +5077,7 @@ defmodule PrismWeb.ShellLive do
         :if={@link_drawn}
         id="shell-link"
         data-test="shell-link"
-        class="absolute top-2 left-1/2 z-[67] flex max-w-[90%] -translate-x-1/2 items-center gap-2 rounded-md bg-black/70 px-3 py-2 text-sm text-white"
+        class="absolute top-2 left-1/2 z-[67] flex max-w-[90%] -translate-x-1/2 items-center gap-2 rounded-2xl bg-surface-raised py-2 pr-2 pl-4 text-note font-medium text-text-primary shadow-lg"
       >
         <a
           role="link"
@@ -5120,9 +5093,9 @@ defmodule PrismWeb.ShellLive do
           type="button"
           phx-click="canvas_link_dismiss"
           aria-label="Dismiss"
-          class="text-white/70 hover:text-white"
+          class="icon-button"
         >
-          &times;
+          <.icon name="close" />
         </button>
       </div>
       <PrismWeb.ShellLive.Door.door
@@ -5196,7 +5169,7 @@ defmodule PrismWeb.ShellLive do
         <p
           :if={missing_canvas(assigns)}
           data-test="picker-missing-canvas"
-          class="px-12 pt-6 text-center text-sm text-text-muted"
+          class="px-12 pt-6 text-center text-note text-text-muted"
         >
           {missing_canvas(assigns)} is not installed, so no canvas shows here.
         </p>
@@ -5228,7 +5201,7 @@ defmodule PrismWeb.ShellLive do
               focused_index={@focused_index}
             />
 
-            <p data-glossary="tincture" class="max-w-md text-center text-xs text-text-muted/70">
+            <p data-glossary="tincture" class="max-w-md text-center text-note">
               {Prima.Glossary.sentence(:tincture)}
             </p>
           </div>
@@ -5262,7 +5235,7 @@ defmodule PrismWeb.ShellLive do
         <button
           type="button"
           phx-click="close_large_view"
-          class="rounded px-2 py-1 text-sm text-white/80 hover:text-white"
+          class="rounded-full px-3 py-2 text-note font-semibold text-white/80 hover:text-white"
         >
           Close
         </button>
@@ -5286,7 +5259,7 @@ defmodule PrismWeb.ShellLive do
       <button
         phx-click="select_tincture"
         phx-value-tincture={@tincture.id}
-        class="group relative block aspect-video w-full overflow-hidden rounded-2xl bg-black/40 ring-1 ring-white/10 shadow-2xl transition-all hover:ring-accent-primary/60"
+        class="group relative block aspect-video w-full overflow-hidden rounded-2xl bg-surface-overlay shadow-xl"
       >
         <%= if @preview_url do %>
           <%!-- Blurred backdrop fill so any letterbox bars look intentional --%>
@@ -5306,13 +5279,13 @@ defmodule PrismWeb.ShellLive do
       <%!-- Vertical capsule on the right edge: ↑ / counter / ↓ --%>
       <%= if @preview_count > 1 do %>
         <div
-          class="absolute right-4 top-1/2 z-10 flex -translate-y-1/2 flex-col items-stretch overflow-hidden rounded-full border border-white/15 bg-black/55 text-white/90 shadow-lg backdrop-blur-md"
+          class="absolute right-4 top-1/2 z-10 flex -translate-y-1/2 flex-col items-stretch overflow-hidden rounded-full bg-surface-raised text-text-secondary shadow-lg"
           role="group"
           aria-label="Preview navigation"
         >
           <button
             phx-click="prev_preview"
-            class="flex h-9 w-9 items-center justify-center transition-colors hover:bg-white/10 hover:text-white"
+            class="flex h-9 w-9 items-center justify-center transition-colors hover:bg-surface-overlay hover:text-text-primary"
             title="Previous preview (↑)"
             aria-label="Previous preview"
           >
@@ -5326,14 +5299,14 @@ defmodule PrismWeb.ShellLive do
               <path stroke-linecap="round" stroke-linejoin="round" d="m4.5 15.75 7.5-7.5 7.5 7.5" />
             </svg>
           </button>
-          <span class="h-px w-full bg-white/15" aria-hidden="true"></span>
-          <span class="flex h-7 w-9 items-center justify-center text-[11px] font-medium tabular-nums text-white/80">
+          <span class="h-px w-full bg-border-default" aria-hidden="true"></span>
+          <span class="flex h-7 w-9 items-center justify-center text-label font-medium">
             {@preview_index + 1}/{@preview_count}
           </span>
-          <span class="h-px w-full bg-white/15" aria-hidden="true"></span>
+          <span class="h-px w-full bg-border-default" aria-hidden="true"></span>
           <button
             phx-click="next_preview"
-            class="flex h-9 w-9 items-center justify-center transition-colors hover:bg-white/10 hover:text-white"
+            class="flex h-9 w-9 items-center justify-center transition-colors hover:bg-surface-overlay hover:text-text-primary"
             title="Next preview (↓)"
             aria-label="Next preview"
           >
@@ -5356,29 +5329,21 @@ defmodule PrismWeb.ShellLive do
   attr(:tincture, :map, required: true)
 
   defp preview_fallback(assigns) do
-    assigns =
-      assign(assigns,
-        gradient: gradient_for(assigns.tincture),
-        initial: first_letter(assigns.tincture)
-      )
-
     ~H"""
-    <div class="flex h-full w-full items-center justify-center" style={"background: " <> @gradient}>
+    <div class="flex h-full w-full items-center justify-center bg-surface-overlay">
       <%= cond do %>
         <% @tincture.icon_url -> %>
           <img
             src={@tincture.icon_url}
             alt=""
-            class="h-48 w-48 select-none object-contain drop-shadow-2xl"
+            class="h-48 w-48 select-none object-contain"
           />
         <% @tincture.icon_emoji -> %>
-          <span class="select-none text-[10rem] leading-none drop-shadow-2xl">
+          <span class="select-none text-[10rem] leading-none">
             {@tincture.icon_emoji}
           </span>
         <% true -> %>
-          <span class="select-none text-[12rem] font-extralight leading-none text-white/90 drop-shadow-2xl">
-            {@initial}
-          </span>
+          <.flask name={@tincture.name} class="h-48 w-48" />
       <% end %>
     </div>
     """
@@ -5387,49 +5352,41 @@ defmodule PrismWeb.ShellLive do
   attr(:tincture, :map, required: true)
 
   defp info_bar(assigns) do
-    assigns = assign(assigns, :initial, first_letter(assigns.tincture))
-
     ~H"""
     <div class="flex w-full max-w-3xl items-center gap-4">
-      <%!-- Small icon tile (image > emoji > first letter) --%>
-      <div class="flex h-12 w-12 shrink-0 items-center justify-center overflow-hidden rounded-xl bg-surface-raised ring-1 ring-white/10">
+      <%!-- Small icon tile (image > emoji > flask) --%>
+      <div class="flex h-12 w-12 shrink-0 items-center justify-center overflow-hidden rounded-lg bg-surface-raised p-1">
         <%= cond do %>
           <% @tincture.icon_url -> %>
             <img src={@tincture.icon_url} alt="" class="h-full w-full object-contain" />
           <% @tincture.icon_emoji -> %>
             <span class="text-2xl leading-none">{@tincture.icon_emoji}</span>
           <% true -> %>
-            <span class="text-lg font-semibold text-text-secondary">{@initial}</span>
+            <.flask name={@tincture.name} />
         <% end %>
       </div>
 
       <%!-- Title + tagline --%>
       <div class="min-w-0 flex-1">
         <div class="flex items-center gap-2">
-          <span class="truncate text-base font-semibold text-text-primary">{@tincture.name}</span>
+          <span class="truncate text-heading font-bold text-text-primary">{@tincture.name}</span>
         </div>
-        <div :if={@tincture.tagline || @tincture.title} class="truncate text-xs text-text-muted">
+        <div :if={@tincture.tagline || @tincture.title} class="truncate text-label text-text-muted">
           {@tincture.tagline || @tincture.title}
         </div>
       </div>
 
       <%!-- Action buttons --%>
       <div class="flex shrink-0 gap-2">
-        <button
-          phx-click="select_tincture"
-          phx-value-tincture={@tincture.id}
-          class="rounded-lg bg-accent-primary px-4 py-1.5 text-xs font-medium text-on-accent transition-colors hover:bg-accent-hover"
-        >
-          Launch
-        </button>
-        <button
+        <.button phx-click="select_tincture" phx-value-tincture={@tincture.id}>Launch</.button>
+        <.button
+          variant="secondary"
           phx-click="open_report"
           phx-value-tincture={@tincture.id}
-          class="rounded-lg border border-border-default bg-surface-raised px-3 py-1.5 text-xs text-text-secondary transition-colors hover:text-red-400 hover:border-red-900"
           title="Report this tincture to the registry's moderators"
         >
           Report
-        </button>
+        </.button>
       </div>
     </div>
     """
@@ -5472,7 +5429,7 @@ defmodule PrismWeb.ShellLive do
       phx-click="focus_tincture"
       phx-value-index={@focused_index - 1}
       disabled={@focused_index == 0}
-      class="absolute left-6 top-1/2 z-10 flex h-10 w-10 -translate-y-1/2 items-center justify-center rounded-full bg-surface-overlay/70 text-text-secondary backdrop-blur-md transition-all hover:bg-surface-overlay hover:text-text-primary disabled:cursor-not-allowed disabled:opacity-30"
+      class="absolute left-6 top-1/2 z-10 flex h-10 w-10 -translate-y-1/2 items-center justify-center rounded-full bg-surface-raised text-text-secondary shadow-lg transition-all hover:bg-surface-overlay hover:text-text-primary disabled:cursor-not-allowed disabled:opacity-30"
       title="Previous tincture (←)"
     >
       <svg class="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
@@ -5483,7 +5440,7 @@ defmodule PrismWeb.ShellLive do
       phx-click="focus_tincture"
       phx-value-index={@focused_index + 1}
       disabled={@focused_index >= @count - 1}
-      class="absolute right-6 top-1/2 z-10 flex h-10 w-10 -translate-y-1/2 items-center justify-center rounded-full bg-surface-overlay/70 text-text-secondary backdrop-blur-md transition-all hover:bg-surface-overlay hover:text-text-primary disabled:cursor-not-allowed disabled:opacity-30"
+      class="absolute right-6 top-1/2 z-10 flex h-10 w-10 -translate-y-1/2 items-center justify-center rounded-full bg-surface-raised text-text-secondary shadow-lg transition-all hover:bg-surface-overlay hover:text-text-primary disabled:cursor-not-allowed disabled:opacity-30"
       title="Next tincture (→)"
     >
       <svg class="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
@@ -5497,7 +5454,7 @@ defmodule PrismWeb.ShellLive do
     ~H"""
     <button
       phx-click="refresh_tinctures"
-      class="absolute right-6 top-6 z-10 rounded-lg p-2 text-text-muted transition-colors hover:bg-surface-raised hover:text-text-secondary"
+      class="absolute right-6 top-6 z-10 rounded-full p-2 text-text-muted transition-colors hover:bg-surface-raised hover:text-text-secondary"
       title="Refresh tinctures"
       aria-label="Refresh tinctures"
     >
@@ -5515,12 +5472,12 @@ defmodule PrismWeb.ShellLive do
   defp picker_empty_state(assigns) do
     ~H"""
     <div class="flex h-full flex-col items-center justify-center gap-3 text-text-muted">
-      <.icon name="grid" class="w-12 h-12 opacity-20" />
-      <p class="text-sm">No tinctures installed</p>
-      <p data-glossary="tincture" class="max-w-md text-center text-xs text-text-muted/70">
+      <.icon name="flask" class="h-12 w-12" />
+      <p class="text-read">No tinctures installed</p>
+      <p data-glossary="tincture" class="max-w-md text-center text-note">
         {Prima.Glossary.sentence(:tincture)}
       </p>
-      <p class="text-xs text-text-muted/70">
+      <p class="text-note">
         Run <code class="font-mono">cyfr build compile &lt;path&gt;</code> to add one.
       </p>
     </div>

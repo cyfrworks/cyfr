@@ -2062,7 +2062,7 @@ defmodule PrismWeb.AquaPanelLive do
               <.aqua class="-m-0.5 h-9 w-9 max-lg:m-0 max-lg:h-7 max-lg:w-7" />
               <.sparkle :if={tl(@doors.aqua) != []} id="aqua-panel-waits" />
             </span>
-            <.strip_name words={@doors.aqua} />
+            <.strip_name words={@doors.aqua} hint="today's thread and your work (Ctrl+J)" />
           </button>
           <button
             :if={@phase == :ready}
@@ -2078,7 +2078,7 @@ defmodule PrismWeb.AquaPanelLive do
               <.icon name="chat" />
               <.sparkle :if={tl(@doors.chats) != []} id="aqua-panel-chats-wait" />
             </span>
-            <.strip_name words={@doors.chats} />
+            <.strip_name words={@doors.chats} hint="with people" />
           </button>
           <.strip_links context={@context} />
         </div>
@@ -2883,7 +2883,7 @@ defmodule PrismWeb.AquaPanelLive do
 
   # What a thread is known by, in the strip and in a list: today's date on
   # ink, a chat's letters on a round tint and a thread's on a square one,
-  # with the gold star while it holds something for the person.
+  # with the star while it holds something for the person.
   attr :icon, :map, required: true
   attr :at, :string, required: true, doc: "where it stands, which its star's id is made of"
 
@@ -2904,15 +2904,21 @@ defmodule PrismWeb.AquaPanelLive do
   end
 
   # A row's name beside its icon where the strip has room; under the
-  # pointer or the keyboard, its words: the name where the strip shows the
-  # icon alone, and what the row holds for the person.
+  # pointer or the keyboard, the name where the strip shows the icon alone,
+  # and what the row holds for the person, or with nothing held what it
+  # opens (`hint`).
   attr :words, :list, required: true
+  attr :hint, :string, default: nil
 
   defp strip_name(assigns) do
+    [name | held] = assigns.words
+    says = if held == [], do: assigns.hint, else: Enum.join(held, ", ")
+    assigns = assign(assigns, name: name, says: says)
+
     ~H"""
-    <span class="aqua-strip-name" aria-hidden="true">{hd(@words)}</span>
-    <span class="aqua-strip-tip" data-says={tl(@words) != [] && "true"} aria-hidden="true">
-      <b>{hd(@words)}</b><span :if={tl(@words) != []}>{@words |> tl() |> Enum.join(", ")}</span>
+    <span class="aqua-strip-name" aria-hidden="true">{@name}</span>
+    <span class="aqua-strip-tip" data-says={@says && "true"} aria-hidden="true">
+      <b>{@name}</b><span :if={@says}>{@says}</span>
     </span>
     """
   end

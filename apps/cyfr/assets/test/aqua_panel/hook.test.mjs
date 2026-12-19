@@ -16,11 +16,19 @@ function screen(width, height) {
     innerWidth: width,
     innerHeight: height,
     addEventListener: (type, fn) => (windowListeners[type] = fn),
-    removeEventListener: (type) => delete windowListeners[type]
+    removeEventListener: (type) => delete windowListeners[type],
+    // The clock of the stars asks these; with no star it does nothing.
+    matchMedia: () => ({matches: false, addEventListener() {}, removeEventListener() {}})
+  }
+  globalThis.IntersectionObserver = class {
+    disconnect() {}
   }
 }
 beforeEach(() => screen(1280, 800))
-afterEach(() => delete globalThis.window)
+afterEach(() => {
+  delete globalThis.window
+  delete globalThis.IntersectionObserver
+})
 
 // The panel as the server renders it: its data attributes, its listeners,
 // its message box, and the thread's menu (hidden) with the header's toggle.
@@ -236,7 +244,12 @@ describe("Ctrl+J", () => {
   test("sends toggle and keeps the browser's own binding off it", () => {
     const pushed = []
     const hook = Object.create(AquaPanelKeys)
-    Object.assign(hook, {el: {addEventListener() {}}, pushEvent: (event) => pushed.push(event), handleEvent() {}})
+    globalThis.document = {addEventListener() {}, removeEventListener() {}, querySelector: () => null, getElementById: () => null}
+    Object.assign(hook, {
+      el: {addEventListener() {}, querySelectorAll: () => []},
+      pushEvent: (event) => pushed.push(event),
+      handleEvent() {}
+    })
     hook.mounted()
     let prevented = false
     windowListeners.keydown(key({ctrlKey: true, preventDefault: () => (prevented = true)}))
@@ -245,6 +258,7 @@ describe("Ctrl+J", () => {
     assert.equal(prevented, true)
     hook.destroyed()
     assert.equal(windowListeners.keydown, undefined)
+    delete globalThis.document
   })
 })
 
@@ -274,6 +288,8 @@ describe("the list of threads, before the person", () => {
     const doc = {
       body: {},
       activeElement: null,
+      addEventListener() {},
+      removeEventListener() {},
       querySelector: () => null,
       getElementById: (id) => (id === "aqua-panel-sheet" && !open ? null : parts[id] ?? null)
     }
@@ -282,7 +298,7 @@ describe("the list of threads, before the person", () => {
     const list = part("aqua-panel-list", ["search", "aqua-panel-people"])
     part("aqua-strip", ["aqua-strip-start", "icon", "aqua-panel-button"])
     part("aqua-panel-sheet", ["message"])
-    const root = (parts["aqua-panel-root"] = {dataset: {showing}, addEventListener: (type, fn) => (heard[type] = fn)})
+    const root = (parts["aqua-panel-root"] = {dataset: {showing}, addEventListener: (type, fn) => (heard[type] = fn), querySelectorAll: () => []})
     list.getClientRects = () => [{}]
     list.querySelector = (selector) => (selector === 'input[type="search"]' ? parts.search : null)
     const hook = Object.assign(Object.create(AquaPanelKeys), {

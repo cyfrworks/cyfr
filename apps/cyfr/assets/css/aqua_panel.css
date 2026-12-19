@@ -364,7 +364,7 @@
   /* The list and the panel each take the screen, over the bar. */
   #aqua-panel-root[data-showing="list"] #aqua-panel-list,
   .aqua-panel { z-index: 71; inset: 0; width: auto; border-right: 0; box-shadow: none; }
-  .aqua-panel-pin { display: none; }
+  .icon-button.aqua-panel-pin { display: none; }
 
   /* In the hand the lines are a notice at the screen's top, each cut to
    * its name and what fits two lines, so the canvas under the hand, the card just

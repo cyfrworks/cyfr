@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 CYFR Works Inc.
 //
-// The one clock of the gold stars on the threads' icons and the doors'
+// The one clock of the stars on the threads' icons and the doors'
 // (PrismWeb.Drawings.sparkle/1, css/sparkle.css): whatever waits, one star
 // moves at a time. A star that a patch brought moves once at once
 // (`data-moves="arrive"`); after that the next star in sight takes its turn

@@ -22,6 +22,7 @@ defmodule PrismWeb.LookTest do
   # frame, and the search.
   @shared ~w(
     components/core_components.ex
+    components/drawings.ex
     components/layouts.ex
     components/layouts/app.html.heex
     components/layouts/root.html.heex
@@ -29,6 +30,10 @@ defmodule PrismWeb.LookTest do
     live/settings_live.ex
     live/settings_live/page.ex
     live/settings_live/preferences_live.ex
+    live/settings_live/people_live.ex
+    live/settings_live/platform_live.ex
+    live/settings_live/memory_live.ex
+    live/settings_live/setup_live.ex
     live/vault_live.ex
     live/api_keys_live.ex
     live/webhooks_live.ex
@@ -39,6 +44,8 @@ defmodule PrismWeb.LookTest do
     live/settings_live/setup_live.ex
     live/settings_live/memory_live.ex
     live/command_palette_live_component.ex
+    live/aqua_panel_live.ex
+    live/shell_live/door.ex
   )
 
   defp shared,
@@ -87,7 +94,8 @@ defmodule PrismWeb.LookTest do
 
       for name <- ~w(surface-base surface-raised surface-overlay accent-primary accent-hover
                      accent-muted on-accent text-primary text-secondary text-muted border-default
-                     border-focus status-success status-error status-warning status-info) do
+                     border-control border-focus status-success status-error status-warning
+                     status-info work-surface wait-surface error-surface magic) do
         assert {"#" <> _, "#" <> _} = roles["--color-" <> name], name
       end
 
@@ -112,15 +120,26 @@ defmodule PrismWeb.LookTest do
       end
 
       # The words on the one solid button, at rest and under the pointer.
-      for side <- [0, 1], fill <- ~w(accent-primary accent-muted) do
+      for side <- [0, 1], fill <- ~w(accent-primary accent-hover accent-muted) do
         ratio = contrast(of.("on-accent", side), of.(fill, side))
-        assert ratio >= 4.4, "on-accent on #{fill}: #{Float.round(ratio, 2)}"
+        assert ratio >= 4.5, "on-accent on #{fill}: #{Float.round(ratio, 2)}"
       end
 
-      # A status said in words, and a link, on the two grounds a page has.
+      # A state's ink on the ground named for it.
       for side <- [0, 1],
-          surface <- ~w(surface-base surface-raised),
-          ink <- ~w(status-success status-error status-warning status-info accent-hover) do
+          {ink, ground} <- [
+            {"status-success", "work-surface"},
+            {"status-warning", "wait-surface"},
+            {"status-error", "error-surface"}
+          ] do
+        ratio = contrast(of.(ink, side), of.(ground, side))
+        assert ratio >= 4.5, "#{ink} on #{ground}: #{Float.round(ratio, 2)}"
+      end
+
+      # A status said in words, on every ground a page has.
+      for side <- [0, 1],
+          surface <- ~w(surface-base surface-raised surface-overlay),
+          ink <- ~w(status-success status-error status-warning status-info magic) do
         ratio = contrast(of.(ink, side), of.(surface, side))
 
         assert ratio >= 4.5,
@@ -184,59 +203,48 @@ defmodule PrismWeb.LookTest do
   end
 
   describe "an avatar" do
-    # The luminance of a colour Tailwind writes as `oklch(L% C H)`.
-    defp oklch_luminance(value) do
-      [_, l, c, h] = Regex.run(~r/oklch\(([0-9.]+)% ([0-9.]+) ([0-9.]+)\)/, value)
-      [l, c, h] = Enum.map([l, c, h], &elem(Float.parse(&1), 0))
-      {l, hue} = {l / 100, h * :math.pi() / 180}
-      {a, b} = {c * :math.cos(hue), c * :math.sin(hue)}
-      cube = &(&1 * &1 * &1)
-      lc = cube.(l + 0.3963377774 * a + 0.2158037573 * b)
-      mc = cube.(l - 0.1055613458 * a - 0.0638541728 * b)
-      sc = cube.(l - 0.0894841775 * a - 1.2914855480 * b)
-      clamp = &min(max(&1, 0.0), 1.0)
-      r = clamp.(4.0767416621 * lc - 3.3077115913 * mc + 0.2309699292 * sc)
-      g = clamp.(-1.2684380046 * lc + 2.6097574011 * mc - 0.3413193965 * sc)
-      bl = clamp.(-0.0041960863 * lc - 0.7034186147 * mc + 1.7076147010 * sc)
-      0.2126 * r + 0.7152 * g + 0.0722 * bl
-    end
+    test "draws its letter in an ink that is read on its ground, on every tint, in light and in dark" do
+      roles = roles()
+      tints = for key <- 1..200, uniq: true, do: CoreComponents.tint(key)
+      assert length(tints) >= 4
 
-    test "draws a white initial that is read on every one of its colours, in light and in dark" do
-      ramps = pairs(@css)
-      tints = CoreComponents.avatar_tints()
-      assert length(tints) >= 6
-
-      for "bg-" <> colour <- tints,
-          {mode, value} <- Enum.zip(~w(light dark), Tuple.to_list(ramps["--color-" <> colour])) do
-        ratio = 1.05 / (oklch_luminance(value) + 0.05)
-        assert ratio >= 4.5, "white on #{colour} in #{mode}: #{Float.round(ratio, 2)}"
+      for tint <- tints, side <- [0, 1] do
+        ["bg-" <> ground, "text-" <> ink] = String.split(tint, " ")
+        of = &elem(roles["--color-" <> &1], side)
+        ratio = contrast(of.(ink), of.(ground))
+        assert ratio >= 4.5, "#{ink} on #{ground}: #{Float.round(ratio, 2)}"
       end
 
       html = render_component(&CoreComponents.avatar/1, name: "ada")
+      assert html =~ CoreComponents.tint("ada")
+      assert html |> LazyHTML.from_fragment() |> LazyHTML.text() |> String.trim() == "A"
+    end
+  end
 
-      class =
-        html
-        |> LazyHTML.from_fragment()
-        |> LazyHTML.query("span")
-        |> LazyHTML.attribute("class")
-        |> hd()
+  describe "the drawings" do
+    test "hold every icon a page names" do
+      names =
+        for file <- Path.wildcard(Path.expand("../../lib/prism_web/**/*.{ex,heex}", __DIR__)),
+            [_, name] <- Regex.scan(~r/(?:<\.icon\s+name=|\bicon: )"([a-z]+)"/, File.read!(file)),
+            # The nav's Aqua wears its face.
+            name != "aqua",
+            uniq: true,
+            do: name
 
-      assert class =~ "text-white"
-      refute class =~ "text-text-primary"
-      assert Enum.any?(tints, &(class =~ &1))
-      assert html =~ ">\n  A\n" or String.contains?(html, "A")
+      assert length(names) >= 20
+      assert names -- PrismWeb.Drawings.icons() == []
+    end
+
+    test "give a tincture without an icon the same flask each time" do
+      flask = fn name -> render_component(&PrismWeb.Drawings.flask/1, name: name) end
+      assert flask.("release-checklist") == flask.("release-checklist")
+      assert length(for name <- 1..40, uniq: true, do: flask.("t#{name}")) > 6
     end
   end
 
   describe "what every page shares" do
-    # The one exception is exact: an avatar's fills, a person's own colour
-    # that is the same in light and in dark, and the white initial on them.
     test "names its colours by the roles, never by a grey or a hue of Tailwind's" do
-      avatar = ["text-read font-semibold text-white" | CoreComponents.avatar_tints()]
-
       for {file, source} <- shared() do
-        source = Enum.reduce(avatar, source, &String.replace(&2, &1, ""))
-
         found =
           Regex.scan(
             ~r/\b(?:bg|text|border|ring|divide|outline|placeholder|from|to|fill|stroke)-(?:gray|slate|zinc|blue|red|amber|green|emerald|yellow|indigo|purple|sky|orange|rose|teal|violet)-\d{2,3}\b|\b(?:text|bg|border)-white\b/,
@@ -247,8 +255,8 @@ defmodule PrismWeb.LookTest do
       end
     end
 
-    test "sets text in the scale's sizes alone: 14 for what is read, 13, 12 for a label, nothing smaller" do
-      for {name, rem} <- [{"read", "0.875"}, {"note", "0.8125"}, {"label", "0.75"}] do
+    test "sets text in the scale's sizes alone: 16 for what is read, 15, 14 for a label, nothing smaller" do
+      for {name, rem} <- [{"read", "1"}, {"note", "0.9375"}, {"label", "0.875"}] do
         assert @css =~ "--text-#{name}: #{rem}rem;", name
       end
 

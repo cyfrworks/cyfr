@@ -6,10 +6,9 @@ defmodule PrismWeb.Drawings do
   Everything Prism draws by hand: its line icons (`icon/1`), the capybara
   that is Aqua (`aqua/1`, `bath/1`), the flask a tincture wears when it
   ships no icon of its own (`flask/1`), and the marks that say something:
-  a gold star, that something waits for the person (`waits/1`, and on a
-  thread's icon `sparkle/1`, which moves now and then), and a flat purple
-  one, that a tincture is new (`new_star/1`). Aqua at work is neither: it is
-  bubbles (`bubbles/1`).
+  the star, that something waits for the person (`waits/1`, and on a
+  thread's icon `sparkle/1`, which moves now and then) or that a tincture is
+  new (`new_star/1`), and bubbles, that Aqua is at work (`bubbles/1`).
 
   Each is an inline SVG in the colours of `assets/css/app.css`, so it
   follows light and dark. None says anything to a screen reader: the words
@@ -233,7 +232,7 @@ defmodule PrismWeb.Drawings do
   end
 
   # The one star of the look, round and flat, about its middle: each size
-  # drawn for itself. What it says is its colour: gold waits, purple is new.
+  # drawn for itself.
   @stars %{
     whole:
       "M-.45 -9.08C-.23 -9.59 .3 -9.91 .86 -9.86C1.42 -9.81 1.89 -9.41 2.02 -8.86C2.46 -6.92 2.55 -4.69 3.77 -3.28C4.88 -2.01 6.74 -1.42 8.41 -.75C8.97 -.52 9.32 .04 9.28 .65C9.24 1.25 8.81 1.76 8.22 1.91C6.43 2.36 4.42 2.56 3.09 3.68C1.65 4.88 1.08 6.99 .27 8.81C.05 9.31 -.46 9.6 -1 9.55C-1.54 9.49 -1.98 9.09 -2.1 8.56C-2.49 6.71 -2.76 4.65 -3.91 3.28C-4.92 2.07 -6.62 1.44 -8.17 .81C-8.76 .58 -9.12 -.01 -9.08 -.63C-9.03 -1.26 -8.59 -1.79 -7.98 -1.94C-6.29 -2.36 -4.36 -2.51 -3.12 -3.58C-1.64 -4.87 -1.26 -7.16 -.45 -9.08Z",
@@ -246,7 +245,7 @@ defmodule PrismWeb.Drawings do
   }
 
   attr :size, :atom, default: :whole, values: ~w(whole mid small grain)a
-  attr :colour, :string, default: "var(--star)"
+  attr :colour, :string, default: "var(--color-magic)"
   attr :rest, :global, include: ~w(transform)
 
   defp star(assigns) do
@@ -263,7 +262,7 @@ defmodule PrismWeb.Drawings do
   def new_star(assigns) do
     ~H"""
     <svg class={[@class, "shrink-0"]} viewBox="-10 -10 20 20" aria-hidden="true">
-      <.star colour="var(--color-magic)" />
+      <.star />
     </svg>
     """
   end
@@ -271,7 +270,7 @@ defmodule PrismWeb.Drawings do
   attr :class, :any, default: "h-[18px] w-[18px]"
 
   @doc """
-  The gold star, still: something waits for the person. It stands beside
+  The star, still: something waits for the person. It stands beside
   the words that say what.
   """
   def waits(assigns) do
@@ -303,7 +302,7 @@ defmodule PrismWeb.Drawings do
   attr :id, :string, required: true
 
   @doc """
-  The gold star on the corner of a thread's or a door's icon: it holds
+  The star on the corner of a thread's or a door's icon: it holds
   something new, or something that waits for the person. The words of the
   row say which, and how many. The panel's clock
   (`assets/js/aqua_panel/sparkle.js`) says when it moves, in `data-moves`,
@@ -346,7 +345,7 @@ defmodule PrismWeb.Drawings do
 
   defp grain(assigns) do
     ~H"""
-    <.star size={:grain} />
+    <.star size={:grain} colour="var(--yuzu)" />
     """
   end
 
@@ -442,9 +441,9 @@ defmodule PrismWeb.Drawings do
           stroke-linecap="round"
         />
       </g>
-      <.star colour="var(--color-magic)" transform="translate(915.5 121.5) scale(2)" />
-      <.star size={:mid} colour="var(--color-magic)" transform="translate(954.5 158.5) scale(2.1)" />
-      <.star size={:small} colour="var(--color-magic)" transform="translate(890.5 74.5) scale(2.8)" />
+      <.star transform="translate(915.5 121.5) scale(2)" />
+      <.star size={:mid} transform="translate(954.5 158.5) scale(2.1)" />
+      <.star size={:small} transform="translate(890.5 74.5) scale(2.8)" />
       <path
         d="M-10 356C40 356 40 344 92 344S144 356 196 356S248 344 300 344S352 356 404 356S456 344 508 344S560 356 612 356S664 344 716 344S768 356 820 356S872 344 924 344S976 356 1028 356S1080 344 1130 344V570H-10Z"
         fill="var(--water)"
