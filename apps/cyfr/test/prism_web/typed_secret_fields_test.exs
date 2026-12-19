@@ -19,6 +19,7 @@ defmodule PrismWeb.TypedSecretFieldsTest do
 
   use PrismWeb.ConnCase, async: false
 
+  import Cyfr.Test.AquaPage, only: [tree!: 0]
   import Prima.Test.Wait
 
   alias CyfrWeb.TypedSecrets
@@ -356,6 +357,27 @@ defmodule PrismWeb.TypedSecretFieldsTest do
       submit.("sk-asked")
       {:ok, entries} = Sanctum.Vault.list(ctx)
       assert Enum.any?(entries, &(&1.name == name))
+    end
+
+    test "a key pasted on Aqua's page", %{conn: conn, ctx: ctx} do
+      tree!()
+      Cyfr.Test.SeedBundle.lay!(["openai"])
+      :ok = Sanctum.TestContext.shipped!(ctx.athanor_id)
+      {:ok, %{errors: 0}} = Compendium.AutoIndexer.scan(ctx: ctx)
+      {view, _html} = mount_athanor(conn, "/aqua")
+      opener = ~s(#aqua-key-openai [data-test="paste-key"])
+      wait_until(fn -> has_element?(view, opener) end, 5_000, "the key's row")
+      view |> element(opener) |> render_click()
+      form = "aqua-key-form-openai"
+
+      view |> typed_form("#" <> form, %{"key" => "sk-pasted"}) |> render_submit()
+      ref = proven!(view, ctx, form)
+      view |> form("#" <> form, lost("key")) |> render_submit()
+
+      assert under(view, "aqua-key-input-openai-refusal")
+      assert state(ctx, ref) == "cancelled"
+      refute page_state(view) =~ "cnf_"
+      Cyfr.Test.Sandbox.end_views()
     end
 
     test "the words after a program's command", %{conn: conn, ctx: ctx} do

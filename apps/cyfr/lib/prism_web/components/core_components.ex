@@ -1049,11 +1049,6 @@ defmodule PrismWeb.CoreComponents do
   # Form Inputs
   # ============================================================================
 
-  # How every text control of a form is drawn.
-  defp field_look,
-    do:
-      "w-full rounded-lg border border-border-default bg-surface-base px-3 py-2 text-read text-text-primary placeholder:text-text-muted focus:border-border-focus focus:outline-none focus:ring-1 focus:ring-border-focus"
-
   attr :type, :string, default: "text"
   attr :class, :string, default: ""
 
@@ -1065,7 +1060,7 @@ defmodule PrismWeb.CoreComponents do
     <input
       type={@type}
       class={[
-        field_look(),
+        "w-full rounded-lg border border-border-default bg-surface-base px-3 py-2 text-read text-text-primary placeholder:text-text-muted focus:border-border-focus focus:outline-none focus:ring-1 focus:ring-border-focus",
         @class
       ]}
       aria-describedby={@rest[:id] && @rest[:id] <> "-refusal"}
@@ -1083,7 +1078,7 @@ defmodule PrismWeb.CoreComponents do
     ~H"""
     <textarea
       class={[
-        field_look(),
+        "w-full rounded-lg border border-border-default bg-surface-base px-3 py-2 text-read text-text-primary placeholder:text-text-muted focus:border-border-focus focus:outline-none focus:ring-1 focus:ring-border-focus",
         @class
       ]}
       aria-describedby={@rest[:id] && @rest[:id] <> "-refusal"}
@@ -1102,8 +1097,9 @@ defmodule PrismWeb.CoreComponents do
   to draw.
 
   `as` is how it is drawn: `password`, hidden as it is typed; `text`, for
-  what a person checks by eye; or `lines`, a text area. `look` replaces
-  the control's classes and `class` adds to them.
+  what a person checks by eye; or `lines`, a text area. It looks as
+  `input/1` or `textarea/1` does, with `class` added; `look` is the whole
+  look of one drawn otherwise.
   """
   attr :id, :string, required: true
   attr :field, :string, required: true
@@ -1116,16 +1112,19 @@ defmodule PrismWeb.CoreComponents do
     include: ~w(required placeholder rows)
 
   def secret_field(assigns) do
-    assigns =
-      assign(assigns,
-        name: CyfrWeb.TypedSecrets.name(assigns.field),
-        classes: [assigns.look || field_look(), assigns.class],
-        rest: Map.put_new(assigns.rest, :"aria-describedby", assigns.id <> "-refusal")
-      )
+    assigns = assign(assigns, :name, CyfrWeb.TypedSecrets.name(assigns.field))
 
     ~H"""
-    <textarea :if={@as == "lines"} id={@id} name={@name} class={@classes} {@rest}></textarea>
-    <input :if={@as != "lines"} id={@id} name={@name} type={@as} class={@classes} {@rest} />
+    <.textarea :if={@as == "lines"} id={@id} name={@name} class={@class} {@rest} />
+    <.input :if={@as != "lines" && !@look} id={@id} name={@name} type={@as} class={@class} {@rest} />
+    <input
+      :if={@as != "lines" && @look}
+      id={@id}
+      name={@name}
+      type={@as}
+      class={@look}
+      {Map.put_new(@rest, :"aria-describedby", @id <> "-refusal")}
+    />
     """
   end
 

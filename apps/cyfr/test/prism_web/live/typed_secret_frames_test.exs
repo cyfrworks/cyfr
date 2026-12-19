@@ -19,6 +19,7 @@ defmodule PrismWeb.TypedSecretFramesTest do
 
   use PrismWeb.ConnCase, async: false
 
+  import Cyfr.Test.AquaPage, only: [tree!: 0]
   import ExUnit.CaptureLog
   import Prima.Test.Wait
 
@@ -100,6 +101,14 @@ defmodule PrismWeb.TypedSecretFramesTest do
         "note" => @planted
       },
       broken: {:held, :unread}
+    },
+    %{
+      field: "key",
+      page: "/aqua",
+      event: "paste_key",
+      shipped: "openai",
+      with: %{"provider" => "openai", "note" => @planted},
+      broken: {:system_layer_asks, :unread}
     },
     %{
       field: "code",
@@ -299,9 +308,19 @@ defmodule PrismWeb.TypedSecretFramesTest do
   defp at_form!(conn, ctx, form) do
     entry = form[:entry] && entry!(ctx, form.entry)
     if form[:program], do: program!(ctx, form.program)
+    if form[:shipped], do: shipped!(ctx, form.shipped)
     browser = browse!(conn, form.page)
     drawn!(browser, form)
     {browser, if(entry, do: Map.put(form.with, "entry_id", entry), else: form.with)}
+  end
+
+  # A key's brain as CYFR ships it, whose definition names where a paste goes.
+  defp shipped!(ctx, name) do
+    tree!()
+    Cyfr.Test.SeedBundle.lay!([name])
+    :ok = Sanctum.TestContext.shipped!(ctx.athanor_id)
+    {:ok, %{errors: 0}} = Compendium.AutoIndexer.scan(ctx: ctx)
+    assert {:ok, _key} = Aqua.shipped_key(ctx, name)
   end
 
   # The window's program, on this CYFR.
