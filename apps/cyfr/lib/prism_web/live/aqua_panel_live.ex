@@ -409,7 +409,7 @@ defmodule PrismWeb.AquaPanelLive do
   # The strip is read whether the panel is open or not; a panel the session
   # left open is opened again, and a closed one reads today's count.
   defp restore(%{assigns: %{phase: :ready, kept: key}} = socket) do
-    socket = read_threads(socket)
+    socket = read_list(socket)
 
     case Arca.Cache.get(key) do
       {:ok, %{open: true}} -> open_on(socket, nil)
@@ -419,8 +419,7 @@ defmodule PrismWeb.AquaPanelLive do
 
   defp restore(socket), do: socket
 
-  defp read_closed(socket),
-    do: socket |> count_today() |> read_waits()
+  defp read_closed(socket), do: read_waits(socket)
 
   defp remember(%{assigns: %{kept: key, open: open}} = socket) do
     Arca.Cache.put(key, %{open: open}, @kept_ttl_ms)
@@ -432,16 +431,25 @@ defmodule PrismWeb.AquaPanelLive do
   # ============================================================================
 
   # Today's daily thread as it stands, made by nothing here: its date in
-  # the person's zone, the thread of that date if there is one, and how
-  # many of its posts the person has not seen, none without one. Unread,
-  # what was held stands.
-  defp count_today(socket) do
+  # the person's stored zone, the thread of that date if there is one, and
+  # how many of its posts the person has not seen, none without one. So
+  # today moves past midnight, and either way with a change of zone. A
+  # closed panel follows one it had not read before from its read mark
+  # (`catch_up/2`). Unread, what was held stands.
+  defp read_today(%{assigns: %{day: before, today: held}} = socket) do
     day = Aqua.today(socket.assigns.context)
 
     case Threads.day(actor(socket), day) do
-      {:ok, today} -> socket |> assign(:day, day) |> held_today(today)
-      {:error, :not_found} -> assign(socket, day: day, today: nil, unread: 0, cooking: false)
-      {:error, _unread} -> socket
+      {:ok, today} ->
+        socket = socket |> assign(:day, day) |> held_today(today)
+        new? = before != nil and (held == nil or held.id != today.id)
+        if new?, do: catch_up(socket, today), else: socket
+
+      {:error, :not_found} ->
+        assign(socket, day: day, today: nil, unread: 0, cooking: false)
+
+      {:error, _unread} ->
+        socket
     end
   end
 
@@ -474,14 +482,14 @@ defmodule PrismWeb.AquaPanelLive do
 
     case own_thread(socket, ref) do
       nil -> show_screen(socket)
-      thread -> socket |> count_today() |> reach(thread)
+      thread -> socket |> read_today() |> reach(thread)
     end
     |> read_waits()
   end
 
   # A row of the strip's pressed: the panel is open on it.
   defp from_strip(%{assigns: %{open: false}} = socket),
-    do: socket |> assign(:open, true) |> count_today() |> remember()
+    do: socket |> assign(:open, true) |> read_today() |> remember()
 
   defp from_strip(socket), do: socket
 
@@ -835,6 +843,18 @@ defmodule PrismWeb.AquaPanelLive do
 
   defp close_menu(socket), do: push_event(socket, "aqua:close_menu", %{})
 
+  # What the strip lists, its rows' numbers and the tabs' sums with them
+  # (`listed/2`, `unfolded/2`): one read of all of it, at every announcement
+  # of any of it, so no number of it moves without the others.
+  defp read_list(socket) do
+    socket = socket |> read_today() |> read_threads()
+
+    case socket.assigns.earlier do
+      %{limit: limit} -> read_earlier(socket, limit)
+      nil -> socket
+    end
+  end
+
   # Every workspace thread and chat of the person's not archived, the
   # latest activity first, each with its count of what is new: one read
   # under the panel's context. One that
@@ -886,11 +906,6 @@ defmodule PrismWeb.AquaPanelLive do
            Aqua.threads(ctx, kinds: [:daily, :workspace], archived: true, limit: limit + 1),
          do: {:ok, Enum.reject(days, &(today && &1.id == today.id)) ++ shelved}
   end
-
-  defp read_list(%{assigns: %{earlier: nil}} = socket), do: read_threads(socket)
-
-  defp read_list(%{assigns: %{earlier: %{limit: limit}}} = socket),
-    do: socket |> read_threads() |> read_earlier(limit)
 
   # A thread of the person's own athanor, read under the panel's context:
   # an id another athanor holds names nothing here.
@@ -1729,17 +1744,11 @@ defmodule PrismWeb.AquaPanelLive do
 
   def handle_info(%ThreadEvent{}, socket), do: {:noreply, socket}
 
-  # Today's count as the person's list announces it, a read mark moved
-  # among the changes, with the day read again (`follow_day/3`).
-  def handle_info(
-        %ThreadListed{kind: :daily, id: id, unread: unread},
-        %{assigns: %{phase: :ready}} = socket
-      ),
-      do: {:noreply, follow_day(socket, id, unread)}
-
-  # A workspace thread moved, was read or left: the list is read again.
-  def handle_info(%ThreadListed{kind: :workspace}, %{assigns: %{phase: :ready}} = socket),
-    do: {:noreply, read_list(socket)}
+  # A daily or a workspace thread moved, was read or left: the list is read
+  # again.
+  def handle_info(%ThreadListed{kind: kind}, %{assigns: %{phase: :ready}} = socket)
+      when kind in [:daily, :workspace],
+      do: {:noreply, read_list(socket)}
 
   # A thread deleted: today's is made again by the next open, and the
   # thread shown, or the room of the crew member's thread shown, leaves
@@ -1875,48 +1884,12 @@ defmodule PrismWeb.AquaPanelLive do
 
   defp on_tab(socket, _tab), do: socket
 
-  # The person's day, read again: the date now in their stored zone, and
-  # the thread of that date. An announced daily thread of that date is
-  # today's, with the count it carries; when the date moved and the
-  # announced thread is another day's, today's is read as it stands. A
-  # zone changed elsewhere, or midnight passed while the page stayed, moves
-  # today either way. Nothing here makes a thread.
-  # The day turned, as the clock or a moved zone reads it: today's thread
-  # is read, and a closed panel follows it from its read mark, as it does
-  # when the thread is announced first (`follow_day/3`), so whichever comes
-  # first its lines float.
+  # The day turned, with nothing announced: what the strip lists is read
+  # again, today's among it.
   defp turn_day(socket) do
-    if Aqua.today(socket.assigns.context) == socket.assigns.day do
-      socket
-    else
-      socket = count_today(socket)
-
-      case socket.assigns.today do
-        %{} = today -> catch_up(socket, today)
-        nil -> socket
-      end
-    end
-  end
-
-  defp follow_day(socket, id, unread) do
-    day = Aqua.today(socket.assigns.context)
-
-    case socket.assigns do
-      %{today: %{id: ^id}, day: ^day} ->
-        assign(socket, :unread, unread || 0)
-
-      %{day: held} ->
-        case own_thread(socket, id) do
-          %{kind: "daily", day: ^day} = thread ->
-            socket |> assign(day: day, today: thread, unread: unread || 0) |> catch_up(thread)
-
-          _another_day when held == day ->
-            socket
-
-          _another_day ->
-            count_today(socket)
-        end
-    end
+    if Aqua.today(socket.assigns.context) == socket.assigns.day,
+      do: socket,
+      else: read_list(socket)
   end
 
   # ============================================================================
@@ -2764,23 +2737,24 @@ defmodule PrismWeb.AquaPanelLive do
     """
   end
 
-  # The strip's rows: the chosen tab's threads, as read, the latest activity
-  # first; Aqua's after today's daily thread.
-  defp strip(%{door: "chats"} = assigns),
-    do: Enum.map(chats(assigns.threads), &thread_icon(&1, assigns))
+  # The strip's rows: the chosen tab's threads.
+  defp strip(assigns), do: assigns |> listed(assigns.door) |> Enum.map(&thread_icon(&1, assigns))
 
-  defp strip(assigns),
-    do: [
-      thread_icon(today_row(assigns), assigns)
-      | Enum.map(works(assigns.threads), &thread_icon(&1, assigns))
-    ]
+  # What a tab lists, as read, the latest activity first; Aqua's after
+  # today's daily thread.
+  defp listed(assigns, "chats"), do: chats(assigns.threads)
+  defp listed(assigns, _aqua), do: [today_row(assigns) | works(assigns.threads)]
+
+  # And what is unfolded at its foot, the chosen tab's alone.
+  defp unfolded(%{earlier: %{rows: rows}, door: door}, door), do: rows
+  defp unfolded(_assigns, _door), do: []
 
   # And those unfolded at its foot: the tab's earlier days and archived
   # ones, each reached as it is pressed, wherever it lives.
-  defp earlier_strip(%{earlier: nil}), do: []
-
-  defp earlier_strip(%{earlier: %{rows: rows}} = assigns),
-    do: for(thread <- rows, do: %{thread_icon(thread, assigns) | push: "earlier_thread"})
+  defp earlier_strip(assigns) do
+    for thread <- unfolded(assigns, assigns.door),
+        do: %{thread_icon(thread, assigns) | push: "earlier_thread"}
+  end
 
   # New's press: under Chats it opens the card, and puts an open one away.
   defp start_event("chats", true), do: "close_people"
@@ -2931,16 +2905,13 @@ defmodule PrismWeb.AquaPanelLive do
   defp sheet_label(%{label: label}, "chat"), do: label
   defp sheet_label(_external, _to), do: "Your Aqua"
 
-  # The two tabs, each its name and its rows' numbers summed, chosen or not.
-  defp doors(%{threads: threads} = assigns) do
-    %{
-      aqua: door("Aqua", [today_row(assigns) | works(threads)]),
-      chats: door("Chats", chats(threads))
-    }
-  end
+  # The two tabs, each its name and the numbers of the rows it lists summed,
+  # those unfolded at its foot among them.
+  defp doors(assigns),
+    do: %{aqua: door("Aqua", assigns, "aqua"), chats: door("Chats", assigns, "chats")}
 
-  defp door(name, threads) do
-    counts = Enum.map(threads, &counted/1)
+  defp door(name, assigns, door) do
+    counts = Enum.map(listed(assigns, door) ++ unfolded(assigns, door), &counted/1)
 
     sums = %{
       working: Enum.sum_by(counts, & &1.working),

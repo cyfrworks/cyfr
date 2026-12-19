@@ -3130,6 +3130,64 @@ defmodule PrismWeb.AquaPanelLiveTest do
       Cyfr.Test.Sandbox.end_views()
     end
 
+    # The unread numbers the strip's rows wear, summed, and the chosen
+    # tab's.
+    defp summed(panel) do
+      html = panel |> render() |> LazyHTML.from_fragment()
+
+      unread = fn at ->
+        html
+        |> LazyHTML.query(at <> " [data-unread]")
+        |> LazyHTML.attribute("data-unread")
+        |> Enum.sum_by(&String.to_integer/1)
+      end
+
+      {unread.("#aqua-strip-threads"), unread.("#aqua-strip-doors [aria-selected=true]")}
+    end
+
+    test "a tab's number is its rows' summed, the unfolded ones among them, in every window, and an earlier day read in one is read in both",
+         %{conn: conn, me: me, user: user, other: other, team: team} do
+      today = today!(me)
+      {:ok, earlier} = Threads.daily(Sanctum.Context.actor(me), Date.add(today.day, -2))
+      fire!(me, earlier, "Weekly")
+      fire!(me, today, "Morning brief")
+      shelved = workspace!(me, "Shelved")
+      _post = finished!(me, shelved)
+      {:ok, _} = Threads.archive(Sanctum.Context.actor(me), shelved.id)
+
+      [a, b] = panels = for _ <- 1..2, do: child!(settled_desktop!(conn), "aqua-panel")
+      for panel <- panels, do: assert(summed(panel) == {1, 1})
+      for panel <- panels, do: earlier!(panel)
+      for panel <- panels, do: assert(summed(panel) == {3, 3})
+
+      press!(a, "#aqua-strip-thread-#{earlier.id} button")
+      on_thread!(child!(a, "aqua-panel-pane"), earlier.id)
+
+      for panel <- panels do
+        wait_until(fn -> says(panel, earlier.id) == earlier.title end, 5_000, "the day read")
+        assert summed(panel) == {2, 2}
+      end
+
+      # A post there counts again where it is not open, on its row and the
+      # tab at once.
+      render_click(a, "close", %{})
+      fire!(me, earlier, "Weekly")
+      wait_until(fn -> summed(b) == {3, 3} end, 5_000, "the post counted")
+
+      # Folded, its rows leave the sum with it; chats the same.
+      press!(b, "#aqua-strip-earlier")
+      assert summed(b) == {1, 1}
+      {:ok, _} = Sanctum.SharedThreads.archive(instance(), user.user_id, team.id)
+      chats!(b)
+      wait_until(fn -> summed(b) == {0, 0} end)
+      earlier!(b)
+      assert summed(b) == {1, 1}
+      {:ok, _} = Sanctum.SharedThreads.post(instance(), other.user_id, team.id, "two")
+      wait_until(fn -> summed(b) == {2, 2} end, 5_000, "the archived chat's line counted")
+
+      Cyfr.Test.Sandbox.end_views()
+    end
+
     test "more earlier days and archived threads than a page are all reached, the latest first, by Show more at their end, whatever else the list holds",
          %{conn: conn, me: me, user: user} do
       today = today!(me)
