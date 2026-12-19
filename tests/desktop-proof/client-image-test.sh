@@ -27,7 +27,9 @@
 #            no script run, and the preparing container is removed
 #   failing  the first script fails and the image's removal is refused:
 #            the run fails, the other scripts still run, and the script's
-#            failure is reported before the image left behind
+#            failure is reported before the image left behind; of the
+#            script that failed alone, what its CYFR refused and the end of
+#            its log, redacted, are kept with its record
 #   kept     every script passes and the image's removal is refused: the
 #            run fails naming the image
 #   part     PROOF_PART=1/2 runs one and two, 2/2 three, 1/1 all three,
@@ -45,7 +47,7 @@ trap 'rm -rf "$BASE"' EXIT
 TREE="$BASE/tree"
 mkdir -p "$TREE/tests/desktop-proof" "$TREE/tests/release-boot" "$TREE/tests/browser" "$TREE/tests/identity-proof" \
   "$TREE/scripts/ci" "$BASE/bin" "$BASE/system"
-cp "$HERE/home.sh" "$HERE/client.sh" "$HERE/image-release.sh" "$HERE/scrub-lines.mjs" "$HERE/scrub.mjs" \
+cp "$HERE/home.sh" "$HERE/client.sh" "$HERE/image-release.sh" "$HERE/refused.sh" "$HERE/scrub-lines.mjs" "$HERE/scrub.mjs" \
   "$TREE/tests/desktop-proof/"
 cp "$ROOT/scripts/ci/retry.sh" "$TREE/scripts/ci/"
 for name in one two three; do
@@ -53,7 +55,8 @@ for name in one two three; do
   : >"$TREE/tests/desktop-proof/$name/run.sh"
 done
 cat >"$TREE/tests/release-boot/release.sh" <<'STANDIN'
-# The CYFRs and fronts a script runs against, stood in: no step does anything.
+# The CYFRs and fronts a script runs against, stood in: no step does
+# anything, but that a CYFR started has a log and one refusal.
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 LOG_SECRETS=()
 declare -A IDENTITY_FRONTS=()
@@ -67,7 +70,10 @@ browser_home() { mkdir -p "$1"; }
 identity_directory() { IDENTITY_FRONTS[$1]="127.0.0.$((${#IDENTITY_FRONTS[@]} + 2))"; }
 identity_env() { :; }
 identity_reaches_directory() { :; }
-identity_start() { :; }
+SERVER_CELLS=()
+identity_start() { SERVER_CELLS+=("$1"); echo "booted with a-secret" >"$1/boot.log"; }
+cell_cyfr() { [ "$2" = rpc ] && printf 'REFUSED=12:00 - - unavailable why\nREFUSED=1 in all\n'; }
+redact_log() { sed 's/a-secret/[REDACTED]/'; }
 identity_standin() { :; }
 identity_front_start() { :; }
 cell_proxy_port() { echo 20002; }
@@ -168,7 +174,7 @@ run_case() {
   set +e
   PATH="$BASE/bin:$PATH" STANDIN_CASE=$1 STANDIN_FAILS="${2:-}" STANDIN_RM="${3:-}" STANDIN_CALLS="$BASE/$1/calls" \
     STANDIN_STATE="$BASE/$1/state" STANDIN_FETCHES="$BASE/$1/fetches" STANDIN_PROOFS="$BASE/$1/proofs" \
-    STANDIN_TREE="$TREE" STANDIN_SYSTEM="$BASE/system" TMPDIR="$BASE/$1/tmp" PROOF_RUN_PREFIX= \
+    PROOF_OUT="$BASE/$1/out" STANDIN_TREE="$TREE" STANDIN_SYSTEM="$BASE/system" TMPDIR="$BASE/$1/tmp" PROOF_RUN_PREFIX= \
     bash "$TREE/tests/desktop-proof/home.sh" "$BASE/app.deb" cyfr:proof >"$BASE/$1/log" 2>&1
   status=$?
   set -e
@@ -210,6 +216,10 @@ check "failing: the run fails, and the scripts after the failed one still run" \
   '[ "$status" != 0 ] && [ "$(cut -d" " -f1 "$BASE/failing/proofs" | paste -sd " ")" = "one three two" ]'
 check "failing: the script's failure is reported, then the image left behind" \
   '[ "$(grep "^::error::" "$BASE/failing/log")" = "$(printf "::error::tests/desktop-proof/one/run.sh failed\n::error::could not remove the client image %s" "$image")" ]'
+kept_of() { (cd "$BASE/failing/out" && find . -name 'refused-*' -o -name 'cyfr-*.log') | LC_ALL=C sort | paste -sd " "; }
+check "failing: what the failed script's CYFR refused and its log, redacted, are kept, and no other's" \
+  '[ "$(kept_of)" = "./one/cyfr-x.log ./one/refused-x.txt" ] && [ "$(cat "$BASE/failing/out/one/refused-x.txt")" = "$(printf "12:00 - - unavailable why\n1 in all")" ] &&
+    [ "$(cat "$BASE/failing/out/one/cyfr-x.log")" = "booted with [REDACTED]" ]'
 
 run_case kept "" refuse
 check "kept: every script passes, and the run fails naming the image left behind" \
