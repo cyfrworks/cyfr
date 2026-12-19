@@ -300,7 +300,7 @@ defmodule Sanctum.Vault.OAuthGrant do
              provider: entry.provider_hint,
              endpoints: decode_map(entry.oauth_endpoints),
              scopes: Map.get(params, :scopes) || decode_list(entry.oauth_scopes),
-             destination: entry.destination || "",
+             destination: entry.destination,
              attach_only: entry.attach_only != false
            }}
       end
