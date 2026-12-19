@@ -2244,7 +2244,7 @@ async function besideDocked(page) {
   const made = await ask({ op: "shared", action: "create", arguments: { title: "Docked chat" } });
   if (!OK(made)) throw new Error(`the docked chat was not made: ${JSON.stringify(made)}`);
   await pressChat(page, made.ok.id);
-  await page.waitForSelector('#aqua-panel-sheet[data-to="chat"] #shared-invite');
+  await page.click('#aqua-panel-sheet[data-to="chat"] #shared-more > summary');
   await page.click("#shared-invite");
   await page.waitForSelector("#shared-invite-form");
   const invite = [];
