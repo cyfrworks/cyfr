@@ -34,12 +34,12 @@ test("the token file's block is the console's roles, token for token, each a lig
 test("the console's core button and input draw with the roles the token file declares, and no other colour", () => {
   const core = read("../../../cyfr/lib/prism_web/components/core_components.ex")
   // The core button's own classes and its primary and secondary variants,
-  // the two the app's pages draw (button and .quiet), and the core input.
+  // the two the app's pages draw (button and .quiet), and the core field.
   const drawn = [
     core.match(/def button\(assigns\) do[\s\S]*?"(btn inline-flex[^"]*)"/)?.[1],
     core.match(/defp button_variant_class\("primary"\),\s*do:\s*"([^"]*)"/)?.[1],
     core.match(/defp button_variant_class\("secondary"\),\s*do:\s*"([^"]*)"/)?.[1],
-    core.match(/def input\(assigns\) do[\s\S]*?"(w-full[^"]*)"/)?.[1]
+    core.match(/def field_class,\s*do:\s*"([^"]*)"/)?.[1]
   ]
   assert.ok(drawn.every(Boolean), "the core button's classes, its two variants and the core input's classes")
   const declaredNames = new Set(roots[0].map(([name]) => name))
