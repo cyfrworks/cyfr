@@ -183,7 +183,8 @@ defmodule Opus.Brain do
   refusal and an answer that did not come name none, and change nothing
   of it. A listing beside a sign-in carries the
   plan its account answer names (`plan`), and the last check is known
-  with its time and whether the program answered (`checked`).
+  with its time, whether the program answered and, where it did not, the
+  driver's words for why (`checked`).
 
   This module is the one writer of all four, in `Arca.Cache` by the
   athanor, the row and its epoch, for a day, the last report winning. A
@@ -353,7 +354,13 @@ defmodule Opus.Brain do
           account: :signed_in | :signed_out | nil,
           listing: listing() | nil,
           version: String.t() | nil,
-          checked: %{at: DateTime.t(), ready: boolean()} | nil
+          checked:
+            %{
+              required(:at) => DateTime.t(),
+              required(:ready) => boolean(),
+              optional(:reason) => String.t()
+            }
+            | nil
         }
 
   @doc """
@@ -679,12 +686,20 @@ defmodule Opus.Brain do
   did not list them; or the refusal of the owner's hold, the session's
   open or the line's write, and `{:error, :lost}` for an answer that did
   not come.
+
+  A row is asked for its list once at a time: one asked while another
+  asks is given that one's answer, within the same bound (`@once_ms` and
+  the way out, 90 seconds).
   """
   @spec models(Sanctum.Context.t(), String.t()) ::
           {:ok, listed()} | {:error, {:signed_out, String.t()}} | {:error, term()}
-  def models(%Sanctum.Context{athanor_id: athanor_id, instance: instance} = ctx, row_id)
-      when is_binary(athanor_id) and athanor_id != "" and is_binary(row_id) do
-    id = "mdl_" <> Base.encode16(:crypto.strong_rand_bytes(16), case: :lower)
+  def models(%Sanctum.Context{athanor_id: athanor_id} = ctx, row_id)
+      when is_binary(athanor_id) and athanor_id != "" and is_binary(row_id),
+      do: list(ctx, row_id, &listing/1)
+
+  # The list asked by the holder of the key `key` names for the row.
+  defp list(%{athanor_id: athanor_id, instance: instance} = ctx, row_id, key) do
+    id = command_id("mdl_")
 
     with :ok <- interactive(ctx),
          {:ok, row} <-
@@ -693,11 +708,14 @@ defmodule Opus.Brain do
              :row_not_found
            ),
          :ok <- brain_row(row),
-         {:ok, pid} <- holder(instance, {athanor_id, id}) do
+         {:ok, pid} <- lister(instance, {athanor_id, key.(row)}) do
       command = %{"t" => "models", "id" => id}
+      ask = fn -> ask_once(pid, &{:once, owner(instance, athanor_id, row), command, &1}) end
 
-      case ask_once(pid, &{:once, owner(instance, athanor_id, row), command, &1}) do
-        {:ok, %{"t" => "models", "id" => ^id, "models" => models, "access" => access} = answer} ->
+      # The answer's id is the holder's own command's (`answer/2`), which
+      # another caller may have asked.
+      case gone_after(pid, ask) do
+        {:ok, %{"t" => "models", "models" => models, "access" => access} = answer} ->
           listing = %{
             models: Enum.map(models, &%{id: &1["id"], name: &1["name"], efforts: &1["efforts"]}),
             access: Enum.map(access, &%{id: &1["id"], name: &1["name"]}),
@@ -926,8 +944,9 @@ defmodule Opus.Brain do
           remember(owner, :checked, %{at: DateTime.utc_now(), ready: true})
 
         {:ok, %{"t" => "refused", "reason" => reason}} ->
-          remember(owner, :checked, %{at: DateTime.utc_now(), ready: false})
-          {:error, {:refused, detail(reason)}}
+          reason = detail(reason)
+          remember(owner, :checked, %{at: DateTime.utc_now(), ready: false, reason: reason})
+          {:error, {:refused, reason}}
 
         {:ok, _another_answer} ->
           {:error, :unreadable}
@@ -942,9 +961,10 @@ defmodule Opus.Brain do
 
   # What a login's good end did is read from the program's own account
   # answer, never from the login's words or its exit: an answer that names
-  # no account says nothing of a sign-in.
+  # no account says nothing of a sign-in. It is asked afresh: a list
+  # already being asked for may have been read before the login ended.
   defp signed(ctx, row_id) do
-    case models(ctx, row_id) do
+    case list(ctx, row_id, fn _row -> command_id("mdl_") end) do
       {:ok, %{account: :signed_in, plan: plan}} -> {:ok, %{account: :signed_in, plan: plan}}
       {:ok, _names_no_account} -> {:error, :not_signed_in}
       {:error, {:signed_out, text}} -> {:error, {:refused, text}}
@@ -955,6 +975,9 @@ defmodule Opus.Brain do
   # A row's check holder, one per row, keyed apart from every thread and
   # from the row's sign-in.
   defp checking(row_id), do: "check:" <> row_id
+
+  # A row's listing holder, one per row at its epoch.
+  defp listing(row), do: "models:#{row.id}:#{row.epoch}"
 
   # `ask`'s answer of the holder `pid`, given once the holder is gone: it
   # answers on its way out, so its key is free for the row's next check
@@ -1210,6 +1233,15 @@ defmodule Opus.Brain do
     case DynamicSupervisor.start_child(@holders, {__MODULE__, {instance, key, self()}}) do
       {:ok, pid} -> {:ok, pid}
       {:error, {:already_started, _pid}} -> {:error, :busy}
+      {:error, _reason} -> {:error, :unavailable}
+    end
+  end
+
+  # A listing's holder, or the one already asking for the key's list.
+  defp lister(instance, key) do
+    case DynamicSupervisor.start_child(@holders, {__MODULE__, {instance, key, self()}}) do
+      {:ok, pid} -> {:ok, pid}
+      {:error, {:already_started, pid}} -> {:ok, pid}
       {:error, _reason} -> {:error, :unavailable}
     end
   end
@@ -1544,6 +1576,15 @@ defmodule Opus.Brain do
   def handle_call(:end_sign_in, _from, %{once: nil, owner: nil} = state),
     do: {:stop, :normal, :ok, state}
 
+  # A list asked of a row that is being asked for it: the answer is this
+  # caller's too.
+  def handle_call(
+        {:once, owner, %{"t" => "models"}, _until},
+        from,
+        %{owner: owner, once: %{command: %{"t" => "models"}} = once} = state
+      ),
+      do: {:noreply, %{state | once: Map.update(once, :joined, [from], &[from | &1])}}
+
   # A call that comes while the holder's one command is out waits for the
   # holder's end, which its caller sees: so a successor's open never ends
   # a cleanup that owns the key.
@@ -1793,6 +1834,10 @@ defmodule Opus.Brain do
   def terminate(_reason, state) do
     disconnect(state)
     if state.once && state.once.from, do: GenServer.reply(state.once.from, state.once.answer)
+
+    for from <- (state.once || %{})[:joined] || [],
+        do: GenServer.reply(from, state.once.answer)
+
     :ok
   end
 

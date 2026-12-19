@@ -1526,7 +1526,7 @@ defmodule Opus.BrainTest do
       asker = spawn(fn -> send(test, {:asked, Brain.models(ctx, row.id)}) end)
       %{"t" => "models", "id" => id} = once_driver!(fake, row)
       written_and_reading!()
-      holder = Brain.whereis(ctx.instance, ctx.athanor_id, id)
+      holder = Brain.whereis(ctx.instance, ctx.athanor_id, "models:#{row.id}:#{row.epoch}")
       assert is_pid(holder)
       {asker, holder, id}
     end
@@ -2279,6 +2279,25 @@ defmodule Opus.BrainTest do
                version: nil,
                checked: nil
              }
+    end
+
+    test "a list asked while the row is asked for it is that ask's answer, over one session",
+         %{fake: fake, ctx: ctx, row: row} do
+      test = self()
+      {_asker, holder, id} = discovering!(fake, ctx, row)
+      spawn(fn -> send(test, {:joined, Brain.models(ctx, row.id)}) end)
+
+      wait_until(
+        fn -> match?(%{once: %{joined: [_one]}}, :sys.get_state(holder)) end,
+        5_000,
+        "the second ask waiting on the first"
+      )
+
+      refute_receive {:session, "open", _another, _fields}, 100
+      answered!(fake, row, id)
+      assert_receive {:asked, {:ok, %{models: []}} = answer}, 5_000
+      assert_receive {:joined, ^answer}, 5_000
+      given_back!(fake, ctx, row)
     end
 
     test "a discovery whose caller dies ends, its session closed, its owner and claim given back",

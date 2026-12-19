@@ -925,6 +925,181 @@ defmodule PrismWeb.AquaLiveTest do
       Cyfr.Test.Sandbox.end_views()
     end
 
+    # A question to a program takes seconds, and a person's look at the page
+    # may take less. The question runs to its end though the page goes, so
+    # its answer is there at the next visit, and a visit while it is out
+    # joins it and asks no second one.
+    test "a program's answer is kept though the person left first, and a return joins the ask " <>
+           "still out",
+         %{conn: conn, ctx: ctx} do
+      fake = backends!()
+      row = brain_row!(ctx, "opencode")
+      brain = "#aqua-program-opencode"
+      answered = brain <> ~s([data-state="installed"])
+      known = fn -> Opus.Brain.known(ctx, row.id, row.epoch).listing != nil end
+
+      view = left_asking!(conn, brain)
+      refute Process.alive?(view.pid)
+
+      {back, _html} = mount_athanor(conn, "/aqua")
+      settled(fn -> has_element?(back, brain, "Checking…") end, "asked on the return")
+      refute_receive {:session, "open", _another, _fields}, 300
+      lists!(fake, row, fn -> has_element?(back, answered, "No sign-in needed") end)
+      Cyfr.Test.Sandbox.end_views()
+
+      # Answered while nobody looks: the next visit shows it at once.
+      :ok = Opus.Brain.forget_known(ctx.instance, ctx.athanor_id, row.id)
+      flush_load()
+      left_asking!(conn, brain)
+      lists!(fake, row, known)
+      {back, _html} = mount_athanor(conn, "/aqua")
+      settled(fn -> has_element?(back, answered) end, "what was learnt")
+      refute has_element?(back, brain, "Checking…")
+      loaded!(back, fake, [{row, listing()}])
+      Cyfr.Test.Sandbox.end_views()
+    end
+
+    # Set up's window may be closed while its install runs: the row says so,
+    # and the install's end has the program asked, or says why it failed.
+    test "Set up closed while it installs leaves Installing… on the row until the install ends",
+         %{conn: conn, ctx: ctx} do
+      fake = backends!()
+      program = "#aqua-program-claude-code"
+      close = ~s(#set-up-window button[phx-click="close"][aria-label="Close"])
+      {view, _html} = mount_athanor(conn, "/aqua")
+
+      settled(
+        fn -> has_element?(view, program <> ~s([data-state="program_missing"])) end,
+        "a row"
+      )
+
+      view |> element(program <> ~s( [data-test="set-up"])) |> render_click()
+      view |> element(~s([data-test="set-up-install"])) |> render_click()
+      confirmed!(ctx, "programs.create")
+      assert [row] = rows(ctx, "claude-code")
+      settled(fn -> has_element?(view, "#set-up-install", "Installing…") end, "the install")
+      view |> element(close) |> render_click()
+      settled(fn -> has_element?(view, program, "Installing…") end, "the row installing")
+
+      # Opened again, the window shows the install still running.
+      render_click(view, "set_up", %{"program" => "claude-code"})
+      assert has_element?(view, ~s([data-test="set-up-install"][disabled]), "Installing…")
+      view |> element(close) |> render_click()
+
+      drives!(
+        fake,
+        row,
+        fn -> has_element?(view, program <> ~s( [data-test="row-said"]), "No room.") end,
+        %{"update" => &%{"t" => "refused", "id" => &1["id"], "reason" => "No room."}}
+      )
+
+      refute has_element?(view, program, "Installing…")
+      refute has_element?(view, program, "Checking…")
+
+      render_click(view, "set_up", %{"program" => "claude-code"})
+      view |> element(~s([data-test="set-up-install"])) |> render_click()
+      view |> element(close) |> render_click()
+
+      drives!(fake, row, fn -> has_element?(view, program, "Needs sign-in") end, %{
+        "update" => &%{"t" => "updated", "id" => &1["id"], "after" => "2.1.339"},
+        "models" => &listed(&1["id"], {:signed_out, @signed_out}, row)
+      })
+
+      Cyfr.Test.Sandbox.end_views()
+    end
+
+    # An ask that gave no list ends Checking… and says why, and Check again
+    # checks the program by a message of its own and then asks for the list
+    # again.
+    test "a program whose list did not come says why, and Check again asks for it again",
+         %{conn: conn, ctx: ctx} do
+      fake = backends!()
+      row = brain_row!(ctx, "opencode")
+      brain = "#aqua-program-opencode"
+      why = "OpenCode did not answer, so its list of models is not shown."
+      {view, _html} = mount_athanor(conn, "/aqua")
+      assert_receive {:session, "open", %{"mode" => "run"}, _fields}, 5_000
+      ScriptedBackends.end_sessions(fake, row.id)
+      settled(fn -> has_element?(view, brain, "Not checked") end, "the ask's end")
+      assert texts(view, brain <> ~s( [data-test="row-said"])) == [why]
+      flush_load()
+
+      check_all!(view)
+
+      drives!(fake, row, fn -> has_element?(view, brain, "No sign-in needed") end, %{
+        "check" => &%{"t" => "ready", "id" => &1["id"]},
+        "models" => &listed(&1["id"], listing(), row)
+      })
+
+      Cyfr.Test.Sandbox.end_views()
+    end
+
+    # One reading of whether Aqua is ready: the pill, the list under it and
+    # the member's row say the same while its program is asked and after.
+    test "while Aqua's program is asked the whole page says it is being checked, then ready",
+         %{conn: conn, ctx: ctx} do
+      fake = backends!()
+      row = aqua_on_opencode!(ctx)
+      connections = "#aqua-connections"
+      {view, _html} = mount_athanor(conn, "/aqua")
+      settled(fn -> has_element?(view, @pill, "Checking…") end, "the pill checking")
+      assert has_element?(view, connections, "OpenCode is being checked.")
+      assert has_element?(view, ~s(#aqua-card-opencode [data-test="member-state"]), "Checking…")
+      refute has_element?(view, connections, "Nothing here")
+      refute has_element?(view, "#aqua-steps")
+
+      lists!(fake, row, fn -> has_element?(view, @pill, "Ready") end)
+      assert has_element?(view, connections, "OpenCode connected")
+      refute has_element?(view, connections, "Nothing here")
+      Cyfr.Test.Sandbox.end_views()
+    end
+
+    # A program at its limit: the check's refusal is what the program said,
+    # here the stand-in's, as OpenCode words it.
+    test "Aqua whose program is at its limit stays set up and says what its program said",
+         %{conn: conn, ctx: ctx} do
+      fake = backends!()
+      row = aqua_on_opencode!(ctx)
+
+      said =
+        "OpenCode did not answer CYFR's check: OpenCode reported a usage or rate limit; it lifts " <>
+          "at 16:25 UTC on 19 December 2026: Free usage limit reached"
+
+      why = ~s(#aqua-card-aqua [data-test="program-why"])
+      {view, _html} = mount_athanor(conn, "/aqua")
+      lists!(fake, row, fn -> has_element?(view, @pill, "Ready") and idle?(view) end)
+      check_all!(view)
+      checked!(view, fake, row, %{"t" => "refused", "reason" => said})
+
+      at_limit = fn view ->
+        settled(fn -> has_element?(view, @pill, "Check failed") end, "the failed check")
+        assert texts(view, why) == [said]
+        assert has_element?(view, @runs_on, "OpenCode")
+
+        assert has_element?(
+                 view,
+                 "#aqua-connections",
+                 "Nothing here is ready to run on right now."
+               )
+
+        refute has_element?(view, "#aqua-steps")
+        refute has_element?(view, "#aqua-page", "It needs one program or key to think with.")
+      end
+
+      at_limit.(view)
+      Cyfr.Test.Sandbox.end_views()
+
+      # Every later visit reads the same, until a check is answered.
+      {view, _html} = mount_athanor(conn, "/aqua")
+      loaded!(view, fake, [{row, listing()}])
+      at_limit.(view)
+      view |> element(~s(#aqua-card-aqua [data-test="check-failed-again"])) |> render_click()
+      checked!(view, fake, row, %{"t" => "ready"})
+      settled(fn -> has_element?(view, @pill, "Ready") end, "ready again")
+      assert texts(view, why) == []
+      Cyfr.Test.Sandbox.end_views()
+    end
+
     # Check again's checks run off the page and are watched: their task
     # lost before it answered ends Checking…, says so on each program's
     # row, offers Check again, and leaves the page standing. The task is
@@ -1161,6 +1336,8 @@ defmodule PrismWeb.AquaLiveTest do
                      5_000
 
       refute_receive {:session, "open", %{"mode" => "run"}, _fields}, 300
+      # Nothing is asked while it runs, and no row says it is.
+      refute has_element?(view, ~s(#aqua-programs [data-state="checking"]))
       flush_sessions()
       ScriptedBackends.end_sessions(fake, claude.id)
 
@@ -2665,7 +2842,7 @@ defmodule PrismWeb.AquaLiveTest do
         if down do
           settled(fn -> words(view, row <> ~s( [data-test="member-down"])) == [down] end, down)
           assert has_element?(view, row <> ~s( [data-test="member-state"]), "Not ready")
-          assert has_element?(view, aqua, "Not set up")
+          assert has_element?(view, aqua, "Not ready")
           refute has_element?(view, run_on)
         else
           settled(fn -> not has_element?(view, row <> ~s( [data-test="member-down"])) end, "up")
@@ -5283,9 +5460,10 @@ defmodule PrismWeb.AquaLiveTest do
       {view, _html} = mount_athanor(conn, "/aqua")
       loaded!(view, fake, [{row, {:signed_out, @signed_out}}])
       settled(fn -> has_element?(view, state, "Needs sign-in") end, "signed out")
-      # Signed out, Aqua is not ready: the pill says the one thing, and its
-      # row and its member's say why.
-      assert has_element?(view, @pill, "Not set up")
+      # Signed out, Aqua is set up and not ready: the pill says what it
+      # needs, and its row and its member's say why.
+      assert has_element?(view, @pill, "Needs sign-in")
+      refute has_element?(view, "#aqua-steps")
 
       for card <- ["#aqua-card-claude-code", "#aqua-card-aqua"] do
         assert has_element?(
@@ -6206,7 +6384,7 @@ defmodule PrismWeb.AquaLiveTest do
       Cyfr.Test.Sandbox.end_views()
     end
 
-    # Ready on a saved key whose models are not listed yet, nothing reads
+    # Ready on a saved key whose models are not listed yet, that key reads
     # connected, and the list of programs and keys still has its opener.
     test "the list of programs and keys always has its opener, and a named address opens it",
          %{conn: conn, ctx: ctx} do
@@ -6226,14 +6404,14 @@ defmodule PrismWeb.AquaLiveTest do
       settled(
         fn ->
           words(view, ~s(#aqua-connections [data-test="connected"] p)) ==
-            ["Nothing here is ready to run on yet."]
+            ["openai key connected"]
         end,
-        "nothing connected"
+        "the key Aqua runs on"
       )
 
       assert has_element?(view, @pill, "Ready")
       assert has_element?(view, list <> "[hidden]")
-      assert words(view, opener) == ["Show programs and keys"]
+      assert words(view, opener) == ["Connect another"]
       view |> element(opener) |> render_click()
       refute has_element?(view, list <> "[hidden]")
       assert has_element?(view, list <> " #aqua-keys #aqua-key-openai")
@@ -7204,6 +7382,31 @@ defmodule PrismWeb.AquaLiveTest do
       })
 
     row
+  end
+
+  # Aqua put on a crew member of the program OpenCode, whose row stands.
+  defp aqua_on_opencode!(ctx) do
+    aqua_shipped!(ctx)
+    row = brain_row!(ctx, "opencode")
+    :ok = member!(ctx, "opencode")
+    put = %{"action" => "update", "name" => "aqua", "member" => "opencode"}
+    {:ok, _} = Cyfr.Test.AquaTool.call(ctx, put)
+    row
+  end
+
+  # A visit that leaves while the program `brain` shows is asked, its
+  # driver not yet heard, as a person going to another page does.
+  defp left_asking!(conn, brain) do
+    {view, _html} = mount_athanor(conn, "/aqua")
+    assert_receive {:session, "open", %{"mode" => "run"}, _fields}, 5_000
+    assert has_element?(view, brain, "Checking…")
+    trapped = Process.flag(:trap_exit, true)
+    watch = Process.monitor(view.pid)
+    Process.exit(view.pid, {:shutdown, :closed})
+    assert_receive {:DOWN, ^watch, :process, _pid, _reason}, 5_000
+    assert_receive {:EXIT, _client, {:shutdown, :closed}}, 5_000
+    Process.flag(:trap_exit, trapped)
+    view
   end
 
   # The tasks the page itself started on the console's supervisor since `before`
