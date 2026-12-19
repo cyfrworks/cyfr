@@ -255,7 +255,7 @@ A person signs in with their `@name`, the same one at every CYFR that uses its a
 
 ### Letting anyone with the link join
 
-**Anyone with this CYFR's link can join**, under **Settings → People**, admits every account of the account service that nobody blocked, through the CYFR app's link and at the browser address alike; it is the allowlist's `*`. Bound it with the `tenancy` group's platform settings and `CYFR_MINT_PER_HOUR`, the athanors made per hour ([configuration-guide.md](configuration-guide.md)). The shipped `r:local.http` declares every public host, so on an open server each signed-in stranger has an HTTP relay that asks only themselves: narrow its seed manifest first if that is too generous. Everyone who comes in keeps an allow of their own, so turning it off keeps everyone here and stops only those still joining. While it is on, someone removed can come straight back: block them instead.
+**Anyone with this CYFR's link can join**, under **Settings → People**, admits every account of the account service that nobody blocked, through the CYFR app's link and at the browser address alike; it is the allowlist's `*`. Bound it with the `people` group's platform settings and `CYFR_MINT_PER_HOUR`, the athanors made per hour ([configuration-guide.md](configuration-guide.md)). The shipped `r:local.http` declares every public host, so on an open server each signed-in stranger has an HTTP relay that asks only themselves: narrow its seed manifest first if that is too generous. Everyone who comes in keeps an allow of their own, so turning it off keeps everyone here and stops only those still joining. While it is on, someone removed can come straight back: block them instead.
 
 ### Rotating the keyring
 

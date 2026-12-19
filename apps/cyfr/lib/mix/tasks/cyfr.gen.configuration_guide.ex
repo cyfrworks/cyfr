@@ -130,6 +130,25 @@ defmodule Mix.Tasks.Cyfr.Gen.ConfigurationGuide do
     a whole number outside its range, or a value of the wrong type, is
     refused, naming the variable or key and the form it must take.
 
+    `settings.list` answers each setting as the table below declares it and
+    as a person reads it on Settings' Platform page: its `key`, `variable`,
+    `default`, `stale` policy and `doc`; the `value` in force and its
+    `source` (`environment`, `administrator` or `default`); `label`, its
+    name, and `help`, its sentence, which says what an empty field and 0
+    do; `group`, the part of the page it stands in (the Group column), with
+    the parts in the page's order and their headings in the listing's
+    `groups`; `unit`, what the stored number counts, and `shown_value` in
+    `shown_unit`, the same value in the unit a person reads (30 `days` for
+    720 `hours`), or in `unit` itself when it is no whole number of that;
+    and `empty`, what no stored value is, as a field's placeholder says it.
+
+    `settings.set` takes the value as the setting's variable takes it, in
+    the unit the setting stores. Its optional `unit` names the unit the
+    value is written in instead, the setting's `unit` or its `shown_unit`:
+    a value in the shown unit is multiplied out, a decimal among them where
+    it comes to a whole stored number (`0.5` `days` is 12 hours), and one
+    that does not is refused. A gigabyte is 1,000,000,000 bytes.
+
     | Variable | Key | Type | Default | Group | Stale | What it sets |
     |---|---|---|---|---|---|---|
     #{Enum.map_join(Roster.entries(), "\n", &setting_row/1)}
