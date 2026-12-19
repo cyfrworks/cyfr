@@ -492,6 +492,7 @@ defmodule PrismWeb.SettingsLive.PlatformLive do
 
       <.part
         id="host-decisions"
+        wide
         title="Decisions about the host"
         explain="What CYFR allowed or refused that belongs to no one person, such as setup. Each person's own decisions are theirs alone to read."
       >

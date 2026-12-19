@@ -1429,6 +1429,7 @@ defmodule PrismWeb.SettingsLive.PeopleLive do
       <div :if={@installs != {:ok, []}} data-test="installs">
         <.part
           id="installs"
+          wide
           title="Installations of the CYFR app"
           explain="Each person's CYFR app here, and how it connects now."
         >

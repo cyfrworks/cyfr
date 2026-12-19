@@ -93,7 +93,7 @@
 /* The ramps. A page not yet moved to the roles draws with Tailwind's greys
  * and hues, written for a dark ground. A grey takes its place among the
  * roles in both modes (950 the ground, 900 a raised surface, 800 an
- * overlay, 700 a line, 600 a control's edge, 500 to 50 the inks). A hue
+ * overlay, 700 a line, 600 the faintest ink, 500 to 50 the inks). A hue
  * keeps Tailwind's own value in dark and takes in light the shade that
  * does on a light ground what its own does on a dark one (50 to 400, text, take
  * 950 to 600; 500 to 700, fills under white words, take 600 to 800; 800
@@ -106,7 +106,7 @@
   --color-gray-300: light-dark(#49534d, #c9cec6);
   --color-gray-400: light-dark(#49534d, #c9cec6);
   --color-gray-500: light-dark(#5b645d, #b4bcb2);
-  --color-gray-600: light-dark(#b8beb6, #696e67);
+  --color-gray-600: light-dark(#79817a, #8a9289);
   --color-gray-700: light-dark(#dfe2db, #414440);
   --color-gray-800: light-dark(#eaece7, #383a37);
   --color-gray-900: light-dark(#ffffff, #262725);
@@ -118,7 +118,7 @@
   --color-slate-300: light-dark(#49534d, #c9cec6);
   --color-slate-400: light-dark(#49534d, #c9cec6);
   --color-slate-500: light-dark(#5b645d, #b4bcb2);
-  --color-slate-600: light-dark(#b8beb6, #696e67);
+  --color-slate-600: light-dark(#79817a, #8a9289);
   --color-slate-700: light-dark(#dfe2db, #414440);
   --color-slate-800: light-dark(#eaece7, #383a37);
   --color-slate-900: light-dark(#ffffff, #262725);
