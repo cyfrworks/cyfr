@@ -21,8 +21,8 @@
  * which stays where it is. Closed, the followed thread's new lines float
  * (`#aqua-panel-afloat`) at the strip's foot, each on a ground of its own.
  *
- * In the hand, under --breakpoint-desk (app.css, the one place it is said;
- * js/canvas/geometry.js holds the same), the screen is one of three: the
+ * In the hand, under --breakpoint-desk (desk.js, which reads the script's
+ * own number), the screen is one of three: the
  * strip across all of it (`data-showing="list"`), the panel, or the canvas
  * under a head of its own (`#aqua-canvas-head`, --hand-head tall). */
 

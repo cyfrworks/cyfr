@@ -8,6 +8,7 @@ import assert from "node:assert/strict"
 import {readFileSync} from "node:fs"
 import {test} from "node:test"
 
+import desk from "../../css/desk.js"
 import {HAND_BELOW_PX} from "../../js/canvas/geometry.js"
 
 const CSS = readFileSync(new URL("../../css/aqua_panel.css", import.meta.url), "utf8")
@@ -45,12 +46,12 @@ test("while the dock stands over Settings the page and its list end above it, so
   assert.match(CHROME, /:root:has\(\.canvas-dock\[data-canvas-waits\]\) \.aqua-strip \{ padding-bottom: var\(--canvas-foot\); \}/)
 })
 
-test("the width under which a screen is the hand's is one number, the script's and the stylesheets'", () => {
+test("the width under which a screen is the hand's is said once, by the script, in the pixels it measures in, and the stylesheets read it", () => {
   const app = readFileSync(new URL("../../css/app.css", import.meta.url), "utf8")
-  const rem = Number(app.match(/--breakpoint-desk:\s*([\d.]+)rem;/)[1])
-  assert.equal(rem * 16, HAND_BELOW_PX)
-  for (const [name, css] of [["aqua_panel", CSS], ["canvas_chrome", CHROME]]) {
-    assert.doesNotMatch(css, /\b102[34](\.\d+)?px/, name)
+  assert.match(app, /^@config "\.\/desk\.js";$/m)
+  assert.equal(desk.theme.extend.screens.desk, `${HAND_BELOW_PX}px`)
+  for (const [name, css] of [["app", app], ["aqua_panel", CSS], ["canvas_chrome", CHROME]]) {
+    assert.doesNotMatch(css, /\b102[34](\.\d+)?px|\b64rem|--breakpoint-desk:/, name)
     assert.match(css, /theme\(--breakpoint-desk\)/, name)
   }
 })
