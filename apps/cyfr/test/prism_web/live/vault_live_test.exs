@@ -861,7 +861,7 @@ defmodule PrismWeb.VaultLiveTest do
 
       for token <- ["c2stcGxhbnRlZC1iYXJl=", "c2stcGxhbnRlZC1iYXJl==", "c2stcGxhbnRlZC1iYXJl= "] do
         view
-        |> form("#vault-create-form", %{
+        |> typed_form("#vault-create-form", %{
           "name" => named("bare"),
           "destination_hosts" => "api.example.com",
           "fields" => "URL=https://a.example\n" <> token
@@ -969,7 +969,7 @@ defmodule PrismWeb.VaultLiveTest do
       paths = Enum.map_join(10..41, " ", &"/#{&1}#{String.duplicate("p", 1_000)}")
 
       view
-      |> form(
+      |> typed_form(
         "#vault-create-form",
         Map.merge(typed, %{"value" => "v", "destination_paths" => paths})
       )
