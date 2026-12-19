@@ -106,6 +106,32 @@ defmodule PrismWeb.ActivitiesLiveTest do
     assert html =~ "probe-input"
   end
 
+  test "a call whose header was a literal is drawn with the reference beside it and the literal's " <>
+         "size and digest",
+       %{conn: conn} do
+    ctx = athanor_context()
+    secret = "sk-drawn-canary-0123456789"
+
+    assert {:error, _refused} =
+             Sanctum.Gate.call_external("connections", ctx, %{
+               "action" => "create",
+               "name" => "hub",
+               "config" => %{
+                 "url" => "https://127.0.0.1:9/mcp",
+                 "headers" => %{"X-Key" => secret, "X-Hub" => "vault:hub-entry"}
+               }
+             })
+
+    {view, _html} = mount_athanor(conn, "/activities")
+    view |> element(~s(tr[phx-value-id="#{ctx.request_id}"])) |> render_click()
+    html = settled_render(view)
+
+    assert html =~ "connections.create"
+    assert html =~ "vault:hub-entry"
+    assert html =~ Prima.Digest.sha256(secret)
+    refute html =~ secret
+  end
+
   test "the expansion shows the request's policy rows and executions, never another athanor's",
        %{conn: conn} do
     ctx = athanor_context()

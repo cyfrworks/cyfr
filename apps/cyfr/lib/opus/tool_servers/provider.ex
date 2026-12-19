@@ -111,7 +111,7 @@ defmodule Opus.ToolServers.Provider do
         {:record,
          [
            Arg.new("url", :string, description: "The MCP server's endpoint URL"),
-           Arg.new("headers", {:map, Arg.new(nil, :string)},
+           Arg.new("headers", {:map, Arg.new(nil, :string, bulk: :literal)},
              description:
                "HTTP headers. Use 'vault:ENTRY' or 'Bearer vault:ENTRY' to reference a single-field vault entry whose destination covers this connection's URL."
            ),
