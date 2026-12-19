@@ -1,0 +1,153 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 CYFR Works Inc.
+
+defmodule Sanctum.Gate.LiteralValueLogTest do
+  @moduledoc """
+  A secret written as a connection's header or a program's setting, where a
+  vault reference belongs, is in no row the call leaves, whatever the header
+  or the setting is called: the call log holds its size and digest, whether
+  the owner refuses it or stores it, and the reference beside it as it was
+  written.
+
+  Each name here is one the redaction vocabulary does not know, so the
+  declaration alone (`Prima.Arg`'s `bulk: :literal`) keeps the value out.
+  """
+
+  use ExUnit.Case, async: false
+
+  @secret "sk-literal-canary-0123456789"
+
+  setup tags do
+    Cyfr.Test.Sandbox.setup!(tags)
+    {:ok, ctx: Sanctum.TestContext.local(:prism)}
+  end
+
+  defp measured(value),
+    do: %{"size" => byte_size(value), "digest" => Prima.Digest.sha256(value)}
+
+  # The call's answer and its row, every column of it as text.
+  defp called(ctx, tool, args) do
+    call_id = Prima.UUID7.generate_id("call")
+    answer = Sanctum.Gate.call_external(tool, ctx, args, call_id: call_id)
+    row = Arca.Repo.get(Arca.Schemas.CallLog, call_id)
+    {answer, row, inspect(Map.from_struct(row), limit: :infinity, printable_limit: :infinity)}
+  end
+
+  # The tables whose rows hold `value`, among all the store's schemas.
+  defp holding(value) do
+    tables =
+      for module <- Application.spec(:arca, :modules),
+          Code.ensure_loaded?(module),
+          function_exported?(module, :__schema__, 1),
+          table = module.__schema__(:source),
+          uniq: true,
+          do: table
+
+    assert "call_logs" in tables and "decision_logs" in tables
+
+    Enum.filter(tables, fn table ->
+      {:ok, %{rows: rows}} = Arca.Repo.query(~s(SELECT * FROM "#{table}"))
+      inspect(rows, limit: :infinity, printable_limit: :infinity) =~ value
+    end)
+  end
+
+  defp connection(ctx) do
+    {:ok, row} =
+      Arca.ConnectionStorage.insert(Sanctum.Context.actor(ctx), %{
+        cap: 0,
+        name: "hub",
+        url: "https://127.0.0.1:9/mcp",
+        headers: %{},
+        enabled: false
+      })
+
+    row
+  end
+
+  test "a header the owner refuses is in no table, and its call's row names the reference beside it",
+       %{ctx: ctx} do
+    refute Prima.Sanitizer.sensitive_key?("X-Key")
+    row = connection(ctx)
+
+    {answer, logged, text} =
+      called(ctx, "connections", %{
+        "action" => "update",
+        "name" => "hub",
+        "id" => row.id,
+        "epoch" => row.epoch,
+        "config" => %{
+          "url" => "https://127.0.0.1:9/mcp",
+          "headers" => %{"X-Key" => @secret, "X-Hub" => "Bearer vault:hub-entry"}
+        }
+      })
+
+    assert {:error, "Header 'X-Key' looks like a credential" <> _} = answer
+    assert logged.status == "error"
+    refute text =~ @secret
+    assert holding(@secret) == []
+
+    assert Jason.decode!(logged.input)["config"]["headers"] == %{
+             "X-Key" => measured(@secret),
+             "X-Hub" => "Bearer vault:hub-entry"
+           }
+  end
+
+  test "a header the owner stores is in its connection's row alone", %{ctx: ctx} do
+    row = connection(ctx)
+
+    {answer, logged, text} =
+      called(ctx, "connections", %{
+        "action" => "update",
+        "name" => "hub",
+        "id" => row.id,
+        "epoch" => row.epoch,
+        "config" => %{"url" => "https://127.0.0.1:9/mcp", "headers" => %{"X-Plain" => @secret}}
+      })
+
+    assert {:ok, _saved} = answer
+    assert logged.status == "success"
+    refute text =~ @secret
+    assert holding(@secret) == ["connections"]
+  end
+
+  test "a program's setting the owner refuses is in no table, and its call's row names the " <>
+         "reference beside it",
+       %{ctx: ctx} do
+    refute Prima.Sanitizer.sensitive_key?("MY_PAT")
+
+    {answer, logged, text} =
+      called(ctx, "programs", %{
+        "action" => "create",
+        "name" => "gh",
+        "config" => %{
+          "talk" => "mcp",
+          "command" => "npx -y @example/gh",
+          "env" => %{"MY_PAT" => @secret, "HUB" => "vault:hub-entry"}
+        }
+      })
+
+    assert {:error, _refused} = answer
+    assert logged.status == "error"
+    refute text =~ @secret
+    assert holding(@secret) == []
+
+    assert Jason.decode!(logged.input)["config"]["env"] == %{
+             "MY_PAT" => measured(@secret),
+             "HUB" => "vault:hub-entry"
+           }
+  end
+
+  test "a call refused at the gate keeps it out too, its config of another shape included",
+       %{ctx: ctx} do
+    for config <- [%{"env" => "MY_PAT=" <> @secret}, %{"env" => [@secret]}, "MY_PAT=" <> @secret] do
+      {answer, logged, text} =
+        called(ctx, "programs", %{"action" => "create", "name" => "gh", "config" => config})
+
+      assert {:error, _refused} = answer
+      assert logged.status == "error"
+      refute text =~ @secret
+    end
+
+    assert holding(@secret) == []
+  end
+end
