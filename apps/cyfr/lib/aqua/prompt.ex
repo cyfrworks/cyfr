@@ -483,7 +483,9 @@ defmodule Aqua.Prompt do
     [
       "\n\n---\n\n## Where you are\n\nYou are on the person's daily thread, where they talk " <>
         "to you. Answer quick things here; open a workspace thread for real work " <>
-        "(`workspace.open`), and its report comes back here."
+        "(`workspace.open`), and its report comes back here. Give that thread a tag only when " <>
+        "the person's other threads already carry one that fits it, and a new tag only when " <>
+        "they ask for one in their own words."
     ]
   end
 
@@ -503,9 +505,9 @@ defmodule Aqua.Prompt do
         "the person's other threads are named and tagged. With `workspace.canvas`, give this " <>
         "one a title like theirs, as long as they are and worded as they are, and the one tag " <>
         "of theirs that fits it. Where none fits, leave it without a tag: no thread is tagged " <>
-        "for the sake of having one. Make a new tag only when the work clearly begins a group " <>
-        "of its own or the person asks for it, and give more than one only when they ask. If a " <>
-        "canvas that fits the work would serve, set it there too, and leave the person's " <>
+        "for the sake of having one. Make a new tag only when the person asks for one in their " <>
+        "own words, and give more than one only when they ask. If a canvas that fits the work " <>
+        "would serve, set it there too, and leave the person's " <>
         "default when none fits better. After that, change any of them on the person's word. " <>
         "A canvas is a row of `entry.list` with `kind` `t` whose manifest " <>
         "carries the `tincture.canvas` block: read it with `entry.inspect` by its " <>
