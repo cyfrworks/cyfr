@@ -419,6 +419,19 @@ body {
   max-width: 75ch;
 }
 
+/* A long form's acts, kept at the foot of the screen while the form runs
+ * past it. `main` scrolls with 2rem under its content, which the bar
+ * stands in. */
+.page-bar {
+  position: sticky;
+  bottom: -2rem;
+  z-index: 10;
+  margin-inline: -4px;
+  padding: 12px 4px;
+  border-top: 1px solid var(--color-border-default);
+  background: var(--color-surface-base);
+}
+
 /* A control that is its icon alone: back, close, pin, a row's menu. A
  * finger's is larger. */
 .icon-button {

@@ -34,6 +34,10 @@ defmodule PrismWeb.LookTest do
     live/webhooks_live.ex
     live/programs_live.ex
     live/mcp_servers_live.ex
+    live/settings_live/people_live.ex
+    live/settings_live/platform_live.ex
+    live/settings_live/setup_live.ex
+    live/settings_live/memory_live.ex
     live/command_palette_live_component.ex
   )
 
@@ -354,6 +358,29 @@ defmodule PrismWeb.LookTest do
 
       refused = render.("That name is taken.")
       assert refused |> LazyHTML.query("label[for=name]") |> LazyHTML.text() == "Name"
+
+      # A form's label is a label; in a list of settings it is the setting's
+      # name, at the size and in the ink of what is read.
+      label = fn html ->
+        html |> LazyHTML.query("label[for=name]") |> LazyHTML.attribute("class") |> hd()
+      end
+
+      assert label.(refused) =~ "text-label"
+      assert label.(refused) =~ "text-text-secondary"
+
+      assigns = %{}
+
+      named =
+        rendered_to_string(~H"""
+        <CoreComponents.form_field setting label="Name" for="name">
+          <CoreComponents.input id="name" name="name" />
+        </CoreComponents.form_field>
+        """)
+        |> LazyHTML.from_fragment()
+
+      assert label.(named) =~ "text-read"
+      assert label.(named) =~ "text-text-primary"
+      refute label.(named) =~ "text-label"
 
       assert [alert] =
                refused

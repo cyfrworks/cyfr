@@ -61,6 +61,11 @@ defmodule Cyfr.Providers.Settings do
                 required: true,
                 description: "The value, written as the setting's variable takes it"
               ),
+              Arg.new("unit", :string,
+                description:
+                  "The unit the value is written in: the setting's unit or its shown_unit, " <>
+                    "as list answered them. Left out, the setting's unit"
+              ),
               revision
             ],
             scope: :platform,
@@ -98,7 +103,17 @@ defmodule Cyfr.Providers.Settings do
         {:record,
          [
            text.("key", []),
-           text.("group", []),
+           text.("label", description: "Its name as a person reads it"),
+           text.("help", description: "What it bounds, and what zero and none each do"),
+           text.("group", description: "The part of the Platform page it stands in"),
+           text.("unit", nullable: true, description: "What the value counts, null for none"),
+           Arg.new("shown_value", :json,
+             required: true,
+             nullable: true,
+             description: "The value as a person reads it, in shown_unit"
+           ),
+           text.("shown_unit", nullable: true),
+           text.("empty", description: "What no value is, as a person reads it"),
            text.("stale", description: "How work in flight takes a change"),
            text.("variable", description: "The environment variable that pins it"),
            text.("doc", nullable: true),
@@ -122,6 +137,13 @@ defmodule Cyfr.Providers.Settings do
          Arg.new("revision", :integer,
            required: true,
            description: "The store revision a change is made against"
+         ),
+         Arg.new(
+           "groups",
+           {:array, Arg.new(nil, {:record, [text.("group", []), text.("title", [])]})},
+           required: true,
+           min: 1,
+           description: "The parts of the Platform page, in its order"
          ),
          Arg.new("settings", {:array, setting}, required: true, min: 1),
          Arg.new("count", :integer, required: true, min: 1)
@@ -159,10 +181,10 @@ defmodule Cyfr.Providers.Settings do
   def handle(
         "settings",
         %Context{} = ctx,
-        %{"action" => "set", "key" => key, "value" => value, "revision" => revision}
+        %{"action" => "set", "key" => key, "value" => value, "revision" => revision} = args
       )
       when is_binary(key) and is_integer(revision) do
-    case Settings.set(ctx, key, value, revision: revision) do
+    case Settings.set(ctx, key, value, revision: revision, unit: args["unit"]) do
       {:ok, written} -> {:ok, written}
       {:error, reason} -> refuse(reason, key)
     end

@@ -177,7 +177,50 @@ defmodule PrismWeb.Nav do
       path: "/settings/platform",
       icon: "sliders",
       section: :administrators,
-      words: ~w(limit limits quota)
+      words: ~w(limit limits quota),
+      settings: [
+        %{
+          label: "People and chats",
+          at: "#settings-people",
+          words:
+            ~w(people chat join max_athanors mint_per_hour max_pairs_per_person max_shared_threads_per_person max_people_per_thread)
+        },
+        %{
+          label: "Each person's space",
+          at: "#settings-spaces",
+          words:
+            ~w(storage schedules feeds servers athanor_storage_bytes max_schedules_per_athanor max_feeds_per_athanor max_external_servers_per_athanor)
+        },
+        %{
+          label: "Signing in and devices",
+          at: "#settings-sign_in",
+          words:
+            ~w(session idle timeout certificate clock confirmation session_ttl_hours identity_freshness_seconds device_cert_seconds clock_skew_seconds confirmation_seconds)
+        },
+        %{
+          label: "Aqua and programs",
+          at: "#settings-programs",
+          words: ~w(browser silent idle browser_idle_ms program_silence_ms)
+        },
+        %{
+          label: "Tinctures and webhooks",
+          at: "#settings-tinctures",
+          words:
+            ~w(tincture webhook requests asset_credential_window_s frame_credential_deadline_s frame_invocation_max frame_invocation_window_ms webhook_max_skew_seconds webhook_idempotency_ttl_seconds)
+        },
+        %{
+          label: "Records kept",
+          at: "#settings-records",
+          words: ~w(retention days history decision_retention_days memory_retention_days)
+        },
+        %{
+          label: "Advanced",
+          at: "#settings-advanced",
+          words:
+            ~w(streams readiness mcp_subscription_max_concurrent mcp_subscription_max_ms opus_events_max_concurrent opus_events_max_ms health_ready_cache_ms device_label)
+        },
+        %{label: "Decisions about the host", at: "#host-decisions", words: ~w(decision refused)}
+      ]
     },
     %{
       key: "memory",
