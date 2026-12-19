@@ -364,7 +364,7 @@ defmodule PrismWeb.AquaLive.NotesComponent do
         <div
           :if={(not @about_editing? and @about_note) && @about_note[:from_deleted_thread]}
           id="aqua-about-deleted"
-          class="flex items-center justify-between gap-2 rounded-md border border-status-warning bg-warning-surface px-2 py-1"
+          class="flex items-center justify-between gap-2 rounded-md bg-warning-surface px-2 py-1"
         >
           <span class="text-label text-status-warning">
             Aqua learned this in a thread that has since been deleted.

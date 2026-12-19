@@ -275,7 +275,7 @@ defmodule PrismWeb.ReportComponent do
 
             <div
               :if={@error}
-              class="text-label text-status-error bg-error-surface border border-status-error rounded-md px-3 py-2"
+              class="text-label text-status-error bg-error-surface rounded-md px-3 py-2"
             >
               <.said_line id={@id <> "-error"} line={@error} />
             </div>

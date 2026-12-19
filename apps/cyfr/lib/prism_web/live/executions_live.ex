@@ -514,7 +514,7 @@ defmodule PrismWeb.ExecutionsLive do
           <tbody>
             <%= for group <- @groups do %>
               <% collapsed = MapSet.member?(@collapsed_groups, group.request_id) %>
-              <tr class="border-t border-border-default bg-surface-overlay hover:bg-surface-overlay cursor-pointer">
+              <tr class="border-t border-border-default bg-surface-overlay cursor-pointer">
                 <td
                   colspan="6"
                   class="px-4 py-1.5"
@@ -599,7 +599,7 @@ defmodule PrismWeb.ExecutionsLive do
                         phx-click="cancel"
                         phx-value-id={eid}
                         onclick="event.stopPropagation()"
-                        class="ml-2 text-label text-status-error underline hover:text-status-error"
+                        class="ml-2 text-label text-status-error underline"
                       >
                         cancel
                       </button>
@@ -784,7 +784,7 @@ defmodule PrismWeb.ExecutionsLive do
               <.icon name="clipboard" class="h-3.5 w-3.5" />
             </button>
           </div>
-          <pre class="text-label text-status-error bg-error-surface rounded-md p-3 border border-status-error overflow-auto max-h-48 whitespace-pre-wrap break-all"><code>{f(@detail, :error)}</code></pre>
+          <pre class="text-label text-status-error bg-error-surface rounded-md p-3 overflow-auto max-h-48 whitespace-pre-wrap break-all"><code>{f(@detail, :error)}</code></pre>
         </section>
       </div>
 

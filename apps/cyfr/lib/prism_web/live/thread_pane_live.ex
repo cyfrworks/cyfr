@@ -2386,7 +2386,7 @@ defmodule PrismWeb.ThreadPaneLive do
 
       <div
         :if={@held_send}
-        class="flex items-center gap-2 border-t border-status-warning bg-warning-surface px-3 py-2 text-label text-status-warning"
+        class="flex items-center gap-2 bg-warning-surface px-3 py-2 text-label text-status-warning"
       >
         <span class="truncate">
           Still being prepared — your message is held and goes when the athanor is ready.

@@ -706,7 +706,7 @@ defmodule PrismWeb.CompendiumLive do
     do: "bg-error-surface text-status-error"
 
   defp entry_status_badge_class("taken_down"),
-    do: "bg-error-surface text-status-error border border-status-error"
+    do: "bg-error-surface text-status-error"
 
   defp entry_status_badge_class(_), do: nil
 
@@ -1131,7 +1131,7 @@ defmodule PrismWeb.CompendiumLive do
       <div
         :if={@search_note}
         data-test="search-note"
-        class="-mb-3 rounded-lg bg-warning-surface border border-status-warning px-4 py-2 text-note text-status-warning"
+        class="-mb-3 rounded-lg bg-warning-surface px-4 py-2 text-note text-status-warning"
       >
         {@search_note}
       </div>
@@ -1193,7 +1193,7 @@ defmodule PrismWeb.CompendiumLive do
                         </span>
                       </span>
                     </td>
-                    <td class="px-4 py-3 text-note text-text-secondary font-mono text-label">
+                    <td class="px-4 py-3 text-text-secondary font-mono text-label">
                       {group.publisher}
                       <span
                         :if={entry_status_badge_class(group.status)}
@@ -1307,7 +1307,7 @@ defmodule PrismWeb.CompendiumLive do
           <button
             phx-click="filter_kind"
             phx-value-kind=""
-            class={"inline-flex items-center px-3 py-1.5 rounded-full text-note font-semibold transition-colors #{if is_nil(@kind_filter), do: "bg-accent-primary text-on-accent", else: "bg-surface-overlay text-text-secondary hover:text-text-secondary"}"}
+            class={"inline-flex items-center px-3 py-1.5 rounded-full text-note font-semibold transition-colors #{if is_nil(@kind_filter), do: "bg-accent-primary text-on-accent", else: "bg-surface-overlay text-text-secondary"}"}
           >
             All
           </button>
@@ -1392,7 +1392,7 @@ defmodule PrismWeb.CompendiumLive do
                           </span>
                         </span>
                       </td>
-                      <td class="px-4 py-3 text-note text-text-secondary whitespace-nowrap font-mono text-label">
+                      <td class="px-4 py-3 text-text-secondary whitespace-nowrap font-mono text-label">
                         {extract_publisher(group.latest)}
                       </td>
                       <td class="px-4 py-3 text-note text-text-secondary truncate max-w-0">
@@ -1492,7 +1492,7 @@ defmodule PrismWeb.CompendiumLive do
                                       <td class="px-3 py-2 text-note text-text-secondary">
                                         {format_bytes(entry_field(ver, :size))}
                                       </td>
-                                      <td class="px-3 py-2 text-note text-text-muted font-mono text-label">
+                                      <td class="px-3 py-2 text-text-muted font-mono text-label">
                                         <span title={entry_field(ver, :digest) || ""}>
                                           {(entry_field(ver, :digest) || "")
                                           |> to_string()
@@ -1511,7 +1511,7 @@ defmodule PrismWeb.CompendiumLive do
                                           <.button
                                             :if={newer_ref && !MapSet.member?(@pulling, newer_ref)}
                                             variant="ghost"
-                                            class="text-label px-2 py-0.5 text-status-success hover:text-status-success"
+                                            class="text-label px-2 py-0.5 text-status-success"
                                             phx-click="pull"
                                             phx-value-ref={newer_ref}
                                             title="copy the newer shipped version in beside this one"
@@ -1541,7 +1541,7 @@ defmodule PrismWeb.CompendiumLive do
                                               entry_field(ver, :provenance) == "bundled" && !@pushing
                                             }
                                             variant="ghost"
-                                            class="text-label px-2 py-0.5 text-status-warning hover:text-status-warning"
+                                            class="text-label px-2 py-0.5 text-status-warning"
                                             phx-click="ask_reset"
                                             phx-value-ref={ver_ref}
                                           >
@@ -1552,7 +1552,7 @@ defmodule PrismWeb.CompendiumLive do
                                               entry_field(ver, :provenance) != "bundled" && !@pushing
                                             }
                                             variant="ghost"
-                                            class="text-label px-2 py-0.5 text-status-error hover:text-status-error"
+                                            class="text-label px-2 py-0.5 text-status-error"
                                             phx-click="ask_remove"
                                             phx-value-ref={ver_ref}
                                           >

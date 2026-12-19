@@ -1169,7 +1169,7 @@ defmodule PrismWeb.SharedThreadLive do
         </div>
         <div class="flex shrink-0 items-end gap-2">
           <label
-            class="relative cursor-pointer rounded-md border border-border-control bg-surface-overlay px-2 py-2 text-note text-text-secondary hover:bg-surface-overlay has-focus-visible:border-border-focus"
+            class="relative cursor-pointer rounded-md border border-border-control bg-surface-overlay px-2 py-2 text-note text-text-secondary has-focus-visible:border-border-focus"
             title="Attach files"
           >
             <%!-- Unseen, not hidden: the keyboard's way to the files. --%>
@@ -1186,7 +1186,7 @@ defmodule PrismWeb.SharedThreadLive do
             phx-click="toggle_insert"
             aria-expanded={to_string(@inserts != nil)}
             title="Share a tincture in this chat"
-            class="rounded-md border border-border-control bg-surface-overlay px-2 py-2 text-note text-text-secondary hover:bg-surface-overlay"
+            class="rounded-md border border-border-control bg-surface-overlay px-2 py-2 text-note text-text-secondary"
           >
             Insert
           </button>

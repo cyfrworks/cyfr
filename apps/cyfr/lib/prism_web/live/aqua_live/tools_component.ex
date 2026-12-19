@@ -674,7 +674,7 @@ defmodule PrismWeb.AquaLive.ToolsComponent do
             "min-w-12 shrink-0 rounded-full px-3 py-1 text-label font-medium [&.phx-click-loading]:animate-pulse",
             if(@manual,
               do: "bg-work-surface text-status-success hover:bg-surface-overlay",
-              else: "bg-surface-overlay text-text-secondary hover:bg-surface-overlay"
+              else: "bg-surface-overlay text-text-secondary"
             )
           ]}
         >
@@ -926,8 +926,8 @@ defmodule PrismWeb.AquaLive.ToolsComponent do
             "min-w-12 shrink-0 rounded-md px-3 py-1 text-label font-medium disabled:cursor-not-allowed disabled:opacity-50 [&.phx-click-loading]:animate-pulse",
             cond do
               @on == :on -> "bg-work-surface text-status-success hover:bg-surface-overlay"
-              @on == :some -> "bg-work-surface text-status-success hover:bg-work-surface"
-              true -> "bg-surface-overlay text-text-secondary hover:bg-surface-overlay"
+              @on == :some -> "bg-work-surface text-status-success"
+              true -> "bg-surface-overlay text-text-secondary"
             end
           ]}
         >

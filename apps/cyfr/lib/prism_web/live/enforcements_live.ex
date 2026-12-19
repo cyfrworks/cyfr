@@ -195,14 +195,14 @@ defmodule PrismWeb.EnforcementsLive do
 
   defp event_type_chip(event_type) do
     case to_string(event_type || "") do
-      "policy_consultation" -> "bg-work-surface text-status-success border-status-success"
-      "domain_blocked" -> "bg-error-surface text-status-error border-status-error"
-      "method_blocked" -> "bg-error-surface text-status-error border-status-error"
-      "scheme_blocked" -> "bg-error-surface text-status-error border-status-error"
-      "rate_limit" -> "bg-warning-surface text-status-warning border-status-warning"
-      "request_size" -> "bg-warning-surface text-status-warning border-status-warning"
-      "denied" -> "bg-error-surface text-status-error border-status-error"
-      _ -> "bg-surface-overlay text-text-secondary border-border-control"
+      "policy_consultation" -> "bg-work-surface text-status-success"
+      "domain_blocked" -> "bg-error-surface text-status-error"
+      "method_blocked" -> "bg-error-surface text-status-error"
+      "scheme_blocked" -> "bg-error-surface text-status-error"
+      "rate_limit" -> "bg-warning-surface text-status-warning"
+      "request_size" -> "bg-warning-surface text-status-warning"
+      "denied" -> "bg-error-surface text-status-error"
+      _ -> "bg-surface-overlay text-text-secondary"
     end
   end
 
@@ -322,7 +322,7 @@ defmodule PrismWeb.EnforcementsLive do
                 </td>
                 <td class="px-4 py-2 text-note whitespace-nowrap">
                   <span class={[
-                    "inline-flex items-center px-2 py-0.5 rounded-md text-label font-medium border",
+                    "inline-flex items-center px-2 py-0.5 rounded-md text-label font-medium",
                     event_type_chip(f(log, :event_type))
                   ]}>
                     {f(log, :event_type) || "—"}
@@ -331,7 +331,7 @@ defmodule PrismWeb.EnforcementsLive do
                 <td class="px-4 py-2 text-note whitespace-nowrap">
                   <.status_indicator status={decision_status(f(log, :decision))} />
                 </td>
-                <td class="px-4 py-2 text-note text-text-secondary font-mono text-label truncate">
+                <td class="px-4 py-2 text-text-secondary font-mono text-label truncate">
                   {f(log, :entry_ref) || "—"}
                 </td>
                 <td class="px-4 py-2 text-label text-text-secondary italic">

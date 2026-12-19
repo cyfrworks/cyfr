@@ -821,7 +821,7 @@ defmodule PrismWeb.RegistryLive do
             :if={!@in_app}
             phx-click="sync"
             phx-disable-with="Asking the registry…"
-            class="px-3 py-1.5 text-label rounded-full bg-surface-overlay text-text-primary underline border border-border-focus hover:bg-surface-overlay disabled:opacity-50"
+            class={button_class("secondary", "sm")}
           >
             Get a push token
           </button>
@@ -893,7 +893,7 @@ defmodule PrismWeb.RegistryLive do
       <div
         :if={@issued}
         id="registry-issued"
-        class="rounded-lg border border-status-success bg-work-surface p-3 space-y-2"
+        class="rounded-lg bg-work-surface p-3 space-y-2"
       >
         <p class="text-label text-status-success">
           Your new push token for <span class="font-mono">{@issued.namespace}</span>. Copy it now — it won't be shown again.
@@ -918,7 +918,7 @@ defmodule PrismWeb.RegistryLive do
 
         <div
           :if={@error}
-          class="rounded-lg bg-error-surface border border-status-error px-4 py-3 text-note text-status-error"
+          class="rounded-lg bg-error-surface px-4 py-3 text-note text-status-error"
         >
           <.said_line id="registry-error" line={@error} />
         </div>
@@ -1222,7 +1222,7 @@ defmodule PrismWeb.RegistryLive do
           <div
             :if={@sheet_error}
             id="yank-error"
-            class="rounded-lg border border-status-error bg-error-surface p-3 text-label text-status-error"
+            class="rounded-lg bg-error-surface p-3 text-label text-status-error"
             role="alert"
           >
             <.said_line id="yank-error" line={@sheet_error} />
@@ -1280,7 +1280,7 @@ defmodule PrismWeb.RegistryLive do
 
           <div
             :if={@appeal_error}
-            class="rounded-lg border border-status-error bg-error-surface p-3 text-label text-status-error"
+            class="rounded-lg bg-error-surface p-3 text-label text-status-error"
           >
             <.said_line id="appeal-error" line={@appeal_error} />
           </div>
@@ -1308,7 +1308,7 @@ defmodule PrismWeb.RegistryLive do
               <button
                 type="submit"
                 phx-disable-with="Filing…"
-                class="px-3 py-1.5 text-label rounded-full bg-surface-overlay text-text-primary underline border border-border-focus hover:bg-surface-overlay disabled:opacity-50"
+                class={button_class("secondary", "sm")}
               >
                 File appeal
               </button>
@@ -1337,7 +1337,7 @@ defmodule PrismWeb.RegistryLive do
           <div
             :if={@sheet_error}
             id="deprecate-error"
-            class="rounded-lg border border-status-error bg-error-surface p-3 text-label text-status-error"
+            class="rounded-lg bg-error-surface p-3 text-label text-status-error"
             role="alert"
           >
             <.said_line id="deprecate-error" line={@sheet_error} />
@@ -1461,10 +1461,10 @@ defmodule PrismWeb.RegistryLive do
 
     color =
       case status(c) do
-        "active" -> "bg-work-surface text-status-success border border-status-success"
-        "deprecated" -> "bg-warning-surface text-status-warning border border-status-warning"
-        "yanked" -> "bg-warning-surface text-status-warning border border-status-warning"
-        "taken_down" -> "bg-error-surface text-status-error border border-status-error"
+        "active" -> "bg-work-surface text-status-success"
+        "deprecated" -> "bg-warning-surface text-status-warning"
+        "yanked" -> "bg-warning-surface text-status-warning"
+        "taken_down" -> "bg-error-surface text-status-error"
         _ -> "bg-surface-overlay text-text-secondary border border-border-control"
       end
 

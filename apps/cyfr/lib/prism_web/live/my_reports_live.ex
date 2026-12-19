@@ -146,7 +146,7 @@ defmodule PrismWeb.MyReportsLive do
 
       <div
         :if={@error}
-        class="rounded-lg border border-status-error bg-error-surface p-3 text-label text-status-error"
+        class="rounded-lg bg-error-surface p-3 text-label text-status-error"
       >
         Couldn't load reports: {@error}
       </div>
@@ -243,10 +243,10 @@ defmodule PrismWeb.MyReportsLive do
   end
 
   defp badge_class("open"),
-    do: "bg-warning-surface text-status-warning border border-status-warning"
+    do: "bg-warning-surface text-status-warning"
 
   defp badge_class("resolved"),
-    do: "bg-work-surface text-status-success border border-status-success"
+    do: "bg-work-surface text-status-success"
 
   defp badge_class("dismissed"),
     do: "bg-surface-overlay text-text-secondary border border-border-control"

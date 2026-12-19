@@ -29,10 +29,10 @@ defmodule PrismWeb.AquaLive.Section do
       :if={Phoenix.Flash.get(@flash, kind)}
       role="alert"
       class={[
-        "flex items-start gap-3 rounded-md border px-3 py-2 text-label",
+        "flex items-start gap-3 rounded-lg px-4 py-3 text-note",
         if(kind == :error,
-          do: "border-status-error bg-error-surface text-status-error",
-          else: "border-status-success bg-work-surface text-status-success"
+          do: "bg-error-surface text-status-error",
+          else: "bg-work-surface text-status-success"
         )
       ]}
     >

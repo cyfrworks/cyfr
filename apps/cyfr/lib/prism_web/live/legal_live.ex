@@ -125,7 +125,7 @@ defmodule PrismWeb.LegalLive do
           type="button"
           phx-click="select-tab"
           phx-value-name={name}
-          class={"text-label px-3 py-1.5 rounded-lg border " <> tab_class(name == @active_tab)}
+          class={"text-label px-3 py-1.5 rounded-lg " <> tab_class(name == @active_tab)}
         >
           {label}
         </button>
@@ -135,7 +135,7 @@ defmodule PrismWeb.LegalLive do
 
       <div
         :if={@error}
-        class="rounded-lg border border-status-error bg-error-surface p-3 text-label text-status-error"
+        class="rounded-lg bg-error-surface p-3 text-label text-status-error"
       >
         Couldn't load page: {@error}
       </div>

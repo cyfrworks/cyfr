@@ -618,7 +618,7 @@ defmodule PrismWeb.LoginLive do
             :if={@error && !@checking && !@confirmed && !@registered}
             role="alert"
             data-test="sign-in-error"
-            class="rounded-lg bg-error-surface border border-status-error px-4 py-3 text-note text-status-error"
+            class="rounded-lg bg-error-surface px-4 py-3 text-note text-status-error"
           >
             {@error}
             <.link :if={@signed_in_already} navigate={~p"/"} class="underline">Go to CYFR</.link>

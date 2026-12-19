@@ -1024,7 +1024,7 @@ defmodule PrismWeb.ActivitiesLive do
               <.icon name="clipboard" class="h-3.5 w-3.5" />
             </button>
           </div>
-          <pre class="text-label text-status-error bg-error-surface rounded-md p-3 border border-status-error overflow-auto max-h-48 whitespace-pre-wrap break-all"><code>{f(@log, :error)}</code></pre>
+          <pre class="text-label text-status-error bg-error-surface rounded-md p-3 overflow-auto max-h-48 whitespace-pre-wrap break-all"><code>{f(@log, :error)}</code></pre>
         </section>
       </div>
     </div>
