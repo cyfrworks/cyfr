@@ -72,6 +72,11 @@
   --color-scrim: light-dark(#000000, #000000);
 }
 
+/* Where the desk begins (`--breakpoint-desk`): as wide, a screen has room
+ * for the strip, a thread and the canvas beside one another; narrower, it is
+ * the hand's and shows one of them. */
+@config "./desk.js";
+
 /* The colours of the drawings alone (`PrismWeb.Drawings`). */
 :root {
   --cap-fur: #cda467;
@@ -278,7 +283,7 @@ body {
 }
 .icon-button:hover,
 .icon-button:is([aria-pressed="true"], [aria-expanded="true"]) { background: var(--color-surface-overlay); color: var(--color-text-primary); }
-@media (width < 1024px) {
+@media (width < theme(--breakpoint-desk)) {
   .icon-button { width: 44px; height: 44px; }
 }
 

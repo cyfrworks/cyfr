@@ -6,7 +6,7 @@ defmodule PrismWeb.Drawings do
   Everything Prism draws by hand: its line icons (`icon/1`), the capybara
   that is Aqua (`aqua/1`, `peek/1`, `bath/1`), the flask a tincture wears
   when it ships no icon of its own (`flask/1`), and the one that says Aqua
-  is at work (`brew/1`). The mark that something waits is
+  is at work (`brew/1`). The fizz that says a reply is on its way is
   `PrismWeb.Sparkle`'s.
 
   Each is an inline SVG in the colours of `assets/css/app.css`, so it
@@ -68,7 +68,6 @@ defmodule PrismWeb.Drawings do
       "M7.6 10.5V8.2C7.6 5.7 9.4 4 12 4C14.6 4 16.4 5.7 16.4 8.2V10.5M9 10.6H16.8C18.1 10.6 18.9 11.4 18.9 12.7V17.9C18.9 19.2 18.1 20 16.8 20H7.2C5.9 20 5.1 19.2 5.1 17.9V12.7C5.1 11.7 5.6 11 6.4 10.7M12 14.2V16.4",
     "logout" =>
       "M8.25 9V5.25A2.25 2.25 0 0 1 10.5 3h6a2.25 2.25 0 0 1 2.25 2.25v13.5A2.25 2.25 0 0 1 16.5 21h-6a2.25 2.25 0 0 1-2.25-2.25V15m-3 0-3-3m0 0 3-3m-3 3H15",
-    "mark" => "M3 18 11 4q1-1.8 2 0l8 14q1 2-1 2H4q-2 0-1-2ZM7 12h10m-5 8 5-8m-10 0 5 8",
     "minimise" => "M5.5 17.5H18.5",
     "pin" =>
       "M8.3 5H17C18.7 5 19.9 6.1 19.9 7.7V16.4C19.9 18 18.8 19 17.2 19H6.9C5.2 19 4.1 18 4.1 16.4V7.6C4.1 6.5 4.6 5.7 5.5 5.3M9.6 8.2V15.9",

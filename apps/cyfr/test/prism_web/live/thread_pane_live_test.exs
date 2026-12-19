@@ -447,6 +447,12 @@ defmodule PrismWeb.ThreadPaneLiveTest do
     send(pane.pid, {:in_sight, true})
     assert_push_event(pane, "scroll:bottom", %{id: ^tape})
 
+    # Only behind another page, it leaves the person where they scrolled.
+    send(pane.pid, {:in_sight, :behind})
+    send(pane.pid, {:in_sight, true})
+    render(pane)
+    refute_push_event(pane, "scroll:bottom", %{id: ^tape})
+
     # Told again what it knows, it leaves the person where they scrolled.
     send(pane.pid, {:in_sight, true})
     render(pane)
@@ -1287,11 +1293,11 @@ defmodule PrismWeb.ThreadPaneLiveTest do
       assert at.(late.id) < at.("day-" <> third.thread.id)
     end
 
-    test "a day's first row comes under its divider",
+    test "a day's date stands before its first row, which comes under it",
          %{alone: conn, own: own, ctx: ctx, actor: actor} do
       {:ok, today} = Arca.Test.Days.thread(actor)
       pane = open_pane(conn, own, today)
-      refute has_element?(pane, ~s(p[data-day="#{today.day}"]))
+      assert has_element?(pane, ~s([data-day="#{today.day}"]), Threads.day_title(today.day))
 
       {:ok, row} = Aqua.Tape.append(ctx, today.id, said("the day's first"))
 
@@ -1301,7 +1307,7 @@ defmodule PrismWeb.ThreadPaneLiveTest do
         "the day's first row is drawn"
       )
 
-      assert has_element?(pane, ~s(p[data-day="#{today.day}"]))
+      assert render(pane) =~ ~r/data-day="#{today.day}".*-m-#{row.id}"/s
     end
 
     test "every press of Earlier days brings earlier rows, past a day that fills the reach, and the last says nothing earlier stands",
@@ -2554,6 +2560,44 @@ defmodule PrismWeb.ThreadPaneLiveTest do
     {:ok, _} = Aqua.Tape.finish(here, current, "cancelled", %{error: "ended"})
     Prima.Test.Wait.wait_until(fn -> not has_element?(pane, stop) end)
 
+    Cyfr.Test.Sandbox.end_views()
+  end
+
+  test "a daily thread says its date with nothing posted in it, alone and under the days before it",
+       %{
+         conn: conn,
+         athanor: athanor,
+         here: here
+       } do
+    {:ok, today} = Aqua.Day.current(here)
+    date = Threads.day_title(today.day)
+    day = ~s([data-day="#{today.day}"])
+
+    pane = open_pane(conn, athanor, today)
+    assert has_element?(pane, day, date)
+
+    {:ok, before} = Threads.daily(Sanctum.Context.actor(here), Date.add(today.day, -1))
+
+    {:ok, _} =
+      Aqua.Tape.append(here, before.id, %{
+        author: Prima.Author.agent(),
+        sent_by: "aqua",
+        content: "said yesterday"
+      })
+
+    pane = open_pane(conn, athanor, today)
+    assert render(pane) =~ ~r/said yesterday.*data-day="#{today.day}"/s
+
+    # And once a line lands there, the one time.
+    {:ok, _} =
+      Aqua.Tape.append(here, today.id, %{
+        author: Prima.Author.agent(),
+        sent_by: "aqua",
+        content: "said today"
+      })
+
+    Prima.Test.Wait.wait_until(fn -> render(pane) =~ "said today" end)
+    assert pane |> render() |> String.split(~s(data-day="#{today.day}")) |> length() == 2
     Cyfr.Test.Sandbox.end_views()
   end
 
@@ -4745,6 +4789,26 @@ defmodule PrismWeb.ThreadPaneLiveTest do
       do: %{tool: "tool_name", sentence: sentence, status: status, details: details}
 
     @rows ~s([data-test="tool-activity"])
+
+    # The fizz says a reply is on its way and the flask that a step is
+    # under way: never both, and neither once the turn has ended.
+    test "the fizz stands at the foot until the turn writes or takes a step up, whose line has the flask in its place",
+         %{conn: conn, athanor: athanor, thread: thread, user: user} do
+      pane = open_pane(conn, athanor, thread)
+      told = told(pane, thread)
+      shown = fn -> {has_element?(pane, ".sparkle"), has_element?(pane, @rows <> " .brew")} end
+      assert shown.() == {false, false}
+
+      runs(told, user, "trn_a")
+      assert shown.() == {true, false}
+      told.(:tool_activity, listed("trn_a", 1, [ran("Read a file", :running)]))
+      assert shown.() == {false, true}
+      told.(:tool_activity, listed("trn_a", 1, []))
+      assert shown.() == {true, false}
+      told.(:turn_finished, nil)
+      assert shown.() == {false, false}
+      Cyfr.Test.Sandbox.end_views()
+    end
 
     test "a list of an ended turn, of another turn or of an earlier holder of the running one " <>
            "shows no rows; the running turn's own does",

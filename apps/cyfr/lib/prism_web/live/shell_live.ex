@@ -55,11 +55,11 @@ defmodule PrismWeb.ShellLive do
 
   At the screen's left edge is the frame's left side
   (`PrismWeb.AquaPanelLive`): the strip of the person's threads and
-  chats, with Aqua's button, Chats and Settings at its foot, the two
-  doors' lists, and the one panel that holds what is picked, a
-  thread of the person's own or a chat. It is this view's nested LiveView, so it
-  too stays while the pages change. It gets no frame's port, and no
-  message body enters a frame.
+  chats, with the tabs Aqua and Chats over them and Settings at its foot,
+  and the one panel that holds what is picked, a thread of the person's
+  own or a chat. It is this view's nested LiveView, so it too stays while
+  the pages change. It gets no frame's port, and no message body enters a
+  frame.
 
   The document's end ends the shell: `terminate/2` writes any gesture
   still waiting to be written (once more on the newer layout when another
@@ -657,6 +657,8 @@ defmodule PrismWeb.ShellLive do
       |> assign(:previous, nil)
       |> assign(:moves, 0)
       |> assign(:covered, false)
+      # The path the page is at, as its hook last said.
+      |> assign(:path, nil)
       |> assign(:shared_tinctures, [])
       |> assign(:dock_autohide, false)
       |> PrismWeb.ShellLive.Waiting.init()
@@ -788,8 +790,12 @@ defmodule PrismWeb.ShellLive do
   # Whether a Dashboard page is drawn over the desktop now: the page's
   # address, as the desktop's own hook reads it after each move and at a
   # rejoin, read as the join's is (`covered_at?/1`).
-  def handle_event("page_shown", %{"path" => path}, socket) when is_binary(path),
-    do: {:noreply, assign(socket, :covered, covered_at?(path))}
+  # Aqua's panel, which the page covers too, is told.
+  def handle_event("page_shown", %{"path" => path}, socket) when is_binary(path) do
+    covered = covered_at?(path)
+    if pid = socket.assigns.aqua_panel, do: send(pid, {:covered, covered})
+    {:noreply, assign(socket, covered: covered, path: path)}
+  end
 
   # What the person's system shows moved between light and dark while the
   # page is open (the desktop's own hook): where they left the choice to
@@ -1382,9 +1388,16 @@ defmodule PrismWeb.ShellLive do
   # stands and was not refused.
   defp opened_once(socket, key, id) do
     case Frames.get(socket.assigns.frames, key) do
-      %{state: state} when state != :refused -> mark_door(socket, %{id => nil})
+      %{state: state} when state != :refused -> socket |> mark_door(%{id => nil}) |> canvas_side()
       _not_opened -> socket
     end
+  end
+
+  # A tincture opened: the panel, which in the hand shows a thread's
+  # messages or its canvas, turns to the canvas it stands on.
+  defp canvas_side(socket) do
+    if pid = socket.assigns.aqua_panel, do: send(pid, :canvas)
+    socket
   end
 
   # The listing was read again, by whichever reader: what it holds now and
@@ -3473,15 +3486,28 @@ defmodule PrismWeb.ShellLive do
   # the page moves to that thread's address as a new entry, so the page
   # closes, its canvas shows and Back opens the page again. A replace
   # would leave the entry under the page, that same address, twice, and
-  # LiveView takes no Back to the address it is at.
+  # LiveView takes no Back to the address it is at. Asked again for the
+  # thread shown already, the address names it once more where the person's
+  # Back had left it.
   defp shown_asked(socket, subject) do
     leaving = socket.assigns.shown
     socket = switch_followed(socket, %{"canvas" => subject})
+    again? = leaving == subject and socket.assigns.shown == subject
 
-    if socket.assigns.covered and leaving == subject and socket.assigns.shown == subject,
-      do: move_page(socket, shown_path(socket)),
-      else: socket
+    cond do
+      again? and socket.assigns.covered -> move_page(socket, shown_path(socket))
+      again? and not addressed?(socket.assigns.path, subject) -> follow_address(socket)
+      true -> socket
+    end
   end
+
+  # Whether the page's path names the thread `subject`; one not told yet is
+  # the address the shell began at.
+  defp addressed?(nil, _subject), do: true
+  defp addressed?(path, "daily"), do: not String.contains?(path, "/workspace/")
+
+  defp addressed?(path, subject),
+    do: String.ends_with?(URI.decode(path), "/workspace/" <> subject)
 
   # The page moves to the address of the thread picked, in the current
   # address's place, so a reload shows that thread, and a Dashboard page
@@ -4658,6 +4684,7 @@ defmodule PrismWeb.ShellLive do
   # Aqua's panel reports in once connected: a desktop's `settings` of
   # `aqua`, `chat` or `threads` opens it.
   def handle_info({:aqua_panel, pid}, socket) when is_pid(pid) do
+    send(pid, {:covered, socket.assigns.covered})
     if subject = socket.assigns.shown, do: send(pid, {:shown, subject})
     {:noreply, assign(socket, :aqua_panel, pid)}
   end

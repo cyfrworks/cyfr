@@ -103,10 +103,13 @@ defmodule Aqua.ThreadList do
   a workspace thread carries, matched whole by the store over every
   thread of theirs before the window, archived ones among them, ASCII
   letters folded to lower case (`:tag`); nil asks for none. `kinds:` asks
-  for those kinds alone, and `archived: false` for those not archived:
-  with both, the workspace threads without the daily ones are read whole,
-  in no window, as the shared threads always are. That is the one read
-  behind Aqua's panel, its strip's order and its counts.
+  for those kinds alone, `archived:` true for the archived ones alone and
+  false for those not archived, and `limit:` for the latest so many of the
+  athanor's own threads asked for, the store choosing them after every
+  other option, so a caller that asks for more reaches the oldest. With no
+  limit, the workspace threads not archived asked for without the daily
+  ones are read whole, in no window, as the shared threads always are.
+  These are the reads behind Aqua's panel, its strip's rows and its counts.
   """
   @spec threads(Context.t(), keyword()) :: {:ok, [entry()]} | {:error, term()}
   def threads(%Context{} = ctx, opts) when is_list(opts) do
@@ -234,8 +237,10 @@ defmodule Aqua.ThreadList do
     kinds = Keyword.get(opts, :kinds, ThreadListed.kinds() -- [:removed])
     own = kinds |> Enum.map(&Atom.to_string/1) |> Enum.filter(&(&1 in @listed))
     tag = Keyword.get(opts, :tag)
-    windows = if Keyword.get(opts, :archived) == false, do: [false], else: [false, true]
-    query = [kind: own, title: title, tag: tag] ++ whole(own, windows)
+    windows = opts |> Keyword.get(:archived, [false, true]) |> List.wrap()
+    limit = Keyword.take(opts, [:limit])
+    limit = if limit == [], do: whole(own, windows), else: limit
+    query = [kind: own, title: title, tag: tag] ++ limit
 
     with {:ok, threads} <- windows(actor, windows, query),
          {:ok, person} <- Listing.person(actor),
@@ -244,7 +249,7 @@ defmodule Aqua.ThreadList do
       shared =
         for %{with: other} = listing <- shared,
             titled?(listing, title),
-            not listing.archived or true in windows,
+            listing.archived in windows,
             do: {ThreadListed.new(actor, :shared, Map.delete(listing, :with)), nil, other}
 
       {:ok, Enum.sort_by(items ++ shared, &elem(&1, 0).last_activity, {:desc, DateTime})}

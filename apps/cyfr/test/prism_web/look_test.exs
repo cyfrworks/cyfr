@@ -97,7 +97,8 @@ defmodule PrismWeb.LookTest do
         assert ratio >= 4.5, "on-accent on #{fill}: #{Float.round(ratio, 2)}"
       end
 
-      # A state's ink on the ground named for it.
+      # A state's ink on the ground named for it: the strip's two numbers
+      # among them, work's and what waits'.
       for side <- [0, 1],
           {ink, ground} <- [
             {"status-success", "work-surface"},
@@ -109,14 +110,10 @@ defmodule PrismWeb.LookTest do
         assert ratio >= 4.5, "#{ink} on #{ground}: #{Float.round(ratio, 2)}"
       end
 
-      # The mark that something waits, which its words stand beside, on every
-      # ground it stands on: the strip and its rows, a person's and today's
-      # tile, and the ground of its own words.
-      for side <- [0, 1],
-          ground <- ~w(surface-base surface-raised surface-overlay accent-primary
-                       work-surface warning-surface error-surface wait-surface) do
-        ratio = contrast(of.("wait", side), of.(ground, side))
-        assert ratio >= 3.0, "wait on #{ground}, #{side}: #{Float.round(ratio, 2)}"
+      # The fizz, on the ground a thread is read on.
+      for side <- [0, 1] do
+        ratio = contrast(of.("wait", side), of.("surface-raised", side))
+        assert ratio >= 3.0, "wait on surface-raised, #{side}: #{Float.round(ratio, 2)}"
       end
 
       # A status said in words, and a link, on every ground a page has.

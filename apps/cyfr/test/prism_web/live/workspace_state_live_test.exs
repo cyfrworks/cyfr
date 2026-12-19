@@ -3,7 +3,7 @@
 
 defmodule PrismWeb.WorkspaceStateLiveTest do
   @moduledoc """
-  A workspace thread's state, as the person's list in the Aqua panel and
+  A workspace thread's state, as the strip's row of it and
   today's pointer to it read it on every desktop of theirs: a write that
   moves it tells them after its commit (`Arca.TurnStorage`'s one rule,
   `[:cyfr, :arca, :thread, :moved]`), whoever wrote, and no other
@@ -40,7 +40,7 @@ defmodule PrismWeb.WorkspaceStateLiveTest do
     {:ok, conn: conn, user: user, other: other, me: me}
   end
 
-  test "a recovery's pause alone moves both desktops' list and pointer to Stopped",
+  test "a recovery's pause alone moves both desktops' row and pointer to Stopped",
        %{conn: conn, me: me, user: user} do
     w = workspace!(me, "Moon report")
     t = running!(me, w)
@@ -105,13 +105,17 @@ defmodule PrismWeb.WorkspaceStateLiveTest do
     end
   end
 
-  # The list's row and today's pointer read `label` on every desktop.
+  # The strip's row counts a run while the thread is at work, and no other
+  # time, and today's pointer reads `label`, on every desktop.
   defp shows!(views, workspace, state, label) do
     for {panel, pane} <- views do
       wait_until(
-        fn -> has_element?(panel, row_state(workspace), label) end,
+        fn ->
+          has_element?(panel, "#aqua-strip-thread-#{workspace.id}") and
+            has_element?(panel, working(workspace)) == (state == "open")
+        end,
         2000,
-        "the list shows #{label}"
+        "the strip's row as #{label}"
       )
 
       wait_until(
@@ -122,8 +126,8 @@ defmodule PrismWeb.WorkspaceStateLiveTest do
     end
   end
 
-  # The state a listed workspace thread's row reads, beside its title.
-  defp row_state(workspace), do: "#aqua-panel-work-#{workspace.id} button [data-test=row-state]"
+  # The run in progress a workspace thread's row counts.
+  defp working(workspace), do: "#aqua-strip-thread-#{workspace.id} [data-working='1']"
 
   # Today's pointer to the one workspace thread reads `state`.
   defp pointer(state), do: ~s([id$="-state"][data-state="#{state}"])

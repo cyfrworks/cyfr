@@ -241,6 +241,27 @@ defmodule Aqua.ThreadListTest do
     assert {shared.id, own.id} == {trip.id, older.id}
   end
 
+  test "the archived ones alone are asked for, the latest as many as asked, reaching past the window; a chat the person archived is one",
+       %{ada: ada} do
+    _working = workspaces!(ada.actor, for(n <- 1..3, do: "Work #{n}"), 0)
+    [old] = workspaces!(ada.actor, ["Oldest"], 10_000, "done", true)
+    _newer = workspaces!(ada.actor, for(n <- 1..205, do: "Archived #{n}"), 10, "done", true)
+    {:ok, trip} = SharedThreads.create(Instances.a(), ada.user.id, "Trip")
+    {:ok, _open} = SharedThreads.create(Instances.a(), ada.user.id, "Open")
+    {:ok, _} = SharedThreads.archive(Instances.a(), ada.user.id, trip.id)
+
+    asked = &Aqua.threads(ada.ctx, kinds: [:daily, :workspace], archived: true, limit: &1)
+    assert {:ok, few} = asked.(5)
+    assert length(few) == 5 and Enum.all?(few, & &1.archived)
+    assert {:ok, all} = asked.(1_000)
+    assert length(all) == 206 and List.last(all).id == old.id
+
+    assert {:ok, [%{id: id, archived: true}]} =
+             Aqua.threads(ada.ctx, kinds: [:shared], archived: true)
+
+    assert id == trip.id
+  end
+
   test "a title is found as a search folds text, in no post's body, past the list's window, " <>
          "a shared thread's too, and another athanor's never",
        %{ada: ada, bob: bob} do

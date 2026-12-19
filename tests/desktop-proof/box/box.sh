@@ -23,8 +23,8 @@
 #
 #   1 locked, x.test pressed on the rail opens its lock page and nothing
 #     else: x.test holds no client and no session of the box's account
-#   2 the box's six words typed there open x.test's Prism, Chats read at
-#     its strip's foot, by x.test's own admission: it holds the box's
+#   2 the box's six words typed there open x.test's Prism, Chats read in
+#     its strip, by x.test's own admission: it holds the box's
 #     key as an active client and a session of that key
 #   3 Prism's Lock there closes the window shown within the lock's bound
 #     (2 s, labwc's own list of windows, as the screen step's rows), and
@@ -34,8 +34,8 @@
 #     window shown closing and the page saying CYFR could not be reached
 #     shown, which asks for the six words once x.test answers again
 #   5 x.test stopped, This box pressed on the rail shows This box's lock
-#     page, and the six words open This box's Prism there, Chats read at
-#     its strip's foot: This box holds a session of the box's key again
+#     page, and the six words open This box's Prism there, Chats read in
+#     its strip: This box holds a session of the box's key again
 #   6 Prism's Lock at This box, the window it opens activated only once
 #     its lock page shows: the six words typed with no press in the field
 #     open This box's Prism again. On a box labwc activates that window a
@@ -179,7 +179,7 @@ if [ "${1:-}" = --session ]; then
   ms() { python3 -I -c 'import sys; print(round((float(sys.argv[1]) - float(sys.argv[2])) * 1000))' "$1" "$2"; }
   screen() { python3 -I "$FIX/screen.py" "$@" 2>>"$OUT/screen.err"; }
   sees() { screen shows "$1"; }
-  # Prism shown: Chats read at its strip's foot, which names its doors on an
+  # Prism shown: Chats read in its strip, which names its doors on an
   # output this wide and which no page of the device's says. A read that
   # fails is no reading of it.
   prism() { sees "Chats"; }
@@ -296,10 +296,10 @@ if [ "${1:-}" = --session ]; then
     push "Passphrase" || { failed 2 "x.test's lock page offers no passphrase"; return; }
     typed "$WORDS" && key Return || { failed 2 "wtype did not type"; return; }
     within 60 live x -ge 1 || { failed 2 "x.test holds no session of the box's account: $(cat "$OUT/held-x" 2>/dev/null)"; return; }
-    within 60 prism || { failed 2 "x.test's Prism did not show: Chats was not read at its strip's foot"; return; }
+    within 60 prism || { failed 2 "x.test's Prism did not show: Chats was not read in its strip"; return; }
     if [ "$(py "$(cat "$OUT/held-x")" 'len(d["clients"]) == 1 and d["clients"][0]["standing"] == "active" and all(s["kid"] == d["clients"][0]["kid"] for s in d["live"])')" = True ]; then
       KID=$(py "$(cat "$OUT/held-x")" 'd["clients"][0]["kid"]')
-      verdict PASS "row 2: the six words open x.test's Prism, Chats read at its strip's foot, by x.test's own admission: it holds the box's key ($KID) as its one active client and $(py "$(cat "$OUT/held-x")" 'len(d["live"])') session(s) of it"
+      verdict PASS "row 2: the six words open x.test's Prism, Chats read in its strip, by x.test's own admission: it holds the box's key ($KID) as its one active client and $(py "$(cat "$OUT/held-x")" 'len(d["live"])') session(s) of it"
     else
       failed 2 "x.test's admission is not the box's key alone: $(cat "$OUT/held-x")"
     fi
@@ -351,9 +351,9 @@ if [ "${1:-}" = --session ]; then
     push "Passphrase" || { failed 5 "This box's lock page offers no passphrase"; return; }
     typed "$WORDS" && key Return || { failed 5 "wtype did not type"; return; }
     within 60 live box -ge 1 || { failed 5 "This box holds no session of the box's account: $(cat "$OUT/held-box" 2>/dev/null)"; return; }
-    within 60 prism || { failed 5 "This box's Prism did not show: Chats was not read at its strip's foot"; return; }
+    within 60 prism || { failed 5 "This box's Prism did not show: Chats was not read in its strip"; return; }
     if [ "$(py "$(cat "$OUT/held-box")" 'bool(d["live"]) and (not sys.argv[3] or all(s["kid"] == sys.argv[3] for s in d["live"]))' "${KID:-}")" = True ]; then
-      verdict PASS "row 5: x.test stopped, This box pressed on the rail showed its lock page within $took ms of the press, and the six words opened This box's Prism there, Chats read at its strip's foot: it holds $(py "$(cat "$OUT/held-box")" 'len(d["live"])') session(s) of the box's key"
+      verdict PASS "row 5: x.test stopped, This box pressed on the rail showed its lock page within $took ms of the press, and the six words opened This box's Prism there, Chats read in its strip: it holds $(py "$(cat "$OUT/held-box")" 'len(d["live"])') session(s) of the box's key"
     else
       failed 5 "This box's sessions are not of the box's key: $(cat "$OUT/held-box")"
     fi
@@ -376,7 +376,7 @@ if [ "${1:-}" = --session ]; then
     within 10 wlrctl toplevel find title:CYFR state:focused || { failed 6 "the lock page's window was not activated"; return; }
     typed "$WORDS" && key Return || { failed 6 "wtype did not type"; return; }
     within 60 live box -ge 1 || { failed 6 "the six words typed to the lock page with no press opened nothing: This box holds no session: $(cat "$OUT/held-box" 2>/dev/null)"; return; }
-    within 60 prism || { failed 6 "This box's Prism did not show: Chats was not read at its strip's foot"; return; }
+    within 60 prism || { failed 6 "This box's Prism did not show: Chats was not read in its strip"; return; }
     verdict PASS "row 6: This box locked by its Prism's Lock, the window it opened activated only once its lock page showed, and the six words typed there with no press opened This box's Prism: it holds $(py "$(cat "$OUT/held-box")" 'len(d["live"])') session(s) of the box's key"
   }
   row1

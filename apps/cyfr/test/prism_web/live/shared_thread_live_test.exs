@@ -54,12 +54,12 @@ defmodule PrismWeb.SharedThreadLiveTest do
     pane
   end
 
-  # The thread's row in Chats' list, and the chat its pick mounts in the
+  # The thread's row of the strip, and the chat its press mounts in the
   # panel.
-  defp row(thread_id), do: "#aqua-panel-list #shared-thread-#{thread_id}"
+  defp row(thread_id), do: "#aqua-strip-thread-#{thread_id}"
   defp chat_id(thread_id), do: "chat-thread-" <> thread_id
 
-  # The person's desktop, Chats' list open and the thread picked from it:
+  # The person's desktop, the strip at its chats and the thread pressed:
   # answers the panel, whose layer the chat asks on, and the chat.
   defp panel!(conn, user, thread_id) do
     {desktop, _html} = mount_desktop(log_in_user(conn, user))

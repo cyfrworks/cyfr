@@ -603,7 +603,6 @@ defmodule PrismWeb.SystemLayerTest do
     {desktop, _html} = mount_desktop(conn)
     wait_until(fn -> find_live_child(desktop, "aqua-panel") end, 5_000, "the canvas's panel")
     panel = find_live_child(desktop, "aqua-panel")
-    panel |> element("#aqua-panel-button") |> render_click()
     send(panel.pid, {:open, :aqua, thread_id})
 
     wait_until(

@@ -1661,8 +1661,8 @@ defmodule PrismWeb.ShellDesktopTest do
       assert %{id: ^main, state: :live} = canvas(view)
     end
 
-    test "settings of chat opens the panel in place, on its list while no External thread is " <>
-           "picked",
+    test "settings of chat turns the strip to the person's chats while no External thread is " <>
+           "picked, and opens no panel",
          %{conn: conn} do
       view = shell!(conn)
       main = canvas(view).id
@@ -1677,13 +1677,13 @@ defmodule PrismWeb.ShellDesktopTest do
       _ = render(view)
 
       wait_until(
-        fn -> has_element?(panel, "#aqua-panel-sheet") end,
+        fn -> has_element?(panel, ~s(#aqua-strip-chats[aria-selected="true"])) end,
         5_000,
-        "the panel open"
+        "the strip at the chats"
       )
 
-      # With no chat picked, the name `chat` opens Chats' list.
-      assert has_element?(panel, ~s(#aqua-panel-root[data-showing="list"][data-door="chats"]))
+      assert_push_event(panel, "aqua:strip", %{})
+      refute has_element?(panel, "#aqua-panel-sheet")
       refute_push_event(view, "navigate", _)
       assert %{id: ^main, state: :live} = canvas(view)
     end

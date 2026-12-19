@@ -8,6 +8,9 @@ import assert from "node:assert/strict"
 import {readFileSync} from "node:fs"
 import {test} from "node:test"
 
+import desk from "../../css/desk.js"
+import {HAND_BELOW_PX} from "../../js/canvas/geometry.js"
+
 const CSS = readFileSync(new URL("../../css/aqua_panel.css", import.meta.url), "utf8")
   .replace(/\/\*[\s\S]*?\*\//g, "")
 
@@ -22,11 +25,15 @@ test("the panel's surface is opaque, used or not", () => {
 const CHROME = readFileSync(new URL("../../css/canvas_chrome.css", import.meta.url), "utf8")
   .replace(/\/\*[\s\S]*?\*\//g, "")
 
-test("the dock stands over Settings alone while something waits, never over the panel", () => {
-  // Settings' window is 72 and the panel at most 71; the dock is 66 but
-  // for the one rule that lifts it over Settings.
-  const lifted = [...CHROME.matchAll(/([^{}]*)\{[^}]*z-index:\s*73[^}]*\}/g)].map((m) => m[1].trim())
-  assert.deepEqual(lifted, [":root:has(#settings-overlay) .canvas-dock[data-canvas-waits]"])
+test("the dock stands over Settings, and over the hand's strip, while something waits, never over the panel or New's card", () => {
+  // Settings' window is 72 and the strip and the panel at most 71; the dock
+  // is 66 but for the two rules that lift it.
+  const lifted = [...CHROME.matchAll(/([^{}]*)\{[^{}]*z-index:\s*73[^{}]*\}/g)].map((m) => m[1].trim())
+  assert.deepEqual(lifted, [
+    ":root:has(#settings-overlay) .canvas-dock[data-canvas-waits]",
+    ':root:has(#aqua-panel-root[data-showing="list"]):not(:has(#aqua-strip-people)) .canvas-dock[data-canvas-waits]'
+  ])
+  assert.match(CHROME, /@media \(width < theme\(--breakpoint-desk\)\) \{\s*:root:has\(#aqua-panel-root\[data-showing="list"\]/)
   assert.match(CHROME, /\.canvas-dock\s*\{[^}]*z-index:\s*66;/)
 })
 
@@ -35,15 +42,59 @@ test("while the dock stands over Settings the page and its list end above it, so
     CHROME,
     /:root:has\(\.canvas-dock\[data-canvas-waits\]\) :is\(\.settings-page, \.settings-list\) \{ padding-bottom: var\(--canvas-foot\); \}/
   )
-  // The room the dock takes, its own height and the hand's bar among it.
-  assert.match(CHROME, /--canvas-foot: calc\(var\(--strip-foot, 0px\) \+ var\(--canvas-dock-top\) \+ 8px\);/)
+  // And the hand's strip, whose foot it stands over.
+  assert.match(CHROME, /:root:has\(\.canvas-dock\[data-canvas-waits\]\) \.aqua-strip \{ padding-bottom: var\(--canvas-foot\); \}/)
 })
 
-test("on the desk the strip stands above the list beside it, whose place a row's name is shown over", () => {
-  assert.match(CSS, /@media \(width >= 1024px\) \{ \.aqua-strip \{ z-index: 71; \} \}/)
-  assert.match(CSS, /#aqua-panel-list,\s*\.aqua-panel\s*\{[^}]*z-index:\s*70;/)
-  // In the hand a list or the panel covers the strip's bar.
-  assert.match(CSS, /@media \(width < 1024px\) \{[\s\S]*\.aqua-panel \{ z-index: 71;/)
+test("the width under which a screen is the hand's is said once, by the script, in the pixels it measures in, and the stylesheets read it", () => {
+  const app = readFileSync(new URL("../../css/app.css", import.meta.url), "utf8")
+  assert.match(app, /^@config "\.\/desk\.js";$/m)
+  assert.equal(desk.theme.extend.screens.desk, `${HAND_BELOW_PX}px`)
+  for (const [name, css] of [["app", app], ["aqua_panel", CSS], ["canvas_chrome", CHROME]]) {
+    assert.doesNotMatch(css, /\b102[34](\.\d+)?px|\b64rem|--breakpoint-desk:/, name)
+    assert.match(css, /theme\(--breakpoint-desk\)/, name)
+  }
+})
+
+test("on the desk the strip stands above the panel beside it, over which a row's words are shown", () => {
+  assert.match(CSS, /@media \(width >= theme\(--breakpoint-desk\)\) \{ \.aqua-strip \{ z-index: 71; \} \}/)
+  assert.match(CSS, /\n\.aqua-panel\s*\{[^}]*z-index:\s*70;/)
+})
+
+test("in the hand the strip, the messages and the canvas are one at a time, each across the whole screen", () => {
+  const hand = CSS.slice(CSS.lastIndexOf("@media (width < theme(--breakpoint-desk))"))
+  assert.match(
+    hand,
+    /#aqua-panel-root\[data-showing="thread"\] \.aqua-strip,\s*#aqua-panel-root\[data-showing="list"\] :is\(\.aqua-panel, \.aqua-afloat\) \{ display: none; \}/
+  )
+  assert.match(hand, /#aqua-panel-root:is\(\[data-showing="list"\], \[data-open\]\) \.aqua-canvas-head \{ display: none; \}/)
+})
+
+test("in the hand what the strip, the messages or New's card cover is not drawn, so no key and no reader comes to it, but for the dock over the strip", () => {
+  const under = CHROME.slice(CHROME.indexOf("@media (width < theme(--breakpoint-desk))"))
+  assert.match(
+    under,
+    /:root:has\(#aqua-panel-root:is\(\[data-showing="list"\], \[data-open\]\)\) :is\(#canvas, #shell-link, #shell-picker\) \{ visibility: hidden; \}/
+  )
+  assert.match(
+    under,
+    /:root:has\(#aqua-panel-root\[data-showing="list"\]\):not\(:has\(#aqua-strip-people\)\) \.canvas-dock\[data-canvas-waits\] \{ visibility: visible; \}/
+  )
+  const hand = CSS.slice(CSS.lastIndexOf("@media (width < theme(--breakpoint-desk))"))
+  assert.match(hand, /#aqua-panel-root:has\(\.aqua-strip-people\) \.aqua-strip \{ visibility: hidden; \}/)
+})
+
+test("a row's name ends before its numbers, which stand at the row's right end; a tab's word is never cut; no number comes to a row's edge where they stand on icons", () => {
+  assert.match(CSS, /\.aqua-strip-name\s*\{[^}]*min-width:\s*0;[^}]*flex:\s*1;[^}]*text-overflow:\s*ellipsis;/)
+  assert.match(CSS, /\.aqua-strip-counts\s*\{[^}]*flex:\s*none;[^}]*margin-left:\s*auto;/)
+  assert.match(CSS, /\.aqua-strip-doors \.aqua-strip-name \{ flex: none; \}/)
+  const [, top, bottom] = CSS.match(/\.aqua-strip-counts \{ position: absolute; inset: (\d+)px \d+px (\d+)px auto;/)
+  assert.ok(top >= 1 && bottom >= 1)
+})
+
+test("a row's tip says its whole name, under the pointer wherever the strip cuts it", () => {
+  assert.doesNotMatch(CSS, /\.aqua-strip-tip > b \{[^}]*display:\s*none/)
+  assert.match(CSS, /\.aqua-strip-row\[data-cut\]:hover > \.aqua-strip-tip \{ display: flex; \}/)
 })
 
 test("a person with no athanor of their own has the door's button only while the door holds something shared", () => {
@@ -60,8 +111,10 @@ test("the floating lines keep the newest in sight, in the hand as on the desk", 
   assert.doesNotMatch(CSS, /\.aqua-afloat\s*\{[^}]*justify-content:\s*flex-start/)
 })
 
-test("the strip's New and its foot keep their height whatever number of threads there are, so the row the hook keeps last is whole", () => {
+test("the strip's tabs, New and its foot keep their height whatever number of threads there are, which scroll between them", () => {
   assert.match(CSS, /\.aqua-strip-start,\s*\.aqua-strip-foot\s*\{\s*flex:\s*none;\s*\}/)
+  assert.match(CSS, /\.aqua-strip-doors\s*\{[^}]*\bflex:\s*none;/)
+  assert.match(CSS, /#aqua-strip-threads\s*\{[^}]*min-height:\s*0;[^}]*overflow-y:\s*auto;/)
 })
 
 test("a press lands on a button, never on the drawing in it, which a redraw replaces under a held press", () => {

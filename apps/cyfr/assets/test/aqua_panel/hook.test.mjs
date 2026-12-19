@@ -5,30 +5,26 @@ import assert from "node:assert/strict"
 import {afterEach, beforeEach, describe, mock, test} from "node:test"
 
 import {AquaFloat, AquaPanel, AquaPanelKeys, AquaStrip, FLOAT_MS, isToggle} from "../../js/aqua_panel/index.js"
-import {desktopKey} from "../../js/hooks/shell_page.js"
 import {shownTime} from "../../js/local_time.js"
 
 // A window of `width` by `height`, with no document.
 let windowListeners
+const documentListeners = {}
 function screen(width, height) {
   windowListeners = {}
   globalThis.window = {
     innerWidth: width,
     innerHeight: height,
-    addEventListener: (type, fn) => (windowListeners[type] = fn),
+    addEventListener: (type, fn) => {
+      const before = windowListeners[type]
+      windowListeners[type] = before ? (event) => (before(event), fn(event)) : fn
+    },
     removeEventListener: (type) => delete windowListeners[type],
-    // The clock of the marks asks these; with no mark it does nothing.
-    matchMedia: () => ({matches: false, addEventListener() {}, removeEventListener() {}})
-  }
-  globalThis.IntersectionObserver = class {
-    disconnect() {}
+    matchMedia: () => ({matches: false})
   }
 }
 beforeEach(() => screen(1280, 800))
-afterEach(() => {
-  delete globalThis.window
-  delete globalThis.IntersectionObserver
-})
+afterEach(() => delete globalThis.window)
 
 // The panel as the server renders it: its data attributes, its listeners,
 // its message box, and the thread's menu (hidden) with the header's toggle.
@@ -144,6 +140,13 @@ describe("Escape", () => {
     assert.deepEqual(aqua.pushed, [{event: "close", payload: {}}])
   })
 
+  test("in the hand goes back to the strip, whose screen the panel took", () => {
+    screen(390, 844)
+    const p = panel()
+    p.fire("keydown", {key: "Escape"})
+    assert.deepEqual(p.pushed, [{event: "strip", payload: {}}])
+  })
+
   test("with the thread's menu open, closes the menu alone and gives focus to its toggle", () => {
     const p = panel()
     p.fire("click", {target: TOGGLE})
@@ -246,7 +249,7 @@ describe("Ctrl+J", () => {
     const hook = Object.create(AquaPanelKeys)
     globalThis.document = {addEventListener() {}, removeEventListener() {}, querySelector: () => null, getElementById: () => null}
     Object.assign(hook, {
-      el: {addEventListener() {}, querySelectorAll: () => []},
+      el: {addEventListener() {}},
       pushEvent: (event) => pushed.push(event),
       handleEvent() {}
     })
@@ -254,7 +257,7 @@ describe("Ctrl+J", () => {
     let prevented = false
     windowListeners.keydown(key({ctrlKey: true, preventDefault: () => (prevented = true)}))
     windowListeners.keydown(key({preventDefault: () => assert.fail("a plain j is the page's")}))
-    assert.deepEqual(pushed, ["toggle"])
+    assert.deepEqual(pushed, ["screen", "toggle"])
     assert.equal(prevented, true)
     hook.destroyed()
     assert.equal(windowListeners.keydown, undefined)
@@ -262,14 +265,11 @@ describe("Ctrl+J", () => {
   })
 })
 
-// The page with the panel's root showing `showing`: the list with its
-// search and People in it, the strip with + and one icon, the open panel's
-// sheet unless `open` is false, and the one button, each taking the focus
-// as the browser gives it.
-describe("the list of threads, before the person", () => {
-  function before(about) {
-    const {showing} = about
-    let {open = true} = about
+// The page with the panel's root showing `showing`: the strip with its two
+// tabs, New and the thread on screen's row, New's card with its People, and
+// the open panel's sheet, each taking the focus as the browser gives it.
+describe("the panel's root", () => {
+  function before({showing = "list", shown = true} = {}) {
     const pushed = []
     const handlers = {}
     const heard = {}
@@ -279,7 +279,7 @@ describe("the list of threads, before the person", () => {
       (parts[id] = {
         id,
         contains: (node) => [id, ...inside].includes(node?.id),
-        closest: (asked) => (asked.split(", ").some((s) => parts[s.slice(1)]?.contains(parts[id])) ? {} : null),
+        closest: (asked) => (parts[asked.slice(1)]?.contains(parts[id]) ? {} : null),
         focus() {
           focused.push(id)
           doc.activeElement = this
@@ -288,42 +288,35 @@ describe("the list of threads, before the person", () => {
     const doc = {
       body: {},
       activeElement: null,
-      addEventListener() {},
-      removeEventListener() {},
+      visibilityState: "visible",
+      addEventListener: (type, fn) => (documentListeners[type] = fn),
+      removeEventListener: (type) => delete documentListeners[type],
       querySelector: () => null,
-      getElementById: (id) => (id === "aqua-panel-sheet" && !open ? null : parts[id] ?? null)
+      getElementById: (id) => parts[id] ?? null
     }
+    doc.activeElement = doc.body
     globalThis.document = doc
-    for (const id of ["search", "aqua-panel-people", "aqua-strip-start", "icon", "message", "aqua-panel-button", "elsewhere"]) part(id)
-    const list = part("aqua-panel-list", ["search", "aqua-panel-people"])
-    part("aqua-strip", ["aqua-strip-start", "icon", "aqua-panel-button"])
+    for (const id of ["tab", "row", "aqua-strip-start", "aqua-panel-people", "message", "elsewhere"]) part(id)
+    part("aqua-strip", ["tab", "row", "aqua-strip-start"]).querySelector = (selector) =>
+      selector === "ul [aria-current]" ? (shown ? parts.row : null) : selector === '[role="tab"][aria-selected="true"]' ? parts.tab : null
+    part("aqua-strip-people", ["aqua-panel-people"])
     part("aqua-panel-sheet", ["message"])
-    const root = (parts["aqua-panel-root"] = {dataset: {showing}, addEventListener: (type, fn) => (heard[type] = fn), querySelectorAll: () => []})
-    list.getClientRects = () => [{}]
-    list.querySelector = (selector) => (selector === 'input[type="search"]' ? parts.search : null)
+    const root = {dataset: {showing}, addEventListener: (type, fn) => (heard[type] = fn)}
     const hook = Object.assign(Object.create(AquaPanelKeys), {
       el: root,
       pushEvent: (event) => pushed.push(event),
       handleEvent: (event, fn) => (handlers[event] = fn)
     })
     hook.mounted()
+    assert.deepEqual(pushed.splice(0), ["screen"], "said first")
     return {
       hook, parts, pushed, focused, doc,
       at: () => doc.activeElement?.id,
-      close: () => {
-        open = false
-        // A focus inside what closes is lost; one on the strip stays.
-        if (doc.activeElement?.id !== "aqua-panel-button") doc.activeElement = doc.body
-        root.dataset.showing = "thread"
-        hook.updated()
-      },
       turn: (to) => ((root.dataset.showing = to), hook.updated()),
-      serve: (event, payload = {}) => handlers[event](payload),
-      // A key pressed where the focus is: the root hears what is pressed
-      // inside it, the window all of it.
+      serve: (event) => handlers[event]({}),
       key: (key, more = {}) => {
         const event = {key, target: doc.activeElement, preventDefault() { this.defaultPrevented = true }, ...more}
-        if (event.target !== parts.elsewhere) heard.keydown(event)
+        heard.keydown(event)
         windowListeners.keydown(event)
         return event.defaultPrevented === true
       }
@@ -332,151 +325,234 @@ describe("the list of threads, before the person", () => {
 
   afterEach(() => delete globalThis.document)
 
-  test("on the desk its search takes the focus as it comes, and People at the server's word", () => {
-    const b = before({showing: "thread"})
+  // The browser's history: entries with their state, and Back, which says
+  // the state of the one it comes to.
+  function browsing(href) {
+    const entries = [{state: {position: 4}}]
+    window.location = new URL(href)
+    globalThis.history = {
+      get state() { return entries.at(-1).state },
+      replaceState: (state) => (entries.at(-1).state = state),
+      pushState: (state) => entries.push({state})
+    }
+    return {entries, back: () => (entries.pop(), windowListeners.popstate({state: history.state}))}
+  }
+  afterEach(() => delete globalThis.history)
+
+  test("in the hand a thread opened from the strip is one entry over the strip's, and Back from it is to the strip", () => {
+    screen(390, 800)
+    const b = before()
+    const {entries, back} = browsing("https://cyfr.test/a/@me/workspace/thr_1")
+    b.hook.pushEvent = (event, payload) => b.pushed.push([event, payload])
+    b.turn("thread")
+    assert.deepEqual(entries.map((e) => e.state), [{position: 4, strip: true}, {position: 4, strip: false}])
+    // Back by its head, and another opened: the same entry.
     b.turn("list")
-    b.hook.updated()
-    assert.deepEqual(b.focused, ["search"], "only as it comes in")
+    b.turn("thread")
+    assert.equal(entries.length, 2)
+    // A page opened from there and left is no way back to the strip.
+    history.pushState({position: 5})
+    back()
+    assert.deepEqual(b.pushed, [])
+    back()
+    assert.deepEqual(b.pushed, [["strip", {at: "thr_1"}]])
+    b.turn("list")
+    b.turn("thread")
+    assert.equal(entries.length, 2, "and the next thread has an entry again")
+    b.hook.destroyed()
+    assert.equal(windowListeners.popstate, undefined)
+  })
+
+  test("on the desk, where the strip stands beside every thread, the history is left alone", () => {
+    const b = before()
+    const {entries} = browsing("https://cyfr.test/")
+    b.turn("thread")
+    assert.equal(entries.length, 1)
+    windowListeners.popstate({state: {strip: true}})
+    assert.deepEqual(b.pushed, [])
+  })
+
+  test("Escape on a canvas in the hand is to the strip, and over a full tincture, a page, a menu or the messages it is theirs", () => {
+    const escape = (more = {}) => {
+      const event = {key: "Escape", preventDefault() { this.defaultPrevented = true }, ...more}
+      windowListeners.keydown(event)
+    }
+    const at = (width, change = () => {}) => {
+      screen(width, 800)
+      const b = before({showing: "thread"})
+      delete b.parts["aqua-panel-sheet"]
+      change(b)
+      return b
+    }
+    const b = at(390)
+    escape()
+    assert.deepEqual(b.pushed, ["strip"])
+    for (const [why, width, change, more] of [
+      ["the desk", 1280],
+      ["the messages", 390, (c) => (c.parts["aqua-panel-sheet"] = {})],
+      ["the strip", 390, (c) => (c.hook.el.dataset.showing = "list")],
+      ["a full tincture", 390, (c) => (c.parts["shell-page"] = {dataset: {frame: "frm_1"}})],
+      ["Settings", 390, (c) => (c.parts["settings-overlay"] = {})],
+      ["a menu", 390, (c) => (c.doc.querySelector = (s) => (s.includes(":popover-open") ? {} : null))],
+      ["taken already", 390, undefined, {defaultPrevented: true}]
+    ]) {
+      const c = at(width, change)
+      escape(more)
+      assert.deepEqual(c.pushed, [], why)
+    }
+  })
+
+  test("says what the page is to the person at first, at each turn of it, and again to a view that came back", () => {
+    const said = []
+    screen(390, 800)
+    const b = before()
+    b.hook.pushEvent = (event, of) => said.push([event, of.posture, of.shown])
+    windowListeners.resize()
+    assert.deepEqual(said, [], "the same screen says nothing")
+    window.innerWidth = 1024
+    windowListeners.resize()
+    window.innerWidth = 1023
+    windowListeners.resize()
+    assert.deepEqual(said.splice(0), [["screen", "desk", true], ["screen", "hand", true]])
+    b.doc.visibilityState = "hidden"
+    documentListeners.visibilitychange()
+    b.doc.visibilityState = "visible"
+    documentListeners.visibilitychange()
+    assert.deepEqual(said.splice(0), [["screen", "hand", false], ["screen", "hand", true]])
+    b.hook.disconnected()
+    b.hook.reconnected()
+    assert.deepEqual(said, [["screen", "hand", true]])
+    b.hook.destroyed()
+    assert.equal(windowListeners.resize, undefined)
+    assert.equal(documentListeners.visibilitychange, undefined)
+  })
+
+  test("New's card takes the focus on its People, and Escape inside it puts the card away and nothing beneath it", () => {
+    const b = before()
     b.serve("aqua:people")
     assert.equal(b.at(), "aqua-panel-people")
-    b.hook.destroyed()
-    assert.equal(windowListeners.keydown, undefined)
-  })
-
-  test("it does not hold the keyboard: a focus that goes elsewhere stays, and a key on the page is the desktop's", () => {
-    const b = before({showing: "list"})
-    for (const id of ["aqua-panel-sheet", "elsewhere", "aqua-strip-start"]) {
-      b.parts[id].focus()
-      assert.equal(b.at(), id)
-    }
-    assert.equal(desktopKey({key: "Escape", target: b.parts.elsewhere}), true)
-    for (const id of ["aqua-panel-people", "icon"]) {
-      assert.equal(desktopKey({key: "Escape", target: b.parts[id]}), false, id)
-    }
-    b.hook.destroyed()
-  })
-
-  test("Escape inside it leaves it on the desk, and closes the panel in the hand", () => {
-    const b = before({showing: "list"})
-    b.parts.search.focus()
     assert.equal(b.key("Escape"), true)
-    assert.deepEqual(b.pushed, ["leave_list"])
-    b.hook.destroyed()
-    screen(390, 800)
-    const hand = before({showing: "list"})
-    hand.parts["aqua-panel-list"].focus()
-    assert.equal(hand.key("Escape"), true)
-    assert.deepEqual(hand.pushed, ["close"])
-    hand.hook.destroyed()
+    assert.deepEqual(b.pushed, ["close_people"])
   })
 
-  test("in the hand, closed by Escape, it leaves the focus on the one button", () => {
-    screen(390, 800)
-    const hand = before({showing: "list"})
-    hand.parts["aqua-panel-list"].focus()
-    hand.key("Escape")
-    hand.close()
-    assert.equal(hand.at(), "aqua-panel-button")
-    hand.hook.destroyed()
-  })
-
-  test("an Escape something else took, pressed outside it, or with the list away, is not its own", () => {
-    for (const [about, width, on, more] of [
-      [{showing: "list"}, 1280, "search", {defaultPrevented: true}],
-      [{showing: "list"}, 1280, "search", {isComposing: true}],
-      [{showing: "list"}, 1280, "aqua-strip-start", {}],
-      [{showing: "list"}, 390, "aqua-panel-button", {}],
-      [{showing: "thread"}, 1280, "search", {}],
-      [{showing: "thread"}, 390, "aqua-panel-list", {}]
+  test("an Escape something else took, or pressed outside the card, is not the card's", () => {
+    for (const [on, more] of [
+      ["aqua-panel-people", {defaultPrevented: true}],
+      ["aqua-panel-people", {isComposing: true}],
+      ["aqua-strip-start", {}],
+      ["message", {}]
     ]) {
-      screen(width, 800)
-      const b = before(about)
-      b.doc.activeElement = b.parts[on]
+      const b = before()
+      b.parts[on].focus()
       b.key("Escape", more)
-      assert.deepEqual(b.pushed, [], JSON.stringify([about, width, on, more]))
-      b.hook.destroyed()
+      assert.deepEqual(b.pushed, [], JSON.stringify([on, more]))
     }
   })
 
-  test("left without a pick, the focus is the button's that opened it", () => {
-    for (const to of ["aqua-panel-button", "aqua-strip-start"]) {
-      const b = before({showing: "thread"})
-      b.turn("list")
-      b.turn("thread")
-      b.serve("aqua:left", {to})
-      assert.equal(b.at(), to)
-      b.hook.updated()
-      assert.equal(b.at(), to)
-      b.hook.destroyed()
-    }
+  test("a press on the canvas, whose frame takes the focus, puts the card away, and another window does not", () => {
+    const b = before()
+    b.serve("aqua:people")
+    windowListeners.blur()
+    assert.deepEqual(b.pushed, [], "the window left with the card's focus kept")
+    b.doc.activeElement = {tagName: "IFRAME"}
+    windowListeners.blur()
+    assert.deepEqual(b.pushed, ["close_people"])
+    delete b.parts["aqua-strip-people"]
+    windowListeners.blur()
+    assert.deepEqual(b.pushed, ["close_people"], "with no card there is nothing to put away")
+    b.hook.destroyed()
+    assert.equal(windowListeners.blur, undefined)
   })
 
-  test("at a pick the focus goes from the list to the panel it opened, unless it was moved", () => {
-    const b = before({showing: "thread"})
-    b.turn("list")
+  test("the card gone, the focus it took with it is New's, and one the person put elsewhere stays", () => {
+    const b = before()
+    b.serve("aqua:people")
+    b.doc.activeElement = b.doc.body
+    b.serve("aqua:left")
+    assert.equal(b.at(), "aqua-strip-start")
+    b.parts.message.focus()
+    b.serve("aqua:left")
+    assert.equal(b.at(), "message")
+  })
+
+  test("back at the strip the focus is the row's of the thread on screen, or with none listed the chosen tab's", () => {
+    const b = before()
+    b.serve("aqua:strip")
+    assert.equal(b.at(), "row")
+    const none = before({shown: false})
+    none.serve("aqua:strip")
+    assert.equal(none.at(), "tab")
+  })
+
+  test("in the hand a thread come before the person takes the focus the strip held, and no other", () => {
+    screen(390, 800)
+    browsing("https://cyfr.test/")
+    const b = before()
+    b.parts.row.focus()
     b.turn("thread")
     assert.equal(b.at(), "aqua-panel-sheet")
     b.parts.message.focus()
     b.hook.updated()
-    assert.equal(b.at(), "message", "only as the list goes")
+    assert.equal(b.at(), "message", "only as the thread comes")
     b.turn("list")
     b.parts.elsewhere.focus()
     b.turn("thread")
     assert.equal(b.at(), "elsewhere")
-    b.hook.destroyed()
+
+    // On the desk the strip stays, and so does the focus in it.
+    screen(1280, 800)
+    const desk = before()
+    desk.parts.row.focus()
+    desk.turn("thread")
+    assert.equal(desk.at(), "row")
   })
 
-  test("in the hand the list itself takes the focus as it comes, and a pick gives it to the panel", () => {
-    screen(390, 800)
-    const b = before({showing: "thread"})
-    b.turn("list")
-    b.hook.updated()
-    assert.deepEqual(b.focused, ["aqua-panel-list"], "only as it comes in")
-    b.turn("thread")
-    assert.equal(b.at(), "aqua-panel-sheet")
-    b.hook.destroyed()
-  })
-
-  test("Ctrl+J pressed inside the panel gives the focus back to its button, and from the page leaves it", () => {
+  test("Ctrl+J pressed inside the panel gives the focus back to Aqua's tab, and from the page leaves it", () => {
     const toggle = {ctrlKey: true, altKey: false, shiftKey: false, metaKey: false}
     const b = before({showing: "thread"})
+    b.parts["aqua-panel-button"] = b.parts.tab
     b.parts.elsewhere.focus()
     b.key("j", toggle)
     assert.equal(b.at(), "elsewhere")
     b.parts.message.focus()
     b.key("j", toggle)
-    assert.equal(b.at(), "aqua-panel-button")
+    assert.equal(b.at(), "tab")
     assert.deepEqual(b.pushed, ["toggle", "toggle"])
-    b.hook.destroyed()
   })
 })
 
-describe("the strip of threads", () => {
-  // `n` icons of 48 px under `room` px, the first today's, with + and the
-  // foot's Aqua, Chats and Settings.
-  function strip(n, room) {
+describe("the strip", () => {
+  // The tabs, `n` rows, the row at the list's foot, New and the foot's two:
+  // the door's button is not drawn for a person with no athanor of their own
+  // while nothing is shared with them.
+  function strip(n) {
     const listeners = {}
-    const doc = (globalThis.document = {activeElement: null, getElementById: (id) => (id === "aqua-panel-button" ? aqua : null)})
-    const button = (li = null) => {
-      const b = {closest: () => (li?.hidden ? li : null), focus: () => (doc.activeElement = b)}
+    const style = {}
+    const doc = (globalThis.document = {
+      activeElement: null,
+      body: {},
+      documentElement: {style: {setProperty: (name, value) => (style[name] = value)}}
+    })
+    const button = (id, drawn = true) => {
+      const b = {id, drawn, getClientRects: () => (b.drawn ? [{}] : []), focus: () => (doc.activeElement = b), seen: 0}
+      b.scrollIntoView = (asked) => {
+        assert.deepEqual(asked, {block: "nearest"})
+        b.seen += 1
+      }
+      b.closest = (asked) => (asked === "li" ? {id: "li-" + id} : asked === ".aqua-strip-row" ? b : null)
       return b
     }
-    const icons = Array.from({length: n}, (_, i) => {
-      const li = {hidden: false, offsetTop: i * 48, offsetHeight: 48}
-      li.button = button(li)
-      li.contains = (node) => node === li.button
-      return li
-    })
-    const [start, aqua, chats, settings] = [button(), button(), button(), button()]
-    // The door's button stands in the foot, undrawn for a person with no
-    // athanor of their own while nothing is shared with them.
-    const shared = Object.assign(button(), {getClientRects: () => (shared.drawn ? [{}] : [])})
-    const stops = () => [...icons.map((li) => li.button), start, aqua, chats, shared, settings]
+    const [aqua, chats, earlier, start, shared, settings] = ["aqua", "chats", "earlier", "start", "shared", "settings"].map((id) => button(id))
+    shared.drawn = false
+    const rows = Array.from({length: n}, (_, i) => button("row" + i))
+    const list = {scrollTop: 0}
+    const now = {tab: aqua, shown: rows[0]}
+    const stops = [aqua, chats, ...rows, earlier, start, shared, settings]
     const el = {
       addEventListener: (type, fn) => (listeners[type] = fn),
-      contains: (node) => stops().includes(node),
-      querySelector: (s) => (s === "ul" ? {clientHeight: room, children: icons} : null),
-      querySelectorAll: (s) => (s === "button, a[href]" ? stops() : [])
+      contains: (node) => stops.includes(node),
+      querySelector: (s) => ({ul: list, "ul [aria-current]": now.shown, '[role="tab"][aria-selected="true"]': now.tab})[s] ?? null,
+      querySelectorAll: (s) => (s === "button, a[href]" ? stops : [])
     }
     const hook = Object.assign(Object.create(AquaStrip), {el})
     hook.mounted()
@@ -485,79 +561,88 @@ describe("the strip of threads", () => {
       listeners.keydown(event)
       return event.defaultPrevented === true
     }
-    const resize = (to) => ((room = to), hook.fit())
-    return {hook, icons, start, aqua, chats, shared, settings, press, doc, resize, shown: () => icons.filter((li) => !li.hidden).length}
+    // What the server's patch changes of the strip.
+    const patch = (change) => {
+      hook.beforeUpdate()
+      change()
+      hook.updated()
+    }
+    return {now, rows, list, aqua, chats, earlier, start, shared, settings, press, patch, doc, style, over: (target) => listeners.pointerover({target})}
   }
 
   afterEach(() => delete globalThis.document)
 
-  test("shows as many icons as fit whole, today's always", () => {
-    assert.equal(strip(6, 200).shown(), 4)
-    assert.equal(strip(4, 192).shown(), 4)
-    assert.equal(strip(3, 10).shown(), 1)
-    const s = strip(6, 100)
-    assert.equal(s.shown(), 2)
-    s.resize(300)
-    assert.equal(s.shown(), 6)
+  test("the thread on screen is brought in sight as it comes to be shown, and never under a person scrolling", () => {
+    const s = strip(40)
+    assert.equal(s.rows[0].seen, 1, "as the strip is drawn")
+    s.list.scrollTop = 900
+    s.patch(() => {})
+    assert.equal(s.rows[0].seen, 1, "a redraw moves nothing")
+    assert.equal(s.list.scrollTop, 900)
+    s.patch(() => (s.now.shown = s.rows[30]))
+    assert.equal(s.rows[30].seen, 1)
+    assert.equal(s.list.scrollTop, 900, "from where the list stood")
   })
 
-  test("the arrows, Home and End walk what is shown, + and the foot among it, and stop at the ends", () => {
-    const s = strip(6, 100)
-    s.icons[0].button.focus()
+  test("another tab's list begins at its top, or at the thread on screen", () => {
+    const s = strip(40)
+    s.list.scrollTop = 900
+    s.patch(() => Object.assign(s.now, {tab: s.chats, shown: null}))
+    assert.equal(s.list.scrollTop, 0)
+    s.list.scrollTop = 300
+    s.patch(() => Object.assign(s.now, {tab: s.aqua, shown: s.rows[30]}))
+    assert.equal(s.list.scrollTop, 0)
+    assert.equal(s.rows[30].seen, 1)
+  })
+
+  test("the arrows, Home and End walk the tabs, the rows, New and the foot, pass what is not drawn and stop at the ends", () => {
+    const s = strip(2)
+    s.aqua.focus()
     s.press("ArrowUp")
-    assert.equal(s.doc.activeElement, s.icons[0].button)
-    s.press("ArrowDown")
-    assert.equal(s.doc.activeElement, s.icons[1].button)
-    s.press("ArrowDown")
-    assert.equal(s.doc.activeElement, s.start)
-    s.press("ArrowDown")
     assert.equal(s.doc.activeElement, s.aqua)
-    assert.equal(s.press("End"), true)
-    assert.equal(s.doc.activeElement, s.settings)
-    s.press("ArrowDown")
-    assert.equal(s.doc.activeElement, s.settings)
-    s.press("Home")
-    assert.equal(s.doc.activeElement, s.icons[0].button)
-    assert.equal(s.press("ArrowDown", {shiftKey: true}), false)
-    assert.equal(s.press("a"), false)
-    assert.equal(s.doc.activeElement, s.icons[0].button)
-  })
-
-  test("the arrows pass a button that is not drawn, and stop on it once it is", () => {
-    const s = strip(2, 200)
-    s.chats.focus()
-    s.press("ArrowDown")
-    assert.equal(s.doc.activeElement, s.settings)
-    s.press("ArrowUp")
-    assert.equal(s.doc.activeElement, s.chats)
+    for (const next of [s.chats, ...s.rows, s.earlier, s.start, s.settings, s.settings]) {
+      assert.equal(s.press("ArrowDown"), true)
+      assert.equal(s.doc.activeElement, next)
+    }
     s.shared.drawn = true
-    s.press("ArrowDown")
+    s.press("ArrowUp")
     assert.equal(s.doc.activeElement, s.shared)
+    s.press("Home")
+    assert.equal(s.doc.activeElement, s.aqua)
+    s.press("End")
+    assert.equal(s.doc.activeElement, s.settings)
+    for (const held of ["shiftKey", "ctrlKey", "altKey", "metaKey"]) assert.equal(s.press("ArrowUp", {[held]: true}), false)
+    assert.equal(s.press("a"), false)
+    assert.equal(s.doc.activeElement, s.settings)
   })
 
-  test("an icon the patch moved keeps the focus, one it took past the foot leaves it to Aqua's button, and one gone elsewhere stays there, as when a resize hides it", () => {
-    const s = strip(3, 144)
-    const held = s.icons[2].button
-    held.focus()
-    s.hook.beforeUpdate()
-    s.doc.activeElement = null
-    s.hook.updated()
-    assert.equal(s.doc.activeElement, held)
-    const search = {}
-    s.hook.beforeUpdate()
-    s.doc.activeElement = search
-    s.hook.updated()
-    assert.equal(s.doc.activeElement, search)
-    held.focus()
-    s.hook.beforeUpdate()
-    s.doc.activeElement = null
-    s.icons[2].offsetTop = 192
-    s.hook.updated()
-    assert.equal(s.doc.activeElement, s.aqua)
-    const short = strip(3, 144)
-    short.icons[2].button.focus()
-    short.resize(100)
-    assert.equal(short.doc.activeElement, short.aqua)
+  test("a row the patch moved keeps the focus, and one moved elsewhere meanwhile stays there", () => {
+    const s = strip(3)
+    s.rows[2].focus()
+    s.patch(() => (s.doc.activeElement = s.doc.body))
+    assert.equal(s.doc.activeElement, s.rows[2])
+    const box = {}
+    s.patch(() => (s.doc.activeElement = box))
+    assert.equal(s.doc.activeElement, box)
+  })
+
+  test("a row's words stand at the middle of the row the pointer is at, and say the name where the strip cuts it", () => {
+    const s = strip(1)
+    const name = {scrollWidth: 126, clientWidth: 126}
+    const cut = {}
+    Object.assign(s.rows[0], {
+      getBoundingClientRect: () => ({top: 100, height: 44}),
+      querySelector: (selector) => (selector === ".aqua-strip-name" ? name : null),
+      toggleAttribute: (attribute, on) => (cut[attribute] = on)
+    })
+    s.over(s.rows[0])
+    assert.equal(s.style["--strip-tip"], "122px")
+    assert.deepEqual(cut, {"data-cut": false})
+    name.scrollWidth = 623
+    s.over(s.rows[0])
+    assert.deepEqual(cut, {"data-cut": true})
+    s.over({closest: () => null})
+    assert.equal(s.style["--strip-tip"], "122px")
   })
 })
 
