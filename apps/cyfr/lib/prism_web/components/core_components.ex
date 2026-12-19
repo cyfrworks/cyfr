@@ -91,7 +91,7 @@ defmodule PrismWeb.CoreComponents do
         type="button"
         aria-label="Dismiss"
         phx-click={dismiss(@kind, @message)}
-        class="grid h-7 w-7 shrink-0 place-items-center rounded-full text-text-secondary hover:bg-surface-overlay hover:text-text-primary"
+        class="grid h-7 w-7 shrink-0 place-items-center rounded-full text-text-muted hover:bg-surface-overlay hover:text-text-primary"
       >
         <.icon name="close" class="h-4 w-4" />
       </button>
@@ -778,9 +778,7 @@ defmodule PrismWeb.CoreComponents do
       @refusal && "[&_:is(input,textarea,select)]:border-status-error",
       @class
     ]}>
-      <label for={@for} class={["block font-semibold text-text-primary", form_label_class(@setting)]}>
-        {@label}
-      </label>
+      <label for={@for} class={[form_label_class(@setting), "block font-semibold"]}>{@label}</label>
       {render_slot(@inner_block)}
       <p :if={@hint && !@refusal} class="max-w-prose-line text-note text-text-muted">{@hint}</p>
       <.field_refusal :if={@refusal} id={@for && @for <> "-refusal"}>{@refusal}</.field_refusal>
