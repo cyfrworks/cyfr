@@ -3715,8 +3715,7 @@ defmodule PrismWeb.ThreadPaneLive do
 
   # The person's words stand in a bubble at the right; Aqua's are the page's
   # own text; anything else says on its ground what it is.
-  defp role_class("user"),
-    do: "max-w-[87%] rounded-2xl rounded-br-md bg-surface-overlay px-4 py-2.5 text-text-primary"
+  defp role_class("user"), do: bubble_class()
 
   defp role_class("assistant"), do: "w-full text-text-primary"
 

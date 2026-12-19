@@ -783,14 +783,20 @@ defmodule PrismWeb.SharedThreadLive do
   def author(%{author: user_id}, _names, user_id), do: "You"
   def author(%{author: author}, names, _user_id), do: Map.get(names, author, "Someone")
 
+  @doc "Whether `user_id` wrote `msg` themselves, and not their assistant."
+  @spec mine?(%{author: String.t(), shared_agent: boolean()}, String.t()) :: boolean()
+  def mine?(%{author: author, shared_agent: agent}, user_id), do: author == user_id and not agent
+
   attr :msg, :map, required: true
   attr :name, :string, required: true
+  attr :mine, :boolean, default: false, doc: "whether the person reading wrote it"
   attr :thread_id, :string, required: true
   attr :addresses, :list, required: true
 
   @doc """
   A line of the chat as it draws it: who wrote it (`name`, credited as
   `PrismWeb.People.credit/2` credits a copy of their assistant's line),
+  the reader's own (`mine`) in a bubble at the right, as in a thread,
   when, in the reader's zone once the hook around it has written it (the
   chat's `LocalTimes`, the floating layer's `AquaFloat`), its words and
   its files. The panel's floating lines (`PrismWeb.AquaPanelLive`) draw a
@@ -805,27 +811,35 @@ defmodule PrismWeb.SharedThreadLive do
   """
   def line(assigns) do
     ~H"""
-    <p class="flex items-center gap-2 text-note font-semibold text-text-primary">
-      <span data-test="line-author">{People.credit(@name, @msg.shared_agent)}</span>
-      <span class="text-label font-normal text-text-muted">
-        <.local_time at={DateTime.to_iso8601(@msg.inserted_at)} clock />
-      </span>
-    </p>
-    <p
-      :if={@msg.content != ""}
-      class="whitespace-pre-wrap text-read text-text-primary"
-      phx-no-format
-    ><%= for part <- words(@msg.content, @addresses) do %><%= case part do %><% {:visit, text, path} -> %><.link navigate={path} class="text-text-primary underline hover:text-text-secondary" data-link="visit">{text}</.link><% {:web, text} -> %><a href={text} target="_blank" rel="noopener noreferrer" class="text-text-primary underline hover:text-text-secondary" data-link="web">{text}</a><% {:text, text} -> %>{text}<% end %><% end %></p>
-    <ul :if={@msg.attachments != []} class="mt-1 flex flex-wrap gap-1">
-      <li :for={ref <- @msg.attachments}>
-        <a
-          href={attachment_path(@thread_id, @msg.id, ref)}
-          class={button_class("secondary", "sm")}
-        >
-          <.icon name="document" /> {ref["filename"]}
-        </a>
-      </li>
-    </ul>
+    <div class={["flex flex-col gap-1", if(@mine, do: "items-end", else: "items-start")]}>
+      <p class="flex items-center gap-2 text-note font-semibold text-text-primary">
+        <span data-test="line-author">{People.credit(@name, @msg.shared_agent)}</span>
+        <span class="text-label font-normal text-text-muted">
+          <.local_time at={DateTime.to_iso8601(@msg.inserted_at)} clock />
+        </span>
+      </p>
+      <p
+        :if={@msg.content != ""}
+        class={[
+          "whitespace-pre-wrap text-read",
+          if(@mine, do: bubble_class(), else: "max-w-full text-text-primary")
+        ]}
+        phx-no-format
+      ><%= for part <- words(@msg.content, @addresses) do %><%= case part do %><% {:visit, text, path} -> %><.link navigate={path} class="text-text-primary underline hover:text-text-secondary" data-link="visit">{text}</.link><% {:web, text} -> %><a href={text} target="_blank" rel="noopener noreferrer" class="text-text-primary underline hover:text-text-secondary" data-link="web">{text}</a><% {:text, text} -> %>{text}<% end %><% end %></p>
+      <ul
+        :if={@msg.attachments != []}
+        class={["flex max-w-full flex-wrap gap-1", @mine && "justify-end"]}
+      >
+        <li :for={ref <- @msg.attachments} class="min-w-0 max-w-full">
+          <a
+            href={attachment_path(@thread_id, @msg.id, ref)}
+            class={button_class("secondary", "sm")}
+          >
+            <.icon name="document" /> {ref["filename"]}
+          </a>
+        </li>
+      </ul>
+    </div>
     """
   end
 
@@ -1097,6 +1111,7 @@ defmodule PrismWeb.SharedThreadLive do
           <.line
             msg={msg}
             name={author(msg, @names, @context.user_id)}
+            mine={mine?(msg, @context.user_id)}
             thread_id={@thread_id}
             addresses={@addresses}
           />

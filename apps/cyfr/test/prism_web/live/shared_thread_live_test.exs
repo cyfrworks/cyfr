@@ -123,6 +123,14 @@ defmodule PrismWeb.SharedThreadLiveTest do
     refute writer.(bob_pane, own) =~ "shared from Aqua"
     assert writer.(bob_pane, own) =~ alice_name
 
+    # The reader's own words stand in the bubble a thread gives them; another
+    # person's, and their own assistant's, are the page's text.
+    bubble = &"#shared-m-#{&1.id} .items-end > p.rounded-2xl.bg-surface-overlay"
+    assert has_element?(alice_pane, bubble.(own), "And bring the deck.")
+
+    for {pane, msg} <- [{alice_pane, copy}, {bob_pane, own}, {bob_pane, copy}],
+        do: refute(has_element?(pane, bubble.(msg)))
+
     Cyfr.Test.Sandbox.end_views()
   end
 

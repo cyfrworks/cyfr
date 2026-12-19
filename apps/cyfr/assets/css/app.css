@@ -274,7 +274,7 @@ body {
 
 /* CYFR's own card (`PrismWeb.SystemLayer`), over everything. What it holds
  * scrolls inside it, so Aqua can look over its edge. */
-.system-card { overflow: visible; max-width: min(32rem, calc(100vw - 2rem)); }
+.system-card { overflow: visible; max-width: min(27.5rem, calc(100vw - 2rem)); }
 .peek {
   position: absolute;
   bottom: 100%;

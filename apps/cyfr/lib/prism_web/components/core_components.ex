@@ -674,7 +674,11 @@ defmodule PrismWeb.CoreComponents do
   """
   def field_class,
     do:
-      "rounded-lg border border-border-control bg-surface-raised px-3.5 py-2 text-read text-text-primary placeholder:text-text-muted hover:border-text-muted"
+      "rounded-lg border border-border-control bg-surface-raised px-3.5 py-2.5 text-read text-text-primary placeholder:text-text-muted hover:border-text-muted"
+
+  @doc "The bubble the reader's own words stand in, in a thread and in a chat."
+  def bubble_class,
+    do: "max-w-[87%] rounded-2xl rounded-br-md bg-surface-overlay px-4 py-2.5 text-text-primary"
 
   @doc """
   A page's title, the one sentence that says what the page is for
