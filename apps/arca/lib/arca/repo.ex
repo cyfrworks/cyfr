@@ -242,15 +242,19 @@ defmodule Arca.Repo do
       spawn_monitor(fn -> send(caller, {tag, Exqlite.Sqlite3.execute(conn, "VACUUM")}) end)
 
     answer =
-      with :none <- answer(tag, monitor, limit_ms) do
-        :ok = Exqlite.Sqlite3.cancel(conn)
-
-        with {:error, _interrupted} <- answer(tag, monitor, :infinity),
-             do: {:error, :interrupted}
-      end
+      with :none <- answer(tag, monitor, limit_ms),
+           {:error, _interrupted} <- interrupted(conn, tag, monitor),
+           do: {:error, :interrupted}
 
     Process.demonitor(monitor, [:flush])
     answer
+  end
+
+  # Asked again until it answers: an interrupt that comes before the
+  # statement has started is lost.
+  defp interrupted(conn, tag, monitor) do
+    :ok = Exqlite.Sqlite3.cancel(conn)
+    with :none <- answer(tag, monitor, 50), do: interrupted(conn, tag, monitor)
   end
 
   defp answer(tag, monitor, wait) do

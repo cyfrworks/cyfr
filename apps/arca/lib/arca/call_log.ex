@@ -113,11 +113,13 @@ defmodule Arca.CallLog do
     end)
   end
 
-  # The `server_meta` record of `retire/3`: absent until the rows are
-  # deleted, `@deleted` until the file is rebuilt, `@rebuilt` after.
+  # The `server_meta` record of `retire/4`: absent until the rows are
+  # deleted, `@deleted` while the rebuild is still to be tried, then
+  # `@rebuilt`, or `@not_rebuilt` once it ran out of time.
   @retired_key "call_log_typed_values"
   @deleted "deleted"
   @rebuilt "rebuilt"
+  @not_rebuilt "not_rebuilt"
 
   # Under the image's health check, which calls a server unhealthy once it
   # has not answered for its start period (60 s) and three checks more.
@@ -133,17 +135,22 @@ defmodule Arca.CallLog do
   The rows go in one transaction with the record that they went, under the
   opening's slot, so no later opening deletes a row written since. A store
   that cannot answer refuses, and the next opening begins again. The
-  rebuild is tried after. One that fails is logged with the room it needs
-  and answers `:ok` all the same, and every later opening tries the
-  rebuild alone until one succeeds.
+  rebuild is tried after, and one that fails is logged and answers `:ok`
+  all the same:
+
+    * one not done within `limit_ms` would hold up every opening as long,
+      so it is recorded and never tried again; the log says how a person
+      rebuilds the file;
+    * any other failure, a full disk among them, is answered at once, so
+      every later opening tries the rebuild alone until one succeeds.
   """
-  @spec retire(Prima.Instance.t(), [String.t()], [String.t()]) ::
+  @spec retire(Prima.Instance.t(), [String.t()], [String.t()], non_neg_integer()) ::
           :ok | {:error, :database_error | :not_owner | :instance_closed}
-  def retire(%Prima.Instance{} = instance, tools, actions)
-      when is_list(tools) and is_list(actions) do
+  def retire(%Prima.Instance{} = instance, tools, actions, limit_ms \\ @rebuild_limit_ms)
+      when is_list(tools) and is_list(actions) and is_integer(limit_ms) do
     case delete_once(instance, tools, actions) do
-      {:ok, @deleted} -> rebuild(instance)
-      {:ok, @rebuilt} -> :ok
+      {:ok, @deleted} -> rebuild(instance, limit_ms)
+      {:ok, settled} when settled in [@rebuilt, @not_rebuilt] -> :ok
       {:error, _reason} = refused -> refused
     end
   end
@@ -165,21 +172,28 @@ defmodule Arca.CallLog do
     end)
   end
 
-  defp rebuild(instance) do
+  defp rebuild(instance, limit_ms) do
     with {:ok, %{database: database}} <- Arca.Instance.target(instance) do
-      case Arca.Repo.rebuild(database, @rebuild_limit_ms) do
+      case Arca.Repo.rebuild(database, limit_ms) do
         :ok ->
-          _recorded =
-            Arca.ServerMetaStorage.compare_and_put(instance, @retired_key, @deleted, @rebuilt)
+          settle(instance, @rebuilt)
 
-          :ok
+        {:error, :interrupted} ->
+          Logger.warning(
+            "[Arca.CallLog] the old calls that could hold a typed key are deleted, but their " <>
+              "bytes may remain in #{database} until it is rebuilt, which did not finish within " <>
+              "#{div(limit_ms, 1000)} s and is not tried again. To rebuild it, stop this CYFR " <>
+              "and run sqlite3 on that file with the statement VACUUM"
+          )
+
+          settle(instance, @not_rebuilt)
 
         {:error, reason} ->
           Logger.warning(
-            "[Arca.CallLog] the database was not rebuilt (#{why(reason)}), so #{database} may still " <>
-              "hold what a deleted call was given. The CYFR opens, and its next opening tries " <>
-              "again: the rebuild needs #{room(database)} free beside that file " <>
-              "and as much in the temporary folder"
+            "[Arca.CallLog] the database was not rebuilt (#{why(reason)}), so #{database} may " <>
+              "still hold what a deleted call was given. The CYFR opens, and its next opening " <>
+              "tries again: the rebuild needs #{room(database)} free beside that file and as " <>
+              "much in the temporary folder"
           )
 
           :ok
@@ -187,7 +201,12 @@ defmodule Arca.CallLog do
     end
   end
 
-  defp why(:interrupted), do: "it took longer than #{div(@rebuild_limit_ms, 1000)} s"
+  # A record that cannot be written leaves the rebuild to the next opening.
+  defp settle(instance, record) do
+    _written = Arca.ServerMetaStorage.compare_and_put(instance, @retired_key, @deleted, record)
+    :ok
+  end
+
   defp why(:log_in_use), do: "its write-ahead log is in use"
   defp why(reason), do: to_string(reason)
 

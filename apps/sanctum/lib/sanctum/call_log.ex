@@ -139,7 +139,7 @@ defmodule Sanctum.CallLog do
   An opening's step before it admits anyone: every row of the calls that
   added or changed a connection or a program, written before their typed
   values were kept out, is deleted once, and the file rebuilt
-  (`Arca.CallLog.retire/3`). Their decisions stay. `{:error, :unavailable}`
+  (`Arca.CallLog.retire/4`). Their decisions stay. `{:error, :unavailable}`
   when the store cannot answer; a rebuild that fails is no refusal.
   """
   @spec retire_typed(Prima.Instance.t()) :: :ok | {:error, :unavailable}
