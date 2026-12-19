@@ -277,7 +277,7 @@ defmodule PrismWeb.WebhooksLiveTest do
       assert has_element?(
                view,
                ~s(#webhook-form [data-test="webhook-reach"] [data-test="webhook-local"]),
-               "cyfr access"
+               "This address opens only on the computer that runs CYFR: a service elsewhere cannot reach it."
              )
 
       # With the form closed and nothing listed, the page says it too.

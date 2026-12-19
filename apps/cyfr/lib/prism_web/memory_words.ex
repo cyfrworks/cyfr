@@ -27,7 +27,8 @@ defmodule PrismWeb.MemoryWords do
   The person's own rows of what holds a machine's memory now, a label and
   a size each: a named holder by its name, its holdings on that machine as
   one, then the rest by kind and count in `Prima.LocusPool.holder_kinds/0`'s
-  order, the person's computer last as `Your computer`. A row keeps its
+  order, the person's computer in this CYFR last, named by what runs in it,
+  since the page may be read on a computer of theirs. A row keeps its
   place when a size changes, so a control under the pointer stays where it
   is. Each row carries the name it is for, or nil, and the kind of an
   unnamed one.
@@ -56,7 +57,12 @@ defmodule PrismWeb.MemoryWords do
         %{name: name, kind: nil, label: name, size: size(bytes)}
 
       {nil, bytes, {:computer, _one}} ->
-        %{name: nil, kind: :computer, label: "Your computer", size: size(bytes)}
+        %{
+          name: nil,
+          kind: :computer,
+          label: "The computer your programs run in",
+          size: size(bytes)
+        }
 
       {nil, bytes, {kind, 1}} ->
         %{name: nil, kind: kind, label: "A #{kind(kind)}", size: size(bytes)}
