@@ -190,27 +190,23 @@ defmodule PrismWeb.SystemLayer.Walkthrough do
   defp offer(socket), do: socket
 
   @impl true
-  def handle_event("start", %{"walk" => walk}, socket) when is_map_key(@walks, walk),
-    do: guarded(socket, &move(assign(&1, :walk, walk), 0))
+  def handle_event(event, params, socket) when event in ["start", "next", "back", "leave"],
+    do: CyfrWeb.ContextGuard.guard(socket, &{:noreply, pressed(event, params, &1)})
 
-  def handle_event(_event, _params, %{assigns: %{walk: nil}} = socket), do: {:noreply, socket}
+  defp pressed("start", %{"walk" => walk}, socket) when is_map_key(@walks, walk),
+    do: socket |> assign(:walk, walk) |> move(0)
 
-  def handle_event("next", _params, %{assigns: %{walk: walk, step: step}} = socket),
-    do:
-      guarded(
-        socket,
-        &if(step + 1 < length(steps(walk)), do: move(&1, step + 1), else: leave(&1))
-      )
+  defp pressed(_event, _params, %{assigns: %{walk: nil}} = socket), do: socket
 
-  def handle_event("back", _params, %{assigns: %{step: 0}} = socket),
-    do: guarded(socket, &leave/1)
+  defp pressed("next", _params, %{assigns: %{walk: walk, step: step}} = socket),
+    do: if(step + 1 < length(steps(walk)), do: move(socket, step + 1), else: leave(socket))
 
-  def handle_event("back", _params, %{assigns: %{step: step}} = socket),
-    do: guarded(socket, &move(&1, step - 1))
+  defp pressed("back", _params, %{assigns: %{step: step}} = socket) when step > 0,
+    do: move(socket, step - 1)
 
-  def handle_event("leave", _params, socket), do: guarded(socket, &leave/1)
-
-  defp guarded(socket, act), do: CyfrWeb.ContextGuard.guard(socket, &{:noreply, act.(&1)})
+  # Back at the first step is its "Not now".
+  defp pressed(event, _params, socket) when event in ["back", "leave"], do: leave(socket)
+  defp pressed(_event, _params, socket), do: socket
 
   # `moves` counts the moves a press made: the hook goes to the step's
   # place at each, and stays where the person is on a page opened again.
