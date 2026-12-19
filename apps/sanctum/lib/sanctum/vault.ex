@@ -568,6 +568,20 @@ defmodule Sanctum.Vault do
     end
   end
 
+  # What a rebind's confirmation shows that the rebind cannot shorten: what
+  # each part was, and the names of fields sealed already. A narrower
+  # binding asks nothing, so narrowing first always leaves room.
+  @narrow "It holds what this credential allows today beside what you ask. First narrow it to less, " <>
+            "which needs no confirmation, then make this change."
+  @stored %{
+    "hosts_before" => @narrow,
+    "paths_before" => @narrow,
+    "field_names_before" => @narrow,
+    "field_names" =>
+      "This credential holds more field names than can be shown. Add its fields again as two " <>
+        "credentials or more, then delete this one."
+  }
+
   # The confirmation a rebind of `entry` to `rebound`, whose binding digest
   # is `digest`, needs, as the options of its binding move
   # (`Arca.VaultStorage.move_binding/5`): none when it narrows or keeps
@@ -585,7 +599,8 @@ defmodule Sanctum.Vault do
         operation: operation,
         arguments: %{"entry" => entry.id, "from" => entry.binding_digest, "to" => digest},
         resource: entry.name,
-        details: rebind_details(entry, rebound)
+        details: rebind_details(entry, rebound),
+        stored: @stored
       }
 
       with :ok <- Authz.check(ctx, :credential_entry, change),

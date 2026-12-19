@@ -1532,6 +1532,84 @@ defmodule Sanctum.VaultTest do
     end
   end
 
+  # What a widening shows of the binding as it stands is not the person's to
+  # shorten in that ask, so its refusal says how to make room, and each way
+  # out, taken, asks the change.
+  describe "a widening too long to show whole" do
+    setup do
+      {person, _user} = Sanctum.TestContext.person!(Sanctum.TestContext.local())
+      {:ok, person: person}
+    end
+
+    defp wide(hosts, paths), do: bounded_to(%{"hosts" => hosts, "paths" => paths})
+    defp bounded_to(destination), do: Map.put(destination, "methods", nil)
+    defp long_paths(numbers), do: for(n <- numbers, do: "/#{n}" <> String.duplicate("p", 1_000))
+
+    test "for what it allows today is asked once it is narrowed, which asks nothing",
+         %{person: person} do
+      entry = create!(person, %{destination: wide(["api.example"], long_paths(10..25))})
+      hosts = ["api.example", "more.example"]
+      widen = &Vault.rebind(person, %{id: entry.id, destination: wide(hosts, &1)})
+
+      assert {:error, %Prima.Refusal{reason: {:too_long, "paths_before"}} = refused} =
+               widen.(long_paths(10..15))
+
+      assert refused.message ==
+               "This is too long to show in full where it is confirmed, so it is not asked. It " <>
+                 "holds what this credential allows today beside what you ask. First narrow it " <>
+                 "to less, which needs no confirmation, then make this change."
+
+      assert {:ok, _narrowed} =
+               Vault.rebind(person, %{
+                 id: entry.id,
+                 destination: wide(["api.example"], long_paths(10..10))
+               })
+
+      assert {:error, {:confirmation_required, _asked}} = widen.(long_paths(10..15))
+
+      # What the person typed is theirs to shorten, by its own name.
+      assert {:error, %Prima.Refusal{reason: {:too_long, "paths"}, message: sentence}} =
+               widen.(long_paths(10..40))
+
+      assert sentence =~ "Name fewer or shorter items under “Paths”."
+    end
+
+    test "for the names of its fields is asked of two credentials in its place",
+         %{person: person} do
+      fields = fn numbers ->
+        Map.new(numbers, &{"f#{&1}" <> String.duplicate("n", 1_000), "v"})
+      end
+
+      hosts =
+        for n <- 1..8,
+            do: "h#{n}.#{Enum.map_join(1..3, ".", fn _ -> String.duplicate("a", 60) end)}.example"
+
+      entry =
+        create!(person, %{
+          kind: "bundle",
+          fields: fields.(10..29),
+          destination: wide(["api.example"], nil)
+        })
+
+      assert {:error, %Prima.Refusal{reason: {:too_long, "field_names"}, message: sentence}} =
+               Vault.rebind(person, %{id: entry.id, destination: wide(hosts, nil)})
+
+      assert sentence =~ "Add its fields again as two credentials or more, then delete this one."
+
+      for {name, part} <- [{"one", 10..19}, {"two", 20..29}] do
+        assert {:error, {:confirmation_required, _asked}} =
+                 Vault.create(person, %{
+                   name: name,
+                   kind: "bundle",
+                   fields: fields.(part),
+                   destination: wide(hosts, nil)
+                 })
+      end
+
+      assert {:ok, _deleted} = Vault.delete(person, entry.id)
+    end
+  end
+
   describe "an OAuth entry's endpoints are fixed when it is created" do
     test "a provider with a preset takes the preset's endpoints, and its token dispenses",
          %{ctx: ctx} do
