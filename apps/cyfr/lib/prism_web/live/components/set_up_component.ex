@@ -463,7 +463,7 @@ defmodule PrismWeb.SetUpComponent do
   defp checked(%{facts: %{checked: %{at: at, ready: true}}}), do: {:ready, at}
 
   defp checked(%{facts: %{checked: %{} = failed}}),
-    do: {:answered_not, unanswered_words(failed)}
+    do: {:answered_not, why_unanswered(%{checked: failed})}
 
   defp checked(_unchecked), do: nil
 
@@ -586,9 +586,14 @@ defmodule PrismWeb.SetUpComponent do
 
   def unanswered(_answered), do: nil
 
-  @doc "Why a program last did not answer (`unanswered/1`), in the words every page gives it."
-  @spec unanswered_words(map()) :: String.t()
-  def unanswered_words(checked), do: checked[:reason] || "It gave no answer."
+  @doc """
+  Why a program last did not answer (`unanswered/1`), in the words every
+  page gives it: its own, else what the page `heard` of its last ask, if
+  anything, else that no answer came.
+  """
+  @spec why_unanswered(map(), String.t() | nil) :: String.t()
+  def why_unanswered(%{checked: checked}, heard \\ nil),
+    do: checked[:reason] || heard || "It gave no answer."
 
   @doc "What a program asks of a person before it answers, on its row."
   @spec need(map()) :: String.t()

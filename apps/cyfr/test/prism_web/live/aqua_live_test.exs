@@ -1010,7 +1010,7 @@ defmodule PrismWeb.AquaLiveTest do
       back =
         try do
           {back, _html} = mount_athanor(conn, "/aqua")
-          settled(fn -> has_element?(back, @pill, "Checking…") end, "the check still out")
+          settled(fn -> has_element?(back, @check_all, "Checking…") end, "the check still out")
 
           settled(
             fn -> Process.info(holders, :message_queue_len) != {:message_queue_len, 0} end,
@@ -1025,8 +1025,11 @@ defmodule PrismWeb.AquaLiveTest do
           :ok = :sys.resume(holders)
         end
 
-      lists!(fake, row, fn -> idle?(back) and known.() != nil end)
-      refute_receive {:session, "open", _a_second_check, _fields}, 300
+      models = %{"models" => &listed(&1["id"], listing(), row)}
+      drives!(fake, row, fn -> idle?(back) end, models)
+      # Whatever the return asked of the supervisor has started by now.
+      key = "check:#{row.id}:#{row.epoch}"
+      assert Opus.Brain.whereis(ctx.instance, ctx.athanor_id, key) == nil
       refute_received {:session, "send", %{"lines" => [_second_check]}, _fields}
       Cyfr.Test.Sandbox.end_views()
     end
@@ -1102,7 +1105,7 @@ defmodule PrismWeb.AquaLiveTest do
         end
 
         settled(fn -> has_element?(view, @pill, "No answer") end, "the lost check")
-        why = "opencode did not answer CYFR's check in time."
+        why = "It gave no answer."
         assert texts(view, card <> ~s( [data-test="program-why"])) == [why]
         assert has_element?(view, card <> " time")
         assert texts(view, program <> ~s( [data-test="program-state"])) == ["No answer"]
@@ -1121,7 +1124,7 @@ defmodule PrismWeb.AquaLiveTest do
         flush_load()
         {view, _html} = mount_athanor(conn, "/aqua")
         settled(fn -> has_element?(view, @pill, "No answer") end, "what is known")
-        assert texts(view, card <> ~s( [data-test="program-why"])) == ["It gave no answer."]
+        assert texts(view, card <> ~s( [data-test="program-why"])) == [why]
         loaded!(view, fake, [{row, listing()}])
         assert has_element?(view, @pill, "No answer")
         view |> element(again) |> render_click()

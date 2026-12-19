@@ -2481,12 +2481,9 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
     """
   end
 
-  # Why a program last did not answer: its own words, else what the page
-  # heard, else that no answer came.
-  defp why(:check_failed, %{checked: checked}, _heard), do: checked.reason
-
-  defp why(:no_answer, %{checked: checked}, heard),
-    do: heard || PrismWeb.SetUpComponent.unanswered_words(checked)
+  # Why a program last did not answer, or was not asked.
+  defp why(standing, known, heard) when standing in [:check_failed, :no_answer],
+    do: PrismWeb.SetUpComponent.why_unanswered(known, heard)
 
   defp why(:not_checked, _known, heard), do: heard
   defp why(_standing, _known, _heard), do: nil

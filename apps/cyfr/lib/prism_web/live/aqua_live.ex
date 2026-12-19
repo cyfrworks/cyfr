@@ -549,9 +549,10 @@ defmodule PrismWeb.AquaLive do
     do: update(socket, :said, &Map.put(&1, row, {kind, sentence}))
 
   # How a check ended is known of its program (`Aqua.known_program/2`), and
-  # every place that says it reads that. A refusal known otherwise, or not
-  # at all, is said on the program's row.
+  # every place that says it reads that, one that got no answer among them.
+  # A refusal known otherwise, or not at all, is said on the program's row.
   defp checked(socket, _name, {:ok, _ready}), do: socket
+  defp checked(socket, _name, {:error, {:timeout, _no_answer}}), do: socket
 
   defp checked(socket, name, {:error, reason}) do
     sentence = error_message(reason)
@@ -1691,21 +1692,18 @@ defmodule PrismWeb.AquaLive do
     """
   end
 
-  # A row's own notice, else why its program's list did not come, or what
-  # the program said as it answered signed out.
+  # A row's own notice, else why its program last did not answer, why its
+  # list did not come, or what it said as it answered signed out.
   defp row_said(name, said, listings, known) do
-    case {said[name], listings[name], get_in(known, [name, :account])} do
-      {{_kind, _sentence} = notice, _listing, _account} -> notice
-      {nil, {:error, sentence}, :not_checked} -> {:error, sentence}
-      {nil, {:signed_out, sentence}, :signed_out} -> {:error, sentence}
-      _none -> unanswered_said(known[name])
-    end
-  end
+    heard = with {_kind, sentence} when is_binary(sentence) <- listings[name], do: sentence
+    known = known[name]
 
-  # Why it last did not answer, in the words every place gives it.
-  defp unanswered_said(known) do
-    if SetUpComponent.unanswered(known),
-      do: {:error, SetUpComponent.unanswered_words(known.checked)}
+    cond do
+      said[name] -> said[name]
+      SetUpComponent.unanswered(known) -> {:error, SetUpComponent.why_unanswered(known, heard)}
+      is_binary(heard) and known.account in [:not_checked, :signed_out] -> {:error, heard}
+      true -> nil
+    end
   end
 
   # A program row's state in the words every page gives it
