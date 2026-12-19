@@ -26,7 +26,41 @@ defmodule PrismWeb.AnswersRecordsTest do
     Prima.Operation.example_answer(operation, entry, :least)
   end
 
-  defp flash(view), do: :sys.get_state(view.pid).socket.assigns.flash
+  @in_place ~s(#files-page [data-test="row-answer"])
+
+  defp words(view, selector),
+    do:
+      view
+      |> element(selector)
+      |> render()
+      |> LazyHTML.from_fragment()
+      |> LazyHTML.text()
+      |> squeezed()
+
+  defp squeezed(text), do: text |> String.split() |> Enum.join(" ")
+
+  # The answer the page drew in place: the one answer on the page, inside
+  # `part`, said and not refused. No notice says the same.
+  defp drawn_in(view, part) do
+    drawn = words(view, part <> ~s( [data-test="row-answer"][data-kind="said"] [role="status"]))
+
+    assert view
+           |> render()
+           |> LazyHTML.from_fragment()
+           |> LazyHTML.query(@in_place)
+           |> Enum.count() ==
+             1
+
+    refute has_element?(view, "#flash-info", drawn)
+    drawn
+  end
+
+  # The answer said by the notice, there being nowhere on the page left
+  # to say it: no answer is drawn in place.
+  defp noticed(view) do
+    refute has_element?(view, @in_place)
+    words(view, "#flash-info")
+  end
 
   defp served(fun), do: Cyfr.Test.LeastAnswers.serve(Arca.Providers.Files, fun)
 
@@ -37,10 +71,16 @@ defmodule PrismWeb.AnswersRecordsTest do
 
     served(fn -> render_click(view, "accept", %{"offer_id" => "ofr_least"}) end)
 
-    assert flash(view)["info"] == "Accepted into #{folder}"
-
+    # The accepted card is the answer: it is drawn with the folder and the
+    # file, no notice says it a second time and nothing else is said.
     assert [%{offer_id: "ofr_least", files: [%{filename: ^name}]}] =
              :sys.get_state(view.pid).socket.assigns.accepted
+
+    card = words(view, "#accepted-ofr_least")
+    assert card =~ folder
+    assert card =~ name
+    refute has_element?(view, "#flash-info")
+    refute has_element?(view, @in_place)
   end
 
   test "an offer answered its least answer says what it offered", %{view: view} do
@@ -50,7 +90,7 @@ defmodule PrismWeb.AnswersRecordsTest do
     end)
 
     assert %{files: [_one]} = least("offer", "offer")
-    assert flash(view)["info"] == "Offered a copy of 1 file"
+    assert drawn_in(view, "#files-sent") == "Offered a copy of 1 file"
   end
 
   test "a move answered its least answer says what moved where", %{view: view} do
@@ -61,13 +101,15 @@ defmodule PrismWeb.AnswersRecordsTest do
       render_click(view, "move", %{"name" => "b.txt"})
     end)
 
-    assert flash(view)["info"] == "Moved #{moved} to #{to}"
+    # The least answer's target is no row of the folder in view, so the
+    # move is said by the notice.
+    assert noticed(view) =~ "Moved #{moved} to #{to}"
   end
 
   test "a delete, a save, a decline and a withdrawal answered their least answers are shown done",
        %{view: view} do
     served(fn -> render_click(view, "delete", %{"path" => "data/a.txt"}) end)
-    assert flash(view)["info"] == "Deleted data/a.txt"
+    assert noticed(view) =~ "Deleted data/a.txt"
 
     served(fn ->
       render_click(view, "open", %{"path" => "data/a.txt"})
@@ -75,12 +117,12 @@ defmodule PrismWeb.AnswersRecordsTest do
       render_click(view, "save", %{"content" => "new"})
     end)
 
-    assert flash(view)["info"] =~ "Saved "
+    assert drawn_in(view, "#files-open") =~ "Saved "
 
     served(fn -> render_click(view, "decline", %{"offer_id" => "ofr_least"}) end)
-    assert flash(view)["info"] == "Declined"
+    assert noticed(view) =~ "Declined"
 
     served(fn -> render_click(view, "withdraw", %{"offer_id" => "ofr_least"}) end)
-    assert flash(view)["info"] == "Withdrawn"
+    assert noticed(view) =~ "Withdrawn"
   end
 end

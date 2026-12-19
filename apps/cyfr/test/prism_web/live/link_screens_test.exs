@@ -608,7 +608,7 @@ defmodule PrismWeb.LinkScreensTest do
 
       assert has_element?(
                view,
-               ~s([data-client="#{row.id}"] [data-test="pairing-scope"]),
+               ~s([data-details-of="#{row.id}"] [data-test="pairing-reach"]),
                "through its link"
              )
 

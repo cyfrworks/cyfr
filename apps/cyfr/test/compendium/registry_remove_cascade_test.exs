@@ -1012,7 +1012,7 @@ defmodule Compendium.RegistryRemoveCascadeTest do
                "shown" => %{"registrations" => [], "answers" => true}
              })
 
-    assert Sanctum.Refusals.render(refused) =~ "ships with the server and cannot be deleted"
+    assert Sanctum.Refusals.render(refused) =~ "comes with CYFR and cannot be deleted"
     assert {:ok, [%{name: "on-push"}]} = Arca.WebhookStorage.list_webhooks(actor)
   end
 
