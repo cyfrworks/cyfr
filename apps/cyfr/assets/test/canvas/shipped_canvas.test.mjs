@@ -1053,7 +1053,7 @@ describe("a run that answered with an error", () => {
     const {cyfr, calls} = shell()
     showRun(cyfr, row)
     assert.deepEqual(calls.settings, [["executions", "a"]])
-    assert.match(component("Run"), /\{row\.status === "bad" \|\| row\.status === "warn" \? \(\s*<button className="link"/)
+    assert.match(component("Run"), /\{row\.opens \? \(\s*<button className="link"/)
   })
 })
 
@@ -1061,6 +1061,9 @@ describe("recent runs", () => {
   test("a strip of each held run, newest first, by its outcome", () => {
     const state = folded(run("a", "completed"), run("b", "failed"), run("c", "cancelled"), run("d", "started"))
     assert.deepEqual(strip(state).map(({status}) => status), ["run", "warn", "bad", "ok"])
+    // A cancelled run's row stays plain.
+    const [, cancelled] = recentRows(folded(run("c", "cancelled", {origin: "interactive"}), run("d", "started")), 8).rows
+    assert.deepEqual([cancelled.status, cancelled.opens, cancelled.starter], ["warn", false, null])
   })
 
   test("rows with a name, its kind and version, a short reason and a duration, then how many more", () => {
@@ -1080,6 +1083,7 @@ describe("recent runs", () => {
       detail: "reagent · 1.0.0",
       reason: "Timed out",
       duration: "1.5 s",
+      opens: true,
       starter: null
     })
     assert.equal(rows[1].reason, "Finished")
@@ -1123,7 +1127,7 @@ describe("recent runs", () => {
     const [row] = recentRows(folded(failed("exec_42", {origin: "schedule", retryable: true})), 8).rows
     showRun(cyfr, row)
     assert.deepEqual(calls.settings, [["executions", "exec_42"]])
-    assert.match(page(), /row\.status === "bad" \|\| row\.status === "warn" \? \(\s*<button className="link"[^>]*onClick=\{\(\) => showRun\(cyfr, row\)\}/)
+    assert.match(page(), /row\.opens \? \(\s*<button className="link"[^>]*onClick=\{\(\) => showRun\(cyfr, row\)\}/)
   })
 
   test("a failed run's row offers no Retry: its one tap opens its run's page, and the row reads the run alone", () => {

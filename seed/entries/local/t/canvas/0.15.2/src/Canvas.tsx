@@ -730,15 +730,15 @@ function Schedules({ state, now }: { state: State; now: Date }) {
   );
 }
 
-// A run's row. One that failed, or ended short of finishing well, names who
-// started it and opens its run's page.
+// A run's row. One that failed, stopped at a question or ended with an error
+// names who started it and opens its run's page.
 function Run({ row }: { row: RunRow }) {
   const detail = [row.detail, row.starter].filter(Boolean).join(" · ");
   return (
     <div className="run">
       <Dot status={row.status} said={row.reason} />
       <span className="name">
-        {row.status === "bad" || row.status === "warn" ? (
+        {row.opens ? (
           <button className="link" title="See this run" onClick={() => showRun(cyfr, row)}>
             <b>{row.name}</b>
           </button>

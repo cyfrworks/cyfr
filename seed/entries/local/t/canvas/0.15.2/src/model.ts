@@ -1225,8 +1225,10 @@ export interface RunRow {
   detail: string;
   reason: string;
   duration: string;
-  // Who started a run that did not finish well, in the canvas's words, or
-  // null.
+  // Whether the row opens its run's page: the run failed, stopped at a
+  // question or ended with an error.
+  opens: boolean;
+  // Who started a run whose row opens, in the canvas's words, or null.
   starter: string | null;
 }
 
@@ -1261,6 +1263,7 @@ function ended(run: Item): string {
 export function recentRows(state: State, limit: number): { rows: RunRow[]; more: number } {
   const rows = state.runs.slice(0, limit).map((run) => {
     const reference = text(run.reference);
+    const opens = run.kind === "failed" || answeredWithError(run);
     return {
       id: text(run.execution_id),
       status: status(run),
@@ -1268,7 +1271,8 @@ export function recentRows(state: State, limit: number): { rows: RunRow[]; more:
       detail: referenceDetail(reference),
       reason: outcome(run),
       duration: duration(run.duration_ms),
-      starter: ["bad", "warn"].includes(status(run)) ? starter(run.origin) : null,
+      opens,
+      starter: opens ? starter(run.origin) : null,
     };
   });
   return { rows, more: Math.max(0, state.runs.length - limit) };
