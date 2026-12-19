@@ -266,6 +266,25 @@ defmodule Cyfr.InstancesTest do
                Arca.Repo.aggregate(from(l in Arca.Schemas.Lease), :count)
              end) == 0
     end
+
+    test "work that outlasts a lease runs once the row is taken, which is then taken again; " <>
+           "work that refuses gives the row up",
+         %{tmp_dir: dir} do
+      instance = opening(dir)
+
+      # What the row reads after work longer than a lease: no renewal runs
+      # meanwhile, so it has run out, and it is this opening's again after.
+      lease = open!(instance, once_held: fn -> expire!(instance) end)
+      assert ControlPlane.held?(instance)
+      assert DateTime.after?(row!(instance).lease_until, Arca.ServerMetaStorage.now!())
+      assert tick(lease) == :running
+      :ok = stop_supervised!({:lease, instance})
+
+      assert {:error, :not_now} =
+               Lease.start_link({instance, [once_held: fn -> {:error, :not_now} end]})
+
+      refute DateTime.after?(row!(instance).lease_until, Arca.ServerMetaStorage.now!())
+    end
   end
 end
 
@@ -994,6 +1013,230 @@ defmodule Cyfr.InstancesOpeningTest do
       assert {:ok, opened} = Instances.open(moved)
       assert {:error, :invalid_session} = Sanctum.Session.load(opened, browser.token, :screen)
       assert {:ok, _ctx} = Sanctum.Session.load(opened, at_private.token, :screen)
+      :ok = close!(description.id)
+    end
+  end
+
+  describe "the calls stored before the call log measured a typed value" do
+    setup do
+      seams(claim: true, checks: true, boot_work: false)
+      :ok
+    end
+
+    @literal "sk-typed-canary-0123456789"
+
+    # Calls that can hold a typed value, as they were stored: the four that
+    # take one, refused ones under an action or a tool nobody declares or
+    # under none, and a call that takes none.
+    @stored [
+      {"connections", "create"},
+      {"connections", "update"},
+      {"programs", "create"},
+      {"programs", "update"},
+      {"connections", "add"},
+      {"connections", nil},
+      {"programs", "install"},
+      {"mcp_servers", "create"},
+      {"connection", "create"},
+      {"storage", "get"}
+    ]
+
+    # A call's decision and row as alpha.22 wrote them: the input stored at
+    # its start under the names it was typed, the row written again at its
+    # end, which moves it and leaves its first bytes in the file.
+    defp call!(instance, athanor, tool, action, ended, values \\ %{"X-Key" => @literal}) do
+      actor = %{Prima.Actor.in_athanor(instance, athanor) | user_id: "usr_typed"}
+      id = Prima.UUID7.generate_id("call")
+      now = DateTime.utc_now()
+      config = %{"url" => "https://hub.example/mcp", "headers" => values, "env" => values}
+
+      decision =
+        Prima.Decision.new(
+          call_id: id,
+          request_id: "req_typed",
+          plane: :external,
+          tool: tool,
+          action: action,
+          inserted_at: now,
+          admission: :admitted
+        )
+
+      :ok =
+        Arca.DecisionLog.append(actor, decision,
+          call_log: %{
+            id: id,
+            request_id: "req_typed",
+            user_id: "usr_typed",
+            timestamp: now,
+            tool: tool,
+            action: action,
+            via: "screen",
+            status: "pending",
+            input: Jason.encode!(%{"action" => action, "name" => "hub", "config" => config})
+          }
+        )
+
+      :ok =
+        Arca.DecisionLog.finish(
+          actor,
+          id,
+          if(ended == "error",
+            do: %{completion: :failed, completion_class: :internal},
+            else: %{completion: :succeeded}
+          ),
+          call_log: %{status: ended, output: String.duplicate("o", 900)}
+        )
+
+      id
+    end
+
+    defp call_ids(instance) do
+      on_file(instance, fn ->
+        Arca.Repo.query!("SELECT id FROM call_logs ORDER BY id").rows |> List.flatten()
+      end)
+    end
+
+    defp record(instance) do
+      on_file(instance, fn -> Arca.ServerMetaStorage.get("call_log_typed_values") end)
+    end
+
+    # How many times the literal stands in the file and in what lies beside it.
+    defp literals(database) do
+      for suffix <- ["", "-wal", "-shm"], reduce: 0 do
+        count ->
+          case File.read(database <> suffix) do
+            {:ok, bytes} -> count + length(:binary.matches(bytes, @literal))
+            {:error, :enoent} -> count
+          end
+      end
+    end
+
+    # A file alpha.22 left: its calls stored, its CYFR stopped, and no
+    # record of a cleaning, which that release never wrote. Answers how
+    # many calls it holds.
+    defp before_the_update!(description) do
+      {:ok, instance} = Instances.open(description)
+      :ok = Arca.Test.SuiteBoot.seed!(instance)
+      [living, archived] = athanors(instance)
+
+      on_file(instance, fn ->
+        Arca.Repo.query!("UPDATE athanors SET status = 'archived' WHERE id = ?1", [archived])
+      end)
+
+      calls =
+        for {tool, action} <- @stored,
+            athanor <- [living, archived],
+            ended <- ["success", "error"],
+            values <- [
+              %{"X-Key" => @literal, "X-Hub" => "vault:hub"},
+              %{"Authorization" => "[REDACTED]"}
+            ],
+            do: call!(instance, athanor, tool, action, ended, values)
+
+      :ok = close!(description.id)
+      sql!(description.database, "DELETE FROM server_meta WHERE key = 'call_log_typed_values'")
+      length(calls)
+    end
+
+    defp athanors(instance) do
+      on_file(instance, fn ->
+        Arca.Repo.query!("SELECT id FROM athanors WHERE status = 'active' ORDER BY id LIMIT 2").rows
+        |> List.flatten()
+      end)
+    end
+
+    test "an opening deletes them once, in every athanor, and nothing typed is left in the file " <>
+           "or beside it",
+         %{dir: dir, suite: suite} do
+      description = description(suite, dir)
+      stored = before_the_update!(description)
+      assert sql!(description.database, "SELECT count(*) FROM call_logs") == [[stored]]
+      assert literals(description.database) > 0
+
+      assert {:ok, instance} = Instances.open(description)
+      assert call_ids(instance) == []
+      assert record(instance) == {:ok, "rebuilt"}
+      assert literals(description.database) == 0
+
+      # The decisions, which Activities lists, stay.
+      assert %{rows: [[kept]]} =
+               on_file(instance, fn ->
+                 Arca.Repo.query!(
+                   "SELECT count(*) FROM decision_logs WHERE request_id = 'req_typed'"
+                 )
+               end)
+
+      assert kept == stored
+
+      # A call made since is no old one: the next opening leaves it.
+      since = call!(instance, "ath_since", "connections", "update", "success")
+      :ok = close!(description.id)
+      assert {:ok, next} = Instances.open(description)
+      assert call_ids(next) == [since]
+      :ok = close!(description.id)
+    end
+
+    test "a file that cannot be rebuilt opens all the same, says so, and is rebuilt by a later " <>
+           "opening, which deletes nothing more",
+         %{dir: dir, suite: suite} do
+      description = description(suite, dir)
+      _stored = before_the_update!(description)
+
+      # A reader of the file as it was: the log cannot be folded past it.
+      {:ok, reader} = Exqlite.Sqlite3.open(description.database)
+      :ok = Exqlite.Sqlite3.execute(reader, "BEGIN")
+      {:ok, held} = Exqlite.Sqlite3.prepare(reader, "SELECT count(*) FROM call_logs")
+      {:ok, _rows} = Exqlite.Sqlite3.fetch_all(reader, held)
+
+      {opened, log} = ExUnit.CaptureLog.with_log(fn -> Instances.open(description) end)
+      assert {:ok, instance} = opened
+      serving!(instance)
+      assert [_before, _after] = String.split(log, "the database was not rebuilt")
+      assert log =~ ~r/needs about \d+ MB free/
+      assert call_ids(instance) == []
+      assert record(instance) == {:ok, "deleted"}
+      assert literals(description.database) > 0
+
+      since = call!(instance, "ath_since", "programs", "create", "success", %{})
+      :ok = close!(description.id)
+      :ok = Exqlite.Sqlite3.release(reader, held)
+      :ok = Exqlite.Sqlite3.close(reader)
+
+      assert {:ok, next} = Instances.open(description)
+      assert record(next) == {:ok, "rebuilt"}
+      assert call_ids(next) == [since]
+      assert literals(description.database) == 0
+      :ok = close!(description.id)
+    end
+
+    test "rows that cannot be deleted refuse the opening with the reason, and the next one deletes them",
+         %{dir: dir, suite: suite} do
+      description = description(suite, dir)
+      stored = before_the_update!(description)
+
+      sql!(
+        description.database,
+        "CREATE TRIGGER kept BEFORE DELETE ON call_logs BEGIN SELECT RAISE(ABORT, 'kept'); END"
+      )
+
+      {refused, _log} = ExUnit.CaptureLog.with_log(fn -> Instances.open(description) end)
+      assert {:error, {:call_log, sentence}} = refused
+
+      assert sentence =~
+               "the old stored calls could not be deleted: the database refused it (kept"
+
+      serves_nothing!(description)
+
+      assert sql!(description.database, "SELECT count(*) FROM call_logs") == [[stored]]
+
+      assert sql!(
+               description.database,
+               "SELECT value FROM server_meta WHERE key = 'call_log_typed_values'"
+             ) == []
+
+      sql!(description.database, "DROP TRIGGER kept")
+      assert {:ok, instance} = Instances.open(description)
+      assert call_ids(instance) == []
       :ok = close!(description.id)
     end
   end

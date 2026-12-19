@@ -133,6 +133,26 @@ defmodule Sanctum.CallLog do
     do: Arca.CallLog.list(Context.actor(ctx), opts)
 
   @doc """
+  An opening's step before it admits anyone: every stored call is deleted
+  once, since one written before typed values were kept out can hold one,
+  and the file rebuilt (`Arca.CallLog.retire/1`). Their decisions stay.
+  `{:error, why}`, in words, when the rows could not be deleted; a rebuild
+  that fails is no refusal.
+  """
+  @spec retire(Prima.Instance.t()) :: :ok | {:error, String.t()}
+  def retire(%Prima.Instance{} = instance) do
+    case Arca.CallLog.retire(instance) do
+      :ok -> :ok
+      {:error, reason} -> {:error, undeleted(reason)}
+    end
+  end
+
+  defp undeleted({:undeleted, why}), do: "the database refused it (#{why})"
+  defp undeleted(:not_owner), do: "this opening no longer holds the database"
+  defp undeleted(:instance_closed), do: "this opening has ended"
+  defp undeleted(:database_error), do: "the database did not answer"
+
+  @doc """
   The completion columns of a call's row, filed under `ctx`'s athanor:
   `"success"` with its sanitized output — or the `cross_athanor` marker in
   its place when the answer names another athanor (the module doc) — or

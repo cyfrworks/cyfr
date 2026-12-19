@@ -111,7 +111,7 @@ defmodule Arca.OneFenceTest do
 
     # The owners' own definitions are what the scan looks for.
     owners = scan(modules, [])
-    assert {"arca/repo.ex", "owned/4"} in owners.fences
+    assert {"arca/repo.ex", "owned/5"} in owners.fences
     assert {"arca/repo.ex", "committed/1"} in owners.readings
 
     assert fences -- Map.keys(@fences) == [],

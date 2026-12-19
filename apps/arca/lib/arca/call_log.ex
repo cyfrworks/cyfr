@@ -14,6 +14,8 @@ defmodule Arca.CallLog do
 
   import Ecto.Query
 
+  require Logger
+
   alias Arca.Schemas.CallLog, as: Row
 
   @doc "Every status a log row can carry."
@@ -109,6 +111,98 @@ defmodule Arca.CallLog do
 
       {:ok, count}
     end)
+  end
+
+  # The `server_meta` record of `retire/1`: absent until the rows are
+  # deleted, `@deleted` until the file is rebuilt, `@rebuilt` after.
+  @retired_key "call_log_typed_values"
+  @deleted "deleted"
+  @rebuilt "rebuilt"
+
+  @doc """
+  Delete, once in the life of `instance`'s file, every row of the call
+  log, and rebuild the file so nothing of them stays in it
+  (`Arca.Repo.rebuild/1`). An opening's step: a row stored before
+  `Prima.Arg`'s `bulk: :literal` can hold a value a person typed, and
+  which of them do no list of operations can say, since a refused call is
+  stored under whatever name it gave.
+
+  The rows go in one transaction with the record that they went, under the
+  opening's slot, so no later opening deletes a row written since. A
+  delete that fails answers `{:undeleted, why}`, and the next opening
+  begins again. The rebuild is tried after. One that fails is logged with
+  the room it needs and answers `:ok` all the same, and every later
+  opening tries the rebuild alone until one succeeds.
+  """
+  @spec retire(Prima.Instance.t()) ::
+          :ok
+          | {:error, {:undeleted, String.t()} | :database_error | :not_owner | :instance_closed}
+  def retire(%Prima.Instance{} = instance) do
+    with {:ok, slot} <- Arca.ControlPlane.member_slot(instance),
+         {:ok, record} <- delete_once(instance, slot) do
+      if record == @deleted, do: rebuild(instance), else: :ok
+    end
+  end
+
+  # No bound: the delete reads every page of the table, which a slow disk
+  # makes longer than the pool's own.
+  defp delete_once(instance, slot) do
+    Arca.Repo.owned(
+      instance,
+      "Arca.CallLog.retire",
+      slot,
+      fn ->
+        case Arca.ServerMetaStorage.put_new(@retired_key, @deleted) do
+          {:ok, :recorded} -> delete_all()
+          {:error, :exists} -> Arca.ServerMetaStorage.get(@retired_key)
+          {:error, _reason} = refused -> refused
+        end
+      end,
+      timeout: :infinity
+    )
+  end
+
+  # arca:unscoped-ok an opening's cleanup: every stored call of every athanor, an archived person's among them.
+  # Its SQL by hand, since `query/2` answers the database's reason, which
+  # a refused opening says.
+  defp delete_all do
+    case Arca.Repo.query("DELETE FROM call_logs", []) do
+      {:ok, _deleted} -> {:ok, @deleted}
+      {:error, refused} -> {:error, {:undeleted, Exception.message(refused)}}
+    end
+  end
+
+  defp rebuild(instance) do
+    with {:ok, %{database: database}} <- Arca.Instance.target(instance) do
+      case Arca.Repo.rebuild(database) do
+        :ok ->
+          _recorded =
+            Arca.ServerMetaStorage.compare_and_put(instance, @retired_key, @deleted, @rebuilt)
+
+          :ok
+
+        {:error, reason} ->
+          Logger.warning(
+            "[Arca.CallLog] the database was not rebuilt (#{why(reason)}), so its file may " <>
+              "still hold what a deleted call was given. The CYFR opens, and its next opening " <>
+              "tries again: the rebuild needs #{room(database)} free on the disk that holds " <>
+              "CYFR's data, and as much in the server's temporary folder"
+          )
+
+          :ok
+      end
+    end
+  end
+
+  defp why(:log_in_use), do: "its write-ahead log is in use"
+  defp why(reason), do: to_string(reason)
+
+  defp room(database) do
+    # arca:bypass-ok=B — the size of the opening's own database file.
+    case File.stat(database) do
+      {:ok, %{size: size}} -> "about #{div(size, 1_000_000) + 1} MB"
+      {:error, _unread} -> "about the file's own size"
+    end
   end
 
   @doc "How many rows `delete_before/3` would remove — the dry-run count."

@@ -227,12 +227,18 @@ EXPOSE ${CYFR_PORT} ${CYFR_HOST_API_PORT}
 # Readiness, not liveness: /api/health/ready on the loopback listener
 # answers 503 until the machine is ready (the ordinary release's one CYFR
 # open, the hosting release's index loaded) and every open CYFR's
-# database, cache and registries are up; start-period covers boot
-# migrations. The probe asks the loopback listener at the address it binds
-# (CYFR_BIND_ADDRESS: compose fixes cyfr's address on its default network,
-# and a bare install binds 127.0.0.1, the default), an IPv6 one in
-# brackets.
-HEALTHCHECK --interval=10s --timeout=3s --start-period=60s --retries=3 \
+# database, cache and registries are up. The probe asks the loopback
+# listener at the address it binds (CYFR_BIND_ADDRESS: compose fixes
+# cyfr's address on its default network, and a bare install binds
+# 127.0.0.1, the default), an IPv6 one in brackets.
+#
+# start-period is as long as `cyfr update` waits for health (startHealth
+# in apps/codex/cmd/update.go), since a first start after an update can
+# rebuild the whole database before it answers. The first probe that
+# passes makes the container healthy, and one that exits reads unhealthy
+# between its restarts, both whatever the period: only a start that hangs
+# is told later.
+HEALTHCHECK --interval=10s --timeout=3s --start-period=900s --retries=3 \
     CMD addr="${CYFR_BIND_ADDRESS:-127.0.0.1}"; case "$addr" in *:*) addr="[$addr]";; esac; \
         curl -f "http://$addr:${CYFR_PORT:-4000}/api/health/ready" || exit 1
 

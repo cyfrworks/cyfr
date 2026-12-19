@@ -487,8 +487,8 @@ defmodule Cyfr.Boundaries do
       ],
       into: "Sanctum",
       allow: ~w(
-        Sanctum Sanctum.ApiKey Sanctum.Attach Sanctum.Authority Sanctum.Caller
-        Sanctum.Catalog Sanctum.Cipher Sanctum.Consent Sanctum.Context Sanctum.Decisions
+        Sanctum Sanctum.ApiKey Sanctum.Attach Sanctum.Authority Sanctum.CallLog
+        Sanctum.Caller Sanctum.Catalog Sanctum.Cipher Sanctum.Consent Sanctum.Context Sanctum.Decisions
         Sanctum.Egress Sanctum.ExecutionStanding Sanctum.Gate Sanctum.IdentityFreshness
         Sanctum.Invitations Sanctum.Link Sanctum.Network Sanctum.Newcomer Sanctum.Policy
         Sanctum.Provisioning
@@ -518,7 +518,8 @@ defmodule Cyfr.Boundaries do
           "certificate made at an address the server no longer has " <>
           "(`retire_elsewhere/0`); and an opening's step before it admits anyone, the " <>
           "open invitations an app's request bound revoked " <>
-          "(`Sanctum.Invitations.retire_bound/1`). " <>
+          "(`Sanctum.Invitations.retire_bound/1`), and the calls stored before " <>
+          "typed values were kept out deleted (`Sanctum.CallLog.retire/1`). " <>
           "`Sanctum` bare is the domain's own " <>
           "entry point — `system_context/0` mints the context the server's own work " <>
           "runs under, and `build_tincture_context/2` the one a tincture frame's " <>
@@ -2164,7 +2165,7 @@ defmodule Cyfr.Boundaries do
       list: 2,
       put_push_token: 6
     ],
-    "Sanctum.CallLog" => [list: 2],
+    "Sanctum.CallLog" => [list: 2, retire: 1],
     "Sanctum.Resources" => [list_resource_templates: 0, list_resources: 0, resolve: 1, table: 0],
     # `wake/1`: a turn's loop wakes a call that waits when a post arrives
     # (`Aqua.Loop`); `waiting/0`: that call's handler says it waits, past

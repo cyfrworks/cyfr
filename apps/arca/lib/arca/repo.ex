@@ -180,9 +180,9 @@ defmodule Arca.Repo do
   end
 
   @doc """
-  One statement on a connection `read_unopened/2` lent, its `args` bound
-  in order: the rows it answers, each a list of column values as SQLite
-  holds them, or `{:error, reason}`.
+  One statement on a connection outside the pools, as `read_unopened/2`
+  lends one, its `args` bound in order: the rows it answers, each a list
+  of column values as SQLite holds them, or `{:error, reason}`.
   """
   @spec select_unopened(Exqlite.Sqlite3.db(), String.t(), list()) ::
           {:ok, [list()]} | {:error, term()}
@@ -194,6 +194,66 @@ defmodule Arca.Repo do
       after
         Exqlite.Sqlite3.release(conn, statement)
       end
+    end
+  end
+
+  # How long a rebuild asks again to empty the log while another
+  # connection keeps it, and the pause between.
+  @fold_wait_ms 5_000
+
+  @doc """
+  Write the file at `database` anew from its live rows (`VACUUM`), then
+  fold its write-ahead log in and empty it, so no byte of a row deleted
+  before is left in the file, its `-wal` or its `-shm`. A delete alone
+  leaves them: SQLite reuses a deleted row's pages, and erases none.
+
+  It runs on a connection of its own, holds the file's one write lock
+  throughout and takes as long as the file's size and disk make it: no
+  limit could bound it, since an interrupt reaches the first copy alone.
+  It needs about the file's size again free twice: in SQLite's temporary
+  folder (`SQLITE_TMPDIR`, `TMPDIR`, else `/var/tmp`), since a copy held
+  in memory, the pools' own setting, could end the server, and beside the
+  file, for the log. When it could not finish, the rows are as they were
+  and the log is emptied where it can be: `{:error, :log_in_use}` when
+  another connection kept the log from being emptied for
+  #{@fold_wait_ms} ms, or the driver's own reason.
+  """
+  @spec rebuild(Path.t()) :: :ok | {:error, :log_in_use | term()}
+  def rebuild(database) when is_binary(database) do
+    with {:ok, conn} <- Exqlite.Sqlite3.open(database, mode: :readwrite) do
+      try do
+        with :ok <- Exqlite.Sqlite3.execute(conn, "PRAGMA busy_timeout = 1000"),
+             :ok <- Exqlite.Sqlite3.execute(conn, "PRAGMA temp_store = FILE") do
+          written = Exqlite.Sqlite3.execute(conn, "VACUUM")
+          :ok = Exqlite.Sqlite3.execute(conn, "PRAGMA busy_timeout = 0")
+          emptied = empty_log(conn, System.monotonic_time(:millisecond) + @fold_wait_ms)
+          with :ok <- written, do: emptied
+        end
+      after
+        Exqlite.Sqlite3.close(conn)
+      end
+    end
+  end
+
+  # The checkpoint answers a row whose first column is 1 when it was kept
+  # from emptying the log. SQLite answers so at once, whatever the busy
+  # timeout, while another connection checkpoints, as a pool's closing
+  # ones do, so the wait is here.
+  defp empty_log(conn, deadline) do
+    case select_unopened(conn, "PRAGMA wal_checkpoint(TRUNCATE)", []) do
+      {:ok, [[0 | _frames]]} ->
+        :ok
+
+      {:ok, _busy} ->
+        if System.monotonic_time(:millisecond) < deadline do
+          Process.sleep(Enum.random(@pause_ms))
+          empty_log(conn, deadline)
+        else
+          {:error, :log_in_use}
+        end
+
+      {:error, _reason} = refused ->
+        refused
     end
   end
 
@@ -351,24 +411,30 @@ defmodule Arca.Repo do
   `owned/3` under `slot`, the slot the caller read earlier, such as the
   one a claimant read when it claimed the sequence number the write is
   for: the write is refused when that slot no longer stands. A slot of
-  another opening than `instance` never stands on its file.
+  another opening than `instance` never stands on its file. `opts` are the
+  transaction's: a write that may outlast the pool's own bound names its
+  `:timeout`.
   """
   @spec owned(
           Prima.Instance.t(),
           String.t(),
           Arca.ControlPlane.slot() | :none,
-          (-> {:ok, term()} | {:error, term()})
+          (-> {:ok, term()} | {:error, term()}),
+          keyword()
         ) :: {:ok, term()} | {:error, term()}
-  def owned(%Prima.Instance{} = instance, tag, slot, write)
-      when is_binary(tag) and is_function(write, 0) do
+  def owned(%Prima.Instance{} = instance, tag, slot, write, opts \\ [])
+      when is_binary(tag) and is_function(write, 0) and is_list(opts) do
     Arca.Instance.bind(instance, fn ->
       Arca.Repo.Errors.with_db_rescue(tag, fn ->
-        locking_transaction(fn ->
-          case Arca.ControlPlane.verify_held(slot) do
-            :ok -> write.() |> committed()
-            :lost -> rollback(:not_owner)
-          end
-        end)
+        locking_transaction(
+          fn ->
+            case Arca.ControlPlane.verify_held(slot) do
+              :ok -> write.() |> committed()
+              :lost -> rollback(:not_owner)
+            end
+          end,
+          opts
+        )
       end)
       |> Arca.Data.project()
     end)
