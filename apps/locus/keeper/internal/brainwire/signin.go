@@ -61,7 +61,7 @@ const (
 	// code_wait_ms).
 	CodeWait = time.Minute
 	// CheckWait bounds a check's one message (the vector's check_wait_ms).
-	CheckWait = 2 * time.Minute
+	CheckWait = 50 * time.Second
 	// maxLoginLine bounds one line of a login's output: past it, nothing
 	// more of the output is read.
 	maxLoginLine = 64 << 10

@@ -43,7 +43,7 @@ defmodule Opus.Brain.Wire do
   @link_wait_ms 60_000
   @sign_in_wait_ms 900_000
   @code_wait_ms 60_000
-  @check_wait_ms 120_000
+  @check_wait_ms 50_000
   @tool_name_bytes 1..128
   # What every harness carries of a tool whole (`carried?/1`): Claude Code
   # keeps a description's first 16,384 characters, counted as JavaScript
