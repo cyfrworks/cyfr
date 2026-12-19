@@ -322,6 +322,41 @@ defmodule PrismWeb.ConnCase do
     do: Map.merge(session, CyfrWeb.ContextGuard.view_session(instance))
 
   @doc """
+  `Phoenix.LiveViewTest.form/3` for a form that asks for a secret: each of
+  `params` the form takes in a marked control is sent as the console's
+  socket sends it, a token for a value held for this page
+  (`CyfrWeb.TypedSecrets`), where the test client, which has no
+  serializer, would send the value itself. A token opens once, so each
+  submit takes a form of its own. An empty value is sent empty.
+  """
+  def typed_form(view, selector, params) do
+    marked =
+      view
+      |> Phoenix.LiveViewTest.element(selector)
+      |> Phoenix.LiveViewTest.render()
+      |> LazyHTML.from_fragment()
+      |> LazyHTML.query("[name]")
+      |> LazyHTML.attribute("name")
+
+    {typed, rest} =
+      Map.split_with(params, fn {field, _} -> CyfrWeb.TypedSecrets.name(field) in marked end)
+
+    params = if typed == %{}, do: rest, else: Map.merge(rest, sent_secrets(view, typed))
+    Phoenix.LiveViewTest.form(view, selector, params)
+  end
+
+  @doc "The parameters a submit of the secrets `typed` reaches `view` with, as `typed_form/3` sends them."
+  def sent_secrets(%Phoenix.LiveViewTest.View{id: id, proxy: {_ref, _topic, socket}}, typed) do
+    tokens =
+      Map.new(typed, fn
+        {field, ""} -> {field, ""}
+        {field, value} -> {field, CyfrWeb.TypedSecrets.hold(socket, "lv:" <> id, value)}
+      end)
+
+    %{"typed_secret" => tokens}
+  end
+
+  @doc """
   Mount the person's desktop (`PrismWeb.ShellLive`), which no route serves:
   the `:athanor` session's root layout renders it beside every page, so a
   test mounts it on its own, under the session `conn` carries, focused on

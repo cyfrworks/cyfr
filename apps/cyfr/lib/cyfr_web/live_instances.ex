@@ -54,6 +54,14 @@ defmodule CyfrWeb.LiveInstances do
     {kind, activation} in Registry.values(__MODULE__, id, pid)
   end
 
+  @doc "Whether `pid` is a `/live` socket's transport process, whatever opening it serves."
+  @spec socket?(pid()) :: boolean()
+  def socket?(pid) when is_pid(pid) do
+    Enum.any?(Registry.keys(__MODULE__, pid), fn id ->
+      __MODULE__ |> Registry.values(id, pid) |> Enum.any?(&match?({:socket, _activation}, &1))
+    end)
+  end
+
   @doc "The processes registered as a `kind` serving `instance`'s opening."
   @spec pids(kind(), Prima.Instance.t()) :: [pid()]
   def pids(kind, %Prima.Instance{id: id, activation: activation}) do

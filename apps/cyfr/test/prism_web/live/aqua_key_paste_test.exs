@@ -114,7 +114,12 @@ defmodule PrismWeb.AquaKeyPasteTest do
     # keeps what is typed in it.
     input = "#aqua-key-input-openai"
     assert has_element?(view, ~s(#aqua-key-form-openai label[for="aqua-key-input-openai"]))
-    assert has_element?(view, ~s([phx-update="ignore"] > #{input}[type="password"][name="key"]))
+
+    assert has_element?(
+             view,
+             ~s([phx-update="ignore"] > #{input}[type="password"][name="typed_secret[key]"])
+           )
+
     assert has_element?(view, input <> ~s([autocomplete="off"]))
     assert has_element?(view, input <> ~s([aria-describedby~="aqua-key-input-openai-refusal"]))
     refute view |> element(input) |> render() =~ "value="
@@ -123,7 +128,7 @@ defmodule PrismWeb.AquaKeyPasteTest do
     # until the field changes: the page is told of a change by its hook,
     # which names the key and sends nothing typed, and nothing else of the
     # field (a focus the browser gives back after Enter among it) speaks.
-    view |> form("#aqua-key-form-openai", %{"key" => "  "}) |> render_submit()
+    view |> typed_form("#aqua-key-form-openai", %{"key" => "  "}) |> render_submit()
     assert words(view, input <> "-refusal") == ["Paste the key first."]
 
     assert {:ok, []} =
@@ -150,7 +155,7 @@ defmodule PrismWeb.AquaKeyPasteTest do
     log =
       Prima.Test.Env.with_logger([level: :debug], fn ->
         capture_log([level: :debug], fn ->
-          html = view |> form("#aqua-key-form-openai", typed) |> render_submit()
+          html = view |> typed_form("#aqua-key-form-openai", typed) |> render_submit()
           refute html =~ @value
 
           assert {:ok, [%{ref: ref, operation: "vault.create"}]} =
@@ -164,7 +169,7 @@ defmodule PrismWeb.AquaKeyPasteTest do
 
           Sanctum.TestContext.prove!(ctx, ref)
           assert_push_event(view, "system_layer:resubmit", %{form: "aqua-key-form-openai"}, 2_000)
-          html = view |> form("#aqua-key-form-openai", typed) |> render_submit()
+          html = view |> typed_form("#aqua-key-form-openai", typed) |> render_submit()
           refute html =~ @value
         end)
       end)
@@ -228,7 +233,7 @@ defmodule PrismWeb.AquaKeyPasteTest do
     change_a_byte!(ctx, "openai")
 
     assert {:error, {:live_redirect, %{to: to}}} =
-             view |> form("#aqua-key-form-openai", %{"key" => @value}) |> render_submit()
+             view |> typed_form("#aqua-key-form-openai", %{"key" => @value}) |> render_submit()
 
     assert to =~ "/vault?need="
     assert {:ok, []} = Sanctum.Vault.list(ctx)

@@ -565,7 +565,7 @@ const closedItself = (proven) => proven.confirmed && proven.by === "closed";
 
 // Whether the page may show secret material the proof typed into it. The
 // proof types a key in one place alone: the Vault page create form's
-// fields (`textarea[name="fields"]`, `FIELD=value`). It is set before each
+// fields (`#vault-create-fields`, `FIELD=value`). It is set before each
 // key is filled in, and cleared only once the page is read to hold the key
 // nowhere: in no field's value and in none of its text.
 let secretOnPage = false;
@@ -621,7 +621,7 @@ async function createOnVault(page, spec) {
   // she typed still in its box; the refusal goes as she mends the line.
   let refused = null;
   if (spec.refused_first) {
-    await form.locator('textarea[name="fields"]').fill(spec.refused_first);
+    await form.locator('#vault-create-fields').fill(spec.refused_first);
     await form.locator('button[type="submit"]').click();
     const under = page.locator('[id^="vault-create-advanced-open-"][open] #vault-create-fields-refusal');
     const shown = await under.waitFor({ timeout: 30_000 }).then(() => true).catch(() => false);
@@ -630,16 +630,16 @@ async function createOnVault(page, spec) {
       kept: {
         name: await form.locator('input[name="name"]').inputValue(),
         hosts: await form.locator('input[name="destination_hosts"]').inputValue(),
-        fields: await form.locator('textarea[name="fields"]').inputValue(),
+        fields: await form.locator('#vault-create-fields').inputValue(),
       },
       under_form: await page.locator("#vault-create-refusal").count(),
     };
-    await form.locator('textarea[name="fields"]').fill("");
+    await form.locator('#vault-create-fields').fill("");
     refused.gone = await under.waitFor({ state: "detached", timeout: 30_000 }).then(() => true).catch(() => false);
     refused.still_open = await page.locator('[id^="vault-create-advanced-open-"][open]').count();
   }
   secretOnPage = true;
-  await form.locator('textarea[name="fields"]').fill(`${spec.field}=${spec.key}`);
+  await form.locator('#vault-create-fields').fill(`${spec.field}=${spec.key}`);
   const sent = { hosts: await form.locator('input[name="destination_hosts"]').inputValue() };
   await form.locator('button[type="submit"]').click();
   const panel = `${LAYER} [data-test="confirmation"][data-own="true"]`;
