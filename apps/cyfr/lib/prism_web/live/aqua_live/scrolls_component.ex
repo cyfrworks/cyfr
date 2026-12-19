@@ -720,7 +720,7 @@ defmodule PrismWeb.AquaLive.ScrollsComponent do
                 <button
                   :if={@uploads.pack.entries != []}
                   type="submit"
-                  class="rounded-full bg-surface-overlay px-2 py-1 text-label text-text-primary hover:bg-surface-overlay"
+                  class={button_class("secondary", "sm")}
                 >
                   Read {hd(@uploads.pack.entries).client_name}
                 </button>
@@ -846,7 +846,7 @@ defmodule PrismWeb.AquaLive.ScrollsComponent do
                 type="button"
                 phx-click="bring_cancel"
                 phx-target={@myself}
-                class="rounded-full px-3 py-1 text-label text-text-secondary hover:bg-surface-overlay"
+                class={button_class("ghost", "sm")}
               >
                 Cancel
               </button>
@@ -856,7 +856,7 @@ defmodule PrismWeb.AquaLive.ScrollsComponent do
                 phx-click="bring_confirm"
                 phx-target={@myself}
                 disabled={sheet.refusal != nil}
-                class="rounded-full bg-accent-primary px-3 py-1 text-label font-medium text-on-accent hover:bg-accent-hover disabled:opacity-40"
+                class={button_class("primary", "sm")}
               >
                 {if sheet.update, do: "Update", else: "Bring in"}
               </button>
@@ -933,13 +933,13 @@ defmodule PrismWeb.AquaLive.ScrollsComponent do
                 type="button"
                 phx-click="editor_cancel"
                 phx-target={@myself}
-                class="rounded-full px-3 py-1 text-label text-text-secondary hover:bg-surface-overlay"
+                class={button_class("ghost", "sm")}
               >
                 Cancel
               </button>
               <button
                 type="submit"
-                class="rounded-full bg-accent-primary px-3 py-1 text-label font-medium text-on-accent hover:bg-accent-hover"
+                class={button_class("primary", "sm")}
               >
                 {cond do
                   @editor.pack == nil -> "Make the pack"
@@ -1101,7 +1101,7 @@ defmodule PrismWeb.AquaLive.ScrollsComponent do
                   phx-click="ask_scroll_delete"
                   phx-target={@myself}
                   phx-value-name={@scroll_open.name}
-                  class="rounded-full px-2 py-1 text-label text-text-muted hover:bg-error-surface hover:text-status-error"
+                  class={button_class("danger", "sm")}
                 >
                   Delete
                 </button>

@@ -1862,13 +1862,13 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
               type="button"
               phx-click="editor_cancel_prompt"
               phx-target={@myself}
-              class="rounded-full px-3 py-1.5 text-label text-text-secondary hover:bg-surface-overlay"
+              class={button_class("ghost", "sm")}
             >
               Cancel
             </button>
             <button
               type="submit"
-              class="rounded-full bg-accent-primary hover:bg-accent-hover px-3 py-1.5 text-label font-medium text-on-accent"
+              class={button_class("primary", "sm")}
             >
               Save
             </button>
@@ -2067,7 +2067,7 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
               phx-target={@myself}
               phx-value-name={@agent["name"]}
               phx-value-disabled={if @disabled?, do: "false", else: "true"}
-              class="rounded-full px-2 py-1 text-label text-text-secondary hover:bg-surface-overlay hover:text-text-primary"
+              class={button_class("ghost", "sm")}
             >
               {if @disabled?, do: "Enable", else: "Disable"}
             </button>
@@ -2077,7 +2077,7 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
               phx-click="ask_removal"
               phx-target={@myself}
               phx-value-name={@agent["name"]}
-              class="rounded-full px-2 py-1 text-label text-text-muted hover:bg-error-surface hover:text-status-error"
+              class={button_class("danger", "sm")}
             >
               {elem(@removal, 0)}
             </button>
@@ -2265,7 +2265,7 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
             phx-click="close_editor"
             phx-value-name={@agent["name"]}
             phx-target={@myself}
-            class="rounded-full px-2 py-1 text-label text-text-secondary hover:bg-surface-overlay"
+            class={button_class("ghost", "sm")}
           >
             Done
           </button>
@@ -2374,7 +2374,7 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
         phx-value-ref={elem(@status, 1)}
         phx-target={@myself}
         disabled={@installing != nil}
-        class="rounded-full border border-border-control px-2 py-1 text-label font-medium text-text-primary hover:bg-surface-overlay disabled:opacity-50"
+        class={button_class("secondary", "sm")}
       >
         {if @installing, do: "Installing…", else: "Install"}
       </button>
@@ -2627,7 +2627,7 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
       type="button"
       phx-click="new_member"
       phx-target="#aqua-agents"
-      class="rounded-lg border border-border-default bg-surface-overlay px-3 py-1.5 text-note font-medium text-text-primary hover:bg-border-default"
+      class={button_class("secondary", "sm")}
     >
       New crew member
     </button>
@@ -2754,7 +2754,7 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
         <button
           type="submit"
           disabled={@asking?}
-          class="rounded-full border border-border-default bg-surface-overlay px-3 py-1.5 text-note font-medium text-text-primary hover:bg-border-default disabled:opacity-50"
+          class={button_class("secondary", "sm")}
         >
           Make crew member
         </button>

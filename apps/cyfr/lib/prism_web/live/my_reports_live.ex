@@ -136,7 +136,7 @@ defmodule PrismWeb.MyReportsLive do
         <button
           type="button"
           phx-click="reload"
-          class="text-label text-text-secondary hover:text-text-primary border border-border-control rounded-full px-3 py-1.5"
+          class={button_class("secondary", "sm")}
         >
           Refresh
         </button>
@@ -213,7 +213,7 @@ defmodule PrismWeb.MyReportsLive do
           type="button"
           phx-click="load-more"
           disabled={@loading}
-          class="text-label text-text-secondary hover:text-text-primary border border-border-control rounded-full px-3 py-1.5 disabled:opacity-50"
+          class={button_class("secondary", "sm")}
         >
           <span :if={@loading}>Loading…</span>
           <span :if={!@loading}>Load more</span>

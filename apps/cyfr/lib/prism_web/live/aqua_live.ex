@@ -1491,7 +1491,7 @@ defmodule PrismWeb.AquaLive do
         <.link
           navigate={vault_path(@athanor, @key)}
           data-test="add-key"
-          class="rounded-lg border border-border-default bg-surface-overlay px-3 py-1.5 text-note font-medium text-text-primary hover:bg-border-default"
+          class={button_class("secondary", "sm")}
         >
           Add key
         </.link>
@@ -1499,7 +1499,7 @@ defmodule PrismWeb.AquaLive do
         <.link
           navigate={vault_path(@athanor, @key)}
           data-test="change-key"
-          class="rounded-lg px-3 py-1.5 text-note text-text-secondary hover:bg-surface-overlay hover:text-text-primary"
+          class={button_class("ghost", "sm")}
         >
           Change key
         </.link>
@@ -2013,7 +2013,7 @@ defmodule PrismWeb.AquaLive do
           <.link
             navigate={PrismWeb.Focus.path(@athanor, "/aqua/tools")}
             data-test="aqua-tools-link"
-            class="rounded-lg border border-border-default bg-surface-overlay px-3 py-1.5 text-note font-medium text-text-primary hover:bg-border-default"
+            class={button_class("secondary", "sm")}
           >
             Open
           </.link>

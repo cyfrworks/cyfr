@@ -250,7 +250,7 @@ defmodule PrismWeb.SettingsLive.CanvasesComponent do
               phx-target={@myself}
               disabled={@pulling != nil}
               data-test={if offer.held, do: "update", else: "install"}
-              class="rounded-full border border-border-control px-3 py-1 text-label font-medium text-text-primary hover:bg-surface-overlay disabled:opacity-50"
+              class={button_class("secondary", "sm")}
             >
               {pull_words(offer, @pulling == offer.ref)}
             </button>

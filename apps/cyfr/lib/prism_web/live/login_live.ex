@@ -722,7 +722,7 @@ defmodule PrismWeb.LoginLive do
             <p class="text-note text-text-primary">You are signed in.</p>
             <.link
               navigate={~p"/"}
-              class="btn flex min-h-11 w-full items-center justify-center rounded-full bg-accent-primary px-5 font-semibold text-on-accent hover:bg-accent-hover"
+              class={["w-full", button_class("primary")]}
             >
               Go to CYFR
             </.link>

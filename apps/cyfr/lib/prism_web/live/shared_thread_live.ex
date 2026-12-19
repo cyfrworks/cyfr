@@ -889,7 +889,7 @@ defmodule PrismWeb.SharedThreadLive do
               type="button"
               id="shared-rename"
               phx-click="toggle_rename"
-              class="rounded-md px-2 py-1 text-label text-text-secondary hover:bg-surface-overlay hover:text-text-primary"
+              class={button_class("ghost", "sm")}
             >
               Rename
             </button>
@@ -898,7 +898,7 @@ defmodule PrismWeb.SharedThreadLive do
               type="button"
               id="shared-invite"
               phx-click="toggle_invite"
-              class="rounded-md px-2 py-1 text-label text-text-secondary hover:bg-surface-overlay hover:text-text-primary"
+              class={button_class("ghost", "sm")}
             >
               Invitation link
             </button>
@@ -907,7 +907,7 @@ defmodule PrismWeb.SharedThreadLive do
               type="button"
               id="shared-archive"
               phx-click="ask_archive"
-              class="rounded-md px-2 py-1 text-label text-text-secondary hover:bg-surface-overlay hover:text-text-primary"
+              class={button_class("ghost", "sm")}
             >
               Archive
             </button>
@@ -916,7 +916,7 @@ defmodule PrismWeb.SharedThreadLive do
               type="button"
               id="shared-unarchive"
               phx-click="unarchive"
-              class="rounded-md px-2 py-1 text-label text-text-secondary hover:bg-surface-overlay hover:text-text-primary"
+              class={button_class("ghost", "sm")}
             >
               Bring back
             </button>
@@ -925,7 +925,7 @@ defmodule PrismWeb.SharedThreadLive do
               type="button"
               id="shared-leave"
               phx-click="ask_leave"
-              class="rounded-md px-2 py-1 text-label text-text-secondary hover:bg-surface-overlay hover:text-status-error"
+              class={button_class("danger", "sm")}
             >
               Leave
             </button>
@@ -981,7 +981,7 @@ defmodule PrismWeb.SharedThreadLive do
           />
           <button
             type="submit"
-            class="rounded-md bg-accent-primary px-2 py-1 text-label text-on-accent"
+            class={button_class("primary", "sm")}
           >
             Save
           </button>
@@ -1008,7 +1008,7 @@ defmodule PrismWeb.SharedThreadLive do
           />
           <button
             type="submit"
-            class="rounded-md bg-accent-primary px-2 py-1 text-label text-on-accent"
+            class={button_class("primary", "sm")}
           >
             Create link
           </button>
@@ -1066,7 +1066,7 @@ defmodule PrismWeb.SharedThreadLive do
           <button
             type="submit"
             disabled={@adding?}
-            class="rounded-md bg-surface-overlay px-2 py-1 text-label text-text-primary disabled:opacity-50"
+            class={button_class("secondary", "sm")}
           >
             {if @adding?, do: "Adding…", else: "Add"}
           </button>
@@ -1207,7 +1207,7 @@ defmodule PrismWeb.SharedThreadLive do
             type="submit"
             title="Send (Enter). Shift+Enter makes a new line."
             aria-label="Send (Enter). Shift+Enter makes a new line."
-            class="rounded-md bg-accent-primary px-4 py-2 text-note font-medium text-on-accent hover:bg-accent-hover"
+            class={button_class("primary")}
           >
             Send
           </button>

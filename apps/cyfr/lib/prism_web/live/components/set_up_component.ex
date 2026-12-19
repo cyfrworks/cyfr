@@ -528,7 +528,7 @@ defmodule PrismWeb.SetUpComponent do
       phx-value-start={if @next != :set_up, do: @next}
       disabled={@disabled}
       data-test={@next |> to_string() |> String.replace("_", "-")}
-      class="rounded-full border border-border-control px-3 py-1 text-label font-medium text-text-primary hover:bg-surface-overlay disabled:opacity-50"
+      class={button_class("secondary", "sm")}
     >
       {next_words(@next)}
     </button>
@@ -630,7 +630,7 @@ defmodule PrismWeb.SetUpComponent do
               phx-click="close"
               phx-target={@myself}
               aria-label="Close"
-              class="rounded-full px-2 py-1 text-text-secondary hover:bg-surface-overlay hover:text-text-primary"
+              class={button_class("ghost", "sm")}
             >
               ×
             </button>
@@ -653,7 +653,7 @@ defmodule PrismWeb.SetUpComponent do
                   phx-target={@myself}
                   disabled={@install == :running}
                   data-test="set-up-install"
-                  class="rounded-full bg-accent-primary hover:bg-accent-hover disabled:opacity-50 px-3 py-1.5 text-label font-medium text-on-accent"
+                  class={button_class("primary", "sm")}
                 >
                   {if @install == :running, do: "Installing…", else: "Install"}
                 </button>
@@ -707,7 +707,7 @@ defmodule PrismWeb.SetUpComponent do
                       phx-target={@myself}
                       disabled={state == :running}
                       data-test="set-up-sign-in"
-                      class="rounded-full bg-accent-primary hover:bg-accent-hover disabled:opacity-50 px-3 py-1.5 text-label font-medium text-on-accent"
+                      class={button_class("primary", "sm")}
                     >
                       {if state == :running, do: "Opening the sign-in…", else: "Sign in"}
                     </button>
@@ -751,7 +751,7 @@ defmodule PrismWeb.SetUpComponent do
                   phx-target={@myself}
                   disabled={@check == :running}
                   data-test="set-up-check"
-                  class="rounded-full border border-border-control hover:bg-surface-overlay disabled:opacity-50 px-3 py-1.5 text-label font-medium text-text-primary"
+                  class={button_class("secondary", "sm")}
                 >
                   {if @checked, do: "Check again", else: "Check"}
                 </button>
@@ -801,7 +801,7 @@ defmodule PrismWeb.SetUpComponent do
               phx-click="close"
               phx-target={@myself}
               data-test="set-up-close"
-              class="rounded-full border border-border-control hover:bg-surface-overlay px-3 py-1.5 font-medium text-text-primary"
+              class={button_class("secondary", "sm")}
             >
               {if match?({:ready, _}, @checked), do: "Done", else: "Close, finish later"}
             </button>
@@ -855,7 +855,7 @@ defmodule PrismWeb.SetUpComponent do
                 phx-click="close"
                 phx-target={@myself}
                 data-test="set-up-terminal-close"
-                class="rounded-full border border-border-control hover:bg-surface-overlay px-3 py-1.5 font-medium text-text-primary"
+                class={button_class("secondary", "sm")}
               >
                 {if @terminal_running?,
                   do: "Close; its terminal keeps running, under Programs",
@@ -965,7 +965,7 @@ defmodule PrismWeb.SetUpComponent do
           target="_blank"
           rel="noopener noreferrer"
           data-test="set-up-open"
-          class="rounded-md bg-accent-primary hover:bg-accent-hover px-3 py-1.5 text-label font-medium text-on-accent"
+          class={button_class("primary", "sm")}
         >
           Open {@page.host}
         </a>
@@ -985,7 +985,7 @@ defmodule PrismWeb.SetUpComponent do
           disabled={@finishing}
           phx-disable-with="Checking the code…"
           data-test="set-up-finish"
-          class="rounded-full border border-border-control hover:bg-surface-overlay disabled:opacity-50 px-3 py-1.5 text-label font-medium text-text-primary"
+          class={button_class("secondary", "sm")}
         >
           {if @finishing, do: "Checking the code…", else: "Finish"}
         </button>
@@ -996,7 +996,7 @@ defmodule PrismWeb.SetUpComponent do
           target="_blank"
           rel="noopener noreferrer"
           data-test="set-up-open"
-          class="rounded-md bg-accent-primary hover:bg-accent-hover px-3 py-1.5 text-label font-medium text-on-accent"
+          class={button_class("primary", "sm")}
         >
           Open {@page.host}
         </a>

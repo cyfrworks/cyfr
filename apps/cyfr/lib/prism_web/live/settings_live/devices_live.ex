@@ -562,7 +562,7 @@ defmodule PrismWeb.SettingsLive.DevicesLive do
           target="_blank"
           rel="noopener noreferrer"
           data-test="pairing-approve"
-          class="inline-block rounded-lg bg-accent-primary px-4 py-2 text-read font-medium text-on-accent hover:bg-accent-hover"
+          class={button_class("primary")}
         >
           Approve
         </a>

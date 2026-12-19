@@ -281,7 +281,7 @@ defmodule PrismWeb.ShellLive.BrowserLive do
           id="workspace-browser-close"
           type="button"
           phx-click="browser_close"
-          class="rounded-full px-2 py-0.5 text-label text-text-secondary hover:bg-surface-overlay hover:text-text-primary"
+          class={button_class("ghost", "sm")}
         >
           Stop showing
         </button>
@@ -300,7 +300,7 @@ defmodule PrismWeb.ShellLive.BrowserLive do
           id="workspace-browser-watch"
           type="button"
           data-browser-watch
-          class="rounded-full border border-border-control px-3 py-1.5 text-note text-text-primary hover:bg-surface-overlay"
+          class={button_class("secondary", "sm")}
         >
           Show Aqua's browser
         </button>
@@ -314,7 +314,7 @@ defmodule PrismWeb.ShellLive.BrowserLive do
         <button
           type="button"
           data-browser-watch
-          class="rounded-full border border-border-control px-3 py-1.5 text-note text-text-primary hover:bg-surface-overlay"
+          class={button_class("secondary", "sm")}
         >
           Try again
         </button>
@@ -327,7 +327,7 @@ defmodule PrismWeb.ShellLive.BrowserLive do
         <button
           type="button"
           data-browser-watch
-          class="rounded-full border border-border-control px-3 py-1.5 text-note text-text-primary hover:bg-surface-overlay"
+          class={button_class("secondary", "sm")}
         >
           Show it here instead
         </button>

@@ -94,7 +94,7 @@ defmodule PrismWeb.SystemLayer.Question do
 
   use Phoenix.Component
 
-  import PrismWeb.CoreComponents, only: [local_time: 1]
+  import PrismWeb.CoreComponents, only: [button_class: 1, local_time: 1]
   import PrismWeb.Drawings, only: [icon: 1]
 
   alias Phoenix.LiveView.JS
@@ -773,7 +773,6 @@ defmodule PrismWeb.SystemLayer.Question do
   attr :prompt, :map, required: true
   attr :offered, :list, required: true
   attr :myself, :any, required: true
-  attr :button_class, :any, required: true
 
   @doc """
   The choices `offered` names (`offered/1`, as the layer draws them), each
@@ -798,7 +797,7 @@ defmodule PrismWeb.SystemLayer.Question do
             prompt={@prompt}
             myself={@myself}
             name={name}
-            class={[@button_class.(false), "min-h-11 only:col-span-2"]}
+            class={[button_class("secondary"), "only:col-span-2"]}
           >
             {label(name)}
           </.option>

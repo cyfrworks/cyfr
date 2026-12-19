@@ -3248,7 +3248,6 @@ defmodule PrismWeb.SystemLayer do
             prompt={@shown}
             offered={@offered}
             myself={@myself}
-            button_class={&button_class/1}
           />
 
           <.footer
@@ -3277,7 +3276,6 @@ defmodule PrismWeb.SystemLayer do
         notice={@restore_notice}
         error={@restore_error}
         myself={@myself}
-        button_class={button_class(false)}
       />
     </div>
     """
@@ -3322,7 +3320,7 @@ defmodule PrismWeb.SystemLayer do
           phx-value-id={@notice.id}
           phx-value-offer={offered.offer}
           data-offer={offered.offer}
-          class={button_class(false)}
+          class={button_class("secondary")}
         >
           {offer_label(offered)}
         </button>
@@ -3777,7 +3775,7 @@ defmodule PrismWeb.SystemLayer do
         phx-target={@myself}
         phx-value-id={@prompt.id}
         data-test={@no.test}
-        class={button_class(:quiet)}
+        class={["-ml-5", button_class("ghost")]}
       >
         {@no.label}
       </button>
@@ -3787,7 +3785,7 @@ defmodule PrismWeb.SystemLayer do
         target="_blank"
         rel="noopener noreferrer"
         data-test="confirm-device"
-        class={button_class(true)}
+        class={button_class("primary")}
       >
         Confirm on this device
       </a>
@@ -3798,7 +3796,7 @@ defmodule PrismWeb.SystemLayer do
         phx-target={@myself}
         phx-value-ref={@panel.ref}
         data-test="confirm-passkey"
-        class={button_class(true)}
+        class={button_class("primary")}
       >
         Confirm with a passkey
       </button>
@@ -3809,7 +3807,7 @@ defmodule PrismWeb.SystemLayer do
         phx-target={@myself}
         phx-value-id={@prompt.id}
         data-test="request-approve"
-        class={button_class(true)}
+        class={button_class("primary")}
       >
         Approve
       </button>
@@ -3820,7 +3818,7 @@ defmodule PrismWeb.SystemLayer do
         phx-target={@myself}
         phx-value-id={@prompt.id}
         data-test="ask-act"
-        class={button_class(if @prompt.subject[:safe], do: true, else: :danger)}
+        class={button_class(if @prompt.subject[:safe], do: "primary", else: "danger")}
       >
         {@prompt.subject.label}
       </button>
@@ -3829,7 +3827,7 @@ defmodule PrismWeb.SystemLayer do
         type="submit"
         form={"#{@id}-credential"}
         data-test="credential-submit"
-        class={button_class(true)}
+        class={button_class("primary")}
       >
         {if @act == {:save, true}, do: "Save to vault", else: "Request confirmation"}
       </button>
@@ -3838,7 +3836,7 @@ defmodule PrismWeb.SystemLayer do
         type="submit"
         form={"#{@id}-share"}
         data-test="share-submit"
-        class={button_class(true)}
+        class={button_class("primary")}
       >
         {if @act == {:share, true}, do: "Share", else: "Request confirmation"}
       </button>
@@ -3924,20 +3922,6 @@ defmodule PrismWeb.SystemLayer do
 
   defp away_label(prompt, panels),
     do: if(waits?(panels, prompt), do: "Put away, and decide later", else: "Close")
-
-  # A button of the card: its act (`true`), an act that cannot be undone
-  # (`:danger`, a page's yes), its no (`:quiet`), or any other.
-  defp button_class(kind) do
-    [
-      "btn inline-flex min-h-11 items-center justify-center rounded-full px-5 py-1.5 text-read font-semibold",
-      case kind do
-        true -> "bg-accent-primary text-on-accent hover:bg-accent-hover"
-        :danger -> "bg-error-surface text-status-error"
-        :quiet -> "-ml-5 text-text-secondary hover:bg-surface-overlay hover:text-text-primary"
-        false -> "border border-border-control text-text-primary hover:bg-surface-overlay"
-      end
-    ]
-  end
 
   defp title(%{kind: :credential_entry, subject: %{asker: %{name: asker}, name: name}}),
     do: "#{asker} asks you to enter a credential for #{name}"

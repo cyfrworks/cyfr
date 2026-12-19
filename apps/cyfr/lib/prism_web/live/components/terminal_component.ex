@@ -42,7 +42,7 @@ defmodule PrismWeb.TerminalComponent do
   import Phoenix.LiveView,
     only: [attach_hook: 4, connected?: 1, push_event: 3, put_flash: 3, put_private: 3]
 
-  import PrismWeb.CoreComponents, only: [local_time: 1]
+  import PrismWeb.CoreComponents, only: [button_class: 2, local_time: 1]
 
   alias Phoenix.LiveView.Socket
 
@@ -400,7 +400,7 @@ defmodule PrismWeb.TerminalComponent do
             type="button"
             phx-click="terminal_close"
             phx-value-session={@terminal.session}
-            class="rounded-full px-2 py-1 text-label text-text-secondary hover:bg-surface-overlay"
+            class={button_class("ghost", "sm")}
             data-test="terminal-close"
           >
             Close
@@ -409,7 +409,7 @@ defmodule PrismWeb.TerminalComponent do
             :if={@terminal.ended}
             type="button"
             phx-click="terminal_dismiss"
-            class="rounded-full px-2 py-1 text-label text-text-secondary hover:bg-surface-overlay"
+            class={button_class("ghost", "sm")}
             data-test="terminal-dismiss"
           >
             Close

@@ -33,6 +33,8 @@ defmodule PrismWeb.SystemLayer.RestoreChecklist do
 
   use Phoenix.Component
 
+  import PrismWeb.CoreComponents, only: [button_class: 2]
+
   # Each operation: the argument naming
   # the item, and the checklist's list of such items.
   @operations %{
@@ -103,7 +105,6 @@ defmodule PrismWeb.SystemLayer.RestoreChecklist do
   attr :notice, :string, default: nil
   attr :error, :string, default: nil
   attr :myself, :any, required: true
-  attr :button_class, :any, required: true
 
   # What the checklist lists, named for its fold (`js/hooks/restore_fold.js`):
   # a list that changes is another key, and opens again.
@@ -196,7 +197,7 @@ defmodule PrismWeb.SystemLayer.RestoreChecklist do
                 phx-target={@myself}
                 phx-value-id={@checklist[:people]}
                 data-test="restore-people-put-away"
-                class={@button_class}
+                class={button_class("secondary", "sm")}
               >
                 Put away
               </button>
@@ -215,7 +216,6 @@ defmodule PrismWeb.SystemLayer.RestoreChecklist do
                 athanor_id={@athanor_id}
                 places={@places}
                 myself={@myself}
-                button_class={@button_class}
               />
             </ul>
           </section>
@@ -262,7 +262,6 @@ defmodule PrismWeb.SystemLayer.RestoreChecklist do
   attr :athanor_id, :string, default: nil
   attr :places, :map, required: true
   attr :myself, :any, required: true
-  attr :button_class, :any, required: true
 
   # One suspended item: its control where this page reaches it, else
   # where it is re-enabled from.
@@ -297,7 +296,7 @@ defmodule PrismWeb.SystemLayer.RestoreChecklist do
         data-test="restore-reenable"
         data-operation={@operation}
         data-id={@item.id}
-        class={@button_class}
+        class={button_class("secondary", "sm")}
       >
         Re-enable
       </button>

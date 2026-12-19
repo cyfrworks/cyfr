@@ -2200,7 +2200,7 @@ defmodule PrismWeb.ThreadPaneLive do
           type="button"
           phx-click="open_thread"
           phx-value-id={child.id}
-          class="min-h-6 rounded-md bg-surface-overlay px-2 py-0.5 text-text-secondary hover:bg-surface-overlay"
+          class={button_class("secondary", "sm")}
         >
           {child.agent}<span :if={child.retired_at} class="text-text-muted"> · archived</span>
         </button>
@@ -2225,7 +2225,7 @@ defmodule PrismWeb.ThreadPaneLive do
           :if={is_nil(@thread.retired_at)}
           type="button"
           phx-click="ask_archive"
-          class="ml-auto min-h-6 shrink-0 rounded-full px-2 py-0.5 text-text-secondary hover:bg-surface-overlay hover:text-text-primary"
+          class={["ml-auto shrink-0", button_class("ghost", "sm")]}
         >
           Archive
         </button>
@@ -2305,7 +2305,7 @@ defmodule PrismWeb.ThreadPaneLive do
           id={@dom <> "-earlier-days"}
           type="button"
           phx-click="earlier_days"
-          class="mx-auto flex min-h-9 items-center rounded-full px-4 text-note font-semibold text-text-secondary hover:bg-surface-overlay hover:text-text-primary"
+          class={["mx-auto", button_class("ghost", "sm")]}
         >
           Earlier days
         </button>
@@ -2394,7 +2394,7 @@ defmodule PrismWeb.ThreadPaneLive do
         <button
           type="button"
           phx-click="retry_send"
-          class="ml-auto min-h-9 rounded-full border border-current px-4 font-semibold"
+          class={["ml-auto border-current", button_class("secondary", "sm")]}
         >
           Retry
         </button>
@@ -2542,7 +2542,7 @@ defmodule PrismWeb.ThreadPaneLive do
             }
             title="Send (Enter). Shift+Enter makes a new line."
             aria-label="Send (Enter). Shift+Enter makes a new line."
-            class="btn flex min-h-9 items-center gap-1 rounded-lg bg-accent-primary px-3.5 font-semibold text-on-accent hover:bg-accent-hover"
+            class={button_class("primary", "sm")}
           >
             Send <.icon name="send" class="h-[18px] w-[18px]" />
           </button>
@@ -2732,7 +2732,7 @@ defmodule PrismWeb.ThreadPaneLive do
       type="button"
       phx-click="stop"
       title="Stop this turn; what waits behind it is dropped"
-      class="btn min-h-9 rounded-lg bg-error-surface px-3.5 font-semibold text-status-error"
+      class={button_class("danger", "sm")}
     >
       {if @cancel_requested, do: "Cancelling…", else: "Stop"}
     </button>
@@ -2826,7 +2826,7 @@ defmodule PrismWeb.ThreadPaneLive do
         <.link
           id={@id <> "-sheet"}
           navigate={PrismWeb.Focus.path(@athanor_route, "/aqua/tools?pack_offer=" <> @msg.id)}
-          class="min-h-6 rounded-md bg-accent-primary hover:bg-accent-hover px-3 py-1 font-medium text-on-accent"
+          class={button_class("primary", "sm")}
         >
           Read its sheet
         </.link>
@@ -2866,7 +2866,7 @@ defmodule PrismWeb.ThreadPaneLive do
           type="button"
           phx-click="open_share_sheet"
           phx-value-id={@msg.id}
-          class="min-h-6 rounded-md bg-accent-primary hover:bg-accent-hover px-3 py-1 font-medium text-on-accent"
+          class={button_class("primary", "sm")}
         >
           Open the sheet
         </button>
@@ -3013,7 +3013,7 @@ defmodule PrismWeb.ThreadPaneLive do
               :if={@attachment_href && a["stored_name"]}
               href={@attachment_href.(a["stored_name"])}
               download={a["filename"]}
-              class="inline-flex min-h-11 items-center gap-2 rounded-lg border border-border-default bg-surface-raised px-3.5 text-note font-semibold text-text-primary hover:bg-surface-overlay"
+              class={button_class("secondary")}
             >
               <.icon name="document" /> {a["filename"]}
             </a>

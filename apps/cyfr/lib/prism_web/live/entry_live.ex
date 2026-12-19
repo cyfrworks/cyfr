@@ -460,13 +460,13 @@ defmodule PrismWeb.EntryLive do
             type="button"
             phx-click="share"
             data-test="entry-share"
-            class="px-3 py-1.5 text-label rounded-full border border-border-control bg-surface-overlay text-text-secondary hover:bg-surface-overlay hover:text-text-primary"
+            class={button_class("secondary", "sm")}
           >
             Share
           </button>
           <button
             phx-click="open_report"
-            class="px-3 py-1.5 text-label rounded-full border border-border-control bg-surface-overlay text-text-secondary hover:bg-error-surface hover:text-status-error hover:border-status-error"
+            class={button_class("danger", "sm")}
             title="Report this entry to the registry's moderators"
           >
             Report

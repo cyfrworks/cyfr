@@ -139,7 +139,7 @@ defmodule PrismWeb.AquaLive.RestoreComponent do
             type="button"
             phx-click="ask_restore_shipped"
             phx-target={@myself}
-            class="shrink-0 rounded-full border border-border-control px-3 py-1 text-label text-text-primary hover:bg-surface-overlay"
+            class={["shrink-0", button_class("secondary", "sm")]}
           >
             Restore shipped files
           </button>
@@ -191,7 +191,7 @@ defmodule PrismWeb.AquaLive.RestoreComponent do
             type="button"
             phx-click="ask_restore_all"
             phx-target={@myself}
-            class="shrink-0 rounded-full px-3 py-1 text-label text-status-error hover:bg-error-surface"
+            class={["shrink-0", button_class("danger", "sm")]}
           >
             Remove everything this athanor made too
           </button>

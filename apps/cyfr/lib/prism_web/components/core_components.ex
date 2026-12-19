@@ -260,12 +260,7 @@ defmodule PrismWeb.CoreComponents do
       disabled={@disabled}
       data-busy={@busy}
       aria-busy={@busy && "true"}
-      class={[
-        "btn inline-flex items-center justify-center gap-2 rounded-full font-semibold transition duration-150 enabled:active:scale-[0.97] disabled:cursor-default motion-reduce:transition-none",
-        button_size_class(@size),
-        button_variant_class(@variant),
-        @class
-      ]}
+      class={[button_class(@variant, @size), @class]}
       {@rest}
     >
       <span
@@ -276,21 +271,32 @@ defmodule PrismWeb.CoreComponents do
     """
   end
 
+  @doc """
+  The look of a button (`button/1`), for a link that is pressed as one and
+  for a button that draws its own inside.
+  """
+  def button_class(variant, size \\ "md"),
+    do: [
+      "btn inline-flex items-center justify-center gap-2 rounded-full font-semibold transition duration-150 enabled:active:scale-[0.97] disabled:cursor-default motion-reduce:transition-none",
+      button_size_class(size),
+      button_variant_class(variant)
+    ]
+
   defp button_size_class("sm"), do: "min-h-9 px-3.5 py-1 text-note"
   defp button_size_class(_), do: "min-h-11 px-5 py-1.5 text-read"
 
   defp button_variant_class("primary"),
-    do: "bg-accent-primary text-on-accent enabled:hover:bg-accent-hover"
+    do: "bg-accent-primary text-on-accent hover:bg-accent-hover"
 
   defp button_variant_class("secondary"),
     do:
-      "border border-border-control bg-surface-raised text-text-primary enabled:hover:bg-surface-overlay"
+      "border border-border-control bg-surface-raised text-text-primary hover:bg-surface-overlay"
 
   defp button_variant_class("danger"),
-    do: "border border-border-control text-status-error enabled:hover:bg-error-surface"
+    do: "border border-border-control text-status-error hover:bg-error-surface"
 
   defp button_variant_class("ghost"),
-    do: "text-text-secondary enabled:hover:bg-surface-overlay enabled:hover:text-text-primary"
+    do: "text-text-secondary hover:bg-surface-overlay hover:text-text-primary"
 
   # ============================================================================
   # Badges

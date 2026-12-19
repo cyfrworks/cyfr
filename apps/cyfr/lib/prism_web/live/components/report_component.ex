@@ -286,7 +286,7 @@ defmodule PrismWeb.ReportComponent do
                 phx-click="close_report"
                 phx-target={@myself}
                 disabled={@submitting}
-                class="px-3 py-1.5 text-label rounded-full bg-surface-overlay text-text-secondary border border-border-control hover:bg-surface-overlay"
+                class={button_class("secondary", "sm")}
               >
                 Cancel
               </button>
@@ -294,7 +294,7 @@ defmodule PrismWeb.ReportComponent do
                 type="submit"
                 disabled={@submitting}
                 phx-disable-with="Sending…"
-                class="px-3 py-1.5 text-label rounded-full bg-error-surface text-status-error border border-status-error hover:bg-error-surface disabled:opacity-50"
+                class={button_class("danger", "sm")}
               >
                 {if @submitting, do: "Sending…", else: "Submit report"}
               </button>

@@ -2817,7 +2817,7 @@ defmodule PrismWeb.VaultLive do
           href={@pending_grant}
           target="_blank"
           rel="noopener noreferrer"
-          class="inline-flex items-center rounded-lg bg-accent-primary px-4 py-2 text-read font-medium text-on-accent hover:bg-accent-hover"
+          class={button_class("primary")}
         >
           Open provider consent
         </a>

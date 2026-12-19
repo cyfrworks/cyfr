@@ -241,7 +241,7 @@ defmodule PrismWeb.InviteLive do
             <p class="text-note text-text-secondary">{@refusal}</p>
             <.link
               navigate={~p"/login"}
-              class="btn flex min-h-11 w-full items-center justify-center rounded-full border border-border-control px-5 font-semibold text-text-primary hover:bg-surface-overlay"
+              class={["w-full", button_class("secondary")]}
             >
               Already in this CYFR? Sign in
             </.link>
@@ -260,7 +260,7 @@ defmodule PrismWeb.InviteLive do
             <.link
               href={@place.to}
               data-test="invite-open"
-              class="btn flex min-h-11 w-full items-center justify-center rounded-full bg-accent-primary px-5 font-semibold text-on-accent hover:bg-accent-hover"
+              class={["w-full", button_class("primary")]}
             >
               {if @place.name, do: "Open " <> @place.name, else: "Open CYFR"}
             </.link>

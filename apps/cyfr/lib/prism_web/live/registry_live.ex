@@ -828,7 +828,7 @@ defmodule PrismWeb.RegistryLive do
           <button
             phx-click="reload"
             phx-disable-with="Loading…"
-            class="px-3 py-1.5 text-label rounded-full bg-surface-overlay text-text-secondary border border-border-control hover:bg-surface-overlay disabled:opacity-50"
+            class={button_class("secondary", "sm")}
           >
             Refresh
           </button>
@@ -867,7 +867,7 @@ defmodule PrismWeb.RegistryLive do
             <button
               type="submit"
               phx-disable-with="Claiming…"
-              class="px-3 py-1.5 text-label rounded-full bg-surface-overlay text-text-secondary border border-border-control hover:bg-surface-overlay disabled:opacity-50 whitespace-nowrap"
+              class={button_class("secondary", "sm")}
             >Claim</button>
           </form>
           <form id="verify-publisher" phx-submit="verify-publisher" class="space-y-2">
@@ -884,7 +884,7 @@ defmodule PrismWeb.RegistryLive do
             <button
               type="submit"
               phx-disable-with="Verifying…"
-              class="px-3 py-1.5 text-label rounded-full bg-surface-overlay text-text-secondary border border-border-control hover:bg-surface-overlay disabled:opacity-50 whitespace-nowrap"
+              class={button_class("secondary", "sm")}
             >Verify</button>
           </form>
         </div>
@@ -902,7 +902,7 @@ defmodule PrismWeb.RegistryLive do
         <button
           type="button"
           phx-click="dismiss-issued"
-          class="px-3 py-1.5 text-label rounded-full bg-surface-overlay text-text-secondary border border-border-control hover:bg-surface-overlay disabled:opacity-50 whitespace-nowrap"
+          class={button_class("secondary", "sm")}
         >Done</button>
       </div>
 
@@ -971,7 +971,7 @@ defmodule PrismWeb.RegistryLive do
                       type="button"
                       phx-click="open-deprecate"
                       phx-value-reference={reference_of(c)}
-                      class="px-2 py-1 text-label rounded-full bg-warning-surface text-status-warning border border-status-warning whitespace-nowrap disabled:opacity-50"
+                      class={button_class("secondary", "sm")}
                     >
                       Deprecate
                     </button>
@@ -979,7 +979,7 @@ defmodule PrismWeb.RegistryLive do
                       type="button"
                       phx-click="open-yank"
                       phx-value-reference={reference_of(c)}
-                      class="px-2 py-1 text-label rounded-full bg-error-surface text-status-error border border-status-error whitespace-nowrap disabled:opacity-50"
+                      class={button_class("danger", "sm")}
                     >
                       Yank
                     </button>
@@ -1024,7 +1024,7 @@ defmodule PrismWeb.RegistryLive do
                   type="button"
                   phx-click="manage"
                   phx-value-slug={ns}
-                  class="px-3 py-1.5 text-label rounded-full bg-surface-overlay text-text-secondary border border-border-control hover:bg-surface-overlay disabled:opacity-50 whitespace-nowrap"
+                  class={button_class("secondary", "sm")}
                 >
                   Manage
                 </button>
@@ -1041,7 +1041,7 @@ defmodule PrismWeb.RegistryLive do
             <button
               type="button"
               phx-click="close-manage"
-              class="px-3 py-1.5 text-label rounded-full bg-surface-overlay text-text-secondary border border-border-control hover:bg-surface-overlay disabled:opacity-50 whitespace-nowrap"
+              class={button_class("secondary", "sm")}
             >Close</button>
           </div>
 
@@ -1069,7 +1069,7 @@ defmodule PrismWeb.RegistryLive do
                 type="button"
                 phx-click="ask-revoke"
                 phx-value-id={token["id"]}
-                class="px-2 py-1 text-label rounded-full bg-error-surface text-status-error border border-status-error whitespace-nowrap"
+                class={button_class("danger", "sm")}
               >
                 Revoke
               </button>
@@ -1091,7 +1091,7 @@ defmodule PrismWeb.RegistryLive do
             <button
               type="submit"
               phx-disable-with="Issuing…"
-              class="px-3 py-1.5 text-label rounded-full bg-surface-overlay text-text-secondary border border-border-control hover:bg-surface-overlay disabled:opacity-50 whitespace-nowrap"
+              class={button_class("secondary", "sm")}
             >
               Issue a push token
             </button>
@@ -1130,7 +1130,7 @@ defmodule PrismWeb.RegistryLive do
                   <button
                     type="submit"
                     disabled={@acting != nil}
-                    class="px-3 py-1.5 text-label rounded-full bg-surface-overlay text-text-secondary border border-border-control hover:bg-surface-overlay disabled:opacity-50 whitespace-nowrap"
+                    class={button_class("secondary", "sm")}
                   >
                     Change role
                   </button>
@@ -1138,7 +1138,7 @@ defmodule PrismWeb.RegistryLive do
                     type="button"
                     phx-click="ask-remove"
                     phx-value-handle={member["handle"]}
-                    class="px-2 py-1 text-label rounded-full bg-error-surface text-status-error border border-status-error whitespace-nowrap"
+                    class={button_class("danger", "sm")}
                   >
                     Remove
                   </button>
@@ -1168,7 +1168,7 @@ defmodule PrismWeb.RegistryLive do
               <button
                 type="submit"
                 disabled={@acting != nil}
-                class="px-3 py-1.5 text-label rounded-full bg-surface-overlay text-text-secondary border border-border-control hover:bg-surface-overlay disabled:opacity-50 whitespace-nowrap"
+                class={button_class("secondary", "sm")}
               >Add</button>
             </form>
           </div>
@@ -1196,7 +1196,7 @@ defmodule PrismWeb.RegistryLive do
           </div>
           <button
             type="submit"
-            class="px-3 py-1.5 text-label rounded-full bg-surface-overlay text-text-secondary border border-border-control hover:bg-surface-overlay disabled:opacity-50 whitespace-nowrap"
+            class={button_class("secondary", "sm")}
           >Report…</button>
         </form>
       </.card>
@@ -1244,7 +1244,7 @@ defmodule PrismWeb.RegistryLive do
               <button
                 type="button"
                 phx-click="close-yank"
-                class="px-3 py-1.5 text-label rounded-full bg-surface-overlay text-text-secondary border border-border-control hover:bg-surface-overlay"
+                class={button_class("secondary", "sm")}
               >
                 Cancel
               </button>
@@ -1252,7 +1252,7 @@ defmodule PrismWeb.RegistryLive do
                 type="submit"
                 phx-disable-with="Yanking…"
                 disabled={@acting != nil}
-                class="px-3 py-1.5 text-label rounded-full bg-error-surface text-status-error border border-status-error hover:bg-error-surface disabled:opacity-50"
+                class={button_class("danger", "sm")}
               >
                 {if @acting, do: "Yanking…", else: "Confirm yank"}
               </button>
@@ -1301,7 +1301,7 @@ defmodule PrismWeb.RegistryLive do
               <button
                 type="button"
                 phx-click="close-appeal"
-                class="px-3 py-1.5 text-label rounded-full bg-surface-overlay text-text-secondary border border-border-control hover:bg-surface-overlay"
+                class={button_class("secondary", "sm")}
               >
                 Cancel
               </button>
@@ -1360,7 +1360,7 @@ defmodule PrismWeb.RegistryLive do
               <button
                 type="button"
                 phx-click="close-deprecate"
-                class="px-3 py-1.5 text-label rounded-full bg-surface-overlay text-text-secondary border border-border-control hover:bg-surface-overlay"
+                class={button_class("secondary", "sm")}
               >
                 Cancel
               </button>
@@ -1368,7 +1368,7 @@ defmodule PrismWeb.RegistryLive do
                 type="submit"
                 phx-disable-with="Deprecating…"
                 disabled={@acting != nil}
-                class="px-3 py-1.5 text-label rounded-full bg-warning-surface text-status-warning border border-status-warning hover:bg-warning-surface disabled:opacity-50"
+                class={button_class("secondary", "sm")}
               >
                 {if @acting, do: "Deprecating…", else: "Confirm deprecate"}
               </button>

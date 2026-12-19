@@ -303,7 +303,7 @@ defmodule PrismWeb.AquaLive.NotesComponent do
             type="button"
             phx-click="about_edit"
             phx-target={@myself}
-            class="rounded-full px-2 py-1 text-label text-text-secondary hover:bg-surface-overlay"
+            class={button_class("ghost", "sm")}
           >
             Edit
           </button>
@@ -341,13 +341,13 @@ defmodule PrismWeb.AquaLive.NotesComponent do
                 type="button"
                 phx-click="about_cancel"
                 phx-target={@myself}
-                class="rounded-full px-3 py-1 text-label text-text-secondary hover:bg-surface-overlay"
+                class={button_class("ghost", "sm")}
               >
                 Cancel
               </button>
               <button
                 type="submit"
-                class="rounded-full bg-accent-primary hover:bg-accent-hover px-3 py-1 text-label font-medium text-on-accent"
+                class={button_class("primary", "sm")}
               >
                 Pin
               </button>
