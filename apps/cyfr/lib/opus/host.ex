@@ -148,7 +148,7 @@ defmodule Opus.Host do
   | `attach` | `assignment` (token) | an empty object: no credential is handed over at attach |
   | `renew` | `attempts` (ids) | attempt id to `{"lease_until": ms}` or `"lost"` |
   | `complete` | `outcome` (`status` `completed`, `output`, `uncertain`) | `output`, masked |
-  | `fail` | `outcome` (`status` `failed`, `error`, optional `abandoned`: killed at its budget, closed uncertain; `uncertain`) | the failure as recorded, masked |
+  | `fail` | `outcome` (`status` `failed`, `error`, optional `abandoned`: killed at its budget, closed uncertain; optional `call_refused`: its function or an argument not accepted, closed `invalid_argument`; `uncertain`) | the failure as recorded, masked |
   | `push_deltas` | `deltas` (each `execution_id`, `attempt`, `fence`, `event` text) | one emit reply per delta |
   | `oauth_token` | `ask_no`, `provider` | the token |
   | `take_rate` | `bucket` | `true` |
@@ -1187,8 +1187,11 @@ defmodule Opus.Host do
        when is_binary(id) and is_binary(attempt) and is_integer(fence) and fence > 0 do
     error = Map.get(wire, "error")
     abandoned = Map.get(wire, "abandoned", false)
+    call_refused = Map.get(wire, "call_refused", false)
 
-    with true <- (is_nil(error) or is_binary(error)) and is_boolean(abandoned),
+    with true <-
+           (is_nil(error) or is_binary(error)) and is_boolean(abandoned) and
+             is_boolean(call_refused),
          {:ok, uncertain} <- HostAPI.read_uncertain(Map.get(wire, "uncertain")) do
       {:ok,
        %Outcome{
@@ -1199,6 +1202,7 @@ defmodule Opus.Host do
          output: Map.get(wire, "output"),
          error: error,
          abandoned: abandoned and status == :failed,
+         call_refused: call_refused and status == :failed,
          uncertain: uncertain
        }}
     else

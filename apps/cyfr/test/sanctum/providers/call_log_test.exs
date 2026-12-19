@@ -122,6 +122,92 @@ defmodule Sanctum.Providers.CallLogTest do
     end
   end
 
+  # An update takes the rows of the calls made before it and leaves their
+  # decisions (`Sanctum.CallLog.retire/1`).
+  describe "a call made before the update" do
+    @words "This CYFR no longer keeps the detail of calls made before it was updated."
+
+    setup %{ctx: ctx} do
+      :ok = Arca.Test.CallLogs.retired!()
+
+      old =
+        Prima.Decision.new(
+          call_id: Prima.UUID7.generate_id("call"),
+          request_id: Prima.UUID7.request_id(),
+          user_id: ctx.user_id,
+          athanor_id: ctx.athanor_id,
+          plane: :external,
+          tool: "schedule",
+          action: "create",
+          inserted_at: ~U[2020-01-01 00:00:00.000000Z],
+          admission: :admitted
+        )
+
+      :ok = Arca.DecisionLog.append(actor(ctx), old)
+      {:ok, old: old}
+    end
+
+    test "get says why it is gone, and only of a call there was", %{ctx: ctx, old: old} do
+      get = fn id -> MCP.handle("call_log", actor(ctx), %{"action" => "get", "id" => id}) end
+
+      assert {:error, reason} = get.(old.call_id)
+
+      assert %{class: :not_found, message: @words} = Sanctum.Refusals.classify(reason)
+      assert {:error, {:not_found, "Call", "call_none"}} = get.("call_none")
+    end
+
+    test "list says where it begins and why, unless it was cut short or asked for less", %{
+      ctx: ctx
+    } do
+      fresh = now(ctx)
+      :ok = Sanctum.Decisions.open(ctx, fresh, %{input: %{}})
+      :ok = Sanctum.Decisions.open(ctx, now(ctx), %{input: %{}})
+
+      list = fn args ->
+        {:ok, answer} = MCP.handle("call_log", actor(ctx), Map.put(args, "action", "list"))
+        answer
+      end
+
+      assert %{logs: [_, _], not_kept: said} = list.(%{})
+      assert said =~ ~r/^The list begins at \d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ\. /
+      assert String.ends_with?(said, @words)
+      refute Map.has_key?(list.(%{"limit" => 1}), :not_kept)
+      refute Map.has_key?(list.(%{"request_id" => fresh.request_id}), :not_kept)
+      refute Map.has_key?(list.(%{"since" => DateTime.to_iso8601(DateTime.utc_now())}), :not_kept)
+    end
+
+    test "both correlates say it beside the decision that stands", %{ctx: ctx, old: old} do
+      fresh = now(ctx)
+      :ok = Sanctum.Decisions.open(ctx, fresh, %{input: %{}})
+
+      for {provider, tool} <- [{MCP, "call_log"}, {Sanctum.Providers.Decision, "decision"}] do
+        correlate = fn id ->
+          {:ok, answer} =
+            provider.handle(tool, actor(ctx), %{"action" => "correlate", "request_id" => id})
+
+          answer
+        end
+
+        assert %{decisions: [_], call_logs: [], not_kept: @words} = correlate.(old.request_id)
+        refute Map.has_key?(correlate.(fresh.request_id), :not_kept)
+      end
+    end
+
+    defp now(ctx) do
+      Prima.Decision.new(
+        call_id: Prima.UUID7.generate_id("call"),
+        request_id: Prima.UUID7.request_id(),
+        user_id: ctx.user_id,
+        athanor_id: ctx.athanor_id,
+        plane: :external,
+        tool: "storage",
+        action: "get",
+        inserted_at: DateTime.utc_now(),
+        admission: :admitted
+      )
+    end
+  end
+
   describe "write/delete verbs are unknown at dispatch" do
     test "the log is kernel-written and append-only: no write or delete verb is on the surface",
          %{ctx: ctx} do

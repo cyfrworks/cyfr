@@ -135,7 +135,9 @@ fn a_call_document_the_reagent_cannot_take_fails_its_attempt_clean_in_the_bounda
             ["attach", "fetch_artifact", "fail"],
             "{input}"
         );
-        assert_eq!(fail.expect("a fail")["error"], error, "{input}");
+        let fail = fail.expect("a fail");
+        assert_eq!(fail["error"], error, "{input}");
+        assert_eq!(fail["call_refused"], true, "{input}");
     }
 }
 
@@ -299,6 +301,7 @@ fn a_trap_closes_the_attempt_in_the_traps_own_words() {
     let fail = fail.expect("a fail");
     assert_eq!(fail["error"], TRAP);
     assert_eq!(fail["abandoned"], false);
+    assert!(fail.get("call_refused").is_none(), "{fail:?}");
     // Any other input runs to its answer.
     let job = guest(&hostile("trapper"), "{}");
     let (service, _frame, fail) = failed(&job);

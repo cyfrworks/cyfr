@@ -282,29 +282,34 @@ defmodule PrismWeb.EnforcementsLive do
 
       <div
         :if={!@loading && !@error && @logs != []}
-        class="overflow-x-auto rounded-lg border border-border-default bg-surface-raised"
+        class="overflow-hidden rounded-lg border border-border-default bg-surface-raised"
       >
-        <table class="min-w-full table-fixed">
-          <thead class="border-b border-border-default bg-surface-raised">
+        <%!-- A table while the page (its main, a size container) holds its
+              columns; narrower, each decision stacks: its rule and decision,
+              the entry, the reason, then when. A name wraps after its marks
+              (`machine_name/1`), so nothing is cut and no row runs past the
+              card. --%>
+        <table class="block w-full @min-[52rem]:table @min-[52rem]:table-fixed">
+          <thead class="sr-only border-b border-border-default bg-surface-raised @min-[52rem]:not-sr-only @min-[52rem]:table-header-group">
             <tr>
-              <th class="w-[14%] px-4 py-2 text-left text-label font-medium text-text-muted">
+              <th class="w-60 px-4 py-2 text-left text-label font-medium text-text-muted">
                 When
               </th>
-              <th class="w-[16%] px-4 py-2 text-left text-label font-medium text-text-muted">
+              <th class="w-48 px-4 py-2 text-left text-label font-medium text-text-muted">
                 Rule
               </th>
-              <th class="w-[10%] px-4 py-2 text-left text-label font-medium text-text-muted">
+              <th class="w-28 px-4 py-2 text-left text-label font-medium text-text-muted">
                 Decision
               </th>
-              <th class="w-[24%] px-4 py-2 text-left text-label font-medium text-text-muted">
+              <th class="px-4 py-2 text-left text-label font-medium text-text-muted">
                 Entry
               </th>
-              <th class="w-[36%] px-4 py-2 text-left text-label font-medium text-text-muted">
+              <th class="px-4 py-2 text-left text-label font-medium text-text-muted">
                 Reason
               </th>
             </tr>
           </thead>
-          <tbody>
+          <tbody class="block @min-[52rem]:table-row-group">
             <%= for log <- @logs do %>
               <% req_id = f(log, :request_id) %>
               <tr
@@ -315,14 +320,14 @@ defmodule PrismWeb.EnforcementsLive do
                     )
                 }
                 class={[
-                  "border-t border-border-default transition-colors",
+                  "flex flex-wrap items-center gap-x-4 gap-y-1 border-t border-border-default px-4 py-3 transition-colors @min-[52rem]:table-row",
                   if(req_id, do: "cursor-pointer hover:bg-surface-overlay", else: "cursor-default")
                 ]}
               >
-                <td class="px-4 py-2 text-label text-text-secondary whitespace-nowrap">
+                <td class="order-last basis-full text-label text-text-secondary @min-[52rem]:table-cell @min-[52rem]:px-4 @min-[52rem]:py-2">
                   <.ago at={f(log, :timestamp)} exact />
                 </td>
-                <td class="px-4 py-2 text-note whitespace-nowrap">
+                <td class="text-note whitespace-nowrap @min-[52rem]:table-cell @min-[52rem]:px-4 @min-[52rem]:py-2">
                   <span class={[
                     "inline-flex items-center px-2 py-0.5 rounded-md text-label font-medium",
                     event_type_chip(f(log, :event_type))
@@ -330,14 +335,17 @@ defmodule PrismWeb.EnforcementsLive do
                     {f(log, :event_type) || "—"}
                   </span>
                 </td>
-                <td class="px-4 py-2 text-note whitespace-nowrap">
+                <td class="text-note whitespace-nowrap @min-[52rem]:table-cell @min-[52rem]:px-4 @min-[52rem]:py-2">
                   <.status_indicator status={decision_status(f(log, :decision))} />
                 </td>
-                <td class="px-4 py-2 text-text-secondary font-mono text-label truncate">
-                  {f(log, :entry_ref) || "—"}
+                <td class="min-w-0 basis-full break-words font-mono text-label text-text-secondary @min-[52rem]:table-cell @min-[52rem]:px-4 @min-[52rem]:py-2">
+                  <.machine_name text={f(log, :entry_ref) || "—"} />
                 </td>
-                <td class="px-4 py-2 text-label text-text-secondary italic">
-                  {truncate(f(log, :decision_reason), 60)}
+                <td class={[
+                  "min-w-0 basis-full break-words text-label text-text-secondary italic @min-[52rem]:table-cell @min-[52rem]:px-4 @min-[52rem]:py-2",
+                  is_nil(f(log, :decision_reason)) && "hidden"
+                ]}>
+                  {f(log, :decision_reason) || "-"}
                 </td>
               </tr>
             <% end %>

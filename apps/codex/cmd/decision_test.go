@@ -160,6 +160,20 @@ func TestLogList_ShowsTheRequestIdBesideTheCallId(t *testing.T) {
 	}
 }
 
+// A list that reaches back to an update that took the older calls says so
+// under its rows, beside them: a script reading the rows gets rows alone.
+func TestLogList_SaysWhyItHoldsNoOlderCall(t *testing.T) {
+	why := "The list begins at 2026-12-19T15:06:00Z. This CYFR no longer keeps the detail of calls made before it was updated."
+	srv := newCLIServer(t, "", `{"logs":[],"not_kept":"`+why+`"}`)
+	out, err := runCLI(t, srv, "log", "list")
+	if err != nil {
+		t.Fatalf("log list answered %v:\n%s", err, out)
+	}
+	if !strings.Contains(out, why) {
+		t.Errorf("want why the list begins where it does, got:\n%s", out)
+	}
+}
+
 // An answer cyfr log list cannot read, one without its logs among them, is
 // the command's error, never an empty table that says no call was made.
 func TestLogList_AnAnswerItCannotReadIsAnError(t *testing.T) {

@@ -213,7 +213,7 @@ defmodule PrismWeb.ExecutionsLiveTest do
       "the visit's row"
     )
 
-    assert render(view) =~ "own-#{n}"
+    assert has_element?(view, "td", "r:local.own-#{n}:1.0.0")
 
     assert [_one] =
              view
@@ -233,7 +233,7 @@ defmodule PrismWeb.ExecutionsLiveTest do
       "the visitor's page"
     )
 
-    refute render(visitors) =~ "visited-#{n}"
+    refute has_element?(visitors, "td", "visited-#{n}")
     refute has_element?(visitors, visitor_named)
   end
 
@@ -265,7 +265,7 @@ defmodule PrismWeb.ExecutionsLiveTest do
     )
 
     Prima.Test.Wait.wait_until(
-      fn -> render(view) =~ reference end,
+      fn -> has_element?(view, "td", reference) end,
       2_000,
       "the visit's row"
     )
@@ -346,6 +346,54 @@ defmodule PrismWeb.ExecutionsLiveTest do
       2_000,
       "the run's error first in its detail"
     )
+  end
+
+  # The run is kept as failed, in the class of its stop, so the filter that
+  # finds failed runs finds it: the row says which kind of end it was, in
+  # the canvas's words.
+  test "a run that stopped at a question says so, loaded and live, and is still found as failed",
+       %{conn: conn, user: user, athanor: athanor} do
+    ctx = %{owner_ctx(user, athanor) | origin: :interactive}
+    stopped = started_run!(ctx)
+    broke = started_run!(ctx)
+    fail!(stopped, "The run stopped at a question.", :confirmation_required)
+    fail!(broke, "The reagent broke.", :internal)
+
+    {view, _html} = mount_athanor(conn, "/executions?status=failed")
+    outcome = &~s(tr[phx-value-id="#{&1.id}"] [data-test="execution-outcome"])
+
+    assert has_element?(view, outcome.(stopped), "Stopped at a question")
+    assert has_element?(view, ~s(tr[phx-value-id="#{stopped.id}"]), "failed")
+    assert has_element?(view, ~s(tr[phx-value-id="#{broke.id}"]), "failed")
+    refute has_element?(view, outcome.(broke))
+
+    live = started_run!(ctx)
+    {view, _html} = mount_athanor(conn, "/executions")
+    refute has_element?(view, outcome.(live))
+    failed = fail!(live, "The run stopped at a question.", :confirmation_required)
+    Opus.Telemetry.execute_exception(failed, failed.error)
+
+    Prima.Test.Wait.wait_until(
+      fn -> has_element?(view, outcome.(live), "Stopped at a question") end,
+      2_000,
+      "the stop on the row of a page already open"
+    )
+  end
+
+  defp started_run!(ctx) do
+    record =
+      Opus.Record.new(ctx, "r:local.http:2.0.4", %{"function" => "api#read", "args" => %{}},
+        function: "api#read"
+      )
+
+    {:ok, record} = Opus.Record.write_started(ctx, record)
+    record
+  end
+
+  defp fail!(record, sentence, class) do
+    failed = Opus.Record.fail(record, sentence, class)
+    :ok = Opus.Record.write_failed(failed, retention_class: "api")
+    failed
   end
 
   # A run of a model reagent that completed with `answer`.

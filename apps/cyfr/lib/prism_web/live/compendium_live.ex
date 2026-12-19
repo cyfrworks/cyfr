@@ -1068,7 +1068,8 @@ defmodule PrismWeb.CompendiumLive do
 
     ~H"""
     <div class="space-y-6">
-      <div class="space-y-1 text-note text-text-secondary" data-test="compendium-words">
+      <.page_header title="Compendium" />
+      <div class="-mt-4 space-y-1 text-note text-text-secondary" data-test="compendium-words">
         <p data-glossary="compendium">{Prima.Glossary.sentence(:compendium)}</p>
         <p data-glossary="entry">{Prima.Glossary.sentence(:entry)}</p>
         <p data-glossary="reference">{Prima.Glossary.sentence(:reference)}</p>
@@ -1076,9 +1077,7 @@ defmodule PrismWeb.CompendiumLive do
 
       <!-- Registry Search -->
       <div>
-        <div class="mb-3">
-          <.page_header title="Search Registry" />
-        </div>
+        <h3 class="mb-3 text-heading font-bold text-text-primary">Search Registry</h3>
         <form phx-submit="search" class="flex items-center gap-2">
           <.input
             name="query"
@@ -1153,38 +1152,40 @@ defmodule PrismWeb.CompendiumLive do
           <div class="px-4 py-3 border-b border-border-default">
             <span class="text-note text-text-secondary">{entries_count(length(@search_results))}</span>
           </div>
-          <div class="overflow-x-auto">
-            <table class="min-w-full divide-y divide-border-default">
-              <thead>
+          <div>
+            <table class="block w-full divide-y divide-border-default @3xl:table @3xl:table-fixed">
+              <thead class="sr-only @3xl:not-sr-only @3xl:table-header-group">
                 <tr>
-                  <th class="px-4 py-3 text-left text-label font-medium text-text-muted w-1/4 lg:w-1/5">
+                  <th class="w-1/5 px-4 py-3 text-left text-label font-medium text-text-muted">
                     Name
                   </th>
-                  <th class="px-4 py-3 text-left text-label font-medium text-text-muted w-1/5 lg:w-1/6">
+                  <th class="w-1/6 px-4 py-3 text-left text-label font-medium text-text-muted">
                     Publisher
                   </th>
                   <th class="px-4 py-3 text-left text-label font-medium text-text-muted">
                     Description
                   </th>
-                  <th class="px-4 py-3 text-left text-label font-medium text-text-muted w-24">
+                  <th class="w-28 px-4 py-3 text-left text-label font-medium text-text-muted">
                     Status
                   </th>
-                  <th class="px-4 py-3 text-right text-label font-medium text-text-muted w-20"></th>
+                  <th class="w-28 px-4 py-3 text-right text-label font-medium text-text-muted"></th>
                 </tr>
               </thead>
-              <tbody class="divide-y divide-border-default">
+              <tbody class="block divide-y divide-border-default @3xl:table-row-group">
                 <%= for group <- @search_results do %>
                   <% latest_ref = build_search_ref(group.latest) %>
                   <% status =
                     search_install_status(group.latest, group, @search_refreshing) %>
                   <tr
-                    class={"cursor-pointer hover:bg-surface-overlay #{if @search_expanded == group.name, do: "bg-surface-overlay"}"}
+                    class={"flex flex-wrap items-baseline gap-x-4 gap-y-1 px-4 py-3 cursor-pointer hover:bg-surface-overlay @3xl:table-row #{if @search_expanded == group.name, do: "bg-surface-overlay"}"}
                     phx-click="toggle_search_expand"
                     phx-value-name={group.name}
                   >
-                    <td class="px-4 py-3 text-note whitespace-nowrap">
-                      <span class="inline-flex items-center gap-1.5">
-                        <span class="text-text-primary font-mono text-label">{group.name}</span>
+                    <td class="min-w-0 text-note @3xl:table-cell @3xl:px-4 @3xl:py-3">
+                      <span class="inline-flex max-w-full items-center gap-1.5">
+                        <span class="min-w-0 break-words font-mono text-label text-text-primary">
+                          <.machine_name text={group.name} />
+                        </span>
                         <span
                           :if={group.version_count > 1}
                           class="text-label text-text-muted"
@@ -1193,8 +1194,8 @@ defmodule PrismWeb.CompendiumLive do
                         </span>
                       </span>
                     </td>
-                    <td class="px-4 py-3 text-text-secondary font-mono text-label">
-                      {group.publisher}
+                    <td class="min-w-0 break-words font-mono text-label text-text-secondary @3xl:table-cell @3xl:px-4 @3xl:py-3">
+                      <.machine_name text={group.publisher || ""} />
                       <span
                         :if={entry_status_badge_class(group.status)}
                         class={"ml-2 inline-flex items-center px-1.5 py-0.5 rounded-md text-label font-medium " <> entry_status_badge_class(group.status)}
@@ -1203,10 +1204,10 @@ defmodule PrismWeb.CompendiumLive do
                         {entry_status_badge_label(group.status)}
                       </span>
                     </td>
-                    <td class="px-4 py-3 text-note text-text-secondary truncate max-w-0">
+                    <td class="min-w-0 basis-full break-words text-note text-text-secondary @3xl:table-cell @3xl:px-4 @3xl:py-3">
                       {group.description || "-"}
                     </td>
-                    <td class="px-4 py-3 text-note">
+                    <td class="text-note empty:hidden @3xl:table-cell @3xl:px-4 @3xl:py-3">
                       <span
                         :if={status == :installed}
                         class="inline-flex items-center px-2 py-0.5 rounded-md text-label font-medium bg-work-surface text-status-success"
@@ -1221,7 +1222,7 @@ defmodule PrismWeb.CompendiumLive do
                         Update
                       </span>
                     </td>
-                    <td class="px-4 py-3 text-right">
+                    <td class="ml-auto text-right @3xl:table-cell @3xl:px-4 @3xl:py-3">
                       <.button
                         :if={status == :not_installed && !MapSet.member?(@pulling, latest_ref)}
                         variant="primary"
@@ -1249,8 +1250,11 @@ defmodule PrismWeb.CompendiumLive do
                     </td>
                   </tr>
                   <!-- Expanded versions -->
-                  <tr :if={@search_expanded == group.name} class="bg-surface-raised">
-                    <td colspan="5" class="px-6 py-2">
+                  <tr
+                    :if={@search_expanded == group.name}
+                    class="block bg-surface-raised @3xl:table-row"
+                  >
+                    <td colspan="5" class="block px-6 py-2 @3xl:table-cell">
                       <div class="space-y-1">
                         <%= for ver <- group.versions do %>
                           <% ver_ref = build_search_ref(ver) %>
@@ -1350,14 +1354,17 @@ defmodule PrismWeb.CompendiumLive do
             {kind_sentence(kind)}
           </p>
           <.card>
-            <div class="overflow-x-auto">
-              <table class="min-w-full divide-y divide-border-default">
-                <thead>
+            <%!-- A table while the page (its main, a size container) holds its
+                  columns; narrower, each entry stacks: its name and publisher,
+                  then two lines of its description, whole once it is open. --%>
+            <div>
+              <table class="block w-full divide-y divide-border-default @3xl:table @3xl:table-fixed">
+                <thead class="sr-only @3xl:not-sr-only @3xl:table-header-group">
                   <tr>
-                    <th class="px-4 py-3 text-left text-label font-medium text-text-muted w-1/4 lg:w-1/5">
+                    <th class="w-1/4 px-4 py-3 text-left text-label font-medium text-text-muted">
                       Name
                     </th>
-                    <th class="px-4 py-3 text-left text-label font-medium text-text-muted w-1/5 lg:w-1/6">
+                    <th class="w-1/5 px-4 py-3 text-left text-label font-medium text-text-muted">
                       Publisher
                     </th>
                     <th class="px-4 py-3 text-left text-label font-medium text-text-muted">
@@ -1365,17 +1372,17 @@ defmodule PrismWeb.CompendiumLive do
                     </th>
                   </tr>
                 </thead>
-                <tbody class="divide-y divide-border-default">
+                <tbody class="block divide-y divide-border-default @3xl:table-row-group">
                   <%= for group <- groups do %>
                     <tr
                       phx-click="toggle_expand"
                       phx-value-ref={group.name_ref}
-                      class={"cursor-pointer transition-colors #{if @expanded_ref == group.name_ref, do: "bg-surface-overlay", else: "hover:bg-surface-overlay"}"}
+                      class={"flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1 px-4 py-3 cursor-pointer transition-colors @3xl:table-row #{if @expanded_ref == group.name_ref, do: "bg-surface-overlay", else: "hover:bg-surface-overlay"}"}
                     >
-                      <td class="px-4 py-3 text-note whitespace-nowrap">
-                        <span class="inline-flex items-center gap-1.5">
-                          <span class="text-text-primary font-mono text-label">
-                            {extract_name(group.name_ref)}
+                      <td class="min-w-0 text-note @3xl:table-cell @3xl:px-4 @3xl:py-3">
+                        <span class="inline-flex max-w-full items-center gap-1.5">
+                          <span class="min-w-0 break-words font-mono text-label text-text-primary">
+                            <.machine_name text={extract_name(group.name_ref)} />
                           </span>
                           <span
                             :if={group.version_count > 1}
@@ -1392,16 +1399,20 @@ defmodule PrismWeb.CompendiumLive do
                           </span>
                         </span>
                       </td>
-                      <td class="px-4 py-3 text-text-secondary whitespace-nowrap font-mono text-label">
-                        {extract_publisher(group.latest)}
+                      <td class="min-w-0 break-words font-mono text-label text-text-secondary @3xl:table-cell @3xl:px-4 @3xl:py-3">
+                        <.machine_name text={extract_publisher(group.latest)} />
                       </td>
-                      <td class="px-4 py-3 text-note text-text-secondary truncate max-w-0">
-                        {group.description || "-"}
+                      <td class="min-w-0 basis-full text-note text-text-secondary @3xl:table-cell @3xl:px-4 @3xl:py-3">
+                        <span class="line-clamp-2">{group.description || "-"}</span>
                       </td>
                     </tr>
                     <!-- Expanded detail row -->
-                    <tr :if={@expanded_ref == group.name_ref} class="bg-surface-raised">
-                      <td colspan="3" class="px-4 py-4">
+                    <tr
+                      :if={@expanded_ref == group.name_ref}
+                      class="block bg-surface-raised @3xl:table-row"
+                      data-test="entry-detail"
+                    >
+                      <td colspan="3" class="block px-4 py-4 @3xl:table-cell">
                         <.live_loading :if={@expanded_loading} message="Loading…" />
                         <div :if={@expanded_detail} class="space-y-4">
                           <.link
@@ -1444,8 +1455,8 @@ defmodule PrismWeb.CompendiumLive do
                               Installed Versions
                             </h4>
                             <div class="rounded-lg border border-border-default overflow-hidden">
-                              <table class="min-w-full divide-y divide-border-default">
-                                <thead class="bg-surface-raised">
+                              <table class="block w-full divide-y divide-border-default @3xl:table">
+                                <thead class="sr-only bg-surface-raised @3xl:not-sr-only @3xl:table-header-group">
                                   <tr>
                                     <th class="px-3 py-2 text-left text-label font-medium text-text-muted">
                                       Version
@@ -1460,11 +1471,11 @@ defmodule PrismWeb.CompendiumLive do
                                     </th>
                                   </tr>
                                 </thead>
-                                <tbody class="divide-y divide-border-default">
+                                <tbody class="block divide-y divide-border-default @3xl:table-row-group">
                                   <%= for {ver, idx} <- Enum.with_index(@expanded_versions) do %>
                                     <% ver_ref = entry_ref(ver) %>
-                                    <tr class="hover:bg-surface-overlay">
-                                      <td class="px-3 py-2 text-note">
+                                    <tr class="flex flex-wrap items-center justify-between gap-x-4 gap-y-1 px-3 py-2 hover:bg-surface-overlay @3xl:table-row">
+                                      <td class="min-w-0 text-note @3xl:table-cell @3xl:px-3 @3xl:py-2">
                                         <span class="font-mono text-text-primary">
                                           {entry_field(ver, :version)}
                                         </span>
@@ -1489,18 +1500,16 @@ defmodule PrismWeb.CompendiumLive do
                                           upstream updated
                                         </span>
                                       </td>
-                                      <td class="px-3 py-2 text-note text-text-secondary">
+                                      <td class="whitespace-nowrap text-note text-text-secondary @3xl:table-cell @3xl:px-3 @3xl:py-2">
                                         {format_bytes(entry_field(ver, :size))}
                                       </td>
-                                      <td class="px-3 py-2 text-text-muted font-mono text-label">
-                                        <span title={entry_field(ver, :digest) || ""}>
-                                          {(entry_field(ver, :digest) || "")
-                                          |> to_string()
-                                          |> String.slice(0..15)}...
-                                        </span>
+                                      <%!-- A digest is no word: it is whole, over as many
+                                            lines as it needs. --%>
+                                      <td class="min-w-0 basis-full break-all font-mono text-label text-text-muted @3xl:table-cell @3xl:px-3 @3xl:py-2">
+                                        {entry_field(ver, :digest)}
                                       </td>
-                                      <td class="px-3 py-2 text-right">
-                                        <div class="flex items-center justify-end gap-1">
+                                      <td class="text-right @3xl:table-cell @3xl:px-3 @3xl:py-2">
+                                        <div class="flex flex-wrap items-center justify-end gap-1 @3xl:flex-nowrap">
                                           <% newer_ref = newer_shipped_ref(ver) %>
                                           <span
                                             :if={newer_ref && MapSet.member?(@pulling, newer_ref)}
@@ -1587,7 +1596,7 @@ defmodule PrismWeb.CompendiumLive do
                                   "shrink-0 w-2 h-2 rounded-full mt-1",
                                   progress_phase_color(entry.phase)
                                 ]} />
-                                <span class="break-all text-text-secondary">
+                                <span class="min-w-0 break-words text-text-secondary">
                                   {entry.message}
                                 </span>
                               </div>

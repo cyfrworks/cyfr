@@ -604,6 +604,13 @@ defmodule Opus.Provider do
            Arg.new("completed_at", :string, required: true, nullable: true),
            Arg.new("duration_ms", :integer, required: true, nullable: true),
            Arg.new("error", :string, required: true, nullable: true),
+           Arg.new("error_class", :string,
+             required: true,
+             nullable: true,
+             enum: Enum.map(Prima.Refusal.classes(), &Atom.to_string/1),
+             description:
+               "The kind of error it is; confirmation_required where it stopped at a question"
+           ),
            Arg.new("answered", :string,
              required: true,
              nullable: true,
@@ -922,6 +929,7 @@ defmodule Opus.Provider do
             completed_at: record.completed_at && DateTime.to_iso8601(record.completed_at),
             duration_ms: record.duration_ms,
             error: record.error,
+            error_class: record.error_class && Atom.to_string(record.error_class),
             answered: record |> Record.answered() |> answered(),
             visitor_id: record.visitor_id
           }
@@ -1068,7 +1076,7 @@ defmodule Opus.Provider do
     case ctx |> Opus.run_root(reference, call, opts) |> format_root_result() do
       {:ok, result} ->
         # Format response for MCP (convert atoms to strings for JSON)
-        {:ok, format_run_result(result, reference)}
+        {:ok, format_run_result(result)}
 
       {:error, reason} ->
         {:error, reason}
@@ -1139,9 +1147,11 @@ defmodule Opus.Provider do
        when tag in [:uncertain, :result_lost] and is_binary(message),
        do: unknown
 
-  # A run that stopped at a question keeps its class (`Opus.Close.fail/4`).
-  defp format_root_result({:error, %Prima.Refusal{class: :confirmation_required}} = refused),
-    do: refused
+  # A run that stopped at a question, or whose call was not accepted,
+  # keeps its class (`Opus.Close.fail/4`).
+  defp format_root_result({:error, %Prima.Refusal{class: class}} = refused)
+       when class in [:confirmation_required, :invalid_argument],
+       do: refused
 
   defp format_root_result({:error, reason}) when not is_binary(reason) do
     # Render refusals through the gate's renderer; an internal term reads
@@ -1218,8 +1228,9 @@ defmodule Opus.Provider do
   end
 
   # Format the root run's result for the MCP response
-  # Converts atoms to strings for JSON serialization
-  defp format_run_result(result, reference) do
+  # Converts atoms to strings for JSON serialization. The reference is the
+  # version that ran, whatever the caller named.
+  defp format_run_result(result) do
     meta = result.metadata
 
     %{
@@ -1229,7 +1240,7 @@ defmodule Opus.Provider do
       duration_ms: meta.duration_ms,
       reference_digest: meta.reference_digest,
       user_id: meta.user_id,
-      reference: reference,
+      reference: meta.reference,
       policy_applied: meta.policy_applied,
       # The tree's read threads as its root's terminal write left them:
       # what its result carries into whoever launched it.

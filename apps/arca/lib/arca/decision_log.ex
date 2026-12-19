@@ -699,7 +699,8 @@ defmodule Arca.DecisionLog do
   call_id}` of a row, for the rows older than it in this order (the next
   page of a list read newest first); `:search`, a text the row's operation
   (`tool.action`), refusal class, completion class or refusal sentence holds,
-  case ignored, at most #{@max_search} characters of it read; and
+  case ignored, at most #{@max_search} characters of it read, or the id its
+  request or the row itself begins with; and
   `:hide`, a list of `%{doors: [String.t()], prefixes: [String.t()],
   operations: [String.t()]}`, which leaves out every call admitted on the
   external plane, and not ended failed, that came in by one of a rule's
@@ -887,9 +888,19 @@ defmodule Arca.DecisionLog do
           ) or
             fragment("lower(?) LIKE ? ESCAPE '\\'", r.refusal_class, ^pattern) or
             fragment("lower(?) LIKE ? ESCAPE '\\'", r.completion_class, ^pattern) or
-            fragment("lower(?) LIKE ? ESCAPE '\\'", r.reason, ^pattern)
+            fragment("lower(?) LIKE ? ESCAPE '\\'", r.reason, ^pattern) or
+            fragment("? LIKE ? ESCAPE '\\'", r.request_id, ^identified(text)) or
+            fragment("? LIKE ? ESCAPE '\\'", r.call_id, ^identified(text))
         )
     end
+  end
+
+  # The ids a text names: those it begins, an ellipsis a page cut one short
+  # with aside. A text that is no id's beginning names none, an id's bare
+  # prefix among them, which every id has.
+  defp identified(text) do
+    id = text |> String.downcase() |> String.trim_trailing("…")
+    if id =~ ~r/\A(req|call)_[0-9a-f][0-9a-f-]*\z/, do: escape_like(id) <> "%", else: ""
   end
 
   defp escape_like(text),
