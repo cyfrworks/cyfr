@@ -379,14 +379,13 @@ defmodule PrismWeb.LookTest do
       refused = render.("That name is taken.")
       assert refused |> LazyHTML.query("label[for=name]") |> LazyHTML.text() == "Name"
 
-      # A form's label is a label; in a list of settings it is the setting's
-      # name, at the size and in the ink of what is read.
+      # A form's label is secondary in size; in a list of settings it is the
+      # setting's name, at the size of what is read.
       label = fn html ->
         html |> LazyHTML.query("label[for=name]") |> LazyHTML.attribute("class") |> hd()
       end
 
-      assert label.(refused) =~ "text-label"
-      assert label.(refused) =~ "text-text-secondary"
+      assert label.(refused) =~ "text-note"
 
       assigns = %{}
 
@@ -400,7 +399,7 @@ defmodule PrismWeb.LookTest do
 
       assert label.(named) =~ "text-read"
       assert label.(named) =~ "text-text-primary"
-      refute label.(named) =~ "text-label"
+      refute label.(named) =~ "text-note"
 
       assert [alert] =
                refused

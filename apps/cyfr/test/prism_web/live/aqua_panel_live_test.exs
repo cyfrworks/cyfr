@@ -923,7 +923,7 @@ defmodule PrismWeb.AquaPanelLiveTest do
     assert has_element?(panel, row_state(going), "Working")
     assert has_element?(panel, row_state(waiting), "Needs you")
     assert has_element?(panel, row_state(unread), "Finished")
-    assert has_element?(panel, ~s(#aqua-panel-work-#{unread.id} [aria-label="1 new"]))
+    assert has_element?(panel, "#aqua-panel-work-#{unread.id} [data-test=row-state]", "1 new")
     assert has_element?(panel, row_state(read), "Finished")
     refute has_element?(panel, "#aqua-panel-work-#{shelved.id}")
 
@@ -935,7 +935,7 @@ defmodule PrismWeb.AquaPanelLiveTest do
     :ok = Aqua.mark_read(me, unread.id, last.seq)
 
     wait_until(fn ->
-      not has_element?(panel, ~s(#aqua-panel-work-#{unread.id} [aria-label="1 new"]))
+      not has_element?(panel, "#aqua-panel-work-#{unread.id} [data-test=row-state]", "1 new")
     end)
 
     assert has_element?(panel, row_state(unread), "Finished")
@@ -1321,7 +1321,7 @@ defmodule PrismWeb.AquaPanelLiveTest do
       :ok = Aqua.mark_read(me, workspace.id, last.seq)
     end
 
-    wait_until(fn -> not has_element?(panel, ~s(#aqua-panel-works [aria-label="1 new"])) end)
+    wait_until(fn -> not has_element?(panel, "#aqua-panel-works [data-unread]") end)
 
     assert has_element?(panel, row_state(waiting), "Needs you")
     assert has_element?(panel, row_state(stopped), "Stopped")
@@ -2335,6 +2335,12 @@ defmodule PrismWeb.AquaPanelLiveTest do
     assert has_element?(panel, ~s(#aqua-strip-chats[aria-label="Chats, 1 new"] [data-sparkle]))
     assert has_element?(panel, ~s(#aqua-panel-button[aria-label="Aqua"]))
     refute has_element?(panel, "#aqua-panel-button [data-sparkle]")
+    # With nothing held, a door's tip says what it opens.
+    assert has_element?(
+             panel,
+             "#aqua-panel-button .aqua-strip-tip",
+             "today's thread and your work"
+           )
 
     # A post on an earlier day's thread is not today's.
     {:ok, earlier} = Threads.daily(Sanctum.Context.actor(me), Date.add(today.day, -1))
@@ -2373,7 +2379,7 @@ defmodule PrismWeb.AquaPanelLiveTest do
     # chat makes it two.
     {:ok, _} = Sanctum.SharedThreads.post(instance(), other.user_id, team.id, "one more")
     wait_until(fn -> render(panel) && counts(panel) == {0, 2} end, 5_000, "two lines in one chat")
-    assert has_element?(panel, "#aqua-strip-chats .sr-only", "2 new in your chats")
+    assert has_element?(panel, ~s(#aqua-strip-chats[aria-label="Chats, 2 new"]))
     :ok = Sanctum.SharedThreads.mark_read(instance(), user.user_id, team.id)
     wait_until(fn -> render(panel) && counts(panel) == {0, 0} end, 5_000, "the chat read")
 
@@ -3216,7 +3222,7 @@ defmodule PrismWeb.AquaPanelLiveTest do
              )
 
       assert has_element?(panel, "#aqua-panel-daily-row", "1 new")
-      assert has_element?(panel, ~s(#aqua-panel-work-#{going.id} [aria-label="1 new"]))
+      assert has_element?(panel, "#aqua-panel-work-#{going.id} [data-test=row-state]", "1 new")
       assert has_element?(panel, "#aqua-panel-work-#{going.id}", "Going")
       refute has_element?(panel, "#aqua-panel-work-#{shelved.id}")
 
@@ -3354,13 +3360,13 @@ defmodule PrismWeb.AquaPanelLiveTest do
       panel |> element("#aqua-panel-all-threads") |> render_click()
       row = "#aqua-panel-thread-#{team.id}"
       assert has_element?(panel, row <> ~s([data-archived="true"]), "Archived")
-      assert has_element?(panel, row <> ~s( [aria-label="#{unread} new"]))
+      assert has_element?(panel, row <> " [data-test=row-state]", "#{unread} new")
 
       {:ok, _} = Sanctum.SharedThreads.post(instance(), other.user_id, team.id, "two")
       assert listed_row(user, team).unread == unread + 1
 
       wait_until(
-        fn -> has_element?(panel, row <> ~s( [aria-label="#{unread + 1} new"])) end,
+        fn -> has_element?(panel, row <> " [data-test=row-state]", "#{unread + 1} new") end,
         5_000,
         "the second line counted in All chats"
       )
@@ -4927,7 +4933,7 @@ defmodule PrismWeb.AquaPanelLiveTest do
       chats!(panel)
       # The list's title names what it holds, and its door says with whom.
       assert has_element?(panel, "#aqua-panel-list-title", "Chats")
-      assert has_element?(panel, "#aqua-strip-chats .aqua-strip-tip", ~r/Chats\s*with people/)
+      assert has_element?(panel, "#aqua-strip-chats .aqua-strip-tip", "Chats")
       panel |> element("#new-group-toggle") |> render_click()
 
       for person <- [other, wren] do

@@ -786,8 +786,8 @@ defmodule PrismWeb.CoreComponents do
     """
   end
 
-  defp form_label_class(true), do: "block text-read font-semibold"
-  defp form_label_class(false), do: "block text-note font-semibold"
+  defp form_label_class(true), do: "block text-read font-semibold text-text-primary"
+  defp form_label_class(false), do: "block text-note font-semibold text-text-primary"
 
   @doc """
   A tick-box row of a form: the box (the slot), its label beside it, at
