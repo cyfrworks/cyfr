@@ -421,18 +421,40 @@ defmodule PrismWeb.ConnCase do
   Mount the person's desktop (`PrismWeb.ShellLive`), which no route serves:
   the `:athanor` session's root layout renders it beside every page, so a
   test mounts it on its own, under the session `conn` carries, focused on
-  the person's own athanor as the layout's does. Returns `{view, html}`,
-  `html` the settled render.
+  the person's own athanor as the layout's does. Its panel is told the
+  screen a browser's page would tell it (`tell_screen!/3`), a desk the person
+  looks at, or the `posture` given; nil tells it nothing. Returns
+  `{view, html}`, `html` the settled render.
   """
-  defmacro mount_desktop(conn) do
+  defmacro mount_desktop(conn, posture \\ "desk") do
     quote do
       {:ok, view, _mount_html} =
         live_isolated(unquote(conn), PrismWeb.ShellLive,
           session: PrismWeb.ConnCase.view_session()
         )
 
+      PrismWeb.ConnCase.tell_screen!(view, unquote(posture))
       {view, PrismWeb.ConnCase.settled_render(view)}
     end
+  end
+
+  @doc """
+  Tell Aqua's panel of the desktop `view` what the page is to the person,
+  as its hook does (`assets/js/aqua_panel/`): its posture, and whether
+  their browser shows it. A nil posture is a page that has said nothing.
+  """
+  def tell_screen!(view, posture, shown \\ true)
+  def tell_screen!(_view, nil, _shown), do: :ok
+
+  def tell_screen!(view, posture, shown) do
+    Prima.Test.Wait.wait_until(fn ->
+      Phoenix.LiveViewTest.render(view)
+      Phoenix.LiveViewTest.find_live_child(view, "aqua-panel") != nil
+    end)
+
+    view
+    |> Phoenix.LiveViewTest.find_live_child("aqua-panel")
+    |> Phoenix.LiveViewTest.render_hook("screen", %{"posture" => posture, "shown" => shown})
   end
 
   @doc """

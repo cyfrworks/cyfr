@@ -467,6 +467,9 @@ async function checkThreadScroll(sender, recipient) {
   for (const { page } of views) {
     await page.reload();
     await page.waitForSelector(".phx-connected");
+    // In the hand the chat's address comes up on its messages, a moment after
+    // the strip is drawn.
+    if (viewport.width < 1024) await page.waitForSelector(`${chatPane} #shared-messages`);
     await openShared(page);
   }
   const reloaded = await Promise.all(views.map(({ page }) => threadPosition(page, next)));

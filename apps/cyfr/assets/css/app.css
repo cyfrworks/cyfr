@@ -72,12 +72,10 @@
   --color-scrim: light-dark(#000000, #000000);
 }
 
-/* Where the desk begins: as wide, a screen has room for the strip, a thread
- * and the canvas beside one another; narrower, it is the hand's and shows
- * one of them. The script reads the same number (js/canvas/geometry.js). */
-@theme {
-  --breakpoint-desk: 64rem;
-}
+/* Where the desk begins (`--breakpoint-desk`): as wide, a screen has room
+ * for the strip, a thread and the canvas beside one another; narrower, it is
+ * the hand's and shows one of them. */
+@config "./desk.js";
 
 /* The colours of the drawings alone (`PrismWeb.Drawings`). */
 :root {

@@ -9,12 +9,16 @@ import {shownTime} from "../../js/local_time.js"
 
 // A window of `width` by `height`, with no document.
 let windowListeners
+const documentListeners = {}
 function screen(width, height) {
   windowListeners = {}
   globalThis.window = {
     innerWidth: width,
     innerHeight: height,
-    addEventListener: (type, fn) => (windowListeners[type] = fn),
+    addEventListener: (type, fn) => {
+      const before = windowListeners[type]
+      windowListeners[type] = before ? (event) => (before(event), fn(event)) : fn
+    },
     removeEventListener: (type) => delete windowListeners[type],
     matchMedia: () => ({matches: false})
   }
@@ -253,7 +257,7 @@ describe("Ctrl+J", () => {
     let prevented = false
     windowListeners.keydown(key({ctrlKey: true, preventDefault: () => (prevented = true)}))
     windowListeners.keydown(key({preventDefault: () => assert.fail("a plain j is the page's")}))
-    assert.deepEqual(pushed, ["posture", "toggle"])
+    assert.deepEqual(pushed, ["screen", "toggle"])
     assert.equal(prevented, true)
     hook.destroyed()
     assert.equal(windowListeners.keydown, undefined)
@@ -284,6 +288,9 @@ describe("the panel's root", () => {
     const doc = {
       body: {},
       activeElement: null,
+      visibilityState: "visible",
+      addEventListener: (type, fn) => (documentListeners[type] = fn),
+      removeEventListener: (type) => delete documentListeners[type],
       querySelector: () => null,
       getElementById: (id) => parts[id] ?? null
     }
@@ -307,7 +314,7 @@ describe("the panel's root", () => {
       handleEvent: (event, fn) => (handlers[event] = fn)
     })
     hook.mounted()
-    assert.deepEqual(pushed.splice(0), ["posture"], "said first")
+    assert.deepEqual(pushed.splice(0), ["screen"], "said first")
     return {
       hook, parts, pushed, focused, doc,
       at: () => doc.activeElement?.id,
@@ -325,23 +332,106 @@ describe("the panel's root", () => {
 
   afterEach(() => delete globalThis.document)
 
-  test("says whether the screen is the hand's at first, at each turn of it, and again to a view that came back", () => {
+  // The browser's history: entries with their state, and Back, which says
+  // the state of the one it comes to.
+  function browsing(href) {
+    const entries = [{state: {position: 4}}]
+    window.location = new URL(href)
+    globalThis.history = {
+      get state() { return entries.at(-1).state },
+      replaceState: (state) => (entries.at(-1).state = state),
+      pushState: (state) => entries.push({state})
+    }
+    return {entries, back: () => (entries.pop(), windowListeners.popstate({state: history.state}))}
+  }
+  afterEach(() => delete globalThis.history)
+
+  test("in the hand a thread opened from the strip is one entry over the strip's, and Back from it is to the strip", () => {
+    screen(390, 800)
+    const b = before()
+    const {entries, back} = browsing("https://cyfr.test/a/@me/workspace/thr_1")
+    b.hook.pushEvent = (event, payload) => b.pushed.push([event, payload])
+    b.turn("thread")
+    assert.deepEqual(entries.map((e) => e.state), [{position: 4, strip: true}, {position: 4, strip: false}])
+    // Back by its head, and another opened: the same entry.
+    b.turn("list")
+    b.turn("thread")
+    assert.equal(entries.length, 2)
+    // A page opened from there and left is no way back to the strip.
+    history.pushState({position: 5})
+    back()
+    assert.deepEqual(b.pushed, [])
+    back()
+    assert.deepEqual(b.pushed, [["strip", {at: "thr_1"}]])
+    b.turn("list")
+    b.turn("thread")
+    assert.equal(entries.length, 2, "and the next thread has an entry again")
+    b.hook.destroyed()
+    assert.equal(windowListeners.popstate, undefined)
+  })
+
+  test("on the desk, where the strip stands beside every thread, the history is left alone", () => {
+    const b = before()
+    const {entries} = browsing("https://cyfr.test/")
+    b.turn("thread")
+    assert.equal(entries.length, 1)
+    windowListeners.popstate({state: {strip: true}})
+    assert.deepEqual(b.pushed, [])
+  })
+
+  test("Escape on a canvas in the hand is to the strip, and over a full tincture, a page, a menu or the messages it is theirs", () => {
+    const escape = (more = {}) => {
+      const event = {key: "Escape", preventDefault() { this.defaultPrevented = true }, ...more}
+      windowListeners.keydown(event)
+    }
+    const at = (width, change = () => {}) => {
+      screen(width, 800)
+      const b = before({showing: "thread"})
+      delete b.parts["aqua-panel-sheet"]
+      change(b)
+      return b
+    }
+    const b = at(390)
+    escape()
+    assert.deepEqual(b.pushed, ["strip"])
+    for (const [why, width, change, more] of [
+      ["the desk", 1280],
+      ["the messages", 390, (c) => (c.parts["aqua-panel-sheet"] = {})],
+      ["the strip", 390, (c) => (c.hook.el.dataset.showing = "list")],
+      ["a full tincture", 390, (c) => (c.parts["shell-page"] = {dataset: {frame: "frm_1"}})],
+      ["Settings", 390, (c) => (c.parts["settings-overlay"] = {})],
+      ["a menu", 390, (c) => (c.doc.querySelector = (s) => (s.includes(":popover-open") ? {} : null))],
+      ["taken already", 390, undefined, {defaultPrevented: true}]
+    ]) {
+      const c = at(width, change)
+      escape(more)
+      assert.deepEqual(c.pushed, [], why)
+    }
+  })
+
+  test("says what the page is to the person at first, at each turn of it, and again to a view that came back", () => {
     const said = []
     screen(390, 800)
     const b = before()
-    b.hook.pushEvent = (event, {posture}) => said.push([event, posture])
+    b.hook.pushEvent = (event, of) => said.push([event, of.posture, of.shown])
     windowListeners.resize()
     assert.deepEqual(said, [], "the same screen says nothing")
     window.innerWidth = 1024
     windowListeners.resize()
     window.innerWidth = 1023
     windowListeners.resize()
-    assert.deepEqual(said.splice(0), [["posture", "desk"], ["posture", "hand"]])
+    assert.deepEqual(said.splice(0), [["screen", "desk", true], ["screen", "hand", true]])
+    b.doc.visibilityState = "hidden"
+    documentListeners.visibilitychange()
+    b.doc.visibilityState = "visible"
+    documentListeners.visibilitychange()
+    assert.deepEqual(said.splice(0), [["screen", "hand", false], ["screen", "hand", true]])
     b.hook.disconnected()
     b.hook.reconnected()
-    assert.deepEqual(said, [["posture", "hand"]])
+    assert.deepEqual(said, [["screen", "hand", true]])
     b.hook.destroyed()
     assert.equal(windowListeners.resize, undefined)
+    assert.equal(documentListeners.visibilitychange, undefined)
   })
 
   test("New's card takes the focus on its People, and Escape inside it puts the card away and nothing beneath it", () => {
@@ -412,6 +502,7 @@ describe("the panel's root", () => {
 
   test("in the hand a thread come before the person takes the focus the strip held, and no other", () => {
     screen(390, 800)
+    browsing("https://cyfr.test/")
     const b = before()
     b.parts.row.focus()
     b.turn("thread")
@@ -593,11 +684,21 @@ describe("the strip", () => {
     assert.equal(s.doc.activeElement, box)
   })
 
-  test("a row's words stand at the middle of the row the pointer is at", () => {
+  test("a row's words stand at the middle of the row the pointer is at, and say the name where the strip cuts it", () => {
     const s = strip(1)
-    s.rows[0].getBoundingClientRect = () => ({top: 100, height: 44})
+    const name = {scrollWidth: 126, clientWidth: 126}
+    const cut = {}
+    Object.assign(s.rows[0], {
+      getBoundingClientRect: () => ({top: 100, height: 44}),
+      querySelector: (selector) => (selector === ".aqua-strip-name" ? name : null),
+      toggleAttribute: (attribute, on) => (cut[attribute] = on)
+    })
     s.over(s.rows[0])
     assert.equal(s.style["--strip-tip"], "122px")
+    assert.deepEqual(cut, {"data-cut": false})
+    name.scrollWidth = 623
+    s.over(s.rows[0])
+    assert.deepEqual(cut, {"data-cut": true})
     s.over({closest: () => null})
     assert.equal(s.style["--strip-tip"], "122px")
   })

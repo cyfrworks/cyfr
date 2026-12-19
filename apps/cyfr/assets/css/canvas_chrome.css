@@ -264,6 +264,12 @@
 @media (width < theme(--breakpoint-desk)) {
   :root:has(#aqua-panel-root[data-showing="list"]):not(:has(#aqua-strip-people)) .canvas-dock[data-canvas-waits] { z-index: 73; }
   :root:has(.canvas-dock[data-canvas-waits]) .aqua-strip { padding-bottom: var(--canvas-foot); }
+
+  /* What the strip or a thread's messages cover there is not drawn at all,
+   * so neither the keyboard nor a screen reader comes to it; its frames run
+   * on. The dock over the strip is. */
+  :root:has(#aqua-panel-root:is([data-showing="list"], [data-open])) :is(#canvas, #shell-link, #shell-picker) { visibility: hidden; }
+  :root:has(#aqua-panel-root[data-showing="list"]):not(:has(#aqua-strip-people)) .canvas-dock[data-canvas-waits] { visibility: visible; }
 }
 /* The page and the list beside it then end above the dock, so it covers
  * nothing of either: not a last line, nor a bar a page keeps at its foot. */

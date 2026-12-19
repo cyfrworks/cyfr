@@ -8,6 +8,7 @@ import assert from "node:assert/strict"
 import {readFileSync} from "node:fs"
 import {test} from "node:test"
 
+import desk from "../../css/desk.js"
 import {HAND_BELOW_PX} from "../../js/canvas/geometry.js"
 
 const CSS = readFileSync(new URL("../../css/aqua_panel.css", import.meta.url), "utf8")
@@ -45,12 +46,12 @@ test("while the dock stands over Settings the page and its list end above it, so
   assert.match(CHROME, /:root:has\(\.canvas-dock\[data-canvas-waits\]\) \.aqua-strip \{ padding-bottom: var\(--canvas-foot\); \}/)
 })
 
-test("the width under which a screen is the hand's is one number, the script's and the stylesheets'", () => {
+test("the width under which a screen is the hand's is said once, by the script, in the pixels it measures in, and the stylesheets read it", () => {
   const app = readFileSync(new URL("../../css/app.css", import.meta.url), "utf8")
-  const rem = Number(app.match(/--breakpoint-desk:\s*([\d.]+)rem;/)[1])
-  assert.equal(rem * 16, HAND_BELOW_PX)
-  for (const [name, css] of [["aqua_panel", CSS], ["canvas_chrome", CHROME]]) {
-    assert.doesNotMatch(css, /\b102[34](\.\d+)?px/, name)
+  assert.match(app, /^@config "\.\/desk\.js";$/m)
+  assert.equal(desk.theme.extend.screens.desk, `${HAND_BELOW_PX}px`)
+  for (const [name, css] of [["app", app], ["aqua_panel", CSS], ["canvas_chrome", CHROME]]) {
+    assert.doesNotMatch(css, /\b102[34](\.\d+)?px|\b64rem|--breakpoint-desk:/, name)
     assert.match(css, /theme\(--breakpoint-desk\)/, name)
   }
 })
@@ -69,9 +70,31 @@ test("in the hand the strip, the messages and the canvas are one at a time, each
   assert.match(hand, /#aqua-panel-root:is\(\[data-showing="list"\], \[data-open\]\) \.aqua-canvas-head \{ display: none; \}/)
 })
 
-test("a name gives way to its row's numbers, which stand at the row's right end", () => {
-  assert.match(CSS, /\.aqua-strip-name\s*\{[^}]*min-width:\s*0;[^}]*text-overflow:\s*ellipsis;/)
+test("in the hand what the strip, the messages or New's card cover is not drawn, so no key and no reader comes to it, but for the dock over the strip", () => {
+  const under = CHROME.slice(CHROME.indexOf("@media (width < theme(--breakpoint-desk))"))
+  assert.match(
+    under,
+    /:root:has\(#aqua-panel-root:is\(\[data-showing="list"\], \[data-open\]\)\) :is\(#canvas, #shell-link, #shell-picker\) \{ visibility: hidden; \}/
+  )
+  assert.match(
+    under,
+    /:root:has\(#aqua-panel-root\[data-showing="list"\]\):not\(:has\(#aqua-strip-people\)\) \.canvas-dock\[data-canvas-waits\] \{ visibility: visible; \}/
+  )
+  const hand = CSS.slice(CSS.lastIndexOf("@media (width < theme(--breakpoint-desk))"))
+  assert.match(hand, /#aqua-panel-root:has\(\.aqua-strip-people\) \.aqua-strip \{ visibility: hidden; \}/)
+})
+
+test("a row's name ends before its numbers, which stand at the row's right end; a tab's word is never cut; no number comes to a row's edge where they stand on icons", () => {
+  assert.match(CSS, /\.aqua-strip-name\s*\{[^}]*min-width:\s*0;[^}]*flex:\s*1;[^}]*text-overflow:\s*ellipsis;/)
   assert.match(CSS, /\.aqua-strip-counts\s*\{[^}]*flex:\s*none;[^}]*margin-left:\s*auto;/)
+  assert.match(CSS, /\.aqua-strip-doors \.aqua-strip-name \{ flex: none; \}/)
+  const [, top, bottom] = CSS.match(/\.aqua-strip-counts \{ position: absolute; inset: (\d+)px \d+px (\d+)px auto;/)
+  assert.ok(top >= 1 && bottom >= 1)
+})
+
+test("a row's tip says its whole name, under the pointer wherever the strip cuts it", () => {
+  assert.doesNotMatch(CSS, /\.aqua-strip-tip > b \{[^}]*display:\s*none/)
+  assert.match(CSS, /\.aqua-strip-row\[data-cut\]:hover > \.aqua-strip-tip \{ display: flex; \}/)
 })
 
 test("a person with no athanor of their own has the door's button only while the door holds something shared", () => {
