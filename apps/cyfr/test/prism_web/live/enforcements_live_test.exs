@@ -98,7 +98,7 @@ defmodule PrismWeb.EnforcementsLiveTest do
     html = settled_render(view)
 
     assert html =~ reason
-    assert html =~ "r:<wbr/>local.<wbr/>weather-<wbr/>report:<wbr/>0.<wbr/>1.<wbr/>0"
+    assert html =~ "r:<wbr/>local.<wbr/>weather-<wbr/>report:<wbr/>0.1.0"
   end
 
   test "a row's link opens the activities page on its request", %{conn: conn} do

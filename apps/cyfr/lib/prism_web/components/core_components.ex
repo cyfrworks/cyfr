@@ -711,7 +711,7 @@ defmodule PrismWeb.CoreComponents do
   @doc """
   A name the machine reads (an operation, a reference, an id), whole: it
   wraps after one of its marks (`.`, `_`, `:`, `/`, `#`, `@`, `-`), never
-  inside a word, and copies as it is.
+  inside a word or a version's numbers, and copies as it is.
   """
   attr :text, :string, required: true
 
@@ -719,7 +719,7 @@ defmodule PrismWeb.CoreComponents do
     # Written as one text, since a space between two parts would be one in
     # the name.
     name =
-      ~r/(?<=[._:\/#@-])(?=.)/
+      ~r/(?<=[._:\/#@-])(?<!\d\.)(?=.)/
       |> Regex.split(assigns.text)
       |> Enum.intersperse({:safe, "<wbr/>"})
 

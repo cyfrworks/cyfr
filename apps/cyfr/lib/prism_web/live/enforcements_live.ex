@@ -341,7 +341,10 @@ defmodule PrismWeb.EnforcementsLive do
                 <td class="min-w-0 basis-full break-words font-mono text-label text-text-secondary @min-[52rem]:table-cell @min-[52rem]:px-4 @min-[52rem]:py-2">
                   <.machine_name text={f(log, :entry_ref) || "—"} />
                 </td>
-                <td class="min-w-0 basis-full break-words text-label text-text-secondary italic @min-[52rem]:table-cell @min-[52rem]:px-4 @min-[52rem]:py-2">
+                <td class={[
+                  "min-w-0 basis-full break-words text-label text-text-secondary italic @min-[52rem]:table-cell @min-[52rem]:px-4 @min-[52rem]:py-2",
+                  is_nil(f(log, :decision_reason)) && "hidden"
+                ]}>
                   {f(log, :decision_reason) || "-"}
                 </td>
               </tr>

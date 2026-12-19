@@ -1500,7 +1500,7 @@ defmodule PrismWeb.CompendiumLive do
                                           upstream updated
                                         </span>
                                       </td>
-                                      <td class="text-note text-text-secondary @3xl:table-cell @3xl:px-3 @3xl:py-2">
+                                      <td class="whitespace-nowrap text-note text-text-secondary @3xl:table-cell @3xl:px-3 @3xl:py-2">
                                         {format_bytes(entry_field(ver, :size))}
                                       </td>
                                       <%!-- A digest is no word: it is whole, over as many
@@ -1509,7 +1509,7 @@ defmodule PrismWeb.CompendiumLive do
                                         {entry_field(ver, :digest)}
                                       </td>
                                       <td class="text-right @3xl:table-cell @3xl:px-3 @3xl:py-2">
-                                        <div class="flex flex-wrap items-center justify-end gap-1">
+                                        <div class="flex flex-wrap items-center justify-end gap-1 @3xl:flex-nowrap">
                                           <% newer_ref = newer_shipped_ref(ver) %>
                                           <span
                                             :if={newer_ref && MapSet.member?(@pulling, newer_ref)}

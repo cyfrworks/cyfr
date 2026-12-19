@@ -741,7 +741,7 @@ defmodule PrismWeb.ExecutionsLive do
         </div>
       </dl>
 
-      <div :if={@has_input or @has_right} class="grid gap-4 md:grid-cols-2">
+      <div :if={@has_input or @has_right} class="grid grid-cols-1 gap-4 md:grid-cols-2">
         <section :if={@has_input} class={if !@has_right, do: "md:col-span-2", else: ""}>
           <div class="flex items-center justify-between mb-1">
             <h4 class="text-label font-medium text-text-secondary">Input</h4>
