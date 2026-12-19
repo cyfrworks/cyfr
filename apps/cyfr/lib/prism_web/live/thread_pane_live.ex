@@ -3126,7 +3126,7 @@ defmodule PrismWeb.ThreadPaneLive do
       :if={@rest}
       navigate={PrismWeb.Focus.path(@route, "/aqua")}
       data-test="aqua-page-link"
-      class="text-text-primary underline hover:text-text-secondary"
+      class="inline-block min-h-6 text-text-primary underline hover:text-text-secondary"
     >Aqua page</.link>{@rest}
     """
   end

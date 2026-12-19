@@ -2375,7 +2375,7 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
         phx-value-program={@program}
         disabled={@checking}
         data-test="check-failed-again"
-        class="text-text-primary underline hover:text-text-secondary"
+        class="min-h-6 text-text-primary underline hover:text-text-secondary"
       >
         {if @checking, do: "Checking…", else: "Check again"}
       </button>
