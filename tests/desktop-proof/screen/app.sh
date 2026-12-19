@@ -55,7 +55,7 @@ if [ "${1:-}" = --inside ]; then
   export DEBIAN_FRONTEND=noninteractive
   apt-get -o Acquire::Retries=3 update -qq
   apt-get -o Acquire::Retries=3 install -y -qq --no-install-recommends \
-    /fixture/app.deb labwc wvkbd swayidle wlrctl wlr-randr grim dbus procps python3 python3-gi gir1.2-glib-2.0 fonts-dejavu-core >/dev/null
+    /fixture/app.deb labwc wvkbd fonts-noto-mono swayidle wlrctl wlr-randr grim dbus procps python3 python3-gi gir1.2-glib-2.0 fonts-dejavu-core >/dev/null
   useradd -m proof
   install -d -o proof -m 700 /home/proof/cyfr
   printf 'services: {}\n' >/home/proof/cyfr/docker-compose.yml

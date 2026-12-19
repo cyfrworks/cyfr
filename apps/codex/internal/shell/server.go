@@ -8,6 +8,7 @@ import (
 	"cmp"
 	"context"
 	"crypto/sha256"
+	_ "embed"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
@@ -195,13 +196,28 @@ const (
 	keepScript    = `const m=document.querySelector("main").dataset,s=sessionStorage;if(m.proof)s.setItem("proof",m.proof);const p=s.getItem("proof")||"";for(const e of document.getElementsByName("proof"))e.value=p;const r=document.getElementById("reveal");if(m.to)location.replace(m.to);else if(p&&r)r.submit()`
 )
 
+// markdownScript is the account pages' reading of the terms, a copy of
+// apps/cyfr/assets/account/markdown.js (desktop/test/terms.test.mjs holds
+// it to that file), and drawTerms draws a page's terms with it. It is a
+// copy because go:embed reads this module's files alone, and moving the
+// original here would change the account pages' built bundle, which the
+// account service carries byte for byte.
+var (
+	//go:embed markdown.js
+	markdownScript string
+	//go:embed terms.js
+	drawTerms string
+
+	termsScript = markdownScript + drawTerms
+)
+
 func hash(s string) string {
 	sum := sha256.Sum256([]byte(s))
 	return "'sha256-" + base64.StdEncoding.EncodeToString(sum[:]) + "'"
 }
 
 func (srv *Server) policy() string {
-	return "default-src 'none'; script-src " + hash(printScript) + " " + hash(copyScript) + " " + hash(closeScript) + " " + hash(nowScript) + " " + hash(oneScript) + " " + hash(keepScript) + " " + hash(unlockScript) + " " + hash(signingScript) +
+	return "default-src 'none'; script-src " + hash(printScript) + " " + hash(copyScript) + " " + hash(closeScript) + " " + hash(nowScript) + " " + hash(oneScript) + " " + hash(keepScript) + " " + hash(unlockScript) + " " + hash(signingScript) + " " + hash(termsScript) +
 		"; style-src " + hash(srv.Shell.cfg.Style) + "; img-src data:; form-action 'self' " + srv.homeOrigin() +
 		"; frame-ancestors 'none'; base-uri 'none'"
 }
@@ -799,6 +815,7 @@ type pageData struct {
 	// passkey's page answered (SignIn.Underway).
 	Signing       bool
 	SigningScript template.JS
+	TermsScript   template.JS
 }
 
 // Marked is whether the page is one of the ways into the app (SignIn): it
@@ -828,7 +845,7 @@ func (srv *Server) page(w http.ResponseWriter, d pageData) {
 	v := d.View
 	d.Style, d.SignIn = template.CSS(srv.Shell.cfg.Style), srv.Shell.cfg.SignIn
 	d.Print, d.Copy, d.Close, d.Keep, d.Unlocking = template.JS(printScript), template.JS(copyScript), template.JS(closeScript), template.JS(keepScript), template.JS(unlockScript)
-	d.SigningScript = template.JS(signingScript)
+	d.SigningScript, d.TermsScript = template.JS(signingScript), template.JS(termsScript)
 	d.OneScript, d.Now = template.JS(oneScript), template.JS(nowScript)
 	d.Digits = v.Kind == holder.KindChip || (v.Kind == "" && v.Chip && !v.Drawn)
 	d.Unwatched, d.Links = srv.Shell.cfg.Unwatched(), srv.Reachable == nil

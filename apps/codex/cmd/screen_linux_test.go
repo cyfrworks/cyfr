@@ -125,7 +125,7 @@ func TestScreenSessionEndsItsLoginSession(t *testing.T) {
 // screen is installed. Run here as written, as this account, the
 // programs that change the machine stand-ins.
 func TestScreenOnInstallsOnlyThePackageItChecked(t *testing.T) {
-	const after = "apt-get install -y --no-install-recommends labwc wvkbd swayidle\ngetent group tss\nthe unit\n" +
+	const after = "apt-get install -y --no-install-recommends labwc wvkbd fonts-noto-mono swayidle\ngetent group tss\nthe unit\n" +
 		"systemctl daemon-reload\nsystemctl disable getty@tty1\nsystemctl enable cyfr-screen\n"
 	for _, c := range []struct {
 		name, body, apt, ran string
