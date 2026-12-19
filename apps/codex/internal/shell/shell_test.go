@@ -121,6 +121,7 @@ func newBoxAt(t *testing.T, home *fakeHome, dir, directory string, edit ...func(
 		Detect: func(string) disk.Report { return disk.Report{Root: disk.Encrypted, Data: disk.Unencrypted} },
 		Now:    func() time.Time { return time.Unix(0, b.now.Load()) },
 		Chip:   func() bool { return false },
+		Style:  "main{margin:0}",
 	}
 	for _, e := range edit {
 		e(&cfg)
@@ -2363,7 +2364,8 @@ func TestPasskey_AnIncompleteWaitingRequestIsNotOffered(t *testing.T) {
 }
 
 // No @name breaks over two lines at its hyphen: the pages keep each whole,
-// in a heading and in a sentence, and their styles say so.
+// in a heading and in a sentence (.handle, which their styles keep on one
+// line: internal/desktop).
 func TestPages_AnAtNameIsKeptWhole(t *testing.T) {
 	if got := handles("Someone has @w22838c-iris already, not <b>."); got !=
 		`Someone has <span class="handle">@w22838c-iris</span> already, not &lt;b&gt;.` {
@@ -2375,7 +2377,7 @@ func TestPages_AnAtNameIsKeptWhole(t *testing.T) {
 	home.accounts.Hold("ada-b", "per_"+strings.Repeat("0", 64))
 	b.post("/saved", nil)
 	raw := b.do(http.MethodGet, "/", "", nil).Body.String()
-	if !strings.Contains(raw, `<span class="handle">@ada-b</span>`) || !strings.Contains(style, ".handle{white-space:nowrap}") {
+	if !strings.Contains(raw, `<span class="handle">@ada-b</span>`) {
 		t.Fatalf("the page keeps no @name whole:\n%s", raw)
 	}
 }

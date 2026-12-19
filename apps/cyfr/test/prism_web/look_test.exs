@@ -193,6 +193,30 @@ defmodule PrismWeb.LookTest do
   end
 
   describe "every page" do
+    test "with no session draws with the same roles, which it carries whole" do
+      for outcome <- [nil, :done, :failed] do
+        page =
+          CyfrWeb.MinimalPage.send_page(
+            Plug.Test.conn(:get, "/"),
+            200,
+            "Connected",
+            "<p>Close this window.</p>",
+            outcome: outcome
+          ).resp_body
+
+        assert pairs(page) == roles()
+
+        used =
+          for [_, name] <- Regex.scan(~r/var\((--color-[a-z-]+)\)/, page), uniq: true, do: name
+
+        assert length(used) >= 8
+        assert used -- Map.keys(roles()) == []
+        # No colour but the roles': without their values none is left.
+        refute String.replace(page, ~r/--color-[a-z-]+:[^;]+;/, "") =~
+                 ~r/#[0-9a-f]{3,8}\b|rgba?\(/i
+      end
+    end
+
     test "names its colours by the roles, never by a grey or a hue of Tailwind's" do
       for {file, source} <- pages() do
         found =

@@ -142,8 +142,7 @@ defmodule Emissary.Web.OAuthCallbackController do
       <p class="detail">#{CyfrWeb.MinimalPage.h(connection_name)}</p>
       <p>You can close this window and return to your terminal.</p>
       """,
-      icon: "\u2713",
-      accent: "#10b981"
+      outcome: :done
     )
   end
 
@@ -174,8 +173,7 @@ defmodule Emissary.Web.OAuthCallbackController do
       <p>#{CyfrWeb.MinimalPage.h(message)}</p>
       <p>Close this window and try again.</p>
       """,
-      icon: "\u2717",
-      accent: "#ef4444"
+      outcome: :failed
     )
   end
 end

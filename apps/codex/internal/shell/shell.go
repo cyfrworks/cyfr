@@ -104,7 +104,7 @@ type Config struct {
 	// Connect does (link.Tunnel.Ask): link.ErrNotLetIn is its silence. nil
 	// for any other CYFR.
 	Ask func(context.Context) error
-	// Style is the pages' style; "" is the box's screen's.
+	// Style is the pages' style, allowed by its hash alone.
 	Style string
 	// Wrap is the key this system's key store keeps for the person, which
 	// opens a key encrypted under it (holder.Record.ByStore), nil for a
@@ -569,9 +569,6 @@ func New(cfg Config) (*Shell, error) {
 	}
 	if cfg.Chip == nil {
 		cfg.Chip = holder.ChipPresent
-	}
-	if cfg.Style == "" {
-		cfg.Style = style
 	}
 	if cfg.Prove == nil {
 		cfg.Prove = presence.Prove
