@@ -117,7 +117,8 @@ defmodule PrismWeb.SystemLayer.Walkthrough do
         place: "/aqua",
         targets: ["#aqua-runs-on"],
         title: "What Aqua runs on",
-        words: "The crew member whose program or key answers you. Change it here at any time."
+        words:
+          "The crew member whose program or key answers you. With more than one, you can change it here."
       },
       %{
         place: "/aqua",
@@ -149,7 +150,6 @@ defmodule PrismWeb.SystemLayer.Walkthrough do
   def id, do: @id
 
   @doc "The press that starts `walk` at its first step, from any page of the session."
-  @spec start(String.t()) :: JS.t()
   def start(walk) when is_map_key(@walks, walk),
     do: JS.push("start", value: %{walk: walk}, target: "#" <> @id)
 
