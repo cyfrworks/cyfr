@@ -30,6 +30,9 @@
 // put elsewhere staying. Back at the strip
 // (`aqua:strip`) the focus is the row's of the thread on screen, else the
 // chosen tab's; in the hand, a thread come before the person takes it.
+// There a thread opened from the strip is an entry of the browser's history
+// of its own, over the strip's, so Back is to the strip as the way back in
+// its head is; and Escape goes back from a canvas as from its messages.
 //
 // `AquaStrip`, on the strip (`#aqua-strip`), brings the thread on screen in
 // sight in the list as it comes to be shown, and says where the words of the
@@ -56,6 +59,7 @@
 
 import {postureFor} from "./geometry.js"
 import {settingsOpen} from "../hooks/cover.js"
+import {threadOf} from "../hooks/shell_page.js"
 import {localTimes} from "../system_layer/index.js"
 
 const BUTTON = "aqua-panel-button"
@@ -263,6 +267,16 @@ export const AquaPanelKeys = {
       if (byId(SHEET)?.contains(focused())) focusButton()
       this.pushEvent("toggle", {})
     }
+    this.onEscape = (event) => {
+      if (event.key !== "Escape" || event.defaultPrevented || event.isComposing || !this.atCanvas()) return
+      event.preventDefault()
+      this.pushEvent("strip", {})
+    }
+    this.onBack = (event) => {
+      if (!event.state?.strip) return
+      this.over = false
+      if (inHand()) this.pushEvent("strip", {at: threadOf(window.location.href, window.location.origin)})
+    }
     this.onCardKey = (event) => {
       if (event.key !== "Escape" || event.defaultPrevented || event.isComposing) return
       if (!event.target?.closest?.(`#${CARD}`)) return
@@ -279,6 +293,8 @@ export const AquaPanelKeys = {
     window.addEventListener("resize", this.onScreen)
     document.addEventListener("visibilitychange", this.onScreen)
     window.addEventListener("keydown", this.onKey)
+    window.addEventListener("keydown", this.onEscape)
+    window.addEventListener("popstate", this.onBack)
     window.addEventListener("blur", this.onBlur)
     this.el.addEventListener("keydown", this.onCardKey)
     this.handleEvent("aqua:people", () => byId(PEOPLE)?.focus())
@@ -316,11 +332,34 @@ export const AquaPanelKeys = {
     const turned = showing !== this.showing
     this.showing = showing
     if (!turned || showing !== "thread" || !inHand()) return
+    this.enter()
     if (lost() || byId(STRIP)?.contains(focused())) byId(SHEET)?.focus()
+  },
+
+  // A thread come over the strip: the strip's entry is marked, and the
+  // thread has the next, whose address the shell then writes. A thread opened
+  // from a strip come back to by its head takes the place of the one before.
+  enter() {
+    if (this.over) return
+    this.over = true
+    history.replaceState({...history.state, strip: true}, "")
+    history.pushState({...history.state, strip: false}, "")
+  },
+
+  // The hand at a canvas with nothing over it that Escape is for: no
+  // tincture full on it, no page, prompt, menu or picture.
+  atCanvas() {
+    return (
+      inHand() && this.el.dataset.showing === "thread" && !byId(SHEET) && !settingsOpen() && !modalOpen() &&
+      !byId("shell-page")?.dataset.frame &&
+      !document.querySelector(':popover-open, #shell-large-view, #command-palette[data-open="true"]')
+    )
   },
 
   destroyed() {
     window.removeEventListener("keydown", this.onKey)
+    window.removeEventListener("keydown", this.onEscape)
+    window.removeEventListener("popstate", this.onBack)
     window.removeEventListener("blur", this.onBlur)
     window.removeEventListener("resize", this.onScreen)
     document.removeEventListener("visibilitychange", this.onScreen)

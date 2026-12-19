@@ -288,6 +288,9 @@ defmodule PrismWeb.AquaPanelLive do
       |> assign(:hand, nil)
       |> assign(:covered, true)
       |> assign(:showing, "list")
+      # The thread the browser's Back to the strip moves the address to,
+      # until the shell shows it.
+      |> assign(:back_at, nil)
       # Whether New's card, of people and a group to make, is open.
       |> assign(:starting, false)
       # The tab chosen, whose threads the strip lists: "aqua",
@@ -505,6 +508,18 @@ defmodule PrismWeb.AquaPanelLive do
     |> assign(open: false, showing: "thread", pane: nil, pending: nil)
     |> sink()
     |> remember()
+  end
+
+  # And back at its messages: the thread or chat it left, as it was.
+  defp to_messages(%{assigns: %{external: %{id: id}, screen: id}} = socket),
+    do: socket |> assign(open: true, showing: "thread") |> read_waits()
+
+  defp to_messages(%{assigns: %{thread: held, screen: screen}} = socket) do
+    thread = held && own_thread(socket, held.id)
+
+    if thread && lives_in(socket, thread) == screen,
+      do: socket |> assign(:open, true) |> turn_own(thread) |> read_waits(),
+      else: open_on(socket, nil)
   end
 
   # Whether the screen's layout shows the messages of the thread picked: in
@@ -1335,12 +1350,18 @@ defmodule PrismWeb.AquaPanelLive do
   def handle_event("toggle", params, socket),
     do: handle_event(if(messages?(socket.assigns), do: "close", else: "open"), params, socket)
 
-  # The hand's way back to the strip, and its switch between the messages
-  # and the canvas of the thread on screen.
-  def handle_event("strip", _params, socket), do: {:noreply, to_strip(socket)}
+  # The hand's way back to the strip, its head's or the browser's Back, and
+  # its switch between the messages and the canvas of the thread on screen.
+  # Back may move the address to another thread's (`at`), which the shell
+  # then shows: the strip stays before the person through it.
+  def handle_event("strip", params, %{assigns: %{screen: screen}} = socket) do
+    at = params["at"]
+    back = if is_binary(at) and at != screen, do: at
+    {:noreply, socket |> assign(:back_at, back) |> to_strip()}
+  end
 
   def handle_event("side", %{"side" => "messages"}, socket),
-    do: handle_event("open", %{}, socket)
+    do: {:noreply, socket |> to_messages() |> remember()}
 
   def handle_event("side", %{"side" => "canvas"}, socket), do: {:noreply, to_canvas(socket)}
 
@@ -1688,7 +1709,13 @@ defmodule PrismWeb.AquaPanelLive do
   # opens on the External thread it picked, and on any other subject next.
   # A pick waiting on the shell goes when the shell shows another thread,
   # which is how it answers a pick it refuses. In the hand at the strip,
-  # whatever is shown comes before the person, on its messages.
+  # whatever is shown comes before the person, on its messages, but for what
+  # their own Back to the strip moves the address to.
+  def handle_info({:shown, id}, %{assigns: %{back_at: id}} = socket) when is_binary(id) do
+    {:noreply, socket} = handle_info({:shown, id}, assign(socket, :back_at, nil))
+    {:noreply, assign(socket, :showing, "list")}
+  end
+
   def handle_info({:shown, subject}, socket) when is_binary(subject) do
     # What it shows already chooses nothing: a panel that reports in on the
     # daily thread keeps the tab the person chose.
@@ -2842,9 +2869,17 @@ defmodule PrismWeb.AquaPanelLive do
 
   defp on_row(%{screen: screen}), do: screen
 
-  # Its name, where its canvas alone is before the person.
-  defp on_screen(%{screen: screen, threads: threads}) do
-    case Enum.find(threads || [], &(&1.id == screen)) do
+  # Its name, where its canvas alone is before the person: the chat's, the
+  # thread's whose messages they left, or its row's.
+  defp on_screen(%{external: %{label: label}}), do: label
+  defp on_screen(%{screen: id, thread: %{id: id, title: title}}), do: title
+
+  defp on_screen(%{screen: "daily", thread: %{kind: "daily", id: id, title: title}, today: today})
+       when is_nil(today) or id != today.id,
+       do: title
+
+  defp on_screen(%{screen: screen, door: door} = assigns) do
+    case Enum.find(listed(assigns, door) ++ unfolded(assigns, door), &(&1.id == screen)) do
       %{title: title} -> title
       nil -> "Today"
     end

@@ -4376,6 +4376,74 @@ defmodule PrismWeb.AquaPanelLiveTest do
       Cyfr.Test.Sandbox.end_views()
     end
 
+    test "in the hand Messages and Canvas are two sides of one thread, an earlier day's, an archived chat's and Aqua asked about a chat among them, each under its own name",
+         %{conn: conn, me: me, user: user, team: team} do
+      today = today!(me)
+      {:ok, earlier} = Threads.daily(Sanctum.Context.actor(me), Date.add(today.day, -2))
+      {:ok, _} = Sanctum.SharedThreads.archive(instance(), user.user_id, team.id)
+      panel = child!(settled_desktop!(conn, "hand"), "aqua-panel")
+
+      canvas = fn ->
+        panel |> element("#aqua-panel-sheet [phx-value-side=canvas]") |> render_click()
+      end
+
+      messages = fn ->
+        panel |> element("#aqua-canvas-head [phx-value-side=messages]") |> render_click()
+      end
+
+      strip = fn ->
+        panel |> element("#aqua-panel-sheet [data-test=to-strip]") |> render_click()
+      end
+
+      earlier!(panel)
+      press!(panel, "#aqua-strip-thread-#{earlier.id} button")
+      on_thread!(child!(panel, "aqua-panel-pane"), earlier.id)
+      canvas.()
+      assert has_element?(panel, "#aqua-canvas-head", earlier.title)
+      messages.()
+      on_thread!(child!(panel, "aqua-panel-pane"), earlier.id)
+      strip.()
+      assert marked(panel) == [earlier.id]
+
+      chats!(panel)
+      earlier!(panel)
+      press!(panel, "#aqua-strip-thread-#{team.id} button")
+      external!(panel, team)
+      canvas.()
+      assert has_element?(panel, "#aqua-canvas-head", team.title)
+      messages.()
+      assert has_element?(panel, ~s(#aqua-panel-sheet[data-to="chat"]))
+
+      panel |> element("#aqua-panel-ask-aqua") |> render_click()
+      canvas.()
+      messages.()
+      assert has_element?(panel, ~s(#aqua-panel-sheet[data-to="aqua"]))
+      assert has_element?(panel, "#aqua-panel-about", team.title)
+
+      Cyfr.Test.Sandbox.end_views()
+    end
+
+    test "the browser's Back to the strip stays there though it moves the address to another thread's, and the next one shown comes before the person",
+         %{conn: conn, me: me} do
+      [first, second] = for title <- ["First", "Second"], do: workspace!(me, title)
+      desktop = settled_desktop!(conn, "hand")
+      panel = child!(desktop, "aqua-panel")
+      list? = fn -> has_element?(panel, ~s(#aqua-panel-root[data-showing="list"])) end
+
+      pick_own!(panel, second)
+      refute list?.()
+      render_hook(panel, "strip", %{"at" => first.id})
+      send(desktop.pid, {:show_thread, first.id})
+      wait_until(fn -> render(panel) && marked(panel) == [first.id] end)
+      assert list?.()
+
+      send(desktop.pid, {:show_thread, second.id})
+      wait_until(fn -> render(panel) && not list?.() end)
+      assert has_element?(panel, "#aqua-panel-sheet")
+
+      Cyfr.Test.Sandbox.end_views()
+    end
+
     test "in the hand a workspace thread's own address opens its messages, and a desk made narrow keeps what it showed",
          %{conn: conn, me: me} do
       work = workspace!(me, "Moon report")

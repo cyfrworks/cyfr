@@ -15,7 +15,10 @@ function screen(width, height) {
   globalThis.window = {
     innerWidth: width,
     innerHeight: height,
-    addEventListener: (type, fn) => (windowListeners[type] = fn),
+    addEventListener: (type, fn) => {
+      const before = windowListeners[type]
+      windowListeners[type] = before ? (event) => (before(event), fn(event)) : fn
+    },
     removeEventListener: (type) => delete windowListeners[type],
     matchMedia: () => ({matches: false})
   }
@@ -322,6 +325,83 @@ describe("the panel's root", () => {
 
   afterEach(() => delete globalThis.document)
 
+  // The browser's history: entries with their state, and Back, which says
+  // the state of the one it comes to.
+  function browsing(href) {
+    const entries = [{state: {position: 4}}]
+    window.location = new URL(href)
+    globalThis.history = {
+      get state() { return entries.at(-1).state },
+      replaceState: (state) => (entries.at(-1).state = state),
+      pushState: (state) => entries.push({state})
+    }
+    return {entries, back: () => (entries.pop(), windowListeners.popstate({state: history.state}))}
+  }
+  afterEach(() => delete globalThis.history)
+
+  test("in the hand a thread opened from the strip is one entry over the strip's, and Back from it is to the strip", () => {
+    screen(390, 800)
+    const b = before()
+    const {entries, back} = browsing("https://cyfr.test/a/@me/workspace/thr_1")
+    b.hook.pushEvent = (event, payload) => b.pushed.push([event, payload])
+    b.turn("thread")
+    assert.deepEqual(entries.map((e) => e.state), [{position: 4, strip: true}, {position: 4, strip: false}])
+    // Back by its head, and another opened: the same entry.
+    b.turn("list")
+    b.turn("thread")
+    assert.equal(entries.length, 2)
+    // A page opened from there and left is no way back to the strip.
+    history.pushState({position: 5})
+    back()
+    assert.deepEqual(b.pushed, [])
+    back()
+    assert.deepEqual(b.pushed, [["strip", {at: "thr_1"}]])
+    b.turn("list")
+    b.turn("thread")
+    assert.equal(entries.length, 2, "and the next thread has an entry again")
+    b.hook.destroyed()
+    assert.equal(windowListeners.popstate, undefined)
+  })
+
+  test("on the desk, where the strip stands beside every thread, the history is left alone", () => {
+    const b = before()
+    const {entries} = browsing("https://cyfr.test/")
+    b.turn("thread")
+    assert.equal(entries.length, 1)
+    windowListeners.popstate({state: {strip: true}})
+    assert.deepEqual(b.pushed, [])
+  })
+
+  test("Escape on a canvas in the hand is to the strip, and over a full tincture, a page, a menu or the messages it is theirs", () => {
+    const escape = (more = {}) => {
+      const event = {key: "Escape", preventDefault() { this.defaultPrevented = true }, ...more}
+      windowListeners.keydown(event)
+    }
+    const at = (width, change = () => {}) => {
+      screen(width, 800)
+      const b = before({showing: "thread"})
+      delete b.parts["aqua-panel-sheet"]
+      change(b)
+      return b
+    }
+    const b = at(390)
+    escape()
+    assert.deepEqual(b.pushed, ["strip"])
+    for (const [why, width, change, more] of [
+      ["the desk", 1280],
+      ["the messages", 390, (c) => (c.parts["aqua-panel-sheet"] = {})],
+      ["the strip", 390, (c) => (c.hook.el.dataset.showing = "list")],
+      ["a full tincture", 390, (c) => (c.parts["shell-page"] = {dataset: {frame: "frm_1"}})],
+      ["Settings", 390, (c) => (c.parts["settings-overlay"] = {})],
+      ["a menu", 390, (c) => (c.doc.querySelector = (s) => (s.includes(":popover-open") ? {} : null))],
+      ["taken already", 390, undefined, {defaultPrevented: true}]
+    ]) {
+      const c = at(width, change)
+      escape(more)
+      assert.deepEqual(c.pushed, [], why)
+    }
+  })
+
   test("says what the page is to the person at first, at each turn of it, and again to a view that came back", () => {
     const said = []
     screen(390, 800)
@@ -406,6 +486,7 @@ describe("the panel's root", () => {
 
   test("in the hand a thread come before the person takes the focus the strip held, and no other", () => {
     screen(390, 800)
+    browsing("https://cyfr.test/")
     const b = before()
     b.parts.row.focus()
     b.turn("thread")
