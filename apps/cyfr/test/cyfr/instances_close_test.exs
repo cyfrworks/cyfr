@@ -1065,7 +1065,7 @@ defmodule Cyfr.InstancesCloseTest do
 
       # Phase 1, flushing: the socket was told to go, its ticket returned.
       owner = paused!(:flush)
-      assert_receive {:DOWN, ^socket_ref, :process, ^a_socket, {:shutdown, :disconnected}}, 5_000
+      assert_receive {:DOWN, ^socket_ref, :process, ^a_socket, {:shutdown, :restart}}, 5_000
       assert CyfrWeb.LiveInstances.pids(:socket, a) == []
       assert Gate.state(a) == :closing
       assert {:error, :closing} = Gate.admit(a)

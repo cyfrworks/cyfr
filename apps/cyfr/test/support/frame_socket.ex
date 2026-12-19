@@ -160,15 +160,17 @@ defmodule Cyfr.Test.FrameSocket do
   # ---- a WebSocket client over a raw TCP socket ---------------------------------
 
   @doc """
-  Open a WebSocket to `path` on the listener at `port`, answered 101,
-  sending `headers` beside the upgrade's own: by default a sandboxed
-  frame's `Origin: null`.
+  Open a WebSocket to `path` on the listener at `at`, a port or a Unix
+  socket's `{:local, path}`, answered 101, sending `headers` beside the
+  upgrade's own: by default a sandboxed frame's `Origin: null`.
   """
-  @spec ws_open(:inet.port_number(), String.t(), [{String.t(), String.t()}]) ::
+  @spec ws_open(:inet.port_number() | {:local, Path.t()}, String.t(), [{String.t(), String.t()}]) ::
           :gen_tcp.socket()
-  def ws_open(port, path, headers \\ [{"Origin", "null"}]) do
+  def ws_open(at, path, headers \\ [{"Origin", "null"}]) do
+    {address, port} = if is_integer(at), do: {{127, 0, 0, 1}, at}, else: {at, 0}
+
     {:ok, socket} =
-      :gen_tcp.connect({127, 0, 0, 1}, port, [:binary, active: false, packet: :raw], 5_000)
+      :gen_tcp.connect(address, port, [:binary, active: false, packet: :raw], 5_000)
 
     key = Base.encode64(:crypto.strong_rand_bytes(16))
 

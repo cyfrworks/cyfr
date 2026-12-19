@@ -996,7 +996,8 @@ defmodule Opus.Programs.Box do
   # its claims (`Arca.JobClaims.close/1`), and the give-back finds none;
   # under a close not yet committed it ends only the lease of a claim that
   # close deletes.
-  # Any other end gives nothing back, and the claims wait out their leases.
+  # Any other end gives nothing back, and a claim waits out its lease, or
+  # goes with its opening where that ends first.
   @impl true
   def terminate(:shutdown, state), do: give_back_claims(state)
   def terminate({:shutdown, _why}, state), do: give_back_claims(state)

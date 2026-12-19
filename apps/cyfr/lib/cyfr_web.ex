@@ -69,9 +69,8 @@ defmodule CyfrWeb do
 
   @doc """
   Every module of the web layer that holds work for a CYFR between
-  requests (`Prima.InstanceParticipant`): the live socket set, with the
-  behaviour's defaults until the slice that disconnects an opening's
-  sockets overrides them.
+  requests (`Prima.InstanceParticipant`): the live socket's, which ends
+  an opening's connections of every kind.
   """
   @spec participants() :: [module()]
   def participants, do: [CyfrWeb.LiveSocket]

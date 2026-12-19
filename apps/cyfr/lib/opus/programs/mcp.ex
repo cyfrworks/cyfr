@@ -442,8 +442,11 @@ defmodule Opus.Programs.Mcp do
     |> Enum.each(&DynamicSupervisor.terminate_child(@supervisor, &1))
   end
 
+  # None once this registry has stopped, as the server stops.
   defp of_opening(%Prima.Instance{id: id, activation: activation}) do
-    Registry.select(@registry, [{{{id, :_, :_}, :"$1", {activation, :_}}, [], [:"$1"]}])
+    if Process.whereis(@registry),
+      do: Registry.select(@registry, [{{{id, :_, :_}, :"$1", {activation, :_}}, [], [:"$1"]}]),
+      else: []
   end
 
   @doc """
