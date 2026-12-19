@@ -27,14 +27,23 @@ defmodule PrismWeb.SystemLayer.Hook do
   back as `{:system_layer_ask, event, params}`, the event and params the
   view named as it asked, and runs as that event (`handle_event/3`).
 
+  Only a view's mount can read which app its page is drawn in, and a
+  component's cannot. The hook reads it before the layer mounts and keeps
+  it for the view's process (`older_app?/0`), so the layer knows it before
+  it draws its first card.
+
   The hook is mounted after `CyfrWeb.ContextGuard`, so the guard's
   freshness rule has run on the view's context before a report can
   repeat a change under it. The layer's id is the view's own choice, in
   the embed; the hook reads no id.
   """
 
+  alias Phoenix.LiveView
   alias Phoenix.LiveView.Socket
+  alias PrismWeb.DeviceUnlockController
   alias PrismWeb.SystemLayer
+
+  @older_app {__MODULE__, :older_app}
 
   @doc """
   A report on a prompt the view placed and follows itself: `{:noreply,
@@ -55,8 +64,24 @@ defmodule PrismWeb.SystemLayer.Hook do
   @optional_callbacks system_layer_report: 3, system_layer_repeat: 4
 
   @doc false
-  def on_mount(:default, _params, _session, socket),
-    do: {:cont, Phoenix.LiveView.attach_hook(socket, __MODULE__, :handle_info, &on_info/2)}
+  def on_mount(:default, _params, _session, socket) do
+    # A nested view has connect info of its own only once connected, and the
+    # layer reads what waits only then.
+    older =
+      LiveView.connected?(socket) and
+        DeviceUnlockController.shell?(socket.assigns[:context]) and
+        DeviceUnlockController.older_app?(LiveView.get_connect_info(socket, :user_agent))
+
+    Process.put(@older_app, older)
+    {:cont, LiveView.attach_hook(socket, __MODULE__, :handle_info, &on_info/2)}
+  end
+
+  @doc """
+  Whether the view this process runs is the page of a CYFR app too old to
+  show a confirmation.
+  """
+  @spec older_app?() :: boolean()
+  def older_app?, do: Process.get(@older_app, false)
 
   defp on_info({:system_layer, id, outcome} = report, socket) do
     case SystemLayer.relayed(socket, report) do
