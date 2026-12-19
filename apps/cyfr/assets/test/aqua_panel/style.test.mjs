@@ -59,3 +59,12 @@ test("the floating lines keep the newest in sight, in the hand as on the desk", 
   assert.match(CSS, /\.aqua-afloat\s*\{[^}]*justify-content:\s*flex-end;[^}]*overflow:\s*hidden;/)
   assert.doesNotMatch(CSS, /\.aqua-afloat\s*\{[^}]*justify-content:\s*flex-start/)
 })
+
+test("the strip's New and its foot keep their height whatever number of threads there are, so the row the hook keeps last is whole", () => {
+  assert.match(CSS, /\.aqua-strip-start,\s*\.aqua-strip-foot\s*\{\s*flex:\s*none;\s*\}/)
+})
+
+test("a press lands on a button, never on the drawing in it, which a redraw replaces under a held press", () => {
+  const app = readFileSync(new URL("../../css/app.css", import.meta.url), "utf8")
+  assert.match(app, /:is\(button, a\) :is\(svg, img\)\s*\{\s*pointer-events:\s*none;\s*\}/)
+})

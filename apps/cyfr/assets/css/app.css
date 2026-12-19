@@ -382,6 +382,11 @@ body {
   button:disabled {
     cursor: default;
   }
+  /* A press lands on the button, never on what it draws: a page drawn again
+   * replaces a drawing, and a press held on one that is gone is no click. */
+  :is(button, a) :is(svg, img) {
+    pointer-events: none;
+  }
 }
 
 @custom-variant phx-click-loading (.phx-click-loading&, .phx-click-loading &);
