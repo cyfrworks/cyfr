@@ -985,6 +985,55 @@ defmodule PrismWeb.SchedulesLiveTest do
       assert {:ok, %{missed_runs: "skip", catch_up_limit: nil}} = schedule(ctx, params)
     end
 
+    test "an Edit left open while another tab saves keeps what was typed, and its save is refused as changed",
+         %{conn: conn, view: view, ctx: ctx, params: params} do
+      render_submit(view, "create", params)
+      assert {:ok, %{id: id, missed_runs: "skip"}} = schedule(ctx, params)
+
+      render_click(view, "edit", %{"id" => id})
+      typed = Map.merge(params, %{"missed_runs" => "catch_up", "catch_up_limit" => "2"})
+      render_change(view, "change", Map.put(typed, "_target", ["catch_up_limit"]))
+
+      # Another tab opens the same schedule's Edit and saves it.
+      {other, _html} = mount_athanor(conn, "/schedules")
+      render_click(other, "edit", %{"id" => id})
+
+      render_submit(
+        other,
+        "save",
+        Map.merge(params, %{"missed_runs" => "catch_up", "catch_up_limit" => "5"})
+      )
+
+      assert {:ok, %{missed_runs: "catch_up", catch_up_limit: 5}} = schedule(ctx, params)
+
+      # This tab hears of it: its row says the schedule as it is now.
+      row = ~s(#schedule-#{id} [data-test="schedule-missed"])
+
+      Prima.Test.Wait.wait_until(
+        fn -> view |> element(row) |> render() =~ "up to 5" end,
+        2_000,
+        "the row as the other tab saved it"
+      )
+
+      # The open form is one form still, each field once, holding what was
+      # typed here and not what the other tab saved.
+      assert has_element?(view, ~s(#schedule-form option[value="catch_up"][selected]))
+      assert has_element?(view, ~s(#schedule-form input[name="catch_up_limit"][value="2"]))
+      form = view |> element("#schedule-form") |> render() |> LazyHTML.from_fragment()
+
+      for field <- ~w(name target reference function cron_preset missed_runs catch_up_limit) do
+        assert form |> LazyHTML.query(~s([name="#{field}"])) |> Enum.count() == 1,
+               "the open form draws #{field} other than once"
+      end
+
+      # Its save is against the schedule it opened on: refused, the other
+      # tab's change stands, and the form shows the schedule as it is now.
+      render_submit(view, "save", typed)
+      assert {:ok, %{missed_runs: "catch_up", catch_up_limit: 5}} = schedule(ctx, params)
+      assert missed_error(view) =~ "changed"
+      assert has_element?(view, ~s(#schedule-form input[name="catch_up_limit"][value="5"]))
+    end
+
     test "a catch-up without a whole limit, or with 0, is refused and the schedule stands",
          %{view: view, ctx: ctx, params: params} do
       render_submit(
