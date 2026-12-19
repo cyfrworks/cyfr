@@ -493,8 +493,8 @@ defmodule PrismWeb.SystemLayer.Prompt do
   defp optional_field?({:methods, methods}),
     do: is_list(methods) and Enum.all?(methods, &(&1 in @methods))
 
-  defp optional_field?({:words, %{title: title, sentence: sentence, labels: labels}}),
-    do: is_binary(title) and is_binary(sentence) and (is_map(labels) or is_list(labels))
+  defp optional_field?({:words, %{title: title, sentence: sentence}}),
+    do: is_binary(title) and is_binary(sentence)
 
   defp optional_field?(_field), do: false
 end

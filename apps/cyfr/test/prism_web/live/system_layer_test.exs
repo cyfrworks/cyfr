@@ -2148,6 +2148,47 @@ defmodule PrismWeb.SystemLayerTest do
       end_views()
     end
 
+    # A record stored before its preview carried labels still says every
+    # detail, by the detail's own name.
+    test "draws a record stored without labels by its details' own names",
+         %{conn: conn, view: view, ctx: ctx, user: user} do
+      import Ecto.Query
+
+      assert {:error, {:confirmation_required, %{id: id}}} =
+               Sanctum.ApiKey.create(other_session!(ctx), %{
+                 name: "unlabelled-#{System.unique_integer([:positive])}",
+                 tools: ["r:local.ship"]
+               })
+
+      ref = Prima.Confirmation.ref(id)
+      card = Prompt.confirmation_id(ref)
+      wait_until(fn -> open_prompt(view) == card end, 2_000, "opened")
+      details = ~s([data-test="confirmation-preview"] [data-test="prompt-details"] dt)
+      assert has_element?(view, details, "Reagents it may run")
+
+      row = Arca.Repo.get!(Arca.Schemas.PendingConfirmation, ref)
+      unlabelled = row.preview |> Jason.decode!() |> Map.delete("labels") |> Jason.encode!()
+
+      {1, _} =
+        Arca.Repo.update_all(
+          from(c in Arca.Schemas.PendingConfirmation, where: c.ref == ^ref),
+          set: [preview: unlabelled]
+        )
+
+      {:ok, view, _html} =
+        conn
+        |> log_in_user(user)
+        |> live_isolated(Host,
+          session: view_session(%{"athanor_id" => ctx.athanor_id, "test" => self()})
+        )
+
+      wait_until(fn -> open_prompt(view) == card end, 2_000, "opened again")
+      assert has_element?(view, details, "scope")
+      assert has_element?(view, details, "tools")
+      refute has_element?(view, details, "Reagents it may run")
+      end_views()
+    end
+
     # I12: a session is named by how it signed in, in the person's words,
     # never its provider's name: the CYFR app's own is the CYFR app.
     test "names the session that asked by how it signed in", %{view: view, ctx: ctx} do

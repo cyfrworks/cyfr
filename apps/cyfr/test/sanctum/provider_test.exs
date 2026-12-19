@@ -645,13 +645,9 @@ defmodule Sanctum.ProviderTest do
 
       for tools <- [many, long] do
         assert {:error,
-                %Prima.Refusal{
-                  class: :invalid_argument,
-                  reason: :unshowable_tools,
-                  message:
-                    "A key names at most 64 tools, each name at most 1024 bytes, so its " <>
-                      "confirmation shows them all: name fewer tools on this key"
-                }} =
+                {:invalid_argument,
+                 "This is too long to show in full where it is confirmed, so it is not asked. " <>
+                   "Name fewer or shorter items under “Reagents it may run”."}} =
                  Sanctum.Providers.Key.handle(ctx, %{
                    "action" => "create",
                    "name" => "wide",

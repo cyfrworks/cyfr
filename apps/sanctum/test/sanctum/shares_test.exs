@@ -311,6 +311,38 @@ defmodule Sanctum.SharesTest do
     )
   end
 
+  # What the stored `record` shows, once its labels are found to be its
+  # operation's own, one for each detail.
+  defp shown(record) do
+    {labels, preview} = record.preview |> Jason.decode!() |> Map.pop("labels")
+    names = Map.keys(preview["details"] || %{})
+
+    assert labels ==
+             for({name, label} <- labelled(record.operation, names), do: [name, label])
+
+    preview
+  end
+
+  defp labelled(operation, names),
+    do: Prima.Operation.labelled(Sanctum.Catalog.words(operation), names)
+
+  # The owner's standing allow of a write to `path` by the reagent
+  # `acme.tables`, for the tincture `reference`.
+  defp allowed_storage!(owner, reference, path) do
+    "t:" <> tincture = reference
+    line = "storage write " <> path
+
+    {:ok, _row} =
+      Sanctum.Questions.set(
+        owner,
+        "acme",
+        "tables",
+        line,
+        Sanctum.Questions.line_digest(line),
+        %Prima.Question.Standing{effect: :allow, caller: {:tincture, tincture}}
+      )
+  end
+
   # The owner shares the tincture `reference` with the audience `over`
   # names, everyone unless it says otherwise, under the proof the creation
   # asks. The creation's announcement is taken here; a line's, when there
@@ -1168,7 +1200,7 @@ defmodule Sanctum.SharesTest do
         record = confirmation!(terry, secret)
         assert record.action == "credential_sharing"
 
-        assert Jason.decode!(record.preview) ==
+        assert shown(record) ==
                  Map.merge(preview_frame(terry, operation), %{
                    "resource" => resource,
                    "details" => details
@@ -1196,7 +1228,7 @@ defmodule Sanctum.SharesTest do
                  expected: to_traders
                })
 
-      assert Jason.decode!(confirmation!(terry, widened).preview) ==
+      assert shown(confirmation!(terry, widened)) ==
                Map.put(preview_frame(terry, "share.set_audience"), "details", widened(traders))
     end
 
@@ -1221,7 +1253,7 @@ defmodule Sanctum.SharesTest do
                  expected: to_traders
                })
 
-      assert Jason.decode!(confirmation!(terry, widened).preview) ==
+      assert shown(confirmation!(terry, widened)) ==
                Map.put(preview_frame(terry, "share.set_audience"), "details", widened(traders))
     end
 
@@ -1712,7 +1744,7 @@ defmodule Sanctum.SharesTest do
         record = confirmation!(terry, id)
         assert record.action == "credential_sharing"
 
-        assert Jason.decode!(record.preview) ==
+        assert shown(record) ==
                  Map.merge(preview_frame(terry, operation), %{
                    "resource" => name,
                    "details" => details
@@ -1868,8 +1900,8 @@ defmodule Sanctum.SharesTest do
       assert {from, to} == {"the chat " <> named[traders.id], "the chat " <> named[bakers.id]}
     end
 
-    # No answer the owner could give prevents a share: an item past the
-    # preview's bound is shown cut to it, at a character's edge, and marked.
+    # An item past the preview's bound on one text is shown cut to it, at a
+    # character's edge, and marked.
     test "an item on its card past the confirmation's bound is shown cut to it, visibly, at a " <>
            "character's edge",
          %{terry: terry} do
@@ -1911,37 +1943,57 @@ defmodule Sanctum.SharesTest do
     end
 
     # What is distinct is decided on the whole answer: answers that read
-    # alike only once cut are each shown, and the rest counted.
-    test "answers that differ only past the confirmation's bound are each shown, and the " <>
-           "count of the rest counts them",
+    # alike only once cut are each shown.
+    test "answers that differ only past the confirmation's bound are each shown",
          %{terry: terry} do
       reference = tincture!(terry, ["r:acme.tables"])
-      "t:local." <> name = reference
       reagent!(terry, "acme", "tables")
       prefix = Enum.join(List.duplicate(String.duplicate("a", 202), 5), "/") <> "/"
+      paths = for n <- 1000..1002, do: prefix <> Integer.to_string(n)
+      assert Enum.all?(paths, &(byte_size(&1) == 1019))
+      for path <- paths, do: allowed_storage!(terry, reference, path)
 
-      for n <- 1000..1065 do
-        path = prefix <> Integer.to_string(n)
-        assert byte_size(path) == 1019
-        line = "storage write " <> path
+      assert {:error, {:confirmation_required, %{id: id}}} =
+               Shares.create(terry, %{tincture: reference, audience: "everyone"})
 
-        assert {:ok, _row} =
-                 Sanctum.Questions.set(
-                   terry,
-                   "acme",
-                   "tables",
-                   line,
-                   Sanctum.Questions.line_digest(line),
-                   %Prima.Question.Standing{effect: :allow, caller: {:tincture, "local." <> name}}
-                 )
-      end
+      %{"details" => %{"storage" => shown}} = Jason.decode!(confirmation!(terry, id).preview)
+      assert length(shown) == 3
+      assert Enum.all?(shown, &String.ends_with?(&1, "…"))
+    end
+
+    test "answers past the list's bound are counted, not shown", %{terry: terry} do
+      reference = tincture!(terry, ["r:acme.tables"])
+      reagent!(terry, "acme", "tables")
+      for n <- 1000..1065, do: allowed_storage!(terry, reference, "data/#{n}")
 
       assert {:error, {:confirmation_required, %{id: id}}} =
                Shares.create(terry, %{tincture: reference, audience: "everyone"})
 
       details = Jason.decode!(confirmation!(terry, id).preview)["details"]
       assert {length(details["storage"]), details["storage_more"]} == {64, "2 more"}
-      assert Enum.all?(details["storage"], &String.ends_with?(&1, "…"))
+    end
+
+    # A share's card is shown whole where it is confirmed or the share is
+    # not asked: lists too long together refuse it, in words to its owner.
+    test "a share whose card is too long to show whole is refused, saying so, and shares nothing",
+         %{terry: terry} do
+      reference = tincture!(terry, ["r:acme.tables"])
+      reagent!(terry, "acme", "tables")
+      folder = Enum.join(List.duplicate(String.duplicate("a", 200), 2), "/") <> "/"
+      for n <- 1000..1063, do: allowed_storage!(terry, reference, folder <> "#{n}")
+
+      assert {:error, {:invalid_argument, sentence}} =
+               Shares.create(terry, %{tincture: reference, audience: "everyone"})
+
+      assert sentence =~ "too long to show in full where it is confirmed, so it is not asked"
+      assert {:ok, []} = Shares.list(terry)
+
+      assert {:error, {:invalid_argument, ^sentence}} =
+               Sanctum.Providers.Share.handle(terry, %{
+                 "action" => "create",
+                 "tincture" => reference,
+                 "audience" => "everyone"
+               })
     end
 
     # A visit's run uses its owner's own entries alone, and only answers

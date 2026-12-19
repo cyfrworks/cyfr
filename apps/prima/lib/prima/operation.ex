@@ -81,11 +81,20 @@ defmodule Prima.Operation do
   that says what a person reads for each detail the preview carries
   (`Prima.Confirmation.Preview`) and in what order: a list of
   `{name, label}`, absent when it carries none, read through `label/2`
-  and `labelled/2`. The
-  waiting confirmation's entry carries them
-  (`Sanctum.Providers.Confirmation`), never its preview, and the
-  attention label reads the title (`Cyfr.Providers.Attention`). Every
-  action that can open a confirmation declares them, and so does every
+  and `labelled/2`. The confirmation's site writes the labels into the
+  preview it stores (`Sanctum.Consent.Authz`), where the card, the
+  device's window and the account pages read them; the title and the
+  sentence travel beside it (`Sanctum.Providers.Confirmation`), and the
+  attention label reads the title (`Cyfr.Providers.Attention`).
+
+  A label names a public fact. Every detail it names is drawn on every
+  one of those surfaces and stored in clear, so none is declared for a
+  value that could be secret: a credential is named by its entry, its
+  fields by their names. A name `Prima.Sanitizer` treats as sensitive is
+  refused where the preview is built, and a secret put under any other
+  name is not, which is the deciding site's to keep.
+
+  Every action that can open a confirmation declares its words, and so does every
   action that declares `describe` or `destroys`. It is metadata for the
   surfaces, absent from the annotation view and from discovery.
 

@@ -12,7 +12,6 @@
     "words"
   ],
   "words_fields": [
-    "labels",
     "sentence",
     "title"
   ],
@@ -40,8 +39,7 @@
         ],
         "words": {
           "title": "Add the credential",
-          "sentence": "It is sealed in your vault, and only what you allow when you are asked may use it.",
-          "labels": {}
+          "sentence": "It is sealed in your vault, and only what you allow when you are asked may use it."
         },
         "one_step": false
       },
@@ -71,7 +69,17 @@
             "tools": [
               "r:local.tables"
             ]
-          }
+          },
+          "labels": [
+            [
+              "scope",
+              "What it may do"
+            ],
+            [
+              "tools",
+              "Reagents it may run"
+            ]
+          ]
         },
         "asker": {
           "kind": "session",
@@ -85,11 +93,7 @@
         ],
         "words": {
           "title": "Make the API key",
-          "sentence": "Whoever holds it acts as you, within its scope, until you revoke it.",
-          "labels": {
-            "scope": "What it may do",
-            "tools": "Reagents it may run"
-          }
+          "sentence": "Whoever holds it acts as you, within its scope, until you revoke it."
         },
         "one_step": false
       },
@@ -125,7 +129,25 @@
             "home_max_bytes": "no limit of its own",
             "hosts": "every public host"
           },
-          "known": true
+          "known": true,
+          "labels": [
+            [
+              "command",
+              "Command"
+            ],
+            [
+              "hosts",
+              "Hosts it may reach"
+            ],
+            [
+              "folder",
+              "Keeps its files in"
+            ],
+            [
+              "home_max_bytes",
+              "Folder size limit"
+            ]
+          ]
         },
         "asker": {
           "kind": "session",
@@ -140,16 +162,7 @@
         "one_step": true,
         "words": {
           "title": "Add the program",
-          "sentence": "It runs on this CYFR as listed.",
-          "labels": {
-            "command": "Command",
-            "consequences": "What goes",
-            "environment": "Settings it is given",
-            "folder": "Keeps its files in",
-            "home_max_bytes": "Folder size limit",
-            "hosts": "Hosts it may reach",
-            "tool_patterns": "Tools it may offer"
-          }
+          "sentence": "It runs on this CYFR as listed."
         }
       },
       "question": "Add the program antigravity?",
@@ -163,16 +176,16 @@
           "antigravity"
         ],
         [
+          "Hosts it may reach",
+          "every public host"
+        ],
+        [
           "Keeps its files in",
           "a folder of its own on this CYFR, made now"
         ],
         [
           "Folder size limit",
           "no limit of its own"
-        ],
-        [
-          "Hosts it may reach",
-          "every public host"
         ]
       ]
     }

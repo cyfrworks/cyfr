@@ -149,6 +149,7 @@ defmodule Sanctum.Consent.Authz do
           | :missing_tenant
           | :platform_admin_required
           | {:conflict, String.t()}
+          | {:invalid_argument, String.t()}
 
   @doc """
   The refusal a repeat meets when the record it names was cancelled while
@@ -204,7 +205,9 @@ defmodule Sanctum.Consent.Authz do
   consent signal `{:error, {:confirmation_required, %{id, operation,
   expires_at}}}`, its `id` the record's secret.
   `{:error, :invalid_request}` names an action outside the table or a
-  malformed change.
+  malformed change, and `{:error, {:invalid_argument, sentence}}` refuses a
+  change too long to show whole where it is confirmed, which opens nothing
+  (`Prima.Confirmation.Preview`'s bounds).
   """
   @spec confirm(Context.t(), Sanctum.Pairing.action(), change()) ::
           :ok | {:error, refusal() | {:confirmation_required, map()}}
@@ -478,8 +481,14 @@ defmodule Sanctum.Consent.Authz do
   # The secret-free preview the deciding site's request yields: the
   # address the change was asked at,
   # the athanor by name, the operation, the resource by name and the
-  # public facts the site passed. A detail named as a secret refuses.
+  # public facts the site passed, each labelled in the operation's own
+  # words and order. A detail named as a secret refuses, and so does a
+  # change past what is shown whole where it is confirmed: whoever asks
+  # picks its length, so no length may hide what is signed.
   defp preview(ctx, change) do
+    details = Map.get(change, :details) || %{}
+    words = Sanctum.Catalog.words(change.operation)
+
     with {:ok, athanor} <- athanor_name(ctx.instance, ctx.athanor_id),
          {:ok, home} <- home(ctx) do
       case Prima.Confirmation.Preview.new(
@@ -487,13 +496,26 @@ defmodule Sanctum.Consent.Authz do
              athanor: athanor,
              operation: change.operation,
              resource: Map.get(change, :resource),
-             details: Map.get(change, :details),
+             details: details,
+             labels: Prima.Operation.labelled(words, Map.keys(details)),
              known: Map.get(change, :known) == true
            ) do
         {:ok, preview} -> {:ok, preview}
+        {:error, {:too_long, name}} -> {:error, {:invalid_argument, too_long(words, name)}}
         {:error, _malformed} -> {:error, :invalid_request}
       end
     end
+  end
+
+  # What a person reads of a change too long to ask, naming its longest
+  # part as they read it where there is one.
+  defp too_long(words, name) do
+    shorten =
+      if name,
+        do: "Name fewer or shorter items under “#{Prima.Operation.label(words, name)}”.",
+        else: "Name fewer things in it."
+
+    "This is too long to show in full where it is confirmed, so it is not asked. " <> shorten
   end
 
   @doc """
@@ -507,9 +529,9 @@ defmodule Sanctum.Consent.Authz do
   argument as a detail under its own name: text as it is, a list of
   text as a list, and any other value as JSON with its keys in order,
   so what the person reads is what runs. An argument named as a secret
-  (`Prima.Sanitizer`), one whose name or value the preview cannot hold
-  (`Prima.Confirmation.Preview`'s bounds), or more arguments than its
-  details take are refused
+  (`Prima.Sanitizer`), one the preview cannot name, and a request past
+  what it shows whole (`Prima.Confirmation.Preview`'s bounds, as a change
+  is refused) are refused
   `{:invalid_argument, sentence}`: a call the person cannot read in full
   is never asked for. `{:error, :unavailable}` when the athanor's name
   cannot be read.
@@ -529,28 +551,29 @@ defmodule Sanctum.Consent.Authz do
              resource: resource,
              details: details
            ) do
-        {:ok, preview} -> {:ok, preview}
-        {:error, _unheld} -> {:error, {:invalid_argument, unpreviewable()}}
+        {:ok, preview} ->
+          {:ok, preview}
+
+        {:error, {:too_long, name}} ->
+          {:error, {:invalid_argument, too_long(Sanctum.Catalog.words(operation), name)}}
+
+        {:error, _unheld} ->
+          {:error, {:invalid_argument, unpreviewable()}}
       end
     end
   end
 
   defp request_details(args) do
-    cond do
-      map_size(args) > Prima.Confirmation.Preview.max_details() ->
-        {:error, {:invalid_argument, unpreviewable()}}
-
-      Enum.any?(Map.keys(args), &Prima.Sanitizer.sensitive_key?/1) ->
-        {:error,
-         {:invalid_argument, "A request cannot carry a secret: the person enters it in CYFR."}}
-
-      true ->
-        Enum.reduce_while(args, {:ok, %{}}, fn {name, value}, {:ok, details} ->
-          case detail(value) do
-            {:ok, text} -> {:cont, {:ok, Map.put(details, name, text)}}
-            :error -> {:halt, {:error, {:invalid_argument, unpreviewable()}}}
-          end
-        end)
+    if Enum.any?(Map.keys(args), &Prima.Sanitizer.sensitive_key?/1) do
+      {:error,
+       {:invalid_argument, "A request cannot carry a secret: the person enters it in CYFR."}}
+    else
+      Enum.reduce_while(args, {:ok, %{}}, fn {name, value}, {:ok, details} ->
+        case detail(value) do
+          {:ok, text} -> {:cont, {:ok, Map.put(details, name, text)}}
+          :error -> {:halt, {:error, {:invalid_argument, unpreviewable()}}}
+        end
+      end)
     end
   end
 
@@ -566,8 +589,9 @@ defmodule Sanctum.Consent.Authz do
 
   defp detail(value), do: as_json(value)
 
+  # However long: the preview's own bounds refuse what is too long to show.
   defp shown_as_is?(value),
-    do: Prima.Identity.Encoding.text?(value, Prima.Confirmation.Preview.max_text())
+    do: is_binary(value) and Prima.Identity.Encoding.text?(value, max(byte_size(value), 1))
 
   # JSON with every object's keys in order, so one call always reads the
   # same; `null` and numbers as the frame sent them.
@@ -590,9 +614,8 @@ defmodule Sanctum.Consent.Authz do
 
   defp unpreviewable,
     do:
-      "This request cannot be shown in full, so it is not asked: at most " <>
-        "#{Prima.Confirmation.Preview.max_details()} arguments, each named in lowercase " <>
-        "and each value at most #{Prima.Confirmation.Preview.max_text()} bytes of text."
+      "This request cannot be shown, so it is not asked: each argument is named in " <>
+        "lowercase, and its value is JSON."
 
   defp athanor_name(instance, athanor_id) do
     case Sanctum.Tenancy.Athanors.get(instance, athanor_id) do

@@ -50,9 +50,10 @@ defmodule Sanctum.Providers.Confirmation do
       change CYFR ships, read from the stored record alone (`known` in its
       preview, and its opener this client's own session), so the client
       confirms it in one step, its proof's own prompt;
-      and with `words`, what a person reads of the change, as its
+      and with `words`, the change's title and sentence, as its
       operation declares them (`Prima.Operation`), which every surface
-      that shows the record reads.
+      that shows the record reads; what each detail is called is in the
+      preview itself (`Prima.Confirmation.Preview`).
     * `cancel` ends one.
 
   While the CYFR's storage reserve is depleted (`Arca.StorageReserve`),
@@ -232,8 +233,7 @@ defmodule Sanctum.Providers.Confirmation do
         {:record,
          [
            text.("title", []),
-           text.("sentence", []),
-           Arg.new("labels", {:map, Arg.new(nil, :string)}, required: true)
+           text.("sentence", [])
          ]},
         required: true,
         nullable: true,
@@ -393,10 +393,9 @@ defmodule Sanctum.Providers.Confirmation do
   # An open record as a client of its person reads it: its ref, what it
   # would change, as the CYFR stored it, which client asked, the proof
   # this client gives, and the words its operation declares for a person
-  # (`Prima.Operation`), their labels empty when it names none; nil for
-  # an operation that declares none. The words are read from the
-  # declaration, never stored with the record or in its preview, whose
-  # digest the record binds.
+  # (`Prima.Operation`); nil for an operation that declares none. The title
+  # and the sentence are read from the declaration, never stored with the
+  # record or in its preview, which carries the labels alone.
   defp pending(row, methods, one_step) do
     %{
       ref: row.ref,
@@ -459,7 +458,7 @@ defmodule Sanctum.Providers.Confirmation do
 
   defp words(operation) do
     case Sanctum.Catalog.words(operation) do
-      %{} = words -> Map.put(words, :labels, Map.new(Map.get(words, :labels, [])))
+      %{} = words -> Map.take(words, [:title, :sentence])
       nil -> nil
     end
   end

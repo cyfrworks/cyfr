@@ -346,12 +346,23 @@ defmodule Sanctum.Providers.ConfirmationTest do
       assert names.(record) == vectors["entry_fields"]
       assert names.(record.words) == vectors["words_fields"]
 
-      # Each case's words are its operation's declaration, labels and all,
-      # so the vector the box's screen draws from moves with them.
-      for %{"entry" => entry} <- vectors["cases"] do
-        words = Sanctum.Catalog.words(entry["operation"])
-        declared = Map.put(words, :labels, Map.new(Map.get(words, :labels, [])))
-        assert Jason.decode!(Jason.encode!(declared)) == entry["words"], entry["operation"]
+      # Each case's words and its preview's labels are its operation's
+      # declaration, in its order, so the vector the box's screen draws
+      # from moves with them; and each preview is one CYFR stores.
+      for %{"entry" => %{"operation" => operation, "preview" => preview} = entry} <-
+            vectors["cases"] do
+        words = Sanctum.Catalog.words(operation)
+
+        assert %{"title" => words.title, "sentence" => words.sentence} == entry["words"],
+               operation
+
+        labels =
+          for {name, label} <-
+                Prima.Operation.labelled(words, Map.keys(preview["details"] || %{})),
+              do: [name, label]
+
+        assert labels == Map.get(preview, "labels", []), operation
+        assert {:ok, _preview} = Prima.Confirmation.Preview.decode(preview), operation
       end
 
       [%{"entry" => credential} | _] = vectors["cases"]
@@ -442,6 +453,154 @@ defmodule Sanctum.Providers.ConfirmationTest do
 
       assert {:ok, %{state: "confirmed"}} =
                call(session_ctx, "confirm", %{"ref" => ref(carried), "answer" => fragment})
+    end
+
+    # Whoever asks picks how long a change is, so no length may leave a
+    # browser's page saying less than the card: the longest change asked is
+    # carried whole, and one byte more is refused in a person's words where
+    # it is asked, opening nothing.
+    test "the longest change a person is asked goes whole to the account pages, and one byte more is not asked",
+         %{session_ctx: session_ctx} do
+      ask = fn name, tools ->
+        call(session_ctx, "key", "create", %{
+          "name" => name,
+          "scope" => ["execute"],
+          "tools" => tools
+        })
+      end
+
+      tools = fn last ->
+        for(n <- 1..21, do: String.pad_trailing("server:tool-#{n}-", 1000, "x")) ++
+          [String.pad_trailing("server:last-", last, "x")]
+      end
+
+      assert {:error, {:confirmation_required, %{id: id}}} = ask.("sized", tools.(20))
+      size = fn preview -> byte_size(Prima.Identity.Encoding.jcs!(preview)) end
+      room = Prima.Confirmation.Preview.max_bytes() - size.(pending!(session_ctx, id).preview)
+      assert room in 1..(1_024 - 20)
+      longest = tools.(20 + room)
+
+      assert {:error, {:confirmation_required, %{id: id}}} = ask.("sized", longest)
+      assert size.(pending!(session_ctx, id).preview) == Prima.Confirmation.Preview.max_bytes()
+
+      %{request: request, url: url} = requested!(session_ctx, id)
+      [_page, fragment] = String.split(url, "#")
+      assert {:ok, read} = Prima.SignIn.parse_fragment(fragment)
+      assert read["title"] == "Make the API key"
+      assert read["record"]["preview"]["details"]["tools"] == longest
+      assert request.subject == row!(session_ctx, id).digest
+
+      {:ok, %{confirmations: open}} = call(session_ctx, "pending", %{})
+      refused = refusal(ask.("sized", tools.(21 + room)))
+
+      assert refused.message ==
+               "This is too long to show in full where it is confirmed, so it is not asked. " <>
+                 "Name fewer or shorter items under “Reagents it may run”."
+
+      assert refused.class == :invalid_argument
+      {:ok, %{confirmations: still}} = call(session_ctx, "pending", %{})
+      assert Enum.map(still, & &1.ref) == Enum.map(open, & &1.ref)
+    end
+
+    # A stored record that does not read back to its digest is shown by no
+    # surface, so nobody is asked to sign it.
+    test "a stored record that does not read is asked of nobody", %{session_ctx: session_ctx} do
+      import Ecto.Query
+      id = asked!(session_ctx, "unread-key")
+      ref = ref(id)
+      preview = row!(session_ctx, id).preview
+      changed = String.replace(preview, "unread-key", "other-name")
+      refute changed == preview
+
+      {1, _} =
+        Arca.Repo.update_all(
+          from(c in Arca.Schemas.PendingConfirmation, where: c.ref == ^ref),
+          set: [preview: changed]
+        )
+
+      {refused, log} =
+        ExUnit.CaptureLog.with_log(fn ->
+          refusal(call(session_ctx, "request", %{"ref" => ref}))
+        end)
+
+      assert refused.class == :unavailable
+      assert log =~ "does not read"
+    end
+
+    # A preview refuses a detail with a secret's name and cannot tell one
+    # under another name, so each site a person types a secret into is
+    # asked here with one under an ordinary name: no part of it is in what
+    # is stored, shown and carried. The other confirmed acts take names,
+    # ids and public settings alone, shown as typed; a program's command is
+    # one of these.
+    test "a secret typed under an ordinary name is in nothing a person is asked to confirm",
+         %{session_ctx: session_ctx} do
+      planted = "sk-planted-1f9d2c7b5e"
+
+      kept = fn name ->
+        %{entry(name, planted) | "fields" => %{"note" => planted}}
+      end
+
+      made =
+        TestContext.confirmed_change(
+          session_ctx,
+          "vault.create",
+          %{
+            name: "rotated-key",
+            kind: "api_key",
+            fields: %{"note" => "before"},
+            destination: %{"hosts" => ["api.example.com"]}
+          },
+          "rotated-key"
+        )
+
+      {:ok, rotated} =
+        Sanctum.Vault.create(made, %{
+          name: "rotated-key",
+          kind: "api_key",
+          fields: %{"note" => "before"},
+          destination: %{"hosts" => ["api.example.com"]}
+        })
+
+      asks = [
+        {"vault", "create", kept.("planted-key")},
+        {"vault", "rotate",
+         %{"id" => rotated.id, "fields" => %{"note" => planted}, "expected_payload_rev" => 0}},
+        {"oauth", "set_client",
+         %{"provider" => "google", "client_id" => "app", "client_secret" => planted}}
+      ]
+
+      for {tool, action, args} <- asks do
+        assert {:error, {:confirmation_required, %{id: id}}} =
+                 call(session_ctx, tool, action, args),
+               "#{tool}.#{action}"
+
+        %{request: request, url: url} = requested!(session_ctx, id)
+        [_page, fragment] = String.split(url, "#")
+
+        for said <- [
+              row!(session_ctx, id).preview,
+              inspect(pending!(session_ctx, id), limit: :infinity, printable_limit: :infinity),
+              Jason.encode!(Prima.SignIn.encode(request)),
+              Base.url_decode64!(fragment, padding: false)
+            ],
+            do: refute(said =~ planted, "#{tool}.#{action}")
+      end
+
+      {:ok, change} =
+        Opus.Programs.Operations.definition_change("programs.create", "planted", %{
+          id: "new",
+          talk: "terminal",
+          enabled: true,
+          command: "npx -y planted",
+          env: %{"NODE_ENV" => planted},
+          hosts: nil,
+          home: "scratch",
+          home_max_bytes: nil
+        })
+
+      refute Jason.encode!(Map.take(change, [:details, :resource])) =~ planted
+      assert change.details["environment"] == ["NODE_ENV (a literal, not shown)"]
     end
 
     test "an answer confirms once, only its own record, only under the session it was bound to",

@@ -2231,6 +2231,25 @@ defmodule PrismWeb.ProgramsLiveTest do
 
     refute Map.has_key?(details, "grants_asking_again")
     refute has_element?(view, ~s(#system-layer [data-test="confirmation-facts"]), "What goes")
+
+    # Its details read in the order its operation declares, as they do on
+    # the device's window and the account pages.
+    labels =
+      view
+      |> element(~s(#system-layer [data-test="prompt-details"]))
+      |> render()
+      |> LazyHTML.from_fragment()
+      |> LazyHTML.query("dt")
+      |> Enum.map(&(&1 |> LazyHTML.text() |> String.trim()))
+
+    assert labels == [
+             "Command",
+             "Hosts it may reach",
+             "Tools it may offer",
+             "Keeps its files in",
+             "Folder size limit"
+           ]
+
     assert {:ok, ^row} = Arca.ProgramStorage.get(ctx(athanor), "gh")
 
     confirm!(view, user, athanor, "programs.update")

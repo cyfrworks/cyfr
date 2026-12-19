@@ -339,16 +339,8 @@ defmodule Sanctum.Providers.Key do
                "with no line break, tab or other control character, so its confirmation shows it"
          }}
 
-      {:error, :unshowable_tools} ->
-        {:error,
-         %Prima.Refusal{
-           class: :invalid_argument,
-           reason: :unshowable_tools,
-           message:
-             "A key names at most #{Prima.Confirmation.Preview.max_list()} tools, each name at most " <>
-               "#{Prima.Confirmation.Preview.max_text()} bytes, so its confirmation shows them " <>
-               "all: name fewer tools on this key"
-         }}
+      {:error, {:invalid_argument, message}} = refused when is_binary(message) ->
+        refused
 
       {:error, reason} when Sanctum.Issuance.standing_refusal?(reason) ->
         {:error, Sanctum.Issuance.standing_refusal(reason)}

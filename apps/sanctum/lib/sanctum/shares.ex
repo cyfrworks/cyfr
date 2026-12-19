@@ -1369,16 +1369,17 @@ defmodule Sanctum.Shares do
 
   # A list of distinct items past the confirmation's bound shows its first
   # items and the count of the rest; each shown item is cut last, so two
-  # that read alike once cut both show.
+  # that read alike once cut both show. The confirmation's bound on the
+  # whole still refuses a share whose lists are too long together, in a
+  # sentence to the person sharing (`Sanctum.Consent.Authz`).
   defp bounded(name, items) do
     {shown, rest} = Enum.split(items, Prima.Confirmation.Preview.max_list())
     shown = {name, Enum.map(shown, &fitted/1)}
     if rest == [], do: [shown], else: [shown, {name <> "_more", "#{length(rest)} more"}]
   end
 
-  # An item the confirmation's bound cannot hold whole, cut to it at a
-  # character's edge and marked, so no answer the owner could give
-  # prevents a share; the bound stays the preview's.
+  # An item the confirmation's bound on one text cannot hold whole, cut to
+  # it at a character's edge and marked.
   defp fitted(item), do: fitted(item, Prima.Confirmation.Preview.max_text())
 
   defp fitted(item, max) do

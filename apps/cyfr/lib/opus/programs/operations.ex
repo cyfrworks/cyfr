@@ -1432,9 +1432,9 @@ defmodule Opus.Programs.Operations do
   defp unshowable,
     do:
       {:invalid_argument,
-       "This program cannot be shown in full in its confirmation, so it is not asked: " <>
-         "its command at most #{Prima.Confirmation.Preview.max_text()} bytes and at most " <>
-         "64 environment variables."}
+       "This program cannot be shown in full in its confirmation, so it is not asked: its " <>
+         "command or a setting holds a line break or another control character, or its stored " <>
+         "settings do not read."}
 
   @doc """
   The `program_definition` change `operation` (`programs.create`,

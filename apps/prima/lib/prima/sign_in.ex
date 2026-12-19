@@ -19,8 +19,11 @@ defmodule Prima.SignIn do
       confirmation's whole record (`Prima.Confirmation`), whose digest
       must be `subject`, and
       `title`, the words its operation declares for it ("Add the
-      program"), from which the page names the change once it found the
-      record is the one it signs (`tests/fixtures/confirm_words.json`).
+      program"). Once the page found the record is the one it signs, it
+      names the change by the title and draws the facts of the record's
+      preview, and shows nothing to press before
+      (`tests/fixtures/confirm_words.json`). Every record there is fits
+      the fragment (`Prima.Confirmation.Preview.max_bytes/0`).
     * `registry` — `registry_request`, the `Prima.RegistryRequest` the
       person is asked to sign, without `signer` and `sig`: whoever signs
       chooses the signer, as in the log, so the account pages set it to the

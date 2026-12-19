@@ -870,11 +870,7 @@ func (srv *Server) page(w http.ResponseWriter, d pageData) {
 	}
 	if v.Confirm != nil {
 		d.Reread = fmt.Sprintf("%d;url=/confirm?ref=%s", int(confirmWindow.Seconds()), url.QueryEscape(v.Confirm.Ref))
-		var labels map[string]string
-		if v.Confirm.Words != nil {
-			labels = v.Confirm.Words.Labels
-		}
-		d.Fields = PreviewFields(v.Confirm.Preview, labels)
+		d.Fields = PreviewFields(v.Confirm.Preview)
 	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	_ = pages.Execute(w, d)
@@ -919,10 +915,11 @@ func warnings(r disk.Report) []string {
 
 // PreviewFields is a confirmation's preview as the shell draws it under
 // the change's question (PendingConfirm.Question), which names the
-// change and its resource: where it was asked, then each detail by its
-// label in labels, or by its own name where labels has none, in the
-// details' order, each value as text.
-func PreviewFields(preview map[string]any, labels map[string]string) [][2]string {
+// change and its resource: where it was asked, then each detail as text,
+// by the labels the preview carries and in their order
+// (Prima.Confirmation.Preview). A detail they do not name, as in a record
+// stored without labels, follows by its own name, so none goes undrawn.
+func PreviewFields(preview map[string]any) [][2]string {
 	var fields [][2]string
 	athanor, _ := preview["athanor"].(string)
 	home, _ := preview["home"].(string)
@@ -933,12 +930,22 @@ func PreviewFields(preview map[string]any, labels map[string]string) [][2]string
 		fields = append(fields, [2]string{"In", athanor + home})
 	}
 	details, _ := preview["details"].(map[string]any)
-	for _, k := range slices.Sorted(maps.Keys(details)) {
-		label := labels[k]
-		if label == "" {
-			label = k
+	details = maps.Clone(details)
+	labels, _ := preview["labels"].([]any)
+	for _, each := range labels {
+		pair, _ := each.([]any)
+		if len(pair) != 2 {
+			continue
 		}
-		fields = append(fields, [2]string{label, display(details[k])})
+		name, _ := pair[0].(string)
+		label, _ := pair[1].(string)
+		if value, named := details[name]; named && label != "" {
+			fields = append(fields, [2]string{label, display(value)})
+			delete(details, name)
+		}
+	}
+	for _, name := range slices.Sorted(maps.Keys(details)) {
+		fields = append(fields, [2]string{name, display(details[name])})
 	}
 	return fields
 }
