@@ -191,7 +191,7 @@ defmodule PrismWeb.VaultLive do
       |> assign(:managing, nil)
       |> assign(:made, nil)
       |> assign(:answer, nil)
-      |> assign(:unfolded, [])
+      |> assign(:unfolded, %{})
       |> assign(:shares_before_sheet, MapSet.new())
       |> assign(:pending_grant, nil)
       |> assign(:grant_at, nil)
@@ -295,7 +295,7 @@ defmodule PrismWeb.VaultLive do
     {:noreply,
      assign(socket,
        show_add: shown,
-       unfolded: [],
+       unfolded: %{},
        client_provider: if(shown == "client", do: params["provider"]),
        client_needed: if(shown == "client", do: socket.assigns.client_needed)
      )}
@@ -403,7 +403,7 @@ defmodule PrismWeb.VaultLive do
           {:noreply,
            socket
            |> fetch_entries()
-           |> assign(show_add: nil, unfolded: [])
+           |> assign(show_add: nil, unfolded: %{})
            |> made(answer)}
 
         {:asked, socket} ->
@@ -885,8 +885,10 @@ defmodule PrismWeb.VaultLive do
   # stored under the field typed, else the first field the need that opened
   # the form reads, else the vault's own; the destination and disclosure
   # the form submitted are laid over it, which changes nothing while
-  # Advanced is untouched. With lines there, they are the fields, as typed,
-  # under the name as the builder names every credential.
+  # Advanced is untouched. With lines there, they are the fields, each
+  # line without the spaces around it and its value otherwise as typed
+  # (`split_lines/1`), under the name as the builder names every
+  # credential.
   defp create_args(kind, name, params, need) do
     advanced = %{
       "destination" => SystemLayer.destination_params(params),
@@ -997,12 +999,19 @@ defmodule PrismWeb.VaultLive do
   defp refused(socket, at, words, field) do
     socket
     |> assign(:answer, %{at: at, refusal: words, field: field})
-    |> update(:unfolded, &Enum.uniq(List.wrap(fold_of(at, field)) ++ &1))
+    |> unfold(fold_of(at, field))
   end
 
+  # Each refusal that lands in a fold is counted for it, so each draws the
+  # fold anew (`fold_id/2`).
+  defp unfold(socket, nil), do: socket
+
+  defp unfold(socket, fold),
+    do: update(socket, :unfolded, &Map.update(&1, fold, 1, fn n -> n + 1 end))
+
   # The fold a form keeps a field in, which a refusal under that field
-  # opens: it stays open until the form closes, so it does not shut on the
-  # person mending the field.
+  # opens: it stays as it is until the form closes or the next refusal
+  # lands in it, so it does not shut on the person mending the field.
   @advanced ~w(destination_scheme destination_port destination_methods destination_paths)
   defp fold_of(:create, field) when field in ~w(provider_hint field kind fields),
     do: "vault-create-advanced"
@@ -1015,10 +1024,16 @@ defmodule PrismWeb.VaultLive do
 
   defp fold_of(_at, _field), do: nil
 
-  # A fold a refusal opened is another element than the closed one, drawn
-  # open: `details_fold/1` leaves a fold as the person set it, so the one
-  # they closed is not opened by a later draw.
-  defp fold_id(id, unfolded), do: if(id in unfolded, do: id <> "-open", else: id)
+  # A fold a refusal opened is another element than the one before it,
+  # drawn open: `details_fold/1` leaves a fold as the person set it, so
+  # one they closed is opened again only by being drawn as a new one, under
+  # an id that counts the refusals that landed in it.
+  defp fold_id(id, unfolded) do
+    case unfolded do
+      %{^id => refusals} -> "#{id}-open-#{refusals}"
+      _closed -> id
+    end
+  end
 
   # The field of `form` a refusal is about, by the argument its owner
   # names in it: the admission's `Field '<argument>'`, the destination
@@ -1799,7 +1814,7 @@ defmodule PrismWeb.VaultLive do
           </p>
           <.details_fold
             id={fold_id("vault-create-advanced", @unfolded)}
-            open={"vault-create-advanced" in @unfolded}
+            open={is_map_key(@unfolded, "vault-create-advanced")}
             summary="Advanced"
           >
             <div class="space-y-4">
@@ -1943,7 +1958,7 @@ defmodule PrismWeb.VaultLive do
           />
           <.details_fold
             id={fold_id("vault-oauth-endpoints", @unfolded)}
-            open={"vault-oauth-endpoints" in @unfolded}
+            open={is_map_key(@unfolded, "vault-oauth-endpoints")}
             summary={endpoints_words(@presets)}
           >
             <div class="grid gap-4 sm:grid-cols-2">
@@ -1969,7 +1984,7 @@ defmodule PrismWeb.VaultLive do
           </.details_fold>
           <.details_fold
             id={fold_id("vault-oauth-advanced", @unfolded)}
-            open={"vault-oauth-advanced" in @unfolded}
+            open={is_map_key(@unfolded, "vault-oauth-advanced")}
             summary="Advanced"
           >
             <.destination_more prefix="oauth" answer={@answer} at={:oauth} />
@@ -2659,13 +2674,11 @@ defmodule PrismWeb.VaultLive do
           </.form_field>
           <%!-- The secret is required until the public choice, which takes the
                requirement off and puts it back when unticked: the form's own
-               markup decides, the owner refuses an empty one all the same.
-               A tick box's words are its label, tied to it by its id:
-               `form_field/1` draws a label over its control, not beside one. --%>
+               markup decides, the owner refuses an empty one all the same. --%>
           <.typed id="vault-client-public-typed">
-            <label
+            <.tick_field
               for="vault-client-public"
-              class="flex items-center gap-2 text-note text-text-secondary"
+              label="A public client: it has no secret, and any stored secret is removed"
             >
               <input
                 id="vault-client-public"
@@ -2673,9 +2686,10 @@ defmodule PrismWeb.VaultLive do
                 name="public_client"
                 value="true"
                 data-test="client-public"
+                class="mt-1"
                 phx-click={JS.toggle_attribute({"required", "required"}, to: "#vault-client-secret")}
-              /> A public client: it has no secret, and any stored secret is removed
-            </label>
+              />
+            </.tick_field>
           </.typed>
           <div class="flex flex-wrap items-center gap-2">
             <.button type="submit" phx-disable-with="Storing…">Store the app</.button>
@@ -2959,12 +2973,11 @@ defmodule PrismWeb.VaultLive do
           </.typed>
         </.form_field>
       </div>
-      <%!-- A tick box's words are its label, tied to it by its id:
-            `form_field/1` draws a label over its control, not beside one. --%>
       <.typed id={"vault-#{@key}-disclose-typed"}>
-        <label
+        <.tick_field
           for={"vault-#{@key}-disclose"}
-          class="flex items-start gap-2 text-read text-text-secondary"
+          label="Let reagents read the value itself"
+          hint="Left off, no reagent is ever handed it: CYFR sends it with requests bound for where the key goes, and a reagent asking for it is refused."
         >
           <input
             id={"vault-#{@key}-disclose"}
@@ -2973,13 +2986,9 @@ defmodule PrismWeb.VaultLive do
             value="true"
             checked={@disclosed}
             data-test={"#{@prefix}-disclose"}
+            class="mt-1"
           />
-          <span class="max-w-prose-line">
-            Let reagents read the value itself. Left off, no reagent is ever handed it: CYFR
-            sends it with requests bound for where the key goes, and a reagent asking for it is
-            refused.
-          </span>
-        </label>
+        </.tick_field>
       </.typed>
     </fieldset>
     """

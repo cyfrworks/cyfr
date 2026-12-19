@@ -623,7 +623,7 @@ async function createOnVault(page, spec) {
   if (spec.refused_first) {
     await form.locator('textarea[name="fields"]').fill(spec.refused_first);
     await form.locator('button[type="submit"]').click();
-    const under = page.locator("#vault-create-advanced-open[open] #vault-create-fields-refusal");
+    const under = page.locator('[id^="vault-create-advanced-open-"][open] #vault-create-fields-refusal');
     const shown = await under.waitFor({ timeout: 30_000 }).then(() => true).catch(() => false);
     refused = {
       shown,
@@ -636,7 +636,7 @@ async function createOnVault(page, spec) {
     };
     await form.locator('textarea[name="fields"]').fill("");
     refused.gone = await under.waitFor({ state: "detached", timeout: 30_000 }).then(() => true).catch(() => false);
-    refused.still_open = await page.locator("#vault-create-advanced-open[open]").count();
+    refused.still_open = await page.locator('[id^="vault-create-advanced-open-"][open]').count();
   }
   secretOnPage = true;
   await form.locator('textarea[name="fields"]').fill(`${spec.field}=${spec.key}`);
