@@ -113,20 +113,42 @@ defmodule Sanctum.Vault.OAuth do
 
   @doc """
   What a confirmation shows of an account beside where its token may be
-  sent (`Prima.Confirmation.Preview`'s details): its provider, the scopes
-  it is asked for and, unless it is the one CYFR ships for that provider,
-  the token address `endpoints` names, which is sent the refresh token
-  and the sign-in app's secret (`refresh_address`: a preview takes no
-  detail named for a token).
+  sent (`Prima.Confirmation.Preview`'s details): its provider and the
+  scopes it is asked for; and, each unless it is what CYFR ships for that
+  provider, the token address, which is sent the refresh token and the
+  sign-in app's secret (`refresh_address`: a preview takes no detail named
+  for a token), the address the person signs in at, now and at every
+  reconnect (`sign_in_address`), and each parameter added to it
+  (`sign_in_extras`), which can ask for what no scope says. The value of a
+  parameter named as a secret is (`Prima.Sanitizer.sensitive_key?/1`) is
+  said to be unshown, never left out.
   """
   @spec account_details(String.t(), map(), [String.t()]) ::
           %{String.t() => String.t() | [String.t()]}
   def account_details(provider, endpoints, scopes) do
-    details = %{"provider" => provider, "scopes" => if(scopes == [], do: "none", else: scopes)}
+    shipped =
+      case preset(provider) do
+        %{endpoints: endpoints} -> endpoints
+        nil -> %{}
+      end
 
-    case {endpoints["token_url"], preset(provider)} do
-      {shipped, %{endpoints: %{"token_url" => shipped}}} -> details
-      {token_url, _not_shipped} -> Map.put(details, "refresh_address", token_url)
+    %{"provider" => provider, "scopes" => if(scopes == [], do: "none", else: scopes)}
+    |> put_own("refresh_address", endpoints["token_url"], shipped["token_url"])
+    |> put_own("sign_in_address", endpoints["authorize_url"], shipped["authorize_url"])
+    |> put_own("sign_in_extras", extras(endpoints), extras(shipped))
+  end
+
+  defp put_own(details, _name, same, same), do: details
+  defp put_own(details, _name, [], _shipped), do: details
+  defp put_own(details, name, own, _shipped), do: Map.put(details, name, own)
+
+  defp extras(endpoints) do
+    for {name, value} <- Enum.sort(endpoints["extra_params"] || %{}) do
+      cond do
+        Prima.Sanitizer.sensitive_key?(name) -> "#{name} (its value is not shown)"
+        is_binary(value) -> "#{name} = #{value}"
+        true -> "#{name} = #{Jason.encode!(value)}"
+      end
     end
   end
 

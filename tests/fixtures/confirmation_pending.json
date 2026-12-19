@@ -162,7 +162,11 @@
               "read",
               "write"
             ],
-            "disclosed": "no"
+            "disclosed": "no",
+            "sign_in_address": "https://acme.example/authorize",
+            "sign_in_extras": [
+              "user_scope = admin"
+            ]
           },
           "labels": [
             [
@@ -176,6 +180,14 @@
             [
               "refresh_address",
               "Its refresh token is sent to"
+            ],
+            [
+              "sign_in_address",
+              "Signs you in at"
+            ],
+            [
+              "sign_in_extras",
+              "And asks there for"
             ],
             [
               "scopes",
@@ -227,6 +239,18 @@
           "label": "Its refresh token is sent to",
           "lines": [
             "https://tokens.acme.example/token"
+          ]
+        },
+        {
+          "label": "Signs you in at",
+          "lines": [
+            "https://acme.example/authorize"
+          ]
+        },
+        {
+          "label": "And asks there for",
+          "lines": [
+            "user_scope = admin"
           ]
         },
         {

@@ -1076,6 +1076,7 @@ defmodule PrismWeb.VaultLive do
         "provider" -> "provider_hint"
         "scopes" -> "oauth_scopes"
         "refresh_address" -> "oauth_endpoints.token_url"
+        "sign_in_address" -> "oauth_endpoints.authorize_url"
         part -> "destination." <> part
       end
 

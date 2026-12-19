@@ -1948,17 +1948,18 @@ defmodule PrismWeb.VaultLiveTest do
       waiting_card(view, ref)
       open = "[data-test=confirmation-facts]"
 
-      assert Enum.take(texts(view, open <> " dt"), -5) == [
+      assert Enum.take(texts(view, open <> " dt"), -6) == [
                "Provider",
                "May be sent to",
                "Its refresh token is sent to",
+               "Signs you in at",
                "Scopes",
                "Reagents may read it"
              ]
 
       assert texts(view, open <> " dd bdi.block") ==
                ["acme", "api.acme.example", "https://tokens.acme.example/token"] ++
-                 ["read", "write", "no"]
+                 ["https://acme.example/authorize", "read", "write", "no"]
 
       {:ok, _ended} =
         Sanctum.Gate.call_external("confirmation", ctx, %{"action" => "cancel", "ref" => ref})

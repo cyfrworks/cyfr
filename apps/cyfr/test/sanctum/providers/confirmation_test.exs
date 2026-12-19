@@ -458,12 +458,14 @@ defmodule Sanctum.Providers.ConfirmationTest do
     # An account's whole record, at a provider CYFR ships and at one it does
     # not, connected here or entered with a token held already: who it is
     # with, where its token may be sent and, at a provider of one's own,
-    # where the refresh token goes, before its scopes.
+    # where the refresh token goes and the address the person signs in at
+    # with all it asks for there, before its scopes.
     test "an account is asked with its provider, its scopes and where its tokens go",
          %{session_ctx: session_ctx} do
       acme = %{
         "authorize_url" => "https://acme.example/authorize",
-        "token_url" => "https://tokens.acme.example/token"
+        "token_url" => "https://tokens.acme.example/token",
+        "extra_params" => %{"user_scope" => "admin", "token_access_type" => "offline"}
       }
 
       for provider <- ["google", "acme"],
@@ -486,7 +488,12 @@ defmodule Sanctum.Providers.ConfirmationTest do
 
       for {args, provider, token} <- [
             {google, "google", []},
-            {own, "acme", [["refresh_address", "Its refresh token is sent to"]]}
+            {own, "acme",
+             [
+               ["refresh_address", "Its refresh token is sent to"],
+               ["sign_in_address", "Signs you in at"],
+               ["sign_in_extras", "And asks there for"]
+             ]}
           ],
           {operation, extra, read} <- [{"authorize", %{}, "no"}, {"create", held, "yes"}] do
         stored = extra["fields"] && ["access_token", "refresh_token"]
@@ -509,7 +516,17 @@ defmodule Sanctum.Providers.ConfirmationTest do
                        "disclosed" => read
                      },
                      Map.merge(
-                       if(token == [], do: %{}, else: %{"refresh_address" => acme["token_url"]}),
+                       if(token == [],
+                         do: %{},
+                         else: %{
+                           "refresh_address" => acme["token_url"],
+                           "sign_in_address" => acme["authorize_url"],
+                           "sign_in_extras" => [
+                             "token_access_type (its value is not shown)",
+                             "user_scope = admin"
+                           ]
+                         }
+                       ),
                        if(stored, do: %{"field_names" => stored}, else: %{})
                      )
                    ),
@@ -541,6 +558,9 @@ defmodule Sanctum.Providers.ConfirmationTest do
               Sanctum.CyfrCache.take(session_ctx.instance, {:vault_oauth_pending, made.state})
 
             assert made.url =~ "scope=gmail.readonly+calendar"
+
+            # What the address asks beside the scopes was shown.
+            assert made.url =~ "user_scope=admin" == (provider == "acme")
             target
           else
             {:ok, row} = Arca.VaultStorage.get(Context.actor(session_ctx), made.entry.id)

@@ -317,6 +317,18 @@
           ]
         ],
         [
+          "Signs you in at",
+          [
+            "https://acme.example/authorize"
+          ]
+        ],
+        [
+          "And asks there for",
+          [
+            "user_scope = admin"
+          ]
+        ],
+        [
           "Scopes",
           [
             "read",
@@ -359,6 +371,10 @@
               "scopes": [
                 "read",
                 "write"
+              ],
+              "sign_in_address": "https://acme.example/authorize",
+              "sign_in_extras": [
+                "user_scope = admin"
               ]
             },
             "home": "https://alice.example",
@@ -376,6 +392,14 @@
                 "Its refresh token is sent to"
               ],
               [
+                "sign_in_address",
+                "Signs you in at"
+              ],
+              [
+                "sign_in_extras",
+                "And asks there for"
+              ],
+              [
                 "scopes",
                 "Scopes"
               ],
@@ -391,7 +415,7 @@
           "rp_id": "alice.example"
         },
         "return": "https://alice.example/login",
-        "subject": "sha256:8db8b161e9917171b1e90fe51b26786635ca09c995718f0f79372460ec91b3c4",
+        "subject": "sha256:54e6b898f54a7e9af386210c889bba1b2e433eac28efb5d555ab7b13faa24542",
         "title": "Connect an account as the credential"
       },
       "says": "Connect an account as the credential acme"
