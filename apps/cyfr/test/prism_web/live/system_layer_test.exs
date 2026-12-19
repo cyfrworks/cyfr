@@ -3314,6 +3314,135 @@ defmodule PrismWeb.SystemLayerTest do
       Cyfr.Test.Sandbox.end_views()
     end
 
+    # A person's page in the program `agent` names, the CYFR app's own by
+    # default, and an API key asked for on it.
+    defp key_asked(user, agent, opts \\ [provider: "unlock"]) do
+      {view, _html} =
+        Phoenix.ConnTest.build_conn()
+        |> Plug.Conn.put_req_header("user-agent", agent)
+        |> log_in_user(user, opts)
+        |> mount_athanor("/api-keys")
+
+      name = "app-key-#{System.unique_integer([:positive])}"
+      render_submit(view, "create", %{"name" => name})
+      {view, name}
+    end
+
+    defp agent(product),
+      do:
+        "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) " <>
+          "#{product}Chrome/156.0.8078.129 Safari/537.36"
+
+    test "an app too old to show a confirmation is told to update and offered no window, " <>
+           "and its device's answer is taken as any is",
+         %{user: user, local: local} do
+      {view, name} = key_asked(user, agent("CYFR/0.6.0-alpha.22 "))
+
+      told = fn ->
+        refute_push_event(view, "system_layer:confirm_here", %{})
+        refute has_element?(view, ~s([data-test="confirm-device"]))
+        refute has_element?(view, ~s([data-test="confirm-passkey"]))
+        assert has_element?(view, ~s([data-test="prompt-dismiss"]), "Cancel")
+
+        assert view
+               |> element(~s([data-test="confirmation-status"]))
+               |> render()
+               |> LazyHTML.from_fragment()
+               |> LazyHTML.text()
+               |> String.split()
+               |> Enum.join(" ") ==
+                 "This CYFR app is older than this CYFR and cannot confirm this change. " <>
+                   "To update it, choose Update CYFR in the menu at the app's lower " <>
+                   "left, then do this again. Or do it in a browser signed in to this CYFR, " <>
+                   "where your passkey confirms it."
+      end
+
+      told.()
+
+      # Asked again while it waits, the same card, and no window.
+      render_submit(view, "create", %{"name" => name})
+      told.()
+
+      # What the app calls itself decides nothing: its device's answer to
+      # the record's own request confirms it, and the page makes the key.
+      assert {:ok, [%{ref: ref, operation: "key.create"}]} =
+               Arca.PendingConfirmations.list_open(Sanctum.Context.actor(local), local.user_id)
+
+      %{ctx: device, key: key} = Sanctum.Test.Devices.paired!(user.user_id)
+      Sanctum.TestContext.account!(user.user_id, device: elem(key, 0))
+
+      confirmation = fn action, args ->
+        Sanctum.Providers.Confirmation.handle(
+          device,
+          Map.merge(args, %{"action" => action, "ref" => ref})
+        )
+      end
+
+      {:ok, %{request: encoded}} = confirmation.("request", %{})
+      {:ok, request} = Prima.SignIn.decode(encoded)
+
+      answer =
+        request |> Sanctum.Test.Devices.answer(key) |> Prima.SignIn.DeviceAnswer.encode()
+
+      assert {:ok, %{state: "confirmed"}} = confirmation.("confirm", %{"answer" => answer})
+
+      wait_until(
+        fn -> :sys.get_state(view.pid).socket.assigns.new_key != nil end,
+        2_000,
+        "the minted key"
+      )
+
+      assert Enum.count(api_keys(local), &(&1.name == name)) == 1
+      Cyfr.Test.Sandbox.end_views()
+    end
+
+    test "an older app's first render with a pending confirmation offers only the update" do
+      user = test_user()
+      older_agent = agent("CYFR/0.6.0-alpha.22 ")
+      {_asking, _name} = key_asked(user, older_agent)
+
+      conn =
+        Phoenix.ConnTest.build_conn()
+        |> Plug.Conn.put_req_header("user-agent", older_agent)
+        |> log_in_user(user, provider: "unlock")
+
+      {:ok, view, first_html} = live(conn, athanor_path("/api-keys"))
+
+      first = LazyHTML.from_document(first_html)
+      drawn = &(first |> LazyHTML.query(~s([data-test="#{&1}"])) |> LazyHTML.text())
+
+      assert drawn.("confirmation-status") =~ "older than this CYFR"
+      assert drawn.("confirm-device") == ""
+      refute_push_event(view, "system_layer:confirm_here", %{})
+      Cyfr.Test.Sandbox.end_views()
+    end
+
+    test "an app that can show a confirmation, and one of no release, open the device's window" do
+      for product <- ["CYFR/#{Prima.Confirmation.first_app()} ", "CYFR/0.0.0-ci ", ""] do
+        {view, _name} = key_asked(test_user(), agent(product))
+        assert_push_event(view, "system_layer:confirm_here", %{url: url})
+        assert url =~ "http://127.0.0.1:7340/confirm?ref=cnr_"
+        refute has_element?(view, ~s([data-test="confirmation-status"])), product
+      end
+
+      Cyfr.Test.Sandbox.end_views()
+    end
+
+    test "a browser is offered its passkey, whatever it calls itself" do
+      for product <- ["", "CYFR/0.6.0-alpha.22 "] do
+        {view, _name} = key_asked(test_user(), agent(product), [])
+        assert has_element?(view, ~s([data-test="confirm-passkey"])), product
+
+        refute has_element?(
+                 view,
+                 ~s([data-test="confirmation-status"]),
+                 "older than this CYFR"
+               )
+      end
+
+      Cyfr.Test.Sandbox.end_views()
+    end
+
     test "a webhook the page asked for is made once its confirmation is proven",
          %{conn: conn, local: local} do
       wasm = Cyfr.Test.Guests.wasm(:reagent)
