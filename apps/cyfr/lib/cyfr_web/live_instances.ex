@@ -12,14 +12,16 @@ defmodule CyfrWeb.LiveInstances do
   holding its kind and the opening's activation. An entry ends with its
   process.
 
-  Two readers. The upload channel (`CyfrWeb.UploadChannel`) admits a join
+  Three readers. The upload channel (`CyfrWeb.UploadChannel`) admits a join
   only for a LiveView registered under the CYFR and activation its own
   socket was admitted for, so an upload token one CYFR's page signed
-  registers nothing at another's, whose endpoint secret is the same. And
+  registers nothing at another's, whose endpoint secret is the same.
   `CyfrWeb.LiveSocket.disconnect/1` ends every socket one opening holds,
   and no other's: the sockets carry no id a broadcast could reach. The
   opening's close ends its device channels and frame connections the same
-  way, by their kinds here.
+  way, by their kinds here. And the console's serializer
+  (`CyfrWeb.LiveSerializer`) knows by `socket?/1` whether the process that
+  spawned it is the socket a frame came in on.
   """
 
   @typedoc """

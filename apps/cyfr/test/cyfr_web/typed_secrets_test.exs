@@ -265,7 +265,9 @@ defmodule CyfrWeb.TypedSecretsTest do
       %{payload: %{"value" => rewritten} = payload} = decoded(form(value))
 
       assert Map.delete(payload, "value") == Map.delete(form(value), "value")
-      refute rewritten =~ "sk"
+      # The value whole: a token is random text, and may hold any two letters.
+      refute rewritten =~ "sk%2Bone%20two"
+      refute rewritten =~ "sk+one two"
 
       assert [
                "name=a+b%26c",
@@ -316,7 +318,7 @@ defmodule CyfrWeb.TypedSecretsTest do
     end
 
     test "that does not decode is held as it stands, and the socket does not crash" do
-      refute decoded(form("typed_secret%5Bvalue%5D=sk-%zz")).payload["value"] =~ "sk-"
+      refute decoded(form("typed_secret%5Bvalue%5D=sk-%zz")).payload["value"] =~ "sk-%zz"
     end
 
     test "of any other message is Phoenix's own" do

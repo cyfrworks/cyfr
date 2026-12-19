@@ -341,6 +341,25 @@ defmodule CyfrWeb.ContextGuardRosterTest do
              [true, false, false, true, false, false, false, false, false]
   end
 
+  test "the delivery check reads a task named with which of its kind it is" do
+    planted = """
+    defmodule PrismWeb.PlantedTask do
+      use PrismWeb, :live_view
+
+      def handle_async({:answer, which}, {:ok, {tag, result}}, socket),
+        do: CyfrWeb.ContextGuard.deliver(ended(socket, which), tag, &shown(&1, result))
+
+      def handle_async({:answer, _which}, {:ok, {_tag, result}}, socket),
+        do: {:noreply, shown(socket, result)}
+
+      def handle_async({:other, _which}, {:ok, result}, socket),
+        do: {:noreply, shown(socket, result)}
+    end
+    """
+
+    assert planted |> answer_clauses(:answer) |> Enum.map(&delivered?/1) == [true, false]
+  end
+
   # The `def` clauses in `source` whose head may take `answer`, as
   # `{line, args, body, how}`: `how` is `:taken`, `:open` or `:unreadable`.
   defp answer_clauses(source, answer) do
@@ -371,8 +390,13 @@ defmodule CyfrWeb.ContextGuardRosterTest do
   # catch-all clause (`msg`, `assigns`) is taken to follow the one that takes the answer.
   defp takes(:handle_info, [message, _socket], answer), do: message |> strip() |> leading(answer)
 
-  defp takes(:handle_async, [name, _result, _socket], answer),
-    do: name |> strip() |> named(answer)
+  # A task whose page may run several of a kind is named `{answer, which}`.
+  defp takes(:handle_async, [name, _result, _socket], answer) do
+    case strip(name) do
+      {kind, _which} -> named(kind, answer)
+      name -> named(name, answer)
+    end
+  end
 
   defp takes(:update, [assigns, _socket], answer), do: assigns |> strip() |> keyed(answer)
   defp takes(_name, _args, _answer), do: false

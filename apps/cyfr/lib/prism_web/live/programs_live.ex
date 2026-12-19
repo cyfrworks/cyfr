@@ -90,8 +90,12 @@ defmodule PrismWeb.ProgramsLive do
 
   Adding a program, every edit that changes its definition and removing
   one are each confirmed by the person (`program_definition`): the system
-  layer shows the whole definition, and the page repeats the change once
-  it is confirmed (`system_layer_repeat/4`). A removal's confirmation says that
+  layer shows the whole definition, and the change is made again once it is
+  confirmed, by the page (`system_layer_repeat/4`) or, for the program
+  form's, by the browser sending the form again. The browser keeps what is
+  typed into the form's env: a key pasted there by mistake reaches neither
+  the page's events nor its state, and is opened (`CyfrWeb.TypedSecrets`)
+  by the call that saves, whose owner refuses it. A removal's confirmation says that
   its folder goes with it.
 
   An expanded row's details are read again after it is enabled or
@@ -177,10 +181,10 @@ defmodule PrismWeb.ProgramsLive do
 
   @forms ~w(add program)
 
-  # The events that call off the page's process, one at a time. While one
-  # runs, every control that sends one is drawn disabled, so a press is
-  # never dropped unseen.
-  @calls ~w(add_program delete toggle_enabled test refresh restart reset_home upgrade set_hosts open set_up)
+  # The events that call off the page's process, one at a time, and so does
+  # `add_program` (`free?/2`). While one runs, every control that sends one
+  # is drawn disabled, so a press is never dropped unseen.
+  @calls ~w(delete toggle_enabled test refresh restart reset_home upgrade set_hosts open set_up)
 
   # How CYFR talks to a program, as the program form offers it.
   @talks ~w(terminal mcp brain browser)
@@ -229,7 +233,10 @@ defmodule PrismWeb.ProgramsLive do
       # Whether a terminal this page opens adds the way back to Aqua.
       |> assign(:from_aqua, false)
       # What the page is doing until a call's answer comes; nil when idle.
+      # `:calls` is the words of every call that runs, the newest first:
+      # one, and an approved change's beside it.
       |> assign(:working, nil)
+      |> assign(:calls, [])
       # The row an Update or a Reset folder runs on, `{:upgrade | :reset_home,
       # name}`, which offers nothing else meanwhile; nil when none runs.
       |> assign(:acting, nil)
@@ -265,14 +272,7 @@ defmodule PrismWeb.ProgramsLive do
         true -> form
       end
 
-    {:noreply,
-     socket
-     |> pressed()
-     |> assign(:show_add, show)
-     |> assign(:form_error, nil)
-     |> assign(:prefill, %{})
-     |> assign(:adding_browser, false)
-     |> assign(:editing, nil)}
+    {:noreply, socket |> pressed() |> form_closed(show)}
   end
 
   # A form's own Cancel: an Edit closes; a new program's form closes back
@@ -280,14 +280,7 @@ defmodule PrismWeb.ProgramsLive do
   def handle_event("cancel_form", _params, socket) do
     show = if socket.assigns.editing, do: nil, else: "add"
 
-    {:noreply,
-     socket
-     |> pressed()
-     |> assign(:show_add, show)
-     |> assign(:form_error, nil)
-     |> assign(:prefill, %{})
-     |> assign(:adding_browser, false)
-     |> assign(:editing, nil)}
+    {:noreply, socket |> pressed() |> form_closed(show)}
   end
 
   # A program brain's Set up: the window on its steps, or on its sign-in
@@ -310,10 +303,11 @@ defmodule PrismWeb.ProgramsLive do
   end
 
   # What the person has typed and chosen in the program form, kept so
-  # every later render draws the form as they left it. An edit's talk is
-  # the stored row's, whatever the form sends.
+  # every later render draws the form as they left it, all but its env,
+  # which the browser keeps and no change carries. An edit's talk is the
+  # stored row's, whatever the form sends.
   def handle_event("fill_program", params, socket) do
-    fields = ~w(name command talk home disk_mib env console tool_patterns timeout_ms)
+    fields = ~w(name command talk home disk_mib console tool_patterns timeout_ms)
     fields = if socket.assigns.editing, do: fields -- ["talk"], else: fields
 
     typed =
@@ -341,9 +335,7 @@ defmodule PrismWeb.ProgramsLive do
 
         {:noreply,
          socket
-         |> assign(:show_add, "program")
-         |> assign(:form_error, nil)
-         |> assign(:adding_browser, false)
+         |> form_closed("program")
          |> assign(:editing, %{name: name, id: detail[:id], epoch: epoch, config: read})
          |> assign(:prefill, Map.put(prefill, "name", name))}
 
@@ -353,28 +345,36 @@ defmodule PrismWeb.ProgramsLive do
   end
 
   # A new program carries its talk; an edit carries none, since no update
-  # writes it.
+  # writes it. What is wrong with any field but the env is said here, and
+  # nothing is sent; the env is opened by the call that saves (`save/4`).
   def handle_event("add_program", params, socket) do
-    socket = pressed(socket)
+    %{editing: editing} = socket.assigns
     name = form_name(socket, params)
 
-    with {:filled, true} <- {:filled, name != "" and trimmed(params, "command") != ""},
+    with {:free, true} <- {:free, free?(socket, name)},
+         {:filled, true} <- {:filled, name != "" and trimmed(params, "command") != ""},
          {:ok, program} <- program_config(params),
-         {:ok, reach} <- reach(form_talk(socket, params), params, socket.assigns.editing) do
-      config =
-        program
-        |> Map.put("command", trimmed(params, "command"))
-        |> edited(socket.assigns.editing, params)
-        |> with_reach(reach)
-        |> talk(socket.assigns.editing, params)
+         {:ok, reach} <- reach(form_talk(socket, params), params, editing) do
+      program = Map.put(program, "command", trimmed(params, "command"))
 
-      save(socket, name, config)
+      config = fn env, typed ->
+        program
+        |> Map.put("env", env)
+        |> edited(editing, Map.merge(params, typed))
+        |> with_reach(reach)
+        |> talk(editing, params)
+      end
+
+      {:noreply, socket |> pressed() |> save(name, params, config)}
     else
+      {:free, false} ->
+        {:noreply, socket}
+
       {:filled, false} ->
-        {:noreply, assign(socket, :form_error, "Name and command are required.")}
+        {:noreply, socket |> pressed() |> not_sent(name, "Name and command are required.")}
 
       {:error, refusal} ->
-        {:noreply, refuse_form(socket, refusal)}
+        {:noreply, socket |> pressed() |> not_sent(name, refusal)}
     end
   end
 
@@ -435,9 +435,9 @@ defmodule PrismWeb.ProgramsLive do
     socket = pressed(socket)
 
     if socket.assigns.expanded_name == name do
-      {:noreply, socket |> assign(:expanded_name, nil) |> assign(:detail, nil)}
+      {:noreply, socket |> row_closed() |> assign(:expanded_name, nil) |> assign(:detail, nil)}
     else
-      {:noreply, expand_server(socket, name)}
+      {:noreply, socket |> row_closed() |> expand_server(name)}
     end
   end
 
@@ -588,7 +588,7 @@ defmodule PrismWeb.ProgramsLive do
   def handle_info({:focus, name}, socket) do
     if socket.assigns.expanded_name == name,
       do: {:noreply, socket},
-      else: {:noreply, expand_server(socket, name)}
+      else: {:noreply, socket |> row_closed() |> expand_server(name)}
   end
 
   def handle_info({:add_browser, chrome}, socket),
@@ -651,10 +651,10 @@ defmodule PrismWeb.ProgramsLive do
   end
 
   @impl true
-  def handle_async(:call, {:ok, {tag, call, outcome}}, socket),
+  def handle_async({:call, working}, {:ok, {tag, call, outcome}}, socket),
     do:
       CyfrWeb.ContextGuard.deliver(
-        assign(socket, working: nil, acting: nil),
+        ended(socket, working),
         tag,
         &{:noreply, called(&1, call, outcome)}
       )
@@ -662,9 +662,17 @@ defmodule PrismWeb.ProgramsLive do
   # Only the node's shutdown stops a call (`run_to_end/2`), and an answer
   # is taken only through the guard, with the focus it was started under:
   # a stopped call carries none, so nothing is changed for it.
-  def handle_async(:call, {:exit, _reason}, socket), do: {:noreply, socket}
+  def handle_async({:call, _working}, {:exit, _reason}, socket), do: {:noreply, socket}
 
   # ————— a row's call —————
+
+  # The call `working` names has ended: what the page says is what still
+  # runs, if anything does.
+  defp ended(socket, working) do
+    calls = List.delete(socket.assigns.calls, working)
+    acting = if calls != [], do: socket.assigns.acting
+    assign(socket, calls: calls, working: List.first(calls), acting: acting)
+  end
 
   # The call, off the event and run to its end, then the list read again,
   # and the row it names read again when it is the one expanded. A change
@@ -672,6 +680,9 @@ defmodule PrismWeb.ProgramsLive do
   # (`PrismWeb.SystemLayer.repeating/2`), and its answer is the layer's to
   # settle (`settle/3`). `dispatch` makes the call when its arguments are
   # not all `args`: what it adds to them stays in the call's own process.
+  # An approved change goes beside a call that still runs, each named by its
+  # words, so neither's answer takes the other's place: an approved change
+  # whose answer never came would leave its card waiting for it.
   defp call(socket, working, answer, tool, args, dispatch \\ &call_tool/4) do
     ctx = socket.assigns.context
     tag = CyfrWeb.ContextGuard.capture(ctx)
@@ -679,9 +690,9 @@ defmodule PrismWeb.ProgramsLive do
     repeat = if confirmed?(answer), do: SystemLayer.repeating(socket, answer), else: []
 
     socket
-    |> assign(:working, working)
+    |> assign(working: working, calls: [working | List.delete(socket.assigns.calls, working)])
     |> start_async(
-      :call,
+      {:call, working},
       fn ->
         outcome =
           run_to_end(ctx.instance, fn ->
@@ -698,6 +709,62 @@ defmodule PrismWeb.ProgramsLive do
   # The changes a program's definition may need confirmed.
   defp confirmed?({kind, _name}) when kind in [:create, :update, :set_hosts, :delete], do: true
   defp confirmed?(_answer), do: false
+
+  # The form the browser sends again once the change is confirmed, or none
+  # for a change the page repeats itself. It is kept as the person has it
+  # when its confirmation ends: it is a whole definition, and the env no
+  # more than a line of it.
+  defp form_of({:create, _name}, _args), do: {:kept, form_id(nil)}
+  defp form_of({:update, _name}, %{"id" => id}), do: {:kept, form_id(%{id: id})}
+  defp form_of(_answer, _args), do: nil
+
+  # A row's Edit is a form of its own, so one row's change is never sent
+  # from another's form; a new program's stands alone.
+  defp form_id(%{id: id}), do: "edit-program-" <> id
+  defp form_id(nil), do: "add-program"
+
+  # The program form closes, `show` in its place, and with it what it asked
+  # for and waits to be confirmed (`PrismWeb.SystemLayer.form_closed/2`).
+  defp form_closed(socket, show) do
+    socket
+    |> SystemLayer.form_closed(form_id(socket.assigns.editing))
+    |> assign(show_add: show, form_error: nil, prefill: %{}, adding_browser: false, editing: nil)
+  end
+
+  # A row's Settings close, and an Edit that stands in them.
+  defp row_closed(%{assigns: %{editing: %{}}} = socket), do: form_closed(socket, nil)
+  defp row_closed(socket), do: socket
+
+  # An Edit is drawn in its row: one whose row the list no longer holds, or
+  # whose list could not be read, closes. While a call runs it waits for the
+  # answer, which may be its own.
+  defp edit_listed(%{assigns: %{editing: %{id: id}, working: nil}} = socket) do
+    if Enum.any?(socket.assigns.servers, &(&1[:id] == id)),
+      do: socket,
+      else: form_closed(socket, nil)
+  end
+
+  defp edit_listed(socket), do: socket
+
+  # A save answered closes its own form; another that stands by now is the
+  # person's.
+  defp saved(%{assigns: %{editing: editing}} = socket, {kind, name}) do
+    if {kind, editing[:name]} in [{:update, name}, {:create, nil}],
+      do: form_closed(socket, nil),
+      else: socket
+  end
+
+  # A save that asks after its form was closed has no form to be sent again
+  # from.
+  defp form_kept(socket, {:kept, form}) do
+    %{show_add: show, editing: editing} = socket.assigns
+
+    if show == "program" and form_id(editing) == form,
+      do: socket,
+      else: SystemLayer.form_closed(socket, form)
+  end
+
+  defp form_kept(socket, nil), do: socket
 
   # What the page says while a change's call runs.
   defp working({:create, name}), do: "Adding #{name}…"
@@ -729,24 +796,38 @@ defmodule PrismWeb.ProgramsLive do
   defp called(socket, {answer, _tool, _args} = call, {result, servers, detail}) do
     socket = put_servers(socket, servers)
 
+    # The row it read, only while that is still the one open: another's
+    # Settings, and an Edit in them, stay as the person has them.
     socket =
-      case expanded_after(answer) do
-        name when is_binary(name) and is_map(detail) -> expanded(socket, name, detail)
-        _none -> socket
-      end
+      if is_map(detail) and expanded_after(answer) == socket.assigns.expanded_name,
+        do: expanded(socket, socket.assigns.expanded_name, detail),
+        else: socket
 
-    settle(socket, call, result)
+    socket |> settle(call, result) |> edit_listed()
   end
 
   # A change that may need confirming is the system layer's to settle: it
   # shows the confirmation the change asked for, and the page answers
-  # once it was made or refused.
+  # once it was made or refused. What the program form saves is sent again
+  # by the browser, which holds the env: the page holds no change to repeat.
+  # A form whose env was not sent on says why under it.
+  defp settle(socket, {{kind, name} = answer, _tool, _args}, {:error, {:form, refusal}}) do
+    {_released, socket} = SystemLayer.release(socket, answer, :form_unreadable)
+
+    case refusal do
+      :unchanged -> unchanged(socket, name)
+      {_field, words} -> form_refused(socket, kind, name, words, refusal)
+    end
+  end
+
   defp settle(socket, {answer, tool, args}, result) do
     if confirmed?(answer) do
-      case SystemLayer.answer(socket, answer, tool, args, result) do
+      form = form_of(answer, args)
+
+      case SystemLayer.answer(socket, answer, tool, args, result, form: form) do
         {:ok, value, socket} -> answered(socket, answer, {:ok, value})
         {:error, reason, socket} -> answered(socket, answer, {:error, reason})
-        {:asked, socket} -> assign(socket, :form_error, nil)
+        {:asked, socket} -> socket |> assign(:form_error, nil) |> form_kept(form)
       end
     else
       answered(socket, answer, result)
@@ -852,23 +933,14 @@ defmodule PrismWeb.ProgramsLive do
     do: row_refused(socket, name, "Failed: #{error_message(reason)}")
 
   defp answered(socket, {:update, name}, {:ok, result}) do
-    socket
-    |> assign(:show_add, nil)
-    |> assign(:form_error, nil)
-    |> assign(:prefill, %{})
-    |> assign(:editing, nil)
-    |> done(name, "saved", result)
+    socket |> saved({:update, name}) |> done(name, "saved", result)
   end
 
   defp answered(socket, {:update, name}, {:error, reason}),
     do: form_refused(socket, :update, name, "Failed to save: #{error_message(reason)}")
 
   defp answered(socket, {:create, name}, {:ok, result}) do
-    socket
-    |> assign(:show_add, nil)
-    |> assign(:form_error, nil)
-    |> assign(:prefill, %{})
-    |> done(name, "added", result)
+    socket |> saved({:create, name}) |> done(name, "added", result)
   end
 
   defp answered(socket, {:open, _name}, {:ok, %{session: session}}),
@@ -897,17 +969,31 @@ defmodule PrismWeb.ProgramsLive do
   # Edit of the row it saved, an add's under the form that adds. Closed
   # since, or another row's by now, it is said in the row, or in a notice
   # where no such row is listed.
-  defp form_refused(%{assigns: %{editing: %{name: name}}} = socket, :update, name, words),
-    do: refuse_form(socket, McpServersLive.refusal(words))
+  defp form_refused(socket, kind, name, words, refusal \\ nil)
+
+  defp form_refused(
+         %{assigns: %{editing: %{name: name}}} = socket,
+         :update,
+         name,
+         words,
+         refusal
+       ),
+       do: refuse_form(socket, refusal || McpServersLive.refusal(words))
 
   # The browser's form has none of the reach fields: its refusal is its own.
-  defp form_refused(%{assigns: %{editing: nil, show_add: "program"}} = socket, :create, _, words) do
+  defp form_refused(
+         %{assigns: %{editing: nil, show_add: "program"}} = socket,
+         :create,
+         _name,
+         words,
+         refusal
+       ) do
     if socket.assigns.adding_browser,
       do: assign(socket, :form_error, words),
-      else: refuse_form(socket, McpServersLive.refusal(words))
+      else: refuse_form(socket, refusal || McpServersLive.refusal(words))
   end
 
-  defp form_refused(socket, _kind, name, words), do: row_refused(socket, name, words)
+  defp form_refused(socket, _kind, name, words, _refusal), do: row_refused(socket, name, words)
 
   # The program form's refusal: the form's own (its words), or one about
   # a field, `{field, words}`, drawn under that field. One about a field
@@ -934,33 +1020,67 @@ defmodule PrismWeb.ProgramsLive do
   # ————— defining a row —————
 
   # A new row, or the whole definition of the row the form edits; a
-  # definition the form leaves as it was read is not written at all.
-  defp save(%{assigns: %{editing: %{name: name, config: config}}} = socket, name, config),
-    do: {:noreply, unchanged(socket, name)}
+  # definition the form leaves as it was read is not written at all. A
+  # secret can be typed into the env, whatever it is for, so it is opened
+  # (`CyfrWeb.TypedSecrets`), read and handed on in the call's own process;
+  # `config` makes the definition of the env read and of what the form's
+  # boxes held.
+  defp save(socket, name, params, config) do
+    %{editing: editing} = socket.assigns
+    page = TypedSecrets.page(socket)
 
-  defp save(%{assigns: %{editing: %{name: name, epoch: epoch} = editing}} = socket, name, config) do
-    args = %{
-      "name" => name,
-      "id" => editing[:id],
-      "epoch" => epoch,
-      "config" => patched(config, editing)
-    }
+    saved = fn ctx, tool, args, repeat ->
+      opened =
+        TypedSecrets.open(page, params, fn typed ->
+          with {:ok, env} <- parse_env(typed["env"] || "") do
+            case {config.(env, typed), editing} do
+              {read, %{config: read}} ->
+                {:error, {:form, :unchanged}}
 
-    {:noreply, call(socket, working({:update, name}), {:update, name}, "programs.update", args)}
+              {config, editing} ->
+                config = if editing, do: patched(config, editing), else: config
+                call_tool(ctx, tool, Map.put(args, "config", config), repeat)
+            end
+          end
+        end)
+
+      with {:error, {:not_arrived, field}} <- opened,
+           do: {:error, {:form, {field, TypedSecrets.not_arrived()}}}
+    end
+
+    case editing do
+      nil ->
+        args = %{"name" => name}
+        call(socket, working({:create, name}), {:create, name}, "programs.create", args, saved)
+
+      %{epoch: epoch} ->
+        args = %{"name" => name, "id" => editing[:id], "epoch" => epoch}
+        call(socket, working({:update, name}), {:update, name}, "programs.update", args, saved)
+    end
   end
 
-  defp save(socket, name, config) do
-    args = %{"name" => name, "config" => config}
+  # The change the program form saves, as it stands.
+  defp saving(socket, name), do: {if(socket.assigns.editing, do: :update, else: :create), name}
 
-    {:noreply, call(socket, working({:create, name}), {:create, name}, "programs.create", args)}
+  # Whether the form is saved now: a press waits for the call that runs, but
+  # a form whose confirmation the page holds goes beside it, since the
+  # browser sends an approved form once. Never beside its own save.
+  defp free?(%{assigns: %{working: nil}}, _name), do: true
+
+  defp free?(%{assigns: %{calls: calls}} = socket, name) do
+    change = saving(socket, name)
+    SystemLayer.repeating(socket, change) != [] and working(change) not in calls
+  end
+
+  # The form is refused before anything is sent. A confirmation held for it,
+  # whose form the browser sent again, is let go.
+  defp not_sent(socket, name, refusal) do
+    {_released, socket} = SystemLayer.release(socket, saving(socket, name), :form_unreadable)
+    refuse_form(socket, refusal)
   end
 
   defp unchanged(socket, name) do
-    socket
-    |> assign(:show_add, nil)
-    |> assign(:editing, nil)
-    |> assign(:prefill, %{})
-    |> row_said(name, ["Nothing changed in '#{name}'."])
+    socket |> saved({:update, name}) |> row_said(name, ["Nothing changed in '#{name}'."])
   end
 
   defp ended_words([]), do: "no session"
@@ -1051,15 +1171,14 @@ defmodule PrismWeb.ProgramsLive do
   defp mib_text(bytes) when is_integer(bytes), do: "#{bytes} bytes"
   defp mib_text(_bytes), do: nil
 
-  # The program form's settings: the env, the home, a kept home's disk
+  # The program form's settings but its env: the home, a kept home's disk
   # bound in MiB and the hosts. Only what is set is sent.
   defp program_config(params) do
-    with {:ok, env} <- parse_env(params["env"] || ""),
-         {:ok, disk} <- mib(params, "disk_mib", "Storage limit") do
+    with {:ok, disk} <- mib(params, "disk_mib", "Storage limit") do
       home = if params["home"] == "kept", do: "kept", else: "scratch"
 
       {:ok,
-       %{"env" => env, "home" => home}
+       %{"home" => home}
        |> put_present("home_max_bytes", if(home == "kept", do: disk))
        |> put_present("hosts", host_list(params))}
     end
@@ -1146,22 +1265,32 @@ defmodule PrismWeb.ProgramsLive do
     end
   end
 
-  # One `NAME=value` per line; blank lines are skipped.
+  # One `NAME=value` per line; blank lines are skipped. A line that does not
+  # read, or that its owner does not take (`Definition.setting_refusal/2`), is
+  # named by its number, never its content: a secret pasted without a name
+  # may be all of it, and one that ends in `=` reads as a name.
   defp parse_env(text) do
     text
     |> String.split(~r/\R/)
-    |> Enum.map(&String.trim/1)
-    |> Enum.reject(&(&1 == ""))
-    |> Enum.reduce_while({:ok, %{}}, fn line, {:ok, env} ->
-      case String.split(line, "=", parts: 2) do
+    |> Enum.with_index(1)
+    |> Enum.reject(fn {line, _number} -> String.trim(line) == "" end)
+    |> Enum.reduce_while({:ok, %{}}, fn {line, number}, {:ok, env} ->
+      case line |> String.trim() |> String.split("=", parts: 2) do
         [name, value] when name != "" ->
-          {:cont, {:ok, Map.put(env, String.trim(name), String.trim(value))}}
+          {name, value} = {String.trim(name), String.trim(value)}
+
+          case Opus.Programs.Definition.setting_refusal(name, value) do
+            nil -> {:cont, {:ok, Map.put(env, name, value)}}
+            why -> {:halt, env_refused("Line #{number} #{why}.")}
+          end
 
         _ ->
-          {:halt, {:error, {"env", "Each env line is NAME=value — #{inspect(line)} is not."}}}
+          {:halt, env_refused("Each env line is NAME=value, and line #{number} is not.")}
       end
     end)
   end
+
+  defp env_refused(words), do: {:error, {:form, {"env", words}}}
 
   # ————— Aqua's browsers —————
 
@@ -1175,9 +1304,7 @@ defmodule PrismWeb.ProgramsLive do
     browser = Opus.Programs.Definition.browser()
 
     socket
-    |> assign(:show_add, "program")
-    |> assign(:form_error, nil)
-    |> assign(:editing, nil)
+    |> form_closed("program")
     |> assign(:adding_browser, chrome)
     |> assign(:prefill, %{
       "talk" => browser["talk"],
@@ -1349,7 +1476,7 @@ defmodule PrismWeb.ProgramsLive do
     |> assign(:detail, detail)
   end
 
-  defp refresh_servers(socket), do: put_servers(socket, servers(socket))
+  defp refresh_servers(socket), do: socket |> put_servers(servers(socket)) |> edit_listed()
 
   # A refused list is not an empty one: the page says it could not be
   # read, with the owner's reason, and lists nothing.
@@ -2124,7 +2251,7 @@ defmodule PrismWeb.ProgramsLive do
   defp program_form(assigns) do
     ~H"""
     <form
-      id="add-program"
+      id={form_id(@editing)}
       phx-change="fill_program"
       phx-submit="add_program"
       aria-describedby={McpServersLive.own_refusal(@form_error) && "program-refusal"}
@@ -2183,7 +2310,11 @@ defmodule PrismWeb.ProgramsLive do
           </option>
         </select>
       </.form_field>
-      <.program_fields prefill={@prefill} refused={@form_error} />
+      <.program_fields
+        prefill={@prefill}
+        refused={@form_error}
+        box={if @editing, do: "#{@editing.id}-#{@editing.epoch}", else: "new"}
+      />
       <%!-- What few change, folded; drawn open where the program has any of
            it. A fold keeps the state the person left it in, so each refusal
            under one of its fields draws a new fold, open, in its place. --%>
@@ -2212,6 +2343,7 @@ defmodule PrismWeb.ProgramsLive do
 
   attr :prefill, :map, required: true
   attr :refused, :any, default: nil
+  attr :box, :string, required: true, doc: "which row's env the box holds, or a new one's"
 
   # A program's settings beside its name, command and talk; a refusal
   # about one of them (`refused`, as `refuse_form/2` holds it) under it.
@@ -2270,14 +2402,18 @@ defmodule PrismWeb.ProgramsLive do
         for="program-env"
         refusal={McpServersLive.refused(@refused, "env")}
       >
-        <textarea
-          id="program-env"
-          name="env"
-          aria-describedby={McpServersLive.refused(@refused, "env") && "program-env-refusal"}
-          rows="3"
-          placeholder="GITHUB_PERSONAL_ACCESS_TOKEN=vault:github-token"
-          class={[select_class(), "font-mono placeholder:text-text-muted"]}
-        >{@prefill["env"]}</textarea>
+        <%!-- Another row's edit is another box, drawn afresh. --%>
+        <div id={"program-env-" <> @box} phx-update="ignore">
+          <.secret_field
+            id="program-env"
+            field="env"
+            as="lines"
+            shown={@prefill["env"]}
+            rows="3"
+            placeholder="GITHUB_PERSONAL_ACCESS_TOKEN=vault:github-token"
+            class="font-mono"
+          />
+        </div>
       </.form_field>
       <p class="mt-1 max-w-prose-line text-note text-text-muted">
         A value is <code>vault:NAME</code>, a key in the Vault that holds one value and that

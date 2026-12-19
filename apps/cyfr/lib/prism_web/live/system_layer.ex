@@ -501,7 +501,10 @@ defmodule PrismWeb.SystemLayer do
 
   `opts`: `:form`, the DOM id of the form that typed the change, when its
   values must not stay on the server: the browser resubmits it once the
-  record is confirmed, and the page dispatches it again as it arrives.
+  record is confirmed, and the page dispatches it again as it arrives;
+  the form is emptied when the request ends. `{:kept, id}` is a form that
+  is left as the person has it then, for one that is more than the secret
+  it may hold. A page that closes the form says so (`form_closed/2`).
   Without one, the page repeats from `reported/2`, which its hook hands
   to the page's `c:PrismWeb.SystemLayer.Hook.system_layer_repeat/4`. `:layer`, the id of
   the page's layer (`layer_id/0` when absent). `reported/2` needs no id:
@@ -614,6 +617,31 @@ defmodule PrismWeb.SystemLayer do
     end
   end
 
+  @doc """
+  The form whose DOM id is `form` closes: what it asked for and waits to
+  be confirmed is released (`release/3`), since the browser has no form to
+  send again for it, and must never send another in its place. Nothing
+  when the form asked for nothing, or when its approval is already used:
+  the change is then being made, and its answer settles it (`answer/6`).
+  """
+  @spec form_closed(Phoenix.LiveView.Socket.t(), String.t()) :: Phoenix.LiveView.Socket.t()
+  def form_closed(socket, form) when is_binary(form) do
+    socket
+    |> asks()
+    |> Map.values()
+    |> Enum.filter(&(&1.form in [form, {:kept, form}]))
+    |> Enum.reduce(socket, fn held, socket ->
+      {_released, socket} =
+        release_held(socket, held, {:refused, :form_closed}, &closed_unwithdrawn/1)
+
+      socket
+    end)
+  end
+
+  defp closed_unwithdrawn(%Prima.Refusal{reason: :not_pending}), do: :keep
+  defp closed_unwithdrawn(:not_pending), do: :keep
+  defp closed_unwithdrawn(_cancel_refused), do: {:refused, :withdraw_failed}
+
   defp asks(socket), do: Map.get(socket.assigns, @asks, %{})
 
   defp held_for(socket, tag),
@@ -692,7 +720,7 @@ defmodule PrismWeb.SystemLayer do
   # prompt told what came of it — `outcome` once the cancel landed, and
   # what `unwithdrawn` makes of the cancel's refusal when it did not
   # (by default, that the approval could not be withdrawn) — and its
-  # secret dropped either way.
+  # secret dropped either way, unless `unwithdrawn` keeps the ask as it is.
   defp release_held(
          socket,
          held,
@@ -701,17 +729,17 @@ defmodule PrismWeb.SystemLayer do
        ) do
     # Cancelled while this page still stands registered as its asker, so
     # no other page takes the record as left before it ends (`left?/1`).
-    cancelled = Ops.call_tool(socket, "confirmation.cancel", %{"ref" => held.ref})
-    socket_after = drop_ask(socket, Prompt.confirmation_id(held.ref))
+    {released, outcome} =
+      case Ops.call_tool(socket, "confirmation.cancel", %{"ref" => held.ref}) do
+        {:ok, _} -> {:released, outcome}
+        {:error, cancel_refused} -> {:cancel_failed, unwithdrawn.(cancel_refused)}
+      end
 
-    case cancelled do
-      {:ok, _} ->
-        outcome(held, outcome)
-        {:released, socket_after}
-
-      {:error, cancel_refused} ->
-        outcome(held, unwithdrawn.(cancel_refused))
-        {:cancel_failed, socket_after}
+    if outcome == :keep do
+      {released, socket}
+    else
+      outcome(held, outcome)
+      {released, drop_ask(socket, Prompt.confirmation_id(held.ref))}
     end
   end
 
@@ -1508,8 +1536,10 @@ defmodule PrismWeb.SystemLayer do
   # A page's form that typed a credential is marked, in the browser, with
   # the prompt it asks under; when that prompt ends — completed, dismissed,
   # cancelled, voided or expired — every form so marked is emptied, so the
-  # typed value leaves the page with it.
+  # typed value leaves the page with it. A form kept as the person has it
+  # is neither marked nor emptied.
   defp mark_form(socket, nil, _prompt_id), do: socket
+  defp mark_form(socket, {:kept, _form}, _prompt_id), do: socket
 
   defp mark_form(socket, form, prompt_id),
     do: push_layer(socket, "system_layer:mark", %{form: form, prompt: prompt_id})
@@ -1674,6 +1704,7 @@ defmodule PrismWeb.SystemLayer do
     end
   end
 
+  defp push_resubmit(socket, {:kept, form}), do: push_resubmit(socket, form)
   defp push_resubmit(socket, form), do: push_layer(socket, "system_layer:resubmit", %{form: form})
 
   # ---------------------------------------------------------------------------
@@ -4135,6 +4166,11 @@ defmodule PrismWeb.SystemLayer do
 
   defp status(%{status: {:refused, :form_unreadable}}),
     do: "The form sent again no longer reads, so the approval was withdrawn. Nothing was changed."
+
+  defp status(%{status: {:refused, :form_closed}}),
+    do:
+      "The form that asked for this was closed, so the request was withdrawn. " <>
+        "Nothing was changed."
 
   defp status(%{status: {:refused, reason}}), do: "Refused: " <> Ops.error_message(reason)
 

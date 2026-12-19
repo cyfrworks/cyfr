@@ -44,6 +44,13 @@ defmodule CyfrWeb.TypedSecrets do
   either, nothing is held and the token opens nothing. The bound is each
   socket's, and the table has none of its own.
 
+  A socket is known by its registration (`CyfrWeb.LiveInstances`). One that
+  outlived a restart of that registry has none, and what it sends in a
+  frame Phoenix decodes in another process, one over 250 KB, is held for
+  that process and opens nothing: its page says the value did not arrive.
+  Every smaller frame opens as before, and the page's next socket is
+  registered.
+
   This process owns the table and ends what is past its time. It is told
   which key to end and never a value, so its own crash report holds none;
   when it restarts, what was held is gone. Whatever the cause, a token
@@ -101,19 +108,21 @@ defmodule CyfrWeb.TypedSecrets do
   def hold(transport, topic, value, held_ms \\ @held_ms)
       when is_pid(transport) and is_binary(topic) and is_binary(value) do
     token = Base.url_encode64(:crypto.strong_rand_bytes(32), padding: false)
-    # Copies: what the socket decoded may point into the whole frame, and
-    # keeping it would keep the frame.
+    # A copy: the topic the socket decoded may point into the whole frame,
+    # and keeping it would keep the frame. The value is new text already,
+    # built as its form's encoding was read.
     key = {transport, :binary.copy(topic), token}
     bytes = byte_size(topic) + byte_size(value)
 
     # No table, between the owner's end and its restart, holds nothing.
     # The error's frame carries the row, so it ends here. The end is asked
     # for first, so a process killed in between, as Phoenix kills one whose
-    # frame takes too much memory to decode, leaves no row without one.
+    # frame takes too much memory to decode, leaves no row without one. No
+    # test shows it: none can stop a process between the two.
     try do
       if room?(transport, bytes) do
         GenServer.cast(__MODULE__, {:held, key, held_ms})
-        :ets.insert(__MODULE__, {key, :binary.copy(value), bytes})
+        :ets.insert(__MODULE__, {key, value, bytes})
       end
     rescue
       ArgumentError -> :ok

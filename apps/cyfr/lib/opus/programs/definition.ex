@@ -573,38 +573,49 @@ defmodule Opus.Programs.Definition do
   end
 
   defp env_entry(key, value) when is_binary(key) and is_binary(value) do
-    cond do
-      not Regex.match?(@env_name, key) ->
-        invalid("config.env name #{inspect(key)} must match #{Regex.source(@env_name)}")
-
-      key in LocusBackends.reserved_env_names() or
-          String.starts_with?(key, LocusBackends.reserved_env_prefixes()) ->
-        invalid("config.env name #{key} is reserved")
-
-      VaultRef.unresolved_ref?(value) ->
-        invalid(
-          "config.env #{key} names a reference this server does not resolve — " <>
-            "use \"vault:ENTRY\""
-        )
-
-      VaultRef.vault_ref?(value) ->
-        {:ok, {key, value}}
-
-      key not in LocusBackends.literal_env_names() ->
-        invalid(
-          "config.env #{key} must reference a vault entry (\"vault:ENTRY\"); " <>
-            "only #{Enum.join(LocusBackends.literal_env_names(), ", ")} may hold a literal"
-        )
-
-      byte_size(value) > @max_literal_bytes or String.contains?(value, <<0>>) ->
-        invalid("config.env #{key} is not a valid value")
-
-      true ->
-        {:ok, {key, value}}
+    case setting_refusal(key, value) do
+      nil -> {:ok, {key, value}}
+      why -> invalid("A setting in config.env #{why}")
     end
   end
 
-  defp env_entry(key, _value), do: invalid("config.env #{inspect(key)} must be a string value")
+  defp env_entry(_key, _value), do: invalid("A setting in config.env must be a string value")
+
+  @doc """
+  Why a program's environment does not take the setting `name` with
+  `value`, or nil when it does: what is wrong, as a sentence goes on from
+  the setting it is about. It never quotes the name, which can be a secret
+  pasted alone: one ending in `=` reads as a name with nothing after it. A
+  caller that knows the setting another way, as a form does by its line,
+  names it so.
+  """
+  @spec setting_refusal(String.t(), String.t()) :: String.t() | nil
+  def setting_refusal(name, value) when is_binary(name) and is_binary(value) do
+    cond do
+      not Regex.match?(@env_name, name) ->
+        "has a name that must match #{Regex.source(@env_name)}"
+
+      name in LocusBackends.reserved_env_names() or
+          String.starts_with?(name, LocusBackends.reserved_env_prefixes()) ->
+        "has a name that is reserved"
+
+      VaultRef.unresolved_ref?(value) ->
+        "names a reference this server does not resolve: use \"vault:ENTRY\""
+
+      VaultRef.vault_ref?(value) ->
+        nil
+
+      name not in LocusBackends.literal_env_names() ->
+        "must reference a vault entry (\"vault:ENTRY\"); " <>
+          "only #{Enum.join(LocusBackends.literal_env_names(), ", ")} may hold a literal"
+
+      byte_size(value) > @max_literal_bytes or String.contains?(value, <<0>>) ->
+        "holds a value that is too long or no text"
+
+      true ->
+        nil
+    end
+  end
 
   defp each(items, fun) do
     items
