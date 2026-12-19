@@ -159,6 +159,34 @@ defmodule Sanctum.Gate.LiteralValueLogTest do
            }
   end
 
+  test "a secret written before or after a reference is in no table", %{ctx: ctx} do
+    backends!()
+
+    for value <- [
+          @secret <> " vault:hub-entry",
+          "vault:hub-entry " <> @secret,
+          "vault:hub-entry\n" <> @secret,
+          "Bearer " <> @secret <> " vault:hub-entry"
+        ] do
+      {answer, logged, text} =
+        called(ctx, "programs", %{
+          "action" => "create",
+          "name" => "gh",
+          "config" => %{
+            "talk" => "mcp",
+            "command" => "npx -y @example/gh",
+            "env" => %{"MY_PAT" => value}
+          }
+        })
+
+      assert {:error, _refused} = answer
+      refute text =~ @secret
+      assert Jason.decode!(logged.input)["config"]["env"] == %{"MY_PAT" => measured(value)}
+    end
+
+    assert holding(@secret) == []
+  end
+
   test "a call refused at the gate keeps it out too, its config of another shape included",
        %{ctx: ctx} do
     for config <- [%{"env" => "MY_PAT=" <> @secret}, %{"env" => [@secret]}, "MY_PAT=" <> @secret] do

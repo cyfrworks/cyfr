@@ -21,9 +21,13 @@ defmodule Prima.Arg do
   `logged/2` is the call as a log records it, each bulk value replaced by
   its size and digest, so no log holds the content itself. One declared
   `bulk: :literal` is a value a person may write a secret in where a vault
-  reference belongs (`Prima.VaultRef`): the reference, which names an entry
-  and holds nothing of it, is logged as it is, and anything else by its
-  size and digest, whatever the value is called.
+  reference belongs (`Prima.VaultRef`). It is logged as it is only when
+  the whole of it is `vault:NAME` or `Bearer vault:NAME`, NAME without
+  whitespace, and anything else by its size and digest, whatever the value
+  is called: words before or after a reference, and an entry's name that
+  holds a space, which cannot be told from them. What stays: a secret
+  written as `vault:<secret>`, without whitespace, is logged as written,
+  since it cannot be told from a name.
 
   An answer's field the example generator cannot make a value for (a
   string a pattern constrains) carries its own `example`, which the
@@ -88,8 +92,8 @@ defmodule Prima.Arg do
   `input` as a log records it: every value at a position `args` declares
   `bulk: true` is replaced by `%{"size" => bytes, "digest" => "sha256:…"}`,
   nested arrays, records and maps included; one at a position declared
-  `bulk: :literal` is too, unless it is a vault reference, which is kept. A
-  value whose shape does not
+  `bulk: :literal` is too, unless the whole of it is a vault reference to a
+  name without whitespace, which is kept. A value whose shape does not
   match a declaration that holds bulk content is measured whole, so a
   malformed call is logged without its content too. Positions that hold
   no bulk content, and keys no declaration names, are kept as they are.
@@ -118,10 +122,22 @@ defmodule Prima.Arg do
   defp logged_value(%__MODULE__{bulk: true}, value), do: measured(value)
 
   defp logged_value(%__MODULE__{bulk: :literal}, value),
-    do: if(Prima.VaultRef.vault_ref?(value), do: value, else: measured(value))
+    do: if(whole_reference?(value), do: value, else: measured(value))
 
   defp logged_value(%__MODULE__{type: type} = arg, value) do
     if bulk?(arg), do: logged_nested(type, value), else: value
+  end
+
+  # `VaultRef`'s grammar takes any text after `vault:` as the entry's name
+  # and any token before it as a scheme, either of which can be a secret.
+  defp whole_reference?(value) do
+    case Prima.VaultRef.classify(value) do
+      {:vault, %{scheme: scheme, name: name}} when scheme in [nil, "Bearer"] ->
+        String.valid?(name) and not String.match?(name, ~r/\s/u)
+
+      _other ->
+        false
+    end
   end
 
   defp logged_nested({:array, item}, list) when is_list(list),

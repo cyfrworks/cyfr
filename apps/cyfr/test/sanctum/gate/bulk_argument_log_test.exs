@@ -96,6 +96,32 @@ defmodule Sanctum.Gate.BulkArgumentLogTest do
       assert Arg.logged([env], %{"env" => "A=sk-1"}) == %{"env" => measured("A=sk-1")}
     end
 
+    test "keeps a reference only when it is the whole value and its name has no whitespace" do
+      env = Arg.new("env", {:map, Arg.new(nil, :string, bulk: :literal)})
+      logged = fn value -> Arg.logged([env], %{"env" => %{"A" => value}})["env"]["A"] end
+
+      for value <- [
+            "sk-1 vault:gh",
+            "vault:gh sk-1",
+            "vault:gh\nsk-1",
+            "vault:gh\n",
+            "vault:gh\u00A0sk-1",
+            "sk-1",
+            "Bearer sk-1",
+            "Bearer sk-1 vault:gh",
+            "sk-1vault:gh",
+            "Token vault:gh",
+            # An entry whose name holds a space cannot be told from these.
+            "vault:my key",
+            "Bearer vault:my key"
+          ] do
+        assert logged.(value) == measured(value)
+      end
+
+      # What stays: no grammar tells this secret from an entry's name.
+      assert logged.("vault:sk-1") == "vault:sk-1"
+    end
+
     test "only a string argument carries bulk content" do
       for bulk <- [true, :literal],
           do: assert_raise(ArgumentError, fn -> Arg.new("n", :integer, bulk: bulk) end)
