@@ -2985,8 +2985,7 @@ defmodule PrismWeb.SystemLayerQuestionTest do
       end
 
       on_page = fn name ->
-        "Take it back in the Compendium: #{name}, then Run #{name}, under Permissions. If " <>
-          "Settings has no Compendium, set Mode to dev there, under Preferences."
+        "Take it back in the Compendium, in Settings: #{name}, then Run #{name}, under Permissions."
       end
 
       you = "Always: when you start it yourself, "

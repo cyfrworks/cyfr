@@ -903,15 +903,13 @@ defmodule PrismWeb.SystemLayer.Question do
   end
 
   # A reagent's answers stand on its own page, which its row in the
-  # Compendium opens by "Run" and its name. Lite's Settings has no Compendium;
-  # every person may choose Mode.
+  # Compendium opens by "Run" and its name.
   defp take_back({:tool, _key}, _name),
     do: "Take it back under What Aqua may use, in Settings."
 
-  defp take_back(_line, name) do
-    "Take it back in the Compendium: #{name}, then Run #{name}, under Permissions. If " <>
-      "Settings has no Compendium, set Mode to dev there, under Preferences."
-  end
+  defp take_back(_line, name),
+    do:
+      "Take it back in the Compendium, in Settings: #{name}, then Run #{name}, under Permissions."
 
   defp label(@once), do: "This time only"
   defp label(@always), do: "Always"
