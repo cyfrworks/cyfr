@@ -1695,13 +1695,18 @@ defmodule PrismWeb.AquaLive do
   # A row's own notice, else why its program last did not answer, why its
   # list did not come, or what it said as it answered signed out.
   defp row_said(name, said, listings, known) do
-    heard = with {_kind, sentence} when is_binary(sentence) <- listings[name], do: sentence
     known = known[name]
+
+    heard =
+      case listings[name] do
+        {kind, sentence} when kind in [:error, :signed_out] -> sentence
+        _listed_or_out -> nil
+      end
 
     cond do
       said[name] -> said[name]
       SetUpComponent.unanswered(known) -> {:error, SetUpComponent.why_unanswered(known, heard)}
-      is_binary(heard) and known.account in [:not_checked, :signed_out] -> {:error, heard}
+      heard != nil and known.account in [:not_checked, :signed_out] -> {:error, heard}
       true -> nil
     end
   end
