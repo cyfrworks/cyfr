@@ -2309,10 +2309,10 @@ describe("the page's look", () => {
 })
 
 describe("the manifest", () => {
-  test("is a tincture by its block alone: no type key, at 0.15.0, the canvas's name", () => {
+  test("is a tincture by its block alone: no type key, at 0.15.1, the canvas's name", () => {
     const declared = manifest()
     assert.equal("type" in declared, false)
-    assert.equal(declared.version, "0.15.0")
+    assert.equal(declared.version, "0.15.1")
     assert.equal(declared.name, "canvas")
     assert.equal(declared.publisher, "local")
     assert.equal(typeof declared.tincture, "object")

@@ -17,9 +17,9 @@
 
   <!-- the thread's cards, the one that waits first -->
   <text x="40" y="112" font-size="13.5" font-weight="600" letter-spacing="1.2" fill="#b4bcb2">CARDS</text><text x="102.5" y="112" font-size="14" fill="#c9cec6">4 open</text>
-  <rect x="40" y="128" width="372" height="236" rx="12" fill="#383a37" fill-opacity=".62" stroke="#f6cc4c" stroke-opacity=".8"/>
+  <rect x="40" y="128" width="372" height="236" rx="12" fill="#383a37" fill-opacity=".62" stroke="#cba6f3" stroke-opacity=".8"/>
   <text x="58" y="162" font-size="17" font-weight="600" fill="#f4f5ef">When should lunch be?</text>
-  <rect x="263.2" y="145" width="92" height="24" rx="12" fill="#f6cc4c"/><text x="309.2" y="162" font-size="13.5" font-weight="600" text-anchor="middle" fill="#1d1e1c">Needs you</text>
+  <rect x="263.2" y="145" width="92" height="24" rx="12" fill="#37284d"/><text x="309.2" y="162" font-size="13.5" font-weight="600" text-anchor="middle" fill="#cba6f3">Needs you</text>
   <text x="58" y="192" font-size="16" fill="#c9cec6">Lunch at 12:00 or at 13:00?</text>
   <rect x="58" y="206" width="84" height="36" rx="18" fill="#78d5c8" fill-opacity=".28" stroke="#78d5c8" stroke-opacity=".6"/><text x="100.0" y="230" font-size="15" font-weight="500" text-anchor="middle" fill="#f4f5ef">12:00</text>
   <rect x="152" y="206" width="84" height="36" rx="18" fill="#78d5c8" fill-opacity=".28" stroke="#78d5c8" stroke-opacity=".6"/><text x="194.0" y="230" font-size="15" font-weight="500" text-anchor="middle" fill="#f4f5ef">13:00</text>
@@ -47,7 +47,7 @@
   <!-- the workspace threads -->
   <rect x="40" y="440" width="1520" height="128" rx="16" fill="#262725" fill-opacity=".8"/>
   <text x="60" y="474" font-size="13.5" font-weight="600" letter-spacing="1.2" fill="#b4bcb2">THREADS</text><text x="143.5" y="474" font-size="14" fill="#c9cec6">2</text>
-  <text x="60" y="512" font-size="16.5" font-weight="600" fill="#f4f5ef">Move the blog</text><rect x="186" y="494" width="92" height="24" rx="12" fill="#f6cc4c"/><text x="232" y="511" font-size="13.5" font-weight="600" text-anchor="middle" fill="#1d1e1c">Needs you</text><text x="292" y="512" font-size="15" fill="#c9cec6">1 of 2 tasks done · Ada at work</text>
+  <text x="60" y="512" font-size="16.5" font-weight="600" fill="#f4f5ef">Move the blog</text><rect x="186" y="494" width="92" height="24" rx="12" fill="#37284d"/><text x="232" y="511" font-size="13.5" font-weight="600" text-anchor="middle" fill="#cba6f3">Needs you</text><text x="292" y="512" font-size="15" fill="#c9cec6">1 of 2 tasks done · Ada at work</text>
   <rect x="40" y="528" width="1520" height="1" fill="#414440" fill-opacity=".7"/><text x="60" y="554" font-size="16.5" font-weight="600" fill="#f4f5ef">Garden plan</text>
 
   <!-- recent runs: only a failure takes a colour -->

@@ -758,10 +758,10 @@ describe("a card's links", () => {
 })
 
 describe("the manifest", () => {
-  test("is the kanban at 1.4.0, reading the cards alone, with the four acts and the columns as its params", () => {
+  test("is the kanban at 1.4.1, reading the cards alone, with the four acts and the columns as its params", () => {
     const m = manifest()
     assert.equal(m.name, "kanban")
-    assert.equal(m.version, "1.4.0")
+    assert.equal(m.version, "1.4.1")
     assert.equal(m.type, undefined)
     const block = m.tincture
     assert.deepEqual(Object.keys(block).sort(), ["build", "canvas", "entry", "icon", "tagline"])

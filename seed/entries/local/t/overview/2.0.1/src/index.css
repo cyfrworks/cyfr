@@ -19,11 +19,12 @@
   --bad: light-dark(#a72c42, #ffacb5);
   --warn: light-dark(#764d00, #f6cc4c);
   --info: light-dark(#155577, #9dd9f1);
-  /* What waits for the person, which the frame around the page says so too. */
+  /* What waits for the person, its words and the ground they stand on, as the
+     frame around the page says it. */
   --wait: light-dark(#6b34a3, #cba6f3);
-  /* What is written on a filled accent, and on the mark of what waits. */
+  --wait-ground: light-dark(#eee4fa, #37284d);
+  /* What is written on a filled accent. */
   --on-accent: light-dark(#ffffff, #19221c);
-  --on-wait: light-dark(#ffffff, #19221c);
   /* A raised surface's shadow and the light along its top edge. */
   --shade: light-dark(rgb(39 40 32 / 0.12), rgb(0 0 0 / 0.35));
   --sheen: light-dark(rgb(255 255 255 / 0.7), rgb(255 255 255 / 0.04));
@@ -101,8 +102,8 @@ main {
 }
 
 .tag.waits {
-  color: var(--on-wait);
-  background: var(--wait);
+  color: var(--wait);
+  background: var(--wait-ground);
   font-weight: 600;
 }
 
@@ -368,11 +369,6 @@ main {
   background: color-mix(in srgb, var(--accent) 22%, var(--overlay));
 }
 
-.btn[aria-disabled="true"] {
-  opacity: 0.6;
-  cursor: default;
-}
-
 .btn:focus-visible,
 input:focus-visible {
   outline: 2px solid var(--accent-2);
@@ -399,6 +395,21 @@ input:focus-visible {
 .btn.choice.picked {
   color: var(--on-accent);
   background: var(--accent);
+}
+
+/* An answer on its way: its presses are grey, never faded. */
+.btn[aria-disabled="true"],
+.btn[aria-disabled="true"]:hover {
+  color: var(--t3);
+  background: var(--overlay);
+  box-shadow: none;
+  cursor: default;
+}
+
+/* A field's hint is read as any quiet word is. */
+::placeholder {
+  color: var(--t3);
+  opacity: 1;
 }
 
 /* What waits on the person: each question, then its answer. */

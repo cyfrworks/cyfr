@@ -7,12 +7,12 @@
   <rect width="1600" height="900" fill="#1d1e1c"/>
   <rect width="1600" height="900" fill="url(#glow)"/>
   <text x="60" y="84" fill="#f4f5ef" font-size="38" font-weight="600">Move the blog</text>
-  <rect x="330" y="54" width="150" height="40" rx="20" fill="#f6cc4c"/>
-  <text x="352" y="81" fill="#1a1206" font-size="21" font-weight="600">Needs you</text>
+  <rect x="330" y="54" width="150" height="40" rx="20" fill="#37284d"/>
+  <text x="352" y="81" fill="#cba6f3" font-size="21" font-weight="600">Needs you</text>
   <text x="504" y="82" fill="#c9cec6" font-size="22">5 open · 2 of 4 tasks done · Ada at work · 2 finished today · 40 min of crew time</text>
 
-  <rect x="60" y="128" width="1480" height="132" rx="22" fill="#262725" fill-opacity=".8" stroke="#f6cc4c" stroke-width="1.5"/>
-  <text x="86" y="166" fill="#f6cc4c" font-size="18" font-weight="600" letter-spacing="1.6">NEEDS YOU</text>
+  <rect x="60" y="128" width="1480" height="132" rx="22" fill="#262725" fill-opacity=".8" stroke="#cba6f3" stroke-width="1.5"/>
+  <text x="86" y="166" fill="#cba6f3" font-size="18" font-weight="600" letter-spacing="1.6">NEEDS YOU</text>
   <text x="86" y="206" fill="#f4f5ef" font-size="23" font-weight="600">Where should it run?</text>
   <text x="86" y="236" fill="#c9cec6" font-size="20">asked 9:20 · waiting 25 min</text>
   <rect x="900" y="184" width="130" height="48" rx="24" fill="#383a37" stroke="#78d5c8" stroke-width="1.5"/>
@@ -22,7 +22,7 @@
   <rect x="1142" y="184" width="260" height="48" rx="24" fill="#1d1e1c" stroke="#414440" stroke-width="1.5"/>
   <text x="1166" y="216" fill="#b4bcb2" font-size="21">or say it in words</text>
   <rect x="1416" y="184" width="98" height="48" rx="24" fill="#78d5c8"/>
-  <text x="1442" y="216" fill="#ffffff" font-size="21" font-weight="600">Send</text>
+  <text x="1442" y="216" fill="#19221c" font-size="21" font-weight="600">Send</text>
 
   <rect x="60" y="290" width="1480" height="250" rx="22" fill="#262725" fill-opacity=".8"/>
   <text x="86" y="330" fill="#b4bcb2" font-size="18" font-weight="600" letter-spacing="1.6">TODAY</text>
