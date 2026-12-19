@@ -62,21 +62,24 @@ defmodule Sanctum.ApiKey do
   # What each permission lets a key do, line by line in a person's words:
   # what a page lists before a key is made. Each line names the
   # operations it speaks for, so the words are held to the operations'
-  # own declarations: a test walks every provider's operations and fails
-  # when one a key can call under a permission is spoken for by no line of
-  # that permission, or a line names one that permission does not gate.
-  # An operation only a person signed in can call (`consent:
+  # own gates: a test walks every provider's operations and fails when one
+  # a key can call under a permission is spoken for by no line of that
+  # permission, or a line names one that permission does not gate. A gate
+  # is the permission an operation declares, or one its handling asks for
+  # in code. An operation only a person signed in can call (`consent:
   # :interactive`) is no key's, and no line names one. `needs` names a
-  # second permission the line's operations want as well; such a line may
-  # name an operation that second permission gates. `check` names a file
-  # that asks for the permission in code, where no operation declares it.
-  # Words only: nothing here decides what a key may call.
+  # second permission that gates every operation the line names; an
+  # operation two permissions gate is named under each, or on a line that
+  # says the second. `check` names a file that asks for the permission in
+  # code, where no operation declares it. Words only: nothing here decides
+  # what a key may call.
   @with_runs "With “Read files, runs and logs” too: "
   @lets %{
     "execute" => [
       {"Run reagents, and list and follow their runs",
        ~w(execution.run execution.run_stream execution.status execution.list)},
-      {@with_runs <> "read a run's log, stop a run and run it again",
+      {@with_runs <>
+         "read a run's log, stop a run, and run again a failed run that a schedule or a feed started",
        ~w(execution.logs execution.cancel execution.retry), needs: "storage_read"},
       {"Make, change, pause and delete schedules",
        ~w(schedule.create schedule.update schedule.get schedule.list schedule.pause
@@ -161,7 +164,7 @@ defmodule Sanctum.ApiKey do
   @doc """
   `lets/0` with what holds each line to the operations: the operations
   the line speaks for (`operations`, as `tool.action`), a second
-  permission they want as well (`needs`, or nil), and a file that asks
+  permission that gates them as well (`needs`, or nil), and a file that asks
   for the permission in code where no operation declares it (`check`, or
   nil).
   """
