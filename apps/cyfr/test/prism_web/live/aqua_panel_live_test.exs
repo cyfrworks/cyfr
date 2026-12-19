@@ -4448,6 +4448,32 @@ defmodule PrismWeb.AquaPanelLiveTest do
       Cyfr.Test.Sandbox.end_views()
     end
 
+    test "a thread opened again after Back left its address takes it again, and one at its address moves nothing",
+         %{conn: conn, me: me, mine: mine} do
+      work = workspace!(me, "Moon report")
+      desktop = settled_desktop!(conn, "hand")
+      panel = child!(desktop, "aqua-panel")
+      to = address(mine, work)
+
+      pick_own!(panel, work)
+      assert_push_event(desktop, "navigate", %{to: ^to, replace: true})
+      render_hook(desktop, "page_shown", %{"path" => to})
+      pick_own!(panel, work)
+      render(desktop)
+      refute_push_event(desktop, "navigate", %{}, 50)
+
+      # Back: the page is at the desktop's own address, the thread still the
+      # one on screen.
+      render_hook(desktop, "page_shown", %{"path" => "/"})
+      render_hook(panel, "strip", %{})
+      assert marked(panel) == [work.id]
+      pick_own!(panel, work)
+      render(desktop)
+      assert_push_event(desktop, "navigate", %{to: ^to, replace: true})
+
+      Cyfr.Test.Sandbox.end_views()
+    end
+
     test "in the hand a workspace thread's own address opens its messages, and a desk made narrow keeps what it showed",
          %{conn: conn, me: me} do
       work = workspace!(me, "Moon report")
