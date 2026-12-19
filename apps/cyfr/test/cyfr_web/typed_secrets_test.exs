@@ -35,14 +35,14 @@ defmodule CyfrWeb.TypedSecretsTest do
 
   describe "a held value" do
     test "opens for the page it was sent to, once" do
-      params = sent(%{"value" => TypedSecrets.hold(@topic, "sk-once")})
+      params = sent(%{"value" => TypedSecrets.hold(self(), @topic, "sk-once")})
 
       assert opened(page(), params) == {:opened, %{"value" => "sk-once"}}
       assert opened(page(), params) == {:error, {:not_arrived, "value"}}
     end
 
     test "opens nothing for another page of the socket or for another socket, and stays held" do
-      params = sent(%{"value" => TypedSecrets.hold(@topic, "sk-mine")})
+      params = sent(%{"value" => TypedSecrets.hold(self(), @topic, "sk-mine")})
 
       assert opened(page(self(), "phx-b"), params) == {:error, {:not_arrived, "value"}}
       assert opened(page(another_socket()), params) == {:error, {:not_arrived, "value"}}
@@ -50,7 +50,7 @@ defmodule CyfrWeb.TypedSecretsTest do
     end
 
     test "opens off the page's process, for the page named" do
-      params = sent(%{"value" => TypedSecrets.hold(@topic, "sk-task")})
+      params = sent(%{"value" => TypedSecrets.hold(self(), @topic, "sk-task")})
       at = TypedSecrets.page(page())
 
       assert Task.await(Task.async(fn -> opened(at, params) end)) ==
@@ -58,7 +58,7 @@ defmodule CyfrWeb.TypedSecretsTest do
     end
 
     test "is gone once its time is past" do
-      token = TypedSecrets.hold(self(), @topic, "sk-late", 0)
+      token = TypedSecrets.hold(self(), @topic, "sk-late", 100)
 
       wait_until(
         fn -> :ets.lookup(TypedSecrets, {self(), @topic, token}) == [] end,
@@ -70,19 +70,19 @@ defmodule CyfrWeb.TypedSecretsTest do
     end
 
     test "is gone once the holder restarted, and values are held again after" do
-      params = sent(%{"value" => TypedSecrets.hold(@topic, "sk-before")})
+      params = sent(%{"value" => TypedSecrets.hold(self(), @topic, "sk-before")})
 
       :ok = Supervisor.terminate_child(Cyfr.WebSupervisor, TypedSecrets)
       on_exit(fn -> Supervisor.restart_child(Cyfr.WebSupervisor, TypedSecrets) end)
 
       # With no holder a value is not held, and neither side crashes.
-      between = sent(%{"value" => TypedSecrets.hold(@topic, "sk-between")})
+      between = sent(%{"value" => TypedSecrets.hold(self(), @topic, "sk-between")})
       assert opened(page(), between) == {:error, {:not_arrived, "value"}}
 
       {:ok, _} = Supervisor.restart_child(Cyfr.WebSupervisor, TypedSecrets)
       assert opened(page(), params) == {:error, {:not_arrived, "value"}}
 
-      after_it = sent(%{"value" => TypedSecrets.hold(@topic, "sk-after")})
+      after_it = sent(%{"value" => TypedSecrets.hold(self(), @topic, "sk-after")})
       assert opened(page(), after_it) == {:opened, %{"value" => "sk-after"}}
     end
 
@@ -96,12 +96,12 @@ defmodule CyfrWeb.TypedSecretsTest do
       big = sent(%{"value" => TypedSecrets.hold(large, @topic, String.duplicate("a", 1_048_577))})
       assert opened(page(large), big) == {:error, {:not_arrived, "value"}}
 
-      mine = sent(%{"value" => TypedSecrets.hold(@topic, "sk-room")})
+      mine = sent(%{"value" => TypedSecrets.hold(self(), @topic, "sk-room")})
       assert opened(page(), mine) == {:opened, %{"value" => "sk-room"}}
     end
 
     test "is in no state, message or status of the process that owns the table" do
-      token = TypedSecrets.hold(@topic, "sk-owner")
+      token = TypedSecrets.hold(self(), @topic, "sk-owner")
       owner = Process.whereis(TypedSecrets)
       status = :sys.get_status(owner)
 
@@ -140,7 +140,7 @@ defmodule CyfrWeb.TypedSecretsTest do
       ]
 
       for {was, fun} <- crashes do
-        params = sent(%{"value" => TypedSecrets.hold(@topic, secret)})
+        params = sent(%{"value" => TypedSecrets.hold(self(), @topic, secret)})
 
         {error, stacktrace} =
           try do
@@ -162,6 +162,93 @@ defmodule CyfrWeb.TypedSecretsTest do
   end
 
   defp no_clause(:never), do: :ok
+
+  # A socket as anyone has one, signed in or not: connected under the
+  # options the endpoint mounts it with, its process the test's, and no
+  # page joined.
+  describe "a socket nobody signed in on, with no page joined" do
+    setup do
+      {"/live", module, opts} = List.keyfind(CyfrWeb.Endpoint.__sockets__(), "/live", 0)
+      address = Sanctum.private_address(Arca.Test.SuiteBoot.instance())
+
+      {:ok, state} =
+        module.connect(%{
+          endpoint: CyfrWeb.Endpoint,
+          transport: :websocket,
+          options: opts[:websocket],
+          params: %{"vsn" => "2.0.0"},
+          connect_info: %{
+            peer_data: %{address: {127, 0, 0, 1}, port: 50_000, ssl_cert: nil},
+            x_headers: [{"x-cyfr-ingress", "loopback"}],
+            uri: URI.parse(address <> "/live/websocket"),
+            session: %{}
+          }
+        })
+
+      {:ok, state} = module.init(state)
+
+      %{
+        send: fn topic, value ->
+          payload = form("typed_secret[value]=" <> value)
+          frame = Jason.encode!(["1", "2", topic, "event", payload])
+          module.handle_in({frame, opcode: :text}, state)
+        end
+      }
+    end
+
+    # What the holder came to keep while `fun` ran, for whatever process:
+    # every byte its rows hold in memory, a frame they point into among them.
+    defp kept(fun) do
+      before = MapSet.new(:ets.tab2list(TypedSecrets))
+      fun.()
+
+      for {{_pid, topic, token}, value, _counted} = row <- :ets.tab2list(TypedSecrets),
+          row not in before,
+          part <- [topic, token, value],
+          reduce: 0,
+          do: (sum -> sum + :binary.referenced_byte_size(part))
+    end
+
+    # Phoenix decodes a frame this large in a process of its own.
+    @large 300_000
+    @bound 1_048_576
+
+    @tag :capture_log
+    test "keeps no more than its bound, however long the topics it names", %{send: send} do
+      flood = fn bytes ->
+        fn -> for n <- 1..16, do: send.(String.duplicate("t", bytes), "v#{n}") end
+      end
+
+      assert kept(flood.(6_000_000)) == 0
+      # What a row adds beside the topic and the value is its token.
+      assert kept(flood.(@large)) in @large..(@bound + 16 * 43)
+      assert kept(flood.(1_000)) in 0..@bound
+    end
+
+    @tag :capture_log
+    test "keeps no more than its bound, however many large values it sends", %{send: send} do
+      assert kept(fn -> for _ <- 1..16, do: send.(@topic, String.duplicate("a", @large)) end) in @large..(@bound +
+                                                                                                            16 *
+                                                                                                              43)
+    end
+
+    @tag :capture_log
+    test "keeps a value and not the frame it came in", %{send: send} do
+      frame = String.duplicate("a", 100) <> "&pad=" <> String.duplicate("b", 3_000_000)
+      assert kept(fn -> send.("lv:phx-a" <> String.duplicate("-", 80), frame) end) in 100..1_000
+    end
+
+    test "sends a value too large to be decoded in place, and its page opens it", %{send: send} do
+      before = MapSet.new(:ets.tab2list(TypedSecrets))
+      value = String.duplicate("a", @large)
+      ExUnit.CaptureLog.capture_log(fn -> send.(@topic, value) end)
+
+      assert [{{_pid, @topic, token}, _value, _bytes}] =
+               Enum.reject(:ets.tab2list(TypedSecrets), &(&1 in before))
+
+      assert opened(page(), sent(%{"value" => token})) == {:opened, %{"value" => value}}
+    end
+  end
 
   describe "a frame" do
     defp decoded(payload, event \\ "event") do

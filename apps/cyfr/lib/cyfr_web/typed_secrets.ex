@@ -36,9 +36,13 @@ defmodule CyfrWeb.TypedSecrets do
   ## How long
 
   Until it is opened or 30 seconds pass, the time a page's browser
-  waits for an event's answer before it loads the page again. One socket
-  holds at most 16 values and 1 MiB at once; past either, nothing is
-  held and the token opens nothing.
+  waits for an event's answer before it loads the page again. That is so
+  for a socket that has closed too: what it held stays, opened by nobody,
+  for what is left of its 30 seconds. One socket holds at most 16 values
+  and 1 MiB at once, the topics they were sent to counted with them, since
+  a sender chooses its frame's topic and is asked nothing before it. Past
+  either, nothing is held and the token opens nothing. The bound is each
+  socket's, and the table has none of its own.
 
   This process owns the table and ends what is past its time. It is told
   which key to end and never a value, so its own crash report holds none;
@@ -88,26 +92,29 @@ defmodule CyfrWeb.TypedSecrets do
   def not_arrived, do: "What you typed did not arrive. Send it again."
 
   @doc """
-  Hold `value`, sent to the page at `topic` over the calling process's
-  socket, and answer its token. The token is answered whether or not the
-  value could be held: the page that opens it learns which.
+  Hold `value`, sent to the page at `topic` over the socket whose process
+  is `transport`, for `held_ms`, and answer its token. The token is
+  answered whether or not the value could be held: the page that opens it
+  learns which.
   """
-  @spec hold(String.t(), String.t()) :: String.t()
-  def hold(topic, value), do: hold(self(), topic, value)
-
-  @doc false
   @spec hold(pid(), String.t(), String.t(), non_neg_integer()) :: String.t()
   def hold(transport, topic, value, held_ms \\ @held_ms)
       when is_pid(transport) and is_binary(topic) and is_binary(value) do
     token = Base.url_encode64(:crypto.strong_rand_bytes(32), padding: false)
-    key = {transport, topic, token}
+    # Copies: what the socket decoded may point into the whole frame, and
+    # keeping it would keep the frame.
+    key = {transport, :binary.copy(topic), token}
+    bytes = byte_size(topic) + byte_size(value)
 
     # No table, between the owner's end and its restart, holds nothing.
-    # The error's frame carries the row, so it ends here.
+    # The error's frame carries the row, so it ends here. The end is asked
+    # for first, so a process killed in between, as Phoenix kills one whose
+    # frame takes too much memory to decode, leaves no row without one.
     try do
-      if room?(transport, byte_size(value)) and
-           :ets.insert(__MODULE__, {key, value, byte_size(value)}),
-         do: GenServer.cast(__MODULE__, {:held, key, held_ms})
+      if room?(transport, bytes) do
+        GenServer.cast(__MODULE__, {:held, key, held_ms})
+        :ets.insert(__MODULE__, {key, :binary.copy(value), bytes})
+      end
     rescue
       ArgumentError -> :ok
     end
