@@ -2613,16 +2613,16 @@ defmodule PrismWeb.SystemLayerTest do
 
   describe "a fact that races the layer's read of what waits" do
     # The page mounts while its layer's first read of the pending records
-    # is held in the page's own process, before the read (`:admitted`, the
-    # gate's admission of `confirmation.pending`) or just after its query
-    # returned (`:read`). Another client of the person asks meanwhile, and
-    # the read goes on only once its record's opened fact is queued behind
-    # it: the read finds the record and the fact repeats it, or the read
-    # misses it and the fact alone tells of it. Either way, one card.
-    for {point, what} <- [admitted: "finds", read: "misses"] do
+    # is held in the page's own process, just after its query returned.
+    # Another client of the person asked before it (`:finds`), its opened
+    # fact announced only now, or asks now (`:misses`), and the read goes on
+    # only once that fact is queued behind it: the read found the record
+    # and the fact repeats it, or the read missed it and the fact alone
+    # tells of it. Either way, one card.
+    for what <- [:finds, :misses] do
       test "draws one card when the read #{what} the record whose fact waits behind it",
            %{conn: conn} do
-        {view, ref} = race_the_read!(conn, unquote(point))
+        {view, ref} = race_the_read!(conn, unquote(what))
         prompt_id = Prompt.confirmation_id(ref)
 
         wait_until(fn -> open_prompt(view) == prompt_id end, 2_000, "the card")
@@ -2634,26 +2634,32 @@ defmodule PrismWeb.SystemLayerTest do
       end
     end
 
-    defp race_the_read!(conn, point) do
+    defp race_the_read!(conn, what) do
       user = test_user()
       conn = log_in_user(conn, user)
       athanor = seated_athanor()
       other = other_session!(person_context(user, athanor))
       test = self()
 
+      ask = fn ->
+        assert {:error, {:confirmation_required, %{id: id}}} =
+                 PrismWeb.Ops.call_tool(other, "vault.create", %{
+                   "name" => "raced-#{System.unique_integer([:positive])}",
+                   "kind" => "api_key",
+                   "fields" => %{"KEY" => "x"},
+                   "destination" => %{"hosts" => ["api.example.com"]}
+                 })
+
+        Prima.Confirmation.ref(id)
+      end
+
+      found = if what == :finds, do: ask.()
+
       helper =
         spawn_link(fn ->
           receive do
             {:read_held, view_pid} ->
-              assert {:error, {:confirmation_required, %{id: id}}} =
-                       PrismWeb.Ops.call_tool(other, "vault.create", %{
-                         "name" => "raced-#{System.unique_integer([:positive])}",
-                         "kind" => "api_key",
-                         "fields" => %{"KEY" => "x"},
-                         "destination" => %{"hosts" => ["api.example.com"]}
-                       })
-
-              ref = Prima.Confirmation.ref(id)
+              ref = if found, do: announced_again(other, found), else: ask.()
 
               wait_until(
                 fn -> queued(view_pid, fact_for(ref, "opened")) end,
@@ -2669,12 +2675,13 @@ defmodule PrismWeb.SystemLayerTest do
       handler = "layer-read-held-#{System.unique_integer([:positive])}"
       on_exit(fn -> :telemetry.detach(handler) end)
 
-      event =
-        if point == :admitted,
-          do: [:cyfr, :sanctum, :decision, :admitted],
-          else: [:arca, :repo, :query]
-
-      :ok = :telemetry.attach(handler, event, &__MODULE__.hold_pending_read/4, {handler, helper})
+      :ok =
+        :telemetry.attach(
+          handler,
+          [:arca, :repo, :query],
+          &__MODULE__.hold_pending_read/4,
+          {handler, helper}
+        )
 
       {:ok, view, _html} =
         live_isolated(conn, Host,
@@ -2684,15 +2691,21 @@ defmodule PrismWeb.SystemLayerTest do
       assert_receive {:asked, ref}, 5_000
       {view, ref}
     end
+
+    defp announced_again(ctx, ref) do
+      {:ok, row} = Arca.PendingConfirmations.get(Context.actor(ctx), ref)
+      Sanctum.Consent.Authz.announce(ctx.instance, :opened, row)
+      ref
+    end
   end
 
   @doc false
-  # Holds the first process that reaches a read of the pending
-  # confirmations at the attached event, once: it tells `helper`, and goes
+  # Holds the first process whose read of the pending confirmations
+  # returned, once: it tells `helper`, and goes
   # on when released. A bound that runs out lets the read go, so the test
   # fails on the missing message rather than hanging.
-  def hold_pending_read(event, _measurements, metadata, {handler, helper}) do
-    if pending_read?(event, metadata) do
+  def hold_pending_read(_event, _measurements, metadata, {handler, helper}) do
+    if pending_read?(metadata) do
       :telemetry.detach(handler)
       send(helper, {:read_held, self()})
 
@@ -2706,13 +2719,10 @@ defmodule PrismWeb.SystemLayerTest do
     :ok
   end
 
-  defp pending_read?([:cyfr, :sanctum, :decision, :admitted], metadata),
-    do: metadata.tool == "confirmation" and metadata.action == "pending"
-
-  defp pending_read?([:arca, :repo, :query], %{source: "pending_confirmations", query: query}),
+  defp pending_read?(%{source: "pending_confirmations", query: query}),
     do: String.starts_with?(query, "SELECT")
 
-  defp pending_read?(_event, _metadata), do: false
+  defp pending_read?(_metadata), do: false
 
   describe "a page that disconnects while a record waits" do
     test "shows it again when it mounts again, and follows it there", %{conn: conn} do

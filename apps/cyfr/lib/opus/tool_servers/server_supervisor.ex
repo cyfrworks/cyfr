@@ -162,10 +162,15 @@ defmodule Opus.ToolServers.ServerSupervisor do
     |> Enum.each(&DynamicSupervisor.terminate_child(__MODULE__, &1))
   end
 
+  # None once the registry has stopped, as the server stops.
   defp of_opening(%Prima.Instance{id: id, activation: activation}) do
-    Registry.select(Opus.ToolServers.ServerRegistry, [
-      {{{id, :_, :_}, :"$1", {activation, :_}}, [], [:"$1"]}
-    ])
+    if Process.whereis(Opus.ToolServers.ServerRegistry) do
+      Registry.select(Opus.ToolServers.ServerRegistry, [
+        {{{id, :_, :_}, :"$1", {activation, :_}}, [], [:"$1"]}
+      ])
+    else
+      []
+    end
   end
 
   @doc """

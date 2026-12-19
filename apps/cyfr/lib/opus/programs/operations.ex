@@ -426,6 +426,7 @@ defmodule Opus.Programs.Operations do
         enum: Definition.talks()
       ),
       Arg.new("command", :string,
+        bulk: true,
         description:
           "The program's command, run by a shell on the backends service. It never names a vault entry."
       ),
@@ -654,7 +655,7 @@ defmodule Opus.Programs.Operations do
         "config",
         {:record,
          [
-           Arg.new("command", :string),
+           Arg.new("command", :string, bulk: true),
            Arg.new("env", {:map, Arg.new(nil, :string)}, required: true),
            Arg.new("timeout_ms", :integer, required: true),
            text_list("tool_patterns"),

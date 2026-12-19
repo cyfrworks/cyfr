@@ -530,8 +530,8 @@ defmodule Opus.Memory do
 
   # A clean stop gives the claim up, so a successor takes it at once. A
   # stop while an ask is open waits for it no longer than the supervisor's
-  # bound: past it the poller is killed without this, and the claim waits
-  # out its lease of three polls. The give-back takes no ticket, which the
+  # bound: past it the poller is killed without this, and its opening's end,
+  # which follows, deletes the claim. The give-back takes no ticket, which the
   # server's stop, having turned every gate closing, would refuse: the tree
   # stops the poller before any opening, so each CYFR's file is still open.
   # A CYFR whose close has committed deleted the claim with its others

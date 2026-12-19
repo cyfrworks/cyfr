@@ -324,8 +324,10 @@ func (s *Service) ask(run context.Context, epoch uint64, home string, from shell
 // relay is out of reach, which the answer says, else a sentence. A press
 // that brought an invitation's link is told why that CYFR may not let this
 // computer in, never its request: a CYFR lets in any computer with an open
-// invitation, so its invitation is used, cancelled or expired, or more
-// people than the CYFR takes at once are joining it (Sanctum.Link's bound).
+// invitation, so it is starting again or takes no more people joining at
+// once (Sanctum.Link's bound), or its invitation is used, cancelled or
+// expired. The link's silence is the same for each, so the sentence says the
+// ones that pass first.
 // Any other press, a row's among them, whatever code its entry keeps, is
 // shown the request: the link's silence is a CYFR's that is off or out of
 // reach as much as one's that lets this computer in no more.
@@ -363,9 +365,9 @@ func (s *Service) answeredFor(t *through, a answer) answer {
 
 // InvitationRefused is what a computer holding an invitation's code is told
 // when the CYFR does not let it in (unanswered).
-const InvitationRefused = "This CYFR did not let this computer in. The invitation may have been used, " +
-	"cancelled or expired, or too many people are joining at once: try again in a minute, or ask " +
-	"whoever invited you for a new invitation."
+const InvitationRefused = "This CYFR did not let this computer in. It may be starting again, or too many " +
+	"people may be joining at once: try again in a minute. If it still does not, the invitation may have " +
+	"been used, cancelled or expired: ask whoever invited you."
 
 // invited is whether the press t answers brought an invitation: the link
 // given for it is one. A code its CYFR's entry keeps from an earlier paste

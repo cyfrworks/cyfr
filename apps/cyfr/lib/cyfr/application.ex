@@ -14,9 +14,6 @@ defmodule Cyfr.Application do
       Aqua,
       Opus,
       Emissary,
-      # For `Emissary.Web.participants/0`: the composition root installs
-      # every web layer's participants.
-      Emissary.Web,
       Prism,
       PrismWeb,
       CyfrWeb,
@@ -60,7 +57,6 @@ defmodule Cyfr.Application do
     Cyfr.Instances.install_participants!(
       Cyfr.participants() ++
         CyfrWeb.participants() ++
-        Emissary.Web.participants() ++
         Opus.participants() ++
         Aqua.participants() ++
         Compendium.participants() ++
@@ -686,7 +682,7 @@ defmodule Cyfr.Application do
   # credential or publishes a result.
   defp post_gate do
     [
-      # 5 s: its stop, which leaves a cycle's claim to lapse on its lease.
+      # 5 s: its stop, which leaves a cycle's claim to its opening's end.
       Supervisor.child_spec(Cyfr.RetentionScheduler, shutdown: 5_000),
       # The SSE stream slots (`CyfrWeb.SSE.claim_slot/3`): one entry per open
       # stream, which dies with its conn process, so a vanished client frees

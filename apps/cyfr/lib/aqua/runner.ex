@@ -366,9 +366,14 @@ defmodule Aqua.Runner do
   def quiesce(%Prima.Instance{id: id} = instance, wait_ms) do
     deadline = now() + wait_ms
 
+    # None once the registry has stopped, as the server stops.
+    runners =
+      if Process.whereis(@registry),
+        do: Registry.select(@registry, [{{{id, :_}, :"$1", :"$2"}, [], [{{:"$1", :"$2"}}]}]),
+        else: []
+
     asked =
-      @registry
-      |> Registry.select([{{{id, :_}, :"$1", :"$2"}, [], [{{:"$1", :"$2"}}]}])
+      runners
       |> Enum.flat_map(fn {pid, held} ->
         if Prima.Instance.same?(held, instance), do: [pid], else: []
       end)
