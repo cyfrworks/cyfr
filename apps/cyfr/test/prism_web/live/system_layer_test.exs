@@ -2267,6 +2267,8 @@ defmodule PrismWeb.SystemLayerTest do
       # operation's words; this client did not ask.
       html = render(view)
       assert html =~ ~s(data-kind="confirmation")
+      # Where a person gives their authority, nothing but CYFR's words.
+      refute html =~ ~s(class="peek")
       assert html =~ ~s(data-own="false")
       # Titled in the words its operation is declared with.
       assert has_element?(view, "#system-layer-title", "Add the credential #{name}?")
