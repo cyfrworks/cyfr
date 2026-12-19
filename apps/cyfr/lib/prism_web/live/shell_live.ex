@@ -102,6 +102,10 @@ defmodule PrismWeb.ShellLive do
   activates it. When a validation ends, the shell compares again: a newer
   version written meanwhile that needs validating is validated in its
   turn, each such version once, and otherwise the working version opens.
+  The canvas on screen is decided again at once when the version CYFR
+  ships of it is installed, the frame it stands in kept until the new
+  version opens; any other version written waits until its thread is next
+  shown.
   The shell reads its listing (`Prism.TinctureRegistry`) again each time it decides
   a thread's canvas with no frame held, and decides against that one read, so a
   tincture, a canvas or a version installed or removed while the shell is
@@ -3910,15 +3914,25 @@ defmodule PrismWeb.ShellLive do
     end
   end
 
-  # The live canvas, opened unless a frame of it is held already: that
-  # frame, live or refused, stands, and nothing of it is read as this
-  # open's answer. A refusal at its own open falls it back (`not_ready`).
-  defp open_live(socket, %{id: subject} = entry, card) do
-    if Frames.get(socket.assigns.frames, {:canvas, subject}) do
+  # The live canvas, opened unless a frame of this version is held already:
+  # that frame, live or refused, stands, and nothing of it is read as this
+  # open's answer. A frame of another version is let go with its
+  # credential. A refusal at its own open falls it back (`not_ready`).
+  defp open_live(socket, %{id: subject} = entry, %{version: version} = card) do
+    if match?(
+         %{reference: %{version: ^version}},
+         Frames.get(socket.assigns.frames, {:canvas, subject})
+       ) do
       assign(socket, :showing, :canvas)
     else
       ctx = socket.assigns.context
-      socket = frames(socket, &Frames.open_thread(ctx, &1, thread_of(entry), card))
+
+      socket =
+        frames(socket, fn frames ->
+          frames
+          |> then(&Frames.discard(ctx, &1, {:canvas, subject}))
+          |> then(&Frames.open_thread(ctx, &1, thread_of(entry), card))
+        end)
 
       case Frames.get(socket.assigns.frames, {:canvas, subject}) do
         %{state: :refused} ->
@@ -4158,6 +4172,30 @@ defmodule PrismWeb.ShellLive do
         else: socket
     else
       _not_held -> socket
+    end
+  end
+
+  # The canvas on screen, once the version CYFR ships of it is taken, from
+  # any page or screen: decided against its versions beside the frame it
+  # stands in, which `open_live/3` replaces when the new version opens and
+  # which stays when it does not start. A version written any other way,
+  # Aqua's among them, waits until the thread is next shown
+  # (`drop_outdated/2`), so it never takes a page the person writes in.
+  defp take_shipped(socket) do
+    %{context: ctx, frames: frames, fallbacks: fallbacks, canvases: canvases} = socket.assigns
+
+    with %{id: id, tincture: tincture} = entry <- visible_entry(socket.assigns),
+         false <- Map.has_key?(fallbacks, id),
+         nil <- Frames.get(frames, {:validation, id}),
+         %{reference: %{version: held}} <- Frames.get(frames, {:canvas, id}),
+         %{version: version} = card when version != held <- Frames.resolve(tincture, canvases),
+         true <- card.publisher == Prima.EntryPath.default_publisher(),
+         {:ok, [^version | _older]} <-
+           Compendium.shipped_versions(ctx.instance, "t", card.name),
+         true <- outdated?(ctx, card, held) do
+      versions(socket, entry, card)
+    else
+      _current_or_not_shipped -> socket
     end
   end
 
@@ -4947,7 +4985,7 @@ defmodule PrismWeb.ShellLive do
   # The athanor's tinctures changed, a version installed or removed: the
   # listing is read again and each canvas placed again against it.
   def handle_info(%Cyfr.Bus.Tinctures{kind: :changed}, socket),
-    do: {:noreply, socket |> read_listing() |> follow_listing()}
+    do: {:noreply, socket |> read_listing() |> follow_listing() |> take_shipped()}
 
   def handle_info(%Cyfr.Bus.Tinctures{}, socket), do: {:noreply, socket}
 

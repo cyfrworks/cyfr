@@ -770,6 +770,72 @@ defmodule PrismWeb.ShellWaitingTest do
       assert put_away(user) == %{}
     end
 
+    # The shipped version of `name` pulled, as the Update on Preferences
+    # pulls it, from no press of this shell's.
+    defp update!(user, athanor, ref) do
+      assert {:ok, _pulled} =
+               PrismWeb.Ops.call_tool(person(user, athanor), "entry.pull", %{"reference" => ref})
+    end
+
+    defp trial!(view) do
+      settle!(view, fn -> Frames.get(assigns(view).frames, {:validation, "daily"}) != nil end)
+      Frames.get(assigns(view).frames, {:validation, "daily"})
+    end
+
+    test "taken, takes the place of the one on screen as soon as it is ready, with no thread left",
+         %{conn: conn, ctx: ctx, user: user, athanor: athanor} do
+      older!(ctx, "garden", "1.1.0")
+      layout!(user, athanor, "t:local.garden")
+      view = shell!(conn)
+      assert %{reference: %{version: "1.0.0"}} = old = canvas(view)
+
+      update!(user, athanor, "t:local.garden:1.1.0")
+      assert %{reference: %{version: "1.1.0"}} = trial = trial!(view)
+      # The old one stands until the new one is ready.
+      assert canvas(view).id == old.id
+
+      canvas_verb!(view, trial.id, :ready, %{})
+
+      assert %{state: :live, visible: true, reference: %{version: "1.1.0"}} = canvas(view)
+      assert Frames.find_frame(assigns(view).frames, old.id) == nil
+      refute has_element?(view, ~s(iframe[data-frame-id="#{old.id}"]))
+      assert assigns(view).fallbacks == %{}
+    end
+
+    test "taken, leaves the one on screen when it does not start",
+         %{conn: conn, ctx: ctx, user: user, athanor: athanor} do
+      older!(ctx, "garden", "1.1.0")
+      layout!(user, athanor, "t:local.garden")
+      view = shell!(conn)
+      old = canvas(view)
+
+      update!(user, athanor, "t:local.garden:1.1.0")
+      trial = trial!(view)
+      canvas_verb!(view, trial.id, :failed, %{"stage" => "load"})
+
+      assert canvas(view).id == old.id
+      assert Frames.get(assigns(view).frames, {:validation, "daily"}) == nil
+      assert assigns(view).fallbacks == %{}
+    end
+
+    # A version Aqua writes, newer than any CYFR ships, waits until the
+    # thread is next shown: the page may hold words the person is writing.
+    test "is not swapped in for a version CYFR does not ship",
+         %{conn: conn, ctx: ctx, user: user, athanor: athanor} do
+      older!(ctx, "garden", "1.1.0")
+      layout!(user, athanor, "t:local.garden")
+      view = shell!(conn)
+      old = canvas(view)
+
+      canvas!(ctx, "garden", "1.2.0")
+      send(view.pid, Cyfr.Bus.Tinctures.new(Sanctum.Context.actor(ctx), :changed))
+      # The line goes once the shell has read the listing with it.
+      untold!(view)
+
+      assert canvas(view).id == old.id
+      assert Frames.get(assigns(view).frames, {:validation, "daily"}) == nil
+    end
+
     test "put away, is not told again for that version, and is for a later one",
          %{conn: conn, ctx: ctx, user: user, athanor: athanor} do
       older!(ctx, "garden", "1.1.0")
