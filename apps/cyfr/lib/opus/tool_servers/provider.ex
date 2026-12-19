@@ -693,10 +693,10 @@ defmodule Opus.ToolServers.Provider do
          true <- Enum.any?(Prima.Network.parameter_names(uri), &credential_parameter?/1) do
       {:error,
        {:invalid_argument,
-        "The address has a parameter named as a key, a token, a code or a password is. " <>
-          "An address is stored and shown as it is, so none is taken there, even one that " <>
-          "is no secret. Leave it out and, if the server takes its key in a header, set " <>
-          "the header with Edit, from the Vault: Name: vault:ENTRY"}}
+        "This address has a parameter whose name says it holds a key, a token, a code or a " <>
+          "password. An address is stored and shown as typed, so CYFR takes none there, even " <>
+          "one that is no secret. Leave the parameter out. If the server takes its key in a " <>
+          "header, add the header with Edit and give its value from the Vault: vault:ENTRY."}}
     else
       _unread_or_none -> :ok
     end

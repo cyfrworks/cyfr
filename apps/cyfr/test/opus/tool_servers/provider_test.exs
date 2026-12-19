@@ -913,7 +913,8 @@ defmodule Opus.ToolServers.ProviderTest do
       end
 
       for name <- names -- @no_credential do
-        assert {:error, {:invalid_argument, "The address has a parameter named as a key" <> _}} =
+        assert {:error,
+                {:invalid_argument, "This address has a parameter whose name says it holds" <> _}} =
                  create_at(ctx, "kept-out", "https://127.0.0.1:9/mcp?#{name}=planted"),
                name
       end
@@ -942,7 +943,13 @@ defmodule Opus.ToolServers.ProviderTest do
                  create_at(ctx, "kept-out", "https://127.0.0.1:9/mcp" <> query),
                query
 
-        assert words =~ "set the header with Edit, from the Vault: Name: vault:ENTRY"
+        assert words ==
+                 "This address has a parameter whose name says it holds a key, a token, a code " <>
+                   "or a password. An address is stored and shown as typed, so CYFR takes none " <>
+                   "there, even one that is no secret. Leave the parameter out. If the server " <>
+                   "takes its key in a header, add the header with Edit and give its value from " <>
+                   "the Vault: vault:ENTRY."
+
         refute words =~ "planted"
         refute words =~ "127.0.0.1"
       end
@@ -999,7 +1006,8 @@ defmodule Opus.ToolServers.ProviderTest do
 
       {:ok, before} = Arca.ConnectionStorage.get(actor, "older")
 
-      assert {:error, {:invalid_argument, "The address has a parameter named as a key" <> rest}} =
+      assert {:error,
+              {:invalid_argument, "This address has a parameter whose name says it holds" <> rest}} =
                Provider.handle("connections", ctx, %{
                  "action" => "update",
                  "name" => "older",
