@@ -35,7 +35,7 @@ defmodule Sanctum.Gate.UndeclaredCallLogTest do
     def dispatch(_tool, _ctx, _args, _plane), do: {:ok, %{"done" => true}}
 
     @impl true
-    def list_tools(_ctx), do: []
+    def list_external_tools(_ctx, _opts \\ []), do: []
 
     @impl true
     def server_row(_ctx, _name), do: {:error, :not_found}
@@ -47,10 +47,10 @@ defmodule Sanctum.Gate.UndeclaredCallLogTest do
     {:ok, ctx: Sanctum.TestContext.local(:prism)}
   end
 
-  defp by_gate(ctx, tool, args),
+  defp enter(:gate, ctx, tool, args),
     do: Sanctum.Gate.call_external(tool, ctx, args, call_id: ctx.call_id)
 
-  defp by_mcp(ctx, tool, args) do
+  defp enter(:mcp, ctx, tool, args) do
     Emissary.MCP.Router.dispatch(ctx, %Prima.MCP.Message{
       type: :request,
       id: 1,
@@ -63,7 +63,7 @@ defmodule Sanctum.Gate.UndeclaredCallLogTest do
   # every column as text.
   defp called(ctx, entry, tool, args) do
     ctx = %{ctx | call_id: Prima.UUID7.generate_id("call")}
-    answer = entry.(ctx, tool, args)
+    answer = enter(entry, ctx, tool, args)
     row = Arca.Repo.get(Arca.Schemas.CallLog, ctx.call_id)
     {answer, row, text(Map.from_struct(row))}
   end
@@ -93,7 +93,7 @@ defmodule Sanctum.Gate.UndeclaredCallLogTest do
     end)
   end
 
-  for {entry, through} <- [by_gate: "the gate", by_mcp: "the MCP router"],
+  for {entry, through} <- [gate: "the gate", mcp: "the MCP router"],
       {tool, action} <- [
         {"connections", "add"},
         {"connections", "Create"},
@@ -107,10 +107,10 @@ defmodule Sanctum.Gate.UndeclaredCallLogTest do
            "of the whole",
          %{ctx: ctx} do
       {tool, action} = {unquote(tool), unquote(action)}
-      args = %{"name" => "hub", "config" => @config}
-      args = if action, do: Map.put(args, "action", action), else: args
+      named = for action <- List.wrap(action), into: %{}, do: {"action", action}
+      args = Map.merge(named, %{"name" => "hub", "config" => @config})
 
-      {answer, row, text} = called(ctx, &(unquote(entry) / 3), tool, args)
+      {answer, row, text} = called(ctx, unquote(entry), tool, args)
       assert elem(answer, 0) == :error
       assert %{status: "error", tool: ^tool, action: ^action} = row
       assert Jason.decode!(row.input) == measured(args)
@@ -119,12 +119,12 @@ defmodule Sanctum.Gate.UndeclaredCallLogTest do
     end
   end
 
-  for {entry, through} <- [by_gate: "the gate", by_mcp: "the MCP router"] do
+  for {entry, through} <- [gate: "the gate", mcp: "the MCP router"] do
     test "an argument a declared action does not declare, through #{through}: its size and " <>
            "digest beside what the action declares",
          %{ctx: ctx} do
       args = %{"action" => "test", "name" => "hub", "config" => @config}
-      {answer, row, text} = called(ctx, &(unquote(entry) / 3), "connections", args)
+      {answer, row, text} = called(ctx, unquote(entry), "connections", args)
       assert elem(answer, 0) == :error
 
       assert Jason.decode!(row.input) ==
@@ -137,7 +137,7 @@ defmodule Sanctum.Gate.UndeclaredCallLogTest do
 
   test "an MCP call that names no tool", %{ctx: ctx} do
     for arguments <- [%{"config" => @config}, @secret, [@secret]] do
-      {answer, row, text} = called(ctx, &by_mcp/3, nil, arguments)
+      {answer, row, text} = called(ctx, :mcp, nil, arguments)
       assert elem(answer, 0) == :error
       assert Map.keys(Jason.decode!(row.input)) == ["digest", "size"]
       refute text =~ @secret
@@ -147,7 +147,7 @@ defmodule Sanctum.Gate.UndeclaredCallLogTest do
   end
 
   test "a call with nothing in it is logged as it is", %{ctx: ctx} do
-    {_answer, row, _text} = called(ctx, &by_gate/3, "connection", %{})
+    {_answer, row, _text} = called(ctx, :gate, "connection", %{})
     assert row.input == "{}"
   end
 
@@ -156,12 +156,13 @@ defmodule Sanctum.Gate.UndeclaredCallLogTest do
       installed = Sanctum.Proxy.impl!()
       on_exit(fn -> Sanctum.Proxy.install!(installed) end)
       Sanctum.Proxy.install!(Outside)
+      :ok
     end
 
     test "that no server answers for is logged by size and digest", %{ctx: ctx} do
       args = %{"config" => @config}
 
-      for tool <- ["none:create", "hub:off"], entry <- [&by_gate/3, &by_mcp/3] do
+      for tool <- ["none:create", "hub:off"], entry <- [:gate, :mcp] do
         {answer, row, text} = called(ctx, entry, tool, args)
         assert elem(answer, 0) == :error
         assert %{status: "error", tool: ^tool} = row
@@ -174,7 +175,7 @@ defmodule Sanctum.Gate.UndeclaredCallLogTest do
 
     test "that its server answers for is logged as it was sent", %{ctx: ctx} do
       args = %{"title" => "A page", "config" => %{"lines" => 2}}
-      {answer, row, _text} = called(ctx, &by_gate/3, "hub:create", args)
+      {answer, row, _text} = called(ctx, :gate, "hub:create", args)
       assert answer == {:ok, %{"done" => true}}
       assert row.status == "success"
       assert Jason.decode!(row.input) == args
@@ -183,7 +184,7 @@ defmodule Sanctum.Gate.UndeclaredCallLogTest do
 
   test "a declared call is logged as it was sent", %{ctx: ctx} do
     args = %{"action" => "get", "name" => "none-such"}
-    {answer, row, _text} = called(ctx, &by_gate/3, "connections", args)
+    {answer, row, _text} = called(ctx, :gate, "connections", args)
     assert {:error, _not_found} = answer
     assert Jason.decode!(row.input) == args
   end
