@@ -4730,17 +4730,20 @@ defmodule PrismWeb.AquaPanelLiveTest do
     end
 
     test "today's row counts a turn at work in it while it runs", %{conn: conn, me: me} do
-      # The model is held mid-answer until the turn is stopped.
-      Cyfr.Test.ScriptedWorker.script([:hang])
+      # The turn's model is held before it answers, so the turn is at work
+      # for as long as the case looks at it, and then ends by itself.
+      Cyfr.Test.ScriptedWorker.script([{:hold, self()}, model_reply("A walk.")])
       {panel, _html} = open_panel(settled_desktop!(conn))
       assert says(panel, "daily") == today(me)
 
-      {pane, _today} = panel_thread(panel, me, "what is on?")
+      panel_thread(panel, me, "what is on?")
+      assert_receive {:scripted_probe, player, _execution}, 30_000
       wait_until(fn -> says(panel, "daily") == today(me) <> ", 1 working" end, 30_000)
       assert has_element?(panel, ~s(#aqua-panel-button[aria-label="Aqua, 1 working"]))
 
-      render_hook(pane, "stop", %{})
+      send(player, :continue)
       wait_until(fn -> says(panel, "daily") == today(me) end, 30_000)
+      settled_today!(me)
 
       Cyfr.Test.Sandbox.end_views()
     end
