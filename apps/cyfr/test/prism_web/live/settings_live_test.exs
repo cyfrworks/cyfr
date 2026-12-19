@@ -1409,8 +1409,9 @@ defmodule PrismWeb.SettingsLiveTest do
     assert flash_text(view) == "@gil's place here is cancelled."
     assert {:error, :not_found} = Sanctum.Door.Store.get(instance, allow.id)
     assert {:error, :not_allowed} = Sanctum.Door.admit_identifier(instance, id)
-    refute has_element?(view, ~s([data-test="waiting-row"]))
-    assert has_element?(view, ~s([data-test="invited-none"]), "Nobody is invited now.")
+    # The door's list is the whole suite's CYFR's: this test answers for
+    # the place it made, whoever else is waiting there.
+    refute has_element?(view, ~s([data-test="waiting-cancel"][phx-value-id="#{allow.id}"]))
   end
 
   # A question is about what it showed: where that is another thing at
