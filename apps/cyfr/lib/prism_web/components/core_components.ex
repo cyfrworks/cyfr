@@ -778,7 +778,7 @@ defmodule PrismWeb.CoreComponents do
       @refusal && "[&_:is(input,textarea,select)]:border-status-error",
       @class
     ]}>
-      <label for={@for} class={[form_label_class(@setting), "block font-semibold"]}>{@label}</label>
+      <label for={@for} class={form_label_class(@setting)}>{@label}</label>
       {render_slot(@inner_block)}
       <p :if={@hint && !@refusal} class="max-w-prose-line text-note text-text-muted">{@hint}</p>
       <.field_refusal :if={@refusal} id={@for && @for <> "-refusal"}>{@refusal}</.field_refusal>
@@ -786,8 +786,8 @@ defmodule PrismWeb.CoreComponents do
     """
   end
 
-  defp form_label_class(true), do: "text-read"
-  defp form_label_class(false), do: "text-note"
+  defp form_label_class(true), do: "block text-read font-semibold"
+  defp form_label_class(false), do: "block text-note font-semibold"
 
   @doc """
   A tick-box row of a form: the box (the slot), its label beside it, at
