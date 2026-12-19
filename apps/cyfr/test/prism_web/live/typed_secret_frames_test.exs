@@ -31,28 +31,28 @@ defmodule PrismWeb.TypedSecretFramesTest do
   @mismatch :no_such_event
 
   # What is sent beside the secret in each form, and the page it is on.
-  # Its handler crashes with the secret open on `inside`, a field sent in a
-  # shape it does not read, or on `broken`, an assign it reads there left
-  # unreadable. The last two open theirs in a call off the page's process,
-  # whose crash `CyfrWeb.TypedSecretsTest` shows.
+  # `owner` is the call it hands the secret to on the page's own process.
+  # The last two make theirs off it, where `CyfrWeb.TypedSecretsTest` shows
+  # what a crash says.
   @forms [
     %{
       field: "value",
       page: "/vault",
       event: "create",
+      owner: "vault.create",
       change: "edited",
       with: %{
         "form" => "create",
         "kind" => "api_key",
         "name" => @planted,
         "destination_hosts" => "api.example.com"
-      },
-      inside: %{"provider_hint[x]" => "1"}
+      }
     },
     %{
       field: "fields",
       page: "/vault",
       event: "create",
+      owner: "vault.create",
       change: "edited",
       as: "KEY=",
       with: %{
@@ -60,55 +60,54 @@ defmodule PrismWeb.TypedSecretFramesTest do
         "kind" => "api_key",
         "name" => @planted,
         "destination_hosts" => "api.example.com"
-      },
-      inside: %{"provider_hint[x]" => "1"}
+      }
     },
     %{
       field: "value",
       page: "/vault",
       event: "rotate",
+      owner: "vault.rotate",
       change: "edited",
       entry: %{"KEY" => "before"},
-      with: %{"payload_rev" => "0", "note" => @planted},
-      inside: %{"payload_rev[x]" => "1"}
+      with: %{"payload_rev" => "0", "note" => @planted}
     },
     %{
       field: "fields",
       page: "/vault",
       event: "rotate",
+      owner: "vault.rotate",
       change: "edited",
       as: "ONE=1\nTWO=",
       entry: %{"ONE" => "1", "TWO" => "2"},
-      with: %{"payload_rev" => "0", "note" => @planted},
-      inside: %{"payload_rev[x]" => "1"}
+      with: %{"payload_rev" => "0", "note" => @planted}
     },
     %{
       field: "client_secret",
       page: "/vault",
       event: "set_client",
+      owner: "oauth.set_client",
       change: "edited",
-      with: %{"form" => "clients", "provider" => "google", "client_id" => @planted},
-      broken: {:system_layer_asks, :unread}
+      with: %{"form" => "clients", "provider" => "google", "client_id" => @planted}
     },
     %{
       field: "secret",
       page: "/vault",
       event: "enter_credential",
+      owner: "vault.create",
       component: SystemLayer,
       with: %{
         "prompt_id" => "c1",
         "destination_hosts" => "api.example.com",
         "note" => @planted
-      },
-      broken: {:held, :unread}
+      }
     },
     %{
       field: "key",
       page: "/aqua",
       event: "paste_key",
+      owner: "vault.create",
       shipped: "openai",
-      with: %{"provider" => "openai", "note" => @planted},
-      broken: {:system_layer_asks, :unread}
+      with: %{"provider" => "openai", "note" => @planted}
     },
     %{
       field: "code",
@@ -527,37 +526,44 @@ defmodule PrismWeb.TypedSecretFramesTest do
       refute log =~ secret
     end
 
-    if form[:inside] || form[:broken] do
-      test "#{@named}: a page that crashes with it open reports nothing of it",
+    if form[:owner] do
+      test "#{@named}: a page whose owner's call fails with it in hand reports nothing of it",
            %{conn: conn, ctx: ctx} do
-        form = @form
+        %{owner: operation} = form = @form
         {browser, beside} = at_form!(conn, ctx, form)
         secret = secret()
-        inside = form[:inside] || %{}
-        unread = for {name, _} <- inside, do: name |> String.split("[") |> hd()
-        pairs = beside |> Map.drop(unread) |> Map.merge(inside) |> Map.merge(typed(form, secret))
-
-        with {key, value} <- form[:broken],
-             do: socket!(browser, form, &Phoenix.Component.assign(&1, key, value))
 
         log =
           capture_log([level: :debug], fn ->
-            form!(browser, form, form.event, pairs, %{})
-            ended!(browser.page)
+            Cyfr.Test.LeastAnswers.serve(Sanctum.Provider, %{operation => &failing/1}, fn ->
+              form!(browser, form, form.event, Map.merge(beside, typed(form, secret)), %{})
+              ended!(browser.page)
+            end)
           end)
 
+        # The search for the value comes first: it is what fails when a
+        # crash says more than its kind and place.
         seen = metadata(:exception)
-        assert holds?(seen, @planted)
-        refute holds?(seen, secret)
         spans = spans()
-        assert holds?(spans, "while a typed secret was open")
+        refute holds?(seen, secret)
         refute holds?(spans, secret)
-        assert log =~ "while a typed secret was open"
+        refute log =~ secret
+
+        assert holds?(seen, @planted)
+        assert holds?(spans, "throw while a typed secret was open")
+        assert log =~ "throw while a typed secret was open"
         assert log =~ "Last message"
         assert log =~ @planted
-        refute log =~ secret
       end
     end
+  end
+
+  # An owner's call that fails as one whose clause does not match does: its
+  # arguments, the secret among them, are in the reason and in the frame of
+  # the call that failed. It is thrown, since the gate answers what its
+  # handler raises, and a throw reaches the page.
+  defp failing(args) do
+    :erlang.raise(:throw, {:no_clause, args}, [{__MODULE__, :failing, [args], []}])
   end
 
   # ————— what it is for —————
