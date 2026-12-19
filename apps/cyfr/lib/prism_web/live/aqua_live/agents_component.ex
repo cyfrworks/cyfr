@@ -2742,7 +2742,7 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
         <button
           type="submit"
           disabled={@asking?}
-          class="rounded bg-blue-600 hover:bg-blue-500 px-2 py-0.5 text-[11px] font-medium text-white disabled:opacity-50"
+          class="rounded-lg border border-border-default bg-surface-overlay px-3 py-1.5 text-note font-medium text-text-primary hover:bg-border-default disabled:opacity-50"
         >
           Make crew member
         </button>

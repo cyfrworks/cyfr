@@ -5980,6 +5980,12 @@ defmodule PrismWeb.AquaLiveTest do
 
       assert words(view, press) == ["Run Aqua on openai"]
       assert solid(view) == ["aqua-run-on-press"]
+
+      # With the form that makes a crew member open, the step's press is
+      # still the page's one solid button: the form's Make is quiet.
+      new_member!(view, "#aqua-new-member")
+      assert has_element?(view, ~s(#aqua-new-member button[type="submit"]), "Make crew member")
+      assert solid(view) == ["aqua-run-on-press"]
       assert choices(view, "#aqua-run-on-model option") == [{"open-1", "open-1"}]
 
       assert has_element?(
@@ -6013,7 +6019,9 @@ defmodule PrismWeb.AquaLiveTest do
                ~w(aqua-runs-on aqua-crew aqua-remembers aqua-permissions aqua-advanced)
 
       # Ready, the one solid button is Ask Aqua: the panel's own open and
-      # Settings' own close, pressed for the person.
+      # Settings' own close, pressed for the person. The form that makes a
+      # crew member, open still, adds none.
+      assert has_element?(view, ~s(#aqua-new-member button[type="submit"]), "Make crew member")
       assert solid(view) == ["aqua-ask"]
 
       [ask] =
@@ -6233,6 +6241,50 @@ defmodule PrismWeb.AquaLiveTest do
       refute has_element?(view, list <> "[hidden]")
       render_hook(view, "connect_open", %{})
       refute has_element?(view, list <> "[hidden]")
+      Cyfr.Test.Sandbox.end_views()
+    end
+
+    # Two pages open on one Aqua. The member Aqua runs on is deleted
+    # through the second; the first, where nothing is pressed, hears the
+    # crew's change and stands at Not set up with its steps again.
+    test "a page left open reads Not set up once another page deletes the member Aqua runs on",
+         %{conn: conn, ctx: ctx} do
+      :ok = open_brain!(ctx)
+
+      on_exit(fn ->
+        Cyfr.Test.AquaTool.call(ctx, %{"action" => "update", "name" => "aqua", "member" => nil})
+      end)
+
+      {first, _html} = mount_athanor(conn, "/aqua")
+      {second, _html} = mount_athanor(conn, "/aqua")
+
+      for view <- [first, second] do
+        second_step = fn -> has_element?(view, "#aqua-run-on-press") end
+        Prima.Test.Wait.wait_until(second_step, 10_000, "the second step")
+      end
+
+      # Run on the key through the second page: the first follows.
+      run_on!(second)
+      settled(fn -> has_element?(second, @pill, "Ready") end, "the second ready")
+      settled(fn -> has_element?(first, @pill, "Ready") end, "the first ready, unpressed")
+      assert has_element?(first, "#aqua-ask")
+      assert words(first, @runs_on) == ["Aqua runs on openai · open-1"]
+
+      # Deleted through the second page, as a person deletes it.
+      edit!(second, "openai")
+
+      second
+      |> element("#aqua-card-openai button[phx-click=ask_removal]", "Delete")
+      |> render_click()
+
+      answer_ask(second)
+      settled(fn -> match?({:error, _gone}, get_agent(ctx, "openai")) end, "the member gone")
+
+      settled(fn -> has_element?(first, @pill, "Not set up") end, "the first back at Not set up")
+      refute has_element?(first, "#aqua-ask")
+      assert has_element?(first, "#aqua-steps #aqua-step-runs-on")
+      refute has_element?(first, @runs_on)
+      refute has_element?(first, "#aqua-card-openai")
       Cyfr.Test.Sandbox.end_views()
     end
 

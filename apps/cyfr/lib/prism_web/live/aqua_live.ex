@@ -51,8 +51,27 @@ defmodule PrismWeb.AquaLive do
   every state: what a person could reach before any set-up they still
   can. The list of programs and keys always has its opener, and an
   address that names it (`#aqua-programs`, `#aqua-keys`) opens it (the
-  `AquaPage` hook). The page hears a program's row change
-  (`Cyfr.Bus.ProgramRows`) and reads how Aqua stands again.
+  `AquaPage` hook).
+
+  ## What the page's state is read from, and what it hears of each
+
+  The pill, the steps and the row of what Aqua runs on are read from
+  five things, and the page hears each owner's notice of a change and
+  reads again (`readiness_moved/2`), so a page left open follows a change
+  made on another:
+
+    * Aqua's file and its crew's, the member Aqua names among them:
+      `Cyfr.Bus.AgentsChanged`.
+    * The athanor's program rows: `Cyfr.Bus.ProgramRows`.
+    * The Vault's entries, which connect a key: `Cyfr.Bus.VaultEntryChanged`.
+    * A key shared with the person: `Cyfr.Bus.ShareChanged`.
+    * The installed brains: `Cyfr.Bus.Entries`.
+
+  Two more it reads have no notice, and the page asks them itself: a
+  program's account, as the program answers this page's own ask at its
+  load and at a press (a sign-in finished on another page is read at the
+  next of those), and the models a key lists, as the catalogue answers
+  this page's ask.
 
   Programs and keys: a row for each program brain CYFR ships
   (`Opus.Programs.Definition.brains/0`), then each installed model
@@ -214,8 +233,15 @@ defmodule PrismWeb.AquaLive do
     if connected?(socket) and socket.assigns[:context] do
       actor = Sanctum.Context.actor(socket.assigns.context)
       Cyfr.Bus.subscribe(actor, Cyfr.Bus.notify(actor))
+      # Everything how Aqua stands is read from, each by its owner's own
+      # notice (`readiness_moved/2`): the Vault's entries and the shares
+      # of them, the program rows, the installed brains, and Aqua's file
+      # and its crew's.
       Cyfr.Bus.subscribe(actor, Cyfr.Bus.vault_changed(actor))
       Cyfr.Bus.subscribe(actor, Cyfr.Bus.program_rows(actor))
+      Cyfr.Bus.subscribe(actor, Cyfr.Bus.agents(actor))
+      Cyfr.Bus.subscribe(actor, Cyfr.Bus.entries(actor))
+      Cyfr.Bus.subscribe_global(actor.instance, Cyfr.Bus.shares())
       user_id = socket.assigns.context.user_id
 
       if is_binary(user_id) and user_id != "",
@@ -606,27 +632,20 @@ defmodule PrismWeb.AquaLive do
   # A vault entry changed, here or in another view: a key's row and each
   # member on a key read their key again, so neither keeps a copy that
   # went stale.
-  # A program's row was added, changed or removed, here or on another
-  # page: what is connected and how Aqua stands are read again, so a page
-  # left open does not go on reading Ready on a program that is gone.
-  def handle_info(%Cyfr.Bus.ProgramRows{}, socket) do
-    if socket.assigns.loading do
-      {:noreply, socket}
-    else
-      {:noreply, socket |> load_section(:setup) |> load_section(:agents)}
-    end
-  end
-
-  def handle_info(%Cyfr.Bus.VaultEntryChanged{}, socket) do
-    if socket.assigns.loading do
-      {:noreply, socket}
-    else
-      {:noreply,
-       socket
-       |> load_section(:setup)
-       |> load_section(:agents)}
-    end
-  end
+  # What the page's state is read from changed, on this page or another,
+  # as its owner's notice says: the page reads it again, one read per
+  # notice, so a page left open never goes on reading what no longer
+  # stands. Aqua's file or a crew member's (`AgentsChanged`), and a
+  # program's row (`ProgramRows`), move what is connected and how Aqua
+  # stands. A vault entry (`VaultEntryChanged`), a share of one offered
+  # to this person or taken back (`ShareChanged`) and an installed brain
+  # (`Entries`) move the keys too, so the catalogue of their models is
+  # asked again.
+  def handle_info(%Cyfr.Bus.AgentsChanged{}, socket), do: readiness_moved(socket, :rows)
+  def handle_info(%Cyfr.Bus.ProgramRows{}, socket), do: readiness_moved(socket, :rows)
+  def handle_info(%Cyfr.Bus.VaultEntryChanged{}, socket), do: readiness_moved(socket, :keys)
+  def handle_info(%Cyfr.Bus.ShareChanged{}, socket), do: readiness_moved(socket, :keys)
+  def handle_info(%Cyfr.Bus.Entries{}, socket), do: readiness_moved(socket, :keys)
 
   def handle_info({:refresh, section}, socket) when section in @sections do
     {:noreply, load_section(socket, section)}
@@ -644,6 +663,14 @@ defmodule PrismWeb.AquaLive do
   end
 
   def handle_info(msg, socket), do: unexpected(msg, socket)
+
+  # While the page is still loading its load reads everything anyway.
+  defp readiness_moved(%{assigns: %{loading: true}} = socket, _what), do: {:noreply, socket}
+
+  defp readiness_moved(socket, what) do
+    socket = socket |> load_section(:setup) |> load_section(:agents)
+    {:noreply, if(what == :keys, do: load_models(socket), else: socket)}
+  end
 
   defp unexpected(msg, socket) do
     Prima.LoggerContext.unexpected(__MODULE__, msg, :debug)
