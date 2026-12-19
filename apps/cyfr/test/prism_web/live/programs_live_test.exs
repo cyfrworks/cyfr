@@ -172,7 +172,7 @@ defmodule PrismWeb.ProgramsLiveTest do
     add_form!(view, "own-program")
 
     view
-    |> form("form[phx-submit=add_program]", %{
+    |> typed_form("form#add-program", %{
       "name" => "github",
       "talk" => "mcp",
       "command" => "npx -y @modelcontextprotocol/server-github --token $GITHUB_TOKEN",
@@ -220,19 +220,20 @@ defmodule PrismWeb.ProgramsLiveTest do
 
     add_form!(view, "own-program")
 
-    html =
-      view
-      |> form("form[phx-submit=add_program]", %{
-        "name" => "github",
-        "command" => "npx -y @modelcontextprotocol/server-github",
-        "env" => "GITHUB_TOKEN vault:gh"
-      })
-      |> render_submit()
+    view
+    |> typed_form("form#add-program", %{
+      "name" => "github",
+      "command" => "npx -y @modelcontextprotocol/server-github",
+      "env" => "NODE_ENV=production\n\nGITHUB_TOKEN vault:gh"
+    })
+    |> render_submit()
 
-    assert html =~ "Each env line is NAME=value"
+    # Named by its number in the box, never quoted.
+    html = answered(view)
+    assert html =~ "Each env line is NAME=value, and line 3 is not."
 
     view
-    |> form("form[phx-submit=add_program]", %{
+    |> typed_form("form#add-program", %{
       "name" => "github",
       "command" => "npx -y @modelcontextprotocol/server-github",
       "env" => "GITHUB_TOKEN=vault:gh\n\nNODE_ENV=production"
@@ -257,7 +258,7 @@ defmodule PrismWeb.ProgramsLiveTest do
     add_form!(view, "own-program")
 
     view
-    |> form("form[phx-submit=add_program]", %{"name" => "many", "command" => "cat", "env" => env})
+    |> typed_form("form#add-program", %{"name" => "many", "command" => "cat", "env" => env})
     |> render_submit()
 
     assert answered(view) =~ "config.env names at most #{max} variables besides TERM"
@@ -388,8 +389,9 @@ defmodule PrismWeb.ProgramsLiveTest do
   end
 
   # The person confirms the one confirmation of `operation` the page asked
-  # for, as on another of their devices, and the page makes its change
-  # again naming it (`system_layer_repeat/4`) and answers.
+  # for, as on another of their devices, and the change is made again naming
+  # it, by the page (`system_layer_repeat/4`) or, for the program form's, by
+  # the browser that holds what was typed; and the page answers.
   defp confirm!(view, user, athanor, operation) do
     person = person(user, athanor)
 
@@ -399,6 +401,8 @@ defmodule PrismWeb.ProgramsLiveTest do
     Sanctum.TestContext.prove!(person, ref)
 
     assert eventually(fn ->
+             resubmitted?(view)
+
              match?(
                {:ok, %{state: "consumed"}},
                Arca.PendingConfirmations.get(Sanctum.Context.actor(person), ref)
@@ -1797,7 +1801,7 @@ defmodule PrismWeb.ProgramsLiveTest do
     add_form!(view, "own-program")
 
     view
-    |> form("form#add-program", %{"name" => "relay", "talk" => "brain", "home" => "kept"})
+    |> typed_form("form#add-program", %{"name" => "relay", "talk" => "brain", "home" => "kept"})
     |> render_change()
 
     send(view.pid, :memory)
@@ -1823,13 +1827,13 @@ defmodule PrismWeb.ProgramsLiveTest do
              "A * anywhere else is refused."
            )
 
-    view |> form("form#add-program", %{"talk" => "terminal"}) |> render_change()
+    view |> typed_form("form#add-program", %{"talk" => "terminal"}) |> render_change()
     refute has_element?(view, ~s(form#add-program [name="tool_patterns"]))
 
-    view |> form("form#add-program", %{"talk" => "mcp"}) |> render_change()
+    view |> typed_form("form#add-program", %{"talk" => "mcp"}) |> render_change()
 
     view
-    |> form("form#add-program", %{
+    |> typed_form("form#add-program", %{
       "name" => "fetch",
       "talk" => "mcp",
       "command" => "npx -y @modelcontextprotocol/server-fetch",
@@ -1868,7 +1872,7 @@ defmodule PrismWeb.ProgramsLiveTest do
 
     # A limit is a kept folder's alone: it is asked once the folder is kept.
     refute has_element?(view, ~s(form#add-program input[name="disk_mib"]))
-    view |> form("form#add-program", %{"home" => "kept"}) |> render_change()
+    view |> typed_form("form#add-program", %{"home" => "kept"}) |> render_change()
 
     assert has_element?(
              view,
@@ -1877,7 +1881,7 @@ defmodule PrismWeb.ProgramsLiveTest do
            )
 
     view
-    |> form("form#add-program", %{
+    |> typed_form("form#add-program", %{
       "name" => "claude",
       "command" => "npx -y @anthropic-ai/claude-code",
       "talk" => "brain",
@@ -2092,7 +2096,7 @@ defmodule PrismWeb.ProgramsLiveTest do
                ~s(form#add-program details#program-advanced [name="tool_patterns"])
              )
 
-      view |> form("form#add-program", %{"talk" => "terminal"}) |> render_change()
+      view |> typed_form("form#add-program", %{"talk" => "terminal"}) |> render_change()
       refute has_element?(view, "form#add-program details#program-advanced")
     end
 
@@ -2115,15 +2119,16 @@ defmodule PrismWeb.ProgramsLiveTest do
       }
 
       # As the form stood before: every field in one submission.
-      render_submit(view, "add_program", Map.put(sent, "name", "before"))
+      {env, beside} = Map.split(sent, ["env"])
+      typed_submit(view, "add_program", Map.put(beside, "name", "before"), env)
       answered(view)
       confirm!(view, user, athanor, "programs.create")
 
       # As it stands now: the storage limit asked once the folder is kept,
       # the reach under Advanced.
       add_form!(view, "own-program")
-      view |> form("form#add-program", %{"home" => "kept"}) |> render_change()
-      view |> form("form#add-program", Map.put(sent, "name", "now")) |> render_submit()
+      view |> typed_form("form#add-program", %{"home" => "kept"}) |> render_change()
+      view |> typed_form("form#add-program", Map.put(sent, "name", "now")) |> render_submit()
       answered(view)
       confirm!(view, user, athanor, "programs.create")
 
@@ -2170,7 +2175,7 @@ defmodule PrismWeb.ProgramsLiveTest do
     refute has_element?(view, ~s(form#add-program [name="memory_mib"]))
     assert has_element?(view, ~s(form#add-program input[name="disk_mib"][value="2048"]))
 
-    view |> form("form#add-program", %{}) |> render_submit()
+    view |> typed_form("form#add-program", %{}) |> render_submit()
     answered(view)
 
     assert %{
@@ -2247,7 +2252,7 @@ defmodule PrismWeb.ProgramsLiveTest do
     assert has_element?(view, ~s(form#add-program input[name="name"][value="aqua-browser-apart"]))
     assert has_element?(view, ~s(form#add-program input[name="command"][value="cyfr-browser"]))
 
-    view |> form("form#add-program", %{}) |> render_submit()
+    view |> typed_form("form#add-program", %{}) |> render_submit()
     answered(view)
 
     assert %{
@@ -2358,7 +2363,7 @@ defmodule PrismWeb.ProgramsLiveTest do
     # The person types the hosts again and saves; it reaches more than a
     # list that does not read, so it is asked.
     view
-    |> form("form#add-program", %{
+    |> typed_form("form#add-program", %{
       "command" => "npx -y @anthropic-ai/claude",
       "home" => "kept",
       "hosts" => "api.anthropic.com"
@@ -2394,7 +2399,7 @@ defmodule PrismWeb.ProgramsLiveTest do
     assert has_element?(view, ~s([data-test="hosts-help"]), "shares an address with another")
 
     view
-    |> form("form#add-program", %{
+    |> typed_form("form#add-program", %{
       "name" => "fetch",
       "command" => "npx -y @modelcontextprotocol/server-fetch",
       "home" => "scratch",
@@ -2508,7 +2513,7 @@ defmodule PrismWeb.ProgramsLiveTest do
            )
 
     view
-    |> form("form#add-program", %{
+    |> typed_form("form#add-program", %{
       "command" => "npx -y @anthropic-ai/claude-code@2.1.400",
       "home" => "kept"
     })
@@ -2561,7 +2566,7 @@ defmodule PrismWeb.ProgramsLiveTest do
     settings!(view, "gh")
     view |> element(~s(button[data-test="edit"])) |> render_click()
 
-    view |> form("form#add-program", %{"disk_mib" => "1024"}) |> render_submit()
+    view |> typed_form("form#add-program", %{"disk_mib" => "1024"}) |> render_submit()
     answered(view)
 
     assert %{"details" => %{"home_max_bytes" => "1.0 GB (1024 MiB)"} = details} =
@@ -2580,7 +2585,7 @@ defmodule PrismWeb.ProgramsLiveTest do
     view |> element(~s(button[data-test="edit"])) |> render_click()
     {:ok, _} = Arca.ProgramStorage.update(ctx(athanor), "gh", %{enabled: false})
 
-    view |> form("form#add-program", %{"disk_mib" => "512"}) |> render_submit()
+    view |> typed_form("form#add-program", %{"disk_mib" => "512"}) |> render_submit()
 
     html = answered(view)
     assert html =~ "Failed to save:"
@@ -2766,7 +2771,8 @@ defmodule PrismWeb.ProgramsLiveTest do
              ~s(form#add-program input[name="disk_mib"][value="16777217 bytes"])
            )
 
-    view |> form("form#add-program", %{}) |> render_submit()
+    view |> typed_form("form#add-program", %{}) |> render_submit()
+    answered(view)
 
     assert said(view, "info") == "Nothing changed in 'gh'."
     refute has_element?(view, "form#add-program")
@@ -2781,7 +2787,11 @@ defmodule PrismWeb.ProgramsLiveTest do
 
     settings!(view, "gh")
     view |> element(~s(button[data-test="edit"])) |> render_click()
-    view |> form("form#add-program", %{"command" => "gh mcp --read-only"}) |> render_submit()
+
+    view
+    |> typed_form("form#add-program", %{"command" => "gh mcp --read-only"})
+    |> render_submit()
+
     answered(view)
     confirm!(view, user, athanor, "programs.update")
 
@@ -2820,7 +2830,7 @@ defmodule PrismWeb.ProgramsLiveTest do
     settings!(view, "gh")
     view |> element(~s(button[data-test="edit"])) |> render_click()
     # A shorter timeout reaches no further: it is saved unasked.
-    view |> form("form#add-program", %{"timeout_ms" => "1234"}) |> render_submit()
+    view |> typed_form("form#add-program", %{"timeout_ms" => "1234"}) |> render_submit()
     answered(view)
 
     assert {:ok, %{timeout_ms: 1234, tool_patterns: []}} =
@@ -2846,6 +2856,7 @@ defmodule PrismWeb.ProgramsLiveTest do
     |> element("form#add-program")
     |> render_submit(%{"tool_patterns" => "only.this", "timeout_ms" => "1234"})
 
+    answered(view)
     assert said(view, "info") == "Nothing changed in 'claude'."
 
     assert {:ok, %{talk: "terminal", tool_patterns: nil, timeout_ms: nil}} =
@@ -3657,13 +3668,17 @@ defmodule PrismWeb.ProgramsLiveTest do
       settings!(view, "gh")
       view |> element(~s(button[data-test="edit"])) |> render_click()
 
-      render_submit(view, "add_program", %{
-        "command" => "gh mcp --read-only",
-        "env" => "GH_TOKEN=vault:gh\nNODE_ENV=production",
-        "home" => "kept",
-        "timeout_ms" => "60000",
-        "console" => "true"
-      })
+      typed_submit(
+        view,
+        "add_program",
+        %{
+          "command" => "gh mcp --read-only",
+          "home" => "kept",
+          "timeout_ms" => "60000",
+          "console" => "true"
+        },
+        %{"env" => "GH_TOKEN=vault:gh\nNODE_ENV=production"}
+      )
 
       answered(view)
       confirm!(view, u, a, "programs.update")
@@ -3685,7 +3700,7 @@ defmodule PrismWeb.ProgramsLiveTest do
       view |> element(~s(button[data-test="edit"])) |> render_click()
 
       view
-      |> form("#add-program", %{"tool_patterns" => "", "command" => "gh mcp --read-only"})
+      |> typed_form("#add-program", %{"tool_patterns" => "", "command" => "gh mcp --read-only"})
       |> render_submit()
 
       answered(view)
@@ -3805,7 +3820,7 @@ defmodule PrismWeb.ProgramsLiveTest do
       {view, _} = mount_athanor(conn, "/programs", a)
       settings!(view, "gh")
       view |> element(~s(button[data-test="edit"])) |> render_click()
-      view |> form("#add-program", %{"tool_patterns" => ""}) |> render_submit()
+      view |> typed_form("#add-program", %{"tool_patterns" => ""}) |> render_submit()
       answered(view)
       assert {:ok, %{tool_patterns: nil}} = Arca.ProgramStorage.get(ctx(a), "gh")
       assert open_confirmations(u, a) == []
@@ -3866,7 +3881,7 @@ defmodule PrismWeb.ProgramsLiveTest do
       render(view)
 
       if has_element?(view, "#add-program") do
-        view |> form("#add-program", %{"tool_patterns" => ""}) |> render_submit()
+        view |> typed_form("#add-program", %{"tool_patterns" => ""}) |> render_submit()
         answered(view)
       end
 
@@ -3881,9 +3896,9 @@ defmodule PrismWeb.ProgramsLiveTest do
     {view, _html} = mount_athanor(conn, "/programs", athanor)
     add_form!(view, "own-program")
     typed = %{"name" => "gh", "command" => "gh mcp", "talk" => "mcp", "home" => "kept"}
-    view |> form("form#add-program", typed) |> render_change()
+    view |> typed_form("form#add-program", typed) |> render_change()
 
-    view |> form("form#add-program", Map.put(typed, "disk_mib", "2 GB")) |> render_submit()
+    view |> typed_form("form#add-program", Map.put(typed, "disk_mib", "2 GB")) |> render_submit()
 
     # Refused under its own field, tied to it, with nothing under the form.
     assert has_element?(
@@ -3899,7 +3914,7 @@ defmodule PrismWeb.ProgramsLiveTest do
     refute render(view) =~ "Disk"
     refute render(view) =~ "(MB)"
 
-    view |> form("form#add-program", %{"disk_mib" => "2048"}) |> render_change()
+    view |> typed_form("form#add-program", %{"disk_mib" => "2048"}) |> render_change()
     refute has_element?(view, "form#add-program [role=alert]")
     assert has_element?(view, ~s(form#add-program input[name="disk_mib"][value="2048"]))
     assert {:error, :not_found} = Arca.ProgramStorage.get(ctx(athanor), "gh")
@@ -3913,10 +3928,12 @@ defmodule PrismWeb.ProgramsLiveTest do
     {view, _html} = mount_athanor(conn, "/programs", athanor)
     add_form!(view, "own-program")
     typed = %{"name" => "gh", "command" => "gh mcp", "talk" => "mcp"}
-    view |> form("form#add-program", typed) |> render_change()
+    view |> typed_form("form#add-program", typed) |> render_change()
     assert has_element?(view, "form#add-program details#program-advanced:not([open])")
 
-    view |> form("form#add-program", Map.put(typed, "timeout_ms", "soon")) |> render_submit()
+    view
+    |> typed_form("form#add-program", Map.put(typed, "timeout_ms", "soon"))
+    |> render_submit()
 
     assert has_element?(
              view,
@@ -3928,7 +3945,7 @@ defmodule PrismWeb.ProgramsLiveTest do
     refute has_element?(view, "form#add-program[aria-describedby]")
     assert has_element?(view, ~s(input#reach-timeout[aria-describedby="reach-timeout-refusal"]))
 
-    view |> form("form#add-program", %{"timeout_ms" => "2000"}) |> render_change()
+    view |> typed_form("form#add-program", %{"timeout_ms" => "2000"}) |> render_change()
     refute has_element?(view, "form#add-program [role=alert]")
     assert has_element?(view, ~s(form#add-program input[name="timeout_ms"][value="2000"]))
     assert {:error, :not_found} = Arca.ProgramStorage.get(ctx(athanor), "gh")
@@ -3937,9 +3954,17 @@ defmodule PrismWeb.ProgramsLiveTest do
     # since the last, which the browser would keep closed under the same
     # id, opens again for the next.
     first = advanced_fold(view)
-    view |> form("form#add-program", Map.put(typed, "timeout_ms", "soon")) |> render_submit()
+
+    view
+    |> typed_form("form#add-program", Map.put(typed, "timeout_ms", "soon"))
+    |> render_submit()
+
     second = advanced_fold(view)
-    view |> form("form#add-program", Map.put(typed, "timeout_ms", "later")) |> render_submit()
+
+    view
+    |> typed_form("form#add-program", Map.put(typed, "timeout_ms", "later"))
+    |> render_submit()
+
     third = advanced_fold(view)
 
     assert [first, second, third] |> Enum.uniq() |> length() == 3
@@ -3953,7 +3978,8 @@ defmodule PrismWeb.ProgramsLiveTest do
     add_form!(view, "own-program")
     typed = %{"name" => "gh", "command" => "gh mcp", "talk" => "mcp"}
 
-    view |> form("form#add-program", Map.put(typed, "env", "no equals")) |> render_submit()
+    view |> typed_form("form#add-program", Map.put(typed, "env", "no equals")) |> render_submit()
+    answered(view)
 
     assert has_element?(
              view,
@@ -3964,7 +3990,7 @@ defmodule PrismWeb.ProgramsLiveTest do
     assert has_element?(view, ~s(textarea#program-env[aria-describedby="program-env-refusal"]))
     refute has_element?(view, "#program-refusal")
 
-    view |> form("form#add-program", %{"env" => "NODE_ENV=production"}) |> render_change()
+    view |> typed_form("form#add-program", %{"env" => "NODE_ENV=production"}) |> render_change()
     refute has_element?(view, "form#add-program [role=alert]")
   end
 

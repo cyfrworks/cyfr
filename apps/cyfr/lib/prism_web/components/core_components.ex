@@ -1069,6 +1069,7 @@ defmodule PrismWeb.CoreComponents do
     """
   end
 
+  attr :value, :string, default: nil, doc: "the text it is drawn with"
   attr :class, :string, default: ""
 
   attr :rest, :global,
@@ -1083,7 +1084,7 @@ defmodule PrismWeb.CoreComponents do
       ]}
       aria-describedby={@rest[:id] && @rest[:id] <> "-refusal"}
       {@rest}
-    ></textarea>
+    >{@value}</textarea>
     """
   end
 
@@ -1093,8 +1094,11 @@ defmodule PrismWeb.CoreComponents do
   its value under a marked name, which the socket takes out of the event
   (`CyfrWeb.TypedSecrets`), so a form's change holds nothing of it and its
   submit a token the page opens with `CyfrWeb.TypedSecrets.open/3`, under
-  `field`. A browser keeps what was typed, so the control takes no value
-  to draw.
+  `field`. The browser keeps what was typed, so the page draws none of it.
+  A box of `lines` may start with `shown`, the stored text an edit is made
+  from, which holds no secret: a reference, or a mark where one is stored.
+  It stands in an element the page ignores, so a later draw leaves the
+  text as the person has it.
 
   `as` is how it is drawn: `password`, hidden as it is typed; `text`, for
   what a person checks by eye; or `lines`, a text area. It looks as
@@ -1104,6 +1108,7 @@ defmodule PrismWeb.CoreComponents do
   attr :id, :string, required: true
   attr :field, :string, required: true
   attr :as, :string, default: "password", values: ~w(password text lines)
+  attr :shown, :string, default: nil
   attr :look, :string, default: nil
   attr :class, :string, default: ""
 
@@ -1115,7 +1120,14 @@ defmodule PrismWeb.CoreComponents do
     assigns = assign(assigns, :name, CyfrWeb.TypedSecrets.name(assigns.field))
 
     ~H"""
-    <.textarea :if={@as == "lines"} id={@id} name={@name} class={@class} {@rest} />
+    <.textarea
+      :if={@as == "lines"}
+      id={@id}
+      name={@name}
+      value={@shown}
+      class={@class}
+      {@rest}
+    />
     <.input :if={@as != "lines" && !@look} id={@id} name={@name} type={@as} class={@class} {@rest} />
     <input
       :if={@as != "lines" && @look}

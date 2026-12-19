@@ -90,8 +90,12 @@ defmodule PrismWeb.ProgramsLive do
 
   Adding a program, every edit that changes its definition and removing
   one are each confirmed by the person (`program_definition`): the system
-  layer shows the whole definition, and the page repeats the change once
-  it is confirmed (`system_layer_repeat/4`). A removal's confirmation says that
+  layer shows the whole definition, and the change is made again once it is
+  confirmed, by the page (`system_layer_repeat/4`) or, for the program
+  form's, by the browser sending the form again. The browser keeps what is
+  typed into the form's env: a key pasted there by mistake reaches neither
+  the page's events nor its state, and is opened (`CyfrWeb.TypedSecrets`)
+  by the call that saves, whose owner refuses it. A removal's confirmation says that
   its folder goes with it.
 
   An expanded row's details are read again after it is enabled or
@@ -310,10 +314,11 @@ defmodule PrismWeb.ProgramsLive do
   end
 
   # What the person has typed and chosen in the program form, kept so
-  # every later render draws the form as they left it. An edit's talk is
-  # the stored row's, whatever the form sends.
+  # every later render draws the form as they left it, all but its env,
+  # which the browser keeps and no change carries. An edit's talk is the
+  # stored row's, whatever the form sends.
   def handle_event("fill_program", params, socket) do
-    fields = ~w(name command talk home disk_mib env console tool_patterns timeout_ms)
+    fields = ~w(name command talk home disk_mib console tool_patterns timeout_ms)
     fields = if socket.assigns.editing, do: fields -- ["talk"], else: fields
 
     typed =
@@ -353,28 +358,33 @@ defmodule PrismWeb.ProgramsLive do
   end
 
   # A new program carries its talk; an edit carries none, since no update
-  # writes it.
+  # writes it. What is wrong with any field but the env is said here, and
+  # nothing is sent; the env is opened by the call that saves (`save/4`).
   def handle_event("add_program", params, socket) do
+    %{editing: editing} = socket.assigns
     socket = pressed(socket)
     name = form_name(socket, params)
 
     with {:filled, true} <- {:filled, name != "" and trimmed(params, "command") != ""},
          {:ok, program} <- program_config(params),
-         {:ok, reach} <- reach(form_talk(socket, params), params, socket.assigns.editing) do
-      config =
-        program
-        |> Map.put("command", trimmed(params, "command"))
-        |> edited(socket.assigns.editing, params)
-        |> with_reach(reach)
-        |> talk(socket.assigns.editing, params)
+         {:ok, reach} <- reach(form_talk(socket, params), params, editing) do
+      program = Map.put(program, "command", trimmed(params, "command"))
 
-      save(socket, name, config)
+      config = fn env, typed ->
+        program
+        |> Map.put("env", env)
+        |> edited(editing, Map.merge(params, typed))
+        |> with_reach(reach)
+        |> talk(editing, params)
+      end
+
+      {:noreply, save(socket, name, params, config)}
     else
       {:filled, false} ->
-        {:noreply, assign(socket, :form_error, "Name and command are required.")}
+        {:noreply, not_sent(socket, name, "Name and command are required.")}
 
       {:error, refusal} ->
-        {:noreply, refuse_form(socket, refusal)}
+        {:noreply, not_sent(socket, name, refusal)}
     end
   end
 
@@ -699,6 +709,11 @@ defmodule PrismWeb.ProgramsLive do
   defp confirmed?({kind, _name}) when kind in [:create, :update, :set_hosts, :delete], do: true
   defp confirmed?(_answer), do: false
 
+  # The form the browser sends again once the change is confirmed, or none
+  # for a change the page repeats itself.
+  defp form_of({kind, _name}) when kind in [:create, :update], do: "add-program"
+  defp form_of(_answer), do: nil
+
   # What the page says while a change's call runs.
   defp working({:create, name}), do: "Adding #{name}…"
   defp working({:open, name}), do: "Opening #{name}…"
@@ -740,10 +755,21 @@ defmodule PrismWeb.ProgramsLive do
 
   # A change that may need confirming is the system layer's to settle: it
   # shows the confirmation the change asked for, and the page answers
-  # once it was made or refused.
+  # once it was made or refused. What the program form saves is sent again
+  # by the browser, which holds the env: the page holds no change to repeat.
+  # A form whose env was not sent on says why under it.
+  defp settle(socket, {{kind, name} = answer, _tool, _args}, {:error, {:form, refusal}}) do
+    {_released, socket} = SystemLayer.release(socket, answer, :form_unreadable)
+
+    case refusal do
+      :unchanged -> unchanged(socket, name)
+      {_field, words} -> form_refused(socket, kind, name, words, refusal)
+    end
+  end
+
   defp settle(socket, {answer, tool, args}, result) do
     if confirmed?(answer) do
-      case SystemLayer.answer(socket, answer, tool, args, result) do
+      case SystemLayer.answer(socket, answer, tool, args, result, form: form_of(answer)) do
         {:ok, value, socket} -> answered(socket, answer, {:ok, value})
         {:error, reason, socket} -> answered(socket, answer, {:error, reason})
         {:asked, socket} -> assign(socket, :form_error, nil)
@@ -897,17 +923,31 @@ defmodule PrismWeb.ProgramsLive do
   # Edit of the row it saved, an add's under the form that adds. Closed
   # since, or another row's by now, it is said in the row, or in a notice
   # where no such row is listed.
-  defp form_refused(%{assigns: %{editing: %{name: name}}} = socket, :update, name, words),
-    do: refuse_form(socket, McpServersLive.refusal(words))
+  defp form_refused(socket, kind, name, words, refusal \\ nil)
+
+  defp form_refused(
+         %{assigns: %{editing: %{name: name}}} = socket,
+         :update,
+         name,
+         words,
+         refusal
+       ),
+       do: refuse_form(socket, refusal || McpServersLive.refusal(words))
 
   # The browser's form has none of the reach fields: its refusal is its own.
-  defp form_refused(%{assigns: %{editing: nil, show_add: "program"}} = socket, :create, _, words) do
+  defp form_refused(
+         %{assigns: %{editing: nil, show_add: "program"}} = socket,
+         :create,
+         _name,
+         words,
+         refusal
+       ) do
     if socket.assigns.adding_browser,
       do: assign(socket, :form_error, words),
-      else: refuse_form(socket, McpServersLive.refusal(words))
+      else: refuse_form(socket, refusal || McpServersLive.refusal(words))
   end
 
-  defp form_refused(socket, _kind, name, words), do: row_refused(socket, name, words)
+  defp form_refused(socket, _kind, name, words, _refusal), do: row_refused(socket, name, words)
 
   # The program form's refusal: the form's own (its words), or one about
   # a field, `{field, words}`, drawn under that field. One about a field
@@ -934,25 +974,51 @@ defmodule PrismWeb.ProgramsLive do
   # ————— defining a row —————
 
   # A new row, or the whole definition of the row the form edits; a
-  # definition the form leaves as it was read is not written at all.
-  defp save(%{assigns: %{editing: %{name: name, config: config}}} = socket, name, config),
-    do: {:noreply, unchanged(socket, name)}
+  # definition the form leaves as it was read is not written at all. A
+  # secret can be typed into the env, whatever it is for, so it is opened
+  # (`CyfrWeb.TypedSecrets`), read and handed on in the call's own process;
+  # `config` makes the definition of the env read and of what the form's
+  # boxes held.
+  defp save(socket, name, params, config) do
+    %{editing: editing} = socket.assigns
+    page = TypedSecrets.page(socket)
 
-  defp save(%{assigns: %{editing: %{name: name, epoch: epoch} = editing}} = socket, name, config) do
-    args = %{
-      "name" => name,
-      "id" => editing[:id],
-      "epoch" => epoch,
-      "config" => patched(config, editing)
-    }
+    saved = fn ctx, tool, args, repeat ->
+      opened =
+        TypedSecrets.open(page, params, fn typed ->
+          with {:ok, env} <- parse_env(typed["env"] || "") do
+            case {config.(env, typed), editing} do
+              {read, %{config: read}} ->
+                {:error, {:form, :unchanged}}
 
-    {:noreply, call(socket, working({:update, name}), {:update, name}, "programs.update", args)}
+              {config, editing} ->
+                config = if editing, do: patched(config, editing), else: config
+                call_tool(ctx, tool, Map.put(args, "config", config), repeat)
+            end
+          end
+        end)
+
+      with {:error, {:not_arrived, field}} <- opened,
+           do: {:error, {:form, {field, TypedSecrets.not_arrived()}}}
+    end
+
+    case editing do
+      nil ->
+        args = %{"name" => name}
+        call(socket, working({:create, name}), {:create, name}, "programs.create", args, saved)
+
+      %{epoch: epoch} ->
+        args = %{"name" => name, "id" => editing[:id], "epoch" => epoch}
+        call(socket, working({:update, name}), {:update, name}, "programs.update", args, saved)
+    end
   end
 
-  defp save(socket, name, config) do
-    args = %{"name" => name, "config" => config}
-
-    {:noreply, call(socket, working({:create, name}), {:create, name}, "programs.create", args)}
+  # The form is refused before anything is sent. A confirmation held for it,
+  # whose form the browser sent again, is let go.
+  defp not_sent(socket, name, refusal) do
+    answer = {if(socket.assigns.editing, do: :update, else: :create), name}
+    {_released, socket} = SystemLayer.release(socket, answer, :form_unreadable)
+    refuse_form(socket, refusal)
   end
 
   defp unchanged(socket, name) do
@@ -1051,15 +1117,14 @@ defmodule PrismWeb.ProgramsLive do
   defp mib_text(bytes) when is_integer(bytes), do: "#{bytes} bytes"
   defp mib_text(_bytes), do: nil
 
-  # The program form's settings: the env, the home, a kept home's disk
+  # The program form's settings but its env: the home, a kept home's disk
   # bound in MiB and the hosts. Only what is set is sent.
   defp program_config(params) do
-    with {:ok, env} <- parse_env(params["env"] || ""),
-         {:ok, disk} <- mib(params, "disk_mib", "Storage limit") do
+    with {:ok, disk} <- mib(params, "disk_mib", "Storage limit") do
       home = if params["home"] == "kept", do: "kept", else: "scratch"
 
       {:ok,
-       %{"env" => env, "home" => home}
+       %{"home" => home}
        |> put_present("home_max_bytes", if(home == "kept", do: disk))
        |> put_present("hosts", host_list(params))}
     end
@@ -1146,24 +1211,25 @@ defmodule PrismWeb.ProgramsLive do
     end
   end
 
-  # One `NAME=value` per line; blank lines are skipped.
+  # One `NAME=value` per line; blank lines are skipped. A line that does not
+  # read is named by its number, never its content: a secret pasted without
+  # a name may be all of it.
   defp parse_env(text) do
     text
     |> String.split(~r/\R/)
-    |> Enum.map(&String.trim/1)
-    |> Enum.reject(&(&1 == ""))
-    |> Enum.reduce_while({:ok, %{}}, fn line, {:ok, env} ->
-      case String.split(line, "=", parts: 2) do
+    |> Enum.with_index(1)
+    |> Enum.reject(fn {line, _number} -> String.trim(line) == "" end)
+    |> Enum.reduce_while({:ok, %{}}, fn {line, number}, {:ok, env} ->
+      case line |> String.trim() |> String.split("=", parts: 2) do
         [name, value] when name != "" ->
           {:cont, {:ok, Map.put(env, String.trim(name), String.trim(value))}}
 
         _ ->
-          {:halt, {:error, {"env", "Each env line is NAME=value — #{inspect(line)} is not."}}}
+          words = "Each env line is NAME=value, and line #{number} is not."
+          {:halt, {:error, {:form, {"env", words}}}}
       end
     end)
   end
-
-  # ————— Aqua's browsers —————
 
   # The program form, prefilled with the definition of Aqua's browser
   # `chrome`, the person's or the second (`Opus.Programs.Definition.browser/0`):
@@ -2183,7 +2249,11 @@ defmodule PrismWeb.ProgramsLive do
           </option>
         </select>
       </.form_field>
-      <.program_fields prefill={@prefill} refused={@form_error} />
+      <.program_fields
+        prefill={@prefill}
+        refused={@form_error}
+        box={if @editing, do: "#{@editing.id}-#{@editing.epoch}", else: "new"}
+      />
       <%!-- What few change, folded; drawn open where the program has any of
            it. A fold keeps the state the person left it in, so each refusal
            under one of its fields draws a new fold, open, in its place. --%>
@@ -2212,6 +2282,7 @@ defmodule PrismWeb.ProgramsLive do
 
   attr :prefill, :map, required: true
   attr :refused, :any, default: nil
+  attr :box, :string, required: true, doc: "which row's env the box holds, or a new one's"
 
   # A program's settings beside its name, command and talk; a refusal
   # about one of them (`refused`, as `refuse_form/2` holds it) under it.
@@ -2270,14 +2341,18 @@ defmodule PrismWeb.ProgramsLive do
         for="program-env"
         refusal={McpServersLive.refused(@refused, "env")}
       >
-        <textarea
-          id="program-env"
-          name="env"
-          aria-describedby={McpServersLive.refused(@refused, "env") && "program-env-refusal"}
-          rows="3"
-          placeholder="GITHUB_PERSONAL_ACCESS_TOKEN=vault:github-token"
-          class={[select_class(), "font-mono placeholder:text-text-muted"]}
-        >{@prefill["env"]}</textarea>
+        <%!-- Another row's edit is another box, drawn afresh. --%>
+        <div id={"program-env-" <> @box} phx-update="ignore">
+          <.secret_field
+            id="program-env"
+            field="env"
+            as="lines"
+            shown={@prefill["env"]}
+            rows="3"
+            placeholder="GITHUB_PERSONAL_ACCESS_TOKEN=vault:github-token"
+            class="font-mono"
+          />
+        </div>
       </.form_field>
       <p class="mt-1 max-w-prose-line text-note text-text-muted">
         A value is <code>vault:NAME</code>, a key in the Vault that holds one value and that

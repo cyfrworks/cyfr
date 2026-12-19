@@ -142,7 +142,8 @@ defmodule PrismWeb.McpServersLiveTest do
   end
 
   # The person confirms the one confirmation of `operation` the page asked
-  # for, and the page makes its change again naming it.
+  # for, and the change is made again naming it, by the page or, for an
+  # Edit's, by the browser that holds what was typed.
   defp confirm!(view, user, athanor, operation) do
     person = person(user, athanor)
 
@@ -152,6 +153,8 @@ defmodule PrismWeb.McpServersLiveTest do
     Sanctum.TestContext.prove!(person, ref)
 
     assert eventually(fn ->
+             resubmitted?(view)
+
              match?(
                {:ok, %{state: "consumed"}},
                Arca.PendingConfirmations.get(Sanctum.Context.actor(person), ref)
@@ -419,7 +422,7 @@ defmodule PrismWeb.McpServersLiveTest do
     edit!(view, "relay")
 
     view
-    |> form("form#edit-connection", %{"headers" => "Authorization: vault:openai-key"})
+    |> typed_form("form#edit-connection", %{"headers" => "Authorization: vault:openai-key"})
     |> render_submit()
 
     answered(view)
@@ -769,7 +772,9 @@ defmodule PrismWeb.McpServersLiveTest do
              ~s(form#edit-connection input[name="url"][value="https://127.0.0.1:9/mcp"])
            )
 
-    assert view |> element("form#edit-connection textarea[name=headers]") |> render() =~
+    assert view
+           |> element("form#edit-connection textarea[name='typed_secret[headers]']")
+           |> render() =~
              "Authorization: vault:local-key\nX-Hub: [set]"
 
     refute html =~ "hub-literal-0123"
@@ -783,7 +788,7 @@ defmodule PrismWeb.McpServersLiveTest do
     edit!(view, "relay")
 
     view
-    |> form("form#edit-connection", %{"url" => "https://127.0.0.1:9/mcp/v2"})
+    |> typed_form("form#edit-connection", %{"url" => "https://127.0.0.1:9/mcp/v2"})
     |> render_submit()
 
     answered(view)
@@ -805,7 +810,8 @@ defmodule PrismWeb.McpServersLiveTest do
     {view, _html} = mount_athanor(conn, "/mcp-servers", athanor)
     edit!(view, "relay")
 
-    view |> form("form#edit-connection", %{}) |> render_submit()
+    view |> typed_form("form#edit-connection", %{}) |> render_submit()
+    answered(view)
     assert said(view, "info") == "Nothing changed in 'relay'."
     {:ok, unchanged} = Arca.ConnectionStorage.get(ctx(athanor), "relay")
 
@@ -813,7 +819,7 @@ defmodule PrismWeb.McpServersLiveTest do
     view |> element(~s(button[data-test="edit"])) |> render_click()
 
     view
-    |> form("form#edit-connection", %{
+    |> typed_form("form#edit-connection", %{
       "headers" => "Authorization: vault:local-key\nX-Hub: hub-literal-new"
     })
     |> render_submit()
@@ -865,7 +871,7 @@ defmodule PrismWeb.McpServersLiveTest do
     log =
       ExUnit.CaptureLog.capture_log(fn ->
         view
-        |> form("form#edit-connection", %{"url" => "http://127.0.0.1:#{stub.port}/v2"})
+        |> typed_form("form#edit-connection", %{"url" => "http://127.0.0.1:#{stub.port}/v2"})
         |> render_submit()
 
         html = answered(view)
@@ -903,7 +909,7 @@ defmodule PrismWeb.McpServersLiveTest do
     assert has_element?(view, ~s(#edit-connection input[name="timeout_ms"][value="45000"]))
 
     view
-    |> form("#edit-connection", %{
+    |> typed_form("#edit-connection", %{
       "console" => "false",
       "tool_patterns" => "search\nissues.*",
       "timeout_ms" => ""
@@ -919,7 +925,7 @@ defmodule PrismWeb.McpServersLiveTest do
               %{"X-Hub" => "hub-literal-0123", "Authorization" => "vault:local-key"}}
 
     view |> element(~s(button[data-test="edit"])) |> render_click()
-    view |> form("#edit-connection", %{"timeout_ms" => "soon"}) |> render_submit()
+    view |> typed_form("#edit-connection", %{"timeout_ms" => "soon"}) |> render_submit()
 
     # A timeout that is not a whole number is refused under its own field,
     # and nothing stands under the whole form.
@@ -1073,7 +1079,7 @@ defmodule PrismWeb.McpServersLiveTest do
 
       for name <- ["none-offered", "all-offered"] do
         edit!(view, name)
-        view |> form("#edit-connection", %{"timeout_ms" => "1234"}) |> render_submit()
+        view |> typed_form("#edit-connection", %{"timeout_ms" => "1234"}) |> render_submit()
         answered(view)
       end
 
@@ -1289,7 +1295,7 @@ defmodule PrismWeb.McpServersLiveTest do
 
       {view, _} = mount_athanor(conn, "/mcp-servers", a)
       edit!(view, "filtered")
-      view |> form("#edit-connection", %{"tool_patterns" => ""}) |> render_submit()
+      view |> typed_form("#edit-connection", %{"tool_patterns" => ""}) |> render_submit()
       answered(view)
       assert {:ok, %{tool_patterns: nil}} = Arca.ConnectionStorage.get(ctx(a), "filtered")
       assert said(view, "info") =~ "every tool"
@@ -1317,7 +1323,7 @@ defmodule PrismWeb.McpServersLiveTest do
       render(view)
 
       if has_element?(view, "#edit-connection") do
-        view |> form("#edit-connection", %{"tool_patterns" => ""}) |> render_submit()
+        view |> typed_form("#edit-connection", %{"tool_patterns" => ""}) |> render_submit()
         answered(view)
       end
 
@@ -1398,7 +1404,8 @@ defmodule PrismWeb.McpServersLiveTest do
 
       # A line that is no header is refused under Headers, tied to the
       # box, with nothing under the whole form; it goes as the box changes.
-      view |> form("form#edit-connection", %{"headers" => "no colon"}) |> render_submit()
+      view |> typed_form("form#edit-connection", %{"headers" => "no colon"}) |> render_submit()
+      answered(view)
 
       assert has_element?(
                view,
@@ -1415,11 +1422,12 @@ defmodule PrismWeb.McpServersLiveTest do
       refute has_element?(view, "form#edit-connection[aria-describedby]")
 
       view
-      |> form("form#edit-connection", %{"headers" => "X-One: 1"})
+      |> typed_form("form#edit-connection", %{"headers" => "X-One: 1"})
       |> render_change(%{"_target" => ["headers"]})
 
       refute has_element?(view, "form#edit-connection [role=alert]")
-      view |> form("form#edit-connection", %{"headers" => "no colon"}) |> render_submit()
+      view |> typed_form("form#edit-connection", %{"headers" => "no colon"}) |> render_submit()
+      answered(view)
       assert has_element?(view, "#edit-connection-headers-refusal")
 
       # Add opened closes the Edit, and holds nothing of either form.
@@ -1459,9 +1467,9 @@ defmodule PrismWeb.McpServersLiveTest do
 
       # An Edit's refusal goes as a field changes, what was typed kept.
       edit!(view, "relay")
-      view |> form("form#edit-connection", %{"timeout_ms" => "soon"}) |> render_submit()
+      view |> typed_form("form#edit-connection", %{"timeout_ms" => "soon"}) |> render_submit()
       assert has_element?(view, "#reach-timeout-refusal[role=alert]")
-      view |> form("form#edit-connection", %{"timeout_ms" => "2000"}) |> render_change()
+      view |> typed_form("form#edit-connection", %{"timeout_ms" => "2000"}) |> render_change()
       refute has_element?(view, "form#edit-connection [role=alert]")
       assert has_element?(view, ~s(form#edit-connection input[name="timeout_ms"][value="2000"]))
     end

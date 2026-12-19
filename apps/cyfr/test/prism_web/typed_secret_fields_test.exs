@@ -13,8 +13,8 @@ defmodule PrismWeb.TypedSecretFieldsTest do
   (`Prima.Sanitizer.sensitive_key?/1`), or has a name the template
   computes. Each such control is the component or stands in `@others` with
   why it takes no secret. A secret asked for in a box named as nothing the
-  vocabulary knows is not found by it: the two there are stand under
-  `@not_yet`.
+  vocabulary knows is not found by it, so the boxes known to take one under
+  such a name are named in `@plainly_named`, and are the component too.
   """
 
   use PrismWeb.ConnCase, async: false
@@ -46,12 +46,8 @@ defmodule PrismWeb.TypedSecretFieldsTest do
       "a request's own form, posted to a controller and no page's event"
   }
 
-  # Boxes a secret can be typed into as plain text, whose page still keeps
-  # what is typed as it is typed. Each also takes a `vault:` reference.
-  @not_yet %{
-    {"live/mcp_servers_live.ex", "headers"} => "a connection's headers",
-    {"live/programs_live.ex", "env"} => "a program's environment"
-  }
+  # A connection's headers and a program's environment.
+  @plainly_named ~w(headers env)
 
   @prism Path.expand("../../lib/prism_web", __DIR__)
 
@@ -114,13 +110,9 @@ defmodule PrismWeb.TypedSecretFieldsTest do
 
   defp suspect?(nil), do: false
   defp suspect?("{" <> _computed), do: true
-  defp suspect?(name), do: Prima.Sanitizer.sensitive_key?(name) or TypedSecrets.marked?(name)
 
-  defp named(templates) do
-    for {file, template} <- templates,
-        {_tag, name, _} <- controls(template),
-        name,
-        do: {file, name}
+  defp suspect?(name) do
+    name in @plainly_named or Prima.Sanitizer.sensitive_key?(name) or TypedSecrets.marked?(name)
   end
 
   describe "the walk" do
@@ -130,6 +122,7 @@ defmodule PrismWeb.TypedSecretFieldsTest do
             ~s(<.input id="a" name="word"\n  class={if @a > 1, do: "x"} type="password" />),
             ~s(<textarea name="client_secret"></textarea>),
             ~s(<.textarea name="fields" />),
+            ~s(<textarea name="env"></textarea>),
             ~s(<input name={@name} />),
             ~s(<input name="typed_secret[value]" />)
           ] do
@@ -173,12 +166,13 @@ defmodule PrismWeb.TypedSecretFieldsTest do
       assert listed -- found == [],
              "no such control stands any more, so drop it from @others: " <>
                inspect(listed -- found)
-
-      assert Map.keys(@not_yet) -- named(templates()) == []
     end
   end
 
   # ————— what did not arrive —————
+
+  # A reference, and a literal the page shows as [set].
+  @stored_headers %{"Authorization" => "vault:hub-key", "X-Hub" => "stored-literal-0123"}
 
   @said "What you typed did not arrive. Send it again."
 
@@ -238,6 +232,98 @@ defmodule PrismWeb.TypedSecretFieldsTest do
       })
 
     id
+  end
+
+  describe "a box a page draws with stored text" do
+    test "keeps what is typed in the browser: no change brings it to the page, and the save " <>
+           "stores it beside the reference and the [set] left there",
+         %{conn: conn, ctx: ctx} do
+      connection!(ctx, "hub")
+      {view, _html} = mount_athanor(conn, "/mcp-servers")
+      edit_connection!(view, "hub")
+      box = "#edit-connection-headers"
+
+      assert view |> element(box) |> render() =~ "Authorization: vault:hub-key\nX-Hub: [set]"
+      assert has_element?(view, ~s(form#edit-connection [phx-update="ignore"] > #{box}))
+
+      typed = "Authorization: vault:hub-key\nX-Hub: [set]\nX-New: sk-header-canary"
+      beside = %{"url" => "https://127.0.0.1:9/mcp/v2"}
+      form = fn -> typed_form(view, "form#edit-connection", Map.put(beside, "headers", typed)) end
+
+      # What stands beside the box is kept by the page as it is typed.
+      render_change(form.())
+      refute page_state(view) =~ "sk-header-canary"
+      assert page_state(view) =~ "/mcp/v2"
+
+      render_submit(form.())
+      refute render_async(view, 5_000) =~ "sk-header-canary"
+      assert open_asks(ctx) == []
+      {:ok, saved} = Arca.ConnectionStorage.get(Sanctum.Context.actor(ctx), "hub")
+
+      assert saved.headers == Map.put(@stored_headers, "X-New", "sk-header-canary")
+      assert saved.url == "https://127.0.0.1:9/mcp/v2"
+      refute page_state(view) =~ "sk-header-canary"
+      refute page_state(view) =~ @stored_headers["X-Hub"]
+    end
+
+    test "a line that does not read is named by its number, and what it holds is nowhere",
+         %{conn: conn, ctx: ctx} do
+      connection!(ctx, "hub")
+      {view, _html} = mount_athanor(conn, "/mcp-servers")
+      edit_connection!(view, "hub")
+      typed = %{"headers" => "X-Hub: [set]\n\nsk-no-name-canary"}
+      view |> typed_form("form#edit-connection", typed) |> render_submit()
+      html = render_async(view, 5_000)
+
+      assert view |> element("#edit-connection-headers-refusal") |> render() =~
+               "Each header line is Name: value, and line 3 is not."
+
+      refute html =~ "sk-no-name-canary"
+      refute page_state(view) =~ "sk-no-name-canary"
+    end
+
+    test "a secret typed as a program's setting is refused by its owner, and is nowhere on the page",
+         %{conn: conn} do
+      backends!()
+      {view, _html} = mount_athanor(conn, "/programs")
+      render_click(view, "toggle_add", %{"form" => "program"})
+
+      typed = %{
+        "name" => "gh",
+        "command" => "npx -y @example/gh",
+        "env" => "GITHUB_TOKEN=sk-env-canary"
+      }
+
+      view |> typed_form("form#add-program", typed) |> render_submit()
+      html = render_async(view, 5_000)
+      assert html =~ "may hold a literal"
+      refute html =~ "sk-env-canary"
+      refute page_state(view) =~ "sk-env-canary"
+    end
+
+    test "cancelling the confirmation empties the box of what was typed, and the page holds no " <>
+           "change to repeat",
+         %{conn: conn, ctx: ctx} do
+      backends!()
+      {view, _html} = mount_athanor(conn, "/programs")
+      render_click(view, "toggle_add", %{"form" => "program"})
+
+      typed = %{
+        "name" => "gh",
+        "command" => "npx -y @example/gh",
+        "env" => "LOG_LEVEL=env-canary"
+      }
+
+      view |> typed_form("form#add-program", typed) |> render_submit()
+      render_async(view, 5_000)
+      assert [%{ref: ref}] = open_asks(ctx)
+      refute page_state(view) =~ "env-canary"
+
+      {:ok, _} = PrismWeb.Ops.call_tool(ctx, "confirmation.cancel", %{"ref" => ref})
+      assert_push_event(view, "system_layer:clear", %{form: "add-program"}, 2_000)
+      assert has_element?(view, "form#add-program")
+      assert {:ok, []} = Arca.ProgramStorage.list(Sanctum.Context.actor(ctx))
+    end
   end
 
   describe "a secret that did not arrive is said under its field, its confirmation let go:" do
@@ -380,6 +466,61 @@ defmodule PrismWeb.TypedSecretFieldsTest do
       Cyfr.Test.Sandbox.end_views()
     end
 
+    for {kind, name} <- [{"a new", "new"}, {"an edited", "kept"}] do
+      test "#{kind} program's environment", %{conn: conn, ctx: ctx} do
+        backends!()
+        name = unquote(name)
+        if name == "kept", do: program!(ctx, name, "mcp", %{"NODE_ENV" => "production"})
+        {view, _html} = mount_athanor(conn, "/programs")
+
+        if name == "kept" do
+          view |> element(~s(tr[data-name="kept"] [data-test="settings"])) |> render_click()
+          render_async(view, 5_000)
+          view |> element(~s(button[data-test="edit"])) |> render_click()
+        else
+          render_click(view, "toggle_add", %{"form" => "program"})
+        end
+
+        # What was typed beside the box is kept, and is what is sent again.
+        beside = %{"command" => "npx -y @example/changed"}
+        beside = if name == "kept", do: beside, else: Map.put(beside, "name", name)
+        typed = Map.put(beside, "env", "NODE_ENV=production")
+        view |> typed_form("form#add-program", typed) |> render_submit()
+        render_async(view, 5_000)
+
+        assert [%{ref: ref}] = open_asks(ctx)
+        Sanctum.TestContext.prove!(ctx, ref)
+        assert_push_event(view, "system_layer:resubmit", %{form: "add-program"}, 2_000)
+        view |> form("form#add-program", Map.merge(beside, lost("env"))) |> render_submit()
+        render_async(view, 5_000)
+
+        assert under(view, "program-env-refusal")
+        refute has_element?(view, "#program-refusal")
+        assert state(ctx, ref) == "cancelled"
+        refute page_state(view) =~ "cnf_"
+
+        # The refusal goes as the form changes.
+        view |> typed_form("form#add-program", %{}) |> render_change()
+        refute has_element?(view, "#program-env-refusal")
+      end
+    end
+
+    test "a connection's headers, every stored one kept", %{conn: conn, ctx: ctx} do
+      connection!(ctx, "hub")
+      {view, _html} = mount_athanor(conn, "/mcp-servers")
+      edit_connection!(view, "hub")
+      view |> form("form#edit-connection", lost("headers")) |> render_submit()
+      render_async(view, 5_000)
+
+      assert under(view, "edit-connection-headers-refusal")
+      refute has_element?(view, "#mcp-edit-refusal")
+      {:ok, kept} = Arca.ConnectionStorage.get(Sanctum.Context.actor(ctx), "hub")
+      assert kept.headers == @stored_headers
+
+      view |> typed_form("form#edit-connection", %{}) |> render_change()
+      refute has_element?(view, "#edit-connection-headers-refusal")
+    end
+
     test "the words after a program's command", %{conn: conn, ctx: ctx} do
       program!(ctx, "claude", "terminal")
       {view, _html} = mount_athanor(conn, "/programs")
@@ -442,7 +583,49 @@ defmodule PrismWeb.TypedSecretFieldsTest do
     end
   end
 
-  defp program!(ctx, name, talk) do
+  # The service that runs programs, scripted: a definition is saved and
+  # asked about only where one answers.
+  defp backends! do
+    Cyfr.Test.Lease.keep!()
+    root = :crypto.strong_rand_bytes(32)
+    fake = Cyfr.Test.ScriptedBackends.start(self(), root)
+
+    Cyfr.Test.ScriptedBackends.supervise_controller(
+      url: fake.url,
+      root: root,
+      tick_ms: 3_600_000
+    )
+
+    assert_receive {:control, "reconcile", _reconcile, _fields}, 2_000
+  end
+
+  # A connection at rest, and the key its reference names.
+  defp connection!(ctx, name) do
+    {:ok, _entry} =
+      Sanctum.TestContext.create_vault(ctx, %{
+        name: "hub-key",
+        kind: "api_key",
+        fields: %{"KEY" => "k"},
+        destination: %{"hosts" => ["127.0.0.1"], "port" => 9, "scheme" => "https"},
+        disclose: false
+      })
+
+    {:ok, _row} =
+      Arca.ConnectionStorage.insert(Sanctum.Context.actor(ctx), %{
+        cap: 0,
+        name: name,
+        url: "https://127.0.0.1:9/mcp",
+        headers: @stored_headers,
+        enabled: false
+      })
+  end
+
+  defp edit_connection!(view, name) do
+    view |> element(~s(tr[data-name="#{name}"] [data-test="settings"])) |> render_click()
+    view |> element(~s(button[data-test="edit"])) |> render_click()
+  end
+
+  defp program!(ctx, name, talk, env \\ %{}) do
     brain = talk == "brain" && Opus.Programs.Definition.brain(name)
 
     {:ok, _row} =
@@ -452,7 +635,7 @@ defmodule PrismWeb.TypedSecretFieldsTest do
         talk: talk,
         home: "kept",
         command: if(brain, do: brain.command, else: "npx -y @example/#{name}"),
-        env: %{}
+        env: env
       })
   end
 end

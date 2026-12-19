@@ -326,23 +326,62 @@ defmodule PrismWeb.ConnCase do
   `params` the form takes in a marked control is sent as the console's
   socket sends it, a token for a value held for this page
   (`CyfrWeb.TypedSecrets`), where the test client, which has no
-  serializer, would send the value itself. A token opens once, so each
-  submit takes a form of its own. An empty value is sent empty.
+  serializer, would send the value itself. So is a box left as it was
+  drawn, with the text it shows. A token opens once, so each submit takes
+  a form of its own. An empty value is sent empty.
   """
   def typed_form(view, selector, params) do
+    again = fn -> view |> typed_form(selector, params) |> Phoenix.LiveViewTest.render_submit() end
+
     marked =
       view
       |> Phoenix.LiveViewTest.element(selector)
       |> Phoenix.LiveViewTest.render()
       |> LazyHTML.from_fragment()
-      |> LazyHTML.query("[name]")
-      |> LazyHTML.attribute("name")
+      |> LazyHTML.query(~s([name^="typed_secret["]))
+      |> Map.new(fn control ->
+        [name] = LazyHTML.attribute(control, "name")
+        {String.slice(name, 13..-2//1), LazyHTML.text(control)}
+      end)
 
-    {typed, rest} =
-      Map.split_with(params, fn {field, _} -> CyfrWeb.TypedSecrets.name(field) in marked end)
+    {typed, rest} = Map.split(params, Map.keys(marked))
+    # A box the person leaves as it was drawn is sent with what it shows.
+    typed = Map.merge(Map.reject(marked, fn {_field, shown} -> shown == "" end), typed)
 
+    # What the person typed stays in their browser (`resubmitted?/1`).
+    Process.put({__MODULE__, :typed, view.id}, again)
     params = if typed == %{}, do: rest, else: Map.merge(rest, sent_secrets(view, typed))
     Phoenix.LiveViewTest.form(view, selector, params)
+  end
+
+  @doc """
+  A submit of `event` no form on the page makes, by its parameters: `beside`
+  as they are and `typed` as the socket sends a marked control's. Kept for
+  `resubmitted?/1`, as `typed_form/3` keeps a form.
+  """
+  def typed_submit(view, event, beside, typed) do
+    submit = fn ->
+      params = Map.merge(beside, sent_secrets(view, typed))
+      Phoenix.LiveViewTest.render_submit(view, event, params)
+    end
+
+    Process.put({__MODULE__, :typed, view.id}, submit)
+    submit.()
+  end
+
+  @doc """
+  What a browser does when the system layer asks for a confirmed form
+  again (`system_layer:resubmit`): submit it as it was last typed
+  (`typed_form/3`). Whether one was asked for since this was last called.
+  """
+  def resubmitted?(%Phoenix.LiveViewTest.View{proxy: {ref, _topic, _socket}} = view) do
+    receive do
+      {^ref, {:push_event, "system_layer:resubmit", _form}} ->
+        Process.get({__MODULE__, :typed, view.id}).()
+        true
+    after
+      0 -> false
+    end
   end
 
   @doc "The parameters a submit of the secrets `typed` reaches `view` with, as `typed_form/3` sends them."
