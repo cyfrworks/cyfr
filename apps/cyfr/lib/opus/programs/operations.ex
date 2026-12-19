@@ -1198,8 +1198,9 @@ defmodule Opus.Programs.Operations do
            false <- Sanctum.Vault.disclosed?(ctx, entry) do
         {:error,
          {:invalid_argument,
-          "config.env #{var} names no active disclosed vault entry; " <>
-            "a program's environment takes only a disclosed entry"}}
+          "#{var} names a key this program cannot be given: either the Vault holds no such " <>
+            "key in use, or reagents may not read it. On the Vault page, add the key or turn " <>
+            "on “Let reagents read the value itself”, then try again."}}
       else
         _literal_or_disclosed -> nil
       end

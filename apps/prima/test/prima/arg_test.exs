@@ -161,6 +161,26 @@ defmodule Prima.ArgTest do
     assert {:error, _} = Arg.cast(args, %{"text" => "e\u0301"})
   end
 
+  test "a value out of its bounds is refused by what was given and how much to give" do
+    args = [
+      Arg.new("paths", {:array, Arg.new("path", :string, max: 4)}, min: 1, max: 2),
+      Arg.new("word", :string, min: 1, max: 3),
+      Arg.new("count", :integer, min: 1, max: 9)
+    ]
+
+    for {given, refusal} <- [
+          {%{"paths" => ~w(a b c)}, "Field 'paths' has too many items: give at most 2"},
+          {%{"paths" => []}, "Field 'paths' has too few items: give at least 1"},
+          {%{"paths" => ["/five"]}, "Field 'paths[0]' is too long: give at most 4 characters"},
+          {%{"word" => "four"}, "Field 'word' is too long: give at most 3 characters"},
+          {%{"word" => ""}, "Field 'word' is too short: give at least 1 character"},
+          {%{"count" => 10}, "Field 'count' must be at most 9"},
+          {%{"count" => 0}, "Field 'count' must be at least 1"}
+        ] do
+      assert Arg.cast(args, given) == {:error, refusal}
+    end
+  end
+
   test "enum members and discovery defaults satisfy their declared value contract" do
     assert_raise ArgumentError, fn -> Arg.new("count", :integer, enum: ["1"]) end
     assert_raise ArgumentError, fn -> Arg.new("count", :integer, enum: [0], min: 1) end

@@ -1285,8 +1285,9 @@ defmodule Opus.ProgramsTest do
     adding = &Map.put(naming.(&1), "talk", "mcp")
 
     refusal =
-      "config.env GITHUB_TOKEN names no active disclosed vault entry; " <>
-        "a program's environment takes only a disclosed entry"
+      "GITHUB_TOKEN names a key this program cannot be given: either the Vault holds no such " <>
+        "key in use, or reagents may not read it. On the Vault page, add the key or turn on " <>
+        "“Let reagents read the value itself”, then try again."
 
     # Neither definition verb stores it, and neither names the entry.
     assert {:error, {:invalid_argument, ^refusal}} =

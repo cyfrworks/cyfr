@@ -135,8 +135,8 @@ defmodule Aqua.ProgramToolTest do
       assert Map.new(~w(c1 c2 c3 c4 c5 c6 c7), fn id ->
                {id, Map.take(step(ctx, turn, id), [:outcome, :error])}
              end) == %{
-               "c1" => refused("Error: Field 'terminal_args[0]' must be at most 256"),
-               "c2" => refused("Error: Field 'terminal_args' must be at most 32"),
+               "c1" => refused("Error: Field 'terminal_args[0]' is too long: give at most 256 characters"),
+               "c2" => refused("Error: Field 'terminal_args' has too many items: give at most 32"),
                "c4" => refused(unreadable),
                "c5" => refused(unreadable),
                "c3" => refused("Error: The program changed since it was shown; ask again"),
