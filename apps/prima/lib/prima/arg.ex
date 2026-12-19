@@ -110,6 +110,16 @@ defmodule Prima.Arg do
 
   def logged(_args, input), do: input
 
+  @doc """
+  `input` as a log records it when no declaration names it, that of an
+  undeclared tool, action or argument: nothing says what it holds, so
+  nothing of it is kept but its size and digest, as for bulk content. An
+  empty object is kept.
+  """
+  @spec undeclared(term()) :: map()
+  def undeclared(input) when input == %{}, do: input
+  def undeclared(input), do: measured(input)
+
   @doc "Whether `arg` is, or holds at any depth, a bulk content position."
   @spec bulk?(t()) :: boolean()
   def bulk?(%__MODULE__{bulk: bulk}) when bulk != false, do: true

@@ -607,8 +607,9 @@ defmodule Sanctum.Dispatch do
     ctx = %{ctx | call_id: call_id}
 
     action = args["action"]
-    # The call log never holds an argument's bulk content, only its
-    # size and digest (`Sanctum.Catalog.logged_input/2`).
+    # The call log never holds an argument's bulk content, nor any of what
+    # no declaration names, only its size and digest
+    # (`Sanctum.Catalog.logged_input/2`).
     logged_args = Catalog.logged_input(name, args)
 
     logged_args =
@@ -687,9 +688,8 @@ defmodule Sanctum.Dispatch do
   # (`Prima.Arg.cast/2`), is the sanitizer's placeholder, so a malformed
   # value — whatever it carries — never reaches the log; one that passes
   # is logged as the row's projection holds it, bulk content as its size
-  # and digest. An argument the operation does not declare, and a tool the
-  # catalog does not hold, are left to the row's sanitizer
-  # (`Sanctum.CallLog`), as every input is.
+  # and digest. What no declaration names is measured in the projection
+  # already.
   defp undeclared_withheld(%{projection: %{input: input} = projection, raw_input: raw} = audit)
        when is_map(input) and is_map(raw) do
     case declared_args(audit.name, raw) do
@@ -994,6 +994,10 @@ defmodule Sanctum.Dispatch do
 
     case proxy.resolve(name, ctx, plane, condition) do
       {:ok, target} ->
+        # The server answers for the name, so the call is known: its row
+        # holds the arguments as they were sent.
+        opts = Keyword.update!(opts, :audit, &%{&1 | projection: %{input: args}})
+
         admitted(opts, args, fn ->
           result =
             execute_tool_call(name, ctx, opts, fn ->

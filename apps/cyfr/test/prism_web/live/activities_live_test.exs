@@ -132,6 +132,22 @@ defmodule PrismWeb.ActivitiesLiveTest do
     refute html =~ secret
   end
 
+  test "a call of a tool there is not is drawn by its name, with its arguments' size and digest",
+       %{conn: conn} do
+    ctx = athanor_context()
+    secret = "sk-undrawn-canary-0123456789"
+    args = %{"action" => "create", "headers" => %{"X-Key" => secret}}
+    assert {:error, _refused} = Sanctum.Gate.call_external("connection", ctx, args)
+
+    {view, _html} = mount_athanor(conn, "/activities")
+    view |> element(~s(tr[phx-value-id="#{ctx.request_id}"])) |> render_click()
+    html = settled_render(view)
+
+    assert html =~ "connection.create"
+    assert html =~ Prima.Digest.sha256(:erlang.term_to_binary(args))
+    refute html =~ secret
+  end
+
   test "the expansion shows the request's policy rows and executions, never another athanor's",
        %{conn: conn} do
     ctx = athanor_context()
