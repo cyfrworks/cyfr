@@ -2300,11 +2300,42 @@ defmodule Opus.BrainTest do
       given_back!(fake, ctx, row)
     end
 
-    test "a discovery whose caller dies ends, its session closed, its owner and claim given back",
+    # A question to a program is the row's, not the page's that asked it:
+    # the page goes, the question ends in its own time, and its answer is
+    # known to whoever comes next.
+    test "a discovery whose caller dies goes on to its answer, which is known, all given back",
          %{fake: fake, ctx: ctx, row: row} do
-      {asker, holder, _id} = discovering!(fake, ctx, row)
+      {asker, holder, id} = discovering!(fake, ctx, row)
+      watch = Process.monitor(asker)
       Process.exit(asker, :kill)
+      assert_receive {:DOWN, ^watch, :process, ^asker, :killed}, 5_000
+      assert %{once: %{}} = :sys.get_state(holder)
+      answered!(fake, row, id)
       ends_giving_back!(holder, :normal, fake, ctx, row)
+      assert %{listing: %{models: []}} = Brain.known(ctx, row.id, row.epoch)
+    end
+
+    test "a check whose caller dies goes on, is said to be out, is joined by the next ask of it " <>
+           "and keeps its answer",
+         %{fake: fake, ctx: ctx, row: row} do
+      test = self()
+      refute Brain.checking?(ctx, row.id, row.epoch)
+      asker = spawn(fn -> Brain.check(ctx, row.id, row.epoch) end)
+      %{"t" => "check", "id" => id} = once_driver!(fake, row)
+      written_and_reading!()
+      watch = Process.monitor(asker)
+      Process.exit(asker, :kill)
+      assert_receive {:DOWN, ^watch, :process, ^asker, :killed}, 5_000
+      assert Brain.checking?(ctx, row.id, row.epoch)
+
+      spawn(fn -> send(test, {:joined, Brain.check(ctx, row.id, row.epoch)}) end)
+      refute_receive {:session, "open", _another, _fields}, 300
+      words = "Claude Code did not answer CYFR's check: Error: 401 Unauthorized"
+      say(fake, row, %{"t" => "refused", "id" => id, "reason" => words})
+      assert_receive {:joined, {:error, {:refused, ^words}}}, 5_000
+      refute Brain.checking?(ctx, row.id, row.epoch)
+
+      assert %{checked: %{ready: false, reason: ^words}} = Brain.known(ctx, row.id, row.epoch)
     end
 
     test "a cleanup whose caller dies while its session opens writes nothing, all given back",

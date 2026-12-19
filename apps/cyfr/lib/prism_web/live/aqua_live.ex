@@ -139,10 +139,11 @@ defmodule PrismWeb.AquaLive do
   presses before it, so a person waits for at most the one thing out, and
   an answer to the ask out serves a press of the same program that waits
   for it; the page asks nothing while a program's terminal runs, and then
-  says Checking… of none. An ask ends within 90 seconds, answered or not
-  (`Opus.Brain.models/2`), and runs to its end though the page goes, so
-  what it learnt stands at the next visit, which joins one still out. An
-  ask that failed, or whose task was lost, says so and changes nothing it
+  says Checking… of none. An ask ends within 90 seconds, answered or not,
+  and it and a check are the program's, not the page's (`Opus.Brain`): a
+  page that goes ends its wait and not the question, so what was learnt
+  stands at the next visit, which joins an ask or a check still out
+  (`join_checks/1`). An ask that failed, or whose task was lost, says so and changes nothing it
   knows. A program Set up installs says Installing… until the install
   ends, its window closed or not.
   """
@@ -385,17 +386,7 @@ defmodule PrismWeb.AquaLive do
         _every -> checked_programs(socket.assigns)
       end
 
-    checks = fn ctx, tag ->
-      {:check_all, tag,
-       for name <- names do
-         {name, PrismWeb.Ops.call_tool(ctx, "programs.test", %{"name" => name})}
-       end}
-    end
-
-    case watched(socket, checks) do
-      {:ok, monitor} -> {:noreply, assign(socket, :checking_all, monitor)}
-      {:error, _refused} -> {:noreply, unchecked(socket)}
-    end
+    {:noreply, check_programs(socket, names)}
   end
 
   def handle_event("check_all", _params, socket), do: {:noreply, socket}
@@ -419,6 +410,35 @@ defmodule PrismWeb.AquaLive do
       nil -> {:noreply, socket}
     end
   end
+
+  defp check_programs(socket, names) do
+    checks = fn ctx, tag ->
+      {:check_all, tag,
+       for name <- names do
+         {name, PrismWeb.Ops.call_tool(ctx, "programs.test", %{"name" => name})}
+       end}
+    end
+
+    case watched(socket, checks) do
+      {:ok, monitor} -> assign(socket, :checking_all, monitor)
+      {:error, _refused} -> unchecked(socket)
+    end
+  end
+
+  # A check still out that this page does not wait on, one left with an
+  # earlier page or with Set up's window, is joined: asked again it is the
+  # same check (`Opus.Brain.check/3`), and its answer is said here.
+  defp join_checks(%{assigns: %{checking_all: nil, set_up: nil}} = socket) do
+    ctx = socket.assigns.context
+    out = &Aqua.program_checking?(ctx, %{"program" => &1})
+
+    case Enum.filter(checked_programs(socket.assigns), out) do
+      [] -> socket
+      names -> check_programs(socket, names)
+    end
+  end
+
+  defp join_checks(socket), do: socket
 
   # The key `pasted`, open here alone, handed to the vault under what CYFR
   # ships of it.
@@ -587,7 +607,8 @@ defmodule PrismWeb.AquaLive do
      |> assign(set_up: nil, set_up_start: nil, terminal_refused: nil)
      |> update(:waiting, &Enum.reject(&1, fn item -> match?({:terminal, _name}, item) end))
      |> set_up_detached()
-     |> next()}
+     |> next()
+     |> join_checks()}
   end
 
   # What the one task out answered, taken only under the focus it was
@@ -904,6 +925,7 @@ defmodule PrismWeb.AquaLive do
     |> assign(:shipped_keys, shipped_keys(ctx, providers))
     |> assign(:programs, program_brains(ctx))
     |> ask_standing()
+    |> join_checks()
   end
 
   # The program brains CYFR ships (`Opus.Programs.Definition.brains/0`),
@@ -1015,8 +1037,9 @@ defmodule PrismWeb.AquaLive do
   defp start_listing(socket, name, by) do
     socket
     |> checking(name, by)
-    |> start({:ask, [name]}, fn ctx, tag ->
-      {:program_listing, tag, %{name => listing(ctx, name)}}
+    |> start({:ask, [name]}, fn ctx, page, tag ->
+      results = while_shown(page, fn -> %{name => listing(ctx, name)} end)
+      {:program_listing, tag, results}
     end)
   end
 
@@ -1027,7 +1050,7 @@ defmodule PrismWeb.AquaLive do
   # the Programs page's Open, at a default size the frame corrects when it
   # attaches. That call runs to its end.
   defp open_terminal(socket, {:terminal, program} = item) do
-    start(socket, item, fn ctx, tag ->
+    start(socket, item, fn ctx, _page, tag ->
       opened =
         run_to_end(ctx.instance, fn ->
           PrismWeb.Ops.call_tool(ctx, "programs.open", %{
@@ -1053,7 +1076,7 @@ defmodule PrismWeb.AquaLive do
     page = self()
 
     case Cyfr.HeldTask.start_child(Prism.TaskSupervisor, ctx.instance, fn ->
-           send(page, work.(ctx, tag))
+           send(page, work.(ctx, page, tag))
          end) do
       {:ok, task} -> assign(socket, :out, %{task: Process.monitor(task), doing: doing})
       {:error, reason} -> refused(socket, doing, reason)

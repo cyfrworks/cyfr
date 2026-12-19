@@ -1917,9 +1917,6 @@ defmodule Opus.Programs.Operations do
        "CYFR checks #{name} only when a person signed in at a screen asks, and this call " <>
          "is not from one."}
 
-  defp brain_refusal(:busy, name, :check),
-    do: {:conflict, "A check of #{name} is under way; wait for its answer."}
-
   defp brain_refusal(:no_sign_in, name, _act),
     do: {:conflict, "No sign-in of #{name} is under way here; sign in again."}
 

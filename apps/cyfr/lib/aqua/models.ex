@@ -288,6 +288,19 @@ defmodule Aqua.Models do
   def known_program(%Context{}, _agent),
     do: %{account: nil, listing: nil, version: nil, checked: nil}
 
+  @doc """
+  Whether a check of the program `agent` names is out, whoever asked it
+  (`Opus.Brain.checking?/3`): one a page left, say, which another page
+  joins by checking it.
+  """
+  @spec program_checking?(Context.t(), map()) :: boolean()
+  def program_checking?(%Context{} = ctx, %{"program" => name}) when is_binary(name) do
+    case program(ctx, name) do
+      {:ok, %{row: row_id, epoch: epoch}} -> Opus.Brain.checking?(ctx, row_id, epoch)
+      {:error, _not_standing} -> false
+    end
+  end
+
   # One call of a brain the console shows, run as Aqua (`Opus.run_root/4`
   # with `:aqua`), the caller a turn's model call has, so one standing
   # answer covers both: `{:ok, output}` when its run completed, else

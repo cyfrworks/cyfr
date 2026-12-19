@@ -959,6 +959,35 @@ defmodule PrismWeb.AquaLiveTest do
       Cyfr.Test.Sandbox.end_views()
     end
 
+    # A check is the program's too: left with the page, it runs on, and the
+    # return waits for that same check and says its answer.
+    test "a check left with the page is still out on the return, and its answer is said there",
+         %{conn: conn, ctx: ctx} do
+      fake = backends!()
+      row = brain_row!(ctx, "opencode")
+      said = ~s(#aqua-program-opencode [data-test="row-said"])
+      refusal = "The driver turned the check down."
+      {view, _html} = mount_athanor(conn, "/aqua")
+      lists!(fake, row, fn -> has_element?(view, @check_all, "Check again") and idle?(view) end)
+      check_all!(view)
+      hello!(fake, row)
+      {_session, %{"id" => id}} = sent!("check")
+      leave!(view)
+      assert Opus.Brain.checking?(ctx, row.id, row.epoch)
+
+      {back, _html} = mount_athanor(conn, "/aqua")
+      settled(fn -> has_element?(back, @check_all, "Checking…") end, "the check still out")
+      say(fake, row, %{"t" => "refused", "id" => id, "reason" => refusal})
+      settled(fn -> texts(back, said) == [refusal] end, "its answer")
+
+      lists!(fake, row, fn ->
+        has_element?(back, @check_all <> ":not([disabled])", "Check again") and idle?(back)
+      end)
+
+      refute_received {:session, "send", %{"lines" => [_second_check]}, _fields}
+      Cyfr.Test.Sandbox.end_views()
+    end
+
     # Set up's window may be closed while its install runs: the row says so,
     # and the install's end has the program asked, or says why it failed.
     test "Set up closed while it installs leaves Installing… on the row until the install ends",
@@ -1179,7 +1208,7 @@ defmodule PrismWeb.AquaLiveTest do
       Prima.Test.Wait.wait_until(fn -> texts(view, said) == ["No answer"] end, 5_000, "No answer")
 
       Prima.Test.Wait.wait_until(
-        fn -> is_nil(Opus.Brain.whereis(ctx.instance, ctx.athanor_id, "check:" <> row.id)) end,
+        fn -> not Opus.Brain.checking?(ctx, row.id, row.epoch) end,
         5_000,
         "the lost check's holder ended"
       )
@@ -5380,7 +5409,7 @@ defmodule PrismWeb.AquaLiveTest do
     end
 
     # A listing whose task is lost ends as failed, with Try again, and the
-    # next press is asked.
+    # next press is answered.
     test "a lost listing task fails its listing and leaves Try again", %{conn: conn, ctx: ctx} do
       fake = backends!()
       row = brain_row!(ctx, "claude-code")
@@ -5391,8 +5420,7 @@ defmodule PrismWeb.AquaLiveTest do
       settled(fn -> has_element?(view, card <> "-edit") end, "the card")
       before = Process.list()
       edit!(view, "claude-code")
-      home = row.id
-      kept = Prima.Instance.Wire.encode_home(ctx.instance, home)
+      kept = Prima.Instance.Wire.encode_home(ctx.instance, row.id)
       assert_receive {:session, "open", %{"mode" => "run", "home_id" => ^kept}, _fields}, 5_000
 
       assert [task] =
@@ -5416,18 +5444,10 @@ defmodule PrismWeb.AquaLiveTest do
         "the lost listing said"
       )
 
-      # The lost caller's holder ends with it and closes its session, which
-      # no driver answered: the retry's is then the row's one session.
-      assert_receive {:session, "close", %{"home_id" => ^kept}, _fields}, 5_000
-
-      over = fn ->
-        not Enum.any?(ScriptedBackends.sessions(fake, home), fn {_id, session} ->
-          session.running
-        end)
-      end
-
-      settled(over, "the lost caller's session ended")
+      # The question is the program's and goes on without the lost task: the
+      # retry joins it, over its one session.
       view |> element(card <> ~s( [data-test="list-again"])) |> render_click()
+      refute_receive {:session, "open", %{"home_id" => ^kept}, _fields}, 300
       lists!(fake, row, fn -> has_element?(view, card <> ~s(-model option[value="haiku"])) end)
       Cyfr.Test.Sandbox.end_views()
     end
@@ -7402,6 +7422,11 @@ defmodule PrismWeb.AquaLiveTest do
     {view, _html} = mount_athanor(conn, "/aqua")
     assert_receive {:session, "open", %{"mode" => "run"}, _fields}, 5_000
     assert has_element?(view, brain, "Checking…")
+    leave!(view)
+  end
+
+  # The page `view` left, its process ended as a person's going ends it.
+  defp leave!(view) do
     trapped = Process.flag(:trap_exit, true)
     watch = Process.monitor(view.pid)
     Process.exit(view.pid, {:shutdown, :closed})

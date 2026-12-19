@@ -116,6 +116,10 @@ defmodule Aqua do
   @spec known_program(Context.t(), map()) :: Opus.Brain.known()
   defdelegate known_program(ctx, agent), to: Models
 
+  @doc "Whether a check of an agent's program is out. See `Aqua.Models.program_checking?/2`."
+  @spec program_checking?(Context.t(), map()) :: boolean()
+  defdelegate program_checking?(ctx, agent), to: Models
+
   @doc """
   The words a person reads for the permission `action` of `tool`: those
   its operation is declared with (`Prima.Operation`), as the system layer
