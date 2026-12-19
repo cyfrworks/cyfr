@@ -3187,7 +3187,7 @@ defmodule PrismWeb.SystemLayer do
                 # phone holds above the choices; a name is one word as long
                 # as the line at most.
                 do:
-                  "min-w-0 text-read font-medium [overflow-wrap:anywhere] focus-visible:outline-none",
+                  "min-w-0 text-heading font-normal [overflow-wrap:anywhere] focus-visible:outline-none",
                 # A title names what it asks about, a long name wrapping
                 # within the card rather than widening it.
                 else: "min-w-0 text-title font-bold text-balance [overflow-wrap:anywhere]"

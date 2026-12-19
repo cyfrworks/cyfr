@@ -321,7 +321,7 @@ defmodule PrismWeb.AquaLive.NotesComponent do
             name="content"
             rows="6"
             phx-debounce="150"
-            class="w-full rounded-md bg-surface-base border border-border-control min-h-11 px-3 text-read text-text-primary"
+            class="w-full rounded-md bg-surface-base border border-border-control px-3 py-2.5 text-read text-text-primary"
           >{@about_draft}</textarea>
           <div class="flex items-center justify-between gap-2">
             <span
