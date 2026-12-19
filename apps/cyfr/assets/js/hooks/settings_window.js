@@ -51,6 +51,7 @@ const SettingsWindow = {
   },
 
   destroyed() {
+    this._gone = true
     this._release()
     this._sized?.disconnect()
   },
@@ -73,7 +74,15 @@ const SettingsWindow = {
     list.pressed = false
   },
 
+  // Never while the page's hooks are still being mounted or updated: the
+  // move ends the page's view, and LiveView never ends a hook it mounts
+  // after that. The page's system layer is one, and left on the window it
+  // would answer the next page's confirmation beside that page's own.
   first() {
+    queueMicrotask(() => this._gone || this.open())
+  },
+
+  open() {
     const id = this.el.querySelector("#settings-list")?.dataset?.first
     const page = this.el.querySelector(".settings-page")
     if (!id || !page || !this.el.querySelector('[data-at="list"]')) return

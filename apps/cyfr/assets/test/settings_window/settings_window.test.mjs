@@ -5,6 +5,7 @@ import assert from "node:assert/strict"
 import {afterEach, test} from "node:test"
 
 import SettingsWindow from "../../js/hooks/settings_window.js"
+import SystemLayer from "../../js/system_layer/index.js"
 import {settingsOpen} from "../../js/hooks/cover.js"
 import {desktopKey} from "../../js/hooks/shell_page.js"
 import {AquaPanelKeys} from "../../js/aqua_panel/index.js"
@@ -194,7 +195,7 @@ test("a focus on what waits in the dock stays there, while one elsewhere outside
 // draw a page beside it, the first page of the list is opened in place of an
 // empty one. `at` is the window's `data-at`, `wide` whether the page's side
 // is drawn.
-function listed({at = "list", wide = true} = {}) {
+function listed({at = "list", wide = true, mount = true, navigate = () => {}} = {}) {
   const clicks = []
   const link = {href: "/a/home/aqua"}
   const el = {
@@ -213,31 +214,94 @@ function listed({at = "list", wide = true} = {}) {
   globalThis.window = new EventTarget()
   globalThis.document = doc
   globalThis.getComputedStyle = (page) => ({display: page.wide ? "flex" : "none"})
-  const js = () => ({navigate: (href, opts) => clicks.push([href, opts])})
+  const js = () => ({navigate: (href, opts) => (clicks.push([href, opts]), navigate())})
   const hook = Object.assign(Object.create(SettingsWindow), {el, js})
-  hook.mounted()
+  if (mount) hook.mounted()
   return {hook, clicks}
 }
 
-test("at Settings' own address a wide window opens the first page of the list, once, in that address's place in the history", () => {
+test("at Settings' own address a wide window opens the first page of the list, once, in that address's place in the history", async () => {
   const {hook, clicks} = listed()
+  await null
   assert.deepEqual(clicks, [["/a/home/aqua", {replace: true}]])
   hook.updated()
+  await null
   assert.equal(clicks.length, 1, "the same page is not opened again while the move is on its way")
   hook.destroyed()
   delete globalThis.getComputedStyle
 })
 
-test("a phone keeps the list, and a page that is open stays", () => {
+test("a phone keeps the list, and a page that is open stays", async () => {
   const phone = listed({wide: false})
   phone.hook.updated()
+  await null
   assert.deepEqual(phone.clicks, [])
   phone.hook.destroyed()
 
   const page = listed({at: "page"})
+  await null
   assert.deepEqual(page.clicks, [])
   page.hook.destroyed()
   delete globalThis.getComputedStyle
+})
+
+// Settings opened from the canvas: its own address is drawn, whose window
+// moves on to the first page, and that page asks for a confirmation.
+// LiveView mounts a page's hooks in the order they are drawn, the window's
+// before the system layer's inside it, and a page left ends the hooks it has
+// mounted by then and no later one.
+test("one press on a confirmation asks for the passkey's tab once, however often Settings was opened", async () => {
+  const opened = []
+  const listeners = new Set()
+  Object.assign(globalThis, {
+    addEventListener() {},
+    removeEventListener() {},
+    open: (url) => (opened.push(url), opened.length === 1 ? {} : null)
+  })
+
+  let shown = null
+  const layer = () => {
+    const dialog = Object.assign(new EventTarget(), {open: false, querySelector: () => null, querySelectorAll: () => []})
+    const own = []
+    return Object.assign(Object.create(SystemLayer), {
+      el: {id: "system-layer", dataset: {}, querySelector: () => dialog},
+      pushEventTo() {},
+      handleEvent: (event, act) => {
+        own.push({event, act})
+        listeners.add(own.at(-1))
+      },
+      ended: () => own.forEach((listener) => listeners.delete(listener))
+    })
+  }
+  const left = () => shown.hooks.forEach((mounted) => (mounted.destroyed(), mounted.ended?.()))
+  const draw = (at) => {
+    const {hook} = listed({at, mount: false, navigate: () => {
+      left()
+      draw("page")
+    }})
+    const view = (shown = {hooks: []})
+    for (const next of [hook, layer()]) {
+      view.hooks.push(next)
+      next.mounted()
+    }
+  }
+
+  try {
+    for (const _time of [1, 2]) {
+      draw("list")
+      await null
+      await null
+      opened.length = 0
+      for (const {event, act} of listeners) {
+        if (event === "system_layer:hop") act({layer: "system-layer", url: "https://cyfr.run/account/sign#eyJh", ref: "cnr_a"})
+      }
+      assert.equal(opened.length, 1)
+      left()
+    }
+    assert.equal(listeners.size, 0)
+  } finally {
+    for (const name of ["open", "addEventListener", "removeEventListener", "getComputedStyle"]) delete globalThis[name]
+  }
 })
 
 // A move between Settings' pages draws the window anew. The hold of the one
