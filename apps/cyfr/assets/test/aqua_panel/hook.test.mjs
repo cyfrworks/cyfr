@@ -626,11 +626,21 @@ describe("the strip", () => {
     assert.equal(s.doc.activeElement, box)
   })
 
-  test("a row's words stand at the middle of the row the pointer is at", () => {
+  test("a row's words stand at the middle of the row the pointer is at, and say the name where the strip cuts it", () => {
     const s = strip(1)
-    s.rows[0].getBoundingClientRect = () => ({top: 100, height: 44})
+    const name = {scrollWidth: 126, clientWidth: 126}
+    const cut = {}
+    Object.assign(s.rows[0], {
+      getBoundingClientRect: () => ({top: 100, height: 44}),
+      querySelector: (selector) => (selector === ".aqua-strip-name" ? name : null),
+      toggleAttribute: (attribute, on) => (cut[attribute] = on)
+    })
     s.over(s.rows[0])
     assert.equal(s.style["--strip-tip"], "122px")
+    assert.deepEqual(cut, {"data-cut": false})
+    name.scrollWidth = 623
+    s.over(s.rows[0])
+    assert.deepEqual(cut, {"data-cut": true})
     s.over({closest: () => null})
     assert.equal(s.style["--strip-tip"], "122px")
   })

@@ -387,9 +387,12 @@ export const AquaStrip = {
     this.show()
   },
 
-  // Where the row's words stand: the row scrolls, they do not.
+  // Where the row's words stand: the row scrolls, they do not. And whether
+  // the strip cuts its name, which they then say whole.
   at(row) {
     if (!row) return
+    const name = row.querySelector(".aqua-strip-name")
+    row.toggleAttribute("data-cut", name !== null && name.scrollWidth > name.clientWidth)
     const {top, height} = row.getBoundingClientRect()
     document.documentElement.style.setProperty("--strip-tip", `${top + height / 2}px`)
   },

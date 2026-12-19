@@ -63,13 +63,15 @@
 @media (width >= theme(--breakpoint-desk)) { .aqua-strip { z-index: 71; } }
 
 /* The two tabs, side by side over the threads, each as wide as its word and
- * its numbers ask and the rest shared. */
-.aqua-strip-doors { display: flex; flex: none; padding-inline: 4px; }
-.aqua-strip-doors > .aqua-strip-row { flex: 1 1 auto; width: auto; min-width: 0; gap: 3px; padding: 0 5px; }
+ * its numbers ask and the rest shared. The word is whole whatever they
+ * count. */
+.aqua-strip-doors { display: flex; flex: none; padding-inline: 2px; }
+.aqua-strip-doors > .aqua-strip-row { flex: 1 1 auto; width: auto; min-width: 0; gap: 3px; padding: 0 4px; }
 .aqua-strip-doors > .aqua-strip-row::before { inset: 0; }
 .aqua-strip-doors .aqua-strip-icon { width: 26px; }
 .aqua-strip-doors .aqua-strip-icon > svg { width: 26px; height: 26px; }
-.aqua-strip-doors .aqua-strip-name { flex: 0 1 auto; }
+.aqua-strip-doors .aqua-strip-name { flex: none; }
+#aqua-strip-chats .aqua-strip-icon,
 #aqua-strip-chats .aqua-strip-icon > svg { width: 22px; height: 22px; }
 
 /* As tall as its rows, and no taller than the strip leaves it: past that
@@ -100,10 +102,10 @@
   position: relative;
   display: flex;
   align-items: center;
-  gap: 12px;
+  gap: 10px;
   width: 100%;
   height: 44px;
-  padding: 0 14px 0 18px;
+  padding: 0 12px 0 16px;
   color: inherit;
   font-weight: var(--font-weight-medium);
   text-align: left;
@@ -120,7 +122,7 @@
 .aqua-strip-row:is([aria-current], [aria-selected="true"], .aqua-strip-start[aria-expanded="true"])::before { background: color-mix(in srgb, var(--strip-ink) 7%, transparent); }
 .aqua-strip-quiet,
 .aqua-strip-none { font-size: var(--text-note); color: color-mix(in srgb, var(--strip-ink) 78%, var(--strip-ground)); }
-.aqua-strip-none { padding: 6px 18px; }
+.aqua-strip-none { padding: 6px 16px; }
 .aqua-strip-row:focus-visible { outline: none; }
 .aqua-strip-row:focus-visible::before { outline: 3px solid var(--color-border-focus); outline-offset: -3px; }
 
@@ -143,9 +145,10 @@
  * of what it counts. They stand at the row's right end, so the unread ones
  * are one column, and a long name ends before them. */
 .aqua-strip-counts { position: relative; display: flex; flex: none; gap: 2px; margin-left: auto; }
+#aqua-strip-threads .aqua-strip-counts { margin-left: -4px; }
 .aqua-strip-counts > span {
   min-width: 16px;
-  padding: 0 4px;
+  padding: 0 3px;
   border-radius: 9999px;
   font-size: var(--text-label);
   font-weight: var(--font-weight-bold);
@@ -157,8 +160,9 @@
 .aqua-strip-unread { background: var(--color-wait-surface); color: var(--color-magic); }
 
 /* A row's name, beside its icon where the strip has room. Under the
- * pointer or the keyboard, the row's words: what it holds for the person
- * and, where the strip shows the icon alone, its name. */
+ * pointer or the keyboard, the row's words: its whole name and what it
+ * holds for the person, where it holds something, or where its name is cut
+ * (`data-cut`, the strip's hook) or not shown. */
 .aqua-strip-name { position: relative; min-width: 0; flex: 1; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .aqua-strip-tip {
   display: none;
@@ -169,9 +173,11 @@
   left: calc(var(--thread-list, 0px) + 9px);
   top: var(--strip-tip, 0px);
   translate: 0 -50%;
-  gap: 8px;
+  flex-wrap: wrap;
+  column-gap: 8px;
   width: max-content;
   max-width: 20rem;
+  overflow-wrap: anywhere;
   padding: 6px 12px;
   border-radius: var(--radius-md);
   background: var(--color-accent-primary);
@@ -181,22 +187,26 @@
   line-height: var(--text-label--line-height);
   pointer-events: none;
 }
-.aqua-strip-tip > b { display: none; font-weight: var(--font-weight-semibold); }
+.aqua-strip-tip > b { font-weight: var(--font-weight-semibold); }
 @media (width >= theme(--breakpoint-desk)) {
-  .aqua-strip-row:focus-visible > .aqua-strip-tip[data-says] { display: flex; }
-  @media (hover: hover) { .aqua-strip-row:hover > .aqua-strip-tip[data-says] { display: flex; } }
+  .aqua-strip-row:focus-visible > .aqua-strip-tip[data-says],
+  .aqua-strip-row[data-cut]:focus-visible > .aqua-strip-tip { display: flex; }
+  @media (hover: hover) {
+    .aqua-strip-row:hover > .aqua-strip-tip[data-says],
+    .aqua-strip-row[data-cut]:hover > .aqua-strip-tip { display: flex; }
+  }
 }
 @media (width >= theme(--breakpoint-desk)) and (width < 1280px) {
   .aqua-strip-name { display: none; }
   /* Icons alone: two presses with a gap between them, and a row's and a
-   * tab's numbers on the icon's corners, unread over, working under. */
+   * tab's numbers on the icon's corners, unread over, working under, clear
+   * of each other and of the next row's. */
   .aqua-strip-doors { gap: 3px; padding-inline: 2px; }
   .aqua-strip-doors > .aqua-strip-row { flex: 1 1 0; justify-content: center; padding: 0; }
-  .aqua-strip-counts { position: absolute; inset: 0 8px 0 auto; flex-direction: column-reverse; justify-content: space-between; align-items: flex-end; }
+  .aqua-strip-counts { position: absolute; inset: 2px 3px 2px auto; flex-direction: column-reverse; justify-content: space-between; align-items: flex-end; }
   .aqua-strip-doors .aqua-strip-counts { right: 0; }
   .aqua-strip-counts > .aqua-strip-working:only-child { margin-top: auto; }
   .aqua-strip-counts > .aqua-strip-unread:only-child { margin-bottom: auto; }
-  .aqua-strip-tip > b { display: inline; }
   .aqua-strip-row:focus-visible > .aqua-strip-tip { display: flex; }
   @media (hover: hover) { .aqua-strip-row:hover > .aqua-strip-tip { display: flex; } }
 }
@@ -420,7 +430,20 @@
   .aqua-strip-row { height: auto; min-height: 48px; }
   .aqua-strip-name { padding-block: 8px; white-space: normal; overflow-wrap: anywhere; }
 
-  /* A thread's messages, and the head over its canvas. */
+  /* A thread's messages, and the head over its canvas. The name has the
+   * room the way back, the menu and the switch leave it, in two lines where
+   * it needs them; the strip says which day is today. */
+  .aqua-panel-head .aqua-desk { display: none; }
+  .aqua-hand button { padding-inline: 10px; }
+  .aqua-head-name {
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    white-space: normal;
+    overflow-wrap: anywhere;
+    font-size: var(--text-read);
+    line-height: 1.2;
+  }
   .aqua-panel { z-index: 71; inset: 0; width: auto; border-right: 0; box-shadow: none; }
   .aqua-canvas-head {
     position: fixed;

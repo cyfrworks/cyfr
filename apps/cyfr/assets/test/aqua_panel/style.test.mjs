@@ -84,9 +84,17 @@ test("in the hand what the strip, the messages or New's card cover is not drawn,
   assert.match(hand, /#aqua-panel-root:has\(\.aqua-strip-people\) \.aqua-strip \{ visibility: hidden; \}/)
 })
 
-test("a name gives way to its row's numbers, which stand at the row's right end", () => {
-  assert.match(CSS, /\.aqua-strip-name\s*\{[^}]*min-width:\s*0;[^}]*text-overflow:\s*ellipsis;/)
+test("a row's name ends before its numbers, which stand at the row's right end; a tab's word is never cut; no number comes to a row's edge where they stand on icons", () => {
+  assert.match(CSS, /\.aqua-strip-name\s*\{[^}]*min-width:\s*0;[^}]*flex:\s*1;[^}]*text-overflow:\s*ellipsis;/)
   assert.match(CSS, /\.aqua-strip-counts\s*\{[^}]*flex:\s*none;[^}]*margin-left:\s*auto;/)
+  assert.match(CSS, /\.aqua-strip-doors \.aqua-strip-name \{ flex: none; \}/)
+  const [, top, bottom] = CSS.match(/\.aqua-strip-counts \{ position: absolute; inset: (\d+)px \d+px (\d+)px auto;/)
+  assert.ok(top >= 1 && bottom >= 1)
+})
+
+test("a row's tip says its whole name, under the pointer wherever the strip cuts it", () => {
+  assert.doesNotMatch(CSS, /\.aqua-strip-tip > b \{[^}]*display:\s*none/)
+  assert.match(CSS, /\.aqua-strip-row\[data-cut\]:hover > \.aqua-strip-tip \{ display: flex; \}/)
 })
 
 test("a person with no athanor of their own has the door's button only while the door holds something shared", () => {

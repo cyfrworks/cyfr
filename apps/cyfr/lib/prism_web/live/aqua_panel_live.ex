@@ -2297,7 +2297,12 @@ defmodule PrismWeb.AquaPanelLive do
             canvas it is, and the way to its messages. --%>
       <header :if={@phase == :ready} id="aqua-canvas-head" class="aqua-canvas-head">
         <.back />
-        <span class="min-w-0 flex-1 truncate text-heading font-bold">{on_screen(assigns)}</span>
+        <span
+          class="aqua-head-name min-w-0 flex-1 truncate text-heading font-bold"
+          title={on_screen(assigns)}
+        >
+          {on_screen(assigns)}
+        </span>
         <.sides at="canvas" />
       </header>
 
@@ -2330,10 +2335,12 @@ defmodule PrismWeb.AquaPanelLive do
                 DM
               </span>
             <% true -> %>
-              <span id="aqua-panel-day-name" class="min-w-0 flex-1 truncate text-heading font-bold">
-                {if @external || daily?(@thread) || is_nil(@thread),
-                  do: "Aqua",
-                  else: thread_name(@thread)}
+              <span
+                id="aqua-panel-day-name"
+                class="aqua-head-name min-w-0 flex-1 truncate text-heading font-bold"
+                title={head_name(@external, @thread)}
+              >
+                {head_name(@external, @thread)}
               </span>
               <%!-- A press shows the daily thread's canvas, where the card
                     waits, as a press on a thread reaches it. --%>
@@ -2353,7 +2360,7 @@ defmodule PrismWeb.AquaPanelLive do
                 id="aqua-panel-today"
                 type="button"
                 phx-click="today"
-                class="min-h-8 shrink-0 rounded-full px-2.5 text-label font-semibold text-text-secondary hover:bg-surface-overlay hover:text-text-primary"
+                class="aqua-desk min-h-8 shrink-0 rounded-full px-2.5 text-label font-semibold text-text-secondary hover:bg-surface-overlay hover:text-text-primary"
               >
                 Today<span
                   :if={@daily_waits and not daily?(@thread)}
@@ -2955,7 +2962,7 @@ defmodule PrismWeb.AquaPanelLive do
 
     ~H"""
     <span id="aqua-panel-external-name" class="contents" title={@external.label}><span class={[
-      "min-w-0 flex-1 truncate text-heading font-bold",
+      "aqua-head-name min-w-0 flex-1 truncate text-heading font-bold",
       if(@tells == "", do: "leading-5", else: "leading-4")
     ]}>{@head}</span><span
       :if={@tells != ""}
@@ -3001,6 +3008,12 @@ defmodule PrismWeb.AquaPanelLive do
   # A pair is the two people's, and its messages are kept on the machine
   # this CYFR runs on, whose operator can read them (Legal's Privacy).
   defp dm_note, do: SharedThreadLive.dm_note()
+
+  # What the panel's head calls the thread it shows: a daily one is Aqua's,
+  # and so is today's while Aqua is asked about a chat.
+  defp head_name(external, thread) when external != nil or thread == nil, do: "Aqua"
+  defp head_name(_external, %{kind: "daily"}), do: "Aqua"
+  defp head_name(_external, thread), do: thread_name(thread)
 
   # A crew member's thread by its member, any other by its title, its one
   # name (a daily thread's is its day in words).
