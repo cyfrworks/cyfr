@@ -1814,10 +1814,87 @@ defmodule Aqua.Providers.WorkspaceTest do
   # The thread's row as a naming may change it, its tags among it.
   defp tagged(ctx, id), do: Map.take(thread(ctx, id), [:title, :canvas, :tags])
 
+  # A workspace thread of the person's that carries `tags`, as they tag one.
+  defp carrying!(ctx, daily, tags) do
+    {:ok, tagged} =
+      Arca.ThreadStorage.tag_workspace(actor(ctx), open!(ctx, daily).id, tags)
+
+    tagged
+  end
+
+  # Aqua's own turn in the daily thread opening a thread with `tags`.
+  defp aqua_opens(ctx, daily, title, tags) do
+    Workspace.handle(
+      "workspace",
+      Sanctum.Context.enter_guest(ctx),
+      Map.merge(
+        %{"action" => "open", "title" => title, "ask" => "do it", "tags" => tags},
+        lineage_of(turn!(ctx, daily.id, "please do it"))
+      )
+    )
+  end
+
   describe "a workspace thread's tags" do
+    test "an open gives a tag another thread of the person's carries, whatever its case, and " <>
+           "leaves out and names any other, from a turn and from the person's session",
+         %{ctx: ctx, daily: daily} do
+      carrying!(ctx, daily, ["café"])
+
+      for opens <- [
+            &aqua_opens(ctx, daily, "Shed", &1),
+            &open(ctx, daily, %{"title" => "Shed", "tags" => &1})
+          ] do
+        assert {:ok, %{workspace: fits, tags: ["café"], note: note}} = opens.(["CAFÉ"])
+        assert thread(ctx, fits).tags == ["café"]
+        refute note =~ "left out"
+
+        # An accent tells two headings apart, and so two tags.
+        assert {:ok, %{workspace: some, tags: ["café"], note: note}} =
+                 opens.(["home", "café", "cafe"])
+
+        assert thread(ctx, some).tags == ["café"]
+
+        assert note =~
+                 ~s(Tags left out, since no thread carries them: "home", "cafe". Give a new tag ) <>
+                   "with workspace.canvas only when the person asks for one."
+
+        assert {:ok, %{workspace: none, tags: []}} = opens.(["home"])
+        assert thread(ctx, none).tags == nil
+      end
+    end
+
+    test "a person with no tags gets none from an open, nor one an archived thread or another " <>
+           "person's carries; workspace.canvas still gives a new one, which the next open may take",
+         %{ctx: ctx, daily: daily} do
+      assert {:ok, %{workspace: first, tags: []}} = aqua_opens(ctx, daily, "Shed", ["home"])
+
+      archived = carrying!(ctx, daily, ["home"])
+
+      Arca.Schemas.Thread
+      |> Arca.Repo.get!(archived.id)
+      |> Ecto.Changeset.change(archived_at: DateTime.utc_now())
+      |> Arca.Repo.update!()
+
+      other = person!()
+      {:ok, theirs} = Arca.Test.Days.thread(actor(other))
+      carrying!(other, theirs, ["home"])
+
+      assert {:ok, %{tags: []}} = aqua_opens(ctx, daily, "Fence", ["home"])
+
+      assert {:ok, %{tags: ["home"]}} =
+               name(ctx, lineage_of(turn!(ctx, daily.id, "tag the shed home")), %{
+                 "workspace" => first,
+                 "tags" => ["home"]
+               })
+
+      assert {:ok, %{tags: ["home"]}} = aqua_opens(ctx, daily, "Roof", ["home"])
+    end
+
     test "an open writes a new thread's tags, in lower case, a repeat once, in their order, and " <>
            "one without writes none; a further ask changes none; both answers and the list carry them",
          %{ctx: ctx, daily: daily} do
+      carrier = carrying!(ctx, daily, ["astronomy", "moon", "stars", "other"])
+
       assert {:ok, %{workspace: moon, tags: ["moon", "astronomy"]}} =
                open(ctx, daily, %{"tags" => ["Moon", " astronomy ", "moon"]})
 
@@ -1858,6 +1935,7 @@ defmodule Aqua.Providers.WorkspaceTest do
                Workspace.handle("workspace", ctx, %{"action" => "list"})
 
       assert Map.new(listed, &{&1.workspace, &1.tags}) == %{
+               carrier.id => carrier.tags,
                moon => ["moon", "astronomy"],
                sun => [],
                stars => ["stars"]
@@ -1869,14 +1947,24 @@ defmodule Aqua.Providers.WorkspaceTest do
       {:ok, {_provider, %{operations: operations}}} = Sanctum.Catalog.lookup("workspace")
       %{args: args} = Enum.find(operations, &(&1.action == "open"))
       %{description: said, required: false} = Enum.find(args, &(&1.name == "tags"))
-      assert said =~ "give one they already use, and leave this out where none fits"
+
+      assert said =~
+               "give one they already use, and leave this out where none fits, since a tag none " <>
+                 "of them carries is not given"
+
+      %{args: args} = Enum.find(operations, &(&1.action == "canvas"))
+      %{description: said} = Enum.find(args, &(&1.name == "tags"))
+
+      assert said =~
+               "Give a new tag, one no other thread of the person's carries, only when they ask " <>
+                 "for one in their own words"
     end
 
     test "canvas with tags alone changes them and leaves the title and the canvas; left out " <>
            "they stay and an empty list clears them; each change is announced once",
          %{ctx: ctx, daily: daily} do
       board = board!(ctx)
-      workspace = open!(ctx, daily, %{"tags" => ["moon"]})
+      workspace = carrying!(ctx, daily, ["moon"])
       lineage = lineage_of(turn!(ctx, daily.id))
       args = %{"workspace" => workspace.id}
       {:ok, _} = name(ctx, lineage, Map.put(args, "canvas", board))
@@ -1904,7 +1992,7 @@ defmodule Aqua.Providers.WorkspaceTest do
     test "a tag of two lines, with a comma, blank or of 33 characters, a ninth tag or tags that " <>
            "are no list of text are refused, and nothing is written or announced",
          %{ctx: ctx, daily: daily} do
-      workspace = open!(ctx, daily, %{"tags" => ["moon"]})
+      workspace = carrying!(ctx, daily, ["moon"])
       lineage = lineage_of(turn!(ctx, daily.id))
       hear_named(ctx, workspace.id)
 
@@ -1958,6 +2046,8 @@ defmodule Aqua.Providers.WorkspaceTest do
       kept_nine = ~w(a b c d e f g h)
 
       for {given, kept} <- [{[padded], kept_padded}, {nine, kept_nine}] do
+        carrying!(ctx, daily, kept)
+
         open_args = %{
           "action" => "open",
           "title" => "Moon report",
@@ -1976,7 +2066,7 @@ defmodule Aqua.Providers.WorkspaceTest do
 
         assert thread(ctx, id).tags == kept
 
-        workspace = open!(ctx, daily, %{"tags" => ["other"]})
+        workspace = carrying!(ctx, daily, ["other"])
 
         assert {:ok, %{tags: ^kept}} =
                  name(ctx, lineage_of(turn!(ctx, daily.id)), %{
@@ -1992,7 +2082,7 @@ defmodule Aqua.Providers.WorkspaceTest do
            "reagent's call and the person's own session tag nothing",
          %{ctx: ctx, daily: daily} do
       moon = open!(ctx, daily)
-      sun = open!(ctx, daily, %{"title" => "Sun report", "tags" => ["sun"]})
+      sun = carrying!(ctx, daily, ["sun"])
       args = %{"workspace" => sun.id, "tags" => ["renamed"]}
 
       assert {:error, {:invalid_argument, _}} = name(ctx, lineage_of(work!(ctx, moon)), args)

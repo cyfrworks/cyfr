@@ -2501,6 +2501,15 @@ defmodule PrismWeb.ShellCanvasTest do
                Frames.get(frames(view), {:full, share_id})
 
       assert flash(view) == nil
+
+      # In the hand the list stood before it: the panel turns to the canvas,
+      # as for one of the person's own, and not for a visit refused.
+      send(view.pid, {:aqua_panel, self()})
+      render_hook(view, "open_visit", %{"share" => share_id})
+      assert_receive :canvas
+      render_hook(view, "open_visit", %{"share" => Prima.UUID7.generate_id("share")})
+      refute_received :canvas
+      render_hook(view, "lv:clear-flash", %{"key" => "error"})
       dropped_before = dropped(view)
 
       canvas_verb!(view, frame_id, :credential, %{"name" => "api"})

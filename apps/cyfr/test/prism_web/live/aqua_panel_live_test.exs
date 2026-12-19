@@ -92,6 +92,33 @@ defmodule PrismWeb.AquaPanelLiveTest do
 
   defp route(athanor), do: Athanors.route_slug(athanor)
 
+  # The head's buttons in the order a key and a reader meet them, which is
+  # the order drawn: the menu's after the hand's switch, and on the desk,
+  # which has no switch, before its pin and its ×.
+  @head_order ~w(to-strip messages canvas aqua-panel-more aqua-panel-pin aqua-panel-close)
+  defp head_order(panel) do
+    panel
+    |> render()
+    |> LazyHTML.from_fragment()
+    |> LazyHTML.query("#aqua-panel-sheet > .aqua-panel-head button")
+    |> LazyHTML.attributes()
+    |> Enum.map(fn attributes ->
+      named = Map.new(attributes)
+      named["id"] || named["phx-value-side"] || named["data-test"]
+    end)
+  end
+
+  # The thread or chat the panel says it shows, at whose change its hook
+  # closes the open menu, whose acts are drawn for the one that came.
+  defp subject(panel) do
+    panel
+    |> element("#aqua-panel-sheet")
+    |> render()
+    |> LazyHTML.from_fragment()
+    |> LazyHTML.attribute("data-subject")
+    |> List.first()
+  end
+
   # The unread number each tab wears, Aqua's and then Chats', 0 where none
   # is drawn. Its words say the same.
   defp counts(panel) do
@@ -173,9 +200,11 @@ defmodule PrismWeb.AquaPanelLiveTest do
   # The tab chosen, whose threads the strip lists.
   defp tab(panel) do
     chosen =
-      for {id, tab} <- [{"aqua-panel-button", "aqua"}, {"aqua-strip-chats", "chats"}],
-          has_element?(panel, ~s(##{id}[aria-selected="true"])),
-          do: tab
+      panel
+      |> render()
+      |> LazyHTML.from_fragment()
+      |> LazyHTML.query(~s(#aqua-strip-doors [aria-selected="true"]))
+      |> LazyHTML.attribute("phx-value-door")
 
     assert [tab] = chosen
     tab
@@ -591,6 +620,53 @@ defmodule PrismWeb.AquaPanelLiveTest do
     Cyfr.Test.Sandbox.end_views()
   end
 
+  # Today pressed over a job's open menu redrew its Archive for today's.
+  test "the panel names the thread its menu is for, and another at every turn to another: a job, today, a chat and Aqua asked about it",
+       %{conn: conn, me: me, team: team} do
+    today = today!(me)
+    work = workspace!(me, "Moon chart")
+    {panel, _html} = open_panel(desktop!(conn))
+    pane = show!(panel, work.id)
+    archive = &~s(#aqua-panel-pane-archive[phx-value-thread="#{&1}"])
+    assert has_element?(pane, archive.(work.id))
+    assert subject(panel) == work.id
+
+    panel |> element("#aqua-panel-today") |> render_click()
+    on_thread!(pane, today.id)
+    assert has_element?(pane, archive.(today.id))
+    assert subject(panel) == today.id
+
+    pick_chat!(panel, team)
+    external!(panel, team)
+    assert subject(panel) == team.id
+    panel |> element("#aqua-panel-ask-aqua") |> render_click()
+    assert subject(panel) == today.id
+
+    Cyfr.Test.Sandbox.end_views()
+  end
+
+  test "a strip on screen says a turn a restart left is at work again as it is taken over, with nothing else told",
+       %{conn: conn, me: me} do
+    work = workspace!(me, "Travel")
+    turn = at_work!(me, work)
+
+    # Started by an opening that is gone.
+    Arca.Schemas.Turn
+    |> Arca.Repo.get!(turn.id)
+    |> Ecto.Changeset.change(runner_id: Prima.UUID7.generate_id("act"))
+    |> Arca.Repo.update!()
+
+    panel = child!(settled_desktop!(conn), "aqua-panel")
+    assert says(panel, work.id) == "Travel"
+
+    actor = Sanctum.Context.actor(me)
+    {:ok, turn} = Arca.TurnStorage.get(actor, turn.id)
+    assert {:ok, _taken} = Aqua.Tape.bump_recovery(%{me | origin: :interactive}, turn)
+    wait_until(fn -> says(panel, work.id) == "Travel, 1 working" end)
+
+    Cyfr.Test.Sandbox.end_views()
+  end
+
   test "the thread's menu carries the model override, the soul or crew member and the counts, and a model chosen there is the one the next send asks",
        %{conn: conn, mine: mine, me: me} do
     :ok =
@@ -617,7 +693,12 @@ defmodule PrismWeb.AquaPanelLiveTest do
     menu = ~s(#aqua-panel-pane-menu[hidden])
 
     wait_until(
-      fn -> has_element?(pane, ~s(#{menu} select[name="model"] option[value="kept-model-1"])) end,
+      fn ->
+        has_element?(
+          pane,
+          ~s(#{menu} select[name="model"][data-menu-choice] option[value="kept-model-1"])
+        )
+      end,
       5_000,
       "the catalogue in the panel's menu"
     )
@@ -811,6 +892,19 @@ defmodule PrismWeb.AquaPanelLiveTest do
     turn
   end
 
+  # That turn running, as its loop starts it.
+  defp at_work!(me, workspace), do: started!(me, work_turn!(me, workspace))
+
+  defp started!(me, turn) do
+    {:ok, turn} =
+      Aqua.Tape.start_turn(%{me | origin: :interactive}, turn, %{
+        grant: Cyfr.Test.AttemptFixtures.grant(me.athanor_id),
+        recovery_limit: 3
+      })
+
+    turn
+  end
+
   # Steps of `turn` as its loop leaves them, done; their ids in order.
   defp steps!(me, turn, specs) do
     rows =
@@ -936,6 +1030,9 @@ defmodule PrismWeb.AquaPanelLiveTest do
   test "the strip lists every workspace thread not archived, the latest activity first, whatever its state or what is read, each with its two numbers; a press shows its canvas with the panel on it",
        %{conn: conn, mine: mine, me: me} do
     going = workspace!(me, "Going")
+    _turn = at_work!(me, going)
+    # Open, with nothing running in it: Aqua has only not closed the job.
+    idle = workspace!(me, "Idle")
     waiting = workspace!(me, "Waiting")
     asks!(me, waiting)
     unread = workspace!(me, "Finished unread")
@@ -947,18 +1044,26 @@ defmodule PrismWeb.AquaPanelLiveTest do
     _post = finished!(me, shelved)
     {:ok, _} = Threads.archive(Sanctum.Context.actor(me), shelved.id)
 
-    for {thread, minutes} <- [{read, 1}, {going, 2}, {waiting, 3}, {unread, 4}, {shelved, 0}],
+    for {thread, minutes} <- [
+          {read, 1},
+          {going, 2},
+          {waiting, 3},
+          {unread, 4},
+          {idle, 5},
+          {shelved, 0}
+        ],
         do: active_at!(thread, minutes)
 
     desktop = desktop!(conn)
     {panel, _html} = open_panel(desktop)
 
     assert works(panel) ==
-             Enum.map([read, going, waiting, unread], & &1.id)
+             Enum.map([read, going, waiting, unread, idle], & &1.id)
 
     # A row's numbers, what is at work before what is unread, and no word
     # of its state but that it waits on the person.
     assert says(panel, going.id) == "Going, 1 working"
+    assert says(panel, idle.id) == "Idle"
     assert says(panel, waiting.id) =~ ~r/^Waiting, \d unread, Needs you$/
     assert says(panel, unread.id) == "Finished unread, 1 unread"
     assert says(panel, read.id) == "Finished read"
@@ -1440,6 +1545,8 @@ defmodule PrismWeb.AquaPanelLiveTest do
         turn: %{agent: "planner", requested_by: me.user_id, origin: :interactive}
       })
 
+    planner = started!(me, planner)
+
     # Aqua's own turn reports its work done while the planner's runs.
     _post = finished!(me, workspace)
 
@@ -1466,6 +1573,8 @@ defmodule PrismWeb.AquaPanelLiveTest do
         message: %{author: me.user_id, sent_by: "person", content: "plan it"},
         turn: %{agent: "planner", requested_by: me.user_id, origin: :interactive}
       })
+
+    planner = started!(me, planner)
 
     # Aqua's own turn ends with its work reported while the planner's runs.
     _post = finished!(me, workspace)
@@ -2956,8 +3065,8 @@ defmodule PrismWeb.AquaPanelLiveTest do
       for {panel, pane} <- [{panel, pane}, {other, other_pane}] do
         wait_until(fn -> is_nil(thread_of(pane)) end)
         # The menu the delete was pressed in, or open on another screen,
-        # closes where the panel lands.
-        assert_push_event(panel, "aqua:close_menu", %{})
+        # closes where the panel lands: it shows another thread.
+        refute subject(panel) == today.id
         assert has_element?(panel, "#aqua-panel-today", "Today")
         assert has_element?(panel, "#aqua-panel-day-name", "Aqua")
         assert :sys.get_state(pane.pid).socket.assigns.flash == %{}
@@ -2987,7 +3096,7 @@ defmodule PrismWeb.AquaPanelLiveTest do
 
       assert {:error, :not_found} = Threads.get(actor, explorer.id)
       on_thread!(pane, today.id)
-      assert_push_event(panel, "aqua:close_menu", %{})
+      assert subject(panel) == today.id
       assert {:ok, ^room} = Threads.get(actor, today.id)
       assert has_element?(panel, "#aqua-panel-day-name")
 
@@ -3081,6 +3190,15 @@ defmodule PrismWeb.AquaPanelLiveTest do
       external!(panel, team)
       assert has_element?(panel, ~s(#aqua-panel-sheet[data-to="chat"]))
       assert has_element?(panel, "#aqua-panel-ask-aqua", "Ask Aqua about this chat")
+      menu = ~s(#aqua-panel-more[data-aqua-menu-toggle][aria-controls="shared-more"])
+
+      assert has_element?(
+               panel,
+               menu <> ~s([aria-label="People and options for this chat"][aria-expanded="false"])
+             )
+
+      assert subject(panel) == team.id
+      assert head_order(panel) == @head_order
       assert has_element?(panel, ~s(#aqua-strip-thread-#{team.id} button[aria-current="true"]))
       wait_until(fn -> match?(%{unread: 0}, listed_row(user, team)) end, 5_000, "the chat read")
 
@@ -3232,9 +3350,10 @@ defmodule PrismWeb.AquaPanelLiveTest do
       today = today!(me)
       now = DateTime.utc_now()
 
-      # 230 threads at work, 260 archived and 210 earlier days, each kind
-      # past the store's own window, in one order of activity, and the
-      # oldest of either holds a post unread.
+      # 55 archived and 55 earlier days in one order of activity, each kind
+      # past one page and both on each of the three, and the oldest of
+      # either holds a post unread. That the list reaches past the store's
+      # own window is `Aqua.ThreadListTest`'s.
       thread = fn n, fields ->
         at = DateTime.add(now, -n * 60, :second)
 
@@ -3256,10 +3375,10 @@ defmodule PrismWeb.AquaPanelLiveTest do
         )
       end
 
-      work = for n <- 1..230, do: thread.(n, %{title: "Work #{n}", workspace_state: "done"})
+      work = for n <- 1..2, do: thread.(n, %{title: "Work #{n}", workspace_state: "done"})
 
       shelved =
-        for n <- 1..260,
+        for n <- 1..55,
             do:
               thread.(2 * n + 1000, %{
                 title: "Archived #{n}",
@@ -3268,7 +3387,7 @@ defmodule PrismWeb.AquaPanelLiveTest do
               })
 
       days =
-        for n <- 1..210 do
+        for n <- 1..55 do
           day = Date.add(today.day, -n)
           thread.(2 * n + 1001, %{kind: "daily", day: day, title: Threads.day_title(day)})
         end
@@ -3297,7 +3416,7 @@ defmodule PrismWeb.AquaPanelLiveTest do
 
       desktop = settled_desktop!(conn)
       panel = child!(desktop, "aqua-panel")
-      assert length(works(panel)) == 230
+      assert length(works(panel)) == 2
 
       assert has_element?(
                panel,
@@ -3309,11 +3428,11 @@ defmodule PrismWeb.AquaPanelLiveTest do
 
       earlier!(panel)
       assert listed.() == Enum.take(ids, 50)
-      assert has_element?(panel, ~s(#{older}[aria-label="Show older, 2 unread"]))
 
       pages =
         Enum.reduce_while(Stream.iterate(1, &(&1 + 1)), 1, fn _n, pages ->
           if has_element?(panel, older, "Show older") do
+            assert has_element?(panel, ~s(#{older}[aria-label="Show older, 2 unread"]))
             assert summed(panel) == {2, 2}
             press!(panel, older)
             row = "aqua-strip-thread-#{Enum.at(ids, pages * 50)}"
@@ -3325,7 +3444,7 @@ defmodule PrismWeb.AquaPanelLiveTest do
           end
         end)
 
-      assert pages == 10
+      assert pages == 3
       assert listed.() == ids
       assert summed(panel) == {2, 2}
 
@@ -3338,7 +3457,7 @@ defmodule PrismWeb.AquaPanelLiveTest do
 
       # Chats page the same.
       chats =
-        for n <- 1..60 do
+        for n <- 1..51 do
           {:ok, chat} = Sanctum.SharedThreads.create(instance(), user.user_id, "Chat #{n}")
           {:ok, _} = Sanctum.SharedThreads.archive(instance(), user.user_id, chat.id)
           chat.id
@@ -4408,7 +4527,7 @@ defmodule PrismWeb.AquaPanelLiveTest do
 
     test "a row's number and a tab's stand side by side, what is at work first, each up to nine and then 9+, and none at none",
          %{conn: conn, me: me, user: user, other: other, team: team} do
-      for n <- 1..2, do: workspace!(me, "Work #{n}")
+      for n <- 1..2, do: at_work!(me, workspace!(me, "Work #{n}"))
       fire!(me, today!(me), "Morning brief")
       panel = child!(settled_desktop!(conn), "aqua-panel")
 
@@ -4542,6 +4661,7 @@ defmodule PrismWeb.AquaPanelLiveTest do
       boxes = workspace!(me, "Boxes")
       post = finished!(me, boxes)
       kyoto = workspace!(me, "Kyoto")
+      _turn = at_work!(me, kyoto)
       tag!(me, boxes, ["travel", "home"])
       tag!(me, kyoto, ["travel"])
       panel = child!(settled_desktop!(conn), "aqua-panel")
@@ -4579,6 +4699,8 @@ defmodule PrismWeb.AquaPanelLiveTest do
     test "a heading lists seven, then the rest as asked, their numbers on the row that asks, and what is folded or asked for is the person's own",
          %{conn: conn, me: me, user: user} do
       works = for n <- 1..9, do: workspace!(me, "Trip #{n}")
+      for {work, n} <- Enum.with_index(works, 1), do: active_at!(work, n)
+      for work <- Enum.drop(works, 7), do: at_work!(me, work)
       for {work, n} <- Enum.with_index(works, 1), do: active_at!(work, n)
       for work <- works, do: tag!(me, work, ["travel"])
       alone = workspace!(me, "Alone")
@@ -4699,6 +4821,52 @@ defmodule PrismWeb.AquaPanelLiveTest do
       Cyfr.Test.Sandbox.end_views()
     end
 
+    test "a heading folded or listed whole is so on the person's other screen as it is done, whose tab stays",
+         %{conn: conn, me: me} do
+      works = for n <- 1..9, do: workspace!(me, "Trip #{n}")
+      for work <- works, do: tag!(me, work, ["travel"])
+      [one, two] = for _ <- 1..2, do: child!(settled_desktop!(conn), "aqua-panel")
+
+      one |> element(heading("travel", "more")) |> render_click()
+      wait_until(fn -> heading_says(two, "travel", "more") == "Show fewer in travel" end)
+      one |> element(heading("travel")) |> render_click()
+      wait_until(fn -> {"travel", false, []} in listed(two) end)
+
+      chats!(one)
+      two |> element(heading("travel")) |> render_click()
+      wait_until(fn -> render(one) && :sys.get_state(one.pid).socket.assigns.folded == [] end)
+      assert has_element?(one, ~s(#aqua-strip-chats[aria-selected="true"]))
+      assert has_element?(two, ~s(#aqua-panel-button[aria-selected="true"]))
+
+      Cyfr.Test.Sandbox.end_views()
+    end
+
+    test "a day of another month wears its month, and one of this month its number alone",
+         %{conn: conn, me: me} do
+      actor = Sanctum.Context.actor(me)
+      today = today!(me).day
+      first = Date.beginning_of_month(today)
+      {:ok, before} = Threads.daily(actor, Date.add(first, -1))
+      {:ok, last_year} = Threads.daily(actor, Date.shift(first, year: -1))
+      same = if today == first, do: [], else: [elem(Threads.daily(actor, first), 1)]
+      panel = child!(settled_desktop!(conn), "aqua-panel")
+      earlier!(panel)
+
+      month = fn day ->
+        panel
+        |> render()
+        |> LazyHTML.from_fragment()
+        |> LazyHTML.query("#aqua-strip-thread-#{day.id} .aqua-strip-icon > span")
+        |> Enum.map(&LazyHTML.text/1)
+      end
+
+      assert month.(before) == [Calendar.strftime(before.day, "%b")]
+      assert month.(last_year) == [Calendar.strftime(last_year.day, "%b")]
+      for day <- same, do: assert(month.(day) == [])
+      assert month.(%{id: "daily"}) == []
+      Cyfr.Test.Sandbox.end_views()
+    end
+
     test "headings stand as a person reads them, accents and all", %{conn: conn, me: me} do
       tag!(me, workspace!(me, "One"), ["fjord", "europe", "école", "ecole", "zebra", "élan"])
       panel = child!(settled_desktop!(conn), "aqua-panel")
@@ -4765,6 +4933,7 @@ defmodule PrismWeb.AquaPanelLiveTest do
       pick_own!(panel, work)
       assert shows.() == {false, true}
       assert has_element?(panel, "#aqua-panel-sheet [aria-pressed=true]", "Messages")
+      assert head_order(panel) -- ["aqua-panel-today"] == @head_order
 
       panel |> element("#aqua-panel-sheet [phx-value-side=canvas]") |> render_click()
       assert shows.() == {false, false}

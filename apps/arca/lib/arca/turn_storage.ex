@@ -2816,8 +2816,9 @@ defmodule Arca.TurnStorage do
 
   @doc """
   Resume a paused turn, the person's word after an unknown outcome:
-  `paused → running`, verified under the turn's standing (the moduledoc's
-  "The turn's standing", required).
+  `paused → running`, held by this opening whichever one paused it, and
+  verified under the turn's standing (the moduledoc's "The turn's
+  standing", required).
   """
   @spec resume(Prima.Actor.t(), String.t(), map()) :: {:ok, map()} | {:error, term()}
   def resume(actor, turn_id, attrs \\ %{})
@@ -2835,7 +2836,13 @@ defmodule Arca.TurnStorage do
           from(t in Turn,
             where: t.athanor_id == ^athanor_id and t.id == ^turn_id and t.status == "paused"
           )
-          |> Arca.Repo.update_all(set: [status: "running", paused_at: nil])
+          |> Arca.Repo.update_all(
+            set: [
+              status: "running",
+              paused_at: nil,
+              runner_id: Arca.ControlPlane.claimant!(actor.instance, nil)
+            ]
+          )
 
         settled!(actor, turn.thread_id)
         note_job!(actor, turn.thread_id)

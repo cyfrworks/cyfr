@@ -66,8 +66,9 @@ defmodule PrismWeb.WorkspaceStateLiveTest do
     views = desktops(conn, user)
     shows!(views, w, "stopped", "Stopped")
 
-    _queued = crew_turn!(a, w)
+    queued = crew_turn!(a, w)
     assert {:ok, %{workspace_state: "open"}} = Threads.get(a, w.id)
+    start!(me, queued)
     shows!(views, w, "open", "Working")
     Cyfr.Test.Sandbox.end_views()
   end
@@ -191,6 +192,10 @@ defmodule PrismWeb.WorkspaceStateLiveTest do
         turn: %{agent: "aqua", requested_by: me.user_id, origin: :interactive}
       })
 
+    start!(me, turn)
+  end
+
+  defp start!(me, turn) do
     {:ok, started} =
       Tape.start_turn(me, turn, %{
         grant: Cyfr.Test.AttemptFixtures.grant(me.athanor_id),

@@ -36,11 +36,11 @@ defmodule Cyfr.Test.SeedBundleTest do
     assert_raise RuntimeError, fn -> SeedBundle.local_unit!("t", "files") end
   end
 
-  test "the shipped canvas is 0.15.2 on the react template, the default layout's for both kinds of thread, and the publish check accepts it" do
+  test "the shipped canvas is 0.15.3 on the react template, the default layout's for both kinds of thread, and the publish check accepts it" do
     canvas = SeedBundle.local_unit!("t", "canvas")
     assert canvas.kind == "t"
     assert canvas.ref == "t:local.canvas"
-    assert canvas.version == "0.15.2"
+    assert canvas.version == "0.15.3"
     assert Prima.Manifest.kind(canvas.manifest) == {:ok, "t"}
 
     # The seed ships its one version.
@@ -247,10 +247,10 @@ defmodule Cyfr.Test.SeedBundleTest do
     refute svg =~ ~r/<script|<foreignObject|<image|\son[a-z]+=|href="(?!#)|url\((?!#)/i
   end
 
-  test "the shipped overview is 2.0.1 on the react template, reads the thread's cards and what waits for the person, answers, dismisses and changes the words of cards alone, and the publish check accepts it" do
+  test "the shipped overview is 2.0.2 on the react template, reads the thread's cards and what waits for the person, answers, dismisses and changes the words of cards alone, and the publish check accepts it" do
     overview = SeedBundle.local_unit!("t", "overview")
     assert overview.ref == "t:local.overview"
-    assert overview.version == "2.0.1"
+    assert overview.version == "2.0.2"
     dir = Path.join(@entries, overview.rel)
     assert dir |> Path.dirname() |> File.ls!() == [overview.version]
 

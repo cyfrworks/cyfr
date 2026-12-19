@@ -496,9 +496,9 @@ async function checkThreadScroll(sender, recipient) {
   const narrowed = await threadPosition(recipient.page, next);
 
   // At the phone's window, the newest post stays in sight with the chat's
-  // header unfolded and either of its controls focused: the switch, its
+  // menu open and either of its controls focused: the switch, its
   // words whole, and the add form's field.
-  await recipient.page.locator("#shared-more > summary").click();
+  await recipient.page.locator("#aqua-panel-more").click();
   await drawn();
   const switchCut = await recipient.page.locator("#shared-tell-aqua").evaluate((el) => el.scrollWidth > el.clientWidth);
   await recipient.page.locator("#shared-tell-aqua").focus();
@@ -506,8 +506,7 @@ async function checkThreadScroll(sender, recipient) {
   await recipient.page.locator('#shared-add input[name="person"]').focus();
   const addFocused = await threadPosition(recipient.page, next);
 
-  // With the header still unfolded, what the person writes with stays under
-  // the hand: the first choice of Insert's list, then Attach and Send
+  // With the menu shut again, what the person writes with is under the hand: the first choice of Insert's list, then Attach and Send
   // beside a draft of five lines. Each is asked of the page at its centre
   // before any press, which would scroll it into sight.
   const hit = (selector) => recipient.page.locator(selector).first().evaluate((el) => {
@@ -515,6 +514,8 @@ async function checkThreadScroll(sender, recipient) {
     const at = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
     return { top: r.top, bottom: r.bottom, hit: !!at && el.contains(at) };
   });
+  await recipient.page.locator("#aqua-panel-more").click();
+  await recipient.page.locator("#shared-more").waitFor({ state: "hidden" });
   await recipient.page.locator("#shared-insert").press("Enter");
   await recipient.page.waitForSelector("#shared-insert-list", { state: "attached" });
   const reached = { insert_choice: await hit('#shared-insert-list button[phx-click="insert"]') };
@@ -528,7 +529,7 @@ async function checkThreadScroll(sender, recipient) {
 
   row("thread_scroll", !switchCut && Object.values(reached).every((r) => r.hit) && edges.every(afterStrip) && [...reopened, ...posted, ...reloaded, narrowed, switchFocused, addFocused].every(
     ({ top, end, visible }) => end > 0 && end - top <= 1 && visible,
-  ), "the canvas begins after the strip and the open panel on the desk, and in the hand the panel is the whole screen; the shared thread pressed on the strip shows its newest post after reopening the panel, Send from earlier history, reload, narrowing the window, and focusing the state switch, its words whole, and the add field there; with the chat's header unfolded there, the centre of Insert's first choice is the choice's, and beside a draft of five lines Attach's and Send's are theirs",
+  ), "the canvas begins after the strip and the open panel on the desk, and in the hand the panel is the whole screen; the shared thread pressed on the strip shows its newest post after reopening the panel, Send from earlier history, reload, narrowing the window, and focusing the state switch, its words whole, and the add field there, in the chat's menu; with it shut again, the centre of Insert's first choice is the choice's, and beside a draft of five lines Attach's and Send's are theirs",
   { edges, reopened, posted, reloaded, narrowed, switchCut, switchFocused, addFocused, reached });
 }
 
@@ -666,12 +667,13 @@ async function checkLongWords({ page }) {
   const chat = await fits("#shared-messages");
   const send = await page.locator("#shared-composer button[type=submit]").evaluate((el) => el.offsetHeight);
 
-  await page.locator("#shared-more > summary").click();
+  await page.locator("#aqua-panel-more").click();
   await page.locator("#shared-rename").click();
   await page.locator('#shared-rename-form input[name="title"]').fill(letters);
   await page.locator("#shared-rename-form button[type=submit]").click();
   await page.waitForFunction((letters) => document.getElementById("shared-title")?.textContent.includes(letters), letters);
-  const title = await fits("#shared-header");
+  await page.locator("#aqua-panel-more").click();
+  const title = await fits("#shared-more");
 
   await page.goto(`${base}/auth/oauth/callback?error=${refusal}`);
   const oauth = await fits(".card");

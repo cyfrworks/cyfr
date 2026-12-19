@@ -14,9 +14,11 @@ defmodule Aqua.Providers.Workspace do
       the ask, who asked, the post that asked, the daily thread's posts
       it refers to, the files it carries, copied into it, the scrolls it
       names, read as they are now (`Aqua.Crew.scrolls/3`), whether its
-      browser work is kept apart, its title), a new thread carrying the
-      tags the call gives (`Aqua.Crew.parse_tags/2`), a
-      pointer post on the daily thread and the `workspace_open` record
+      browser work is kept apart, its title), a new thread carrying those of
+      the call's tags (`Aqua.Crew.parse_tags/2`) that a workspace thread of
+      the person's, not archived, carries already (the others are left out
+      and the answer's note names them: a tag nobody asked for would stand
+      as a heading over one thread), a pointer post on the daily thread and the `workspace_open` record
       whose delivery starts the soul's turn there
       (`Arca.TurnStorage.open_workspace/2`, `Aqua.Crew`). It answers the
       thread's id at once, with its title, its tags, its state and the canvas that
@@ -119,7 +121,7 @@ defmodule Aqua.Providers.Workspace do
               max: Aqua.Crew.title_max()
             ),
             tags_arg(
-              "open: a new workspace thread's tags. A tag groups it with the person's other threads that carry it: give one they already use, and leave this out where none fits. At most #{Aqua.Crew.tags_max()} of at most #{Aqua.Crew.tag_max()} characters each, on one line with no comma"
+              "open: a new workspace thread's tags. A tag groups it with the person's other threads that carry it: give one they already use, and leave this out where none fits, since a tag none of them carries is not given. At most #{Aqua.Crew.tags_max()} of at most #{Aqua.Crew.tag_max()} characters each, on one line with no comma"
             ),
             Arg.new("ask", :string,
               required: true,
@@ -199,7 +201,7 @@ defmodule Aqua.Providers.Workspace do
               max: Aqua.Crew.title_max()
             ),
             tags_arg(
-              "canvas: the thread's tags, its whole new list, at most #{Aqua.Crew.tags_max()} of at most #{Aqua.Crew.tag_max()} characters each, on one line with no comma; left out, the tags stay, and an empty list clears them"
+              "canvas: the thread's tags, its whole new list, at most #{Aqua.Crew.tags_max()} of at most #{Aqua.Crew.tag_max()} characters each, on one line with no comma; left out, the tags stay, and an empty list clears them. Give a new tag, one no other thread of the person's carries, only when they ask for one in their own words"
             )
           ],
           answers: [named_answer()],
@@ -376,7 +378,8 @@ defmodule Aqua.Providers.Workspace do
              state: workspace.workspace_state,
              canvas: drawn(ctx, workspace.id),
              note:
-               "The work goes on in its own workspace thread; its report arrives on the daily thread as a post of its own."
+               "The work goes on in its own workspace thread; its report arrives on the daily thread as a post of its own." <>
+                 left_out(target)
            }}
 
         {:error, reason} ->
@@ -387,6 +390,31 @@ defmodule Aqua.Providers.Workspace do
       {:error, reason} -> {:error, refusal(reason)}
     end
   end
+
+  # Of `tags`, those a workspace thread of the person's carries, one not
+  # archived, each matched whole as the strip's headings match it.
+  defp carried(ctx, tags) do
+    Enum.reduce_while(tags, {:ok, []}, fn tag, {:ok, carried} ->
+      case Arca.ThreadStorage.list(Context.actor(ctx),
+             kind: "workspace",
+             archived: false,
+             tag: tag,
+             limit: 1
+           ) do
+        [] -> {:cont, {:ok, carried}}
+        [_carrier] -> {:cont, {:ok, carried ++ [tag]}}
+        {:error, _} = unread -> {:halt, unread}
+      end
+    end)
+  end
+
+  # What the answer says of the tags an open left out, if any.
+  defp left_out(%{left_out: [_ | _] = tags}) do
+    " Tags left out, since no thread carries them: #{Enum.map_join(tags, ", ", &inspect/1)}. " <>
+      "Give a new tag with workspace.canvas only when the person asks for one."
+  end
+
+  defp left_out(_target), do: ""
 
   # The canvas that draws the thread an open committed.
   defp drawn(ctx, workspace_id) do
@@ -472,19 +500,23 @@ defmodule Aqua.Providers.Workspace do
     }
   end
 
-  # A new thread, by its title, with its tags, or an existing workspace
-  # thread of the athanor, by its id, whose title and tags stay.
+  # A new thread, by its title, with those of its tags already carried, or
+  # an existing workspace thread of the athanor, by its id, whose title and
+  # tags stay.
   defp target(_ctx, nil, nil, _tags, _from),
     do: {:error, {:invalid_argument, "workspace.open takes a 'title' or a 'workspace'"}}
 
-  defp target(_ctx, nil, title, tags, from) do
-    {:ok,
-     %{
-       id: Prima.UUID7.generate_id("thread"),
-       title: title,
-       tags: tags,
-       opened_from: from.asked
-     }}
+  defp target(ctx, nil, title, tags, from) do
+    with {:ok, carried} <- carried(ctx, tags || []) do
+      {:ok,
+       %{
+         id: Prima.UUID7.generate_id("thread"),
+         title: title,
+         tags: carried,
+         left_out: (tags || []) -- carried,
+         opened_from: from.asked
+       }}
+    end
   end
 
   defp target(ctx, workspace_id, _title, _tags, _from) when is_binary(workspace_id) do
@@ -822,6 +854,7 @@ defmodule Aqua.Providers.Workspace do
           title: String.t(),
           tags: [String.t()],
           state: String.t(),
+          working: boolean(),
           opened_at: DateTime.t(),
           last_activity: DateTime.t(),
           unread: non_neg_integer(),
@@ -832,29 +865,30 @@ defmodule Aqua.Providers.Workspace do
   The person's workspace threads not archived, the latest activity first,
   whatever their state and whatever the person has read: one stays
   listed until it is archived, and one archived is found in their list
-  of threads (`Aqua.threads/2`). `waits_on_you` is whether it needs the
+  of threads (`Aqua.threads/2`). `working` is whether a turn is running
+  there now (`Arca.ThreadStorage.running/1`). `waits_on_you` is whether it needs the
   person: Aqua reported it needs them.
   """
   @spec records(Context.t()) :: {:ok, [entry()]} | {:error, term()}
   def records(%Context{} = ctx) do
     actor = Context.actor(ctx)
 
-    case Arca.ThreadStorage.list(actor, kind: "workspace", archived: false) do
-      threads when is_list(threads) ->
-        threads
-        |> Enum.reduce_while({:ok, []}, fn thread, {:ok, acc} ->
-          case record_of(actor, thread) do
-            {:ok, record} -> {:cont, {:ok, [record | acc]}}
-            {:error, _} = refused -> {:halt, refused}
-          end
-        end)
-        |> case do
-          {:ok, records} -> {:ok, Enum.sort_by(records, & &1.last_activity, {:desc, DateTime})}
-          refused -> refused
+    with {:ok, running} <- Arca.ThreadStorage.running(actor),
+         threads when is_list(threads) <-
+           Arca.ThreadStorage.list(actor, kind: "workspace", archived: false) do
+      threads
+      |> Enum.reduce_while({:ok, []}, fn thread, {:ok, acc} ->
+        case record_of(actor, thread, running) do
+          {:ok, record} -> {:cont, {:ok, [record | acc]}}
+          {:error, _} = refused -> {:halt, refused}
         end
-
-      {:error, _} ->
-        {:error, {:unavailable, "Storage"}}
+      end)
+      |> case do
+        {:ok, records} -> {:ok, Enum.sort_by(records, & &1.last_activity, {:desc, DateTime})}
+        refused -> refused
+      end
+    else
+      {:error, _} -> {:error, {:unavailable, "Storage"}}
     end
   end
 
@@ -867,7 +901,8 @@ defmodule Aqua.Providers.Workspace do
     actor = Context.actor(ctx)
 
     with {:ok, %{kind: "workspace"} = thread} <- Arca.ThreadStorage.get(actor, thread_id),
-         {:ok, record} <- record_of(actor, thread) do
+         {:ok, running} <- Arca.ThreadStorage.running(actor),
+         {:ok, record} <- record_of(actor, thread, running) do
       {:ok, Map.put(record, :opened_from, thread.opened_from)}
     else
       {:ok, _other} -> {:error, :not_found}
@@ -877,7 +912,7 @@ defmodule Aqua.Providers.Workspace do
 
   # It needs the person while a card of it waits on them, which its state
   # says (`needs_you`).
-  defp record_of(actor, thread) do
+  defp record_of(actor, thread, running) do
     with {:ok, unread} <- Arca.ThreadStorage.unread(actor, thread) do
       {:ok,
        %{
@@ -888,6 +923,7 @@ defmodule Aqua.Providers.Workspace do
          opened_at: thread.inserted_at,
          last_activity: thread.last_message_at || thread.inserted_at,
          unread: unread,
+         working: thread.id in running,
          waits_on_you: thread.workspace_state == "needs_you"
        }}
     end

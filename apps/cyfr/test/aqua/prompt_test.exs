@@ -1259,11 +1259,10 @@ defmodule Aqua.PromptTest do
                "Where none fits, leave it without a tag: no thread is tagged for the sake of " <>
                  "having one."
 
-      # A new one for a group of its own, or on the person's word, as more
-      # than one is.
+      # A new one on the person's word alone, as more than one is.
       assert cue =~
-               "Make a new tag only when the work clearly begins a group of its own or the " <>
-                 "person asks for it, and give more than one only when they ask."
+               "Make a new tag only when the person asks for one in their own words, and give " <>
+                 "more than one only when they ask."
 
       # A fitting canvas too; later turns change them on the person's word,
       # and the thread keeps no notes.
@@ -1294,6 +1293,12 @@ defmodule Aqua.PromptTest do
       [_, where] = String.split(prompt, "## Where you are", parts: 2)
       assert where =~ "on the person's daily thread"
       assert where =~ "`workspace.open`"
+
+      # A job it opens is tagged as theirs are, or not at all.
+      assert where =~
+               "Give that thread a tag only when the person's other threads already carry one " <>
+                 "that fits it, and a new tag only when they ask for one in their own words."
+
       refute where =~ "workspace.canvas"
       refute where =~ "canvas"
 

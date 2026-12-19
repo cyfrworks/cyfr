@@ -55,6 +55,8 @@ defmodule Arca.OneFenceTest do
       "a charge: the authorizing attempt, the reservation and the attempt's root judged first, each refused as itself, then the slot checked with the charge's runner, the owner of the slot verified (`Arca.ControlPlane.claimant!/2`)",
     {"arca/turn_storage.ex", "start/3"} =>
       "a turn's start: the turn's fence, root and thread claim judged first, then the slot checked with the runner it names, the owner of the slot verified (`Arca.ControlPlane.claimant!/2`)",
+    {"arca/turn_storage.ex", "resume/3"} =>
+      "a paused turn taken up again: the turn, its work lock and its standing judged first, then the slot checked with the runner it names, the owner of the slot verified (`Arca.ControlPlane.claimant!/2`)",
     {"arca/turn_storage.ex", "takeover/3"} =>
       "a turn's recovery: the turn, its recovery spend and its thread judged first, then the slot checked with the successor attempt's holder and the turn's runner (`Arca.ControlPlane.claimant!/2`)",
     {"arca/turn_storage.ex", "pause_recovered/3"} =>

@@ -607,10 +607,11 @@ export interface Board {
 }
 
 // How a card stands, in the canvas's words, and a thread, in the words
-// Aqua's panel says it in.
+// Aqua's panel says it in; one Aqua has not closed is open, whether or not
+// a turn is running in it.
 const STANDS: Record<string, string> = { done: "Done", dropped: "Dropped" };
 const THREAD_STATUS: Record<string, string> = {
-  open: "Working",
+  open: "Open",
   needs_you: "Needs you",
   done: "Finished",
   stopped: "Stopped",

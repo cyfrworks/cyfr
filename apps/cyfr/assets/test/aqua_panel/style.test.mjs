@@ -46,6 +46,13 @@ test("while the dock stands over Settings the page and its list end above it, so
   assert.match(CHROME, /:root:has\(\.canvas-dock\[data-canvas-waits\]\) \.aqua-strip \{ padding-bottom: var\(--canvas-foot\); \}/)
 })
 
+test("the strip breaks no word inside itself where it says there is nothing, and puts a pressed row's words away", () => {
+  assert.match(CSS, /\.aqua-strip-none \{[^}]*overflow-wrap: normal;/)
+  // Icons alone leaves it 68 pixels: the line gives its sides to the words.
+  assert.match(CSS, /\.aqua-strip-none \{ padding-inline: 4px; font-size: var\(--text-label\);/)
+  assert.match(CSS, /:root\[data-strip-quiet\] \.aqua-strip-tip \{ visibility: hidden; \}/)
+})
+
 test("the width under which a screen is the hand's is said once, by the script, in the pixels it measures in, and the stylesheets read it", () => {
   const app = readFileSync(new URL("../../css/app.css", import.meta.url), "utf8")
   assert.match(app, /^@config "\.\/desk\.js";$/m)
@@ -68,6 +75,17 @@ test("in the hand the strip, the messages and the canvas are one at a time, each
     /#aqua-panel-root\[data-showing="thread"\] \.aqua-strip,\s*#aqua-panel-root\[data-showing="list"\] :is\(\.aqua-panel, \.aqua-afloat\) \{ display: none; \}/
   )
   assert.match(hand, /#aqua-panel-root:is\(\[data-showing="list"\], \[data-open\]\) \.aqua-canvas-head \{ display: none; \}/)
+})
+
+test("a day's month is a label's size, the smallest text there is", () => {
+  assert.match(CSS, /\.aqua-strip-icon\s*\{[^}]*font-size:\s*var\(--text-label\);/)
+  assert.doesNotMatch(CSS, /\.aqua-strip-icon[^{]*span[^{]*\{[^}]*font-size/)
+})
+
+test("in the hand the switch stands in one place: a head with no menu's button after it keeps that button's room, and a day that waits leaves it on the first line", () => {
+  const hand = CSS.slice(CSS.lastIndexOf("@media (width < theme(--breakpoint-desk))"))
+  assert.match(hand, /\.aqua-sides:not\(:has\(\+ #aqua-panel-more\)\) \{ margin-right: 48px; \}/)
+  assert.match(hand, /\.aqua-panel-needs \{ width: min-content; overflow-wrap: normal; \}/)
 })
 
 test("in the hand what the strip, the messages or New's card cover is not drawn, so no key and no reader comes to it, but for the dock over the strip", () => {
