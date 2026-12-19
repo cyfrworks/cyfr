@@ -3130,6 +3130,105 @@ defmodule PrismWeb.AquaPanelLiveTest do
       Cyfr.Test.Sandbox.end_views()
     end
 
+    test "more earlier days and archived threads than a page are all reached, the latest first, by Show more at their end, whatever else the list holds",
+         %{conn: conn, me: me, user: user} do
+      today = today!(me)
+      now = DateTime.utc_now()
+
+      # 230 threads at work, 260 archived and 210 earlier days, each kind
+      # past the store's own window, in one order of activity.
+      thread = fn n, fields ->
+        at = DateTime.add(now, -n * 60, :second)
+
+        Map.merge(
+          %{
+            id: Prima.UUID7.generate_id("thread"),
+            athanor_id: me.athanor_id,
+            kind: "workspace",
+            workspace_state: nil,
+            day: nil,
+            title: "T",
+            created_by: me.user_id,
+            last_message_at: at,
+            archived_at: nil,
+            inserted_at: at,
+            updated_at: at
+          },
+          fields
+        )
+      end
+
+      work = for n <- 1..230, do: thread.(n, %{title: "Work #{n}", workspace_state: "done"})
+
+      shelved =
+        for n <- 1..260,
+            do:
+              thread.(2 * n + 1000, %{
+                title: "Archived #{n}",
+                workspace_state: "done",
+                archived_at: now
+              })
+
+      days =
+        for n <- 1..210 do
+          day = Date.add(today.day, -n)
+          thread.(2 * n + 1001, %{kind: "daily", day: day, title: Threads.day_title(day)})
+        end
+
+      for rows <- Enum.chunk_every(work ++ shelved ++ days, 100),
+          do: Arca.Repo.insert_all(Arca.Schemas.Thread, rows)
+
+      earlier = (shelved ++ days) |> Enum.sort_by(& &1.last_message_at, {:desc, DateTime})
+      ids = Enum.map(earlier, & &1.id)
+
+      desktop = settled_desktop!(conn)
+      panel = child!(desktop, "aqua-panel")
+      assert length(works(panel)) == 230
+      more = "#aqua-strip-more"
+      listed = fn -> works(panel) -- Enum.map(work, & &1.id) end
+
+      earlier!(panel)
+      assert listed.() == Enum.take(ids, 50)
+
+      pages =
+        Enum.reduce_while(Stream.iterate(1, &(&1 + 1)), 1, fn _n, pages ->
+          if has_element?(panel, more, "Show more") do
+            press!(panel, more)
+            {:cont, pages + 1}
+          else
+            {:halt, pages}
+          end
+        end)
+
+      assert pages == 10
+      assert listed.() == ids
+
+      # The oldest of each opens.
+      for %{id: id} <- [List.last(shelved), List.last(days)] do
+        press!(panel, "#aqua-strip-thread-#{id} button")
+        on_thread!(child!(panel, "aqua-panel-pane"), id)
+        assert marked(panel) == [id]
+      end
+
+      # Chats page the same.
+      chats =
+        for n <- 1..60 do
+          {:ok, chat} = Sanctum.SharedThreads.create(instance(), user.user_id, "Chat #{n}")
+          {:ok, _} = Sanctum.SharedThreads.archive(instance(), user.user_id, chat.id)
+          chat.id
+        end
+
+      chats!(panel)
+      kept = strip(panel)
+      earlier!(panel)
+      assert length(strip(panel) -- kept) == 50
+      press!(panel, more)
+      assert Enum.sort(strip(panel) -- kept) == Enum.sort(chats)
+      refute has_element?(panel, more)
+
+      Cyfr.Test.Sandbox.end_views()
+    end
+
     test "a chat the person archived is unfolded at the foot, said Archived, its new lines counted as they arrive, and brought back from its chat",
          %{conn: conn, user: user, other: other, team: team} do
       {:ok, _} = Sanctum.SharedThreads.archive(instance(), user.user_id, team.id)

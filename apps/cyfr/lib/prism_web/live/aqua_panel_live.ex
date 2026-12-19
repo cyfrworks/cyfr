@@ -31,8 +31,9 @@ defmodule PrismWeb.AquaPanelLive do
   are one read (`read_threads/1`). The list scrolls through all of them,
   the one on screen brought in sight (`AquaStrip`,
   `assets/js/aqua_panel/`), and at its very foot one row unfolds the rest
-  there: earlier days and archived threads, or archived chats
-  (`read_earlier/1`).
+  there, the latest first: earlier days and archived threads, or archived
+  chats, so many at a time with Show more at their end until the oldest is
+  listed (`read_earlier/2`).
 
   Under the list New makes the tab's kind. Under Aqua it shows today's
   thread with the box ready: a piece of work starts with what the person
@@ -209,6 +210,9 @@ defmodule PrismWeb.AquaPanelLive do
   # The newest lines of a chat one read floats, at most.
   @chat_tail 20
 
+  # How many earlier and archived threads each press unfolds.
+  @earlier_page 50
+
   on_mount({CyfrWeb.ContextGuard, :protected})
 
   @behaviour PrismWeb.SystemLayer.Hook
@@ -232,7 +236,7 @@ defmodule PrismWeb.AquaPanelLive do
       |> assign(:today, nil)
       |> assign(:unread, 0)
       # The earlier days and archived threads the strip lists too, while
-      # the person unfolds them; nil folded.
+      # the person unfolds them, `%{rows, limit, more}`; nil folded.
       |> assign(:earlier, nil)
       |> assign(:pane, nil)
       |> assign(:daily_waits, false)
@@ -853,28 +857,40 @@ defmodule PrismWeb.AquaPanelLive do
   defp works(threads), do: Enum.filter(threads || [], &(&1.kind == :workspace))
   defp chats(threads), do: Enum.filter(threads || [], &(&1.kind == :shared))
 
-  # The earlier days and the archived threads and chats, read with the
-  # strip while they are unfolded: every thread of the person's but those
-  # the strip lists already. Unread, what was shown stands.
-  defp read_earlier(%{assigns: %{context: ctx, today: today}} = socket) do
-    case Aqua.threads(ctx, []) do
-      {:ok, threads} ->
-        assign(
-          socket,
-          :earlier,
-          Enum.filter(
-            threads,
-            &(&1.archived or (&1.kind == :daily and &1.id != (today && today.id)))
-          )
-        )
+  # The earlier days and the archived threads, or the archived chats: what
+  # the chosen tab's list leaves out, read while they are unfolded, the
+  # latest `limit` of them and whether there are more. The store chooses
+  # them after everything else, so more asked for reach the oldest. Unread,
+  # what was shown stands.
+  defp read_earlier(%{assigns: assigns} = socket, limit) do
+    case left_out(assigns, limit) do
+      {:ok, rows} ->
+        {rows, more} =
+          rows |> Enum.sort_by(& &1.last_activity, {:desc, DateTime}) |> Enum.split(limit)
+
+        assign(socket, :earlier, %{rows: rows, limit: limit, more: more != []})
 
       {:error, _unread} ->
-        assign(socket, :earlier, socket.assigns.earlier || [])
+        assign(socket, :earlier, assigns.earlier || %{rows: [], limit: limit, more: false})
     end
   end
 
+  defp left_out(%{door: "chats", context: ctx}, _limit),
+    do: Aqua.threads(ctx, kinds: [:shared], archived: true)
+
+  # Two more of the days than asked for: one says there are more, and
+  # today's, which the list holds already, may be among them.
+  defp left_out(%{context: ctx, today: today}, limit) do
+    with {:ok, days} <- Aqua.threads(ctx, kinds: [:daily], archived: false, limit: limit + 2),
+         {:ok, shelved} <-
+           Aqua.threads(ctx, kinds: [:daily, :workspace], archived: true, limit: limit + 1),
+         do: {:ok, Enum.reject(days, &(today && &1.id == today.id)) ++ shelved}
+  end
+
   defp read_list(%{assigns: %{earlier: nil}} = socket), do: read_threads(socket)
-  defp read_list(socket), do: socket |> read_threads() |> read_earlier()
+
+  defp read_list(%{assigns: %{earlier: %{limit: limit}}} = socket),
+    do: socket |> read_threads() |> read_earlier(limit)
 
   # A thread of the person's own athanor, read under the panel's context:
   # an id another athanor holds names nothing here.
@@ -1486,9 +1502,15 @@ defmodule PrismWeb.AquaPanelLive do
   # The row at the list's foot: the tab's earlier days and archived ones,
   # listed under it, or folded again.
   def handle_event("earlier", _params, %{assigns: %{earlier: nil}} = socket),
-    do: {:noreply, read_earlier(socket)}
+    do: {:noreply, read_earlier(socket, @earlier_page)}
 
   def handle_event("earlier", _params, socket), do: {:noreply, assign(socket, :earlier, nil)}
+
+  # The row at their end: as many again.
+  def handle_event("more", _params, %{assigns: %{earlier: %{limit: limit}}} = socket),
+    do: {:noreply, read_earlier(socket, limit + @earlier_page)}
+
+  def handle_event("more", _params, socket), do: {:noreply, socket}
 
   # One of those pressed: reached as any thread of the strip's is.
   def handle_event("earlier_thread", %{"id" => id}, socket) when is_binary(id) do
@@ -2001,6 +2023,19 @@ defmodule PrismWeb.AquaPanelLive do
           <.strip_row :for={icon <- @earlier_strip} icon={icon} />
           <li :if={@earlier != nil and @earlier_strip == []} class="aqua-strip-none">
             {if @door == "chats", do: "No archived chats.", else: "Nothing earlier yet."}
+          </li>
+          <li :if={@earlier != nil and @earlier.more}>
+            <button
+              id="aqua-strip-more"
+              type="button"
+              phx-click="more"
+              tabindex="-1"
+              aria-label="Show more"
+              class="aqua-strip-row aqua-strip-quiet"
+            >
+              <span class="aqua-strip-icon" aria-hidden="true"><.icon name="dots" /></span>
+              <.strip_name words={["Show more"]} />
+            </button>
           </li>
         </ul>
         <%!-- New is of the tab's kind: a piece of work with Aqua at once, or
@@ -2744,11 +2779,8 @@ defmodule PrismWeb.AquaPanelLive do
   # ones, each reached as it is pressed, wherever it lives.
   defp earlier_strip(%{earlier: nil}), do: []
 
-  defp earlier_strip(%{earlier: earlier, door: door} = assigns) do
-    for thread <- earlier, thread.kind == :shared == (door == "chats") do
-      %{thread_icon(thread, assigns) | push: "earlier_thread"}
-    end
-  end
+  defp earlier_strip(%{earlier: %{rows: rows}} = assigns),
+    do: for(thread <- rows, do: %{thread_icon(thread, assigns) | push: "earlier_thread"})
 
   # New's press: under Chats it opens the card, and puts an open one away.
   defp start_event("chats", true), do: "close_people"
