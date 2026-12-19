@@ -570,11 +570,11 @@ defmodule Aqua.PromptTest do
   end
 
   # An athanor keeps its own copy of the soul across a release
-  # (`Aqua.Files.Template`): a copy filled before `workspace.open`
-  # moved the screen still tells Aqua to show the thread after the call,
-  # and the prelude every turn reads says what the call does.
-  test "a soul whose copy predates the move is told by the prelude that workspace.open " <>
-         "moves the screen at the call",
+  # (`Aqua.Files.Template`): an older copy still tells Aqua to show the
+  # thread after `workspace.open`, and the prelude every turn reads says
+  # what showing one does.
+  test "a soul whose copy says to show the new thread is told by the prelude that it moves " <>
+         "no screen",
        %{ctx: ctx} do
     shipped = File.read!(Path.expand("../../../../seed/aqua/aqua.md", __DIR__))
 
@@ -610,10 +610,12 @@ defmodule Aqua.PromptTest do
     assert instructions =~ "end your turn by showing them\nthe new thread with `ui.thread.show`"
 
     assert instructions =~
-             "- In a turn the person's own message opened, `workspace.open` moves\n" <>
-               "  their screen to the new thread it opens, at the call: say what you\n" <>
-               "  have to say before it, since what you write after it lands on the\n" <>
-               "  thread they have left, and call no `ui.thread.show` after it.\n"
+             "- You cannot move the person's screen. A page, a record or a thread you\n" <>
+               "  point at is a link under this thread, and their press on it is how\n" <>
+               "  they get there: say the link is below, never that you opened it or\n" <>
+               "  took them there.\n"
+
+    assert instructions =~ "`workspace.open` needs no link from you"
   end
 
   test "the console prelude is part of the one composition, and lists no approvals", %{ctx: ctx} do

@@ -189,9 +189,9 @@ defmodule PrismWeb.SettingsLive.SetupLive do
   # kind; with none, the CYFR app's link where it is connected.
   defp reach_state(kind, address, _link) when not is_nil(address), do: reach_words(kind)
   defp reach_state(_kind, nil, link) when not is_nil(link), do: "With the CYFR app"
-  defp reach_state(_kind, nil, nil), do: "Only this computer"
+  defp reach_state(_kind, nil, nil), do: "Only the computer that runs CYFR"
 
-  defp reach_words(:none), do: "Only this computer"
+  defp reach_words(:none), do: "Only the computer that runs CYFR"
   defp reach_words(:tailnet), do: "Your devices on Tailscale"
   defp reach_words(:domain), do: "Anyone on the internet"
   defp reach_words(:proxy), do: "Through your own proxy"
@@ -345,7 +345,7 @@ defmodule PrismWeb.SettingsLive.SetupLive do
         <:more>
           <dl class="space-y-1 text-note" data-test="setup-reach-now">
             <div :if={@private_address} class="flex flex-wrap gap-x-2">
-              <dt class="text-text-muted">On this computer</dt>
+              <dt class="text-text-muted">On the computer that runs CYFR</dt>
               <dd class="text-text-primary [overflow-wrap:anywhere]" data-test="setup-reach-private">
                 {@private_address}
               </dd>
@@ -489,7 +489,14 @@ defmodule PrismWeb.SettingsLive.SetupLive do
                 in S3 storage are not in it.
               </p>
               <p>
-                To put a copy back, run <.command command="cyfr restore" />
+                To put a copy back, run there the <code>cyfr restore</code>
+                command that <code>cyfr backup</code> printed.
+              </p>
+              <p>
+                What was made since the copy is gone, and everyone signs in again. API keys and
+                webhooks wait to be enabled again, every key in the Vault to be entered again,
+                and a shared key to be shared again. CYFR asks again where someone had answered
+                Always. People blocked or removed since are in again.
               </p>
             </div>
           </.details_fold>

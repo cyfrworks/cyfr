@@ -818,7 +818,7 @@ defmodule PrismWeb.FilesLive do
     do: "What Aqua built: reagents and tinctures, managed in the Compendium."
 
   defp folder_line("threads"), do: "Files of your threads. You can read and delete them."
-  defp folder_line("notes"), do: "Aqua's notes. Read and change them on the Aqua page."
+  defp folder_line("notes"), do: "Aqua's notes. Read or forget them on the Aqua page."
   defp folder_line(_other), do: nil
 
   defp tier_hint(:shaped, "entries" <> _),
@@ -839,7 +839,7 @@ defmodule PrismWeb.FilesLive do
         "may use, in Settings."
 
   defp tier_hint(:read, "notes" <> _),
-    do: "Aqua's notes, kept out of threads. Read and change them under Notes on the Aqua page."
+    do: "Aqua's notes, kept out of threads. Read or forget them under Notes on the Aqua page."
 
   defp tier_hint(:removable, "threads" <> _),
     do:

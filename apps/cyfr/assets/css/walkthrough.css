@@ -59,5 +59,9 @@
   color: var(--color-on-accent);
 }
 
-/* A page under the card can be scrolled clear of it. */
-.settings-page main { padding-bottom: calc(2rem + var(--walkthrough-room, 0px)); }
+/* A page under the card can be scrolled clear of it, and one whose foot the
+ * card stands at ends above it. */
+.settings-page main {
+  margin-bottom: var(--walkthrough-foot, 0px);
+  padding-bottom: calc(2rem + var(--walkthrough-room, 0px));
+}

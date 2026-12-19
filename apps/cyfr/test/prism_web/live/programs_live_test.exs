@@ -3624,7 +3624,7 @@ defmodule PrismWeb.ProgramsLiveTest do
       assert memory_rows(view) == [
                "In use: 1000.0 MB / 4.7 GB",
                "A terminal 20.0 MB",
-               "Your computer 368.0 MB"
+               "The computer your programs run in 368.0 MB"
              ]
 
       under =

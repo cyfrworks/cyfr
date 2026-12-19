@@ -162,10 +162,9 @@ defmodule PrismWeb.ShellLive do
   to; one the page reached before it took this view's latest move of it
   is stale and moves nothing (`seen`), so the address and the screen end
   on the same thread whatever crosses within a round trip, and Aqua's
-  panel picks the thread a press in it reaches, or one a
-  turn of Aqua's shows (`{:show_thread, subject}`); Aqua may name
-  `previous`, the pick before the one shown, a shared thread too,
-  which the view holds and stores nowhere. A workspace thread, named or
+  panel picks the thread a press in it reaches (`{:show_thread, subject}`).
+  The view holds `previous`, the pick before the one shown, a shared
+  thread too, and stores it nowhere. A workspace thread, named or
   the one a direction reaches, is shown only as the lookup by its id finds it
   (`Aqua.workspace_thread/2`), never as the list held it; an archived
   workspace thread of the person's own, named, is shown and held beside
@@ -196,9 +195,8 @@ defmodule PrismWeb.ShellLive do
   was opened over and its close returns there. A page opened into a new
   tab has no entry of its own to read, so the daily thread's canvas is
   under it.
-  A page a turn of Aqua's opens for the person, the Schedules form it
-  filled, reaches this view from Aqua's panel (`{:open_page, href}`) and
-  opens over the canvas as any of Prism's pages does.
+  No turn of Aqua's moves the screen: what it points at is a link under its
+  thread (`PrismWeb.ThreadPaneLive`), which the person presses.
 
   A workspace thread's canvas carries Aqua's browser view of that thread
   (`PrismWeb.ShellLive.BrowserLive`, rendered here under the person's
@@ -4697,30 +4695,15 @@ defmodule PrismWeb.ShellLive do
   end
 
   # Aqua's panel picks a thread, `daily`, a workspace thread's id or a
-  # shared thread's, on the person's press or for Aqua's turn: shown as
+  # shared thread's, on the person's press: shown as
   # the lookup admits it, and the page moves to its address. This screen
   # alone moves. The thread already picked, asked while a page covers its
   # canvas, moves the page to its address too, which closes the page
-  # (`shown_asked/2`). Aqua may also name `previous`, the pick before the
-  # one shown, held in this view alone and picked as the lookup still
-  # admits it; a screen that showed none stays. A pick the lookup refuses
+  # (`shown_asked/2`). A pick the lookup refuses
   # is answered with the thread this screen shows (`{:shown, subject}`),
   # so the panel lets go of the pick it held waiting.
-  def handle_info({:show_thread, "previous"}, socket) do
-    case socket.assigns.previous do
-      nil -> {:noreply, socket}
-      subject -> {:noreply, shown_asked(socket, subject)}
-    end
-  end
-
   def handle_info({:show_thread, subject}, socket) when is_binary(subject),
     do: {:noreply, socket |> shown_asked(subject) |> answer_unshown(subject)}
-
-  # A page a turn of Aqua's opened for the person through the pane and
-  # Aqua's panel (`{:open_page, href}`, the Schedules form it filled): it
-  # opens over the canvas as any of Prism's pages does.
-  def handle_info({:open_page, href}, socket) when is_binary(href),
-    do: {:noreply, move_page(socket, href)}
 
   def handle_info({:deliver, tag, message}, socket),
     do: CyfrWeb.ContextGuard.deliver(socket, tag, &handle_info(message, &1))

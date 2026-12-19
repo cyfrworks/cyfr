@@ -796,7 +796,7 @@ describe("two layers on one page", () => {
 
   test("a form is marked and emptied by its own layer alone", () => {
     const resets = []
-    doc.getElementById = (id) => ({reset: () => resets.push(id)})
+    doc.getElementById = (id) => ({querySelectorAll: () => (resets.push(id), [])})
     const page = layer("system-layer")
     const panel = layer("system-layer-panel")
 
@@ -1346,19 +1346,30 @@ describe("a confirmed change's repeat in the browser", () => {
 
 describe("a page's typed form, marked with its prompt", () => {
   function fakeForms() {
-    const make = (id) => ({
-      id,
-      resets: 0,
-      reset() {
-        this.resets += 1
+    const make = (id) => {
+      const fields = [
+        {name: "name", value: "My key", defaultValue: ""},
+        {name: "destination_hosts", value: "api.example.com", defaultValue: ""},
+        {name: "typed_secret[value]", value: "sk-typed", defaultValue: ""}
+      ]
+      return {
+        id,
+        fields,
+        querySelectorAll: (selector) => {
+          const [, start] = selector.match(/^\[name\^="(.+)"\]$/)
+          return fields.filter(({name}) => name.startsWith(start))
+        },
+        get emptied() {
+          return fields[2].value === ""
+        }
       }
-    })
+    }
     const forms = [make("vault-client-form"), make("vault-create-form"), make("vault-rotate-form")]
     const doc = {getElementById: (id) => forms.find((form) => form.id === id) || null}
     return {doc, forms}
   }
 
-  test("is emptied when that prompt ends, and no other form is", () => {
+  test("is emptied of its secret when that prompt ends, keeps what else was typed, and no other form is touched", () => {
     const {doc, forms} = fakeForms()
     const marks = new Map()
     markForm(marks, "vault-client-form", "confirmation-cnr_a")
@@ -1366,14 +1377,14 @@ describe("a page's typed form, marked with its prompt", () => {
     markForm(marks, "gone", "confirmation-cnr_c")
 
     clearMarked(doc, marks, "confirmation-cnr_a", "vault-client-form")
-    assert.equal(forms[0].resets, 1)
-    assert.equal(forms[1].resets, 0)
+    assert.deepEqual(forms[0].fields.map(({value}) => value), ["My key", "api.example.com", ""])
+    assert.equal(forms[1].emptied, false)
     assert.equal(marks.has("confirmation-cnr_a"), false)
     assert.equal(marks.has("confirmation-cnr_b"), true)
 
     // A form that is gone from the page is skipped.
     clearMarked(doc, marks, "confirmation-cnr_c", "gone")
-    assert.equal(forms[1].resets, 0)
+    assert.equal(forms[1].emptied, false)
   })
 
   test("the mark is held apart from the form, so a re-render that drops the form's attributes keeps it", () => {
@@ -1385,23 +1396,23 @@ describe("a page's typed form, marked with its prompt", () => {
     // the prompt's end clears it by the id the mark holds.
     assert.equal(Object.keys(forms[1]).includes("attributes"), false)
     clearMarked(doc, marks, "confirmation-cnr_b")
-    assert.equal(forms[1].resets, 1)
+    assert.equal(forms[1].emptied, true)
   })
 
-  test("the form a prompt's end names is emptied even with no mark here", () => {
+  test("the form a prompt's end names is emptied of its secret even with no mark here", () => {
     const {doc, forms} = fakeForms()
     clearMarked(doc, new Map(), "confirmation-cnr_z", "vault-rotate-form")
-    assert.equal(forms[2].resets, 1)
+    assert.equal(forms[2].emptied, true)
   })
 
-  test("a reconnect empties every marked form: its prompts ended with the old page process", () => {
+  test("a reconnect empties every marked form of its secret: its prompts ended with the old page process", () => {
     const {doc, forms} = fakeForms()
     const marks = new Map()
     markForm(marks, "vault-client-form", "confirmation-cnr_a")
     markForm(marks, "vault-rotate-form", "confirmation-cnr_b")
 
     clearAllMarked(doc, marks)
-    assert.deepEqual(forms.map((form) => form.resets), [1, 0, 1])
+    assert.deepEqual(forms.map((form) => form.emptied), [true, false, true])
     assert.equal(marks.size, 0)
 
     let handed = 0
