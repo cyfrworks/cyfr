@@ -371,6 +371,95 @@ defmodule Sanctum.Providers.ConfirmationTest do
       refute Map.has_key?(record.preview, "words")
     end
 
+    # An app reads the answer by the declaration its release was built
+    # from, and one that cannot read it shows nothing. A changed shape here
+    # asks: can the app at `first_app/0` still read it? Where it cannot,
+    # the number is raised with the shape.
+    test "the shape an app reads is the one its first release was named for",
+         %{session_ctx: session_ctx} do
+      pending =
+        Enum.find(
+          Sanctum.Providers.Confirmation.definition().operations,
+          &(&1.action == "pending")
+        )
+
+      assert {Prima.Confirmation.first_app(), Enum.flat_map(pending.answers, &shape/1)} ==
+               {"0.6.0-alpha.23",
+                [
+                  "open record",
+                  "open.confirmations array!",
+                  "open.confirmations._ record",
+                  "open.confirmations._.ref string!",
+                  "open.confirmations._.operation string!",
+                  "open.confirmations._.action string!",
+                  "open.confirmations._.preview map!",
+                  "open.confirmations._.preview._ json",
+                  "open.confirmations._.asker map!",
+                  "open.confirmations._.asker._ json",
+                  "open.confirmations._.state string!",
+                  "open.confirmations._.expires_at string!",
+                  "open.confirmations._.methods array!",
+                  "open.confirmations._.methods._ string passkey|device",
+                  "open.confirmations._.one_step boolean",
+                  "open.confirmations._.words record!?",
+                  "open.confirmations._.words.title string!",
+                  "open.confirmations._.words.sentence string!"
+                ]}
+
+      # What the declaration leaves open, as an answer carries it.
+      record = pending!(session_ctx, asked!(session_ctx))
+
+      assert drawn(%{"preview" => record.preview, "asker" => record.asker}) == %{
+               "asker" => %{
+                 "kind" => "text",
+                 "name" => "text",
+                 "since" => "text",
+                 "via" => "text"
+               },
+               "preview" => %{
+                 "athanor" => "text",
+                 "details" => %{
+                   "disclosed" => "text",
+                   "field_names" => ["text"],
+                   "hosts" => ["text"]
+                 },
+                 "home" => "text",
+                 "labels" => [["text", "text"], ["text", "text"], ["text", "text"]],
+                 "operation" => "text",
+                 "resource" => "text"
+               }
+             }
+
+      # A pair is a detail's name, then what a person reads for it.
+      named = for [name, _label] <- record.preview["labels"], do: name
+      assert Enum.sort(named) == Enum.sort(Map.keys(record.preview["details"]))
+    end
+
+    # A JSON value with each text as "text", its lists and their lengths kept.
+    defp drawn(%{} = map), do: Map.new(map, fn {name, value} -> {name, drawn(value)} end)
+    defp drawn(list) when is_list(list), do: Enum.map(list, &drawn/1)
+    defp drawn(text) when is_binary(text), do: "text"
+    defp drawn(other), do: other
+
+    # A declaration a line a value: its path, its type, `!` where an app
+    # requires it and `?` where it may be null.
+    defp shape(%Prima.Arg{name: name, type: type} = arg, under \\ "") do
+      path = under <> (name || "_")
+      mark = if(arg.required, do: "!", else: "") <> if(arg.nullable, do: "?", else: "")
+      allowed = if arg.enum, do: " " <> Enum.join(arg.enum, "|"), else: ""
+
+      case type do
+        {:record, fields} ->
+          ["#{path} record#{mark}" | Enum.flat_map(fields, &shape(&1, path <> "."))]
+
+        {kind, item} ->
+          ["#{path} #{kind}#{mark}" | shape(item, path <> ".")]
+
+        plain ->
+          ["#{path} #{plain}#{mark}#{allowed}"]
+      end
+    end
+
     test "two identical requests open two records, each listed with its own ref",
          %{session_ctx: session_ctx} do
       first = asked!(session_ctx)
