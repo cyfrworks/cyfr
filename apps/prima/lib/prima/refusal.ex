@@ -2333,14 +2333,16 @@ defmodule Prima.Refusal do
          "message to start over."}
 
   # A usage or rate limit, as a program's driver or a model reagent names
-  # it: where another model is chosen, then the words as below.
+  # it: that it answers again, what another model is worth and where one is
+  # chosen, then the words as below, which say when it lifts where known.
   defp harness(member, {:provider, limited, text})
        when limited in ["rate_limited", "rate-limited"] and is_binary(text) do
     {class, said} = harness(member, {:provider, "limit", text})
 
     {class,
-     "#{member} reached a usage or rate limit. To go on before it lifts, choose another model: " <>
-       "on the Aqua page, press Edit on the crew member's row. " <> said}
+     "#{member} reached a usage or rate limit. It answers again once the limit lifts. Another " <>
+       "model may meet the same limit; to try one, press Edit on the crew member's row on the " <>
+       "Aqua page. " <> said}
   end
 
   # The provider's or the program's own words, masked of credential shapes

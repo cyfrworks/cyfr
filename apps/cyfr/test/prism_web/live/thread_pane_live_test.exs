@@ -4136,7 +4136,13 @@ defmodule PrismWeb.ThreadPaneLiveTest do
       assert has_element?(pane, selector, "Explorer could not answer:")
       assert has_element?(pane, ~s(#{selector} [id$="-words"]), words)
       refute has_element?(pane, ~s(#{selector} [phx-hook="MarkdownContent"]))
-      refute has_element?(pane, ~s(#{selector} a))
+      # CYFR's own sentence names the Aqua page, and the name is its link;
+      # the program's words hold none, whatever they spell.
+      route = Sanctum.Tenancy.Athanors.route_slug(athanor)
+      link = ~s(#{selector} a[href="/a/#{route}/aqua"])
+      assert pane |> element(link) |> render() =~ "Aqua page"
+      refute has_element?(pane, ~s|#{selector} a:not([data-test="aqua-page-link"])|)
+      refute has_element?(pane, ~s(#{selector} [id$="-words"] a))
       refute has_element?(pane, ~s(#{selector} img))
       refute has_element?(pane, ~s(#{selector} i))
 

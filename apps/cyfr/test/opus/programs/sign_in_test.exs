@@ -265,17 +265,16 @@ defmodule Opus.Programs.SignInTest do
 
     assert [_one] = refused_records
 
-    # A row has one check at a time: another while one runs is refused,
-    # and opens nothing.
+    # A row has one check at a time: another while one runs opens nothing
+    # and is given that one's answer.
     task = Task.async(test)
     assert %{"t" => "check", "id" => id} = driver!(fake, row)
-
-    assert test.() ==
-             {:error, {:conflict, "A check of claude-code is under way; wait for its answer."}}
-
-    refute_received {:session, "open", _open, _fields}
+    second = Task.async(test)
+    refute_receive {:session, "open", _open, _fields}, 300
     say(fake, row, %{"t" => "ready", "id" => id})
-    assert Task.await(task, 10_000) == {:ok, %{name: "claude-code", status: "ready"}}
+
+    for asked <- [task, second],
+        do: assert(Task.await(asked, 10_000) == {:ok, %{name: "claude-code", status: "ready"}})
   end
 
   # The command line calls with a key, and a brain's program is checked
