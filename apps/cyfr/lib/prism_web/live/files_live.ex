@@ -191,7 +191,8 @@ defmodule PrismWeb.FilesLive do
 
   # What a press answered, said where it was pressed: `at` names the place
   # (`{:row, path}`, `{:offer, id}`, `{:sent, id}`, or a
-  # form, `:folder`, `:move`, `:upload`, `:open`, `:picker`, `:listing`).
+  # form, `:folder`, `:move`, `:upload`, `:open`, `:picker`, `:listing`;
+  # `:choice` is the upload's file picker).
   defp refused(socket, at, words), do: answer(socket, at, :refused, List.wrap(words))
   defp said(socket, at, words), do: answer(socket, at, :said, List.wrap(words))
 
@@ -371,7 +372,8 @@ defmodule PrismWeb.FilesLive do
       cond do
         failed != [] -> refused(socket, :upload, failed)
         landed != [] -> said(socket, :upload, "Uploaded #{count(landed, "file")}")
-        true -> socket
+        # Nothing was chosen: said under the picker, until a file is.
+        true -> refused(socket, :choice, "Choose a file first.")
       end
 
     {:noreply, socket}
@@ -1264,10 +1266,18 @@ defmodule PrismWeb.FilesLive do
                 for={@uploads.files.ref}
                 class="inline-flex cursor-pointer items-center rounded-lg border border-border-default px-3 py-1.5 text-note font-medium text-text-primary hover:bg-surface-overlay has-[:focus-visible]:border-border-focus"
               >
-                Choose files <.live_file_input upload={@uploads.files} class="sr-only" />
+                Choose files
+                <.live_file_input
+                  upload={@uploads.files}
+                  class="sr-only"
+                  aria-describedby={refused_at(@answer, :choice) && "files-upload-choice-refusal"}
+                />
               </label>
               <.button type="submit" size="sm" phx-disable-with="Uploading…">Upload</.button>
             </div>
+            <.field_refusal :if={refused_at(@answer, :choice)} id="files-upload-choice-refusal">
+              {refused_at(@answer, :choice)}
+            </.field_refusal>
             <p class="text-note text-text-secondary" data-test="upload-chosen">
               {chosen(@uploads.files.entries)}
             </p>

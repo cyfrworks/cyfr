@@ -75,6 +75,34 @@ defmodule PrismWeb.FilesLiveTest do
     assert upload_place(view) == before
   end
 
+  test "Upload with nothing chosen is refused under the picker, until a file is chosen",
+       %{conn: conn} do
+    {view, _html} = mount_athanor(conn, "/files?p=data")
+    under = ~s(#files-upload #files-upload-choice-refusal[role="alert"])
+    refute has_element?(view, under)
+
+    view |> element("#files-upload") |> render_submit()
+    assert has_element?(view, under, "Choose a file first.")
+
+    assert has_element?(
+             view,
+             ~s(#files-upload input[type="file"][aria-describedby="files-upload-choice-refusal"])
+           )
+
+    # Said once, under the picker, and nowhere else.
+    refute has_element?(view, "#files-upload-answer")
+    refute has_element?(view, "#flash-error")
+
+    # A file chosen is the form's change, as the browser sends it.
+    view
+    |> file_input("#files-upload", :files, [%{name: "trip.txt", content: "x", type: "text/plain"}])
+    |> preflight_upload()
+
+    view |> element("#files-upload") |> render_change()
+    refute has_element?(view, under)
+    refute has_element?(view, ~s(#files-upload input[type="file"][aria-describedby]))
+  end
+
   test "the root lists the folders in their tiers and nothing of the server's", %{conn: conn} do
     {view, html} = mount_athanor(conn, "/files")
 
