@@ -560,7 +560,7 @@ defmodule PrismWeb.EntryLive do
               ·
               <.link
                 navigate={PrismWeb.Focus.path(@athanor_route, "/executions?id=#{@run.execution_id}")}
-                class="text-text-primary underline hover:underline"
+                class="text-text-primary underline hover:text-text-secondary"
               >run {@run.execution_id}</.link>
             </p>
             <pre class="max-h-96 overflow-auto rounded-md bg-surface-base p-3 text-label text-text-primary whitespace-pre-wrap">{result_json(@run[:result])}</pre>

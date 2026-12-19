@@ -2025,19 +2025,19 @@ defmodule PrismWeb.AquaLive do
       <details
         id="aqua-advanced"
         phx-mounted={Phoenix.LiveView.JS.ignore_attributes(["open"])}
-        class="rounded-lg border border-gray-800 bg-gray-900/60"
+        class="rounded-lg border border-border-default bg-surface-raised"
       >
-        <summary class="cursor-pointer px-4 py-3 text-sm font-medium text-gray-100">
+        <summary class="cursor-pointer px-4 py-3 text-note font-medium text-text-primary">
           Advanced
         </summary>
-        <div class="space-y-4 border-t border-gray-800 px-4 py-3">
+        <div class="space-y-4 border-t border-border-default px-4 py-3">
           <button
             :if={@agents_read && @agents_read.soul}
             type="button"
             phx-click="editor_edit_prompt"
             phx-target="#aqua-agents"
             phx-value-name={@agents_read.soul}
-            class="rounded px-2 py-1 text-[11px] text-blue-400 hover:bg-gray-800 hover:text-blue-300"
+            class="rounded-full px-2 py-1 text-label text-text-primary underline hover:bg-surface-overlay hover:text-text-secondary"
           >
             Edit prompt
           </button>

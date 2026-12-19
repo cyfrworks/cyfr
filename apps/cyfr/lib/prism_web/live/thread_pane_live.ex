@@ -2253,7 +2253,7 @@ defmodule PrismWeb.ThreadPaneLive do
                 <.link
                   navigate={PrismWeb.Focus.path(@athanor, "/aqua")}
                   data-test="model-connect"
-                  class="text-text-primary underline hover:underline"
+                  class="text-text-primary underline hover:text-text-secondary"
                 >
                   Open your Aqua page.
                 </.link>
@@ -2262,7 +2262,7 @@ defmodule PrismWeb.ThreadPaneLive do
                 <.link
                   navigate={PrismWeb.Focus.path(@athanor, "/aqua#aqua-programs")}
                   data-test="model-connect"
-                  class="text-text-primary underline hover:underline"
+                  class="text-text-primary underline hover:text-text-secondary"
                 >
                   Connect one on your Aqua page.
                 </.link>

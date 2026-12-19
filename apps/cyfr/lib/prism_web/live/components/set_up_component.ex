@@ -773,7 +773,7 @@ defmodule PrismWeb.SetUpComponent do
                 phx-target={@myself}
                 disabled={not @installed?}
                 data-test="set-up-terminal"
-                class="text-text-primary underline hover:underline disabled:text-text-muted disabled:no-underline"
+                class="text-text-primary underline hover:text-text-secondary disabled:text-text-muted disabled:no-underline"
               >
                 Use its own terminal
               </button>
@@ -782,7 +782,7 @@ defmodule PrismWeb.SetUpComponent do
                 :if={@keys}
                 navigate={@keys}
                 data-test="set-up-key"
-                class="text-text-primary underline hover:underline"
+                class="text-text-primary underline hover:text-text-secondary"
               >
                 Use an API key instead
               </.link>
@@ -791,7 +791,7 @@ defmodule PrismWeb.SetUpComponent do
                 type="button"
                 phx-click={JS.push("close", target: @myself) |> JS.focus_first(to: "#aqua-keys")}
                 data-test="set-up-key"
-                class="text-text-primary underline hover:underline"
+                class="text-text-primary underline hover:text-text-secondary"
               >
                 Use an API key instead
               </button>
@@ -978,7 +978,7 @@ defmodule PrismWeb.SetUpComponent do
           placeholder="Paste the code"
           autocomplete="off"
           spellcheck="false"
-          class="min-w-0 flex-1 rounded-md bg-surface-base border border-border-control px-3 py-1.5 text-label text-text-primary placeholder-text-muted"
+          class="min-w-0 flex-1 rounded-md bg-surface-base border border-border-control min-h-11 px-3.5 text-read text-text-primary placeholder-text-muted"
         />
         <button
           type="submit"

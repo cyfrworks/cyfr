@@ -563,7 +563,7 @@ defmodule PrismWeb.AquaLive.ToolsComponent do
           <.link
             :if={@athanor}
             navigate={PrismWeb.Focus.path(@athanor, "/mcp-servers")}
-            class="text-text-primary underline hover:underline"
+            class="text-text-primary underline hover:text-text-secondary"
           >
             MCP servers
           </.link>
@@ -826,7 +826,7 @@ defmodule PrismWeb.AquaLive.ToolsComponent do
                   "/mcp-servers?name=" <> URI.encode_www_form(server_of(@group))
                 )
               }
-              class="text-text-primary underline hover:underline"
+              class="text-text-primary underline hover:text-text-secondary"
             >
               MCP servers
             </.link>
@@ -1107,7 +1107,7 @@ defmodule PrismWeb.AquaLive.ToolsComponent do
         <.link
           :if={@athanor}
           navigate={PrismWeb.Focus.path(@athanor, "/programs?add=browser&from=aqua")}
-          class="text-text-primary underline hover:underline"
+          class="text-text-primary underline hover:text-text-secondary"
         >
           Add Aqua's browser
         </.link>
@@ -1130,7 +1130,7 @@ defmodule PrismWeb.AquaLive.ToolsComponent do
         <.link
           :if={@athanor}
           navigate={PrismWeb.Focus.path(@athanor, "/programs?add=browser-apart&from=aqua")}
-          class="text-text-primary underline hover:underline"
+          class="text-text-primary underline hover:text-text-secondary"
         >
           Add the second browser
         </.link>

@@ -1101,7 +1101,7 @@ defmodule PrismWeb.SettingsLive.PeopleLive do
           type="button"
           id="administers-close"
           phx-click="administers_close"
-          class="shrink-0 rounded px-2 py-1 text-text-secondary hover:bg-surface-overlay hover:text-text-primary"
+          class="shrink-0 rounded-full px-3 py-1 text-text-secondary hover:bg-surface-overlay hover:text-text-primary"
           aria-label="Do not show this again"
           title="Do not show this again"
         >

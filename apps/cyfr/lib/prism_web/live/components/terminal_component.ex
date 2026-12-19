@@ -380,7 +380,7 @@ defmodule PrismWeb.TerminalComponent do
           <.link
             :if={@terminal.back}
             navigate={@terminal.back}
-            class="text-label text-text-primary underline hover:underline"
+            class="text-label text-text-primary underline hover:text-text-secondary"
             data-test="back-to-aqua"
           >
             Back to Aqua

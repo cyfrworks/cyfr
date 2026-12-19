@@ -187,15 +187,15 @@ defmodule PrismWeb.TipsLive do
     ~H"""
     <.card>
       <section id={"tip-" <> @id} class="space-y-3">
-        <h3 class="text-sm font-medium text-text-primary">{@title}</h3>
-        <div class="space-y-2 text-sm text-gray-300">
+        <h3 class="text-note font-medium text-text-primary">{@title}</h3>
+        <div class="space-y-2 text-note text-text-secondary">
           {render_slot(@inner_block)}
         </div>
         <.link
           :if={@show}
           navigate={PrismWeb.Nav.href(@to, @athanor_route)}
           id={"tip-" <> @id <> "-show"}
-          class="inline-block text-sm text-blue-400 hover:underline"
+          class="inline-block text-note text-text-primary underline hover:text-text-secondary"
         >
           Show me
         </.link>

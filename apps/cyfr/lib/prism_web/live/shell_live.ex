@@ -5360,7 +5360,7 @@ defmodule PrismWeb.ShellLive do
           <% @tincture.icon_url -> %>
             <img src={@tincture.icon_url} alt="" class="h-full w-full object-contain" />
           <% @tincture.icon_emoji -> %>
-            <span class="text-2xl leading-none">{@tincture.icon_emoji}</span>
+            <span class="text-title leading-none">{@tincture.icon_emoji}</span>
           <% true -> %>
             <.flask name={@tincture.name} />
         <% end %>

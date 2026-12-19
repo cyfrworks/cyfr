@@ -1413,7 +1413,7 @@ defmodule PrismWeb.CompendiumLive do
                               )
                             }
                             data-test="run-page"
-                            class="inline-flex items-center gap-1 text-note text-text-primary underline hover:underline"
+                            class="inline-flex items-center gap-1 text-note text-text-primary underline hover:text-text-secondary"
                           >
                             Run {extract_name(group.name_ref)} &rarr;
                           </.link>
