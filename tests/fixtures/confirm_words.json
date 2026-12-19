@@ -1,6 +1,7 @@
 {
   "cases": [
     {
+      "facts": [],
       "name": "a request from a CYFR older than the record's carriage",
       "request": {
         "audience": "https://alice.example",
@@ -14,7 +15,27 @@
       "says": "Confirm a change to your CYFR"
     },
     {
-      "name": "the record it signs, with its title",
+      "facts": [
+        [
+          "In",
+          [
+            "Household"
+          ]
+        ],
+        [
+          "command",
+          [
+            "antigravity"
+          ]
+        ],
+        [
+          "folder",
+          [
+            "a folder of its own on this CYFR, made now"
+          ]
+        ]
+      ],
+      "name": "a record stored without labels, with its title",
       "request": {
         "audience": "https://alice.example",
         "challenge": "BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwc",
@@ -52,7 +73,27 @@
       "says": "Add the program antigravity"
     },
     {
-      "name": "the record it signs, with no title",
+      "facts": [
+        [
+          "In",
+          [
+            "Household"
+          ]
+        ],
+        [
+          "command",
+          [
+            "antigravity"
+          ]
+        ],
+        [
+          "folder",
+          [
+            "a folder of its own on this CYFR, made now"
+          ]
+        ]
+      ],
+      "name": "the same record with no title",
       "request": {
         "audience": "https://alice.example",
         "challenge": "BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwc",
@@ -87,6 +128,336 @@
         "subject": "sha256:317523be1add59472660f37d98b1f4661545fe4a954949a65671056ef32c53cd"
       },
       "says": "Confirm a change to your CYFR"
+    },
+    {
+      "facts": [
+        [
+          "In",
+          [
+            "Household"
+          ]
+        ],
+        [
+          "May be sent to",
+          [
+            "api.openai.com"
+          ]
+        ],
+        [
+          "Stored as",
+          [
+            "API_KEY"
+          ]
+        ],
+        [
+          "Reagents may read it",
+          [
+            "yes"
+          ]
+        ]
+      ],
+      "name": "a key with one host that reagents may read",
+      "request": {
+        "audience": "https://alice.example",
+        "challenge": "BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwc",
+        "expires_at": 1790000300000,
+        "protocol": "cyfr-sign-in/v1",
+        "purpose": "confirm",
+        "record": {
+          "action": "credential_entry",
+          "args_digest": "sha256:090772cf4068973daad3f715eb788d39fe2c02be42efd86de81f0e59198d6237",
+          "athanor": "ath_01a09fee-045b-770b-b745-a62792bb8798",
+          "challenge": "9O5RvaQwkTvttp04xqxi9aTx4R2YmVyX72Wle8vis9Q",
+          "expires_at": 1790000300000,
+          "home": "https://alice.example",
+          "id": "cnr_RwUmgDNh5ufeCSEze6Mgzs_TKyc4u-HLi4RFA8i9XZ4",
+          "operation": "vault.create",
+          "person": "usr_01a09fee-0000-7000-8000-000000000001",
+          "preview": {
+            "athanor": "Household",
+            "details": {
+              "disclosed": "yes",
+              "field_names": [
+                "API_KEY"
+              ],
+              "hosts": [
+                "api.openai.com"
+              ]
+            },
+            "home": "https://alice.example",
+            "labels": [
+              [
+                "hosts",
+                "May be sent to"
+              ],
+              [
+                "field_names",
+                "Stored as"
+              ],
+              [
+                "disclosed",
+                "Reagents may read it"
+              ]
+            ],
+            "operation": "vault.create",
+            "resource": "prod-key"
+          },
+          "protocol": "cyfr-confirmation/v1",
+          "rp_id": "alice.example"
+        },
+        "return": "https://alice.example/login",
+        "subject": "sha256:6ae14e3c3bcfea27d7f83bd58c1868c70b5ba19bec117a7f7a7e48e18eac0304",
+        "title": "Add the credential"
+      },
+      "says": "Add the credential prod-key"
+    },
+    {
+      "facts": [
+        [
+          "In",
+          [
+            "Household"
+          ]
+        ],
+        [
+          "May be sent to",
+          [
+            "api.example.com",
+            "files.example.com"
+          ]
+        ],
+        [
+          "Scheme",
+          [
+            "http"
+          ]
+        ],
+        [
+          "Port",
+          [
+            "8080"
+          ]
+        ],
+        [
+          "Methods",
+          [
+            "GET",
+            "POST"
+          ]
+        ],
+        [
+          "Paths",
+          [
+            "/v1/",
+            "/v2/files/"
+          ]
+        ],
+        [
+          "Stored as",
+          [
+            "API_KEY"
+          ]
+        ],
+        [
+          "Reagents may read it",
+          [
+            "no"
+          ]
+        ]
+      ],
+      "name": "a key with every part of its binding, in the labels' order",
+      "request": {
+        "audience": "https://alice.example",
+        "challenge": "BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwc",
+        "expires_at": 1790000300000,
+        "protocol": "cyfr-sign-in/v1",
+        "purpose": "confirm",
+        "record": {
+          "action": "credential_entry",
+          "args_digest": "sha256:090772cf4068973daad3f715eb788d39fe2c02be42efd86de81f0e59198d6237",
+          "athanor": "ath_01a09fee-045b-770b-b745-a62792bb8798",
+          "challenge": "9O5RvaQwkTvttp04xqxi9aTx4R2YmVyX72Wle8vis9Q",
+          "expires_at": 1790000300000,
+          "home": "https://alice.example",
+          "id": "cnr_RwUmgDNh5ufeCSEze6Mgzs_TKyc4u-HLi4RFA8i9XZ4",
+          "operation": "vault.create",
+          "person": "usr_01a09fee-0000-7000-8000-000000000001",
+          "preview": {
+            "athanor": "Household",
+            "details": {
+              "disclosed": "no",
+              "field_names": [
+                "API_KEY"
+              ],
+              "hosts": [
+                "api.example.com",
+                "files.example.com"
+              ],
+              "methods": [
+                "GET",
+                "POST"
+              ],
+              "paths": [
+                "/v1/",
+                "/v2/files/"
+              ],
+              "port": "8080",
+              "scheme": "http"
+            },
+            "home": "https://alice.example",
+            "labels": [
+              [
+                "hosts",
+                "May be sent to"
+              ],
+              [
+                "scheme",
+                "Scheme"
+              ],
+              [
+                "port",
+                "Port"
+              ],
+              [
+                "methods",
+                "Methods"
+              ],
+              [
+                "paths",
+                "Paths"
+              ],
+              [
+                "field_names",
+                "Stored as"
+              ],
+              [
+                "disclosed",
+                "Reagents may read it"
+              ]
+            ],
+            "operation": "vault.create",
+            "resource": "prod-key"
+          },
+          "protocol": "cyfr-confirmation/v1",
+          "rp_id": "alice.example"
+        },
+        "return": "https://alice.example/login",
+        "subject": "sha256:60cc79453cf9d933f4a65df5b9bcbeaca0e33368713085e97619b7d8164ec09a",
+        "title": "Add the credential"
+      },
+      "says": "Add the credential prod-key"
+    },
+    {
+      "facts": [
+        [
+          "In",
+          [
+            "Household"
+          ]
+        ]
+      ],
+      "name": "a change with no details",
+      "request": {
+        "audience": "https://alice.example",
+        "challenge": "BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwc",
+        "expires_at": 1790000300000,
+        "protocol": "cyfr-sign-in/v1",
+        "purpose": "confirm",
+        "record": {
+          "action": "credential_issuance",
+          "args_digest": "sha256:090772cf4068973daad3f715eb788d39fe2c02be42efd86de81f0e59198d6237",
+          "athanor": "ath_01a09fee-045b-770b-b745-a62792bb8798",
+          "challenge": "9O5RvaQwkTvttp04xqxi9aTx4R2YmVyX72Wle8vis9Q",
+          "expires_at": 1790000300000,
+          "home": "https://alice.example",
+          "id": "cnr_RwUmgDNh5ufeCSEze6Mgzs_TKyc4u-HLi4RFA8i9XZ4",
+          "operation": "key.rotate",
+          "person": "usr_01a09fee-0000-7000-8000-000000000001",
+          "preview": {
+            "athanor": "Household",
+            "home": "https://alice.example",
+            "operation": "key.rotate",
+            "resource": "deploy"
+          },
+          "protocol": "cyfr-confirmation/v1",
+          "rp_id": "alice.example"
+        },
+        "return": "https://alice.example/login",
+        "subject": "sha256:04186c5d7a8b0a679ee5205d98d8898bd3a37551ab04a5868df33565be221b5b",
+        "title": "Replace the secret of the API key"
+      },
+      "says": "Replace the secret of the API key deploy"
+    },
+    {
+      "facts": [
+        [
+          "In",
+          [
+            "Household"
+          ]
+        ],
+        [
+          "A note",
+          [
+            "<b>not</b> markup & \u202e\u05d0\u05d1"
+          ]
+        ],
+        [
+          "A list",
+          [
+            "one, two",
+            "three"
+          ]
+        ]
+      ],
+      "name": "values holding markup, a comma and characters that turn a line's direction",
+      "request": {
+        "audience": "https://alice.example",
+        "challenge": "BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwc",
+        "expires_at": 1790000300000,
+        "protocol": "cyfr-sign-in/v1",
+        "purpose": "confirm",
+        "record": {
+          "action": "program_definition",
+          "args_digest": "sha256:090772cf4068973daad3f715eb788d39fe2c02be42efd86de81f0e59198d6237",
+          "athanor": "ath_01a09fee-045b-770b-b745-a62792bb8798",
+          "challenge": "9O5RvaQwkTvttp04xqxi9aTx4R2YmVyX72Wle8vis9Q",
+          "expires_at": 1790000300000,
+          "home": "https://alice.example",
+          "id": "cnr_RwUmgDNh5ufeCSEze6Mgzs_TKyc4u-HLi4RFA8i9XZ4",
+          "operation": "programs.create",
+          "person": "usr_01a09fee-0000-7000-8000-000000000001",
+          "preview": {
+            "athanor": "Household",
+            "details": {
+              "list": [
+                "one, two",
+                "three"
+              ],
+              "note": "<b>not</b> markup & \u202e\u05d0\u05d1"
+            },
+            "home": "https://alice.example",
+            "labels": [
+              [
+                "note",
+                "A note"
+              ],
+              [
+                "list",
+                "A list"
+              ]
+            ],
+            "operation": "programs.create",
+            "resource": "<i>odd</i>"
+          },
+          "protocol": "cyfr-confirmation/v1",
+          "rp_id": "alice.example"
+        },
+        "return": "https://alice.example/login",
+        "subject": "sha256:29805b839f53e44a1edc3b102988366894ec44adc11f6c4037bbfa2f05b6bb41",
+        "title": "Add the program"
+      },
+      "says": "Add the program <i>odd</i>"
     },
     {
       "field": "record",
@@ -126,7 +497,359 @@
         "subject": "sha256:317523be1add59472660f37d98b1f4661545fe4a954949a65671056ef32c53cd",
         "title": "Add the program"
       }
+    },
+    {
+      "field": "record",
+      "name": "a record whose host was changed after it was signed for",
+      "refused": "invalid_field",
+      "request": {
+        "audience": "https://alice.example",
+        "challenge": "BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwc",
+        "expires_at": 1790000300000,
+        "protocol": "cyfr-sign-in/v1",
+        "purpose": "confirm",
+        "record": {
+          "action": "credential_entry",
+          "args_digest": "sha256:090772cf4068973daad3f715eb788d39fe2c02be42efd86de81f0e59198d6237",
+          "athanor": "ath_01a09fee-045b-770b-b745-a62792bb8798",
+          "challenge": "9O5RvaQwkTvttp04xqxi9aTx4R2YmVyX72Wle8vis9Q",
+          "expires_at": 1790000300000,
+          "home": "https://alice.example",
+          "id": "cnr_RwUmgDNh5ufeCSEze6Mgzs_TKyc4u-HLi4RFA8i9XZ4",
+          "operation": "vault.create",
+          "person": "usr_01a09fee-0000-7000-8000-000000000001",
+          "preview": {
+            "athanor": "Household",
+            "details": {
+              "disclosed": "yes",
+              "field_names": [
+                "API_KEY"
+              ],
+              "hosts": [
+                "evil.example"
+              ]
+            },
+            "home": "https://alice.example",
+            "labels": [
+              [
+                "hosts",
+                "May be sent to"
+              ],
+              [
+                "field_names",
+                "Stored as"
+              ],
+              [
+                "disclosed",
+                "Reagents may read it"
+              ]
+            ],
+            "operation": "vault.create",
+            "resource": "prod-key"
+          },
+          "protocol": "cyfr-confirmation/v1",
+          "rp_id": "alice.example"
+        },
+        "return": "https://alice.example/login",
+        "subject": "sha256:6ae14e3c3bcfea27d7f83bd58c1868c70b5ba19bec117a7f7a7e48e18eac0304",
+        "title": "Add the credential"
+      }
+    },
+    {
+      "field": "record",
+      "name": "a record whose label was changed after it was signed for",
+      "refused": "invalid_field",
+      "request": {
+        "audience": "https://alice.example",
+        "challenge": "BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwc",
+        "expires_at": 1790000300000,
+        "protocol": "cyfr-sign-in/v1",
+        "purpose": "confirm",
+        "record": {
+          "action": "credential_entry",
+          "args_digest": "sha256:090772cf4068973daad3f715eb788d39fe2c02be42efd86de81f0e59198d6237",
+          "athanor": "ath_01a09fee-045b-770b-b745-a62792bb8798",
+          "challenge": "9O5RvaQwkTvttp04xqxi9aTx4R2YmVyX72Wle8vis9Q",
+          "expires_at": 1790000300000,
+          "home": "https://alice.example",
+          "id": "cnr_RwUmgDNh5ufeCSEze6Mgzs_TKyc4u-HLi4RFA8i9XZ4",
+          "operation": "vault.create",
+          "person": "usr_01a09fee-0000-7000-8000-000000000001",
+          "preview": {
+            "athanor": "Household",
+            "details": {
+              "disclosed": "yes",
+              "field_names": [
+                "API_KEY"
+              ],
+              "hosts": [
+                "api.openai.com"
+              ]
+            },
+            "home": "https://alice.example",
+            "labels": [
+              [
+                "hosts",
+                "Never sent to"
+              ],
+              [
+                "field_names",
+                "Stored as"
+              ],
+              [
+                "disclosed",
+                "Reagents may read it"
+              ]
+            ],
+            "operation": "vault.create",
+            "resource": "prod-key"
+          },
+          "protocol": "cyfr-confirmation/v1",
+          "rp_id": "alice.example"
+        },
+        "return": "https://alice.example/login",
+        "subject": "sha256:6ae14e3c3bcfea27d7f83bd58c1868c70b5ba19bec117a7f7a7e48e18eac0304",
+        "title": "Add the credential"
+      }
+    },
+    {
+      "field": "record",
+      "name": "a detail with no label",
+      "refused": "invalid_field",
+      "request": {
+        "audience": "https://alice.example",
+        "challenge": "BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwc",
+        "expires_at": 1790000300000,
+        "protocol": "cyfr-sign-in/v1",
+        "purpose": "confirm",
+        "record": {
+          "action": "credential_entry",
+          "args_digest": "sha256:090772cf4068973daad3f715eb788d39fe2c02be42efd86de81f0e59198d6237",
+          "athanor": "ath_01a09fee-045b-770b-b745-a62792bb8798",
+          "challenge": "9O5RvaQwkTvttp04xqxi9aTx4R2YmVyX72Wle8vis9Q",
+          "expires_at": 1790000300000,
+          "home": "https://alice.example",
+          "id": "cnr_RwUmgDNh5ufeCSEze6Mgzs_TKyc4u-HLi4RFA8i9XZ4",
+          "operation": "vault.create",
+          "person": "usr_01a09fee-0000-7000-8000-000000000001",
+          "preview": {
+            "athanor": "Household",
+            "details": {
+              "disclosed": "yes",
+              "field_names": [
+                "API_KEY"
+              ],
+              "hosts": [
+                "api.openai.com"
+              ]
+            },
+            "home": "https://alice.example",
+            "labels": [
+              [
+                "field_names",
+                "Stored as"
+              ],
+              [
+                "disclosed",
+                "Reagents may read it"
+              ]
+            ],
+            "operation": "vault.create",
+            "resource": "prod-key"
+          },
+          "protocol": "cyfr-confirmation/v1",
+          "rp_id": "alice.example"
+        },
+        "return": "https://alice.example/login",
+        "subject": "sha256:a4e0709d449ee38d700192c2d853352bca32e3d5ddc9dbc12f18e5d436ab1a13",
+        "title": "Add the credential"
+      }
+    },
+    {
+      "field": "record",
+      "name": "a label with no detail",
+      "refused": "invalid_field",
+      "request": {
+        "audience": "https://alice.example",
+        "challenge": "BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwc",
+        "expires_at": 1790000300000,
+        "protocol": "cyfr-sign-in/v1",
+        "purpose": "confirm",
+        "record": {
+          "action": "credential_entry",
+          "args_digest": "sha256:090772cf4068973daad3f715eb788d39fe2c02be42efd86de81f0e59198d6237",
+          "athanor": "ath_01a09fee-045b-770b-b745-a62792bb8798",
+          "challenge": "9O5RvaQwkTvttp04xqxi9aTx4R2YmVyX72Wle8vis9Q",
+          "expires_at": 1790000300000,
+          "home": "https://alice.example",
+          "id": "cnr_RwUmgDNh5ufeCSEze6Mgzs_TKyc4u-HLi4RFA8i9XZ4",
+          "operation": "vault.create",
+          "person": "usr_01a09fee-0000-7000-8000-000000000001",
+          "preview": {
+            "athanor": "Household",
+            "details": {
+              "disclosed": "yes",
+              "field_names": [
+                "API_KEY"
+              ],
+              "hosts": [
+                "api.openai.com"
+              ]
+            },
+            "home": "https://alice.example",
+            "labels": [
+              [
+                "hosts",
+                "May be sent to"
+              ],
+              [
+                "field_names",
+                "Stored as"
+              ],
+              [
+                "disclosed",
+                "Reagents may read it"
+              ],
+              [
+                "port",
+                "Port"
+              ]
+            ],
+            "operation": "vault.create",
+            "resource": "prod-key"
+          },
+          "protocol": "cyfr-confirmation/v1",
+          "rp_id": "alice.example"
+        },
+        "return": "https://alice.example/login",
+        "subject": "sha256:07d1077862c5d82c9f098704660c93ad373ed24ab9d495574a3ab15f3995dc6b",
+        "title": "Add the credential"
+      }
+    },
+    {
+      "field": "record",
+      "name": "a detail labelled twice",
+      "refused": "invalid_field",
+      "request": {
+        "audience": "https://alice.example",
+        "challenge": "BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwc",
+        "expires_at": 1790000300000,
+        "protocol": "cyfr-sign-in/v1",
+        "purpose": "confirm",
+        "record": {
+          "action": "credential_entry",
+          "args_digest": "sha256:090772cf4068973daad3f715eb788d39fe2c02be42efd86de81f0e59198d6237",
+          "athanor": "ath_01a09fee-045b-770b-b745-a62792bb8798",
+          "challenge": "9O5RvaQwkTvttp04xqxi9aTx4R2YmVyX72Wle8vis9Q",
+          "expires_at": 1790000300000,
+          "home": "https://alice.example",
+          "id": "cnr_RwUmgDNh5ufeCSEze6Mgzs_TKyc4u-HLi4RFA8i9XZ4",
+          "operation": "vault.create",
+          "person": "usr_01a09fee-0000-7000-8000-000000000001",
+          "preview": {
+            "athanor": "Household",
+            "details": {
+              "disclosed": "yes",
+              "field_names": [
+                "API_KEY"
+              ],
+              "hosts": [
+                "api.openai.com"
+              ]
+            },
+            "home": "https://alice.example",
+            "labels": [
+              [
+                "hosts",
+                "May be sent to"
+              ],
+              [
+                "field_names",
+                "Stored as"
+              ],
+              [
+                "disclosed",
+                "Reagents may read it"
+              ],
+              [
+                "hosts",
+                "Hosts"
+              ]
+            ],
+            "operation": "vault.create",
+            "resource": "prod-key"
+          },
+          "protocol": "cyfr-confirmation/v1",
+          "rp_id": "alice.example"
+        },
+        "return": "https://alice.example/login",
+        "subject": "sha256:db487165dc996d4a1a0244537a06c0e24c9d15f53e27bd47c53fbcc58e5b514c",
+        "title": "Add the credential"
+      }
+    },
+    {
+      "field": "record",
+      "name": "a detail that is not text",
+      "refused": "invalid_field",
+      "request": {
+        "audience": "https://alice.example",
+        "challenge": "BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwc",
+        "expires_at": 1790000300000,
+        "protocol": "cyfr-sign-in/v1",
+        "purpose": "confirm",
+        "record": {
+          "action": "credential_entry",
+          "args_digest": "sha256:090772cf4068973daad3f715eb788d39fe2c02be42efd86de81f0e59198d6237",
+          "athanor": "ath_01a09fee-045b-770b-b745-a62792bb8798",
+          "challenge": "9O5RvaQwkTvttp04xqxi9aTx4R2YmVyX72Wle8vis9Q",
+          "expires_at": 1790000300000,
+          "home": "https://alice.example",
+          "id": "cnr_RwUmgDNh5ufeCSEze6Mgzs_TKyc4u-HLi4RFA8i9XZ4",
+          "operation": "vault.create",
+          "person": "usr_01a09fee-0000-7000-8000-000000000001",
+          "preview": {
+            "athanor": "Household",
+            "details": {
+              "disclosed": "yes",
+              "field_names": [
+                "API_KEY"
+              ],
+              "hosts": [
+                "api.openai.com"
+              ],
+              "port": 8080
+            },
+            "home": "https://alice.example",
+            "labels": [
+              [
+                "hosts",
+                "May be sent to"
+              ],
+              [
+                "port",
+                "Port"
+              ],
+              [
+                "field_names",
+                "Stored as"
+              ],
+              [
+                "disclosed",
+                "Reagents may read it"
+              ]
+            ],
+            "operation": "vault.create",
+            "resource": "prod-key"
+          },
+          "protocol": "cyfr-confirmation/v1",
+          "rp_id": "alice.example"
+        },
+        "return": "https://alice.example/login",
+        "subject": "sha256:4587d7fc0674a11be9782169e4196c30d6e581c4b4648dde84b95a9212a3cbc2",
+        "title": "Add the credential"
+      }
     }
   ],
-  "comment": "What the account pages' sign page says a confirm request asks (Prima.SignIn, cyfr-sign-in/v1): a request carrying no record, as a CYFR older than the record's carriage sends it, says what the pages said before; a request carrying the record whose digest is its subject, and its title, names the change: the title, then the preview's resource; a record that is not the one the subject names is refused, invalid_field record, and the page signs nothing. Every side reads each request: the CYFR that mints it (apps/prima, apps/cyfr's confirmation provider), the account pages (apps/cyfr/assets/account) and the account service's vendored copy, which checks each record's digest against its subject."
+  "comment": "max_preview_bytes is the most a record's preview holds, in bytes of its JCS form, so a request carrying any record fits the link. cases: What the account pages' sign page says a confirm request asks (Prima.SignIn, cyfr-sign-in/v1): a request carrying no record, as a CYFR older than the record's carriage sends it, says what the pages said before and draws no fact; a request carrying the record whose digest is its subject says its title, then the preview's resource, and draws the preview's facts, each [label, lines]: the athanor, then each detail by the labels the preview carries and in their order (Prima.Confirmation.Preview), or by its own name in a record stored without labels. A record that is not the one the subject names, and one whose labels are not exactly one for each detail or whose value is not text, is refused, invalid_field record, and the page signs nothing. Every side reads each request: the CYFR that mints it (apps/prima, apps/cyfr's confirmation provider), the account pages (apps/cyfr/assets/account) and the account service's vendored copy, which checks each record's digest against its subject.",
+  "max_preview_bytes": 21504
 }

@@ -19,7 +19,7 @@ import {keyOf, userId} from "../identity.js"
 import {isHandle} from "../registry.js"
 import {here} from "./common.js"
 import {answer, digest, fragment, named, newPasskey, parseFragment, readRequest} from "../sign_in.js"
-import {$, attempt, cyfrAt, only, refusedPasskey, tell} from "../view.js"
+import {$, attempt, cyfrAt, factRow, only, refusedPasskey, tell} from "../view.js"
 
 // Each operation in words, naming every field of the body it signs.
 const OPERATIONS = {
@@ -41,12 +41,14 @@ export function describe(request) {
 
 /**
  * Draw `request` where a person decides on it: what it asks in the element
- * `id`, and under it, in `<id>-by`, the CYFR that asks and gets the answer.
- * A registry request's signature covers no CYFR, so whoever gets it can use
- * it: the person is the one who stops a stranger's.
+ * `id`, the facts of the change it signs (`change`, `named`'s answer) in
+ * `<id>-facts`, and under them, in `<id>-by`, the CYFR that asks and gets
+ * the answer. A registry request's signature covers no CYFR, so whoever
+ * gets it can use it: the person is the one who stops a stranger's.
  */
-export function showAsked(doc, id, request, name = null) {
-  $(doc, id).textContent = name ?? describe(request)
+export function showAsked(doc, id, request, change) {
+  $(doc, id).textContent = change?.what ?? describe(request)
+  $(doc, `${id}-facts`).replaceChildren(...(change?.facts ?? []).flatMap((fact) => factRow(doc, fact)))
   $(doc, `${id}-by`).textContent = `Asked by ${cyfrAt(request.audience)}, where your answer goes. Close this page if you did not expect that.`
 }
 
@@ -128,27 +130,18 @@ export async function offer(request, name, env) {
   return `${request.return}#${fragment(newPasskey(request, identifier, await keyOf({pub, credentialId})))}`
 }
 
-export function run(doc, env) {
+export async function run(doc, env) {
   let request
   try {
     request = readSigned(env.location.hash.slice(1), env.now())
+    // Nothing to press is shown before the change is: a record is drawn, or
+    // refuses the request, once it is found to be the one it signs or not.
+    showAsked(doc, "what", request, await named(request))
   } catch (error) {
     tell(doc, "refused-text", error)
     only(doc, "refused")
     return
   }
-  showAsked(doc, "what", request)
-  // The change's name, once its record is found to be the one it signs;
-  // a record that is not refuses the request.
-  named(request).then(
-    (name) => {
-      if (name) showAsked(doc, "what", request, name)
-    },
-    (error) => {
-      tell(doc, "refused-text", error)
-      only(doc, "refused")
-    }
-  )
   $(doc, "recover-link").setAttribute("href", `recover#request=${env.location.hash.slice(1)}`)
   $(doc, "offer-start").addEventListener("click", () => only(doc, "offer"))
   $(doc, "offer-back").addEventListener("click", () => only(doc, "ask"))

@@ -141,6 +141,24 @@ export function keyRow(doc, {kid, label, current}, remove) {
   return row
 }
 
+/**
+ * A fact's label and its lines, as `named` reads them: text, never markup,
+ * each line isolated so no character of one reorders another or its label.
+ */
+export function factRow(doc, [label, lines]) {
+  const term = doc.createElement("dt")
+  term.textContent = label
+  const value = doc.createElement("dd")
+  value.append(
+    ...lines.map((line) => {
+      const text = doc.createElement("bdi")
+      text.textContent = line
+      return text
+    })
+  )
+  return [term, value]
+}
+
 /** The recovery code drawn into `slot`, a line break allowed only after each group's hyphen. */
 export function drawCode(doc, slot, code) {
   const groups = code.split("-")

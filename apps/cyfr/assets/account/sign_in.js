@@ -54,26 +54,46 @@ export function readRequest(map) {
   return map
 }
 
-function isTitle(value) {
-  return typeof value === "string" && value !== "" && utf8(value).length <= MAX_TITLE_BYTES &&
-    ![...value].some((c) => c.charCodeAt(0) < 0x20 || c.charCodeAt(0) === 0x7f)
+const isTitle = (value) => isText(value) && utf8(value).length <= MAX_TITLE_BYTES
+
+function isText(value) {
+  return typeof value === "string" && value !== "" && ![...value].some((c) => c.charCodeAt(0) < 0x20 || c.charCodeAt(0) === 0x7f)
 }
 
 /**
- * The change a confirm request names, in its own words, once the record
- * it carries is found to be the one it signs: its title, then the
- * resource the record's preview names ("Add the program antigravity").
- * Resolves to null for a request that carries no record or no title, as
- * a CYFR older than their carriage sends it; throws `invalid_field`
- * (record) for a record whose digest is not the request's subject, which
- * nothing may sign.
+ * The change a confirm request signs, in its own words, once the record it
+ * carries is found to be the one it signs: `what`, its title and the
+ * resource the record's preview names ("Add the program antigravity"), or
+ * null for a request with no title; and `facts`, each `[label, lines]`.
+ * Every value is the record's, which the request beside it can neither
+ * change, add to nor hide. Resolves to null for a request that carries no
+ * record, as a CYFR older than its carriage sends it; throws
+ * `invalid_field` (record) for a record whose digest is not the request's
+ * subject or whose facts do not read, which nothing may sign.
  */
 export async function named(request) {
   if (request.purpose !== "confirm" || !Object.hasOwn(request, "record")) return null
   if ((await digestOf(utf8(jcs(request.record)))) !== request.subject) refuse("invalid_field", {field: "record"})
-  if (!Object.hasOwn(request, "title")) return null
-  const resource = request.record.preview?.resource
-  return typeof resource === "string" && resource !== "" ? `${request.title} ${resource}` : request.title
+  const {preview} = request.record
+  const facts = isObject(preview) ? factsOf(preview) : null
+  if (!facts) refuse("invalid_field", {field: "record"})
+  const {resource} = preview
+  const what = [request.title, ...(isText(resource) ? [resource] : [])].join(" ")
+  return {what: Object.hasOwn(request, "title") ? what : null, facts}
+}
+
+// A preview's facts (Prima.Confirmation.Preview): where the change is made,
+// then each detail by the labels the preview carries and in their order, or
+// by its own name in a record stored without labels. Null for a preview
+// whose labels are not one for each detail, or a value that is not text.
+function factsOf({athanor, details = {}, labels}) {
+  if (!isObject(details)) return null
+  const names = Object.keys(details).sort()
+  const pairs = labels === undefined ? names.map((name) => [name, name]) : labels
+  if (!Array.isArray(pairs) || !pairs.every((pair) => Array.isArray(pair) && pair.length === 2 && pair.every(isText))) return null
+  if (JSON.stringify(pairs.map(([name]) => name).sort()) !== JSON.stringify(names)) return null
+  const facts = [["In", athanor], ...pairs.map(([name, label]) => [label, details[name]])].map(([label, value]) => [label, [value].flat()])
+  return facts.every(([, lines]) => lines.every(isText)) ? facts : null
 }
 
 /**

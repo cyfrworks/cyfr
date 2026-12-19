@@ -7,7 +7,7 @@ import {describe, test} from "node:test"
 
 import {doneFragment, noneFragment, readAppSignIn} from "../../account/app_sign_in.js"
 import {passkeys} from "../../account/ceremony.js"
-import {Refusal, b64, concat, jcs, sha256, unb64, utf8} from "../../account/encoding.js"
+import {Refusal, b64, concat, digestOf, jcs, sha256, unb64, utf8} from "../../account/encoding.js"
 import {extend, keyOf, userId, walk} from "../../account/identity.js"
 import {ANSWER_MS, Unreachable} from "../../account/network.js"
 import {adding, readDevice, run as addRun} from "../../account/pages/add.js"
@@ -290,12 +290,13 @@ describe("/account/sign", () => {
     assert.throws(() => readSigned("A".repeat(signIn.max_fragment_bytes + 1), now), {reason: "too_large"})
   })
 
+  const words = JSON.parse(readFileSync(new URL("../../../../../tests/fixtures/confirm_words.json", import.meta.url), "utf8"))
+
   // tests/fixtures/confirm_words.json: the change a confirm request names,
   // once its record is found to be the one it signs; a request carrying
   // none says what every version says; a record that is not is refused,
   // and nothing is signed.
   test("names the change a confirmation signs, only once its record is the one it signs", async () => {
-    const words = JSON.parse(readFileSync(new URL("../../../../../tests/fixtures/confirm_words.json", import.meta.url), "utf8"))
     for (const c of words.cases) {
       const read = readSigned(fragment(c.request), c.request.expires_at - 1)
       if (c.refused) {
@@ -304,8 +305,45 @@ describe("/account/sign", () => {
         await assert.rejects(sign(read, {passkeys: passkey}), {reason: c.refused}, c.name)
         continue
       }
-      assert.equal((await named(read)) ?? describeRequest(read), c.says, c.name)
+      const change = await named(read)
+      assert.equal(change?.what ?? describeRequest(read), c.says, c.name)
+      assert.deepEqual(change?.facts ?? [], c.facts, c.name)
     }
+  })
+
+  // What the page draws, from each vector: nothing to press before its
+  // record is found to be the one it signs, then the change and its facts,
+  // each value as text in an element of its own; a refused one shows no
+  // part of the change.
+  test("draws a change's facts as text, and nothing to press before its record is checked", async () => {
+    for (const c of words.cases) {
+      const doc = documentFor("sign")
+      const env = {location: {hash: `#${fragment(c.request)}`}, now: () => c.request.expires_at - 1}
+      const running = run_sign(doc, env)
+      assert.equal(doc.getElementById("ask").hidden, true, `${c.name}: asked before the check`)
+      await running
+      assert.deepEqual(drawn(doc, "what"), c.refused ? {what: "", facts: []} : {what: c.says, facts: c.facts}, c.name)
+      assert.deepEqual([doc.getElementById("ask").hidden, doc.getElementById("refused").hidden], [Boolean(c.refused), !c.refused], c.name)
+    }
+  })
+
+  // A change of any size a CYFR asks (its bound, the vector's
+  // max_preview_bytes) is read and drawn whole, beside the longest address
+  // and title a request carries.
+  test("draws the longest change a request carries whole", async () => {
+    const {request} = words.cases.find((c) => c.facts?.length === 1)
+    const audience = `https://${[..."hhhh"].map((h) => h.repeat(61)).join(".")}.hhhhh:65535`
+    const size = (value) => Buffer.byteLength(jcs(value))
+    const preview = {...request.record.preview, home: audience, details: {long: Array.from({length: 22}, () => "x".repeat(920))}, labels: [["long", "Long"]]}
+    preview.details.long.push("x".repeat(words.max_preview_bytes - size(preview) - 3))
+    assert.equal(size(preview), words.max_preview_bytes)
+    assert.ok(preview.details.long.at(-1).length <= 1024, "a list CYFR stores")
+    const record = {...request.record, home: audience, rp_id: new URL(audience).hostname, preview}
+    const longest = {...request, audience, return: `${audience}/login`, record, title: "T".repeat(255), subject: await digestOf(utf8(jcs(record)))}
+    const doc = documentFor("sign")
+    await run_sign(doc, {location: {hash: `#${fragment(longest)}`}, now: () => longest.expires_at - 1})
+    assert.equal(doc.getElementById("ask").hidden, false, doc.getElementById("refused-text").textContent)
+    assert.deepEqual(drawn(doc, "what").facts.at(-1), ["Long", preview.details.long])
   })
 
   test("says what is signed, naming no account", () => {
@@ -1122,6 +1160,18 @@ function documentFor(page) {
   }
 }
 
+// What a page shows in the element `id` and the facts under it, each its
+// label and its lines as they were set: text in elements of their own.
+function drawn(doc, id) {
+  const cells = doc.getElementById(`${id}-facts`).children
+  const facts = []
+  for (let i = 0; i < cells.length; i += 2) {
+    assert.deepEqual([cells[i].tag, cells[i + 1].tag, ...cells[i + 1].children.map(({tag}) => tag)].slice(0, 3), ["dt", "dd", "bdi"])
+    facts.push([cells[i].textContent, cells[i + 1].children.map((line) => line.textContent)])
+  }
+  return {what: doc.getElementById(id).textContent, facts}
+}
+
 // `env` whose next log read after a write fails, as a network that drops
 // once the write was answered.
 function failingReadAfterWrite(env) {
@@ -1371,20 +1421,42 @@ async function recovering(name = "sign_in", {wrap = (env) => env, prepare = () =
   return {...account, net, env, browser, doc, went, request: own, shown, text, press: (id) => doc.getElementById(id).click()}
 }
 
-test("the sign page names who asks and gets the answer, beside what is asked, whatever is asked", () => {
+// The recovery page signs a confirmation too, with the passkey it made: what
+// it shows where that passkey is made and where it is used is the change and
+// its facts, as the sign page's, and a record that is not the one the
+// request signs opens nothing.
+test("the recovery page draws the change a confirmation signs with its facts, and refuses a record that is not it", async () => {
+  const words = JSON.parse(readFileSync(new URL("../../../../../tests/fixtures/confirm_words.json", import.meta.url), "utf8"))
+  for (const c of words.cases) {
+    if (c.refused) {
+      const doc = documentFor("recover")
+      await recoveryRun(doc, {...environment(null, world()), now: () => c.request.expires_at - 1, location: {hash: `#request=${fragment(c.request)}`}})
+      assert.deepEqual([doc.getElementById("refused").hidden, doc.getElementById("enter").hidden], [false, true], c.name)
+      continue
+    }
+    const {doc, shown, press} = await recovering("confirm", {request: c.request})
+    assert.deepEqual(shown(), ["make"], c.name)
+    assert.deepEqual(drawn(doc, "make-what"), {what: c.says, facts: c.facts}, c.name)
+    await press("make-passkey")
+    assert.deepEqual(shown(), ["added"], c.name)
+    assert.deepEqual(drawn(doc, "added-what"), {what: c.says, facts: c.facts}, c.name)
+  }
+})
+
+test("the sign page names who asks and gets the answer, beside what is asked, whatever is asked", async () => {
   const asks = {sign_in: "Sign in to https://evil.example", confirm: "Confirm a change to your CYFR", registry: "Claim the name @alice at cyfr.run"}
   for (const [name, asked] of Object.entries(asks)) {
     const audience = "https://evil.example"
     const request = {...signIn.requests[name].request, audience, return: `${audience}/login`}
-    const draw = (request) => {
+    const draw = async (request) => {
       const doc = documentFor("sign")
-      run_sign(doc, {...environment(null, world()), now: () => 0, location: {hash: `#${fragment(request)}`}})
+      await run_sign(doc, {...environment(null, world()), now: () => 0, location: {hash: `#${fragment(request)}`}})
       return [doc.getElementById("what").textContent, doc.getElementById("what-by").textContent]
     }
     const by = (who) => `Asked by ${who}, where your answer goes. Close this page if you did not expect that.`
-    assert.deepEqual(draw(request), [asked, by(audience)], name)
+    assert.deepEqual(await draw(request), [asked, by(audience)], name)
     const own = "http://h-abcdefghijklmn23.localhost:4000"
-    assert.equal(draw({...request, audience: own, return: `${own}/login`})[1], by("your CYFR"), name)
+    assert.equal((await draw({...request, audience: own, return: `${own}/login`}))[1], by("your CYFR"), name)
   }
 })
 
@@ -1907,7 +1979,7 @@ describe("ways on", () => {
         throw new Unreachable()
       }
     }
-    run_sign(doc, {location: {hash: `#${text}`}, now: () => now, passkeys: passkey, navigate: () => assert.fail("navigated")})
+    await run_sign(doc, {location: {hash: `#${text}`}, now: () => now, passkeys: passkey, navigate: () => assert.fail("navigated")})
     assert.equal(doc.getElementById("recover-link").href, `recover#request=${text}`)
     assert.equal(doc.getElementById("offer-way").hidden, true)
     await doc.getElementById("use-passkey").click()
@@ -1925,7 +1997,7 @@ describe("ways on", () => {
     const aborted = async () => {
       throw Object.assign(new Error("aborted"), {name: "AbortError"})
     }
-    run_sign(doc, {
+    await run_sign(doc, {
       ...environment({assert: aborted}, world()),
       now: () => now,
       location: {hash: `#${signIn.fragments.requests.sign_in}`},
@@ -1958,7 +2030,7 @@ describe("ways on", () => {
         return made
       }
       env.passkeys = {assert: late("assert"), create: late("create")}
-      run_sign(doc, env)
+      await run_sign(doc, env)
       doc.getElementById("offer-name").value = "alice"
       await doc.getElementById(press).click()
       assert.match(doc.getElementById(errorId).textContent, /has expired/, press)
@@ -1977,7 +2049,7 @@ describe("ways on", () => {
     const request = signIn.requests.sign_in.request
     const doc = documentFor("sign")
     let went = null
-    run_sign(doc, {...environment(refusing, net), now: () => now, location: {hash: `#${text}`}, navigate: (url) => (went = url)})
+    await run_sign(doc, {...environment(refusing, net), now: () => now, location: {hash: `#${text}`}, navigate: (url) => (went = url)})
     assert.equal(doc.getElementById("offer-way").hidden, true)
     await doc.getElementById("use-passkey").click()
     assert.equal(doc.getElementById("offer-way").hidden, false)
@@ -2014,7 +2086,7 @@ describe("ways on", () => {
     for (const request of requests) {
       const doc = documentFor("sign")
       const refusing = {assert: async () => { throw refused() }}
-      run_sign(doc, {...environment(refusing, net), now: () => now, location: {hash: `#${fragment(request)}`}, navigate: () => assert.fail("navigated")})
+      await run_sign(doc, {...environment(refusing, net), now: () => now, location: {hash: `#${fragment(request)}`}, navigate: () => assert.fail("navigated")})
       await doc.getElementById("use-passkey").click()
       assert.equal(doc.getElementById("ask-error").textContent, "The passkey was not used. Try again.", request.purpose)
       assert.equal(doc.getElementById("offer-way").hidden, true, request.purpose)
