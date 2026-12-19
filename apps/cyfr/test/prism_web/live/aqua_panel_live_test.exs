@@ -3281,9 +3281,10 @@ defmodule PrismWeb.AquaPanelLiveTest do
       today = today!(me)
       now = DateTime.utc_now()
 
-      # 230 threads at work, 260 archived and 210 earlier days, each kind
-      # past the store's own window, in one order of activity, and the
-      # oldest of either holds a post unread.
+      # 55 archived and 55 earlier days in one order of activity, each kind
+      # past one page and both on each of the three, and the oldest of
+      # either holds a post unread. That the list reaches past the store's
+      # own window is `Aqua.ThreadListTest`'s.
       thread = fn n, fields ->
         at = DateTime.add(now, -n * 60, :second)
 
@@ -3305,10 +3306,10 @@ defmodule PrismWeb.AquaPanelLiveTest do
         )
       end
 
-      work = for n <- 1..230, do: thread.(n, %{title: "Work #{n}", workspace_state: "done"})
+      work = for n <- 1..2, do: thread.(n, %{title: "Work #{n}", workspace_state: "done"})
 
       shelved =
-        for n <- 1..260,
+        for n <- 1..55,
             do:
               thread.(2 * n + 1000, %{
                 title: "Archived #{n}",
@@ -3317,7 +3318,7 @@ defmodule PrismWeb.AquaPanelLiveTest do
               })
 
       days =
-        for n <- 1..210 do
+        for n <- 1..55 do
           day = Date.add(today.day, -n)
           thread.(2 * n + 1001, %{kind: "daily", day: day, title: Threads.day_title(day)})
         end
@@ -3346,7 +3347,7 @@ defmodule PrismWeb.AquaPanelLiveTest do
 
       desktop = settled_desktop!(conn)
       panel = child!(desktop, "aqua-panel")
-      assert length(works(panel)) == 230
+      assert length(works(panel)) == 2
 
       assert has_element?(
                panel,
@@ -3358,11 +3359,11 @@ defmodule PrismWeb.AquaPanelLiveTest do
 
       earlier!(panel)
       assert listed.() == Enum.take(ids, 50)
-      assert has_element?(panel, ~s(#{older}[aria-label="Show older, 2 unread"]))
 
       pages =
         Enum.reduce_while(Stream.iterate(1, &(&1 + 1)), 1, fn _n, pages ->
           if has_element?(panel, older, "Show older") do
+            assert has_element?(panel, ~s(#{older}[aria-label="Show older, 2 unread"]))
             assert summed(panel) == {2, 2}
             press!(panel, older)
             row = "aqua-strip-thread-#{Enum.at(ids, pages * 50)}"
@@ -3374,7 +3375,7 @@ defmodule PrismWeb.AquaPanelLiveTest do
           end
         end)
 
-      assert pages == 10
+      assert pages == 3
       assert listed.() == ids
       assert summed(panel) == {2, 2}
 
@@ -3387,7 +3388,7 @@ defmodule PrismWeb.AquaPanelLiveTest do
 
       # Chats page the same.
       chats =
-        for n <- 1..60 do
+        for n <- 1..51 do
           {:ok, chat} = Sanctum.SharedThreads.create(instance(), user.user_id, "Chat #{n}")
           {:ok, _} = Sanctum.SharedThreads.archive(instance(), user.user_id, chat.id)
           chat.id
