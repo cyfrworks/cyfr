@@ -930,7 +930,7 @@ defmodule PrismWeb.CanvasLive do
         aria-label="More options"
         phx-window-keydown={shut_menu(@frame.id)}
         phx-key="Escape"
-        class="hidden absolute right-0 top-10 min-w-[12rem] max-w-[calc(100vw-2rem)] max-h-[calc(100dvh-var(--canvas-dock-top)-7.5rem)] overflow-y-auto overflow-x-hidden overscroll-contain rounded-2xl bg-surface-raised p-2 text-note font-medium text-text-primary shadow-xl"
+        class="menu hidden absolute right-0 top-10 min-w-[12rem] max-w-[calc(100vw-2rem)] max-h-[calc(100dvh-var(--canvas-dock-top)-7.5rem)] overflow-y-auto overflow-x-hidden overscroll-contain"
       >
         <button
           type="button"
@@ -939,7 +939,6 @@ defmodule PrismWeb.CanvasLive do
           phx-key="Escape"
           data-canvas-menu="minimise"
           phx-click={shut_menu(@frame.id) |> JS.push("frame_minimise", value: %{frame: @frame.id})}
-          class="block min-h-11 w-full rounded-lg px-3.5 py-2 text-left hover:bg-surface-overlay focus-visible:-outline-offset-3"
         >
           Minimise
         </button>
@@ -951,7 +950,6 @@ defmodule PrismWeb.CanvasLive do
           phx-key="Escape"
           data-canvas-menu="window"
           phx-click={shut_menu(@window, @frame.id)}
-          class="block min-h-11 w-full rounded-lg px-3.5 py-2 text-left hover:bg-surface-overlay focus-visible:-outline-offset-3"
         >
           Back to window
         </button>
@@ -963,7 +961,6 @@ defmodule PrismWeb.CanvasLive do
           phx-key="Escape"
           data-canvas-menu="share"
           phx-click={shut_menu(@frame.id) |> JS.push("share_tincture", value: %{frame: @frame.id})}
-          class="block min-h-11 w-full rounded-lg px-3.5 py-2 text-left hover:bg-surface-overlay focus-visible:-outline-offset-3"
         >
           Share
         </button>
@@ -976,7 +973,6 @@ defmodule PrismWeb.CanvasLive do
           phx-click={
             shut_menu(@frame.id) |> JS.push("close_active_tincture", value: %{frame: @frame.id})
           }
-          class="block min-h-11 w-full rounded-lg px-3.5 py-2 text-left hover:bg-surface-overlay focus-visible:-outline-offset-3"
         >
           Close
         </button>
@@ -991,7 +987,6 @@ defmodule PrismWeb.CanvasLive do
           phx-click={shut_menu(other.push, @frame.id)}
           aria-label={other.title}
           title={other.title}
-          class="flex min-h-11 w-full items-center gap-2 rounded-lg px-3.5 py-2 text-left hover:bg-surface-overlay focus-visible:-outline-offset-3"
         >
           <.app_icon icon={other.icon} />
           <span class="min-w-0 truncate">{other.name}</span>

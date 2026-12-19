@@ -2271,7 +2271,7 @@ defmodule PrismWeb.ProgramsLive do
   # A select and a text area drawn as `input/1` draws a field.
   defp select_class,
     do:
-      "w-full rounded-lg border border-border-default bg-surface-base px-4 py-2 text-read text-text-primary focus:border-border-focus focus:outline-none"
+      "w-full rounded-lg border border-border-control bg-surface-raised px-3.5 py-2 text-read text-text-primary"
 
   # Whether the program has any of what Advanced holds.
   defp reach_set?(prefill) do

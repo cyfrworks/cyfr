@@ -452,6 +452,36 @@ body {
   .icon-button { width: 44px; height: 44px; }
 }
 
+/* A menu: what floats beside its button, a row for each act. */
+.menu {
+  padding: 8px;
+  border-radius: var(--radius-2xl);
+  background: var(--color-surface-raised);
+  box-shadow: var(--shadow-lg);
+  color: var(--color-text-primary);
+}
+.menu > button {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  min-height: 44px;
+  padding: 6px 14px;
+  border-radius: var(--radius-lg);
+  font-weight: var(--font-weight-medium);
+  text-align: left;
+}
+.menu > button:hover { background: var(--color-surface-overlay); }
+.menu > button:focus-visible { outline-offset: -3px; }
+
+/* A button that takes no press is grey, unless it is one at work, which
+ * keeps its colours while it turns its spinner. */
+.btn:disabled:not([aria-busy="true"], .phx-click-loading, .phx-submit-loading *) {
+  border-color: transparent;
+  background: var(--color-surface-overlay);
+  color: var(--color-text-muted);
+}
+
 /* A press at work: the button a click or a form's submit is still out for
  * turns its spinner, as one the server says is busy does (`button/1`). */
 .btn-spinner {

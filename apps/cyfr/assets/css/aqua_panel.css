@@ -160,17 +160,12 @@
   position: fixed;
   inset: auto auto 12rem calc(var(--thread-list, 0px) + 6px);
   margin: 0;
-  padding: 8px;
-  border-radius: var(--radius-2xl);
-  background: var(--color-surface-raised);
-  box-shadow: var(--shadow-lg);
-  color: var(--color-text-primary);
+  border: 0;
+  white-space: nowrap;
 }
 @supports (top: anchor(top)) {
   .aqua-strip-new { position-anchor: --strip-start; top: anchor(top); bottom: auto; }
 }
-.aqua-strip-new > button { display: flex; align-items: center; gap: 12px; width: 100%; min-height: 44px; padding: 0 14px; border-radius: var(--radius-lg); font-weight: var(--font-weight-medium); text-align: left; white-space: nowrap; }
-.aqua-strip-new > button:hover { background: var(--color-surface-overlay); }
 
 /* The door's button for a person with no athanor of their own: drawn
  * while the door holds something shared with them. */
