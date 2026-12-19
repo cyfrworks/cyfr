@@ -56,6 +56,12 @@ defmodule Aqua.IntentsTest do
     end
   end
 
+  test "a request for the person's keyboard, or to open or close a panel, is unknown" do
+    for kind <- ~w(ui.overlay.focus_input ui.overlay.open ui.overlay.close) do
+      assert Intents.validate(%{"kind" => kind}) == {:error, "unknown kind: #{inspect(kind)}"}
+    end
+  end
+
   test "no intent writes a layout" do
     for kind <- kinds(), do: refute(kind =~ "layout")
 

@@ -11,8 +11,9 @@
 //   carries tabindex="-1" so a click anywhere inside it gives it focus and
 //   the shortcut follows the pane the person last touched.
 // - `aqua:intents` carries the intents parsed out of the assistant's reply
-//   (focusing the message box, copying) as `{pane, intents}`; a navigate is
-//   never pushed, since the panel offers it as a link. LiveView dispatches
+//   (copying text) as `{pane, intents}`; a navigate is never pushed, since
+//   the panel offers it as a link, and none takes the focus, which is the
+//   person's. LiveView dispatches
 //   a pushed event to every hook on the page, so a pane acts only on a
 //   payload whose `pane` names its own DOM id.
 // - `aqua:held_send` is the send the server holds while the athanor is being
@@ -21,7 +22,7 @@
 //   back as `restore_draft` when the pane mounts, so a reload mid-wait
 //   retries the same send under the same identity.
 
-import {isMac} from "../platform"
+import {isMac} from "../platform.js"
 
 function isHaltShortcut(event) {
   const modifier = isMac ? event.metaKey : event.ctrlKey
@@ -86,13 +87,6 @@ const Thread = {
   _dispatchIntent(intent) {
     if (!intent || typeof intent.kind !== "string") return
     switch (intent.kind) {
-      case "overlay_open": {
-        const ta = this.el.querySelector("textarea[name='message']")
-        if (ta) ta.focus()
-        break
-      }
-      case "overlay_close":
-        break
       case "copy_clipboard":
         if (navigator.clipboard && typeof intent.text === "string") {
           navigator.clipboard.writeText(intent.text).catch(() => {

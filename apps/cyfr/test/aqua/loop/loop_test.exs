@@ -1620,9 +1620,9 @@ defmodule Aqua.LoopTest do
 
   test "two rounds that reuse one call id are each answered by their own row",
        %{ctx: ctx, thread: thread} do
-    turn = accept!(ctx, thread, "@aqua close it twice")
-    close = %{"kind" => "ui.overlay.close"}
-    script!([calls([{"a", "ui", close}]), calls([{"a", "ui", close}]), reply("closed")])
+    turn = accept!(ctx, thread, "@aqua copy it twice")
+    copy = %{"kind" => "ui.copy_clipboard", "text" => "friday"}
+    script!([calls([{"a", "ui", copy}]), calls([{"a", "ui", copy}]), reply("copied")])
 
     assert :completed = Task.await(run(ctx, turn), 60_000)
     {:ok, steps} = Tape.steps(ctx, turn)
@@ -2857,7 +2857,8 @@ defmodule Aqua.LoopTest do
 
   test "the step cap ends a turn that never stops calling", %{ctx: ctx, thread: thread} do
     turn = accept!(ctx, thread, "@aqua loop forever")
-    script!(List.duplicate(calls([{"u", "ui", %{"kind" => "ui.overlay.close"}}]), 40))
+    copy = %{"kind" => "ui.copy_clipboard", "text" => "friday"}
+    script!(List.duplicate(calls([{"u", "ui", copy}]), 40))
     assert {:failed, @step_cap} = Task.await(run(ctx, turn), 120_000)
     assert {:ok, %{status: "failed", error: @step_cap}} = Tape.turn(ctx, turn.id)
 
@@ -2871,7 +2872,7 @@ defmodule Aqua.LoopTest do
 
     assert_receive %ThreadEvent{
                      kind: :intents,
-                     data: %{intents: [%{kind: "overlay_close"}], user_id: _}
+                     data: %{intents: [%{kind: "copy_clipboard"}], user_id: _}
                    },
                    5_000
   end

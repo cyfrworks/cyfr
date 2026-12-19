@@ -14,15 +14,13 @@ defmodule Aqua.Intents do
   does not read the router. Resource-focus intents compute their target
   paths, and so does `ui.thread.show`, of one thread by its id. Each is a
   link the person presses (`PrismWeb.ThreadPaneLive`): no intent moves
-  their screen.
+  their screen or takes their keyboard.
 
   The vocabulary, exactly the kinds `validate/1` reads (any other is
   refused as unknown), reaches the browser and nothing else: no
   intent writes a person's state. Arranging the canvases is the `layout`
   tool's `edit`, called through the gate like any tool.
   """
-
-  @allowed_overlay_states ~w(half full)
 
   # One optional colon: an external MCP server's tool is proposed as
   # `server:tool`, the shape `kind_for/2`'s `:external` branch speaks.
@@ -47,25 +45,6 @@ defmodule Aqua.Intents do
         else: {:error, "ui.thread.show: 'thread' must be a thread's id"}
     end
   end
-
-  def validate(%{"kind" => "ui.overlay.open"} = obj) do
-    case Map.get(obj, "state") do
-      nil ->
-        {:ok, %{kind: "overlay_open"}}
-
-      state when is_binary(state) ->
-        if state in @allowed_overlay_states do
-          {:ok, %{kind: "overlay_open", state: state}}
-        else
-          {:error, "ui.overlay.open: state must be \"half\" or \"full\""}
-        end
-
-      _other ->
-        {:error, "ui.overlay.open: state must be a string"}
-    end
-  end
-
-  def validate(%{"kind" => "ui.overlay.close"} = _obj), do: {:ok, %{kind: "overlay_close"}}
 
   def validate(%{"kind" => "ui.copy_clipboard"} = obj) do
     case Map.get(obj, "text") do

@@ -1541,7 +1541,11 @@ defmodule PrismWeb.ShellThreadCanvasTest do
       assert shown(view) == "daily"
     end
 
-    test "nothing a turn asks of the browser moves the screen, whatever its kind",
+    # What the browser is handed is copied text alone, which its hook does
+    # without the focus (`assets/test/thread`); the panel puts the cursor in
+    # the box (`aqua:compose`) at a press of the person's only.
+    test "nothing a turn asks of the browser moves the screen or takes the keyboard, whatever " <>
+           "its kind",
          %{conn: conn, athanor: athanor, person: person} do
       edit!(person, %{"daily" => "t:local.no-canvas", "workspace" => "t:local.no-canvas"})
       [moon] = workspaces!(athanor.id, ["Moon report"], 1)
@@ -1550,8 +1554,6 @@ defmodule PrismWeb.ShellThreadCanvasTest do
       asked = [
         shows(moon.id),
         %{"kind" => "ui.navigate", "path" => "/schedules?new=&name=supplier-check"},
-        %{"kind" => "ui.overlay.open"},
-        %{"kind" => "ui.overlay.close"},
         %{"kind" => "ui.copy_clipboard", "text" => "friday"},
         %{"kind" => "ui.activity.focus", "id" => "req_a"},
         %{"kind" => "ui.execution.focus", "id" => "exec_a"},
@@ -1573,6 +1575,13 @@ defmodule PrismWeb.ShellThreadCanvasTest do
       for one <- asked do
         aqua_asks!(view, person, one)
         refute_push_event(view, "navigate", %{}, 20)
+        refute_push_event(panel(view), "aqua:compose", %{}, 0)
+
+        if one["kind"] == "ui.copy_clipboard",
+          do:
+            assert_push_event(pane(view), "aqua:intents", %{intents: [%{kind: "copy_clipboard"}]}),
+          else: refute_push_event(pane(view), "aqua:intents", %{}, 0)
+
         assert shown(view) == "daily"
         assert pane_thread(view).kind == "daily"
       end

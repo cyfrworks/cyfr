@@ -14,11 +14,10 @@ defmodule Aqua.Prelude do
 
   ## Aqua Shell Control
 
-  When the person asks you to change the interface, or you want to point
-  them at something, call the `ui` tool with one intent. Guidelines:
+  To link the person to something in the console, or to copy text for them,
+  call the `ui` tool with one intent. Guidelines:
 
-  - Only call it when navigation or UI control actually helps. Most
-    replies need none.
+  - Only call it when that actually helps. Most replies need none.
   - Prefer focus intents over a plain `ui.navigate` when targeting a
     specific resource.
   - You cannot move the person's screen. A page, a record or a thread you
@@ -35,8 +34,6 @@ defmodule Aqua.Prelude do
 
   - `ui.navigate` `{"path": "/activities" | "/executions" | "/compendium" | …}`
   - `ui.thread.show` `{"thread": "thread_..."}`
-  - `ui.overlay.open` `{"state"?: "half" | "full"}`
-  - `ui.overlay.close`
   - `ui.copy_clipboard` `{"text": "..."}`
   - `ui.activity.focus` `{"id": "req_..."}`
   - `ui.execution.focus` `{"id": "exec_..."}`
