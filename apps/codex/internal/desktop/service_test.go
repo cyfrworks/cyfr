@@ -2724,24 +2724,57 @@ func TestALinkNotWholeIsAnsweredUnread(t *testing.T) {
 }
 
 // A CYFR that could not be reached is said on the page in one sentence, and
-// why goes to the app's own output, which is all that says it.
-func TestWhyACYFRCouldNotBeReachedIsInTheAppsOutput(t *testing.T) {
+// why goes to the app's own output, which is all that says it: what failed,
+// with no address but the CYFR's scheme and host, since a request's own may
+// carry a setup token or an invitation.
+func TestWhyACYFRCouldNotBeReachedIsInTheAppsOutputWithNoSecret(t *testing.T) {
+	const secret = "c0ffee-secret"
+	reset := errors.New("read tcp 127.0.0.1:4100: connection reset by peer")
 	a := newApp(t, t.TempDir(), &http.Client{})
-	stderr := os.Stderr
-	t.Cleanup(func() { os.Stderr = stderr })
-	r, w, err := os.Pipe()
-	if err != nil {
-		t.Fatal(err)
+	for _, c := range []struct {
+		home string
+		err  error
+		want string
+	}{
+		{"https://x.test", fmt.Errorf("%w (%w)", shell.ErrUnavailable, reset),
+			"the CYFR at https://x.test did not open: CYFR could not be reached (read tcp 127.0.0.1:4100: connection reset by peer)"},
+		{"https://x.test", fmt.Errorf("%w (%w)", shell.ErrUnavailable,
+			&url.Error{Op: "Get", URL: "https://x.test/device/websocket?token=" + secret, Err: reset}),
+			"the CYFR at https://x.test did not open: read tcp 127.0.0.1:4100: connection reset by peer"},
+		// An address in an error's words alone, quoted, a link's among them,
+		// over two lines.
+		{"https://x.test", fmt.Errorf("%w (%v)", shell.ErrUnavailable,
+			"Get \"https://x.test/setup#"+secret+"\": EOF\ncyfr://link/1/4100/tcp/invite#"+secret+" and /invite#"+secret+" ended"),
+			"the CYFR at https://x.test did not open: CYFR could not be reached (Get \" EOF and /invite ended)"},
+		{"https://ada:" + secret + "@x.test:8443/setup?token=" + secret + "#" + secret, fmt.Errorf("%w (EOF)", shell.ErrUnavailable),
+			"the CYFR at https://x.test:8443 did not open: CYFR could not be reached (EOF)"},
+	} {
+		got, said := a.notOpenedSaying(t, c.home, c.err)
+		if want := (answer{Home: c.home, Error: shell.Sentence(shell.ErrUnavailable), Retry: true}); got != want {
+			t.Errorf("the page is told %+v, not %+v", got, want)
+		}
+		if said != c.want+"\n" || strings.Contains(said, secret) {
+			t.Errorf("the app's output held %q, not %q", said, c.want)
+		}
 	}
+}
+
+// notOpenedSaying is notOpened's answer for err, and what it wrote to the
+// app's own output.
+func (a *app) notOpenedSaying(t *testing.T, home string, err error) (answer, string) {
+	t.Helper()
+	r, w, piped := os.Pipe()
+	if piped != nil {
+		t.Fatal(piped)
+	}
+	stderr := os.Stderr
 	os.Stderr = w
-	got := a.notOpened(t.Context(), a.epoch, "https://x.test", &signedIn{rec: &holder.Record{}}, fmt.Errorf("%w (connection reset)", shell.ErrUnavailable))
+	got := a.notOpened(t.Context(), a.epoch, home, &signedIn{rec: &holder.Record{}}, err)
 	os.Stderr = stderr
 	w.Close()
-	if want := (answer{Home: "https://x.test", Error: shell.Sentence(shell.ErrUnavailable), Retry: true}); got != want {
-		t.Fatalf("the page is told %+v, not %+v", got, want)
+	said, read := io.ReadAll(r)
+	if read != nil {
+		t.Fatal(read)
 	}
-	said, err := io.ReadAll(r)
-	if want := "the CYFR at https://x.test did not open: CYFR could not be reached (connection reset)\n"; err != nil || string(said) != want {
-		t.Fatalf("the app's output held %q (%v), not %q", said, err, want)
-	}
+	return got, string(said)
 }

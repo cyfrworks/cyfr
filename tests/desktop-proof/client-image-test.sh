@@ -47,7 +47,7 @@ trap 'rm -rf "$BASE"' EXIT
 TREE="$BASE/tree"
 mkdir -p "$TREE/tests/desktop-proof" "$TREE/tests/release-boot" "$TREE/tests/browser" "$TREE/tests/identity-proof" \
   "$TREE/scripts/ci" "$BASE/bin" "$BASE/system"
-cp "$HERE/home.sh" "$HERE/client.sh" "$HERE/image-release.sh" "$HERE/refused.sh" "$HERE/scrub-lines.mjs" "$HERE/scrub.mjs" \
+cp "$HERE/home.sh" "$HERE/client.sh" "$HERE/image-release.sh" "$HERE/refused.sh" "$HERE/scrub-kept.mjs" "$HERE/scrub-lines.mjs" "$HERE/scrub.mjs" \
   "$TREE/tests/desktop-proof/"
 cp "$ROOT/scripts/ci/retry.sh" "$TREE/scripts/ci/"
 for name in one two three; do
@@ -71,8 +71,8 @@ identity_directory() { IDENTITY_FRONTS[$1]="127.0.0.$((${#IDENTITY_FRONTS[@]} + 
 identity_env() { :; }
 identity_reaches_directory() { :; }
 SERVER_CELLS=()
-identity_start() { SERVER_CELLS+=("$1"); echo "booted with a-secret" >"$1/boot.log"; }
-cell_cyfr() { [ "$2" = rpc ] && printf 'REFUSED=12:00 - - unavailable why\nREFUSED=1 in all\n'; }
+identity_start() { SERVER_CELLS+=("$1"); echo "booted with a-secret at http://x.test/setup#a-token" >"$1/boot.log"; }
+cell_cyfr() { [ "$2" = rpc ] && printf 'REFUSED=12:00 - - unavailable why a-secret at /invite?code=a-code\nREFUSED=1 in all\n'; }
 redact_log() { sed 's/a-secret/[REDACTED]/'; }
 identity_standin() { :; }
 identity_front_start() { :; }
@@ -218,8 +218,8 @@ check "failing: the script's failure is reported, then the image left behind" \
   '[ "$(grep "^::error::" "$BASE/failing/log")" = "$(printf "::error::tests/desktop-proof/one/run.sh failed\n::error::could not remove the client image %s" "$image")" ]'
 kept_of() { (cd "$BASE/failing/out" && find . -name 'refused-*' -o -name 'cyfr-*.log') | LC_ALL=C sort | paste -sd " "; }
 check "failing: what the failed script's CYFR refused and its log, redacted, are kept, and no other's" \
-  '[ "$(kept_of)" = "./one/cyfr-x.log ./one/refused-x.txt" ] && [ "$(cat "$BASE/failing/out/one/refused-x.txt")" = "$(printf "12:00 - - unavailable why\n1 in all")" ] &&
-    [ "$(cat "$BASE/failing/out/one/cyfr-x.log")" = "booted with [REDACTED]" ]'
+  '[ "$(kept_of)" = "./one/cyfr-x.log ./one/refused-x.txt" ] && [ "$(cat "$BASE/failing/out/one/refused-x.txt")" = "$(printf "12:00 - - unavailable why [REDACTED] at /invite?\n1 in all")" ] &&
+    [ "$(cat "$BASE/failing/out/one/cyfr-x.log")" = "booted with [REDACTED] at http://x.test/setup#" ]'
 
 run_case kept "" refuse
 check "kept: every script passes, and the run fails naming the image left behind" \

@@ -172,13 +172,19 @@ cleanup() {
     [ "$code" -eq 0 ] || tail -n 30 "$APP_LOG" >&2 2>/dev/null || true
   fi
   identity_front_stop
-  # Of a script that failed, what each CYFR refused and the end of its log.
+  # Of a script that failed, what each CYFR refused and the end of its log,
+  # each through both redactions: the cell's secrets and every credential the
+  # release's names (redact_log), then each address's query, fragment and
+  # credential (scrub.mjs). One that does not pass both is not kept.
   if [ "$code" -ne 0 ]; then
-    local cell
+    local cell raw="$WORK/raw"
+    mkdir -p "$raw"
+    printf '%s\n' ${LOG_SECRETS[@]+"${LOG_SECRETS[@]}"} >"$WORK/withheld"
     for cell in ${SERVER_CELLS[@]+"${SERVER_CELLS[@]}"}; do
-      refused_by cell_cyfr "$cell" >"$FIXTURE/out/refused-$(basename "$cell").txt" 2>&1 || true
-      tail -n 300 "$cell/boot.log" | redact_log "$cell" >"$FIXTURE/out/cyfr-$(basename "$cell").log" || true
+      refused_by cell_cyfr "$cell" | redact_log "$cell" >"$raw/refused-$(basename "$cell").txt" || rm -f "$raw/refused-$(basename "$cell").txt"
+      tail -n 300 "$cell/boot.log" | redact_log "$cell" >"$raw/cyfr-$(basename "$cell").log" || rm -f "$raw/cyfr-$(basename "$cell").log"
     done
+    node "$HERE/scrub-kept.mjs" "$WORK/withheld" "$FIXTURE/out" $(find "$raw" -type f) >/dev/null || true
   fi
   ( server_stop ) || [ "$code" -ne 0 ] || code=1
   docker ps -aq --filter "name=^$CELLS-" | xargs -r docker rm -f >/dev/null 2>&1 || true

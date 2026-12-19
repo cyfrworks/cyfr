@@ -182,10 +182,13 @@ page gone within a tenth of a second.
 
 A script that failed keeps three things more, so that a wait that ran out
 names its cause: each CYFR's refusals, with when, their class and their
-reason (`refused-CELL.txt`, `refused.sh`), the end of its log, redacted
+reason (`refused-CELL.txt`, `refused.sh`), the end of its log
 (`cyfr-CELL.log`), and in the app's output why the app's cyfr could not
-reach a CYFR, which the page says in one sentence alone. The setup proof
-keeps its folder's refusals and what every window showed.
+reach a CYFR, which the page says in one sentence alone. The first two lose
+the cell's secrets and what `redact_log` names, then each address's query
+and fragment and the credential in its path (`scrub.mjs`). The setup proof
+keeps its folder's refusals, through its one scrub, and what every window
+showed.
 
 What a proof records holds no credential: headings and notices, never a
 page's text, and addresses cut at their fragment or query and without the

@@ -17,8 +17,10 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -1223,9 +1225,32 @@ func (s *Service) notOpened(run context.Context, epoch uint64, home string, who 
 	if silent {
 		// The page says only that it could not be reached: why goes to the
 		// app's own output, for whoever reads it.
-		fmt.Fprintf(os.Stderr, "the CYFR at %s did not open: %v\n", home, err)
+		fmt.Fprintf(os.Stderr, "the CYFR at %s did not open: %s\n", hostOf(home), cause(err))
 	}
 	return answer{Home: home, Error: shell.Sentence(err), Retry: silent}
+}
+
+// An address in what an error says, and a query or a fragment standing
+// without one.
+var addressed = regexp.MustCompile(`[A-Za-z][A-Za-z0-9+.-]*://\S*|[?#]\S*`)
+
+// cause is what failed in err, on one line, with no address: a request's
+// error names the one it was made at, whose query or fragment may carry a
+// setup token or an invitation.
+func cause(err error) string {
+	for asked := new(url.Error); errors.As(err, &asked) && asked.Err != nil; {
+		err = asked.Err
+	}
+	return strings.Join(strings.Fields(addressed.ReplaceAllString(err.Error(), "")), " ")
+}
+
+// hostOf is the address home as its scheme and host alone.
+func hostOf(home string) string {
+	u, err := url.Parse(home)
+	if err != nil {
+		return "an address that does not read"
+	}
+	return u.Scheme + "://" + u.Host
 }
 
 // publish commits the selection sel and serves the pages of sh, its shell,
