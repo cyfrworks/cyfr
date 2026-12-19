@@ -317,7 +317,7 @@ defmodule PrismWeb.CoreComponents do
     do: "bg-error-surface text-status-error"
 
   defp badge_color_class("yellow"),
-    do: "bg-wait-surface text-status-warning"
+    do: "bg-warning-surface text-status-warning"
 
   defp badge_color_class("blue"),
     do: "bg-surface-overlay text-status-info"
@@ -333,7 +333,7 @@ defmodule PrismWeb.CoreComponents do
   # ink that is read on it, in light and in dark (which a test measures).
   @tints [
     "bg-work-surface text-status-success",
-    "bg-wait-surface text-status-warning",
+    "bg-warning-surface text-status-warning",
     "bg-error-surface text-status-error",
     "bg-surface-overlay text-status-info"
   ]

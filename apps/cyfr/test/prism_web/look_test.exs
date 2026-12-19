@@ -95,7 +95,8 @@ defmodule PrismWeb.LookTest do
       for name <- ~w(surface-base surface-raised surface-overlay accent-primary accent-hover
                      accent-muted on-accent text-primary text-secondary text-muted border-default
                      border-control border-focus status-success status-error status-warning
-                     status-info work-surface wait-surface error-surface magic) do
+                     status-info work-surface warning-surface error-surface magic
+                     wait wait-surface) do
         assert {"#" <> _, "#" <> _} = roles["--color-" <> name], name
       end
 
@@ -129,11 +130,22 @@ defmodule PrismWeb.LookTest do
       for side <- [0, 1],
           {ink, ground} <- [
             {"status-success", "work-surface"},
-            {"status-warning", "wait-surface"},
+            {"status-warning", "warning-surface"},
+            {"magic", "wait-surface"},
             {"status-error", "error-surface"}
           ] do
         ratio = contrast(of.(ink, side), of.(ground, side))
         assert ratio >= 4.5, "#{ink} on #{ground}: #{Float.round(ratio, 2)}"
+      end
+
+      # The star that says something waits, a mark beside its words, on every
+      # ground it stands on: the strip and its rows, a person's and today's
+      # tile, and the ground of its own words.
+      for side <- [0, 1],
+          ground <- ~w(surface-base surface-raised surface-overlay accent-primary
+                       work-surface warning-surface error-surface wait-surface) do
+        ratio = contrast(of.("wait", side), of.(ground, side))
+        assert ratio >= 3.0, "wait on #{ground}, #{side}: #{Float.round(ratio, 2)}"
       end
 
       # A status said in words, on every ground a page has.

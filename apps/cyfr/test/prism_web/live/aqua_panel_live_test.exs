@@ -1309,7 +1309,7 @@ defmodule PrismWeb.AquaPanelLiveTest do
     {panel, _html} = open_panel(desktop!(conn))
 
     assert has_element?(panel, ~s(#aqua-panel-work-#{waiting.id}[data-state="needs_you"]))
-    assert has_element?(panel, row_state(waiting) <> ".text-status-warning", "Needs you")
+    assert has_element?(panel, row_state(waiting) <> ".text-magic", "Needs you")
     assert has_element?(panel, ~s(#aqua-panel-work-#{stopped.id}[data-state="stopped"]))
     assert has_element?(panel, row_state(stopped), "Stopped")
     assert has_element?(panel, ~s(#aqua-panel-work-#{broken.id}[data-state="error"]))

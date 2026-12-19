@@ -5,7 +5,7 @@
  * stands and how it moves. It takes no room and no press. The panel's
  * clock (js/aqua_panel/sparkle.js) gives one star at a time `data-moves`:
  * "arrive", once, as something arrives, when it lands in a short shower of
- * gold and purple; "turn", on its turn, when it lets go of two grains that
+ * small stars and gold; "turn", on its turn, when it lets go of two grains that
  * drift down and fade. Without it, or with reduced motion asked for, it is
  * still. Each grain's flight is its own properties: where it flies (--x,
  * --y), where it falls (--x2, --y2) and when it leaves (--at). */

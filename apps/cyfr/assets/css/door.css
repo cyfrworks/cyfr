@@ -97,12 +97,12 @@
 .door-words { grid-area: words; display: -webkit-box; overflow: hidden; color: var(--color-text-muted); font-size: var(--text-label); line-height: var(--text-label--line-height); -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
 .door-new {
   grid-area: new;
-  display: flex;
-  align-items: center;
-  gap: 5px;
-  color: var(--color-magic);
+  padding: 2px 10px;
+  border-radius: 9999px;
+  background: var(--color-surface-overlay);
   font-size: var(--text-label);
   font-weight: var(--font-weight-semibold);
+  line-height: var(--text-label--line-height);
 }
 
 /* On a phone the door takes the screen. */

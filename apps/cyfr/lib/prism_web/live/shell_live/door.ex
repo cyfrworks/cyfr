@@ -154,7 +154,7 @@ defmodule PrismWeb.ShellLive.Door do
               <.flask :if={!item.icon_url && !item.icon_emoji} name={item.name} />
             </span>
             <span class="door-name">{item.name}</span>
-            <span :if={item.new} data-door-new class="door-new"><.new_star /> New</span>
+            <span :if={item.new} data-door-new class="door-new">New</span>
             <span :if={item.words} class="door-words">{item.words}</span>
           </button>
         </li>

@@ -110,6 +110,8 @@
 }
 .aqua-strip-icon[data-shape="people"] { border-radius: 9999px; }
 .aqua-strip-foot .aqua-strip-icon > .sparkle { top: 5px; right: 2px; }
+/* Just off the tip of Aqua's hat, whose purple would hide it. */
+.aqua-strip-foot #aqua-panel-waits.sparkle { top: -2px; right: -8px; }
 
 /* A row's name, beside its icon where the strip has room. Under the
  * pointer or the keyboard, the row's words: what it holds for the person
@@ -226,7 +228,7 @@
   padding: 4px 10px 4px 8px;
   border-radius: 9999px;
   background: var(--color-wait-surface);
-  color: var(--color-status-warning);
+  color: var(--color-magic);
   font-size: var(--text-label);
   font-weight: var(--font-weight-semibold);
   line-height: 1.3;
@@ -359,6 +361,7 @@
   .aqua-strip-row { flex: 1; flex-direction: column; justify-content: center; gap: 2px; height: auto; padding: 0; border-radius: 0; }
   .aqua-strip-foot .aqua-strip-icon { height: 26px; }
   .aqua-strip-foot .aqua-strip-icon > .sparkle { top: 4px; right: 1px; }
+  .aqua-strip-foot #aqua-panel-waits.sparkle { top: 2px; right: -6px; }
   .aqua-strip-name { flex: none; font-size: var(--text-label); line-height: var(--text-label--line-height); }
 
   /* The list and the panel each take the screen, over the bar. */

@@ -294,7 +294,7 @@
   padding: 0 12px 0 10px;
   border-radius: var(--radius-lg);
   background: var(--color-wait-surface);
-  color: var(--color-status-warning);
+  color: var(--color-magic);
   font-size: var(--text-note);
   font-weight: var(--font-weight-semibold);
   white-space: nowrap;
@@ -307,7 +307,7 @@
 .canvas-dock-wait-closes { padding-right: 4px; cursor: default; }
 .canvas-dock-wait-closes button { display: flex; align-items: center; gap: 8px; height: 100%; border-radius: var(--radius-md); cursor: pointer; }
 .canvas-dock-wait-closes button + button { height: 26px; padding: 0 6px; }
-.canvas-dock-wait-closes button + button:hover { background: color-mix(in srgb, var(--color-status-warning) 18%, transparent); }
+.canvas-dock-wait-closes button + button:hover { background: color-mix(in srgb, var(--color-wait) 18%, transparent); }
 .canvas-dock-app {
   display: flex;
   align-items: center;

@@ -33,9 +33,11 @@
 /* The roles. The pages name their colours by these. The app's own pages
  * copy this block (apps/codex/internal/desktop/assets/tokens.css), and the
  * canvases CYFR ships copy its values. The solid button is ink, not a
- * hue: teal is for what is chosen, focused or done, and purple (`magic`,
- * the hat's) for the star, which says that something waits or is new. A surface named for a state is the
- * ground its ink stands on. */
+ * hue: teal is for what is chosen, focused or done, and purple, the hat's,
+ * says one thing, that something waits for the person: the star (`wait`),
+ * its words (`magic`) and the ground they stand on (`wait-surface`). Each
+ * other `-surface` named for a state is the ground that state's ink stands
+ * on, `work` the ground of success. */
 @theme {
   --color-surface-base: light-dark(#f6f6f3, #1d1e1c);
   --color-surface-raised: light-dark(#ffffff, #262725);
@@ -60,9 +62,11 @@
   --color-status-info: light-dark(#155577, #9dd9f1);
 
   --color-work-surface: light-dark(#dcefeb, #1d413c);
-  --color-wait-surface: light-dark(#fbedbd, #4c3612);
+  --color-warning-surface: light-dark(#fbedbd, #4c3612);
   --color-error-surface: light-dark(#ffecef, #482c33);
   --color-magic: light-dark(#6b34a3, #cba6f3);
+  --color-wait: light-dark(#8e53c8, #a66fe0);
+  --color-wait-surface: light-dark(#eee4fa, #37284d);
 }
 
 /* The colours of the drawings alone (`PrismWeb.Drawings`). */

@@ -7,8 +7,8 @@ defmodule PrismWeb.Drawings do
   that is Aqua (`aqua/1`, `bath/1`), the flask a tincture wears when it
   ships no icon of its own (`flask/1`), and the marks that say something:
   the star, that something waits for the person (`waits/1`, and on a
-  thread's icon `sparkle/1`, which moves now and then) or that a tincture is
-  new (`new_star/1`), and bubbles, that Aqua is at work (`bubbles/1`).
+  thread's icon `sparkle/1`, which moves now and then), and bubbles, that
+  Aqua is at work (`bubbles/1`).
 
   Each is an inline SVG in the colours of `assets/css/app.css`, so it
   follows light and dark. None says anything to a screen reader: the words
@@ -245,7 +245,7 @@ defmodule PrismWeb.Drawings do
   }
 
   attr :size, :atom, default: :whole, values: ~w(whole mid small grain)a
-  attr :colour, :string, default: "var(--color-magic)"
+  attr :colour, :string, default: "var(--color-wait)"
   attr :rest, :global, include: ~w(transform)
 
   defp star(assigns) do
@@ -253,17 +253,6 @@ defmodule PrismWeb.Drawings do
 
     ~H"""
     <path d={@d} fill={@colour} {@rest} />
-    """
-  end
-
-  attr :class, :any, default: "h-3.5 w-3.5"
-
-  @doc "The star beside the word New."
-  def new_star(assigns) do
-    ~H"""
-    <svg class={[@class, "shrink-0"]} viewBox="-10 -10 20 20" aria-hidden="true">
-      <.star />
-    </svg>
     """
   end
 
@@ -281,21 +270,21 @@ defmodule PrismWeb.Drawings do
     """
   end
 
-  # The grains of the shower a star lands in, gold and purple in turn, each
+  # What a star lands among, small stars and dots of gold in turn, each
   # with where it flies, where it falls and when it leaves; and the two a
   # resting star lets go of (`assets/css/sparkle.css` moves them).
   @shower [
-    {:gold, "--x:-18px;--y:-9px;--x2:-25px;--y2:15px;--at:0ms"},
+    {:star, "--x:-18px;--y:-9px;--x2:-25px;--y2:15px;--at:0ms"},
     {:dust, "--x:-12px;--y:-15px;--x2:-17px;--y2:21px;--at:60ms"},
-    {:gold, "--x:-5px;--y:-17px;--x2:-8px;--y2:25px;--at:20ms"},
+    {:star, "--x:-5px;--y:-17px;--x2:-8px;--y2:25px;--at:20ms"},
     {:dust, "--x:3px;--y:-18px;--x2:4px;--y2:24px;--at:90ms"},
-    {:gold, "--x:9px;--y:-15px;--x2:9px;--y2:23px;--at:40ms"},
+    {:star, "--x:9px;--y:-15px;--x2:9px;--y2:23px;--at:40ms"},
     {:dust, "--x:13px;--y:-8px;--x2:12px;--y2:16px;--at:110ms"},
     {:dust, "--x:-9px;--y:-8px;--x2:-12px;--y2:28px;--at:170ms"},
-    {:gold, "--x:6px;--y:-9px;--x2:6px;--y2:28px;--at:210ms"}
+    {:star, "--x:6px;--y:-9px;--x2:6px;--y2:28px;--at:210ms"}
   ]
   @drift [
-    {:gold, "--x:6px;--x2:3px;--at:500ms"},
+    {:star, "--x:6px;--x2:3px;--at:500ms"},
     {:dust, "--x:-5px;--x2:-1px;--at:1100ms"}
   ]
 
@@ -338,14 +327,14 @@ defmodule PrismWeb.Drawings do
     ~H"""
     <path
       d="M-.15 -1.65C.85 -1.72 1.62 -.95 1.6 .05C1.57 1.05 .8 1.7 -.15 1.62C-1.1 1.55 -1.66 .85 -1.6 -.12C-1.55 -.95 -1 -1.58 -.15 -1.65Z"
-      fill="var(--color-magic)"
+      fill="var(--yuzu)"
     />
     """
   end
 
   defp grain(assigns) do
     ~H"""
-    <.star size={:grain} colour="var(--yuzu)" />
+    <.star size={:grain} />
     """
   end
 
@@ -441,9 +430,9 @@ defmodule PrismWeb.Drawings do
           stroke-linecap="round"
         />
       </g>
-      <.star transform="translate(915.5 121.5) scale(2)" />
-      <.star size={:mid} transform="translate(954.5 158.5) scale(2.1)" />
-      <.star size={:small} transform="translate(890.5 74.5) scale(2.8)" />
+      <.star colour="var(--yuzu)" transform="translate(915.5 121.5) scale(2)" />
+      <.star size={:mid} colour="var(--yuzu)" transform="translate(954.5 158.5) scale(2.1)" />
+      <.star size={:small} colour="var(--yuzu)" transform="translate(890.5 74.5) scale(2.8)" />
       <path
         d="M-10 356C40 356 40 344 92 344S144 356 196 356S248 344 300 344S352 356 404 356S456 344 508 344S560 356 612 356S664 344 716 344S768 356 820 356S872 344 924 344S976 356 1028 356S1080 344 1130 344V570H-10Z"
         fill="var(--water)"

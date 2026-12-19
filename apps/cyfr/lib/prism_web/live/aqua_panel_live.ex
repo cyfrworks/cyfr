@@ -2590,7 +2590,7 @@ defmodule PrismWeb.AquaPanelLive do
                 Today<span
                   :if={@daily_waits and not daily?(@thread)}
                   id="aqua-panel-today-waits"
-                  class="text-status-warning"
+                  class="text-magic"
                 > · Needs you</span>
               </button>
           <% end %>
@@ -2944,7 +2944,7 @@ defmodule PrismWeb.AquaPanelLive do
       data-unread={@unread > 0 && @unread}
       class={[
         "flex shrink-0 items-center gap-1.5 text-label font-semibold",
-        if(@waits, do: "text-status-warning", else: "text-text-secondary")
+        if(@waits, do: "text-magic", else: "text-text-secondary")
       ]}
     >
       <.bubbles :if={@works} live />
