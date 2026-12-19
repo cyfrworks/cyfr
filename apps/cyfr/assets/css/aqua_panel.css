@@ -469,6 +469,8 @@
    * place on both sides and a second press on the same spot turns to no
    * other side. */
   .aqua-sides:not(:has(+ #aqua-panel-more)) { margin-right: 48px; }
+  /* A word a line, so at 360 wide the menu's button keeps the first line. */
+  .aqua-panel-needs { width: min-content; overflow-wrap: normal; }
   .aqua-head-name {
     display: -webkit-box;
     -webkit-box-orient: vertical;
