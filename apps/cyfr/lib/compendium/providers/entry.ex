@@ -287,7 +287,7 @@ defmodule Compendium.Providers.Entry do
             title: "Reset",
             sentence:
               "Its copy is replaced by the version CYFR ships, and every edit made to it is lost.",
-            labels: %{"replaced" => "Replaced"}
+            labels: [{"replaced", "Replaced"}]
           },
           answers: [reset_answer()]
         ),

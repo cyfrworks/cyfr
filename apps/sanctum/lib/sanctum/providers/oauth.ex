@@ -80,7 +80,7 @@ defmodule Sanctum.Providers.OAuth do
           words: %{
             title: "Set the sign-in app of the provider",
             sentence: "Accounts at this provider connect through the app you entered.",
-            labels: %{"stored" => "Its secret"}
+            labels: [{"stored", "Its secret"}]
           }
         ),
         Operation.new("oauth", "list", "List oauth", [],
@@ -164,11 +164,11 @@ defmodule Sanctum.Providers.OAuth do
             sentence:
               "Accounts at this provider that connect through it cannot refresh their " <>
                 "tokens until another app is set.",
-            labels: %{
-              "provider" => "Provider",
-              "client_id" => "Its client id",
-              "stored" => "Its stored details"
-            }
+            labels: [
+              {"provider", "Provider"},
+              {"client_id", "Its client id"},
+              {"stored", "Its stored details"}
+            ]
           }
         )
       ],

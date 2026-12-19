@@ -343,7 +343,7 @@ defmodule Aqua.Providers.Aqua do
             title: "Delete the crew member",
             sentence:
               "Its file is deleted and Aqua no longer hands it work. It cannot be brought back.",
-            labels: %{"deleted" => "Deleted"}
+            labels: [{"deleted", "Deleted"}]
           },
           answers: [
             answer(
@@ -381,12 +381,12 @@ defmodule Aqua.Providers.Aqua do
             title: "Restore what ships",
             sentence:
               "What goes is lost: an edited copy goes back to what comes with CYFR, and a crew member listed as deleted cannot be brought back. Packs of scrolls, and what Aqua may use, are kept.",
-            labels: %{
-              "consequences" => "What goes",
-              "keeps" => "Kept",
-              "reverted" => "Restored or deleted",
-              "kept" => "Kept"
-            }
+            labels: [
+              {"consequences", "What goes"},
+              {"keeps", "Kept"},
+              {"reverted", "Restored or deleted"},
+              {"kept", "Kept"}
+            ]
           },
           answers: [
             answer("restored", reset_fields(), "One agent's file restored, given name"),
@@ -671,7 +671,7 @@ defmodule Aqua.Providers.Aqua do
             title: "Delete the scroll",
             sentence:
               "Its folder leaves its pack with every file in it, and Aqua no longer reads it. It cannot be brought back.",
-            labels: %{"deleted" => "Deleted"}
+            labels: [{"deleted", "Deleted"}]
           },
           answers: [
             answer(

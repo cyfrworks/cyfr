@@ -141,10 +141,10 @@ defmodule Compendium.Providers.Registry do
           words: %{
             title: "Issue a token for the registry namespace",
             sentence: "Whoever holds it publishes to this namespace until you revoke it.",
-            labels: %{
-              "label" => "Label",
-              "registry" => "Registry"
-            }
+            labels: [
+              {"label", "Label"},
+              {"registry", "Registry"}
+            ]
           }
         ),
         Operation.new(
@@ -174,7 +174,7 @@ defmodule Compendium.Providers.Registry do
             sentence:
               "Anything publishing with it to its namespace stops being able to. If it is the " <>
                 "token this CYFR holds, get a push token again afterwards.",
-            labels: %{"revoked" => "Revoked token", "namespace" => "Namespace"}
+            labels: [{"revoked", "Revoked token"}, {"namespace", "Namespace"}]
           }
         ),
         Operation.new(
@@ -277,7 +277,7 @@ defmodule Compendium.Providers.Registry do
             sentence:
               "They stop being a member of the namespace, and every push token they made for " <>
                 "it is revoked.",
-            labels: %{"removed" => "Removed member", "namespace" => "Namespace"}
+            labels: [{"removed", "Removed member"}, {"namespace", "Namespace"}]
           }
         ),
         Operation.new(

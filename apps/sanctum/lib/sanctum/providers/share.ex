@@ -129,11 +129,12 @@ defmodule Sanctum.Providers.Share do
               sentence:
                 "Those you share it with act as you when they use it, within its daily caps.",
               labels:
-                Map.merge(card_labels(), %{
-                  "person_daily" => "Each person's daily cap",
-                  "total_daily" => "Daily cap for everyone",
-                  "warnings" => "Before you share"
-                })
+                audience_labels() ++
+                  [
+                    {"person_daily", "Each person's daily cap"},
+                    {"total_daily", "Daily cap for everyone"},
+                    {"warnings", "Before you share"}
+                  ] ++ card_labels()
             },
             answers: [
               Arg.new(
@@ -186,15 +187,16 @@ defmodule Sanctum.Providers.Share do
                 "Who it is offered to changes as listed, within its daily caps: a key is " <>
                   "used by what each of them allows, and a tincture they visit runs as you.",
               labels:
-                Map.merge(card_labels(), %{
-                  "warnings" => "Before you share",
-                  "direction" => "The change",
-                  "from" => "Offered to",
-                  "to" => "From now on offered to",
-                  "line" => "Its link is posted in",
-                  "visits" => "Visits that end",
-                  "visits_more" => "More visits that end"
-                })
+                audience_labels() ++
+                  [
+                    {"direction", "The change"},
+                    {"from", "Offered to"},
+                    {"to", "From now on offered to"},
+                    {"line", "Its link is posted in"},
+                    {"visits", "Visits that end"},
+                    {"visits_more", "More visits that end"},
+                    {"warnings", "Before you share"}
+                  ] ++ card_labels()
             },
             answers: [
               Arg.new(
@@ -273,11 +275,11 @@ defmodule Sanctum.Providers.Share do
                 "The next request through it is refused, its visits end, and what was " <>
                   "allowed to use it asks again. What a shared tincture saved stays yours, " <>
                   "and its link in a chat stays but opens nothing.",
-              labels: %{
-                "shared" => "Shared",
-                "offered_to" => "Offered to",
-                "visits" => "Visits ended"
-              }
+              labels: [
+                {"shared", "Shared"},
+                {"offered_to", "Offered to"},
+                {"visits", "Visits ended"}
+              ]
             },
             answers: [
               Arg.new(
@@ -633,21 +635,23 @@ defmodule Sanctum.Providers.Share do
   defp lines([]), do: "none"
   defp lines(lines), do: lines
 
+  # Who a share reaches, read first; what a tincture's share runs on its
+  # owner's behalf (its card), last.
+  defp audience_labels, do: [{"audience", "Shared with"}, {"chat", "The chat"}]
+
   defp card_labels do
-    %{
-      "audience" => "Shared with",
-      "chat" => "The chat",
-      "reagents" => "Reagents it runs",
-      "reagents_more" => "More reagents",
-      "addresses" => "Addresses it may reach",
-      "addresses_more" => "More addresses",
-      "keys" => "Keys it may use",
-      "keys_more" => "More keys",
-      "storage" => "Storage it may use",
-      "storage_more" => "More storage",
-      "secrets" => "Secrets it is handed",
-      "secrets_more" => "More secrets"
-    }
+    [
+      {"reagents", "Reagents it runs"},
+      {"reagents_more", "More reagents"},
+      {"addresses", "Addresses it may reach"},
+      {"addresses_more", "More addresses"},
+      {"keys", "Keys it may use"},
+      {"keys_more", "More keys"},
+      {"storage", "Storage it may use"},
+      {"storage_more", "More storage"},
+      {"secrets", "Secrets it is handed"},
+      {"secrets_more", "More secrets"}
+    ]
   end
 
   # The audience a set_audience or revoke call was decided against, held

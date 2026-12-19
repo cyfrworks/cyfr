@@ -3644,8 +3644,10 @@ defmodule PrismWeb.SystemLayer do
   defp file_words(:landing), do: ": still landing"
   defp file_words(:failed), do: ": could not be delivered"
 
+  # A waiting record's entry carries its labels by name; an operation
+  # declares them in order.
   defp label(%{labels: %{} = labels}, name), do: Map.get(labels, name, name)
-  defp label(_words, name), do: name
+  defp label(words, name), do: Prima.Operation.label(words, name)
 
   # The client that asked for a confirmation, as its record names it
   # (`Sanctum.Consent.Authz`), so the person matches the card against the

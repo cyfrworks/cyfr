@@ -253,9 +253,9 @@ defmodule Sanctum.Providers.Webhook do
             title: "Re-enable the webhook",
             sentence:
               "It was suspended when this CYFR was restored from a backup, and deliveries signed with its secret run again.",
-            labels: %{
-              "effect" => "What it does"
-            }
+            labels: [
+              {"effect", "What it does"}
+            ]
           }
         )
       ],

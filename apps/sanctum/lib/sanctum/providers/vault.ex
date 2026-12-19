@@ -280,24 +280,24 @@ defmodule Sanctum.Providers.Vault do
           words: %{
             title: "Widen the reach of the credential",
             sentence: "It may go to more places, or show its fields to what uses it, as listed.",
-            labels: %{
-              "destination" => "Destination",
-              "destination_before" => "Destination before",
-              "disclosed" => "Fields shown",
-              "disclosed_before" => "Fields shown before",
-              "field_names" => "Fields",
-              "field_names_before" => "Fields before",
-              "hosts" => "Hosts",
-              "hosts_before" => "Hosts before",
-              "methods" => "Methods",
-              "methods_before" => "Methods before",
-              "paths" => "Paths",
-              "paths_before" => "Paths before",
-              "port" => "Port",
-              "port_before" => "Port before",
-              "scheme" => "Scheme",
-              "scheme_before" => "Scheme before"
-            }
+            labels: [
+              {"destination", "Destination"},
+              {"destination_before", "Destination before"},
+              {"hosts", "Hosts"},
+              {"hosts_before", "Hosts before"},
+              {"scheme", "Scheme"},
+              {"scheme_before", "Scheme before"},
+              {"port", "Port"},
+              {"port_before", "Port before"},
+              {"methods", "Methods"},
+              {"methods_before", "Methods before"},
+              {"paths", "Paths"},
+              {"paths_before", "Paths before"},
+              {"field_names", "Fields"},
+              {"field_names_before", "Fields before"},
+              {"disclosed", "Fields shown"},
+              {"disclosed_before", "Fields shown before"}
+            ]
           }
         ),
         Operation.new(
@@ -905,12 +905,12 @@ defmodule Sanctum.Providers.Vault do
   defp lines(lines), do: lines
 
   defp effect_labels,
-    do: %{
-      "entry" => "Credential",
-      "shares" => "Its shares",
-      "affected" => "Allowed, no longer served",
-      "value" => "Its value"
-    }
+    do: [
+      {"entry", "Credential"},
+      {"shares", "Its shares"},
+      {"affected", "Allowed, no longer served"},
+      {"value", "Its value"}
+    ]
 
   # ---------------------------------------------------------------------------
 

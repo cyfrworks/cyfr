@@ -398,15 +398,15 @@ defmodule PrismWeb.ProgramsLive do
   # carries the row it was drawn for, by its id, and its confirm resets
   # that row's folder alone.
   def handle_event("ask_reset_home", %{"name" => name, "id" => id}, socket) do
-    %{title: title, sentence: sentence, labels: labels} =
-      Sanctum.Catalog.words("programs.reset_home")
+    %{title: title, sentence: sentence} =
+      words = Sanctum.Catalog.words("programs.reset_home")
 
     case Sanctum.Catalog.describe(socket.assigns.context, "programs.reset_home", %{"name" => name}) do
       {:ok, %{details: details}} ->
         goes =
           for lines <- [details["consequences"]],
               lines,
-              do: "#{labels["consequences"]}: #{lines}."
+              do: "#{Prima.Operation.label(words, "consequences")}: #{lines}."
 
         {:noreply,
          SystemLayer.ask(socket, %{

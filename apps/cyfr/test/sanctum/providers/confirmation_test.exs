@@ -349,7 +349,8 @@ defmodule Sanctum.Providers.ConfirmationTest do
       # Each case's words are its operation's declaration, labels and all,
       # so the vector the box's screen draws from moves with them.
       for %{"entry" => entry} <- vectors["cases"] do
-        declared = entry["operation"] |> Sanctum.Catalog.words() |> Map.put_new(:labels, %{})
+        words = Sanctum.Catalog.words(entry["operation"])
+        declared = Map.put(words, :labels, Map.new(Map.get(words, :labels, [])))
         assert Jason.decode!(Jason.encode!(declared)) == entry["words"], entry["operation"]
       end
 

@@ -459,7 +459,7 @@ defmodule Sanctum.Providers.Confirmation do
 
   defp words(operation) do
     case Sanctum.Catalog.words(operation) do
-      %{} = words -> Map.put_new(words, :labels, %{})
+      %{} = words -> Map.put(words, :labels, Map.new(Map.get(words, :labels, [])))
       nil -> nil
     end
   end

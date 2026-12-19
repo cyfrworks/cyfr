@@ -63,10 +63,10 @@ defmodule Sanctum.Providers.Key do
           words: %{
             title: "Make the API key",
             sentence: "Whoever holds it acts as you, within its scope, until you revoke it.",
-            labels: %{
-              "scope" => "What it may do",
-              "tools" => "Reagents it may run"
-            }
+            labels: [
+              {"scope", "What it may do"},
+              {"tools", "Reagents it may run"}
+            ]
           }
         ),
         Operation.new(
@@ -200,9 +200,9 @@ defmodule Sanctum.Providers.Key do
             title: "Re-enable the API key",
             sentence:
               "It was suspended when this CYFR was restored from a backup, and its secret works again.",
-            labels: %{
-              "effect" => "What it does"
-            }
+            labels: [
+              {"effect", "What it does"}
+            ]
           }
         )
       ],

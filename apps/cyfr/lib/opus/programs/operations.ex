@@ -162,16 +162,17 @@ defmodule Opus.Programs.Operations do
                    "until you switch them off"
 
   # The names a person reads for the details a program definition's
-  # confirmation carries (`definition_change/3`).
-  @program_labels %{
-    "command" => "Command",
-    "consequences" => "What goes",
-    "environment" => "Settings it is given",
-    "folder" => "Keeps its files in",
-    "home_max_bytes" => "Folder size limit",
-    "hosts" => "Hosts it may reach",
-    "tool_patterns" => "Tools it may offer"
-  }
+  # confirmation carries (`definition_change/3`), what a removal takes
+  # first.
+  @program_labels [
+    {"consequences", "What goes"},
+    {"command", "Command"},
+    {"environment", "Settings it is given"},
+    {"hosts", "Hosts it may reach"},
+    {"tool_patterns", "Tools it may offer"},
+    {"folder", "Keeps its files in"},
+    {"home_max_bytes", "Folder size limit"}
+  ]
 
   @name_description "The program's name (required for every action but list; refresh takes it or all)"
 
@@ -371,7 +372,7 @@ defmodule Opus.Programs.Operations do
             title: "Empty the folder of",
             sentence:
               "Its sessions end, and its sign-in and everything it kept in its folder are removed for good.",
-            labels: %{"consequences" => "What goes", "emptied" => "Emptied"}
+            labels: [{"consequences", "What goes"}, {"emptied", "Emptied"}]
           }
         ),
         Operation.new(
@@ -394,10 +395,10 @@ defmodule Opus.Programs.Operations do
             title: "Remove the disk of",
             sentence:
               "Their files, their programs' folders and those programs' sign-ins go, and this cannot be undone.",
-            labels: %{
-              "consequences" => "What goes",
-              "name" => "Person"
-            }
+            labels: [
+              {"name", "Person"},
+              {"consequences", "What goes"}
+            ]
           }
         )
       ],

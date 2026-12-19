@@ -1280,7 +1280,7 @@ defmodule Aqua.Files.ProviderToolTest do
         op = Enum.find(meta.operations, &(&1.action == action))
         assert %{destroys: "name", words: %{sentence: sentence, labels: labels}} = op
         assert sentence =~ "cannot be brought back"
-        assert labels == %{"deleted" => "Deleted"}
+        assert labels == [{"deleted", "Deleted"}]
       end
 
       {:ok, _} = Tool.handle("aqua", ctx, %{"action" => "create", "name" => "scout"})

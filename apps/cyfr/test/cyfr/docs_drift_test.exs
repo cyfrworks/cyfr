@@ -2069,7 +2069,7 @@ defmodule Cyfr.DocsDriftTest do
   defp declared_words(map) when is_map(map) do
     Enum.flat_map(map, fn
       {key, text} when key in [:description, :title, :sentence] and is_binary(text) -> [text]
-      {:labels, labels} when is_map(labels) -> Map.values(labels)
+      {:labels, labels} when is_list(labels) -> Enum.map(labels, &elem(&1, 1))
       {:input_schema, _derived} -> []
       {_key, value} -> declared_words(value)
     end)

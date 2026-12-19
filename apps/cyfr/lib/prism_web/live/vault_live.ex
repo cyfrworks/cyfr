@@ -1015,20 +1015,13 @@ defmodule PrismWeb.VaultLive do
     Enum.join(["Done." | facts(words, details)], " ")
   end
 
-  # Each fact the operation's words label, as "Label: value.", what was
-  # acted on first; a list is joined.
-  @fact_order ~w(entry shared provider client_id offered_to shares direction from to line visits affected value)
-
+  # Each fact the operation's words label, as "Label: value.", in the
+  # words' order; a list is joined.
   defp facts(words, details) do
-    labels = Map.get(words, :labels, %{})
-
-    for {field, label} <- Enum.sort_by(labels, &fact_rank/1), Map.has_key?(details, field) do
+    for {field, label} <- Map.get(words, :labels, []), Map.has_key?(details, field) do
       "#{label}: #{fact(details[field])}."
     end
   end
-
-  defp fact_rank({field, _label}),
-    do: {Enum.find_index(@fact_order, &(&1 == field)) || length(@fact_order), field}
 
   defp fact(values) when is_list(values), do: Enum.map_join(values, "; ", &fact/1)
   defp fact(value) when is_binary(value), do: value

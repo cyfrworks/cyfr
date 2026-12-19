@@ -77,9 +77,11 @@ defmodule Prima.Operation do
   for their confirmation (`Sanctum.Consent.Authz`): a `title` naming the
   act as a question's start ("Add the program"), which a surface follows
   with the preview's resource when it has one and a question mark; one
-  `sentence` saying what the change does; and `labels`, the name a
-  person reads for each detail key the preview carries
-  (`Prima.Confirmation.Preview`), absent when it carries none. The
+  `sentence` saying what the change does; and `labels`, the one place
+  that says what a person reads for each detail the preview carries
+  (`Prima.Confirmation.Preview`) and in what order: a list of
+  `{name, label}`, absent when it carries none, read through `label/2`
+  and `labelled/2`. The
   waiting confirmation's entry carries them
   (`Sanctum.Providers.Confirmation`), never its preview, and the
   attention label reads the title (`Cyfr.Providers.Attention`). Every
@@ -184,7 +186,7 @@ defmodule Prima.Operation do
   @type words :: %{
           required(:title) => String.t(),
           required(:sentence) => String.t(),
-          optional(:labels) => %{optional(String.t()) => String.t()}
+          optional(:labels) => [{String.t(), String.t()}]
         }
 
   @typedoc "The kinds of resource an action's argument may name."
@@ -192,6 +194,8 @@ defmodule Prima.Operation do
 
   @valid_planes [:external, :in_chain]
   @resource_kinds [:storage_path, :egress_domain, :program_row]
+
+  @words_shape "words are a title, a sentence and one label by detail name, in order"
 
   # The largest time an Erlang timer holds, in milliseconds.
   @longest_wait_ms 4_294_967_295
@@ -451,20 +455,56 @@ defmodule Prima.Operation do
   defp validate_words!(%__MODULE__{words: nil}), do: :ok
 
   defp validate_words!(%__MODULE__{words: %{title: title, sentence: sentence} = words}) do
-    labels = Map.get(words, :labels, %{})
-
     unless Map.keys(words) -- [:title, :sentence, :labels] == [] and text?(title) and
-             text?(sentence) and is_map(labels) and not is_struct(labels) and
-             Enum.all?(labels, fn {key, label} -> text?(key) and text?(label) end),
-           do: raise(ArgumentError, "words are a title, a sentence and labels by detail name")
+             text?(sentence) and labels?(Map.get(words, :labels, [])),
+           do: raise(ArgumentError, @words_shape)
 
     :ok
   end
 
   defp validate_words!(%__MODULE__{}),
-    do: raise(ArgumentError, "words are a title, a sentence and labels by detail name")
+    do: raise(ArgumentError, @words_shape)
+
+  # One label a detail, each a name and what a person reads for it.
+  defp labels?(labels) when is_list(labels) do
+    Enum.all?(labels, &labelled?/1) and Enum.uniq_by(labels, &elem(&1, 0)) == labels
+  end
+
+  defp labels?(_labels), do: false
+
+  defp labelled?({name, label}), do: text?(name) and text?(label)
+  defp labelled?(_label), do: false
 
   defp text?(text), do: is_binary(text) and text != ""
+
+  @doc """
+  What a person reads for the detail `name` of a change whose operation
+  declares `words`: its label, or its own name where they give it none.
+  """
+  @spec label(words() | nil, String.t()) :: String.t()
+  def label(words, name) when is_binary(name) do
+    case List.keyfind(declared_labels(words), name, 0) do
+      {^name, label} -> label
+      nil -> name
+    end
+  end
+
+  @doc """
+  The details `names` with what a person reads for each (`label/2`), in
+  the order a person reads them: the labels' own, then the names they give
+  no label, by name. Every name is answered, so no detail goes unsaid.
+  """
+  @spec labelled(words() | nil, [String.t()]) :: [{String.t(), String.t()}]
+  def labelled(words, names) when is_list(names) do
+    declared =
+      for {name, _label} = labelled <- declared_labels(words), name in names, do: labelled
+
+    undeclared = Enum.sort(names -- Enum.map(declared, &elem(&1, 0)))
+    declared ++ Enum.map(undeclared, &{&1, &1})
+  end
+
+  defp declared_labels(%{labels: labels}), do: labels
+  defp declared_labels(_words), do: []
 
   @doc """
   The ids of the threads whose posts a call of `op` carries into its
