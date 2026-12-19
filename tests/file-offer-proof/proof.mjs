@@ -488,25 +488,48 @@ async function checkThreadScroll(sender, recipient) {
   await recipient.page.waitForFunction(({ fileRow, wide }) =>
     document.querySelector(fileRow)?.offsetHeight > wide.row ||
       document.getElementById("shared-messages")?.clientHeight < wide.list, { fileRow, wide });
-  await recipient.page.evaluate(() => new Promise((resolve) => {
+  // The list goes back to its end a frame after its height has changed.
+  const drawn = () => recipient.page.evaluate(() => new Promise((resolve) => {
     requestAnimationFrame(() => requestAnimationFrame(resolve));
   }));
+  await drawn();
   const narrowed = await threadPosition(recipient.page, next);
 
   // At the phone's window, the newest post stays in sight with the chat's
   // header unfolded and either of its controls focused: the switch, its
   // words whole, and the add form's field.
   await recipient.page.locator("#shared-more > summary").click();
+  await drawn();
   const switchCut = await recipient.page.locator("#shared-tell-aqua").evaluate((el) => el.scrollWidth > el.clientWidth);
   await recipient.page.locator("#shared-tell-aqua").focus();
   const switchFocused = await threadPosition(recipient.page, next);
   await recipient.page.locator('#shared-add input[name="person"]').focus();
   const addFocused = await threadPosition(recipient.page, next);
 
-  row("thread_scroll", !switchCut && edges.every(afterStrip) && [...reopened, ...posted, ...reloaded, narrowed, switchFocused, addFocused].every(
+  // With the header still unfolded, what the person writes with stays under
+  // the hand: the first choice of Insert's list, then Attach and Send
+  // beside a draft of five lines. Each is asked of the page at its centre
+  // before any press, which would scroll it into sight.
+  const hit = (selector) => recipient.page.locator(selector).first().evaluate((el) => {
+    const r = el.getBoundingClientRect();
+    const at = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+    return { top: r.top, bottom: r.bottom, hit: !!at && el.contains(at) };
+  });
+  await recipient.page.locator("#shared-insert").press("Enter");
+  await recipient.page.waitForSelector("#shared-insert-list", { state: "attached" });
+  const reached = { insert_choice: await hit('#shared-insert-list button[phx-click="insert"]') };
+  await recipient.page.locator("#shared-insert").press("Enter");
+  await recipient.page.waitForSelector("#shared-insert-list", { state: "detached" });
+  await recipient.page.locator("#shared-input").fill("milk\ntea\nrye\njam\noil");
+  await recipient.page.waitForFunction(() => document.getElementById("shared-input").offsetHeight > 100);
+  reached.attach = await hit("#shared-composer label");
+  reached.send = await hit("#shared-composer button[type=submit]");
+  await recipient.page.locator("#shared-input").fill("");
+
+  row("thread_scroll", !switchCut && Object.values(reached).every((r) => r.hit) && edges.every(afterStrip) && [...reopened, ...posted, ...reloaded, narrowed, switchFocused, addFocused].every(
     ({ top, end, visible }) => end > 0 && end - top <= 1 && visible,
-  ), "the canvas begins after the strip and the open panel on the desk, and in the hand the panel is the whole screen; the shared thread pressed on the strip shows its newest post after reopening the panel, Send from earlier history, reload, narrowing the window, and focusing the state switch, its words whole, and the add field there",
-  { edges, reopened, posted, reloaded, narrowed, switchCut, switchFocused, addFocused });
+  ), "the canvas begins after the strip and the open panel on the desk, and in the hand the panel is the whole screen; the shared thread pressed on the strip shows its newest post after reopening the panel, Send from earlier history, reload, narrowing the window, and focusing the state switch, its words whole, and the add field there; with the chat's header unfolded there, the centre of Insert's first choice is the choice's, and beside a draft of five lines Attach's and Send's are theirs",
+  { edges, reopened, posted, reloaded, narrowed, switchCut, switchFocused, addFocused, reached });
 }
 
 // chat_escape: on the desk Escape pressed with the focus inside the

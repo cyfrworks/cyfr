@@ -900,8 +900,8 @@ defmodule PrismWeb.SharedThreadLiveTest do
     assert has_element?(pane, ~s(#shared-people button[aria-label="Remove #{name}"]), "Remove")
 
     render_click(pane, "tell_aqua", %{})
-    assert has_element?(pane, "#shared-header #shared-flash-info")
-    refute has_element?(pane, "#shared-more #shared-flash-info")
+    assert has_element?(pane, "#shared-flash-info")
+    refute has_element?(pane, "#shared-header #shared-flash-info")
 
     Cyfr.Test.Sandbox.end_views()
   end
