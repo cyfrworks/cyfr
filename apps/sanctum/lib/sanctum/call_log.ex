@@ -130,25 +130,25 @@ defmodule Sanctum.CallLog do
   def list(%Context{} = ctx, opts) when is_list(opts),
     do: Arca.CallLog.list(Context.actor(ctx), opts)
 
-  # The operations with an argument declared `bulk: :literal`
-  # (`Prima.Arg`): a connection's headers and a program's settings.
-  @typed_tools ["connections", "programs"]
-  @typed_actions ["create", "update"]
-
   @doc """
-  An opening's step before it admits anyone: every row of the calls that
-  added or changed a connection or a program, written before their typed
-  values were kept out, is deleted once, and the file rebuilt
-  (`Arca.CallLog.retire/4`). Their decisions stay. `{:error, :unavailable}`
-  when the store cannot answer; a rebuild that fails is no refusal.
+  An opening's step before it admits anyone: every stored call is deleted
+  once, since one written before typed values were kept out can hold one,
+  and the file rebuilt (`Arca.CallLog.retire/1`). Their decisions stay.
+  `{:error, why}`, in words, when the rows could not be deleted; a rebuild
+  that fails is no refusal.
   """
-  @spec retire_typed(Prima.Instance.t()) :: :ok | {:error, :unavailable}
-  def retire_typed(%Prima.Instance{} = instance) do
-    case Arca.CallLog.retire(instance, @typed_tools, @typed_actions) do
+  @spec retire(Prima.Instance.t()) :: :ok | {:error, String.t()}
+  def retire(%Prima.Instance{} = instance) do
+    case Arca.CallLog.retire(instance) do
       :ok -> :ok
-      {:error, _unanswered} -> {:error, :unavailable}
+      {:error, reason} -> {:error, undeleted(reason)}
     end
   end
+
+  defp undeleted({:undeleted, why}), do: "the database refused it (#{why})"
+  defp undeleted(:not_owner), do: "this opening no longer holds the database"
+  defp undeleted(:instance_closed), do: "this opening has ended"
+  defp undeleted(:database_error), do: "the database did not answer"
 
   @doc """
   The completion columns of a call's row, filed under `ctx`'s athanor:

@@ -1017,7 +1017,7 @@ defmodule Cyfr.InstancesOpeningTest do
     end
   end
 
-  describe "the calls that typed a header or a setting before the call log measured them" do
+  describe "the calls stored before the call log measured a typed value" do
     setup do
       seams(claim: true, checks: true, boot_work: false)
       :ok
@@ -1025,20 +1025,21 @@ defmodule Cyfr.InstancesOpeningTest do
 
     @literal "sk-typed-canary-0123456789"
 
-    # The operations that take a typed value, as the catalog declares them.
-    defp typed_operations do
-      for provider <- Sanctum.Catalog.available_providers(),
-          tool <- provider.tools(),
-          operation <- Map.get(tool, :operations, []),
-          Enum.any?(operation.args, &typed?/1),
-          uniq: true,
-          do: {operation.tool, operation.action}
-    end
-
-    defp typed?(%Prima.Arg{bulk: :literal}), do: true
-    defp typed?(%Prima.Arg{type: {kind, held}}) when kind in [:array, :map], do: typed?(held)
-    defp typed?(%Prima.Arg{type: {:record, fields}}), do: Enum.any?(fields, &typed?/1)
-    defp typed?(%Prima.Arg{}), do: false
+    # Calls that can hold a typed value, as they were stored: the four that
+    # take one, refused ones under an action or a tool nobody declares or
+    # under none, and a call that takes none.
+    @stored [
+      {"connections", "create"},
+      {"connections", "update"},
+      {"programs", "create"},
+      {"programs", "update"},
+      {"connections", "add"},
+      {"connections", nil},
+      {"programs", "install"},
+      {"mcp_servers", "create"},
+      {"connection", "create"},
+      {"storage", "get"}
+    ]
 
     # A call's decision and row as alpha.22 wrote them: the input stored at
     # its start under the names it was typed, the row written again at its
@@ -1111,8 +1112,8 @@ defmodule Cyfr.InstancesOpeningTest do
     end
 
     # A file alpha.22 left: its calls stored, its CYFR stopped, and no
-    # record of a cleaning, which that release never wrote. Answers the ids
-    # of the typed calls and of one call of another operation.
+    # record of a cleaning, which that release never wrote. Answers how
+    # many calls it holds.
     defp before_the_update!(description) do
       {:ok, instance} = Instances.open(description)
       :ok = Arca.Test.SuiteBoot.seed!(instance)
@@ -1122,8 +1123,8 @@ defmodule Cyfr.InstancesOpeningTest do
         Arca.Repo.query!("UPDATE athanors SET status = 'archived' WHERE id = ?1", [archived])
       end)
 
-      typed =
-        for {tool, action} <- typed_operations(),
+      calls =
+        for {tool, action} <- @stored,
             athanor <- [living, archived],
             ended <- ["success", "error"],
             values <- [
@@ -1132,10 +1133,9 @@ defmodule Cyfr.InstancesOpeningTest do
             ],
             do: call!(instance, athanor, tool, action, ended, values)
 
-      other = call!(instance, archived, "connections", "delete", "success", %{})
       :ok = close!(description.id)
       sql!(description.database, "DELETE FROM server_meta WHERE key = 'call_log_typed_values'")
-      {typed, other}
+      length(calls)
     end
 
     defp athanors(instance) do
@@ -1149,12 +1149,12 @@ defmodule Cyfr.InstancesOpeningTest do
            "or beside it",
          %{dir: dir, suite: suite} do
       description = description(suite, dir)
-      {typed, other} = before_the_update!(description)
-      assert length(typed) == 2 * 2 * 2 * 4
+      stored = before_the_update!(description)
+      assert sql!(description.database, "SELECT count(*) FROM call_logs") == [[stored]]
       assert literals(description.database) > 0
 
       assert {:ok, instance} = Instances.open(description)
-      assert call_ids(instance) == [other]
+      assert call_ids(instance) == []
       assert record(instance) == {:ok, "rebuilt"}
       assert literals(description.database) == 0
 
@@ -1166,13 +1166,13 @@ defmodule Cyfr.InstancesOpeningTest do
                  )
                end)
 
-      assert kept == length(typed) + 1
+      assert kept == stored
 
       # A call made since is no old one: the next opening leaves it.
       since = call!(instance, "ath_since", "connections", "update", "success")
       :ok = close!(description.id)
       assert {:ok, next} = Instances.open(description)
-      assert call_ids(next) == Enum.sort([other, since])
+      assert call_ids(next) == [since]
       :ok = close!(description.id)
     end
 
@@ -1180,7 +1180,7 @@ defmodule Cyfr.InstancesOpeningTest do
            "opening, which deletes nothing more",
          %{dir: dir, suite: suite} do
       description = description(suite, dir)
-      {_typed, other} = before_the_update!(description)
+      _stored = before_the_update!(description)
 
       # A reader of the file as it was: the log cannot be folded past it.
       {:ok, reader} = Exqlite.Sqlite3.open(description.database)
@@ -1193,7 +1193,7 @@ defmodule Cyfr.InstancesOpeningTest do
       serving!(instance)
       assert [_before, _after] = String.split(log, "the database was not rebuilt")
       assert log =~ ~r/needs about \d+ MB free/
-      assert call_ids(instance) == [other]
+      assert call_ids(instance) == []
       assert record(instance) == {:ok, "deleted"}
       assert literals(description.database) > 0
 
@@ -1204,15 +1204,15 @@ defmodule Cyfr.InstancesOpeningTest do
 
       assert {:ok, next} = Instances.open(description)
       assert record(next) == {:ok, "rebuilt"}
-      assert call_ids(next) == Enum.sort([other, since])
+      assert call_ids(next) == [since]
       assert literals(description.database) == 0
       :ok = close!(description.id)
     end
 
-    test "rows that cannot be deleted refuse the opening, and the next one deletes them",
+    test "rows that cannot be deleted refuse the opening with the reason, and the next one deletes them",
          %{dir: dir, suite: suite} do
       description = description(suite, dir)
-      {typed, other} = before_the_update!(description)
+      stored = before_the_update!(description)
 
       sql!(
         description.database,
@@ -1221,10 +1221,13 @@ defmodule Cyfr.InstancesOpeningTest do
 
       {refused, _log} = ExUnit.CaptureLog.with_log(fn -> Instances.open(description) end)
       assert {:error, {:call_log, sentence}} = refused
-      assert sentence =~ "could not be deleted"
+
+      assert sentence =~
+               "the old stored calls could not be deleted: the database refused it (kept"
+
       serves_nothing!(description)
 
-      assert sql!(description.database, "SELECT count(*) FROM call_logs") == [[length(typed) + 1]]
+      assert sql!(description.database, "SELECT count(*) FROM call_logs") == [[stored]]
 
       assert sql!(
                description.database,
@@ -1233,7 +1236,7 @@ defmodule Cyfr.InstancesOpeningTest do
 
       sql!(description.database, "DROP TRIGGER kept")
       assert {:ok, instance} = Instances.open(description)
-      assert call_ids(instance) == [other]
+      assert call_ids(instance) == []
       :ok = close!(description.id)
     end
   end
