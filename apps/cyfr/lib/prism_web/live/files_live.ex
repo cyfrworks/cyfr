@@ -871,11 +871,6 @@ defmodule PrismWeb.FilesLive do
   defp answered?(%{at: at}, at), do: true
   defp answered?(_answer, _at), do: false
 
-  # A field drawn as `input/1` draws one, in the page's own forms.
-  defp field_class,
-    do:
-      "rounded-lg border border-border-default bg-surface-base px-3 py-1.5 font-mono text-note text-text-primary focus:border-border-focus focus:outline-none"
-
   # ---- render ---------------------------------------------------------------
 
   attr :answer, :any, required: true
@@ -939,7 +934,7 @@ defmodule PrismWeb.FilesLive do
         <span
           :if={@listing && @listing.tier}
           data-test="files-tier"
-          class="ml-2 inline-flex items-center rounded border border-border-default px-1.5 py-0.5 text-label font-medium text-text-secondary"
+          class="ml-2 inline-flex items-center rounded-md border border-border-default px-1.5 py-0.5 text-label font-medium text-text-secondary"
         >
           {tier_label(@listing.tier)}
         </span>
@@ -1140,7 +1135,7 @@ defmodule PrismWeb.FilesLive do
                     phx-value-path={child(@path, entry.name)}
                     checked={MapSet.member?(@selected, child(@path, entry.name))}
                     aria-label={"Pick #{entry.name}"}
-                    class="rounded border-border-default"
+                    class="rounded-md border-border-default"
                   />
                 </td>
                 <td class="min-w-0 flex-1 px-3 py-2 text-read @xl:table-cell">
@@ -1188,7 +1183,7 @@ defmodule PrismWeb.FilesLive do
                   <a
                     :if={entry.kind == :file}
                     href={download_href(@athanor_route, child(@path, entry.name))}
-                    class="mr-2 text-note text-accent-primary hover:underline"
+                    class="mr-2 text-note text-text-primary underline hover:text-text-secondary"
                   >
                     Download
                   </a>
@@ -1296,10 +1291,8 @@ defmodule PrismWeb.FilesLive do
                 phx-click="cancel_upload"
                 phx-value-ref={entry.ref}
                 aria-label={"Do not upload #{entry.client_name}"}
-                class="shrink-0 text-text-muted hover:text-text-primary"
-              >
-                ×
-              </button>
+                class="icon-button"
+              ><.icon name="close" /></button>
             </div>
             <.upload_refusal upload={@uploads.files} />
             <.answer_at answer={@answer} at={:upload} id="files-upload-answer" />
@@ -1314,7 +1307,7 @@ defmodule PrismWeb.FilesLive do
                 <span class="text-note text-text-muted">{size_label(@open.size)}</span>
                 <a
                   href={download_href(@athanor_route, @open.path)}
-                  class="rounded px-2 py-1 text-note text-accent-primary hover:underline"
+                  class="rounded-md px-2 py-1 text-note text-text-primary underline hover:text-text-secondary"
                 >
                   Download
                 </a>
@@ -1329,11 +1322,9 @@ defmodule PrismWeb.FilesLive do
                 <button
                   type="button"
                   phx-click="close"
-                  class="px-1 text-text-muted hover:text-text-primary"
+                  class="icon-button"
                   aria-label="Close"
-                >
-                  ×
-                </button>
+                ><.icon name="close" /></button>
               </div>
             </div>
 
@@ -1370,7 +1361,7 @@ defmodule PrismWeb.FilesLive do
 
             <pre
               :if={!@editing and @open.encoding == "utf8"}
-              class="max-h-[70vh] overflow-auto rounded bg-surface-base p-3 font-mono text-note break-words whitespace-pre-wrap text-text-secondary"
+              class="max-h-[70vh] overflow-auto rounded-md bg-surface-base p-3 font-mono text-note break-words whitespace-pre-wrap text-text-secondary"
             >{@open.content}</pre>
 
             <img
@@ -1378,7 +1369,7 @@ defmodule PrismWeb.FilesLive do
               id="files-picture"
               src={"data:#{@open.picture};base64,#{@open.content}"}
               alt={@open.path}
-              class="max-h-[70vh] max-w-full rounded"
+              class="max-h-[70vh] max-w-full rounded-md"
             />
 
             <p

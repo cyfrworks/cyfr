@@ -42,7 +42,7 @@ defmodule PrismWeb.TerminalComponent do
   import Phoenix.LiveView,
     only: [attach_hook: 4, connected?: 1, push_event: 3, put_flash: 3, put_private: 3]
 
-  import PrismWeb.CoreComponents, only: [local_time: 1]
+  import PrismWeb.CoreComponents, only: [button_class: 2, local_time: 1]
 
   alias Phoenix.LiveView.Socket
 
@@ -365,12 +365,12 @@ defmodule PrismWeb.TerminalComponent do
     ~H"""
     <div
       id={frame_id(@terminal)}
-      class="rounded-lg border border-gray-700 bg-gray-950"
+      class="rounded-lg border border-border-control bg-surface-base"
       data-test="terminal"
     >
-      <div class="flex flex-wrap items-center justify-between gap-2 border-b border-gray-800 px-4 py-2">
-        <span class="text-sm text-gray-300" data-test="terminal-name">
-          <span class="font-mono text-blue-400">{@terminal.name}</span>
+      <div class="flex flex-wrap items-center justify-between gap-2 border-b border-border-default px-4 py-2">
+        <span class="text-note text-text-secondary" data-test="terminal-name">
+          <span class="font-mono text-text-primary">{@terminal.name}</span>
           — a terminal CYFR runs in the program's own folder<span
             :if={@terminal[:opened_at]}
             class="tabular-nums"
@@ -380,12 +380,12 @@ defmodule PrismWeb.TerminalComponent do
           <.link
             :if={@terminal.back}
             navigate={@terminal.back}
-            class="text-xs text-blue-400 hover:underline"
+            class="text-label text-text-primary underline hover:text-text-secondary"
             data-test="back-to-aqua"
           >
             Back to Aqua
           </.link>
-          <label :if={!@terminal.ended} class="flex items-center gap-1 text-xs text-gray-400">
+          <label :if={!@terminal.ended} class="flex items-center gap-1 text-label text-text-secondary">
             <input
               type="checkbox"
               phx-click="terminal_keep"
@@ -400,7 +400,7 @@ defmodule PrismWeb.TerminalComponent do
             type="button"
             phx-click="terminal_close"
             phx-value-session={@terminal.session}
-            class="rounded px-2 py-1 text-xs text-gray-300 hover:bg-gray-800"
+            class={button_class("ghost", "sm")}
             data-test="terminal-close"
           >
             Close
@@ -409,14 +409,18 @@ defmodule PrismWeb.TerminalComponent do
             :if={@terminal.ended}
             type="button"
             phx-click="terminal_dismiss"
-            class="rounded px-2 py-1 text-xs text-gray-300 hover:bg-gray-800"
+            class={button_class("ghost", "sm")}
             data-test="terminal-dismiss"
           >
             Close
           </button>
         </div>
       </div>
-      <p :if={@terminal.ended} class="px-4 py-2 text-xs text-amber-400" data-test="terminal-ended">
+      <p
+        :if={@terminal.ended}
+        class="px-4 py-2 text-label text-status-warning"
+        data-test="terminal-ended"
+      >
         {ended_text(@terminal.ended)}
       </p>
       <%!-- A screen the page drew stays after its program ends, read-only,

@@ -1632,9 +1632,11 @@ async function stepAquaDocked(page, name, viewport) {
 // and none of them is under 24 pixels either way. A row of the strip takes
 // a press across the strip's whole width, 44 pixels high on the desk; in the
 // hand the bar's four share its width whole. The door's Close is 40 by 40 or
-// more, and the switch on the People page 44 by 44.
+// more, the switch on the People page 44 by 44, and its Create link 46
+// high, as the field beside it is. Every page Settings lists, the Developer
+// group's too, holds no control without a name.
 const CONTROL_WIDTHS = { desk: [1280, 1100], hand: [720, 390] };
-const NAMED = ["button", "link", "switch", "searchbox", "textbox", "checkbox", "menuitem", "tab"];
+const NAMED = ["button", "link", "switch", "searchbox", "textbox", "checkbox", "menuitem", "tab", "combobox", "listbox", "radio", "spinbutton"];
 
 async function unnamedControls(cdp) {
   const { nodes } = await cdp.send("Accessibility.getFullAXTree");
@@ -1723,9 +1725,13 @@ async function stepControls(page, name, viewport) {
   await page.waitForSelector(toggle, { timeout: 15_000 });
   const box = await boxOn(page, toggle);
   seen.people_switch = { width: box.width, height: box.height };
-  held &&= box.width >= 44 && box.height >= 44;
+  const invite = await boxOn(page, '[data-test="invitation-create"]');
+  seen.create_link = { height: invite.height };
+  held &&= box.width >= 44 && box.height >= 44 && invite.height >= 46;
   await page.click("#settings-close");
   await page.waitForSelector("#settings-overlay", { state: "detached", timeout: 15_000 });
+  seen.pages = await pagesUnnamed(page);
+  held &&= seen.pages.read >= 25 && seen.pages.unnamed.length === 0;
 
   await page.click(docked);
   await page.waitForSelector(`${app} iframe[data-frame-id]`);
@@ -1733,6 +1739,26 @@ async function stepControls(page, name, viewport) {
   await page.waitForSelector(`${app} iframe[data-frame-id]`, { state: "detached", timeout: 15_000 });
   await showCanvas(page, "start");
   note("controls", name, held, seen);
+}
+
+// Each page Settings lists, opened in a tab of its own, and the controls on
+// it without a name.
+async function pagesUnnamed(page) {
+  const tab = await page.context().newPage();
+  const cdp = await tab.context().newCDPSession(tab);
+  await cdp.send("Accessibility.enable");
+  await cdp.send("DOM.enable");
+  await tab.goto(`${SHELL_URL}/settings`);
+  await tab.waitForSelector("#settings-list a[href]", { state: "attached" });
+  const paths = await tab.$$eval("#settings-list a[href]", (links) => [...new Set(links.map((a) => a.href))]);
+  const unnamed = [];
+  for (const path of paths) {
+    await tab.goto(path);
+    await tab.waitForSelector("[data-phx-main].phx-connected main h2");
+    unnamed.push(...(await unnamedControls(cdp)).map((c) => `${new URL(path).pathname}: ${c}`));
+  }
+  await tab.close();
+  return { read: paths.length, unnamed };
 }
 
 // A door's list before the person, as the panel's root says it.

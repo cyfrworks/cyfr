@@ -145,7 +145,7 @@ defmodule PrismWeb.DeviceUnlockHTML do
         method="post"
         action="/auth/device/complete"
         data-device-unlock
-        class="text-center text-sm text-gray-400"
+        class="text-center text-note text-text-secondary"
       >
         <input type="hidden" name="_csrf_token" value={get_csrf_token()} />
         <input type="hidden" name="ticket" value="" />

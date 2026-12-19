@@ -22,6 +22,7 @@ import Sheet from "./hooks/sheet"
 import SettingsWindow from "./hooks/settings_window"
 import InvitationQr from "./hooks/invitation_qr"
 import RestoreFold from "./hooks/restore_fold"
+import ScrollBottom from "./hooks/scroll_bottom"
 import AquaPage from "./hooks/aqua_page"
 import Canvas from "./canvas/index"
 import SystemLayer, {LocalTimes, Menu} from "./system_layer/index"
@@ -62,64 +63,10 @@ Hooks.LocalTimes = LocalTimes
 Hooks.Menu = Menu
 
 Hooks.Brew = Brew
+Hooks.ScrollBottom = ScrollBottom
 Hooks.FlashAutoHide = FlashAutoHide
 Hooks.Terminal = Terminal
 Hooks.WorkspaceStream = WorkspaceStream
-
-// A tape that follows its newest line — but only while the person is
-// reading the end of it. Someone scrolled up into the history stays where
-// they are as lines stream in; scrolling back to within the band below
-// re-engages the follow. The band is remembered on each scroll, since new
-// content moves the bottom without firing one.
-const SCROLL_FOLLOW_BAND_PX = 50
-
-Hooks.ScrollBottom = {
-  _nearBottom() {
-    const el = this.el
-    return el.scrollHeight - el.scrollTop - el.clientHeight <= SCROLL_FOLLOW_BAND_PX
-  },
-  _follow() {
-    if (this._following) this.el.scrollTop = this.el.scrollHeight
-  },
-  mounted() {
-    this._following = true
-    this._onScroll = () => {
-      this._following = this._nearBottom()
-    }
-    this.el.addEventListener("scroll", this._onScroll, { passive: true })
-    this.handleEvent("scroll:bottom", ({id}) => {
-      if (this.el.id !== id) return
-      this._following = true
-      this._follow()
-    })
-    this.resizeObserver = new ResizeObserver(() => this._follow())
-    this.resizeObserver.observe(this.el)
-    for (const row of this.el.children) this.resizeObserver.observe(row)
-
-    this.observer = new MutationObserver((records) => {
-      for (const record of records) {
-        if (record.target !== this.el) continue
-        for (const row of record.removedNodes) {
-          if (row.nodeType === Node.ELEMENT_NODE) this.resizeObserver.unobserve(row)
-        }
-        for (const row of record.addedNodes) {
-          if (row.nodeType === Node.ELEMENT_NODE) this.resizeObserver.observe(row)
-        }
-      }
-      this._follow()
-    })
-    this.observer.observe(this.el, { childList: true, subtree: true })
-    this._follow()
-  },
-  updated() {
-    this._follow()
-  },
-  destroyed() {
-    if (this.observer) this.observer.disconnect()
-    if (this.resizeObserver) this.resizeObserver.disconnect()
-    if (this._onScroll) this.el.removeEventListener("scroll", this._onScroll)
-  }
-}
 
 // What the person's browser says of how they read the screen, which the
 // shell tells a desktop in its handshake (`Prism.Appearance`): the

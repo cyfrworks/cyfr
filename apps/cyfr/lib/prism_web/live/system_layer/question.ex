@@ -94,7 +94,8 @@ defmodule PrismWeb.SystemLayer.Question do
 
   use Phoenix.Component
 
-  import PrismWeb.CoreComponents, only: [local_time: 1]
+  import PrismWeb.CoreComponents, only: [button_class: 1, local_time: 1]
+  import PrismWeb.Drawings, only: [icon: 1]
 
   alias Phoenix.LiveView.JS
   alias Prima.Question.{Caller, Line}
@@ -314,9 +315,9 @@ defmodule PrismWeb.SystemLayer.Question do
   defp left?(subject), do: Map.get(subject, :state) == "left"
 
   # How the developer's words inside CYFR's sentence are drawn.
-  @developer "font-normal text-amber-100"
+  @developer "font-normal text-status-warning"
   # How the names CYFR reads off the line are drawn.
-  @named "font-mono text-gray-100 [overflow-wrap:anywhere]"
+  @named "font-mono text-text-primary [overflow-wrap:anywhere]"
 
   attr :subject, :map, required: true
 
@@ -567,7 +568,7 @@ defmodule PrismWeb.SystemLayer.Question do
         hands for the reagent's. --%>
       <p
         :if={match?({:secret, _need}, @line)}
-        class="mb-3 rounded-md border border-red-500 bg-red-950 p-3 text-sm text-red-100"
+        class="mb-3 rounded-lg bg-error-surface px-4 py-3 text-note text-status-error"
         data-test="question-secret-warning"
       >
         {@subject.name} would hold this secret's value itself. CYFR could no longer keep it to the
@@ -577,15 +578,15 @@ defmodule PrismWeb.SystemLayer.Question do
       </p>
       <%!-- The card's last read of the question failed: it offers
         nothing the store may no longer take, until a read answers. --%>
-      <p :if={@unread} class="mb-3 text-sm text-amber-200" data-test="question-unread">
+      <p :if={@unread} class="mb-3 text-note text-status-warning" data-test="question-unread">
         CYFR could not read this question again, so it offers no answer until it can.
       </p>
-      <p :if={left?(@subject)} class="mb-3 text-sm text-gray-300" data-test="question-left">
+      <p :if={left?(@subject)} class="mb-3 text-note text-text-secondary" data-test="question-left">
         {left_words(visitor(@subject))}
       </p>
       <p
         :if={not left?(@subject)}
-        class="mb-3 text-sm text-gray-300"
+        class="mb-3 text-note text-text-secondary"
         data-test="question-at-zero"
       >
         If you do not answer before the time runs out, the work stops here. The card stays, but
@@ -593,7 +594,11 @@ defmodule PrismWeb.SystemLayer.Question do
       </p>
       <%!-- An answer that lasts on a shared tincture's line serves
         everyone it is shared with, so the card says so. --%>
-      <p :if={shared?(@subject)} class="mb-3 text-sm text-amber-200" data-test="question-shared">
+      <p
+        :if={shared?(@subject)}
+        class="mb-3 text-note text-status-warning"
+        data-test="question-shared"
+      >
         This tincture is shared: an answer that lasts here also lets everyone you shared it with
         through.
       </p>
@@ -606,14 +611,14 @@ defmodule PrismWeb.SystemLayer.Question do
           phx-mounted={JS.ignore_attributes(["open"])}
           data-test="question-details"
         >
-          <summary class="cursor-pointer rounded py-2 pr-24 text-sm text-gray-300 hover:text-text-primary focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-300">
+          <summary class="cursor-pointer rounded-md py-2 pr-24 text-note font-semibold text-text-primary">
             Details
           </summary>
           <div class="space-y-3 pt-1">
             <%!-- Set apart by its own border, scroll and plain text, so the
               reagent's words never pass for CYFR's or for a button. --%>
             <div
-              class="rounded-md border border-dashed border-gray-600 bg-gray-950 p-3"
+              class="rounded-lg border border-dashed border-border-control bg-surface-base px-4 py-3"
               data-test="question-words"
             >
               <div
@@ -624,13 +629,13 @@ defmodule PrismWeb.SystemLayer.Question do
                 data-test="question-block"
               >
                 <pre
-                  class="whitespace-pre-wrap font-mono text-xs text-gray-200"
+                  class="whitespace-pre-wrap font-mono text-label text-text-primary"
                   data-test="question-operation"
                 >{@subject.operation}</pre>
               </div>
               <p
                 :if={@subject.masked}
-                class="mt-2 text-xs text-gray-400"
+                class="mt-2 text-label text-text-secondary"
                 data-test="question-masked"
               >
                 CYFR hid credentials it gave this run from these words.
@@ -641,25 +646,25 @@ defmodule PrismWeb.SystemLayer.Question do
               kind and publisher, and the reagent with its publisher, so a
               reagent named like CYFR is seen for what it is. --%>
             <dl
-              class="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 text-sm text-gray-300"
+              class="grid grid-cols-[auto_1fr] gap-x-6 gap-y-2 text-note"
               data-test="question-frame"
             >
-              <dt class="text-gray-400">Started by</dt>
+              <dt class="text-text-secondary">Started by</dt>
               <dd class="[overflow-wrap:anywhere]" data-test="question-started-by">
                 {caller_words(@subject.caller, caller_name(@subject))}
               </dd>
               <%= if visitor(@subject) do %>
-                <dt class="text-gray-400">Visited by</dt>
+                <dt class="text-text-secondary">Visited by</dt>
                 <dd class="[overflow-wrap:anywhere]" data-test="question-visited-by">
                   {visitor(@subject)}
                 </dd>
               <% end %>
-              <dt class="text-gray-400">Reagent</dt>
+              <dt class="text-text-secondary">Reagent</dt>
               <dd class="[overflow-wrap:anywhere]" data-test="question-reagent">
                 {@subject.publisher}.{@subject.name}
               </dd>
               <%= unless left?(@subject) do %>
-                <dt class="text-gray-400">Waits until</dt>
+                <dt class="text-text-secondary">Waits until</dt>
                 <dd>
                   <.local_time
                     at={@subject.deadline}
@@ -672,7 +677,7 @@ defmodule PrismWeb.SystemLayer.Question do
             </dl>
             <p
               :if={match?({:ok, {:tincture, _}}, Caller.decode(@subject.caller))}
-              class="text-xs text-gray-400"
+              class="text-label text-text-secondary"
               data-glossary="tincture"
             >
               {Prima.Glossary.sentence(:tincture)}
@@ -688,7 +693,7 @@ defmodule PrismWeb.SystemLayer.Question do
           datetime={DateTime.to_iso8601(@subject.deadline)}
           data-countdown
           data-test="question-countdown"
-          class="absolute right-0 top-0 py-2 text-xs tabular-nums text-gray-400"
+          class="absolute right-0 top-0 py-2 text-label tabular-nums text-text-secondary"
         ></time>
       </div>
     </section>
@@ -719,7 +724,7 @@ defmodule PrismWeb.SystemLayer.Question do
     <div :if={@shown} class="space-y-2">
       <p
         :if={@entries == []}
-        class="text-sm text-amber-200"
+        class="text-note text-status-warning"
         data-test="question-no-entries"
       >
         No entry in your vault fits what this asks for, so it can only be refused. Add one on the
@@ -732,7 +737,7 @@ defmodule PrismWeb.SystemLayer.Question do
         class="space-y-2"
         data-test="question-entries"
       >
-        <p id={"#{@id}-question-entries-label"} class="text-sm text-gray-300">Which entry</p>
+        <p id={"#{@id}-question-entries-label"} class="text-note text-text-secondary">Which entry</p>
         <button
           :for={entry <- @entries}
           type="button"
@@ -747,16 +752,17 @@ defmodule PrismWeb.SystemLayer.Question do
           data-allowed={entry.allowed}
           data-suggested={entry.suggested}
           class={[
-            "flex w-full min-h-11 items-center gap-2 rounded-md border px-3 py-2 text-left text-sm",
+            "flex min-h-12 w-full items-center gap-3 rounded-lg border px-4 py-2 text-left text-read",
             if(identity(entry) == @chosen,
-              do: "border-blue-400 text-text-primary",
-              else: "border-gray-600 text-gray-200 hover:border-gray-400"
+              do: "border-status-success bg-work-surface font-semibold text-status-success",
+              else: "border-border-control text-text-primary hover:bg-surface-overlay"
             )
           ]}
         >
           <span class="min-w-0 flex-1 [overflow-wrap:anywhere]">{entry.name}</span>
-          <span :if={entry.allowed} class="text-xs text-emerald-300">allowed</span>
-          <span :if={entry.suggested} class="text-xs text-gray-400">suggested</span>
+          <span :if={entry.allowed} class="text-label text-status-success">allowed</span>
+          <span :if={entry.suggested} class="text-label text-text-secondary">suggested</span>
+          <.icon :if={identity(entry) == @chosen} name="check" />
         </button>
       </div>
     </div>
@@ -767,7 +773,6 @@ defmodule PrismWeb.SystemLayer.Question do
   attr :prompt, :map, required: true
   attr :offered, :list, required: true
   attr :myself, :any, required: true
-  attr :button_class, :any, required: true
 
   @doc """
   The choices `offered` names (`offered/1`, as the layer draws them), each
@@ -777,10 +782,10 @@ defmodule PrismWeb.SystemLayer.Question do
   def choices(assigns) do
     ~H"""
     <div :if={@offered != []} class="space-y-3" data-test="question-choices">
-      <p class="text-sm font-medium text-gray-100" data-test="question-ask">Allow this?</p>
+      <p class="text-read font-semibold" data-test="question-ask">Allow this?</p>
 
       <fieldset class="min-w-0 border-0 p-0" data-test="question-caller-row">
-        <legend class="mb-2 text-sm text-gray-300 [overflow-wrap:anywhere]">
+        <legend class="mb-2 text-note text-text-secondary [overflow-wrap:anywhere]">
           <.group_name
             caller={@prompt.subject.caller}
             caller_name={caller_name(@prompt.subject)}
@@ -792,14 +797,14 @@ defmodule PrismWeb.SystemLayer.Question do
             prompt={@prompt}
             myself={@myself}
             name={name}
-            class={[@button_class.(false), "min-h-11 only:col-span-2"]}
+            class={[button_class("secondary"), "only:col-span-2"]}
           >
             {label(name)}
           </.option>
         </div>
         <p
           :if={always_offered?(@offered)}
-          class="mt-2 text-xs text-gray-400 [overflow-wrap:anywhere]"
+          class="mt-2 text-label text-text-secondary [overflow-wrap:anywhere]"
           data-test="question-always-covers"
         >
           {always_words(@prompt)}
@@ -898,15 +903,13 @@ defmodule PrismWeb.SystemLayer.Question do
   end
 
   # A reagent's answers stand on its own page, which its row in the
-  # Compendium opens by "Run" and its name. Lite's Settings has no Compendium;
-  # every person may choose Mode.
+  # Compendium opens by "Run" and its name.
   defp take_back({:tool, _key}, _name),
     do: "Take it back under What Aqua may use, in Settings."
 
-  defp take_back(_line, name) do
-    "Take it back in the Compendium: #{name}, then Run #{name}, under Permissions. If " <>
-      "Settings has no Compendium, set Mode to dev there, under Preferences."
-  end
+  defp take_back(_line, name),
+    do:
+      "Take it back in the Compendium, in Settings: #{name}, then Run #{name}, under Permissions."
 
   defp label(@once), do: "This time only"
   defp label(@always), do: "Always"

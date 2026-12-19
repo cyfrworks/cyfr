@@ -1194,11 +1194,10 @@ export function startApp({cyfr, keyStore = process.platform === "darwin" || proc
     // on-screen keyboard (full screen).
     // The app's pages, the account service's, its dialogs and its windows'
     // frames all follow the system, light or dark. A box's screen has no
-    // system setting to follow (its session is the compositor alone), and
-    // the device's own pages there are dark (internal/shell/pages.go): the
-    // screen is dark, so the rail, the chooser and those pages are one
-    // scheme, and a CYFR's page beside the rail still shows its person's
-    // own choice, the rail with it (contentScheme).
+    // system setting to follow (its session is the compositor alone): it is
+    // dark, the rail, the chooser and the device's own pages alike, and a
+    // CYFR's page beside the rail still shows its person's own choice, the
+    // rail with it (contentScheme).
     if (screen) {
       Menu.setApplicationMenu(null)
       nativeTheme.themeSource = "dark"

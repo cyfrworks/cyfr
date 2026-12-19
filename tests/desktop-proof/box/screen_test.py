@@ -24,6 +24,8 @@ pil = types.ModuleType("PIL")
 pil.Image = types.SimpleNamespace(LANCZOS=1)
 pil.ImageOps = types.SimpleNamespace()
 sys.modules.setdefault("PIL", pil)
+# Beside screen.py on the box (box.sh), from where the other reader keeps it.
+sys.path.insert(0, os.path.join(HERE, "..", "..", "install-screen-proof", "guest"))
 screen = types.ModuleType("screen")
 screen.__file__ = os.path.join(HERE, "screen.py")
 with open(screen.__file__) as f:

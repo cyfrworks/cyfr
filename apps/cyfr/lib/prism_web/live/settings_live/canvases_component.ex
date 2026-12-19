@@ -206,7 +206,7 @@ defmodule PrismWeb.SettingsLive.CanvasesComponent do
     ~H"""
     <div id="aqua-canvases" data-test="aqua-canvases" class="space-y-3">
       <.notice said={@said[:canvases]} />
-      <p :if={is_nil(@canvases)} class="text-[11px] text-amber-300">
+      <p :if={is_nil(@canvases)} class="text-label text-status-warning">
         Your layout cannot be read right now.
       </p>
       <.canvas_choice
@@ -228,7 +228,7 @@ defmodule PrismWeb.SettingsLive.CanvasesComponent do
       <div
         :if={@canvases && @canvases.offers != []}
         data-test="aqua-canvas-offers"
-        class="divide-y divide-gray-800/70 border-t border-gray-800/70"
+        class="divide-y divide-border-default border-t border-border-default"
       >
         <div
           :for={offer <- @canvases.offers}
@@ -237,9 +237,9 @@ defmodule PrismWeb.SettingsLive.CanvasesComponent do
           class="py-2"
         >
           <div class="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3">
-            <span class="min-w-0 truncate text-xs">
-              <span class="font-medium text-gray-100">{offer.name}</span>
-              <span class="text-gray-400" data-test="aqua-canvas-offer-version">
+            <span class="min-w-0 truncate text-label">
+              <span class="font-medium text-text-primary">{offer.name}</span>
+              <span class="text-text-secondary" data-test="aqua-canvas-offer-version">
                 {if offer.held, do: "#{offer.held} → #{offer.version}", else: offer.version}
               </span>
             </span>
@@ -250,7 +250,7 @@ defmodule PrismWeb.SettingsLive.CanvasesComponent do
               phx-target={@myself}
               disabled={@pulling != nil}
               data-test={if offer.held, do: "update", else: "install"}
-              class="rounded border border-gray-700 px-3 py-1 text-xs font-medium text-gray-100 hover:bg-gray-800 disabled:opacity-50"
+              class={button_class("secondary", "sm")}
             >
               {pull_words(offer, @pulling == offer.ref)}
             </button>
@@ -298,24 +298,24 @@ defmodule PrismWeb.SettingsLive.CanvasesComponent do
       class="space-y-1"
     >
       <input type="hidden" name="key" value={@key} />
-      <label for={"aqua-canvas-" <> @key <> "-ref"} class="block text-[11px] text-gray-300">
+      <label for={"aqua-canvas-" <> @key <> "-ref"} class="block text-label text-text-secondary">
         {@label}
       </label>
-      <p :if={@choices == [] and is_nil(@missing)} class="text-[11px] text-gray-500">
+      <p :if={@choices == [] and is_nil(@missing)} class="text-label text-text-muted">
         No canvas is installed.
       </p>
       <select
         :if={@choices != [] or @missing}
         id={"aqua-canvas-" <> @key <> "-ref"}
         name="ref"
-        class="w-full md:w-1/2 rounded bg-gray-950 border border-gray-700 px-2 py-1 text-xs text-gray-200 focus:border-blue-500 focus:outline-none"
+        class={["w-full md:w-1/2", field_class()]}
       >
         <option :if={@missing} value={@named} selected>{@missing}, not installed</option>
         <option :for={choice <- @choices} value={choice.ref} selected={choice.ref == @named}>
           {choice_words(choice)}
         </option>
       </select>
-      <p :if={@missing} data-test="aqua-canvas-missing" class="text-[11px] text-amber-300">
+      <p :if={@missing} data-test="aqua-canvas-missing" class="text-label text-status-warning">
         {@missing} is not installed, so no canvas shows there until you pick one or install it.
       </p>
     </form>

@@ -830,3 +830,22 @@ func TestAnOpenBoxShowsItsRequestOnceItsCYFRNoLongerLetsItIn(t *testing.T) {
 		}
 	}
 }
+
+// The device's pages on a box's screen draw in the console's look too, at
+// the sizes a finger needs, and neither style of the device's pages breaks
+// an @name at its hyphen.
+func TestABoxsPagesDrawInTheConsolesLook(t *testing.T) {
+	b := newOnBox(t)
+	b.openBox(t, localAddress)
+	b.answered(t)
+	w := b.get("/")
+	if !strings.Contains(w.Body.String(), "<style>"+screenStyle+"</style>") ||
+		!strings.Contains(w.Header().Get("Content-Security-Policy"), "style-src "+hash(screenStyle)+";") {
+		t.Errorf("This box's page is not drawn in the screen's style, or its policy does not allow it by its hash:\n%s", w.Body)
+	}
+	for name, style := range map[string]string{"the app's": deviceStyle, "the screen's": screenStyle} {
+		if !strings.HasPrefix(style, strings.TrimSuffix(tokens, "\n")+"\n") || !strings.Contains(style, "\n.handle{white-space:nowrap}") {
+			t.Errorf("%s style of the device's pages does not start with the token file, or breaks an @name", name)
+		}
+	}
+}

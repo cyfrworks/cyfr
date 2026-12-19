@@ -157,15 +157,11 @@ defmodule PrismWeb.SetupLive do
   def render(assigns) do
     ~H"""
     <.flash_group flash={@flash} />
-    <div class="min-h-screen flex items-center justify-center bg-gray-950 px-4 py-8">
+    <div class="min-h-screen flex items-center justify-center bg-surface-base px-4 py-8">
       <div class="max-w-md w-full space-y-6">
         <div class="text-center space-y-3">
-          <img
-            src={~p"/images/logo.jpg"}
-            alt="Aqua"
-            class="h-14 w-14 rounded-full mx-auto ring-2 ring-indigo-400/30"
-          />
-          <h1 class="text-2xl font-bold tracking-tight text-indigo-200">
+          <.aqua class="mx-auto h-20 w-20" />
+          <h1 class="text-title font-bold tracking-tight text-text-primary">
             {if @set_up?, do: "Become an administrator", else: "Set up CYFR"}
           </h1>
         </div>
@@ -174,49 +170,54 @@ defmodule PrismWeb.SetupLive do
           id="setup-account"
           phx-hook="SystemLayer"
           data-account="setup"
-          class="bg-gray-900 rounded-lg shadow-xl p-6 space-y-4"
+          class="rounded-2xl bg-surface-raised shadow-xl p-6 space-y-4"
         >
-          <p :if={@step == :reading} class="text-sm text-gray-400">Reading the setup link.</p>
-          <p :if={@error} role="alert" data-test="setup-error" class="text-sm text-red-300">
+          <p :if={@step == :reading} class="text-note text-text-secondary">Reading the setup link.</p>
+          <p :if={@error} role="alert" data-test="setup-error" class="text-note text-status-error">
             {@error}
           </p>
           <div :if={@step == :open} class="space-y-4">
-            <p :if={!@set_up?} class="text-sm text-gray-300 leading-relaxed">
+            <p :if={!@set_up?} class="text-note text-text-secondary leading-relaxed">
               This link makes you this CYFR's administrator.
             </p>
-            <p :if={@set_up?} data-test="setup-set-up" class="text-sm text-gray-300 leading-relaxed">
+            <p
+              :if={@set_up?}
+              data-test="setup-set-up"
+              class="text-note text-text-secondary leading-relaxed"
+            >
               This CYFR is already set up. This link makes you one of its administrators.
             </p>
-            <p data-test="account-host" class="text-sm text-gray-400 leading-relaxed">
+            <p data-test="account-host" class="text-note text-text-secondary leading-relaxed">
               {if @signed_in, do: "This button takes", else: "These buttons take"} you to {@directory_host} and back.
             </p>
-            <button
+            <.button
               :if={@signed_in}
-              type="button"
+              size="lg"
+              class="w-full"
               phx-click="sign_in"
               data-test="setup-become"
-              class="w-full px-4 py-3 bg-indigo-700 hover:bg-indigo-600 text-white rounded-lg transition-colors cursor-pointer"
             >
               Become an administrator
-            </button>
-            <button
+            </.button>
+            <.button
               :if={!@signed_in}
-              type="button"
+              size="lg"
+              class="w-full"
               phx-click="sign_in"
               data-test="setup-sign-in"
-              class="w-full px-4 py-3 bg-indigo-700 hover:bg-indigo-600 text-white rounded-lg transition-colors cursor-pointer"
             >
               Sign in with your @name
-            </button>
-            <button
+            </.button>
+            <.button
               :if={!@signed_in}
-              type="button"
+              size="lg"
+              variant="secondary"
+              class="w-full"
               phx-click="create"
               data-test="setup-create"
-              class="w-full px-4 py-3 bg-gray-800 hover:bg-gray-700 text-text-primary rounded-lg border border-gray-700 transition-colors cursor-pointer"
             >
               Get your @name
-            </button>
+            </.button>
           </div>
         </div>
       </div>
