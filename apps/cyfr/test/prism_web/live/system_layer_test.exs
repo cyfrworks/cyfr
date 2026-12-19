@@ -3256,7 +3256,7 @@ defmodule PrismWeb.SystemLayerTest do
       {:ok, thread} = Arca.Test.Days.thread(actor)
       {panel, pane} = panel_pane(conn, thread.id)
 
-      render_click(pane, "ask_delete", %{})
+      render_click(pane, "ask_delete", %{"thread" => thread.id})
       render(panel)
       assert has_element?(panel, ~s(#system-layer-panel-dialog [data-kind="ask"]))
 
