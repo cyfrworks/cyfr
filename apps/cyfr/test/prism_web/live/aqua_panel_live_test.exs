@@ -108,6 +108,29 @@ defmodule PrismWeb.AquaPanelLiveTest do
     end)
   end
 
+  # What the hand's head holds, as it is read: its name and its buttons.
+  defp head(panel) do
+    html = panel |> render() |> LazyHTML.from_fragment()
+
+    name =
+      html
+      |> LazyHTML.query("#aqua-panel-sheet > .aqua-panel-head .aqua-head-name")
+      |> LazyHTML.text()
+      |> String.trim()
+
+    {name, head_order(panel) -- ["aqua-panel-today"]}
+  end
+
+  # Whether the panel is open: its messages before the person. In the hand
+  # its head stands over the canvas too.
+  defp open?(panel), do: has_element?(panel, "#aqua-panel-root[data-open]")
+
+  # The hand back at its strip.
+  defp to_strip!(panel) do
+    panel |> element("#aqua-panel-sheet [data-test=to-strip]") |> render_click()
+    panel
+  end
+
   # The thread or chat the panel says it shows, at whose change its hook
   # closes the open menu, whose acts are drawn for the one that came.
   defp subject(panel) do
@@ -1127,18 +1150,24 @@ defmodule PrismWeb.AquaPanelLiveTest do
       })
   end
 
-  test "a daily card that waits reads Needs you beside the day's name, and on Today while " <>
+  test "a daily card that waits reads Needs you in the band under the head, and on Today while " <>
          "another thread is shown; read as the panel opens, set and cleared as cards move",
        %{conn: conn, me: me} do
     first = daily_asks!(me, "Call Ana?")
     work = workspace!(me, "Trip")
     {panel, _html} = open_panel(settled_desktop!(conn))
 
-    assert has_element?(panel, "#aqua-panel-day-waits", "Needs you")
+    # The band is there for a reader to hear before it says anything, first
+    # after the head, which holds its controls alone.
+    band = ~s(#aqua-panel-sheet > .aqua-panel-head + #aqua-panel-band[role="status"])
+    assert has_element?(panel, band <> " > #aqua-panel-day-waits:only-child", "Needs you")
     refute has_element?(panel, "#aqua-panel-today-waits")
+    assert head_order(panel) == @head_order
 
     canvas_dismiss!(me, first)
     wait_until(fn -> not has_element?(panel, "#aqua-panel-day-waits") end)
+    assert has_element?(panel, band)
+    refute has_element?(panel, band <> " > *")
 
     second = daily_asks!(me, "Book the hotel?")
     wait_until(fn -> has_element?(panel, "#aqua-panel-day-waits", "Needs you") end)
@@ -1155,7 +1184,27 @@ defmodule PrismWeb.AquaPanelLiveTest do
     Cyfr.Test.Sandbox.end_views()
   end
 
-  test "Needs you beside the day's name, pressed while a page covers the daily thread's canvas, " <>
+  test "in the hand Needs you stands under the head on both sides; pressed over the messages it turns to the canvas, where the card is and it leads nowhere",
+       %{conn: conn, me: me} do
+    _card = daily_asks!(me, "Call Ana?")
+    panel = child!(settled_desktop!(conn, "hand"), "aqua-panel")
+    pick_own!(panel, :today)
+    assert open?(panel)
+    waits = "#aqua-panel-band > #aqua-panel-day-waits"
+    assert {"Aqua", @head_order} = head(panel)
+
+    panel
+    |> element(waits <> "[title][phx-click]:not([aria-disabled])", "Needs you")
+    |> render_click()
+
+    refute open?(panel)
+    assert has_element?(panel, ~s(#aqua-panel-root[data-showing="thread"]))
+    assert has_element?(panel, waits <> ~s{[aria-disabled="true"]:not([phx-click])}, "Needs you")
+    assert {"Aqua", @head_order} = head(panel)
+    Cyfr.Test.Sandbox.end_views()
+  end
+
+  test "Needs you, pressed while a page covers the daily thread's canvas, " <>
          "closes the page onto that canvas at its address",
        %{conn: conn, mine: mine, me: me} do
     _card = daily_asks!(me, "Call Ana?")
@@ -1178,7 +1227,7 @@ defmodule PrismWeb.AquaPanelLiveTest do
   end
 
   test "an earlier day's waiting card, with no daily thread of today, reads Needs you on Today " <>
-         "as the panel opens on a workspace thread, and beside the day's name once Today is pressed",
+         "as the panel opens on a workspace thread, and under the head once Today is pressed",
        %{conn: conn, me: me} do
     actor = Sanctum.Context.actor(me)
     {:ok, earlier} = Threads.daily(actor, Date.add(Aqua.today(me), -1))
@@ -3890,7 +3939,7 @@ defmodule PrismWeb.AquaPanelLiveTest do
       panel |> element("#aqua-panel-sheet [phx-value-side=canvas]") |> render_click()
       assert read_seq(me, today) == unread
 
-      panel |> element("#aqua-canvas-head [data-test=to-strip]") |> render_click()
+      panel |> element("#aqua-panel-sheet [data-test=to-strip]") |> render_click()
       pick_own!(panel, :today)
       wait_until(fn -> read_seq(me, today) == post.seq end, 5_000, "today read in sight")
       Cyfr.Test.Sandbox.end_views()
@@ -4923,8 +4972,7 @@ defmodule PrismWeb.AquaPanelLiveTest do
       panel = child!(desktop, "aqua-panel")
 
       shows = fn ->
-        {has_element?(panel, ~s(#aqua-panel-root[data-showing="list"])),
-         has_element?(panel, "#aqua-panel-sheet")}
+        {has_element?(panel, ~s(#aqua-panel-root[data-showing="list"])), open?(panel)}
       end
 
       screen!(panel, "hand")
@@ -4937,20 +4985,20 @@ defmodule PrismWeb.AquaPanelLiveTest do
 
       panel |> element("#aqua-panel-sheet [phx-value-side=canvas]") |> render_click()
       assert shows.() == {false, false}
-      assert has_element?(panel, "#aqua-canvas-head", "Moon report")
-      assert has_element?(panel, "#aqua-canvas-head [aria-pressed=true]", "Canvas")
+      assert has_element?(panel, "#aqua-panel-sheet", "Moon report")
+      assert has_element?(panel, "#aqua-panel-sheet [aria-pressed=true]", "Canvas")
 
-      panel |> element("#aqua-canvas-head [phx-value-side=messages]") |> render_click()
+      panel |> element("#aqua-panel-sheet [phx-value-side=messages]") |> render_click()
       on_thread!(child!(panel, "aqua-panel-pane"), work.id)
       assert shows.() == {false, true}
 
-      for head <- ["#aqua-panel-sheet", "#aqua-canvas-head"] do
-        if head == "#aqua-canvas-head" do
+      for side <- ["messages", "canvas"] do
+        if side == "canvas" do
           pick_own!(panel, work)
           panel |> element("#aqua-panel-sheet [phx-value-side=canvas]") |> render_click()
         end
 
-        panel |> element(head <> " [data-test=to-strip]") |> render_click()
+        panel |> element("#aqua-panel-sheet [data-test=to-strip]") |> render_click()
         assert_push_event(panel, "aqua:strip", %{})
         assert has_element?(panel, ~s(#aqua-panel-root[data-showing="list"]))
       end
@@ -4966,30 +5014,47 @@ defmodule PrismWeb.AquaPanelLiveTest do
       Cyfr.Test.Sandbox.end_views()
     end
 
-    test "in the hand Messages and Canvas are two sides of one thread, an earlier day's, an archived chat's and Aqua asked about a chat among them, each under its own name",
+    test "in the hand the head is the same over Messages and over Canvas, its name and the menu's button among it: a job's, a crew member's, an earlier day's, an archived chat's and Aqua's asked about a chat",
          %{conn: conn, me: me, user: user, team: team} do
       today = today!(me)
       {:ok, earlier} = Threads.daily(Sanctum.Context.actor(me), Date.add(today.day, -2))
       {:ok, _} = Sanctum.SharedThreads.archive(instance(), user.user_id, team.id)
       panel = child!(settled_desktop!(conn, "hand"), "aqua-panel")
 
+      work = workspace!(me, "Moon report")
+      {:ok, crew} = Threads.crew_thread(Sanctum.Context.actor(me), work.id, "explorer")
+
       canvas = fn ->
+        {name, buttons} = over = head(panel)
+        assert buttons == @head_order
         panel |> element("#aqua-panel-sheet [phx-value-side=canvas]") |> render_click()
+        refute open?(panel)
+        refute find_live_child(panel, "aqua-panel-pane")
+        assert head(panel) == over
+        name
       end
 
       messages = fn ->
-        panel |> element("#aqua-canvas-head [phx-value-side=messages]") |> render_click()
+        panel |> element("#aqua-panel-sheet [phx-value-side=messages]") |> render_click()
       end
 
       strip = fn ->
         panel |> element("#aqua-panel-sheet [data-test=to-strip]") |> render_click()
       end
 
+      pick_own!(panel, work)
+      assert canvas.() == "Moon report"
+      messages.()
+      show!(panel, crew.id)
+      assert canvas.() == "explorer's thread"
+      messages.()
+      on_thread!(child!(panel, "aqua-panel-pane"), crew.id)
+      strip.()
+
       earlier!(panel)
       press!(panel, "#aqua-strip-thread-#{earlier.id} button")
       on_thread!(child!(panel, "aqua-panel-pane"), earlier.id)
-      canvas.()
-      assert has_element?(panel, "#aqua-canvas-head", earlier.title)
+      assert canvas.() == "Aqua"
       messages.()
       on_thread!(child!(panel, "aqua-panel-pane"), earlier.id)
       strip.()
@@ -4999,16 +5064,109 @@ defmodule PrismWeb.AquaPanelLiveTest do
       earlier!(panel)
       press!(panel, "#aqua-strip-thread-#{team.id} button")
       external!(panel, team)
-      canvas.()
-      assert has_element?(panel, "#aqua-canvas-head", team.title)
+      assert canvas.() == team.title
       messages.()
       assert has_element?(panel, ~s(#aqua-panel-sheet[data-to="chat"]))
 
       panel |> element("#aqua-panel-ask-aqua") |> render_click()
-      canvas.()
+      assert canvas.() == "Aqua"
       messages.()
       assert has_element?(panel, ~s(#aqua-panel-sheet[data-to="aqua"]))
       assert has_element?(panel, "#aqua-panel-about", team.title)
+
+      Cyfr.Test.Sandbox.end_views()
+    end
+
+    test "the menu's button over the hand's canvas brings the thread's own menu there, a chat's as a chat's, with the panel still closed and nothing read, and the strip puts it away",
+         %{conn: conn, me: me, user: user, other: other, team: team} do
+      work = workspace!(me, "Moon report")
+      desktop = settled_desktop!(conn, "hand")
+      panel = child!(desktop, "aqua-panel")
+      side = &(panel |> element("#aqua-panel-sheet [phx-value-side=#{&1}]") |> render_click())
+
+      pick_own!(panel, work)
+      side.("canvas")
+      refute find_live_child(panel, "aqua-panel-pane")
+      render_hook(panel, "menu", %{})
+      pane = on_thread!(child!(panel, "aqua-panel-pane"), work.id)
+      act = ~s(#aqua-panel-pane-menu [phx-click="archive"][phx-value-thread="#{work.id}"])
+      assert has_element?(pane, act <> "[data-menu-act]")
+      refute open?(panel)
+      assert subject(panel) == work.id
+      assert has_element?(panel, ~s(#aqua-panel-sheet[data-side="canvas"]))
+
+      # What lands stays unread, as on any canvas.
+      post = finished!(me, work)
+      wait_until(fn -> render(pane) =~ post.content end, 5_000, "the post in the pane")
+      refute read_seq(me, work) == post.seq
+
+      # Its act is done from here, and what comes to the screen has its menu.
+      pane |> element(act) |> render_click()
+
+      assert %{archived_at: %DateTime{}} =
+               elem(Threads.get(Sanctum.Context.actor(me), work.id), 1)
+
+      today = today!(me)
+      send(desktop.pid, {:show_thread, "daily"})
+      wait_until(fn -> render(panel) && subject(panel) == today.id end)
+      on_thread!(pane, today.id)
+      refute open?(panel)
+
+      # The same views, seen: Messages.
+      side.("messages")
+      assert open?(panel)
+      assert child!(panel, "aqua-panel-pane").pid == pane.pid
+
+      # A chat's, unread while its menu is open.
+      pick_chat!(panel |> to_strip!(), team)
+      external!(panel, team)
+      wait_until(fn -> match?(%{unread: 0}, listed_row(user, team)) end, 5_000, "the chat read")
+      side.("canvas")
+      render_hook(panel, "menu", %{})
+      chat = child!(panel, "chat-thread-" <> team.id)
+      assert has_element?(chat, "#shared-more #shared-archive[data-menu-act]")
+      assert has_element?(panel, ~s(#aqua-panel-more[aria-controls="shared-more"]))
+      {:ok, _} = Sanctum.SharedThreads.post(instance(), other.user_id, team.id, "there?")
+      wait_until(fn -> render(chat) =~ "there?" end, 5_000, "the line in the chat")
+      assert %{unread: 1} = listed_row(user, team)
+
+      to_strip!(panel)
+      refute find_live_child(panel, "aqua-panel-pane")
+      refute has_element?(panel, "#aqua-panel-sheet")
+
+      # What is shown next comes before the person, on its messages.
+      other_work = workspace!(me, "Sun report")
+      send(desktop.pid, {:show_thread, other_work.id})
+      wait_until(fn -> render(panel) && open?(panel) end)
+      on_thread!(child!(panel, "aqua-panel-pane"), other_work.id)
+      Cyfr.Test.Sandbox.end_views()
+    end
+
+    test "a canvas the hand came to without its messages is under that thread's name, and its menu is that thread's",
+         %{conn: conn, me: me, team: team} do
+      desktop = settled_desktop!(conn, "hand")
+      panel = child!(desktop, "aqua-panel")
+      # A tincture opened from the strip, then the canvas's own keys.
+      send(panel.pid, :canvas)
+      render(panel)
+      assert {"Aqua", @head_order} = head(panel)
+      assert {:error, :not_found} = Threads.day(Sanctum.Context.actor(me), Aqua.today(me))
+      work = workspace!(me, "Moon report")
+
+      for {id, name, controls, shows} <- [
+            {work.id, "Moon report", "aqua-panel-pane-menu", work.id},
+            {team.id, team.title, "shared-more", team.id}
+          ] do
+        send(desktop.pid, {:show_thread, id})
+        wait_until(fn -> render(panel) && elem(head(panel), 0) == name end)
+        assert has_element?(panel, ~s(#aqua-panel-more[aria-controls="#{controls}"]))
+        refute open?(panel)
+        assert subject(panel) == nil
+        render_hook(panel, "menu", %{})
+        assert subject(panel) == shows
+        assert {^name, @head_order} = head(panel)
+        panel |> element("#aqua-panel-sheet [phx-value-side=canvas]") |> render_click()
+      end
 
       Cyfr.Test.Sandbox.end_views()
     end

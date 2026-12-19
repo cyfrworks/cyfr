@@ -22,7 +22,10 @@
 // form of it sent, Escape inside it, the window losing focus and the palette
 // opening close it. So does the panel showing another thread or chat
 // (`data-subject`), by whatever road: the acts of an open menu are redrawn
-// for the one that came. The panel closing removes it.
+// for the one that came. The panel closing removes it. On the hand's canvas
+// side the panel is its head alone and holds no menu until the toggle asks
+// the server for it (`menu`); each menu says as it comes (`aqua:menu`), and
+// the one asked for opens then.
 //
 // `AquaPanelKeys`, on the panel's root, which is drawn open or closed,
 // tells the panel what the page is to the person (`screen`): whether it is
@@ -95,7 +98,7 @@ export const AquaPanel = {
     this.onClick = (event) => this.click(event)
     this.subject = this.el.dataset.subject
     this.onOutside = (event) => {
-      if (!this.menuOpen() || !event.target || !event.target.closest) return
+      if (!(this.menuOpen() || this.wanted) || !event.target || !event.target.closest) return
       if (!event.target.closest(`${MENUS}, ${TOGGLE}`)) this.closeMenu()
     }
 
@@ -140,6 +143,7 @@ export const AquaPanel = {
     this.el.addEventListener("click", this.onClick)
     this.el.addEventListener("submit", (event) => this.acted(event))
     this.el.addEventListener("change", (event) => event.target?.closest?.("[data-menu-choice]") && this.acted(event))
+    this.el.addEventListener("aqua:menu", () => this.wanted && this.openMenu())
     this.handleEvent("aqua:compose", () => focusIn(this.el, "#aqua-panel-pane-textarea"))
     this.watchPalette()
   },
@@ -147,6 +151,8 @@ export const AquaPanel = {
   updated() {
     if (this.el.dataset.subject === this.subject) return
     this.subject = this.el.dataset.subject
+    // The thread read for the menu asked for: none is open yet.
+    if (this.wanted) return
     const held = focused()?.closest?.(MENUS)
     this.closeMenu()
     if (held) focusIn(this.el, TOGGLE)
@@ -191,7 +197,12 @@ export const AquaPanel = {
 
   openMenu() {
     const menu = this.menu()
-    if (!menu) return
+    if (!menu) {
+      if (!this.wanted) this.pushEvent("menu", {})
+      this.wanted = true
+      return
+    }
+    this.wanted = false
     menu.hidden = false
     this.markToggle(true)
     menu.focus()
@@ -199,6 +210,7 @@ export const AquaPanel = {
 
   // Both menus, since the one left open may be the other side's.
   closeMenu() {
+    this.wanted = false
     for (const menu of this.el.querySelectorAll(MENUS)) menu.hidden = true
     this.markToggle(false)
   },
@@ -390,7 +402,7 @@ export const AquaPanelKeys = {
   // tincture full on it, no page, prompt, menu or picture.
   atCanvas() {
     return (
-      inHand() && this.el.dataset.showing === "thread" && !byId(SHEET) && !settingsOpen() && !modalOpen() &&
+      inHand() && this.el.dataset.showing === "thread" && !this.el.dataset.open && !settingsOpen() && !modalOpen() &&
       !byId("shell-page")?.dataset.frame &&
       !document.querySelector(':popover-open, #shell-large-view, #command-palette[data-open="true"]')
     )

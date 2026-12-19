@@ -228,6 +228,27 @@ describe("the thread's menu", () => {
     assert.equal(p.toggle.focused, false, "the focus stays where the person took it")
   })
 
+  // The hand's canvas side holds no menu until it is asked for.
+  test("asked for where the panel holds none, it is asked of the server once and opens as it comes; the focus gone elsewhere first, it does not", () => {
+    for (const left of [false, true]) {
+      const p = panel({subject: "thread_work"})
+      const menu = p.menu
+      const find = p.el.querySelector
+      let there = false
+      p.el.querySelector = (selector) => (find(selector) === menu && !there ? null : find(selector))
+      p.fire("click", {target: TOGGLE})
+      p.fire("aqua:menu", {})
+      assert.deepEqual(p.pushed, [{event: "menu", payload: {}}])
+      p.el.dataset.subject = "thread_read"
+      p.hook.updated()
+      if (left) windowListeners.focusin({target: OUTSIDE})
+      there = true
+      p.fire("aqua:menu", {})
+      assert.equal(menu.hidden, left)
+      assert.equal(menu.focused, !left)
+    }
+  })
+
   test("a model chosen closes it and gives its button the focus; a field of it typed in leaves it open", () => {
     const p = panel()
     p.fire("click", {target: TOGGLE})
@@ -436,7 +457,6 @@ describe("the panel's root", () => {
     const at = (width, change = () => {}) => {
       screen(width, 800)
       const b = before({showing: "thread"})
-      delete b.parts["aqua-panel-sheet"]
       change(b)
       return b
     }
@@ -445,7 +465,7 @@ describe("the panel's root", () => {
     assert.deepEqual(b.pushed, ["strip"])
     for (const [why, width, change, more] of [
       ["the desk", 1280],
-      ["the messages", 390, (c) => (c.parts["aqua-panel-sheet"] = {})],
+      ["the messages", 390, (c) => (c.hook.el.dataset.open = "true")],
       ["the strip", 390, (c) => (c.hook.el.dataset.showing = "list")],
       ["a full tincture", 390, (c) => (c.parts["shell-page"] = {dataset: {frame: "frm_1"}})],
       ["Settings", 390, (c) => (c.parts["settings-overlay"] = {})],

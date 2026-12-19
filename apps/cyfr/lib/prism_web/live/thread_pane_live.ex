@@ -2118,7 +2118,7 @@ defmodule PrismWeb.ThreadPaneLive do
       <div
         id={@dom <> "-menu"}
         hidden
-        phx-mounted={JS.ignore_attributes(["hidden"])}
+        phx-mounted={JS.ignore_attributes(["hidden"]) |> JS.dispatch("aqua:menu")}
         role="group"
         aria-label="This thread"
         tabindex="-1"

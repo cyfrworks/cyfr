@@ -879,7 +879,7 @@ const shownWindow = (page) =>
 const aquaState = (page) =>
   page.evaluate(() => {
     const button = document.getElementById("aqua-panel-button");
-    return button ? { present: true, open: document.getElementById("aqua-panel-sheet") !== null, inert: button.closest("[inert]") !== null } : { present: false };
+    return button ? { present: true, open: document.getElementById("aqua-panel-root").dataset.open === "true", inert: button.closest("[inert]") !== null } : { present: false };
   }).catch(() => null);
 
 // Aqua's panel opened on the thread on screen: on the desk by Ctrl+J, the
@@ -894,8 +894,8 @@ async function openPanel(page) {
 }
 
 async function closePanel(page) {
-  if (inHand(page)) await handAt(page, "canvas");
-  else if (await page.locator("#aqua-panel-sheet").count()) await page.locator("#aqua-panel-close").click();
+  if (inHand(page)) return handAt(page, "canvas");
+  if (await page.locator("#aqua-panel-sheet").count()) await page.locator("#aqua-panel-close").click();
   await page.waitForSelector("#aqua-panel-sheet", { state: "detached" });
 }
 
@@ -1536,7 +1536,7 @@ async function stepAquaAfloat(page, name, viewport) {
     const edge = (id) => document.getElementById(id).getBoundingClientRect();
     return {
       inert: layer.inert === true, x: Math.round(r.x + r.width / 2), y: Math.round(r.y + r.height / 2),
-      left: Math.round(at.left), top: Math.round(at.top), strip: Math.round(edge("aqua-strip").right), head: Math.round(edge("aqua-canvas-head").bottom),
+      left: Math.round(at.left), top: Math.round(at.top), strip: Math.round(edge("aqua-strip").right), head: Math.round(document.querySelector("#aqua-panel-sheet > .aqua-panel-head")?.getBoundingClientRect().bottom ?? 0),
     };
   }, said), { timeoutMs: 15_000, stepMs: 50, what: "the said line floating" });
 
@@ -1692,7 +1692,7 @@ const foundAt = (page, selector) => page.evaluate((sel) => {
 // In the hand the shell opens at the strip, across the whole screen, with
 // its tabs, its rows, New and its foot in reach and nothing of the canvas.
 // A row's press shows the thread's messages, the whole screen too; the
-// switch in their head shows its canvas under a head of its own, and back;
+// switch in their head shows its canvas under that same head, and back;
 // the way back in either head is to the strip, and so is the browser's Back
 // from either and Escape on the canvas. Tab goes round the strip and comes
 // to nothing of the canvas under it. Settings opened from the
@@ -1709,7 +1709,7 @@ async function handOneAtATime(page) {
     };
     return {
       whole: `0 0 ${window.innerWidth} ${window.innerHeight}`,
-      strip: box("#aqua-strip"), messages: box("#aqua-panel-sheet"), head: box("#aqua-canvas-head"),
+      strip: box("#aqua-strip"), messages: box('#aqua-panel-sheet[data-side="messages"]'), head: box('#aqua-panel-sheet[data-side="canvas"] > .aqua-panel-head'),
       area: box(".canvas-shell"), card: box("#aqua-strip-people"), row: drawn("#aqua-strip-threads button"),
     };
   });
@@ -2347,7 +2347,7 @@ async function chatAfloat(page, viewport) {
     return {
       inert: layer.inert === true, x: Math.round(r.x + r.width / 2), y: Math.round(r.y + r.height / 2),
       by: el.textContent.includes("You"), time: time ? time.textContent.trim() : null,
-      left: Math.round(at.left), top: Math.round(at.top), strip: Math.round(edge("aqua-strip").right), head: Math.round(edge("aqua-canvas-head").bottom),
+      left: Math.round(at.left), top: Math.round(at.top), strip: Math.round(edge("aqua-strip").right), head: Math.round(document.querySelector("#aqua-panel-sheet > .aqua-panel-head")?.getBoundingClientRect().bottom ?? 0),
     };
   }, said), { timeoutMs: 15_000, stepMs: 50, what: "the chat's line floating" });
 

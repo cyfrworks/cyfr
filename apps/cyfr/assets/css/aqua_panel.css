@@ -24,9 +24,10 @@
  * In the hand, under --breakpoint-desk (desk.js, which reads the script's
  * own number), the screen is one of three: the
  * strip across all of it (`data-showing="list"`), the panel, or the canvas
- * under a head of its own (`#aqua-canvas-head`, --hand-head tall). */
+ * under the panel's head (`data-side="canvas"`), the same one, --hand-head
+ * tall with the band under it, where there is one. */
 
-:root { --aqua-dock: 360px; }
+:root { --aqua-dock: 360px; --aqua-band: 41px; }
 @media (width >= theme(--breakpoint-desk)) {
   :root:has(#aqua-strip) { --thread-list: 68px; }
   :root:has(#aqua-panel-root[data-open][data-pinned]) { --aqua-docked: var(--aqua-dock); }
@@ -35,7 +36,8 @@
   :root:has(#aqua-strip) { --thread-list: 240px; }
 }
 @media (width < theme(--breakpoint-desk)) {
-  :root:has(#aqua-canvas-head) { --hand-head: 48px; }
+  :root:has(#aqua-panel-root[data-showing]) { --hand-head: 48px; }
+  :root:has(#aqua-panel-root[data-showing] .aqua-panel-band > *) { --hand-head: calc(48px + var(--aqua-band)); }
 }
 
 /* The strip wears the canvas's chrome, as the dock does. */
@@ -308,7 +310,7 @@
 }
 
 /* The hand's own controls, and the desk's. */
-@media (width >= theme(--breakpoint-desk)) { .aqua-hand, .icon-button.aqua-hand, .aqua-canvas-head { display: none; } }
+@media (width >= theme(--breakpoint-desk)) { .aqua-hand, .icon-button.aqua-hand, .aqua-panel[data-side="canvas"] { display: none; } }
 @media (width < theme(--breakpoint-desk)) { .icon-button.aqua-desk { display: none; } }
 
 .aqua-panel-head {
@@ -322,22 +324,37 @@
   border-bottom: 1px solid var(--color-border-default);
 }
 .aqua-panel > .aqua-panel-head { padding-left: 8px; }
-/* What waits in the thread shown, in its header. */
+/* Under the head, what the thread says of itself, each thing a chip, on one
+ * line; with nothing to say it has no height. */
+.aqua-panel-band:has(> *) {
+  display: flex;
+  flex-shrink: 0;
+  align-items: center;
+  gap: 8px;
+  height: var(--aqua-band);
+  padding-inline: 18px;
+  overflow-x: auto;
+  border-bottom: 1px solid var(--color-border-default);
+  background: var(--color-surface-raised);
+  scrollbar-width: none;
+}
+/* What waits on the person in the thread shown. */
 .aqua-panel-needs {
   display: flex;
   flex-shrink: 0;
   align-items: center;
   gap: 4px;
   min-height: 28px;
-  padding: 4px 10px 4px 8px;
+  padding: 4px 10px;
   border-radius: 9999px;
   background: var(--color-wait-surface);
   color: var(--color-magic);
   font-size: var(--text-label);
   font-weight: var(--font-weight-semibold);
   line-height: 1.3;
+  white-space: nowrap;
 }
-.aqua-panel-needs:hover { color: var(--color-text-primary); }
+.aqua-panel-needs[phx-click]:hover { color: var(--color-text-primary); }
 
 /* One line under the header: what the panel says of where the person is. */
 .aqua-panel-bar {
@@ -460,18 +477,16 @@
   .aqua-strip-row { height: auto; min-height: 48px; }
   .aqua-strip-name { padding-block: 8px; white-space: normal; overflow-wrap: anywhere; }
 
-  /* A thread's messages, and the head over its canvas. The name has the
-   * room the way back, the menu and the switch leave it, in two lines where
+  /* The head over a thread's messages and over its canvas. The name has the
+   * room the way back, the switch and the menu leave it, in two lines where
    * it needs them; the strip says which day is today. */
   .aqua-panel-head .aqua-desk { display: none; }
+  .aqua-panel > .aqua-panel-head { padding-block: 2px 1px; }
   .aqua-hand button { padding-inline: 10px; }
   /* The menu's button stands after the switch, at the head's right end.
-   * Where a head has none its room is kept, so the switch stands in one
-   * place on both sides and a second press on the same spot turns to no
-   * other side. */
+   * A job's steps have none: its room is kept, so the switch stands in one
+   * place and a second press on the same spot turns to no other side. */
   .aqua-sides:not(:has(+ #aqua-panel-more)) { margin-right: 48px; }
-  /* A word a line, so at 360 wide the menu's button keeps the first line. */
-  .aqua-panel-needs { width: min-content; overflow-wrap: normal; }
   .aqua-head-name {
     display: -webkit-box;
     -webkit-box-orient: vertical;
@@ -482,20 +497,19 @@
     line-height: 1.2;
   }
   .aqua-panel { z-index: 71; inset: 0; width: auto; border-right: 0; box-shadow: none; }
-  .aqua-canvas-head {
-    position: fixed;
-    z-index: 70;
-    inset: 0 0 auto;
-    display: flex;
-    align-items: center;
-    gap: 4px;
-    height: var(--hand-head);
-    padding: 0 8px;
-    border-bottom: 1px solid var(--color-border-default);
-    background: var(--color-surface-raised);
-    color: var(--color-text-primary);
+  /* At the canvas the panel is laid out as it is over the messages, and of it
+   * stand only the head, the band, the menu and what an act of the menu
+   * answers. The rest is neither seen nor a key's nor a reader's, and every
+   * press there is the canvas's. */
+  .aqua-panel[data-side="canvas"] { visibility: hidden; pointer-events: none; background: none; }
+  .aqua-panel[data-side="canvas"] :is(.aqua-panel-head, .aqua-panel-band, .aqua-panel-menu, #aqua-panel-notice, #shared-header, [phx-hook="FlashAutoHide"]) {
+    visibility: visible;
+    pointer-events: auto;
   }
-  #aqua-panel-root:is([data-showing="list"], [data-open]) .aqua-canvas-head { display: none; }
+  .aqua-panel[data-side="canvas"] :is(.aqua-panel-head, #aqua-panel-notice, #shared-header) { background: var(--color-surface-raised); }
+  /* The lines between the head and the messages are the messages': without
+   * them the head is one line, and an act's answer stands right under it. */
+  .aqua-panel[data-side="canvas"] :is(#aqua-panel-external-tells, #aqua-panel-tabs, .aqua-panel-bar:not(#aqua-panel-notice)) { display: none; }
   .aqua-strip-people { inset: 0; width: auto; max-height: none; border-radius: 0; box-shadow: none; }
   /* Under it the strip is neither the keyboard's nor a screen reader's. */
   #aqua-panel-root:has(.aqua-strip-people) .aqua-strip { visibility: hidden; }

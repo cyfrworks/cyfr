@@ -395,7 +395,7 @@ async function openShared(page) {
 async function closeChat(page) {
   const canvas = page.locator('[data-test="sides"] [phx-value-side="canvas"]:visible');
   await ((await canvas.count()) ? canvas : page.locator("#aqua-panel-close")).click();
-  await page.waitForSelector("#aqua-panel-sheet", { state: "detached" });
+  await page.waitForSelector("#aqua-panel-root:not([data-open])", { state: "attached" });
 }
 
 // Where the canvas begins and ends beside the open panel: on the desk the
