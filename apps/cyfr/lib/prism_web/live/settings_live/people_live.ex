@@ -1130,15 +1130,18 @@ defmodule PrismWeb.SettingsLive.PeopleLive do
               aria-label="Anyone with this CYFR's link can join"
               phx-click="ask_switch"
               data-test="door-switch-toggle"
-              class={[
-                "relative inline-flex h-6 w-11 shrink-0 items-center rounded-full transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-border-focus",
-                if(@open, do: "bg-accent-primary", else: "bg-text-muted")
-              ]}
+              class="grid h-11 w-11 shrink-0 place-items-center rounded-full"
             >
+              <%!-- The track is drawn smaller than what a finger presses. --%>
               <span class={[
-                "inline-block h-5 w-5 rounded-full bg-surface-raised transition-transform",
-                if(@open, do: "translate-x-5", else: "translate-x-0.5")
-              ]} />
+                "flex h-6 w-11 items-center rounded-full transition-colors",
+                if(@open, do: "bg-accent-primary", else: "bg-text-muted")
+              ]}>
+                <span class={[
+                  "h-5 w-5 rounded-full bg-surface-raised transition-transform",
+                  if(@open, do: "translate-x-5.5", else: "translate-x-0.5")
+                ]} />
+              </span>
             </button>
           </div>
           <div :if={at_head(@answer, :switch, assigns)} class="mt-3">
@@ -1385,7 +1388,7 @@ defmodule PrismWeb.SettingsLive.PeopleLive do
                   role="menu"
                   aria-label={"What to do about " <> entry_name(b)}
                   phx-hook="Menu"
-                  class="absolute right-0 z-10 mt-1 flex w-64 flex-col rounded-lg border border-border-default bg-surface-raised py-1 shadow-lg"
+                  class="menu absolute right-0 z-10 mt-1 w-64 max-w-[80vw]"
                   data-test="blocked-actions"
                 >
                   <button
@@ -1404,13 +1407,12 @@ defmodule PrismWeb.SettingsLive.PeopleLive do
                     phx-value-person={b.person}
                     role="menuitem"
                     data-test="door-remove-disk"
-                    class="px-3 py-2 text-left hover:bg-surface-overlay"
                   >
-                    <span class="block text-read text-status-error">
-                      Remove {whose(b)} disk
-                    </span>
-                    <span class="block text-note text-text-secondary">
-                      Their files and their programs' folders and sign-ins here, for good
+                    <span>
+                      <span class="block text-status-error">Remove {whose(b)} disk</span>
+                      <span class="block text-note text-text-secondary">
+                        Their files and their programs' folders and sign-ins here, for good
+                      </span>
                     </span>
                   </button>
                 </div>
