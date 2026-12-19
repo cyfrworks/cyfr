@@ -836,6 +836,20 @@ defmodule PrismWeb.SystemLayerTest do
       assert html =~ ~s(data-status="waiting")
       assert html =~ ~s(data-own="true")
       assert has_element?(view, ~s([data-test="confirmation-preview"]), name)
+
+      # Where the key may be sent, what it is stored as and whether
+      # reagents may read it are read before it is confirmed, not under
+      # Details.
+      for {label, value} <- [
+            {"May be sent to", "api.example.com"},
+            {"Stored as", PrismWeb.VaultKey.default_field()},
+            {"Reagents may read it", "no"}
+          ] do
+        assert has_element?(view, ~s([data-test="confirmation-facts"] dt), label)
+        assert has_element?(view, ~s([data-test="confirmation-facts"] dd), value)
+        refute has_element?(view, ~s([data-test="prompt-details"] dt), label)
+      end
+
       refute html =~ id
       refute log =~ id
       refute html =~ secret
@@ -1017,6 +1031,40 @@ defmodule PrismWeb.SystemLayerTest do
       assert html =~ "Enter the credential to save it."
       assert open_prompt(view) == "c2"
       no_outcome("c2")
+    end
+
+    test "the name and the value are asked without the spaces around them, under the " <>
+           "builder's own field",
+         %{view: view, ctx: ctx} do
+      name = "work-#{System.unique_integer([:positive])}"
+      prompt(view, credential("c8", " #{name} "))
+
+      view
+      |> form("#system-layer-credential", %{
+        "secret" => "  sk-work\n",
+        "destination_hosts" => "api.example.com"
+      })
+      |> render_submit()
+
+      # The change waiting on its confirmation is the builder's: the name
+      # trimmed, stored under the field a key has when none is named.
+      assert {:ok, [%{preview: stored}]} =
+               Arca.PendingConfirmations.list_open(Context.actor(ctx), ctx.user_id)
+
+      preview = Jason.decode!(stored)
+      assert preview["resource"] == name
+      assert preview["details"]["field_names"] == [PrismWeb.VaultKey.default_field()]
+
+      assert {:ok, change} =
+               Sanctum.Vault.create_change(%{
+                 name: name,
+                 kind: "api_key",
+                 fields: %{PrismWeb.VaultKey.default_field() => "sk-work"},
+                 destination: %{"hosts" => ["api.example.com"], "scheme" => "https"},
+                 disclose: false
+               })
+
+      assert preview["details"] == change.details
     end
 
     test "a value with no host to go to is asked for again and dispatches nothing",

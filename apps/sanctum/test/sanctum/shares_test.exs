@@ -1982,13 +1982,13 @@ defmodule Sanctum.SharesTest do
       folder = Enum.join(List.duplicate(String.duplicate("a", 200), 2), "/") <> "/"
       for n <- 1000..1063, do: allowed_storage!(terry, reference, folder <> "#{n}")
 
-      assert {:error, {:invalid_argument, sentence}} =
+      assert {:error, %Prima.Refusal{reason: {:too_long, "storage"}, message: sentence} = refused} =
                Shares.create(terry, %{tincture: reference, audience: "everyone"})
 
       assert sentence =~ "too long to show in full where it is confirmed, so it is not asked"
       assert {:ok, []} = Shares.list(terry)
 
-      assert {:error, {:invalid_argument, ^sentence}} =
+      assert {:error, ^refused} =
                Sanctum.Providers.Share.handle(terry, %{
                  "action" => "create",
                  "tincture" => reference,

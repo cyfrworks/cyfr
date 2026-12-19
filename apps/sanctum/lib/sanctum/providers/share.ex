@@ -781,7 +781,7 @@ defmodule Sanctum.Providers.Share do
 
   # A share too long to show whole where it is confirmed, in the
   # confirmation's own sentence.
-  defp fmt({:invalid_argument, message} = refusal) when is_binary(message), do: refusal
+  defp fmt(%Prima.Refusal{reason: {:too_long, _part}} = refusal), do: refusal
 
   defp fmt(:invalid_request),
     do: {:invalid_argument, "invalid_request: the change cannot be confirmed as asked"}

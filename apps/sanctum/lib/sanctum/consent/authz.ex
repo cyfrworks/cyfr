@@ -149,7 +149,7 @@ defmodule Sanctum.Consent.Authz do
           | :missing_tenant
           | :platform_admin_required
           | {:conflict, String.t()}
-          | {:invalid_argument, String.t()}
+          | Prima.Refusal.t()
 
   @doc """
   The refusal a repeat meets when the record it names was cancelled while
@@ -205,8 +205,9 @@ defmodule Sanctum.Consent.Authz do
   consent signal `{:error, {:confirmation_required, %{id, operation,
   expires_at}}}`, its `id` the record's secret.
   `{:error, :invalid_request}` names an action outside the table or a
-  malformed change, and `{:error, {:invalid_argument, sentence}}` refuses a
-  change too long to show whole where it is confirmed, which opens nothing
+  malformed change, and a `t:Prima.Refusal.t/0` whose reason is
+  `{:too_long, name}` refuses a change too long to show whole where it is
+  confirmed, `name` its longest detail, and opens nothing
   (`Prima.Confirmation.Preview`'s bounds).
   """
   @spec confirm(Context.t(), Sanctum.Pairing.action(), change()) ::
@@ -501,21 +502,27 @@ defmodule Sanctum.Consent.Authz do
              known: Map.get(change, :known) == true
            ) do
         {:ok, preview} -> {:ok, preview}
-        {:error, {:too_long, name}} -> {:error, {:invalid_argument, too_long(words, name)}}
+        {:error, {:too_long, name}} -> {:error, too_long(words, name)}
         {:error, _malformed} -> {:error, :invalid_request}
       end
     end
   end
 
-  # What a person reads of a change too long to ask, naming its longest
-  # part as they read it where there is one.
+  # The refusal of a change too long to ask, naming its longest part: the
+  # detail in its reason, for a form to place it by, and in its sentence as
+  # a person reads that detail.
   defp too_long(words, name) do
     shorten =
       if name,
         do: "Name fewer or shorter items under “#{Prima.Operation.label(words, name)}”.",
         else: "Name fewer things in it."
 
-    "This is too long to show in full where it is confirmed, so it is not asked. " <> shorten
+    %Prima.Refusal{
+      class: :invalid_argument,
+      reason: {:too_long, name},
+      message:
+        "This is too long to show in full where it is confirmed, so it is not asked. " <> shorten
+    }
   end
 
   @doc """
@@ -532,7 +539,7 @@ defmodule Sanctum.Consent.Authz do
   (`Prima.Sanitizer`), one the preview cannot name, and a request past
   what it shows whole (`Prima.Confirmation.Preview`'s bounds, as a change
   is refused) are refused
-  `{:invalid_argument, sentence}`: a call the person cannot read in full
+  in a sentence: a call the person cannot read in full
   is never asked for. `{:error, :unavailable}` when the athanor's name
   cannot be read.
   """
@@ -555,7 +562,7 @@ defmodule Sanctum.Consent.Authz do
           {:ok, preview}
 
         {:error, {:too_long, name}} ->
-          {:error, {:invalid_argument, too_long(Sanctum.Catalog.words(operation), name)}}
+          {:error, too_long(Sanctum.Catalog.words(operation), name)}
 
         {:error, _unheld} ->
           {:error, {:invalid_argument, unpreviewable()}}

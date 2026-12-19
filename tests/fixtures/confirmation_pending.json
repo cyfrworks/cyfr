@@ -25,7 +25,54 @@
           "home": "https://cyfr.example",
           "athanor": "Household",
           "operation": "vault.create",
-          "resource": "prod-key"
+          "resource": "prod-key",
+          "details": {
+            "hosts": [
+              "api.example.com"
+            ],
+            "scheme": "http",
+            "port": "8080",
+            "methods": [
+              "POST"
+            ],
+            "paths": [
+              "/v1/"
+            ],
+            "field_names": [
+              "API_KEY"
+            ],
+            "disclosed": "no"
+          },
+          "labels": [
+            [
+              "hosts",
+              "May be sent to"
+            ],
+            [
+              "scheme",
+              "Scheme"
+            ],
+            [
+              "port",
+              "Port"
+            ],
+            [
+              "methods",
+              "Methods"
+            ],
+            [
+              "paths",
+              "Paths"
+            ],
+            [
+              "field_names",
+              "Stored as"
+            ],
+            [
+              "disclosed",
+              "Reagents may read it"
+            ]
+          ]
         },
         "asker": {
           "kind": "session",
@@ -48,6 +95,34 @@
         [
           "In",
           "Household at https://cyfr.example"
+        ],
+        [
+          "May be sent to",
+          "api.example.com"
+        ],
+        [
+          "Scheme",
+          "http"
+        ],
+        [
+          "Port",
+          "8080"
+        ],
+        [
+          "Methods",
+          "POST"
+        ],
+        [
+          "Paths",
+          "/v1/"
+        ],
+        [
+          "Stored as",
+          "API_KEY"
+        ],
+        [
+          "Reagents may read it",
+          "no"
         ]
       ]
     },

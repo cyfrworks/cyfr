@@ -181,7 +181,16 @@ defmodule Sanctum.Providers.Vault do
           words: %{
             title: "Add the credential",
             sentence:
-              "It is sealed in your vault, and only what you allow when you are asked may use it."
+              "It is sealed in your vault, and only what you allow when you are asked may use it.",
+            labels: [
+              {"hosts", "May be sent to"},
+              {"scheme", "Scheme"},
+              {"port", "Port"},
+              {"methods", "Methods"},
+              {"paths", "Paths"},
+              {"field_names", "Stored as"},
+              {"disclosed", "Reagents may read it"}
+            ]
           }
         ),
         Operation.new(
@@ -964,6 +973,10 @@ defmodule Sanctum.Providers.Vault do
   defp fmt(:not_found), do: "not_found"
 
   defp fmt({:invalid_argument, message} = refusal) when is_binary(message), do: refusal
+
+  # A change too long to show whole where it is confirmed, as the
+  # confirmation refuses it (`Sanctum.Consent.Authz`).
+  defp fmt(%Prima.Refusal{reason: {:too_long, _part}} = refusal), do: refusal
 
   defp fmt({:provider_mismatch, hint}) when is_binary(hint),
     do: "provider_mismatch: the entry is not of the provider #{hint}"

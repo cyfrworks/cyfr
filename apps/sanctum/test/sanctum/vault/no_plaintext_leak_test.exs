@@ -184,13 +184,8 @@ defmodule Sanctum.Vault.NoPlaintextLeakTest do
   # A credential entry under the confirmation its person proved
   # (`Sanctum.TestContext.confirmed/3`), for exactly the change the vault
   # decides: its operation, its arguments and the entry by name.
-  defp entering(ctx, operation, params, name) do
-    Sanctum.TestContext.confirmed(ctx, :credential_entry, %{
-      operation: operation,
-      arguments: params,
-      resource: name
-    })
-  end
+  defp entering(ctx, operation, params, name),
+    do: Sanctum.TestContext.confirmed_change(ctx, operation, params, name)
 
   defp confirmed_call(ctx, operation, name, fun, params),
     do: fun.(entering(ctx, operation, params, name), params)
