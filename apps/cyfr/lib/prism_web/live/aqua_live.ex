@@ -30,8 +30,11 @@ defmodule PrismWeb.AquaLive do
   to from the row under the crew.
 
   The page is one column. Its header says what Aqua is in one sentence
-  and how it stands in one pill, Ready or Not set up
-  (`AgentsComponent.aqua_state/4`). Until Aqua is ready the set-up stands
+  and how it stands in one pill, read once for the whole page
+  (`AgentsComponent.aqua_state/4`): Ready, Not set up, or, for an Aqua
+  that is set up and cannot answer now, why (Checking…, Check failed,
+  Needs sign-in), its program's or provider's words standing in the row of
+  what it runs on. Until Aqua is set up the set-up stands
   under it as three steps, each with an anchor that does not move:
   connect a program or a key (`#aqua-step-connect`), choose what Aqua
   runs on (`#aqua-step-runs-on`) and ask Aqua (`#aqua-step-ask`). A step
@@ -42,9 +45,10 @@ defmodule PrismWeb.AquaLive do
   program or key chosen, made for the person and named for it where the
   crew holds none on that model (`AgentsComponent`'s `run_aqua_on`). Once
   something is connected the first step folds to what is connected, with
-  Connect another. Ready, the steps are gone and the one solid button is
-  Ask Aqua, which opens Aqua's panel by the panel's own open and leaves
-  Settings by its own close. Under them stand what Aqua runs on
+  Connect another. Set up, the steps are gone, and the one solid button of
+  a ready Aqua, or of one being checked, is Ask Aqua, which opens Aqua's
+  panel by the panel's own open and leaves Settings by its own close. Under
+  them stand what Aqua runs on
   (`#aqua-runs-on`), the crew (`#aqua-crew`), the programs and keys
   folded, what Aqua remembers (`#aqua-remembers`), the row to what Aqua
   may use (`#aqua-permissions`) and Advanced (`#aqua-advanced`), each in
@@ -106,10 +110,13 @@ defmodule PrismWeb.AquaLive do
   unanswered says what its provider said beside its own words.
   Check again, at the list's foot, checks
   every installed program once (`programs.test`), off the page and
-  watched as a key's press is: a check that failed says the program's or the
-  host's sentence on its row, and a run lost before it answered says no
-  answer on each. Which crew member Aqua runs on is said in its own row,
-  whose Change offers each other member Aqua can be put on
+  watched as a key's press is, and beside Aqua's state one program alone
+  is. A program being checked says Checking… wherever its state stands,
+  and no other does. A check that failed, or gave no answer, is said
+  there too, with its reason and its time, and a check lost before its
+  program was asked says no answer on its row. A program whose list had
+  not come is asked for it again. Which crew member Aqua runs on is said
+  in its own row, whose Change offers each other member Aqua can be put on
   (`AgentsComponent`), which asks nothing. A notice is said beside the
   button that caused it.
 
@@ -117,12 +124,14 @@ defmodule PrismWeb.AquaLive do
 
   A program's account is said as this page's own ask was answered
   (`Aqua.program_listing/2`): signed in or signed out as the program
-  said, installed when its answer said neither, Not checked when the ask
-  was refused or lost, with a Try again. Until that ask answers, a visit
+  said, installed when its answer said neither, Check failed or No answer
+  where it gave none, with its reason, its time and Check again, and Not
+  checked where it was not asked. Until that ask answers, a visit
   shows at once what was known of the program from its last answer
-  (`Aqua.known_program/2`), and Checking… only where nothing is, or
-  while a press's ask runs; an answer stands while a further ask waits
-  (`AgentsComponent.known/3`). The names a
+  (`Aqua.known_program/2`), and Checking… only while the program is asked
+  or waits to be, where nothing is known or a press asked; an answer
+  stands while a further ask waits
+  (`AgentsComponent.known/4`). The names a
   program last listed (`Aqua.known_program/2`) name a stored choice.
 
   A program is asked for its list once for each program whose row stands
@@ -132,9 +141,15 @@ defmodule PrismWeb.AquaLive do
   an ask. A press goes ahead of every load ask not yet started, after the
   presses before it, so a person waits for at most the one thing out, and
   an answer to the ask out serves a press of the same program that waits
-  for it; the page asks nothing while a program's terminal runs. An ask
-  that failed, or whose task was lost, says so and changes nothing it
-  knows.
+  for it; the page asks nothing while a program's terminal runs, and then
+  says Checking… of none. An ask ends within 90 seconds, answered or not,
+  and it and a check are the program's, not the page's (`Opus.Brain`): a
+  page that goes ends its wait and not the question, so what was learnt
+  stands at the next visit, which waits for a check still out and starts
+  none (`watch_checks/1`). An ask that failed, or whose task was lost, says so
+  and changes nothing it
+  knows. A program Set up installs says Installing… until the install
+  ends, its window closed or not.
   """
 
   use PrismWeb, :live_view
@@ -217,7 +232,7 @@ defmodule PrismWeb.AquaLive do
       |> assign(:listings, %{})
       # Each program's account as this page's last ask of it answered,
       # `:checking` while a press's ask runs, and none before the load's
-      # answered, when what was known stands (`AgentsComponent.known/3`).
+      # answered, when what was known stands (`AgentsComponent.known/4`).
       |> assign(:accounts, %{})
       # The programs this page's load asked, each once.
       |> assign(:asked_on_load, MapSet.new())
@@ -227,8 +242,9 @@ defmodule PrismWeb.AquaLive do
       |> assign(:set_up_start, nil)
       |> assign(:terminal_refused, nil)
       |> assign(:said, %{})
-      # Check again's run while it is out: its monitor.
-      |> assign(:checking_all, nil)
+      # The programs being checked, each with the monitor whose end is its
+      # check's: this page's own run, or a check it found out.
+      |> assign(:checking, %{})
 
     # Subscribe before the load asks whether the athanor is ready: a fill
     # that finishes in between must still reach this page.
@@ -363,27 +379,16 @@ defmodule PrismWeb.AquaLive do
     end)
   end
 
-  # Check again: every installed program checked once, one after another,
-  # off the page's process and watched, as a key's press is (`watched/2`);
-  # each check is known with its time (`Opus.Brain.check/3`), and a
-  # refusal is said on its row.
-  def handle_event("check_all", _params, %{assigns: %{checking_all: nil}} = socket) do
-    names = checked_programs(socket.assigns)
-
-    checks = fn ctx, tag ->
-      {:check_all, tag,
-       for name <- names do
-         {name, PrismWeb.Ops.call_tool(ctx, "programs.test", %{"name" => name})}
-       end}
-    end
-
-    case watched(socket, checks) do
-      {:ok, monitor} -> {:noreply, assign(socket, :checking_all, monitor)}
-      {:error, _refused} -> {:noreply, unchecked(socket)}
-    end
+  # Check again: every installed program, or the one named beside Aqua's
+  # state, checked once, one after another, off the page's process and
+  # watched, as a key's press is (`watched/2`). One being checked already
+  # is not checked again. How each ended is known with its time
+  # (`Opus.Brain.check/3`).
+  def handle_event("check_all", params, %{assigns: assigns} = socket) do
+    named = fn name -> params["program"] in [nil, name] end
+    names = Enum.filter(standing(assigns.programs, assigns.agents_read), named)
+    {:noreply, check_programs(socket, Enum.reject(names, &is_map_key(assigns.checking, &1)))}
   end
-
-  def handle_event("check_all", _params, socket), do: {:noreply, socket}
 
   # The person asks for the model list again after it could not be read.
   def handle_event("read_models", _params, socket) do
@@ -402,6 +407,77 @@ defmodule PrismWeb.AquaLive do
     case listable(socket.assigns, provider) do
       %{ref: ref} -> {:noreply, list_models(socket, provider, ref)}
       nil -> {:noreply, socket}
+    end
+  end
+
+  defp check_programs(socket, []), do: socket
+
+  defp check_programs(socket, names) do
+    page = self()
+    socket = update(socket, :said, &Map.drop(&1, names))
+
+    # Each answer is the page's as it comes, the last one the run's own.
+    checks = fn ctx, tag ->
+      check = fn name ->
+        answer = PrismWeb.Ops.call_tool(ctx, "programs.test", %{"name" => name})
+        {:check_all, tag, name, answer}
+      end
+
+      {first, [last]} = Enum.split(names, -1)
+      Enum.each(first, &send(page, check.(&1)))
+      check.(last)
+    end
+
+    case watched(socket, checks) do
+      {:ok, run} ->
+        update(
+          socket,
+          :checking,
+          &Map.merge(&1, Map.new(names, fn name -> {name, {:run, run}} end))
+        )
+
+      {:error, _refused} ->
+        Enum.reduce(names, socket, &said(&2, &1, :error, @no_answer))
+    end
+  end
+
+  # A check still out that this page does not wait on, one left with an
+  # earlier page, with Set up's window or with a lost run, is watched to its
+  # end, whose outcome is then known (`Aqua.watch_check/2`). It starts none.
+  defp watch_checks(%{assigns: assigns} = socket) do
+    out =
+      for name <- standing(assigns.programs, assigns.agents_read),
+          not is_map_key(assigns.checking, name),
+          monitor = Aqua.watch_check(assigns.context, %{"program" => name}),
+          into: %{},
+          do: {name, {:watch, monitor}}
+
+    update(socket, :checking, &Map.merge(&1, out))
+  end
+
+  # The check of `name` answered: it is out no more, nor is the run it was
+  # the last of.
+  defp check_over(socket, name) do
+    {run, checking} = Map.pop(socket.assigns.checking, name)
+
+    with {:run, monitor} <- run,
+         false <- run in Map.values(checking),
+         do: Process.demonitor(monitor, [:flush])
+
+    assign(socket, :checking, checking)
+  end
+
+  # The checks of `over`, each with its kind, no longer waited on here. One
+  # of a lost run still out is watched in its place.
+  defp checks_over(socket, over) do
+    names = for {name, _kind} <- over, do: name
+    socket = socket |> update(:checking, &Map.drop(&1, names)) |> watch_checks()
+
+    for {name, kind} <- over, not is_map_key(socket.assigns.checking, name), reduce: socket do
+      socket ->
+        if kind == :run,
+          do: said(socket, name, :error, @no_answer),
+          else: ask_unanswered(socket, name)
     end
   end
 
@@ -472,22 +548,19 @@ defmodule PrismWeb.AquaLive do
   defp said(socket, row, kind, sentence),
     do: update(socket, :said, &Map.put(&1, row, {kind, sentence}))
 
-  # The programs Check again checks: each installed.
-  defp checked_programs(assigns),
-    do: for(%{state: :ready, name: name} <- assigns.programs || [], do: name)
+  # How a check ended is known of its program (`Aqua.known_program/2`), and
+  # every place that says it reads that, one that got no answer among them.
+  # A refusal known otherwise, or not at all, is said on the program's row.
+  defp checked(socket, _name, {:ok, _ready}), do: socket
+  defp checked(socket, _name, {:error, {:timeout, _no_answer}}), do: socket
 
-  # Check again's run gave no answer: each row it checks says so.
-  defp unchecked(socket),
-    do: Enum.reduce(checked_programs(socket.assigns), socket, &said(&2, &1, :error, @no_answer))
+  defp checked(socket, name, {:error, reason}) do
+    sentence = error_message(reason)
 
-  defp checked(socket, {name, {:ok, %{status: "ready"}}}),
-    do: update(socket, :said, &Map.delete(&1, name))
-
-  defp checked(socket, {name, {:ok, %{error: sentence}}}) when is_binary(sentence),
-    do: said(socket, name, :error, sentence)
-
-  defp checked(socket, {name, {:error, reason}}),
-    do: said(socket, name, :error, error_message(reason))
+    if match?(%{reason: ^sentence}, known(socket, name).checked),
+      do: socket,
+      else: said(socket, name, :error, sentence)
+  end
 
   # ============================================================================
   # Loads and refreshes
@@ -543,6 +616,20 @@ defmodule PrismWeb.AquaLive do
      |> ask([{:ask, name, :press}])}
   end
 
+  def handle_info({:set_up, :installing, name}, socket) do
+    installed = match?(%{version: version} when version != nil, known(socket, name))
+    {:noreply, if(installed, do: socket, else: account(socket, name, :installing))}
+  end
+
+  def handle_info({:set_up, :install_refused, name, sentence}, socket) do
+    socket =
+      if socket.assigns.accounts[name] == :installing,
+        do: update(socket, :accounts, &Map.delete(&1, name)),
+        else: socket
+
+    {:noreply, if(sentence, do: said(socket, name, :error, sentence), else: socket)}
+  end
+
   def handle_info({:set_up, :signed_in, name}, socket),
     do: {:noreply, update(socket, :accounts, &Map.put(&1, name, :signed_in))}
 
@@ -558,7 +645,8 @@ defmodule PrismWeb.AquaLive do
      |> assign(set_up: nil, set_up_start: nil, terminal_refused: nil)
      |> update(:waiting, &Enum.reject(&1, fn item -> match?({:terminal, _name}, item) end))
      |> set_up_detached()
-     |> next()}
+     |> next()
+     |> watch_checks()}
   end
 
   # What the one task out answered, taken only under the focus it was
@@ -569,26 +657,15 @@ defmodule PrismWeb.AquaLive do
   def handle_info({:set_up_terminal, tag, result}, socket),
     do: CyfrWeb.ContextGuard.deliver(socket, tag, &{:noreply, terminal_opened(&1, result)})
 
-  # What Check again's run answered, taken only under the focus it was
-  # asked under; it is no longer out either way.
-  def handle_info({:check_all, tag, results}, socket) do
-    Process.demonitor(socket.assigns.checking_all, [:flush])
-    socket = assign(socket, :checking_all, nil)
-
-    CyfrWeb.ContextGuard.deliver(
-      socket,
-      tag,
-      &{:noreply, Enum.reduce(results, &1, fn result, acc -> checked(acc, result) end)}
-    )
-  end
-
-  # Check again's run lost before it answered: Checking… ends, and each
-  # row it checks says no answer.
-  def handle_info(
-        {:DOWN, monitor, :process, _pid, _reason},
-        %{assigns: %{checking_all: monitor}} = socket
-      ),
-      do: {:noreply, socket |> assign(:checking_all, nil) |> unchecked()}
+  # What one check of this page's run answered, taken only under the focus
+  # it was asked under; it is no longer out either way.
+  def handle_info({:check_all, tag, name, answer}, socket),
+    do:
+      CyfrWeb.ContextGuard.deliver(
+        check_over(socket, name),
+        tag,
+        &{:noreply, &1 |> checked(name, answer) |> ask_unanswered(name)}
+      )
 
   # The task out ended with no answer taken (it was lost, or answered
   # under another focus): what it was doing failed.
@@ -612,20 +689,13 @@ defmodule PrismWeb.AquaLive do
     end)
   end
 
-  # A key's List its models lost before it answered: every key's press is
-  # offered again, and its row reads as a listing that gave no answer,
-  # unless a later ask was made since: a loss is its ask's, as an answer
-  # is, and one of an earlier ask ends its own Asking and nothing else.
+  # A check out is over. One this page watched is known, as every place that
+  # says it reads. This page's own run lost leaves the check it was at, which
+  # is watched to its end, and says no answer for one it had not begun.
   def handle_info({:DOWN, monitor, :process, _pid, _reason} = down, socket) do
-    case Enum.find(socket.assigns.key_asks, &match?({_provider, {:asking, ^monitor, _ask}}, &1)) do
-      {provider, {:asking, _monitor, ask}} when ask < socket.assigns.asks ->
-        {:noreply, update(socket, :key_asks, &Map.delete(&1, provider))}
-
-      {provider, _asking} ->
-        {:noreply, update(socket, :key_asks, &Map.put(&1, provider, {:failed, @no_answer}))}
-
-      nil ->
-        unexpected(down, socket)
+    case for({name, {kind, ^monitor}} <- socket.assigns.checking, do: {name, kind}) do
+      [] -> key_lost(down, socket)
+      over -> {:noreply, checks_over(socket, over)}
     end
   end
 
@@ -751,6 +821,23 @@ defmodule PrismWeb.AquaLive do
   defp asking(assigns),
     do: for({provider, {:asking, _monitor, _ask}} <- assigns.key_asks, do: provider)
 
+  # A key's List its models lost before it answered: every key's press is
+  # offered again, and its row reads as a listing that gave no answer,
+  # unless a later ask was made since: a loss is its ask's, as an answer
+  # is, and one of an earlier ask ends its own Asking and nothing else.
+  defp key_lost({:DOWN, monitor, :process, _pid, _reason} = down, socket) do
+    case Enum.find(socket.assigns.key_asks, &match?({_provider, {:asking, ^monitor, _ask}}, &1)) do
+      {provider, {:asking, _monitor, ask}} when ask < socket.assigns.asks ->
+        {:noreply, update(socket, :key_asks, &Map.delete(&1, provider))}
+
+      {provider, _asking} ->
+        {:noreply, update(socket, :key_asks, &Map.put(&1, provider, {:failed, @no_answer}))}
+
+      nil ->
+        unexpected(down, socket)
+    end
+  end
+
   defp asked_out(socket) do
     for {_provider, {:asking, monitor, _ask}} <- socket.assigns.key_asks,
         do: Process.demonitor(monitor, [:flush])
@@ -872,6 +959,7 @@ defmodule PrismWeb.AquaLive do
     |> assign(:shipped_keys, shipped_keys(ctx, providers))
     |> assign(:programs, program_brains(ctx))
     |> ask_standing()
+    |> watch_checks()
   end
 
   # The program brains CYFR ships (`Opus.Programs.Definition.brains/0`),
@@ -974,7 +1062,7 @@ defmodule PrismWeb.AquaLive do
   defp next(socket), do: socket
 
   # A press's ask reads Checking… while it runs; the load's leaves what
-  # was known standing until it answers (`AgentsComponent.known/3`).
+  # was known standing until it answers (`AgentsComponent.known/4`).
   defp checking(socket, name, :press),
     do: update(socket, :accounts, &Map.put(&1, name, :checking))
 
@@ -1104,6 +1192,21 @@ defmodule PrismWeb.AquaLive do
     |> update(:waiting, &Enum.reject(&1, fn item -> match?({:ask, ^name, _by}, item) end))
     |> update(:listings, &Map.put(&1, name, answer))
   end
+
+  # A program checked whose list had not come is asked for it again, what
+  # its check failed with standing meanwhile.
+  defp ask_unanswered(socket, name) do
+    failed = match?(%{ready: false}, known(socket, name).checked)
+
+    if socket.assigns.accounts[name] == :not_checked,
+      do: ask(socket, [{:ask, name, if(failed, do: :load, else: :press)}]),
+      else: socket
+  end
+
+  defp known(socket, name), do: Aqua.known_program(socket.assigns.context, %{"program" => name})
+
+  defp account(socket, name, account),
+    do: update(socket, :accounts, &Map.put(&1, name, account))
 
   # What an answer says of the account: signed in or out as the program
   # said, nil when it said neither, and not checked when no answer came.
@@ -1246,7 +1349,7 @@ defmodule PrismWeb.AquaLive do
   @doc """
   Programs and keys: what Aqua and its crew think with. A row for each
   program brain CYFR ships (`Opus.Programs.Definition.brains/0`), its
-  state as this page's own ask of it answered (`AgentsComponent.known/3`)
+  state as this page's own ask of it answered (`AgentsComponent.known/4`)
   and one button for its next step: Not installed, with Set up; Needs
   sign-in, with Sign in, which opens Set up on its sign-in; Ready, with
   the plan its account answer named, only once that answer said signed
@@ -1265,7 +1368,7 @@ defmodule PrismWeb.AquaLive do
   attr :known, :map, required: true
   attr :listings, :map, required: true
   attr :said, :map, required: true
-  attr :checking_all, :any, required: true
+  attr :checking, :map, required: true
   attr :athanor, :any, required: true
   attr :model_errors, :map, required: true
   attr :model_refused, :map, required: true
@@ -1435,7 +1538,7 @@ defmodule PrismWeb.AquaLive do
           size="sm"
           phx-click="check_all"
           data-test="check-all"
-          busy={@checking_all != nil}
+          busy={Enum.all?(@installed, &is_map_key(@checking, &1))}
           busy_label="Checking…"
         >
           Check again
@@ -1589,14 +1692,22 @@ defmodule PrismWeb.AquaLive do
     """
   end
 
-  # A row's own notice, else why its program's list did not come, or what
-  # the program said as it answered signed out.
+  # A row's own notice, else why its program last did not answer, why its
+  # list did not come, or what it said as it answered signed out.
   defp row_said(name, said, listings, known) do
-    case {said[name], listings[name], get_in(known, [name, :account])} do
-      {{_kind, _sentence} = notice, _listing, _account} -> notice
-      {nil, {:error, sentence}, :not_checked} -> {:error, sentence}
-      {nil, {:signed_out, sentence}, :signed_out} -> {:error, sentence}
-      _none -> nil
+    known = known[name]
+
+    heard =
+      case listings[name] do
+        {kind, sentence} when kind in [:error, :signed_out] -> sentence
+        _listed_or_out -> nil
+      end
+
+    cond do
+      said[name] -> said[name]
+      SetUpComponent.unanswered(known) -> {:error, SetUpComponent.why_unanswered(known, heard)}
+      heard != nil and known.account in [:not_checked, :signed_out] -> {:error, heard}
+      true -> nil
     end
   end
 
@@ -1755,25 +1866,37 @@ defmodule PrismWeb.AquaLive do
   # The states of Aqua's member (`AgentsComponent.aqua_state/4`) that read
   # Ready: its program answered signed in, or stands with nothing saying
   # otherwise, or its key is saved.
-  @ready [:ready, :key_saved, :no_key_needed, :no_sign_in, :installed, :checking, :not_checked]
+  @ready [:ready, :key_saved, :no_key_needed, :no_sign_in, :installed]
 
-  # A program a member can be put on now: its row stands signed in, or
-  # installed where it needs no sign-in, its last check not failed; one
-  # CYFR ships no definition of stands as the roster's read left it.
+  # An Aqua that is set up and does not answer now, each with the pill's
+  # words; any other state is one not set up.
+  @waits %{
+    checking: "Checking…",
+    installing: "Installing…",
+    not_checked: "Not checked",
+    check_failed: "Check failed",
+    no_answer: "No answer",
+    signed_out: "Needs sign-in",
+    down: "Not ready"
+  }
+
+  defp pill(state) when state in @ready, do: "Ready"
+  defp pill(state), do: Map.get(@waits, state, "Not set up")
+
+  defp set_up?(state), do: state in @ready or is_map_key(@waits, state)
+
+  # A program a member can be put on now: it answered signed in, or with no
+  # word of a sign-in where it needs none, and did not last fail to answer.
+  # One CYFR ships no definition of is a member's own, and says itself
+  # whether it needs one.
   defp connected?(programs, known, name) do
-    failed = match?(%{ready: false}, get_in(known, [name, :checked]))
+    shipped = Enum.find(programs || [], &(&1.name == name))
+    stands = shipped == nil or shipped.state == :ready
+    unsigned = shipped == nil or shipped.sign_in == :optional
+    account = get_in(known, [name, :account])
 
-    case Enum.find(programs || [], &(&1.name == name)) do
-      nil ->
-        true
-
-      program ->
-        case SetUpComponent.state(program, known) do
-          "signed_in" -> not failed
-          "installed" -> program.sign_in == :optional and not failed
-          _other -> false
-        end
-    end
+    stands and SetUpComponent.unanswered(known[name]) == nil and
+      (account == :signed_in or (account == nil and unsigned))
   end
 
   # What Aqua can be put on in step 2, as the crew's form offers them
@@ -1810,13 +1933,23 @@ defmodule PrismWeb.AquaLive do
   @impl true
   def render(assigns) do
     standing = standing(assigns.programs, assigns.agents_read)
-    known = AgentsComponent.known(assigns.context, standing, assigns.accounts)
+    accounts = unasked(assigns, standing)
+    checking = Map.keys(assigns.checking)
+    known = AgentsComponent.known(assigns.context, standing, accounts, checking)
     program = assigns.set_up && Opus.Programs.Definition.brain(assigns.set_up)
     down = crew_down(assigns.agents_read, assigns.providers, assigns)
     read = assigns.agents_read
-    ready = AgentsComponent.aqua_state(read, known, assigns.providers, down) in @ready
-    assigns = assign(assigns, :standing, standing)
+    state = AgentsComponent.aqua_state(read, known, assigns.providers, down)
+    assigns = assign(assigns, standing: standing, accounts: accounts)
     brains = connected(assigns, known)
+
+    asked =
+      for {name, %{account: account} = known} <- known,
+          known.checking or account == :checking,
+          do: name
+
+    answered =
+      Enum.reject(brains, &(&1.value in Enum.map(asked, fn name -> "program:" <> name end)))
 
     chosen =
       Enum.find(brains, List.first(brains), &(&1.value == assigns.run_on["brain"]))
@@ -1831,7 +1964,12 @@ defmodule PrismWeb.AquaLive do
       |> assign(:set_up_program, program)
       |> assign(:set_up_facts, program && set_up_facts(assigns, program.name, known))
       |> assign(:read, read != nil)
-      |> assign(:ready, ready)
+      |> assign(:ready, state in @ready)
+      |> assign(:aqua_state, state)
+      |> assign(:set?, set_up?(state))
+      |> assign(:names, connected_names(answered, state in @ready && aqua_on(read)))
+      |> assign(:asked, asked)
+      |> assign(:heard, heard(assigns))
       |> assign(:brains, brains)
       |> assign(:chosen, chosen)
       |> assign(:models, chosen && run_on_models(chosen, assigns.listings))
@@ -1841,7 +1979,7 @@ defmodule PrismWeb.AquaLive do
       <.page_header
         title="Aqua"
         explain={
-          if @ready,
+          if @set?,
             do: "Aqua is this CYFR's assistant.",
             else: "Aqua is this CYFR's assistant. It needs one program or key to think with."
         }
@@ -1851,7 +1989,14 @@ defmodule PrismWeb.AquaLive do
             :if={@read}
             id="aqua-pill"
             data-test="aqua-state"
-            data-state={if @ready, do: "ready", else: "not-set-up"}
+            data-state={
+              cond do
+                @ready -> "ready"
+                @aqua_state == :checking -> "checking"
+                @set? -> "waits"
+                true -> "not-set-up"
+              end
+            }
             class={[
               "rounded-full px-3 py-1 text-label font-medium",
               if(@ready,
@@ -1860,7 +2005,7 @@ defmodule PrismWeb.AquaLive do
               )
             ]}
           >
-            {if @ready, do: "Ready", else: "Not set up"}
+            {pill(@aqua_state)}
           </span>
           <PrismWeb.SystemLayer.Walkthrough.starts
             id="aqua-walkthrough"
@@ -1871,7 +2016,7 @@ defmodule PrismWeb.AquaLive do
           <%!-- The panel's own open, and Settings' own close: the two
                 presses a person would make, in one. --%>
           <.button
-            :if={@ready}
+            :if={@ready or @aqua_state == :checking}
             id="aqua-ask"
             phx-click={
               Phoenix.LiveView.JS.push("open", target: "#aqua-panel-root")
@@ -1885,9 +2030,9 @@ defmodule PrismWeb.AquaLive do
 
       <.live_loading :if={@loading} message="Loading Aqua…" />
 
-      <%!-- Set-up, shown until Aqua is ready: the next step's button is
+      <%!-- Set-up, shown until Aqua is set up: the next step's button is
             the one solid button. --%>
-      <ol :if={@read and not @ready} id="aqua-steps" class="space-y-3">
+      <ol :if={@read and not @set?} id="aqua-steps" class="space-y-3">
         <.step
           id="aqua-step-connect"
           n={1}
@@ -1895,7 +2040,12 @@ defmodule PrismWeb.AquaLive do
           explain={(@brains == [] or @connect_open) && "One is enough."}
           done={@brains != []}
         >
-          <.connected_line brains={@brains} open={@connect_open} />
+          <.connected_line
+            names={@names}
+            checking={@asked}
+            open={@connect_open}
+            always={@brains != []}
+          />
           <div hidden={@brains != [] and not @connect_open} data-test="connect-list">
             <.programs_panel
               programs={@programs}
@@ -1903,7 +2053,7 @@ defmodule PrismWeb.AquaLive do
               known={@known}
               listings={@listings}
               said={@said}
-              checking_all={@checking_all}
+              checking={@checking}
               athanor={@athanor}
               model_errors={@model_errors}
               model_refused={@model_refused}
@@ -1967,7 +2117,7 @@ defmodule PrismWeb.AquaLive do
       </ol>
 
       <%!-- What stands in every state: what Aqua runs on, the crew, the
-            programs and keys once Aqua is ready, what Aqua remembers and
+            programs and keys once Aqua is set up, what Aqua remembers and
             the row to what it may use. --%>
       <div id="aqua-rest" class="space-y-6">
         <.live_component
@@ -1984,19 +2134,21 @@ defmodule PrismWeb.AquaLive do
           program_accounts={@accounts}
           providers={@providers}
           down={@down}
+          heard={@heard}
+          checking={Map.keys(@checking)}
         />
 
-        <%!-- Once Aqua is ready the programs and keys stand folded under
+        <%!-- Once Aqua is set up the programs and keys stand folded under
               the crew that runs on them. --%>
         <section
-          :if={@ready}
+          :if={@set?}
           id="aqua-connections"
           aria-label="Programs and keys"
           class="rounded-lg border border-border-default bg-surface-raised p-5"
         >
           <h3 class="text-heading font-semibold text-text-primary">Programs and keys</h3>
           <div class="mt-3">
-            <.connected_line brains={@brains} open={@connect_open} always />
+            <.connected_line names={@names} checking={@asked} open={@connect_open} always />
           </div>
           <div hidden={not @connect_open} data-test="connect-list" class="mt-3">
             <.programs_panel
@@ -2005,7 +2157,7 @@ defmodule PrismWeb.AquaLive do
               known={@known}
               listings={@listings}
               said={@said}
-              checking_all={@checking_all}
+              checking={@checking}
               athanor={@athanor}
               model_errors={@model_errors}
               model_refused={@model_refused}
@@ -2144,26 +2296,30 @@ defmodule PrismWeb.AquaLive do
     """
   end
 
-  attr :brains, :list, required: true
+  attr :names, :string, required: true
+  attr :checking, :list, default: []
   attr :open, :boolean, required: true
   attr :always, :boolean, default: false
 
   # What is connected, in one line, with the opener of the list of
-  # programs and keys. In the first step it stands once something is
-  # connected, the list standing open until then; on the ready page it
-  # stands `always`, so the list has its opener whatever is connected.
+  # programs and keys. In the first step it stands once something there can
+  # be chosen, the list standing open until then; once Aqua is set up it
+  # stands `always`, so the list has its opener whatever is connected, and
+  # with nothing to name it says what is being checked.
   defp connected_line(assigns) do
     ~H"""
     <div
-      :if={@always or @brains != []}
+      :if={@always or @names}
       data-test="connected"
       class="flex flex-wrap items-center justify-between gap-x-4 gap-y-2"
     >
-      <p :if={@brains != []} class="min-w-0 text-read text-text-secondary">
-        <b class="font-semibold text-text-primary">{connected_names(@brains)}</b> connected
+      <p :if={@names} class="min-w-0 text-read text-text-secondary">
+        <b class="font-semibold text-text-primary">{@names}</b> connected
       </p>
-      <p :if={@brains == []} class="min-w-0 text-read text-text-secondary">
-        Nothing here is ready to run on yet.
+      <p :if={!@names} class="min-w-0 text-read text-text-secondary">
+        {if @checking == [],
+          do: "Nothing here is ready to run on right now.",
+          else: checking_words(@checking)}
       </p>
       <.button
         variant="ghost"
@@ -2174,7 +2330,7 @@ defmodule PrismWeb.AquaLive do
       >
         {cond do
           @open -> "Close"
-          @brains == [] -> "Show programs and keys"
+          !@names -> "Show programs and keys"
           true -> "Connect another"
         end}
       </.button>
@@ -2182,13 +2338,65 @@ defmodule PrismWeb.AquaLive do
     """
   end
 
-  defp connected_names(brains) do
-    case Enum.map(brains, &if(&1.kind == :key, do: &1.title <> " key", else: &1.title)) do
-      [one] -> one
-      [one, two] -> one <> " and " <> two
-      many -> Enum.join(Enum.drop(many, -1), ", ") <> " and " <> List.last(many)
+  # What is connected, by name, nil for nothing: what step 2 offers, and
+  # with a ready Aqua what it runs on.
+  defp connected_names(brains, aqua_on) do
+    names = Enum.map(brains, &if(&1.kind == :key, do: &1.title <> " key", else: &1.title))
+
+    case Enum.uniq(List.wrap(aqua_on || nil) ++ names) do
+      [] -> nil
+      names -> listed_names(names)
     end
   end
+
+  defp listed_names([one]), do: one
+
+  defp listed_names(many),
+    do: Enum.join(Enum.drop(many, -1), ", ") <> " and " <> List.last(many)
+
+  defp checking_words([one]), do: AgentsComponent.program_title(one) <> " is being checked."
+
+  defp checking_words(many),
+    do: listed_names(Enum.map(many, &AgentsComponent.program_title/1)) <> " are being checked."
+
+  # What this page's own asks heard of each program beyond what is known of
+  # it: why no list came, or why a check was refused.
+  defp heard(assigns) do
+    for {name, {:error, sentence}} <- Map.merge(assigns.listings, assigns.said),
+        into: %{},
+        do: {name, sentence}
+  end
+
+  # The program or key Aqua runs on, as the line names one.
+  defp aqua_on(%{holder: %{"program" => program}}) when is_binary(program) and program != "",
+    do: AgentsComponent.program_title(program)
+
+  defp aqua_on(%{holder: %{"brain_ref" => ref}}) when is_binary(ref) do
+    case Prima.EntryRef.parse(ref) do
+      {:ok, %{name: name}} -> name <> " key"
+      _unread -> nil
+    end
+  end
+
+  defp aqua_on(_none), do: nil
+
+  # The page's answers of each program, with the ones it has not heard from
+  # and is not asking marked so: none out or waiting, or a terminal running
+  # that holds the asks up.
+  defp unasked(assigns, standing) do
+    held = match?(%{ended: nil}, assigns.terminal)
+
+    Enum.reduce(standing, assigns.accounts, fn name, accounts ->
+      if asking?(assigns, name, held),
+        do: accounts,
+        else: Map.put_new(accounts, name, :unasked)
+    end)
+  end
+
+  defp asking?(%{out: %{doing: {:ask, [name]}}}, name, _held), do: true
+
+  defp asking?(assigns, name, held),
+    do: not held and Enum.any?(assigns.waiting, &match?({:ask, ^name, _by}, &1))
 
   # What Set up reads of its program from this page (`SetUpComponent.facts/3`):
   # its row as the page read it, what this page's ask of it answered and

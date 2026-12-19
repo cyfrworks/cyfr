@@ -28,8 +28,11 @@ defmodule PrismWeb.SetUpComponent do
   program's own terminal (`{:set_up, :terminal, name}`), drawn here from
   the page's `terminal`; asking the program again once a step moved it
   (`{:set_up, :moved, name}`); a finished sign-in (`{:set_up, :signed_in,
-  name}`); and closing (`{:set_up, :close}`). Closing early decides
-  nothing: the page's row shows the next step as its button
+  name}`); and closing (`{:set_up, :close}`). An install runs on when the
+  window closes, so the page is told as one starts, `{:set_up,
+  :installing, name}`, and as one is refused, `{:set_up, :install_refused,
+  name, sentence}`, the sentence nil where the window says it. Closing early decides
+  nothing else: the page's row shows the next step as its button
   (`row_button/1`), and its state in the words every page gives it
   (`state_words/2`). "Use an API key instead" goes to the page's `keys`
   address, or to the key rows on the page itself when it names none.
@@ -54,6 +57,8 @@ defmodule PrismWeb.SetUpComponent do
   alias Phoenix.LiveView.JS
   alias PrismWeb.TerminalComponent
 
+  @install_lost "The install stopped before it answered. Install it again."
+
   # A step's state: nil before it ran, `:running`, `{:done, detail}` or
   # `{:refused, sentence}`. The sign-in also stands `{:waiting, page}`
   # while its login waits on the person, `page` the link, its host, the
@@ -67,6 +72,7 @@ defmodule PrismWeb.SetUpComponent do
      |> assign(:facts, %{})
      |> assign(:terminal, nil)
      |> assign(:keys, nil)
+     |> assign(:installing, MapSet.new())
      |> fresh()}
   end
 
@@ -101,13 +107,19 @@ defmodule PrismWeb.SetUpComponent do
   def update(%{asked: _other}, socket), do: {:ok, socket}
 
   # Another program, or none: what the last one was doing goes with it,
-  # its login among it (`cancel_async/2` ends the call it watches). The
+  # its login among it (`cancel_async/2` ends the call it watches), but for
+  # an install, which runs on and is drawn again where its program is. The
   # row's Sign in opens the window on its sign-in, started, and its Check
   # on its check.
   def update(%{program: program} = assigns, socket) do
     opened? = name(program) != name(socket.assigns.program)
     socket = if opened?, do: socket |> cancel_all() |> fresh(), else: socket
     socket = assign(socket, Map.delete(assigns, :start))
+
+    socket =
+      if opened? and MapSet.member?(socket.assigns.installing, name(program)),
+        do: assign(socket, :install, :running),
+        else: socket
 
     step =
       case assigns[:start] do
@@ -130,7 +142,7 @@ defmodule PrismWeb.SetUpComponent do
   defp name(_none), do: nil
 
   defp cancel_all(socket) do
-    Enum.reduce([:install, :sign_in, :code, :check], socket, &cancel_async(&2, &1))
+    Enum.reduce([:sign_in, :code, :check], socket, &cancel_async(&2, &1))
   end
 
   @impl true
@@ -194,9 +206,12 @@ defmodule PrismWeb.SetUpComponent do
     %{context: ctx, program: %{name: name}} = socket.assigns
     tag = CyfrWeb.ContextGuard.capture(ctx)
 
+    send(self(), {:set_up, :installing, name})
+
     socket
     |> assign(:install, :running)
-    |> start_async(:install, fn ->
+    |> update(:installing, &MapSet.put(&1, name))
+    |> start_async({:install, {name, tag}}, fn ->
       {tag,
        with {:ok, args} <- shown(ctx, name) do
          PrismWeb.Ops.run_to_end(ctx.instance, fn ->
@@ -281,8 +296,23 @@ defmodule PrismWeb.SetUpComponent do
 
   # Each answer is taken in the focus its step was started in, or dropped.
   @impl true
-  def handle_async(:install, {:ok, {tag, result}}, socket),
-    do: CyfrWeb.ContextGuard.deliver(socket, tag, &{:noreply, installed(&1, result)})
+  def handle_async({:install, {name, _tag}}, {:ok, {tag, result}}, socket),
+    do:
+      CyfrWeb.ContextGuard.deliver(
+        install_over(socket, name),
+        tag,
+        &{:noreply, installed(&1, name, result)}
+      )
+
+  # Nothing cancels an install, so one whose call ended unanswered was
+  # lost, and is said so where an install's refusal is.
+  def handle_async({:install, {name, tag}}, {:exit, _reason}, socket),
+    do:
+      CyfrWeb.ContextGuard.deliver(
+        install_over(socket, name),
+        tag,
+        &{:noreply, installed(&1, name, {:error, @install_lost})}
+      )
 
   def handle_async(:sign_in, {:ok, {tag, result}}, socket),
     do: CyfrWeb.ContextGuard.deliver(socket, tag, &{:noreply, signing_in(&1, result)})
@@ -297,16 +327,31 @@ defmodule PrismWeb.SetUpComponent do
   # as it goes on (a new sign-in, its own terminal, a close).
   def handle_async(_step, {:exit, _reason}, socket), do: {:noreply, socket}
 
-  defp installed(socket, {:ok, %{after: version}}) do
-    moved(socket)
-    socket = assign(socket, :install, {:done, version})
+  # An install's end is the window's while it shows that program, and the
+  # page's row's either way.
+  defp installed(%{assigns: %{program: %{name: name} = program}} = socket, name, result) do
+    case result do
+      {:ok, %{after: version}} ->
+        moved(name)
+        socket = assign(socket, :install, {:done, version})
+        # A program that needs no sign-in is checked as soon as it is there.
+        if program.sign_in == :optional, do: check(socket), else: socket
 
-    # A program that needs no sign-in is checked as soon as it is there.
-    if socket.assigns.program.sign_in == :optional, do: check(socket), else: socket
+      {:error, reason} ->
+        send(self(), {:set_up, :install_refused, name, nil})
+        assign(socket, :install, {:refused, error_message(reason)})
+    end
   end
 
-  defp installed(socket, {:error, reason}),
-    do: assign(socket, :install, {:refused, error_message(reason)})
+  defp installed(socket, name, {:ok, _installed}) do
+    moved(name)
+    socket
+  end
+
+  defp installed(socket, name, {:error, reason}) do
+    send(self(), {:set_up, :install_refused, name, error_message(reason)})
+    socket
+  end
 
   defp signing_in(socket, {:ok, %{way: way, auth_link: link} = named}) do
     code = plain(named[:code])
@@ -334,7 +379,7 @@ defmodule PrismWeb.SetUpComponent do
   # Ready is the account's answer alone; the plan is its label.
   defp coded(socket, {:ok, %{account: :signed_in} = signed}) do
     send(self(), {:set_up, :signed_in, socket.assigns.program.name})
-    moved(socket)
+    moved(socket.assigns.program.name)
     socket |> assign(sign_in: {:done, signed[:plan]}, finishing: false) |> check()
   end
 
@@ -351,22 +396,26 @@ defmodule PrismWeb.SetUpComponent do
   defp coded(socket, {:error, reason}), do: ended(socket, error_message(reason))
 
   defp answered(socket, {:ok, %{status: "ready"}}) do
-    moved(socket)
+    moved(socket.assigns.program.name)
     assign(socket, :check, {:done, DateTime.utc_now()})
   end
 
   # A check that failed is a refusal (`programs.test`), and it moved what
   # the store knows of the program as much as one that answered ready.
   defp answered(socket, {:error, reason}) do
-    moved(socket)
+    moved(socket.assigns.program.name)
     assign(socket, :check, {:refused, error_message(reason)})
   end
+
+  # An install under way no longer is.
+  defp install_over(socket, name),
+    do: update(socket, :installing, &MapSet.delete(&1, name))
 
   # A sign-in that ended is said, and its page and code leave the window.
   defp ended(socket, sentence),
     do: assign(socket, sign_in: {:refused, sentence}, finishing: false)
 
-  defp moved(socket), do: send(self(), {:set_up, :moved, socket.assigns.program.name})
+  defp moved(name), do: send(self(), {:set_up, :moved, name})
 
   # A page drawn only as an https link with a host, the host shown with
   # no control or direction character in it.
@@ -411,8 +460,10 @@ defmodule PrismWeb.SetUpComponent do
   defp checked(%{check: {:done, at}}), do: {:ready, at}
   defp checked(%{check: {:refused, sentence}}), do: {:refused, sentence}
 
-  defp checked(%{facts: %{checked: %{at: at, ready: ready}}}),
-    do: if(ready, do: {:ready, at}, else: {:answered_not, at})
+  defp checked(%{facts: %{checked: %{at: at, ready: true}}}), do: {:ready, at}
+
+  defp checked(%{facts: %{checked: %{} = failed}}),
+    do: {:answered_not, why_unanswered(%{checked: failed})}
 
   defp checked(_unchecked), do: nil
 
@@ -422,7 +473,7 @@ defmodule PrismWeb.SetUpComponent do
   What the window reads of a program (`facts`), from how its row stands
   (`row`: `:ready`, `:program_missing`, or why it does not stand), what the
   page knows of it (`known`: its `account`, `nil` when an answer said
-  neither, `:checking` or `:not_checked` when none did; its last
+  neither, `:checking`, `:installing` or `:not_checked` when none did; its last
   `listing`, `version` and `checked`) and why its terminal did not open.
   It is installed once it answered: an account answer, a version it
   named or a check it passed. Nothing known, as after a change of the
@@ -446,6 +497,7 @@ defmodule PrismWeb.SetUpComponent do
       version: known[:version],
       plan: get_in(known, [:listing, :plan]),
       checked: known[:checked],
+      checking: known[:checking] == true,
       terminal_refused: terminal_refused
     }
   end
@@ -459,30 +511,36 @@ defmodule PrismWeb.SetUpComponent do
   """
   @spec state(map(), map()) :: String.t()
   def state(%{state: :ready, name: name}, known) do
-    case get_in(known, [name, :account]) do
-      nil -> "installed"
-      account -> to_string(account)
+    case known[name] do
+      %{checking: true} -> "checking"
+      %{account: account} when account != nil -> to_string(account)
+      _neither -> "installed"
     end
   end
 
   def state(%{state: state}, _known), do: to_string(state)
 
+  # The states a program that last did not answer may stand in.
+  @answers ["signed_in", "installed", "not_checked"]
+
   @doc """
   A program row's state in the words every page gives it, nil for a row
   that stands as none of these (turned off, unfit, unread): Ready only
-  once the account answer said signed in, its plan a label; a program
-  whose last check failed says Check failed instead, beside the reason
-  the window draws.
+  once the account answer said signed in, its plan a label; a program that
+  last did not answer (`unanswered/1`) says Check failed instead, or No
+  answer, beside the reason the window draws.
   """
   @spec state_words(map(), map()) :: String.t() | nil
   def state_words(program, known) do
-    case {state(program, known), check_failed?(program, known)} do
-      {state, true} when state in ["signed_in", "installed"] -> "Check failed"
+    case {state(program, known), unanswered(known[program.name])} do
+      {state, :check_failed} when state in @answers -> "Check failed"
+      {state, :no_answer} when state in @answers -> "No answer"
       {"signed_in", _check} -> ready(get_in(known, [program.name, :listing, :plan]))
       {"signed_out", _check} -> "Needs sign-in"
       {"installed", _check} when program.sign_in == :optional -> "No sign-in needed"
       {"installed", _check} -> "Installed"
       {"checking", _check} -> "Checking…"
+      {"installing", _check} -> "Installing…"
       {"not_checked", _check} -> "Not checked"
       {"program_missing", _check} -> "Not installed"
       _other -> nil
@@ -495,8 +553,8 @@ defmodule PrismWeb.SetUpComponent do
   @doc "The colour of a program row's state (`state_words/2`)."
   @spec state_class(map(), map()) :: String.t()
   def state_class(program, known) do
-    case {state(program, known), check_failed?(program, known)} do
-      {state, true} when state in ["signed_in", "installed"] ->
+    case {state(program, known), unanswered(known[program.name])} do
+      {state, failed} when failed != nil and state in @answers ->
         "text-status-warning"
 
       {"signed_in", _check} ->
@@ -513,8 +571,29 @@ defmodule PrismWeb.SetUpComponent do
     end
   end
 
-  defp check_failed?(program, known),
-    do: match?(%{ready: false}, get_in(known, [program.name, :checked]))
+  @doc """
+  Whether a program last did not answer, by what is known of it (`known/4`
+  of the Aqua page's roster), and how: `:check_failed` with its reason,
+  `:no_answer` when none came, nil while it is asked again, and for one
+  that answered or is known signed out, which its account says.
+  """
+  @spec unanswered(map() | nil) :: :check_failed | :no_answer | nil
+  def unanswered(%{checking: true}), do: nil
+
+  def unanswered(%{account: account, checked: %{ready: false} = checked})
+      when account in [nil, :signed_in, :not_checked],
+      do: if(checked[:reason], do: :check_failed, else: :no_answer)
+
+  def unanswered(_answered), do: nil
+
+  @doc """
+  Why a program last did not answer (`unanswered/1`), in the words every
+  page gives it: its own, else what the page `heard` of its last ask, if
+  anything, else that no answer came.
+  """
+  @spec why_unanswered(map(), String.t() | nil) :: String.t()
+  def why_unanswered(%{checked: checked}, heard \\ nil),
+    do: checked[:reason] || heard || "It gave no answer."
 
   @doc "What a program asks of a person before it answers, on its row."
   @spec need(map()) :: String.t()
@@ -619,6 +698,7 @@ defmodule PrismWeb.SetUpComponent do
       |> assign(:signed_in?, signed_in?(assigns))
       |> assign(:plan, plan(assigns))
       |> assign(:checked, checked(assigns))
+      |> assign(:checking?, assigns.check == :running or assigns.facts[:checking] == true)
       |> assign(:optional?, assigns.program.sign_in == :optional)
       |> checkable()
       |> assign(
@@ -758,8 +838,8 @@ defmodule PrismWeb.SetUpComponent do
               ready={@checkable?}
               id="set-up-check"
             >
-              <:state :if={@check == :running}>Checking…</:state>
-              <:state :if={match?({:ready, _}, @checked) and @check != :running}>
+              <:state :if={@checking?}>Checking…</:state>
+              <:state :if={match?({:ready, _}, @checked) and not @checking?}>
                 Answered <.ago at={elem(@checked, 1)} />
               </:state>
               <p class="text-label text-text-secondary">
@@ -770,7 +850,7 @@ defmodule PrismWeb.SetUpComponent do
                   type="button"
                   phx-click="check"
                   phx-target={@myself}
-                  disabled={@check == :running}
+                  disabled={@checking?}
                   data-test="set-up-check"
                   class={button_class("secondary", "sm")}
                 >
@@ -779,7 +859,7 @@ defmodule PrismWeb.SetUpComponent do
                 <.said :if={match?({:refused, _}, @checked)} sentence={elem(@checked, 1)} />
                 <.said
                   :if={match?({:answered_not, _}, @checked)}
-                  sentence="It did not answer the last check."
+                  sentence={elem(@checked, 1)}
                 />
               </div>
             </.step>

@@ -2625,6 +2625,7 @@ defmodule PrismWeb.ThreadPaneLive do
           author={"#{speaker(@msg, @members, @context)} asked #{@msg.addressee} · #{request_state(@msg)}"}
           attachments={attachments(@msg)}
           attachment_href={&attachment_path(@athanor_route, @msg.id, &1)}
+          athanor_route={@athanor_route}
           links={Threads.payload(@msg)["links"] || []}
         />
         <button
@@ -2682,6 +2683,7 @@ defmodule PrismWeb.ThreadPaneLive do
             aqua={aqua?(@msg)}
             attachments={attachments(@msg)}
             attachment_href={&attachment_path(@athanor_route, @msg.id, &1)}
+            athanor_route={@athanor_route}
             links={Threads.payload(@msg)["links"] || []}
           />
           <%!-- A line you may paste onto one of your chats: yours,
@@ -2930,6 +2932,7 @@ defmodule PrismWeb.ThreadPaneLive do
   attr :aqua, :boolean, default: false, doc: "whether it is Aqua's own, which its face heads"
   attr :attachments, :list, default: []
   attr :attachment_href, :any, default: nil
+  attr :athanor_route, :any, default: nil, doc: "whose Aqua page a sentence of CYFR's links to"
   attr :links, :list, default: []
 
   @doc """
@@ -2943,6 +2946,7 @@ defmodule PrismWeb.ThreadPaneLive do
   reply, a workspace thread's error report) are CYFR's sentence, and the
   words of a program or a model provider one carries
   (`Prima.Refusal.words/1`) follow it as text in an element of their own.
+  Where that sentence names the Aqua page, the name is the link to it.
   """
   def message_bubble(assigns) do
     # The model's surrounding whitespace would inflate the bubble.
@@ -2991,7 +2995,10 @@ defmodule PrismWeb.ThreadPaneLive do
           >
           </div>
         <% else %>
-          <span class="whitespace-pre-wrap">{@display_content}</span>
+          <span class="whitespace-pre-wrap"><.sentence
+            text={@display_content}
+            route={if @role in ["system", "ended"], do: @athanor_route}
+          /></span>
           <span :if={@words} id={@id <> "-words"} class="block whitespace-pre-wrap">{@words}</span>
         <% end %>
         <div :if={@pictures != []} class="mt-2 flex flex-wrap gap-2">
@@ -3110,6 +3117,29 @@ defmodule PrismWeb.ThreadPaneLive do
 
   defp shown_links(_), do: []
 
+  attr :text, :string, required: true
+  attr :route, :any, required: true
+
+  # A line's text, its "Aqua page" the link to that page where `route`
+  # names whose.
+  defp sentence(assigns) do
+    parts =
+      if assigns.route,
+        do: String.split(assigns.text, "Aqua page", parts: 2),
+        else: [assigns.text]
+
+    assigns = assign(assigns, before: hd(parts), rest: List.first(tl(parts)))
+
+    ~H"""
+    {@before}<.link
+      :if={@rest}
+      navigate={PrismWeb.Focus.path(@route, "/aqua")}
+      data-test="aqua-page-link"
+      class="inline-block min-h-6 text-text-primary underline hover:text-text-secondary"
+    >Aqua page</.link>{@rest}
+    """
+  end
+
   attr :id, :string, required: true
   attr :dom, :string, required: true
   attr :reply, :map, required: true
@@ -3133,6 +3163,7 @@ defmodule PrismWeb.ThreadPaneLive do
         author={"#{agent_name(@reply.sent_by)} · #{outcome_words(@reply.outcome)}"}
         attachments={attachments(@reply)}
         attachment_href={&attachment_path(@athanor_route, @reply.id, &1)}
+        athanor_route={@athanor_route}
         links={@payload["links"] || []}
       />
       <button
@@ -3174,6 +3205,7 @@ defmodule PrismWeb.ThreadPaneLive do
         author={@author}
         attachments={attachments(@msg)}
         attachment_href={&attachment_path(@athanor_route, @msg.id, &1)}
+        athanor_route={@athanor_route}
         links={@payload["links"] || []}
       />
       <div class={["mt-0.5 flex items-center gap-2 px-1 text-label", role_align_row(role_of(@msg))]}>

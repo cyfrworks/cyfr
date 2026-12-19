@@ -153,7 +153,7 @@ defmodule PrismWeb.WalkthroughTest do
 
   # A target renamed where it is drawn, or misspelt in a step, is found
   # here: each whole selector on the place its step names, before the page
-  # connects as after. Aqua's page is in three states, whose turns
+  # connects as after. Aqua's page is in four states, whose turns
   # `PrismWeb.AquaLiveTest` takes it through.
   test "every step points at something the place it names draws, and a page not read yet at nothing",
        %{conn: conn} do

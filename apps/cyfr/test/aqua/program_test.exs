@@ -2166,11 +2166,13 @@ defmodule Aqua.ProgramTest do
     end
   end
 
-  # CYFR's words before a limit's own: where another model is chosen.
+  # CYFR's words before a limit's own: that it lifts, and where another
+  # model is chosen.
   defp limit_said,
     do:
-      "#{@title} reached a usage or rate limit. To go on before it lifts, choose another model: " <>
-        "on the Aqua page, press Edit on the crew member's row. #{@title} could not answer: "
+      "#{@title} reached a usage or rate limit. It answers again once the limit lifts. Another " <>
+        "model may meet the same limit; to try one, press Edit on the crew member's row on the " <>
+        "Aqua page. #{@title} could not answer: "
 
   describe "what the program writes as it works" do
     test "its text of the open work streams to the thread's viewers as it is written, under " <>

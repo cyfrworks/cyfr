@@ -1359,6 +1359,35 @@ defmodule PrismWeb.ProgramsLiveTest do
       assert has_element?(view, "#set-up-check", "Please sign in again")
     end
 
+    # An install runs on when its window closes: the row says it runs, and
+    # why it was refused.
+    test "Set up closed while it installs leaves Installing… on the row, then its refusal",
+         %{conn: conn, athanor: athanor} do
+      fake = controller!()
+      row = brain_row!(athanor)
+      answer = ~s(tr[data-answer="claude-code"] [data-test="row-answer"])
+      {view, _html} = mount_athanor(conn, "/programs", athanor)
+      view |> element(~s(tr[data-name="claude-code"] [data-test="check"])) |> render_click()
+
+      drives!(fake, row, fn -> has_element?(view, "#set-up-check", "Not now.") end, %{
+        "check" => &%{"t" => "refused", "id" => &1["id"], "reason" => "Not now."}
+      })
+
+      view |> element(~s([data-test="set-up-install"])) |> render_click()
+
+      view
+      |> element(~s(#set-up-window button[phx-click="close"][aria-label="Close"]))
+      |> render_click()
+
+      assert cell(view, "claude-code", "state") == "Installing…"
+
+      drives!(fake, row, fn -> has_element?(view, answer, "No room.") end, %{
+        "update" => &%{"t" => "refused", "id" => &1["id"], "reason" => "No room."}
+      })
+
+      assert cell(view, "claude-code", "state") == "Check failed"
+    end
+
     # OpenCode answers on its own free models with nothing signed in, and
     # its driver names no account: its row says it needs no sign-in, and
     # signed out only when a report says so.
@@ -1550,7 +1579,7 @@ defmodule PrismWeb.ProgramsLiveTest do
       known!(athanor, row, :checked, %{at: DateTime.utc_now(), ready: false})
       {view, _html} = mount_athanor(conn, "/programs", athanor)
 
-      assert cell(view, "claude-code", "state") == "Check failed"
+      assert cell(view, "claude-code", "state") == "No answer"
 
       assert has_element?(
                view,

@@ -26,6 +26,7 @@ defmodule Aqua.Models do
       name standing (`t:status/0`);
     * `program_listing/2` — what an agent's program lists, by asking it;
       `known_program/2` — what is known of that program, never asking;
+      `program_checking?/2` — whether a check of it is out;
     * `providers/1` — every brain the athanor can connect, with what it
       needs and how it stands, which Aqua's setup offers;
     * `models/2` — one brain asked for its models, the answer connecting
@@ -287,6 +288,19 @@ defmodule Aqua.Models do
 
   def known_program(%Context{}, _agent),
     do: %{account: nil, listing: nil, version: nil, checked: nil}
+
+  @doc """
+  Watch the check of the program `agent` names that is out, whoever asked
+  it (`Opus.Brain.watch_check/3`), nil when none is: one a page left, say,
+  which another page waits for and never sends again.
+  """
+  @spec watch_check(Context.t(), map()) :: reference() | nil
+  def watch_check(%Context{} = ctx, %{"program" => name}) when is_binary(name) do
+    case program(ctx, name) do
+      {:ok, %{row: row_id, epoch: epoch}} -> Opus.Brain.watch_check(ctx, row_id, epoch)
+      {:error, _not_standing} -> nil
+    end
+  end
 
   # One call of a brain the console shows, run as Aqua (`Opus.run_root/4`
   # with `:aqua`), the caller a turn's model call has, so one standing
