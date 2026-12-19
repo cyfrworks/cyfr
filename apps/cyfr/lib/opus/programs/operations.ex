@@ -429,7 +429,7 @@ defmodule Opus.Programs.Operations do
         description:
           "The program's command, run by a shell on the backends service. It never names a vault entry."
       ),
-      Arg.new("env", {:map, Arg.new(nil, :string)},
+      Arg.new("env", {:map, Arg.new(nil, :string, bulk: :literal)},
         description:
           "The program's environment. Every value is 'vault:ENTRY' naming a disclosed entry except NODE_ENV, LOG_LEVEL, TZ, LANG, LC_ALL, NO_COLOR and DEBUG, which may be literals."
       ),

@@ -19,7 +19,15 @@ defmodule Prima.Arg do
   A string declared `bulk: true` carries content (a file's bytes, a
   binary, a file's text) rather than a value a reader of the call needs:
   `logged/2` is the call as a log records it, each bulk value replaced by
-  its size and digest, so no log holds the content itself.
+  its size and digest, so no log holds the content itself. One declared
+  `bulk: :literal` is a value a person may write a secret in where a vault
+  reference belongs (`Prima.VaultRef`). It is logged as it is only when
+  the whole of it is `vault:NAME` or `Bearer vault:NAME`, NAME without
+  whitespace, and anything else by its size and digest, whatever the value
+  is called: words before or after a reference, and an entry's name that
+  holds a space, which cannot be told from them. What stays: a secret
+  written as `vault:<secret>`, without whitespace, is logged as written,
+  since it cannot be told from a name.
 
   An answer's field the example generator cannot make a value for (a
   string a pattern constrains) carries its own `example`, which the
@@ -63,7 +71,7 @@ defmodule Prima.Arg do
           max: number() | nil,
           pattern: String.t() | nil,
           example: term(),
-          bulk: boolean(),
+          bulk: boolean() | :literal,
           default: term()
         }
 
@@ -83,7 +91,9 @@ defmodule Prima.Arg do
   @doc """
   `input` as a log records it: every value at a position `args` declares
   `bulk: true` is replaced by `%{"size" => bytes, "digest" => "sha256:…"}`,
-  nested arrays, records and maps included. A value whose shape does not
+  nested arrays, records and maps included; one at a position declared
+  `bulk: :literal` is too, unless the whole of it is a vault reference to a
+  name without whitespace, which is kept. A value whose shape does not
   match a declaration that holds bulk content is measured whole, so a
   malformed call is logged without its content too. Positions that hold
   no bulk content, and keys no declaration names, are kept as they are.
@@ -102,7 +112,7 @@ defmodule Prima.Arg do
 
   @doc "Whether `arg` is, or holds at any depth, a bulk content position."
   @spec bulk?(t()) :: boolean()
-  def bulk?(%__MODULE__{bulk: true}), do: true
+  def bulk?(%__MODULE__{bulk: bulk}) when bulk != false, do: true
   def bulk?(%__MODULE__{type: {:array, item}}), do: bulk?(item)
   def bulk?(%__MODULE__{type: {:map, value}}), do: bulk?(value)
   def bulk?(%__MODULE__{type: {:record, fields}}), do: Enum.any?(fields, &bulk?/1)
@@ -111,8 +121,23 @@ defmodule Prima.Arg do
   defp logged_value(_arg, nil), do: nil
   defp logged_value(%__MODULE__{bulk: true}, value), do: measured(value)
 
+  defp logged_value(%__MODULE__{bulk: :literal}, value),
+    do: if(whole_reference?(value), do: value, else: measured(value))
+
   defp logged_value(%__MODULE__{type: type} = arg, value) do
     if bulk?(arg), do: logged_nested(type, value), else: value
+  end
+
+  # `VaultRef`'s grammar takes any text after `vault:` as the entry's name
+  # and any token before it as a scheme, either of which can be a secret.
+  defp whole_reference?(value) do
+    case Prima.VaultRef.classify(value) do
+      {:vault, %{scheme: scheme, name: name}} when scheme in [nil, "Bearer"] ->
+        String.valid?(name) and not String.match?(name, ~r/\s/u)
+
+      _other ->
+        false
+    end
   end
 
   defp logged_nested({:array, item}, list) when is_list(list),
@@ -386,10 +411,11 @@ defmodule Prima.Arg do
 
   defp validate_declaration!(%__MODULE__{} = arg) do
     unless (is_nil(arg.name) or (is_binary(arg.name) and arg.name != "")) and
-             is_boolean(arg.required) and is_boolean(arg.nullable) and is_boolean(arg.bulk),
+             is_boolean(arg.required) and is_boolean(arg.nullable) and
+             arg.bulk in [true, false, :literal],
            do: raise(ArgumentError, "invalid argument declaration")
 
-    if arg.bulk and arg.type != :string,
+    if arg.bulk != false and arg.type != :string,
       do: raise(ArgumentError, "only a string argument carries bulk content")
 
     unless is_nil(arg.description) or is_binary(arg.description),
