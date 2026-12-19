@@ -83,10 +83,9 @@ defmodule PrismWeb.AquaLiveTest do
 
   alias Cyfr.Test.{ChatFixture, ScriptedBackends}
 
-  # What Aqua's header says while Aqua runs on no one: the steps on this
-  # page, without naming it.
-  @runs_on_none "Aqua isn't set up yet — set up a program or add a key, make a crew " <>
-                  "member and choose the one Aqua runs on"
+  # The page's pill, Ready or Not set up, and the row of what Aqua runs on.
+  @pill "#aqua-pill"
+  @runs_on ~s(#aqua-runs-on [data-test="aqua-runs-on"])
 
   setup do
     tree!()
@@ -556,9 +555,9 @@ defmodule PrismWeb.AquaLiveTest do
 
       {view, _html} = mount_athanor(conn, "/aqua")
       member = ~s(#aqua-card-brain [data-test="member-state"])
-      header = ~s(#aqua-header [data-test="aqua-state"])
       settled(fn -> words(view, member) == ["No key needed"] end, "the member's word")
-      assert words(view, header) == ["No key needed"]
+      # The page's pill says the one thing, Ready; the member's row says how.
+      assert words(view, @pill) == ["Ready"]
     end
 
     # The Vault announces each change of an entry: a page already open reads
@@ -585,8 +584,7 @@ defmodule PrismWeb.AquaLiveTest do
         })
 
       member = ~s(#aqua-card-Scout [data-test="member-state"])
-      header = ~s(#aqua-header [data-test="aqua-state"])
-      read = fn view -> {words(view, @key_state), words(view, member), words(view, header)} end
+      read = fn view -> {words(view, @key_state), words(view, member), words(view, @pill)} end
       auth = %{ctx | origin: :interactive}
 
       {view, _html} = mount_athanor(conn, "/aqua")
@@ -596,7 +594,7 @@ defmodule PrismWeb.AquaLiveTest do
       {fresh, _html} = mount_athanor(conn, "/aqua")
       settled(fn -> words(fresh, @key_state) == ["No key"] end, "a fresh page")
       gone = read.(fresh)
-      assert gone == {["No key"], ["Not ready"], ["Not ready"]}
+      assert gone == {["No key"], ["Not ready"], ["Not set up"]}
       settled(fn -> read.(view) == gone end, "the open page read again")
 
       assert {:ok, _took} = Sanctum.Vault.delete(auth, entry.id)
@@ -654,11 +652,22 @@ defmodule PrismWeb.AquaLiveTest do
 
       :ok = member!(ctx, "explorer")
       {view, _html} = mount_athanor(conn, "/aqua")
-      runs_on = ~s(#aqua-header [data-test="aqua-runs-on"])
+      runs_on = @runs_on
       runs_here = ~s(#aqua-card-explorer [data-test="aqua-runs-here"])
       refute has_element?(view, runs_on)
-      assert has_element?(view, ~s(#aqua-card-explorer [data-test="run-aqua-on"]), "Explorer")
-      assert said.(view) == @runs_on_none
+      # With no member chosen the row says so and offers the crew's
+      # members; the steps say the rest, so no sentence repeats them.
+      assert has_element?(view, ~s(#aqua-runs-on [data-test="aqua-runs-on-none"]))
+
+      assert has_element?(
+               view,
+               ~s|#aqua-runs-on-form:not(.hidden) select[name="member"] option[value="explorer"]|,
+               "Explorer"
+             )
+
+      # The refusal's sentence, which names the page, is a thread's to say.
+      refute has_element?(view, ~s([data-test="aqua-runs-on-refused"]))
+      assert words(view, @pill) == ["Not set up"]
 
       on_exit(fn ->
         Cyfr.Test.AquaTool.call(ctx, %{"action" => "update", "name" => "aqua", "member" => nil})
@@ -666,7 +675,8 @@ defmodule PrismWeb.AquaLiveTest do
 
       for {edit, reason, shown} <- [
             {%{"member" => "ghost"}, {:aqua_runs_on, :missing, "ghost"}, []},
-            {%{"member" => "explorer"}, nil, ["Runs on Explorer · gemini · gemini-pro-latest"]}
+            {%{"member" => "explorer"}, nil,
+             ["Aqua runs on Explorer · gemini · gemini-pro-latest"]}
           ] do
         {:ok, _} =
           Cyfr.Test.AquaTool.call(ctx, Map.merge(%{"action" => "update", "name" => "aqua"}, edit))
@@ -710,13 +720,17 @@ defmodule PrismWeb.AquaLiveTest do
           do: assert({:ok, _} = Cyfr.Test.AquaTool.call(ctx, call))
 
       {view, _html} = mount_athanor(conn, "/aqua")
-      settled(fn -> has_element?(view, ~s([data-test="aqua-state"]), "Not ready") end, "Aqua")
+      settled(fn -> has_element?(view, @pill, "Not set up") end, "Aqua")
       refute has_element?(view, ~s([data-test="crew-row"]))
-      header = view |> element("#aqua-header") |> render()
-      refute header =~ "Runs on"
-      refute header =~ "another"
-      refute header =~ "choose"
-      assert header =~ "say which crew member Aqua runs on, making one if there is none"
+      # With no crew the steps are what the page shows: the crew's part,
+      # the row of what Aqua runs on among it, is put away.
+      assert has_element?(view, "#aqua-steps")
+      assert has_element?(view, "#aqua-rest[hidden] #aqua-runs-on")
+      row = view |> element("#aqua-runs-on") |> render()
+      refute row =~ "Aqua runs on <b"
+      refute row =~ "another"
+      refute row =~ "Change"
+      assert row =~ "say which crew member Aqua runs on, making one if there is none"
       Cyfr.Test.Sandbox.end_views()
     end
 
@@ -1532,8 +1546,9 @@ defmodule PrismWeb.AquaLiveTest do
       :ok = member!(ctx, "explorer")
       {view, _html} = mount_athanor(conn, "/aqua")
 
-      refute has_element?(view, "#aqua-header button[phx-click=ask_removal]")
-      refute has_element?(view, "#aqua-header button[phx-click=editor_set_disabled]")
+      refute has_element?(view, "#aqua-page > div:first-child button[phx-click=ask_removal]")
+      refute has_element?(view, "#aqua-runs-on button[phx-click=ask_removal]")
+      refute has_element?(view, "#aqua-runs-on button[phx-click=editor_set_disabled]")
 
       # The athanor's own: a Delete and a Disable.
       edit!(view, "explorer")
@@ -1806,8 +1821,8 @@ defmodule PrismWeb.AquaLiveTest do
 
       {view, _html} = mount_athanor(conn, "/aqua")
 
-      assert make!(view, "#aqua-new-member", "scout", "reagent:openai", "open-1") =~
-               "Made scout."
+      make!(view, "#aqua-new-member", "scout", "reagent:openai", "open-1")
+      made!(view, "scout")
 
       assert {:ok, %{"type" => "crew", "tools" => ^soul_tools}} = get_agent(ctx, "scout")
 
@@ -2177,7 +2192,7 @@ defmodule PrismWeb.AquaLiveTest do
 
       assert render(view) =~ "own file is missing"
       assert has_element?(view, "#aqua-card-explorer")
-      refute has_element?(view, ~s([data-test="run-aqua-on"]))
+      refute has_element?(view, "#aqua-runs-on-form")
     end
 
     test "a brain the athanor does not hold is offered an Install, which refuses while it cannot be fetched",
@@ -2601,7 +2616,8 @@ defmodule PrismWeb.AquaLiveTest do
           "model" => "m-1"
         })
 
-      run_on = ~s(#aqua-card-lookout [data-test="run-aqua-on"])
+      # The other member as the row of what Aqua runs on offers it.
+      run_on = ~s(#aqua-runs-on-member option[value="lookout"])
 
       on_exit(fn ->
         Cyfr.Test.AquaTool.call(ctx, %{"action" => "update", "name" => "aqua", "member" => nil})
@@ -2616,14 +2632,14 @@ defmodule PrismWeb.AquaLiveTest do
 
       {view, _html} = mount_athanor(conn, "/aqua")
       row = "#aqua-card-scout"
-      aqua = ~s(#aqua-header [data-test="aqua-state"])
+      aqua = @pill
 
       settled(
         fn -> has_element?(view, row <> ~s( [data-test="member-state"]), "No key needed") end,
         "ready"
       )
 
-      assert has_element?(view, aqua, "No key needed")
+      assert has_element?(view, aqua, "Ready")
       assert has_element?(view, row <> ~s( [data-test="aqua-runs-here"]))
       socket = :sys.get_state(view.pid).socket
       tag = CyfrWeb.ContextGuard.capture(socket.assigns.context)
@@ -2649,13 +2665,13 @@ defmodule PrismWeb.AquaLiveTest do
         if down do
           settled(fn -> words(view, row <> ~s( [data-test="member-down"])) == [down] end, down)
           assert has_element?(view, row <> ~s( [data-test="member-state"]), "Not ready")
-          assert has_element?(view, aqua, "Not ready")
-          assert has_element?(view, run_on <> "[disabled]")
+          assert has_element?(view, aqua, "Not set up")
+          refute has_element?(view, run_on)
         else
           settled(fn -> not has_element?(view, row <> ~s( [data-test="member-down"])) end, "up")
           assert has_element?(view, row <> ~s( [data-test="member-state"]), "No key needed")
-          assert has_element?(view, aqua, "No key needed")
-          assert has_element?(view, run_on <> ":not([disabled])")
+          assert has_element?(view, aqua, "Ready")
+          assert has_element?(view, run_on)
         end
       end
 
@@ -2973,11 +2989,10 @@ defmodule PrismWeb.AquaLiveTest do
       refute has_element?(view, ~s([data-test="new-member-waits"]))
       assert has_element?(view, "#aqua-new-member-open")
 
-      assert has_element?(
-               view,
-               ~s(#aqua-card-aqua [data-test="aqua-runs-on-refused"]),
-               @runs_on_none
-             )
+      # Aqua is not set up, and the second step offers the brain.
+      assert has_element?(view, @pill, "Not set up")
+      assert has_element?(view, ~s(#aqua-step-runs-on[data-step="open"] #aqua-run-on-press))
+      refute has_element?(view, ~s([data-test="aqua-runs-on-refused"]))
 
       # The brain's models call runs beside the page; it ends before the test does.
       Cyfr.Test.Sandbox.end_views()
@@ -3003,19 +3018,20 @@ defmodule PrismWeb.AquaLiveTest do
       assert has_element?(
                view,
                ~s([data-test="new-member-waits"]),
-               "Set up a program or add a key above to make a crew member."
+               "Connect a program or add a key to make a crew member."
              )
 
       refute has_element?(view, "#aqua-new-member")
       refute has_element?(view, "#aqua-new-member-open")
 
-      # On the Aqua page itself the header says the steps without naming
-      # the page.
-      assert has_element?(
-               view,
-               ~s(#aqua-card-aqua [data-test="aqua-runs-on-refused"]),
-               @runs_on_none
-             )
+      # On the Aqua page itself the steps say what is left: the first is
+      # open, the two after it are named and wait, and no sentence repeats
+      # them.
+      assert has_element?(view, @pill, "Not set up")
+      assert has_element?(view, ~s(#aqua-step-connect[data-step="open"]))
+      assert has_element?(view, ~s(#aqua-step-runs-on[data-step="waits"]))
+      assert has_element?(view, ~s(#aqua-step-ask[data-step="waits"]))
+      refute has_element?(view, ~s([data-test="aqua-runs-on-refused"]))
 
       refute render(view) =~ "on your Aqua page"
 
@@ -3197,7 +3213,7 @@ defmodule PrismWeb.AquaLiveTest do
               }} = get_agent(ctx, member)
 
       assert {:error, _} = get_agent(ctx, name)
-      assert render(view) =~ "Made #{member}."
+      made!(view, member)
       card = "#aqua-card-" <> member
       state = card <> ~s( [data-test="member-state"])
       settled(fn -> has_element?(view, state, "Ready") end, "ready")
@@ -3211,19 +3227,17 @@ defmodule PrismWeb.AquaLiveTest do
       # Chosen for Aqua: nothing is asked.
       actor = Sanctum.Context.actor(ctx)
 
-      view
-      |> element(card <> ~s( [data-test="run-aqua-on"]), "Run Aqua on #{member}")
-      |> render_click()
+      run_aqua_on!(view, member)
 
-      runs_on = "Runs on #{member} · #{title} · Opus"
+      runs_on = "Aqua runs on #{member} · #{title} · Opus"
 
       settled(
-        fn -> words(view, ~s(#aqua-header [data-test="aqua-runs-on"])) == [runs_on] end,
+        fn -> words(view, @runs_on) == [runs_on] end,
         "Aqua on #{member}"
       )
 
       settled(
-        fn -> has_element?(view, ~s(#aqua-header [data-test="aqua-state"]), "Ready") end,
+        fn -> has_element?(view, @pill, "Ready") end,
         "Aqua seated"
       )
 
@@ -3262,8 +3276,8 @@ defmodule PrismWeb.AquaLiveTest do
       {view, _html} = mount_athanor(conn, "/aqua")
 
       for name <- ["Opus", "Sonnet"] do
-        assert make!(view, "#aqua-new-member", name, "reagent:openai", "open-1") =~
-                 "Made #{name}."
+        make!(view, "#aqua-new-member", name, "reagent:openai", "open-1")
+        made!(view, name)
 
         assert {:ok, %{"title" => ^name, "brain_ref" => "r:local.openai"}} = get_agent(ctx, name)
       end
@@ -3409,7 +3423,8 @@ defmodule PrismWeb.AquaLiveTest do
       assert has_element?(view, new <> ~s( input[name="options[budget]"][value="7"]))
       assert has_element?(view, new <> ~s( input[name="description"][value="Quick edits"]))
 
-      assert view |> form(new) |> render_submit() =~ "Made Sonnet."
+      view |> form(new) |> render_submit()
+      made!(view, "Sonnet")
 
       assert {:ok,
               %{
@@ -3471,7 +3486,7 @@ defmodule PrismWeb.AquaLiveTest do
         )
 
       assert html =~ "That program or key does not offer what was chosen — choose again."
-      refute html =~ "Made "
+      refute has_element?(view, "[data-made]")
       assert {:error, _} = get_agent(ctx, "Opus")
       assert has_element?(view, new <> ~s( option[value="open-2"][selected]))
       assert has_element?(view, new <> ~s( input[name="name"][value="Opus"]))
@@ -4561,9 +4576,7 @@ defmodule PrismWeb.AquaLiveTest do
       # Each member's row names the key and the model Aqua would run on.
       assert words(view, ~s(#aqua-card-mine [data-test="runs-on"])) == ["openai · open-1"]
 
-      view
-      |> element(~s(#aqua-card-mine [data-test="run-aqua-on"]), "Run Aqua on Mine")
-      |> render_click()
+      run_aqua_on!(view, "mine")
 
       assert {:ok, %{"member" => "mine", "brain_ref" => "r:local.openai", "model" => "open-1"}} =
                get_agent(ctx, "aqua")
@@ -4574,8 +4587,8 @@ defmodule PrismWeb.AquaLiveTest do
         "Aqua on Mine"
       )
 
-      assert words(view, ~s(#aqua-header [data-test="aqua-runs-on"])) == [
-               "Runs on Mine · openai · open-1"
+      assert words(view, @runs_on) == [
+               "Aqua runs on Mine · openai · open-1"
              ]
 
       refute has_element?(view, "#aqua-card-aqua-model")
@@ -4797,7 +4810,8 @@ defmodule PrismWeb.AquaLiveTest do
       refute has_element?(view, card <> "-model")
       assert has_element?(view, card <> ~s( [data-test="member-state"]), "Checking…")
       refute has_element?(view, card <> ~s( [data-test="program-signed-out"]))
-      refute has_element?(view, card <> ~s( [data-test="run-aqua-on"][disabled]))
+      # Not known signed out, it is one Aqua can be put on.
+      assert has_element?(view, ~s(#aqua-runs-on-member option[value="claude-code"]))
 
       assert has_element?(
                view,
@@ -5017,7 +5031,8 @@ defmodule PrismWeb.AquaLiveTest do
 
       lists!(fake, row, fn -> has_element?(view, make <> ":not([disabled])") end)
       refute has_element?(view, waits)
-      assert view |> form(new, pick) |> render_submit() =~ "Made Maker."
+      view |> form(new, pick) |> render_submit()
+      made!(view, "Maker")
       assert {:ok, %{"model" => "opus"}} = get_agent(ctx, "Maker")
       Cyfr.Test.Sandbox.end_views()
     end
@@ -5268,7 +5283,9 @@ defmodule PrismWeb.AquaLiveTest do
       {view, _html} = mount_athanor(conn, "/aqua")
       loaded!(view, fake, [{row, {:signed_out, @signed_out}}])
       settled(fn -> has_element?(view, state, "Needs sign-in") end, "signed out")
-      assert has_element?(view, ~s(#aqua-header [data-test="aqua-state"]), "Needs sign-in")
+      # Signed out, Aqua is not ready: the pill says the one thing, and its
+      # row and its member's say why.
+      assert has_element?(view, @pill, "Not set up")
 
       for card <- ["#aqua-card-claude-code", "#aqua-card-aqua"] do
         assert has_element?(
@@ -5290,11 +5307,9 @@ defmodule PrismWeb.AquaLiveTest do
       loaded!(view, fake, [{row, {:signed_out, @signed_out}}])
       settled(fn -> has_element?(view, state, "Needs sign-in") end, "signed out")
 
-      assert has_element?(
-               view,
-               ~s(#aqua-card-claude-code [data-test="run-aqua-on"][disabled]),
-               "Run Aqua on Claude Code"
-             )
+      # Known signed out, it is not one Aqua can be put on: nothing offers it.
+      refute has_element?(view, ~s(#aqua-runs-on-member option[value="claude-code"]))
+      refute has_element?(view, "#aqua-run-on")
 
       Cyfr.Test.Sandbox.end_views()
     end
@@ -5880,6 +5895,264 @@ defmodule PrismWeb.AquaLiveTest do
       Cyfr.Test.Sandbox.end_views()
     end
 
+    # The set-up, shown until Aqua is ready. A person with nothing
+    # connected meets the first step open and no solid button: a list of
+    # ways has no one next press, so each row's button is quiet.
+    test "with nothing connected the first step is open, the others wait, and no button is solid",
+         %{conn: conn} do
+      {view, _html} = mount_athanor(conn, "/aqua")
+      settled(fn -> has_element?(view, @pill, "Not set up") end, "the pill")
+
+      assert words(view, "#aqua-page [data-explain]") == [
+               "Aqua is this CYFR's assistant. It needs one program or key to think with.",
+               "One is enough."
+             ]
+
+      assert has_element?(view, ~s(#aqua-step-connect[data-step="open"] #aqua-programs))
+      refute has_element?(view, ~s(#aqua-step-connect [data-test="connect-list"][hidden]))
+      refute has_element?(view, ~s([data-test="connected"]))
+
+      assert has_element?(
+               view,
+               ~s(#aqua-step-runs-on[data-step="waits"]),
+               "Choose what Aqua runs on"
+             )
+
+      assert has_element?(view, ~s(#aqua-step-ask[data-step="waits"]), "Ask Aqua")
+      refute has_element?(view, "#aqua-run-on")
+      assert solid(view) == []
+
+      # Each program says what it costs and whether it signs in, at every
+      # width: the words are drawn once, never hidden for a narrow screen.
+      for %{name: name} = program <- Opus.Programs.Definition.brains() do
+        assert words(view, ~s|#aqua-program-#{name} [data-test="program-need"]:not(.hidden)|) ==
+                 [PrismWeb.SetUpComponent.need(program)]
+      end
+
+      # The crew, what Aqua remembers and its permissions wait, put away.
+      assert has_element?(view, "#aqua-rest[hidden] #aqua-crew")
+      assert has_element?(view, "#aqua-rest[hidden] #aqua-remembers")
+      assert has_element?(view, "#aqua-rest[hidden] #aqua-permissions")
+      refute has_element?(view, "#aqua-ask")
+      Cyfr.Test.Sandbox.end_views()
+    end
+
+    # Something connected and nothing chosen: the first step folds to what
+    # is connected, the second is open, and its button is the one solid
+    # button. One press makes the crew member, named for the key's
+    # provider, and puts Aqua on it; then the steps are gone.
+    test "one press runs Aqua on what is connected, and the steps give way to the ready page",
+         %{conn: conn, ctx: ctx} do
+      :ok = open_brain!(ctx)
+
+      on_exit(fn ->
+        Cyfr.Test.AquaTool.call(ctx, %{"action" => "update", "name" => "aqua", "member" => nil})
+      end)
+
+      {view, _html} = mount_athanor(conn, "/aqua")
+      press = "#aqua-step-runs-on[data-step=open] #aqua-run-on-press"
+      Prima.Test.Wait.wait_until(fn -> has_element?(view, press) end, 10_000, "the second step")
+
+      assert has_element?(view, @pill, "Not set up")
+
+      assert words(view, ~s(#aqua-step-connect[data-step="done"] [data-test="connected"] p)) ==
+               ["openai key connected"]
+
+      # The list is put away behind Connect another, which opens it and
+      # closes it again.
+      list = ~s(#aqua-step-connect [data-test="connect-list"])
+      assert has_element?(view, list <> "[hidden]")
+      view |> element(~s([data-test="connect-more"]), "Connect another") |> render_click()
+      refute has_element?(view, list <> "[hidden]")
+      view |> element(~s([data-test="connect-more"]), "Close") |> render_click()
+      assert has_element?(view, list <> "[hidden]")
+
+      assert words(view, press) == ["Run Aqua on openai"]
+      assert solid(view) == ["aqua-run-on-press"]
+      assert choices(view, "#aqua-run-on-model option") == [{"open-1", "open-1"}]
+
+      assert has_element?(
+               view,
+               ~s(#aqua-run-on input[type="hidden"][name="brain"][value="reagent:openai"])
+             )
+
+      assert {:error, _none} = get_agent(ctx, "openai")
+
+      run_on!(view)
+
+      assert {:ok, %{"title" => "openai", "brain_ref" => "r:local.openai", "model" => "open-1"}} =
+               get_agent(ctx, "openai")
+
+      assert {:ok, %{"member" => "openai"}} = get_agent(ctx, "aqua")
+
+      settled(fn -> has_element?(view, @pill, "Ready") end, "ready")
+      refute has_element?(view, "#aqua-steps")
+      refute has_element?(view, "#aqua-rest[hidden]")
+      assert words(view, @runs_on) == ["Aqua runs on openai · openai · open-1"]
+
+      # Ready, the one solid button is Ask Aqua: the panel's own open and
+      # Settings' own close, pressed for the person.
+      assert solid(view) == ["aqua-ask"]
+
+      [ask] =
+        view
+        |> render()
+        |> LazyHTML.from_fragment()
+        |> LazyHTML.query("#aqua-ask")
+        |> LazyHTML.attribute("phx-click")
+
+      assert [
+               ["push", %{"event" => "open", "target" => "#aqua-panel-root"}],
+               ["push", %{"event" => "show_canvas", "target" => "#shell-page"}]
+             ] = Jason.decode!(ask)
+
+      # The programs and keys stand folded under the crew.
+      assert has_element?(view, "#aqua-agents > #aqua-runs-on ~ #aqua-crew")
+
+      assert has_element?(
+               view,
+               ~s(#aqua-agents ~ #aqua-connections [data-test="connect-list"][hidden])
+             )
+
+      assert has_element?(view, "#aqua-connections ~ #aqua-remembers ~ #aqua-permissions")
+      assert has_element?(view, "#aqua-rest ~ #aqua-advanced")
+      Cyfr.Test.Sandbox.end_views()
+    end
+
+    # The member made is named for what it runs on, numbered while that
+    # name is held; one that already runs on the same key and model is
+    # taken as it is, and none is made beside it.
+    test "the member made is numbered while its name is held, and one already on that model is taken",
+         %{conn: conn, ctx: ctx} do
+      publish_brain!(ctx, "openai", %{})
+
+      remember_catalogue!(%{"openai" => ["open-1", "open-2"]}, %{
+        "openai" => "r:local.openai:0.1.0"
+      })
+
+      on_exit(fn ->
+        Cyfr.Test.AquaTool.call(ctx, %{"action" => "update", "name" => "aqua", "member" => nil})
+      end)
+
+      {:ok, _} =
+        Cyfr.Test.AquaTool.call(ctx, %{
+          "action" => "create",
+          "name" => "openai",
+          "title" => "Mine",
+          "brain_ref" => "r:local.openai",
+          "model" => "open-2"
+        })
+
+      {view, _html} = mount_athanor(conn, "/aqua")
+      second = fn -> has_element?(view, "#aqua-run-on-press") end
+      Prima.Test.Wait.wait_until(second, 10_000, "the second step")
+
+      # A model the key does not list is refused under the field, and the
+      # refusal goes as the field changes.
+      refusal = "#aqua-run-on-model-refusal"
+
+      view
+      |> render_submit("run_aqua_on", %{"brain" => "reagent:openai", "model" => "open-9"})
+
+      settled(
+        fn ->
+          words(view, refusal) == [
+            "That program or key does not offer what was chosen — choose again."
+          ]
+        end,
+        "the refusal"
+      )
+
+      assert has_element?(
+               view,
+               ~s(#aqua-run-on-model[aria-describedby="aqua-run-on-model-refusal"])
+             )
+
+      assert {:ok, %{"member" => nil}} = get_agent(ctx, "aqua")
+      view |> form("#aqua-run-on", %{"model" => "open-1"}) |> render_change()
+      refute has_element?(view, refusal)
+
+      # On open-1 no member stands: one is made, numbered.
+      run_on!(view, %{"model" => "open-1"})
+
+      assert {:ok, %{"title" => "openai 2", "model" => "open-1"}} = get_agent(ctx, "openai-2")
+      assert {:ok, %{"member" => "openai-2"}} = get_agent(ctx, "aqua")
+
+      # On open-2 the person's own member stands: Aqua is put on it.
+      {:ok, _} =
+        Cyfr.Test.AquaTool.call(ctx, %{"action" => "update", "name" => "aqua", "member" => nil})
+
+      {view, _html} = mount_athanor(conn, "/aqua")
+      again = fn -> has_element?(view, "#aqua-run-on-press") end
+      Prima.Test.Wait.wait_until(again, 10_000, "the second step again")
+      run_on!(view, %{"model" => "open-2"})
+      assert {:ok, %{"member" => "openai"}} = get_agent(ctx, "aqua")
+      assert {:error, _none} = get_agent(ctx, "openai-3")
+      Cyfr.Test.Sandbox.end_views()
+    end
+
+    # A program connected: the second step's press names it, and the
+    # member made takes the program's title, its name the title in a
+    # name's letters, on the program's own default model.
+    test "a signed-in program is run on in one press, the member named for the program",
+         %{conn: conn, ctx: ctx} do
+      aqua_shipped!(ctx)
+
+      on_exit(fn ->
+        Cyfr.Test.AquaTool.call(ctx, %{"action" => "update", "name" => "aqua", "member" => nil})
+      end)
+
+      fake = backends!()
+      row = brain_row!(ctx, "claude-code")
+      {view, _html} = mount_athanor(conn, "/aqua")
+      loaded!(view, fake, [{row, listing()}])
+      settled(fn -> has_element?(view, "#aqua-run-on-press") end, "the second step")
+
+      assert words(view, "#aqua-run-on-press") == ["Run Aqua on Claude Code"]
+      assert solid(view) == ["aqua-run-on-press"]
+
+      assert choices(view, "#aqua-run-on-model option") ==
+               [{"", "Its default model"} | Enum.map(listing(), &{&1["id"], &1["name"]})]
+
+      run_on!(view)
+      assert words(view, "#aqua-run-on-model-refusal") == []
+
+      assert {:ok,
+              %{"title" => "Claude Code", "program" => "claude-code", "brain_ref" => nil} = made} =
+               get_agent(ctx, "Claude-Code")
+
+      assert made["model"] in [nil, ""]
+      assert {:ok, %{"member" => "Claude-Code"}} = get_agent(ctx, "aqua")
+      settled(fn -> has_element?(view, @pill, "Ready") end, "ready")
+      Cyfr.Test.Sandbox.end_views()
+    end
+
+    # A program installed and signed out keeps the first step open: its
+    # row's Sign in is the one solid button, and the second step waits.
+    test "a signed-out program keeps the first step open with its Sign in the solid button",
+         %{conn: conn, ctx: ctx} do
+      aqua_shipped!(ctx)
+      fake = backends!()
+      row = brain_row!(ctx, "claude-code")
+
+      key =
+        Arca.Cache.Keys.brain_known(Sanctum.Context.actor(ctx), row.id, row.epoch, :account)
+
+      :ok = Arca.Cache.put(key, :signed_out, 600_000)
+      {view, _html} = mount_athanor(conn, "/aqua")
+      loaded!(view, fake, [{row, {:signed_out, @signed_out}}])
+
+      sign_in =
+        ~s(#aqua-step-connect[data-step="open"] #aqua-program-claude-code [data-test="sign-in"])
+
+      settled(fn -> has_element?(view, sign_in, "Sign in") end, "Sign in")
+      assert has_element?(view, ~s(#aqua-step-runs-on[data-step="waits"]))
+      refute has_element?(view, "#aqua-run-on")
+      assert has_element?(view, sign_in <> ".bg-indigo-600")
+      assert solid(view) == []
+      Cyfr.Test.Sandbox.end_views()
+    end
+
     # Advanced stands folded at the foot of the page and holds what a
     # person seldom needs: the soul's Edit prompt, which opens the editor
     # the roster holds, and the shipped files with both restores.
@@ -5889,8 +6162,8 @@ defmodule PrismWeb.AquaLiveTest do
       {view, _html} = mount_athanor(conn, "/aqua")
 
       assert has_element?(view, "details#aqua-advanced:not([open]) > summary", "Advanced")
-      assert has_element?(view, "#aqua-notes-section ~ details#aqua-advanced")
-      refute has_element?(view, "details#aqua-advanced ~ #aqua-notes-section")
+      assert has_element?(view, "#aqua-rest ~ details#aqua-advanced")
+      refute has_element?(view, "details#aqua-advanced ~ #aqua-rest")
 
       settled(
         fn ->
@@ -5899,7 +6172,7 @@ defmodule PrismWeb.AquaLiveTest do
         "Edit prompt under Advanced"
       )
 
-      refute has_element?(view, "#aqua-header [phx-click=editor_edit_prompt]")
+      refute has_element?(view, "#aqua-rest [phx-click=editor_edit_prompt]")
       assert has_element?(view, "#aqua-advanced #aqua-restore", "Shipped files")
 
       assert has_element?(
@@ -5938,7 +6211,7 @@ defmodule PrismWeb.AquaLiveTest do
                "Prompt saved."
              )
 
-      refute has_element?(view, "#aqua-header", "Prompt saved.")
+      refute has_element?(view, "#aqua-rest", "Prompt saved.")
     end
 
     # Aqua stands on no grant of its own. On a ready brain, what Aqua may
@@ -5964,7 +6237,7 @@ defmodule PrismWeb.AquaLiveTest do
       group = "#aqua-group-family-schedule"
 
       settled(
-        fn -> has_element?(view, ~s(#aqua-header [data-test="aqua-state"]), "No key needed") end,
+        fn -> has_element?(view, @pill, "Ready") end,
         "Aqua ready with no grant of its own"
       )
 
@@ -6156,6 +6429,31 @@ defmodule PrismWeb.AquaLiveTest do
 
   # A crew member made in `form`: its name, its harness or key and a model
   # that one lists; what the page then says.
+  # The ids of the page's solid buttons, the shared button's primary look.
+  defp solid(view) do
+    view
+    |> render()
+    |> LazyHTML.from_fragment()
+    |> LazyHTML.query("#aqua-page button.bg-accent-primary")
+    |> Enum.flat_map(&LazyHTML.attribute(&1, "id"))
+  end
+
+  # The row of the member the last Make wrote is marked where it stands,
+  # once the roster is read again.
+  defp made!(view, name),
+    do: settled(fn -> has_element?(view, "#aqua-card-#{name}[data-made]") end, "#{name} made")
+
+  # The second step's press; the roster's write is its own message, taken
+  # before the page is drawn again.
+  defp run_on!(view, picked \\ %{}) do
+    view |> form("#aqua-run-on", picked) |> render_submit()
+    render(view)
+  end
+
+  # Aqua put on another crew member, by the select of what it runs on.
+  defp run_aqua_on!(view, member),
+    do: view |> form("#aqua-runs-on-form", %{"member" => member}) |> render_change()
+
   defp make!(view, form, name, brain, model) do
     choose!(view, form, name, brain)
 
