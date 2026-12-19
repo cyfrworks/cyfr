@@ -88,7 +88,7 @@ Nobody watches a key's run, so this first one stops before `r:local.http` reache
 
 Answer the card **Always** and run it again. The **Compendium** page is in the **Developer** group of **Settings**.
 
-**Let someone else in.** Under **Settings → People**, **Invite someone** makes one link, with its QR code: with their @name only they can use it, and left empty the first person to open it gets in. It works once, for seven days, in the CYFR app (**Connect**, then paste the link or show the code) and in a browser at this CYFR's browser address ([devices guide](devices-guide.md#the-link), **Inviting someone**; [identity guide](identity-guide.md#joining-by-an-invitation-link)). With no browser address and no link, until `cyfr access browser` gives it one, a browser opens an invitation link only on the computer CYFR runs on, as the link made says.
+**Let someone else in.** Under **Settings → People**, **Invite someone** makes one link, with its QR code: with their @name only they can use it, and left empty the first person to open it gets in. It works once, for seven days, in the CYFR app (**Connect**, then paste the link or show the code) and in a browser at this CYFR's browser address ([devices guide](devices-guide.md#the-link), **Inviting someone**; [identity guide](identity-guide.md#joining-by-an-invitation-link)). With no browser address and no link, until `cyfr access browser` gives it one, a browser opens an invitation link only on the computer that runs CYFR, as the link made says.
 
 ## Prism
 
@@ -153,7 +153,7 @@ The same `cyfr up` sets CYFR up on a server, Linux or any Docker host. Its stack
 
 A CYFR that `cyfr up` sets up answers on its own machine at its private address, `http://h-<16 letters and digits>.localhost:4000`. Its browser address, `CYFR_BROWSER` in `.env`, is one of four kinds:
 
-- **none**, as the first run leaves it: the computer CYFR runs on, and no other.
+- **none**, as the first run leaves it: the computer that runs CYFR, and no other.
 - **tailnet**: your devices on Tailscale, at `https://<machine>.<tailnet>.ts.net/`.
 - **domain**: anyone who signs in, at `https://<your domain>/`, through Caddy.
 - **proxy**: a domain your own proxy serves (nginx, a tunnel, a NAS's proxy).
