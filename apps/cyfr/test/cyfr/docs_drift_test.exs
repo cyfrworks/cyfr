@@ -75,7 +75,7 @@ defmodule Cyfr.DocsDriftTest do
 
     page =
       SourceTree.read(
-        Path.join(@repo_root, "apps/cyfr/lib/prism_web/live/aqua_live/agents_component.ex")
+        Path.join(@repo_root, "apps/cyfr/lib/prism_web/live/aqua_live/tools_component.ex")
       )
 
     attach = SourceTree.read(Path.join(@repo_root, "apps/cyfr/lib/opus/host/attached_fetch.ex"))
@@ -118,7 +118,7 @@ defmodule Cyfr.DocsDriftTest do
 
     assert page =~ ~s(label="URL or command")
     assert section =~ "under **URL or command**, its URL"
-    assert page =~ ~r/>\s*Headers \(Name: value per line\)\s*</
+    assert page =~ ~s|label="Headers (Name: value per line)"|
     assert section =~ "one `Name: value` per line"
     assert page =~ ~r/>\s*Its tools may be called from the command line \(/
     assert section =~ "Edit's **Its tools may be called from the command line** is ticked"

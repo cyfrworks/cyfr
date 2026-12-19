@@ -337,11 +337,11 @@ defmodule Sanctum.Vault do
          {:ok, disclose} <- disclose_param(params),
          {:ok, hold} <- Sanctum.Issuance.device_hold(ctx),
          :ok <-
-           Authz.confirm(ctx, :credential_entry, %{
-             operation: "vault.create",
-             arguments: params,
-             resource: name
-           }),
+           Authz.confirm(
+             ctx,
+             :credential_entry,
+             creation(params, name, destination, fields, disclose)
+           ),
          :ok <- check_name_free(ctx, name),
          {:ok, json} <- Payload.encode_material(fields, Map.get(params, :oauth)),
          id = Prima.UUID7.generate_id("vlt"),
@@ -643,6 +643,60 @@ defmodule Sanctum.Vault do
         do: details,
         else: Map.put(details, part <> "_before", was)
     end)
+  end
+
+  @doc """
+  The change a create of `params` confirms (`Sanctum.Consent.Authz`'s
+  `credential_entry`): the arguments its proof binds, the entry's name, and
+  what its preview shows of the binding (`create_details/3`). Refused as
+  `create/2` refuses a name, a destination or a disclosure it cannot hold.
+  """
+  @spec create_change(map()) :: {:ok, map()} | {:error, term()}
+  def create_change(params) when is_map(params) do
+    with {:ok, name} <- required_name(params),
+         {:ok, destination} <- required_destination(params),
+         {:ok, disclose} <- disclose_param(params) do
+      {:ok, creation(params, name, destination, Map.get(params, :fields, %{}), disclose)}
+    end
+  end
+
+  defp creation(params, name, destination, fields, disclose) do
+    %{
+      operation: "vault.create",
+      arguments: params,
+      resource: name,
+      details: create_details(destination, fields, disclose)
+    }
+  end
+
+  @doc false
+  # What a create's confirmation shows (`Prima.Confirmation.Preview`'s
+  # details), secret-free, of the binding the entry is made with: the hosts
+  # its material may go to; the scheme, the port, the methods and the path
+  # prefixes where they are not what a destination admits when it names
+  # none (https, the scheme's own port, every method, every path); the
+  # names of its fields, never a value; and whether a reagent may read
+  # them. The parts are `binding_shown/1`'s, as a rebind's are.
+  @spec create_details(String.t(), map(), boolean()) :: %{String.t() => String.t() | [String.t()]}
+  def create_details(destination, fields, disclose) when is_binary(destination) do
+    names = fields |> Map.keys() |> Enum.map(&to_string/1) |> Enum.sort()
+
+    shown =
+      binding_shown(%{
+        destination: destination,
+        attach_only: not disclose,
+        field_names: Jason.encode!(names)
+      })
+
+    usual = %{
+      "scheme" => "https",
+      "port" => if(shown["scheme"] == "http", do: "80", else: "443"),
+      "methods" => Prima.Destination.methods(),
+      "paths" => ["/"],
+      "field_names" => []
+    }
+
+    Map.reject(shown, fn {part, value} -> Map.fetch(usual, part) == {:ok, value} end)
   end
 
   defp binding_shown(binding) do

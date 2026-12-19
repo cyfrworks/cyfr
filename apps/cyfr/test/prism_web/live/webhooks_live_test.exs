@@ -124,9 +124,13 @@ defmodule PrismWeb.WebhooksLiveTest do
     # The template's text first enters CYFR here, as raw text: a repeated
     # member is refused with its path, and a template naming `webhook`,
     # the parameter a delivery fills, is refused; nothing is asked or made.
-    test "an arguments template that repeats a member or names webhook is refused",
+    # The refusal stands under the template, in the fold it opens, and
+    # goes when the template changes.
+    test "an arguments template that repeats a member or names webhook is refused under " <>
+           "its field, in the fold it opens",
          %{view: view, ctx: ctx} do
       render_click(view, "toggle_create")
+      refute has_element?(view, "#webhook-form details[open]")
 
       for {template, said} <- [
             {~s({"trap": false, "trap": true}), "repeated member at /trap"},
@@ -134,16 +138,34 @@ defmodule PrismWeb.WebhooksLiveTest do
           ] do
         name = "template-#{System.unique_integer([:positive])}"
 
-        render_submit(view, "submit", %{
+        fields = %{
           "name" => name,
           "target_ref" => "r:local.hook-target",
           "function" => "api#run",
           "accept_replays" => "on",
           "args_template" => template
-        })
+        }
 
-        assert :sys.get_state(view.pid).socket.assigns.form_error =~ said
+        render_submit(view, "submit", fields)
+
+        assert has_element?(
+                 view,
+                 ~s|#webhook-form details[open] #webhook-template-refusal[role="alert"]|,
+                 said
+               )
+
+        assert has_element?(
+                 view,
+                 ~s|details[open] textarea[aria-describedby="webhook-template-refusal"]|
+               )
+
+        refute has_element?(view, "#webhook-form-error")
         assert {:error, :not_found} = Sanctum.Webhook.get(ctx, name)
+
+        render_change(view, "form_changed", Map.put(fields, "args_template", "{}"))
+
+        refute has_element?(view, "#webhook-template-refusal")
+        assert has_element?(view, ~s|#webhook-form details[open] [name="args_template"]|)
       end
 
       assert {:ok, []} =
@@ -161,9 +183,17 @@ defmodule PrismWeb.WebhooksLiveTest do
         "args_template" => "{}"
       })
 
-      # In the words the form's own boxes carry, right above its button.
-      said = element(view, "#webhook-form-error")
-      assert has_element?(view, ~s(#webhook-form-error + div button[type="submit"]))
+      # In the words the form's own boxes carry, under the three choices
+      # it is about, which it is tied to.
+      said =
+        element(view, ~s([data-test="webhook-replays"] #webhook-replays-refusal[role="alert"]))
+
+      assert has_element?(
+               view,
+               ~s(fieldset[data-test="webhook-replays"][aria-describedby="webhook-replays-refusal"])
+             )
+
+      refute has_element?(view, "#webhook-form-error")
 
       assert said |> render() |> LazyHTML.from_fragment() |> LazyHTML.text() |> String.trim() ==
                "Nothing was saved. Fill in Timestamp header or Idempotency key header, or tick " <>
@@ -214,6 +244,7 @@ defmodule PrismWeb.WebhooksLiveTest do
       |> LazyHTML.from_fragment()
       |> LazyHTML.query("option:not([disabled])")
       |> LazyHTML.attribute("value")
+      |> Enum.reject(&(&1 == ""))
     end
 
     # Made through the form as a person fills it, confirmed, and read back.
@@ -308,26 +339,27 @@ defmodule PrismWeb.WebhooksLiveTest do
 
       assert %{target_ref: ^ref, function: "api#run"} = hook
 
-      # Typed, as the form took it before and still takes it where nothing
-      # could be listed: the same two arguments reach the owner.
+      # Typed, in the field under Advanced, the same reference: the same
+      # two arguments reach the owner.
       typed = "typed-#{System.unique_integer([:positive])}"
 
       render_click(view, "toggle_create")
 
-      render_submit(view, "submit", %{
-        "name" => typed,
-        "target_ref" => ref,
-        "function" => "api#run",
-        "accept_replays" => "on",
-        "args_template" => "{}"
-      })
+      assert has_element?(
+               view,
+               ~s(#webhook-form details#webhook-advanced input[name="typed_ref"])
+             )
 
-      assert {:ok, [%{ref: asked}]} =
-               Arca.PendingConfirmations.list_open(Sanctum.Context.actor(ctx), ctx.user_id)
+      view |> form("#webhook-form", %{"typed_ref" => ref}) |> render_change()
+      assert "api#run" in offered(view, "function")
 
-      Sanctum.TestContext.prove!(ctx, asked)
-      wait_until(fn -> match?({:ok, _}, Sanctum.Webhook.get(ctx, typed)) end, 2_000, "the create")
-      {:ok, other} = Sanctum.Webhook.get(ctx, typed)
+      other =
+        made!(view, ctx, %{
+          "name" => typed,
+          "typed_ref" => ref,
+          "function" => "api#run",
+          "accept_replays" => "on"
+        })
 
       same =
         &Map.take(&1, [
@@ -343,6 +375,224 @@ defmodule PrismWeb.WebhooksLiveTest do
 
       assert same.(other) == same.(hook)
       Cyfr.Test.Sandbox.end_views()
+    end
+
+    test "a reference typed with no version reaches the owner as typed, and wins over the one picked",
+         %{conn: conn, ctx: ctx} do
+      publish!(ctx, "loose-target")
+      publish!(ctx, "other-target")
+      view = opened!(conn)
+      [picked] = Enum.filter(offered(view, "target_ref"), &(&1 =~ "other-target"))
+      view |> form("#webhook-form", %{"target_ref" => picked}) |> render_change()
+
+      # The reference typed names the reagent: its functions are offered.
+      view |> form("#webhook-form", %{"typed_ref" => "r:local.loose-target"}) |> render_change()
+      assert "api#run" in offered(view, "function")
+
+      hook =
+        made!(view, ctx, %{
+          "name" => "loose-#{System.unique_integer([:positive])}",
+          "target_ref" => picked,
+          "typed_ref" => "r:local.loose-target",
+          "function" => "api#run",
+          "accept_replays" => "on"
+        })
+
+      assert hook.target_ref == "r:local.loose-target"
+
+      # Edited, a reagent the picker does not list stands in the typed field.
+      render_click(view, "edit", %{"id" => hook.name})
+
+      assert has_element?(
+               view,
+               ~s(#webhook-form input[name="typed_ref"][value="r:local.loose-target"])
+             )
+
+      assert offered(view, "function") |> Enum.member?("api#run")
+      Cyfr.Test.Sandbox.end_views()
+    end
+
+    test "another reagent named lets go of the function, whose choices are that reagent's " <>
+           "alone, and a function that is not its own is refused under the field, nothing asked",
+         %{conn: conn, ctx: ctx} do
+      publish!(ctx, "first-target")
+      publish!(ctx, "second-target")
+      view = opened!(conn)
+      [first] = Enum.filter(offered(view, "target_ref"), &(&1 =~ "first-target"))
+      [second] = Enum.filter(offered(view, "target_ref"), &(&1 =~ "second-target"))
+      held = fn -> :sys.get_state(view.pid).socket.assigns end
+
+      view |> form("#webhook-form", %{"target_ref" => first}) |> render_change()
+      view |> form("#webhook-form", %{"function" => "api#run"}) |> render_change()
+      assert held.().form_function == "api#run"
+
+      # Another reagent: nothing is chosen, and what is offered is what that
+      # reagent has, read for it, with nothing held over from the one before.
+      view |> form("#webhook-form", %{"target_ref" => second}) |> render_change()
+      assert held.().form_function == ""
+
+      refute has_element?(
+               view,
+               ~s|#webhook-form select[name="function"] option[selected]:not([value=""])|
+             )
+
+      assert offered(view, "function") == held.().functions
+
+      # A function that is not the named reagent's, sent by hand as a page
+      # could once send it: refused under the field, and nothing waits to
+      # be confirmed.
+      render_submit(view, "submit", %{
+        "name" => "mismatch-#{System.unique_integer([:positive])}",
+        "target_ref" => second,
+        "function" => "chat#chat",
+        "accept_replays" => "on",
+        "args_template" => "{}"
+      })
+
+      assert has_element?(
+               view,
+               ~s(#webhook-function-refusal[role="alert"]),
+               "second-target 0.1.0 has no function chat#chat. Choose one of its own."
+             )
+
+      refute has_element?(view, "#webhook-form-error")
+
+      assert {:ok, []} =
+               Arca.PendingConfirmations.list_open(Sanctum.Context.actor(ctx), ctx.user_id)
+
+      # A choice among its own clears the refusal.
+      view |> form("#webhook-form", %{"function" => "api#run"}) |> render_change()
+      refute has_element?(view, "#webhook-function-refusal")
+
+      # No function chosen, and no reagent named, are each refused under
+      # their own field.
+      render_submit(view, "submit", %{
+        "name" => "none",
+        "target_ref" => second,
+        "function" => "",
+        "accept_replays" => "on",
+        "args_template" => "{}"
+      })
+
+      assert has_element?(view, "#webhook-function-refusal", "Choose which function it runs.")
+
+      render_submit(view, "submit", %{
+        "name" => "none",
+        "target_ref" => "",
+        "function" => "api#run",
+        "accept_replays" => "on",
+        "args_template" => "{}"
+      })
+
+      assert has_element?(view, ~s(#webhook-target-refusal[role="alert"]), "Choose what it runs.")
+      Cyfr.Test.Sandbox.end_views()
+    end
+
+    test "an edit that names another reagent sends the function chosen among its own, never the one held",
+         %{conn: conn, ctx: ctx} do
+      publish!(ctx, "before-target")
+      publish!(ctx, "after-target")
+      view = opened!(conn)
+      [before] = Enum.filter(offered(view, "target_ref"), &(&1 =~ "before-target"))
+      [later] = Enum.filter(offered(view, "target_ref"), &(&1 =~ "after-target"))
+      view |> form("#webhook-form", %{"target_ref" => before}) |> render_change()
+
+      hook =
+        made!(view, ctx, %{
+          "name" => "moved-#{System.unique_integer([:positive])}",
+          "target_ref" => before,
+          "function" => "api#run",
+          "accept_replays" => "on"
+        })
+
+      send(view.pid, :load_data)
+      render(view)
+      render_click(view, "edit", %{"id" => hook.name})
+      view |> form("#webhook-form", %{"target_ref" => later}) |> render_change()
+      assert :sys.get_state(view.pid).socket.assigns.form_function == ""
+
+      # Saved with no function chosen for the new reagent: refused, nothing saved.
+      view |> form("#webhook-form", %{"target_ref" => later, "function" => ""}) |> render_submit()
+      assert has_element?(view, "#webhook-function-refusal", "Choose which function it runs.")
+      assert {:ok, %{target_ref: ^before}} = Sanctum.Webhook.get(ctx, hook.name)
+
+      view
+      |> form("#webhook-form", %{"target_ref" => later, "function" => "api#run"})
+      |> render_submit()
+
+      assert {:ok, %{target_ref: ^later, function: "api#run"}} =
+               Sanctum.Webhook.get(ctx, hook.name)
+
+      Cyfr.Test.Sandbox.end_views()
+    end
+
+    test "a corrected choice for a delivery sent twice clears its refusal", %{
+      conn: conn,
+      ctx: ctx
+    } do
+      publish!(ctx, "fixed-target")
+      view = opened!(conn)
+      [ref] = Enum.filter(offered(view, "target_ref"), &(&1 =~ "fixed-target"))
+      fields = %{"name" => "fixed", "target_ref" => ref, "function" => "api#run"}
+      view |> form("#webhook-form", %{"target_ref" => ref}) |> render_change()
+      view |> form("#webhook-form", fields) |> render_submit()
+      assert has_element?(view, "#webhook-replays-refusal")
+
+      view |> form("#webhook-form", Map.put(fields, "accept_replays", "on")) |> render_change()
+      refute has_element?(view, "#webhook-replays-refusal")
+
+      # And a header filled in does the same. (An unticked box sends no
+      # parameter, so the change is sent as the browser sends it.)
+      render_change(view, "form_changed", fields)
+      render_submit(view, "submit", Map.put(fields, "args_template", "{}"))
+      assert has_element?(view, "#webhook-replays-refusal")
+
+      render_change(view, "form_changed", Map.put(fields, "timestamp_header", "X-Sent-At"))
+
+      refute has_element?(view, "#webhook-replays-refusal")
+    end
+
+    # The owner's refusal of a reference typed under Advanced is about that
+    # field: it stands there, in the fold it opens.
+    test "a typed reference the owner refuses is refused under its field, in the fold it opens",
+         %{conn: conn, ctx: ctx} do
+      publish!(ctx, "listed-target")
+      view = opened!(conn)
+      refute has_element?(view, "#webhook-form details[open]")
+      name = "typed-refused-#{System.unique_integer([:positive])}"
+
+      fields = %{
+        "name" => name,
+        "typed_ref" => "r:local.not-installed",
+        "function" => "api#run",
+        "accept_replays" => "on",
+        "args_template" => "{}"
+      }
+
+      render_submit(view, "submit", fields)
+
+      assert has_element?(
+               view,
+               ~s|#webhook-form details[open] #webhook-typed-refusal[role="alert"]|,
+               "not-installed"
+             )
+
+      refute has_element?(view, "#webhook-form-error")
+      assert {:error, :not_found} = Sanctum.Webhook.get(ctx, name)
+
+      render_change(view, "form_changed", Map.put(fields, "typed_ref", "r:local.other"))
+      refute has_element?(view, "#webhook-typed-refusal")
+    end
+
+    test "every label is tied to its field, and the form's own refusal to the form" do
+      source = File.read!(Path.expand("../../../lib/prism_web/live/webhooks_live.ex", __DIR__))
+
+      for [label] <- Regex.scan(~r/<label\b[^>]*>/, source),
+          do: assert(label =~ ~r/\bfor=/, label)
+
+      assert source =~ ~s(aria-describedby={@form_error && "webhook-form-error"})
+      assert source =~ ~s(<.field_refusal :if={@form_error} id="webhook-form-error">)
+      refute source =~ "offered(@functions"
     end
 
     test "with no reagent to list, what it runs and its function are typed", %{conn: conn} do
@@ -820,7 +1070,7 @@ defmodule PrismWeb.WebhooksLiveTest do
 
       assert has_element?(
                view,
-               "#webhook-form-error",
+               "#webhook-replays-refusal",
                "Nothing was saved. Fill in Timestamp header or Idempotency key header, or tick " <>
                  "Accept replayed deliveries."
              )
@@ -857,7 +1107,7 @@ defmodule PrismWeb.WebhooksLiveTest do
       refute has_element?(view, "#webhook-form [name=accept_replays][checked]")
       render_submit(view, "submit", params)
 
-      assert has_element?(view, "#webhook-form-error", "Accept replayed deliveries")
+      assert has_element?(view, "#webhook-replays-refusal", "Accept replayed deliveries")
       assert {:ok, %{description: "before"}} = Sanctum.Webhook.get(ctx, name)
     end
   end

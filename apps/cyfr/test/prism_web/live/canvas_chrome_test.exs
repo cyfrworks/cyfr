@@ -35,6 +35,22 @@ defmodule PrismWeb.CanvasChromeTest do
     {:ok, conn: conn, user: user, ctx: ctx}
   end
 
+  # What waits never widens the dock past a phone's screen: the row is
+  # swiped inside the dock with every control of it reachable, no word
+  # breaks, and the canvas's line says itself in two words in the hand.
+  test "the dock's row of what waits stays inside the dock at a phone's width" do
+    css = File.read!(Path.expand("../../../assets/css/canvas_chrome.css", __DIR__))
+
+    assert css =~
+             ~r/#canvas-dock-waits \{[^}]*min-width: 0;[^}]*overflow-x: auto;[^}]*\}/
+
+    refute css =~ ~r/#canvas-dock-waits \{[^}]*flex-shrink: 0/
+    assert css =~ "#canvas-dock-waits > * { flex-shrink: 0; white-space: nowrap; }"
+
+    assert css =~
+             ~r/@media \(width < 640px\) \{\s*\.canvas-dock-wait-long \{ display: none; \}\s*\.canvas-dock-wait-short \{ display: inline; \}/
+  end
+
   # A tincture version committed in the athanor's tree and its entry
   # row, with `tincture` its manifest's block.
   defp lay!(ctx, name, tincture) do

@@ -10,24 +10,24 @@ defmodule PrismWeb.AquaLive do
   prompt — the athanor's own
   (`Aqua.Files.Template` seeds the soul), edited by its
   person through the `aqua` tool — beside the page the soul reads first
-  (`about-you`, pinned through the `notes` tool), the notes kept here, and the scrolls it can
-  read on demand. Every write from this page goes through the tool Aqua
+  (`about-you`, pinned through the `notes` tool) and the notes kept here. Every write from this page goes through the tool Aqua
   calls in a thread, so one gate answers for both.
 
   The page shows the tree of the athanor in focus and nothing else: a
   person's own athanor page edits their own tree. The soul reads only the
   tree it lives in.
 
-  Four sections, each a `Phoenix.LiveComponent` that owns its reads and
+  Three sections, each a `Phoenix.LiveComponent` that owns its reads and
   its writes (`PrismWeb.AquaLive.Section` states the contract): the roster
-  (`AgentsComponent`), whose soul's card holds what Aqua may use with the
-  scrolls (`ScrollsComponent`) as one of its groups, the pinned page and
-  the notes (`NotesComponent`), and the shipped files
-  (`RestoreComponent`). The page holds what they share — the provenance
-  of every file in the tree and the model catalogue — and loads one
-  section per message, so a child
+  (`AgentsComponent`), the pinned page and the notes (`NotesComponent`),
+  and the shipped files (`RestoreComponent`), which stand with the
+  soul's Edit prompt under Advanced, folded at the foot of the page. The page holds what they
+  share — the provenance of every file in the tree and the model
+  catalogue — and loads one section per message, so a child
   LiveView's mount (the shell, the panel) is answered between them
-  rather than after them all.
+  rather than after them all. What Aqua and its crew may use, the
+  scrolls among it, is a page of its own (`PrismWeb.AquaToolsLive`), led
+  to from the row under the crew.
 
   This is also where a person sets Aqua up. Programs and keys, beside
   the crew: a row for each program brain CYFR ships
@@ -98,16 +98,15 @@ defmodule PrismWeb.AquaLive do
   alias PrismWeb.AquaLive.{
     AgentsComponent,
     NotesComponent,
-    RestoreComponent,
-    ScrollsComponent
+    RestoreComponent
   }
 
   alias PrismWeb.{SetUpComponent, SystemLayer, TerminalComponent}
 
   # Each section reloads on its own message, so a write refreshes what it
   # changed and nothing else: a note kept here does not re-read the
-  # roster, a crew member renamed does not re-index the scrolls.
-  @sections [:agents, :about, :notes, :skills, :setup]
+  # roster.
+  @sections [:agents, :about, :notes, :setup]
 
   # What a listing or a check that gave no answer reads: the catalogue's,
   # a press's, or Check again's.
@@ -144,10 +143,10 @@ defmodule PrismWeb.AquaLive do
       # how it was opened, what each row last said beside its button, the
       # check of every program while it runs, and whether the page leads
       # to the administrator's own setup.
-      |> assign(:canvases_asked, false)
-      |> assign(:pack_offer, nil)
       |> assign(:providers, nil)
       |> assign(:agents_read, nil)
+      # What a press of Edit prompt caused, said beside it.
+      |> assign(:prompt_said, nil)
       |> assign(:programs, nil)
       |> assign(:listings, %{})
       # Each program's account as this page's last ask of it answered,
@@ -171,9 +170,6 @@ defmodule PrismWeb.AquaLive do
       actor = Sanctum.Context.actor(socket.assigns.context)
       Cyfr.Bus.subscribe(actor, Cyfr.Bus.notify(actor))
       Cyfr.Bus.subscribe(actor, Cyfr.Bus.vault_changed(actor))
-      Cyfr.Bus.subscribe(actor, Cyfr.Bus.packs(actor))
-      Cyfr.Bus.subscribe(actor, Cyfr.Bus.connections(actor))
-      Cyfr.Bus.subscribe(actor, Cyfr.Bus.program_rows(actor))
       user_id = socket.assigns.context.user_id
 
       if is_binary(user_id) and user_id != "",
@@ -187,23 +183,6 @@ defmodule PrismWeb.AquaLive do
 
     {:ok, socket}
   end
-
-  # `?canvases=1` opens the canvas settings. `?pack_offer=<row>`, an
-  # Aqua's offer's Read its sheet, opens the Scrolls group on that offer's
-  # sheet: handed to the group once the page has loaded, or now when it
-  # already has.
-  @impl true
-  def handle_params(params, _uri, socket) do
-    socket =
-      socket
-      |> assign(:canvases_asked, params["canvases"] == "1")
-      |> assign(:pack_offer, pack_offer(params["pack_offer"]))
-
-    {:noreply, if(socket.assigns.loading, do: socket, else: offer_pack(socket))}
-  end
-
-  defp pack_offer(id) when is_binary(id) and id != "", do: id
-  defp pack_offer(_none), do: nil
 
   # A program's row button: Set up opens the window on its steps, Sign in
   # opens it on its sign-in, started.
@@ -304,8 +283,6 @@ defmodule PrismWeb.AquaLive do
     socket = load_provenance(socket)
     load_agents(socket)
     load_notes(socket)
-    load_skills(socket)
-    socket = offer_pack(socket)
     send(self(), {:refresh, :setup})
     send(self(), :loaded)
     {:noreply, load_models(socket)}
@@ -315,6 +292,9 @@ defmodule PrismWeb.AquaLive do
 
   # The roster read how its brains stand: the setup is open while the
   # soul's is not connected, and names the crew members whose is not.
+  def handle_info({:prompt_said, said}, socket),
+    do: {:noreply, assign(socket, :prompt_said, said)}
+
   def handle_info({:agents_read, read}, socket),
     do: {:noreply, socket |> assign(:agents_read, read) |> ask_standing()}
 
@@ -453,23 +433,6 @@ defmodule PrismWeb.AquaLive do
     end
   end
 
-  # A pack of scrolls changed, a scroll Aqua wrote among them: the Scrolls
-  # group hears it (`ScrollsComponent`). Packs are no part of `aqua.status`,
-  # so nothing else is read again.
-  def handle_info(%Cyfr.Bus.PacksChanged{}, socket) do
-    unless socket.assigns.loading,
-      do: send_update(ScrollsComponent, id: "aqua-scrolls-section", heard: true)
-
-    {:noreply, socket}
-  end
-
-  # A connection or a program row changed, one added or removed among
-  # them: the servers' groups of what Aqua may use read the rows again,
-  # one read per notice, so a removed server's group says it is no longer
-  # here without a reload.
-  def handle_info(%Cyfr.Bus.Connections{}, socket), do: servers_moved(socket)
-  def handle_info(%Cyfr.Bus.ProgramRows{}, socket), do: servers_moved(socket)
-
   def handle_info({:refresh, section}, socket) when section in @sections do
     {:noreply, load_section(socket, section)}
   end
@@ -486,13 +449,6 @@ defmodule PrismWeb.AquaLive do
   end
 
   def handle_info(msg, socket), do: unexpected(msg, socket)
-
-  defp servers_moved(socket) do
-    unless socket.assigns.loading,
-      do: send_update(AgentsComponent, id: "aqua-agents", servers_moved: true)
-
-    {:noreply, socket}
-  end
 
   defp unexpected(msg, socket) do
     Prima.LoggerContext.unexpected(__MODULE__, msg, :debug)
@@ -663,11 +619,10 @@ defmodule PrismWeb.AquaLive do
     {:noreply, load_models(socket)}
   end
 
-  # A section's own reload. The roster and the scrolls both read their
-  # provenance from one `status` call, so each re-reads it first — a
-  # revert changes what the card may offer.
+  # A section's own reload. The roster reads its provenance from one
+  # `status` call, re-read first — a revert changes what the card may
+  # offer.
   defp load_section(socket, :agents), do: socket |> load_provenance() |> load_agents()
-  defp load_section(socket, :skills), do: socket |> load_provenance() |> load_skills()
   defp load_section(socket, section) when section in [:about, :notes], do: load_notes(socket)
 
   defp load_section(socket, :setup) do
@@ -1038,27 +993,6 @@ defmodule PrismWeb.AquaLive do
     socket
   end
 
-  defp load_skills(socket) do
-    send_update(ScrollsComponent,
-      id: "aqua-scrolls-section",
-      provenance: socket.assigns.provenance,
-      load: true
-    )
-
-    socket
-  end
-
-  # The offer the address named, handed to the Scrolls group once: a
-  # later read of the group opens no sheet again.
-  defp offer_pack(%{assigns: %{pack_offer: id}} = socket) when is_binary(id) do
-    if connected?(socket),
-      do: send_update(ScrollsComponent, id: "aqua-scrolls-section", pack_offer: id)
-
-    assign(socket, :pack_offer, nil)
-  end
-
-  defp offer_pack(socket), do: socket
-
   # The catalogue asked, under the number of its ask.
   defp load_models(socket) do
     socket = asked(socket)
@@ -1126,7 +1060,7 @@ defmodule PrismWeb.AquaLive do
     ~H"""
     <section
       id="aqua-programs"
-      class="@container rounded-lg border border-gray-800 bg-gray-900/60 @2xl:col-start-1 @2xl:row-start-2"
+      class="@container rounded-lg border border-gray-800 bg-gray-900/60"
     >
       <div class="flex flex-wrap items-baseline gap-x-4 gap-y-1 border-b border-gray-800 px-4 py-3">
         <h3 class="text-sm font-medium text-gray-100">Programs and keys</h3>
@@ -1536,11 +1470,9 @@ defmodule PrismWeb.AquaLive do
     <div class="space-y-6">
       <.live_loading :if={@loading} message="Loading Aqua…" />
 
-      <%!-- Two columns while the page (its main, a size container) holds
-            them, never by the window's width: beside Aqua's docked panel a
-            wide screen's page is narrow. Each section is a size container
-            too, and its rows follow its own width. --%>
-      <div class="grid grid-cols-1 gap-4 @2xl:grid-cols-[minmax(0,1.6fr)_minmax(0,1fr)] @2xl:grid-rows-[auto_auto_1fr] @2xl:items-start">
+      <%!-- One column. Each section is a size container, and its rows
+            follow its own width. --%>
+      <div class="grid grid-cols-1 gap-4">
         <.programs_panel
           programs={@programs}
           providers={@providers}
@@ -1561,7 +1493,6 @@ defmodule PrismWeb.AquaLive do
           module={AgentsComponent}
           id="aqua-agents"
           context={@context}
-          canvases_asked={@canvases_asked}
           athanor={@athanor}
           provenance={@provenance}
           models_by_provider={@models_by_provider}
@@ -1573,16 +1504,56 @@ defmodule PrismWeb.AquaLive do
           providers={@providers}
           down={@down}
         />
+
+        <%!-- What Aqua may use is a page of its own. --%>
+        <section
+          id="aqua-permissions"
+          class="flex items-center justify-between gap-3 rounded-lg border border-gray-800 bg-gray-900/60 px-4 py-3"
+        >
+          <h3 class="text-sm font-medium text-gray-100">What Aqua may use</h3>
+          <.link
+            navigate={PrismWeb.Focus.path(@athanor, "/aqua/tools")}
+            data-test="aqua-tools-link"
+            class="text-xs text-indigo-300 hover:underline"
+          >
+            Open
+          </.link>
+        </section>
       </div>
 
       <.live_component module={NotesComponent} id="aqua-notes-section" context={@context} />
 
-      <.live_component
-        module={RestoreComponent}
-        id="aqua-restore-section"
-        context={@context}
-        loaded={not @loading}
-      />
+      <%!-- Folded at the foot of the page: the soul's prompt, whose editor
+            the roster holds, and the shipped files. --%>
+      <details
+        id="aqua-advanced"
+        phx-mounted={Phoenix.LiveView.JS.ignore_attributes(["open"])}
+        class="rounded-lg border border-gray-800 bg-gray-900/60"
+      >
+        <summary class="cursor-pointer px-4 py-3 text-sm font-medium text-gray-100">
+          Advanced
+        </summary>
+        <div class="space-y-4 border-t border-gray-800 px-4 py-3">
+          <button
+            :if={@agents_read && @agents_read.soul}
+            type="button"
+            phx-click="editor_edit_prompt"
+            phx-target="#aqua-agents"
+            phx-value-name={@agents_read.soul}
+            class="rounded px-2 py-1 text-[11px] text-blue-400 hover:bg-gray-800 hover:text-blue-300"
+          >
+            Edit prompt
+          </button>
+          <div id="aqua-prompt-said"><PrismWeb.AquaLive.Section.notice said={@prompt_said} /></div>
+
+          <.live_component
+            module={RestoreComponent}
+            id="aqua-restore-section"
+            context={@context}
+            loaded={not @loading}
+          />
+        </div>
+      </details>
 
       <.live_component
         module={SetUpComponent}

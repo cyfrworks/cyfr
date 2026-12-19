@@ -833,7 +833,8 @@ defmodule PrismWeb.FilesLive do
   defp tier_hint(:shaped, "aqua" <> _),
     do:
       "Aqua's instructions, its crew and its scrolls, edited in place. Create, disable or " <>
-        "reset them from the Aqua page."
+        "reset its instructions and crew from the Aqua page, and the scrolls under What Aqua " <>
+        "may use, in Settings."
 
   defp tier_hint(:read, "notes" <> _),
     do: "Aqua's notes, kept out of threads. Read and change them under Notes on the Aqua page."

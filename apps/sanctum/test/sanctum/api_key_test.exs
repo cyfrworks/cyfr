@@ -887,7 +887,7 @@ defmodule Sanctum.ApiKeyTest do
                "operation" => "key.create",
                "resource" => "narrow",
                "details" => %{
-                 "scope" => ["Run tools", "Manage keys, webhooks and programs"],
+                 "scope" => ["Run tools", "Manage keys, webhooks, programs and MCP servers"],
                  "tools" => ["r:local.ship", "t:local.fetch"]
                }
              } = Jason.decode!(record.preview)

@@ -23,6 +23,13 @@ defmodule PrismWeb.ConnectionsSharedTest do
 
       button = html |> LazyHTML.from_fragment() |> LazyHTML.query("button[data-copy]")
       assert String.trim(LazyHTML.text(button)) == "Copy"
+
+      # What the browser's answer is written into: the words, and a status
+      # a reader hears, empty until a press.
+      assert button |> LazyHTML.query("[data-copy-label]") |> LazyHTML.text() == "Copy"
+      said = LazyHTML.query(button, ~s([data-copy-said][role="status"][aria-live="polite"]))
+      assert LazyHTML.text(said) == ""
+      assert hd(LazyHTML.attribute(button, "phx-mounted")) =~ "data-copied"
       assert LazyHTML.attribute(button, "aria-label") == ["Copy the address"]
       assert LazyHTML.attribute(button, "type") == ["button"]
       [press] = LazyHTML.attribute(button, "phx-click")

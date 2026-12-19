@@ -11,9 +11,10 @@ defmodule PrismWeb.AquaLive.Section do
   that changes only what it shows, and asks the page for a wider refresh
   (`send(self(), {:refresh, section})`) when a write changes what another
   section shows — a restore, a crew member's provenance. What every section
-  wears is here: the provenance chip a card and a scroll both carry, and
-  the flash a section shows beside what it changed (a component's flash
-  never reaches the page's, so each shows its own).
+  wears is here: the provenance chip a card and a scroll both carry, the
+  flash a section shows beside what it changed (a component's flash
+  never reaches the page's, so each shows its own), and the notice a
+  press leaves beside its button (`notice/1`).
   """
 
   use Phoenix.Component
@@ -66,6 +67,36 @@ defmodule PrismWeb.AquaLive.Section do
     </span>
     """
   end
+
+  @doc """
+  What a press beside it caused, said beside that button: a pull's
+  receipt as its owner answered it (`PrismWeb.PullReceipt`), or a line.
+  """
+  attr :said, :any, default: nil
+
+  def notice(%{said: {:pulled, receipt}} = assigns) do
+    assigns = assign(assigns, :receipt, receipt)
+
+    ~H"""
+    <PrismWeb.PullReceipt.receipt receipt={@receipt} class="text-[11px] text-gray-300" />
+    """
+  end
+
+  def notice(%{said: {kind, _text}} = assigns) do
+    assigns = assign(assigns, :kind, kind)
+
+    ~H"""
+    <p
+      role={if @kind == :error, do: "alert", else: "status"}
+      data-test="notice"
+      class={["text-[11px]", if(@kind == :error, do: "text-red-400", else: "text-emerald-400")]}
+    >
+      {elem(@said, 1)}
+    </p>
+    """
+  end
+
+  def notice(assigns), do: ~H""
 
   @doc "What a provenance state reads as on a card: `{label, classes}`, or nil."
   @spec provenance_label(term()) :: {String.t(), String.t()} | nil

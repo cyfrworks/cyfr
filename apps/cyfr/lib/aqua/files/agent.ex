@@ -390,7 +390,7 @@ defmodule Aqua.Files.Agent do
     do:
       "#{name} can't take a job: aqua/crew/#{name}.md still holds instructions below its " <>
         "header, and a crew member has none now. Keep what you want of them as a new " <>
-        "scroll under Scrolls on Aqua's page, which Aqua names in the jobs it hands out, " <>
+        "scroll under Scrolls, in What Aqua may use in Settings, which Aqua names in the jobs it hands out, " <>
         "then in Files delete everything after the header's closing `---`. Nothing else " <>
         "in the file needs to change."
 
