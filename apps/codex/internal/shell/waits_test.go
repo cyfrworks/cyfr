@@ -308,7 +308,7 @@ func TestRender_TheTermsAreReadBesideThePage(t *testing.T) {
 	if !b.shell.shown.Load().configured {
 		t.Fatal("the first form came before the terms were read")
 	}
-	if page := at(b, "/?way=new"); !strings.Contains(page, termsShown) {
+	if page := at(b, "/?way=new"); !strings.Contains(page, termsShown(false)) {
 		t.Fatalf("the form names no terms:\n%s", page)
 	}
 }
