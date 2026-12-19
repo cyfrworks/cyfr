@@ -235,25 +235,32 @@ defmodule Arca.Repo do
   # lease's) would be sent its end. The interrupt is sent while its answer
   # is awaited, so none can reach the statement after it.
   defp vacuum(conn, limit_ms) do
-    {_pid, ref} =
-      spawn_monitor(fn -> exit({:answered, Exqlite.Sqlite3.execute(conn, "VACUUM")}) end)
+    caller = self()
+    tag = make_ref()
 
-    receive do
-      {:DOWN, ^ref, :process, _pid, ended} -> vacuumed(ended)
-    after
-      limit_ms ->
+    {_pid, monitor} =
+      spawn_monitor(fn -> send(caller, {tag, Exqlite.Sqlite3.execute(conn, "VACUUM")}) end)
+
+    answer =
+      with :none <- answer(tag, monitor, limit_ms) do
         :ok = Exqlite.Sqlite3.cancel(conn)
 
-        receive do
-          {:DOWN, ^ref, :process, _pid, ended} ->
-            with {:error, _interrupted} <- vacuumed(ended),
-                 do: {:error, :interrupted}
-        end
-    end
+        with {:error, _interrupted} <- answer(tag, monitor, :infinity),
+             do: {:error, :interrupted}
+      end
+
+    Process.demonitor(monitor, [:flush])
+    answer
   end
 
-  defp vacuumed({:answered, answer}), do: answer
-  defp vacuumed(_killed), do: {:error, :killed}
+  defp answer(tag, monitor, wait) do
+    receive do
+      {^tag, answer} -> answer
+      {:DOWN, ^monitor, :process, _pid, _killed} -> {:error, :killed}
+    after
+      wait -> :none
+    end
+  end
 
   # The checkpoint answers a row whose first column is 1 when it was kept
   # from emptying the log.
