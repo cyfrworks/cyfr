@@ -36,11 +36,15 @@ defmodule Cyfr.DocsDriftTest do
     refute sentence =~ "+ New crew member"
 
     # The paragraph names the page's controls as the page draws them: a
-    # program row's Set up, and a member row's Run Aqua on.
+    # program row's Set up, the first step by its title, and the second
+    # step's Run Aqua on.
+    page = SourceTree.read(Path.join(@repo_root, "apps/cyfr/lib/prism_web/live/aqua_live.ex"))
     [paragraph] = Regex.run(~r/\*\*Set Aqua up\.\*\*[^\n]*/, doc)
     assert paragraph =~ "press **Set up** on OpenCode's row"
-    assert paragraph =~ "press **Run Aqua on** on that member's row"
-    assert form =~ ~r/data-test="run-aqua-on"[^>]*>\s*Run Aqua on /
+    assert paragraph =~ "the first step, **Connect a program or a key**,"
+    assert page =~ ~s(title="Connect a program or a key")
+    assert paragraph =~ "press **Run Aqua on OpenCode**"
+    assert page =~ ~r/id="aqua-run-on-press">Run Aqua on \{@chosen\.title\}</
     refute paragraph =~ "Set up Aqua"
     refute paragraph =~ "tick OpenCode"
   end

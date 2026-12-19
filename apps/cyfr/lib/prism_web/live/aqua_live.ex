@@ -29,8 +29,51 @@ defmodule PrismWeb.AquaLive do
   scrolls among it, is a page of its own (`PrismWeb.AquaToolsLive`), led
   to from the row under the crew.
 
-  This is also where a person sets Aqua up. Programs and keys, beside
-  the crew: a row for each program brain CYFR ships
+  The page is one column. Its header says what Aqua is in one sentence
+  and how it stands in one pill, Ready or Not set up
+  (`AgentsComponent.aqua_state/4`). Until Aqua is ready the set-up stands
+  under it as three steps, each with an anchor that does not move:
+  connect a program or a key (`#aqua-step-connect`), choose what Aqua
+  runs on (`#aqua-step-runs-on`) and ask Aqua (`#aqua-step-ask`). A step
+  that waits on the one before is named and holds nothing. The first
+  step's rows carry quiet buttons, a list of ways having no one next
+  press, a program's Sign in apart; the second step's Run Aqua on is the
+  one solid button: one press that puts Aqua on a crew member of the
+  program or key chosen, made for the person and named for it where the
+  crew holds none on that model (`AgentsComponent`'s `run_aqua_on`). Once
+  something is connected the first step folds to what is connected, with
+  Connect another. Ready, the steps are gone and the one solid button is
+  Ask Aqua, which opens Aqua's panel by the panel's own open and leaves
+  Settings by its own close. Under them stand what Aqua runs on
+  (`#aqua-runs-on`), the crew (`#aqua-crew`), the programs and keys
+  folded, what Aqua remembers (`#aqua-remembers`), the row to what Aqua
+  may use (`#aqua-permissions`) and Advanced (`#aqua-advanced`), each in
+  every state: what a person could reach before any set-up they still
+  can. The list of programs and keys always has its opener, and an
+  address that names it (`#aqua-programs`, `#aqua-keys`) opens it (the
+  `AquaPage` hook).
+
+  ## What the page's state is read from, and what it hears of each
+
+  The pill, the steps and the row of what Aqua runs on are read from
+  five things, and the page hears each owner's notice of a change and
+  reads again (`readiness_moved/2`), so a page left open follows a change
+  made on another:
+
+    * Aqua's file and its crew's, the member Aqua names among them:
+      `Cyfr.Bus.AgentsChanged`.
+    * The athanor's program rows: `Cyfr.Bus.ProgramRows`.
+    * The Vault's entries, which connect a key: `Cyfr.Bus.VaultEntryChanged`.
+    * A key shared with the person: `Cyfr.Bus.ShareChanged`.
+    * The installed brains: `Cyfr.Bus.Entries`.
+
+  Two more it reads have no notice, and the page asks them itself: a
+  program's account, as the program answers this page's own ask at its
+  load and at a press (a sign-in finished on another page is read at the
+  next of those), and the models a key lists, as the catalogue answers
+  this page's ask.
+
+  Programs and keys: a row for each program brain CYFR ships
   (`Opus.Programs.Definition.brains/0`), then each installed model
   reagent of Aqua's fixed brain list (`Aqua.providers/1`), a key someone
   shared with the person first, each with its state and one button for
@@ -40,7 +83,15 @@ defmodule PrismWeb.AquaLive do
   stands, which the person confirms in the page's system layer
   (`PrismWeb.SystemLayer`); a key's Add key or Change key leads to the
   Vault page at `?need=<the brain's reference>`, whose form reads the
-  need the brain declares, where the key is made or replaced. A key's row
+  need the brain declares, where the key is made or replaced. For a key
+  CYFR ships the definition of (`Aqua.shipped_key/2`: the openai key and
+  the openrouter key, while the athanor's copy of the brain is byte for
+  byte what ships) Add key opens one field under the row instead: the
+  entry's name, field and hosts are that definition's, asked again at the
+  press, the field says where the key goes, the entry is built as the
+  Vault's form builds it (`PrismWeb.VaultKey.create_args/1`) and confirmed
+  in the page's layer, the browser keeps the value and the page holds
+  none, and storing it grants Aqua nothing. A key's row
   says what was shown, never that the key works: a provider may list its
   models to any key (OpenRouter does), so a listing reads as the number of
   models listed. A saved key no listing in this view answered reads Not
@@ -53,13 +104,12 @@ defmodule PrismWeb.AquaLive do
   person's no in the host's words), with the press again, never the
   catalogue's refused row. A row the catalogue read refused or
   unanswered says what its provider said beside its own words.
-  Check again checks
+  Check again, at the list's foot, checks
   every installed program once (`programs.test`), off the page and
-  watched as a key's press is, and the panel says
-  when the last check was: a check that failed says the program's or the
+  watched as a key's press is: a check that failed says the program's or the
   host's sentence on its row, and a run lost before it answered says no
-  answer on each. Which crew member Aqua runs on is a mark on
-  that member's row, and each other member's row offers Run Aqua on it
+  answer on each. Which crew member Aqua runs on is said in its own row,
+  whose Change offers each other member Aqua can be put on
   (`AgentsComponent`), which asks nothing. A notice is said beside the
   button that caused it.
 
@@ -147,6 +197,20 @@ defmodule PrismWeb.AquaLive do
       |> assign(:agents_read, nil)
       # What a press of Edit prompt caused, said beside it.
       |> assign(:prompt_said, nil)
+      # The list of programs and keys opened by Connect another, once
+      # something is connected; what step 2's form holds, as its last
+      # change sent it; and why its press was refused, under its field.
+      |> assign(:connect_open, false)
+      # The keys CYFR ships the definition of, by provider, as the last
+      # read of the setup found them (`Aqua.shipped_key/2`): what a row's
+      # Add key opens its one field for, and where it says the key goes.
+      # The key whose field is open, and why each key's last press was
+      # refused, under its field. A key's value is held nowhere here.
+      |> assign(:shipped_keys, %{})
+      |> assign(:key_open, nil)
+      |> assign(:key_said, %{})
+      |> assign(:run_on, %{})
+      |> assign(:run_on_said, nil)
       |> assign(:programs, nil)
       |> assign(:listings, %{})
       # Each program's account as this page's last ask of it answered,
@@ -169,7 +233,15 @@ defmodule PrismWeb.AquaLive do
     if connected?(socket) and socket.assigns[:context] do
       actor = Sanctum.Context.actor(socket.assigns.context)
       Cyfr.Bus.subscribe(actor, Cyfr.Bus.notify(actor))
+      # Everything how Aqua stands is read from, each by its owner's own
+      # notice (`readiness_moved/2`): the Vault's entries and the shares
+      # of them, the program rows, the installed brains, and Aqua's file
+      # and its crew's.
       Cyfr.Bus.subscribe(actor, Cyfr.Bus.vault_changed(actor))
+      Cyfr.Bus.subscribe(actor, Cyfr.Bus.program_rows(actor))
+      Cyfr.Bus.subscribe(actor, Cyfr.Bus.agents(actor))
+      Cyfr.Bus.subscribe(actor, Cyfr.Bus.entries(actor))
+      Cyfr.Bus.subscribe_global(actor.instance, Cyfr.Bus.shares())
       user_id = socket.assigns.context.user_id
 
       if is_binary(user_id) and user_id != "",
@@ -202,6 +274,108 @@ defmodule PrismWeb.AquaLive do
 
         {:noreply, assign(socket, set_up: name, set_up_start: start, terminal_refused: nil)}
     end
+  end
+
+  # Connect another opens the list of programs and keys, and closes it.
+  def handle_event("connect_more", _params, socket),
+    do: {:noreply, update(socket, :connect_open, &(not &1))}
+
+  # An address that names the list (`#aqua-programs`, `#aqua-keys`), which
+  # only the browser reads (the `AquaPage` hook), opens it.
+  def handle_event("connect_open", _params, socket),
+    do: {:noreply, assign(socket, :connect_open, true)}
+
+  # Step 2's form changed: what it holds is kept, another program or key
+  # taking its own first model, and what its last press was refused with
+  # goes.
+  def handle_event("run_on_draft", params, socket) do
+    was = socket.assigns.run_on
+    draft = Map.take(params, ~w(brain model))
+    draft = if draft["brain"] != was["brain"], do: Map.delete(draft, "model"), else: draft
+    {:noreply, socket |> assign(:run_on, draft) |> assign(:run_on_said, nil)}
+  end
+
+  # Run Aqua on it: the roster's write (`AgentsComponent`), which answers
+  # with `{:run_on_said, refusal}`.
+  def handle_event("run_aqua_on", %{"brain" => brain} = params, socket) when is_binary(brain) do
+    send_update(AgentsComponent,
+      id: "aqua-agents",
+      asked: {"run_aqua_on", Map.take(params, ~w(brain model))}
+    )
+
+    {:noreply, assign(socket, :run_on_said, nil)}
+  end
+
+  # A key's Add key, for a key CYFR ships the definition of: its one field
+  # opened under its row, and closed again.
+  def handle_event("open_key", %{"provider" => provider}, socket) when is_binary(provider) do
+    open = if socket.assigns.key_open == provider, do: nil, else: provider
+
+    {:noreply, socket |> assign(:key_open, open) |> update(:key_said, &Map.delete(&1, provider))}
+  end
+
+  # The field changed, as the browser says (the `AquaPage` hook, which
+  # sends no value): what its last press was refused with goes.
+  def handle_event("key_touched", %{"provider" => provider}, socket) when is_binary(provider),
+    do: {:noreply, update(socket, :key_said, &Map.delete(&1, provider))}
+
+  # A key pasted in its one field. Its name, the field it is stored under
+  # and the hosts it may be sent to are CYFR's own shipped definition of
+  # that key, asked again at this press (`Aqua.shipped_key/2`) and never
+  # taken from the page or from what was sent; the arguments are the ones
+  # the Vault's form builds (`PrismWeb.VaultKey.create_args/1`), and the
+  # person confirms the entry in the page's layer as they do there. The
+  # value is read from this event alone: the browser keeps the field and
+  # sends it again once the confirmation is given, and nothing here holds
+  # it. Storing a key grants Aqua nothing. A definition that is no longer
+  # CYFR's own at the press leads to the Vault's form, where the person
+  # names where the key goes.
+  def handle_event("paste_key", %{"provider" => provider} = params, socket)
+      when is_binary(provider) do
+    CyfrWeb.ContextGuard.guard(socket, fn socket ->
+      tag = {:paste_key, provider}
+      value = if is_binary(params["key"]), do: params["key"], else: ""
+
+      case {Aqua.shipped_key(socket.assigns.context, provider), String.trim(value)} do
+        {:not_shipped, _value} ->
+          {_released, socket} = SystemLayer.release(socket, tag, :form_unreadable)
+
+          {:noreply,
+           push_navigate(socket,
+             to:
+               PrismWeb.Focus.path(
+                 socket.assigns.athanor,
+                 "/vault?" <> URI.encode_query(%{"need" => key_ref(socket, provider)})
+               )
+           )}
+
+        {{:ok, _key}, ""} ->
+          {:noreply, key_refused(socket, tag, provider, "Paste the key first.")}
+
+        {{:ok, key}, _pasted} ->
+          args = key |> Map.put(:value, value) |> PrismWeb.VaultKey.create_args()
+
+          case SystemLayer.call(socket, tag, "vault.create", args, form: key_form(provider)) do
+            {:ok, _stored, socket} ->
+              {:noreply,
+               socket
+               |> assign(:key_open, nil)
+               |> update(:key_said, &Map.delete(&1, provider))
+               |> load_section(:setup)}
+
+            {:asked, socket} ->
+              {:noreply, update(socket, :key_said, &Map.delete(&1, provider))}
+
+            {:error, reason, socket} ->
+              {:noreply,
+               update(
+                 socket,
+                 :key_said,
+                 &Map.put(&1, provider, "Not saved: #{error_message(reason)}")
+               )}
+          end
+      end
+    end)
   end
 
   # Check again: every installed program checked once, one after another,
@@ -245,6 +419,39 @@ defmodule PrismWeb.AquaLive do
       nil -> {:noreply, socket}
     end
   end
+
+  # A paste that reads no key dispatches nothing: the confirmation held for
+  # it is let go, and why is said under the field.
+  defp key_refused(socket, tag, provider, sentence) do
+    {outcome, socket} = SystemLayer.release(socket, tag, :form_unreadable)
+
+    sentence =
+      if outcome == :cancel_failed,
+        do: sentence <> " The approval could not be withdrawn; it ends when it expires.",
+        else: sentence
+
+    update(socket, :key_said, &Map.put(&1, provider, sentence))
+  end
+
+  defp key_form(provider), do: "aqua-key-form-" <> provider
+
+  # The reference of the brain `provider` names, as the setup read it.
+  defp key_ref(socket, provider) do
+    case socket.assigns.providers do
+      {:ok, keys} -> Enum.find_value(keys, provider, &(&1.provider == provider && &1.ref))
+      _unread -> provider
+    end
+  end
+
+  # The keys of the setup's read that CYFR ships the definition of.
+  defp shipped_keys(ctx, {:ok, keys}) do
+    for %{provider: provider, state: :needs_key} <- keys,
+        {:ok, key} <- [Aqua.shipped_key(ctx, provider)],
+        into: %{},
+        do: {provider, key}
+  end
+
+  defp shipped_keys(_ctx, _unread), do: %{}
 
   # What a row says beside its button, by the row's name.
   defp said(socket, row, kind, sentence),
@@ -294,6 +501,9 @@ defmodule PrismWeb.AquaLive do
   # soul's is not connected, and names the crew members whose is not.
   def handle_info({:prompt_said, said}, socket),
     do: {:noreply, assign(socket, :prompt_said, said)}
+
+  def handle_info({:run_on_said, said}, socket),
+    do: {:noreply, socket |> assign(:run_on_said, said) |> assign(:connect_open, false)}
 
   def handle_info({:agents_read, read}, socket),
     do: {:noreply, socket |> assign(:agents_read, read) |> ask_standing()}
@@ -422,16 +632,20 @@ defmodule PrismWeb.AquaLive do
   # A vault entry changed, here or in another view: a key's row and each
   # member on a key read their key again, so neither keeps a copy that
   # went stale.
-  def handle_info(%Cyfr.Bus.VaultEntryChanged{}, socket) do
-    if socket.assigns.loading do
-      {:noreply, socket}
-    else
-      {:noreply,
-       socket
-       |> assign(:providers, Aqua.providers(socket.assigns.context))
-       |> load_section(:agents)}
-    end
-  end
+  # What the page's state is read from changed, on this page or another,
+  # as its owner's notice says: the page reads it again, one read per
+  # notice, so a page left open never goes on reading what no longer
+  # stands. Aqua's file or a crew member's (`AgentsChanged`), and a
+  # program's row (`ProgramRows`), move what is connected and how Aqua
+  # stands. A vault entry (`VaultEntryChanged`), a share of one offered
+  # to this person or taken back (`ShareChanged`) and an installed brain
+  # (`Entries`) move the keys too, so the catalogue of their models is
+  # asked again.
+  def handle_info(%Cyfr.Bus.AgentsChanged{}, socket), do: readiness_moved(socket, :rows)
+  def handle_info(%Cyfr.Bus.ProgramRows{}, socket), do: readiness_moved(socket, :rows)
+  def handle_info(%Cyfr.Bus.VaultEntryChanged{}, socket), do: readiness_moved(socket, :keys)
+  def handle_info(%Cyfr.Bus.ShareChanged{}, socket), do: readiness_moved(socket, :keys)
+  def handle_info(%Cyfr.Bus.Entries{}, socket), do: readiness_moved(socket, :keys)
 
   def handle_info({:refresh, section}, socket) when section in @sections do
     {:noreply, load_section(socket, section)}
@@ -449,6 +663,14 @@ defmodule PrismWeb.AquaLive do
   end
 
   def handle_info(msg, socket), do: unexpected(msg, socket)
+
+  # While the page is still loading its load reads everything anyway.
+  defp readiness_moved(%{assigns: %{loading: true}} = socket, _what), do: {:noreply, socket}
+
+  defp readiness_moved(socket, what) do
+    socket = socket |> load_section(:setup) |> load_section(:agents)
+    {:noreply, if(what == :keys, do: load_models(socket), else: socket)}
+  end
 
   defp unexpected(msg, socket) do
     Prima.LoggerContext.unexpected(__MODULE__, msg, :debug)
@@ -628,8 +850,11 @@ defmodule PrismWeb.AquaLive do
   defp load_section(socket, :setup) do
     ctx = socket.assigns.context
 
+    providers = Aqua.providers(ctx)
+
     socket
-    |> assign(:providers, Aqua.providers(ctx))
+    |> assign(:providers, providers)
+    |> assign(:shipped_keys, shipped_keys(ctx, providers))
     |> assign(:programs, program_brains(ctx))
     |> ask_standing()
   end
@@ -1011,13 +1236,14 @@ defmodule PrismWeb.AquaLive do
   sign-in, with Sign in, which opens Set up on its sign-in; Ready, with
   the plan its account answer named, only once that answer said signed
   in; Checking while it is asked. Then a row for each key: no key, with
-  Add key; a saved key as its provider answered its `models` call
+  Add key, which opens the key's one field (`key_field/1`) for a key CYFR
+  ships the definition of and leads to the Vault page for any other; a saved key as its provider answered its `models` call
   (`brain_state/1`), with Change key for the person's own, each leading
   to the Vault page, or, never asked or its last press answering no list, with List
   its models, its row reading that answer's own sentence. A row its
   provider refused or left unanswered says what it said under its words.
-  What a row's button caused is said under that row. The
-  heading says when the programs were last checked, with Check again.
+  What a row's button caused is said under that row. Check again
+  stands at the list's foot while a program is installed.
   """
   attr :programs, :any, required: true
   attr :providers, :any, required: true
@@ -1032,6 +1258,9 @@ defmodule PrismWeb.AquaLive do
   attr :models_unread, :boolean, required: true
   attr :models_by_provider, :map, required: true
   attr :key_asks, :map, default: %{}
+  attr :shipped_keys, :map, default: %{}
+  attr :key_open, :any, default: nil
+  attr :key_said, :map, default: %{}
 
   def programs_panel(assigns) do
     keys =
@@ -1041,71 +1270,42 @@ defmodule PrismWeb.AquaLive do
       end
 
     programs = assigns.programs || []
-    installed = for %{state: :ready, name: name} <- programs, do: name
-
-    checked =
-      installed
-      |> Enum.map(&get_in(assigns.known, [&1, :checked, :at]))
-      |> Enum.filter(&match?(%DateTime{}, &1))
-      |> Enum.max(DateTime, fn -> nil end)
 
     assigns =
       assigns
       |> assign(:keys, keys)
       |> assign(:pressing, asking(assigns) != [])
       |> assign(:rows, programs)
-      |> assign(:installed, installed)
-      |> assign(:checked, checked)
+      |> assign(:installed, for(%{state: :ready, name: name} <- programs, do: name))
 
     ~H"""
-    <section
-      id="aqua-programs"
-      class="@container rounded-lg border border-gray-800 bg-gray-900/60"
-    >
-      <div class="flex flex-wrap items-baseline gap-x-4 gap-y-1 border-b border-gray-800 px-4 py-3">
-        <h3 class="text-sm font-medium text-gray-100">Programs and keys</h3>
-        <p class="text-xs text-gray-400">What Aqua and its crew think with. One is enough.</p>
-        <p
-          :if={@installed != []}
-          class="ml-auto flex items-baseline gap-1 text-xs text-gray-500"
-          data-test="checked"
-        >
-          <span :if={@checked}>Checked <.ago at={@checked} /> ·</span>
-          <button
-            type="button"
-            phx-click="check_all"
-            disabled={@checking_all != nil}
-            data-test="check-all"
-            class="text-indigo-300 hover:underline disabled:text-gray-500 disabled:no-underline"
-          >
-            {if @checking_all, do: "Checking…", else: "Check again"}
-          </button>
-        </p>
-      </div>
-
+    <div id="aqua-programs" class="@container">
       <p
         :if={match?({:error, _}, @providers)}
         data-test="keys-unavailable"
-        class="px-4 py-2 text-xs text-amber-300"
+        class="py-2 text-note text-status-warning"
       >
         The keys this CYFR can connect cannot be read right now — try again.
       </p>
 
-      <div class="divide-y divide-gray-800/70">
+      <div class="divide-y divide-border-default">
         <div
           :for={program <- @rows}
           id={"aqua-program-" <> program.name}
           data-state={SetUpComponent.state(program, @known)}
-          class="px-4 py-3"
+          class="py-3"
         >
           <div class="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-1 @lg:grid-cols-[9rem_minmax(0,1fr)_minmax(0,11rem)_auto]">
-            <span class="text-sm font-medium text-gray-100">{program.title}</span>
-            <span class="hidden text-xs text-gray-400 @lg:block">
+            <span class="text-read font-medium text-text-primary">{program.title}</span>
+            <span
+              data-test="program-need"
+              class="order-last col-span-2 text-note text-text-secondary @lg:order-none @lg:col-span-1"
+            >
               {SetUpComponent.need(program)}
             </span>
             <span
               class={[
-                "order-last col-span-2 text-xs @lg:order-none @lg:col-span-1",
+                "order-last col-span-2 text-note @lg:order-none @lg:col-span-1",
                 SetUpComponent.state_class(program, @known)
               ]}
               data-test="program-state"
@@ -1122,22 +1322,26 @@ defmodule PrismWeb.AquaLive do
           />
         </div>
 
-        <div id="aqua-keys" class="divide-y divide-gray-800/70">
+        <div id="aqua-keys" class="divide-y divide-border-default">
           <p
             :if={@models_unread and @keys != []}
             data-test="models-unread"
-            class="px-4 py-2 text-xs text-amber-300"
+            class="py-2 text-note text-status-warning"
           >
             The models these keys list cannot be read right now.
-            <button type="button" phx-click="read_models" class="text-indigo-300 hover:underline">
+            <button type="button" phx-click="read_models" class="text-accent-hover hover:underline">
               Try again
             </button>
           </p>
-          <p :if={@providers == {:ok, []}} data-test="no-keys" class="px-4 py-3 text-xs text-gray-400">
+          <p
+            :if={@providers == {:ok, []}}
+            data-test="no-keys"
+            class="py-3 text-note text-text-secondary"
+          >
             No key here yet ·
             <.link
               navigate={PrismWeb.Focus.path(@athanor, "/compendium")}
-              class="text-indigo-300 hover:underline"
+              class="text-accent-hover hover:underline"
             >
               Add a model from the Compendium
             </.link>
@@ -1146,52 +1350,79 @@ defmodule PrismWeb.AquaLive do
             :for={key <- @keys}
             id={"aqua-key-" <> key.provider}
             data-state={key.state}
-            class="px-4 py-3"
+            class="py-3"
           >
             <div class="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-1 @lg:grid-cols-[9rem_minmax(0,1fr)_minmax(0,11rem)_auto]">
-              <span class="text-sm font-medium text-gray-100">{key_title(key)}</span>
+              <span class="text-read font-medium text-text-primary">{key_title(key)}</span>
               <span
                 data-test="key-need"
-                class="order-last col-span-2 text-xs text-gray-400 wrap-anywhere @lg:order-none @lg:col-span-1"
+                class="order-last col-span-2 text-note text-text-secondary wrap-anywhere @lg:order-none @lg:col-span-1"
               >
                 {row_line(key)}
               </span>
               <span
                 class={[
-                  "order-last col-span-2 min-w-0 text-xs wrap-anywhere @lg:order-none @lg:col-span-1",
+                  "order-last col-span-2 min-w-0 text-note wrap-anywhere @lg:order-none @lg:col-span-1",
                   key_class(key)
                 ]}
                 data-test="key-state"
               >
                 {key_words(key)}
               </span>
-              <span class="self-start justify-self-end">
-                <.key_button key={key} athanor={@athanor} pressing={@pressing} />
+              <span class="flex items-center gap-2 self-start justify-self-end">
+                <.key_button
+                  key={key}
+                  athanor={@athanor}
+                  pressing={@pressing}
+                  shipped={is_map_key(@shipped_keys, key.provider)}
+                  open={@key_open == key.provider}
+                />
               </span>
             </div>
+            <.key_field
+              :if={@key_open == key.provider and is_map_key(@shipped_keys, key.provider)}
+              key={key}
+              shipped={@shipped_keys[key.provider]}
+              refusal={@key_said[key.provider]}
+            />
             <.row_said :if={said = @said[key.provider]} said={said} />
             <p
               :if={sentence = provider_said(key)}
               data-test="key-answer"
-              class="mt-1 text-xs text-amber-300 wrap-anywhere"
+              class="mt-1 text-note text-status-warning wrap-anywhere"
             >
               {sentence}
             </p>
             <p
               :if={(brain_state(key) == :not_connected and key.need) && !key.shared}
               data-test="replace-key"
-              class="mt-1 text-xs text-gray-400"
+              class="mt-1 text-note text-text-secondary"
             >
               If the key is wrong,
               <.link
                 navigate={PrismWeb.Focus.path(@athanor, "/vault")}
-                class="text-indigo-300 hover:underline"
+                class="text-accent-hover hover:underline"
               >replace it in the Vault</.link> with its Rotate button.
             </p>
           </div>
         </div>
       </div>
-    </section>
+
+      <%!-- One check of every installed program, a quiet act at the
+            list's foot. --%>
+      <p :if={@installed != []} class="pt-3">
+        <.button
+          variant="ghost"
+          size="sm"
+          phx-click="check_all"
+          data-test="check-all"
+          busy={@checking_all != nil}
+          busy_label="Checking…"
+        >
+          Check again
+        </.button>
+      </p>
+    </div>
     """
   end
 
@@ -1212,7 +1443,7 @@ defmodule PrismWeb.AquaLive do
         )
       }
       data-test="open-program"
-      class="text-xs text-indigo-300 hover:underline"
+      class="text-note text-accent-hover hover:underline"
     >
       Open in Programs
     </.link>
@@ -1223,30 +1454,44 @@ defmodule PrismWeb.AquaLive do
   attr :key, :map, required: true
   attr :pressing, :boolean, default: false
   attr :athanor, :any, required: true
+  attr :shipped, :boolean, default: false
+  attr :open, :boolean, default: false
 
   # A key row's buttons: List its models where a press may ask it, shown
   # disabled while another key's is out, and the way to the Vault page,
   # Add key, or Change key for the person's own saved key.
   defp key_button(assigns) do
     ~H"""
-    <button
+    <.button
       :if={listable?(@key)}
-      type="button"
+      variant="secondary"
+      size="sm"
       disabled={@pressing}
       phx-click="list_models"
       phx-value-provider={@key.provider}
       data-test="list-models"
-      class="rounded border border-gray-700 hover:bg-gray-800 px-3 py-1 text-xs font-medium text-gray-100"
     >
       List its models
-    </button>
+    </.button>
     <%= cond do %>
       <% @key.shared -> %>
+      <% @key.state == :needs_key and @shipped -> %>
+        <.button
+          variant="secondary"
+          size="sm"
+          phx-click="open_key"
+          phx-value-provider={@key.provider}
+          aria-expanded={to_string(@open)}
+          aria-controls={key_form(@key.provider)}
+          data-test="paste-key"
+        >
+          {if @open, do: "Close", else: "Add key"}
+        </.button>
       <% @key.state == :needs_key -> %>
         <.link
           navigate={vault_path(@athanor, @key)}
           data-test="add-key"
-          class="rounded border border-gray-700 hover:bg-gray-800 px-3 py-1 text-xs font-medium text-gray-100"
+          class="rounded-lg border border-border-default bg-surface-overlay px-3 py-1.5 text-note font-medium text-text-primary hover:bg-border-default"
         >
           Add key
         </.link>
@@ -1254,12 +1499,55 @@ defmodule PrismWeb.AquaLive do
         <.link
           navigate={vault_path(@athanor, @key)}
           data-test="change-key"
-          class="rounded px-3 py-1 text-xs text-gray-300 hover:bg-gray-800"
+          class="rounded-lg px-3 py-1.5 text-note text-text-secondary hover:bg-surface-overlay hover:text-text-primary"
         >
           Change key
         </.link>
       <% true -> %>
     <% end %>
+    """
+  end
+
+  attr :key, :map, required: true
+  attr :shipped, :map, required: true
+  attr :refusal, :any, default: nil
+
+  # The one field a key CYFR ships the definition of is pasted in: under it,
+  # where the key goes, from that definition. The browser keeps what is
+  # typed (`phx-update="ignore"`), so the form can be sent again once the
+  # entry is confirmed and the page never draws the value. A change of the
+  # field tells the page so, with no value (the `AquaPage` hook), and its
+  # refusal goes then and not before: an empty press keeps its refusal.
+  defp key_field(assigns) do
+    assigns = assign(assigns, :input, "aqua-key-input-" <> assigns.key.provider)
+
+    ~H"""
+    <form
+      id={key_form(@key.provider)}
+      phx-submit="paste_key"
+      data-test="key-form"
+      class="mt-3 max-w-sm space-y-3"
+    >
+      <input type="hidden" name="provider" value={@key.provider} />
+      <.form_field label={key_title(@key)} for={@input} refusal={@refusal}>
+        <div id={@input <> "-kept"} phx-update="ignore">
+          <input
+            id={@input}
+            name="key"
+            type="password"
+            autocomplete="off"
+            spellcheck="false"
+            aria-describedby={@input <> "-refusal " <> @input <> "-goes"}
+            data-key-provider={@key.provider}
+            class={select_class()}
+          />
+        </div>
+      </.form_field>
+      <p id={@input <> "-goes"} data-test="key-goes" class="text-note text-text-secondary">
+        Goes only to {Enum.join(@shipped.hosts, ", ")}.
+      </p>
+      <.button type="submit" variant="secondary" size="sm" data-test="save-key">Save key</.button>
+    </form>
     """
   end
 
@@ -1277,8 +1565,8 @@ defmodule PrismWeb.AquaLive do
       role="status"
       data-test="row-said"
       class={[
-        "mt-1 text-xs wrap-anywhere",
-        if(elem(@said, 0) == :error, do: "text-amber-300", else: "text-gray-400")
+        "mt-1 text-note wrap-anywhere",
+        if(elem(@said, 0) == :error, do: "text-status-warning", else: "text-text-secondary")
       ]}
     >
       {elem(@said, 1)}
@@ -1327,10 +1615,10 @@ defmodule PrismWeb.AquaLive do
 
   defp key_class(key) do
     cond do
-      key.state != :ready -> "text-amber-300"
-      brain_state(key) == :listed -> "text-gray-300"
-      down?(brain_state(key)) -> "text-amber-300"
-      true -> "text-gray-400"
+      key.state != :ready -> "text-status-warning"
+      brain_state(key) == :listed -> "text-text-primary"
+      down?(brain_state(key)) -> "text-status-warning"
+      true -> "text-text-secondary"
     end
   end
 
@@ -1449,46 +1737,218 @@ defmodule PrismWeb.AquaLive do
   # Render
   # ============================================================================
 
+  # The states of Aqua's member (`AgentsComponent.aqua_state/4`) that read
+  # Ready: its program answered signed in, or stands with nothing saying
+  # otherwise, or its key is saved.
+  @ready [:ready, :key_saved, :no_key_needed, :no_sign_in, :installed, :checking, :not_checked]
+
+  # A program a member can be put on now: its row stands signed in, or
+  # installed where it needs no sign-in, its last check not failed; one
+  # CYFR ships no definition of stands as the roster's read left it.
+  defp connected?(programs, known, name) do
+    failed = match?(%{ready: false}, get_in(known, [name, :checked]))
+
+    case Enum.find(programs || [], &(&1.name == name)) do
+      nil ->
+        true
+
+      program ->
+        case SetUpComponent.state(program, known) do
+          "signed_in" -> not failed
+          "installed" -> program.sign_in == :optional and not failed
+          _other -> false
+        end
+    end
+  end
+
+  # What Aqua can be put on in step 2, as the crew's form offers them
+  # (`AgentsComponent.brains/4`), less a program whose next step is still
+  # its own.
+  defp connected(assigns, known) do
+    assigns.models_by_provider
+    |> AgentsComponent.brains(
+      assigns.brain_refs,
+      AgentsComponent.runnable(assigns.standing, known),
+      assigns.providers
+    )
+    |> Enum.filter(fn
+      %{value: "program:" <> name} -> connected?(assigns.programs, known, name)
+      _key -> true
+    end)
+  end
+
+  # The models step 2 offers for what is chosen: a key's, as its provider
+  # listed them; a program's own default first, then what its list of this
+  # view names.
+  defp run_on_models(%{kind: :key, models: models}, _listings), do: models
+
+  defp run_on_models(%{value: "program:" <> name}, listings) do
+    listed =
+      case listings[name] do
+        {:ok, %{models: models}} -> Enum.map(models, &{&1.id, Map.get(&1, :name) || &1.id})
+        _unlisted -> []
+      end
+
+    [{"", "Its default model"} | listed]
+  end
+
   @impl true
   def render(assigns) do
     standing = standing(assigns.programs, assigns.agents_read)
     known = AgentsComponent.known(assigns.context, standing, assigns.accounts)
     program = assigns.set_up && Opus.Programs.Definition.brain(assigns.set_up)
+    down = crew_down(assigns.agents_read, assigns.providers, assigns)
+    read = assigns.agents_read
+    ready = AgentsComponent.aqua_state(read, known, assigns.providers, down) in @ready
+    assigns = assign(assigns, :standing, standing)
+    brains = connected(assigns, known)
+
+    chosen =
+      Enum.find(brains, List.first(brains), &(&1.value == assigns.run_on["brain"]))
 
     # `rendered` has the roster render, and so read what is known, whenever
     # the page does.
     assigns =
       assigns
-      |> assign(:standing, standing)
       |> assign(:known, known)
       |> assign(:rendered, make_ref())
-      |> assign(:down, crew_down(assigns.agents_read, assigns.providers, assigns))
+      |> assign(:down, down)
       |> assign(:set_up_program, program)
       |> assign(:set_up_facts, program && set_up_facts(assigns, program.name, known))
+      |> assign(:read, read != nil)
+      |> assign(:ready, ready)
+      |> assign(:brains, brains)
+      |> assign(:chosen, chosen)
+      |> assign(:models, chosen && run_on_models(chosen, assigns.listings))
 
     ~H"""
-    <div class="space-y-6">
+    <div id="aqua-page" phx-hook="AquaPage" class="space-y-6">
+      <.page_header
+        title="Aqua"
+        explain={
+          if @ready,
+            do: "Aqua is this CYFR's assistant.",
+            else: "Aqua is this CYFR's assistant. It needs one program or key to think with."
+        }
+      >
+        <:actions>
+          <span
+            :if={@read}
+            id="aqua-pill"
+            data-test="aqua-state"
+            data-state={if @ready, do: "ready", else: "not-set-up"}
+            class={[
+              "rounded-full px-3 py-1 text-label font-medium",
+              if(@ready,
+                do: "bg-status-success/15 text-status-success",
+                else: "bg-surface-overlay text-text-secondary"
+              )
+            ]}
+          >
+            {if @ready, do: "Ready", else: "Not set up"}
+          </span>
+          <%!-- The panel's own open, and Settings' own close: the two
+                presses a person would make, in one. --%>
+          <.button
+            :if={@ready}
+            id="aqua-ask"
+            phx-click={
+              Phoenix.LiveView.JS.push("open", target: "#aqua-panel-root")
+              |> Phoenix.LiveView.JS.push("show_canvas", target: "#shell-page")
+            }
+          >
+            Ask Aqua
+          </.button>
+        </:actions>
+      </.page_header>
+
       <.live_loading :if={@loading} message="Loading Aqua…" />
 
-      <%!-- One column. Each section is a size container, and its rows
-            follow its own width. --%>
-      <div class="grid grid-cols-1 gap-4">
-        <.programs_panel
-          programs={@programs}
-          providers={@providers}
-          known={@known}
-          listings={@listings}
-          said={@said}
-          checking_all={@checking_all}
-          athanor={@athanor}
-          model_errors={@model_errors}
-          model_refused={@model_refused}
-          models_loaded={@models_loaded}
-          models_unread={@models_unread}
-          models_by_provider={@models_by_provider}
-          key_asks={@key_asks}
-        />
+      <%!-- Set-up, shown until Aqua is ready: the next step's button is
+            the one solid button. --%>
+      <ol :if={@read and not @ready} id="aqua-steps" class="space-y-3">
+        <.step
+          id="aqua-step-connect"
+          n={1}
+          title="Connect a program or a key"
+          explain={(@brains == [] or @connect_open) && "One is enough."}
+          done={@brains != []}
+        >
+          <.connected_line brains={@brains} open={@connect_open} />
+          <div hidden={@brains != [] and not @connect_open} data-test="connect-list">
+            <.programs_panel
+              programs={@programs}
+              providers={@providers}
+              known={@known}
+              listings={@listings}
+              said={@said}
+              checking_all={@checking_all}
+              athanor={@athanor}
+              model_errors={@model_errors}
+              model_refused={@model_refused}
+              models_loaded={@models_loaded}
+              models_unread={@models_unread}
+              models_by_provider={@models_by_provider}
+              key_asks={@key_asks}
+              shipped_keys={@shipped_keys}
+              key_open={@key_open}
+              key_said={@key_said}
+            />
+          </div>
+        </.step>
 
+        <.step
+          id="aqua-step-runs-on"
+          n={2}
+          title="Choose what Aqua runs on"
+          waits={@brains == []}
+        >
+          <form
+            :if={@chosen}
+            id="aqua-run-on"
+            phx-change="run_on_draft"
+            phx-submit="run_aqua_on"
+            class="max-w-sm space-y-4"
+          >
+            <.form_field :if={length(@brains) > 1} label="Program or key" for="aqua-run-on-brain">
+              <select id="aqua-run-on-brain" name="brain" class={select_class()}>
+                <option
+                  :for={brain <- @brains}
+                  value={brain.value}
+                  selected={brain.value == @chosen.value}
+                >
+                  {brain.title}
+                </option>
+              </select>
+            </.form_field>
+            <input :if={length(@brains) == 1} type="hidden" name="brain" value={@chosen.value} />
+            <.form_field label="Model" for="aqua-run-on-model" refusal={@run_on_said}>
+              <select
+                id="aqua-run-on-model"
+                name="model"
+                aria-describedby="aqua-run-on-model-refusal"
+                class={select_class()}
+              >
+                <option
+                  :for={{id, name} <- @models}
+                  value={id}
+                  selected={id == (@run_on["model"] || elem(hd(@models), 0))}
+                >
+                  {name}
+                </option>
+              </select>
+            </.form_field>
+            <.button type="submit" id="aqua-run-on-press">Run Aqua on {@chosen.title}</.button>
+          </form>
+        </.step>
+
+        <.step id="aqua-step-ask" n={3} title="Ask Aqua" waits={true} />
+      </ol>
+
+      <%!-- What stands in every state: what Aqua runs on, the crew, the
+            programs and keys once Aqua is ready, what Aqua remembers and
+            the row to what it may use. --%>
+      <div id="aqua-rest" class="space-y-6">
         <.live_component
           module={AgentsComponent}
           id="aqua-agents"
@@ -1505,23 +1965,60 @@ defmodule PrismWeb.AquaLive do
           down={@down}
         />
 
+        <%!-- Once Aqua is ready the programs and keys stand folded under
+              the crew that runs on them. --%>
+        <section
+          :if={@ready}
+          id="aqua-connections"
+          aria-label="Programs and keys"
+          class="rounded-lg border border-border-default bg-surface-raised p-5"
+        >
+          <h3 class="text-heading font-semibold text-text-primary">Programs and keys</h3>
+          <div class="mt-3">
+            <.connected_line brains={@brains} open={@connect_open} always />
+          </div>
+          <div hidden={not @connect_open} data-test="connect-list" class="mt-3">
+            <.programs_panel
+              programs={@programs}
+              providers={@providers}
+              known={@known}
+              listings={@listings}
+              said={@said}
+              checking_all={@checking_all}
+              athanor={@athanor}
+              model_errors={@model_errors}
+              model_refused={@model_refused}
+              models_loaded={@models_loaded}
+              models_unread={@models_unread}
+              models_by_provider={@models_by_provider}
+              key_asks={@key_asks}
+              shipped_keys={@shipped_keys}
+              key_open={@key_open}
+              key_said={@key_said}
+            />
+          </div>
+        </section>
+
+        <div id="aqua-remembers">
+          <.live_component module={NotesComponent} id="aqua-notes-section" context={@context} />
+        </div>
+
         <%!-- What Aqua may use is a page of its own. --%>
         <section
           id="aqua-permissions"
-          class="flex items-center justify-between gap-3 rounded-lg border border-gray-800 bg-gray-900/60 px-4 py-3"
+          aria-label="What Aqua may use"
+          class="flex items-center justify-between gap-3 rounded-lg border border-border-default bg-surface-raised p-5"
         >
-          <h3 class="text-sm font-medium text-gray-100">What Aqua may use</h3>
+          <h3 class="text-heading font-semibold text-text-primary">What Aqua may use</h3>
           <.link
             navigate={PrismWeb.Focus.path(@athanor, "/aqua/tools")}
             data-test="aqua-tools-link"
-            class="text-xs text-indigo-300 hover:underline"
+            class="rounded-lg border border-border-default bg-surface-overlay px-3 py-1.5 text-note font-medium text-text-primary hover:bg-border-default"
           >
             Open
           </.link>
         </section>
       </div>
-
-      <.live_component module={NotesComponent} id="aqua-notes-section" context={@context} />
 
       <%!-- Folded at the foot of the page: the soul's prompt, whose editor
             the roster holds, and the shipped files. --%>
@@ -1574,6 +2071,108 @@ defmodule PrismWeb.AquaLive do
       />
     </div>
     """
+  end
+
+  defp select_class,
+    do:
+      "w-full rounded-lg border border-border-default bg-surface-base px-3 py-2 text-read " <>
+        "text-text-primary focus:border-border-focus focus:outline-none focus:ring-1 " <>
+        "focus:ring-border-focus"
+
+  attr :id, :string, required: true
+  attr :n, :integer, required: true
+  attr :title, :string, required: true
+  attr :explain, :any, default: nil
+  attr :done, :boolean, default: false
+  attr :waits, :boolean, default: false
+  slot :inner_block
+
+  # One step of the set-up: its number and name, at most one line under
+  # them, and what it holds once it is its turn. A step that waits on the
+  # one before is named and holds nothing.
+  defp step(assigns) do
+    ~H"""
+    <li
+      id={@id}
+      data-step={
+        cond do
+          @waits -> "waits"
+          @done -> "done"
+          true -> "open"
+        end
+      }
+      class={[
+        "rounded-lg border border-border-default bg-surface-raised p-5",
+        @waits && "opacity-70"
+      ]}
+    >
+      <div class="flex items-baseline gap-3">
+        <span
+          aria-hidden="true"
+          class="flex h-6 w-6 shrink-0 items-center justify-center self-center rounded-full bg-surface-overlay text-label font-semibold text-text-secondary"
+        >
+          {@n}
+        </span>
+        <div class="min-w-0">
+          <h3 class="text-heading font-semibold text-text-primary">
+            <span class="sr-only">Step {@n}: </span>{@title}
+          </h3>
+          <p :if={@explain} data-explain class="mt-1 max-w-prose-line text-note text-text-secondary">
+            {@explain}
+          </p>
+        </div>
+      </div>
+      <div :if={not @waits and @inner_block != []} class="mt-4">
+        {render_slot(@inner_block)}
+      </div>
+    </li>
+    """
+  end
+
+  attr :brains, :list, required: true
+  attr :open, :boolean, required: true
+  attr :always, :boolean, default: false
+
+  # What is connected, in one line, with the opener of the list of
+  # programs and keys. In the first step it stands once something is
+  # connected, the list standing open until then; on the ready page it
+  # stands `always`, so the list has its opener whatever is connected.
+  defp connected_line(assigns) do
+    ~H"""
+    <div
+      :if={@always or @brains != []}
+      data-test="connected"
+      class="flex flex-wrap items-center justify-between gap-x-4 gap-y-2"
+    >
+      <p :if={@brains != []} class="min-w-0 text-read text-text-secondary">
+        <b class="font-semibold text-text-primary">{connected_names(@brains)}</b> connected
+      </p>
+      <p :if={@brains == []} class="min-w-0 text-read text-text-secondary">
+        Nothing here is ready to run on yet.
+      </p>
+      <.button
+        variant="ghost"
+        size="sm"
+        phx-click="connect_more"
+        aria-expanded={to_string(@open)}
+        data-test="connect-more"
+      >
+        {cond do
+          @open -> "Close"
+          @brains == [] -> "Show programs and keys"
+          true -> "Connect another"
+        end}
+      </.button>
+    </div>
+    """
+  end
+
+  defp connected_names(brains) do
+    case Enum.map(brains, &if(&1.kind == :key, do: &1.title <> " key", else: &1.title)) do
+      [one] -> one
+      [one, two] -> one <> " and " <> two
+      many -> Enum.join(Enum.drop(many, -1), ", ") <> " and " <> List.last(many)
+    end
   end
 
   # What Set up reads of its program from this page (`SetUpComponent.facts/3`):

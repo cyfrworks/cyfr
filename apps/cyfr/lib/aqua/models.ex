@@ -632,6 +632,54 @@ defmodule Aqua.Models do
     end
   end
 
+  @typedoc """
+  A key CYFR ships the definition of (`shipped_key/2`): the entry's
+  `name`, the one `field` its value is stored under, the `hosts` it may be
+  sent to and the provider it is for (`provider_hint`), each as CYFR's
+  shipped manifest of that brain declares it.
+  """
+  @type shipped_key :: %{
+          name: String.t(),
+          field: String.t(),
+          hosts: [String.t(), ...],
+          provider_hint: String.t()
+        }
+
+  @doc """
+  The key of the brain `provider` names (as `providers/1` names it), as
+  CYFR's own shipped definition declares it, for a key stored without the
+  person typing where it goes: `{:ok, t:shipped_key/0}` only for one of
+  `brains/0` whose newest installed release is byte for byte what CYFR
+  ships (`Compendium.shipped_manifest/2`), read from the seed and never
+  from the athanor's copy, and only where that manifest's required
+  credential is an API key CYFR attaches itself, of one field, with
+  hosts. Anything else is `:not_shipped`: a brain not of the list, a
+  release a person or a program wrote or changed by one byte, one whose
+  need is of another shape, or a read that did not answer. The caller
+  then leaves the destination to the person, in the Vault's form. Asked
+  again at each press: what a page drew is no authority.
+  """
+  @spec shipped_key(Context.t(), String.t()) :: {:ok, shipped_key()} | :not_shipped
+  def shipped_key(%Context{} = ctx, provider) when is_binary(provider) do
+    with brain when is_binary(brain) <- Enum.find(@brains, &(provider_key(&1) == provider)),
+         :ok <- reader(ctx),
+         {:ok, resolved} <- release(ctx, brain),
+         {:ok, manifest} <- Compendium.shipped_manifest(ctx, resolved),
+         %{kind: "api_key", fields: [field], hosts: [_ | _] = hosts, qualifier: hint} = need
+         when is_binary(hint) <-
+           manifest
+           |> Prima.Manifest.Needs.from_manifest()
+           |> Prima.Manifest.Needs.required_credential(),
+         false <- Prima.Manifest.Needs.disclose_only?(need) or need.disclose == true,
+         %{"name" => name} when is_binary(name) <- manifest do
+      {:ok, %{name: name, field: field, hosts: hosts, provider_hint: hint}}
+    else
+      _not_shipped -> :not_shipped
+    end
+  end
+
+  def shipped_key(%Context{}, _provider), do: :not_shipped
+
   defp provider(ctx, provider, ref) do
     unread = %{provider: provider, ref: ref, need: nil, state: :model_unavailable, shared: nil}
 

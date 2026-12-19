@@ -169,6 +169,7 @@ defmodule Cyfr.Bus do
         "PrismWeb.RegistryLive",
         "PrismWeb.SchedulesLive",
         "PrismWeb.ThreadPaneLive",
+        "PrismWeb.AquaLive",
         "Aqua.Status",
         "stream:entries.changes"
       ],
@@ -265,6 +266,7 @@ defmodule Cyfr.Bus do
       consumers: [
         "PrismWeb.ProgramsLive",
         "PrismWeb.McpServersLive",
+        "PrismWeb.AquaLive",
         "PrismWeb.AquaToolsLive",
         "PrismWeb.ThreadPaneLive",
         "Emissary.MCP.Subscriptions"
@@ -366,7 +368,7 @@ defmodule Cyfr.Bus do
       match: {:exact, "bus:agents"},
       template: "tenant:<athanor_id>:bus:agents",
       producers: ["Aqua.Files.Index"],
-      consumers: ["Aqua.Status", "PrismWeb.ThreadPaneLive"],
+      consumers: ["Aqua.Status", "PrismWeb.ThreadPaneLive", "PrismWeb.AquaLive"],
       reason:
         "Aqua or a crew member of the athanor changed, after the agents index's rewrite " <>
           "committed, so an open thread and the status watch read again whether Aqua can " <>
@@ -842,7 +844,12 @@ defmodule Cyfr.Bus do
       match: {:exact, "sanctum:shares"},
       template: "sanctum:shares",
       producers: ["Cyfr.TelemetryBridge"],
-      consumers: ["PrismWeb.VaultLive", "PrismWeb.SystemLayer.Listener", "PrismWeb.ShellLive"],
+      consumers: [
+        "PrismWeb.VaultLive",
+        "PrismWeb.SystemLayer.Listener",
+        "PrismWeb.ShellLive",
+        "PrismWeb.AquaLive"
+      ],
       reason:
         "a share's recipients live in other athanors and must read again what they are " <>
           "offered: a change, by share id and kind alone, sends every page that shows a " <>
