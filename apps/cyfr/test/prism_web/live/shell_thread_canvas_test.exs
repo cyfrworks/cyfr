@@ -1407,7 +1407,7 @@ defmodule PrismWeb.ShellThreadCanvasTest do
     end
   end
 
-  describe "a thread Aqua's turn shows" do
+  describe "what Aqua's turn shows" do
     # Aqua's panel on the screen `view`, ready, and the pane it holds.
     defp panel(view) do
       wait_until(
@@ -1457,191 +1457,190 @@ defmodule PrismWeb.ShellThreadCanvasTest do
       view
     end
 
-    # Aqua's turn on the thread the pane of `view` shows names `subject`,
-    # announced there for the person as the loop announces it.
-    defp aqua_asks!(view, person, subject) do
+    # Aqua's turn on the thread the pane of `view` shows calls `ui` with
+    # `asked`, announced there for the person as the loop announces it, and
+    # handled down the chain: the pane, the panel and the screen.
+    defp aqua_asks!(view, person, asked) do
+      {:ok, intent} = Aqua.Intents.validate(asked)
+
       Aqua.Tape.announce(person, pane_thread(view).id, :intents, %{
-        intents: [%{kind: "thread_show", thread: subject}],
+        intents: [intent],
         user_id: person.user_id
       })
-    end
 
-    # What was announced, handled down the chain: the pane, the panel, the
-    # screen, and the panel again.
-    defp heard!(view) do
       render(pane(view))
       render(panel(view))
       render(view)
-      followed!(view)
     end
 
-    test "a workspace thread the lookup admits is shown, the oldest of 201 among them, and an " <>
-           "archived one of the person's own; another athanor's and an id that names none " <>
-           "leave the screen as it is",
-         %{conn: conn, athanor: athanor, person: person} do
-      edit!(person, %{"daily" => "t:local.no-canvas", "workspace" => "t:local.no-canvas"})
-      listed = workspaces!(athanor.id, Enum.map(1..201, &"Work #{&1}"), 1)
-      [shelved] = workspaces!(athanor.id, ["Shelved"], 300, archived: true)
-      [theirs] = workspaces!(Sanctum.TestContext.athanor!().id, ["Theirs"], 0)
-      oldest = List.last(listed)
+    defp shows(id), do: %{"kind" => "ui.thread.show", "thread" => id}
 
-      view = conn |> shell!() |> aqua!()
-      assert shown(view) == "daily"
-
-      aqua_asks!(view, person, oldest.id)
-      heard!(view)
-      assert shown(view) == oldest.id
-
-      to =
-        PrismWeb.DesktopLive.thread_path(Sanctum.Tenancy.Athanors.route_slug(athanor), oldest.id)
-
-      assert_push_event(view, "navigate", %{to: ^to, replace: true})
-
-      for id <- [theirs.id, Prima.UUID7.generate_id("thread")] do
-        aqua_asks!(view, person, id)
-        heard!(view)
-        assert shown(view) == oldest.id
-      end
-
-      aqua_asks!(view, person, shelved.id)
-      heard!(view)
-      assert shown(view) == shelved.id
+    # The links under the thread the pane of `view` shows, each its words
+    # and its address.
+    defp offered(view) do
+      pane(view)
+      |> render()
+      |> LazyHTML.from_fragment()
+      |> LazyHTML.query(~s([id$="-links"] a))
+      |> Enum.map(&{String.trim(LazyHTML.text(&1)), hd(LazyHTML.attribute(&1, "href"))})
     end
 
-    # The form Aqua filled for a reagent's schedule (`Aqua.Loop`), which
-    # the loop marks `open`; a page Aqua merely points at stays a link.
-    test "a page the turn marks open opens over the canvas, its link kept; one it points at " <>
-           "stays a link",
-         %{conn: conn, athanor: athanor, person: person} do
-      edit!(person, %{"daily" => "t:local.no-canvas", "workspace" => "t:local.no-canvas"})
-      view = conn |> shell!() |> aqua!()
-      route = Sanctum.Tenancy.Athanors.route_slug(athanor)
-      form = "/schedules?new=&name=supplier-check&reference=r%3Alocal.http"
-      to = PrismWeb.Nav.href(form, route)
-
-      for intent <- [
-            %{kind: "navigate", to: "/schedules"},
-            %{kind: "navigate", to: form, open: true}
-          ] do
-        Aqua.Tape.announce(person, pane_thread(view).id, :intents, %{
-          intents: [intent],
-          user_id: person.user_id
-        })
-
-        heard!(view)
-      end
-
-      assert_push_event(view, "navigate", %{to: ^to})
-      plain = PrismWeb.Nav.href("/schedules", route)
-      refute_push_event(view, "navigate", %{to: ^plain})
-
-      links = :sys.get_state(pane(view).pid).socket.assigns.links
-      assert links == [to, plain]
-    end
-
-    test "is kept nowhere: one asked with no screen open is not shown by a screen opened " <>
-           "later, a screen opened after one moved shows the daily thread, and the layout is " <>
-           "as it was",
+    # The stranger walk's finding: the person was filling in the Vault's
+    # "Add a key" as Aqua opened a thread for a job, and their screen went
+    # to it.
+    test "leaves a person at Settings with a form half filled where they are: no address moves, " <>
+           "and the new thread stands in the strip with its number and in today's with its Open",
          %{conn: conn, athanor: athanor, person: person, actor: actor} do
       edit!(person, %{"daily" => "t:local.no-canvas", "workspace" => "t:local.no-canvas"})
-      [moon] = workspaces!(athanor.id, ["Moon report"], 1)
-      {:ok, before} = Compendium.Providers.Layout.read(person)
-      {:ok, today} = Arca.ThreadStorage.daily(actor, Aqua.today(person))
-
-      Aqua.Tape.announce(person, today.id, :intents, %{
-        intents: [%{kind: "thread_show", thread: moon.id}],
-        user_id: person.user_id
-      })
-
       view = conn |> shell!() |> aqua!()
+
+      vault = PrismWeb.Focus.path(Sanctum.Tenancy.Athanors.route_slug(athanor), "/vault")
+      {:ok, page, _html} = live(conn, vault)
+      render_hook(view, "page_shown", %{"path" => vault})
+      page |> element("button", "Add a key") |> render_click()
+      page |> form("#vault-create-form", %{"name" => "my seed shop"}) |> render_change()
+
+      today = pane_thread(view)
+
+      {:ok, %{message: ask, turn: turn}} =
+        Arca.TurnStorage.accept_message(actor, today.id, %{
+          message: %{author: person.user_id, sent_by: "person", content: "a job of its own"},
+          turn: %{agent: "aqua", requested_by: person.user_id, origin: :interactive}
+        })
+
+      # As the turn the person's own message opened calls it.
+      {:ok, %{workspace: lakes}} =
+        Aqua.Providers.Workspace.handle("workspace", Sanctum.Context.enter_guest(person), %{
+          "action" => "open",
+          "thread_id" => today.id,
+          "turn_id" => turn.id,
+          "fence" => turn.fence,
+          "step_id" => "step_of_#{turn.id}",
+          "refs" => [ask.id],
+          "title" => "Lake District",
+          "ask" => "plan five days of walking"
+        })
+
+      aqua_asks!(view, person, shows(lakes))
+
+      refute_push_event(view, "navigate", %{}, 50)
       assert shown(view) == "daily"
+      assert has_element?(page, "#vault-create-form")
 
-      aqua_asks!(view, person, moon.id)
-      heard!(view)
-      assert shown(view) == moon.id
+      row = "#aqua-strip-thread-" <> lakes
 
-      reloaded = shell!(conn)
-      assert shown(reloaded) == "daily"
+      wait_until(
+        fn -> has_element?(panel(view), row <> " .aqua-strip-counts") end,
+        5_000,
+        "the thread's row in the strip with its number"
+      )
 
-      assert {:ok, %{document: document, revision: revision}} =
-               Compendium.Providers.Layout.read(person)
-
-      assert {document, revision} == {before.document, before.revision}
-    end
-
-    test "previous: a screen opened at a workspace thread's address came from no other thread, " <>
-           "and stays",
-         %{conn: conn, athanor: athanor, person: person} do
-      edit!(person, %{"daily" => "t:local.no-canvas", "workspace" => "t:local.no-canvas"})
-      [moon] = workspaces!(athanor.id, ["Moon report"], 1)
-
-      # The page's hook hands the shell the address it opened at.
-      view = shell!(conn)
-      Cyfr.Test.ShellAddress.address(view, %{"canvas" => moon.id, "first" => true})
-      aqua!(view)
-      assert shown(view) == moon.id
-
-      aqua_asks!(view, person, "previous")
-      heard!(view)
-      assert shown(view) == moon.id
-    end
-
-    test "previous: a navigation from the daily thread to a workspace thread's address goes " <>
-           "back to the daily thread",
-         %{conn: conn, athanor: athanor, person: person} do
-      edit!(person, %{"daily" => "t:local.no-canvas", "workspace" => "t:local.no-canvas"})
-      [moon] = workspaces!(athanor.id, ["Moon report"], 1)
-
-      view = conn |> shell!() |> aqua!()
-      Cyfr.Test.ShellAddress.address(view, %{"canvas" => moon.id})
-      followed!(view)
-      assert shown(view) == moon.id
-
-      aqua_asks!(view, person, "previous")
-      heard!(view)
+      assert has_element?(panel(view), row, "Lake District")
+      open = ~s(button[phx-click="open_thread"][phx-value-id="#{lakes}"])
+      wait_until(fn -> has_element?(pane(view), open) end, 5_000, "the post's Open")
       assert shown(view) == "daily"
     end
 
-    test "previous is each screen's own: two screens that came to one thread from different " <>
-           "threads go back each to its own; one that showed no other stays; one archived " <>
-           "since is shown",
+    # What the browser is handed is copied text alone, which its hook does
+    # without the focus (`assets/test/thread`); the panel puts the cursor in
+    # the box (`aqua:compose`) at a press of the person's only.
+    test "nothing a turn asks of the browser moves the screen or takes the keyboard, whatever " <>
+           "its kind",
          %{conn: conn, athanor: athanor, person: person} do
       edit!(person, %{"daily" => "t:local.no-canvas", "workspace" => "t:local.no-canvas"})
-      [a, b] = workspaces!(athanor.id, ["A", "B"], 1)
+      [moon] = workspaces!(athanor.id, ["Moon report"], 1)
+      view = conn |> shell!() |> aqua!()
 
-      # A screen that showed no other thread stays.
-      fresh = conn |> shell!() |> aqua!()
-      aqua_asks!(fresh, person, "previous")
-      heard!(fresh)
-      assert shown(fresh) == "daily"
+      asked = [
+        shows(moon.id),
+        %{"kind" => "ui.navigate", "path" => "/schedules?new=&name=supplier-check"},
+        %{"kind" => "ui.copy_clipboard", "text" => "friday"},
+        %{"kind" => "ui.activity.focus", "id" => "req_a"},
+        %{"kind" => "ui.execution.focus", "id" => "exec_a"},
+        %{"kind" => "ui.schedule.focus", "id" => "sched_a"},
+        %{"kind" => "ui.entry.focus", "ref" => "r:acme.widget:1.0.0"},
+        %{"kind" => "ui.tincture.focus", "publisher" => "acme", "name" => "widget"},
+        %{"kind" => "ui.mcp_server.focus", "name" => "filesystem"}
+      ]
 
-      first = conn |> shell!() |> aqua!()
-      show!(first, a.id)
-      followed!(first)
-
-      second = conn |> shell!() |> aqua!()
-      show!(second, b.id)
-      show!(second, a.id)
-      followed!(second)
-
-      # One ask on thread A reaches both screens' panes.
-      aqua_asks!(first, person, "previous")
-      heard!(first)
-      heard!(second)
-      assert shown(first) == "daily"
-      assert shown(second) == b.id
-
-      # The second's previous is A now; archived since, it is shown all
-      # the same, held beside the list.
-      {1, _} =
-        Arca.Repo.update_all(from(t in Arca.Schemas.Thread, where: t.id == ^a.id),
-          set: [archived_at: DateTime.utc_now()]
+      kinds =
+        Regex.scan(
+          ~r/def validate\(%\{"kind" => "([a-z_.]+)"\}/,
+          File.read!(Aqua.Intents.__info__(:compile)[:source])
         )
 
-      aqua_asks!(second, person, "previous")
-      heard!(second)
-      assert shown(second) == a.id
-      refute a.id in listed(second)
+      assert Enum.sort(for [_, kind] <- kinds, do: kind) ==
+               Enum.sort(Enum.map(asked, & &1["kind"]))
+
+      for one <- asked do
+        aqua_asks!(view, person, one)
+        refute_push_event(view, "navigate", %{}, 20)
+        refute_push_event(panel(view), "aqua:compose", %{}, 0)
+
+        if one["kind"] == "ui.copy_clipboard",
+          do:
+            assert_push_event(pane(view), "aqua:intents", %{intents: [%{kind: "copy_clipboard"}]}),
+          else: refute_push_event(pane(view), "aqua:intents", %{}, 0)
+
+        assert shown(view) == "daily"
+        assert pane_thread(view).kind == "daily"
+      end
+    end
+
+    test "a thread it shows is a link by its title, whose press goes there; one that is not the " <>
+           "person's has none",
+         %{conn: conn, athanor: athanor, person: person} do
+      edit!(person, %{"daily" => "t:local.no-canvas", "workspace" => "t:local.no-canvas"})
+      [moon] = workspaces!(athanor.id, ["Moon report"], 1)
+      [shelved] = workspaces!(athanor.id, ["Shelved"], 300, archived: true)
+      [theirs] = workspaces!(Sanctum.TestContext.athanor!().id, ["Theirs"], 0)
+      route = Sanctum.Tenancy.Athanors.route_slug(athanor)
+      view = conn |> shell!() |> aqua!()
+      today = pane_thread(view)
+
+      for id <- [theirs.id, Prima.UUID7.generate_id("thread"), shelved.id, moon.id],
+          do: aqua_asks!(view, person, shows(id))
+
+      link = &PrismWeb.Focus.path(route, "/?shell=threads&ref=" <> &1)
+
+      assert offered(view) == [
+               {"Open Moon report", link.(moon.id)},
+               {"Open Shelved", link.(shelved.id)}
+             ]
+
+      # The press: the page goes to the link's address, which its hook
+      # hands the shell.
+      press = fn address ->
+        %{"shell" => key, "ref" => ref} = URI.decode_query(URI.parse(address).query)
+        render_hook(view, "shell_key", %{"key" => key, "ref" => ref})
+        followed!(view)
+      end
+
+      press.(link.(moon.id))
+      wait_until(fn -> render(view) && shown(view) == moon.id end, 5_000, "the thread pressed")
+      to = PrismWeb.DesktopLive.thread_path(route, moon.id)
+      assert_push_event(view, "navigate", %{to: ^to, replace: true})
+      followed!(view)
+      assert offered(view) == [{"Open Shelved", link.(shelved.id)}]
+
+      # Today's thread has its link as any other.
+      aqua_asks!(view, person, shows(today.id))
+      press.(link.(today.id))
+      wait_until(fn -> render(view) && shown(view) == "daily" end, 5_000, "today's")
+    end
+
+    # The form Aqua filled for a reagent's schedule (`Aqua.Loop`) is a page
+    # it points at as any other.
+    test "the Schedules form it filled is a link, and opens by the person's press alone",
+         %{conn: conn, athanor: athanor, person: person} do
+      edit!(person, %{"daily" => "t:local.no-canvas", "workspace" => "t:local.no-canvas"})
+      view = conn |> shell!() |> aqua!()
+      form = "/schedules?new=&name=supplier-check&reference=r%3Alocal.http"
+      to = PrismWeb.Nav.href(form, Sanctum.Tenancy.Athanors.route_slug(athanor))
+
+      aqua_asks!(view, person, %{"kind" => "ui.navigate", "path" => form})
+      refute_push_event(view, "navigate", %{}, 50)
+      assert offered(view) == [{to, to}]
     end
   end
 

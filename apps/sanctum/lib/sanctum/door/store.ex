@@ -10,7 +10,12 @@ defmodule Sanctum.Door.Store do
   deny names a person of this server (`person`, their `usr_…` id) or a
   person identifier (`Arca.Doors.kinds/1`). `*` is the switch: anyone with
   this CYFR's link may join while it is written (`switch_off/1` takes it
-  away, never `remove/3`). Entries of `status: "requested"`, which an
+  away, never `remove/4`). A block is one row, whichever way its person
+  was named: the deny of their account's identifier, which takes the
+  place of their allow (`deny/5`), so its removal lets nobody in. A deny
+  of the person is written only for an id that names no account here, and
+  an older door wrote one beside the allow, which goes with it
+  (`remove/4`). Entries of `status: "requested"`, which an
   older door wrote for a refused sign-in or a chat's invitation, admit
   nobody and are read by nothing here. A `deny` entry
   cannot be written for a platform administrator, named by their person
@@ -156,11 +161,11 @@ defmodule Sanctum.Door.Store do
   @doc """
   Write an identifier allow, or turn a request or an allow of it into
   one, unless its row is a deny: one conditional write
-  (`Arca.Doors.allow_unless_denied/3`), ordered against a deny's write of
-  the same identifier, so it never turns a deny into an allow, whichever
-  committed first. An invitation's redemption writes it in its own
-  transaction (`Sanctum.Invitations`) and rolls back on `{:error,
-  :denied}`. `opts` and the label as `allow/5` writes them.
+  (`Arca.Doors.allow_unless_denied/3`), ordered against a deny's write, so
+  it never turns a deny into an allow nor writes one beside a deny of the
+  identifier's person, whichever committed first. An invitation's
+  redemption writes it in its own transaction (`Sanctum.Invitations`) and
+  rolls back on `{:error, :denied}`. `opts` and the label as `allow/5` writes them.
   """
   @spec allow_unless_denied(
           Prima.Instance.t(),
@@ -188,11 +193,14 @@ defmodule Sanctum.Door.Store do
   end
 
   @doc """
-  Write a deny entry (or turn an existing allow / request into one).
-  `kind` is `"person"` or `"identifier"`; `opts` and the label as
-  `allow/5` writes them. Refuses a platform administrator
-  (`:platform_admin`), named by their person id or their identifier, and
-  writes nothing when the store cannot answer (`:unavailable`).
+  Write a deny entry (or turn an existing allow / request into one): what
+  a block writes, whoever asks for it. `kind` is `"person"` or
+  `"identifier"`, and a person is denied by their account's identifier,
+  read in the same transaction, so a block takes their allow whichever way
+  it named them; an id that names no account here is written as it is.
+  `opts` and the label as `allow/5` writes them. Refuses a platform
+  administrator (`:platform_admin`), named by their person id or their
+  identifier, and writes nothing when the store cannot answer (`:unavailable`).
   """
   @spec deny(Prima.Instance.t(), String.t(), String.t(), String.t() | nil, write_opts()) ::
           {:ok, entry()} | {:error, :platform_admin | :unavailable | term()}
@@ -203,28 +211,46 @@ defmodule Sanctum.Door.Store do
     # A deny answers whatever request produced the row: the member who
     # asked is no longer who this entry is about.
     admins_locked(instance, fn marked? ->
-      if marked?.({kind, value}) do
-        {:error, :platform_admin}
-      else
-        upsert(instance, kind, value, %{
-          effect: "deny",
-          status: "allowed",
-          added_by: added_by,
-          note: opts[:note],
-          label: opts[:label],
-          requested_by: nil
-        })
+      with {:ok, {kind, value}} <- by_account(instance, {kind, value}) do
+        if marked?.({kind, value}) do
+          {:error, :platform_admin}
+        else
+          upsert(instance, kind, value, %{
+            effect: "deny",
+            status: "allowed",
+            added_by: added_by,
+            note: opts[:note],
+            label: opts[:label],
+            requested_by: nil
+          })
+        end
       end
     end)
   end
+
+  # Whom an entry names, by their account: a person by the identifier they
+  # were admitted under, which never changes, and an id that names no
+  # account here as it stands.
+  defp by_account(instance, {"person", user_id} = named) do
+    case Arca.PersonIdentities.get(actor(instance), user_id) do
+      {:ok, %{identifier: identifier}} -> {:ok, {"identifier", identifier}}
+      {:error, :not_found} -> {:ok, named}
+      {:error, _unread} = unread -> unread
+    end
+  end
+
+  defp by_account(_instance, named), do: {:ok, named}
 
   @doc """
   Delete the entry `id` while it is still of `effect` (`"allow"` or
   `"deny"`), the one its remover was shown, answering the entry as it
   stood when it was removed. An entry of the same id that turned into the
   other effect since (a deny written over an allow of the same value) is
-  not removed and answers `:changed`. Refuses the allow of a platform administrator's identifier
-  (`:platform_admin`), as `deny/5` refuses a deny of them: the door has no
+  not removed and answers `:changed`. A deny of a person takes the allow of
+  their account with it, in the same transaction: no allow is written while
+  a deny names its account (`Arca.Doors.allow_unless_denied/3`), so that one
+  stood before the block. Refuses the allow of a platform administrator's
+  identifier (`:platform_admin`), as `deny/5` refuses a deny of them: the door has no
   exception for the administrator, so removing it would shut them out of
   their own CYFR. The entry and the mark are read inside the transaction
   that removes it. When the store cannot answer it removes nothing
@@ -270,9 +296,26 @@ defmodule Sanctum.Door.Store do
       with {:ok, entry} <- Doors.lock(actor(instance), id),
            :ok <- deletable(entry, Map.put(which, :instance, instance), marked?),
            :ok <- Doors.delete(actor(instance), id),
+           :ok <- allow_beside(instance, entry, marked?),
            do: {:ok, entry}
     end)
   end
+
+  # The allow an older door left beside its deny of a person, taken with
+  # that deny. An administrator's stays.
+  defp allow_beside(instance, %{effect: "deny", kind: "person", value: user_id}, marked?) do
+    with {:ok, {"identifier", identifier}} <- by_account(instance, {"person", user_id}),
+         {:ok, %{effect: "allow"} = allow} <- find(instance, "identifier", identifier),
+         :ok <- unmarked(allow, marked?) do
+      Doors.delete(actor(instance), allow.id)
+    else
+      {:ok, _no_allow} -> :ok
+      {:error, reason} when reason in [:not_found, :platform_admin] -> :ok
+      {:error, _unread} = unread -> unread
+    end
+  end
+
+  defp allow_beside(_instance, _entry, _marked?), do: :ok
 
   # An administrator's allow is refused first, whatever the remover was
   # shown: that refusal stands however the entry changes. The switch is

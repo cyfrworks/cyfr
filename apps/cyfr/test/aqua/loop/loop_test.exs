@@ -405,10 +405,11 @@ defmodule Aqua.LoopTest do
 
     assert_receive %ThreadEvent{
                      kind: :intents,
-                     data: %{intents: [%{kind: "navigate", to: to, open: true}], user_id: ^user}
+                     data: %{intents: [%{kind: "navigate", to: to} = link], user_id: ^user}
                    },
                    5_000
 
+    refute Map.has_key?(link, :open)
     assert ["/schedules", query] = String.split(to, "?")
 
     assert URI.decode_query(query) == %{
@@ -427,8 +428,7 @@ defmodule Aqua.LoopTest do
     assert {:ok, []} = Arca.CronSchedule.list(Sanctum.Context.actor(ctx), kind: "schedule")
   end
 
-  # Only a turn that may move the screen (`ui.thread.show`'s rule) opens
-  # the form; any other offers its link alone, and its answer is the same.
+  # Whoever opened the turn, the form is a link, and its answer is the same.
   @tag timeout: @turn_end_test_timeout
   test "a schedule's turn and a crew member's turn offer the filled form as a link that " <>
          "opens nothing",
@@ -1620,9 +1620,9 @@ defmodule Aqua.LoopTest do
 
   test "two rounds that reuse one call id are each answered by their own row",
        %{ctx: ctx, thread: thread} do
-    turn = accept!(ctx, thread, "@aqua close it twice")
-    close = %{"kind" => "ui.overlay.close"}
-    script!([calls([{"a", "ui", close}]), calls([{"a", "ui", close}]), reply("closed")])
+    turn = accept!(ctx, thread, "@aqua copy it twice")
+    copy = %{"kind" => "ui.copy_clipboard", "text" => "friday"}
+    script!([calls([{"a", "ui", copy}]), calls([{"a", "ui", copy}]), reply("copied")])
 
     assert :completed = Task.await(run(ctx, turn), 60_000)
     {:ok, steps} = Tape.steps(ctx, turn)
@@ -2857,7 +2857,8 @@ defmodule Aqua.LoopTest do
 
   test "the step cap ends a turn that never stops calling", %{ctx: ctx, thread: thread} do
     turn = accept!(ctx, thread, "@aqua loop forever")
-    script!(List.duplicate(calls([{"u", "ui", %{"kind" => "ui.overlay.close"}}]), 40))
+    copy = %{"kind" => "ui.copy_clipboard", "text" => "friday"}
+    script!(List.duplicate(calls([{"u", "ui", copy}]), 40))
     assert {:failed, @step_cap} = Task.await(run(ctx, turn), 120_000)
     assert {:ok, %{status: "failed", error: @step_cap}} = Tape.turn(ctx, turn.id)
 
@@ -2871,162 +2872,50 @@ defmodule Aqua.LoopTest do
 
     assert_receive %ThreadEvent{
                      kind: :intents,
-                     data: %{intents: [%{kind: "overlay_close"}], user_id: _}
+                     data: %{intents: [%{kind: "copy_clipboard"}], user_id: _}
                    },
                    5_000
   end
 
-  describe "ui.thread.show, the opener's rule" do
-    @show %{"kind" => "ui.thread.show", "thread" => "previous"}
-    @moves_refused "ui.thread.show moves the screen only in a turn the person's own message " <>
-                     "opened, by its own call"
+  # A thread Aqua shows is a link to it, as a page it points at is, so any
+  # turn may offer one, a page's call within it too.
+  test "ui.thread.show announces the thread's link from a person's turn, a schedule's and a page's call",
+       %{ctx: ctx, thread: thread} do
+    {user, thread_id} = {ctx.user_id, thread.id}
+    show = %{"kind" => "ui.thread.show", "thread" => thread_id}
 
-    # The turn's one ui step, and what its call's result row says.
-    defp shown_step(ctx, thread, turn) do
-      {:ok, steps} = Tape.steps(ctx, turn)
-      [step] = Enum.filter(steps, &(&1.kind == "ui"))
+    offered! = fn ->
+      assert_receive %ThreadEvent{
+                       kind: :intents,
+                       thread_id: ^thread_id,
+                       data: %{intents: [link], user_id: ^user}
+                     },
+                     5_000
 
-      [result] =
-        for %{kind: "tool_result", turn_id: id} = row <- lines(ctx, thread.id),
-            id == turn.id,
-            do: row.content
-
-      {step.outcome, result}
+      assert link == %{kind: "navigate", to: "/?shell=threads&ref=" <> thread_id}
     end
 
-    defp refuted_move!(thread_id) do
-      refute_received %ThreadEvent{kind: :intents, thread_id: ^thread_id}
-    end
+    {:ok, %{turn: scheduled}} =
+      Tape.accept(%{ctx | origin: :schedule}, thread.id, %{
+        message: %{author: Prima.Author.system(), sent_by: "person", content: "brief me"},
+        turn: %{agent: "aqua", requested_by: user}
+      })
 
-    test "a turn of Aqua's that the person's message opened announces the move on its thread, " <>
-           "and so does one a canvas's message opened, sent as the person",
-         %{ctx: ctx, thread: thread} do
-      user = ctx.user_id
+    script!([calls([{"s", "ui", show}]), reply("below")])
+    assert :completed = Task.await(run(ctx, scheduled), 30_000)
+    offered!.()
+    stop_supervised!(ScriptedWorker)
 
-      for message <- [
-            %{author: user, sent_by: "person", content: "switch back"},
-            %{
-              author: Prima.Author.system(),
-              sent_by: "person",
-              content: "The canvas sent: moved a card",
-              payload: %{"card_send" => %{"acts" => []}}
-            }
-          ] do
-        {:ok, %{turn: turn}} =
-          Tape.accept(ctx, thread.id, %{
-            message: message,
-            turn: %{agent: "aqua", requested_by: user}
-          })
-
-        script!([calls([{"s", "ui", @show}]), reply("moved")])
-        assert :completed = Task.await(run(ctx, turn), 30_000)
-        thread_id = thread.id
-
-        assert_receive %ThreadEvent{
-                         kind: :intents,
-                         thread_id: ^thread_id,
-                         data: %{
-                           intents: [%{kind: "thread_show", thread: "previous"}],
-                           user_id: ^user
-                         }
-                       },
-                       5_000
-
-        assert {"ok", "done"} = shown_step(ctx, thread, turn)
-        stop_supervised!(ScriptedWorker)
-      end
-    end
-
-    test "a schedule's turn, a nudge's, and a schedule's turn the person's message joined are " <>
-           "refused with the sentence and announce nothing",
-         %{ctx: ctx, thread: thread} do
-      user = ctx.user_id
-      scheduled = %{ctx | origin: :schedule}
-
-      opened = [
-        fn ->
-          Tape.accept(scheduled, thread.id, %{
-            message: %{author: Prima.Author.system(), sent_by: "person", content: "brief me"},
-            turn: %{agent: "aqua", requested_by: user}
-          })
-        end,
-        fn ->
-          Tape.accept(ctx, thread.id, %{
-            message: %{
-              author: Prima.Author.system(),
-              sent_by: Prima.Author.system(),
-              content: Aqua.Nudge.nudge_line()
-            },
-            turn: %{agent: "aqua", requested_by: user}
-          })
-        end,
-        fn ->
-          {:ok, %{turn: turn}} =
-            accepted =
-            Tape.accept(scheduled, thread.id, %{
-              message: %{author: Prima.Author.system(), sent_by: "person", content: "brief me"},
-              turn: %{agent: "aqua", requested_by: user}
-            })
-
-          {:ok, %{message: %{turn_id: joined}}} =
-            Tape.accept(ctx, thread.id, %{
-              message: %{author: user, sent_by: "person", content: "and switch back"},
-              steer_turn_id: turn.id
-            })
-
-          assert joined == turn.id
-          accepted
-        end
-      ]
-
-      for open <- opened do
-        {:ok, %{turn: turn}} = open.()
-        script!([calls([{"s", "ui", @show}]), reply("stayed")])
-        assert :completed = Task.await(run(ctx, turn), 30_000)
-
-        assert {"error", result} = shown_step(ctx, thread, turn)
-        assert result =~ @moves_refused
-        refuted_move!(thread.id)
-        stop_supervised!(ScriptedWorker)
-      end
-    end
-
-    @tag timeout: @turn_end_test_timeout
-    test "a crew member's turn is refused with the sentence and announces nothing",
-         %{ctx: ctx, thread: daily} do
-      room = room!(ctx, daily, "reader", "Reader")
-      :ok = Aqua.Runner.subscribe(Instances.a(), room.id, ctx.athanor_id)
-      start_supervised!({ScriptedWorker, ref: @model, script: []})
-      ScriptedWorker.script([calls([{"s", "ui", @show}]), reply("stayed")])
-
-      {turn, _author, _sent_by} = asked!(ctx, daily, "reader", "switch back")
-      assert %{status: "completed", agent: "reader"} = turn
-
-      assert {"error", result} = shown_step(ctx, room, turn)
-      assert result =~ @moves_refused
-      refuted_move!(room.id)
-      refuted_move!(daily.id)
-    end
-
-    test "a page's call within the person's own turn is refused with the sentence and " <>
-           "announces nothing",
-         %{ctx: ctx, thread: thread} do
-      turn = accept!(ctx, thread, "switch back")
-      script!([{:probe, self()}, reply("stayed")])
-      task = run(ctx, turn)
-      assert_receive {:scripted_probe, model, _child}, 30_000
-      page = page!(ctx, turn, "ui", @show, false)
-      send(model, :continue)
-      assert :completed = Task.await(task, 60_000)
-
-      assert %{purpose: "page", outcome: "error"} = step!(ctx, turn, page.id)
-
-      assert [%{kind: "page_result", content: body}] =
-               Enum.filter(page_rows(ctx, thread), &(&1.kind == "page_result"))
-
-      assert body =~ @moves_refused
-      refuted_move!(thread.id)
-    end
+    turn = accept!(ctx, thread, "take me to that thread")
+    script!([calls([{"s", "ui", show}]), {:probe, self()}, reply("below")])
+    task = run(ctx, turn)
+    offered!.()
+    assert_receive {:scripted_probe, model, _child}, 30_000
+    page = page!(ctx, turn, "ui", show, false)
+    send(model, :continue)
+    assert :completed = Task.await(task, 60_000)
+    assert %{purpose: "page", outcome: "ok"} = step!(ctx, turn, page.id)
+    offered!.()
   end
 
   # ---------------------------------------------------------------------------

@@ -95,11 +95,7 @@ defmodule PrismWeb.AquaPanelLive do
   (`shared_thread.get`) and asks the shell to show it; the panel turns to
   it when the shell answers. A thread the panel shows already that belongs
   to the thread shown stays: an earlier day on the daily thread's canvas,
-  a crew member's thread in its room's. A thread Aqua's turn shows
-  (`ui.thread.show`), which the pane hands on, is asked of the shell as it
-  is named, and the panel follows the screen. A page the pane hands on to
-  open (`{:open_page, href}`) is asked of the shell, which opens it over
-  the canvas as it opens any page.
+  a crew member's thread in its room's.
 
   The panel (`#aqua-panel-sheet`) stands beside the strip and holds a
   thread or a chat and nothing else. Pinned (`pinned`, the person's
@@ -1771,19 +1767,6 @@ defmodule PrismWeb.AquaPanelLive do
     end
   end
 
-  # A thread a turn of Aqua's showed (`ui.thread.show`): `daily`,
-  # `previous` or a workspace thread's id, asked of the shell, which
-  # decides it as it decides a press; the panel follows what it shows.
-  def handle_info({:pane, _pane, {:show_thread, subject}}, socket) when is_binary(subject),
-    do: {:noreply, ask_screen(socket, subject)}
-
-  # A page Aqua's turn opened for the person (`{:open_page, href}`), asked
-  # of the shell, which holds the page's address.
-  def handle_info({:pane, _pane, {:open_page, href}}, socket) when is_binary(href) do
-    if socket.parent_pid, do: send(socket.parent_pid, {:open_page, href})
-    {:noreply, socket}
-  end
-
   # A grant the pane's turn needs, or a yes or no of the pane's: asked in
   # the panel's own layer, under the panel's context; the outcome goes
   # back to the pane.
@@ -2213,7 +2196,7 @@ defmodule PrismWeb.AquaPanelLive do
         </button>
 
         <div id="aqua-strip-foot" class="aqua-strip-foot">
-          <.strip_links context={@context} />
+          <.strip_links context={@context} hand={@hand} />
         </div>
       </nav>
 
@@ -2750,6 +2733,7 @@ defmodule PrismWeb.AquaPanelLive do
   # them, which the door's root says (aqua_panel.css).
   attr :context, :any, required: true
   attr :own, :boolean, default: true
+  attr :hand, :boolean, default: nil
 
   defp strip_links(assigns) do
     ~H"""
@@ -2766,7 +2750,7 @@ defmodule PrismWeb.AquaPanelLive do
     </button>
     <.link
       id="open-settings"
-      navigate={PrismWeb.Nav.href("/settings", PrismWeb.Focus.route_of(@context))}
+      navigate={PrismWeb.Nav.href(settings_page(@hand), PrismWeb.Focus.route_of(@context))}
       aria-label="Settings"
       class="aqua-strip-row"
     >
@@ -2775,6 +2759,12 @@ defmodule PrismWeb.AquaPanelLive do
     </.link>
     """
   end
+
+  # Where the strip opens Settings: at the desk its first page, which stands
+  # beside the list there, so the window is not drawn again under a press
+  # on its close; else the list, until the page has said what screen it is.
+  defp settings_page(false), do: PrismWeb.Nav.first()
+  defp settings_page(_hand), do: "/settings"
 
   # What a thread is known by: today's date on
   # ink, a chat's letters on a round tint and a thread's on a square one.

@@ -112,13 +112,13 @@ defmodule Sanctum.Providers.InvitationTest do
     assert Arca.Repo.aggregate(Arca.Schemas.Invitation, :count) == 1
   end
 
-  test "create says when the link opens only on this computer, and says nothing where it opens elsewhere",
+  test "create says when the link opens only on the computer that runs CYFR, and says nothing where it opens elsewhere",
        %{ops: ops} do
     admin = ctx(ops, platform_admin: true)
     private = Sanctum.private_address(admin.instance)
 
     # With no browser address the link is at the private address, which
-    # names this computer alone.
+    # names that computer alone.
     Cyfr.Test.SanctumValues.browser!(nil)
 
     assert {:ok, %{local_only: true, invitation_url: ^private <> "/invite#" <> _}} =

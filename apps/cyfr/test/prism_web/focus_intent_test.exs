@@ -193,7 +193,7 @@ defmodule PrismWeb.FocusIntentTest do
     offered = offered(context, intent)
 
     assert pane
-           |> element(~s([id$="-links"] a[data-open-tincture="widget"][href="#{offered}"]))
+           |> element(~s([id$="-links"] a[data-opens="widget"][href="#{offered}"]))
            |> render() =~ ~r/>\s*Open widget\s*</
 
     refute render(pane) =~ "Aqua points to"
@@ -215,7 +215,7 @@ defmodule PrismWeb.FocusIntentTest do
       _ = render(context.pane)
     end
 
-    refute has_element?(context.pane, ~s([id$="-links"] a[data-open-tincture]))
+    refute has_element?(context.pane, ~s([id$="-links"] a[data-opens]))
     refute render(context.pane) =~ "Open clock"
     assert has_element?(context.pane, ~s([id$="-links"] a[href$="/settings?tincture_name=clock"]))
   end
@@ -225,7 +225,7 @@ defmodule PrismWeb.FocusIntentTest do
     offered = offered(context, intent)
 
     assert render(context.pane) =~ "Aqua points to"
-    refute has_element?(context.pane, ~s([id$="-links"] a[data-open-tincture]))
+    refute has_element?(context.pane, ~s([id$="-links"] a[data-opens]))
     assert has_element?(context.pane, ~s([id$="-links"] a[href="#{offered}"]), offered)
   end
 end

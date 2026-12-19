@@ -179,14 +179,13 @@ defmodule Sanctum.Tenancy.Users do
   end
 
   # Inside the marking, under the administrators' lock it took first: a
-  # deny of the person by their id, written under that same lock
-  # (`Sanctum.Door.Store.deny/5`), is read once it committed, and a deny
-  # of their identifier is the row the allow will not overwrite. A person
+  # deny of the person or of their identifier, written under that same lock
+  # (`Sanctum.Door.Store.deny/5`), is read once it committed. A person
   # the door does not admit now, removed after the question, is refused
   # (`:not_in`) where their allow would be written, under the lock a
   # removal takes too, so the mark never brings anyone back.
   defp admin_allowed(instance, %{id: user_id} = user, identifier, by) do
-    with {:ok, false} <- Sanctum.Door.Store.denied(instance, user_id, nil),
+    with {:ok, false} <- Sanctum.Door.Store.denied(instance, user_id, identifier),
          {:ok, true} <- admitted_now(instance, user_id),
          {:ok, _entry} <-
            Sanctum.Door.Store.allow_unless_denied(instance, "identifier", identifier, by,
@@ -317,7 +316,9 @@ defmodule Sanctum.Tenancy.Users do
   every roster the denial changed is told, the link's among them
   (`Sanctum.Link`), which ends what their installations hold open.
   Denying a person already
-  denied re-runs the retirement and checks it.
+  denied re-runs the retirement and checks it. `while` is asked inside the
+  transaction, before anything is written, whether the caller's reason to
+  deny them still holds; its refusal is the answer, and nothing is written.
 
   Answers the person as the denial left them, with `ended`, how many of
   their live sessions and API keys this call ended: none for a person an
@@ -325,13 +326,14 @@ defmodule Sanctum.Tenancy.Users do
   already expired; and with `invitations`, how many open invitations the
   denial withdrew: those they made and those open for their @name.
   """
-  @spec deny(Prima.Instance.t(), user()) :: {:ok, user()} | {:error, term()}
-  def deny(instance, %{id: user_id} = user) do
+  @spec deny(Prima.Instance.t(), user(), (-> :ok | {:error, term()})) ::
+          {:ok, user()} | {:error, term()}
+  def deny(instance, %{id: user_id} = user, while \\ fn -> :ok end) do
     with {:ok, slot} <- Arca.ControlPlane.member_slot(instance),
          {:ok, change} <-
            Arca.SecurityTransitions.deny_user(server(instance), user_id,
              slot: slot,
-             verify: fn _rows -> :ok end
+             verify: fn _rows -> while.() end
            ) do
       Sanctum.Session.announce_revoked(instance, user_id, change.revoked_session_hashes, :denied)
       {:ok, _change} = relinked(instance, {:ok, change})

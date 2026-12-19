@@ -127,14 +127,10 @@ defmodule PrismWeb.ThreadPaneLive do
   their panes on the turn's thread: a page the assistant points at is
   offered as a link under the thread (`<dom>-links`), never followed, so
   the page the person is reading stays, a tincture's as a button, "Open
-  ‹name›", whose one press opens it on the desktop, but for one the loop marks `open`
-  (the Schedules form Aqua filled for the person to press Create on,
-  `Aqua.Loop`), which is also handed to the host, `{:open_page, href}`,
-  whose screen opens it; a thread it shows
-  (`ui.thread.show`) is handed to the host, `{:show_thread, subject}`
-  with `daily`, `previous` or a workspace thread's id, whose screen
-  decides what it shows; every other intent is pushed as `aqua:intents`
-  naming this pane.
+  ‹name›", whose one press opens it on the desktop, and a thread's
+  (`ui.thread.show`) the same by its title; every other intent is pushed
+  as `aqua:intents` naming this pane. Nothing a turn asks moves the
+  person's screen: every move is their own press.
 
   The panel's own header names Aqua and the thread, so the pane draws no
   name or thread label of its own, and its model override, soul or crew
@@ -398,6 +394,10 @@ defmodule PrismWeb.ThreadPaneLive do
       |> assign(:works, %{})
       |> assign(:titles, %{})
       |> assign(:stop_ends, false)
+      # A link to the thread opened has been followed.
+      |> update(:links, fn links ->
+        Enum.reject(links, &(thread && String.ends_with?(&1.to, "&ref=" <> thread.id)))
+      end)
       |> assign(:reach, %{days: @days, rows: @timeline})
       |> assign(:earlier_read, 0)
       |> assign(:day_ids, [])
@@ -1105,7 +1105,7 @@ defmodule PrismWeb.ThreadPaneLive do
 
   # A page the assistant pointed at, taken or left.
   def handle_event("dismiss_link", %{"to" => to}, socket) do
-    {:noreply, assign(socket, :links, List.delete(socket.assigns.links, to))}
+    {:noreply, assign(socket, :links, Enum.reject(socket.assigns.links, &(&1.to == to)))}
   end
 
   def handle_event("validate_upload", _params, socket), do: {:noreply, socket}
@@ -1982,17 +1982,13 @@ defmodule PrismWeb.ThreadPaneLive do
   # Navigate intents are page paths (`/activities`); the athanor this pane
   # is on is added here, so the assistant never addresses another athanor's
   # pages. A navigate never moves the page the person is reading: it is
-  # offered as a link line, theirs to take or leave. A thread shown is the
-  # host's to decide, as the person's own press is. Every other intent is
+  # offered as a link line, theirs to take or leave. Every other intent is
   # pushed, naming this pane: the client acts only on `%{pane: <its
   # section id>}`.
   defp push_intents(socket, []), do: socket
 
   defp push_intents(socket, intents) do
     route = socket.assigns.athanor_route
-
-    {shows, intents} = Enum.split_with(intents, &(&1.kind == "thread_show"))
-    Enum.each(shows, &tell_host(socket, {:show_thread, &1.thread}))
 
     {navigates, rest} =
       intents
@@ -2004,11 +2000,14 @@ defmodule PrismWeb.ThreadPaneLive do
       |> Enum.filter(&served?/1)
       |> Enum.split_with(&(&1.kind == "navigate"))
 
-    for %{open: true, to: to} <- navigates, do: tell_host(socket, {:open_page, to})
+    offered =
+      for %{to: to} <- navigates, {:ok, opens} <- [opens(to, socket.assigns.context)] do
+        %{to: to, opens: opens}
+      end
 
     socket =
-      Enum.reduce(navigates, socket, fn %{to: to}, socket ->
-        assign(socket, :links, Enum.take(Enum.uniq([to | socket.assigns.links]), @max_links))
+      update(socket, :links, fn links ->
+        (Enum.reverse(offered) ++ links) |> Enum.uniq_by(& &1.to) |> Enum.take(@max_links)
       end)
 
     if rest == [],
@@ -2018,18 +2017,28 @@ defmodule PrismWeb.ThreadPaneLive do
 
   defp pane_id(socket), do: socket.assigns.dom <> "-pane"
 
-  # The tincture a link's address opens on the desktop, by its name: the
-  # desktop's own address, plain or under an athanor, naming a publisher
-  # and a tincture (`Aqua.Intents`' `ui.tincture.focus`). Nil for every
-  # other address, a page's that carries such a query among them.
-  defp tincture_of(to) do
+  # What a link's address opens on the desktop, by its name: the desktop's
+  # own address, plain or under an athanor, naming a publisher and a
+  # tincture (`Aqua.Intents`' `ui.tincture.focus`) or a thread of the
+  # person's (`ui.thread.show`). Nil for every other address, a page's that
+  # carries such a query among them; an error for a thread not found, which
+  # no link is offered to.
+  defp opens(to, ctx) do
     with %URI{path: path, query: query} when is_binary(query) <- URI.parse(to),
-         true <- Regex.match?(~r{\A(/a/[^/]+)?/?\z}, path || ""),
-         %{"publisher" => publisher, "tincture_name" => name}
-         when publisher != "" and name != "" <- URI.decode_query(query) do
-      name
+         true <- Regex.match?(~r{\A(/a/[^/]+)?/?\z}, path || "") do
+      case URI.decode_query(query) do
+        %{"publisher" => publisher, "tincture_name" => name}
+        when publisher != "" and name != "" ->
+          {:ok, name}
+
+        %{"shell" => "threads", "ref" => id} ->
+          with %{} = thread <- thread_of(ctx, id) || :error, do: {:ok, room_name(thread)}
+
+        _other ->
+          {:ok, nil}
+      end
     else
-      _page -> nil
+      _page -> {:ok, nil}
     end
   end
 
@@ -2434,18 +2443,18 @@ defmodule PrismWeb.ThreadPaneLive do
         id={@dom <> "-links"}
         class="flex flex-col gap-1 border-t border-border-default px-3 py-1.5 text-label text-text-muted"
       >
-        <div :for={to <- @links} class="flex min-w-0 items-center gap-2">
+        <div :for={%{to: to, opens: opens} <- @links} class="flex min-w-0 items-center gap-2">
           <.link
-            :if={tincture_of(to)}
+            :if={opens}
             navigate={to}
-            data-open-tincture={tincture_of(to)}
+            data-opens={opens}
             class="truncate rounded-md bg-accent-primary px-2.5 text-note font-medium leading-7 text-on-accent hover:bg-accent-hover"
           >
-            Open {tincture_of(to)}
+            Open {opens}
           </.link>
-          <span :if={!tincture_of(to)} class="shrink-0">Aqua points to</span>
+          <span :if={!opens} class="shrink-0">Aqua points to</span>
           <.link
-            :if={!tincture_of(to)}
+            :if={!opens}
             navigate={to}
             class="truncate leading-6 text-text-primary underline hover:text-text-secondary"
           >

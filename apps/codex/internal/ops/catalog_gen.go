@@ -13618,7 +13618,7 @@ type InvitationCreateAnswer struct {
 	BrowserUrl Field[string] `json:"browser_url,omitzero"`
 	// Present, and true, when the registry answers that nobody has the @name yet: they make it first
 	Unheld Field[bool] `json:"unheld,omitzero"`
-	// Present, and true, when the link names this computer alone and opens nowhere else
+	// Present, and true, when the link names the computer that runs CYFR alone and opens nowhere else
 	LocalOnly Field[bool] `json:"local_only,omitzero"`
 }
 
@@ -17582,7 +17582,7 @@ type SharedThreadAddAnswerIssued struct {
 	BrowserUrl Field[string] `json:"browser_url,omitzero"`
 	// Present, and true, when the registry answers that nobody has the @name yet: they make it first
 	Unheld Field[bool] `json:"unheld,omitzero"`
-	// Present, and true, when the link names this computer alone and opens nowhere else
+	// Present, and true, when the link names the computer that runs CYFR alone and opens nowhere else
 	LocalOnly Field[bool] `json:"local_only,omitzero"`
 }
 

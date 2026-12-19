@@ -121,8 +121,8 @@ defmodule Aqua.Loop.Request do
   @ui_schema %{
     "name" => @ui_tool,
     "description" =>
-      "Drive the person's console: show a thread on their screen, navigate to a page, " <>
-        "open or close an overlay, focus a record, copy text.",
+      "Reach the person's console: link a thread, a page or a record for them to press, " <>
+        "or copy text.",
     "parameters" => %{
       "type" => "object",
       "required" => ["kind"],
@@ -132,9 +132,6 @@ defmodule Aqua.Loop.Request do
           "enum" => [
             "ui.navigate",
             "ui.thread.show",
-            "ui.overlay.open",
-            "ui.overlay.close",
-            "ui.overlay.focus_input",
             "ui.copy_clipboard",
             "ui.activity.focus",
             "ui.execution.focus",
