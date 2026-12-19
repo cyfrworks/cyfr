@@ -1707,7 +1707,7 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
               id="aqua-runs-on-member"
               name="member"
               aria-describedby="aqua-runs-on-member-refusal"
-              class="w-full rounded-lg border border-border-default bg-surface-base px-3 py-2 text-read text-text-primary focus:border-border-focus focus:outline-none focus:ring-1 focus:ring-border-focus"
+              class="w-full rounded-lg border border-border-control bg-surface-raised px-3.5 py-2 text-read text-text-primary"
             >
               <option :if={not @named} value="">Choose a crew member</option>
               <option

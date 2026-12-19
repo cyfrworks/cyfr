@@ -1,0 +1,114 @@
+/* SPDX-License-Identifier: Apache-2.0
+ * Copyright 2026 CYFR Works Inc.
+ *
+ * The mark on a thread's icon (PrismWeb.Sparkle): where it stands and how
+ * it moves. It takes no room and no press. Its place is in whole pixels,
+ * which keep its thin ring as strong as it is drawn. The panel's clock
+ * (js/aqua_panel/sparkle.js) gives one mark at a time `data-moves`:
+ * "arrive", once, as something arrives, when it fizzes up among bubbles
+ * that pop; "turn", on its turn, when its far bubble rises and pops and
+ * another takes its place. Without it, or with reduced motion asked for,
+ * it is still. */
+.sparkle {
+  position: absolute;
+  top: 1px;
+  right: -2px;
+  width: 0;
+  height: 0;
+  pointer-events: none;
+}
+.sparkle > svg {
+  position: absolute;
+  top: -20px;
+  left: -20px;
+  width: 40px;
+  height: 40px;
+  max-width: none;
+  overflow: visible;
+}
+.sparkle-rise,
+.sparkle-pop { opacity: 0; }
+/* The glint is told from its ring only on a screen fine enough. */
+.sparkle-glint { display: none; }
+@media (min-resolution: 2dppx) {
+  .sparkle-glint { display: inline; }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  [data-moves="arrive"] :is(.sparkle-ring, .sparkle-near, .sparkle-far) { animation: sparkle-land 800ms 60ms both; }
+  [data-moves="arrive"] .sparkle-near { animation-delay: 190ms; }
+  [data-moves="arrive"] .sparkle-far { animation-delay: 330ms; }
+  [data-moves="arrive"] .sparkle-rise { animation: sparkle-rise var(--for) var(--at) both; }
+  [data-moves="turn"] .sparkle-near { animation: sparkle-bob 3000ms var(--sway) both; }
+  [data-moves="turn"] .sparkle-far { animation: sparkle-go 3000ms var(--sway) both; }
+  [data-moves="turn"] .sparkle-pop { animation: sparkle-pop 3000ms linear both; }
+}
+[data-moves] { --sway: cubic-bezier(0.45, 0.05, 0.55, 0.95); }
+@keyframes sparkle-land {
+  0% { transform: translateY(9px) scale(0.2); opacity: 0; animation-timing-function: var(--ease-out); }
+  55% { transform: translateY(-1.1px) scale(1.14); opacity: 1; animation-timing-function: var(--sway); }
+  100% { transform: none; }
+}
+@keyframes sparkle-rise {
+  0% { transform: translate(var(--x0), 6px) scale(0.3); opacity: 0; animation-timing-function: var(--ease-out); }
+  16% { transform: translate(var(--x1), 2px) scale(0.9); opacity: 1; animation-timing-function: cubic-bezier(0.3, 0.2, 0.6, 1); }
+  86% { transform: translate(var(--x), var(--y)) scale(1.1); opacity: 1; animation-timing-function: linear; }
+  100% { transform: translate(var(--x), calc(var(--y) - 0.6px)) scale(1.8); opacity: 0; }
+}
+@keyframes sparkle-bob {
+  38% { transform: translateY(-1.2px); }
+  78% { transform: translateY(0.3px); }
+}
+@keyframes sparkle-go {
+  30% { transform: translate(0.66px, -3.15px) scale(1.08); animation-timing-function: cubic-bezier(0.3, 0.2, 0.6, 1); }
+  44% { transform: translate(1.2px, -6.3px) scale(1.4); opacity: 1; animation-timing-function: linear; }
+  47% { transform: translate(1.2px, -6.3px) scale(1.75); opacity: 0; animation-timing-function: step-start; }
+  61% { transform: translate(0.8px, 4.2px) scale(0.2); opacity: 0; animation-timing-function: var(--ease-out); }
+  90% { transform: translateY(-0.5px) scale(1.1); opacity: 1; }
+}
+@keyframes sparkle-pop {
+  0%, 45% { transform: scale(0.5); opacity: 0; }
+  47% { transform: scale(0.9); opacity: 1; animation-timing-function: var(--ease-out); }
+  53% { transform: scale(1.15); opacity: 1; animation-timing-function: var(--sway); }
+  61%, 100% { transform: scale(1.35); opacity: 0; }
+}
+
+/* Aqua at work (PrismWeb.Drawings.brew/1), beside the words that say at
+ * what: a flask that is shaken a little and brews until the work is done.
+ * It holds still out of sight (js/hooks/brew.js). */
+.brew {
+  width: 22px;
+  height: 22px;
+  flex: none;
+  overflow: visible;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .brew { --sway: cubic-bezier(0.45, 0.05, 0.55, 0.95); }
+  .brew .brew-glass { transform-origin: 11px 20px; animation: brew-shake 3200ms var(--sway) infinite; }
+  .brew .brew-liquid { transform-origin: 11px 16px; animation: brew-slosh 3200ms var(--sway) infinite; }
+  .brew > circle { --x: 0.7px; --y: 12.5px; transform-origin: 10.3px 2.6px; animation: brew-bubble 1600ms linear infinite; }
+  .brew > circle + circle { --x: -1.2px; --y: 15px; transform-origin: 12.2px -0.3px; animation-delay: -800ms; }
+  .brew[data-out] * { animation-play-state: paused !important; }
+}
+@keyframes brew-shake {
+  9% { transform: rotate(-6deg); }
+  19% { transform: rotate(6deg); }
+  29% { transform: rotate(-5deg); }
+  38% { transform: rotate(3deg); }
+  46%, 100% { transform: rotate(0); }
+}
+@keyframes brew-slosh {
+  10%, 30% { transform: rotate(11deg); }
+  20% { transform: rotate(-13deg); }
+  39% { transform: rotate(-8deg); }
+  48% { transform: rotate(5deg); }
+  57% { transform: rotate(-2.5deg); }
+  66%, 100% { transform: rotate(0); }
+}
+@keyframes brew-bubble {
+  0% { transform: translate(var(--x), var(--y)) scale(0.45); opacity: 0; }
+  9% { opacity: 1; }
+  58% { transform: none; opacity: 1; }
+  68% { transform: translateY(-1.1px) scale(1.15); opacity: 1; }
+  74%, 100% { transform: translateY(-1.5px) scale(1.7); opacity: 0; }
+}

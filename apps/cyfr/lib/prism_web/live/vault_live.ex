@@ -2765,7 +2765,7 @@ defmodule PrismWeb.VaultLive do
 
   defp select_class,
     do:
-      "rounded-lg border border-border-default bg-surface-base px-3 py-2 text-read text-text-primary"
+      "rounded-lg border border-border-control bg-surface-raised px-3.5 py-2 text-read text-text-primary"
 
   # A row is open while Manage was pressed on it or one of its acts is
   # under way, so an act asked for stands where it was asked.

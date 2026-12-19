@@ -10,17 +10,17 @@ p{margin:12px 0}.mark{display:block;width:56px;height:56px;border-radius:14px;ma
 label{display:block;margin:16px 0;color:var(--color-text-secondary);font-size:13px;font-weight:500}label input{margin-top:6px}
 .line{display:flex;gap:8px}.line input{flex:1;min-width:0}
 .qr{margin:12px 0 0;color:var(--color-text-secondary);font-size:13px}.qr .link,.qr .link:hover{display:inline;padding:0;font:inherit;color:var(--color-text-secondary);text-decoration:underline}.qr .link:hover{color:var(--color-text-primary)}
-#seen{display:block;width:100%;max-height:16rem;margin-top:12px;object-fit:contain;border-radius:8px;background:var(--color-surface-raised)}
+#seen{display:block;width:100%;max-height:16rem;margin-top:12px;object-fit:contain;border-radius:14px;background:var(--color-surface-raised)}
 #read{margin:8px 0 0;font-size:13px}#read:empty{display:none}#read.bad{color:var(--color-status-warning)}section>button{margin:16px 8px 0 0}#run p{margin-top:0}#run button{margin-right:8px}fieldset>button{margin-top:8px}
-.or{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:12px;margin-top:28px;padding-top:20px;border-top:1px solid var(--color-border-default);color:var(--color-text-secondary)}.or p{margin:0}.or button{margin:0}.link,.link:hover{background:none;padding:0 2px;border-radius:4px;color:var(--color-accent-hover);font-weight:600}.link:hover{color:var(--color-text-primary)}
+.or{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:12px;margin-top:28px;padding-top:20px;border-top:1px solid var(--color-border-default);color:var(--color-text-secondary)}.or p{margin:0}.or button{margin:0}.link,.link:hover{background:none;padding:0 2px;border-radius:4px;color:var(--color-text-primary);font-weight:600;text-decoration:underline}.link:hover{color:var(--color-text-secondary)}
 .code{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;word-break:break-all}.lines{white-space:pre-line}
-pre.code{white-space:pre-wrap;padding:10px 12px;border-radius:8px;background:var(--color-surface-raised);border:1px solid var(--color-border-default);font-size:13px}
+pre.code{white-space:pre-wrap;padding:10px 12px;border-radius:14px;background:var(--color-surface-raised);border:1px solid var(--color-border-default);font-size:13px}
 code{padding:2px 6px;border-radius:4px;background:var(--color-surface-raised);font:12.5px ui-monospace,SFMono-Regular,Menlo,monospace;white-space:nowrap}
 dl{display:grid;grid-template-columns:auto 1fr;gap:8px 16px;margin:16px 0}dt{font-weight:600}dd{margin:0;color:var(--color-text-secondary)}
-fieldset{margin:16px 0;padding:8px 16px 16px;border:1px solid var(--color-border-default);border-radius:8px}fieldset.bare{border:0;margin:0;padding:0}legend{padding:0 4px;color:var(--color-text-secondary)}
+fieldset{margin:16px 0;padding:8px 16px 16px;border:1px solid var(--color-border-default);border-radius:14px}fieldset.bare{border:0;margin:0;padding:0}legend{padding:0 4px;color:var(--color-text-secondary)}
 #kinds label{display:grid;grid-template-columns:auto 1fr;column-gap:8px;margin:12px 0;color:var(--color-text-primary);font-size:14px}#kinds label span{grid-column:2;color:var(--color-text-secondary);font-size:13px;font-weight:400}
-#qr svg,#linkqr svg{display:block;width:14rem;height:14rem;margin:16px 0;border-radius:8px}
-#notice{margin:0}#notice code{background:var(--color-surface-overlay)}#notice:not(:empty){margin-top:20px;padding:10px 14px;border-radius:8px;background:var(--color-surface-raised);border:1px solid var(--color-border-default)}#notice.bad{color:var(--color-status-warning);border-color:var(--color-status-warning)}#notice.one{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#qr svg,#linkqr svg{display:block;width:14rem;height:14rem;margin:16px 0;border-radius:14px}
+#notice{margin:0}#notice code{background:var(--color-surface-overlay)}#notice:not(:empty){margin-top:20px;padding:10px 14px;border-radius:14px;background:var(--color-surface-raised);border:1px solid var(--color-border-default)}#notice.bad{color:var(--color-status-warning);border-color:var(--color-status-warning)}#notice.one{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 @media (max-width:30rem){dl{grid-template-columns:1fr;gap:0}dd{margin-bottom:8px}}
 /* An @name is read whole: it never breaks over two lines at its hyphen. */
 .handle{white-space:nowrap}

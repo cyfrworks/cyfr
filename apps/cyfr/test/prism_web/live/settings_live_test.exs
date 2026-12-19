@@ -906,6 +906,13 @@ defmodule PrismWeb.SettingsLiveTest do
     refute has_element?(view, answer)
 
     # The blocked row's menu names its acts' person as the members' does.
+    # Each act is the menu's own row (`.menu`), which gives it its height
+    # and its hover.
+    assert has_element?(
+             view,
+             blocked <> ~s( .menu[data-test="blocked-actions"] > [data-test="unblock"])
+           )
+
     menu = view |> element(blocked <> ~s( [data-test="blocked-actions"])) |> render() |> words()
     assert menu =~ "Unblock this person"
     assert menu =~ "Remove this person's disk"
@@ -1476,10 +1483,9 @@ defmodule PrismWeb.SettingsLiveTest do
         |> hd()
         |> String.split()
 
-      assert "focus-within:ring-1" in label_classes, field
-      assert "outline-none" in input_classes, field
-      assert "focus:ring-0" in input_classes, field
-      refute Enum.any?(input_classes, &String.starts_with?(&1, "focus:ring-2")), field
+      assert "has-focus-visible:outline-3" in label_classes, field
+      assert "focus-visible:outline-none" in input_classes, field
+      refute Enum.any?(input_classes, &(&1 =~ ~r/^focus.*:(ring|outline-[0-9])/)), field
     end
   end
 

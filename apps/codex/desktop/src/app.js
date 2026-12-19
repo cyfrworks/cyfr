@@ -53,7 +53,7 @@ const FOOT = 48
 // which tokens.test.mjs holds this to).
 // The ground a window shows before its page has drawn: the pages' own, in
 // light and in dark (tokens.css --color-surface-base).
-const GROUND = {light: "#f5f5fa", dark: "#0f0f1a"}
+const GROUND = {light: "#f6f6f3", dark: "#1d1e1c"}
 // Light or dark, as a page's theme-color says it: a light ground or a dark
 // one; `system` for a page that declares none, or a colour that is none.
 export function schemeOf(color) {

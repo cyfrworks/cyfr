@@ -450,13 +450,12 @@ defmodule PrismWeb.SettingsLive.PlatformLive do
             </ul>
           </.details_fold>
         <% end %>
-        <%!-- A bar with its own ground and upper edge. Its ground reaches
-              down over the column's own padding under it, so nothing of the
-              card it crosses shows beneath; it stands in the form's flow, so
-              at the foot it lies under the last card, never over it. --%>
+        <%!-- The page's bar (`.page-bar`, app.css) stands in the form's
+              flow, so at the foot it lies under the last card, never over
+              it. --%>
         <div
           :if={changed?(@typed) or @elsewhere}
-          class="sticky bottom-0 z-10 -mx-1 flex flex-wrap items-center gap-x-3 gap-y-2 border-t border-border-default bg-surface-base px-1 py-3 shadow-[0_2rem_0_0_var(--color-surface-base)]"
+          class="page-bar bg-surface-raised flex flex-wrap items-center gap-x-3 gap-y-2"
           data-test="settings-save-bar"
         >
           <.button :if={changed?(@typed)} type="submit" data-test="settings-save">
@@ -493,6 +492,7 @@ defmodule PrismWeb.SettingsLive.PlatformLive do
 
       <.part
         id="host-decisions"
+        wide
         title="Decisions about the host"
         explain="What CYFR allowed or refused that belongs to no one person, such as setup. Each person's own decisions are theirs alone to read."
       >

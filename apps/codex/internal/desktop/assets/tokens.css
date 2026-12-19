@@ -8,26 +8,34 @@
  * in the app's suite holds the block equal to the console and the pages to
  * the roles. The pages write no colour but through these. */
 :root {
-  --color-surface-base: light-dark(#f5f5fa, #0f0f1a);
-  --color-surface-raised: light-dark(#ffffff, #1a1a2e);
-  --color-surface-overlay: light-dark(#eaebf4, #252540);
+  --color-surface-base: light-dark(#f6f6f3, #1d1e1c);
+  --color-surface-raised: light-dark(#ffffff, #262725);
+  --color-surface-overlay: light-dark(#eaece7, #383a37);
 
-  --color-accent-primary: light-dark(#4f46e5, #6366f1);
-  --color-accent-hover: light-dark(#4338ca, #818cf8);
-  --color-accent-muted: light-dark(#6366f1, #4f46e5);
-  --color-on-accent: light-dark(#ffffff, #ffffff);
+  --color-accent-primary: light-dark(#202922, #f4f6ed);
+  --color-accent-hover: light-dark(#101712, #ffffff);
+  --color-accent-muted: light-dark(#333e35, #d9dfd4);
+  --color-on-accent: light-dark(#ffffff, #19221c);
 
-  --color-text-primary: light-dark(#1b1b2f, #e2e8f0);
-  --color-text-secondary: light-dark(#4a5068, #94a3b8);
-  --color-text-muted: light-dark(#5f657d, #8491a6);
+  --color-text-primary: light-dark(#212821, #f4f5ef);
+  --color-text-secondary: light-dark(#49534d, #c9cec6);
+  --color-text-muted: light-dark(#5b645d, #b4bcb2);
 
-  --color-border-default: light-dark(#d5d7e6, #2d2d4a);
-  --color-border-focus: light-dark(#4f46e5, #6366f1);
+  --color-border-default: light-dark(#dfe2db, #414440);
+  --color-border-control: light-dark(#b8beb6, #696e67);
+  --color-border-focus: light-dark(#0b655f, #78d5c8);
 
-  --color-status-success: light-dark(#166534, #22c55e);
-  --color-status-error: light-dark(#b91c1c, #ef4444);
-  --color-status-warning: light-dark(#92400e, #f59e0b);
-  --color-status-info: light-dark(#1d4ed8, #3b82f6);
+  --color-status-success: light-dark(#0b655f, #78d5c8);
+  --color-status-error: light-dark(#a72c42, #ffacb5);
+  --color-status-warning: light-dark(#764d00, #f6cc4c);
+  --color-status-info: light-dark(#155577, #9dd9f1);
+
+  --color-work-surface: light-dark(#dcefeb, #1d413c);
+  --color-warning-surface: light-dark(#fbedbd, #4c3612);
+  --color-error-surface: light-dark(#ffecef, #482c33);
+  --color-magic: light-dark(#6b34a3, #cba6f3);
+  --color-wait: light-dark(#8e53c8, #a66fe0);
+  --color-wait-surface: light-dark(#eee4fa, #37284d);
 }
 html{color-scheme:light dark}
 /* A page told which of the two the page beside it shows (rail.js). */
@@ -36,18 +44,18 @@ html[data-scheme=dark]{color-scheme:dark}
 body{margin:0;background:var(--color-surface-base);color:var(--color-text-primary);font:14px/1.5 system-ui,-apple-system,"Segoe UI",sans-serif;-webkit-font-smoothing:antialiased}
 [hidden]{display:none!important}
 /* The console's core button: primary, and quiet as its secondary. */
-button,.button{display:inline-flex;align-items:center;justify-content:center;gap:8px;box-sizing:border-box;border:0;border-radius:8px;padding:8px 16px;font:inherit;font-size:14px;line-height:20px;font-weight:500;text-decoration:none;cursor:pointer;background:var(--color-accent-primary);color:var(--color-on-accent);transition:background-color .15s,color .15s}
-button:hover,.button:hover{background:var(--color-accent-muted)}
-button:focus-visible,.button:focus-visible{outline:2px solid var(--color-border-focus);outline-offset:2px}
-.quiet{background:var(--color-surface-overlay);color:var(--color-text-primary);box-shadow:inset 0 0 0 1px var(--color-border-default)}
-.quiet:hover{background:var(--color-border-default)}
-button:disabled{opacity:.6;cursor:default}
+button,.button{display:inline-flex;align-items:center;justify-content:center;gap:8px;box-sizing:border-box;border:0;border-radius:999px;padding:9px 18px;font:inherit;font-size:14px;line-height:20px;font-weight:600;text-decoration:none;cursor:pointer;background:var(--color-accent-primary);color:var(--color-on-accent);transition:background-color .15s,color .15s}
+button:hover,.button:hover{background:var(--color-accent-hover)}
+button:focus-visible,.button:focus-visible{outline:3px solid var(--color-border-focus);outline-offset:2px}
+.quiet{background:var(--color-surface-raised);color:var(--color-text-primary);box-shadow:inset 0 0 0 1px var(--color-border-control)}
+.quiet:hover{background:var(--color-surface-overlay)}
+button:disabled,button:disabled:hover{background:var(--color-surface-overlay);color:var(--color-text-muted);box-shadow:none;cursor:default}
 /* The console's core input. */
-input:not([type=radio]){display:block;width:100%;box-sizing:border-box;border-radius:8px;background:var(--color-surface-base);border:1px solid var(--color-border-default);padding:8px 12px;font:inherit;font-size:14px;line-height:22px;color:var(--color-text-primary)}
+input:not([type=radio]){display:block;width:100%;box-sizing:border-box;border-radius:14px;background:var(--color-surface-raised);border:1px solid var(--color-border-control);padding:9px 14px;font:inherit;font-size:14px;line-height:22px;color:var(--color-text-primary)}
 input::placeholder{color:var(--color-text-muted)}
-input:not([type=radio]):focus{outline:none;border-color:var(--color-border-focus);box-shadow:0 0 0 1px var(--color-border-focus)}
+input:not([type=radio]):focus{outline:3px solid var(--color-border-focus);outline-offset:2px}
 input[type=radio]{accent-color:var(--color-accent-primary)}
-input[type=radio]:focus-visible{outline:2px solid var(--color-border-focus);outline-offset:2px}
-a{color:var(--color-accent-hover)}
-a:focus-visible{outline:2px solid var(--color-border-focus);outline-offset:2px;border-radius:4px}
+input[type=radio]:focus-visible{outline:3px solid var(--color-border-focus);outline-offset:2px}
+a{color:var(--color-text-primary);text-decoration:underline}
+a:focus-visible{outline:3px solid var(--color-border-focus);outline-offset:2px}a:not(.button):focus-visible{border-radius:4px}
 @media (prefers-reduced-motion:reduce){button,.button{transition:none}}

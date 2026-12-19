@@ -13,9 +13,8 @@ defmodule Prism.Appearance do
   choice (`choice/1`, Preferences' Appearance, kept in `users.prefs`'
   `appearance`), or, where they left it to the system, what their browser
   says the system shows (`scheme`), dark where it says nothing that
-  reads; its `accent`, the console's own accent colour in that mode
-  (`--color-accent-primary` in `assets/css/app.css`, which a test holds to
-  `accent/1`); and the `locale`, `time_zone` and
+  reads; its `accent`, a fill that carries white text in that mode
+  (`accent/1`); and the `locale`, `time_zone` and
   `safe_areas` the person's browser reports when the view connects
   (`assets/js/app.js`), each held to the wire's grammar
   (`Prima.TinctureWire`) and its default where the report holds none
@@ -39,7 +38,11 @@ defmodule Prism.Appearance do
   alias Prima.TinctureWire
 
   @modes ~w(light dark)
-  @accents %{"light" => "#4f46e5", "dark" => "#6366f1"}
+  # The teal of what is chosen (`--color-border-focus` in
+  # `assets/css/app.css`), and in dark the same teal deep enough for white
+  # to be read on it: never Prism's solid button, which is near white in
+  # dark.
+  @accents %{"light" => "#0b655f", "dark" => "#187d75"}
   @locale "en"
   @time_zone "UTC"
   @sides ~w(top right bottom left)
@@ -68,7 +71,7 @@ defmodule Prism.Appearance do
   def mode(_choice, scheme) when scheme in @modes, do: scheme
   def mode(_choice, _scheme), do: "dark"
 
-  @doc "The console's accent colour in `mode`."
+  @doc "The accent a canvas is told in `mode`: white on it measures 4.5 or better."
   @spec accent(String.t()) :: String.t()
   def accent(mode) when mode in @modes, do: Map.fetch!(@accents, mode)
 

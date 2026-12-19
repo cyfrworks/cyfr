@@ -836,7 +836,7 @@ defmodule PrismWeb.McpServersLive do
               do: "reach-tool-patterns-refusal tool-patterns-rule",
               else: "tool-patterns-rule"
           }
-          class="w-full rounded-lg bg-surface-base border border-border-default px-4 py-2 text-read text-text-primary placeholder:text-text-muted focus:border-border-focus focus:outline-none font-mono"
+          class="w-full rounded-lg bg-surface-raised border border-border-control px-3.5 py-2 text-read text-text-primary placeholder:text-text-muted font-mono"
         >{@prefill["tool_patterns"]}</textarea>
         <p
           id="tool-patterns-rule"
@@ -1138,7 +1138,7 @@ defmodule PrismWeb.McpServersLive do
             name="headers"
             aria-describedby={refused(@form_error, "headers") && "edit-connection-headers-refusal"}
             rows="4"
-            class="w-full rounded-lg bg-surface-base border border-border-default px-4 py-2 text-read text-text-primary placeholder:text-text-muted focus:border-border-focus focus:outline-none font-mono"
+            class="w-full rounded-lg bg-surface-raised border border-border-control px-3.5 py-2 text-read text-text-primary placeholder:text-text-muted font-mono"
           >{@prefill["headers"]}</textarea>
           <p class="text-note text-text-muted mt-1">
             A value may be <code class="text-text-muted">vault:ENTRY</code>

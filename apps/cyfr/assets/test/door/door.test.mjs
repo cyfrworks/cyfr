@@ -70,7 +70,7 @@ test("on a phone the door takes the screen", () => {
   const phone = css.match(/@media \(width < 640px\) \{([\s\S]*)\}\s*$/)
   assert.ok(phone, "the phone's rules")
   assert.match(phone[1], /\.door \{[^}]*width: 100vw;[^}]*height: 100dvh;[^}]*border-radius: 0;/)
-  assert.match(phone[1], /\.door ul \{ grid-template-columns: 1fr; \}/)
+  assert.match(phone[1], /\.door ul \{ grid-template-columns: 1fr;[^}]*\}/)
 })
 
 // The door shows light or dark with the frame around it: its colours are
@@ -79,21 +79,19 @@ test("on a phone the door takes the screen", () => {
 // choice.
 test("every colour of the door is one of the page's roles, or a light and a dark value, and it sets no scheme of its own", () => {
   const page = readFileSync(new URL("../../css/app.css", import.meta.url), "utf8")
-  const roles = [...css.matchAll(/^\s*(--[a-z0-9-]+):\s*(.*);$/gm)]
-  assert.ok(roles.length >= 8)
-  for (const [, name, value] of roles) {
-    const role = value.match(/^var\((--color-[a-z-]+)\)$/)?.[1]
-    if (role) assert.match(page, new RegExp(`${role}: light-dark\\(#[0-9a-f]{6}, #[0-9a-f]{6}\\);`), name)
-    else assert.match(value, /^light-dark\(.+, .+\)$/, name)
-  }
+  const roles = [...new Set([...css.matchAll(/var\((--color-[a-z-]+)\)/g)].map(([, role]) => role))]
+  assert.ok(roles.length >= 6)
+  for (const role of roles) assert.match(page, new RegExp(`${role}: light-dark\\(#[0-9a-f]{6}, #[0-9a-f]{6}\\);`), role)
+  for (const [, name, value] of css.matchAll(/^\s*(--[a-z0-9-]+):\s*(.*);$/gm)) assert.match(value, /^light-dark\(.+, .+\)$/, name)
   const outside = css.replace(/^\s*--[a-z0-9-]+:.*;$/gm, "")
   assert.doesNotMatch(outside, /#[0-9a-f]{3,8}\b|rgb\(/i)
   assert.doesNotMatch(css.replace(/\/\*[\s\S]*?\*\//g, ""), /color-scheme/)
 })
 
-test("the door's text is 14, 13 or 12 pixels, its icon's letter apart", () => {
-  const sizes = [...css.matchAll(/([.\w-]+)[^{}]*\{[^}]*font-size: (\d+)px/g)]
+test("the door's text is the page's scale, its icon's emoji apart", () => {
+  const sizes = [...css.matchAll(/([.\w-]+)[^{}]*\{[^}]*font-size: ([^;]+);/g)]
     .filter(([, selector]) => selector !== ".door-icon")
     .map(([, , size]) => size)
-  assert.deepEqual([...new Set(sizes)].sort(), ["12", "13", "14"])
+  assert.ok(sizes.length >= 4)
+  for (const size of sizes) assert.match(size, /^var\(--text-(title|heading|read|note|label)\)$/)
 })
