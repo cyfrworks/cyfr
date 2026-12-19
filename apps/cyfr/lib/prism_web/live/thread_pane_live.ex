@@ -462,7 +462,10 @@ defmodule PrismWeb.ThreadPaneLive do
 
     drawn =
       Enum.flat_map(earlier, fn {day, _rows, day_shown} -> [divider(day) | day_shown] end) ++
-        if(thread.kind == "daily" and shown != [], do: [divider(thread) | shown], else: shown)
+        if(thread.kind == "daily" and rows_drawn?(shown, earlier),
+          do: [divider(thread) | shown],
+          else: shown
+        )
 
     every = Enum.flat_map(earlier, &elem(&1, 1)) ++ rows
 
@@ -476,7 +479,7 @@ defmodule PrismWeb.ThreadPaneLive do
       |> assign(:earlier_days, more?)
       |> assign(:earlier_read, read)
       |> assign(:day_ids, for({day, _rows, _shown} <- earlier, do: day.id))
-      |> assign(:day_drawn, shown != [])
+      |> assign(:day_drawn, rows_drawn?(shown, earlier))
       |> follow_day_before(List.last(before))
 
     {socket, rows}
@@ -517,6 +520,10 @@ defmodule PrismWeb.ThreadPaneLive do
       _none -> {days, false, count}
     end
   end
+
+  # Whether the timeline holds a row, of the day shown or of one before it:
+  # it then says the day shown too, with nothing posted there yet.
+  defp rows_drawn?(shown, earlier), do: shown != [] or earlier != []
 
   # A day's divider in the timeline: a row of the stream that is no post.
   defp divider(%{id: id, day: %Date{} = day}),
@@ -2245,6 +2252,13 @@ defmodule PrismWeb.ThreadPaneLive do
           :if={not @any_messages and Aqua.stream_texts(@partials) == []}
           class="flex h-full flex-col items-center justify-center gap-2 text-center text-read text-text-secondary"
         >
+          <span
+            :if={match?(%{kind: "daily"}, @thread)}
+            data-day={@thread.day}
+            class="text-label font-semibold text-text-muted"
+          >
+            {Threads.day_title(@thread.day)}
+          </span>
           <%= if @preparing? do %>
             <span>{athanor_label(@athanor, @context)} is still being prepared.</span>
             <span class="text-text-muted">Its agents and reagents are being installed.</span>

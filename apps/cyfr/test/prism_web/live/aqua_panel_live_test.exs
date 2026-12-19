@@ -858,6 +858,10 @@ defmodule PrismWeb.AquaPanelLiveTest do
     words
   end
 
+  # And of today's row, before its numbers: its date, whatever its thread
+  # holds.
+  defp today(me), do: "Today, " <> Threads.day_title(Aqua.today(me))
+
   # A thread's last activity `minutes` before now, as a post then would
   # have left it.
   defp active_at!(thread, minutes) do
@@ -1496,7 +1500,7 @@ defmodule PrismWeb.AquaPanelLiveTest do
 
     # The workspace thread's announcement is heard, and today's line stands.
     wait_until(fn -> render(panel) && counts(panel) == {1, 1} end)
-    assert has_element?(panel, ~s(#aqua-strip-thread-daily button[aria-label="Today, 1 unread"]))
+    assert says(panel, "daily") == today(me) <> ", 1 unread"
 
     Cyfr.Test.Sandbox.end_views()
   end
@@ -1744,7 +1748,7 @@ defmodule PrismWeb.AquaPanelLiveTest do
 
     # The athanor's fill bound a key behind its soul's model, so the empty
     # thread asks for a message and offers no model to connect.
-    assert empty_state(render(pane)) == "Ask Aqua anything."
+    assert empty_state(render(pane)) == Threads.day_title(today!(me).day) <> " Ask Aqua anything."
     refute render(pane) =~ "A.Q.U.A."
 
     Cyfr.Test.ScriptedWorker.script([model_reply("Hi there")])
@@ -3014,7 +3018,7 @@ defmodule PrismWeb.AquaPanelLiveTest do
 
       # Drawn with the panel closed.
       assert strip(panel) == ["daily", going.id]
-      assert says(panel, "daily") == "Today, 1 unread"
+      assert says(panel, "daily") == today(me) <> ", 1 unread"
       assert says(panel, going.id) == "Going, 1 unread"
 
       chats!(panel)
@@ -3339,7 +3343,7 @@ defmodule PrismWeb.AquaPanelLiveTest do
       _card = daily_asks!(me, "Call Ana?")
 
       wait_until(
-        fn -> says(panel, "daily") == "Today, 1 unread, Needs you" end,
+        fn -> says(panel, "daily") == today(me) <> ", 1 unread, Needs you" end,
         5_000,
         "Needs you on today's row of the strip"
       )
@@ -4126,9 +4130,9 @@ defmodule PrismWeb.AquaPanelLiveTest do
       assert marked(panel) == ["daily"]
       on_thread!(child!(panel, "aqua-panel-pane"), today.id)
 
-      assert says(panel, "daily") == "Today"
+      assert says(panel, "daily") == today(me)
       daily_asks!(me, "Call Ana?")
-      wait_until(fn -> says(panel, "daily") == "Today, 1 unread, Needs you" end)
+      wait_until(fn -> says(panel, "daily") == today(me) <> ", 1 unread, Needs you" end)
 
       Cyfr.Test.Sandbox.end_views()
     end
@@ -4315,14 +4319,14 @@ defmodule PrismWeb.AquaPanelLiveTest do
       # The model is held mid-answer until the turn is stopped.
       Cyfr.Test.ScriptedWorker.script([:hang])
       {panel, _html} = open_panel(settled_desktop!(conn))
-      assert says(panel, "daily") == "Today"
+      assert says(panel, "daily") == today(me)
 
       {pane, _today} = panel_thread(panel, me, "what is on?")
-      wait_until(fn -> says(panel, "daily") == "Today, 1 working" end, 30_000)
+      wait_until(fn -> says(panel, "daily") == today(me) <> ", 1 working" end, 30_000)
       assert has_element?(panel, ~s(#aqua-panel-button[aria-label="Aqua, 1 working"]))
 
       render_hook(pane, "stop", %{})
-      wait_until(fn -> says(panel, "daily") == "Today" end, 30_000)
+      wait_until(fn -> says(panel, "daily") == today(me) end, 30_000)
 
       Cyfr.Test.Sandbox.end_views()
     end
@@ -4528,7 +4532,7 @@ defmodule PrismWeb.AquaPanelLiveTest do
       assert {:error, :not_found} = Threads.day(actor, day)
       # Today's row wears the day, and its name, before its thread is made.
       assert letters(panel, "daily") == to_string(day.day)
-      assert says(panel, "daily") == "Today"
+      assert says(panel, "daily") == today(me)
 
       new = ~s(#aqua-strip-start[aria-label="New work with Aqua"])
       panel |> element(new, "New") |> render_click()

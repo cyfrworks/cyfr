@@ -2833,6 +2833,7 @@ defmodule PrismWeb.AquaPanelLive do
       kind: :daily,
       title: "Today",
       day: assigns.day && assigns.day.day,
+      date: assigns.day && Threads.day_title(assigns.day),
       state: assigns.cooking && "open",
       unread: assigns.unread,
       waits_on_you: assigns.daily_waits,
@@ -2907,11 +2908,12 @@ defmodule PrismWeb.AquaPanelLive do
   defp counted_words(%{working: working, unread: unread}),
     do: [working > 0 && "#{working} working", unread > 0 && "#{unread} unread"]
 
-  # A row's name, and after it its numbers in words and what else a person
-  # would open it for: what a screen reader says, and the pointer shows.
+  # A row's name, today's with its date, made or not yet, and after it its
+  # numbers in words and what else a person would open it for: what a screen
+  # reader says, and the pointer shows.
   defp icon_words(%{title: name} = thread) do
     Enum.filter(
-      [name | counted_words(counted(thread))] ++
+      [name, thread[:date] | counted_words(counted(thread))] ++
         [
           thread.waits_on_you && work_state("needs_you"),
           thread.state == "error" && thread.unread > 0 && "Failed",

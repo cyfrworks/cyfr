@@ -1293,11 +1293,11 @@ defmodule PrismWeb.ThreadPaneLiveTest do
       assert at.(late.id) < at.("day-" <> third.thread.id)
     end
 
-    test "a day's first row comes under its divider",
+    test "a day's date stands before its first row, which comes under it",
          %{alone: conn, own: own, ctx: ctx, actor: actor} do
       {:ok, today} = Arca.Test.Days.thread(actor)
       pane = open_pane(conn, own, today)
-      refute has_element?(pane, ~s(p[data-day="#{today.day}"]))
+      assert has_element?(pane, ~s([data-day="#{today.day}"]), Threads.day_title(today.day))
 
       {:ok, row} = Aqua.Tape.append(ctx, today.id, said("the day's first"))
 
@@ -1307,7 +1307,7 @@ defmodule PrismWeb.ThreadPaneLiveTest do
         "the day's first row is drawn"
       )
 
-      assert has_element?(pane, ~s(p[data-day="#{today.day}"]))
+      assert render(pane) =~ ~r/data-day="#{today.day}".*-m-#{row.id}"/s
     end
 
     test "every press of Earlier days brings earlier rows, past a day that fills the reach, and the last says nothing earlier stands",
@@ -2560,6 +2560,44 @@ defmodule PrismWeb.ThreadPaneLiveTest do
     {:ok, _} = Aqua.Tape.finish(here, current, "cancelled", %{error: "ended"})
     Prima.Test.Wait.wait_until(fn -> not has_element?(pane, stop) end)
 
+    Cyfr.Test.Sandbox.end_views()
+  end
+
+  test "a daily thread says its date with nothing posted in it, alone and under the days before it",
+       %{
+         conn: conn,
+         athanor: athanor,
+         here: here
+       } do
+    {:ok, today} = Aqua.Day.current(here)
+    date = Threads.day_title(today.day)
+    day = ~s([data-day="#{today.day}"])
+
+    pane = open_pane(conn, athanor, today)
+    assert has_element?(pane, day, date)
+
+    {:ok, before} = Threads.daily(Sanctum.Context.actor(here), Date.add(today.day, -1))
+
+    {:ok, _} =
+      Aqua.Tape.append(here, before.id, %{
+        author: Prima.Author.agent(),
+        sent_by: "aqua",
+        content: "said yesterday"
+      })
+
+    pane = open_pane(conn, athanor, today)
+    assert render(pane) =~ ~r/said yesterday.*data-day="#{today.day}"/s
+
+    # And once a line lands there, the one time.
+    {:ok, _} =
+      Aqua.Tape.append(here, today.id, %{
+        author: Prima.Author.agent(),
+        sent_by: "aqua",
+        content: "said today"
+      })
+
+    Prima.Test.Wait.wait_until(fn -> render(pane) =~ "said today" end)
+    assert pane |> render() |> String.split(~s(data-day="#{today.day}")) |> length() == 2
     Cyfr.Test.Sandbox.end_views()
   end
 
