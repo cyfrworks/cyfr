@@ -2853,6 +2853,7 @@ defmodule PrismWeb.AquaPanelLive do
       id="shell-door-button"
       type="button"
       popovertarget="shell-door"
+      aria-label="Tinctures"
       data-shared-only={not @own}
       class="aqua-strip-row"
     >
@@ -2862,6 +2863,7 @@ defmodule PrismWeb.AquaPanelLive do
     <.link
       id="open-settings"
       navigate={PrismWeb.Nav.href("/settings", PrismWeb.Focus.route_of(@context))}
+      aria-label="Settings"
       class="aqua-strip-row"
     >
       <span class="aqua-strip-icon" aria-hidden="true"><.icon name="cog" /></span>

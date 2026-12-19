@@ -1382,6 +1382,113 @@ defmodule PrismWeb.AquaPanelLiveTest do
     Cyfr.Test.Sandbox.end_views()
   end
 
+  test "every button and link of the strip, the panel's lists, the panel and the door has a name a screen reader hears",
+       %{conn: conn, me: me, team: team} do
+    _waits = workspace!(me, "Going")
+    desktop = desktop!(conn)
+    {panel, _html} = open_panel(desktop)
+
+    unnamed = fn ->
+      for control <-
+            desktop
+            |> render()
+            |> LazyHTML.from_document()
+            |> LazyHTML.query("#aqua-panel-root :is(button, a), #shell-door :is(button, a)"),
+          heard_name(LazyHTML.to_tree(control)) == "",
+          do: LazyHTML.to_html(control)
+    end
+
+    shown = fn id -> has_element?(panel, id) end
+
+    for id <- ["#shell-door-button", "#open-settings", "#aqua-strip-start"],
+        do: assert(shown.(id), id)
+
+    assert unnamed.() == []
+
+    for door <- [&aqua!/1, &chats!/1] do
+      door.(panel)
+      assert unnamed.() == []
+      panel |> element("#aqua-panel-all-threads") |> render_click()
+      assert unnamed.() == []
+    end
+
+    panel |> element("#aqua-panel-thread-#{team.id} button") |> render_click()
+    external!(panel, team)
+    assert unnamed.() == []
+    Cyfr.Test.Sandbox.end_views()
+  end
+
+  # What a control is called, as a screen reader takes it: its label, else
+  # its words, what is hidden from a screen reader left out, else its tip.
+  defp heard_name(tree) when is_list(tree),
+    do: Enum.map_join(tree, " ", &heard_name/1) |> String.trim()
+
+  defp heard_name(text) when is_binary(text), do: String.trim(text)
+  defp heard_name({:comment, _}), do: ""
+
+  defp heard_name({_tag, attributes, children}) do
+    attributes = Map.new(attributes)
+
+    cond do
+      attributes["aria-hidden"] == "true" -> ""
+      label = attributes["aria-label"] -> String.trim(label)
+      (words = heard_name(children)) != "" -> words
+      true -> attributes["title"] || attributes["alt"] || ""
+    end
+  end
+
+  test "a row draws the same marks whether the list is filtered or not, and a finished one its check and no flask",
+       %{conn: conn, me: me} do
+    going = workspace!(me, "Booklet")
+    waiting = workspace!(me, "Bookings")
+    asks!(me, waiting)
+    done = workspace!(me, "Book club")
+    _post = finished!(me, done)
+    {panel, _html} = open_panel(desktop!(conn))
+    aqua!(panel)
+
+    drawn = fn row ->
+      for part <- ~w([data-sparkle] .brew [data-test=done] .text-magic),
+          into: %{},
+          do: {part, has_element?(panel, row <> " " <> part)}
+    end
+
+    rows = [
+      {going,
+       %{
+         "[data-sparkle]" => false,
+         ".brew" => true,
+         "[data-test=done]" => false,
+         ".text-magic" => false
+       }},
+      {waiting,
+       %{
+         "[data-sparkle]" => true,
+         ".brew" => false,
+         "[data-test=done]" => false,
+         ".text-magic" => true
+       }},
+      {done,
+       %{
+         "[data-sparkle]" => true,
+         ".brew" => false,
+         "[data-test=done]" => true,
+         ".text-magic" => false
+       }}
+    ]
+
+    for {thread, marks} <- rows,
+        do: assert(drawn.("#aqua-panel-work-#{thread.id}") == marks, thread.title)
+
+    panel |> form("#aqua-panel-threads-search", %{"title" => "book"}) |> render_change()
+
+    for {thread, marks} <- rows,
+        do: assert(drawn.("#aqua-panel-thread-#{thread.id}") == marks, thread.title)
+
+    assert has_element?(panel, "#aqua-panel-thread-#{done.id} [data-test=row-state]", "Finished")
+    Cyfr.Test.Sandbox.end_views()
+  end
+
   test "a shared thread chosen from Chats' whole list is picked: the panel shows its chat and the list marks it",
        %{conn: conn, team: team} do
     view = desktop!(conn)
