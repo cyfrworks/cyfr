@@ -3704,6 +3704,48 @@ defmodule Aqua.CrewTest do
       await_status(ctx, message.turn_id, "completed")
     end
 
+    test "a model that only reports again while a task stands open is refused each time and " <>
+           "stopped at the turn's step cap: no report lands and the job stays open",
+         %{ctx: ctx, room: room} do
+      report = %{"action" => "report", "outcome" => "done", "summary" => "Done."}
+
+      script!(
+        [reply("Set up.")] ++
+          for(n <- 1..40, do: call("r#{n}", "workspace", report))
+      )
+
+      workspace = workspace!(ctx, room)
+      assert {:ok, %{"applied" => 1}} = drain(ctx)
+      %{turn_id: opened} = Enum.find(rows(ctx, workspace.id), &(&1.kind == "opening"))
+      await_status(ctx, opened, "completed")
+
+      [%{key: task}] = cards!(ctx, workspace, [%{"title" => "Book the stay", "kind" => "task"}])
+
+      {:ok, %{turn_id: turn_id}} =
+        Runner.send_message(ctx, workspace.id, "go on", :no_chat, [])
+
+      await_status(ctx, turn_id, "failed")
+
+      assert {:ok, %{error: "Aqua stopped: it reached the most steps one turn may take." <> _}} =
+               Tape.turn(ctx, turn_id)
+
+      # Each report was answered as any refused call is, inside the turn.
+      answers =
+        for %{turn_id: ^turn_id, kind: "tool_result"} = row <- rows(ctx, workspace.id),
+            do: row
+
+      assert length(answers) > 1
+
+      for row <- answers do
+        assert Tape.payload(row)["is_error"] == true
+        assert row.content =~ "a task card of it is still open: #{task} «Book the stay»"
+      end
+
+      assert pending(ctx, "workspace_report") == []
+      refute Enum.any?(rows(ctx, room.id), &(&1.kind == "report"))
+      refute work_state(ctx, workspace.id) == "done"
+    end
+
     test "a workspace thread's batch opens Aqua's turn there; a thread whose work was done is " <>
            "open again, and after a turn with no report the nudge takes it after its quiet period",
          %{ctx: ctx, room: room} do

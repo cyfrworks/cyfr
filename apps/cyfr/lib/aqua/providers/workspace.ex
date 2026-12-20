@@ -31,9 +31,11 @@ defmodule Aqua.Providers.Workspace do
     * `report` is the soul's there: from a turn of the workspace thread
       it reports, under that turn's fence, `done` (with what worked and
       what did not in its summary, each card it names by its key named by its
-      title there, `Aqua.Providers.Card.titled/3`), with the files of the thread's posts
-      it carries, which the thread becomes once nothing else it accepted
-      remains to run and no card of it waits on its person, and the
+      title there, `Aqua.Providers.Card.titled/3`), with the files of the
+      thread's posts it carries, which the thread becomes once nothing else
+      it accepted remains to run and no card of it waits on its person. It
+      is refused while a task card of the thread stands open, the answer
+      naming each and the two ways on: go on with it, or close it. The
       `workspace_report` record lands the report on the daily thread
       current when it is delivered. The host makes the other moves, and
       alone says a thread is `stopped` or in `error`
@@ -612,6 +614,7 @@ defmodule Aqua.Providers.Workspace do
        when outcome in @outcomes do
     with {:ok, summary} <- summary(args["summary"]),
          {:ok, turn} <- Tape.held_turn(ctx, args),
+         :ok <- no_open_task(ctx, turn.thread_id),
          {:ok, attachments} <- reported_files(ctx, turn.thread_id, args["attachments"]),
          summary = Aqua.Providers.Card.titled(ctx, turn.thread_id, summary),
          {:ok, thread} <-
@@ -631,6 +634,30 @@ defmodule Aqua.Providers.Workspace do
     do: {:error, {:invalid_argument, "workspace.report takes an 'outcome' of done"}}
 
   defp report(%Context{}, _args), do: {:error, :not_in_a_turn}
+
+  # A job is not done while a task card of it stands open: the tasks the
+  # canvas counts (`Prima.Card`'s tally: a task, neither dropped nor
+  # dismissed nor hidden inside a dismissed card), of which none may be
+  # still open. Aqua closes one it finished with `mark` `done` and one no
+  # longer wanted with `mark` `dropped`; the refusal is an ordinary tool
+  # answer, so a model that only reports again is held by the turn's own
+  # bounds.
+  defp no_open_task(ctx, thread_id) do
+    case Arca.Cards.read(Context.actor(ctx), thread_id, per_card: 0) do
+      {:ok, %{cards: entries}} ->
+        case for(
+               %{card: %{thread_id: ^thread_id} = card, key: key} <- entries,
+               card.fields["kind"] == "task" and card.stands == "open" and not card.hidden,
+               do: {key, card.fields["title"]}
+             ) do
+          [] -> :ok
+          open -> {:error, {:open_tasks, open}}
+        end
+
+      {:error, _unread} ->
+        {:error, :database_error}
+    end
+  end
 
   defp summary(text) when is_binary(text) do
     case String.trim(text) do
@@ -984,6 +1011,19 @@ defmodule Aqua.Providers.Workspace do
 
   defp refusal({:workspace_state, state}),
     do: {:conflict, "this workspace thread is #{state}, so there is nothing to report"}
+
+  defp refusal({:open_tasks, open}) do
+    named =
+      Enum.map_join(open, ", ", fn
+        {key, title} when is_binary(title) and title != "" -> "#{key} «#{title}»"
+        {key, _untitled} -> key
+      end)
+
+    {:conflict,
+     "This job is not done while a task card of it is still open: #{named}. Go on with " <>
+       "them, or close each one no longer wanted with card.put and its mark dropped " <>
+       "(done for one that is finished), then report again."}
+  end
 
   defp refusal(:superseded), do: {:conflict, "The turn's owner changed. Retry the operation."}
 

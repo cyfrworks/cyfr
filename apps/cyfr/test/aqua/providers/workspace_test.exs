@@ -771,6 +771,66 @@ defmodule Aqua.Providers.WorkspaceTest do
     assert [%{snapshot: %{"summary" => ^said}}] = records(ctx, "workspace_report")
   end
 
+  test "a report is refused while a task card of the job stands open, naming it and both " <>
+         "ways on; once each is done or dropped, it lands",
+       %{ctx: ctx, daily: daily} do
+    workspace = open!(ctx, daily)
+    turn = running!(ctx, work!(ctx, workspace))
+
+    {:ok, [_group, %{key: book}, %{key: plan}, _done, _dropped, _note]} =
+      Tape.put_cards(ctx, turn, %{
+        fence: turn.fence,
+        cards: [
+          %{"title" => "Weekend away", "kind" => "group", "as" => "g"},
+          %{"title" => "Book the stay", "kind" => "task", "inside" => "g"},
+          %{"title" => "Plan the basics", "kind" => "task", "inside" => "g"},
+          %{"title" => "Pick dates", "kind" => "task", "inside" => "g", "mark" => "done"},
+          %{"title" => "Rent a van", "kind" => "task", "inside" => "g", "mark" => "dropped"},
+          %{"title" => "What we know", "kind" => "note", "inside" => "g"}
+        ]
+      })
+
+    report = fn ->
+      Workspace.handle(
+        "workspace",
+        Sanctum.Context.enter_guest(ctx),
+        Map.merge(lineage_of(turn), %{
+          "action" => "report",
+          "outcome" => "done",
+          "summary" => "Dates picked."
+        })
+      )
+    end
+
+    # The open tasks are named, and the two ways on: go on with them, or
+    # close one no longer wanted. A note, a done and a dropped task are
+    # not in the way.
+    assert {:error, {:conflict, said}} = report.()
+
+    assert said ==
+             "This job is not done while a task card of it is still open: " <>
+               "#{book} «Book the stay», #{plan} «Plan the basics». Go on with them, or close " <>
+               "each one no longer wanted with card.put and its mark dropped (done for one " <>
+               "that is finished), then report again."
+
+    assert records(ctx, "workspace_report") == []
+    assert thread(ctx, workspace.id).workspace_state == "open"
+
+    # Asked again with nothing changed, it is refused again: an ordinary
+    # answer, which writes nothing.
+    assert {:error, {:conflict, ^said}} = report.()
+    assert records(ctx, "workspace_report") == []
+
+    {:ok, _} =
+      Tape.put_cards(ctx, turn, %{
+        fence: turn.fence,
+        cards: [%{"card" => book, "mark" => "done"}, %{"card" => plan, "mark" => "dropped"}]
+      })
+
+    assert {:ok, %{state: "done"}} = report.()
+    assert [%{snapshot: %{"summary" => "Dates picked."}}] = records(ctx, "workspace_report")
+  end
+
   describe "the state's moves" do
     test "a turn that ends failed with no report is the server's error, reported; a cancel nobody named moves nothing",
          %{ctx: ctx, daily: daily} do

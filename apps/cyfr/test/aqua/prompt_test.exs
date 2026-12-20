@@ -695,6 +695,15 @@ defmodule Aqua.PromptTest do
         assert cards =~ "`thread.post` naming it in `card`"
         assert cards =~ "close a card with its `mark` when its work is accepted"
 
+        # A job with a task still open is not done: the turn goes on with it
+        # or drops it, and the report refuses done until none is open; a
+        # report on the daily thread closes the card it settles there.
+        assert cards =~
+                 "A workspace thread is not done while a task card of it is still open: go on " <>
+                   "with that task, or close one no longer wanted with its `mark` `dropped`; " <>
+                   "`workspace.report` refuses `done` until none is open. A report that lands " <>
+                   "on the daily thread may settle a card of it: close that card."
+
         assert cards =~
                  "When a member's reply asks the person, answer it yourself when you know the " <>
                    "answer, or else ask the person with a card, your recommendation in its words."
@@ -1237,16 +1246,17 @@ defmodule Aqua.PromptTest do
       assert where =~ "> write the moon report\n> with a chart"
       assert where =~ "`workspace.report`"
 
+      # A turn's own last words are posted already: `thread.post` carries
+      # what they cannot, never the same words again.
+      assert where =~
+               "Do the work here. What you say at the end of a turn is posted here already: " <>
+                 "use `thread.post` for files, pictures and links, or a word while you wait " <>
+                 "mid-turn, never to say again what your reply says."
+
       # Done says what worked and what did not, and nothing else is a
       # report; a wait on something outside is said in a post.
       [cue | _] = String.split(where, "\n\n---\n\n", parts: 2)
       assert cue =~ "as `done`, saying what worked and what did not. The report lands"
-
-      # A job with a task still open is not done: the turn goes on with it
-      # or says what it waits for, and never reports it done.
-      assert cue =~
-               "It is not done while a task card of it is still open: go on with that task, " <>
-                 "or say in a post what it waits for."
       refute cue =~ "needs_you"
       refute cue =~ "failed"
       assert cue =~ "While you wait on something outside, such as a build or a run elsewhere"
@@ -1305,6 +1315,14 @@ defmodule Aqua.PromptTest do
       assert where =~
                "Give that thread a tag only when the person's other threads already carry one " <>
                  "that fits it, and a new tag only when they ask for one in their own words."
+
+      # A report the person reads as it lands is never told again: the turn
+      # it starts does what follows from it and says only that.
+      assert where =~
+               "The person reads a report here as it lands, with Open under it, so never tell " <>
+                 "it again. In a turn a report starts, do what follows from it, such as a next " <>
+                 "step the person asked for, and say only that, in a line. Where nothing " <>
+                 "follows, say no more than a few words."
 
       refute where =~ "workspace.canvas"
       refute where =~ "canvas"
