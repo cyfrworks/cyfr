@@ -223,7 +223,6 @@ defmodule Emissary.Web.DeviceChannelTest do
     # A sleep moves the computer's clock at once and Erlang's up to a minute
     # later. A second VM whose computer's clock jumps ahead under it, as a
     # sleep makes it, is that minute.
-    @tag skip: is_nil(System.find_executable("cc")) and "no C compiler for the second VM's clock"
     test "a challenge dated just after the computer's sleep is answered in time" do
       dir = Path.join(System.tmp_dir!(), "device-clock-#{System.unique_integer([:positive])}")
       File.mkdir_p!(dir)
