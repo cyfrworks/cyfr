@@ -371,6 +371,69 @@ defmodule Aqua.NudgeTest do
     assert length(nudges(ctx, workspace.id)) == Nudge.most_nudges()
   end
 
+  test "a job reported done with a task card open reads open and is nudged, once a quiet " <>
+         "stretch and three times at most since the person last wrote",
+       %{ctx: ctx, daily: daily} do
+    report = %{"action" => "report", "outcome" => "done", "summary" => "Set up."}
+    task = %{"action" => "put", "cards" => [%{"title" => "Book the stay", "kind" => "task"}]}
+
+    script!(
+      [call("c1", "card", task), call("r1", "workspace", report), reply("Reported.")] ++
+        for(n <- 1..20, do: reply("Still booking #{n}."))
+    )
+
+    {workspace, opening} = open!(ctx, daily)
+    await_status(ctx, opening, "completed")
+    assert [%{snapshot: %{"outcome" => "done"}}] = reports(ctx)
+    assert state(ctx, workspace.id) == "open"
+
+    # The report lands on the daily thread.
+    assert {:ok, %{"applied" => 1}} = Crew.drain(Instances.a(), ctx.athanor_id)
+
+    # Quiet past the period: nudged, and its turn earns no other.
+    :ok = aged!(ctx)
+    assert %{"opened" => 1} = tick(ctx)
+    assert [%{turn_id: nudged}] = nudges(ctx, workspace.id)
+    await_status(ctx, nudged, "completed")
+    assert state(ctx, workspace.id) == "open"
+    :ok = aged!(ctx)
+    assert tick(ctx) == %{}
+
+    # Activity that is no person's (a page saving itself) earns the next,
+    # up to the ceiling and no further.
+    page = Arca.Test.Cards.frame!(actor(ctx), workspace.id, ctx.user_id)
+
+    Enum.reduce(1..4, 0, fn n, base ->
+      {:ok, %{revision: saved}} =
+        Arca.FrameState.put(actor(ctx), {:frame, page.id}, workspace.id, %{
+          key: "clock",
+          value: n,
+          base: base,
+          send: true
+        })
+
+      from(f in Arca.Schemas.FrameState, where: f.scope == ^workspace.id and f.key == "")
+      |> Arca.Repo.update_all(set: [sent_at: past()])
+
+      assert {:ok, %{"applied" => 1}} = Crew.drain(Instances.a(), ctx.athanor_id)
+      notices = Enum.filter(rows(ctx, workspace.id), &is_map(Tape.payload(&1)["nudge"]))
+      await_status(ctx, List.last(notices).turn_id, "completed")
+
+      :ok = aged!(ctx)
+      _ticked = tick(ctx)
+      for %{turn_id: id} <- nudges(ctx, workspace.id), do: await_status(ctx, id, "completed")
+      saved
+    end)
+
+    assert length(nudges(ctx, workspace.id)) == Nudge.most_nudges()
+    assert state(ctx, workspace.id) == "open"
+  end
+
+  defp reports(ctx) do
+    {:ok, records} = Arca.Outbox.pending(actor(ctx), "crew_delivery", "workspace_report")
+    records
+  end
+
   # ---- the server's line of a wait ------------------------------------------
 
   test "a workspace thread that waits on its person gets one line of the server's on today's daily thread, " <>

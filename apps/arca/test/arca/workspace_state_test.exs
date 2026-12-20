@@ -389,6 +389,61 @@ defmodule Arca.WorkspaceStateTest do
     end
   end
 
+  describe "a report reads Done only while no task card of the room is open" do
+    test "reported with a task open, the room reads Working; the card that closes the last, " <>
+           "while the reporting turn still runs, reads Done with no second report",
+         %{actor: a, w: w, t: t} do
+      {:ok, [%{key: book}, %{key: plan}, _done, _note]} =
+        Arca.Cards.put(a, t.id, %{
+          fence: t.fence,
+          cards: [
+            %{"title" => "Book the stay", "kind" => "task"},
+            %{"title" => "Plan the basics", "kind" => "task"},
+            %{"title" => "Pick dates", "kind" => "task", "mark" => "done"},
+            %{"title" => "What we know", "kind" => "note"}
+          ]
+        })
+
+      {:ok, _} = report(a, t)
+      assert {state(a, w), rule(a, w)} == {"open", "open"}
+
+      {:ok, _} = close!(a, t, book, "done")
+      assert {state(a, w), rule(a, w)} == {"open", "open"}
+
+      {:ok, _} = close!(a, t, plan, "dropped")
+      assert {state(a, w), rule(a, w)} == {"done", "done"}
+
+      finish!(a, t)
+      assert {state(a, w), rule(a, w)} == {"done", "done"}
+    end
+
+    test "after the reporting turn ended, the person's dismissal of the last open task on the " <>
+           "canvas reads Done at once",
+         %{actor: a, w: w, t: t} do
+      {:ok, [%{id: book}]} =
+        Arca.Cards.put(a, t.id, %{
+          fence: t.fence,
+          cards: [%{"title" => "Book the stay", "kind" => "task"}]
+        })
+
+      {:ok, _} = report(a, t)
+      finish!(a, t)
+      assert {state(a, w), rule(a, w)} == {"open", "open"}
+
+      {:ok, _} =
+        Arca.Cards.send(a, w.id, %{
+          frame: w.id,
+          canvas: "t:alice.board:1.0.0",
+          acts: [%{"card" => book, "act" => "dismiss"}],
+          person_id: a.user_id,
+          origin: :interactive,
+          frame_credential: Arca.Test.Cards.frame!(a, w.id, a.user_id).id
+        })
+
+      assert {state(a, w), rule(a, w)} == {"done", "done"}
+    end
+  end
+
   describe "every writer of a row the rule reads settles the room, a recovery too" do
     test "a paused turn taken over runs again and reads Working", %{actor: a, w: w, t: t} do
       p = pause!(a, t)
@@ -640,6 +695,10 @@ defmodule Arca.WorkspaceStateTest do
         cards: [%{"title" => "Which date?", "asks" => "words"}]
       })
   end
+
+  # A card's mark set by the turn that holds it.
+  defp close!(a, t, key, mark),
+    do: Arca.Cards.put(a, t.id, %{fence: t.fence, cards: [%{"card" => key, "mark" => mark}]})
 
   defp requests(a, w) do
     import Ecto.Query, only: [from: 2]

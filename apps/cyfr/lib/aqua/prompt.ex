@@ -115,6 +115,11 @@ defmodule Aqua.Prompt do
           zone: String.t() | nil
         }
 
+  # Said between the soul's file and CYFR's part: a file the person keeps,
+  # an earlier release's stock one among them, may still say how a turn's
+  # words and a report are told, which CYFR's part alone now says.
+  @above "Where your file above says otherwise, CYFR's instructions below stand.\n\n"
+
   # Said to the soul alone, when it is offered `card.put`: how the work is
   # written as cards, the two rules a canvas's `params` keep, and what a
   # canvas's message is. It names no canvas: the manifest that governs is
@@ -129,10 +134,10 @@ defmodule Aqua.Prompt do
            "Hand a card to a crew member with `crew.ask` naming it in `card`, post a result " <>
            "to its card with `thread.post` naming it in `card`, and close a card with its " <>
            "`mark` when its work is accepted. A workspace thread is not done while a task " <>
-           "card of it is still open: go on with that task, or close one no longer wanted " <>
-           "with its `mark` `dropped`; `workspace.report` refuses `done` until none is " <>
-           "open. A report that lands on the daily thread may settle a card of it: close " <>
-           "that card. When a member's reply asks the person, answer " <>
+           "card of it is still open, and reads open until none is, reported or not: go on " <>
+           "with that task, or close one no longer wanted with its `mark` `dropped`. A " <>
+           "report that lands on the daily thread may settle a card of it: close that card. " <>
+           "When a member's reply asks the person, answer " <>
            "it yourself when you know the answer, or else ask the person with a card, your " <>
            "recommendation in its words.\n\n" <>
            "- Before writing cards for a thread of your own, read the manifest of the " <>
@@ -197,6 +202,7 @@ defmodule Aqua.Prompt do
           [
             String.trim_trailing(prompt),
             "\n\n---\n\n",
+            @above,
             briefing(ctx.instance, own_tools?, search?, loader?, writes?, cards?)
           ]
 

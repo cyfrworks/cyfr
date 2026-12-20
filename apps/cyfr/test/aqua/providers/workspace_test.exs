@@ -855,8 +855,8 @@ defmodule Aqua.Providers.WorkspaceTest do
     assert [%{snapshot: %{"summary" => ^said}}] = records(ctx, "workspace_report")
   end
 
-  test "a report is refused while a task card of the job stands open, naming it and both " <>
-         "ways on; once each is done or dropped, it lands",
+  test "a report with a task card open lands and says the job stays open while it is, " <>
+         "naming the open tasks and no tool; closing them reads done with no second report",
        %{ctx: ctx, daily: daily} do
     workspace = open!(ctx, daily)
     turn = running!(ctx, work!(ctx, workspace))
@@ -874,36 +874,16 @@ defmodule Aqua.Providers.WorkspaceTest do
         ]
       })
 
-    report = fn ->
-      Workspace.handle(
-        "workspace",
-        Sanctum.Context.enter_guest(ctx),
-        Map.merge(lineage_of(turn), %{
-          "action" => "report",
-          "outcome" => "done",
-          "summary" => "Dates picked."
-        })
-      )
-    end
+    # Taken as any report is, and the job reads open while its tasks are:
+    # a note, a done and a dropped task are none of them.
+    assert {:ok, %{state: "open", note: note}} = report!(ctx, turn, "Dates picked.")
 
-    # The open tasks are named, and the two ways on: go on with them, or
-    # close one no longer wanted. A note, a done and a dropped task are
-    # not in the way.
-    assert {:error, {:conflict, said}} = report.()
+    assert note ==
+             "The daily thread is told, as a post of its own. The job stays open while these " <>
+               "task cards are open: #{book} «Book the stay», #{plan} «Plan the basics»."
 
-    assert said ==
-             "This job is not done while a task card of it is still open: " <>
-               "#{book} «Book the stay», #{plan} «Plan the basics». Go on with them, or close " <>
-               "each one no longer wanted with card.put and its mark dropped (done for one " <>
-               "that is finished), then report again."
-
-    assert records(ctx, "workspace_report") == []
+    assert [%{snapshot: %{"summary" => "Dates picked."}}] = records(ctx, "workspace_report")
     assert thread(ctx, workspace.id).workspace_state == "open"
-
-    # Asked again with nothing changed, it is refused again: an ordinary
-    # answer, which writes nothing.
-    assert {:error, {:conflict, ^said}} = report.()
-    assert records(ctx, "workspace_report") == []
 
     {:ok, _} =
       Tape.put_cards(ctx, turn, %{
@@ -911,8 +891,55 @@ defmodule Aqua.Providers.WorkspaceTest do
         cards: [%{"card" => book, "mark" => "done"}, %{"card" => plan, "mark" => "dropped"}]
       })
 
-    assert {:ok, %{state: "done"}} = report.()
-    assert [%{snapshot: %{"summary" => "Dates picked."}}] = records(ctx, "workspace_report")
+    assert thread(ctx, workspace.id).workspace_state == "done"
+    assert length(records(ctx, "workspace_report")) == 1
+  end
+
+  test "a report with no task open says nothing of tasks", %{ctx: ctx, daily: daily} do
+    workspace = open!(ctx, daily)
+    turn = running!(ctx, work!(ctx, workspace))
+
+    assert {:ok, %{state: "done", note: "The daily thread is told, as a post of its own."}} =
+             report!(ctx, turn, "Done.")
+  end
+
+  test "a report from a crew thread, or from Today with a task of its own open, is refused " <>
+         "as reporting no workspace thread",
+       %{ctx: ctx, daily: daily} do
+    workspace = open!(ctx, daily)
+    {:ok, child} = Threads.crew_thread(actor(ctx), workspace.id, "planner")
+
+    {:ok, %{turn: member}} =
+      TurnStorage.accept_message(actor(ctx), child.id, %{
+        message: %{author: ctx.user_id, sent_by: "person", content: "plan it"},
+        turn: %{agent: "planner", requested_by: ctx.user_id, origin: :interactive}
+      })
+
+    assert {:error, {:invalid_argument, "workspace.report reports the workspace thread" <> _}} =
+             report!(ctx, running!(ctx, member), "Done.")
+
+    today = running!(ctx, turn!(ctx, daily.id))
+
+    {:ok, [_task]} =
+      Tape.put_cards(ctx, today, %{
+        fence: today.fence,
+        cards: [%{"title" => "Today's task", "kind" => "task"}]
+      })
+
+    assert {:error, {:invalid_argument, "workspace.report reports the workspace thread" <> _}} =
+             report!(ctx, today, "Done.")
+  end
+
+  defp report!(ctx, turn, summary) do
+    Workspace.handle(
+      "workspace",
+      Sanctum.Context.enter_guest(ctx),
+      Map.merge(lineage_of(turn), %{
+        "action" => "report",
+        "outcome" => "done",
+        "summary" => summary
+      })
+    )
   end
 
   describe "the state's moves" do

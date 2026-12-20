@@ -311,6 +311,10 @@ defmodule Aqua.PromptTest do
     # CYFR's words for every agent, Aqua's included, the same for every
     # agent on one kind of brain, and what a crew member is told before
     # them: a crew member has no prompt of its own.
+    # Between the soul's file and CYFR's part: CYFR's instructions stand
+    # where the file says otherwise.
+    @above "Where your file above says otherwise, CYFR's instructions below stand.\n\n"
+
     @part_one "## Working in CYFR\n\n- Do the work with your tools. Never tell the person to " <>
                 "run a command, visit a site or take a step by hand that a tool can take, and " <>
                 "never say a service is unavailable before you have looked: the " <>
@@ -477,7 +481,7 @@ defmodule Aqua.PromptTest do
                crew <> "\n\n" <> part_one <> @program
 
       assert opening(ctx, [agent: agent()] ++ loader) ==
-               "You are Aqua.\n\n---\n\n" <> part_one <> @program
+               "You are Aqua.\n\n---\n\n" <> @above <> part_one <> @program
 
       for agent <- [member("coder"), agent()] do
         text = Prompt.compose(ctx, [agent: agent] ++ loader).text
@@ -503,10 +507,10 @@ defmodule Aqua.PromptTest do
     # of the member it runs on.
     test "the soul opens with its own prompt, then CYFR's part for its brain", %{ctx: ctx} do
       assert opening(ctx, agent: agent(), own_tools?: true, search?: true) ==
-               "You are Aqua.\n\n---\n\n" <> @part_one <> @program <> @search
+               "You are Aqua.\n\n---\n\n" <> @above <> @part_one <> @program <> @search
 
       assert opening(ctx, agent: agent()) ==
-               "You are Aqua.\n\n---\n\n" <> @part_one
+               "You are Aqua.\n\n---\n\n" <> @above <> @part_one
 
       refute without_scrolls(Prompt.compose(ctx, agent: agent()).text) =~ "folder"
 
@@ -695,14 +699,14 @@ defmodule Aqua.PromptTest do
         assert cards =~ "`thread.post` naming it in `card`"
         assert cards =~ "close a card with its `mark` when its work is accepted"
 
-        # A job with a task still open is not done: the turn goes on with it
-        # or drops it, and the report refuses done until none is open; a
-        # report on the daily thread closes the card it settles there.
+        # A job with a task still open is not done: it reads open, reported
+        # or not, and the turn goes on with the task or drops it; a report
+        # on the daily thread closes the card it settles there.
         assert cards =~
-                 "A workspace thread is not done while a task card of it is still open: go on " <>
-                   "with that task, or close one no longer wanted with its `mark` `dropped`; " <>
-                   "`workspace.report` refuses `done` until none is open. A report that lands " <>
-                   "on the daily thread may settle a card of it: close that card."
+                 "A workspace thread is not done while a task card of it is still open, and " <>
+                   "reads open until none is, reported or not: go on with that task, or close " <>
+                   "one no longer wanted with its `mark` `dropped`. A report that lands on the " <>
+                   "daily thread may settle a card of it: close that card."
 
         assert cards =~
                  "When a member's reply asks the person, answer it yourself when you know the " <>
@@ -1331,6 +1335,37 @@ defmodule Aqua.PromptTest do
 
       refute Prompt.compose(ctx, agent: agent()).text =~
                "Where you are"
+    end
+
+    test "a CYFR updated from alpha.22 keeps its stock file, and CYFR's part, after it, says it " <>
+           "stands where that file still says to post the result and tell the report",
+         %{ctx: ctx} do
+      file = File.read!(Path.expand("../support/fixtures/aqua_alpha22.md", __DIR__))
+      {:ok, parsed} = Aqua.Files.Agent.parse("aqua", file)
+      soul = %{"name" => "aqua", "prompt" => parsed.prompt, "tools" => parsed.tools}
+      above = "Where your file above says otherwise, CYFR's instructions below stand."
+
+      # The shipped file says neither any more: how a turn's words and a
+      # report are told is CYFR's part alone.
+      shipped = File.read!(Path.expand("../../../../seed/aqua/aqua.md", __DIR__))
+      refute shipped =~ "post what you make with `thread.post`"
+      refute shipped =~ "where you tell the person"
+
+      for {where, old, new} <- [
+            {%{kind: :workspace, title: "Moon report", tags: [], ask: "write it"},
+             "post what you make with `thread.post`", "never to say again what your reply says"},
+            {%{kind: :daily}, "where you tell the person", "so never tell it again"}
+          ] do
+        text = Prompt.compose(ctx, agent: soul, where: where).text
+
+        # The file says the old thing, the sentence follows the file, and
+        # CYFR's own rule comes after the sentence.
+        assert [file_part, cyfr_part] = String.split(text, above, parts: 2)
+        assert file_part =~ old
+        assert String.ends_with?(file_part, "\n\n---\n\n")
+        refute cyfr_part =~ old
+        assert cyfr_part =~ new
+      end
     end
 
     test "where/2 reads a workspace thread's first opening and its tags as they stand, which " <>

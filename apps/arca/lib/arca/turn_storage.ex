@@ -115,7 +115,10 @@ defmodule Arca.TurnStorage do
        turns' in the order the room recorded them, `ended_order`), so the
        thread never reads other than the last report the person was given
        there; a crew member's decides only where it has none there, tied
-       `error`, then `stopped`, then `done`;
+       `error`, then `stopped`, then `done`; a `done` stands only while no
+       task card of the thread is open (`Prima.Card.open_task?/1`, the
+       canvas's own count), and reads `open` while one is, until a card
+       write closes the last;
     5. `open` when nothing ended it.
 
   A turn of a page's call (`page_call`) is never the thread's work and
@@ -1342,14 +1345,26 @@ defmodule Arca.TurnStorage do
   # move it asks under the room's locks: it waits on its person while a
   # card of it is visible and waiting (`waiting_card?/2`), whatever work
   # runs; otherwise it is the table over the room's one read (`room!/3`,
-  # `room_state/1`). `except` names a turn the rule reads the room without
-  # (a nudge's turn asking, as it starts, whether its line still stands).
+  # `room_state/1`), where a `done` stands only while no task card of the
+  # thread is open (`reported/3`). `except` names a turn the rule reads the
+  # room without (a nudge's turn asking, as it starts, whether its line
+  # still stands).
   # arca:db-raise-ok inside the caller's transaction
   defp work_state!(athanor_id, %Thread{kind: "workspace"} = workspace, except \\ nil) do
     if waiting_card?(athanor_id, workspace.id),
       do: "needs_you",
-      else: room_state(room!(athanor_id, workspace, except))
+      else: reported(room_state(room!(athanor_id, workspace, except)), athanor_id, workspace)
   end
+
+  # A thread reported done with a task card still open, as its canvas
+  # counts them (`Arca.Cards.open_task?/2`), reads open: its work is not
+  # finished. The card write that closes the last one asks the rule again
+  # (`settle_state!/2`), and the thread reads done with no second report.
+  # arca:db-raise-ok inside the caller's transaction
+  defp reported("done", athanor_id, workspace),
+    do: if(Arca.Cards.open_task?(athanor_id, workspace), do: "open", else: "done")
+
+  defp reported(state, _athanor_id, _workspace), do: state
 
   # The table, in its order: work that can run reads `open`; a paused
   # turn, whatever waits behind it, `stopped`, its pause line saying why;
