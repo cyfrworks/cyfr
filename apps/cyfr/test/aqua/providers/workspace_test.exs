@@ -691,7 +691,9 @@ defmodule Aqua.Providers.WorkspaceTest do
                  "action" => "open",
                  "thread" => daily.id,
                  "title" => "Plan the garden",
-                 "ask" => ask
+                 "ask" => ask,
+                 # A zone nobody knows is none.
+                 "time_zone" => "Not/A_Zone"
                })
 
       assert %{opened_from: nil, workspace_state: "open"} = thread(ctx, id)
@@ -706,6 +708,7 @@ defmodule Aqua.Providers.WorkspaceTest do
                Tape.payload(opening)
 
       assert from == %{"thread" => daily_id}
+      refute Map.has_key?(Tape.payload(opening), "time_zone")
 
       # Nothing of theirs stands on the daily thread but the pointer.
       assert [%{kind: "pointer", author: ^me, workspace_id: ^id}] = rows(ctx, daily.id)

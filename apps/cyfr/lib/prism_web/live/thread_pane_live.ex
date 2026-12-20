@@ -41,7 +41,10 @@ defmodule PrismWeb.ThreadPaneLive do
   person's road (`workspace.open` naming today's daily thread), titled by
   their first line (`Aqua.title_from/1`) and tagged with nothing; the pane
   turns to it and asks its host to show it. Nothing is made before the
-  send, and a refused one leaves the words in the box.
+  send, and a refused one leaves the words in the box. The box keeps its
+  draft under `new` (`AquaChat`), which a send that opens lets go, and it
+  carries the screen's zone, as a send does. While the assistant cannot
+  answer (the page says why) nothing opens and Send cannot be pressed.
   While the pane shows a thread and is in sight the person has seen it:
   the read mark moves to the newest row when the thread opens and as each
   row lands (`Aqua.mark_read/3`, forward only). The host says whether the
@@ -879,6 +882,9 @@ defmodule PrismWeb.ThreadPaneLive do
       message == "" and not has_uploads ->
         {:noreply, socket}
 
+      socket.assigns.drafting and unanswered?(socket.assigns.model_ready) ->
+        {:noreply, socket}
+
       socket.assigns.drafting ->
         open_work(socket, message)
 
@@ -1590,25 +1596,57 @@ defmodule PrismWeb.ThreadPaneLive do
 
     with {:ok, %{id: daily}} <- PrismWeb.Ops.call_tool(ctx, "thread.today", %{}),
          {:ok, %{workspace: id}} <-
-           PrismWeb.Ops.call_tool(ctx, "workspace.open", %{
-             "thread" => daily,
-             "ask" => message,
-             "title" => Aqua.title_from(message)
-           }) do
+           PrismWeb.Ops.call_tool(
+             ctx,
+             "workspace.open",
+             Map.reject(
+               %{
+                 "thread" => daily,
+                 "ask" => message,
+                 "title" => Aqua.title_from(message),
+                 "time_zone" => socket.assigns.time_zone
+               },
+               fn {_k, v} -> is_nil(v) end
+             )
+           ) do
       tell_host(socket, {:open_thread, id})
-      {:noreply, open_thread(socket, thread_of(ctx, id))}
+
+      {:noreply,
+       socket
+       |> push_event("aqua:sent", %{thread: "new"})
+       |> open_thread(thread_of(ctx, id))}
     else
       {:error, reason} -> {:noreply, refuse_work(socket, reason)}
     end
   end
 
-  # Why new work did not open, in a sentence the person reads. The
-  # gate's own bound on the ask, a refusal before the provider runs, is
-  # the one the person's words can pass; any other is a send's.
+  # Why new work did not open, in a sentence the person reads. The ask is
+  # bounded twice: by the gate in characters, before the provider runs,
+  # and by the provider in bytes, which letters of more than one byte
+  # reach first. Either is too long for new work; any other refusal is a
+  # send's.
   defp refuse_work(socket, %Prima.Refusal{reason: {:invalid_argument, "Field 'ask' " <> _}}),
-    do: put_flash(socket, :error, "That is too long for new work: up to 32 KiB of text.")
+    do: too_long(socket)
+
+  defp refuse_work(socket, :message_too_long), do: too_long(socket)
 
   defp refuse_work(socket, reason), do: refuse(socket, reason)
+
+  defp too_long(socket),
+    do: put_flash(socket, :error, "That is too long for new work: up to 32 KiB of text.")
+
+  # Whether the assistant cannot answer, which the page says in place of
+  # the box's invitation: new work then opens nothing, since its thread
+  # could only fail.
+  defp unanswered?(model_ready),
+    do:
+      model_ready in [:no_model, :no_key] or match?({:unseated, _}, model_ready) or
+        match?({:program, _, _}, model_ready)
+
+  # The box's draft key (`AquaChat`): its thread's, or new work's own, so
+  # words typed there wait for the person's return until they are sent.
+  defp draft_key(true, _thread), do: "new"
+  defp draft_key(false, thread), do: thread && thread.id
 
   # One send, identified once: the envelope carries the message id, the
   # `client_id` and every argument, so a retry — the person's, the pane's
@@ -2673,7 +2711,7 @@ defmodule PrismWeb.ThreadPaneLive do
             id={@dom <> "-textarea"}
             phx-hook="AquaChat"
             data-author={@context.user_id}
-            data-thread={@thread && @thread.id}
+            data-thread={draft_key(@drafting, @thread)}
             name="message"
             phx-change="update_input"
             rows="1"
@@ -2687,7 +2725,8 @@ defmodule PrismWeb.ThreadPaneLive do
             size="sm"
             disabled={
               (@roster == [] and not @preparing?) or
-                (@input == "" and @uploads.attachments.entries == [])
+                (@input == "" and @uploads.attachments.entries == []) or
+                (@drafting and unanswered?(@model_ready))
             }
             title="Send (Enter). Shift+Enter makes a new line."
             aria-label="Send (Enter). Shift+Enter makes a new line."

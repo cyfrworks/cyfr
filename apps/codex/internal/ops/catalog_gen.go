@@ -9161,6 +9161,8 @@ type WorkspaceOpenArgs struct {
 	Scrolls Field[[]string] `json:"scrolls,omitzero"`
 	// open: keep this work's browser apart from the person's other work
 	Apart Field[bool] `json:"apart,omitzero"`
+	// open, the person's own: the time zone of the screen the ask was written on, such as Asia/Singapore, which the times it names are read in
+	TimeZone Field[string] `json:"time_zone,omitzero"`
 }
 
 // MarshalJSON supplies the operation's fixed action discriminator.

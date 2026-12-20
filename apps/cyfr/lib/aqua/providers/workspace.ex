@@ -67,7 +67,9 @@ defmodule Aqua.Providers.Workspace do
   words, written for this thread alone (New in Aqua's panel,
   `PrismWeb.ThreadPaneLive`), and its envelope names the daily thread
   and no asking post. Either way the pointer and the report land on
-  that daily thread. `report` is a chain's only, from a turn of the workspace
+  that daily thread. The person's opening keeps the zone of the screen it
+  was written on (`time_zone`), as their line does; an unknown zone is
+  none, and Aqua's road names none, its asking line keeping its own. `report` is a chain's only, from a turn of the workspace
   thread it reports. `canvas` is a chain's only, the soul's own turn
   under its person (`Arca.TurnStorage.own_turn/3`): from a daily thread
   for a workspace thread it names, or from a workspace thread for itself;
@@ -155,6 +157,10 @@ defmodule Aqua.Providers.Workspace do
             ),
             Arg.new("apart", :boolean,
               description: "open: keep this work's browser apart from the person's other work"
+            ),
+            Arg.new("time_zone", :string,
+              description:
+                "open, the person's own: the time zone of the screen the ask was written on, such as Asia/Singapore, which the times it names are read in"
             )
           ],
           answers: [opened_answer()],
@@ -355,17 +361,16 @@ defmodule Aqua.Providers.Workspace do
             sent_by: from.sent_by,
             content: ask,
             payload:
-              scrolled(
-                %{
-                  "ask" => ask,
-                  "asked_by" => from.person,
-                  "from" => from_of(from),
-                  "refs" => refs,
-                  "apart" => apart,
-                  "title" => title
-                },
-                scrolls
-              )
+              %{
+                "ask" => ask,
+                "asked_by" => from.person,
+                "from" => from_of(from),
+                "refs" => refs,
+                "apart" => apart,
+                "title" => title
+              }
+              |> scrolled(scrolls)
+              |> zoned(from.zone)
           },
           pointer: pointer(from, workspace_id, title, opening_id),
           files: fn thread_id, message_id -> stored(ctx, thread_id, message_id, files) end,
@@ -435,6 +440,12 @@ defmodule Aqua.Providers.Workspace do
   defp scrolled(payload, []), do: payload
   defp scrolled(payload, scrolls), do: Map.put(payload, "scrolls", scrolls)
 
+  # The zone of the screen the person wrote the ask on, kept as a line of
+  # theirs keeps it (`Aqua.Runner.send_message/5`), which the reader tells
+  # the work where it is not the one its turn was told (`Aqua.Reader`).
+  defp zoned(payload, nil), do: payload
+  defp zoned(payload, zone), do: Map.put(payload, "time_zone", zone)
+
   # Who opens, from the plane the call is on: a turn of the soul in a
   # daily thread, or the person's own session naming a daily thread.
   # The opener writes the opening and the pointer (`author`, `sent_by`),
@@ -453,7 +464,8 @@ defmodule Aqua.Providers.Workspace do
          origin: origin,
          asked: turn.message_id,
          author: Prima.Author.agent(),
-         sent_by: turn.agent
+         sent_by: turn.agent,
+         zone: nil
        }}
     else
       {:ok, _not_daily} -> {:error, :not_addressable}
@@ -474,7 +486,8 @@ defmodule Aqua.Providers.Workspace do
          origin: ctx.origin,
          asked: newest(args["refs"]),
          author: user_id,
-         sent_by: Aqua.Runner.Admission.person()
+         sent_by: Aqua.Runner.Admission.person(),
+         zone: if(Aqua.Day.zone?(args["time_zone"]), do: args["time_zone"])
        }}
     else
       {:ok, _not_daily} -> {:error, :not_a_daily_thread}

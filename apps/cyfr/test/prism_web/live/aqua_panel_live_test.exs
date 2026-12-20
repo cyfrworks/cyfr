@@ -5538,8 +5538,12 @@ defmodule PrismWeb.AquaPanelLiveTest do
 
       # The press made nothing, and leaving leaves nothing.
       assert {:error, :not_found} = Threads.day(actor, day)
+      # The panel stays open for the next page, which opens it on the
+      # thread on screen.
+      assert has_element?(child!(desktop!(conn), "aqua-panel"), "#aqua-panel-sheet")
       pick_chat!(panel, team)
       external!(panel, team)
+      assert marked(panel) == [team.id]
       assert Threads.list(actor, kind: "workspace") == []
       assert unwritten_today?(actor, day)
 
@@ -5552,6 +5556,8 @@ defmodule PrismWeb.AquaPanelLiveTest do
 
       words = "\n\nPlan the garden\nwith raised beds by the fence"
       pane |> form("#aqua-panel-pane-composer", %{"message" => words}) |> render_submit()
+      # The words kept for New's return go with the send that opened.
+      assert_push_event(pane, "aqua:sent", %{thread: "new"})
 
       assert [work] = Threads.list(actor, kind: "workspace")
       assert %{title: "Plan the garden", tags: tags} = work
@@ -5590,6 +5596,44 @@ defmodule PrismWeb.AquaPanelLiveTest do
       end
     end
 
+    # New's box keeps its words under a key of its own (`AquaChat`, whose
+    # keeping is assets/test/aqua_chat/draft.test.mjs's), so whichever way
+    # the person leaves, by Today, a chat or Escape, New again names the
+    # same draft; Today's box names its own.
+    test "New's box names its own draft wherever the person leaves it for and comes back from",
+         %{conn: conn, team: team} do
+      panel = child!(settled_desktop!(conn), "aqua-panel")
+      new_box = ~s(#aqua-panel-pane-textarea[data-thread="new"])
+
+      new! = fn ->
+        panel |> aqua!() |> element("#aqua-strip-start") |> render_click()
+        pane = child!(panel, "aqua-panel-pane")
+        wait_until(fn -> has_element?(pane, new_box) end)
+        pane
+      end
+
+      pane = new!.()
+
+      pane
+      |> element("#aqua-panel-pane-textarea")
+      |> render_change(%{"message" => "half a thought"})
+
+      panel |> element("#aqua-strip-thread-daily button") |> render_click()
+      wait_until(fn -> not has_element?(pane, new_box) end)
+      assert has_element?(pane, ~s(#aqua-panel-pane-textarea[data-thread^="thread_"]))
+      new!.()
+
+      pick_chat!(panel, team)
+      external!(panel, team)
+      new!.()
+
+      render_click(panel, "close", %{})
+      refute has_element?(panel, "#aqua-panel-sheet")
+      new!.()
+
+      Cyfr.Test.Sandbox.end_views()
+    end
+
     test "new work refused keeps its words in the box and says why, and opens nothing",
          %{conn: conn, me: me} do
       actor = Sanctum.Context.actor(me)
@@ -5606,6 +5650,15 @@ defmodule PrismWeb.AquaPanelLiveTest do
       assert html =~ "That is too long for new work: up to 32 KiB of text."
       assert :sys.get_state(pane.pid).socket.assigns.drafting
       assert :sys.get_state(pane.pid).socket.assigns.input == words
+      assert Threads.list(actor, kind: "workspace") == []
+
+      # Letters of two bytes each: within the gate's count of characters,
+      # past the provider's of bytes, and the same sentence.
+      words = String.duplicate("é", 16 * 1024 + 1)
+      html = pane |> form("#aqua-panel-pane-composer", %{"message" => words}) |> render_submit()
+      assert html =~ "That is too long for new work: up to 32 KiB of text."
+      refute html =~ "per line"
+      assert :sys.get_state(pane.pid).socket.assigns.drafting
       assert Threads.list(actor, kind: "workspace") == []
 
       Cyfr.Test.Sandbox.end_views()
