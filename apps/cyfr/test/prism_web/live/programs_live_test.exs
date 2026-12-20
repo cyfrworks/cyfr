@@ -1303,18 +1303,18 @@ defmodule PrismWeb.ProgramsLiveTest do
 
     # A change of a program's hosts forgets what was known of it
     # (`Opus.Brain.known/3`, by the row's epoch). Its Check opens the window
-    # on the check, sent, with the install offered beside it, since nothing
-    # says either way.
+    # on the check, sent, with no install offered before its answer, which is
+    # what says whether the program is there; refused, both are offered.
     test "a program whose hosts changed offers Check, and its window checks it at once",
          %{conn: conn, athanor: athanor} do
-      controller!()
+      fake = controller!()
       row = brain_row!(athanor, "opencode")
       known!(athanor, row, :version, "1.14.0")
       known!(athanor, row, :checked, %{at: DateTime.utc_now(), ready: true})
       {view, _html} = mount_athanor(conn, "/programs", athanor)
       refute has_element?(view, ~s(tr[data-name="opencode"] [data-test="check"]))
 
-      {:ok, _row} =
+      {:ok, row} =
         Arca.ProgramStorage.update(ctx(athanor), "opencode", %{hosts: ~s(["opencode.ai"])})
 
       {view, _html} = mount_athanor(conn, "/programs", athanor)
@@ -1324,7 +1324,14 @@ defmodule PrismWeb.ProgramsLiveTest do
 
       assert has_element?(view, "#set-up-window #set-up-check", "Checking…")
       assert has_element?(view, ~s(#set-up-window [data-test="set-up-check"]))
-      assert has_element?(view, ~s(#set-up-window [data-test="set-up-install"]), "Install")
+      install = ~s(#set-up-window [data-test="set-up-install"])
+      refute has_element?(view, install)
+
+      drives!(fake, row, fn -> has_element?(view, install, "Install") end, %{
+        "check" => &%{"t" => "refused", "id" => &1["id"], "reason" => "Not here."}
+      })
+
+      assert has_element?(view, ~s(#set-up-window [data-test="set-up-check"]), "Check again")
     end
 
     test "a check refused again shows the program's own reason", %{
@@ -1379,13 +1386,27 @@ defmodule PrismWeb.ProgramsLiveTest do
       |> element(~s(#set-up-window button[phx-click="close"][aria-label="Close"]))
       |> render_click()
 
-      assert cell(view, "claude-code", "state") == "Installing…"
+      Prima.Test.Wait.wait_until(
+        fn -> cell(view, "claude-code", "state") == "Installing…" end,
+        5_000,
+        "the row"
+      )
+
+      # Another screen says so too.
+      {elsewhere, _html} = mount_athanor(conn, "/programs", athanor)
+      assert cell(elsewhere, "claude-code", "state") == "Installing…"
 
       drives!(fake, row, fn -> has_element?(view, answer, "No room.") end, %{
         "update" => &%{"t" => "refused", "id" => &1["id"], "reason" => "No room."}
       })
 
       assert cell(view, "claude-code", "state") == "Check failed"
+
+      Prima.Test.Wait.wait_until(
+        fn -> cell(elsewhere, "claude-code", "state") == "Check failed" end,
+        5_000,
+        "its end"
+      )
     end
 
     # OpenCode answers on its own free models with nothing signed in, and

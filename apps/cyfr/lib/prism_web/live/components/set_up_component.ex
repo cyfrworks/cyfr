@@ -28,10 +28,10 @@ defmodule PrismWeb.SetUpComponent do
   program's own terminal (`{:set_up, :terminal, name}`), drawn here from
   the page's `terminal`; asking the program again once a step moved it
   (`{:set_up, :moved, name}`); a finished sign-in (`{:set_up, :signed_in,
-  name}`); and closing (`{:set_up, :close}`). An install runs on when the
-  window closes, so the page is told as one starts, `{:set_up,
-  :installing, name}`, and as one is refused, `{:set_up, :install_refused,
-  name, sentence}`, the sentence nil where the window says it. Closing early decides
+  name}`); and closing (`{:set_up, :close}`). An install is the program's
+  own and runs on when the window closes (`Opus.Brain.update/3`), so every
+  page knows of it; the page is told why one was refused while the window
+  is not on it, `{:set_up, :install_refused, name, sentence}`. Closing early decides
   nothing else: the page's row shows the next step as its button
   (`row_button/1`), and its state in the words every page gives it
   (`state_words/2`). "Use an API key instead" goes to the page's `keys`
@@ -57,8 +57,6 @@ defmodule PrismWeb.SetUpComponent do
   alias Phoenix.LiveView.JS
   alias PrismWeb.TerminalComponent
 
-  @install_lost "The install stopped before it answered. Install it again."
-
   # A step's state: nil before it ran, `:running`, `{:done, detail}` or
   # `{:refused, sentence}`. The sign-in also stands `{:waiting, page}`
   # while its login waits on the person, `page` the link, its host, the
@@ -72,7 +70,6 @@ defmodule PrismWeb.SetUpComponent do
      |> assign(:facts, %{})
      |> assign(:terminal, nil)
      |> assign(:keys, nil)
-     |> assign(:installing, MapSet.new())
      |> fresh()}
   end
 
@@ -115,11 +112,6 @@ defmodule PrismWeb.SetUpComponent do
     opened? = name(program) != name(socket.assigns.program)
     socket = if opened?, do: socket |> cancel_all() |> fresh(), else: socket
     socket = assign(socket, Map.delete(assigns, :start))
-
-    socket =
-      if opened? and MapSet.member?(socket.assigns.installing, name(program)),
-        do: assign(socket, :install, :running),
-        else: socket
 
     step =
       case assigns[:start] do
@@ -206,11 +198,8 @@ defmodule PrismWeb.SetUpComponent do
     %{context: ctx, program: %{name: name}} = socket.assigns
     tag = CyfrWeb.ContextGuard.capture(ctx)
 
-    send(self(), {:set_up, :installing, name})
-
     socket
     |> assign(:install, :running)
-    |> update(:installing, &MapSet.put(&1, name))
     |> start_async({:install, {name, tag}}, fn ->
       {tag,
        with {:ok, args} <- shown(ctx, name) do
@@ -299,20 +288,17 @@ defmodule PrismWeb.SetUpComponent do
   def handle_async({:install, {name, _tag}}, {:ok, {tag, result}}, socket),
     do:
       CyfrWeb.ContextGuard.deliver(
-        install_over(socket, name),
+        socket,
         tag,
         &{:noreply, installed(&1, name, result)}
       )
 
-  # Nothing cancels an install, so one whose call ended unanswered was
-  # lost, and is said so where an install's refusal is.
-  def handle_async({:install, {name, tag}}, {:exit, _reason}, socket),
-    do:
-      CyfrWeb.ContextGuard.deliver(
-        install_over(socket, name),
-        tag,
-        &{:noreply, installed(&1, name, {:error, @install_lost})}
-      )
+  # An install whose call was lost goes on, or never began: the page says
+  # which (`facts/3`).
+  def handle_async({:install, {name, _tag}}, {:exit, _reason}, socket) do
+    mine? = name(socket.assigns.program) == name and socket.assigns.install == :running
+    {:noreply, if(mine?, do: assign(socket, :install, nil), else: socket)}
+  end
 
   def handle_async(:sign_in, {:ok, {tag, result}}, socket),
     do: CyfrWeb.ContextGuard.deliver(socket, tag, &{:noreply, signing_in(&1, result)})
@@ -338,7 +324,6 @@ defmodule PrismWeb.SetUpComponent do
         if program.sign_in == :optional, do: check(socket), else: socket
 
       {:error, reason} ->
-        send(self(), {:set_up, :install_refused, name, nil})
         assign(socket, :install, {:refused, error_message(reason)})
     end
   end
@@ -407,10 +392,6 @@ defmodule PrismWeb.SetUpComponent do
     assign(socket, :check, {:refused, error_message(reason)})
   end
 
-  # An install under way no longer is.
-  defp install_over(socket, name),
-    do: update(socket, :installing, &MapSet.delete(&1, name))
-
   # A sign-in that ended is said, and its page and code leave the window.
   defp ended(socket, sentence),
     do: assign(socket, sign_in: {:refused, sentence}, finishing: false)
@@ -473,8 +454,9 @@ defmodule PrismWeb.SetUpComponent do
   What the window reads of a program (`facts`), from how its row stands
   (`row`: `:ready`, `:program_missing`, or why it does not stand), what the
   page knows of it (`known`: its `account`, `nil` when an answer said
-  neither, `:checking`, `:installing` or `:not_checked` when none did; its last
-  `listing`, `version` and `checked`) and why its terminal did not open.
+  neither, `:checking` or `:not_checked` when none did; its last
+  `listing`, `version` and `checked`, and whether it is `installing` now)
+  and why its terminal did not open.
   It is installed once it answered: an account answer, a version it
   named or a check it passed. Nothing known, as after a change of the
   row or a restore (`Opus.Brain.known/3`), and a failed check alone say
@@ -485,11 +467,13 @@ defmodule PrismWeb.SetUpComponent do
   def facts(row, known, terminal_refused) do
     known = known || %{}
     account = known[:account]
+    installing = known[:installing] == true
 
     %{
       row: row,
+      installing: installing,
       installed:
-        row == :ready and
+        row == :ready and not installing and
           (account in [:signed_in, :signed_out] or known[:version] != nil or
              match?(%{ready: true}, known[:checked]) or
              (account == nil and not match?(%{ready: false}, known[:checked]))),
@@ -512,6 +496,7 @@ defmodule PrismWeb.SetUpComponent do
   @spec state(map(), map()) :: String.t()
   def state(%{state: :ready, name: name}, known) do
     case known[name] do
+      %{installing: true} -> "installing"
       %{checking: true} -> "checking"
       %{account: account} when account != nil -> to_string(account)
       _neither -> "installed"
@@ -574,11 +559,12 @@ defmodule PrismWeb.SetUpComponent do
   @doc """
   Whether a program last did not answer, by what is known of it (`known/4`
   of the Aqua page's roster), and how: `:check_failed` with its reason,
-  `:no_answer` when none came, nil while it is asked again, and for one
+  `:no_answer` when none came, nil while it is asked again or installed, and for one
   that answered or is known signed out, which its account says.
   """
   @spec unanswered(map() | nil) :: :check_failed | :no_answer | nil
   def unanswered(%{checking: true}), do: nil
+  def unanswered(%{installing: true}), do: nil
 
   def unanswered(%{account: account, checked: %{ready: false} = checked})
       when account in [nil, :signed_in, :not_checked],
@@ -691,6 +677,10 @@ defmodule PrismWeb.SetUpComponent do
   def render(assigns) do
     program_name = assigns.program.name
 
+    # An install begun before the window opened, or on another screen, too.
+    assigns =
+      if assigns.facts[:installing], do: assign(assigns, :install, :running), else: assigns
+
     assigns =
       assigns
       |> assign(:installed?, installed?(assigns))
@@ -699,6 +689,14 @@ defmodule PrismWeb.SetUpComponent do
       |> assign(:plan, plan(assigns))
       |> assign(:checked, checked(assigns))
       |> assign(:checking?, assigns.check == :running or assigns.facts[:checking] == true)
+      # While the program is asked or checked, whether it is there is what
+      # the answer says: no install is offered before it.
+      |> assign(
+        :asked?,
+        assigns.install == nil and
+          (assigns.check == :running or assigns.facts[:checking] == true or
+             assigns.facts[:account] == :checking)
+      )
       |> assign(:optional?, assigns.program.sign_in == :optional)
       |> checkable()
       |> assign(
@@ -736,13 +734,17 @@ defmodule PrismWeb.SetUpComponent do
             <.step n={1} title="Install" done={@installed?} id="set-up-install">
               <:state :if={@installed? and @version}>{@version}</:state>
               <:state :if={@install == :running}>Installing…</:state>
+              <:state :if={@asked? and not @installed?}>Checking…</:state>
               <p :if={@installed?} class="text-label text-text-secondary">
                 Installed on your CYFR with its vendor's own installer, in a folder of its own.
               </p>
               <p :if={not @installed?} class="text-label text-text-secondary">
                 CYFR installs {@program.title} with its vendor's own installer, in a folder of its own.
               </p>
-              <div :if={not @installed?} class="mt-2 flex flex-wrap items-center gap-3">
+              <div
+                :if={not @installed? and not @asked?}
+                class="mt-2 flex flex-wrap items-center gap-3"
+              >
                 <button
                   type="button"
                   phx-click="install"

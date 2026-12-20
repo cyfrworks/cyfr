@@ -4,8 +4,9 @@
 defmodule Cyfr.Bus.ProgramRows do
   @moduledoc """
   The athanor's programs changed, on `Cyfr.Bus.program_rows/1`: a row
-  written, or the tool list of a program CYFR talks MCP to moved. Readers
-  re-read them; an MCP listener tells its client `tools/list_changed`.
+  written, the tool list of a program CYFR talks MCP to moved, or an
+  install or update of a brain's program began or what it last failed with
+  ended (`Opus.Brain`). Readers re-read them; an MCP listener tells its client `tools/list_changed`.
 
   `instance` is the opening of the CYFR the message is about; `Cyfr.Bus`
   sets it as it publishes, from the actor or the instance it is given.
