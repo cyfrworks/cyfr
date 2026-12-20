@@ -2177,14 +2177,24 @@ defmodule PrismWeb.ThreadPaneLive do
     path = if route, do: String.replace_prefix(path || "", "/a/" <> route, ""), else: path
 
     case PrismWeb.Nav.page(path || "") do
-      %{label: label} -> label <> filled(URI.decode_query(query || ""))
+      %{key: key, label: label} -> label <> filled(key, query)
       nil -> nil
     end
   end
 
-  # A new form's name, where the address fills one in (Schedules' `new`).
-  defp filled(%{"new" => _, "name" => name}) when name != "", do: " with “#{name}” filled in"
-  defp filled(_query), do: ""
+  # The name a page's new form is filled with from the address, said only
+  # where the page fills it, by the page's own reading of the query as it
+  # receives it (`PrismWeb.SchedulesLive.prefill/1`).
+  defp filled("schedules", query) when is_binary(query) do
+    case PrismWeb.SchedulesLive.prefill(Plug.Conn.Query.decode(query)) do
+      %{"name" => name} -> if String.trim(name) == "", do: "", else: " with “#{name}” filled in"
+      _none -> ""
+    end
+  rescue
+    Plug.Conn.InvalidQueryError -> ""
+  end
+
+  defp filled(_page, _query), do: ""
 
   # A navigate lands on a page the console serves or nowhere: the link,
   # focused on this pane's athanor, must resolve in the router, and a
@@ -3773,9 +3783,11 @@ defmodule PrismWeb.ThreadPaneLive do
 
   defp speaker(%{sent_by: agent}, _members, _ctx), do: agent_name(agent)
 
-  defp aqua?(%{kind: "opening"}), do: false
-  defp aqua?(%{author: @agent_author, sent_by: name}), do: Prima.AgentRef.soul?(name)
-  defp aqua?(_msg), do: false
+  defp aqua?(%{kind: "opening"} = msg), do: not asked_through?(msg) and souls?(msg)
+  defp aqua?(msg), do: souls?(msg)
+
+  defp souls?(%{author: @agent_author, sent_by: name}), do: Prima.AgentRef.soul?(name)
+  defp souls?(_msg), do: false
 
   defp agent_name(name) do
     if Prima.AgentRef.soul?(name), do: "Aqua", else: name
@@ -3864,8 +3876,12 @@ defmodule PrismWeb.ThreadPaneLive do
   defp role_of(%{kind: "error"}), do: "error"
   # The server's lines: a note, a nudge, and the line a stopped turn leaves.
   defp role_of(%{kind: kind}) when kind in ["system", "nudge", "turn_aborted"], do: "system"
-  # A workspace thread's opening is its person's ask, whoever wrote it down.
-  defp role_of(%{kind: "opening"}), do: "user"
+  # A workspace thread's opening is its person's where they wrote it or
+  # Aqua wrote down their ask; one Aqua opened of its own is Aqua's.
+  defp role_of(%{kind: "opening", sent_by: @person}), do: "user"
+
+  defp role_of(%{kind: "opening"} = msg),
+    do: if(asked_through?(msg), do: "user", else: role_of(%{msg | kind: "text"}))
 
   defp role_of(%{author: @agent_author} = msg),
     do: if(ended?(msg), do: "ended", else: "assistant")
@@ -3928,17 +3944,18 @@ defmodule PrismWeb.ThreadPaneLive do
     do: nil
 
   # A copy of an assistant's line is the person's, and says so.
-  # An opening Aqua wrote for the person who asked names them first.
+  # An opening Aqua wrote down from a person's line names them first; one
+  # Aqua opened of its own is Aqua's.
   defp author_label(%{kind: "opening", sent_by: agent} = msg, members, ctx)
        when agent != @person do
-    case Threads.payload(msg)["asked_by"] do
-      asker when asker == ctx.user_id ->
+    case {asked_through?(msg), Threads.payload(msg)["asked_by"]} do
+      {true, asker} when asker == ctx.user_id ->
         "You, through #{agent_name(agent)}"
 
-      asker when is_binary(asker) ->
+      {true, asker} when is_binary(asker) ->
         "#{label_for(members, asker, ctx)}, through #{agent_name(agent)}"
 
-      _unnamed ->
+      _own ->
         agent_name(agent)
     end
   end
@@ -3949,6 +3966,11 @@ defmodule PrismWeb.ThreadPaneLive do
       Threads.payload(msg)["shared_agent"] == true
     )
   end
+
+  # Whether an opening an agent wrote is a person's ask written down: its
+  # envelope says the line it was written from was theirs
+  # (`Aqua.Providers.Workspace`).
+  defp asked_through?(msg), do: match?(%{"from" => %{"by" => "person"}}, Threads.payload(msg))
 
   # A member from the labels read at mount; anyone since gone by the same
   # rule.

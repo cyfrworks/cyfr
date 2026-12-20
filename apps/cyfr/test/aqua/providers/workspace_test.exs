@@ -758,6 +758,34 @@ defmodule Aqua.Providers.WorkspaceTest do
                Workspace.handle("workspace", Sanctum.Context.enter_guest(ctx), args)
     end
 
+    test "an opening the soul writes from a person's line says so; from a schedule's fire it is its own",
+         %{ctx: ctx, daily: daily} do
+      by = fn turn ->
+        args =
+          Map.merge(lineage_of(turn), %{"action" => "open", "title" => "Job", "ask" => "do it"})
+
+        {:ok, %{workspace: id}} =
+          Workspace.handle("workspace", Sanctum.Context.enter_guest(ctx), args)
+
+        [opening] = rows(ctx, id)
+        Tape.payload(opening)["from"]
+      end
+
+      assert %{"by" => "person"} = by.(turn!(ctx, daily.id))
+
+      {:ok, %{turn: fired}} =
+        TurnStorage.accept_message(actor(ctx), daily.id, %{
+          message: %{
+            author: Prima.Author.system(),
+            sent_by: Prima.Author.system(),
+            content: "Schedule morning: look at the news"
+          },
+          turn: %{agent: "aqua", requested_by: ctx.user_id, origin: :schedule}
+        })
+
+      refute Map.has_key?(by.(fired), "by")
+    end
+
     test "a new thread asks nothing of the person's screen: the post in their daily thread names it",
          %{ctx: ctx, daily: daily} do
       :ok = Runner.subscribe(ctx.instance, daily.id, ctx.athanor_id)

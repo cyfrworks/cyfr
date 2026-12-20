@@ -817,6 +817,14 @@ defmodule PrismWeb.SchedulesLiveTest do
       assert words.("15 8 * * 3", winter, "Etc/UTC") == "Every Wednesday at 8:15 AM"
       assert words.("0 8 * * 7", winter, "Etc/UTC") == "Every Sunday at 8:00 AM"
       assert words.("5 4 1 * *", winter, "Etc/UTC") == "The 1st of every month at 4:05 AM"
+      # What it fires on, however spelled: a list of the weekdays as their range.
+      assert words.("30 23 * * 1,2,3,4,5", winter, "Asia/Singapore") ==
+               "Tuesday to Saturday at 7:30 AM"
+
+      assert words.("30 23 * * 1-5", winter, "Asia/Singapore") ==
+               "Tuesday to Saturday at 7:30 AM"
+
+      assert words.("0 6 * 1-12 *", winter, "Etc/UTC") == "Every day at 6:00 AM"
       assert words.("0 9 1 * 1", winter, "Etc/UTC") == nil
       assert words.("0 9,17 * * *", winter, "Etc/UTC") == nil
       assert words.("0 24 * * *", winter, "Etc/UTC") == nil

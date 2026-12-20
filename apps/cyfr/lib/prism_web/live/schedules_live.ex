@@ -373,12 +373,24 @@ defmodule PrismWeb.SchedulesLive do
      |> open_new(params)}
   end
 
+  @doc """
+  What an address's query, as the page reads it (`handle_params/3`), fills
+  the New Schedule form with: nil when it opens no form (no `new`), else
+  each field it holds as text, one held as other than a string
+  (`name[a]=b`) read as absent. The one reading of it: the page opens its
+  form by it, and Aqua's offer of the page says the name it fills in by it
+  (`PrismWeb.ThreadPaneLive`).
+  """
+  @spec prefill(map()) :: %{String.t() => String.t()} | nil
+  def prefill(%{"new" => _} = params),
+    do: for({key, value} <- params, is_binary(value), into: %{}, do: {key, value})
+
+  def prefill(_params), do: nil
+
   # `?new` opens the New Schedule form filled with what the query names;
   # the form's own read of the reagents waits for the connection.
-  defp open_new(socket, %{"new" => _} = params) do
-    # A field the query holds as other than a string (`name[a]=b`) is
-    # read as absent.
-    params = for {key, value} <- params, is_binary(value), into: %{}, do: {key, value}
+  defp open_new(socket, %{"new" => _} = query) do
+    params = prefill(query)
     cron = params["cron_expression"] || ""
 
     preset =
@@ -995,26 +1007,35 @@ defmodule PrismWeb.SchedulesLive do
     end
   end
 
-  # A cron of one time of day: minute, hour, and every day of every month,
-  # weekdays, one day of the week (0 and 7 both Sunday) or the 1st.
+  # A cron of one time of day, by what it fires on as the scheduler reads it
+  # (`Opus.cron/1`), however it is spelled: one minute and one hour, every
+  # month, and every day, the weekdays, one day of the week or the 1st.
   defp one_time_of_day(cron) do
-    with [_, minute, hour, dom, dow] <-
-           Regex.run(~r/\A(\d{1,2}) (\d{1,2}) (\*|1) \* (\*|1-5|[0-7])\z/, cron),
-         {minute, hour} when minute < 60 and hour < 24 <-
-           {String.to_integer(minute), String.to_integer(hour)},
-         kind when kind != nil <- timed_kind(dom, dow) do
+    with {:ok, %{minute: [minute], hour: [hour], month: month, dom: dom, dow: dow}} <-
+           Opus.cron(cron),
+         true <- every?(month, 1..12),
+         kind when kind != nil <- timed_kind(every?(dom, 1..31), dom, every?(dow, 0..6), dow) do
       {cron, {kind, hour, minute}}
     else
       _other -> nil
     end
   end
 
-  defp timed_kind("1", "*"), do: :monthly
-  defp timed_kind("1", _dow), do: nil
-  defp timed_kind("*", "*"), do: :daily
-  defp timed_kind("*", "1-5"), do: :weekdays
-  defp timed_kind("*", "0"), do: {:weekly, 7}
-  defp timed_kind("*", day), do: {:weekly, String.to_integer(day)}
+  defp every?(values, range), do: Enum.sort(Enum.uniq(values)) == Enum.to_list(range)
+
+  defp timed_kind(true, _dom, true, _dow), do: :daily
+  defp timed_kind(false, [1], true, _dow), do: :monthly
+
+  defp timed_kind(true, _dom, false, dow) do
+    case Enum.sort(Enum.uniq(dow)) do
+      [1, 2, 3, 4, 5] -> :weekdays
+      [0] -> {:weekly, 7}
+      [day] -> {:weekly, day}
+      _days -> nil
+    end
+  end
+
+  defp timed_kind(_dom?, _dom, _dow?, _dow), do: nil
 
   # The next instant, at or after `now`, a cron of `kind` fires at `hour`
   # and `minute` UTC.

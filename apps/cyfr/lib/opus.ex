@@ -662,6 +662,14 @@ defmodule Opus do
     as: :fire_text
 
   @doc """
+  A cron expression's fields as the scheduler reads them, each the values
+  it fires on, or why it is no cron (`Opus.Schedules.Cron.parse/1`): what
+  the Schedules page reads a schedule's time in words from.
+  """
+  @spec cron(String.t()) :: {:ok, Opus.Schedules.Cron.t()} | {:error, String.t()}
+  defdelegate cron(expr), to: Opus.Schedules.Cron, as: :parse
+
+  @doc """
   Cancel a running execution of the context's athanor; only a running
   execution can be cancelled. See `Opus.Dispatch.cancel/2`.
   """

@@ -791,9 +791,14 @@ defmodule PrismWeb.AquaPanelLiveTest do
     assert has_element?(panel, ~s(#aqua-panel-sheet[data-to="aqua"]))
     assert find_live_child(panel, "chat-thread-" <> team.id)
 
-    # Dismissed, it is gone.
+    # Dismissed, it is gone, its address with it.
     pane |> element(~s(button[phx-click="dismiss_link"])) |> render_click()
     refute has_element?(pane, "[data-opens]")
+
+    refute has_element?(
+             pane,
+             ~s(a[href="#{PrismWeb.Focus.path(route(mine), "/activities?id=req_abc")}"])
+           )
 
     # E8: a page Settings names is offered by its name, with the name of
     # what a new form there is filled with, never as its address.
@@ -806,6 +811,17 @@ defmodule PrismWeb.AquaPanelLiveTest do
              "[data-opens]",
              "Open Schedules with “nine o'clock check” filled in"
            )
+
+    # A filling is said only where the page does it, as the page reads the
+    # address: never on a page that fills nothing, nor for a name its form
+    # reads as absent.
+    for to <- ["/settings?new=&name=Example", "/schedules?new=&name=Example&name%5Bx%5D=Other"] do
+      intents(pane, you_thread, user, [%{kind: "navigate", to: to}])
+    end
+
+    assert has_element?(pane, ~s([data-opens="Settings"]))
+    assert has_element?(pane, ~s([data-opens="Schedules"]))
+    refute render(pane) =~ "“Example” filled in"
 
     # The turn the send started has ended, so no model call of it is
     # still being dispatched when the test does.

@@ -58,7 +58,10 @@ defmodule Aqua.Providers.Workspace do
   by what its arguments say. In a chain (the guest plane) it is a turn of
   the soul in a daily thread, found from the lineage the gate stamps
   (`Aqua.Tape.calling_turn/2`): its person asked, its turn's opening
-  message is the post that asked, and the refs and files are that daily
+  message is the post that asked (the envelope's `from` says `"by"
+  "person"` where that line is a person's, so the opening is their ask
+  written down; from a schedule's fire or another line it is the soul's
+  own), and the refs and files are that daily
   thread's posts. A turn of any other agent, of a crew member or of any
   other kind of thread is refused `:not_addressable`. Outside a chain it
   is the person's own interactive session (`consent: :interactive`),
@@ -468,7 +471,8 @@ defmodule Aqua.Providers.Workspace do
          asked: turn.message_id,
          author: Prima.Author.agent(),
          sent_by: turn.agent,
-         zone: nil
+         zone: nil,
+         by_person: person_line?(ctx, turn.message_id)
        }}
     else
       {:ok, _not_daily} -> {:error, :not_addressable}
@@ -513,11 +517,21 @@ defmodule Aqua.Providers.Workspace do
   # Where the opening was asked: the daily thread and message, and the
   # turn that opened it, whose chat asked beside the workspace thread's
   # turn is bound to (`Aqua.Crew`).
-  defp from_of(%{daily: daily, asked: asked, turn: turn}) do
+  defp from_of(%{daily: daily, asked: asked, turn: turn} = opener) do
     from = %{"thread" => daily.id}
     from = if asked, do: Map.put(from, "message", asked), else: from
+    from = if opener[:by_person], do: Map.put(from, "by", "person"), else: from
     if turn, do: Map.put(from, "turn", turn.id), else: from
   end
+
+  # Whether the line a turn opened on is a person's: an opening the soul
+  # writes from it is that person's ask, written down (`"by"`); from a
+  # schedule's fire, a webhook's or any other line it is the soul's own.
+  defp person_line?(ctx, message_id) when is_binary(message_id) do
+    match?({:ok, %{sent_by: "person"}}, Tape.message(ctx, message_id))
+  end
+
+  defp person_line?(_ctx, _message_id), do: false
 
   # The pointer post the daily thread shows: the opener's, naming the
   # workspace thread, its title and the opening it points at.
