@@ -1621,12 +1621,14 @@ defmodule PrismWeb.ShellThreadCanvasTest do
       to = PrismWeb.DesktopLive.thread_path(route, moon.id)
       assert_push_event(view, "navigate", %{to: ^to, replace: true})
       followed!(view)
-      assert offered(view) == [{"Open Shelved", link.(shelved.id)}]
+      # The other link stays under the thread it was offered in.
+      assert offered(view) == []
 
       # Today's thread has its link as any other.
       aqua_asks!(view, person, shows(today.id))
       press.(link.(today.id))
       wait_until(fn -> render(view) && shown(view) == "daily" end, 5_000, "today's")
+      assert offered(view) == [{"Open Shelved", link.(shelved.id)}]
     end
 
     # The form Aqua filled for a reagent's schedule (`Aqua.Loop`) is a page
