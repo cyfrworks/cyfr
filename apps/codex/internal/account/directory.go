@@ -14,6 +14,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/cyfr/codex/internal/refusal"
 )
 
 // DefaultDirectory is the directory an account lives at unless
@@ -51,15 +53,15 @@ func call(ctx context.Context, client *http.Client, method, address string, body
 	req.Header.Set("Accept", "application/json")
 	resp, err := client.Do(req)
 	if err != nil {
-		return 0, nil, fmt.Errorf("%w (%v)", ErrUnreachable, err)
+		return 0, nil, fmt.Errorf("%w (%w)", ErrUnreachable, err)
 	}
 	defer resp.Body.Close()
 	answer, err := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
 	if err != nil {
-		return 0, nil, fmt.Errorf("%w (%v)", ErrUnreachable, err)
+		return 0, nil, fmt.Errorf("%w (%w)", ErrUnreachable, err)
 	}
 	if resp.StatusCode >= 500 {
-		return 0, nil, fmt.Errorf("%w (HTTP %d)", ErrUnreachable, resp.StatusCode)
+		return 0, nil, fmt.Errorf("%w (%w)", ErrUnreachable, refusal.Status(resp.StatusCode))
 	}
 	return resp.StatusCode, answer, nil
 }

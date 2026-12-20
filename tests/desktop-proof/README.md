@@ -180,15 +180,13 @@ process reported gone has its page shown again. On GitHub's Linux runners the en
 over a minute; on the machine this proof was written on it reported the
 page gone within a tenth of a second.
 
-A script that failed keeps three things more, so that a wait that ran out
-names its cause: each CYFR's refusals, with when, their class and their
-reason (`refused-CELL.txt`, `refused.sh`), the end of its log
-(`cyfr-CELL.log`), and in the app's output why the app's cyfr could not
-reach a CYFR, which the page says in one sentence alone. The first two lose
-the cell's secrets and what `redact_log` names, then each address's query
-and fragment and the credential in its path (`scrub.mjs`). The setup proof
-keeps its folder's refusals, through its one scrub, and what every window
-showed.
+A script that failed keeps what each CYFR refused too (`refused-CELL.txt`,
+`refused.sh`; the setup proof keeps its folder's), so that a wait that ran
+out can name its cause: fields alone, when, the refusal's class and the
+operation's name, each one of a fixed set. Beside it the app's output says,
+in fixed words (refused, reset, timed out, a status), why the app's cyfr
+could not reach a CYFR. Neither holds a word anybody wrote, so neither needs
+a scrub.
 
 What a proof records holds no credential: headings and notices, never a
 page's text, and addresses cut at their fragment or query and without the

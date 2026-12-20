@@ -9,6 +9,8 @@
 #   kept     the client made, its setup failed and its removal refused: the
 #            run fails naming the container left, and keeps its scratch
 #            directory for a retry, starting no cleanup container
+#   unread   as kept, and docker answers neither what runs nor the removal:
+#            the removal is asked for and the container named all the same
 # Usage: tests/setup-proof/app-cleanup-test.sh
 # It needs node and npm's install of apps/codex/desktop (app.sh packs its
 # proof before it makes anything), and python3.
@@ -28,9 +30,9 @@ echo "$*" >>"$STANDIN_CALLS"
 case "$STANDIN_CASE $1" in
   "taken run") case " $* " in *"-client "*)
     echo "docker: Error response from daemon: Conflict. The container name is already in use by container \"0123\"." >&2; exit 125;; esac ;;
-  "kept run") case " $* " in *"-client "*) echo c0ffee1234; exit 0;; esac ;;
-  "kept exec") exit 1 ;;
-  "kept rm") echo "Error response from daemon: cannot remove container" >&2; exit 1 ;;
+  "kept run" | "unread run") case " $* " in *"-client "*) echo c0ffee1234; exit 0;; esac ;;
+  "kept exec" | "unread exec" | "unread ps") exit 1 ;;
+  "kept rm" | "unread rm") echo "Error response from daemon: cannot remove container" >&2; exit 1 ;;
 esac
 exit 0
 STANDIN
@@ -59,6 +61,10 @@ check "kept: the run fails naming the container left" \
   '[ "$status" != 0 ] && grep -q "^FAIL cleanup: could not remove the client container c0ffee1234;" "$BASE/kept/log"'
 check "kept: its scratch directory stays for a retry, and no cleanup container starts" \
   '[ -n "$(ls -A "$BASE/kept/tmp")" ] && ! grep -q -- "-clean " "$BASE/kept/calls"'
+
+run_case unread
+check "unread: a docker that does not say what runs leaves the client's removal asked for, and the container named" \
+  '[ "$status" != 0 ] && grep -qx "rm -f c0ffee1234" "$BASE/unread/calls" && grep -q "^FAIL cleanup: could not remove the client container c0ffee1234;" "$BASE/unread/log"'
 # What the kept case left is this test's own: its scratch holds no root's file.
 [ "$failures" = 0 ] || { echo "--- taken"; cat "$BASE/taken/log" "$BASE/taken/calls"; echo "--- kept"; cat "$BASE/kept/log" "$BASE/kept/calls"; }
 exit "$((failures > 0))"

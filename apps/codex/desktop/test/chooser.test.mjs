@@ -459,6 +459,17 @@ test("the list's + opens nothing by itself, however soon it is pressed", async (
   }
 })
 
+// In the middle of a setup the list's + shows that, as any load of the
+// chooser does, and still goes on to no CYFR.
+test("the list's + during a setup shows its progress, and opens nothing by itself", async () => {
+  const done = {setup: {run: 1, folder: "/home/ada/cyfr", steps: ["files", "settings", "images", "start"], done: true, seq: 6}}
+  const {$, went} = await chooser("", {folder: "/home/ada/cyfr", ...running(["files"], 2), cyfr: HOME, resume: HOME}, OPEN, APP + "&way=add",
+    {setup: {"/bootstrap/setup": [done]}})
+  assert.deepEqual([$("choose").hidden, $("setup").hidden], [true, false])
+  await settled()
+  assert.deepEqual([went.asked.map(([p]) => p), $("go").hidden], [["/bootstrap/setup"], false])
+})
+
 test("a paste into Connect while a Connect is in flight leaves the address it is connecting to", async () => {
   const {$, went} = await chooser("", {cyfr: HOME}, {error: "It did not answer."})
   $("connect").fire("submit")
