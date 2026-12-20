@@ -3486,9 +3486,7 @@ defmodule PrismWeb.ThreadPaneLive do
           </p>
           <%= case act["act"] do %>
             <% "answer" -> %>
-              <p class="whitespace-pre-wrap [overflow-wrap:anywhere]">
-                {answered(act["labels"], act["words"])}
-              </p>
+              <p class="whitespace-pre-wrap [overflow-wrap:anywhere]" phx-no-format>{answered(act["labels"], act["words"])}</p>
             <% "dismiss" -> %>
               <p>Dismissed</p>
             <% _change -> %>

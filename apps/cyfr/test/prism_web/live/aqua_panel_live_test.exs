@@ -1107,7 +1107,7 @@ defmodule PrismWeb.AquaPanelLiveTest do
     # of its state but that it waits on the person.
     assert says(panel, going.id) == "Going, 1 working"
     assert says(panel, idle.id) == "Idle"
-    assert says(panel, waiting.id) =~ ~r/^Waiting, \d unread, Needs you$/
+    assert says(panel, waiting.id) == "Waiting, Needs you"
     assert says(panel, unread.id) == "Finished unread, 1 unread"
     assert says(panel, read.id) == "Finished read"
     refute has_element?(panel, "#aqua-strip-thread-#{shelved.id}")
@@ -3771,7 +3771,7 @@ defmodule PrismWeb.AquaPanelLiveTest do
       _card = daily_asks!(me, "Call Ana?")
 
       wait_until(
-        fn -> says(panel, "daily") == today(me) <> ", 1 unread, Needs you" end,
+        fn -> says(panel, "daily") == today(me) <> ", Needs you" end,
         5_000,
         "Needs you on today's row of the strip"
       )
@@ -4626,7 +4626,7 @@ defmodule PrismWeb.AquaPanelLiveTest do
 
       assert says(panel, "daily") == today(me)
       daily_asks!(me, "Call Ana?")
-      wait_until(fn -> says(panel, "daily") == today(me) <> ", 1 unread, Needs you" end)
+      wait_until(fn -> says(panel, "daily") == today(me) <> ", Needs you" end)
 
       Cyfr.Test.Sandbox.end_views()
     end

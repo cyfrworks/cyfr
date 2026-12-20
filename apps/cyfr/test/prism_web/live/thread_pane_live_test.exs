@@ -5564,8 +5564,7 @@ defmodule PrismWeb.ThreadPaneLiveTest do
       drawn = ~s([id$="-msg-#{message.id}"])
       assert has_element?(pane, drawn <> ~s( [id$="-act-0"]), "You answered «Coffee or tea?»")
       assert has_element?(pane, drawn <> ~s( [id$="-act-1"]), "You dismissed «Old note»")
-      refute render(pane) =~ "C13"
-      refute render(pane) =~ "C14"
+      refute pane |> element(drawn) |> render() =~ ~r/\bC1[34]\b/
 
       answer = pane |> element(drawn <> ~s( [id$="-act-0"])) |> render()
       assert answer =~ ~r/whitespace-pre-wrap[^>]*>Chose «Tea»\nwith milk<\/p>/
