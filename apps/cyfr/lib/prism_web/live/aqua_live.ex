@@ -1796,7 +1796,7 @@ defmodule PrismWeb.AquaLive do
 
     cond do
       said[name] -> said[name]
-      known.installing -> nil
+      match?(%{installing: true}, known) -> nil
       SetUpComponent.unanswered(known) -> {:error, SetUpComponent.why_unanswered(known, heard)}
       heard != nil and known.account in [:not_checked, :signed_out] -> {:error, heard}
       true -> nil
