@@ -2939,10 +2939,9 @@ defmodule Aqua.LoopTest do
   end
 
   # A chat is shown through the person's own seat: one they sit in is
-  # linked; one that is gone, archived (for everyone or by them) or not
-  # theirs, and an own thread that is archived, gone or another athanor's,
-  # is refused to the model in one sentence that names none of it, and
-  # nothing is announced.
+  # linked; one that is gone, that they archived or that is not theirs, and
+  # a thread that is archived, gone or another athanor's, is refused to the
+  # model in one sentence that names none of it, and nothing is announced.
   test "ui.thread.show takes a chat the person sits in, and refuses any thread not open to them in one sentence",
        %{ctx: ctx, thread: thread} do
     user = ctx.user_id
@@ -2954,6 +2953,7 @@ defmodule Aqua.LoopTest do
     {:ok, theirs} = Sanctum.SharedThreads.create(instance, other.id, "Not theirs")
     shelved = workspace!(ctx)
     {:ok, _} = Arca.ThreadStorage.archive(Sanctum.Context.actor(ctx), shelved.id)
+    elsewhere = workspace!(%{ctx | athanor_id: Sanctum.TestContext.athanor!().id})
 
     refused =
       [
@@ -2961,7 +2961,8 @@ defmodule Aqua.LoopTest do
         theirs.id,
         Prima.UUID7.generate_id("sth"),
         shelved.id,
-        Prima.UUID7.generate_id("thread")
+        Prima.UUID7.generate_id("thread"),
+        elsewhere.id
       ]
 
     shows = fn id -> {"s" <> id, "ui", %{"kind" => "ui.thread.show", "thread" => id}} end

@@ -323,11 +323,10 @@ defmodule PrismWeb.ThreadPaneLive do
       |> assign(:own?, Users.own_athanor?(ctx.instance, ctx.user_id, ctx.athanor_id))
       |> assign(:links, leading(Map.get(session, "links", %{}), &linked(ctx, &1)))
       |> assign(:held_send, nil)
-      # The ids of the messages this pane sent, whether the page was
-      # touched since its latest send, and the thread its running turn
-      # linked to be taken to ("Going where the person asked").
+      # The ids of the messages this pane sent since the page was last
+      # touched, and the thread a turn answering one of them linked to be
+      # taken to ("Going where the person asked").
       |> assign(:sent, MapSet.new())
-      |> assign(:touched, false)
       |> assign(:going, nil)
       |> assign(:model_override, nil)
       |> assign(:models_by_provider, %{})
@@ -1191,10 +1190,12 @@ defmodule PrismWeb.ThreadPaneLive do
   def handle_event(taken, %{"to" => to}, socket) when taken in ["dismiss_link", "follow_link"],
     do: {:noreply, put_links(socket, Enum.reject(links_here(socket.assigns), &(&1.to == to)))}
 
-  # The page was pressed, typed, pasted or dropped on since this pane's
-  # latest send (the pane's hook, once each send): the turn's end takes the
-  # person nowhere. It carries nothing, and can only hold a move back.
-  def handle_event("touched", _params, socket), do: {:noreply, assign(socket, :touched, true)}
+  # The page was pressed, typed, pasted or dropped on, or left for a frame,
+  # since this pane's latest send (the pane's hook, once each send): every
+  # send before it is forgotten, so no turn answering one takes the person
+  # anywhere. It carries nothing, and can only hold a move back.
+  def handle_event("touched", _params, socket),
+    do: {:noreply, assign(socket, sent: MapSet.new(), going: nil)}
 
   def handle_event("validate_upload", _params, socket), do: {:noreply, socket}
 
@@ -1309,6 +1310,13 @@ defmodule PrismWeb.ThreadPaneLive do
   # The thread it is already on is left alone: a host that patched its
   # address to the thread this pane just created must not reset the tape.
   # `:new` turns it to new work not yet sent (`draft/1`).
+  # The host took the person where a thread's link under this thread led,
+  # as a press of it would: the link is taken, as a pressed one is.
+  def handle_info({:followed, id}, socket) do
+    links = Enum.reject(links_here(socket.assigns), &(linked_thread(&1.to) == id))
+    {:noreply, put_links(socket, links)}
+  end
+
   def handle_info({:switch_thread, id}, socket) do
     if id == on(socket) do
       {:noreply, socket}
@@ -2155,11 +2163,10 @@ defmodule PrismWeb.ThreadPaneLive do
   end
 
   # A send this pane made: its message is one of the pane's, and the page
-  # is watched afresh for a touch (`aqua:watch`, the pane's hook).
+  # is watched for a touch (`aqua:watch`, the pane's hook).
   defp watching(socket, message_id) do
     socket
     |> update(:sent, &MapSet.put(&1, message_id))
-    |> assign(:touched, false)
     |> push_event("aqua:watch", %{pane: pane_id(socket)})
   end
 
@@ -2182,11 +2189,11 @@ defmodule PrismWeb.ThreadPaneLive do
 
   defp going(socket, _intents, _message_id), do: socket
 
-  # The turn ended: completed, with the page untouched since the send, the
-  # thread it linked is asked of the host, which opens it as a press of
-  # the link lands; any other end takes no one anywhere.
-  defp go(%{assigns: %{going: id, touched: false}} = socket, %{status: "completed"})
-       when is_binary(id) do
+  # The turn ended completed, and the page was not touched since the send
+  # it answers (a touch forgets every send before it): the thread it linked
+  # is asked of the host, which takes the person there by the link's own
+  # road; any other end takes no one anywhere.
+  defp go(%{assigns: %{going: id}} = socket, %{status: "completed"}) when is_binary(id) do
     tell_host(socket, {:switch, id})
     assign(socket, :going, nil)
   end

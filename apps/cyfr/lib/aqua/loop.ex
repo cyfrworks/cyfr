@@ -1878,7 +1878,7 @@ defmodule Aqua.Loop do
   end
 
   defp showable(ctx, %{thread: id}) do
-    case Arca.ThreadStorage.get(Sanctum.Context.actor(ctx), id) do
+    case Tape.thread(ctx, id) do
       {:ok, %{archived_at: nil}} -> :ok
       _gone -> {:error, {:invalid_argument, @no_thread_shown}}
     end

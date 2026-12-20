@@ -182,9 +182,13 @@ defmodule PrismWeb.AquaPanelLive do
 
   Its pane may ask it to take the person to a thread their own message
   asked for (`{:switch, id}`, `PrismWeb.ThreadPaneLive`'s "Going where the
-  person asked"): the panel opens it as a press of the link lands, a chat
-  through the person's seat, only while it is open before them, no page
-  covers it and it asks about no chat; otherwise the link stands.
+  person asked"), which it does only while it is open before them, no page
+  covers it and it asks about no chat; otherwise the link stands. The page
+  gives up the keyboard first (`aqua:taken`: whatever held the focus lets
+  it go, and the next box to mount takes none), and the shell moves the
+  page to the link's own address as a new entry (`{:take, id}`), from
+  which the thread opens as the person's press of it would open it, Back
+  then showing the thread they asked from.
 
   Closed, the panel follows the thread its next open shows, the workspace
   thread on screen or today's, and its new lines float over the page at
@@ -1856,17 +1860,23 @@ defmodule PrismWeb.AquaPanelLive do
     do: {:noreply, assign(socket, :offers, links)}
 
   # The pane's turn ended where the person asked to be taken
-  # (`PrismWeb.ThreadPaneLive`'s "Going where the person asked"): the
-  # thread opens as a press of its link lands (`open_at/3`), while the
+  # (`PrismWeb.ThreadPaneLive`'s "Going where the person asked"), while the
   # panel is open before the person, covered by no page and asking about
-  # no chat, and the thread is still one of theirs or a chat. Otherwise
+  # no chat, and the thread is still one of theirs or a chat: the page
+  # gives up the keyboard (`aqua:taken`), so no box holds it after, and the
+  # shell takes the link's own road, the page moved to its address as a new
+  # entry, from which the thread opens as a press of it lands. Otherwise
   # nothing moves, and the link stands under the reply.
   def handle_info({:pane, _pane, {:switch, id}}, %{assigns: %{phase: :ready} = assigns} = socket)
       when is_binary(id) do
     if assigns.open and before_person?(assigns) and is_nil(assigns.external) and
-         (shared?(id) or own_thread(socket, id) != nil),
-       do: {:noreply, socket |> open_at(:list, id) |> remember()},
-       else: {:noreply, socket}
+         (shared?(id) or own_thread(socket, id) != nil) do
+      if socket.parent_pid, do: send(socket.parent_pid, {:take, id})
+      if is_pid(assigns.pane), do: send(assigns.pane, {:followed, id})
+      {:noreply, push_event(socket, "aqua:taken", %{})}
+    else
+      {:noreply, socket}
+    end
   end
 
   def handle_info({:pane, _pane, _message}, socket), do: {:noreply, socket}

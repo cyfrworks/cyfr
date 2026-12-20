@@ -75,6 +75,7 @@
 // takes every line away with it: none stays with nothing left to fade it.
 
 import {postureFor} from "./geometry.js"
+import {holdKeyboard} from "../hooks/aqua_chat.js"
 import {settingsOpen} from "../hooks/cover.js"
 import {threadOf} from "../hooks/shell_page.js"
 import {localTimes} from "../system_layer/index.js"
@@ -366,6 +367,9 @@ export const AquaFloat = {
 export const AquaPanelKeys = {
   mounted() {
     this.showing = this.el.dataset?.showing
+    // Aqua takes the person to a thread their message asked for: the page
+    // gives up the keyboard, and the box it comes to takes none.
+    this.handleEvent("aqua:taken", () => holdKeyboard())
     this.onKey = (event) => {
       if (!isToggle(event) || modalOpen()) return
       event.preventDefault()

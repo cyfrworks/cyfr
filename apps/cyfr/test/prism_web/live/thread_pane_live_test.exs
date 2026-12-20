@@ -3005,7 +3005,7 @@ defmodule PrismWeb.ThreadPaneLiveTest do
     # A turn that ends with no reply (a refused key, a failure) is not
     # announced as one.
     turn.(:turn_starting, user.user_id)
-    turn.(:turn_finished, nil)
+    turn.(:turn_finished, %{status: "completed"})
     assert announced.() == "Aqua stopped without a reply."
 
     {:ok, reply} =
@@ -3018,7 +3018,7 @@ defmodule PrismWeb.ThreadPaneLiveTest do
     turn.(:turn_starting, user.user_id)
     turn.(:turn_started, "trn_replied")
     turn.(:message, reply)
-    turn.(:turn_finished, nil)
+    turn.(:turn_finished, %{status: "completed"})
     assert announced.() == "Aqua replied."
   end
 
@@ -5202,7 +5202,7 @@ defmodule PrismWeb.ThreadPaneLiveTest do
       assert shown.() == {false, true}
       told.(:tool_activity, listed("trn_a", 1, []))
       assert shown.() == {true, false}
-      told.(:turn_finished, nil)
+      told.(:turn_finished, %{status: "completed"})
       assert shown.() == {false, false}
       Cyfr.Test.Sandbox.end_views()
     end
@@ -5218,7 +5218,7 @@ defmodule PrismWeb.ThreadPaneLiveTest do
       assert has_element?(pane, @rows, "Read a file")
 
       # After A's end.
-      told.(:turn_finished, nil)
+      told.(:turn_finished, %{status: "completed"})
       told.(:tool_activity, listed("trn_a", 1, [ran("Read a file", :running)]))
       refute has_element?(pane, @rows)
 

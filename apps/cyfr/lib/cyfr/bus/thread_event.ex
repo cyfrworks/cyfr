@@ -19,7 +19,11 @@ defmodule Cyfr.Bus.ThreadEvent do
     * `:turn_paused` — `%{turn_id:}`;
     * `:turn_fence` — `%{turn_id:, fence:}`, the running loop's fence;
     * `:queued` — how many turns wait;
-    * `:intents` — `%{intents:, user_id:}`;
+    * `:intents` — `%{intents:, user_id:}`, and `message_id:` on a turn's
+      own `ui` call, the message that turn answers, by which the pane that
+      sent it alone may take the person to a thread the intents link
+      (`PrismWeb.ThreadPaneLive`); an announcement that carries none, as
+      `workspace.open`'s own offer, is never followed;
     * `:usage` — what the thread's latest turn used, as its steps count
       it (`Aqua.Tape.usage/2`): `%{input:, output:, models:, accounting:}`,
       the models it ran and whether all of it was counted (`:complete`),

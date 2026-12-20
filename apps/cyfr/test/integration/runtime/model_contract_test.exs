@@ -704,7 +704,7 @@ defmodule Cyfr.ModelContractTest do
              &(&1.content =~ "Aqua could not answer: the provider said no")
            )
 
-    assert Enum.any?(played.seen.thread, &match?({:turn_finished, %{status: _}}, &1))
+    assert {:turn_finished, %{status: "failed"}} in played.seen.thread
 
     # The thread takes the next turn, which a script of its own plays.
     again = play(ctx, back(), played.thread)
@@ -798,7 +798,7 @@ defmodule Cyfr.ModelContractTest do
     assert [%{step_id: ^step_id}] =
              for({:delta_abandoned, marker} <- played.seen.thread, do: marker)
 
-    assert Enum.any?(played.seen.thread, &match?({:turn_finished, %{status: _}}, &1))
+    assert {:turn_finished, %{status: "failed"}} in played.seen.thread
 
     # The turn's runs ended with it: the call that trapped failed, and its
     # brain's describe, when one ran, completed.

@@ -22,8 +22,9 @@
 //   back as `restore_draft` when the pane mounts, so a reload mid-wait
 //   retries the same send under the same identity.
 // - `aqua:watch` (`{pane}`) follows each send of this pane: the first
-//   press, key, paste or drop anywhere on the page after it is told once
-//   as `touched`, which carries nothing. The server takes the person to a
+//   press, key, paste or drop anywhere on the page after it, or the page
+//   losing the focus (to a canvas app's frame, whose own events the page
+//   never hears), is told once as `touched`, which carries nothing. The server takes the person to a
 //   thread their message asked for only while none was told (the pane's
 //   "Going where the person asked"), so this can only hold a move back.
 
@@ -104,11 +105,13 @@ const Thread = {
       this.pushEventTo(this.el, "touched", {})
     }
     for (const kind of TOUCHES) document.addEventListener(kind, this._onTouch, true)
+    window.addEventListener("blur", this._onTouch)
   },
 
   _unwatch() {
     if (!this._onTouch) return
     for (const kind of TOUCHES) document.removeEventListener(kind, this._onTouch, true)
+    window.removeEventListener("blur", this._onTouch)
     this._onTouch = null
   },
 

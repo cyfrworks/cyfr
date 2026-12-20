@@ -4700,6 +4700,18 @@ defmodule PrismWeb.ShellLive do
   # (`shown_asked/2`). A pick the lookup refuses
   # is answered with the thread this screen shows (`{:shown, subject}`),
   # so the panel lets go of the pick it held waiting.
+  # Aqua's panel takes the person to a thread their own message asked for
+  # (`PrismWeb.AquaPanelLive`'s `{:switch, id}`) by the road of the link it
+  # offered: the page moves to that link's address as a new entry, as a
+  # press of it does, and the address's ask (`shell_key`) opens it.
+  def handle_info({:take, id}, socket) when is_binary(id),
+    do:
+      {:noreply,
+       move_page(
+         socket,
+         PrismWeb.Nav.href("/?shell=threads&ref=" <> id, socket.assigns.athanor_route)
+       )}
+
   def handle_info({:show_thread, subject}, socket) when is_binary(subject),
     do: {:noreply, socket |> shown_asked(subject) |> answer_unshown(subject)}
 

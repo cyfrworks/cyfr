@@ -1731,9 +1731,37 @@ defmodule PrismWeb.ShellThreadCanvasTest do
           "/?shell=threads&ref=" <> id
         )
 
+    # Aqua took the person to the thread `id` by its link's whole road: the
+    # page gave up the keyboard (`aqua:taken`), the shell moved the page to
+    # the link's own address as a new entry, the hook handed its ask to the
+    # shell (`shell_key`) as it does for a press, and the shell put the
+    # thread's address in that entry's place. Answers the history as a
+    # browser then holds it, Today's entry before the thread's: what Back
+    # and Forward show.
+    defp taken!(view, athanor, id) do
+      route = Sanctum.Tenancy.Athanors.route_slug(athanor)
+      link = link_to(athanor, id)
+      assert_push_event(panel(view), "aqua:taken", %{})
+      assert_push_event(view, "navigate", %{to: ^link} = moved)
+      refute Map.has_key?(moved, :replace)
+      render_hook(view, "shell_key", %{"key" => "threads", "ref" => id})
+
+      wait_until(
+        fn -> render(view) && render(panel(view)) && picked(view) == id end,
+        5_000,
+        "the thread taken to"
+      )
+
+      to = PrismWeb.DesktopLive.thread_path(route, id)
+      assert_push_event(view, "navigate", %{to: ^to, replace: true})
+      # A new entry after Today's, then replaced in place.
+      [PrismWeb.DesktopLive.path(route), to]
+    end
+
     # Nothing moved: today's thread is on screen, with the link under it.
     defp stayed!(view, athanor, id, name) do
       refute_push_event(view, "navigate", %{}, 50)
+      refute_push_event(panel(view), "aqua:taken", %{}, 0)
       assert picked(view) == "daily"
       assert pane_thread(view).kind == "daily"
       assert {"Open " <> name, link_to(athanor, id)} in offered(view)
@@ -1749,15 +1777,17 @@ defmodule PrismWeb.ShellThreadCanvasTest do
 
       turn!(view, person, asked, shows(garden.id))
 
-      wait_until(fn -> render(view) && picked(view) == garden.id end, 5_000, "the garden job")
+      # The earlier review's first fault (Today lost from history) and this
+      # review's F1: the move is the press's own road, so Back shows Today
+      # and Forward the job.
+      route = Sanctum.Tenancy.Athanors.route_slug(athanor)
 
-      to =
-        PrismWeb.DesktopLive.thread_path(Sanctum.Tenancy.Athanors.route_slug(athanor), garden.id)
+      assert taken!(view, athanor, garden.id) ==
+               [
+                 PrismWeb.DesktopLive.path(route),
+                 PrismWeb.DesktopLive.thread_path(route, garden.id)
+               ]
 
-      # The earlier review's first fault (Forward lost Today): the move is the
-      # press's own, the one address in the current one's place, and no other.
-      assert_push_event(view, "navigate", %{to: ^to, replace: true})
-      refute_push_event(view, "navigate", %{}, 50)
       followed!(view)
       assert pane_thread(view).id == garden.id
     end
@@ -1779,12 +1809,13 @@ defmodule PrismWeb.ShellThreadCanvasTest do
       :ok = Cyfr.Bus.subscribe_global(person.instance, Cyfr.Bus.shared_threads(ana.user_id))
 
       turn!(view, person, asked, shows(chat.id))
+      route = Sanctum.Tenancy.Athanors.route_slug(athanor)
 
-      wait_until(
-        fn -> render(view) && render(panel(view)) && picked(view) == chat.id end,
-        5_000,
-        "the chat on screen"
-      )
+      assert taken!(view, athanor, chat.id) ==
+               [
+                 PrismWeb.DesktopLive.path(route),
+                 PrismWeb.DesktopLive.thread_path(route, chat.id)
+               ]
 
       assert :sys.get_state(panel(view).pid).socket.assigns.external.id == chat.id
       refute_receive %Cyfr.Bus.SharedThreadChanged{}, 100
@@ -1808,7 +1839,23 @@ defmodule PrismWeb.ShellThreadCanvasTest do
       # Sent again, the page is watched afresh, and the next turn may go.
       again = sent!(view, person, "now open it")
       turn!(view, person, again, shows(garden.id))
-      wait_until(fn -> render(view) && picked(view) == garden.id end, 5_000, "the garden job")
+      taken!(view, athanor, garden.id)
+    end
+
+    # This review's F2: a touch forgets every send before it, so a later
+    # send does not make a turn answering an earlier one take anyone.
+    test "asked, then typed and sent \"no, stay here\", the first turn's end leaves the person there",
+         %{conn: conn, athanor: athanor, person: person, user: user} do
+      connected!(athanor, user)
+      edit!(person, %{"daily" => "t:local.no-canvas", "workspace" => "t:local.no-canvas"})
+      [garden] = workspaces!(athanor.id, ["Garden job"], 1)
+      view = conn |> shell!() |> before_them!(athanor)
+      asked = sent!(view, person, "open the garden job")
+      render_hook(pane(view), "touched", %{})
+      _later = sent!(view, person, "no, stay here")
+
+      turn!(view, person, asked, shows(garden.id))
+      stayed!(view, athanor, garden.id, "Garden job")
     end
 
     test "asked with Settings open over the canvas, the page and what is typed in it stay, and the link stands",
@@ -1942,7 +1989,7 @@ defmodule PrismWeb.ShellThreadCanvasTest do
 
       asked = sent!(view, person, "open the garden job")
       turn!(view, person, asked, shows(garden.id))
-      wait_until(fn -> render(view) && picked(view) == garden.id end, 5_000, "the garden job")
+      taken!(view, athanor, garden.id)
       refute picked(view) == plain.id
     end
   end

@@ -617,14 +617,26 @@ defmodule Aqua.PromptTest do
     assert instructions =~
              "- `ui.thread.show` takes them to a thread of theirs by its id, a daily or\n" <>
                "  workspace thread (`thread_...`) or a chat they sit in (`sth_...`), when\n" <>
-               "  they ask to go to one, and only then. It happens as your turn ends, if\n" <>
-               "  they are still on this thread and have touched nothing since they\n" <>
-               "  wrote; otherwise its link stands below your reply. You cannot know\n" <>
-               "  which, so say what is true of both"
+               "  they ask to go to one, and only then. From today's thread it happens as\n" <>
+               "  your turn ends, if they are still there and have touched nothing since\n" <>
+               "  they wrote; otherwise, and from any other thread always, its link\n" <>
+               "  stands below your reply. You cannot know which, so say what is true of\n" <>
+               "  both"
 
     assert instructions =~ "Never say they are there."
 
     assert instructions =~ "`workspace.open` needs no link from you"
+  end
+
+  # The `ui` tool reaches every turn, a workspace thread's Aqua and a crew
+  # member's too, and only today's thread's pane ever takes the person
+  # anywhere: its description says so, in words true of both outcomes.
+  test "the ui tool says a thread is opened from today's thread alone, and the link stands from any other" do
+    {tools, _unhanded} = Aqua.Loop.Request.tools(%{})
+    assert %{"description" => said} = Enum.find(tools, &(&1["name"] == "ui"))
+    assert said =~ "From today's thread, a thread they asked to go to (ui.thread.show)"
+    assert said =~ "otherwise, and from any other thread always, its link stands below"
+    assert said =~ "You cannot tell which, so say what is true of both."
   end
 
   test "the console prelude is part of the one composition, and lists no approvals", %{ctx: ctx} do
