@@ -7946,9 +7946,10 @@ defmodule PrismWeb.AquaLiveTest do
   # by the page: each message it gets meanwhile is dropped, as the guard
   # drops it while its person cannot be confirmed.
   defp deaf!(view, fun) do
-    %{out: out, checking: checking} = :sys.get_state(view.pid).socket.assigns
+    %{out: out, checking: checking, key_asks: keys} = :sys.get_state(view.pid).socket.assigns
     runs = for {_name, {:run, {run, _monitor}, _since}} <- checking, do: run
-    tasks = if out, do: [elem(out.task, 0) | runs], else: runs
+    presses = for {_provider, {:asking, {run, _monitor}, _ask}} <- keys, do: run
+    tasks = if(out, do: [elem(out.task, 0)], else: []) ++ runs ++ presses
     watches = for task <- tasks, do: Process.monitor(task)
     :ok = :sys.suspend(view.pid)
     fun.()
@@ -7960,6 +7961,7 @@ defmodule PrismWeb.AquaLiveTest do
           {:DOWN, _monitor, :process, _pid, _reason} -> drop.(drop)
           {:program_listing, _tag, _results} -> drop.(drop)
           {:check_all, _tag, _name, _answer} -> drop.(drop)
+          {:list_models, _tag, _provider, _ref, _ask, _answer} -> drop.(drop)
         after
           0 -> state
         end
@@ -8356,6 +8358,31 @@ defmodule PrismWeb.AquaLiveTest do
       )
 
       assert texts(view, other) == [@answered_no]
+      Cyfr.Test.Sandbox.end_views()
+    end
+
+    # A press whose word the page never heard ends at the page's next look,
+    # its run over: what it listed is kept nowhere, so the press is offered
+    # again. One whose run still waits on the person's card stands.
+    @tag mode: :reply
+    test "a press whose answer the page lost is offered again at its next look, and one still " <>
+           "out is not",
+         %{conn: conn, ctx: ctx} do
+      view = key_page(conn)
+      key_press!(view, ctx)
+      send(view.pid, :look)
+      # Both messages a look may send are behind two renders.
+      settled_render(view)
+      assert key_words_of(view) == "Asking…"
+      key_choose(view, "allow_once")
+      assert_receive {:respond, provider}, 8_000
+
+      deaf!(view, fn -> send(provider, {:list, ["late"]}) end)
+
+      assert key_words_of(view) == "Asking…"
+      send(view.pid, :look)
+      settled(fn -> key_words_of(view) == "No answer" end, "the press's end")
+      assert has_element?(view, @list_models <> ":not([disabled])")
       Cyfr.Test.Sandbox.end_views()
     end
 

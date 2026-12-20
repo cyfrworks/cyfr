@@ -156,7 +156,9 @@ defmodule PrismWeb.AquaLive do
   A page may lose the word that ends a wait. Each 90 seconds, the bound of
   an ask and of a check, it looks at what it waits for (`:look`): of a check
   or an install that is over it reads what is known of the program, and an
-  ask that is over it asks again.
+  ask that is over it asks again. A key's List its models that is over reads
+  No answer, its press offered again: what it listed is kept nowhere, and a
+  run of it may ask the person, so only their press starts one.
 
   A failed check asked the program's own default model. Once the program
   has listed its models the failure is that model's: the program's row says
@@ -218,8 +220,8 @@ defmodule PrismWeb.AquaLive do
       |> assign(:models_loaded, false)
       # The last listing answered that the models could not be read.
       |> assign(:models_unread, false)
-      # A key's List its models, by provider: `{:asking, monitor, ask}`
-      # (the page's ask it is, `asked/1`) while
+      # A key's List its models, by provider: `{:asking, run, ask}` (its run's
+      # process and monitor, and the page's ask it is, `asked/1`) while
       # its run is out, `{:failed, sentence}` once it listed nothing.
       |> assign(:key_asks, %{})
       # Programs and keys: the brains the page offers, how the roster's
@@ -541,9 +543,10 @@ defmodule PrismWeb.AquaLive do
   defp check_known?({:run, _run, _since}, nil), do: false
 
   # What the page waits for, each a process with its monitor.
-  defp awaited(%{out: out, checking: checking, installs: installs}) do
+  defp awaited(%{out: out, checking: checking, installs: installs, key_asks: keys}) do
     checks = for {_name, check} <- checking, do: elem(check, 1)
-    Enum.uniq(if(out, do: [out.task], else: []) ++ checks ++ Map.values(installs))
+    runs = for {_provider, {:asking, run, _ask}} <- keys, do: run
+    Enum.uniq(if(out, do: [out.task], else: []) ++ checks ++ runs ++ Map.values(installs))
   end
 
   # The key `pasted`, open here alone, handed to the vault under what CYFR
@@ -875,7 +878,7 @@ defmodule PrismWeb.AquaLive do
     listing = fn ctx, tag -> {:list_models, tag, provider, ref, ask, Aqua.models(ctx, ref)} end
 
     case watched(socket, listing) do
-      {:ok, {_pid, monitor}} -> put_key_ask(socket, provider, {:asking, monitor, ask})
+      {:ok, run} -> put_key_ask(socket, provider, {:asking, run, ask})
       {:error, _refused} -> put_key_ask(socket, provider, {:failed, @no_answer})
     end
   end
@@ -902,15 +905,17 @@ defmodule PrismWeb.AquaLive do
 
   # The key whose List its models is out, and the page once it is back.
   defp asking(assigns),
-    do: for({provider, {:asking, _monitor, _ask}} <- assigns.key_asks, do: provider)
+    do: for({provider, {:asking, _run, _ask}} <- assigns.key_asks, do: provider)
 
   # A key's List its models lost before it answered: every key's press is
   # offered again, and its row reads as a listing that gave no answer,
   # unless a later ask was made since: a loss is its ask's, as an answer
   # is, and one of an earlier ask ends its own Asking and nothing else.
   defp key_lost({:DOWN, monitor, :process, _pid, _reason} = down, socket) do
-    case Enum.find(socket.assigns.key_asks, &match?({_provider, {:asking, ^monitor, _ask}}, &1)) do
-      {provider, {:asking, _monitor, ask}} when ask < socket.assigns.asks ->
+    mine? = &match?({_provider, {:asking, {_pid, ^monitor}, _ask}}, &1)
+
+    case Enum.find(socket.assigns.key_asks, mine?) do
+      {provider, {:asking, _run, ask}} when ask < socket.assigns.asks ->
         {:noreply, update(socket, :key_asks, &Map.delete(&1, provider))}
 
       {provider, _asking} ->
@@ -922,13 +927,13 @@ defmodule PrismWeb.AquaLive do
   end
 
   defp asked_out(socket) do
-    for {_provider, {:asking, monitor, _ask}} <- socket.assigns.key_asks,
+    for {_provider, {:asking, {_pid, monitor}, _ask}} <- socket.assigns.key_asks,
         do: Process.demonitor(monitor, [:flush])
 
     update(
       socket,
       :key_asks,
-      &Map.reject(&1, fn {_provider, ask} -> match?({:asking, _monitor, _ask}, ask) end)
+      &Map.reject(&1, fn {_provider, ask} -> match?({:asking, _run, _ask}, ask) end)
     )
   end
 
@@ -1884,7 +1889,7 @@ defmodule PrismWeb.AquaLive do
   defp answer(_brain, _assigns), do: nil
 
   # A key's press as its row reads it.
-  defp pressed({:asking, _monitor, _ask}), do: :asking
+  defp pressed({:asking, _run, _ask}), do: :asking
   defp pressed(failed), do: failed
 
   # How a brain whose key is saved stands: a key bound is not a key the
