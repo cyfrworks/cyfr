@@ -533,13 +533,25 @@ defmodule PrismWeb.AquaLive do
          false <- run in Map.values(checking),
          do: Process.demonitor(monitor, [:flush])
 
-    assign(socket, :checking, checking)
+    socket |> assign(:checking, checking) |> heard_after(name)
+  end
+
+  # What the page's own ask answered of a program's account is older than
+  # a check that ended after it, which its owner keeps (`Opus.Brain`): it
+  # goes, and the owner's answer stands. A press's ask still out, and the
+  # page's ask that got no answer, which asks again, stay.
+  defp heard_after(socket, name) do
+    case socket.assigns.accounts[name] do
+      state when state in [:checking, :not_checked] -> socket
+      _answered -> update(socket, :accounts, &Map.delete(&1, name))
+    end
   end
 
   # The checks of `over`, no longer waited on here. One of a lost run still
   # out is watched in its place; one that ended since the run began is known.
   defp checks_over(socket, over) do
     socket = socket |> update(:checking, &Map.drop(&1, Map.keys(over))) |> watch_programs()
+    socket = Enum.reduce(Map.keys(over), socket, &heard_after(&2, &1))
 
     for {name, check} <- over, not is_map_key(socket.assigns.checking, name), reduce: socket do
       socket ->
@@ -2022,12 +2034,14 @@ defmodule PrismWeb.AquaLive do
   # word of a sign-in where it needs none, and did not last fail to answer,
   # or failed its check alone, which asks its default model, and listed
   # others. One CYFR ships no definition of is a member's own, and says
-  # itself whether it needs one.
+  # itself whether it needs one. While a press asks it, it stands as it did
+  # before, so step 2 keeps its place through the ask.
   defp connected?(programs, known, name) do
     shipped = Enum.find(programs || [], &(&1.name == name))
     stands = shipped == nil or shipped.state == :ready
     unsigned = shipped == nil or shipped.sign_in == :optional
-    %{account: account, installing: installing, listing: listing} = known[name]
+    %{account: account, installing: installing, listing: listing, was: was} = known[name]
+    account = if account == :checking, do: was, else: account
 
     stands and not installing and
       (SetUpComponent.unanswered(known[name]) == nil or match?(%{models: [_ | _]}, listing)) and
@@ -2052,7 +2066,7 @@ defmodule PrismWeb.AquaLive do
 
   # The models step 2 offers for what is chosen: a key's, as its provider
   # listed them; a program's own default first, then what its list of this
-  # view names. Where the default did not answer the person chooses: which of
+  # view names, or the one it gave last while it is asked again. Where the default did not answer the person chooses: which of
   # the others it is, its driver may not say (OpenCode's names none).
   defp run_on_models(%{kind: :key, models: models}, _listings, _known), do: models
 
@@ -2060,12 +2074,14 @@ defmodule PrismWeb.AquaLive do
     first = if SetUpComponent.unanswered(known[name]), do: @choose, else: "Its default model"
 
     listed =
-      case listings[name] do
-        {:ok, %{models: models}} -> Enum.map(models, &{&1.id, Map.get(&1, :name) || &1.id})
+      case {listings[name], known[name].listing} do
+        {{:ok, %{models: models}}, _last} -> models
+        # While it is asked again, the list it gave last, shown closed.
+        {:asking, %{models: models}} -> models
         _unlisted -> []
       end
 
-    [{"", first} | listed]
+    [{"", first} | Enum.map(listed, &{&1.id, Map.get(&1, :name) || &1.id})]
   end
 
   # Why the default model of the program chosen in step 2 is not offered.
@@ -2113,10 +2129,19 @@ defmodule PrismWeb.AquaLive do
       |> assign(:aqua_state, state)
       |> assign(:set?, set_up?(state))
       |> assign(:names, connected_names(answered, state in @ready && aqua_on(read)))
+      # The first step names what step 2 offers, a program being checked
+      # among them, so the line keeps its size while the check runs and
+      # step 2 says it is checked.
+      |> assign(:step_names, connected_names(brains, nil))
       |> assign(:asked, asked)
       |> assign(:heard, heard(assigns))
       |> assign(:brains, brains)
       |> assign(:chosen, chosen)
+      # Step 2 waits on every ask of its program, a load's listing too.
+      |> assign(
+        :chosen_asked,
+        chosen && program_asked(chosen, asked ++ listing_asked(assigns.listings))
+      )
       |> assign(:models, chosen && run_on_models(chosen, assigns.listings, known))
       |> assign(:default_down, default_down(chosen, known))
 
@@ -2187,7 +2212,7 @@ defmodule PrismWeb.AquaLive do
           done={@brains != []}
         >
           <.connected_line
-            names={@names}
+            names={@step_names}
             checking={@asked}
             open={@connect_open}
             always={@brains != []}
@@ -2239,19 +2264,14 @@ defmodule PrismWeb.AquaLive do
               </select>
             </.form_field>
             <input :if={length(@brains) == 1} type="hidden" name="brain" value={@chosen.value} />
-            <p :if={@default_down} data-test="default-down" class="text-note wrap-anywhere">
-              <span class="text-status-warning">{@default_down}</span>
-              <span class="text-text-secondary">
-                That was its default model. Choose another, which may still answer.
-              </span>
-            </p>
             <.form_field label="Model" for="aqua-run-on-model" refusal={@run_on_said}>
               <select
                 id="aqua-run-on-model"
                 name="model"
                 aria-describedby="aqua-run-on-model-refusal"
                 required={@default_down != nil}
-                class={["w-full", field_class()]}
+                disabled={@chosen_asked != nil}
+                class={["w-full disabled:cursor-not-allowed", field_class()]}
               >
                 <option
                   :for={{id, name} <- @models}
@@ -2262,7 +2282,32 @@ defmodule PrismWeb.AquaLive do
                 </option>
               </select>
             </.form_field>
-            <.button type="submit" id="aqua-run-on-press">Run Aqua on {@chosen.title}</.button>
+            <%!-- Closed while the program chosen is checked or its list
+                  asked, a load's ask too, as the crew's forms close what
+                  waits on a list; what the form says of it, Checking… or
+                  why its default model did not answer, stands in the same
+                  foot (`AgentsComponent.form_foot/1`), under the controls. --%>
+            <AgentsComponent.form_foot>
+              <.button type="submit" id="aqua-run-on-press" disabled={@chosen_asked != nil}>
+                Run Aqua on {@chosen.title}
+              </.button>
+              <:line :if={@chosen_asked}>
+                <p
+                  data-test="run-on-checking"
+                  class="min-w-0 truncate text-label text-text-secondary"
+                >
+                  Checking…
+                </p>
+              </:line>
+              <:said :if={!@chosen_asked && @default_down}>
+                <p data-test="default-down" class="min-w-0 text-label wrap-anywhere">
+                  <span class="text-status-warning">{@default_down}</span>
+                  <span class="text-text-secondary">
+                    That was its default model. Choose another, which may still answer.
+                  </span>
+                </p>
+              </:said>
+            </AgentsComponent.form_foot>
           </form>
         </.step>
 
@@ -2506,6 +2551,13 @@ defmodule PrismWeb.AquaLive do
 
   defp listed_names(many),
     do: Enum.join(Enum.drop(many, -1), ", ") <> " and " <> List.last(many)
+
+  # The programs whose list this page is asking for, a load's ask among them.
+  defp listing_asked(listings), do: for({name, :asking} <- listings, do: name)
+
+  # The program `chosen` names, while it is being checked or asked.
+  defp program_asked(%{value: "program:" <> name}, asked), do: if(name in asked, do: name)
+  defp program_asked(_key, _asked), do: nil
 
   defp checking_words([one]), do: AgentsComponent.program_title(one) <> " is being checked."
 
