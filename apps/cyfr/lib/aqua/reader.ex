@@ -28,7 +28,8 @@ defmodule Aqua.Reader do
   (`payload["time_zone"]`, `Aqua.Runner.send_message/5`), and reads with
   it wherever it is not the one the reader's turn was told (`zone`): the
   times a line names are that line's zone's, whichever screen was opened
-  last and whatever a turn under way was told as it began.
+  last and whatever a turn under way was told as it began. A workspace
+  thread's opening the person wrote keeps its zone the same way.
 
   ## Frames
 
@@ -601,7 +602,7 @@ defmodule Aqua.Reader do
       end
 
     "[#{asker} asked, in this workspace thread \"#{title}\" (#{row.thread_id})]\n" <>
-      (row.content || "") <> Enum.join(refs) <> files
+      line(row, reading) <> Enum.join(refs) <> files
   end
 
   # A cited post in the words it reads in by itself, which keep a warning
