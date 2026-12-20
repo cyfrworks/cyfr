@@ -10,6 +10,8 @@ defmodule PrismWeb.ExecutionsLiveTest do
 
   use PrismWeb.ConnCase, async: false
 
+  import Ecto.Query, only: [from: 2]
+
   alias Cyfr.Test.QuestionFixtures, as: Q
 
   setup %{conn: conn} do
@@ -348,15 +350,18 @@ defmodule PrismWeb.ExecutionsLiveTest do
     )
   end
 
-  # The run is kept as failed, in the class of its stop, so the filter that
+  # The run is kept as failed, in the class of its end, so the filter that
   # finds failed runs finds it: the row says which kind of end it was, in
   # the canvas's words.
-  test "a run that stopped at a question says so, loaded and live, and is still found as failed",
+  test "a run that stopped at a question, or was given what it could not use, says so, loaded " <>
+         "and live, and is still found as failed",
        %{conn: conn, user: user, athanor: athanor} do
     ctx = %{owner_ctx(user, athanor) | origin: :interactive}
     stopped = started_run!(ctx)
+    wrong = started_run!(ctx)
     broke = started_run!(ctx)
     fail!(stopped, "The run stopped at a question.", :confirmation_required)
+    fail!(wrong, "args/url: the parameter is missing", :invalid_argument)
     fail!(broke, "The reagent broke.", :internal)
 
     {view, _html} = mount_athanor(conn, "/executions?status=failed")
@@ -364,6 +369,8 @@ defmodule PrismWeb.ExecutionsLiveTest do
 
     assert has_element?(view, outcome.(stopped), "Stopped at a question")
     assert has_element?(view, ~s(tr[phx-value-id="#{stopped.id}"]), "failed")
+    assert has_element?(view, outcome.(wrong), "Bad input")
+    assert has_element?(view, ~s(tr[phx-value-id="#{wrong.id}"]), "failed")
     assert has_element?(view, ~s(tr[phx-value-id="#{broke.id}"]), "failed")
     refute has_element?(view, outcome.(broke))
 
@@ -378,6 +385,45 @@ defmodule PrismWeb.ExecutionsLiveTest do
       2_000,
       "the stop on the row of a page already open"
     )
+
+    live = started_run!(ctx)
+    {view, _html} = mount_athanor(conn, "/executions?id=#{live.id}")
+    failed = fail!(live, "args/url: the parameter is missing", :invalid_argument)
+    Opus.Telemetry.execute_exception(failed, failed.error)
+
+    Prima.Test.Wait.wait_until(
+      fn ->
+        has_element?(view, outcome.(live), "Bad input") and
+          has_element?(view, "#execution-focus h3", ~r/ · Bad input\s*$/)
+      end,
+      2_000,
+      "the end on the row and over the linked run's detail"
+    )
+  end
+
+  test "a run older than a week says its day alone, on its row and its request's, and its " <>
+         "detail the instant",
+       %{conn: conn, user: user, athanor: athanor} do
+    ctx = %{owner_ctx(user, athanor) | request_id: Prima.UUID7.request_id(), origin: :interactive}
+    run = started_run!(ctx)
+    fail!(run, "The reagent broke.", :internal)
+    at = DateTime.add(DateTime.utc_now(), -30, :day)
+
+    {1, _} =
+      Arca.Repo.update_all(
+        from(e in Arca.Schemas.Execution, where: e.id == ^run.id),
+        set: [started_at: at]
+      )
+
+    {view, _html} = mount_athanor(conn, "/executions")
+    stamp = ~s([datetime="#{DateTime.to_iso8601(at)}"])
+    day = ~s( time[data-local="day"]) <> stamp
+    assert has_element?(view, ~s(tr[phx-value-id="#{run.id}"]) <> day)
+    assert has_element?(view, ~s(td[phx-value-id="#{ctx.request_id}"]) <> day)
+
+    render_click(view, "toggle_expand", %{"id" => run.id})
+    settled_render(view)
+    assert has_element?(view, "td[colspan] dl time[data-seconds]" <> stamp)
   end
 
   test "a request and a run each open from a button, which says whether it is open", %{

@@ -695,9 +695,11 @@ defmodule Arca.DecisionLog do
   The actor's tenant's decisions, newest first. Options: `:limit`
   (default #{@default_limit}, at most #{@max_limit}), `:request_id`,
   `:admission`, `:refusal_class`, `:tool`, `:user_id` and `:since`;
-  `:completion`, how the admitted work ended; `:before`, `{inserted_at,
-  call_id}` of a row, for the rows older than it in this order (the next
-  page of a list read newest first); `:search`, a text the row's operation
+  `:completion`, how the admitted work ended; `:except_class`, refusal
+  classes, for the rows whose work ended in none of them; `:before`,
+  `{inserted_at, call_id}` of a row, for the rows older than it in this
+  order (the next page of a list read newest first); `:search`, a text the
+  row's operation
   (`tool.action`), refusal class, completion class or refusal sentence holds,
   case ignored, at most #{@max_search} characters of it read, or the id its
   request or the row itself begins with; and
@@ -731,39 +733,25 @@ defmodule Arca.DecisionLog do
 
   @doc """
   How many of the actor's tenant's decisions `list/2`'s filters `opts`
-  hold, all of them and not only a page: `total`, the `refused` among
-  them and the admitted ones whose work `failed`.
+  hold, all of them and not only a page.
   """
-  @spec stats(Prima.Actor.t(), keyword()) ::
-          {:ok,
-           %{total: non_neg_integer(), refused: non_neg_integer(), failed: non_neg_integer()}}
+  @spec count(Prima.Actor.t(), keyword()) ::
+          {:ok, non_neg_integer()}
           | {:error, :no_athanor | :database_error | :instance_closed}
-  def stats(actor, opts \\ [])
+  def count(actor, opts \\ [])
 
-  def stats(%Prima.Actor{athanor_id: id} = actor, opts)
+  def count(%Prima.Actor{athanor_id: id} = actor, opts)
       when is_binary(id) and id != "" and is_list(opts) do
-    Arca.Repo.Errors.on_file(actor, "DecisionLog.stats", fn ->
-      [total, refused, failed] =
-        Row
-        |> Arca.QueryHelpers.where_tenant(actor)
-        |> filtered(opts)
-        |> select([r], [
-          count(r.call_id),
-          sum(fragment("CASE WHEN ? = 'refused' THEN 1 ELSE 0 END", r.admission)),
-          sum(fragment("CASE WHEN ? = 'failed' THEN 1 ELSE 0 END", r.completion))
-        ])
-        |> Arca.Repo.one()
-
-      {:ok, %{total: total || 0, refused: to_int(refused), failed: to_int(failed)}}
+    Arca.Repo.Errors.on_file(actor, "DecisionLog.count", fn ->
+      {:ok,
+       Row
+       |> Arca.QueryHelpers.where_tenant(actor)
+       |> filtered(opts)
+       |> Arca.Repo.aggregate(:count)}
     end)
   end
 
-  def stats(%Prima.Actor{}, opts) when is_list(opts), do: {:error, :no_athanor}
-
-  # A sum over no rows is null, and PostgreSQL's is a decimal.
-  defp to_int(nil), do: 0
-  defp to_int(%Decimal{} = d), do: Decimal.to_integer(d)
-  defp to_int(n) when is_integer(n), do: n
+  def count(%Prima.Actor{}, opts) when is_list(opts), do: {:error, :no_athanor}
 
   @doc """
   Every decision of the actor's tenant made under the ingress request
@@ -881,6 +869,7 @@ defmodule Arca.DecisionLog do
       {:request_id, v}, q when is_binary(v) -> where(q, [r], r.request_id == ^v)
       {:admission, v}, q when is_atom(v) -> where(q, [r], r.admission == ^name(v))
       {:completion, v}, q when is_atom(v) -> where(q, [r], r.completion == ^name(v))
+      {:except_class, v}, q when is_list(v) -> except_class(q, v)
       {:refusal_class, v}, q when is_atom(v) -> where(q, [r], r.refusal_class == ^name(v))
       {:tool, v}, q when is_binary(v) -> where(q, [r], r.tool == ^v)
       {:user_id, v}, q when is_binary(v) -> where(q, [r], r.user_id == ^v)
@@ -890,6 +879,13 @@ defmodule Arca.DecisionLog do
       {:hide, [_ | _] = v}, q -> hidden(q, v)
       _other, q -> q
     end)
+  end
+
+  # Every row but one whose work ended in one of `classes`; a row with no
+  # completion class, its work unfinished or done, stays.
+  defp except_class(q, classes) do
+    names = Enum.map(classes, &name/1)
+    where(q, [r], is_nil(r.completion_class) or r.completion_class not in ^names)
   end
 
   # The rows after `{at, id}` in the list's order, newest first.
