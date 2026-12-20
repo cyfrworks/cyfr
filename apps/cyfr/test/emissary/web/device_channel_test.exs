@@ -220,6 +220,78 @@ defmodule Emissary.Web.DeviceChannelTest do
       refute state.closed
     end
 
+    # A sleep moves the computer's clock at once and Erlang's up to a minute
+    # later. A second VM whose computer's clock jumps ahead under it, as a
+    # sleep makes it, is that minute.
+    @tag skip: is_nil(System.find_executable("cc")) and "no C compiler for the second VM's clock"
+    test "a challenge dated just after the computer's sleep is answered in time" do
+      dir = Path.join(System.tmp_dir!(), "device-clock-#{System.unique_integer([:positive])}")
+      File.mkdir_p!(dir)
+      on_exit(fn -> File.rm_rf!(dir) end)
+      shim = Path.join(dir, "jumped_clock.so")
+      source = Path.expand("../../support/jumped_clock.c", __DIR__)
+      assert {_, 0} = System.cmd("cc", ["-shared", "-fPIC", "-o", shim, source])
+      ahead = Path.join(dir, "ahead")
+      File.write!(ahead, "0")
+
+      # Linked: the second VM ends with the test.
+      {:ok, vm, _node} =
+        :peer.start_link(%{
+          connection: :standard_io,
+          args: Enum.flat_map(:code.get_path(), &[~c"-pa", &1]),
+          env: [
+            {~c"LD_PRELOAD", String.to_charlist(shim)},
+            {~c"JUMPED_CLOCK", String.to_charlist(ahead)}
+          ]
+        })
+
+      File.write!(ahead, "114")
+      {pub, private} = :crypto.generate_key(:eddsa, :ed25519)
+
+      answered = fn clock ->
+        {:ok, challenge} =
+          Challenge.new(
+            purpose: :connect,
+            home: "https://cyfr.example.com",
+            athanor: "ath_1",
+            client_id: "pcl_1",
+            device_key: pub,
+            nonce: :crypto.strong_rand_bytes(Challenge.nonce_bytes()),
+            now: clock.()
+          )
+
+        now = :peer.call(vm, Sanctum.DeviceCerts, :now, [])
+        Proof.verify(Proof.sign(challenge, private), challenge, now)
+      end
+
+      assert answered.(fn -> :peer.call(vm, Sanctum.DeviceCerts, :now, []) end) == :ok
+
+      # The control: the two clocks are apart there.
+      assert answered.(fn -> :peer.call(vm, System, :system_time, [:millisecond]) end) ==
+               {:error, :expired}
+    end
+
+    test "one clock dates a connection's challenge and checks its answer", %{glass: glass} do
+      test = self()
+      relay = spawn_link(fn -> relay_to(test) end)
+      session = :trace.session_create(:device_clock, relay, [])
+      on_exit(fn -> :trace.session_destroy(session) end)
+      :trace.process(session, test, true, [:call])
+      read = [{:_, [], [{:message, {:caller}}, {:return_trace}]}]
+      assert :trace.function(session, {Sanctum.DeviceCerts, :now, 0}, read, [:local]) == 1
+
+      {state, challenge} = connected(glass)
+      assert {[DeviceChannel], [dated]} = clock_reads(session)
+      assert challenge.expires_at == dated + Challenge.lifetime_ms()
+
+      assert {:push, [{:text, _standing}], _state} =
+               send_frame(state, proof_message(challenge, glass))
+
+      {readers, _times} = clock_reads(session)
+      assert DeviceChannel in readers
+      assert Sanctum.DeviceCerts in readers
+    end
+
     test "each connection draws its own nonce", %{glass: glass} do
       {_state, first} = connected(glass)
       {_state, second} = connected(glass)
@@ -3760,6 +3832,34 @@ defmodule Emissary.Web.DeviceChannelTest do
     {:reply, :ok, {:text, json}, state} = send_frame(channel(), connect_message(glass))
     {:ok, {:challenge, %{challenge: challenge}}} = Device.decode(Jason.decode!(json), :home)
     {state, challenge}
+  end
+
+  defp relay_to(test) do
+    receive do
+      message -> send(test, message)
+    end
+
+    relay_to(test)
+  end
+
+  # Who read `Sanctum.DeviceCerts.now/0` in this process since the last
+  # call, and what each read was answered, in order.
+  defp clock_reads(session) do
+    delivered = :trace.delivered(session, self())
+    assert_receive {:trace_delivered, _test, ^delivered}, 5_000
+    clock_reads_now([], [])
+  end
+
+  defp clock_reads_now(readers, times) do
+    receive do
+      {:trace, _test, :call, _now, {reader, _function, _arity}} ->
+        clock_reads_now([reader | readers], times)
+
+      {:trace, _test, :return_from, _now, time} ->
+        clock_reads_now(readers, [time | times])
+    after
+      0 -> {Enum.reverse(readers), Enum.reverse(times)}
+    end
   end
 
   defp send_frame(state, message),
