@@ -1981,7 +1981,9 @@ describe("the CYFR app's sign-in, app_sign_in.json", () => {
 describe("ways on", () => {
   const refused = () => Object.assign(new Error("The operation either timed out or was not allowed."), {name: "NotAllowedError"})
 
-  test("the sign page offers the recovery code from the start, carrying the request, and a passkey made here once one was refused", async () => {
+  // A person whose account is on the CYFR app or a box has no passkey on a
+  // phone: the way to one made here waits for no refusal.
+  test("the sign page offers the recovery code and a passkey made here from the start, the code carrying the request, and both stay once a passkey was refused", async () => {
     const now = signIn.verify.find((c) => c.name === "a passkey signs in").now_ms
     const text = signIn.fragments.requests.sign_in
     const doc = documentFor("sign")
@@ -1994,17 +1996,17 @@ describe("ways on", () => {
     }
     await run_sign(doc, {location: {hash: `#${text}`}, now: () => now, passkeys: passkey, navigate: () => assert.fail("navigated")})
     assert.equal(doc.getElementById("recover-link").href, `recover#request=${text}`)
-    assert.equal(doc.getElementById("offer-way").hidden, true)
+    assert.equal(doc.getElementById("offer-way").hidden, false)
     await doc.getElementById("use-passkey").click()
     assert.equal(doc.getElementById("ask-error").textContent, "The passkey was not used. Try again.")
     assert.equal(doc.getElementById("offer-way").hidden, false)
     refuse = false
     await doc.getElementById("use-passkey").click()
     assert.match(doc.getElementById("ask-error").textContent, /could not be reached/)
-    assert.equal(doc.getElementById("offer-way").hidden, false, "shown once, it stays")
+    assert.equal(doc.getElementById("offer-way").hidden, false, "it stays")
   })
 
-  test("the offer to make a passkey stays through Back, and shows for a passkey call the browser aborts, as its sentence does", async () => {
+  test("the offer to create a passkey stays through a passkey call the browser aborts, as its sentence does, and through Back", async () => {
     const now = signIn.verify.find((c) => c.name === "a passkey signs in").now_ms
     const doc = documentFor("sign")
     const aborted = async () => {
@@ -2017,6 +2019,7 @@ describe("ways on", () => {
       navigate: () => assert.fail("navigated")
     })
     const click = (id) => doc.getElementById(id).click()
+    assert.equal(doc.getElementById("offer-way").hidden, false)
     await click("use-passkey")
     assert.equal(doc.getElementById("ask-error").textContent, "The passkey was not used. Try again.")
     assert.equal(doc.getElementById("offer-way").hidden, false)
@@ -2052,19 +2055,17 @@ describe("ways on", () => {
     }
   })
 
-  test("a refused passkey on a sign-in offers a passkey made here, which goes back to the CYFR for the account named", async () => {
+  test("a sign-in offers a passkey made here before any passkey is asked, which goes back to the CYFR for the account named", async () => {
     const now = signIn.verify.find((c) => c.name === "a passkey signs in").now_ms
     const net = world()
     const {identifier} = await accountWithPasskey(net)
     const here = await authenticator(identity.keys.passkey_2, null)
-    const refusing = {...here, assert: async () => { throw refused() }}
+    const unasked = {...here, assert: async () => assert.fail("a passkey asked")}
     const text = signIn.fragments.requests.sign_in
     const request = signIn.requests.sign_in.request
     const doc = documentFor("sign")
     let went = null
-    await run_sign(doc, {...environment(refusing, net), now: () => now, location: {hash: `#${text}`}, navigate: (url) => (went = url)})
-    assert.equal(doc.getElementById("offer-way").hidden, true)
-    await doc.getElementById("use-passkey").click()
+    await run_sign(doc, {...environment(unasked, net), now: () => now, location: {hash: `#${text}`}, navigate: (url) => (went = url)})
     assert.equal(doc.getElementById("offer-way").hidden, false)
     doc.getElementById("offer-start").click()
     assert.equal(doc.getElementById("offer").hidden, false)
@@ -2100,6 +2101,7 @@ describe("ways on", () => {
       const doc = documentFor("sign")
       const refusing = {assert: async () => { throw refused() }}
       await run_sign(doc, {...environment(refusing, net), now: () => now, location: {hash: `#${fragment(request)}`}, navigate: () => assert.fail("navigated")})
+      assert.equal(doc.getElementById("offer-way").hidden, true, request.purpose)
       await doc.getElementById("use-passkey").click()
       assert.equal(doc.getElementById("ask-error").textContent, "The passkey was not used. Try again.", request.purpose)
       assert.equal(doc.getElementById("offer-way").hidden, true, request.purpose)
@@ -2227,7 +2229,8 @@ describe("ways on", () => {
     for (const page of ["sign", "devices", "add"]) {
       const ask = readFileSync(new URL(`../../account/${page}.html`, import.meta.url), "utf8").match(/<section id="ask" hidden>([\s\S]*?)<\/section>/)[1]
       assert.equal(ask.match(/recovery code/g).length, 1, page)
-      const before = ask.slice(0, ask.search(/<p>No passkey here\? <a href="recover"[^>]*>Use your recovery code<\/a>\.<\/p>/))
+      const before = ask.slice(0, ask.search(/<p>(?:No passkey on this device\? )?<a href="recover"[^>]*>Use your recovery code<\/a>(?: instead)?\.<\/p>/))
+      assert.match(ask.slice(0, ask.indexOf('<a href="recover"')), /No passkey on this device\?/, page)
       assert.match(before, /class="primary"/, page)
       assert.equal((before.match(/<div\b/g) ?? []).length, (before.match(/<\/div>/g) ?? []).length, `${page}: in no block of its own`)
     }
@@ -2245,10 +2248,17 @@ describe("ways on", () => {
     assert.match(read("../../account/devices.html").match(/<section id="list" hidden>[\s\S]*?<\/section>/)[0], /can still open a CYFR for a while, usually up to five minutes\./)
   })
 
-  test("the sign page offers a passkey approved elsewhere after the recovery code, once", () => {
+  // One thought: the passkey, then for one with none here a passkey created
+  // here and approved elsewhere, or the recovery code.
+  test("the sign page offers a passkey approved elsewhere after its passkey and before the recovery code, once, under the line saying who it is for", () => {
     const sign = readFileSync(new URL("../../account/sign.html", import.meta.url), "utf8")
-    assert.ok(sign.indexOf('id="recover-link"') < sign.indexOf('<div id="offer-way" hidden>'))
-    assert.match(sign.slice(sign.indexOf('<div id="offer-way" hidden>')), /approve it in the CYFR app or on your CYFR box/)
+    const at = (text) => sign.indexOf(text)
+    assert.ok(at('id="use-passkey"') < at("<p>No passkey on this device?</p>"))
+    assert.ok(at("<p>No passkey on this device?</p>") < at('<div id="offer-way" hidden>'))
+    assert.ok(at('<div id="offer-way" hidden>') < at('id="recover-link"'))
+    const way = sign.slice(at('<div id="offer-way" hidden>'), at('id="recover-link"'))
+    assert.match(way, /approve it in the CYFR app or on your CYFR box/)
+    assert.match(way, /id="offer-start">Create a passkey<\/button>/)
     assert.equal(sign.match(/id="offer-start"/g).length, 1)
     const offer = sign.match(/<section id="offer" hidden>[\s\S]*?<\/section>/)[0]
     assert.match(offer, /Approve it in the CYFR app or on your CYFR box, under Devices/)
