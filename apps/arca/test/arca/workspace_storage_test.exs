@@ -462,11 +462,9 @@ defmodule Arca.WorkspaceStorageTest do
 
     # The report is a row of the thread itself, the soul's, of no turn, and
     # nothing is left for a daily thread: no record, no row there.
-    assert [%{outcome: "done", summary: "The account is set up.", turn_id: nil} = report] =
-             reports(actor)
-
-    assert %{thread_id: thread_id, author: "aqua"} = report
-    assert thread_id == workspace.id
+    assert [%{outcome: "done", summary: "The account is set up."} = report] = reports(actor)
+    assert %{thread_id: thread_id, author: "aqua", turn_id: turn_id} = report
+    assert {thread_id, turn_id} == {workspace.id, turn.id}
     assert %{kind: "report", sent_by: "aqua", workspace_id: nil} = row
     assert Threads.messages(actor, daily.id) == []
 

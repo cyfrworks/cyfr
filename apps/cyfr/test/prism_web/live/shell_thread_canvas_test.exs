@@ -1488,7 +1488,7 @@ defmodule PrismWeb.ShellThreadCanvasTest do
     # "Add a key" as Aqua opened a thread for a job, and their screen went
     # to it.
     test "leaves a person at Settings with a form half filled where they are: no address moves, " <>
-           "and the new thread stands in the strip with its number and in today's with its Open",
+           "and the new thread stands in the strip and is offered under today's, one press away",
          %{conn: conn, athanor: athanor, person: person, actor: actor} do
       edit!(person, %{"daily" => "t:local.no-canvas", "workspace" => "t:local.no-canvas"})
       view = conn |> shell!() |> aqua!()
@@ -1520,8 +1520,8 @@ defmodule PrismWeb.ShellThreadCanvasTest do
           "ask" => "plan five days of walking"
         })
 
-      aqua_asks!(view, person, shows(lakes))
-
+      # The open itself offers it: no `ui.thread.show` of the model's.
+      render(pane(view))
       refute_push_event(view, "navigate", %{}, 50)
       assert shown(view) == "daily"
       assert has_element?(page, "#vault-create-form")
@@ -1535,9 +1535,23 @@ defmodule PrismWeb.ShellThreadCanvasTest do
       )
 
       assert has_element?(panel(view), row, "Lake District")
-      open = ~s(button[phx-click="open_thread"][phx-value-id="#{lakes}"])
-      wait_until(fn -> has_element?(pane(view), open) end, 5_000, "the post's Open")
+      route = Sanctum.Tenancy.Athanors.route_slug(athanor)
+      link = PrismWeb.Focus.path(route, "/?shell=threads&ref=" <> lakes)
+
+      wait_until(
+        fn -> offered(view) == [{"Open Lake District", link}] end,
+        5_000,
+        "the job offered under today's thread"
+      )
+
       assert shown(view) == "daily"
+      refute Enum.any?(Arca.ThreadStorage.messages(actor, today.id), &(&1.workspace_id == lakes))
+
+      # One press opens it.
+      pane(view) |> element(~s([id$="-links"] a[href="#{link}"])) |> render_click()
+      render_hook(view, "shell_key", %{"key" => "threads", "ref" => lakes})
+      followed!(view)
+      wait_until(fn -> render(view) && shown(view) == lakes end, 5_000, "the job pressed")
     end
 
     # What the browser is handed is copied text alone, which its hook does

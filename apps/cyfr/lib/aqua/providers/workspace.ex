@@ -761,7 +761,7 @@ defmodule Aqua.Providers.Workspace do
     with true <- length(named) == length(files) or {:error, :not_a_post},
          named = Enum.uniq(named),
          {:ok, _readable} <- Aqua.Attachments.carried(ctx, thread_id, named) do
-      {:ok, named}
+      {:ok, Enum.map(named, &named_ref(ctx, &1))}
     else
       {:error, :not_a_post} ->
         {:error,
@@ -775,6 +775,18 @@ defmodule Aqua.Providers.Workspace do
 
   defp reported_files(_ctx, _thread_id, _files),
     do: {:error, {:invalid_argument, "workspace.report carries at most 10 files"}}
+
+  # A file the report names, as its post keeps it, with the post that holds
+  # it, which the thread draws it from (`PrismWeb.ThreadPaneLive`); the
+  # post was read just now (`Aqua.Attachments.carried/3`).
+  defp named_ref(ctx, %{"message_id" => id, "stored_name" => name} = file) do
+    with {:ok, post} <- Tape.message(ctx, id),
+         %{} = ref <- Enum.find(Aqua.Attachments.refs_of(post), &(&1["stored_name"] == name)) do
+      Map.put(ref, "message_id", id)
+    else
+      _unread -> file
+    end
+  end
 
   # ---------------------------------------------------------------------------
   # Naming a thread's canvas and title

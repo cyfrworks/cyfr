@@ -305,8 +305,10 @@ defmodule Arca.Test.Room do
 
   @doc """
   The report rows of the athanor's workspace threads, in the order they
-  were written, each as `%{thread_id, outcome, summary, files, turn_id,
-  author}`: how each thread's work ended, written in the thread itself.
+  were written, each as `%{id, thread_id, outcome, summary, files, turn_id,
+  author}`: how each thread's work ended, written in the thread itself, by
+  the turn it names (`"from_turn"`; nil for the server's report of an
+  opening refused before any turn started). A report row is of no turn.
   """
   @spec reports(Prima.Actor.t()) :: [map()]
   def reports(%Prima.Actor{athanor_id: athanor_id}) do
@@ -322,12 +324,15 @@ defmodule Arca.Test.Room do
     |> Enum.map(fn row ->
       payload = Threads.payload(row)
 
+      nil = row.turn_id
+
       %{
+        id: row.id,
         thread_id: row.thread_id,
         outcome: payload["outcome"],
         summary: row.content,
         files: payload["files"] || [],
-        turn_id: row.turn_id,
+        turn_id: payload["from_turn"],
         author: row.author
       }
     end)

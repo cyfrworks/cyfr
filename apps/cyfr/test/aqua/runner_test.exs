@@ -3111,7 +3111,8 @@ defmodule Aqua.RunnerTest do
   end
 
   # A workspace thread's turn that ends with no report of its own: Aqua
-  # that could not run there is the server's error, told in one report.
+  # that could not run there is the server's error, told in the thread in
+  # one row: the turn's own line where it left one, else its report.
   describe "a workspace thread's turn that ends without its report" do
     setup %{ctx: ctx} do
       workspace = workspace!(ctx)
@@ -3120,7 +3121,7 @@ defmodule Aqua.RunnerTest do
     end
 
     test "a turn that ends failed is Aqua that could not run there: the thread reads error, " <>
-           "with one report saying why",
+           "with one row saying why, the turn's own line, and no report saying it again",
          %{ctx: ctx, workspace: ws} do
       script!([{:error, "the model could not be reached"}])
       {:ok, %{turn_id: id}} = Runner.send_message(ctx, ws.id, "@aqua go", :no_chat, [])
@@ -3129,7 +3130,14 @@ defmodule Aqua.RunnerTest do
       assert {:ok, %{status: "failed", error: error}} = Tape.turn(ctx, id)
       assert is_binary(error) and error != ""
       assert thread_state(ctx, ws.id) == "error"
-      assert [%{"outcome" => "error", "turn_id" => ^id, "summary" => ^error}] = reports(ctx)
+
+      said =
+        for row <- Arca.ThreadStorage.messages(Sanctum.Context.actor(ctx), ws.id),
+            row.content == error,
+            do: {row.kind, row.turn_id}
+
+      assert said == [{"system", id}]
+      assert reports(ctx) == []
     end
 
     # No reason a turn's own record answers reaches a turn's end, or the
@@ -3468,15 +3476,18 @@ defmodule Aqua.RunnerTest do
     thread.workspace_state
   end
 
-  # Every workspace_report the athanor recorded, delivered or not.
+  # Every report row the athanor's workspace threads hold, oldest first:
+  # how each one's work ended, in the thread itself
+  # (`Arca.Test.Room.reports/1`).
   defp reports(ctx) do
-    import Ecto.Query, only: [from: 2]
-
-    from(r in Arca.Schemas.OutboxRecord,
-      where: r.athanor_id == ^ctx.athanor_id and r.kind == "workspace_report",
-      select: r.snapshot
-    )
-    |> Arca.Repo.all()
-    |> Enum.map(&Jason.decode!/1)
+    for report <- Arca.Test.Room.reports(Sanctum.Context.actor(ctx)) do
+      %{
+        "outcome" => report.outcome,
+        "summary" => report.summary,
+        "turn_id" => report.turn_id,
+        "thread_id" => report.thread_id,
+        "id" => report.id
+      }
+    end
   end
 end

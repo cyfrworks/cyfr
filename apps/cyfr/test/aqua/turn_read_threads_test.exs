@@ -27,7 +27,7 @@ defmodule Aqua.TurnReadThreadsTest do
   import Ecto.Query, only: [from: 2]
   import Prima.Test.Wait
 
-  alias Aqua.{Crew, Tape}
+  alias Aqua.Tape
   alias Arca.ThreadStorage, as: Threads
   alias Cyfr.Test.{AthanorFixture, AttemptFixtures, ScriptedWorker}
 
@@ -523,8 +523,8 @@ defmodule Aqua.TurnReadThreadsTest do
       assert Enum.map(rows, & &1.id) == [kept.id]
     end
 
-    test "a workspace thread's report still reaches Aqua when a thread an earlier turn there " <>
-           "read was deleted",
+    test "a workspace thread's report still reaches its next turn when a thread an earlier " <>
+           "turn there read was deleted",
          %{ctx: ctx} do
       gone = fares!(ctx)
       work = workspace!(ctx, "Fare table", "open")
@@ -551,10 +551,11 @@ defmodule Aqua.TurnReadThreadsTest do
       later = accept!(ctx, work, "@aqua now draw a chart of the weather, and report")
       assert :completed = run(ctx, later)
 
-      assert %{} = Crew.drain_all(Instances.a())
-      {:ok, today} = Aqua.Day.current(ctx)
-      assert [%{turn_id: delivered}] = Enum.filter(rows(ctx, today), &(&1.kind == "report"))
-      await_status(ctx, delivered, "completed")
+      assert [%{kind: "report", turn_id: nil}] =
+               Enum.filter(rows(ctx, work), &(&1.kind == "report"))
+
+      next = accept!(ctx, work, "@aqua is the chart ready?")
+      assert :completed = run(ctx, next)
 
       assert Jason.encode!(List.last(chat_requests())["messages"]) =~
                "The unrelated chart is ready."
@@ -895,15 +896,14 @@ defmodule Aqua.TurnReadThreadsTest do
       assert_forgotten(ctx, daily, kept)
     end
 
-    test "a report: a workspace thread's turn read the thread and reported, and a daily turn " <>
-           "searched the report",
+    test "a report: a workspace thread's turn read the thread and reported there, and a daily " <>
+           "turn searched the report",
          %{ctx: ctx} do
       gone = fares!(ctx)
       work = workspace!(ctx, "Fare table", "open")
       writer = accept!(ctx, work, "@aqua write up what the fares do")
 
-      # The writer reads the thread and reports; the daily turn the
-      # report's delivery opens answers it.
+      # The writer reads the thread and reports in its own thread.
       script!([
         calls([{"e1", "thread", %{"action" => "events", "thread" => gone.id}}]),
         calls([
@@ -914,17 +914,13 @@ defmodule Aqua.TurnReadThreadsTest do
              "summary" => "The fare table is written up."
            }}
         ]),
-        reply("Reported."),
-        reply("Noted.")
+        reply("Reported.")
       ])
 
       assert :completed = run(ctx, writer)
       assert read_threads(ctx, writer) == [gone.id]
-
-      assert %{} = Crew.drain_all(Instances.a())
       {:ok, today} = Aqua.Day.current(ctx)
-      assert [%{turn_id: delivered}] = Enum.filter(rows(ctx, today), &(&1.kind == "report"))
-      await_status(ctx, delivered, "completed")
+      refute Enum.any?(rows(ctx, today), &(&1.kind == "report"))
       stop_script!()
 
       say!(ctx, today, "call the plumber on Thursday")
@@ -1170,14 +1166,6 @@ defmodule Aqua.TurnReadThreadsTest do
       })
 
     turn
-  end
-
-  defp await_status(ctx, turn_id, status) do
-    wait_until(
-      fn -> match?({:ok, %{status: ^status}}, Tape.turn(ctx, turn_id)) end,
-      45_000,
-      "turn #{turn_id} to be #{status}"
-    )
   end
 
   # A message past the window's fill: the first round has nothing older to

@@ -29,10 +29,6 @@ defmodule Aqua.NudgeTest do
 
   @model "r:local.openai"
   @chat Aqua.ModelChat.functions().chat
-  # At any instant the person's date in @east (UTC+14) is one or two days
-  # after their date in @west (UTC-12).
-  @west "Etc/GMT+12"
-  @east "Pacific/Kiritimati"
 
   setup do
     Arca.Cache.init()
@@ -455,15 +451,24 @@ defmodule Aqua.NudgeTest do
     {:ok, today} = Aqua.Day.current(ctx)
     {:ok, yesterday} = Threads.daily(actor(ctx), Date.add(today.day, -1))
     days = [daily, today, yesterday] |> Enum.uniq_by(& &1.id)
-    before = Map.new(days, &{&1.id, {rows(ctx, &1.id), unread(ctx, &1.id)}})
+    # Each day's rows by id and words (aging moves their stamps) and its
+    # unread count.
+    seen = fn id -> {Enum.map(rows(ctx, id), &{&1.id, &1.content}), unread(ctx, id)} end
+    before = Map.new(days, &{&1.id, seen.(&1.id)})
     asked = length(sent())
 
     :ok = aged!(ctx, 60 * 60)
     assert tick(ctx) == %{}
     assert {:ok, %{}} = Crew.drain(Instances.a(), ctx.athanor_id)
 
-    for %{id: id} <- days, do: assert({rows(ctx, id), unread(ctx, id)} == before[id], id)
-    assert daily_rows(ctx) == Enum.flat_map(days, &elem(before[&1.id], 0)) |> ids()
+    for %{id: id} <- days, do: assert(seen.(id) == before[id], id)
+
+    assert daily_rows(ctx) ==
+             days
+             |> Enum.flat_map(&elem(before[&1.id], 0))
+             |> Enum.map(&elem(&1, 0))
+             |> Enum.sort()
+
     assert {:ok, []} = Tape.open_turns(ctx, workspace.id)
     assert length(sent()) == asked
     assert state(ctx, workspace.id) == "needs_you"
@@ -486,8 +491,6 @@ defmodule Aqua.NudgeTest do
     |> Arca.Repo.all()
     |> Enum.sort()
   end
-
-  defp ids(rows), do: rows |> Enum.map(& &1.id) |> Enum.sort()
 
   test "a quiet workspace's nudge is bound to the chat its opening was asked beside", %{
     ctx: ctx,

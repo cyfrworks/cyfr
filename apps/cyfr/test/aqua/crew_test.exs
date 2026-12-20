@@ -3452,25 +3452,19 @@ defmodule Aqua.CrewTest do
 
   defp work_state(ctx, id), do: elem(Threads.get(actor(ctx), id), 1).workspace_state
 
-  # Every report row the athanor's workspace threads hold, oldest first,
-  # as its outcome, its words and the thread it stands in.
+  # Every report row the athanor's workspace threads hold, oldest first:
+  # how each one's work ended, in the thread itself
+  # (`Arca.Test.Room.reports/1`).
   defp reports(ctx) do
-    from(m in Arca.Schemas.Message,
-      join: t in Arca.Schemas.Thread,
-      on: t.id == m.thread_id and t.athanor_id == m.athanor_id,
-      where: m.athanor_id == ^ctx.athanor_id and t.kind == "workspace" and m.kind == "report",
-      order_by: [asc: m.inserted_at, asc: m.seq]
-    )
-    |> Arca.Repo.all()
-    |> Enum.map(fn row ->
+    for report <- Arca.Test.Room.reports(Sanctum.Context.actor(ctx)) do
       %{
-        "outcome" => Tape.payload(row)["outcome"],
-        "summary" => row.content,
-        "thread_id" => row.thread_id,
-        "turn_id" => row.turn_id,
-        "id" => row.id
+        "outcome" => report.outcome,
+        "summary" => report.summary,
+        "turn_id" => report.turn_id,
+        "thread_id" => report.thread_id,
+        "id" => report.id
       }
-    end)
+    end
   end
 
   defp outcome(ctx, source_kind, source_id) do

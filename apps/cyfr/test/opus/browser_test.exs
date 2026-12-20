@@ -2544,7 +2544,7 @@ defmodule Opus.BrowserTest do
 
       set_status(own, "running")
 
-      assert {:ok, %{workspace_state: "done"}} =
+      assert {:ok, %{workspace: %{workspace_state: "done"}}} =
                TurnStorage.report_workspace(actor, own.id, "done", %{
                  fence: own.fence,
                  summary: "Done"

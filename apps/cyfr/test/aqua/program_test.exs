@@ -1130,6 +1130,7 @@ defmodule Aqua.ProgramTest do
            "completes on the idle that answers it",
          %{ctx: ctx, thread: thread, row: row, fake: fake} do
       workspace = workspace!(ctx, thread)
+      pointer!(ctx, thread, workspace)
       text = "Done: the tip calculator is built."
 
       {:ok, %{turn: turn}} =
@@ -1502,6 +1503,7 @@ defmodule Aqua.ProgramTest do
       system = Prima.Author.system()
       agent = Prima.Author.agent()
 
+      pointer!(ctx, thread, work)
       ask = row!(ctx, thread, "check the logs", %{addressee: "builder", status: "answered"})
 
       row!(ctx, thread, "It could not run.", %{
@@ -1619,10 +1621,10 @@ defmodule Aqua.ProgramTest do
                said ++ ["use this file", "and now?", "on the key", removed]
     end
 
-    test "the line that reminds a person of a wait is carried to neither a program's context nor " <>
-           "an API brain's request",
+    test "the line an earlier release left to remind a person of a wait is carried to neither a " <>
+           "program's context nor an API brain's request",
          %{ctx: ctx, thread: thread, row: row, fake: fake} do
-      line = Aqua.Nudge.reminder_line("Moon report", "needs_you")
+      line = ~s(The workspace thread "Moon report" is waiting on you. Open that thread to answer.)
 
       for {kind, text} <- [{"text", "what stands before it"}, {"system", line}] do
         {:ok, _} =
@@ -9538,6 +9540,17 @@ defmodule Aqua.ProgramTest do
       )
 
     said
+  end
+
+  # The pointer an earlier release wrote on the daily thread at a workspace
+  # thread it opened: such rows stay, and every reader reads them as before.
+  defp pointer!(ctx, daily, workspace) do
+    row!(ctx, daily, "", %{
+      author: Prima.Author.agent(),
+      sent_by: "aqua",
+      kind: "pointer",
+      workspace_id: workspace.id
+    })
   end
 
   defp reported(workspace, text),

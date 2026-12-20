@@ -1284,9 +1284,11 @@ defmodule Arca.TurnStorage do
   # soul's, or the server's `error` in its own voice, saying why. A row of
   # no turn: the reporting turn, whose window it stands past, never reads
   # it, and a later turn of the thread reads it as any row before its
-  # boundary. The files it names stay under the posts that hold them
-  # (`"files"`, each `{message_id, stored_name}`); nothing is copied.
-  # Nothing of it leaves the workspace thread. Answers the row.
+  # boundary, joining the threads the reporting turn read (`"from_turn"`,
+  # `"read_threads"`, as `Aqua.Tape`'s join reads a report). The files it
+  # names stay under the posts that hold them (`"files"`, each ref with
+  # its `"message_id"`); nothing is copied. Nothing of it leaves the
+  # workspace thread. Answers the row.
   # arca:db-raise-ok inside the caller's transaction
   defp reported!(actor, %Thread{} = workspace, turn, outcome, report) do
     {author, sent_by} =
@@ -1295,10 +1297,19 @@ defmodule Arca.TurnStorage do
         {_error, _turn} -> {Prima.Author.system(), Prima.Author.system()}
       end
 
+    read =
+      case turn do
+        %Turn{id: id, read_threads: stored} ->
+          %{"from_turn" => id, "read_threads" => Arca.ThreadStorage.threads_of(stored)}
+
+        nil ->
+          %{}
+      end
+
     payload =
       case Map.get(report, :attachments, []) do
-        [] -> %{"outcome" => outcome}
-        files -> %{"outcome" => outcome, "files" => files}
+        [] -> Map.put(read, "outcome", outcome)
+        files -> Map.merge(read, %{"outcome" => outcome, "files" => files})
       end
 
     Arca.ThreadStorage.insert_message!(actor, workspace, %{
