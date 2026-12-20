@@ -1150,7 +1150,7 @@ defmodule PrismWeb.AquaPanelLiveTest do
       })
   end
 
-  test "a daily card that waits reads Needs you in the band under the head, and on Today while " <>
+  test "a daily card that waits reads Needs you in the band under the head, and on the strip's Today alone while " <>
          "another thread is shown; read as the panel opens, set and cleared as cards move",
        %{conn: conn, me: me} do
     first = daily_asks!(me, "Call Ana?")
@@ -1161,7 +1161,6 @@ defmodule PrismWeb.AquaPanelLiveTest do
     # after the head, which holds its controls alone.
     band = ~s(#aqua-panel-sheet > .aqua-panel-head + #aqua-panel-band[role="status"])
     assert has_element?(panel, band <> " > #aqua-panel-day-waits:only-child", "Needs you")
-    refute has_element?(panel, "#aqua-panel-today-waits")
     assert head_order(panel) == @head_order
 
     canvas_dismiss!(me, first)
@@ -1172,15 +1171,16 @@ defmodule PrismWeb.AquaPanelLiveTest do
     second = daily_asks!(me, "Book the hotel?")
     wait_until(fn -> has_element?(panel, "#aqua-panel-day-waits", "Needs you") end)
 
-    # On a workspace thread the mark is Today's.
+    # On a workspace thread it is the strip's Today that says so, and the
+    # head's button to it is its name alone.
     pick_own!(panel, work)
     on_thread!(child!(panel, "aqua-panel-pane"), work.id)
     refute has_element?(panel, "#aqua-panel-day-waits")
-    assert has_element?(panel, "#aqua-panel-today-waits", "Needs you")
+    assert says(panel, "daily") =~ "Needs you"
+    assert has_element?(panel, "#aqua-panel-today", ~r/^\s*Today\s*$/)
 
     canvas_dismiss!(me, second)
-    wait_until(fn -> not has_element?(panel, "#aqua-panel-today-waits") end)
-    assert has_element?(panel, "#aqua-panel-today", "Today")
+    wait_until(fn -> not (says(panel, "daily") =~ "Needs you") end)
     Cyfr.Test.Sandbox.end_views()
   end
 
@@ -1226,7 +1226,7 @@ defmodule PrismWeb.AquaPanelLiveTest do
     Cyfr.Test.Sandbox.end_views()
   end
 
-  test "an earlier day's waiting card, with no daily thread of today, reads Needs you on Today " <>
+  test "an earlier day's waiting card, with no daily thread of today, reads Needs you on the strip's Today " <>
          "as the panel opens on a workspace thread, and under the head once Today is pressed",
        %{conn: conn, me: me} do
     actor = Sanctum.Context.actor(me)
@@ -1267,7 +1267,7 @@ defmodule PrismWeb.AquaPanelLiveTest do
     Cyfr.Test.ShellAddress.address(desktop, %{"canvas" => work_id})
     {panel, _html} = open_panel(desktop)
     on_thread!(child!(panel, "aqua-panel-pane"), work_id)
-    assert has_element?(panel, "#aqua-panel-today-waits", "Needs you")
+    assert says(panel, "daily") =~ "Needs you"
 
     # Today pressed: today's daily thread is made and shown.
     panel |> element("#aqua-panel-today") |> render_click()

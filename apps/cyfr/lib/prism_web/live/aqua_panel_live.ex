@@ -2503,11 +2503,7 @@ defmodule PrismWeb.AquaPanelLive do
                 phx-click="today"
                 class="aqua-desk min-h-8 shrink-0 rounded-full px-2.5 text-label font-semibold text-text-secondary hover:bg-surface-overlay hover:text-text-primary"
               >
-                Today<span
-                  :if={@daily_waits and not daily?(@thread)}
-                  id="aqua-panel-today-waits"
-                  class="text-magic"
-                > · Needs you</span>
+                Today
               </button>
           <% end %>
           <.sides at={if @open, do: "messages", else: "canvas"} />
