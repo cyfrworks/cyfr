@@ -256,6 +256,14 @@ defmodule Aqua do
   defdelegate today(ctx), to: Aqua.Day
 
   @doc """
+  Tell every screen of the person that their day may have moved
+  (`Aqua.Day.tell/1`): what a screen that saw the date move with nothing
+  written, as at midnight, says to the others.
+  """
+  @spec tell_day(Context.t()) :: :ok
+  defdelegate tell_day(ctx), to: Aqua.Day, as: :tell
+
+  @doc """
   Move the person's read mark of `thread_id` to `seq`, forward only, while a
   view shows it, and announce the thread again to their list with its
   count (`Aqua.ThreadList`).

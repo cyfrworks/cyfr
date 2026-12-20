@@ -15,9 +15,8 @@ defmodule Aqua.Reading do
   only the report's own keys are patched, so the person's other
   preferences stand.
 
-  A write that moves the zone is told as a reset on their athanor's daily
-  cards (`Cyfr.Providers.Cards`), whose picture names the day by its
-  daily thread, so each of their screens then says the day it reads:
+  A write that moves the zone is told to every screen of theirs
+  (`Aqua.Day.tell/2`), so each then says the day it reads:
   one person has one day everywhere, the one of the screen they opened
   last. A time of day on a page is each screen's own, on its own clock,
   and one in a line the person sends is its line's (`Aqua.Reader`).
@@ -64,29 +63,15 @@ defmodule Aqua.Reading do
     end
   end
 
-  # A write that moved the zone is told as a reset on the person's
-  # athanor's daily cards, whose picture names the day by its daily thread
-  # and is read again in the new zone, by every canvas bound to it and by
-  # Aqua's panel. The write stands whether or not the telling reached
-  # anyone.
+  # A write that moved the zone is told to every screen of the person's
+  # (`Aqua.Day.tell/2`), whose day is then read again in the new zone. The
+  # write stands whether or not the telling reached anyone.
   defp moved(instance, user_id, stored, kept) do
     with %{"time_zone" => zone} <- kept,
          false <- zone == stored["time_zone"],
-         do: daily_reset(instance, user_id)
+         do: Aqua.Day.tell(instance, user_id)
 
     :ok
-  end
-
-  defp daily_reset(instance, user_id) do
-    with {:ok, %{id: athanor_id}} <- Sanctum.Tenancy.Athanors.get_by_owner(instance, user_id) do
-      actor = Prima.Actor.in_athanor(instance, athanor_id)
-
-      Cyfr.Bus.broadcast(
-        actor,
-        Cyfr.Bus.cards(actor, "daily"),
-        Cyfr.Bus.Cards.new(actor, :reset, %{id: "daily"})
-      )
-    end
   end
 
   @doc "The language stored in `prefs`, a person's preferences, or nil for none."
