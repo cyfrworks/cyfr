@@ -945,6 +945,20 @@ describe("what needs attention", () => {
     assert.deepEqual(causesOfPayload.map(shortReason).filter((said) => /wait/i.test(said)), [])
   })
 
+  test("a run given input it could not use is no failure either, and every other cause is one", () => {
+    const state = folded(
+      failed("a", {reference: "r:local.weather:1.0.0", error: {class: "invalid_argument", cause: "bad_input"}}),
+      failedFor("b", "r:local.weather:1.0.0", "internal", "failed"),
+      run("c", "completed")
+    )
+    assert.deepEqual(causes(state).map(({cause, count}) => [cause, count]), [["failed", 1]])
+    assert.deepEqual(recentRows(state, 8).rows.map((row) => [row.id, row.status, row.reason]).find(([id]) => id === "a"), ["a", "warn", "Bad input"])
+    assert.equal(today(state).sentence, "1 of your last 3 runs failed.")
+    const counted = ["failed", "cancelled", "timed_out", "refused", "needs_setup", "stopped_at_question",
+      "rate_limited", "unavailable", "bad_input", "not_found", "uncertain"].filter((cause) => causes(folded(failed("a", {error: {class: "any", cause}}))).length)
+    assert.deepEqual(counted, ["failed", "cancelled", "timed_out", "refused", "needs_setup", "rate_limited", "unavailable", "not_found", "uncertain"])
+  })
+
   test("the class is never shown: not \"internal\", nor any other", () => {
     const classes = ["internal", "forbidden", "not_owner", "setup_required", "timeout", "unavailable", "corrupt"]
     const state = folded(
@@ -996,6 +1010,7 @@ describe("what needs attention", () => {
     assert.equal(said(run("a", "completed")), "Your last run finished.")
     assert.equal(said({...run("a", "completed"), answered: "err"}), "Your last run ended with an error.")
     assert.equal(said(failed("a", {error: {class: "confirmation_required", cause: "stopped_at_question"}})), "Your last run stopped at a question.")
+    assert.equal(said(failed("a", {error: {class: "invalid_argument", cause: "bad_input"}})), "Your last run was given input it could not use.")
     assert.equal(said(run("a", "cancelled")), "Your last run was cancelled.")
   })
 

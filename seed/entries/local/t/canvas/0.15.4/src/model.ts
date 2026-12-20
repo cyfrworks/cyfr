@@ -1108,11 +1108,20 @@ export function answeredWithError(run: Item): boolean {
   return run.kind === "completed" && run.answered === "err";
 }
 
+// The causes that are no failure, as CYFR's pages count them
+// (Cyfr.Bus.Execution): a run that stopped at a question for the person
+// ended there, and the dock holds the question while it waits; one given
+// input it could not use was turned back, and nothing broke.
+const NO_FAILURE = ["stopped_at_question", "bad_input"];
+
+function causeOf(run: Item): string {
+  return text(isItem(run.error) ? run.error.cause : "");
+}
+
 // Whether a run failed: CYFR itself could not run it, the one thing the
-// canvas counts as a failure. One that stopped at a question for the person
-// ended there, and the dock holds the question while it waits.
+// canvas counts as a failure.
 function runFailed(run: Item): boolean {
-  return run.kind === "failed" && !(isItem(run.error) && run.error.cause === "stopped_at_question");
+  return run.kind === "failed" && !NO_FAILURE.includes(causeOf(run));
 }
 
 // The held runs that failed, grouped by the cause they read as, each
@@ -1253,14 +1262,16 @@ export function starter(origin: unknown): string | null {
 // answered with an error as that, never as finished.
 function outcome(run: Item): string {
   if (answeredWithError(run)) return "Ended with an error";
-  if (run.kind === "failed") return shortReason(text(isItem(run.error) ? run.error.cause : ""));
+  if (run.kind === "failed") return shortReason(causeOf(run));
   if (run.kind === "started") return "Running";
   return run.kind === "cancelled" ? "Cancelled" : "Finished";
 }
 
 // The day's sentence of a last run that did not fail.
 function ended(run: Item): string {
-  return `Your last run ${run.kind === "cancelled" ? "was cancelled" : outcome(run).toLowerCase()}.`;
+  if (run.kind === "cancelled") return "Your last run was cancelled.";
+  if (causeOf(run) === "bad_input") return "Your last run was given input it could not use.";
+  return `Your last run ${outcome(run).toLowerCase()}.`;
 }
 
 // The first `limit` runs as rows, newest first, and how many more there are.
