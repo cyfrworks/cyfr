@@ -191,6 +191,9 @@ defmodule PrismWeb.AquaLive do
   # a press's, or Check again's.
   @no_answer "No answer"
 
+  # What step 2's model reads where the person has to choose one.
+  @choose "Choose a model"
+
   # How often the page looks whether what it waits for is over: the bound of
   # an ask and of a check.
   @look_ms 90_000
@@ -2014,16 +2017,14 @@ defmodule PrismWeb.AquaLive do
   end
 
   # The models step 2 offers for what is chosen: a key's, as its provider
-  # listed them; a program's own default first, unless its last check says
-  # that one did not answer, then what its list of this view names.
+  # listed them; a program's own default first, then what its list of this
+  # view names. Where the default did not answer the person chooses: which of
+  # the others it is, its driver may not say (OpenCode's names none).
   defp run_on_models(%{kind: :key, models: models}, _listings, _known), do: models
 
   defp run_on_models(%{value: "program:" <> name}, listings, known) do
-    listed = listed_models(listings, name)
-
-    if SetUpComponent.unanswered(known[name]),
-      do: listed,
-      else: [{"", "Its default model"} | listed]
+    first = if SetUpComponent.unanswered(known[name]), do: @choose, else: "Its default model"
+    [{"", first} | listed_models(listings, name)]
   end
 
   # Why the default model of the program chosen in step 2 is not offered.
@@ -2200,7 +2201,7 @@ defmodule PrismWeb.AquaLive do
             <p :if={@default_down} data-test="default-down" class="text-note wrap-anywhere">
               <span class="text-status-warning">{@default_down}</span>
               <span class="text-text-secondary">
-                That was its default model. Another one may still answer.
+                That was its default model. Choose another, which may still answer.
               </span>
             </p>
             <.form_field label="Model" for="aqua-run-on-model" refusal={@run_on_said}>
@@ -2208,6 +2209,7 @@ defmodule PrismWeb.AquaLive do
                 id="aqua-run-on-model"
                 name="model"
                 aria-describedby="aqua-run-on-model-refusal"
+                required={@default_down != nil}
                 class={["w-full", field_class()]}
               >
                 <option

@@ -1397,8 +1397,9 @@ defmodule PrismWeb.AquaLiveTest do
       settled(fn -> has_element?(view, ~s([data-test="default-down"]), said) end, "its words")
       assert words(view, "#aqua-run-on-press") == ["Run Aqua on OpenCode"]
 
-      assert choices(view, "#aqua-run-on-model option") ==
-               Enum.map(listing(), &{&1["id"], &1["name"]})
+      # None is chosen for the person: the one that failed may be among them.
+      assert choices(view, "#aqua-run-on-model[required] option") ==
+               [{"", "Choose a model"} | Enum.map(listing(), &{&1["id"], &1["name"]})]
 
       run_on!(view, %{"model" => "opus"})
       settled(fn -> has_element?(view, @pill, "Ready") end, "ready on the model chosen")
