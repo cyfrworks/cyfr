@@ -707,6 +707,35 @@ fn args ->
 
         answer.(%{ok: %{message_id: row.id}})
 
+      # The models a pane's menu offers, kept as a listing of them is: the
+      # proof runs no model that would list any.
+      ["models", token, models] ->
+        ctx = establish.(token)
+
+        :ok =
+          PrismWeb.ModelCatalog.remember(ctx.instance, ctx.athanor_id, %{
+            "models" => %{"kept" => Jason.decode!(models)}
+          })
+
+        answer.(%{ok: %{}})
+
+      # The model each line the person sent in a thread asked for, the
+      # latest first.
+      ["asked_models", token, thread] ->
+        ctx = establish.(token)
+        import Ecto.Query
+
+        asked =
+          Arca.Repo.all(
+            from(t in Arca.Schemas.Turn,
+              where: t.athanor_id == ^ctx.athanor_id and t.thread_id == ^thread,
+              order_by: [desc: t.accepted_at],
+              select: t.model
+            )
+          )
+
+        answer.(%{ok: %{models: asked}})
+
       ["stop", token, thread] ->
         ctx = establish.(token)
 

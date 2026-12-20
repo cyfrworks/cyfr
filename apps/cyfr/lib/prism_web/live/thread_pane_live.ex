@@ -923,9 +923,15 @@ defmodule PrismWeb.ThreadPaneLive do
   def handle_event("select_model", _params, %{assigns: %{thread: %{kind: "crew"}}} = socket),
     do: {:noreply, socket}
 
-  def handle_event("select_model", %{"model" => model}, socket) do
-    {:noreply, assign(socket, :model_override, if(model == "", do: nil, else: model))}
+  # Chosen for the thread its form was drawn for: one drawn for another, or
+  # for none, is dropped as the menu's other acts are.
+  def handle_event("select_model", %{"thread" => id, "model" => model}, socket) do
+    if id == shown_id(socket),
+      do: {:noreply, assign(socket, :model_override, if(model == "", do: nil, else: model))},
+      else: {:noreply, socket}
   end
+
+  def handle_event("select_model", _params, socket), do: {:noreply, socket}
 
   # A crew thread, or its room: the host opens it, as it opens any thread.
   def handle_event("open_thread", %{"id" => id}, socket) do
@@ -1220,9 +1226,13 @@ defmodule PrismWeb.ThreadPaneLive do
   def handle_info({:switch_thread, id}, socket) do
     current = socket.assigns.thread && socket.assigns.thread.id
 
-    if id == current,
-      do: {:noreply, socket},
-      else: {:noreply, open_thread(socket, thread_of(socket.assigns.context, id))}
+    if id == current do
+      {:noreply, socket}
+    else
+      # The model chosen was the thread's that is left.
+      socket = assign(socket, :model_override, nil)
+      {:noreply, open_thread(socket, thread_of(socket.assigns.context, id))}
+    end
   end
 
   # The panel picked another External thread, or none, or the chats a line
@@ -1511,6 +1521,10 @@ defmodule PrismWeb.ThreadPaneLive do
   # ---------------------------------------------------------------------------
   # Sending
   # ---------------------------------------------------------------------------
+
+  # The id of the thread shown as a form carries it, empty for none.
+  defp shown_id(%{assigns: %{thread: %{id: id}}}), do: id
+  defp shown_id(_socket), do: ""
 
   # The message id is minted here so the attachment bytes can be written
   # under it — by this member's session, through `thread.attach` — before
@@ -2118,7 +2132,7 @@ defmodule PrismWeb.ThreadPaneLive do
       <div
         id={@dom <> "-menu"}
         hidden
-        phx-mounted={JS.ignore_attributes(["hidden"])}
+        phx-mounted={JS.ignore_attributes(["hidden"]) |> JS.dispatch("aqua:menu")}
         role="group"
         aria-label="This thread"
         tabindex="-1"
@@ -2129,6 +2143,8 @@ defmodule PrismWeb.ThreadPaneLive do
           <%= cond do %>
             <% @models_loaded and @models_by_provider != %{} and not crew?(@thread) -> %>
               <.model_override
+                id={@dom <> "-model"}
+                thread={@thread && @thread.id}
                 label={model_label(@assistant, @token_usage, @running)}
                 models_by_provider={@models_by_provider}
                 model_override={@model_override}
@@ -2777,32 +2793,37 @@ defmodule PrismWeb.ThreadPaneLive do
     """
   end
 
+  attr :id, :string, required: true
+  attr :thread, :string, required: true
   attr :label, :string, required: true
   attr :models_by_provider, :map, required: true
   attr :model_override, :any, required: true
   attr :class, :string, required: true
 
   # The thread's model for the next sends: the assistant's own, or one the
-  # catalogue offers.
+  # catalogue offers. A form, since a browser sends a field's change only
+  # from one, naming the thread it was drawn for.
   defp model_override(assigns) do
     ~H"""
-    <select
-      phx-change="select_model"
-      data-menu-choice
-      name="model"
-      class={@class}
-      title="Override model"
-      aria-label="Override model"
-    >
-      <option value="" selected={is_nil(@model_override)}>
-        {@label}
-      </option>
-      <%= for {provider, models} <- @models_by_provider, models != [] do %>
-        <optgroup label={provider}>
-          <option :for={m <- models} value={m} selected={@model_override == m}>{m}</option>
-        </optgroup>
-      <% end %>
-    </select>
+    <form id={@id} phx-change="select_model" class="contents">
+      <input type="hidden" name="thread" value={@thread} />
+      <select
+        data-menu-choice
+        name="model"
+        class={@class}
+        title="Override model"
+        aria-label="Override model"
+      >
+        <option value="" selected={is_nil(@model_override)}>
+          {@label}
+        </option>
+        <%= for {provider, models} <- @models_by_provider, models != [] do %>
+          <optgroup label={provider}>
+            <option :for={m <- models} value={m} selected={@model_override == m}>{m}</option>
+          </optgroup>
+        <% end %>
+      </select>
+    </form>
     """
   end
 

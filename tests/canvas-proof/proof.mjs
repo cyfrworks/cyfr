@@ -95,6 +95,7 @@ const STEPS = [
   ["aqua_afloat", ["chromium"]],
   ["aqua_docked", ["chromium"]],
   ["controls", ["chromium"]],
+  ["thread_menu", ["chromium"]],
   ["kanban_members", ["chromium"]],
   ["state_board", ["chromium"]],
   ["validation_failures", ["chromium"]],
@@ -120,7 +121,7 @@ const ORDER = [
   "two_canvases", "attention_moves", "finished_fold", "kanban_layout", "kanban_move", "overview_layout", "overview_answer",
   "village_layout", "village_act",
   "switch", "written_canvas", "feed_chart", "app_over_canvas", "dock", "window_drag", "tile_narrows", "covered_windows", "frame_kept",
-  "hidden_canvas", "aqua_afloat", "aqua_docked", "controls", "kanban_members", "state_board", "card_link",
+  "hidden_canvas", "aqua_afloat", "aqua_docked", "controls", "thread_menu", "kanban_members", "state_board", "card_link",
   "request", "connection_allowlist", "policy", "playground",
   "card_double_click", "question_double_click",
   "validation_failures", "crash_fallback", "disconnect", "failed_fire", "page_reload", "walkthrough",
@@ -879,7 +880,7 @@ const shownWindow = (page) =>
 const aquaState = (page) =>
   page.evaluate(() => {
     const button = document.getElementById("aqua-panel-button");
-    return button ? { present: true, open: document.getElementById("aqua-panel-sheet") !== null, inert: button.closest("[inert]") !== null } : { present: false };
+    return button ? { present: true, open: document.getElementById("aqua-panel-root").dataset.open === "true", inert: button.closest("[inert]") !== null } : { present: false };
   }).catch(() => null);
 
 // Aqua's panel opened on the thread on screen: on the desk by Ctrl+J, the
@@ -894,8 +895,8 @@ async function openPanel(page) {
 }
 
 async function closePanel(page) {
-  if (inHand(page)) await handAt(page, "canvas");
-  else if (await page.locator("#aqua-panel-sheet").count()) await page.locator("#aqua-panel-close").click();
+  if (inHand(page)) return handAt(page, "canvas");
+  if (await page.locator("#aqua-panel-sheet").count()) await page.locator("#aqua-panel-close").click();
   await page.waitForSelector("#aqua-panel-sheet", { state: "detached" });
 }
 
@@ -1536,7 +1537,7 @@ async function stepAquaAfloat(page, name, viewport) {
     const edge = (id) => document.getElementById(id).getBoundingClientRect();
     return {
       inert: layer.inert === true, x: Math.round(r.x + r.width / 2), y: Math.round(r.y + r.height / 2),
-      left: Math.round(at.left), top: Math.round(at.top), strip: Math.round(edge("aqua-strip").right), head: Math.round(edge("aqua-canvas-head").bottom),
+      left: Math.round(at.left), top: Math.round(at.top), strip: Math.round(edge("aqua-strip").right), head: Math.round(document.querySelector("#aqua-panel-sheet > .aqua-panel-head")?.getBoundingClientRect().bottom ?? 0),
     };
   }, said), { timeoutMs: 15_000, stepMs: 50, what: "the said line floating" });
 
@@ -1692,7 +1693,7 @@ const foundAt = (page, selector) => page.evaluate((sel) => {
 // In the hand the shell opens at the strip, across the whole screen, with
 // its tabs, its rows, New and its foot in reach and nothing of the canvas.
 // A row's press shows the thread's messages, the whole screen too; the
-// switch in their head shows its canvas under a head of its own, and back;
+// switch in their head shows its canvas under that same head, and back;
 // the way back in either head is to the strip, and so is the browser's Back
 // from either and Escape on the canvas. Tab goes round the strip and comes
 // to nothing of the canvas under it. Settings opened from the
@@ -1709,7 +1710,7 @@ async function handOneAtATime(page) {
     };
     return {
       whole: `0 0 ${window.innerWidth} ${window.innerHeight}`,
-      strip: box("#aqua-strip"), messages: box("#aqua-panel-sheet"), head: box("#aqua-canvas-head"),
+      strip: box("#aqua-strip"), messages: box('#aqua-panel-sheet[data-side="messages"]'), head: box('#aqua-panel-sheet[data-side="canvas"] > .aqua-panel-head'),
       area: box(".canvas-shell"), card: box("#aqua-strip-people"), row: drawn("#aqua-strip-threads button"),
     };
   });
@@ -1792,6 +1793,170 @@ async function handOneAtATime(page) {
     seen.reloaded === "messages" && seen.reloaded_thread === "markets" &&
     seen.card.card === seen.card.whole && seen.card_away;
   return { held, detail: seen };
+}
+
+// thread_menu: the menu a thread's head opens, as a browser works it, in the
+// hand over the canvas and over the messages, on the desk over the messages.
+// With it open a press beside it, on a control of the canvas put under the
+// place pressed, closes it and is heard by nothing there, its focus back on
+// the dots; the next press is that control's. So with a key, the desktop's
+// chord from inside it moving no thread, and a press on the panel's or the
+// strip's own control. A job's steps have the same menu. A model chosen there
+// by the keyboard is the one the next line sent asks for, and none another
+// thread's does. And in the hand two chats of one title are told apart by the
+// same head, as tall, over the messages and over the canvas, which begins
+// under it and over which what an act of the chat's menu answers is seen.
+const MENU = "#aqua-panel-pane-menu";
+async function stepThreadMenu(page, name, viewport) {
+  const hand = viewport.posture === "hand";
+  const seen = {};
+  await makeThread("menued", "t:local.canvas");
+  await makeThread("beside", "t:local.canvas");
+  const models = await ask({ op: "models", models: JSON.stringify(["proof-model-1", "proof-model-2"]) });
+  if (!OK(models)) throw new Error(`the models were not kept: ${JSON.stringify(models)}`);
+
+  // Its messages, by its row, and for the canvas side the switch.
+  const at = async (thread, side = "messages") => {
+    await handAt(page, "strip");
+    await chooseTab(page, aquaTab);
+    await page.click(`#aqua-strip-thread-${threads.get(thread)} button`);
+    await page.waitForSelector("#aqua-panel-pane-textarea");
+    await page.waitForSelector(`${MENU} [phx-value-thread="${threads.get(thread)}"]`, { state: "attached" });
+    if (side === "canvas") await handAt(page, "canvas");
+  };
+  const open = async () => {
+    await page.click("#aqua-panel-more");
+    await page.waitForSelector(MENU);
+    // The browser sends a press over a frame by what it last painted.
+    await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
+  };
+  const state = () => page.evaluate((menu) => ({
+    open: !!document.querySelector(menu)?.checkVisibility({ visibilityProperty: true }),
+    focus: document.activeElement?.id || document.activeElement?.tagName,
+  }), MENU);
+  const press = (x, y) => (hand ? page.touchscreen.tap(x, y) : page.mouse.click(x, y));
+  const closed = (s) => !s.open && s.focus === "aqua-panel-more";
+  const settle = () => page.waitForTimeout(400); // sleep-ok: what must not come has no event to wait for
+
+  // A control of the canvas's own page, all of it, hearing every press and key.
+  await at("menued", hand ? "canvas" : "messages");
+  const canvas = await showCanvas(page, "menued");
+  await canvas.frame.evaluate(() => {
+    window.__heard = [];
+    const button = document.createElement("button");
+    button.textContent = "Dismiss";
+    button.style.cssText = "position:fixed;inset:0;z-index:99999;opacity:0.01";
+    button.addEventListener("click", () => window.__heard.push("dismissed"));
+    document.body.append(button);
+    for (const type of ["pointerdown", "pointerup", "mousedown", "mouseup", "touchstart", "touchend", "keydown"]) {
+      window.addEventListener(type, () => window.__heard.push(type), true);
+    }
+  });
+  const heard = () => canvas.frame.evaluate(() => window.__heard.splice(0));
+  const box = await canvas.el.boundingBox();
+  const beside = { x: Math.round(box.x + Math.min(60, box.width / 2)), y: Math.round(box.y + box.height - 160) };
+
+  await open();
+  seen.opened = await state();
+  await press(beside.x, beside.y);
+  await settle();
+  seen.beside = { ...(await state()), heard: await heard() };
+  await press(beside.x, beside.y);
+  await settle();
+  seen.next = { dismissed: (await heard()).filter((h) => h === "dismissed").length };
+
+  // The keys: one with the focus in nothing, as after a patch, and the chord.
+  await open();
+  await page.evaluate(() => document.activeElement.blur());
+  await page.keyboard.press("ArrowRight");
+  await settle();
+  seen.key = { ...(await state()), heard: await heard(), thread: (await shownThread(page))?.name };
+  await open();
+  await page.keyboard.press("Control+Alt+ArrowRight");
+  await settle();
+  seen.chord = { ...(await state()), thread: (await shownThread(page))?.name };
+
+  // Over the messages, a job's steps chosen: the same menu, and a press
+  // beside it on the tab (the hand) or on the strip's other row (the desk).
+  await at("menued");
+  await page.click("#aqua-panel-tab-steps");
+  await page.waitForSelector("#aqua-panel-steps");
+  await open();
+  seen.steps = { ...(await state()), archive: await foundAt(page, "#aqua-panel-pane-archive"), thread: await page.getAttribute("#aqua-panel-pane-archive", "phx-value-thread") === threads.get("menued") };
+  const under = await page.locator(hand ? "#aqua-panel-tab-thread" : `#aqua-strip-thread-${threads.get("beside")} button`).boundingBox();
+  await press(Math.round(under.x + 20), Math.round(under.y + under.height / 2));
+  await settle();
+  seen.under = { ...(await state()), steps: await page.locator("#aqua-panel-steps").count(), thread: (await shownThread(page))?.name };
+
+  // The model, by the keyboard, and the line sent after it.
+  await at("menued", hand ? "canvas" : "messages");
+  await open();
+  await page.waitForSelector(`${MENU} option[value="proof-model-1"]`, { state: "attached" });
+  await page.focus(`${MENU} select[name="model"]`);
+  await page.keyboard.press("ArrowDown");
+  await page.waitForSelector(`${MENU} option[value="proof-model-1"][selected]`, { state: "attached", timeout: 5_000 }).catch(() => {});
+  seen.model = { ...(await state()), kept: await page.locator(`${MENU} option[value="proof-model-1"][selected]`).count() };
+  const send = async (thread) => {
+    await handAt(page, "messages");
+    const before = (await ask({ op: "asked_models", thread: threads.get(thread) })).ok.models.length;
+    await page.fill("#aqua-panel-pane-textarea", `To ${thread}`);
+    await page.press("#aqua-panel-pane-textarea", "Enter");
+    return lib.waitFor(async () => {
+      const { models: asked } = (await ask({ op: "asked_models", thread: threads.get(thread) })).ok;
+      return asked.length > before ? { model: asked[0] } : null;
+    }, { timeoutMs: 15_000, what: `the line sent in ${thread}` });
+  };
+  seen.sent = await send("menued");
+  await at("beside");
+  seen.sent_elsewhere = await send("beside");
+
+  if (hand) {
+    const twins = [];
+    for (let i = 0; i < 2; i++) {
+      const made = await ask({ op: "shared", action: "create", arguments: { title: "Twins" } });
+      if (!OK(made)) throw new Error(`a chat was not made: ${JSON.stringify(made)}`);
+      twins.push(made.ok.id);
+    }
+    const head = () => page.evaluate(() => {
+      const el = document.querySelector("#aqua-panel-sheet > .aqua-panel-head");
+      const tells = document.querySelector("#aqua-panel-external-tells");
+      return {
+        name: el.querySelector(".aqua-head-name").textContent.trim(), tells: tells && tells.checkVisibility({ visibilityProperty: true }) ? tells.textContent.trim() : null,
+        bottom: Math.round(document.querySelector("#aqua-panel-band").getBoundingClientRect().bottom), canvas: Math.round(document.querySelector(".canvas-shell").getBoundingClientRect().top),
+      };
+    });
+    await pressChat(page, twins[0]);
+    await page.waitForSelector("#aqua-panel-external-tells");
+    seen.twins = { messages: await head() };
+    await handAt(page, "canvas");
+    await settle();
+    seen.twins.canvas = await head();
+    // What an act of the chat's menu answers is seen and in reach there.
+    await page.click("#aqua-panel-more");
+    await page.waitForSelector("#shared-more");
+    await page.click("#shared-tell-aqua");
+    await page.waitForSelector("#shared-flash-info");
+    seen.told = { side: await handShows(page), in_reach: await foundAt(page, "#shared-flash-info") };
+    for (const id of twins) {
+      const gone = await ask({ op: "shared", action: "archive", arguments: { thread: id } });
+      if (!OK(gone)) throw new Error(`a chat was not archived: ${JSON.stringify(gone)}`);
+    }
+  }
+  await openShell(page);
+  await showCanvas(page, "start");
+  for (const thread of ["menued", "beside"]) {
+    await ask({ op: "stop", thread: threads.get(thread) });
+    await archiveThread(page, thread);
+  }
+
+  const alone = seen.opened.open && closed(seen.beside) && seen.beside.heard.length === 0 && seen.next.dismissed === 1 &&
+    closed(seen.key) && seen.key.heard.length === 0 && seen.key.thread === "menued" && closed(seen.chord) && seen.chord.thread === "menued" &&
+    closed(seen.under) && seen.under.steps === 1 && seen.under.thread === "menued";
+  const steps = seen.steps.open && seen.steps.archive && seen.steps.thread;
+  const model = closed(seen.model) && seen.model.kept === 1 && seen.sent.model === "proof-model-1" && seen.sent_elsewhere.model !== "proof-model-1";
+  const twins = !hand || (!!seen.twins.messages.tells && JSON.stringify(seen.twins.messages) === JSON.stringify(seen.twins.canvas) && seen.twins.canvas.bottom === seen.twins.canvas.canvas && seen.twins.canvas.bottom > HAND_HEAD);
+  const told = !hand || (seen.told.side === "canvas" && seen.told.in_reach);
+  return note("thread_menu", name, alone && steps && model && twins && told, seen);
 }
 
 // controls: every control the frame shows has a name a screen reader hears
@@ -2347,7 +2512,7 @@ async function chatAfloat(page, viewport) {
     return {
       inert: layer.inert === true, x: Math.round(r.x + r.width / 2), y: Math.round(r.y + r.height / 2),
       by: el.textContent.includes("You"), time: time ? time.textContent.trim() : null,
-      left: Math.round(at.left), top: Math.round(at.top), strip: Math.round(edge("aqua-strip").right), head: Math.round(edge("aqua-canvas-head").bottom),
+      left: Math.round(at.left), top: Math.round(at.top), strip: Math.round(edge("aqua-strip").right), head: Math.round(document.querySelector("#aqua-panel-sheet > .aqua-panel-head")?.getBoundingClientRect().bottom ?? 0),
     };
   }, said), { timeoutMs: 15_000, stepMs: 50, what: "the chat's line floating" });
 
@@ -5290,6 +5455,7 @@ const STEP_FNS = {
   aqua_afloat: (page, name, { viewport }) => stepAquaAfloat(page, name, viewport),
   aqua_docked: (page, name, { viewport }) => stepAquaDocked(page, name, viewport),
   controls: (page, name, { viewport }) => stepControls(page, name, viewport),
+  thread_menu: (page, name, { viewport }) => stepThreadMenu(page, name, viewport),
   kanban_members: (page, name, { viewport }) => stepKanbanMembers(page, name, viewport),
   state_board: (page, name, { viewport }) => stepStateBoard(page, name, viewport),
   card_link: (page, name, { viewport, receiver }) => stepCardLink(page, name, viewport, receiver),

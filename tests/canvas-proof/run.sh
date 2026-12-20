@@ -364,6 +364,12 @@ answer_ask() {
       # A workspace thread's tags as the person gives them (`thread.tags`).
       ANSWER="$(console thread.tags "$(asked "$ask" arguments)")"
       ;;
+    models)
+      ANSWER="$(canvas_fixture models "$TOKEN" "$(asked "$ask" models)")"
+      ;;
+    asked_models)
+      ANSWER="$(canvas_fixture asked_models "$TOKEN" "$(asked "$ask" thread)")"
+      ;;
     stop)
       ANSWER="$(canvas_fixture stop "$TOKEN" "$(asked "$ask" thread)")"
       ;;

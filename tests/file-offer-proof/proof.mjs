@@ -395,7 +395,7 @@ async function openShared(page) {
 async function closeChat(page) {
   const canvas = page.locator('[data-test="sides"] [phx-value-side="canvas"]:visible');
   await ((await canvas.count()) ? canvas : page.locator("#aqua-panel-close")).click();
-  await page.waitForSelector("#aqua-panel-sheet", { state: "detached" });
+  await page.waitForSelector("#aqua-panel-root:not([data-open])", { state: "attached" });
 }
 
 // Where the canvas begins and ends beside the open panel: on the desk the
@@ -514,7 +514,9 @@ async function checkThreadScroll(sender, recipient) {
     const at = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
     return { top: r.top, bottom: r.bottom, hit: !!at && el.contains(at) };
   });
-  await recipient.page.locator("#aqua-panel-more").click();
+  // Shut as a person shuts it from its field: Escape. The dots stand under
+  // the sheet the open menu lays over everything else, as the rest does.
+  await recipient.page.locator('#shared-add input[name="person"]').press("Escape");
   await recipient.page.locator("#shared-more").waitFor({ state: "hidden" });
   await recipient.page.locator("#shared-insert").press("Enter");
   await recipient.page.waitForSelector("#shared-insert-list", { state: "attached" });

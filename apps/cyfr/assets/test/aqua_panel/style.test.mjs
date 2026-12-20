@@ -68,24 +68,44 @@ test("on the desk the strip stands above the panel beside it, over which a row's
   assert.match(CSS, /\n\.aqua-panel\s*\{[^}]*z-index:\s*70;/)
 })
 
-test("in the hand the strip, the messages and the canvas are one at a time, each across the whole screen", () => {
+test("in the hand the strip, the messages and the canvas are one at a time, each across the whole screen, the canvas under the panel's head", () => {
   const hand = CSS.slice(CSS.lastIndexOf("@media (width < theme(--breakpoint-desk))"))
   assert.match(
     hand,
     /#aqua-panel-root\[data-showing="thread"\] \.aqua-strip,\s*#aqua-panel-root\[data-showing="list"\] :is\(\.aqua-panel, \.aqua-afloat\) \{ display: none; \}/
   )
-  assert.match(hand, /#aqua-panel-root:is\(\[data-showing="list"\], \[data-open\]\) \.aqua-canvas-head \{ display: none; \}/)
+  // Over the canvas of the panel are seen and pressed only these.
+  assert.match(hand, /\.aqua-panel\[data-side="canvas"\] \{ visibility: hidden; pointer-events: none; background: none; \}/)
+  assert.match(
+    hand,
+    /\.aqua-panel\[data-side="canvas"\] :is\(\.aqua-panel-head, \.aqua-panel-band, #aqua-panel-notice, #shared-header\) \{\s*visibility: visible;\s*pointer-events: auto;\s*\}/
+  )
+  assert.match(CSS, /:is\(\.aqua-panel-unseen, \.aqua-panel\[data-side="canvas"\]\) :is\(\.aqua-panel-menu, \[phx-hook="FlashAutoHide"\]\) \{ visibility: visible; pointer-events: auto; \}/)
+  // What tells two chats of one title apart is the head's on both sides.
+  assert.doesNotMatch(CSS, /external-tells/)
+  assert.match(hand, /\.aqua-panel\[data-side="canvas"\] :is\(#aqua-panel-tabs, \.aqua-panel-bar:not\(#aqua-panel-notice\)\) \{ display: none; \}/)
+  assert.match(CSS, /width >= theme\(--breakpoint-desk\)\) \{[^}]*\.aqua-panel\[data-side="canvas"\] \{ display: none; \}/)
+})
+
+test("the band under the head has no height with nothing to say and one line of it with something; the hand's canvas gives up what the head and the band are found to take", () => {
+  assert.match(CSS, /\.aqua-panel-band:has\(> \*\) \{[^}]*height: 41px;/)
+  assert.doesNotMatch(CSS, /\.aqua-panel-band \{/)
+  assert.match(CSS, /:root:has\(#aqua-panel-root\[data-showing\]\) \{ --hand-head: var\(--head-tall, 48px\); \}/)
+  assert.match(CSS, /\.aqua-panel-needs \{[^}]*font-size: var\(--text-label\);[^}]*white-space: nowrap;/)
+})
+
+test("under an open menu and over everything else the panel lays a sheet of its own across the screen", () => {
+  assert.match(
+    CSS,
+    /\.aqua-panel:has\(\.aqua-panel-menu:not\(\[hidden\]\)\)::before \{\s*content: "";\s*position: fixed;\s*inset: 0;\s*z-index: 2;\s*visibility: visible;\s*pointer-events: auto;\s*\}/
+  )
+  assert.match(CSS, /\.aqua-panel:has\(\.aqua-panel-menu:not\(\[hidden\]\)\) \{ z-index: 71; \}/)
+  assert.match(CSS, /\.aqua-panel-menu \{[^}]*z-index: 3;/)
 })
 
 test("a day's month is a label's size, the smallest text there is", () => {
   assert.match(CSS, /\.aqua-strip-icon\s*\{[^}]*font-size:\s*var\(--text-label\);/)
   assert.doesNotMatch(CSS, /\.aqua-strip-icon[^{]*span[^{]*\{[^}]*font-size/)
-})
-
-test("in the hand the switch stands in one place: a head with no menu's button after it keeps that button's room, and a day that waits leaves it on the first line", () => {
-  const hand = CSS.slice(CSS.lastIndexOf("@media (width < theme(--breakpoint-desk))"))
-  assert.match(hand, /\.aqua-sides:not\(:has\(\+ #aqua-panel-more\)\) \{ margin-right: 48px; \}/)
-  assert.match(hand, /\.aqua-panel-needs \{ width: min-content; overflow-wrap: normal; \}/)
 })
 
 test("in the hand what the strip, the messages or New's card cover is not drawn, so no key and no reader comes to it, but for the dock over the strip", () => {

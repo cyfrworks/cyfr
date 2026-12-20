@@ -903,7 +903,7 @@ defmodule PrismWeb.SharedThreadLive do
         :if={@thread != nil and is_nil(@gone)}
         id="shared-more"
         hidden
-        phx-mounted={JS.ignore_attributes(["hidden"])}
+        phx-mounted={JS.ignore_attributes(["hidden"]) |> JS.dispatch("aqua:menu")}
         aria-label="People and options for this chat"
         tabindex="-1"
         class="aqua-panel-menu"
