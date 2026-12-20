@@ -166,7 +166,10 @@ defmodule PrismWeb.AquaPanelLive do
   cards, a move of the person's zone among them (`Aqua.Reading`), it reads
   again the date now in their stored zone, so today moves forwards past
   midnight and backwards after a change of zone; with none announced, it
-  reads the date each 30 seconds, as the canvas does. Following it makes
+  reads the date each 30 seconds, and a panel that finds it moved so, as
+  at midnight, which writes nothing, tells every screen of the person's
+  (`Aqua.tell_day/1`), so each canvas's heading and each panel turn to the
+  new day together. Following it makes
   no thread. While the athanor's seeding has not finished the panel says
   so and offers to try it again (`athanor.provision`).
 
@@ -2041,10 +2044,14 @@ defmodule PrismWeb.AquaPanelLive do
 
   def handle_info(%Cyfr.Bus.Session{}, socket), do: {:noreply, socket}
 
-  # The day may have turned with nothing announced.
-  def handle_info(:day, socket) do
+  # The day may have turned with nothing announced: one that did is told
+  # to the person's other screens, whose canvases hold a picture of the
+  # day before until told.
+  def handle_info(:day, %{assigns: %{day: before}} = socket) do
     Process.send_after(self(), :day, @day_ms)
-    {:noreply, turn_day(socket)}
+    socket = turn_day(socket)
+    if before != nil and socket.assigns.day != before, do: Aqua.tell_day(socket.assigns.context)
+    {:noreply, socket}
   end
 
   # The athanor moved: its seeding ended or it was renamed; read it again.

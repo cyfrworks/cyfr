@@ -22,6 +22,11 @@ defmodule Aqua.Day do
   never later: that one joins the daily thread of the date in the new
   zone, made or used again. No daily thread is renamed, moved or merged,
   and a turn that crosses midnight ends on the daily thread it began on.
+
+  Every screen of the person says that one day, and is told when it may
+  have moved (`tell/1`): by a move of the zone (`Aqua.Reading`), and at
+  midnight, which writes nothing, by the first of their screens to see the
+  date move (`PrismWeb.AquaPanelLive`).
   """
 
   alias Sanctum.Context
@@ -62,4 +67,31 @@ defmodule Aqua.Day do
   @spec current(Context.t()) :: {:ok, map()} | {:error, term()}
   def current(%Context{} = ctx),
     do: Arca.ThreadStorage.daily(Context.actor(ctx), today(ctx))
+
+  @doc """
+  Tell every screen of the context's person that their day may have
+  moved: a reset on the daily cards of their own athanor
+  (`Cyfr.Providers.Cards`), whose picture names the day by its daily
+  thread and is read again by every canvas bound to it and by Aqua's panel
+  on each of their screens. It reads and writes nothing; a person who owns
+  no athanor is told nothing.
+  """
+  @spec tell(Context.t()) :: :ok
+  def tell(%Context{instance: instance, user_id: user_id}), do: tell(instance, user_id)
+
+  @doc "`tell/1` for `user_id`, a person of `instance`."
+  @spec tell(Prima.Instance.t(), String.t()) :: :ok
+  def tell(%Prima.Instance{} = instance, user_id) when is_binary(user_id) do
+    with {:ok, %{id: athanor_id}} <- Sanctum.Tenancy.Athanors.get_by_owner(instance, user_id) do
+      actor = Prima.Actor.in_athanor(instance, athanor_id)
+
+      Cyfr.Bus.broadcast(
+        actor,
+        Cyfr.Bus.cards(actor, "daily"),
+        Cyfr.Bus.Cards.new(actor, :reset, %{id: "daily"})
+      )
+    end
+
+    :ok
+  end
 end
