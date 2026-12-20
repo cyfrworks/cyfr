@@ -204,12 +204,14 @@ defmodule PrismWeb.ToolSeamTest do
     # tool for them.
     {"apps/cyfr/lib/prism_web/live/shell_live.ex", "Compendium.put_desktop_prefs"},
     # The person's own time zone and language, as their browser reports
-    # them when the shell connects, preferences of the same kind: written
+    # them when the shell connects and when the person sends Aqua a line
+    # from that screen, preferences of the same kind: written
     # to the session's own person under their own session when they
     # differ, held to CYFR's one definition of each, and read to name
     # their day (`Aqua.Day`) and for the pages Aqua's browser shows
     # (`Aqua.Reading`). No agent has a reason to write them.
-    {"apps/cyfr/lib/prism_web/live/shell_live.ex", "Aqua.put_reading"}
+    {"apps/cyfr/lib/prism_web/live/shell_live.ex", "Aqua.put_reading"},
+    {"apps/cyfr/lib/prism_web/live/thread_pane_live.ex", "Aqua.put_reading"}
   ]
 
   # The namespaces whose state the console must not change behind the tool
