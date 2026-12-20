@@ -483,7 +483,8 @@ defmodule PrismWeb.ExecutionsLive do
               function and how it stands; the group's row above says its
               count, time and age, and its detail its ids. A name wraps
               after its marks (`machine_name/1`), so no word is cut in two
-              and no row runs past the card. --%>
+              and no row runs past the card. A day of another year takes one
+              line from 55rem up, two below it. --%>
         <table class="block w-full @min-[52rem]:table @min-[52rem]:table-fixed">
           <thead class="sr-only border-b border-border-default bg-surface-raised @min-[52rem]:not-sr-only @min-[52rem]:table-header-group">
             <tr>
@@ -502,7 +503,7 @@ defmodule PrismWeb.ExecutionsLive do
               <th class="w-[9.75rem] px-4 py-2 text-left text-label font-medium text-text-muted">
                 Execution
               </th>
-              <th class="w-24 px-4 py-2 text-left text-label font-medium text-text-muted">
+              <th class="w-24 @min-[55rem]:w-[7.5rem] px-4 py-2 text-left text-label font-medium text-text-muted">
                 Started
               </th>
             </tr>
@@ -544,7 +545,7 @@ defmodule PrismWeb.ExecutionsLive do
                       <span :if={group.total_duration_ms > 0}>
                         {format_duration(group.total_duration_ms)}
                       </span>
-                      <span><.ago at={group.latest_started_at} /></span>
+                      <span><.ago at={group.latest_started_at} day /></span>
                     </div>
                   </div>
                 </td>
@@ -600,11 +601,11 @@ defmodule PrismWeb.ExecutionsLive do
                         Ended with an error
                       </span>
                       <span
-                        :if={f(exec, :error_class) == "confirmation_required"}
+                        :if={Execution.no_failure(f(exec, :error_class))}
                         class="block text-note text-status-warning"
                         data-test="execution-outcome"
                       >
-                        Stopped at a question
+                        {Execution.no_failure(f(exec, :error_class))}
                       </span>
                       <.status_indicator status={to_string(f(exec, :status) || "unknown")} />
                       <button
@@ -624,7 +625,7 @@ defmodule PrismWeb.ExecutionsLive do
                       <span title={eid}>{short(eid)}</span>
                     </td>
                     <td class="hidden px-4 py-2 text-label text-text-secondary @min-[52rem]:table-cell">
-                      <.ago at={f(exec, :started_at)} />
+                      <.ago at={f(exec, :started_at)} day />
                     </td>
                   </tr>
 
@@ -671,7 +672,7 @@ defmodule PrismWeb.ExecutionsLive do
     function = f(detail, :function)
 
     "#{format_ref(f(detail, :reference))}#{if function, do: " " <> function} · " <>
-      to_string(f(detail, :status) || "unknown")
+      (Execution.no_failure(f(detail, :error_class)) || to_string(f(detail, :status) || "unknown"))
   end
 
   attr :detail, :map, required: true

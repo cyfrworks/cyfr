@@ -385,14 +385,16 @@ defmodule Arca.Overlay do
   # scroll), it is the unit's one-object commit, so the unit is created by
   # writing its own file. Anywhere else, or for a unit its verbs create (an
   # entry), it is refused `{:error, :no_unit}`: nothing lands inside a
-  # unit before the unit exists. The facade accounted the written bytes
+  # unit before the unit exists. A unit its grammar refuses by name is
+  # refused in the grammar's words. The facade accounted the written bytes
   # as a put's and the commit accounted its staged objects as a commit's,
   # so the counters are dropped to be walked true again.
   defp create_by_write(actor, path, content) do
     loc = Arca.Storage.locate(path)
     unit = unit_of(loc)
 
-    if path == completion_of(loc) and UnitLocator.creates_by_write?(unit) do
+    with true <- path == completion_of(loc),
+         true <- UnitLocator.creates_by_write?(unit) do
       source =
         case loc do
           {:file, ^unit} -> {:files, [{[], content}]}
@@ -404,7 +406,8 @@ defmodule Arca.Overlay do
         :ok
       end
     else
-      {:error, :no_unit}
+      false -> {:error, :no_unit}
+      {:error, _} = refused -> refused
     end
   end
 
