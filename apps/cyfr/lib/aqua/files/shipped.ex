@@ -95,7 +95,7 @@ defmodule Aqua.Files.Shipped do
   def tools_digest(bytes) when is_binary(bytes) do
     case AquaAgent.parse(AquaPath.soul_name(), bytes) do
       {:ok, %{tools: tools, tools_mode: mode}} ->
-        Prima.Digest.sha256_hex(Enum.join([to_string(mode) | Enum.sort(tools || [])], "\n"))
+        Prima.Digest.sha256_hex(Enum.join([to_string(mode) | Enum.sort(tools)], "\n"))
 
       {:error, _unparsed} ->
         nil
