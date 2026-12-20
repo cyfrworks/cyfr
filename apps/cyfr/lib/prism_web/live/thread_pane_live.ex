@@ -141,7 +141,10 @@ defmodule PrismWeb.ThreadPaneLive do
   it is pressed or shut, and never followed, so
   the page the person is reading stays, a tincture's as a button, "Open
   ‹name›", whose one press opens it on the desktop, and a thread's
-  (`ui.thread.show`) the same by its title; every other intent is pushed
+  (`ui.thread.show`) the same by its title, and a page Settings names the
+  same by that page's name, with the name a new form there is filled
+  with ("Open Schedules with “…” filled in"); an address no page names is
+  offered as it is. Every other intent is pushed
   as `aqua:intents` naming this pane. Nothing a turn asks moves the
   person's screen: every move is their own press. The panel keeps a copy of
   the offers (`links` of the session it mounts a pane with), so a pane put
@@ -2119,7 +2122,7 @@ defmodule PrismWeb.ThreadPaneLive do
       |> Enum.split_with(&(&1.kind == "navigate"))
 
     offered =
-      for %{to: to} <- navigates, {:ok, opens} <- [opens(to, socket.assigns.context)] do
+      for %{to: to} <- navigates, {:ok, opens} <- [opens(to, socket.assigns.context, route)] do
         %{to: to, opens: opens}
       end
 
@@ -2143,13 +2146,14 @@ defmodule PrismWeb.ThreadPaneLive do
 
   defp pane_id(socket), do: socket.assigns.dom <> "-pane"
 
-  # What a link's address opens on the desktop, by its name: the desktop's
-  # own address, plain or under an athanor, naming a publisher and a
-  # tincture (`Aqua.Intents`' `ui.tincture.focus`) or a thread of the
-  # person's (`ui.thread.show`). Nil for every other address, a page's that
-  # carries such a query among them; an error for a thread not found, which
-  # no link is offered to.
-  defp opens(to, ctx) do
+  # What a link's address opens, by its name: on the desktop's own address,
+  # plain or under an athanor, a tincture a publisher and a name name
+  # (`Aqua.Intents`' `ui.tincture.focus`) or a thread of the person's
+  # (`ui.thread.show`); any other page by its own name (`PrismWeb.Nav`),
+  # with the name of what a new form there is filled with. Nil for an
+  # address no page names; an error for a thread not found, which no link
+  # is offered to.
+  defp opens(to, ctx, route) do
     with %URI{path: path, query: query} when is_binary(query) <- URI.parse(to),
          true <- Regex.match?(~r{\A(/a/[^/]+)?/?\z}, path || "") do
       case URI.decode_query(query) do
@@ -2164,9 +2168,23 @@ defmodule PrismWeb.ThreadPaneLive do
           {:ok, nil}
       end
     else
-      _page -> {:ok, nil}
+      _page -> {:ok, page_named(to, route)}
     end
   end
+
+  defp page_named(to, route) do
+    %URI{path: path, query: query} = URI.parse(to)
+    path = if route, do: String.replace_prefix(path || "", "/a/" <> route, ""), else: path
+
+    case PrismWeb.Nav.page(path || "") do
+      %{label: label} -> label <> filled(URI.decode_query(query || ""))
+      nil -> nil
+    end
+  end
+
+  # A new form's name, where the address fills one in (Schedules' `new`).
+  defp filled(%{"new" => _, "name" => name}) when name != "", do: " with “#{name}” filled in"
+  defp filled(_query), do: ""
 
   # A navigate lands on a page the console serves or nowhere: the link,
   # focused on this pane's athanor, must resolve in the router, and a
@@ -3423,6 +3441,11 @@ defmodule PrismWeb.ThreadPaneLive do
 
   defp quoted(labels), do: Enum.map_join(labels, ", ", &"«#{&1}»")
 
+  # The head of one act of a canvas's message, in the person's words.
+  defp acted(%{"act" => "answer", "title" => title}), do: "You answered «#{title}»"
+  defp acted(%{"act" => "dismiss", "title" => title}), do: "You dismissed «#{title}»"
+  defp acted(%{"title" => title}), do: "You changed «#{title}»"
+
   attr :id, :string, required: true
   attr :acts, :list, required: true
 
@@ -3452,8 +3475,11 @@ defmodule PrismWeb.ThreadPaneLive do
           id={@id <> "-act-" <> Integer.to_string(n)}
           class="space-y-1"
         >
+          <%!-- What the person did, by the card's title as they read it,
+                never its key; the words as they wrote them, nothing of
+                this template's own spacing in a line kept as written. --%>
           <p class="text-label text-status-info">
-            {act["key"]} «{act["title"]}»<span
+            {acted(act)}<span
               :if={@each?}
               id={@id <> "-act-" <> Integer.to_string(n) <> "-canvas"}
             > · {canvas_name(act)}</span>
@@ -3749,6 +3775,7 @@ defmodule PrismWeb.ThreadPaneLive do
 
   defp speaker(%{sent_by: agent}, _members, _ctx), do: agent_name(agent)
 
+  defp aqua?(%{kind: "opening"}), do: false
   defp aqua?(%{author: @agent_author, sent_by: name}), do: Prima.AgentRef.soul?(name)
   defp aqua?(_msg), do: false
 
@@ -3839,6 +3866,8 @@ defmodule PrismWeb.ThreadPaneLive do
   defp role_of(%{kind: "error"}), do: "error"
   # The server's lines: a note, a nudge, and the line a stopped turn leaves.
   defp role_of(%{kind: kind}) when kind in ["system", "nudge", "turn_aborted"], do: "system"
+  # A workspace thread's opening is its person's ask, whoever wrote it down.
+  defp role_of(%{kind: "opening"}), do: "user"
 
   defp role_of(%{author: @agent_author} = msg),
     do: if(ended?(msg), do: "ended", else: "assistant")
@@ -3901,6 +3930,21 @@ defmodule PrismWeb.ThreadPaneLive do
     do: nil
 
   # A copy of an assistant's line is the person's, and says so.
+  # An opening Aqua wrote for the person who asked names them first.
+  defp author_label(%{kind: "opening", sent_by: agent} = msg, members, ctx)
+       when agent != @person do
+    case Threads.payload(msg)["asked_by"] do
+      asker when asker == ctx.user_id ->
+        "You, through #{agent_name(agent)}"
+
+      asker when is_binary(asker) ->
+        "#{label_for(members, asker, ctx)}, through #{agent_name(agent)}"
+
+      _unnamed ->
+        agent_name(agent)
+    end
+  end
+
   defp author_label(msg, members, ctx) do
     PrismWeb.People.credit(
       speaker(msg, members, ctx),

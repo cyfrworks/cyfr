@@ -694,6 +694,43 @@ defmodule PrismWeb.ThreadPaneLiveTest do
     refute has_element?(pane, notice)
   end
 
+  # W13: Aqua writes down a job's ask from the person's daily line; the
+  # opening is theirs, through Aqua, and stands on their side.
+  test "a workspace thread's opening Aqua wrote says who asked, through Aqua, on the person's side",
+       %{conn: conn, athanor: athanor, here: here, thread: thread} do
+    actor = Sanctum.Context.actor(here)
+
+    {:ok, %{workspace: workspace, opening: opening}} =
+      Arca.TurnStorage.open_workspace(actor, %{
+        daily_id: thread.id,
+        id: Prima.UUID7.generate_id("thread"),
+        title: "City bike",
+        opening: %{
+          id: Prima.UUID7.generate_id("msg"),
+          author: Prima.Author.agent(),
+          sent_by: "aqua",
+          content: "Choose a second-hand city bike; ask me what you need.",
+          payload: %{"ask" => "choose a bike", "asked_by" => here.user_id}
+        },
+        pointer: %{
+          author: Prima.Author.agent(),
+          sent_by: "aqua",
+          content: "City bike",
+          payload: %{"workspace" => "w", "title" => "City bike"}
+        },
+        files: fn _thread, _message -> {:ok, []} end,
+        person_id: here.user_id,
+        origin: :interactive
+      })
+
+    pane = open_pane(conn, athanor, workspace)
+    line = ~s([id$="-m-#{opening.id}"])
+    assert has_element?(pane, line, "You, through Aqua")
+    assert has_element?(pane, line <> ~s( [data-role="user"]), "Choose a second-hand city bike")
+    refute has_element?(pane, line <> ~s( [data-role="assistant"]))
+    Cyfr.Test.Sandbox.end_views()
+  end
+
   test "a workspace thread's pointer and report are cards with its state as it is now and Open, which shows its canvas with the panel on it; a deleted one takes them away",
        %{conn: conn, athanor: athanor, here: here, thread: thread} do
     actor = Sanctum.Context.actor(here)
@@ -5487,6 +5524,51 @@ defmodule PrismWeb.ThreadPaneLiveTest do
       # The empty object clears a card's params, and reads so.
       assert pane |> element(drawn <> ~s( [id$="-act-2-params"])) |> render() =~ "cleared"
       assert [_one] = Regex.scan(~r/From board/, render(pane))
+      Cyfr.Test.Sandbox.end_views()
+    end
+
+    # W13: an answer from a card reads as the person's, by the card's title
+    # and never its key, its words as they wrote them with nothing before.
+    test "an answer from a canvas card reads as the person's answer, by title, its words unindented",
+         %{conn: conn, athanor: athanor, here: here} do
+      {:ok, today} = Aqua.Day.current(here)
+
+      acts = [
+        %{
+          "card" => "msg_a",
+          "key" => "C13",
+          "title" => "Coffee or tea?",
+          "act" => "answer",
+          "labels" => ["Tea"],
+          "words" => "with milk",
+          "canvas" => @canvas
+        },
+        %{
+          "card" => "msg_b",
+          "key" => "C14",
+          "title" => "Old note",
+          "act" => "dismiss",
+          "canvas" => @canvas
+        }
+      ]
+
+      {:ok, message} =
+        Threads.append(Sanctum.Context.actor(here), today.id, %{
+          author: Prima.Author.system(),
+          sent_by: Prima.Author.system(),
+          content: "From board: Card C13 «Coffee or tea?»: answered",
+          payload: %{"card_send" => %{"acts" => acts}}
+        })
+
+      pane = open_pane(conn, athanor, today)
+      drawn = ~s([id$="-msg-#{message.id}"])
+      assert has_element?(pane, drawn <> ~s( [id$="-act-0"]), "You answered «Coffee or tea?»")
+      assert has_element?(pane, drawn <> ~s( [id$="-act-1"]), "You dismissed «Old note»")
+      refute render(pane) =~ "C13"
+      refute render(pane) =~ "C14"
+
+      answer = pane |> element(drawn <> ~s( [id$="-act-0"])) |> render()
+      assert answer =~ ~r/whitespace-pre-wrap[^>]*>Chose «Tea»\nwith milk<\/p>/
       Cyfr.Test.Sandbox.end_views()
     end
 

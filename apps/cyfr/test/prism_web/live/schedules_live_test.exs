@@ -806,9 +806,20 @@ defmodule PrismWeb.SchedulesLiveTest do
       assert PrismWeb.SchedulesLive.when_words("0 0 * * 0", winter, fn _ -> nil end) ==
                "Every Sunday at 12:00 AM UTC"
 
-      # No time of day, and no preset.
+      # No time of day.
       assert words.("*/5 * * * *", winter, "Asia/Singapore") == "Every 5 minutes"
-      assert words.("0 7 * * *", winter, "Asia/Singapore") == nil
+
+      # A cron of its own at one time of day reads as a preset does, its
+      # minutes said; any other is no words.
+      assert words.("0 7 * * *", winter, "Asia/Singapore") == "Every day at 3:00 PM"
+      assert words.("0 6 * * 1-5", winter, "Etc/UTC") == "Weekdays at 6:00 AM"
+      assert words.("30 22 * * 1-5", winter, "Asia/Singapore") == "Tuesday to Saturday at 6:30 AM"
+      assert words.("15 8 * * 3", winter, "Etc/UTC") == "Every Wednesday at 8:15 AM"
+      assert words.("0 8 * * 7", winter, "Etc/UTC") == "Every Sunday at 8:00 AM"
+      assert words.("5 4 1 * *", winter, "Etc/UTC") == "The 1st of every month at 4:05 AM"
+      assert words.("0 9 1 * 1", winter, "Etc/UTC") == nil
+      assert words.("0 9,17 * * *", winter, "Etc/UTC") == nil
+      assert words.("0 24 * * *", winter, "Etc/UTC") == nil
     end
 
     # The span ("in 1h") and, under it, the instant in the person's own

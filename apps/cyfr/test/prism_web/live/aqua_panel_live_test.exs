@@ -146,7 +146,8 @@ defmodule PrismWeb.AquaPanelLiveTest do
   end
 
   # The unread number each tab wears, Aqua's and then Chats', 0 where none
-  # is drawn. Its words say the same.
+  # is drawn. Its words say the same: the posts unread and the threads that
+  # need the person, which add up to it.
   defp counts(panel) do
     html = panel |> render() |> LazyHTML.from_fragment()
 
@@ -161,8 +162,11 @@ defmodule PrismWeb.AquaPanelLiveTest do
           [n] -> String.to_integer(n)
         end
 
-      assert String.contains?(says, "unread") == n > 0, says
-      assert n == 0 or String.ends_with?(says, "#{n} unread"), says
+      said =
+        for [_, k] <- Regex.scan(~r/(\d+) (?:unread|needs? you)/, says),
+            do: String.to_integer(k)
+
+      assert Enum.sum(said) == n, says
       n
     end
     |> List.to_tuple()
@@ -777,7 +781,8 @@ defmodule PrismWeb.AquaPanelLiveTest do
 
     html = intents(pane, you_thread, user, [%{kind: "navigate", to: "/activities?id=req_abc"}])
     refute_push_event(pane, "aqua:intents", %{intents: _})
-    assert html =~ "Aqua points to"
+    # A page by its own name (E8), its link to the address asked.
+    assert has_element?(pane, ~s([data-opens="Activities"]), "Open Activities")
     assert html =~ PrismWeb.Focus.path(route(mine), "/activities?id=req_abc")
 
     # The panel is on the thread it was on, Aqua asked about the chat, and
@@ -788,7 +793,19 @@ defmodule PrismWeb.AquaPanelLiveTest do
 
     # Dismissed, it is gone.
     pane |> element(~s(button[phx-click="dismiss_link"])) |> render_click()
-    refute render(pane) =~ "Aqua points to"
+    refute has_element?(pane, "[data-opens]")
+
+    # E8: a page Settings names is offered by its name, with the name of
+    # what a new form there is filled with, never as its address.
+    form = "/schedules?new=&name=nine+o%27clock+check&cron_expression=0+1+*+*+*"
+    html = intents(pane, you_thread, user, [%{kind: "navigate", to: form}])
+    refute html =~ "Aqua points to"
+
+    assert has_element?(
+             pane,
+             "[data-opens]",
+             "Open Schedules with “nine o'clock check” filled in"
+           )
 
     # The turn the send started has ended, so no model call of it is
     # still being dispatched when the test does.
@@ -1684,10 +1701,12 @@ defmodule PrismWeb.AquaPanelLiveTest do
       :ok = Aqua.mark_read(me, workspace.id, last.seq)
     end
 
-    # A question waits until it is answered, read or not, and counts.
+    # A question waits until it is answered, read or not, and counts, said
+    # as what it is: nothing is unread there.
     wait_until(fn -> says(panel, broken.id) == "Broken" end)
     wait_until(fn -> says(panel, stopped.id) == "Halted" end)
-    wait_until(fn -> says(panel, waiting.id) == "Account, 1 unread, Needs you" end)
+    wait_until(fn -> says(panel, waiting.id) == "Account, Needs you" end)
+    assert has_element?(panel, "#aqua-strip-thread-#{waiting.id} .aqua-strip-unread", "1")
 
     Cyfr.Test.Sandbox.end_views()
   end
