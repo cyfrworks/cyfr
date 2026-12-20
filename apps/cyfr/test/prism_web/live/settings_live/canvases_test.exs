@@ -217,7 +217,7 @@ defmodule PrismWeb.SettingsLive.CanvasesTest do
       assert layout_keys(ctx) == picks
     end
 
-    test "a canvas installed older than CYFR ships has Update to the shipped version, and one of the athanor's own newer than it has none",
+    test "a canvas installed older than CYFR ships has Update to the shipped version, said to be kept once the person changed it, and one of the athanor's own newer than it has none",
          %{conn: conn, athanor: athanor, ctx: ctx} do
       installed!(ctx, "local", "canvas", %{"canvas" => %{}}, "0.10.0")
       shipped!([{"canvas", "0.10.1", %{"canvas" => %{}}}])
@@ -225,10 +225,33 @@ defmodule PrismWeb.SettingsLive.CanvasesTest do
 
       offer = "#aqua-canvas-offer-canvas"
 
+      # One the person never changed follows the release by itself at the
+      # next start, and is offered meanwhile as a plain Update.
+      assert has_element?(view, offer <> ~s( button[data-test="update"]), "Update")
+      refute has_element?(view, offer <> ~s( [data-test="aqua-canvas-offer-kept"]))
+
+      # Aqua wrote the version they stand on: it is theirs, kept, and the
+      # newer one is offered.
+      {:ok, _} =
+        Arca.CanvasVersions.publish(
+          Sanctum.Context.actor(ctx),
+          Prima.EntryRef.canvas_key("local", "canvas"),
+          %{Arca.CanvasVersions.empty() | allocated: "0.10.0", working: "0.10.0"},
+          0
+        )
+
+      {view, _html} = mount_athanor(conn, "/settings/preferences", athanor)
+
       assert has_element?(
                view,
                offer <> ~s( [data-test="aqua-canvas-offer-version"]),
                "0.10.0 → 0.10.1"
+             )
+
+      assert has_element?(
+               view,
+               offer <> ~s( [data-test="aqua-canvas-offer-kept"]),
+               "Yours was changed, so it stays as it is until you update."
              )
 
       assert has_element?(view, offer <> ~s( button[data-test="update"]), "Update")

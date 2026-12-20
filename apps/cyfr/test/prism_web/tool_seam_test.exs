@@ -181,7 +181,7 @@ defmodule PrismWeb.ToolSeamTest do
     # their canvas is ready: a preference of the same kind as the door's
     # New mark, carrying no authority, written to the session's own person.
     # Its key is made from the canvas and version CYFR's own offer named
-    # (`Prism.CanvasOffers`, as the shell last read it); the event carries
+    # (`Compendium.canvas_offers/2`, as the shell last read it); the event carries
     # neither, and nothing of it is taken.
     {"apps/cyfr/lib/prism_web/live/shell_live/waiting.ex", "Sanctum.Tenancy.Users.put_prefs"},
     # The step of the first walkthrough the person reached, or that they

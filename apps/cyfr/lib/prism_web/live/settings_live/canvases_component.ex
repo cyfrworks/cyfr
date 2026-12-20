@@ -12,9 +12,12 @@ defmodule PrismWeb.SettingsLive.CanvasesComponent do
   the `layout` tool as the person and edits it with that one key
   replaced; an edit over a layout published since is read and made once
   more. Below them, each canvas CYFR ships that the athanor lacks has
-  Install, and one it holds only older has Update, each the Compendium
-  page's pull (`entry.pull`) of the version the row names; the settings
-  then offer it, and picking it is the person's own act.
+  Install, and one it holds only older has Update
+  (`Compendium.canvas_offers/2`; one they never changed also follows the
+  release by itself at the next start, and one they changed says it was
+  kept), each the Compendium page's pull (`entry.pull`) of the version the
+  row names; the settings then offer it, and picking it is the person's
+  own act.
 
   The component owns its reads and its writes: it reads the settings as
   it is first drawn, and again after each pick and each pull. What a
@@ -90,7 +93,7 @@ defmodule PrismWeb.SettingsLive.CanvasesComponent do
 
       offered? =
         Enum.any?(
-          Prism.CanvasOffers.offers(ctx, Prism.TinctureRegistry.list_tinctures(ctx)),
+          Compendium.canvas_offers(ctx, Prism.TinctureRegistry.list_tinctures(ctx)),
           &(&1.ref == ref)
         )
 
@@ -151,7 +154,7 @@ defmodule PrismWeb.SettingsLive.CanvasesComponent do
   # The two canvas settings as the person's layout names them, every
   # canvas installed in the athanor, of any publisher, each by its
   # versionless reference, and what CYFR ships that a pull would add
-  # (`Prism.CanvasOffers.offers/2`); nil when the layout cannot be read.
+  # (`Compendium.canvas_offers/2`); nil when the layout cannot be read.
   defp read_canvases(ctx) do
     case PrismWeb.Ops.call_tool(ctx, "layout.get", %{}) do
       {:ok, %{document: document}} ->
@@ -166,7 +169,7 @@ defmodule PrismWeb.SettingsLive.CanvasesComponent do
           choices: Enum.sort_by(choices, &{&1.name, &1.publisher}),
           daily: document["daily"],
           workspace: document["workspace"],
-          offers: Prism.CanvasOffers.offers(ctx, tinctures)
+          offers: Compendium.canvas_offers(ctx, tinctures)
         }
 
       {:error, _unread} ->
@@ -255,6 +258,13 @@ defmodule PrismWeb.SettingsLive.CanvasesComponent do
               {pull_words(offer, @pulling == offer.ref)}
             </button>
           </div>
+          <p
+            :if={offer.changed}
+            data-test="aqua-canvas-offer-kept"
+            class="text-label text-text-secondary"
+          >
+            Yours was changed, so it stays as it is until you update.
+          </p>
           <.notice said={@said[{:canvas, offer.ref}]} />
         </div>
       </div>
