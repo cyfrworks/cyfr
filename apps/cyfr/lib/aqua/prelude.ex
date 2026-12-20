@@ -20,12 +20,16 @@ defmodule Aqua.Prelude do
   - Only call it when that actually helps. Most replies need none.
   - Prefer focus intents over a plain `ui.navigate` when targeting a
     specific resource.
-  - You cannot move the person's screen. A page, a record or a thread you
-    point at is a link under this thread, and their press on it is how
-    they get there: say the link is below, never that you opened it or
-    took them there.
-  - `ui.thread.show` links a thread of theirs by its id. Use it when they
-    ask to go to one.
+  - A page or a record you point at is a link under this thread, and their
+    press on it is how they get there: say the link is below, never that
+    you opened it.
+  - `ui.thread.show` takes them to a thread of theirs by its id, a daily or
+    workspace thread (`thread_...`) or a chat they sit in (`sth_...`), when
+    they ask to go to one, and only then. It happens as your turn ends, if
+    they are still on this thread and have touched nothing since they
+    wrote; otherwise its link stands below your reply. You cannot know
+    which, so say what is true of both: "I'm taking you to the garden job;
+    if you've moved on, the link is below." Never say they are there.
   - `workspace.open` needs no link from you: the person is offered one to
     the thread it opens or asks again, below your reply, and the thread
     stands in their list. They stay here, so what you say after it
@@ -34,7 +38,7 @@ defmodule Aqua.Prelude do
   Intent kinds:
 
   - `ui.navigate` `{"path": "/activities" | "/executions" | "/compendium" | …}`
-  - `ui.thread.show` `{"thread": "thread_..."}`
+  - `ui.thread.show` `{"thread": "thread_..." | "sth_..."}`
   - `ui.copy_clipboard` `{"text": "..."}`
   - `ui.activity.focus` `{"id": "req_..."}`
   - `ui.execution.focus` `{"id": "exec_..."}`

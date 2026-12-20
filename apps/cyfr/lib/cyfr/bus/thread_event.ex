@@ -13,7 +13,8 @@ defmodule Cyfr.Bus.ThreadEvent do
       a reply answering one, each told apart so a view can file it under
       what it answers;
     * `:turn_started` — the turn's id;
-    * `:turn_finished` — nil;
+    * `:turn_finished` — `%{status:}`, how the turn ended, as its row
+      stores it (`"completed"`, `"failed"`, `"cancelled"`, …);
     * `:turn_starting` — the id of the person whose turn is starting;
     * `:turn_paused` — `%{turn_id:}`;
     * `:turn_fence` — `%{turn_id:, fence:}`, the running loop's fence;

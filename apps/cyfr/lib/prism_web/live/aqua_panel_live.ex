@@ -180,6 +180,12 @@ defmodule PrismWeb.AquaPanelLive do
   `:chat`, the chat itself, the strip's chats when none is picked. A `ref`
   naming none of the person's threads opens on the pick.
 
+  Its pane may ask it to take the person to a thread their own message
+  asked for (`{:switch, id}`, `PrismWeb.ThreadPaneLive`'s "Going where the
+  person asked"): the panel opens it as a press of the link lands, a chat
+  through the person's seat, only while it is open before them, no page
+  covers it and it asks about no chat; otherwise the link stands.
+
   Closed, the panel follows the thread its next open shows, the workspace
   thread on screen or today's, and its new lines float over the page at
   the strip's foot (`AquaFloat`). Today's thread heard of from the
@@ -1848,6 +1854,20 @@ defmodule PrismWeb.AquaPanelLive do
 
   def handle_info({:pane, _pane, {:links, links}}, socket),
     do: {:noreply, assign(socket, :offers, links)}
+
+  # The pane's turn ended where the person asked to be taken
+  # (`PrismWeb.ThreadPaneLive`'s "Going where the person asked"): the
+  # thread opens as a press of its link lands (`open_at/3`), while the
+  # panel is open before the person, covered by no page and asking about
+  # no chat, and the thread is still one of theirs or a chat. Otherwise
+  # nothing moves, and the link stands under the reply.
+  def handle_info({:pane, _pane, {:switch, id}}, %{assigns: %{phase: :ready} = assigns} = socket)
+      when is_binary(id) do
+    if assigns.open and before_person?(assigns) and is_nil(assigns.external) and
+         (shared?(id) or own_thread(socket, id) != nil),
+       do: {:noreply, socket |> open_at(:list, id) |> remember()},
+       else: {:noreply, socket}
+  end
 
   def handle_info({:pane, _pane, _message}, socket), do: {:noreply, socket}
 

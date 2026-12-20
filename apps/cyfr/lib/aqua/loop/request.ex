@@ -122,7 +122,9 @@ defmodule Aqua.Loop.Request do
     "name" => @ui_tool,
     "description" =>
       "Reach the person's console: link a thread, a page or a record for them to press, " <>
-        "or copy text.",
+        "or copy text. A thread they asked to go to (ui.thread.show) is opened for them as " <>
+        "your turn ends if they are still there and have touched nothing since; otherwise " <>
+        "its link stands below your reply. You cannot tell which, so say what is true of both.",
     "parameters" => %{
       "type" => "object",
       "required" => ["kind"],

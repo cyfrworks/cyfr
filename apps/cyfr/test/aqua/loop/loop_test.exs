@@ -2892,21 +2892,27 @@ defmodule Aqua.LoopTest do
   end
 
   # A thread Aqua shows is a link to it, as a page it points at is, so any
-  # turn may offer one, a page's call within it too.
+  # turn may offer one, a page's call within it too. The announcement names
+  # the message the turn answers, by which the pane the person sent it from
+  # alone may take them there (`PrismWeb.ThreadPaneLive`).
   test "ui.thread.show announces the thread's link from a person's turn, a schedule's and a page's call",
        %{ctx: ctx, thread: thread} do
     {user, thread_id} = {ctx.user_id, thread.id}
     show = %{"kind" => "ui.thread.show", "thread" => thread_id}
 
-    offered! = fn ->
+    offered! = fn message_id ->
       assert_receive %ThreadEvent{
                        kind: :intents,
                        thread_id: ^thread_id,
-                       data: %{intents: [link], user_id: ^user}
+                       data: %{intents: [link], user_id: ^user, message_id: ^message_id}
                      },
                      5_000
 
-      assert link == %{kind: "navigate", to: "/?shell=threads&ref=" <> thread_id}
+      assert link == %{
+               kind: "navigate",
+               to: "/?shell=threads&ref=" <> thread_id,
+               thread: thread_id
+             }
     end
 
     {:ok, %{turn: scheduled}} =
@@ -2917,19 +2923,73 @@ defmodule Aqua.LoopTest do
 
     script!([calls([{"s", "ui", show}]), reply("below")])
     assert :completed = Task.await(run(ctx, scheduled), 30_000)
-    offered!.()
+    offered!.(scheduled.message_id)
     stop_supervised!(ScriptedWorker)
 
     turn = accept!(ctx, thread, "take me to that thread")
     script!([calls([{"s", "ui", show}]), {:probe, self()}, reply("below")])
     task = run(ctx, turn)
-    offered!.()
+    offered!.(turn.message_id)
     assert_receive {:scripted_probe, model, _child}, 30_000
     page = page!(ctx, turn, "ui", show, false)
     send(model, :continue)
     assert :completed = Task.await(task, 60_000)
     assert %{purpose: "page", outcome: "ok"} = step!(ctx, turn, page.id)
-    offered!.()
+    offered!.(turn.message_id)
+  end
+
+  # A chat is shown through the person's own seat: one they sit in is
+  # linked; one that is gone, archived (for everyone or by them) or not
+  # theirs, and an own thread that is archived, gone or another athanor's,
+  # is refused to the model in one sentence that names none of it, and
+  # nothing is announced.
+  test "ui.thread.show takes a chat the person sits in, and refuses any thread not open to them in one sentence",
+       %{ctx: ctx, thread: thread} do
+    user = ctx.user_id
+    instance = Instances.a()
+    {:ok, sits} = Sanctum.SharedThreads.create(instance, user, "Ana and me")
+    {:ok, put_away} = Sanctum.SharedThreads.create(instance, user, "Put away")
+    {:ok, _} = Sanctum.SharedThreads.archive(instance, user, put_away.id)
+    other = Arca.Test.Shares.person!()
+    {:ok, theirs} = Sanctum.SharedThreads.create(instance, other.id, "Not theirs")
+    shelved = workspace!(ctx)
+    {:ok, _} = Arca.ThreadStorage.archive(Sanctum.Context.actor(ctx), shelved.id)
+
+    refused =
+      [
+        put_away.id,
+        theirs.id,
+        Prima.UUID7.generate_id("sth"),
+        shelved.id,
+        Prima.UUID7.generate_id("thread")
+      ]
+
+    shows = fn id -> {"s" <> id, "ui", %{"kind" => "ui.thread.show", "thread" => id}} end
+    script!([calls(Enum.map([sits.id | refused], shows)), reply("below")])
+    turn = accept!(ctx, thread, "take me to my chat with Ana")
+    assert :completed = Task.await(run(ctx, turn), 30_000)
+
+    {:ok, steps} = Tape.steps(ctx, turn)
+    ui = steps |> Enum.filter(&(&1.tool == "ui")) |> Enum.sort_by(& &1.seq)
+    assert [%{outcome: "ok"} | gone] = ui
+    assert length(gone) == length(refused)
+
+    for step <- gone do
+      assert %{outcome: "error", error: error} = step
+      assert error =~ "no thread or chat of the person's by that id is open to them"
+      refute error =~ "Not theirs"
+      refute error =~ other.id
+    end
+
+    sits_id = sits.id
+
+    assert_receive %ThreadEvent{
+                     kind: :intents,
+                     data: %{intents: [%{thread: ^sits_id}], user_id: ^user}
+                   },
+                   5_000
+
+    refute_received %ThreadEvent{kind: :intents}
   end
 
   # ---------------------------------------------------------------------------

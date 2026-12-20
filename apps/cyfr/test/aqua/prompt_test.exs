@@ -576,9 +576,10 @@ defmodule Aqua.PromptTest do
   # An athanor keeps its own copy of the soul across a release
   # (`Aqua.Files.Template`): an older copy still tells Aqua to show the
   # thread after `workspace.open`, and the prelude every turn reads says
-  # what showing one does.
-  test "a soul whose copy says to show the new thread is told by the prelude that it moves " <>
-         "no screen",
+  # what showing one does: it takes the person there only when they asked
+  # to go, and its words must be true whether it did or left a link.
+  test "a soul whose copy says to show the new thread is told by the prelude when showing one " <>
+         "moves the screen, and to say what is true of both outcomes",
        %{ctx: ctx} do
     shipped = File.read!(Path.expand("../../../../seed/aqua/aqua.md", __DIR__))
 
@@ -614,10 +615,14 @@ defmodule Aqua.PromptTest do
     assert instructions =~ "end your turn by showing them\nthe new thread with `ui.thread.show`"
 
     assert instructions =~
-             "- You cannot move the person's screen. A page, a record or a thread you\n" <>
-               "  point at is a link under this thread, and their press on it is how\n" <>
-               "  they get there: say the link is below, never that you opened it or\n" <>
-               "  took them there.\n"
+             "- `ui.thread.show` takes them to a thread of theirs by its id, a daily or\n" <>
+               "  workspace thread (`thread_...`) or a chat they sit in (`sth_...`), when\n" <>
+               "  they ask to go to one, and only then. It happens as your turn ends, if\n" <>
+               "  they are still on this thread and have touched nothing since they\n" <>
+               "  wrote; otherwise its link stands below your reply. You cannot know\n" <>
+               "  which, so say what is true of both"
+
+    assert instructions =~ "Never say they are there."
 
     assert instructions =~ "`workspace.open` needs no link from you"
   end

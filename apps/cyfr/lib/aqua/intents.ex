@@ -12,9 +12,13 @@ defmodule Aqua.Intents do
   host, no dot segments — and whether the console serves it is the web
   adapter's decision (`PrismWeb.Nav.page?/1`): the engine names a page, it
   does not read the router. Resource-focus intents compute their target
-  paths, and so does `ui.thread.show`, of one thread by its id. Each is a
-  link the person presses (`PrismWeb.ThreadPaneLive`): no intent moves
-  their screen or takes their keyboard.
+  paths, and so does `ui.thread.show`, of one thread by its id, a daily or
+  a workspace thread's (`thread_…`) or a chat's (`sth_…`), which it carries
+  as `thread`. Each is a link the person presses (`PrismWeb.ThreadPaneLive`),
+  and no intent takes their keyboard. A thread's link is the one that may
+  move the screen: the pane the person asked from follows it as their press
+  would when the turn ends, if they have touched nothing since
+  (`PrismWeb.ThreadPaneLive`'s "Going where the person asked").
 
   The vocabulary, exactly the kinds `validate/1` reads (any other is
   refused as unknown; every refusal is `{:invalid_argument, sentence}`,
@@ -41,8 +45,8 @@ defmodule Aqua.Intents do
 
   def validate(%{"kind" => "ui.thread.show"} = obj) do
     with {:ok, id} <- string_field(obj, "thread") do
-      if Prima.UUID7.id?(id, "thread"),
-        do: {:ok, %{kind: "navigate", to: "/?shell=threads&ref=" <> id}},
+      if Prima.UUID7.id?(id, "thread") or Prima.UUID7.id?(id, "sth"),
+        do: {:ok, %{kind: "navigate", to: "/?shell=threads&ref=" <> id, thread: id}},
         else: {:error, {:invalid_argument, "ui.thread.show: 'thread' must be a thread's id"}}
     end
   end

@@ -658,7 +658,7 @@ defmodule Cyfr.ModelContractTest do
       assert [%{kind: "text", content: ^said}] = agent_rows(played)
       assert List.last(emitted(Map.fetch!(played.seen.streams, id))) == stop(reason)
       assert counted(step.usage) == counts(2, 3)
-      assert {:turn_finished, nil} in played.seen.thread
+      assert {:turn_finished, %{status: "completed"}} in played.seen.thread
     end
   end
 
@@ -704,7 +704,7 @@ defmodule Cyfr.ModelContractTest do
              &(&1.content =~ "Aqua could not answer: the provider said no")
            )
 
-    assert {:turn_finished, nil} in played.seen.thread
+    assert Enum.any?(played.seen.thread, &match?({:turn_finished, %{status: _}}, &1))
 
     # The thread takes the next turn, which a script of its own plays.
     again = play(ctx, back(), played.thread)
@@ -798,7 +798,7 @@ defmodule Cyfr.ModelContractTest do
     assert [%{step_id: ^step_id}] =
              for({:delta_abandoned, marker} <- played.seen.thread, do: marker)
 
-    assert {:turn_finished, nil} in played.seen.thread
+    assert Enum.any?(played.seen.thread, &match?({:turn_finished, %{status: _}}, &1))
 
     # The turn's runs ended with it: the call that trapped failed, and its
     # brain's describe, when one ran, completed.
@@ -838,7 +838,7 @@ defmodule Cyfr.ModelContractTest do
 
     assert %{type: "execution.failed"} = List.last(Map.fetch!(played.seen.streams, id))
     assert [] = agent_rows(played)
-    assert {:turn_finished, nil} in played.seen.thread
+    assert {:turn_finished, %{status: "failed"}} in played.seen.thread
 
     # The stopped guest's native work may still run: the run is noted
     # against the athanor's slot.
@@ -1099,7 +1099,7 @@ defmodule Cyfr.ModelContractTest do
       fn ->
         seen = Fixture.seen(observer)
 
-        {:turn_finished, nil} in seen.thread and
+        Enum.any?(seen.thread, &match?({:turn_finished, %{status: _}}, &1)) and
           Enum.all?(closed, fn id ->
             seen.streams
             |> Map.get(id, [])
