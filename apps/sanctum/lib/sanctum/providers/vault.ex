@@ -866,7 +866,8 @@ defmodule Sanctum.Providers.Vault do
   def described_revoke(_ctx, _args, took), do: took_receipt(took)
 
   @doc false
-  # The same, of deleting the entry, whose value is erased.
+  # The same, of deleting the entry. That its value was erased is the
+  # receipt's fact alone: before the act, the words' sentence says it.
   def described_delete(%Context{} = ctx, %{"id" => id}) when is_binary(id),
     do: described_effect(ctx, id, :delete)
 
@@ -878,7 +879,8 @@ defmodule Sanctum.Providers.Vault do
   defp described_effect(ctx, id, act) do
     case Vault.impact(ctx, id, act) do
       {:ok, impact} ->
-        {:ok, %{details: effect_details(took_answer(impact, id, act)), takes: %{}}}
+        took = impact |> took_answer(id, act) |> Map.delete(:value)
+        {:ok, %{details: effect_details(took), takes: %{}}}
 
       {:error, reason} ->
         {:error, fmt(reason)}

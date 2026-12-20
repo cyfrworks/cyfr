@@ -3495,13 +3495,16 @@ defmodule PrismWeb.VaultLiveTest do
                Sanctum.Catalog.describe(terry.ctx, "share.set_audience", moved)
     end
 
-    test "deleting a shared entry names its share on the card and says its value is erased" do
+    test "deleting a shared entry names its share on the card and says its value is erased once it is" do
       %{terry: terry} = traders!()
       entry = key!(terry, "camera", @market)
       share!(terry, entry, %{"audience" => "everyone"})
       {view, _} = vault!(terry)
       render_click(view, "ask_delete", %{"id" => entry.id})
-      assert ask_card(view).sentence =~ "Its shares: everyone on this CYFR."
+      asked = ask_card(view).sentence
+      assert asked =~ "Its value is erased and cannot be brought back"
+      assert asked =~ "Its shares: everyone on this CYFR."
+      refute asked =~ "Its value: erased."
       assert answer_ask(view) =~ "Its value: erased."
       Cyfr.Test.Sandbox.end_views()
     end

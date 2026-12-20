@@ -999,14 +999,16 @@ defmodule PrismWeb.CoreComponents do
   attr :text, :string, required: true
   attr :what, :string, default: nil
   attr :label, :string, default: "Copy"
+  attr :variant, :string, default: "ghost"
+  attr :size, :string, default: "sm"
   attr :rest, :global
 
   def copy_button(assigns) do
     ~H"""
     <.button
       type="button"
-      variant="ghost"
-      size="sm"
+      variant={@variant}
+      size={@size}
       data-copy
       aria-label={@what && "Copy #{@what}"}
       phx-click={JS.dispatch("phx:clipboard", detail: %{text: @text})}

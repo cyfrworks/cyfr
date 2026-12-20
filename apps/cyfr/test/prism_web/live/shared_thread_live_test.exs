@@ -839,6 +839,9 @@ defmodule PrismWeb.SharedThreadLiveTest do
              "Tell my Aqua when a card or the canvas changes"
            )
 
+    state = ~s(#shared-tell-aqua [data-test="tell-aqua-state"])
+    assert has_element?(pane, state, "Off")
+
     assert length(Regex.scan(~r/role="switch"/, render(pane))) == 1
     refute render(pane) =~ "Other people's"
 
@@ -857,6 +860,7 @@ defmodule PrismWeb.SharedThreadLiveTest do
 
     pane |> element("#shared-tell-aqua") |> render_click()
     assert has_element?(pane, ~s(#shared-tell-aqua[aria-checked="true"]))
+    assert has_element?(pane, state, "On")
 
     # Turning it on says what it costs, for everyone to read.
     cost =
@@ -875,6 +879,24 @@ defmodule PrismWeb.SharedThreadLiveTest do
     assert has_element?(pane, ~s(#shared-tell-aqua[aria-checked="false"]))
     refute has_element?(pane, "#shared-flash-info")
 
+    Cyfr.Test.Sandbox.end_views()
+  end
+
+  test "the switch turned on one of a person's screens reads the same on their others at once, " <>
+         "and no one else is told",
+       %{conn: conn, alice: alice, bob: bob, thread: thread} do
+    here = open!(conn, bob, thread.id)
+    there = open!(build_conn(), bob, thread.id)
+    listen!(alice)
+    alice_id = alice.user_id
+
+    for {screen, other, on, word} <- [{here, there, "true", "On"}, {there, here, "false", "Off"}] do
+      screen |> element("#shared-tell-aqua") |> render_click()
+      switch = ~s(#shared-tell-aqua[aria-checked="#{on}"])
+      wait_until(fn -> has_element?(other, switch, word) end, 5_000, "the other screen's switch")
+    end
+
+    refute_receive %SharedThreadChanged{user_id: ^alice_id}, 200
     Cyfr.Test.Sandbox.end_views()
   end
 

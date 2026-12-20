@@ -212,12 +212,13 @@ defmodule PrismWeb.SettingsLive.InvitationLinks do
             title={way.link}
           >{way.link}</code>
           <div class="flex flex-wrap gap-2">
-            <.button
+            <.copy_button
+              text={way.link}
+              label="Copy link"
+              variant="primary"
+              size="md"
               data-test={way.test <> "copy"}
-              phx-click={JS.dispatch("phx:clipboard", detail: %{text: way.link})}
-            >
-              Copy link
-            </.button>
+            />
             <.button
               variant="secondary"
               class="hidden"

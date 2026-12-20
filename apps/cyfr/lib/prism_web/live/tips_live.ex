@@ -7,30 +7,33 @@ defmodule PrismWeb.TipsLive do
   card each, in every UI mode. Each card's "Show me" is a link to the
   place it describes, a page of the athanor's, Preferences at its canvas
   settings among them, so a tip opens nothing a person could not open
-  themselves. "Show me around", on top, starts the first walkthrough again
-  (`PrismWeb.SystemLayer.Walkthrough`). The page holds words and links
-  only: it reads and stores nothing.
+  themselves; the cards', which are on the desktop, turns it to them
+  (`to_cards/0`). "Show me around", on top, starts the first walkthrough
+  again (`PrismWeb.SystemLayer.Walkthrough`). The page holds words and
+  links only: it reads and stores nothing.
   """
 
   use PrismWeb, :live_view
+
+  alias Phoenix.LiveView.JS
 
   @behaviour PrismWeb.SystemLayer.Hook
   on_mount PrismWeb.SystemLayer.Hook
 
   # Each tip's "Show me", by the tip's id: a path under the athanor,
-  # linked through `PrismWeb.Nav.href/2`.
+  # linked through `PrismWeb.Nav.href/2`; the cards' has none.
   @show_me [
     {"aqua", "/aqua"},
     {"canvases", "/settings/preferences#canvases"},
-    {"cards", "/"},
+    {"cards", nil},
     {"developer", "/activities"},
     {"people", "/settings/people"},
     {"keys", "/api-keys"},
     {"failures", "/executions"}
   ]
 
-  @doc "Each tip's id and where its \"Show me\" goes, in the page's order."
-  @spec show_me() :: [{String.t(), String.t()}]
+  @doc "Each tip's id and the page its \"Show me\" opens, in the page's order."
+  @spec show_me() :: [{String.t(), String.t() | nil}]
   def show_me, do: @show_me
 
   @impl true
@@ -78,14 +81,20 @@ defmodule PrismWeb.TipsLive do
         <p data-glossary="tincture">{Prima.Glossary.sentence(:tincture)}</p>
         <p data-glossary="canvas">{Prima.Glossary.sentence(:canvas)}</p>
         <p>
-          Or ask Aqua: press Aqua's button, at the top left (Ctrl+J), and say what you want to see. It
-          changes either choice,
+          Or ask Aqua: press <strong>Aqua</strong>
+          above the list of your threads, then <strong>Today</strong>
+          in it, and say there what you want to see. It changes either choice,
           names another canvas for one workspace thread, or writes a new version of a canvas,
           which is checked to start before it shows.
         </p>
       </.tip>
 
-      <.tip id="cards" title="Cards and workspace threads" athanor_route={@athanor_route}>
+      <.tip
+        id="cards"
+        title="Cards and workspace threads"
+        athanor_route={@athanor_route}
+        turn={to_cards()}
+      >
         <p>
           Aqua writes its work on the thread's canvas as cards: tasks, notes and the questions it
           asks you. Answer a question on its card, or dismiss a card you do not need;
@@ -180,6 +189,10 @@ defmodule PrismWeb.TipsLive do
   attr :title, :string, required: true
   attr :athanor_route, :string, default: nil
 
+  attr :turn, JS,
+    default: nil,
+    doc: "the presses that go to the place it describes, where that is no page"
+
   attr :show, :boolean,
     default: true,
     doc: "whether the place it describes is one this person may open"
@@ -198,7 +211,8 @@ defmodule PrismWeb.TipsLive do
         </div>
         <.link
           :if={@show}
-          navigate={PrismWeb.Nav.href(@to, @athanor_route)}
+          navigate={if @to, do: PrismWeb.Nav.href(@to, @athanor_route)}
+          phx-click={@turn}
           id={"tip-" <> @id <> "-show"}
           class="inline-block text-note text-text-primary underline hover:text-text-secondary"
         >
@@ -207,6 +221,18 @@ defmodule PrismWeb.TipsLive do
       </section>
     </.card>
     """
+  end
+
+  # The cards stand on the desktop, whose address names no thread and turns
+  # nothing: a chat on screen stays there, and a phone stays at its list.
+  # So the panel's own presses go there: the tab that lists the workspace
+  # threads; Today, at which Settings closes; and the canvas.
+  defp to_cards do
+    panel = "#aqua-panel-root"
+
+    JS.push("door", value: %{door: "aqua"}, target: panel)
+    |> JS.push("today", target: panel)
+    |> JS.push("side", value: %{side: "canvas"}, target: panel)
   end
 
   defp show_me_path(id) do
