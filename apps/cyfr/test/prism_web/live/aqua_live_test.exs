@@ -1555,6 +1555,106 @@ defmodule PrismWeb.AquaLiveTest do
       Cyfr.Test.Sandbox.end_views()
     end
 
+    # A check whose reason takes two lines: the row says it before, keeps its
+    # room unseen and unread while the next check is out, the owner's kept
+    # words being the same, and says it again when it ends the same way. The
+    # same words in the same place take the same lines at every width.
+    test "a row keeps the room of a two-line reason while it is checked again", %{
+      conn: conn,
+      ctx: ctx
+    } do
+      fake = backends!()
+      row = brain_row!(ctx, "opencode")
+      actor = Sanctum.Context.actor(ctx)
+      program = "#aqua-program-opencode"
+      check = "#set-up-window #set-up-check"
+
+      words =
+        "OpenCode did not answer CYFR's check: > build · big-pickle Error: Free usage limit " <>
+          "reached. Connect a provider or subscribe to OpenCode Go to keep going, or switch models."
+
+      earlier = %{at: DateTime.utc_now(), ready: false, reason: words}
+      key = Arca.Cache.Keys.brain_known(actor, row.id, row.epoch, :checked)
+      :ok = Arca.Cache.put(key, earlier, :timer.hours(1))
+      {view, _html} = mount_athanor(conn, "/aqua")
+      loaded!(view, fake, [{row, listing()}])
+
+      line = fn view, test ->
+        view |> element(program <> ~s( [data-test="#{test}"])) |> render()
+      end
+
+      # The classes that place and size a line, its colour and its being unseen aside.
+      layout = fn html ->
+        [class] = html |> LazyHTML.from_fragment() |> LazyHTML.attribute("class")
+
+        class
+        |> String.split()
+        |> Enum.reject(&(&1 == "invisible" or String.starts_with?(&1, "text-status")))
+        |> Enum.sort()
+      end
+
+      before = line.(view, "row-said")
+      assert before =~ "switch models."
+
+      render_click(view, "set_up", %{"program" => "opencode", "start" => "check"})
+      settled(fn -> has_element?(view, program <> ~s( [data-test="row-held"])) end, "the room")
+      held = line.(view, "row-held")
+      refute has_element?(view, program <> ~s( [data-test="row-said"]))
+      assert held =~ ~s(aria-hidden="true")
+
+      assert LazyHTML.text(LazyHTML.from_fragment(held)) ==
+               LazyHTML.text(LazyHTML.from_fragment(before))
+
+      assert layout.(held) == layout.(before)
+      assert held =~ "invisible"
+      assert has_element?(view, check <> ~s( [data-test="set-up-held"]), "switch models.")
+      refute has_element?(view, check <> ~s( [data-test="set-up-said"]))
+
+      drives!(fake, row, fn -> has_element?(view, program, "Check failed") end, %{
+        "check" => &%{"t" => "refused", "id" => &1["id"], "reason" => words},
+        "models" => &listed(&1["id"], listing(), row)
+      })
+
+      assert line.(view, "row-said") == before
+      refute has_element?(view, program <> ~s( [data-test="row-held"]))
+      Cyfr.Test.Sandbox.end_views()
+    end
+
+    # The earlier failure's words are room alone: a check that is killed
+    # reads No answer, and no row says the earlier outcome.
+    test "a check killed after one that failed in words reads No answer, never those words", %{
+      conn: conn,
+      ctx: ctx
+    } do
+      fake = backends!()
+      row = brain_row!(ctx, "opencode")
+      actor = Sanctum.Context.actor(ctx)
+      program = "#aqua-program-opencode"
+      words = "OpenCode did not answer CYFR's check: Free usage limit reached"
+      earlier = %{at: DateTime.utc_now(), ready: false, reason: words}
+      key = Arca.Cache.Keys.brain_known(actor, row.id, row.epoch, :checked)
+      :ok = Arca.Cache.put(key, earlier, :timer.hours(1))
+      {view, _html} = mount_athanor(conn, "/aqua")
+      loaded!(view, fake, [{row, listing()}])
+      assert has_element?(view, program <> ~s( [data-test="row-said"]), words)
+
+      check_all!(view)
+      hello!(fake, row)
+      {_session, %{"id" => _id}} = sent!("check")
+      settled(fn -> has_element?(view, program, "Checking…") end, "the check out")
+      assert %{check: {holder, monitor}} = Opus.Brain.watch(ctx, row.id, row.epoch)
+      assert %{room: ^words} = Opus.Brain.known(ctx, row.id, row.epoch).checked
+      Process.exit(holder, :kill)
+      assert_receive {:DOWN, ^monitor, :process, ^holder, :killed}, 5_000
+
+      look!(view)
+      settled(fn -> has_element?(view, program, "No answer") end, "the killed check")
+      refute has_element?(view, program, words)
+      refute has_element?(view, program <> ~s( [data-test="row-held"]))
+      refute render(view) =~ "Free usage limit reached"
+      Cyfr.Test.Sandbox.end_views()
+    end
+
     # The newcomer's case: a program chosen in New crew member while a check
     # of it is out stays chosen as the check ends. What a check changes is
     # its row's, never what the person chose.

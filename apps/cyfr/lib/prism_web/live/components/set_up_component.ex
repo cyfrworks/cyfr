@@ -524,6 +524,17 @@ defmodule PrismWeb.SetUpComponent do
 
   defp checked(_unchecked), do: nil
 
+  # While a check is out, the room of how the earlier one ended: its own
+  # words until the owner holds the check, then the owner's (`room_of/2`).
+  defp room(%{checking?: false}), do: nil
+
+  defp room(%{facts: %{checking: true} = facts}), do: room_of(facts)
+
+  defp room(%{checked: {failed, sentence}}) when failed in [:refused, :answered_not],
+    do: sentence
+
+  defp room(_unchecked), do: nil
+
   # ————— a known program, on each page that lists it —————
 
   @doc """
@@ -676,6 +687,23 @@ defmodule PrismWeb.SetUpComponent do
   def why_unanswered(%{checked: checked}, heard \\ nil),
     do: checked[:reason] || heard || "It gave no answer."
 
+  @doc """
+  While a program is checked again, what its row said of how the earlier
+  answer failed, for the room a page keeps for it alone (`Opus.Brain`'s
+  `room`): never shown, read aloud or decided on. Nil while it is not
+  checked, and where the earlier answer did not fail or its row said
+  nothing of it.
+  """
+  @spec room_of(map() | nil, String.t() | nil) :: String.t() | nil
+  def room_of(known, heard \\ nil)
+
+  def room_of(%{checking: true, checked: %{room: room}} = known, heard) when room != nil do
+    if unanswered(%{known | checking: false}),
+      do: if(is_binary(room), do: room, else: why_unanswered(%{checked: %{}}, heard))
+  end
+
+  def room_of(_known, _heard), do: nil
+
   @doc "What a program asks of a person before it answers, on its row."
   @spec need(map()) :: String.t()
   def need(%{sign_in: :optional}), do: "free models, no sign-in needed"
@@ -810,6 +838,7 @@ defmodule PrismWeb.SetUpComponent do
       |> assign(:signed_in?, signed_in?(assigns))
       |> assign(:plan, plan(assigns))
       |> assign(:checked, checked(assigns))
+      |> then(&assign(&1, :room, room(&1)))
       # While the program is asked or checked, whether it is there is what
       # the answer says: no install is offered before it.
       |> assign(
@@ -984,10 +1013,13 @@ defmodule PrismWeb.SetUpComponent do
                 <%!-- While a check is out, how an earlier one ended is not said:
                       its room is kept, so nothing in the window moves until
                       the answer comes. --%>
+                <.said :if={@checking? and @room} sentence={@room} held />
                 <.said
-                  :if={match?({failed, _} when failed in [:refused, :answered_not], @checked)}
+                  :if={
+                    not @checking? and
+                      match?({failed, _} when failed in [:refused, :answered_not], @checked)
+                  }
                   sentence={elem(@checked, 1)}
-                  held={@checking?}
                 />
               </div>
             </.step>

@@ -209,7 +209,10 @@ defmodule Opus.Brain do
   well ends either, and a native turn that ended well ends a failed
   discovery and, where it ran on the default model, a failed check. A check
   is known as not answered from when it begins, so one that is killed is
-  never read as an earlier check's outcome. A driver that read its program
+  never read as an earlier check's outcome. How the earlier answer failed,
+  if it did, is kept beside it (`room`: its words, or `:none`) for the room
+  a page keeps for them, unseen and unread, while the check is out: nothing
+  reads it for what it shows, says or decides. A driver that read its program
   signed out answered a discovery.
 
   An install that failed is known with its time and the installer's words,
@@ -401,7 +404,8 @@ defmodule Opus.Brain do
               required(:at) => DateTime.t(),
               required(:ready) => boolean(),
               optional(:reason) => String.t() | nil,
-              optional(:asked) => :models
+              optional(:asked) => :models,
+              optional(:room) => String.t() | :none | nil
             }
             | nil,
           checking: boolean(),
@@ -2136,6 +2140,11 @@ defmodule Opus.Brain do
     end
   end
 
+  # The words the earlier answer failed with, kept for their room alone:
+  # `:none` where it failed with none, nil where it answered or none is known.
+  defp room(%{ready: false} = failed), do: failed[:reason] || :none
+  defp room(_answered_or_none), do: nil
+
   # What a command that is the row's does as it begins, inside its own
   # holder, so no two holders of a row decide it apart. A discovery or a
   # check is refused while an update of the row is out, and an update waits
@@ -2148,7 +2157,10 @@ defmodule Opus.Brain do
     with :ok <- not_installing(state.instance, state.athanor_id, row_of(owner)),
          :ok <- installed(state.instance, state.athanor_id, row_of(owner)) do
       if t == "check" do
-        remember(owner, :checked, %{at: DateTime.utc_now(), ready: false, reason: nil})
+        room = room(last_answer(owner))
+
+        remember(owner, :checked, %{at: DateTime.utc_now(), ready: false, reason: nil, room: room})
+
         changed(owner)
       end
 

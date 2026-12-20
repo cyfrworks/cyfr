@@ -1892,15 +1892,10 @@ defmodule PrismWeb.AquaLive do
       match?(%{installing: true}, known) -> nil
       SetUpComponent.unanswered(known) -> {:error, SetUpComponent.why_unanswered(known, heard)}
       heard != nil and known.account in [:not_checked, :signed_out] -> {:error, heard}
-      checked_again?(known) -> {:held, SetUpComponent.why_unanswered(known, heard)}
+      room = SetUpComponent.room_of(known, heard) -> {:held, room}
       true -> nil
     end
   end
-
-  defp checked_again?(%{checking: true} = known),
-    do: SetUpComponent.unanswered(%{known | checking: false}) != nil
-
-  defp checked_again?(_known), do: false
 
   # A program row's state in the words every page gives it
   # (`SetUpComponent.state_words/2`), and a row turned off, unfit or

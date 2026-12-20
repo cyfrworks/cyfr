@@ -2481,6 +2481,46 @@ defmodule Opus.BrainTest do
       assert %{ready: true} = checked.()
     end
 
+    # A check that begins keeps how the earlier one failed beside its own
+    # blank answer, for a page's room alone. Its holder killed, the check is
+    # known as not answered, as before: the earlier outcome is not its.
+    test "a check that begins keeps the earlier failure's words as room; killed, it is known as not answered",
+         %{fake: fake, ctx: ctx, row: row} do
+      words = "OpenCode did not answer CYFR's check: Free usage limit reached"
+      checked = fn -> Brain.known(ctx, row.id, row.epoch).checked end
+      task = Task.async(fn -> Brain.check(ctx, row.id, row.epoch) end)
+      %{"id" => id} = once_driver!(fake, row)
+      written_and_reading!()
+      say(fake, row, %{"t" => "refused", "id" => id, "reason" => words})
+      Task.await(task, 10_000)
+      assert %{ready: false, reason: said} = checked.()
+      assert is_binary(said)
+
+      spawn(fn -> Brain.check(ctx, row.id, row.epoch) end)
+      %{"t" => "check"} = once_driver!(fake, row)
+      written_and_reading!()
+
+      assert %{checking: true, checked: %{ready: false, reason: nil, room: ^said}} =
+               Brain.known(ctx, row.id, row.epoch)
+
+      assert %{check: {holder, _monitor}} = Brain.watch(ctx, row.id, row.epoch)
+      watch = Process.monitor(holder)
+      Process.exit(holder, :kill)
+      assert_receive {:DOWN, ^watch, :process, ^holder, :killed}, 5_000
+
+      assert %{checking: false, checked: %{at: %DateTime{}, ready: false, reason: nil}} =
+               Brain.known(ctx, row.id, row.epoch)
+
+      # A check that begins after one that failed with no words keeps that.
+      last = Task.async(fn -> Brain.check(ctx, row.id, row.epoch) end)
+      %{"t" => "check", "id" => id} = once_driver!(fake, row)
+      written_and_reading!()
+      assert %{ready: false, reason: nil, room: :none} = checked.()
+      say(fake, row, %{"t" => "ready", "id" => id})
+      assert :ok = Task.await(last, 10_000)
+      assert %{ready: true} = checked.()
+    end
+
     # The bound the Aqua page states: 60 seconds for the question and its
     # answer, and the holder's way out after it. A driver gives up on its
     # program's answer before that, so its own words come first.
