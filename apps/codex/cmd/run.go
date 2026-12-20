@@ -10,10 +10,12 @@ import (
 	"fmt"
 	"github.com/cyfr/codex/internal/ops"
 	"io"
+	"slices"
 	"strings"
 
 	"github.com/cyfr/codex/internal/output"
 	"github.com/cyfr/codex/internal/prompt"
+	"github.com/cyfr/codex/internal/refusal"
 
 	"github.com/spf13/cobra"
 )
@@ -215,10 +217,22 @@ func runWork(cmd *cobra.Command, args []string, reached *runReached) error {
 	reached.run = true
 	result, err := client.CallTool(cmd.Context(), ops.Execution, toolArgs)
 	if err != nil {
+		if refused := (*refusal.Error)(nil); errors.As(err, &refused) && slices.Contains(badInputClasses, refused.Class) {
+			return fmt.Errorf("%s: %w", badInput, err)
+		}
 		return handleToolError(err)
 	}
 	return renderResult(result)
 }
+
+// badInput is what a run refused for what it was given is called, as every
+// other view of a run calls it (Cyfr.Bus.Execution's no-failure words), for
+// the refusal classes it covers (Cyfr.Bus.Payload's bad_input);
+// cross_language_drift_test.exs holds both equal to the server's. Its
+// sentence then names the argument and what it must be.
+const badInput = "Bad input"
+
+var badInputClasses = []string{"invalid_argument"}
 
 // runHeaders are the columns of `cyfr run --list`.
 var runHeaders = []string{"execution_id", "reference", "status", "started_at"}

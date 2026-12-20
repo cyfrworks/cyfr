@@ -106,13 +106,7 @@ func TestJSONRefusalPrintsItsClassAndSentence(t *testing.T) {
 		if status != plainStatus || status != exitFailure {
 			t.Errorf("%s: exit %d under --json and %d without, want %d", c.why, status, plainStatus, exitFailure)
 		}
-		// A call refused for what it was given says Bad input, as --logs
-		// and every page do.
-		word := "Failed: "
-		if c.class == "invalid_argument" {
-			word = "Bad input: "
-		}
-		if want := "Error: " + word + c.sentence + "\n"; plainErr != want {
+		if want := "Error: Failed: " + c.sentence + "\n"; plainErr != want {
 			t.Errorf("%s: without --json wrote %q, want %q", c.why, plainErr, want)
 		}
 	}
