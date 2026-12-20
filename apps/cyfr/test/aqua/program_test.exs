@@ -1617,6 +1617,36 @@ defmodule Aqua.ProgramTest do
                said ++ ["use this file", "and now?", "on the key", removed]
     end
 
+    test "the line that reminds a person of a wait is carried to neither a program's context nor " <>
+           "an API brain's request",
+         %{ctx: ctx, thread: thread, row: row, fake: fake} do
+      line = Aqua.Nudge.reminder_line("Moon report", "needs_you")
+
+      for {kind, text} <- [{"text", "what stands before it"}, {"system", line}] do
+        {:ok, _} =
+          Tape.append(ctx, thread.id, %{
+            kind: kind,
+            author: Prima.Author.system(),
+            sent_by: Prima.Author.system(),
+            content: text
+          })
+      end
+
+      turn = accept!(ctx, thread, row, "and now?")
+      loop = run(ctx, turn)
+      started!(fake, row)
+      post = sent()
+      [input] = inputs(ctx, turn)
+
+      assert inspect(post["context"]) =~ "what stands before it"
+      refute inspect(post) =~ "Moon report"
+
+      say(fake, row, accepted(input))
+      say(fake, row, idle(turn, [input.id]))
+      assert :completed = Task.await(loop, 30_000)
+      refute Enum.any?(said_to_api(ctx, thread), &(&1 =~ "Moon report"))
+    end
+
     test "a card is carried to neither a program's context nor an API brain's request, and " <>
            "a person's act on it stored as their post reads as the act",
          %{ctx: ctx, thread: thread, row: row, fake: fake} do

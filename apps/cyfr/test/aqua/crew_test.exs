@@ -3697,8 +3697,8 @@ defmodule Aqua.CrewTest do
       _ticked = Aqua.Nudge.tick(Instances.a())
       assert [_nudge] = Enum.filter(rows(ctx, workspace.id), &(&1.kind == "nudge"))
 
-      # The admission is as it was: no server's reminder in a workspace
-      # thread, and no person's post in a crew thread.
+      # The admission: no line sent as the server's own in any thread of
+      # Aqua's, and no person's post in a crew thread.
       {:ok, schedule} =
         Sanctum.Tenancy.continuation(
           Instances.a(),
@@ -3708,13 +3708,15 @@ defmodule Aqua.CrewTest do
           :assistant
         )
 
-      thread = %{id: workspace.id, kind: "workspace", parent_id: nil, agent: nil}
+      for kind <- ["daily", "workspace"] do
+        thread = %{id: workspace.id, kind: kind, parent_id: nil, agent: nil}
 
-      assert {:error, :not_addressable} =
-               Aqua.Runner.Admission.check(schedule, ctx.athanor_id, thread, "waits",
-                 server: true,
-                 sent_by: Prima.Author.system()
-               )
+        assert {:error, :not_addressable} =
+                 Aqua.Runner.Admission.check(schedule, ctx.athanor_id, thread, "waits",
+                   server: true,
+                   sent_by: Prima.Author.system()
+                 )
+      end
 
       crew = %{id: "thr_crew", kind: "crew", parent_id: workspace.id, agent: "planner"}
 
