@@ -275,8 +275,10 @@ defmodule PrismWeb.LoginLive do
   end
 
   @impl true
+  # What came of a registry act is the Registry's, in its title and heading:
+  # this tab is no sign-in once it shows it.
   def handle_async(:answer, {:ok, {:registered, done}}, socket),
-    do: {:noreply, assign(socket, checking: false, registered: done)}
+    do: {:noreply, assign(socket, checking: false, registered: done, page_title: "Registry")}
 
   def handle_async(:answer, {:ok, outcome}, socket),
     do: {:noreply, socket |> assign(:checking, false) |> answered(outcome)}
@@ -599,10 +601,13 @@ defmodule PrismWeb.LoginLive do
       <div class="max-w-md w-full space-y-8">
         <div class="text-center space-y-3">
           <.aqua class="mx-auto h-20 w-20" />
-          <p class="mb-4 text-note text-text-secondary">
+          <h1 :if={@registered} data-test="registry-heading" class="text-title font-extrabold">
+            Registry
+          </h1>
+          <p :if={!@registered} class="mb-4 text-note text-text-secondary">
             Dear Alchemist&hellip;
           </p>
-          <h1 class="text-title font-extrabold">
+          <h1 :if={!@registered} class="text-title font-extrabold">
             Welcome to <span class="text-text-primary">CYFR</span>,<br />
             your secure personal foundry.
           </h1>
