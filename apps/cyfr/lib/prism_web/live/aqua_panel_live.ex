@@ -2018,8 +2018,9 @@ defmodule PrismWeb.AquaPanelLive do
     {:noreply, socket}
   end
 
-  # A card of the daily thread moved, or the person's zone did
-  # (`Aqua.Reading`): whether one waits is read again, and today's date,
+  # A card of the daily thread moved, or the person's day may have, by a
+  # move of their zone or at midnight (`Aqua.Day.tell/1`): whether one
+  # waits is read again, and today's date,
   # so the panel says the day the canvas does, at once.
   def handle_info(%Cyfr.Bus.Cards{}, %{assigns: %{phase: :ready}} = socket),
     do: {:noreply, socket |> read_waits() |> turn_day()}
