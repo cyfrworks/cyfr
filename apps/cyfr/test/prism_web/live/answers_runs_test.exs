@@ -426,7 +426,7 @@ defmodule PrismWeb.AnswersRunsTest do
         )
 
       assert text(html, ~s(#set-up-check [data-test="set-up-state"])) == []
-      assert_received {:set_up, :moved, "claude-code"}
+      assert_received {:set_up, :checked, "claude-code"}
     end
 
     test "Set up offers no check while it installs, and does once the install is refused",

@@ -298,6 +298,7 @@ defmodule PrismWeb.ProgramsLive do
           case params["start"] do
             "sign_in" -> :sign_in
             "check" -> :check
+            "install" -> :install
             _none -> nil
           end
 
@@ -637,7 +638,7 @@ defmodule PrismWeb.ProgramsLive do
   def handle_info({:set_up, :create, name}, socket),
     do: {:noreply, socket |> SetUpComponent.create(name) |> created()}
 
-  def handle_info({:set_up, moved, _name}, socket) when moved in [:moved, :signed_in],
+  def handle_info({:set_up, moved, _name}, socket) when moved in [:moved, :signed_in, :checked],
     do: {:noreply, refresh_servers(socket)}
 
   def handle_info({:set_up, :install_refused, name, sentence}, socket),
@@ -1528,8 +1529,9 @@ defmodule PrismWeb.ProgramsLive do
   # Each brain's row in `list` (`programs.list`'s `brain`) with
   # `:brain`: its id and epoch as listed, which its Update carries, what is
   # known of its program (`Aqua.known_program/2`, which asks it nothing),
-  # its crew and which of them Aqua runs on. Nothing known of it at all is
-  # not checked: the page claims no install it has not heard of.
+  # its crew and which of them Aqua runs on. Nothing known of it at all, no
+  # list it gave among it, is not checked: the page claims no install it
+  # has not heard of. A list it gave answered, as on Aqua's page.
   defp with_brains(ctx, list) do
     {crew, runs_on} =
       if Enum.any?(list, & &1[:brain]), do: crew(ctx), else: {%{}, nil}
@@ -1553,7 +1555,7 @@ defmodule PrismWeb.ProgramsLive do
     end)
   end
 
-  defp account(%{account: nil, version: nil, checked: nil}), do: :not_checked
+  defp account(%{account: nil, version: nil, checked: nil, listing: nil}), do: :not_checked
   defp account(%{account: account}), do: account
 
   # The enabled crew members' names by the program each names, as the
@@ -1845,8 +1847,11 @@ defmodule PrismWeb.ProgramsLive do
                         known={known(server)}
                         disabled={@working != nil}
                       />
+                      <%!-- A program whose install failed, or found
+                            missing, is not there: its row offers its
+                            install alone. --%>
                       <.button
-                        :if={server[:enabled] != false}
+                        :if={server[:enabled] != false and !not_there?(server)}
                         variant="ghost"
                         size="sm"
                         phx-click="open"
@@ -1867,6 +1872,19 @@ defmodule PrismWeb.ProgramsLive do
                         Settings
                       </.button>
                     </div>
+                  </td>
+                </tr>
+                <%!-- Why its program's last install failed, the owner's
+                      word, while no press on the row answered since. --%>
+                <tr
+                  :if={!(@answer && @answer.at == server[:name]) && install_failed(server)}
+                  class="block @4xl:table-row"
+                  data-install-failed={server[:name]}
+                >
+                  <td colspan="5" class="block min-w-0 px-4 pb-3 @4xl:table-cell">
+                    <p role="status" class="text-note text-status-warning wrap-anywhere">
+                      {install_failed(server)}
+                    </p>
                   </td>
                 </tr>
                 <%!-- What the last press on this row answered, under it. --%>
@@ -1994,6 +2012,12 @@ defmodule PrismWeb.ProgramsLive do
   defp brain_program(_server), do: nil
 
   defp known(%{name: name, brain: %{known: known}}), do: %{name => known}
+
+  defp install_failed(%{brain: %{known: known}}), do: SetUpComponent.install_failed(known)
+  defp install_failed(_server), do: nil
+
+  defp not_there?(%{brain: %{known: %{install: %{}}}}), do: true
+  defp not_there?(_server), do: false
 
   defp title(server) do
     case server[:brain] && Opus.Programs.Definition.brain(server[:name]) do

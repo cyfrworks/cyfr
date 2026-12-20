@@ -985,11 +985,11 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
   nothing being out or waiting for it. Beside it, what
   `Aqua.known_program/2` keeps: the `listing` it last gave, which names a
   stored choice and grants nothing, the `version` it last named, how it
-  last answered, `checked`, and whether it is being installed now,
-  `installing`; `checking`, whether it is one of the
-  programs the page names as being checked now; and `was`, the account
-  it stood on before the page heard from it, which a press's ask leaves
-  standing while it runs.
+  last answered, `checked`, whether it is being installed now,
+  `installing`, and why its last install failed, `install`; `checking`,
+  whether it is one of the programs the page names as being checked now;
+  and `was`, the account it stood on before the page heard from it, which
+  a press's ask leaves standing while it runs.
   """
   @spec known(term(), [String.t()], map(), [String.t()]) :: map()
   def known(ctx, programs, accounts, checking) do
@@ -1003,6 +1003,7 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
          version: known.version,
          checked: known.checked,
          installing: known.installing,
+         install: known.install,
          checking: program in checking or known.checking,
          was: account(:error, known)
        }}
@@ -1055,6 +1056,8 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
     cond do
       ready? and match?(%{installing: true}, known[program]) -> :installing
       ready? and match?(%{checking: true}, known[program]) -> :checking
+      ready? and match?(%{install: %{kind: :missing}}, known[program]) -> :not_installed
+      ready? and match?(%{install: %{}}, known[program]) -> :install_failed
       signed_out?(known, program) -> :signed_out
       not ready? -> nil
       is_nil(program) -> key_standing(agent, providers)
@@ -1943,6 +1946,8 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
       :installed -> "Installed"
       :checking -> "Checking…"
       :installing -> "Installing…"
+      :install_failed -> "Install failed"
+      :not_installed -> "Not installed"
       :not_checked -> "Not checked"
       :disabled -> "Disabled"
       :not_ready -> "Not ready"
@@ -2327,8 +2332,16 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
 
   defp state_class(:ready), do: "text-status-success"
 
-  defp state_class(state) when state in [:not_ready, :signed_out, :check_failed, :no_answer],
-    do: "text-status-warning"
+  defp state_class(state)
+       when state in [
+              :not_ready,
+              :signed_out,
+              :check_failed,
+              :no_answer,
+              :install_failed,
+              :not_installed
+            ],
+       do: "text-status-warning"
 
   defp state_class(_waiting), do: "text-text-secondary"
 

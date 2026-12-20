@@ -316,6 +316,7 @@ defmodule PrismWeb.AquaLive do
           case params["start"] do
             "sign_in" -> :sign_in
             "check" -> :check
+            "install" -> :install
             _none -> nil
           end
 
@@ -415,7 +416,11 @@ defmodule PrismWeb.AquaLive do
   def handle_event("check_all", params, %{assigns: assigns} = socket) do
     named = fn name -> params["program"] in [nil, name] end
     names = Enum.filter(standing(assigns.programs, assigns.agents_read), named)
-    busy? = &(is_map_key(assigns.checking, &1) or is_map_key(assigns.installs, &1))
+
+    busy? =
+      &(is_map_key(assigns.checking, &1) or is_map_key(assigns.installs, &1) or
+          known(socket, &1).install != nil)
+
     {:noreply, check_programs(socket, Enum.reject(names, busy?))}
   end
 
@@ -511,7 +516,8 @@ defmodule PrismWeb.AquaLive do
   end
 
   # An install is over: one that ended well named its version, and its
-  # program is asked; of one that did not, the page that began it says why.
+  # program is asked; the owner checks one that needs no sign-in itself,
+  # and how one that did not end well ended is the owner's (`Opus.Brain`).
   defp install_over(socket, name) do
     socket =
       socket
@@ -708,6 +714,16 @@ defmodule PrismWeb.AquaLive do
      |> update(:said, &Map.delete(&1, name))
      |> load_section(:setup)
      |> ask([{:ask, name, :press}])}
+  end
+
+  # Set up's check ended: as this page's own check's end (`ask_unanswered/2`).
+  def handle_info({:set_up, :checked, name}, socket) do
+    {:noreply,
+     socket
+     |> update(:said, &Map.delete(&1, name))
+     |> heard_after(name)
+     |> load_section(:setup)
+     |> ask_unanswered(name)}
   end
 
   def handle_info({:set_up, :install_refused, name, sentence}, socket),
@@ -1138,7 +1154,15 @@ defmodule PrismWeb.AquaLive do
   # authorizes nothing until it answered, so asking takes the last answer
   # away.
   defp ask(%{assigns: %{installs: installs}} = socket, items) do
-    items = Enum.reject(items, fn item -> is_map_key(installs, elem(item, 1)) end)
+    # Nor is one whose install failed: it is not there (`Opus.Brain`).
+    items =
+      Enum.reject(items, fn item ->
+        name = elem(item, 1)
+
+        is_map_key(installs, name) or
+          (match?({:ask, _name, _by}, item) and known(socket, name).install != nil)
+      end)
+
     names = for {:ask, name, _by} <- items, do: name
 
     socket
@@ -1411,6 +1435,9 @@ defmodule PrismWeb.AquaLive do
     do: sentence
 
   defp unlisted_words(_socket, :closing, _title), do: Prima.Refusal.message(:closing)
+
+  defp unlisted_words(_socket, :not_installed, title),
+    do: "#{title} is not installed: its install failed. Install it again."
 
   # No room: what holds the memory, the person's own programs by name.
   defp unlisted_words(socket, {:refused, {:capacity, held}, _boot}, title),
@@ -1835,8 +1862,9 @@ defmodule PrismWeb.AquaLive do
     """
   end
 
-  # A row's own notice, else, but while its program is being installed, why
-  # it last did not answer, why its list did not come, or what it said as it
+  # Why its program's last install failed, the owner's word; else the row's
+  # own notice; else, but while its program is being installed, why it last
+  # did not answer, why its list did not come, or what it said as it
   # answered signed out.
   defp row_said(name, said, listings, known) do
     known = known[name]
@@ -1848,6 +1876,7 @@ defmodule PrismWeb.AquaLive do
       end
 
     cond do
+      failed = SetUpComponent.install_failed(known) -> {:error, failed}
       said[name] -> said[name]
       match?(%{installing: true}, known) -> nil
       SetUpComponent.unanswered(known) -> {:error, SetUpComponent.why_unanswered(known, heard)}
@@ -2018,6 +2047,8 @@ defmodule PrismWeb.AquaLive do
   @waits %{
     checking: "Checking…",
     installing: "Installing…",
+    install_failed: "Install failed",
+    not_installed: "Not installed",
     not_checked: "Not checked",
     check_failed: "Check failed",
     no_answer: "No answer",
@@ -2030,7 +2061,7 @@ defmodule PrismWeb.AquaLive do
 
   defp set_up?(state), do: state in @ready or is_map_key(@waits, state)
 
-  # A program a member can be put on now: it answered signed in, or with no
+  # A program a member can be put on now: it is there, it answered signed in, or with no
   # word of a sign-in where it needs none, and did not last fail to answer,
   # or failed its check alone, which asks its default model, and listed
   # others. One CYFR ships no definition of is a member's own, and says
@@ -2043,7 +2074,8 @@ defmodule PrismWeb.AquaLive do
     %{account: account, installing: installing, listing: listing, was: was} = known[name]
     account = if account == :checking, do: was, else: account
 
-    stands and not installing and
+    # A program whose install failed is not there.
+    stands and not installing and known[name].install == nil and
       (SetUpComponent.unanswered(known[name]) == nil or match?(%{models: [_ | _]}, listing)) and
       (account == :signed_in or (account == nil and unsigned))
   end
