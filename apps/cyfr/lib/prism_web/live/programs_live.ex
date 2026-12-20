@@ -253,9 +253,9 @@ defmodule PrismWeb.ProgramsLive do
       |> assign(:set_up, nil)
       |> assign(:set_up_start, nil)
       |> assign(:terminal_refused, nil)
-      # The installs and updates of programs that are out, each by its own
+      # The checks, installs and updates of programs that are out, each by its
       # process and its monitor (`Aqua.watch_program/2`).
-      |> assign(:installs, [])
+      |> assign(:watching, [])
 
     {:ok, socket}
   end
@@ -603,8 +603,8 @@ defmodule PrismWeb.ProgramsLive do
   # What holds memory is read again as often as CYFR asks for it.
   def handle_info(:memory, socket) do
     Process.send_after(self(), :memory, Prima.LocusPool.poll_ms())
-    # An install that ended without its word here is read with it.
-    over? = Enum.any?(socket.assigns.installs, fn {pid, _monitor} -> not Process.alive?(pid) end)
+    # A check or an install that ended without its word here is read with it.
+    over? = Enum.any?(socket.assigns.watching, fn {pid, _monitor} -> not Process.alive?(pid) end)
     socket = if over?, do: refresh_servers(socket), else: socket
 
     case Opus.memory(socket.assigns.context, :mine) do
@@ -643,9 +643,9 @@ defmodule PrismWeb.ProgramsLive do
   def handle_info({:set_up, :install_refused, name, sentence}, socket),
     do: {:noreply, row_refused(socket, name, sentence)}
 
-  # An install or an update is over, here or on another screen.
+  # A check, an install or an update is over, here or on another screen.
   def handle_info({:DOWN, monitor, :process, pid, _reason} = down, socket) do
-    if {pid, monitor} in socket.assigns.installs,
+    if {pid, monitor} in socket.assigns.watching,
       do: {:noreply, refresh_servers(socket)},
       else: unexpected(down, socket)
   end
@@ -1500,21 +1500,19 @@ defmodule PrismWeb.ProgramsLive do
   # A refused list is not an empty one: the page says it could not be
   # read, with the owner's reason, and lists nothing.
   defp put_servers(socket, {servers, unread}),
-    do: socket |> assign(servers: servers, servers_unread: unread) |> watch_installs()
+    do: socket |> assign(servers: servers, servers_unread: unread) |> watch_programs()
 
-  # Each install and update out of a listed brain's program, whoever began
+  # Each check, install and update out of a listed brain's program, whoever began
   # it, watched to its end.
-  defp watch_installs(%{assigns: %{installs: watched}} = socket) do
+  defp watch_programs(%{assigns: %{watching: watched}} = socket) do
     for {_pid, monitor} <- watched, do: Process.demonitor(monitor, [:flush])
 
-    installs =
+    watching =
       for %{brain: %{}, name: name} <- socket.assigns.servers,
-          {what, {_pid, monitor} = watch} <-
-            Aqua.watch_program(socket.assigns.context, %{"program" => name}),
-          what == :update or not Process.demonitor(monitor, [:flush]),
+          {_what, watch} <- Aqua.watch_program(socket.assigns.context, %{"program" => name}),
           do: watch
 
-    assign(socket, :installs, installs)
+    assign(socket, :watching, watching)
   end
 
   defp servers(socket_or_ctx) do

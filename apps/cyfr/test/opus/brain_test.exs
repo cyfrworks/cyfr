@@ -630,6 +630,51 @@ defmodule Opus.BrainTest do
       assert_receive %Cyfr.Bus.ProgramRows{kind: :changed}, 5_000
     end
 
+    # A check asks the program's default model: a turn on another model that
+    # ended well says nothing of it.
+    test "a turn that ended well on a named model leaves the default model's failed check",
+         %{fake: fake, ctx: ctx, row: row, binding: binding} do
+      actor = Sanctum.Context.actor(ctx)
+      key = Arca.Cache.Keys.brain_known(actor, row.id, row.epoch, :checked)
+      failed = %{at: DateTime.utc_now(), ready: false, reason: "Free usage limit reached"}
+      :ok = Arca.Cache.put(key, failed, :timer.hours(1))
+
+      listing_key = Arca.Cache.Keys.brain_known(actor, row.id, row.epoch, :listing)
+
+      :ok =
+        Arca.Cache.put(
+          listing_key,
+          %{
+            default: "default-model",
+            models: [
+              %{id: "default-model", name: "Default", efforts: []},
+              %{id: "named-model", name: "Named", efforts: []}
+            ]
+          },
+          :timer.hours(1)
+        )
+
+      checked = fn -> Brain.known(ctx, row.id, row.epoch).checked end
+      :ok = Cyfr.Bus.subscribe(actor, Cyfr.Bus.program_rows(actor))
+      brain = started!(fake, row, binding, %{"model" => "named-model"})
+
+      for {stop, left} <- [{"limit", failed}, {"error", failed}, {"end_turn", failed}] do
+        say(fake, row, %{
+          "t" => "idle",
+          "gen" => 0,
+          "work" => binding.turn_id,
+          "answered" => [],
+          "stop" => stop
+        })
+
+        assert {"boot-one", [{seq, %{"t" => "idle"}}]} = batch(brain)
+        :ok = Brain.read_on(brain, "boot-one", seq)
+        assert checked.() == left, stop
+      end
+
+      refute_received %Cyfr.Bus.ProgramRows{kind: :changed}
+    end
+
     for before <- [nil, :signed_out, :signed_in] do
       @tag before: before
       test "an authentication error, an account read's failure, an idle after an error and a " <>
@@ -2194,6 +2239,7 @@ defmodule Opus.BrainTest do
                listing: @listing,
                version: nil,
                checked: nil,
+               checking: false,
                installing: false
              }
 
@@ -2261,6 +2307,7 @@ defmodule Opus.BrainTest do
                listing: nil,
                version: nil,
                checked: nil,
+               checking: false,
                installing: false
              }
 
@@ -2281,6 +2328,7 @@ defmodule Opus.BrainTest do
                listing: @listing,
                version: nil,
                checked: nil,
+               checking: false,
                installing: false
              }
 
@@ -2292,12 +2340,22 @@ defmodule Opus.BrainTest do
                listing: @listing,
                version: nil,
                checked: nil,
+               checking: false,
                installing: false
              }
 
       # It is the athanor's, the row's and that epoch's, and nobody else's.
       {other, _user} = person!("brain-knows-nothing")
-      nothing = %{account: nil, listing: nil, version: nil, checked: nil, installing: false}
+
+      nothing = %{
+        account: nil,
+        listing: nil,
+        version: nil,
+        checked: nil,
+        checking: false,
+        installing: false
+      }
+
       assert Brain.known(other, row.id, row.epoch) == nothing
       assert Brain.known(ctx, row.id, row.epoch + 1) == nothing
       assert Brain.known(ctx, "mcp_another", row.epoch) == nothing
@@ -2314,6 +2372,7 @@ defmodule Opus.BrainTest do
                listing: @listing,
                version: nil,
                checked: nil,
+               checking: false,
                installing: false
              }
     end
@@ -3020,6 +3079,33 @@ defmodule Opus.BrainTest do
       assert_receive {:DOWN, ^monitor, :process, ^holder, :normal}, 5_000
       assert %{installing: false, version: "2.1.339", checked: nil} = known.()
       assert Brain.watch(ctx, row.id, row.epoch) == %{}
+    end
+
+    # The folder is the updater's while it runs: a check or a discovery asked
+    # then opens nothing, and one out when the update is asked runs first.
+    test "a check or a discovery asked while the row is installed opens nothing, and an " <>
+           "install waits for the check out",
+         %{fake: fake, ctx: ctx, row: row} do
+      test = self()
+      spawn(fn -> send(test, {:checked, Brain.check(ctx, row.id, row.epoch)}) end)
+      %{"t" => "check", "id" => check} = once_driver!(fake, row)
+      written_and_reading!()
+
+      spawn(fn -> send(test, {:installed, Brain.update(ctx, row.id, row.epoch)}) end)
+      wait_until(fn -> Brain.known(ctx, row.id, row.epoch).installing end, 5_000, "installing")
+      refute_receive {:session, "open", _install, _fields}, 300
+
+      say(fake, row, %{"t" => "ready", "id" => check})
+      assert_receive {:checked, :ok}, 5_000
+      %{"t" => "update", "id" => update} = once_driver!(fake, row)
+
+      assert Brain.check(ctx, row.id, row.epoch) == {:error, :installing}
+      assert Brain.models(ctx, row.id) == {:error, :installing}
+      refute_receive {:session, "open", _another, _fields}, 300
+      assert %{ready: true} = Brain.known(ctx, row.id, row.epoch).checked
+
+      say(fake, row, %{"t" => "updated", "id" => update, "after" => "2.1.339"})
+      assert_receive {:installed, {:ok, _versions}}, 5_000
     end
 
     test "an update's version that is no version is none: a before is not answered, and an " <>

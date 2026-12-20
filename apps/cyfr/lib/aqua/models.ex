@@ -85,7 +85,14 @@ defmodule Aqua.Models do
   @listing_concurrency 5
   @listing_timeout_ms 30_000
   @capabilities_ttl_ms :timer.hours(24)
-  @nothing_known %{account: nil, listing: nil, version: nil, checked: nil, installing: false}
+  @nothing_known %{
+    account: nil,
+    listing: nil,
+    version: nil,
+    checked: nil,
+    checking: false,
+    installing: false
+  }
 
   @doc """
   The capabilities of `model` on `resolved_ref`: the brain's

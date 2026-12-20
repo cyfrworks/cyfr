@@ -58,10 +58,21 @@ defmodule PrismWeb.SetUpComponent do
   alias PrismWeb.TerminalComponent
 
   # A step's state: nil before it ran, `:running`, `{:done, detail}` or
-  # `{:refused, sentence}`. The sign-in also stands `{:waiting, page}`
+  # `{:refused, sentence}`. An install and a check are the program's
+  # (`Opus.Brain`), so whether one runs and how it ended are read from what
+  # the page knows of it (`facts`): this window holds only that it was
+  # pressed (`{:pressed, ref}`), until the owner is seen to hold it, its call
+  # ends or the bound of its answer passes (`@look_ms`), and the refusal its
+  # call answered, words the owner does not keep (a check's with the outcome
+  # known when it came). An install also stands `:asked` while its row
+  # waits on the person's confirmation. The sign-in also stands `{:waiting, page}`
   # while its login waits on the person, `page` the link, its host, the
   # way and a device code, `:finishing` while its code's call runs, and
   # `:code_refused` what stands under the code's field.
+  # How long a press waits to see its program's owner hold what it asked:
+  # the bound of a check's answer.
+  @look_ms 90_000
+
   @impl true
   def mount(socket) do
     {:ok,
@@ -103,6 +114,16 @@ defmodule PrismWeb.SetUpComponent do
 
   def update(%{asked: _other}, socket), do: {:ok, socket}
 
+  # A press's bound passed: what it asked is read from the owner alone.
+  def update(%{looked: ref}, socket) do
+    socket =
+      Enum.reduce([:install, :check], socket, fn step, socket ->
+        if socket.assigns[step] == {:pressed, ref}, do: assign(socket, step, nil), else: socket
+      end)
+
+    {:ok, socket}
+  end
+
   # Another program, or none: what the last one was doing goes with it,
   # its login among it (`cancel_async/2` ends the call it watches), but for
   # an install, which runs on and is drawn again where its program is. The
@@ -111,7 +132,7 @@ defmodule PrismWeb.SetUpComponent do
   def update(%{program: program} = assigns, socket) do
     opened? = name(program) != name(socket.assigns.program)
     socket = if opened?, do: socket |> cancel_all() |> fresh(), else: socket
-    socket = assign(socket, Map.delete(assigns, :start))
+    socket = socket |> assign(Map.delete(assigns, :start)) |> held()
 
     step =
       case assigns[:start] do
@@ -128,7 +149,24 @@ defmodule PrismWeb.SetUpComponent do
     end
   end
 
-  def update(assigns, socket), do: {:ok, assign(socket, assigns)}
+  def update(assigns, socket), do: {:ok, socket |> assign(assigns) |> held()}
+
+  # A press the owner is seen to hold is the owner's from then.
+  defp held(%{assigns: %{facts: facts}} = socket) do
+    socket
+    |> then(&if(facts[:installing], do: unpress(&1, :install), else: &1))
+    |> then(&if(facts[:checking], do: unpress(&1, :check), else: &1))
+  end
+
+  defp unpress(socket, step) do
+    if match?({:pressed, _ref}, socket.assigns[step]), do: assign(socket, step, nil), else: socket
+  end
+
+  defp pressed(socket, step) do
+    ref = make_ref()
+    send_update_after(__MODULE__, [id: socket.assigns.id, looked: ref], @look_ms)
+    assign(socket, step, {:pressed, ref})
+  end
 
   defp name(%{name: name}), do: name
   defp name(_none), do: nil
@@ -142,7 +180,7 @@ defmodule PrismWeb.SetUpComponent do
     CyfrWeb.ContextGuard.guard(socket, fn socket ->
       if socket.assigns.facts[:row] == :program_missing do
         send(self(), {:set_up, :create, socket.assigns.program.name})
-        {:noreply, assign(socket, :install, :running)}
+        {:noreply, pressed(socket, :install)}
       else
         {:noreply, install(socket)}
       end
@@ -199,7 +237,7 @@ defmodule PrismWeb.SetUpComponent do
     tag = CyfrWeb.ContextGuard.capture(ctx)
 
     socket
-    |> assign(:install, :running)
+    |> pressed(:install)
     |> start_async({:install, {name, tag}}, fn ->
       {tag,
        with {:ok, args} <- shown(ctx, name) do
@@ -262,7 +300,7 @@ defmodule PrismWeb.SetUpComponent do
     tag = CyfrWeb.ContextGuard.capture(ctx)
 
     socket
-    |> assign(:check, :running)
+    |> pressed(:check)
     |> start_async(:check, fn ->
       {tag, PrismWeb.Ops.call_tool(ctx, "programs.test", %{"name" => name})}
     end)
@@ -284,19 +322,19 @@ defmodule PrismWeb.SetUpComponent do
   end
 
   # Each answer is taken in the focus its step was started in, or dropped.
+  # A call's end ends its press whichever way, the answer dropped or not:
+  # how it ended is the owner's to say.
   @impl true
   def handle_async({:install, {name, _tag}}, {:ok, {tag, result}}, socket),
     do:
       CyfrWeb.ContextGuard.deliver(
-        socket,
+        unpress_of(socket, name, :install),
         tag,
         &{:noreply, installed(&1, name, result)}
       )
 
-  # An install whose call was lost goes on, or never began: the page says
-  # which (`facts/3`).
-  def handle_async({:install, {name, tag}}, {:exit, _reason}, socket),
-    do: CyfrWeb.ContextGuard.deliver(socket, tag, &{:noreply, install_lost(&1, name)})
+  def handle_async({:install, {name, _tag}}, {:exit, _reason}, socket),
+    do: {:noreply, unpress_of(socket, name, :install)}
 
   def handle_async(:sign_in, {:ok, {tag, result}}, socket),
     do: CyfrWeb.ContextGuard.deliver(socket, tag, &{:noreply, signing_in(&1, result)})
@@ -305,16 +343,23 @@ defmodule PrismWeb.SetUpComponent do
     do: CyfrWeb.ContextGuard.deliver(socket, tag, &{:noreply, coded(&1, result)})
 
   def handle_async(:check, {:ok, {tag, result}}, socket),
-    do: CyfrWeb.ContextGuard.deliver(socket, tag, &{:noreply, answered(&1, result)})
+    do:
+      CyfrWeb.ContextGuard.deliver(
+        unpress(socket, :check),
+        tag,
+        &{:noreply, answered(&1, result)}
+      )
+
+  def handle_async(:check, {:exit, _reason}, socket), do: {:noreply, unpress(socket, :check)}
 
   # A call cancelled answered nothing: what cancelled it set the window
   # as it goes on (a new sign-in, its own terminal, a close).
   def handle_async(_step, {:exit, _reason}, socket), do: {:noreply, socket}
 
-  defp install_lost(%{assigns: %{program: %{name: name}, install: :running}} = socket, name),
-    do: assign(socket, :install, nil)
+  defp unpress_of(%{assigns: %{program: %{name: name}}} = socket, name, step),
+    do: unpress(socket, step)
 
-  defp install_lost(socket, _name), do: socket
+  defp unpress_of(socket, _name, _step), do: socket
 
   # An install's end is the window's while it shows that program, and the
   # page's row's either way.
@@ -385,14 +430,16 @@ defmodule PrismWeb.SetUpComponent do
 
   defp answered(socket, {:ok, %{status: "ready"}}) do
     moved(socket.assigns.program.name)
-    assign(socket, :check, {:done, DateTime.utc_now()})
+    socket
   end
 
   # A check that failed is a refusal (`programs.test`), and it moved what
-  # the store knows of the program as much as one that answered ready.
+  # the store knows of the program as much as one that answered ready. Its
+  # words stand until the owner knows of a later outcome.
   defp answered(socket, {:error, reason}) do
     moved(socket.assigns.program.name)
-    assign(socket, :check, {:refused, error_message(reason)})
+    known = get_in(socket.assigns.facts, [:checked, :at])
+    assign(socket, :check, {:refused, error_message(reason), known})
   end
 
   # A sign-in that ended is said, and its page and code leave the window.
@@ -427,9 +474,9 @@ defmodule PrismWeb.SetUpComponent do
   # The install is done once the program answered here, or this window's
   # install, sign-in or check did: an ask the page runs after a step says
   # nothing yet, and never takes the install back.
+  defp installed?(%{installing?: true}), do: false
   defp installed?(%{install: {:done, _version}}), do: true
   defp installed?(%{sign_in: {:done, _plan}}), do: true
-  defp installed?(%{check: {:done, _at}}), do: true
   defp installed?(%{facts: facts}), do: facts[:installed] == true
 
   defp version(%{install: {:done, version}}), do: version
@@ -441,8 +488,11 @@ defmodule PrismWeb.SetUpComponent do
   defp plan(%{sign_in: {:done, plan}}) when is_binary(plan), do: plan
   defp plan(%{facts: facts}), do: facts[:plan]
 
-  defp checked(%{check: {:done, at}}), do: {:ready, at}
-  defp checked(%{check: {:refused, sentence}}), do: {:refused, sentence}
+  defp checked(%{check: {:refused, sentence, at}, facts: facts} = assigns) do
+    if get_in(facts, [:checked, :at]) == at,
+      do: {:refused, sentence},
+      else: checked(%{assigns | check: nil})
+  end
 
   defp checked(%{facts: %{checked: %{at: at, ready: true}}}), do: {:ready, at}
 
@@ -680,9 +730,18 @@ defmodule PrismWeb.SetUpComponent do
   def render(assigns) do
     program_name = assigns.program.name
 
-    # An install begun before the window opened, or on another screen, too.
+    # An install or a check is out while the owner holds it, wherever it
+    # began, or while this window's press waits to see it held.
     assigns =
-      if assigns.facts[:installing], do: assign(assigns, :install, :running), else: assigns
+      assigns
+      |> assign(
+        :installing?,
+        assigns.facts[:installing] == true or match?({:pressed, _ref}, assigns.install)
+      )
+      |> assign(
+        :checking?,
+        assigns.facts[:checking] == true or match?({:pressed, _ref}, assigns.check)
+      )
 
     assigns =
       assigns
@@ -691,14 +750,12 @@ defmodule PrismWeb.SetUpComponent do
       |> assign(:signed_in?, signed_in?(assigns))
       |> assign(:plan, plan(assigns))
       |> assign(:checked, checked(assigns))
-      |> assign(:checking?, assigns.check == :running or assigns.facts[:checking] == true)
       # While the program is asked or checked, whether it is there is what
       # the answer says: no install is offered before it.
       |> assign(
         :asked?,
-        assigns.install == nil and
-          (assigns.check == :running or assigns.facts[:checking] == true or
-             assigns.facts[:account] == :checking)
+        assigns.install != :asked and not assigns.installing? and
+          (assigns.checking? or assigns.facts[:account] == :checking)
       )
       |> assign(:optional?, assigns.program.sign_in == :optional)
       |> checkable()
@@ -736,7 +793,7 @@ defmodule PrismWeb.SetUpComponent do
           <div class="overflow-y-auto divide-y divide-border-default">
             <.step n={1} title="Install" done={@installed?} id="set-up-install">
               <:state :if={@installed? and @version}>{@version}</:state>
-              <:state :if={@install == :running}>Installing…</:state>
+              <:state :if={@installing?}>Installing…</:state>
               <:state :if={@asked? and not @installed?}>Checking…</:state>
               <p :if={@installed?} class="text-label text-text-secondary">
                 Installed on your CYFR with its vendor's own installer, in a folder of its own.
@@ -752,11 +809,11 @@ defmodule PrismWeb.SetUpComponent do
                   type="button"
                   phx-click="install"
                   phx-target={@myself}
-                  disabled={@install == :running}
+                  disabled={@installing?}
                   data-test="set-up-install"
                   class={button_class("primary", "sm")}
                 >
-                  {if @install == :running, do: "Installing…", else: "Install"}
+                  {if @installing?, do: "Installing…", else: "Install"}
                 </button>
                 <span
                   :if={@install == :asked}
@@ -978,15 +1035,16 @@ defmodule PrismWeb.SetUpComponent do
   # The check is offered to a program installed and signed in where it
   # needs to be, while what this window's check answered is shown, and to
   # one whose row stands and is not known installed: its answer is what
-  # then says. None is while this window installs it, whatever is known.
-  defp checkable(%{install: :running} = assigns), do: assign(assigns, :checkable?, false)
+  # then says. None is while it is installed, whatever is known.
+  defp checkable(%{installing?: true} = assigns), do: assign(assigns, :checkable?, false)
 
   defp checkable(%{installed?: true} = assigns),
     do:
       assign(
         assigns,
         :checkable?,
-        assigns.signed_in? or assigns.optional? or assigns.check != nil
+        assigns.signed_in? or assigns.optional? or assigns.check != nil or
+          assigns.facts[:checked] != nil
       )
 
   defp checkable(assigns), do: assign(assigns, :checkable?, assigns.facts[:row] == :ready)

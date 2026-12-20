@@ -193,7 +193,16 @@ defmodule Aqua.ModelsTest do
     ctx = Sanctum.TestContext.local()
     actor = Context.actor(ctx)
     name = "known-#{System.unique_integer([:positive])}"
-    nothing = %{account: nil, listing: nil, version: nil, checked: nil, installing: false}
+
+    nothing = %{
+      account: nil,
+      listing: nil,
+      version: nil,
+      checked: nil,
+      checking: false,
+      installing: false
+    }
+
     agent = %{"program" => name}
     assert Aqua.known_program(ctx, agent) == nothing
 
@@ -217,7 +226,9 @@ defmodule Aqua.ModelsTest do
       :ok = Arca.Cache.put(Arca.Cache.Keys.brain_known(actor, row.id, row.epoch, what), value)
     end
 
-    assert Aqua.known_program(ctx, agent) == Map.put(known, :installing, false)
+    assert Aqua.known_program(ctx, agent) ==
+             Map.merge(known, %{checking: false, installing: false})
+
     assert Aqua.known_program(ctx, %{"brain_ref" => "r:local.openai"}) == nothing
 
     {:ok, _raised} = Arca.ProgramStorage.bump_epoch(actor, row.id)

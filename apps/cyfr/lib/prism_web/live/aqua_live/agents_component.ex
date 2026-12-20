@@ -984,7 +984,7 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
          version: known.version,
          checked: known.checked,
          installing: known.installing,
-         checking: program in checking
+         checking: program in checking or known.checking
        }}
     end)
   end
