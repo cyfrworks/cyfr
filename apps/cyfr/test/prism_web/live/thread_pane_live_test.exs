@@ -3770,12 +3770,30 @@ defmodule PrismWeb.ThreadPaneLiveTest do
       on_thread!(pane, child.id)
       refute has_element?(pane, ~s(select[name="model"]))
 
-      render_click(pane, "select_model", %{"model" => "kept-model-1"})
+      chosen = fn -> :sys.get_state(pane.pid).socket.assigns.model_override end
+      render_change(pane, "select_model", %{"thread" => child.id, "model" => "kept-model-1"})
+      assert chosen.() == nil
 
       send(pane.pid, {:switch_thread, room.id})
       on_thread!(pane, room.id)
-      assert :sys.get_state(pane.pid).socket.assigns.model_override == nil
+      assert chosen.() == nil
       refute has_element?(pane, ~s(option[value="kept-model-1"][selected]))
+
+      # Nor does one drawn for another thread, and one chosen here goes with
+      # this thread.
+      render_change(pane, "select_model", %{"thread" => child.id, "model" => "kept-model-1"})
+      assert chosen.() == nil
+
+      pane
+      |> form(~s(form[phx-change="select_model"]), %{"model" => "kept-model-1"})
+      |> render_change()
+
+      assert chosen.() == "kept-model-1"
+      send(pane.pid, {:switch_thread, child.id})
+      on_thread!(pane, child.id)
+      send(pane.pid, {:switch_thread, room.id})
+      on_thread!(pane, room.id)
+      assert chosen.() == nil
       Cyfr.Test.Sandbox.end_views()
     end
 

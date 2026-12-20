@@ -619,6 +619,7 @@ defmodule PrismWeb.AquaPanelLive do
     socket
     |> leave_start()
     |> assign(open: false, showing: "thread", menu: false, pane: nil, pending: nil)
+    |> head_chat()
     |> sink()
     |> remember()
   end
@@ -1195,12 +1196,7 @@ defmodule PrismWeb.AquaPanelLive do
     case read_shared(socket, id) do
       {:ok, thread} ->
         socket
-        |> assign(:external, %{
-          id: thread.id,
-          kind: thread.kind,
-          title: thread.title,
-          label: thread.name
-        })
+        |> assign(:external, picked_chat(thread))
         |> land(pending_tab(socket.assigns, "chat"))
         |> end_news()
         |> assign(:error, nil)
@@ -1210,6 +1206,9 @@ defmodule PrismWeb.AquaPanelLive do
         socket |> assign(:pending, nil) |> assign(:error, sentence)
     end
   end
+
+  defp picked_chat(thread),
+    do: %{id: thread.id, kind: thread.kind, title: thread.title, label: thread.name}
 
   # A chat's ask placed on the layer, its process watched once.
   defp hold_ask(socket, pid, prompt) do
@@ -1898,7 +1897,7 @@ defmodule PrismWeb.AquaPanelLive do
         {:noreply, socket}
 
       _closed ->
-        {:noreply, socket |> drop_external() |> let_go(subject)}
+        {:noreply, socket |> drop_external() |> let_go(subject) |> head_chat()}
     end
   end
 
@@ -2041,6 +2040,18 @@ defmodule PrismWeb.AquaPanelLive do
     do: if(lives_in(socket, thread) == subject, do: socket, else: assign(socket, :thread, nil))
 
   defp let_go(socket, _subject), do: socket
+
+  # A chat come to the hand's canvas without its messages is read for the
+  # head over it, which names it as the messages' does.
+  defp head_chat(%{assigns: %{hand: true, showing: "thread", external: nil, screen: id}} = socket) do
+    with true <- shared?(id), {:ok, thread} <- read_shared(socket, id) do
+      socket |> assign(:external, picked_chat(thread)) |> assign(:to, "chat")
+    else
+      _unread -> socket
+    end
+  end
+
+  defp head_chat(socket), do: socket
 
   defp turn_to_screen(socket, assigns, subject) do
     cond do
@@ -2510,10 +2521,9 @@ defmodule PrismWeb.AquaPanelLive do
           <%!-- The menu of what the panel shows, which the panel's hook
                 opens and closes: the pane's, of the thread's model, soul or
                 role and usage, or the chat's, of its people and what is done
-                to it; none while the steps hide the pane. --%>
+                to it. --%>
           <% chat? = chat?(assigns) %>
           <button
-            :if={chat? or @external != nil or @tab == "thread" or not @open}
             id="aqua-panel-more"
             type="button"
             data-aqua-menu-toggle
@@ -2633,42 +2643,6 @@ defmodule PrismWeb.AquaPanelLive do
           </button>
         </nav>
 
-        <section
-          :if={@tab == "steps" and workspace?(@thread) and is_nil(@external)}
-          id="aqua-panel-steps"
-          aria-label="Steps"
-          class="min-h-0 flex-1 overflow-y-auto px-4 py-3"
-        >
-          <p
-            :if={@steps in [nil, []]}
-            id="aqua-panel-no-steps"
-            class="text-note text-text-muted"
-          >
-            Nothing done yet.
-          </p>
-          <ol
-            :if={@steps not in [nil, []]}
-            id="aqua-panel-step-list"
-            phx-hook="LocalTimes"
-            class="space-y-1"
-          >
-            <li
-              :for={step <- @steps}
-              id={"aqua-panel-step-" <> step.id}
-              data-status={step.status}
-              class="flex min-h-9 items-center gap-2 text-note"
-            >
-              <span class="min-w-0 flex-1 truncate text-text-primary">{step.sentence}</span>
-              <.brew :if={step.status == :running} id={"brew-step-" <> step.id} />
-              <span :if={words = step_words(step.status)} class="shrink-0 text-text-secondary">
-                {words}
-              </span>
-              <.done :if={is_nil(step_words(step.status))} />
-              <span class="shrink-0 text-text-muted"><.local_time at={step.at} clock /></span>
-            </li>
-          </ol>
-        </section>
-
         <%!-- A chat, under the person's own seat; hidden, not unmounted,
               while Aqua is asked about it. --%>
         <div
@@ -2692,30 +2666,71 @@ defmodule PrismWeb.AquaPanelLive do
           )}
         </div>
 
+        <%!-- The thread, and over it in the same place a job's steps while
+              they are chosen. The thread under them is laid out and not
+              seen, so its menu opens there as it does over its posts. --%>
         <div
           :if={views?(assigns)}
           class={[
-            "flex min-h-0 flex-1 flex-col",
-            (@tab == "steps" or (@external != nil and @to == "chat")) && "hidden"
+            "min-h-0 flex-1 grid-cols-[minmax(0,1fr)] grid-rows-[minmax(0,1fr)] *:col-start-1 *:row-start-1",
+            if(@external != nil and @to == "chat", do: "hidden", else: "grid")
           ]}
         >
-          {live_render(@socket, PrismWeb.ThreadPaneLive,
-            id: "aqua-panel-pane",
-            container: {:div, class: "flex min-h-0 flex-1 flex-col"},
-            session:
-              Map.merge(
-                %{
-                  "athanor_id" => @athanor.id,
-                  "thread_id" => @thread && @thread.id,
-                  "room" => @room,
-                  "paste_to" => @paste_to,
-                  "in_sight" => @in_sight,
-                  "entry" => @request_entry,
-                  "peer" => @request_peer
-                },
-                CyfrWeb.ContextGuard.view_session(@instance)
-              )
-          )}
+          <section
+            :if={@tab == "steps" and workspace?(@thread) and is_nil(@external)}
+            id="aqua-panel-steps"
+            aria-label="Steps"
+            class="min-h-0 flex-1 overflow-y-auto px-4 py-3"
+          >
+            <p
+              :if={@steps in [nil, []]}
+              id="aqua-panel-no-steps"
+              class="text-note text-text-muted"
+            >
+              Nothing done yet.
+            </p>
+            <ol
+              :if={@steps not in [nil, []]}
+              id="aqua-panel-step-list"
+              phx-hook="LocalTimes"
+              class="space-y-1"
+            >
+              <li
+                :for={step <- @steps}
+                id={"aqua-panel-step-" <> step.id}
+                data-status={step.status}
+                class="flex min-h-9 items-center gap-2 text-note"
+              >
+                <span class="min-w-0 flex-1 truncate text-text-primary">{step.sentence}</span>
+                <.brew :if={step.status == :running} id={"brew-step-" <> step.id} />
+                <span :if={words = step_words(step.status)} class="shrink-0 text-text-secondary">
+                  {words}
+                </span>
+                <.done :if={is_nil(step_words(step.status))} />
+                <span class="shrink-0 text-text-muted"><.local_time at={step.at} clock /></span>
+              </li>
+            </ol>
+          </section>
+
+          <div class={["flex min-h-0 flex-col", @tab == "steps" && "aqua-panel-unseen"]}>
+            {live_render(@socket, PrismWeb.ThreadPaneLive,
+              id: "aqua-panel-pane",
+              container: {:div, class: "flex min-h-0 flex-1 flex-col"},
+              session:
+                Map.merge(
+                  %{
+                    "athanor_id" => @athanor.id,
+                    "thread_id" => @thread && @thread.id,
+                    "room" => @room,
+                    "paste_to" => @paste_to,
+                    "in_sight" => @in_sight,
+                    "entry" => @request_entry,
+                    "peer" => @request_peer
+                  },
+                  CyfrWeb.ContextGuard.view_session(@instance)
+                )
+            )}
+          </div>
         </div>
       </aside>
 
@@ -2973,7 +2988,7 @@ defmodule PrismWeb.AquaPanelLive do
 
   defp sides(assigns) do
     ~H"""
-    <div class="aqua-hand aqua-sides shrink-0" data-test="sides">
+    <div class="aqua-hand shrink-0" data-test="sides">
       <.segmented
         name="What this screen shows of the thread"
         event="side"
@@ -3317,14 +3332,19 @@ defmodule PrismWeb.AquaPanelLive do
   # this CYFR runs on, whose operator can read them (Legal's Privacy).
   defp dm_note, do: SharedThreadLive.dm_note()
 
-  # What the panel's head calls the thread it shows: a daily one is Aqua's,
-  # and so is today's while Aqua is asked about a chat.
-  # One a closed panel holds none of is named as its row of the strip is.
+  # What the panel's head calls the thread it shows: today's is Aqua's, as
+  # it is while Aqua is asked about a chat, and any other goes by the name
+  # its row of the strip has, an earlier day by its day, so what the menu
+  # does is seen to be that day's. One a closed panel holds none of is named
+  # from its row too.
   defp head_name(%{external: nil, thread: %{kind: kind} = thread}) when kind != "daily",
     do: thread_name(thread)
 
   defp head_name(%{external: nil, thread: nil, screen: screen} = assigns) when screen != "daily",
     do: Enum.find_value(assigns.threads || [], "Aqua", &(&1.id == screen && &1.title))
+
+  defp head_name(%{external: nil, thread: %{title: title} = thread, today: today}),
+    do: if(today?(thread, today), do: "Aqua", else: title)
 
   defp head_name(_assigns), do: "Aqua"
 

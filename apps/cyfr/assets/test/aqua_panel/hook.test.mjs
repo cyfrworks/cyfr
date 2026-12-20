@@ -229,9 +229,14 @@ describe("the thread's menu", () => {
   })
 
   // The hand's canvas side holds no menu until it is asked for.
-  test("asked for where the panel holds none, it is asked of the server once and opens as it comes; the focus gone elsewhere first, it does not", () => {
-    for (const left of [false, true]) {
-      const p = panel({subject: "thread_work"})
+  test("asked for where the panel holds none, it is asked of the server once and opens as it comes, for a thread read for it; another come first, or the focus gone elsewhere, it does not", () => {
+    for (const [why, was, now, left, opens] of [
+      ["the same thread", "thread_work", "thread_work", false, true],
+      ["one the panel had not read", undefined, "thread_work", false, true],
+      ["another thread come meanwhile", "thread_work", "thread_read", false, false],
+      ["the focus elsewhere", "thread_work", "thread_work", true, false]
+    ]) {
+      const p = panel({subject: was})
       const menu = p.menu
       const find = p.el.querySelector
       let there = false
@@ -239,13 +244,59 @@ describe("the thread's menu", () => {
       p.fire("click", {target: TOGGLE})
       p.fire("aqua:menu", {})
       assert.deepEqual(p.pushed, [{event: "menu", payload: {}}])
-      p.el.dataset.subject = "thread_read"
+      p.el.dataset.subject = now
       p.hook.updated()
       if (left) windowListeners.focusin({target: OUTSIDE})
       there = true
       p.fire("aqua:menu", {})
-      assert.equal(menu.hidden, left)
-      assert.equal(menu.focused, !left)
+      assert.equal(!menu.hidden, opens, why)
+      assert.equal(menu.focused, opens, why)
+    }
+  })
+
+  test("a press beside it lands on the panel's sheet: the press down leaves it open and moves no focus, and the whole of it closes it alone, the focus on its button", () => {
+    const p = panel()
+    let kept = 0
+    const press = (type) => p.fire(type, {target: p.el, preventDefault: () => kept++})
+    p.el.closest = () => null
+    press("mousedown")
+    press("click")
+    assert.equal(kept, 0, "with no menu open the panel's own ground is as any")
+    p.fire("click", {target: TOGGLE})
+    windowListeners.pointerdown({type: "pointerdown", target: p.el})
+    press("mousedown")
+    assert.equal(p.menu.hidden, false, "the sheet stays until the press is whole")
+    assert.equal(kept, 1)
+    press("click")
+    assert.equal(p.menu.hidden, true)
+    assert.equal(p.toggle.focused, true)
+    // A selection begun inside the menu and let go beside it is no press there.
+    p.fire("click", {target: TOGGLE})
+    p.fire("mousedown", {target: IN_MENU})
+    press("click")
+    assert.equal(p.menu.hidden, false)
+  })
+
+  test("a key beside it, or the desktop's chord from inside it, closes it and reaches nothing else; its own keys, Tab and a key held with others are let by", () => {
+    const p = panel()
+    const key = (over) => {
+      const event = {key: "ArrowRight", target: OUTSIDE, taken: 0, preventDefault() { this.taken++ }, stopImmediatePropagation() { this.taken++ }, ...over}
+      windowListeners.keydown(event)
+      return event.taken
+    }
+    assert.equal(key(), 0, "no menu open")
+    for (const over of [{target: IN_MENU}, {target: TOGGLE}, {key: "Tab"}, {key: "Control", ctrlKey: true}]) {
+      p.fire("click", {target: TOGGLE})
+      assert.equal(key(over), 0)
+      assert.equal(p.menu.hidden, false)
+      p.fire("click", {target: TOGGLE})
+    }
+    for (const over of [{}, {target: IN_MENU, ctrlKey: true, altKey: true}]) {
+      p.toggle.focused = false
+      p.fire("click", {target: TOGGLE})
+      assert.equal(key(over), 2)
+      assert.equal(p.menu.hidden, true)
+      assert.equal(p.toggle.focused, true)
     }
   })
 

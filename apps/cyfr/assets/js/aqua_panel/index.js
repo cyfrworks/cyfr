@@ -17,7 +17,8 @@
 // the header's `data-aqua-menu-toggle`) is an element of the panel, under
 // the command palette like the rest of it. The hook shows and hides it:
 // the toggle opens it and gives it the focus, and the toggle again, a press
-// outside it, the focus coming to anything but it and its toggle, an act of
+// beside it, a key pressed beside it, the focus coming to anything but it
+// and its toggle, an act of
 // its own (`data-menu-act`), a choice of its own (`data-menu-choice`) or a
 // form of it sent, Escape inside it, the window losing focus and the palette
 // opening close it. So does the panel showing another thread or chat
@@ -25,7 +26,14 @@
 // for the one that came. The panel closing removes it. On the hand's canvas
 // side the panel is its head alone and holds no menu until the toggle asks
 // the server for it (`menu`); each menu says as it comes (`aqua:menu`), and
-// the one asked for opens then.
+// the one asked for opens then, unless another thread or chat came first. A
+// press beside an open menu lands on the panel's own sheet over everything
+// (aqua_panel.css) and a key beside it is kept, so either closes the menu
+// and does nothing to what is under it.
+//
+// The head and the band under it are measured as they change, and what they
+// take is said to the stylesheet (--head-tall), which keeps it off the
+// hand's canvas.
 //
 // `AquaPanelKeys`, on the panel's root, which is drawn open or closed,
 // tells the panel what the page is to the person (`screen`): whether it is
@@ -81,6 +89,9 @@ const PEOPLE = "aqua-panel-people"
 // The menu of a thread and of a chat, one of them open at a time.
 const MENUS = "#aqua-panel-pane-menu, #shared-more"
 const TOGGLE = "[data-aqua-menu-toggle]"
+const HEAD = ".aqua-panel-head"
+const BAND = ".aqua-panel-band"
+const MODIFIERS = new Set(["Control", "Alt", "Shift", "Meta", "AltGraph", "CapsLock"])
 const LINE = "[data-afloat-line]"
 const CHAT = "[data-afloat-chat]"
 // The chat's Insert (PrismWeb.SharedThreadLive) while its list is open, and
@@ -99,7 +110,29 @@ export const AquaPanel = {
     this.subject = this.el.dataset.subject
     this.onOutside = (event) => {
       if (!(this.menuOpen() || this.wanted) || !event.target || !event.target.closest) return
+      // The sheet under the open menu takes the whole press (`click`).
+      if (event.type === "pointerdown" && this.onSheet(event)) return
       if (!event.target.closest(`${MENUS}, ${TOGGLE}`)) this.closeMenu()
+    }
+
+    // On the sheet a press moves no focus, which would close the menu and
+    // leave the rest of the press to what is under it. A selection dragged
+    // out of the menu ends there and is no press of it.
+    this.onDown = (event) => {
+      this.pressed = this.onSheet(event)
+      if (this.pressed) event.preventDefault()
+    }
+    // A key with the menu open is the menu's. The desktop's chord from
+    // inside it, or any key from elsewhere, as after a patch took what had
+    // the focus, closes it and goes no further.
+    this.onStray = (event) => {
+      if (!this.menuOpen() || MODIFIERS.has(event.key) || event.key === "Tab") return
+      const chord = event.ctrlKey && event.altKey
+      if (!chord && event.target?.closest?.(`${MENUS}, ${TOGGLE}`)) return
+      event.preventDefault()
+      event.stopImmediatePropagation()
+      this.closeMenu()
+      focusIn(this.el, TOGGLE)
     }
 
     // Escape from anywhere inside, the thread's own view included, whose
@@ -138,6 +171,8 @@ export const AquaPanel = {
     window.addEventListener("blur", this.onBlur)
     window.addEventListener("pointerdown", this.onOutside, true)
     window.addEventListener("focusin", this.onOutside, true)
+    window.addEventListener("keydown", this.onStray, true)
+    this.el.addEventListener("mousedown", this.onDown)
     if (typeof document !== "undefined") document.addEventListener("visibilitychange", this.onVisibility)
     this.el.addEventListener("keydown", this.onKey)
     this.el.addEventListener("click", this.onClick)
@@ -146,13 +181,17 @@ export const AquaPanel = {
     this.el.addEventListener("aqua:menu", () => this.wanted && this.openMenu())
     this.handleEvent("aqua:compose", () => focusIn(this.el, "#aqua-panel-pane-textarea"))
     this.watchPalette()
+    this.measure()
   },
 
   updated() {
     if (this.el.dataset.subject === this.subject) return
+    const was = this.subject
     this.subject = this.el.dataset.subject
-    // The thread read for the menu asked for: none is open yet.
-    if (this.wanted) return
+    // The thread read for the menu asked for, where the panel held none:
+    // the menu is still to come. Asked for of a thread that has gone, it
+    // does not.
+    if (this.wanted && !was) return
     const held = focused()?.closest?.(MENUS)
     this.closeMenu()
     if (held) focusIn(this.el, TOGGLE)
@@ -162,6 +201,9 @@ export const AquaPanel = {
     window.removeEventListener("blur", this.onBlur)
     window.removeEventListener("pointerdown", this.onOutside, true)
     window.removeEventListener("focusin", this.onOutside, true)
+    window.removeEventListener("keydown", this.onStray, true)
+    if (this.sized) this.sized.disconnect()
+    if (typeof document !== "undefined") document.documentElement?.style?.removeProperty("--head-tall")
     if (typeof document !== "undefined") document.removeEventListener("visibilitychange", this.onVisibility)
     if (this.palette) this.palette.disconnect()
   },
@@ -169,6 +211,10 @@ export const AquaPanel = {
   click(event) {
     const target = event.target
     if (!target || !target.closest) return
+    if (this.pressed && this.onSheet(event)) {
+      this.closeMenu()
+      return focusIn(this.el, TOGGLE)
+    }
     if (target.closest(TOGGLE)) return this.menuOpen() ? this.closeMenu() : this.openMenu()
     if (target.closest("[data-menu-act]")) return this.acted(event)
     // In the hand the panel covers the page a link in it opens: it gives way.
@@ -183,6 +229,24 @@ export const AquaPanel = {
     if (!this.menuOpen() || !event.target.closest(MENUS)) return
     this.closeMenu()
     focusIn(this.el, TOGGLE)
+  },
+
+  // A press on the sheet under the open menu, which is the panel's own.
+  onSheet(event) {
+    return event.target === this.el && this.menuOpen()
+  },
+
+  // What the head and the band take of the screen, from its top.
+  measure() {
+    if (typeof ResizeObserver === "undefined") return
+    const parts = [HEAD, BAND].map((id) => this.el.querySelector(id))
+    const say = () => {
+      const tall = parts[1].getBoundingClientRect().bottom
+      if (tall > 0) document.documentElement.style.setProperty("--head-tall", `${tall}px`)
+    }
+    this.sized = new ResizeObserver(say)
+    for (const part of parts) this.sized.observe(part)
+    say()
   },
 
   menu() {

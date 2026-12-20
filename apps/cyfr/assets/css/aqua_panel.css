@@ -24,10 +24,10 @@
  * In the hand, under --breakpoint-desk (desk.js, which reads the script's
  * own number), the screen is one of three: the
  * strip across all of it (`data-showing="list"`), the panel, or the canvas
- * under the panel's head (`data-side="canvas"`), the same one, --hand-head
- * tall with the band under it, where there is one. */
+ * under the panel's head and band (`data-side="canvas"`), the same ones,
+ * --hand-head tall: as tall as the hook finds them (--head-tall). */
 
-:root { --aqua-dock: 360px; --aqua-band: 41px; }
+:root { --aqua-dock: 360px; }
 @media (width >= theme(--breakpoint-desk)) {
   :root:has(#aqua-strip) { --thread-list: 68px; }
   :root:has(#aqua-panel-root[data-open][data-pinned]) { --aqua-docked: var(--aqua-dock); }
@@ -36,8 +36,7 @@
   :root:has(#aqua-strip) { --thread-list: 240px; }
 }
 @media (width < theme(--breakpoint-desk)) {
-  :root:has(#aqua-panel-root[data-showing]) { --hand-head: 48px; }
-  :root:has(#aqua-panel-root[data-showing] .aqua-panel-band > *) { --hand-head: calc(48px + var(--aqua-band)); }
+  :root:has(#aqua-panel-root[data-showing]) { --hand-head: var(--head-tall, 48px); }
 }
 
 /* The strip wears the canvas's chrome, as the dock does. */
@@ -331,7 +330,7 @@
   flex-shrink: 0;
   align-items: center;
   gap: 8px;
-  height: var(--aqua-band);
+  height: 41px;
   padding-inline: 18px;
   overflow-x: auto;
   border-bottom: 1px solid var(--color-border-default);
@@ -402,6 +401,22 @@
   font-size: var(--text-note);
 }
 .aqua-panel-menu[hidden] { display: none; }
+/* Open, it is all there is to press: what is beside it, the messages, the
+ * canvas, the strip and the dock, stands under a sheet of the panel's own,
+ * where a press closes it and reaches nothing else. */
+.aqua-panel:has(.aqua-panel-menu:not([hidden])) { z-index: 71; }
+.aqua-panel:has(.aqua-panel-menu:not([hidden]))::before {
+  content: "";
+  position: fixed;
+  inset: 0;
+  z-index: 2;
+  visibility: visible;
+  pointer-events: auto;
+}
+/* A thread under its steps, laid out and not seen but for its menu and what
+ * an act of it answers; so is a thread or a chat over the hand's canvas. */
+.aqua-panel-unseen { visibility: hidden; pointer-events: none; }
+:is(.aqua-panel-unseen, .aqua-panel[data-side="canvas"]) :is(.aqua-panel-menu, [phx-hook="FlashAutoHide"]) { visibility: visible; pointer-events: auto; }
 /* It takes the focus as it opens, which what it holds shows from there. */
 .aqua-panel-menu:focus { outline: none; }
 .aqua-panel-menu-row {
@@ -483,10 +498,6 @@
   .aqua-panel-head .aqua-desk { display: none; }
   .aqua-panel > .aqua-panel-head { padding-block: 2px 1px; }
   .aqua-hand button { padding-inline: 10px; }
-  /* The menu's button stands after the switch, at the head's right end.
-   * A job's steps have none: its room is kept, so the switch stands in one
-   * place and a second press on the same spot turns to no other side. */
-  .aqua-sides:not(:has(+ #aqua-panel-more)) { margin-right: 48px; }
   .aqua-head-name {
     display: -webkit-box;
     -webkit-box-orient: vertical;
@@ -502,14 +513,14 @@
    * answers. The rest is neither seen nor a key's nor a reader's, and every
    * press there is the canvas's. */
   .aqua-panel[data-side="canvas"] { visibility: hidden; pointer-events: none; background: none; }
-  .aqua-panel[data-side="canvas"] :is(.aqua-panel-head, .aqua-panel-band, .aqua-panel-menu, #aqua-panel-notice, #shared-header, [phx-hook="FlashAutoHide"]) {
+  .aqua-panel[data-side="canvas"] :is(.aqua-panel-head, .aqua-panel-band, #aqua-panel-notice, #shared-header) {
     visibility: visible;
     pointer-events: auto;
   }
   .aqua-panel[data-side="canvas"] :is(.aqua-panel-head, #aqua-panel-notice, #shared-header) { background: var(--color-surface-raised); }
-  /* The lines between the head and the messages are the messages': without
-   * them the head is one line, and an act's answer stands right under it. */
-  .aqua-panel[data-side="canvas"] :is(#aqua-panel-external-tells, #aqua-panel-tabs, .aqua-panel-bar:not(#aqua-panel-notice)) { display: none; }
+  /* The lines between the head and the messages are the messages', so an
+   * act's answer stands right under the head. */
+  .aqua-panel[data-side="canvas"] :is(#aqua-panel-tabs, .aqua-panel-bar:not(#aqua-panel-notice)) { display: none; }
   .aqua-strip-people { inset: 0; width: auto; max-height: none; border-radius: 0; box-shadow: none; }
   /* Under it the strip is neither the keyboard's nor a screen reader's. */
   #aqua-panel-root:has(.aqua-strip-people) .aqua-strip { visibility: hidden; }
