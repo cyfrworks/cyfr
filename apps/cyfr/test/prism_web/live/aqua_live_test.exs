@@ -1535,6 +1535,9 @@ defmodule PrismWeb.AquaLiveTest do
                "It gave no answer."
              )
 
+      # The row keeps the button it stood with, disabled, and so its height.
+      assert has_element?(view, program <> ~s( [data-test="check"][disabled]), "Check")
+
       words = "OpenCode did not answer CYFR's check: Free usage limit reached"
 
       drives!(fake, row, fn -> not has_element?(view, check, "Checking…") end, %{
@@ -1547,6 +1550,8 @@ defmodule PrismWeb.AquaLiveTest do
       settled(fn -> has_element?(view, program, "Check failed") end, "the row's end")
       assert has_element?(view, program <> ~s( [data-test="row-said"]), words)
       refute has_element?(view, program <> ~s( [data-test="row-held"]))
+      refute has_element?(view, program <> ~s( [data-test="check"][disabled]))
+      assert has_element?(view, program <> ~s( [data-test="check"]), "Check")
       Cyfr.Test.Sandbox.end_views()
     end
 

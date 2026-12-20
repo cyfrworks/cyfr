@@ -27,7 +27,7 @@ function page({top = 0} = {}) {
   }
   globalThis.cancelAnimationFrame = () => {}
   const frames = []
-  const doc = {activeElement: null}
+  const doc = {activeElement: null, body: {name: "body"}}
   const el = new EventTarget()
   const rows = []
   const box = (y, h) => ({top: y, bottom: y + h})
@@ -40,6 +40,10 @@ function page({top = 0} = {}) {
       closest: () => null,
       matches: (selector) => (more.field ? selector.includes("select") : selector === ":focus-visible" && n.visible),
       getClientRects: () => (n.hidden ? [] : [box(0, n.h)]),
+      focus: () => {
+        doc.activeElement = n
+        el.dispatchEvent(new Event("focusin"))
+      },
       getBoundingClientRect: () => box(offset(n) - el.scrollTop, n.h),
       ...more
     }
@@ -214,6 +218,22 @@ test("the page's own scroll in the task of a patch is where it meant to stand, a
   assert.equal(p.el.scrollTop, 300)
 })
 
+test("with nothing of theirs, what stands at the top edge is held, as the browser held it", () => {
+  const p = page({top: 150})
+  p.hook.mark()
+  assert.equal(p.hook.held.el, p.rows.gap)
+  p.patch(() => (p.rows.reason.h = 0))
+  assert.equal(p.el.scrollTop, 86)
+})
+
+test("at the page's top with nothing of theirs, nothing is held", () => {
+  const p = page()
+  p.rows.step.closest = () => null
+  p.doc.elementFromPoint = () => p.el
+  p.hook.mark()
+  assert.equal(p.hook.held, null)
+})
+
 test("their own scroll is not a move, and a change after it holds from where they left it", () => {
   const p = page({top: 64})
   p.point(p.rows.model)
@@ -254,10 +274,42 @@ test("once gone, the page hears nothing", () => {
   assert.equal(p.el.scrollTop, 64)
 })
 
-test("it keeps no value and no text: what it holds is an element and two numbers", () => {
+test("a focused control a change closes keeps its place, and has the focus back when it opens", () => {
   const p = page({top: 64})
   p.focus(p.rows.model)
-  assert.deepEqual(Object.keys(p.hook.held).sort(), ["el", "scroll", "top"])
+  const was = p.at(p.rows.model)
+  // Closed while its program is asked: the browser lets the focus fall to the page.
+  p.patch(() => {
+    p.rows.model.disabled = true
+    p.doc.activeElement = p.doc.body
+    p.rows.reason.h = 0
+  })
+  assert.equal(p.at(p.rows.model), was)
+  p.frame()
+  p.patch(() => (p.rows.reason.h = 64))
+  assert.equal(p.at(p.rows.model), was)
+  p.patch(() => (p.rows.model.disabled = false))
+  assert.equal(p.doc.activeElement, p.rows.model)
+})
+
+test("a focus the person moved meanwhile is theirs, and is not taken back", () => {
+  const p = page({top: 64})
+  p.focus(p.rows.model)
+  p.patch(() => {
+    p.rows.model.disabled = true
+    p.doc.activeElement = p.doc.body
+  })
+  p.send("keydown")
+  p.focus(p.rows.below)
+  p.patch(() => (p.rows.model.disabled = false))
+  assert.equal(p.doc.activeElement, p.rows.below)
+})
+
+test("it keeps no value and no text: what it holds is an element, two numbers and a flag", () => {
+  const p = page({top: 64})
+  p.focus(p.rows.model)
+  assert.deepEqual(Object.keys(p.hook.held).sort(), ["el", "focused", "scroll", "top"])
   assert.equal(typeof p.hook.held.top, "number")
   assert.equal(typeof p.hook.held.scroll, "number")
+  assert.equal(p.hook.held.focused, true)
 })

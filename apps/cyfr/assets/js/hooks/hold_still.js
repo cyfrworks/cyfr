@@ -7,8 +7,11 @@
 // ends, an install on another screen, a list that arrives.
 //
 // What they are at is the focused field, or the control the keyboard
-// focused; else what is under the pointer, or under the last touch; else
-// the focused element. Its place in the scroller's content is kept as they
+// focused; else what is under the pointer where it was last over the
+// scroller, or under the last touch; else the focused element; else what
+// stands at the scroller's top edge, as the browser held it. A leave is
+// not heard: another window taking input can send one while the pointer
+// rests where it was. Its place in the scroller's content is kept as they
 // move, press, focus and scroll. A change of the page that moves it, and
 // that is not theirs, moves the scroll by as much, before the screen is
 // drawn again: a MutationObserver's callback runs before the next frame.
@@ -55,11 +58,10 @@ const HoldStill = {
     }
     listen(this.el, "pointermove", point, {passive: true})
     listen(this.el, "pointerdown", point, {passive: true})
-    listen(this.el, "pointerleave", (event) => {
-      if (event.pointerType === "mouse") this.pointer = null
-      this.soon()
+    listen(this.el, "focusin", () => {
+      this.lost = null
+      this.mark()
     })
-    listen(this.el, "focusin", () => this.mark())
     listen(this.el, "focusout", () => this.soon())
     listen(this.el, "scroll", () => this.mark(), {passive: true})
 
@@ -67,6 +69,7 @@ const HoldStill = {
     // so it is known before any handler of the page's runs.
     const theirs = () => {
       this.own = true
+      this.lost = null
       clearTimeout(this.ownEnds)
       this.ownEnds = setTimeout(() => (this.own = false), 0)
     }
@@ -90,6 +93,7 @@ const HoldStill = {
   },
 
   destroyed() {
+    this.lost = null
     for (const off of this.on) off()
     this.watch?.disconnect()
     this.sized?.disconnect()
@@ -106,16 +110,18 @@ const HoldStill = {
     })
   },
 
-  // What the person is at, where it stands in the content, and the scroll
-  // it was read at.
+  // What the person is at, where it stands in the content, the scroll it
+  // was read at, and whether it holds the focus.
   mark() {
     const at = this.at()
-    this.held = at ? {el: at, top: this.top(at), scroll: this.el.scrollTop} : null
+    const focused = at && (at === this.el.ownerDocument.activeElement || at === this.lost)
+    this.held = at ? {el: at, top: this.top(at), scroll: this.el.scrollTop, focused} : null
   },
 
   // Never one in a window over the page (a <dialog>): the scroll does not
   // move it, so moving the scroll could not hold it.
   at() {
+    if (this.lost?.isConnected) return this.lost
     const doc = this.el.ownerDocument
     const focused = doc.activeElement
     const inside = (node) =>
@@ -125,7 +131,14 @@ const HoldStill = {
       const under = doc.elementFromPoint(this.pointer.x, this.pointer.y)
       if (inside(under)) return under
     }
-    return inside(focused) ? focused : null
+    if (inside(focused)) return focused
+    // Nothing of theirs: what stands at the scroller's top edge, as the
+    // browser's own anchoring held it, so a page read with the pointer
+    // elsewhere keeps its place as it did. At the page's top that is the
+    // scroller's own padding, and nothing is held.
+    const box = this.el.getBoundingClientRect()
+    const edge = doc.elementFromPoint(box.left + box.width / 2, box.top + 1)
+    return inside(edge) ? edge : null
   },
 
   // An element's top in the scroller's content: the person's own scroll
@@ -141,13 +154,28 @@ const HoldStill = {
   // clamped, as the content under it grew shorter, is no one's. The move
   // is made from the scroll it was read at, so a clamp is not counted
   // twice.
+  //
+  // A control holding the focus that such a change closes (`disabled`, as a
+  // form closes while its program is asked) lets the focus fall to the
+  // page: it stays the one held, and when a later change opens it again,
+  // with the focus nowhere else since, the focus comes back to it where it
+  // stands, so the keyboard and a screen reader go on from it.
   patched(records) {
     const held = this.held
     if (!held || !held.el.isConnected || held.el.getClientRects().length === 0) return this.soon()
+    const theirs = this.own || records.some(answered)
     const moved = this.top(held.el) - held.top
-    if (moved !== 0 && !this.scrolled(held) && !this.own && !records.some(answered))
-      this.el.scrollTop = held.scroll + moved
-    this.held = {el: held.el, top: this.top(held.el), scroll: this.el.scrollTop}
+    if (moved !== 0 && !this.scrolled(held) && !theirs) this.el.scrollTop = held.scroll + moved
+    this.held = {...held, top: this.top(held.el), scroll: this.el.scrollTop}
+
+    const doc = this.el.ownerDocument
+    const away = !doc.activeElement || doc.activeElement === doc.body
+    if (held.focused && held.el.disabled && away && !theirs) this.lost = held.el
+    if (this.lost && !this.lost.disabled && away) {
+      const back = this.lost
+      this.lost = null
+      back.focus({preventScroll: true})
+    }
   },
 
   scrolled(held) {

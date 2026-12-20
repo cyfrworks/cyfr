@@ -694,13 +694,23 @@ defmodule PrismWeb.SetUpComponent do
   answered, or of whose program nothing is known, offers Check: its
   answer says whether the program is there. A program with no sign-in step has its check
   left until a check answered, and a row that stands as none of these has
-  none. `disabled` while the page works.
+  none. `disabled` while the page works; while its check runs, the row
+  keeps the button it stood with, disabled.
   """
   def row_button(assigns) do
+    %{program: program, known: known} = assigns
+    checking? = state(program, known) == "checking"
+
+    # While a check runs, the row keeps the button it stood with, disabled,
+    # so the row keeps its height until the answer comes.
+    shown =
+      if checking?, do: Map.update!(known, program.name, &%{&1 | checking: false}), else: known
+
     assigns =
       assigns
-      |> assign(:next, next_step(assigns.program, assigns.known))
-      |> assign(:state, state(assigns.program, assigns.known))
+      |> assign(:next, next_step(program, shown))
+      |> assign(:state, state(program, shown))
+      |> assign(:disabled, assigns.disabled or checking?)
 
     ~H"""
     <button
