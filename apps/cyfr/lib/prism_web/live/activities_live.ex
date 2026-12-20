@@ -509,15 +509,27 @@ defmodule PrismWeb.ActivitiesLive do
 
   # What an admitted call came to for the person, as `{status, words}`,
   # where its technical outcome does not say it: a run it started answered
-  # its reagent's error case, or the work ended without a failure. Nil
+  # its reagent's error case, or the work ended without a failure. A change
+  # that waits for the person's confirmation ends in the class of a run's
+  # stop at a question, and no question was asked: it is told from one by
+  # its operation, which declares the words of its confirmation
+  # (`Sanctum.Catalog.words/1`) as none that starts a run does. Nil
   # otherwise.
-  defp outcome(%{admission: :admitted, call_id: id, completion_class: class}, answered) do
+  defp outcome(%{admission: :admitted, call_id: id, completion_class: class} = call, answered) do
     no_failure = Bus.Execution.no_failure(class)
 
     cond do
-      MapSet.member?(answered, id) -> {"failed", "ended with an error"}
-      no_failure -> {"degraded", no_failure}
-      true -> nil
+      MapSet.member?(answered, id) ->
+        {"failed", "ended with an error"}
+
+      class == :confirmation_required and Sanctum.Catalog.words(operation_label(call)) != nil ->
+        {"degraded", "Asked you to confirm"}
+
+      no_failure ->
+        {"degraded", no_failure}
+
+      true ->
+        nil
     end
   end
 
@@ -672,7 +684,8 @@ defmodule PrismWeb.ActivitiesLive do
               ID are the row's detail's to say. A name wraps after its marks
               (`machine_name/1`), so no word is cut in two and no row runs
               past the card. A day of another year takes one line from
-              55rem up, two below it. --%>
+              55rem up, two below it; stacked, one too long to stand beside
+              the operation, as some languages write it, stands above it. --%>
         <table class="block w-full @min-[52rem]:table @min-[52rem]:table-fixed">
           <thead class="sr-only border-b border-border-default bg-surface-raised @min-[52rem]:not-sr-only @min-[52rem]:table-header-group">
             <tr>
@@ -714,7 +727,7 @@ defmodule PrismWeb.ActivitiesLive do
                   if(@expanded_id == id, do: "bg-surface-overlay", else: "hover:bg-surface-overlay")
                 ]}
               >
-                <td class="w-[5.5rem] whitespace-nowrap text-label text-text-secondary @min-[52rem]:table-cell @min-[52rem]:w-auto @min-[52rem]:whitespace-normal @min-[52rem]:px-3 @min-[52rem]:py-2">
+                <td class="min-w-[5.5rem] whitespace-nowrap text-label text-text-secondary @min-[52rem]:table-cell @min-[52rem]:min-w-0 @min-[52rem]:whitespace-normal @min-[52rem]:px-3 @min-[52rem]:py-2">
                   <.ago at={at} day />
                 </td>
                 <td
@@ -957,6 +970,9 @@ defmodule PrismWeb.ActivitiesLive do
               <span class="min-w-[8rem] flex-1 break-words font-mono text-label text-text-secondary">
                 <.machine_name text={operation_label(call)} />
               </span>
+              <span class="text-text-muted text-label">
+                <.local_time at={call.inserted_at} data-test="decision-at" />
+              </span>
               <span class="text-text-muted text-label whitespace-nowrap">{plane_label(call.plane)}</span>
               <span class="text-text-muted text-label">{completion_label(call)}</span>
               <span class="min-w-0 break-words font-mono text-label text-text-muted">
@@ -998,6 +1014,13 @@ defmodule PrismWeb.ActivitiesLive do
                   <.machine_name text={f(exec, :function)} />
                 </span>
               </div>
+              <span
+                :if={words = Bus.Execution.no_failure(f(exec, :error_class))}
+                class="text-label text-status-warning"
+                data-test="run-outcome"
+              >
+                {words}
+              </span>
               <.status_indicator status={to_string(f(exec, :status) || "unknown")} />
               <span class="text-text-muted text-label whitespace-nowrap">
                 {format_duration(f(exec, :duration_ms))}

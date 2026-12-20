@@ -393,7 +393,7 @@ defmodule Sanctum.Gate.CallLogTest do
     # The sanitizer's words are the ones the answers give: each a `state`
     # declares, and for a `state` declared as free text, its owner's. A new
     # free-text one is decided here, the grant's being the secret.
-    test "every state an answer says a thing stands in is one the log keeps" do
+    test "the states the log keeps are the ones an answer says a thing stands in, and no other" do
       declared =
         for %{name: tool, operations: operations} <- Sanctum.Catalog.list_tools(),
             operation <- operations,
@@ -411,8 +411,7 @@ defmodule Sanctum.Gate.CallLogTest do
           ["asked", "at work", "stopped", "done" | Arca.Schemas.Message.outcomes()] ++
           Arca.Schemas.PendingConfirmation.states() ++ Arca.Schemas.Thread.workspace_states()
 
-      for word <- Enum.uniq(words),
-          do: assert(Prima.Sanitizer.sanitize(%{state: word}) == %{state: word})
+      assert Enum.sort(Prima.Sanitizer.state_words()) == words |> Enum.uniq() |> Enum.sort()
     end
 
     test "redacts credentials in structuredContent", %{ctx: ctx} do

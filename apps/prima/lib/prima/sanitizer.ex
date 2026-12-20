@@ -86,8 +86,9 @@ defmodule Prima.Sanitizer do
   # tree, a confirmation, a question, an invitation, a chat's person. One
   # of them is no credential, being public, so it stays readable; any
   # other value under `state` may be a sign-in's single-use one, and is
-  # redacted. A state CYFR begins to answer joins this list
-  # (`Sanctum.Gate.CallLogTest` holds it to the answers' declarations).
+  # redacted. The list is exactly the words the answers' `state`s hold
+  # (`Sanctum.Gate.CallLogTest` compares the two): a new one joins it, and
+  # no other word does.
   @state_words ~w(
     open needs_you done stopped error asked failed uncertain
     bundled bundled_modified user
@@ -137,6 +138,10 @@ defmodule Prima.Sanitizer do
   @doc "What a redacted value is replaced with: `\"[REDACTED]\"`."
   @spec placeholder() :: String.t()
   def placeholder, do: @placeholder
+
+  @doc "The words a `state` is kept for (`sanitize/1`), any other being replaced."
+  @spec state_words() :: [String.t()]
+  def state_words, do: @state_words
 
   @doc """
   Sanitize data by redacting values under sensitive keys, and credentials
