@@ -222,6 +222,19 @@ func otherPassphrase(t *testing.T, p string) string {
 
 var codeShape = regexp.MustCompile(`<p class="code">([^<]+)</p>`)
 
+// recoveryShape is a recovery code as the page draws it, each group's
+// hyphen followed by the one place a line may break.
+var recoveryShape = regexp.MustCompile(`<p class="code groups">((?:[^<]+-<wbr>)*[^<]+)</p>`)
+
+// drawn is code as the recovery page draws it.
+func drawn(code string) string { return strings.ReplaceAll(code, "-", "-<wbr>") }
+
+// showsCode is whether page shows code, as typed or as the recovery page
+// draws it.
+func showsCode(page, code string) bool {
+	return strings.Contains(page, code) || strings.Contains(page, drawn(code))
+}
+
 // shown is the passphrase a setup without a chip shows once, in the
 // answer to Show the passphrase.
 func (b *box) shown() string {
@@ -241,7 +254,7 @@ func (b *box) setUp(name string) string {
 	b.t.Helper()
 	p := b.shown()
 	w := b.post("/setup", url.Values{"name": {name}, "secret": {p}, "again": {p}})
-	if w.Code != http.StatusOK || proofIn(w) == "" || !codeShape.MatchString(w.Body.String()) {
+	if w.Code != http.StatusOK || proofIn(w) == "" || !recoveryShape.MatchString(w.Body.String()) {
 		b.t.Fatalf("setup answered %d %q:\n%s", w.Code, w.Header().Get("Location"), w.Body.String())
 	}
 	return p
@@ -250,11 +263,11 @@ func (b *box) setUp(name string) string {
 // recovery is the recovery code the page holding the proof fetches.
 func (b *box) recovery() string {
 	b.t.Helper()
-	m := codeShape.FindStringSubmatch(body(b.post("/recovery", nil)))
+	m := recoveryShape.FindStringSubmatch(body(b.post("/recovery", nil)))
 	if m == nil {
 		b.t.Fatal("the page holding the proof is shown no recovery code")
 	}
-	return m[1]
+	return strings.ReplaceAll(m[1], "<wbr>", "")
 }
 
 var toShape = regexp.MustCompile(`data-to="([^"]*)"`)
@@ -393,7 +406,7 @@ func TestSetup_MakesTheAccountAndOpensPrism(t *testing.T) {
 	if ticket := ticketOf(t, w, home); ticket != "TICKET-ses_1" {
 		t.Fatalf("ticket %q", ticket)
 	}
-	if strings.Contains(b.page(), code) {
+	if showsCode(b.page(), code) {
 		t.Fatal("the recovery code is still shown after I saved it")
 	}
 	rec, _ := holder.Load(b.record)

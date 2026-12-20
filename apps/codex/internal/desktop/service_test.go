@@ -651,6 +651,9 @@ func TestALockEndsASelectionWaitingForMain(t *testing.T) {
 var (
 	proofShape = regexp.MustCompile(`data-proof="([^"]+)"`)
 	codeShape  = regexp.MustCompile(`<p class="code">([^<]+)</p>`)
+	// A recovery code as the page draws it, a break allowed after each
+	// group's hyphen.
+	recoveryShape = regexp.MustCompile(`<p class="code groups">((?:[^<]+-<wbr>)*[^<]+)</p>`)
 )
 
 // A lock at the recovery-code page of a box's screen, before the device's
@@ -673,7 +676,7 @@ func TestALockBeforeTheFirstConnectionErasesTheKeyAndTheProof(t *testing.T) {
 		t.Fatal("no passphrase was drawn")
 	}
 	setup := b.press("/setup", url.Values{"name": {"alice"}, "secret": {drawn[1]}, "again": {drawn[1]}}).Body.String()
-	proof, code := proofShape.FindStringSubmatch(setup), codeShape.FindStringSubmatch(setup)
+	proof, code := proofShape.FindStringSubmatch(setup), recoveryShape.FindStringSubmatch(setup)
 	if proof == nil || code == nil {
 		t.Fatalf("setup did not reach the recovery code:\n%s", setup)
 	}
