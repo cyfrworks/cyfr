@@ -509,7 +509,9 @@ defmodule Aqua.Prompt do
       Reader.asked(ask),
       "\n\nDo the work here and post what you make with `thread.post`. When it is done, " <>
         "report it with `workspace.report` as `done`, saying what worked and what did not. " <>
-        "The report lands on the daily thread. While you wait on something " <>
+        "The report lands on the daily thread. It is not done while a task card of it is " <>
+        "still open: go on with that task, or say in a post what it waits for. " <>
+        "While you wait on something " <>
         "outside, such as a build or a run elsewhere, say so in a post here.\n\n" <>
         "On your first turn here, read what was asked, and see with `workspace.list` how " <>
         "the person's other threads are named and tagged. With `workspace.canvas`, give this " <>

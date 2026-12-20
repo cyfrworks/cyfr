@@ -1241,6 +1241,12 @@ defmodule Aqua.PromptTest do
       # report; a wait on something outside is said in a post.
       [cue | _] = String.split(where, "\n\n---\n\n", parts: 2)
       assert cue =~ "as `done`, saying what worked and what did not. The report lands"
+
+      # A job with a task still open is not done: the turn goes on with it
+      # or says what it waits for, and never reports it done.
+      assert cue =~
+               "It is not done while a task card of it is still open: go on with that task, " <>
+                 "or say in a post what it waits for."
       refute cue =~ "needs_you"
       refute cue =~ "failed"
       assert cue =~ "While you wait on something outside, such as a build or a run elsewhere"

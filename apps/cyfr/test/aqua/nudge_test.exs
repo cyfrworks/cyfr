@@ -184,6 +184,13 @@ defmodule Aqua.NudgeTest do
     assert %{"opened" => 1} = tick(ctx)
     assert [%{sent_by: "system", turn_id: turn_id, content: line}] = nudges(ctx, workspace.id)
     assert line == Nudge.nudge_line()
+
+    # The line asks where the work stands and what comes next, and offers
+    # done only of a job whose tasks are all done: a small model took
+    # "report it done" for work still open.
+    assert line =~ "Say where it stands and what you will do next: go on with what is open"
+    assert line =~ "Report it done only when all its tasks are done."
+    refute line =~ "report it done,"
     await_status(ctx, turn_id, "completed")
 
     assert List.last(sent()) =~ "A line from the server, not the person"
