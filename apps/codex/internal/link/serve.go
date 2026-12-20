@@ -387,7 +387,9 @@ func (s *Service) drop(k key.NodePublic) {
 // its connections are closed, and partingWithin later its tunnel is cut. The
 // cut is last because tailcat's DisconnectClient resets nothing: a connection
 // closed behind it stalls at the peer, whose app then shows this CYFR's last
-// page until its own check fails. The cut waits on no close.
+// page until its own check fails. The cut waits on no close. Until it, tailcat
+// still acknowledges k's announcement, as of a client it knows, and a
+// connection k opens is closed with nothing read of it.
 func (s *Service) disconnect(k key.NodePublic) {
 	s.mu.Lock()
 	delete(s.admitted, k)
