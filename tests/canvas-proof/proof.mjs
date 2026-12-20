@@ -1827,6 +1827,8 @@ async function stepThreadMenu(page, name, viewport) {
   const open = async () => {
     await page.click("#aqua-panel-more");
     await page.waitForSelector(MENU);
+    // The browser sends a press over a frame by what it last painted.
+    await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
   };
   const state = () => page.evaluate((menu) => ({
     open: !!document.querySelector(menu)?.checkVisibility({ visibilityProperty: true }),
