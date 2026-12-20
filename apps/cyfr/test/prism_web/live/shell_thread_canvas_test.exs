@@ -1819,6 +1819,32 @@ defmodule PrismWeb.ShellThreadCanvasTest do
 
       assert :sys.get_state(panel(view).pid).socket.assigns.external.id == chat.id
       refute_receive %Cyfr.Bus.SharedThreadChanged{}, 100
+
+      # The one box the take arrived at is marked to take no focus as it
+      # mounts; the person's own press of another chat, and of this one
+      # again, marks none.
+      assert chat_box_taken?(view, chat.id)
+      {:ok, other} = Sanctum.SharedThreads.create(person.instance, person.user_id, "Ben and me")
+
+      for pressed <- [other.id, chat.id] do
+        render_hook(view, "shell_key", %{"key" => "threads", "ref" => pressed})
+
+        wait_until(
+          fn -> render(view) && render(panel(view)) && picked(view) == pressed end,
+          5_000,
+          "the chat pressed"
+        )
+
+        refute chat_box_taken?(view, pressed)
+      end
+    end
+
+    # Whether the box of the chat `id` the panel draws carries the take's
+    # mark.
+    defp chat_box_taken?(view, id) do
+      chat = find_live_child(panel(view), "chat-thread-" <> id)
+      assert has_element?(chat, "#shared-input")
+      has_element?(chat, "#shared-input[data-taken]")
     end
 
     # The earlier review's second and third faults (the thread menu, an

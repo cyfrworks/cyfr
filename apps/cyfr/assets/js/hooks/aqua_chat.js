@@ -7,10 +7,10 @@
 // - Takes focus when it mounts — a pane opening, a thread switching, the
 //   person's own Aqua panel opening — unless focus already sits inside a
 //   dialog: the open panel owns focus, and the page's own pane mounting
-//   beside it must not pull it back out. After Aqua took the person to a
-//   thread (`holdKeyboard`, the panel's `aqua:taken`), whatever held the
-//   focus lets it go and the next box to mount takes none, once, so keys
-//   typed on reach no thread; the person's next press ends the hold.
+//   beside it must not pull it back out. The box of a chat Aqua took the
+//   person to (`data-taken`, which the server sets for that one mount)
+//   takes none, so keys typed on reach no chat; every other box, the same
+//   chat's opened by the person included, takes it as before.
 // - Auto-grows from one row up to a max height (then scrolls).
 // - Enter (no modifiers) submits the composer form.
 // - Shift+Enter / Ctrl+Enter / Cmd+Enter insert a newline at the cursor.
@@ -81,24 +81,9 @@ function focusHeldByDialog() {
   return !!(active && active.closest && active.closest("[role='dialog']"))
 }
 
-// Whether the next box to mount leaves the focus where it is: set as Aqua
-// takes the person somewhere, used once, or ended by their next press.
-let held = false
-
-function release() {
-  held = false
-}
-
-export function holdKeyboard() {
-  held = true
-  const active = document.activeElement
-  if (active && active !== document.body && typeof active.blur === "function") active.blur()
-  document.addEventListener("pointerdown", release, {capture: true, once: true})
-}
-
 const AquaChat = {
   _focus() {
-    if (held) return release()
+    if (this.el.dataset?.taken !== undefined) return
     if (this.el.disabled) return
     if (focusHeldByDialog() && !this.el.closest("[role='dialog']")) return
     this.el.focus()

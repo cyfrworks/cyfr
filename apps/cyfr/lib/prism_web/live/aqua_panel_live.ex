@@ -185,7 +185,9 @@ defmodule PrismWeb.AquaPanelLive do
   person asked"), which it does only while it is open before them, no page
   covers it and it asks about no chat; otherwise the link stands. The page
   gives up the keyboard first (`aqua:taken`: whatever held the focus lets
-  it go, and the next box to mount takes none), and the shell moves the
+  it go to the panel's sheet, where no key of the desktop's fires), the
+  chat it takes them to is drawn with its box marked to take no focus as
+  it mounts ("taken" in its session, that one mount alone), and the shell moves the
   page to the link's own address as a new entry (`{:take, id}`), from
   which the thread opens as the person's press of it would open it, Back
   then showing the thread they asked from.
@@ -328,6 +330,9 @@ defmodule PrismWeb.AquaPanelLive do
       |> assign(:external, nil)
       |> assign(:to, "aqua")
       |> assign(:pending, nil)
+      # The chat Aqua took the person to, until its box is drawn: that one
+      # box mounts without taking the keyboard ("taken" in its session).
+      |> assign(:taken, nil)
       # What the page is to the person, as the root's hook says (`screen`):
       # whether their browser shows it at all, and whether it is the
       # hand's, nil until it has said; whether a page of Prism's covers the
@@ -1226,6 +1231,11 @@ defmodule PrismWeb.AquaPanelLive do
   defp turn_external(socket, id) do
     case read_shared(socket, id) do
       {:ok, thread} ->
+        # The chat Aqua took the person to is drawn now, its box marked;
+        # the mark is forgotten after, so the next mount of a chat, this one
+        # opened by the person included, takes the keyboard as before.
+        if socket.assigns.taken == id, do: send(self(), {:taken_drawn, id})
+
         socket
         |> assign(:external, picked_chat(thread))
         |> land(pending_tab(socket.assigns, "chat"))
@@ -1234,7 +1244,7 @@ defmodule PrismWeb.AquaPanelLive do
         |> show_today()
 
       {:error, sentence} ->
-        socket |> assign(:pending, nil) |> assign(:error, sentence)
+        socket |> assign(pending: nil, taken: nil) |> assign(:error, sentence)
     end
   end
 
@@ -1873,7 +1883,11 @@ defmodule PrismWeb.AquaPanelLive do
          (shared?(id) or own_thread(socket, id) != nil) do
       if socket.parent_pid, do: send(socket.parent_pid, {:take, id})
       if is_pid(assigns.pane), do: send(assigns.pane, {:followed, id})
-      {:noreply, push_event(socket, "aqua:taken", %{})}
+
+      {:noreply,
+       socket
+       |> assign(:taken, if(shared?(id), do: id))
+       |> push_event("aqua:taken", %{})}
     else
       {:noreply, socket}
     end
@@ -1973,6 +1987,12 @@ defmodule PrismWeb.AquaPanelLive do
 
   # The desktop opens the panel for a canvas's settings: at the pick `ref`
   # names, on the tab `tab`.
+  # The taken chat's box was drawn with its mark: forgotten now.
+  def handle_info({:taken_drawn, id}, %{assigns: %{taken: id}} = socket),
+    do: {:noreply, assign(socket, :taken, nil)}
+
+  def handle_info({:taken_drawn, _id}, socket), do: {:noreply, socket}
+
   def handle_info({:open, tab, ref}, %{assigns: %{phase: :ready}} = socket)
       when tab in [:list, :aqua, :chat] and (is_binary(ref) or is_nil(ref)) do
     {:noreply, socket |> open_at(tab, ref) |> remember()}
@@ -2730,6 +2750,7 @@ defmodule PrismWeb.AquaPanelLive do
               Map.merge(
                 %{
                   "thread_id" => @external.id,
+                  "taken" => @taken == @external.id,
                   "entry" => @request_entry,
                   "peer" => @request_peer,
                   "invited" => @group_links[@external.id]
