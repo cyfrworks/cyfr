@@ -1090,7 +1090,7 @@ defmodule PrismWeb.AquaLiveTest do
         assert has_element?(view, @pill, "Checking…")
         assert has_element?(view, "#aqua-connections", "OpenCode is being checked.")
         assert has_element?(view, program <> ~s([data-state="checking"]), "Checking…")
-        assert has_element?(view, card, "OpenCode has up to 90 seconds to answer.")
+        assert has_element?(view, card, "A check gives OpenCode up to 90 seconds to answer.")
         assert walkthrough_at(view) == {"Aqua is being checked", "aqua-runs-on"}
 
         hello!(fake, row)
@@ -1784,43 +1784,143 @@ defmodule PrismWeb.AquaLiveTest do
       Cyfr.Test.Sandbox.end_views()
     end
 
-    # The line Aqua's card shows while its program's check is out keeps its
-    # room, unseen and unread, after the check ends, for as long as the
-    # page stands, so nothing under the card moves up as the answer comes.
-    test "the line a check shows on Aqua's card keeps its room after the check", %{
+    # How long a check gives Aqua's program is true at rest, so the line
+    # stands on Aqua's card with no check out, and a check adds no line.
+    test "Aqua's card says how long a check gives its program with no check out", %{
+      conn: conn,
+      ctx: ctx
+    } do
+      fake = backends!()
+      row = aqua_on_opencode!(ctx)
+      line = ~s(#aqua-card-aqua [data-test="check-takes"])
+      {view, _html} = mount_athanor(conn, "/aqua")
+      lists!(fake, row, fn -> has_element?(view, @pill, "Ready") and idle?(view) end)
+      assert words(view, line) == ["A check gives OpenCode up to 90 seconds to answer."]
+
+      check_all!(view)
+      assert has_element?(view, @pill, "Checking…")
+      assert words(view, line) == ["A check gives OpenCode up to 90 seconds to answer."]
+
+      drives!(fake, row, fn -> has_element?(view, @pill, "Ready") and idle?(view) end, %{
+        "check" => &%{"t" => "ready", "id" => &1["id"]},
+        "models" => &listed(&1["id"], listing(), row)
+      })
+
+      assert words(view, line) == ["A check gives OpenCode up to 90 seconds to answer."]
+      Cyfr.Test.Sandbox.end_views()
+    end
+
+    # The pill's width is its widest word's: every word it can say stands in
+    # its one cell, unseen and unread but the one it says, and the header's
+    # controls are the same elements, in the same order, before, while and
+    # after a check is out.
+    test "the pill's cell holds every word it can say, and a check changes none of the header",
+         %{conn: conn, ctx: ctx} do
+      fake = backends!()
+      row = aqua_on_opencode!(ctx)
+      {view, _html} = mount_athanor(conn, "/aqua")
+      lists!(fake, row, fn -> has_element?(view, @pill, "Ready") and idle?(view) end)
+
+      all =
+        ~w(Ready Checking… Installing…) ++
+          ["Install failed", "Not installed", "Not checked", "Check failed", "No answer"] ++
+          ["Needs sign-in", "Not ready", "Not set up"]
+
+      cell = fn view ->
+        view |> element(~s([data-test="aqua-pill-cell"])) |> render() |> LazyHTML.from_fragment()
+      end
+
+      said = fn view ->
+        view |> cell.() |> LazyHTML.query("#aqua-pill") |> LazyHTML.text() |> String.trim()
+      end
+
+      held = fn view ->
+        view
+        |> cell.()
+        |> LazyHTML.query(~s([data-test="aqua-state-held"][aria-hidden="true"].invisible))
+        |> Enum.map(&(&1 |> LazyHTML.text() |> String.trim()))
+      end
+
+      # The header's elements, each by its tag, id, test name and classes,
+      # the pill's colour aside.
+      header = fn view ->
+        view
+        |> render()
+        |> LazyHTML.from_fragment()
+        |> LazyHTML.query("#aqua-page > div:first-child, #aqua-page > div:first-child *")
+        |> Enum.map(fn node ->
+          [tag] = LazyHTML.tag(node)
+
+          classes =
+            node
+            |> LazyHTML.attribute("class")
+            |> List.first("")
+            |> String.split()
+            |> Enum.reject(&String.contains?(&1, ["status-success", "surface-overlay", "text-"]))
+
+          {tag, LazyHTML.attribute(node, "id"), LazyHTML.attribute(node, "data-test"), classes}
+        end)
+      end
+
+      assert Enum.sort([said.(view) | held.(view)]) == Enum.sort(all)
+      before = header.(view)
+
+      check_all!(view)
+      assert said.(view) == "Checking…"
+      assert Enum.sort([said.(view) | held.(view)]) == Enum.sort(all)
+      assert header.(view) == before
+
+      drives!(fake, row, fn -> has_element?(view, @pill, "Check failed") and idle?(view) end, %{
+        "check" => &%{"t" => "refused", "id" => &1["id"], "reason" => "No room."}
+      })
+
+      assert Enum.sort([said.(view) | held.(view)]) == Enum.sort(all)
+      assert header.(view) == before
+      # Ask Aqua keeps its place, disabled while Aqua cannot answer.
+      assert has_element?(view, "#aqua-ask[disabled]")
+      Cyfr.Test.Sandbox.end_views()
+    end
+
+    # Aqua's card says why its program last did not answer, when, and Check
+    # again. While the next check is out, Check again stands where it stood,
+    # disabled, and the reason keeps its room, unseen and unread; when the
+    # check passes, the room stays while the page stands.
+    test "Aqua's card keeps the room of its reason and its Check again through a check", %{
       conn: conn,
       ctx: ctx
     } do
       fake = backends!()
       row = aqua_on_opencode!(ctx)
       card = "#aqua-card-aqua"
-      held = card <> ~s( [data-test="check-takes-held"][aria-hidden="true"].invisible)
+      words = "OpenCode did not answer CYFR's check: Free usage limit reached"
+      held = card <> ~s( [data-test="line-held"][aria-hidden="true"].invisible)
+      again = card <> ~s( [data-test="check-failed-again"])
+      kept = card <> ~s( [data-test="check-failed-again-held"])
       {view, _html} = mount_athanor(conn, "/aqua")
       lists!(fake, row, fn -> has_element?(view, @pill, "Ready") and idle?(view) end)
-      refute has_element?(view, card <> ~s( [data-test="check-takes-held"]))
-
       check_all!(view)
-      assert has_element?(view, card <> ~s( [data-test="check-takes"]), "has up to 90 seconds")
-      refute has_element?(view, card <> ~s( [data-test="check-takes-held"]))
+
+      drives!(fake, row, fn -> has_element?(view, @pill, "Check failed") and idle?(view) end, %{
+        "check" => &%{"t" => "refused", "id" => &1["id"], "reason" => words}
+      })
+
+      assert words(view, card <> ~s( [data-test="program-why"])) == [words]
+      assert has_element?(view, again <> ":not([disabled])", "Check again")
+
+      view |> element(again) |> render_click()
+      assert has_element?(view, @pill, "Checking…")
+      refute has_element?(view, card <> ~s( [data-test="program-why"]))
+      assert has_element?(view, held, words)
+      assert has_element?(view, kept <> "[disabled]:not(.invisible)", "Check again")
 
       drives!(fake, row, fn -> has_element?(view, @pill, "Ready") and idle?(view) end, %{
         "check" => &%{"t" => "ready", "id" => &1["id"]},
         "models" => &listed(&1["id"], listing(), row)
       })
 
-      refute has_element?(view, card <> ~s( [data-test="check-takes"]))
-      assert has_element?(view, held, "OpenCode has up to 90 seconds to answer.")
-
-      check_all!(view)
-      assert has_element?(view, card <> ~s( [data-test="check-takes"]), "has up to 90 seconds")
-      refute has_element?(view, card <> ~s( [data-test="check-takes-held"]))
-
-      drives!(fake, row, fn -> has_element?(view, @pill, "Ready") and idle?(view) end, %{
-        "check" => &%{"t" => "ready", "id" => &1["id"]},
-        "models" => &listed(&1["id"], listing(), row)
-      })
-
-      assert has_element?(view, held, "OpenCode has up to 90 seconds to answer.")
+      refute has_element?(view, card <> ~s( [data-test="program-why"]))
+      assert has_element?(view, held, words)
+      assert has_element?(view, kept <> ~s([disabled].invisible[aria-hidden="true"]))
       Cyfr.Test.Sandbox.end_views()
     end
 
@@ -3689,7 +3789,7 @@ defmodule PrismWeb.AquaLiveTest do
 
       # The button comes back: a refused fetch must not leave the page
       # showing "Installing…" with nothing to click.
-      refute html =~ "Installing…"
+      refute has_element?(view, "#aqua-card-aqua", "Installing…")
 
       assert has_element?(
                view,

@@ -209,9 +209,6 @@ defmodule PrismWeb.AquaLive do
       # What each program's row showed since the page opened, by program
       # (`remember_rows/1`): its room is kept while the page stands.
       |> assign(:row_room, %{})
-      # The programs whose check the crew's cards said was out since the
-      # page opened (`remember_rows/1`): the line keeps its room after.
-      |> assign(:check_room, [])
       |> attach_hook(:row_room, :after_render, &remember_rows/1)
       |> assign(:page_title, "Aqua")
       |> assign(:active_nav, "aqua")
@@ -1906,15 +1903,7 @@ defmodule PrismWeb.AquaLive do
         end
       end)
 
-    checks =
-      Enum.uniq(
-        assigns.check_room ++
-          for({name, %{checking: true}} <- known, is_map_key(assigns.checking, name), do: name)
-      )
-
-    socket
-    |> then(&if(room == assigns.row_room, do: &1, else: assign(&1, :row_room, room)))
-    |> then(&if(checks == assigns.check_room, do: &1, else: assign(&1, :check_room, checks)))
+    if room == assigns.row_room, do: socket, else: assign(socket, :row_room, room)
   end
 
   defp remember_rows(socket), do: socket
@@ -2125,6 +2114,9 @@ defmodule PrismWeb.AquaLive do
   defp pill(state) when state in @ready, do: "Ready"
   defp pill(state), do: Map.get(@waits, state, "Not set up")
 
+  # Every word the pill can say (`pill/1`).
+  @pill_words Enum.uniq(["Ready", "Not set up" | Map.values(@waits)])
+
   defp set_up?(state), do: state in @ready or is_map_key(@waits, state)
 
   # A program a member can be put on now: it is there, it answered signed in, or with no
@@ -2222,6 +2214,7 @@ defmodule PrismWeb.AquaLive do
       |> assign(:read, read != nil)
       |> assign(:ready, state in @ready)
       |> assign(:aqua_state, state)
+      |> assign(:pill_words, @pill_words)
       |> assign(:set?, set_up?(state))
       |> assign(:names, connected_names(answered, state in @ready && aqua_on(read)))
       # The first step names what step 2 offers, a program being checked
@@ -2251,27 +2244,47 @@ defmodule PrismWeb.AquaLive do
         }
       >
         <:actions>
-          <span
-            :if={@read}
-            id="aqua-pill"
-            data-test="aqua-state"
-            data-state={
-              cond do
-                @ready -> "ready"
-                @aqua_state == :checking -> "checking"
-                @set? -> "waits"
-                true -> "not-set-up"
-              end
-            }
-            class={[
-              "rounded-full px-3 py-1 text-label font-medium",
-              if(@ready,
-                do: "bg-status-success/15 text-status-success",
-                else: "bg-surface-overlay text-text-secondary"
-              )
-            ]}
-          >
-            {pill(@aqua_state)}
+          <%!-- Every word the pill can say keeps its room in one cell,
+                unseen and unread, so its width is the widest word's and
+                the header lays out the same whatever Aqua's state. On a
+                phone it stands on a line of its own, the buttons together
+                under it. --%>
+          <span :if={@read} class="basis-full sm:basis-auto">
+            <span
+              data-test="aqua-pill-cell"
+              class={[
+                "inline-grid justify-items-center rounded-full px-3 py-1 text-label font-medium",
+                if(@ready,
+                  do: "bg-status-success/15 text-status-success",
+                  else: "bg-surface-overlay text-text-secondary"
+                )
+              ]}
+            >
+              <span
+                id="aqua-pill"
+                data-test="aqua-state"
+                data-state={
+                  cond do
+                    @ready -> "ready"
+                    @aqua_state == :checking -> "checking"
+                    @set? -> "waits"
+                    true -> "not-set-up"
+                  end
+                }
+                class="[grid-area:1/1]"
+              >
+                {pill(@aqua_state)}
+              </span>
+              <span
+                :for={word <- @pill_words}
+                :if={word != pill(@aqua_state)}
+                aria-hidden="true"
+                data-test="aqua-state-held"
+                class="invisible [grid-area:1/1]"
+              >
+                {word}
+              </span>
+            </span>
           </span>
           <PrismWeb.SystemLayer.Walkthrough.starts
             id="aqua-walkthrough"
@@ -2280,10 +2293,13 @@ defmodule PrismWeb.AquaLive do
             size="sm"
           />
           <%!-- The panel's own open, and Settings' own close: the two
-                presses a person would make, in one. --%>
+                presses a person would make, in one. Once Aqua is set up it
+                stands in every state, disabled while Aqua cannot answer,
+                so no state moves the header. --%>
           <.button
-            :if={@ready or @aqua_state == :checking}
+            :if={@set?}
             id="aqua-ask"
+            disabled={not (@ready or @aqua_state == :checking)}
             phx-click={
               Phoenix.LiveView.JS.push("open", target: "#aqua-panel-root")
               |> Phoenix.LiveView.JS.push("show_canvas", target: "#shell-page")
@@ -2430,7 +2446,6 @@ defmodule PrismWeb.AquaLive do
           down={@down}
           heard={@heard}
           checking={Map.keys(@checking)}
-          check_room={@check_room}
         />
 
         <%!-- Once Aqua is set up the programs and keys stand folded under

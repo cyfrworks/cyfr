@@ -107,9 +107,9 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
      |> assign(:program_listings, %{})
      |> assign(:heard, %{})
      |> assign(:checking, [])
-     # The programs whose check a card said was out since the page opened
-     # (`PrismWeb.AquaLive`): the line keeps its room after.
-     |> assign(:check_room, [])
+     # What each member's line said of its program since the page opened,
+     # by member (`remember_lines/1`): its room is kept while the page stands.
+     |> assign(:line_room, %{})
      |> assign(:program_accounts, %{})
      |> assign(:installing, nil)
      # What each press said, by the place beside the button that caused
@@ -143,7 +143,7 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
     {:noreply, socket} =
       CyfrWeb.ContextGuard.guard(
         socket,
-        &{:noreply, &1 |> load_agents() |> assign(:loaded, true)}
+        &{:noreply, &1 |> load_agents() |> assign(:loaded, true) |> remember_lines()}
       )
 
     {:ok, socket}
@@ -155,7 +155,41 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
     {:ok, socket}
   end
 
-  def update(assigns, socket), do: {:ok, assign(socket, assigns)}
+  def update(assigns, socket) do
+    {:noreply, socket} =
+      CyfrWeb.ContextGuard.guard(assign(socket, assigns), &{:noreply, remember_lines(&1)})
+
+    {:ok, socket}
+  end
+
+  # What each member's line says of its program now (`member_line/1`'s
+  # `why`), Aqua's card under Aqua's own name, remembered for as long as
+  # the page stands, so a check's start or end makes no line shorter.
+  defp remember_lines(%{assigns: %{loaded: true, context: %{}} = assigns} = socket) do
+    known = known(assigns.context, assigns.standing, assigns.program_accounts, assigns.checking)
+    soul = assigns[:soul]
+
+    # The member Aqua runs on says nothing of its program: Aqua's card does.
+    lines =
+      for member <- List.wrap(soul) ++ assigns.crew,
+          member == soul or soul == nil or soul["member"] != member["name"] do
+        brain = if member == soul, do: soul_brain(soul, assigns.crew), else: member
+        status = Map.get(assigns.model_status, member["name"])
+        standing = standing(status, brain, known, assigns[:providers])
+        program = program_of(member)
+        {member["name"], why(standing, known[program], assigns.heard[program])}
+      end
+
+    room =
+      Enum.reduce(lines, assigns.line_room, fn
+        {_name, nil}, room -> room
+        {name, why}, room -> Map.update(room, name, [why], &Enum.uniq(&1 ++ [why]))
+      end)
+
+    if room == assigns.line_room, do: socket, else: assign(socket, :line_room, room)
+  end
+
+  defp remember_lines(socket), do: socket
 
   @impl true
   # Installing a model reagent is an OCI fetch that can take seconds, so it
@@ -1781,8 +1815,7 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
             said={@said}
             known={@known}
             heard={@heard}
-            checking={@checking}
-            check_room={@check_room}
+            room={@line_room[@soul["name"]] || []}
           />
         </div>
       </section>
@@ -1837,8 +1870,7 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
             said={@said}
             made={@made == member["name"]}
             heard={@heard}
-            checking={@checking}
-            check_room={@check_room}
+            room={@line_room[member["name"]] || []}
           />
           <div
             :for={member <- @refused}
@@ -2021,9 +2053,8 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
   attr :crew, :list, default: []
   attr :said, :map, default: %{}
   attr :made, :boolean, default: false
-  attr :checking, :list, default: []
-  attr :check_room, :list, default: []
   attr :heard, :map, default: %{}
+  attr :room, :list, default: []
 
   # One crew member's row: its name, what it runs on, how it stands, and
   # Aqua's mark or the button that puts Aqua on it. Edit opens the member
@@ -2113,8 +2144,7 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
         said={@said}
         known={@known}
         heard={@heard}
-        checking={@checking}
-        check_room={@check_room}
+        room={@room}
         told={@aqua?}
       />
       <.notice said={@said[{:member, @agent["name"]}]} />
@@ -2365,10 +2395,10 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
   attr :known, :map, default: %{}
   # What the page heard of each program beyond what is known of it.
   attr :heard, :map, default: %{}
-  attr :checking, :list, default: []
-  attr :check_room, :list, default: []
   # Whether Aqua's own line above already says this member's program's words.
   attr :told, :boolean, default: false
+  # What this line said of its program since the page opened.
+  attr :room, :list, default: []
 
   # Why a crew member, or Aqua through the member it runs on, does not
   # stand, in the sentence a turn on it is refused with, and the one
@@ -2385,14 +2415,15 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
           if(not &1.told, do: why(&1.standing, &1.known[&1.program], &1.heard[&1.program]))
         )
       )
+      |> then(&assign(&1, :failed, &1.why != nil and &1.standing in [:check_failed, :no_answer]))
+      |> then(&assign(&1, :checked_at, get_in(&1.known, [&1.program, :checked, :at])))
       |> then(
         &assign(
           &1,
-          :takes,
-          &1.standing == :checking and &1.program in &1.checking and not &1.told
+          :held,
+          if(not &1.told, do: PrismWeb.SetUpComponent.room_of(&1.room, &1.why), else: [])
         )
       )
-      |> then(&assign(&1, :took, not &1.takes and &1.program in &1.check_room and not &1.told))
 
     ~H"""
     <div class="flex flex-wrap items-center gap-2 text-label">
@@ -2424,22 +2455,18 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
       >
         Sign in
       </button>
-      <%!-- A check is out: how long it can take; else what the program
-            said when it last did not answer. Once the check's line was
-            said, its room stays in the same cell, unseen and unread, while
-            the page stands, so a check's end moves nothing under it. --%>
-      <span :if={@takes or @took or @why} class="grid min-w-0">
-        <span :if={@takes} data-test="check-takes" class="[grid-area:1/1] text-text-secondary">
-          {program_title(@program)} has up to 90 seconds to answer.
-        </span>
-        <span
-          :if={@took}
-          aria-hidden="true"
-          data-test="check-takes-held"
-          class="invisible [grid-area:1/1]"
-        >
-          {program_title(@program)} has up to 90 seconds to answer.
-        </span>
+      <%!-- How long a check gives Aqua's program to answer: true at rest
+            as while one is out, so it stands, and a check's start or end
+            adds or takes no line. --%>
+      <span :if={@is_soul and @program} data-test="check-takes" class="text-text-secondary">
+        A check gives {program_title(@program)} up to 90 seconds to answer.
+      </span>
+      <%!-- What the program said when it last did not answer, and when.
+            What the line said since the page opened and says no more keeps
+            its room, unseen and unread, in one cell; while a check is out
+            Check again stands where it stood, disabled, and after an answer
+            its room alone. --%>
+      <span :if={@why || @held != []} class="grid min-w-0">
         <span
           :if={@why}
           data-test="program-why"
@@ -2447,17 +2474,43 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
         >
           {@why}
         </span>
+        <span
+          :for={sentence <- @held}
+          aria-hidden="true"
+          data-test="line-held"
+          class="invisible [grid-area:1/1] min-w-0 wrap-anywhere"
+        >
+          {sentence}
+        </span>
       </span>
-      <span :if={@why && @standing in [:check_failed, :no_answer]} class="text-text-secondary">
-        Checked <.local_time at={@known[@program].checked.at} />
+      <span :if={@failed} class="text-text-secondary">
+        Checked <.local_time at={@checked_at} />
+      </span>
+      <span
+        :if={not @failed and @held != []}
+        aria-hidden="true"
+        class="invisible text-text-secondary"
+      >
+        Checked <.local_time :if={@checked_at} at={@checked_at} />
       </span>
       <button
-        :if={@why && @standing in [:check_failed, :no_answer]}
+        :if={@failed}
         type="button"
         phx-click="check_all"
         phx-value-program={@program}
         data-test="check-failed-again"
         class={button_class("secondary", "sm")}
+      >
+        Check again
+      </button>
+      <button
+        :if={not @failed and @held != []}
+        type="button"
+        disabled
+        aria-hidden={@standing != :checking && "true"}
+        tabindex="-1"
+        data-test="check-failed-again-held"
+        class={[button_class("secondary", "sm"), @standing != :checking && "invisible"]}
       >
         Check again
       </button>
