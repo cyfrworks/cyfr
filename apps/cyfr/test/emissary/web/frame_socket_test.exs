@@ -391,6 +391,25 @@ defmodule Emissary.Web.FrameSocketTest do
   defp stream_decisions,
     do: Arca.Repo.all(from(d in Arca.Schemas.DecisionLog, where: like(d.tool, "stream:%")))
 
+  # The connection's own refusals: what a frame asked and was refused
+  # before the gate.
+  defp refused_rows,
+    do:
+      Arca.Repo.all(
+        from(d in Arca.Schemas.DecisionLog,
+          where: d.tool == "tincture" and d.action == "stream" and d.admission == "refused"
+        )
+      )
+
+  defp session_id(source),
+    do:
+      Arca.Repo.one!(
+        from(s in Arca.Schemas.Session,
+          where: s.token_hash == ^source.session_token_hash,
+          select: s.id
+        )
+      )
+
   # A freshness bound no case outlasts: only an announcement or a deadline
   # ends a subscription within the case.
   defp fresh_for_the_case!,
@@ -571,17 +590,44 @@ defmodule Emissary.Web.FrameSocketTest do
     assert %{"type" => "ended", "error" => %{"class" => "unauthenticated"}} = answer(socket, 1)
     wait_until(fn -> listeners(source) == 0 end, @answer_ms)
 
-    # The end is recorded, under the frame's person, as the connection's
-    # refusal: Activities says what ended the frame's streams.
-    assert [%{user_id: user_id, reason: reason}] =
-             Arca.Repo.all(
-               from(d in Arca.Schemas.DecisionLog,
-                 where: d.tool == "tincture" and d.admission == "refused"
-               )
-             )
+    # A stream's end is no refusal of something asked: nothing is recorded.
+    assert [] == refused_rows()
+  end
 
-    assert user_id == source.user_id
-    assert reason =~ "revoked"
+  for {ended_by, reason} <- [frame: "revoked", session: "authentication required"] do
+    @tag ended_by: ended_by, reason: reason
+    test "a held stream its #{ended_by}'s end closes leaves no refused row and hears nothing more, and the frame's next subscribe is refused and recorded once",
+         %{source: source, ended_by: ended_by, reason: reason} do
+      fresh_for_the_case!()
+      frame = canvas_frame!(source)
+      socket = Socket.connect({:canvas, frame.frame_id})
+
+      for sub <- [1, 2] do
+        Socket.subscribe(socket, sub, frame.bearer, "connections.changes")
+        assert %{"type" => "subscribed"} = answer(socket, sub)
+      end
+
+      case ended_by do
+        :frame -> {:ok, _} = TinctureAuth.revoke_frame(source, frame.id)
+        :session -> :ok = Sanctum.Session.end_own(source, session_id(source))
+      end
+
+      for sub <- [1, 2] do
+        assert %{"type" => "ended", "error" => %{"class" => "unauthenticated"}} =
+                 answer(socket, sub)
+      end
+
+      changed(source)
+      refute_receive {:socket, ^socket, _}, 300
+      assert [] == refused_rows()
+
+      Socket.subscribe(socket, 3, frame.bearer, "connections.changes")
+
+      assert %{"type" => "ended", "error" => %{"class" => "unauthenticated"}} = answer(socket, 3)
+      assert [%{user_id: user_id, reason: recorded}] = refused_rows()
+      assert user_id == source.user_id
+      assert recorded =~ reason
+    end
   end
 
   test "a connection that falls too far behind ends every subscription with the overflow refusal, never by dropping",
@@ -2187,6 +2233,42 @@ defmodule Emissary.Web.FrameSocketTest do
       again = Socket.connect({:canvas, leaving.frame_id})
       Socket.subscribe(again, 1, leaving.bearer, "frame.told")
       assert %{"type" => "ended", "error" => %{"class" => "unauthenticated"}} = answer(again, 1)
+    end
+
+    for {ask, told} <- [put: true, put: false, tell: true, tell: false] do
+      @tag ask: ask, told: told
+      test "a #{ask} of a frame whose credential is gone is refused and recorded once (its streams ended first: #{told})",
+           %{source: source, ask: ask, told: told} do
+        fresh_for_the_case!()
+        frame = state_frame!(source, state_canvas!(source), "daily")
+        socket = screen!(frame, ["frame.told", "frame.state"])
+
+        if told do
+          {:ok, _} = TinctureAuth.revoke_frame(source, frame.id)
+          for sub <- [1, 2], do: assert(%{"type" => "ended"} = answer(socket, sub))
+          assert [] == refused_rows()
+        else
+          # Unannounced, its context past the freshness bound: the ask finds
+          # the revocation itself.
+          {1, _} =
+            Arca.Repo.update_all(
+              from(f in Arca.Schemas.FrameCredential, where: f.id == ^frame.id),
+              set: [state: "revoked"]
+            )
+
+          Socket.update(socket, &put_in(&1.caller.ctx.validated_at, nil))
+        end
+
+        case ask do
+          :put -> assert %{"reason" => "not_found"} = put!(socket, 1, "plan", "late", 0)
+          :tell -> tell(socket, "late")
+        end
+
+        assert Socket.state(socket).subs == %{}
+        assert [%{user_id: user_id, reason: reason}] = refused_rows()
+        assert user_id == source.user_id
+        assert reason =~ "revoked"
+      end
     end
 
     test "a group's close ends its frame's subscription at its notice, and a put after it is refused",
