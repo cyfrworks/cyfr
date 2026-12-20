@@ -516,6 +516,31 @@ defmodule PrismWeb.ThreadPaneLiveTest do
       Cyfr.Test.Sandbox.end_views()
     end
 
+    test "reaches Aqua with its own zone as the opening of new work", held do
+      script_model!([model_reply("Every morning, then.")])
+
+      {:ok, phone, _} =
+        live_isolated(put_connect_params(held.conn, @phone), PrismWeb.ThreadPaneLive,
+          session: view_session(%{"athanor_id" => held.athanor.id, "new_work" => true})
+        )
+
+      phone |> form("form", %{"message" => "ten words every day at 9"}) |> render_submit()
+      actor = Sanctum.Context.actor(held.here)
+      [work] = Threads.list(actor, kind: "workspace")
+      [opening] = Threads.messages(actor, work.id)
+      assert %{"time_zone" => "Asia/Singapore"} = Threads.payload(opening)
+
+      ended = hear_turns(held.here, work.id)
+      assert {:ok, %{"applied" => 1}} = Aqua.Crew.drain(held.here.instance, held.athanor.id)
+      ended.()
+
+      assert [request | _] = model_requests()
+      assert request["system"] =~ "in the person's time zone, Etc/UTC;"
+      assert request_text(request) =~ "ten words every day at 9" <> @written
+      assert reading(held.here) == @laptop
+      Cyfr.Test.Sandbox.end_views()
+    end
+
     test "moves nothing of the person's when it is refused", %{phone: phone, here: here} do
       long = String.duplicate("a", Aqua.Runner.Admission.max_message_bytes() + 1)
       phone |> form("form", %{"message" => long}) |> render_submit()
@@ -2949,6 +2974,29 @@ defmodule PrismWeb.ThreadPaneLiveTest do
 
       refute has_element?(pane, ~s([data-test="agents-unavailable"]))
       refute render(pane) =~ "has no model yet"
+      Cyfr.Test.Sandbox.end_views()
+    end
+
+    # With no assistant to answer, new work opens nothing: its thread could
+    # only fail, so the page says why and Send cannot be pressed.
+    test "new work with no assistant set up opens nothing", %{
+      conn: conn,
+      athanor: athanor,
+      here: here
+    } do
+      {:ok, pane, _} =
+        live_isolated(conn, PrismWeb.ThreadPaneLive,
+          session: view_session(%{"athanor_id" => athanor.id, "new_work" => true})
+        )
+
+      assert render(pane) =~ "has no model yet"
+      refute render(pane) =~ "It gets a thread of its own."
+      pane |> element("#" <> pane.id <> "-textarea") |> render_change(%{"message" => "plan it"})
+      assert has_element?(pane, ~s(##{pane.id}-composer button[type="submit"][disabled]))
+
+      pane |> form("#" <> pane.id <> "-composer", %{"message" => "plan it"}) |> render_submit()
+      assert :sys.get_state(pane.pid).socket.assigns.drafting
+      assert Threads.list(Sanctum.Context.actor(here), kind: "workspace") == []
       Cyfr.Test.Sandbox.end_views()
     end
 

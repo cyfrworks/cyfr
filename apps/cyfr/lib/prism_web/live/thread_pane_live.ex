@@ -34,6 +34,18 @@ defmodule PrismWeb.ThreadPaneLive do
   (`thread.send`); its files are written under today's first
   (`thread.today`). When the thread it joined is not the one shown, the
   pane turns to it and asks its host to show it, `{:open_thread, id}`.
+  New work is a pane on no thread that the host turns to with
+  `{:switch_thread, :new}`, or mounts with `new_work` in the session, and
+  that reports itself `:new`: the box asks what is to be done and takes
+  words alone, and their send opens a workspace thread of its own on the
+  person's road (`workspace.open` naming today's daily thread and no
+  title, which the provider makes of their first line) and tagged with
+  nothing; the pane
+  turns to it and asks its host to show it. Nothing is made before the
+  send, and a refused one leaves the words in the box. The box keeps its
+  draft under `new` (`AquaChat`), which a send that opens lets go, and it
+  carries the screen's zone, as a send does. While the assistant cannot
+  answer (the page says why) nothing opens and Send cannot be pressed.
   While the pane shows a thread and is in sight the person has seen it:
   the read mark moves to the newest row when the thread opens and as each
   row lands (`Aqua.mark_read/3`, forward only). The host says whether the
@@ -194,10 +206,7 @@ defmodule PrismWeb.ThreadPaneLive do
       |> assign(:time_zone, text_or_nil((get_connect_params(socket) || %{})["time_zone"]))
       |> open(ctx, session)
 
-    if connected?(socket) do
-      thread = socket.assigns.thread
-      tell_host(socket, {:ready, self(), thread && thread.id})
-    end
+    if connected?(socket), do: tell_host(socket, {:ready, self(), on(socket)})
 
     {:ok, socket, layout: false}
   end
@@ -304,8 +313,20 @@ defmodule PrismWeb.ThreadPaneLive do
 
     socket = if connected?(socket), do: load_models(socket), else: socket
 
-    open_thread(socket, thread_of(ctx, session["thread_id"]))
+    if session["new_work"],
+      do: draft(socket),
+      else: open_thread(socket, thread_of(ctx, session["thread_id"]))
   end
+
+  # What the pane is on, as it tells its host: a thread's id, `:new` for
+  # new work not yet sent, or nil.
+  defp on(%{assigns: %{drafting: true}}), do: :new
+  defp on(%{assigns: %{thread: thread}}), do: thread && thread.id
+
+  # New work, before it is sent: no thread, the box ready, and a send opens
+  # a workspace thread of its own (`open_work/2`). Nothing is made until
+  # then.
+  defp draft(socket), do: socket |> open_thread(nil) |> assign(:drafting, true)
 
   # The athanor's own topic. `Sanctum.Provisioning` broadcasts
   # `:athanor_changed` when a fill completes, which is what clears the
@@ -380,6 +401,7 @@ defmodule PrismWeb.ThreadPaneLive do
       |> clear_flash()
       |> carry_after_delete()
       |> assign(:thread, thread)
+      |> assign(:drafting, false)
       |> assign(:assistant, nil)
       |> assign(:input, "")
       |> drop_files()
@@ -861,6 +883,12 @@ defmodule PrismWeb.ThreadPaneLive do
       message == "" and not has_uploads ->
         {:noreply, socket}
 
+      socket.assigns.drafting and unanswered?(socket.assigns.model_ready) ->
+        {:noreply, socket}
+
+      socket.assigns.drafting ->
+        open_work(socket, message)
+
       true ->
         case read_attachments(socket) do
           {:ok, files} ->
@@ -1222,15 +1250,18 @@ defmodule PrismWeb.ThreadPaneLive do
   # The host turned this pane to another thread — or to the blank slate.
   # The thread it is already on is left alone: a host that patched its
   # address to the thread this pane just created must not reset the tape.
+  # `:new` turns it to new work not yet sent (`draft/1`).
   def handle_info({:switch_thread, id}, socket) do
-    current = socket.assigns.thread && socket.assigns.thread.id
-
-    if id == current do
+    if id == on(socket) do
       {:noreply, socket}
     else
       # The model chosen was the thread's that is left.
       socket = assign(socket, :model_override, nil)
-      {:noreply, open_thread(socket, thread_of(socket.assigns.context, id))}
+
+      case id do
+        :new -> {:noreply, draft(socket)}
+        id -> {:noreply, open_thread(socket, thread_of(socket.assigns.context, id))}
+      end
     end
   end
 
@@ -1553,6 +1584,69 @@ defmodule PrismWeb.ThreadPaneLive do
       {:error, reason} -> {:noreply, refuse(socket, reason)}
     end
   end
+
+  # New work sent: a workspace thread of its own, opened on the person's
+  # own road (`workspace.open` naming today's daily thread and no post of
+  # it), with their words as its opening and its first line as its title
+  # until Aqua names it like their others; no tag, since they named none.
+  # Today's thread shows the pointer, and the report when the work ends.
+  # The pane then stands in it, and its host shows it. Refused, the words
+  # stay in the box and the page says why.
+  defp open_work(socket, message) do
+    ctx = socket.assigns.context
+
+    with {:ok, %{id: daily}} <- PrismWeb.Ops.call_tool(ctx, "thread.today", %{}),
+         {:ok, %{workspace: id}} <-
+           PrismWeb.Ops.call_tool(
+             ctx,
+             "workspace.open",
+             Map.reject(
+               %{
+                 "thread" => daily,
+                 "ask" => message,
+                 "time_zone" => socket.assigns.time_zone
+               },
+               fn {_k, v} -> is_nil(v) end
+             )
+           ) do
+      tell_host(socket, {:open_thread, id})
+
+      {:noreply,
+       socket
+       |> push_event("aqua:sent", %{thread: "new"})
+       |> open_thread(thread_of(ctx, id))}
+    else
+      {:error, reason} -> {:noreply, refuse_work(socket, reason)}
+    end
+  end
+
+  # Why new work did not open, in a sentence the person reads. The ask is
+  # bounded twice: by the gate in characters, before the provider runs,
+  # and by the provider in bytes, which letters of more than one byte
+  # reach first. Either is too long for new work; any other refusal is a
+  # send's.
+  defp refuse_work(socket, %Prima.Refusal{reason: {:invalid_argument, "Field 'ask' " <> _}}),
+    do: too_long(socket)
+
+  defp refuse_work(socket, :message_too_long), do: too_long(socket)
+
+  defp refuse_work(socket, reason), do: refuse(socket, reason)
+
+  defp too_long(socket),
+    do: put_flash(socket, :error, "That is too long for new work: up to 32 KiB of text.")
+
+  # Whether the assistant cannot answer, which the page says in place of
+  # the box's invitation: new work then opens nothing, since its thread
+  # could only fail.
+  defp unanswered?(model_ready),
+    do:
+      model_ready in [:no_model, :no_key] or match?({:unseated, _}, model_ready) or
+        match?({:program, _, _}, model_ready)
+
+  # The box's draft key (`AquaChat`): its thread's, or new work's own, so
+  # words typed there wait for the person's return until they are sent.
+  defp draft_key(true, _thread), do: "new"
+  defp draft_key(false, thread), do: thread && thread.id
 
   # One send, identified once: the envelope carries the message id, the
   # `client_id` and every argument, so a retry — the person's, the pane's
@@ -1980,6 +2074,13 @@ defmodule PrismWeb.ThreadPaneLive do
   # placeholder and its label, short enough for the box's one line at a
   # phone's width; a longer name is cut there (`placeholder:truncate`).
   # Its keys are said on the send control's title and label.
+  # What the box says before a word is in it: new work asks what is to be
+  # done; a thread asks its assistant.
+  defp box_words(true, _assistant, _roster, _athanor), do: "What do you want done?"
+
+  defp box_words(false, assistant, roster, athanor),
+    do: composer_placeholder(assistant_handle(current_assistant(assistant, roster), athanor))
+
   defp composer_placeholder({_handle, label}), do: "Ask #{label}…"
   defp composer_placeholder(nil), do: "Say something…"
 
@@ -2345,6 +2446,9 @@ defmodule PrismWeb.ThreadPaneLive do
                 <span data-test="model-unavailable">
                   This model cannot be read right now — try again.
                 </span>
+              <% @drafting -> %>
+                <span>Write what you want done. It gets a thread of its own.</span>
+                <span class="text-text-muted">Files can be added once it is sent.</span>
               <% true -> %>
                 <span>
                   Ask {assistant_label(current_assistant(@assistant, @roster))} anything.
@@ -2588,7 +2692,10 @@ defmodule PrismWeb.ThreadPaneLive do
           <.stop_button cancel_requested={@cancel_requested} />
         </div>
         <div class="flex items-end gap-1.5 rounded-2xl border border-border-control bg-surface-raised p-2 has-[textarea:focus-visible]:outline-3 has-[textarea:focus-visible]:outline-offset-2 has-[textarea:focus-visible]:outline-border-focus">
+          <%!-- New work takes words alone: its thread, which files are
+                written under, is made as they are sent. --%>
           <label
+            :if={not @drafting}
             class="icon-button relative cursor-pointer has-focus-visible:outline-3 has-focus-visible:outline-border-focus"
             title="Attach files"
           >
@@ -2604,16 +2711,12 @@ defmodule PrismWeb.ThreadPaneLive do
             id={@dom <> "-textarea"}
             phx-hook="AquaChat"
             data-author={@context.user_id}
-            data-thread={@thread && @thread.id}
+            data-thread={draft_key(@drafting, @thread)}
             name="message"
             phx-change="update_input"
             rows="1"
-            placeholder={
-              composer_placeholder(assistant_handle(current_assistant(@assistant, @roster), @athanor))
-            }
-            aria-label={
-              composer_placeholder(assistant_handle(current_assistant(@assistant, @roster), @athanor))
-            }
+            placeholder={box_words(@drafting, @assistant, @roster, @athanor)}
+            aria-label={box_words(@drafting, @assistant, @roster, @athanor)}
             class="max-h-40 min-h-9 flex-1 resize-none self-center overflow-y-auto bg-transparent px-1 py-1.5 text-read text-text-primary placeholder-text-muted placeholder:truncate focus-visible:outline-none"
             disabled={@roster == [] and not @preparing?}
           >{@input}</textarea>
@@ -2622,7 +2725,8 @@ defmodule PrismWeb.ThreadPaneLive do
             size="sm"
             disabled={
               (@roster == [] and not @preparing?) or
-                (@input == "" and @uploads.attachments.entries == [])
+                (@input == "" and @uploads.attachments.entries == []) or
+                (@drafting and unanswered?(@model_ready))
             }
             title="Send (Enter). Shift+Enter makes a new line."
             aria-label="Send (Enter). Shift+Enter makes a new line."

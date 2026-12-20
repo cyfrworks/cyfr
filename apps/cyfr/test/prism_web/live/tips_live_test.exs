@@ -135,7 +135,8 @@ defmodule PrismWeb.TipsLiveTest do
           "Answer a question on its card, or dismiss a card you do not need",
           "changes a card's title and text",
           "An answer once sent stands: to change it, ask Aqua to ask again",
-          "A longer job gets a workspace thread of its own"
+          "A longer job gets a workspace thread of its own",
+          "under Aqua starts one: write what you want done, and it gets a thread of its own"
         ] do
       assert has_element?(view, "#tip-cards", words), words
     end

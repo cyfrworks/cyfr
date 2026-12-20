@@ -647,11 +647,8 @@ defmodule Aqua.Providers.WorkspaceTest do
                  })
                )
 
-      # The person's session names a daily thread and its posts, or nothing.
+      # The person's session names a daily thread, or opens nothing.
       assert {:error, {:invalid_argument, _}} = Workspace.handle("workspace", ctx, args)
-
-      assert {:error, {:invalid_argument, _}} =
-               Workspace.handle("workspace", ctx, Map.merge(args, %{"thread" => daily.id}))
 
       workspace = open!(ctx, daily)
 
@@ -672,6 +669,93 @@ defmodule Aqua.Providers.WorkspaceTest do
                open(ctx, daily, %{"refs" => Enum.map(1..21, &"msg_#{&1}")})
 
       assert [_one] = Threads.list(actor(ctx), kind: "workspace")
+    end
+
+    test "the person's own words, naming no post of the daily thread, open a thread of their " <>
+           "own: the pointer is the one line on the daily thread, and the report lands there",
+         %{ctx: ctx, daily: daily} do
+      script!([
+        call("r1", "workspace", %{
+          "action" => "report",
+          "outcome" => "done",
+          "summary" => "The garden is planned."
+        }),
+        reply("Reported."),
+        reply("Your garden plan is ready.")
+      ])
+
+      ask = "Plan the garden\nwith raised beds"
+
+      assert {:ok, %{workspace: id, title: "Plan the garden", tags: []}} =
+               Workspace.handle("workspace", ctx, %{
+                 "action" => "open",
+                 "thread" => daily.id,
+                 "title" => "Plan the garden",
+                 "ask" => ask,
+                 # A zone nobody knows is none.
+                 "time_zone" => "Not/A_Zone"
+               })
+
+      assert %{opened_from: nil, workspace_state: "open"} = thread(ctx, id)
+      me = ctx.user_id
+      daily_id = daily.id
+
+      # Their words are the opening, theirs, and name the daily thread and
+      # no post of it.
+      assert [%{kind: "opening", author: ^me, content: ^ask} = opening] = rows(ctx, id)
+
+      assert %{"ask" => ^ask, "asked_by" => ^me, "from" => from, "refs" => []} =
+               Tape.payload(opening)
+
+      assert from == %{"thread" => daily_id}
+      refute Map.has_key?(Tape.payload(opening), "time_zone")
+
+      # Nothing of theirs stands on the daily thread but the pointer.
+      assert [%{kind: "pointer", author: ^me, workspace_id: ^id}] = rows(ctx, daily.id)
+
+      assert {:ok, %{"applied" => 1}} = drain(ctx)
+      [%{turn_id: turn_id}] = Enum.filter(rows(ctx, id), &(&1.kind == "opening"))
+      await_status(ctx, turn_id, "completed")
+      assert %{} = Crew.drain_all(Instances.a())
+
+      {:ok, today} = Aqua.Day.current(ctx)
+
+      assert [%{content: "The garden is planned.", workspace_id: ^id}] =
+               Enum.filter(rows(ctx, today.id), &(&1.kind == "report"))
+    end
+
+    test "new work's title is its first line holding words, cut at a word within 64 characters, " <>
+           "or at 64 in one long word, and the title rule takes each" do
+      long_word = String.duplicate("m", 70)
+      words = Enum.map_join(1..20, " ", &"word#{&1}")
+
+      for {typed, title} <- [
+            {"\n \n  Plan the garden  \nmore", "Plan the garden"},
+            {long_word, String.duplicate("m", 64)},
+            {"\r\n" <> long_word <> " after", String.duplicate("m", 64)},
+            {words, "word1 word2 word3 word4 word5 word6 word7 word8 word9 word10"},
+            {"tab\there\u0085and", "tab here and"},
+            {" \n\u2028\t", "New work"}
+          ] do
+        assert Aqua.Crew.title_from(typed) == title
+        assert {:ok, ^title} = Aqua.Crew.parse_title(title, "workspace.open")
+      end
+    end
+
+    test "the person's own open with no title takes its first line; Aqua's road still names one",
+         %{ctx: ctx, daily: daily} do
+      assert {:ok, %{title: "Plan the garden"}} =
+               Workspace.handle("workspace", ctx, %{
+                 "action" => "open",
+                 "thread" => daily.id,
+                 "ask" => "\n Plan the garden\nwith raised beds"
+               })
+
+      args =
+        Map.merge(lineage_of(turn!(ctx, daily.id)), %{"action" => "open", "ask" => "write it"})
+
+      assert {:error, {:invalid_argument, _}} =
+               Workspace.handle("workspace", Sanctum.Context.enter_guest(ctx), args)
     end
 
     test "a new thread asks nothing of the person's screen: the post in their daily thread names it",

@@ -65,7 +65,15 @@ defmodule Aqua.Providers.Workspace do
   other kind of thread is refused `:not_addressable`. Outside a chain it
   is the person's own interactive session (`consent: :interactive`),
   naming a daily thread of their athanor and posts of it, the newest of
-  which asked. `report` is a chain's only, from a turn of the workspace
+  which asked, or none: an opening with no posts is the person's own
+  words, written for this thread alone (New in Aqua's panel,
+  `PrismWeb.ThreadPaneLive`), and its envelope names the daily thread
+  and no asking post. Either way the pointer and the report land on
+  that daily thread. A new thread the person opens with no title is
+  titled by the first line of their ask (`Aqua.Crew.title_from/1`).
+  The person's opening keeps the zone of the screen it
+  was written on (`time_zone`), as their line does; an unknown zone is
+  none, and Aqua's road names none, its asking line keeping its own. `report` is a chain's only, from a turn of the workspace
   thread it reports. `canvas` is a chain's only, the soul's own turn
   under its person (`Arca.TurnStorage.own_turn/3`): from a daily thread
   for a workspace thread it names, or from a workspace thread for itself;
@@ -120,7 +128,7 @@ defmodule Aqua.Providers.Workspace do
           [
             Arg.new("title", :string,
               description:
-                "open: a short title for a new workspace thread, plain text on one line of at most #{Aqua.Crew.title_max()} characters",
+                "open: a short title for a new workspace thread, plain text on one line of at most #{Aqua.Crew.title_max()} characters; the person's own open may leave it out, and the first line of the ask names it",
               max: Aqua.Crew.title_max()
             ),
             tags_arg(
@@ -141,7 +149,7 @@ defmodule Aqua.Providers.Workspace do
             ),
             Arg.new("refs", {:array, Arg.new(nil, :string)},
               description:
-                "open: up to #{@refs_max} ids of that daily thread's posts the work refers to, read as they are when the work starts"
+                "open: up to #{@refs_max} ids of that daily thread's posts the work refers to, read as they are when the work starts; the person's own opening may name none, its ask then their words for this thread alone"
             ),
             Arg.new("attachments", {:array, file},
               description:
@@ -153,6 +161,10 @@ defmodule Aqua.Providers.Workspace do
             ),
             Arg.new("apart", :boolean,
               description: "open: keep this work's browser apart from the person's other work"
+            ),
+            Arg.new("time_zone", :string,
+              description:
+                "open, the person's own: the time zone of the screen the ask was written on, such as Asia/Singapore, which the times it names are read in"
             )
           ],
           answers: [opened_answer()],
@@ -335,6 +347,7 @@ defmodule Aqua.Providers.Workspace do
          {:ok, apart} <- apart(args["apart"]),
          {:ok, scrolls} <- Aqua.Crew.scrolls(ctx, args["scrolls"], "workspace.open"),
          {:ok, from} <- opener(ctx, args),
+         title = titled(title, args["workspace"], from, ask),
          {:ok, refs} <- refs(ctx, from, args["refs"]),
          {:ok, files} <- files(ctx, from.daily.id, args["attachments"]),
          {:ok, target} <- target(ctx, args["workspace"], title, tags, from) do
@@ -353,17 +366,16 @@ defmodule Aqua.Providers.Workspace do
             sent_by: from.sent_by,
             content: ask,
             payload:
-              scrolled(
-                %{
-                  "ask" => ask,
-                  "asked_by" => from.person,
-                  "from" => from_of(from),
-                  "refs" => refs,
-                  "apart" => apart,
-                  "title" => title
-                },
-                scrolls
-              )
+              %{
+                "ask" => ask,
+                "asked_by" => from.person,
+                "from" => from_of(from),
+                "refs" => refs,
+                "apart" => apart,
+                "title" => title
+              }
+              |> scrolled(scrolls)
+              |> zoned(from.zone)
           },
           pointer: pointer(from, workspace_id, title, opening_id),
           files: fn thread_id, message_id -> stored(ctx, thread_id, message_id, files) end,
@@ -433,6 +445,12 @@ defmodule Aqua.Providers.Workspace do
   defp scrolled(payload, []), do: payload
   defp scrolled(payload, scrolls), do: Map.put(payload, "scrolls", scrolls)
 
+  # The zone of the screen the person wrote the ask on, kept as a line of
+  # theirs keeps it (`Aqua.Runner.send_message/5`), which the reader tells
+  # the work where it is not the one its turn was told (`Aqua.Reader`).
+  defp zoned(payload, nil), do: payload
+  defp zoned(payload, zone), do: Map.put(payload, "time_zone", zone)
+
   # Who opens, from the plane the call is on: a turn of the soul in a
   # daily thread, or the person's own session naming a daily thread.
   # The opener writes the opening and the pointer (`author`, `sent_by`),
@@ -451,7 +469,8 @@ defmodule Aqua.Providers.Workspace do
          origin: origin,
          asked: turn.message_id,
          author: Prima.Author.agent(),
-         sent_by: turn.agent
+         sent_by: turn.agent,
+         zone: nil
        }}
     else
       {:ok, _not_daily} -> {:error, :not_addressable}
@@ -463,32 +482,42 @@ defmodule Aqua.Providers.Workspace do
   defp opener(%Context{user_id: user_id} = ctx, %{"thread" => thread_id} = args)
        when is_binary(user_id) and is_binary(thread_id) do
     with :ok <- Aqua.Runner.Admission.standing(ctx, ctx.athanor_id),
-         {:ok, %{kind: "daily"} = daily} <- thread(ctx, thread_id),
-         [_ | _] = ids <- args["refs"] || {:error, :refs_required} do
+         {:ok, %{kind: "daily"} = daily} <- thread(ctx, thread_id) do
       {:ok,
        %{
          turn: nil,
          daily: daily,
          person: user_id,
          origin: ctx.origin,
-         asked: List.last(ids),
+         asked: newest(args["refs"]),
          author: user_id,
-         sent_by: Aqua.Runner.Admission.person()
+         sent_by: Aqua.Runner.Admission.person(),
+         zone: if(Aqua.Day.zone?(args["time_zone"]), do: args["time_zone"])
        }}
     else
       {:ok, _not_daily} -> {:error, :not_a_daily_thread}
-      [] -> {:error, :refs_required}
       {:error, _} = refused -> refused
     end
   end
 
   defp opener(%Context{}, _args), do: {:error, :thread_required}
 
+  # The person's own new thread with no title takes its title from their
+  # words (`Aqua.Crew.title_from/1`); Aqua's road names one.
+  defp titled(nil, nil, %{turn: nil}, ask), do: Aqua.Crew.title_from(ask)
+  defp titled(title, _workspace, _from, _ask), do: title
+
+  # The post that asked, the newest the person names; none for words
+  # written for the thread itself. `refs/3` holds the list to its shape.
+  defp newest([_ | _] = ids), do: List.last(ids)
+  defp newest(_none), do: nil
+
   # Where the opening was asked: the daily thread and message, and the
   # turn that opened it, whose chat asked beside the workspace thread's
   # turn is bound to (`Aqua.Crew`).
   defp from_of(%{daily: daily, asked: asked, turn: turn}) do
-    from = %{"thread" => daily.id, "message" => asked}
+    from = %{"thread" => daily.id}
+    from = if asked, do: Map.put(from, "message", asked), else: from
     if turn, do: Map.put(from, "turn", turn.id), else: from
   end
 
@@ -1002,9 +1031,6 @@ defmodule Aqua.Providers.Workspace do
 
   defp refusal(:thread_required),
     do: {:invalid_argument, "workspace.open names the daily thread its posts are of"}
-
-  defp refusal(:refs_required),
-    do: {:invalid_argument, "workspace.open names at least one post of that daily thread"}
 
   defp refusal(:reported),
     do: {:conflict, "this turn has reported its work already"}
