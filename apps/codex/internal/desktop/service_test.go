@@ -7,6 +7,7 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"crypto/tls"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
@@ -25,13 +26,16 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+	"syscall"
 	"testing"
 	"time"
 
+	"github.com/coder/websocket"
 	"github.com/cyfr/codex/internal/account"
 	"github.com/cyfr/codex/internal/account/accounttest"
 	"github.com/cyfr/codex/internal/disk"
 	"github.com/cyfr/codex/internal/holder"
+	"github.com/cyfr/codex/internal/refusal"
 	"github.com/cyfr/codex/internal/setup"
 	"github.com/cyfr/codex/internal/shell"
 )
@@ -2721,4 +2725,108 @@ func TestALinkNotWholeIsAnsweredUnread(t *testing.T) {
 	if got := la.post(t, "/bootstrap/connect", map[string]string{"address": newer}); got.Error == "" || got.Unread {
 		t.Fatalf("a newer link answered %+v", got)
 	}
+}
+
+// A CYFR that could not be reached is said on the page in one sentence. The
+// app's own output says of it the CYFR's scheme and host and, in fixed
+// words, what kind of failure it was: never what the error says, which may
+// quote an address with a setup token, an invitation or a ticket.
+func TestWhyACYFRCouldNotBeReachedIsInTheAppsOutputInFixedWords(t *testing.T) {
+	const secret = "c0ffee-secret"
+	asked := func(err error) error {
+		return &url.Error{Op: "Get", URL: "https://x.test/auth/passkey/complete/" + secret + "?token=" + secret, Err: err}
+	}
+	// What a client answers for a relative redirect that does not read: it
+	// quotes it.
+	broken := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Location", "auth/passkey/complete/"+secret+"%zz?token="+secret)
+		w.WriteHeader(http.StatusFound)
+	}))
+	defer broken.Close()
+	_, redirected := http.Get(broken.URL)
+	if redirected == nil || !strings.Contains(redirected.Error(), secret) {
+		t.Fatalf("the redirect was read, or its error holds nothing: %v", redirected)
+	}
+	gone, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	gone.Close()
+	_, refused := http.Get("http://" + gone.Addr().String() + "/setup?token=" + secret)
+	a := newApp(t, t.TempDir(), &http.Client{})
+	for _, c := range []struct {
+		err  error
+		want string
+	}{
+		{refused, "refused"},
+		{asked(syscall.ECONNRESET), "reset"},
+		{asked(io.ErrUnexpectedEOF), "reset"},
+		{asked(context.DeadlineExceeded), "timed out"},
+		{asked(os.ErrDeadlineExceeded), "timed out"},
+		{asked(&net.DNSError{Err: secret, Name: secret, IsNotFound: true}), "the name was not found"},
+		{asked(&tls.CertificateVerificationError{Err: errors.New(secret)}), "the certificate"},
+		{refusal.Status(http.StatusBadGateway), "an answer of status 502"},
+		{websocket.CloseError{Code: websocket.StatusTryAgainLater, Reason: secret}, "an answer of status 1013"},
+		{redirected, "other"},
+		{errors.New("cyfr://link/1/4100/tcp/invite#" + secret + " Bearer " + secret + "\n" + secret), "other"},
+	} {
+		for _, kind := range []error{shell.ErrUnavailable, account.ErrUnreachable} {
+			got, said := a.notOpenedSaying(t, "https://ada:"+secret+"@x.test:8443/setup?token="+secret+"#"+secret, fmt.Errorf("%w (%w)", kind, c.err))
+			if !got.Retry || got.Error != shell.Sentence(kind) {
+				t.Errorf("the page is told %+v", got)
+			}
+			if want := "the CYFR at https://x.test:8443 did not open: " + c.want + "\n"; said != want {
+				t.Errorf("for %v the app's output held %q, not %q", c.err, said, want)
+			}
+		}
+	}
+}
+
+// A CYFR's connection and an account service's keep the kind of what ended
+// them, which the app's output says (why).
+func TestWhatEndedARequestKeepsItsKind(t *testing.T) {
+	down := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusServiceUnavailable) }))
+	defer down.Close()
+	gone := httptest.NewServer(http.NotFoundHandler())
+	gone.Close()
+	closing := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if c, err := websocket.Accept(w, r, nil); err == nil {
+			c.Close(websocket.StatusTryAgainLater, "unavailable")
+		}
+	}))
+	defer closing.Close()
+	for _, c := range []struct{ at, want string }{
+		{down.URL, "an answer of status 503"}, {gone.URL, "refused"}, {closing.URL, "an answer of status 1013"},
+	} {
+		_, err := shell.Dialer{Address: c.at}.Hello(t.Context(), shell.Hello{Key: []byte("key")}, nil, nil, nil, nil)
+		if got := why(err); !errors.Is(err, shell.ErrUnavailable) || got != c.want {
+			t.Errorf("a connection to it ended as %q (%v), not %q", got, err, c.want)
+		}
+	}
+	for at, want := range map[string]string{down.URL: "an answer of status 503", gone.URL: "refused"} {
+		_, err := account.Directory{URL: at}.Read(t.Context(), "ada")
+		if got := why(err); !errors.Is(err, account.ErrUnreachable) || got != want {
+			t.Errorf("an account service's request ended as %q (%v), not %q", got, err, want)
+		}
+	}
+}
+
+// notOpenedSaying is notOpened's answer for err, and what it wrote to the
+// app's own output.
+func (a *app) notOpenedSaying(t *testing.T, home string, err error) (answer, string) {
+	t.Helper()
+	r, w, piped := os.Pipe()
+	if piped != nil {
+		t.Fatal(piped)
+	}
+	stderr := os.Stderr
+	os.Stderr = w
+	got := a.notOpened(t.Context(), a.epoch, home, &signedIn{rec: &holder.Record{}}, err)
+	os.Stderr = stderr
+	w.Close()
+	said, read := io.ReadAll(r)
+	if read != nil {
+		t.Fatal(read)
+	}
+	return got, string(said)
 }

@@ -27,7 +27,12 @@
 #            no script run, and the preparing container is removed
 #   failing  the first script fails and the image's removal is refused:
 #            the run fails, the other scripts still run, and the script's
-#            failure is reported before the image left behind
+#            failure is reported before the image left behind; what the
+#            failed script's CYFR refused, its fields alone, is kept with
+#            its record, and no other script's
+#   broken   the first script fails and the reading of its CYFR's refusals
+#            ends the shell it runs in: the rest of its cleanup is done
+#            all the same, and the other scripts run
 #   kept     every script passes and the image's removal is refused: the
 #            run fails naming the image
 #   part     PROOF_PART=1/2 runs one and two, 2/2 three, 1/1 all three,
@@ -45,7 +50,7 @@ trap 'rm -rf "$BASE"' EXIT
 TREE="$BASE/tree"
 mkdir -p "$TREE/tests/desktop-proof" "$TREE/tests/release-boot" "$TREE/tests/browser" "$TREE/tests/identity-proof" \
   "$TREE/scripts/ci" "$BASE/bin" "$BASE/system"
-cp "$HERE/home.sh" "$HERE/client.sh" "$HERE/image-release.sh" "$HERE/scrub-lines.mjs" "$HERE/scrub.mjs" \
+cp "$HERE/home.sh" "$HERE/client.sh" "$HERE/image-release.sh" "$HERE/refused.sh" "$HERE/scrub-lines.mjs" "$HERE/scrub.mjs" \
   "$TREE/tests/desktop-proof/"
 cp "$ROOT/scripts/ci/retry.sh" "$TREE/scripts/ci/"
 for name in one two three; do
@@ -53,7 +58,9 @@ for name in one two three; do
   : >"$TREE/tests/desktop-proof/$name/run.sh"
 done
 cat >"$TREE/tests/release-boot/release.sh" <<'STANDIN'
-# The CYFRs and fronts a script runs against, stood in: no step does anything.
+# The CYFRs and fronts a script runs against, stood in: no step does
+# anything, but that a CYFR started has refusals to read, or in the case
+# `broken` ends the shell that reads them.
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 LOG_SECRETS=()
 declare -A IDENTITY_FRONTS=()
@@ -67,7 +74,11 @@ browser_home() { mkdir -p "$1"; }
 identity_directory() { IDENTITY_FRONTS[$1]="127.0.0.$((${#IDENTITY_FRONTS[@]} + 2))"; }
 identity_env() { :; }
 identity_reaches_directory() { :; }
-identity_start() { :; }
+SERVER_CELLS=()
+identity_start() { SERVER_CELLS+=("$1"); [ "$STANDIN_CASE" != broken ] || unset REL; }
+cell_env() {
+  [ "$2 ${6##*/} $7" = "timeout cyfr rpc" ] && printf 'noise a-secret\nREFUSED=12:00 unavailable -\nREFUSED=1 in all\n'
+}
 identity_standin() { :; }
 identity_front_start() { :; }
 cell_proxy_port() { echo 20002; }
@@ -168,7 +179,7 @@ run_case() {
   set +e
   PATH="$BASE/bin:$PATH" STANDIN_CASE=$1 STANDIN_FAILS="${2:-}" STANDIN_RM="${3:-}" STANDIN_CALLS="$BASE/$1/calls" \
     STANDIN_STATE="$BASE/$1/state" STANDIN_FETCHES="$BASE/$1/fetches" STANDIN_PROOFS="$BASE/$1/proofs" \
-    STANDIN_TREE="$TREE" STANDIN_SYSTEM="$BASE/system" TMPDIR="$BASE/$1/tmp" PROOF_RUN_PREFIX= \
+    PROOF_OUT="$BASE/$1/out" STANDIN_TREE="$TREE" STANDIN_SYSTEM="$BASE/system" TMPDIR="$BASE/$1/tmp" PROOF_RUN_PREFIX= \
     bash "$TREE/tests/desktop-proof/home.sh" "$BASE/app.deb" cyfr:proof >"$BASE/$1/log" 2>&1
   status=$?
   set -e
@@ -210,6 +221,13 @@ check "failing: the run fails, and the scripts after the failed one still run" \
   '[ "$status" != 0 ] && [ "$(cut -d" " -f1 "$BASE/failing/proofs" | paste -sd " ")" = "one three two" ]'
 check "failing: the script's failure is reported, then the image left behind" \
   '[ "$(grep "^::error::" "$BASE/failing/log")" = "$(printf "::error::tests/desktop-proof/one/run.sh failed\n::error::could not remove the client image %s" "$image")" ]'
+check "failing: what the failed script's CYFR refused is kept, its fields alone, and no other's" \
+  '[ "$(cat "$BASE"/failing/out/*/refused-*)" = "$(printf "12:00 unavailable -\n1 in all")" ] && [ -f "$BASE/failing/out/one/refused-x.txt" ]'
+
+run_case broken one
+check "broken: a reading of the refusals that ends its shell is said, and the rest of the cleanup and of the run go on" \
+  '[ "$status" != 0 ] && [ "$(wc -l <"$BASE/broken/proofs")" = 3 ] && grep -q "what the CYFRs refused could not be kept" "$BASE/broken/log" &&
+    [ "$(grep -c "^network rm .*-relay$" "$BASE/broken/calls")" = 3 ]'
 
 run_case kept "" refuse
 check "kept: every script passes, and the run fails naming the image left behind" \
@@ -231,5 +249,5 @@ for part in 3/2 0/2 x; do
     '[ "$status" = 64 ] && [ ! -s "$BASE/$c/calls" ] && [ "$(cat "$BASE/$c/log")" = "::error::PROOF_PART is N/M with N from 1 to M, not '"'"'$part'"'"'" ]'
 done
 
-[ "$failures" = 0 ] || for c in flaky down failing kept "${parts[@]}"; do echo "--- $c"; cat "$BASE/$c/log" "$BASE/$c/calls" "$BASE/$c/proofs"; done
+[ "$failures" = 0 ] || for c in flaky down failing broken kept "${parts[@]}"; do echo "--- $c"; cat "$BASE/$c/log" "$BASE/$c/calls" "$BASE/$c/proofs"; done
 exit "$((failures > 0))"

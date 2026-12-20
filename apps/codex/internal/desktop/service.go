@@ -17,13 +17,17 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
+	"syscall"
 	"time"
 
+	"github.com/coder/websocket"
 	"github.com/cyfr/codex/internal/account"
 	"github.com/cyfr/codex/internal/disk"
 	"github.com/cyfr/codex/internal/holder"
@@ -1220,7 +1224,53 @@ func (s *Service) notOpened(run context.Context, epoch uint64, home string, who 
 	if !s.live(epoch) {
 		return answer{Error: lockedSentence}
 	}
+	if silent {
+		didNotOpen(home, why(err))
+	}
 	return answer{Home: home, Error: shell.Sentence(err), Retry: silent}
+}
+
+// didNotOpen says in the app's own output that the CYFR at home did not
+// open, for reason, one of why's words: the page says only that it could
+// not be reached. The CYFR is its scheme and host, and nothing else of its
+// address is said.
+func didNotOpen(home, reason string) {
+	at := "an address that does not read"
+	if u, err := url.Parse(home); err == nil {
+		at = u.Scheme + "://" + u.Host
+	}
+	fmt.Fprintf(os.Stderr, "the CYFR at %s did not open: %s\n", at, reason)
+}
+
+// why is the kind of err, a CYFR or an account service that could not be
+// reached, in one of a fixed set of words. It never holds what the error
+// says, which may quote an address with a setup token, an invitation or a
+// ticket in it.
+func why(err error) string {
+	var status refusal.Status
+	var name *net.DNSError
+	var certificate *tls.CertificateVerificationError
+	var waited net.Error
+	switch {
+	case errors.As(err, &status):
+		return "an answer of status " + strconv.Itoa(int(status))
+	case websocket.CloseStatus(err) != -1:
+		return "an answer of status " + strconv.Itoa(int(websocket.CloseStatus(err)))
+	case errors.As(err, &name):
+		return "the name was not found"
+	case errors.As(err, &certificate):
+		return "the certificate"
+	// Windows' own numbers for the two (WSAECONNREFUSED, WSAECONNRESET)
+	// are not syscall's.
+	case errors.Is(err, syscall.ECONNREFUSED), errors.Is(err, syscall.Errno(10061)):
+		return "refused"
+	case errors.Is(err, context.DeadlineExceeded), errors.As(err, &waited) && waited.Timeout():
+		return "timed out"
+	case errors.Is(err, syscall.ECONNRESET), errors.Is(err, syscall.Errno(10054)), errors.Is(err, syscall.EPIPE),
+		errors.Is(err, io.EOF), errors.Is(err, io.ErrUnexpectedEOF), errors.Is(err, net.ErrClosed):
+		return "reset"
+	}
+	return "other"
 }
 
 // publish commits the selection sel and serves the pages of sh, its shell,
@@ -1244,6 +1294,7 @@ func (s *Service) publish(run context.Context, epoch uint64, sel *shell.Selectio
 	}
 	if s.who != nil && !unlocked(sh) {
 		// Its connection ended meanwhile, so no end of it is still to come.
+		didNotOpen(home, "reset")
 		return answer{Home: home, Error: shell.Sentence(shell.ErrUnavailable), Retry: true}
 	}
 	if err := sel.Commit(); err != nil {

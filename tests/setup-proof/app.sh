@@ -154,6 +154,14 @@ build_upload() {
     return 1
   fi
 }
+# Of a run that failed, what each folder's CYFR refused, beside what it keeps.
+keep_refusals() {
+  local folder cid
+  for folder in $PROJECTS; do
+    cid=$(timeout 30 docker ps -q --filter "label=com.docker.compose.project.working_dir=${folder#*:}" --filter label=com.docker.compose.service=cyfr | head -n 1)
+    [ -z "$cid" ] || refused_by timeout -k 5 60 docker exec -u app "$cid" /app/bin/cyfr >"$KEPT/refused-${folder%%:*}.txt"
+  done
+}
 cleanup() {
   code=$?; trap - EXIT
   local left=""
@@ -162,6 +170,8 @@ cleanup() {
   [ -z "${ANSWERER:-}" ] || kill "$ANSWERER" 2>/dev/null || true
   for s in ${SCRUBS:-}; do kill "$s" 2>/dev/null || true; done
   identity_front_stop
+  # Apart from this shell, so that nothing of it, an exit among it, ends the cleanup.
+  [ "$code" = 0 ] || ( keep_refusals ) || echo "what the CYFR refused could not be kept" >&2
   if build_upload; then
     [ "${MET:-0}" = 0 ] || { echo "FAIL upload: the one scrub met a value the run withholds $MET times in what it kept, and cut it"; [ "$code" != 0 ] || code=1; }
   else
@@ -189,6 +199,8 @@ cleanup() {
   echo "setup app proof: exit $code"
   exit "$code"
 }
+# shellcheck source=../desktop-proof/refused.sh
+source "$ROOT/tests/desktop-proof/refused.sh"
 # The account service's harness (dir.test, below), sourced before the trap
 # whose cleanup stops its front; no cell of release.sh runs here.
 WORK="$W/harness"

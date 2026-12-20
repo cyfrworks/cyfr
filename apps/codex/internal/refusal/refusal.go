@@ -11,6 +11,7 @@ package refusal
 import (
 	"cmp"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 )
@@ -39,6 +40,12 @@ func (e *Error) Unwrap() error { return e.Err }
 // Pause is whether the refusal may pass on its own: the CYFR could not
 // answer now, or is refusing attempts for a moment.
 func (e *Error) Pause() bool { return e.Class == "unavailable" || e.Class == "rate_limited" }
+
+// Status is the HTTP status of an answer that was no answer to what was
+// asked, and nothing else of it.
+type Status int
+
+func (s Status) Error() string { return fmt.Sprintf("HTTP %d", int(s)) }
 
 // Busy is said of a bound a CYFR answered 429 with, where the answer is no
 // refusal this app reads (Of).

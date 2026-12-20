@@ -180,6 +180,14 @@ process reported gone has its page shown again. On GitHub's Linux runners the en
 over a minute; on the machine this proof was written on it reported the
 page gone within a tenth of a second.
 
+A script that failed keeps what each CYFR refused too (`refused-CELL.txt`,
+`refused.sh`; the setup proof keeps its folder's), so that a wait that ran
+out can name its cause: fields alone, when, the refusal's class and the
+operation's name, each one of a fixed set. Beside it the app's output says,
+in fixed words (refused, reset, timed out, a status), why the app's cyfr
+could not reach a CYFR. Neither holds a word anybody wrote, so neither needs
+a scrub.
+
 What a proof records holds no credential: headings and notices, never a
 page's text, and addresses cut at their fragment or query and without the
 credential some carry in their path (a sign-in's ticket, a canvas's or a
