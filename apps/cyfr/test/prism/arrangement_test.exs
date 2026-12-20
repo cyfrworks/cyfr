@@ -405,11 +405,35 @@ defmodule Prism.ArrangementTest do
       assert %{placement: :window, geometry: first} = Arrangement.open(@a, nil, "desk", 0)
       assert %{placement: :window, geometry: second} = Arrangement.open(@a, nil, "desk", 1)
       assert second.x > first.x and second.y > first.y
+      # Half the canvas's width and most of its height, so its words and its
+      # name in the title bar are not cut.
+      assert first.w >= 5000 and first.h >= 6800
 
       for placed <- 0..40 do
         layout = layout([])
         app = Arrangement.open(@a, nil, "desk", placed)
         assert {:ok, _} = Arrangement.apply(layout, "desk", {:open, @a, app})
+      end
+    end
+
+    # The dock floats over the area's foot, fixed in pixels: no window opens
+    # with any part under it, in every place of the cascade, on an 800 px
+    # high desk and on one 400 px high.
+    test "no window of the cascade opens under the dock" do
+      css = File.read!(Path.expand("../../assets/css/canvas_chrome.css", __DIR__))
+      [_, height] = Regex.run(~r/--canvas-dock-height: (\d+)px;/, css)
+
+      [_, margin] =
+        Regex.run(~r/--canvas-dock-top: calc\((\d+)px \+ var\(--canvas-dock-height\)\);/, css)
+
+      dock = String.to_integer(height) + String.to_integer(margin)
+
+      for area <- [800, 400], placed <- 0..9 do
+        %{geometry: g} = Arrangement.open(@a, nil, "desk", placed)
+        bottom = (g.y + g.h) * area / 10_000
+
+        assert bottom <= area - dock,
+               "window #{placed} ends at #{bottom} px of #{area}, under the dock from #{area - dock} px"
       end
     end
   end

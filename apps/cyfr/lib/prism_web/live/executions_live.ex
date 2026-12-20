@@ -617,7 +617,7 @@ defmodule PrismWeb.ExecutionsLive do
                         cancel
                       </button>
                     </td>
-                    <td class="hidden px-4 py-2 text-note text-text-secondary @min-[52rem]:table-cell">
+                    <td class="hidden whitespace-nowrap px-4 py-2 text-note text-text-secondary @min-[52rem]:table-cell">
                       {format_duration(f(exec, :duration_ms))}
                     </td>
                     <td class="hidden whitespace-nowrap px-4 py-2 font-mono text-label text-text-primary @min-[52rem]:table-cell">

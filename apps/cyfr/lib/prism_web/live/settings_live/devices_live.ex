@@ -618,9 +618,15 @@ defmodule PrismWeb.SettingsLive.DevicesLive do
                 >
                   <div class="flex flex-col items-start justify-between gap-1 @2xl:flex-row @2xl:items-center @2xl:gap-3">
                     <span class="text-note text-text-secondary">
-                      <span class="text-read text-text-primary">{session_title(session)}</span>
+                      <%!-- The app's own session (unlocked by its shell) is
+                            the app's, which records no browser. --%>
+                      <span class="text-read text-text-primary">
+                        {if @shell and session.current,
+                          do: "The CYFR app",
+                          else: session_title(session)}
+                      </span>
                       <span :if={session.current} class="text-text-primary" data-test="session-here">
-                        · this browser
+                        · {if @shell, do: "this app", else: "this browser"}
                       </span>
                       · signed in <.local_time at={session.signed_in_at} /> · last seen
                       <.ago at={session.last_seen_at} />

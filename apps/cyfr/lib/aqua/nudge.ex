@@ -12,7 +12,9 @@ defmodule Aqua.Nudge do
   A workspace thread that reads working and in which nothing has happened
   for the quiet period, in it or in a crew thread under it, gets one line
   of the server's for its own Aqua: nothing has happened here, the work is
-  not finished, say where it stands. What has happened is a post, a step
+  not finished, say where it stands and what comes next: go on with what
+  is open or say what it waits for, and report it done only when all its
+  tasks are done. What has happened is a post, a step
   starting or ending and a turn accepted or ended; Aqua's own silence is
   silence, and a page's own calls, reads,
   read marks, this process's reads, a delivery's receipt and output
@@ -108,8 +110,9 @@ defmodule Aqua.Nudge do
   @page 100
 
   @nudge "Nothing has happened in this workspace thread for #{div(@quiet_seconds, 60)} minutes, " <>
-           "and its work is not finished. Say where it stands: report it done, " <>
-           "or post what you are waiting for."
+           "and its work is not finished. Say where it stands and what you will do next: " <>
+           "go on with what is open, or post what you are waiting for. Report it done only " <>
+           "when all its tasks are done."
 
   @doc "The quiet period, in seconds: the one value both the nudge and the reminder wait."
   @spec quiet_seconds() :: pos_integer()

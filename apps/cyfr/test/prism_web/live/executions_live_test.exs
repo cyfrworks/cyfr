@@ -57,6 +57,8 @@ defmodule PrismWeb.ExecutionsLiveTest do
     send(view.pid, ended)
 
     Prima.Test.Wait.wait_until(fn -> render(view) =~ "12ms" end, 2_000, "the run's end")
+    # A duration is one word at a desk: its cell never breaks it.
+    assert render(view) =~ ~r{<td class="hidden whitespace-nowrap[^"]*">\s*12ms\s*</td>}
 
     assert has_element?(view, ~s([data-test="execution-function"]), "api#forecast")
     refute render(view) =~ "All types"

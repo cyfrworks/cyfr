@@ -32,6 +32,11 @@ defmodule PrismWeb.EnforcementsLiveTest do
     assert settled_render(view) =~ "Enforcements"
   end
 
+  # The page names Activities as the list does.
+  test "a row leads to Activities, by the list's own name", %{view: view} do
+    assert render(view) =~ "full causal chain in Activities."
+  end
+
   test "a filtered path is a real query string", %{view: view} do
     filter(view, %{"decision" => "denied", "entry" => "r:local.http"})
 

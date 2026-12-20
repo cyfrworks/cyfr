@@ -115,6 +115,11 @@ defmodule Aqua.Prompt do
           zone: String.t() | nil
         }
 
+  # Said between the soul's file and CYFR's part: a file the person keeps,
+  # an earlier release's stock one among them, may still say how a turn's
+  # words and a report are told, which CYFR's part alone now says.
+  @above "Where your file above says otherwise, CYFR's instructions below stand.\n\n"
+
   # Said to the soul alone, when it is offered `card.put`: how the work is
   # written as cards, the two rules a canvas's `params` keep, and what a
   # canvas's message is. It names no canvas: the manifest that governs is
@@ -128,7 +133,11 @@ defmodule Aqua.Prompt do
            "card waits again if it still asks. " <>
            "Hand a card to a crew member with `crew.ask` naming it in `card`, post a result " <>
            "to its card with `thread.post` naming it in `card`, and close a card with its " <>
-           "`mark` when its work is accepted. When a member's reply asks the person, answer " <>
+           "`mark` when its work is accepted. A workspace thread is not done while a task " <>
+           "card of it is still open, and reads open until none is, reported or not: go on " <>
+           "with that task, or close one no longer wanted with its `mark` `dropped`. A " <>
+           "report that lands on the daily thread may settle a card of it: close that card. " <>
+           "When a member's reply asks the person, answer " <>
            "it yourself when you know the answer, or else ask the person with a card, your " <>
            "recommendation in its words.\n\n" <>
            "- Before writing cards for a thread of your own, read the manifest of the " <>
@@ -193,6 +202,7 @@ defmodule Aqua.Prompt do
           [
             String.trim_trailing(prompt),
             "\n\n---\n\n",
+            @above,
             briefing(ctx.instance, own_tools?, search?, loader?, writes?, cards?)
           ]
 
@@ -495,7 +505,10 @@ defmodule Aqua.Prompt do
         "to you. Answer quick things here; open a workspace thread for real work " <>
         "(`workspace.open`), and its report comes back here. Give that thread a tag only when " <>
         "the person's other threads already carry one that fits it, and a new tag only when " <>
-        "they ask for one in their own words."
+        "they ask for one in their own words.\n\nThe person reads a report here as it " <>
+        "lands, with Open under it, so never tell it again. In a turn a report starts, do " <>
+        "what follows from it, such as a next step the person asked for, and say only " <>
+        "that, in a line. Where nothing follows, say no more than a few words."
     ]
   end
 
@@ -507,7 +520,9 @@ defmodule Aqua.Prompt do
       tagged(tags),
       ", which the person's daily thread opened for one piece of work. ",
       Reader.asked(ask),
-      "\n\nDo the work here and post what you make with `thread.post`. When it is done, " <>
+      "\n\nDo the work here. What you say at the end of a turn is posted here already: use " <>
+        "`thread.post` for files, pictures and links, or a word while you wait mid-turn, " <>
+        "never to say again what your reply says. When it is done, " <>
         "report it with `workspace.report` as `done`, saying what worked and what did not. " <>
         "The report lands on the daily thread. While you wait on something " <>
         "outside, such as a build or a run elsewhere, say so in a post here.\n\n" <>

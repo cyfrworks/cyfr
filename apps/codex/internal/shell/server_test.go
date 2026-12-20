@@ -294,7 +294,7 @@ func TestServer_APlainReadShowsNoRecoveryCode(t *testing.T) {
 		t.Fatalf("the box is not showing a recovery code: %+v", v)
 	}
 	page := b.do(http.MethodGet, "/", "", nil).Body.String()
-	if !strings.Contains(page, "<h1>Your recovery code</h1>") || strings.Contains(page, v.RecoveryCode) ||
+	if !strings.Contains(page, "<h1>Your recovery code</h1>") || showsCode(page, v.RecoveryCode) ||
 		strings.Contains(page, html.EscapeString(v.RecoveryCode)) || strings.Contains(page, "<svg") {
 		t.Fatalf("a plain read of the recovery page shows the code %v, its QR %v", strings.Contains(page, v.RecoveryCode), strings.Contains(page, "<svg"))
 	}
@@ -315,8 +315,8 @@ func TestServer_TheRecoveryCodeGoesOnlyToTheProof(t *testing.T) {
 	}
 	for name, proof := range map[string]string{"no proof": "", "another proof": "AAAA" + b.proof[4:], "a proof cut short": b.proof[:20]} {
 		page := b.do(http.MethodPost, "/recovery", Origin, url.Values{"proof": {proof}}).Body.String()
-		if strings.Contains(page, code) || strings.Contains(page, "<svg") || strings.Contains(page, `id="reveal"`) || !strings.Contains(page, "<h1>Your recovery code</h1>") {
-			t.Errorf("%s: shown the code %v, its QR %v, the form %v", name, strings.Contains(page, code), strings.Contains(page, "<svg"), strings.Contains(page, `id="reveal"`))
+		if showsCode(page, code) || strings.Contains(page, "<svg") || strings.Contains(page, `id="reveal"`) || !strings.Contains(page, "<h1>Your recovery code</h1>") {
+			t.Errorf("%s: shown the code %v, its QR %v, the form %v", name, showsCode(page, code), strings.Contains(page, "<svg"), strings.Contains(page, `id="reveal"`))
 		}
 	}
 	if got := b.recovery(); got != code {
@@ -395,10 +395,15 @@ func TestServer_MakingTheAccountOfAKeyMadeBeforeAsksThePIN(t *testing.T) {
 	}
 	made := b.post("/create", url.Values{"name": {"alice"}, "secret": {p}})
 	code := b.shell.View().RecoveryCode
-	if made.Code != http.StatusOK || b.proof == "" || code == "" || !strings.Contains(body(made), `<p class="code">`+code+`</p>`) {
+	if made.Code != http.StatusOK || b.proof == "" || code == "" || !strings.Contains(body(made), `<p class="code groups">`+drawn(code)+`</p>`) {
 		t.Fatalf("the account's making answered %d:\n%s", made.Code, body(made))
 	}
-	if strings.Contains(b.page(), code) {
+	// A line breaks only after a group's hyphen, and the words promise
+	// only what the pages do: no page reads the code back from a camera.
+	if !strings.Contains(body(made), ": print it, or scan it with your phone's camera and save the text it shows. To use it, you type or paste it.") {
+		t.Fatalf("the recovery code's words or its breaks:\n%s", body(made))
+	}
+	if showsCode(b.page(), code) {
 		t.Fatal("a plain read shows the code")
 	}
 	b.post("/saved", nil)

@@ -690,6 +690,15 @@ defmodule Prima.Card do
   @spec visible_and_waiting?(t()) :: boolean()
   def visible_and_waiting?(%__MODULE__{waits: waits, hidden: hidden}), do: waits and not hidden
 
+  @doc """
+  Whether a folded card is a task still to do, as a thread's canvas counts
+  its tasks: a task that stands open, not hidden inside a dismissed card.
+  A workspace thread reads done only while none of its cards is one.
+  """
+  @spec open_task?(t()) :: boolean()
+  def open_task?(%__MODULE__{fields: fields, stands: stands, hidden: hidden}),
+    do: fields["kind"] == "task" and stands == "open" and not hidden
+
   # ---------------------------------------------------------------------------
   # A set of cards
   # ---------------------------------------------------------------------------

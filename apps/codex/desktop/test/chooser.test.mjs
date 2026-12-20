@@ -166,7 +166,8 @@ async function chooser(notice, state, connected = OPEN, hash = APP + (notice ? `
       return {...file.picture, close() {}}
     },
     addEventListener: (type, f) => { went.onWindow[type] = f },
-    setTimeout: (f, ms) => { went.timers.push({f, ms}) },
+    setTimeout: (f, ms) => { const t = {f, ms}; went.timers.push(t); return t },
+    clearTimeout: (t) => { went.timers = went.timers.filter((x) => x !== t); went.cleared = [...(went.cleared ?? []), t] },
     URLSearchParams,
     document,
     sessionStorage: {getItem: (k) => stored.get(k) ?? null, setItem: (k, v) => stored.set(k, v)},
@@ -1362,42 +1363,132 @@ test("while a Connect is in flight the Connect form takes no press", async () =>
   assert.equal(went.asked.length, 3)
 })
 
-// A CYFR that let this computer in once and is silent may be off, out of
-// reach or no longer take its person: the page says that one thing, and
-// that whoever runs it can say which and invite them again, the request
-// under it for a device of their own; Cancel says the same sentence. One
-// that never let it in asks to be let in, and Cancel says it is not.
-const ONE = "It is off or out of reach, or you are no longer in it. Whoever runs it can tell you which, and invite you again."
-test("a silent CYFR that let this computer in before is said in one sentence, the request under it, and one that never did is asked", async () => {
+// A CYFR that let this computer in once and is silent is opening while the
+// app tries it by itself, for thirty seconds, asking again every three as
+// ever; one waking or restarting is back within that, and never shows the
+// page. Then it does not open for you now: the page names each case the app
+// cannot tell apart, each with its own next step, the request under it for
+// a device of the person's own; Cancel says the same. One that never let it
+// in asks to be let in at once, and Cancel says it is not.
+const OUT = "If you were blocked or are no longer in it, whoever runs it can tell you, and invite you again."
+const ONE = "It may be off or out of reach: it then opens here by itself once it is back. " + OUT
+const REFUSED = "It answered, and did not let this device in. " + OUT
+const ONLY = "If only this device was taken off it, let it in again. "
+test("a silent CYFR that let this computer in before is opening while the app tries it, then names each case, the request under it, and one that never did is asked", async () => {
   const PRIVATE = "http://h-xeypbemm44chehc5.localhost:4000"
   const join = {request: "cyfr-join/1/" + "ab".repeat(32), code: "0123456789abcdef", check: "fedcba98", size: 29, path: "M4 4h1v1h-1z"}
   for (const [before, title, cancelled] of [
     [true, "The CYFR at " + PRIVATE + " does not open for you now", "The CYFR at " + PRIVATE + " does not open for you now. " + ONE],
     [false, "Let this computer into the CYFR at " + PRIVATE, "This computer is not let in. Its request stays the same: connect again to show it."],
   ]) {
-    const {$} = await chooser("", {}, {cyfr: PRIVATE, join: {...join, before}})
+    const {$, went} = await chooser("", {}, {cyfr: PRIVATE, join: {...join, before}})
     $("address").value = "cyfr://link/1/4000/tcabc"
     $("connect").fire("submit")
     await settled()
+    if (before) {
+      assert.deepEqual([$("wait").hidden, $("which").textContent, $("join").hidden, $("choose").hidden], [false, PRIVATE, true, true], "opening, while the app tries it")
+      assert.deepEqual(went.timers.map((t) => t.ms), [30000, 3000], "the trying's end, and the next ask")
+      assert.equal(await wait(went), 30000)
+    }
     const shown = $("letin").textContent + " " + $("joining").textContent + ($("noopen").hidden ? "" : $("noopen").textContent)
     assert.deepEqual([shown, $("request").textContent], [title, join.request])
-    assert.deepEqual([$("silent").hidden, $("invited").hidden, $("waiting").hidden, $("join").hidden], [!before, before, false, false])
+    assert.deepEqual([$("silent").hidden, $("onlythis").hidden, $("invited").hidden, $("waiting").hidden, $("join").hidden, $("wait").hidden],
+      [!before, !before, before, false, false, true])
     if (before) assert.equal($("silent").textContent, ONE)
+    assert.ok(went.timers.some((t) => t.ms === 3000), "asking still, every three seconds")
     $("unjoin").fire("click")
     await settled()
     assert.equal($("notice").textContent, cancelled)
   }
   assert.match(words(page), /From a device of yours already in that CYFR, open Settings ?, then Devices ?, and scan this code, paste the request or type the code\./)
+  assert.match(words(page), new RegExp(ONLY + "From a device of yours already in that CYFR"), "the request is for a device taken off, said as that case's step")
   // Someone not let in, a person removed among them, is sent for an
   // invitation, in the door's own words.
   assert.match(words(page), /Not in that CYFR, or no longer\? Ask whoever runs it for an invitation, and paste it under Connect to CYFR Server\./)
 })
 
+// A kept CYFR silent after a sleep, pressed again by the app (reopen): it is
+// opening, with its name, while the app asks every three seconds, and opens
+// once it answers, the page never shown.
+test("a kept CYFR silent after a wake says it is opening until it answers, and never that it does not open", async () => {
+  const PRIVATE = "http://h-xeypbemm44chehc5.localhost:4000"
+  const join = {cyfr: PRIVATE, join: {request: "cyfr-join/1/" + "ab".repeat(32), code: "0123456789abcdef", check: "fedcba98", size: 29, path: "M4 4h1v1h-1z", before: true}}
+  const {$, went} = await chooser("", {cyfr: PRIVATE, resume: PRIVATE, name: "The studio"}, OPEN, APP,
+    {setup: {"/bootstrap/connect": [join, join, join, OPEN]}})
+  for (let ask = 1; ask <= 3; ask++) {
+    assert.deepEqual([$("wait").hidden, $("which").textContent, $("join").hidden], [false, "The studio", true], `opening after ask ${ask}`)
+    assert.equal(went.timers.at(-1).ms, 3000)
+    went.timers.push(...went.timers.splice(0, went.timers.length - 1))
+    assert.equal(await wait(went), 3000)
+  }
+  assert.deepEqual(went.asked.map(([, b]) => b.again ?? false), [false, true, true, true], "the same asks as ever, no more")
+  assert.equal($("join").hidden, true, "the CYFR opened, and the page never came")
+})
+
+// The thirty seconds change what is shown and nothing else: an ask in
+// flight when they end is answered as ever, its refusal shown the moment
+// it comes and no ask added; an ask queued keeps its time; and a refusal,
+// or Cancel, before them leaves no timer behind.
+test("the opening's end changes only what is shown: an ask queued or in flight goes on as it was", async () => {
+  const PRIVATE = "http://h-xeypbemm44chehc5.localhost:4000"
+  const join = {request: "cyfr-join/1/" + "ab".repeat(32), code: "0123456789abcdef", check: "fedcba98", size: 29, path: "M4 4h1v1h-1z", before: true}
+  const silent = {cyfr: PRIVATE, join}, refused = {cyfr: PRIVATE, join: {...join, refused: true}}
+  const run = async (went, ms) => {
+    const t = went.timers.find((x) => x.ms === ms)
+    went.timers = went.timers.filter((x) => x !== t)
+    t.f()
+    await settled()
+  }
+  // In flight: the poll begun at 27 s answers a refusal after 30 s.
+  let answer
+  const flight = await chooser("", {}, silent, APP, {setup: {"/bootstrap/connect": [silent, new Promise((resolve) => { answer = resolve })]}})
+  flight.$("address").value = "cyfr://link/1/4000/tcabc"
+  flight.$("connect").fire("submit")
+  await settled()
+  await run(flight.went, 3000)
+  assert.equal(flight.went.asked.length, 2, "the poll is in flight")
+  await run(flight.went, 30000)
+  assert.deepEqual([flight.$("join").hidden, flight.$("wait").hidden, flight.$("silent").textContent], [false, true, ONE], "the page, and only that")
+  assert.deepEqual(flight.went.timers, [], "no ask added by the opening's end")
+  answer(refused)
+  await settled()
+  assert.equal(flight.$("silent").textContent, REFUSED, "the refusal is shown the moment it comes")
+  assert.deepEqual([flight.went.timers, flight.went.asked.length], [[], 2], "and nothing more is asked")
+
+  // Queued: the next ask keeps the time it was given.
+  const queued = await chooser("", {}, silent)
+  queued.$("address").value = "cyfr://link/1/4000/tcabc"
+  queued.$("connect").fire("submit")
+  await settled()
+  const next = queued.went.timers.find((t) => t.ms === 3000)
+  await run(queued.went, 30000)
+  assert.deepEqual(queued.went.timers, [next], "the queued ask, the same one, and no other")
+
+  // A refusal before the thirty seconds, and Cancel, clear the timer.
+  const early = await chooser("", {}, silent, APP, {setup: {"/bootstrap/connect": [silent, refused]}})
+  early.$("address").value = "cyfr://link/1/4000/tcabc"
+  early.$("connect").fire("submit")
+  await settled()
+  const timer = early.went.timers.find((t) => t.ms === 30000)
+  await run(early.went, 3000)
+  assert.equal(early.$("silent").textContent, REFUSED)
+  assert.ok(early.went.cleared.includes(timer) && !early.went.timers.includes(timer), "a refusal clears the opening's timer")
+  const cancelled = await chooser("", {}, silent)
+  cancelled.$("address").value = "cyfr://link/1/4000/tcabc"
+  cancelled.$("connect").fire("submit")
+  await settled()
+  const held = cancelled.went.timers.find((t) => t.ms === 30000)
+  cancelled.$("unjoin").fire("click")
+  await settled()
+  assert.ok(cancelled.went.cleared.includes(held) && !cancelled.went.timers.includes(held), "Cancel clears it")
+})
+
 // A CYFR that refused this computer at its door is asked nothing more by
 // the page itself: it sets no next ask, so it takes none of that CYFR's
-// joining places, and says that a press opens it once a device allows the
+// joining places, and the page comes at once, saying it answered, each case
+// with its step, and that a press opens it once a device allows the
 // request. A silent one is asked again by itself and says so.
-test("a CYFR that refused this computer at its door: its page waits for nothing and asks nothing by itself", async () => {
+test("a CYFR that refused this computer at its door: its page comes at once, waits for nothing and asks nothing by itself", async () => {
   const PRIVATE = "http://h-xeypbemm44chehc5.localhost:4000"
   const join = {request: "cyfr-join/1/" + "ab".repeat(32), code: "0123456789abcdef", check: "fedcba98", size: 29, path: "M4 4h1v1h-1z", before: true}
   for (const refused of [true, false]) {
@@ -1405,10 +1496,16 @@ test("a CYFR that refused this computer at its door: its page waits for nothing 
     $("address").value = "cyfr://link/1/4000/tcabc"
     $("connect").fire("submit")
     await settled()
-    assert.deepEqual([$("join").hidden, $("silent").hidden, $("waiting").hidden], [false, false, false], `refused ${refused}`)
+    assert.deepEqual([$("join").hidden, $("wait").hidden], [!refused, refused], `refused ${refused}: the page at once, or opening`)
+    if (!refused) assert.equal(await wait(went), 30000)
+    assert.deepEqual([$("join").hidden, $("silent").hidden, $("onlythis").hidden, $("waiting").hidden], [false, false, false, false], `refused ${refused}`)
+    assert.equal($("silent").textContent, refused ? REFUSED : ONE, `refused ${refused}: the cases`)
     assert.equal($("waiting").textContent, refused ? "Once a device of yours allows it, press this CYFR in the list to open it."
       : "Waiting to be let in. The CYFR then opens here by itself.", `refused ${refused}: what the page says of opening`)
     assert.equal(went.timers.some((t) => t.ms === 3000), !refused, `refused ${refused}: a next ask`)
+    $("unjoin").fire("click")
+    await settled()
+    assert.equal($("notice").textContent, "The CYFR at " + PRIVATE + " does not open for you now. " + (refused ? REFUSED : ONE), `refused ${refused}: Cancel`)
   }
 })
 
