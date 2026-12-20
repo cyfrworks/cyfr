@@ -1401,6 +1401,15 @@ defmodule PrismWeb.AquaLiveTest do
       assert choices(view, "#aqua-run-on-model[required] option") ==
                [{"", "Choose a model"} | Enum.map(listing(), &{&1["id"], &1["name"]})]
 
+      # The first model picked stands as the page draws itself again.
+      picked = %{"model" => "opus", "_target" => ["model"]}
+
+      view
+      |> element("#aqua-run-on")
+      |> render_change(Map.put(picked, "brain", "program:opencode"))
+
+      assert has_element?(view, ~s(#aqua-run-on-model option[value="opus"][selected]))
+
       run_on!(view, %{"model" => "opus"})
       settled(fn -> has_element?(view, @pill, "Ready") end, "ready on the model chosen")
       Cyfr.Test.Sandbox.end_views()

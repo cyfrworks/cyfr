@@ -333,9 +333,8 @@ defmodule PrismWeb.AquaLive do
   # taking its own first model, and what its last press was refused with
   # goes.
   def handle_event("run_on_draft", params, socket) do
-    was = socket.assigns.run_on
-    draft = Map.take(params, ~w(brain model))
-    draft = if draft["brain"] != was["brain"], do: Map.delete(draft, "model"), else: draft
+    held = if params["_target"] == ["brain"], do: ~w(brain), else: ~w(brain model)
+    draft = Map.take(params, held)
     {:noreply, socket |> assign(:run_on, draft) |> assign(:run_on_said, nil)}
   end
 
