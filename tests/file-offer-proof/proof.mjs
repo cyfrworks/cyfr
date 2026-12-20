@@ -514,7 +514,9 @@ async function checkThreadScroll(sender, recipient) {
     const at = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
     return { top: r.top, bottom: r.bottom, hit: !!at && el.contains(at) };
   });
-  await recipient.page.locator("#aqua-panel-more").click();
+  // Shut as a person shuts it from its field: Escape. The dots stand under
+  // the sheet the open menu lays over everything else, as the rest does.
+  await recipient.page.locator('#shared-add input[name="person"]').press("Escape");
   await recipient.page.locator("#shared-more").waitFor({ state: "hidden" });
   await recipient.page.locator("#shared-insert").press("Enter");
   await recipient.page.waitForSelector("#shared-insert-list", { state: "attached" });
