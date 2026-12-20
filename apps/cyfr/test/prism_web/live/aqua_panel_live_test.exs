@@ -1118,12 +1118,14 @@ defmodule PrismWeb.AquaPanelLiveTest do
 
   # A card of Aqua's on today's daily thread that waits on the person, put
   # by a turn that then ends: its id.
-  defp daily_asks!(me, title) do
+  defp daily_asks!(me, title), do: asks!(me, today!(me), title)
+
+  # A card of `thread` that waits on the person, put by a turn since ended.
+  defp asks!(me, thread, title) do
     actor = Sanctum.Context.actor(me)
-    today = today!(me)
 
     {:ok, %{turn: turn}} =
-      Arca.TurnStorage.accept_message(actor, today.id, %{
+      Arca.TurnStorage.accept_message(actor, thread.id, %{
         message: %{author: me.user_id, sent_by: "person", content: "ask me"},
         turn: %{agent: "aqua", requested_by: me.user_id, origin: :interactive}
       })
@@ -1139,17 +1141,18 @@ defmodule PrismWeb.AquaPanelLiveTest do
     id
   end
 
-  # The daily thread's canvas dismisses the card `id`.
-  defp canvas_dismiss!(me, id) do
+  # The daily thread's canvas, or `thread`'s own, dismisses the card `id`.
+  defp canvas_dismiss!(me, id), do: canvas_dismiss!(me, today!(me).id, "daily", id)
+
+  defp canvas_dismiss!(me, thread_id, frame, id) do
     {:ok, _} =
-      Arca.Cards.send(Sanctum.Context.actor(me), today!(me).id, %{
-        frame: "daily",
+      Arca.Cards.send(Sanctum.Context.actor(me), thread_id, %{
+        frame: frame,
         canvas: "t:local.canvas:0.11.0",
         acts: [%{"card" => id, "act" => "dismiss"}],
         person_id: me.user_id,
         origin: :interactive,
-        frame_credential:
-          Arca.Test.Cards.frame!(Sanctum.Context.actor(me), "daily", me.user_id).id
+        frame_credential: Arca.Test.Cards.frame!(Sanctum.Context.actor(me), frame, me.user_id).id
       })
   end
 
@@ -1163,22 +1166,22 @@ defmodule PrismWeb.AquaPanelLiveTest do
     # The band is there for a reader to hear before it says anything, first
     # after the head, which holds its controls alone.
     band = ~s(#aqua-panel-sheet > .aqua-panel-head + #aqua-panel-band[role="status"])
-    assert has_element?(panel, band <> " > #aqua-panel-day-waits:only-child", "Needs you")
+    assert has_element?(panel, band <> " > #aqua-panel-waits:only-child", "Needs you")
     assert head_order(panel) == @head_order
 
     canvas_dismiss!(me, first)
-    wait_until(fn -> not has_element?(panel, "#aqua-panel-day-waits") end)
+    wait_until(fn -> not has_element?(panel, "#aqua-panel-waits") end)
     assert has_element?(panel, band)
     refute has_element?(panel, band <> " > *")
 
     second = daily_asks!(me, "Book the hotel?")
-    wait_until(fn -> has_element?(panel, "#aqua-panel-day-waits", "Needs you") end)
+    wait_until(fn -> has_element?(panel, "#aqua-panel-waits", "Needs you") end)
 
     # On a workspace thread it is the strip's Today that says so, and the
     # head's button to it is its name alone.
     pick_own!(panel, work)
     on_thread!(child!(panel, "aqua-panel-pane"), work.id)
-    refute has_element?(panel, "#aqua-panel-day-waits")
+    refute has_element?(panel, "#aqua-panel-waits")
     assert says(panel, "daily") =~ "Needs you"
     assert has_element?(panel, "#aqua-panel-today", ~r/^\s*Today\s*$/)
 
@@ -1194,7 +1197,7 @@ defmodule PrismWeb.AquaPanelLiveTest do
     panel = child!(settled_desktop!(conn, "hand"), "aqua-panel")
     pick_own!(panel, :today)
     assert open?(panel)
-    waits = "#aqua-panel-band > #aqua-panel-day-waits"
+    waits = "#aqua-panel-band > #aqua-panel-waits"
     assert {"Aqua", @head_order} = head(panel)
 
     panel
@@ -1208,17 +1211,49 @@ defmodule PrismWeb.AquaPanelLiveTest do
     Cyfr.Test.Sandbox.end_views()
   end
 
+  for seat <- ["desk", "hand"] do
+    test "a job whose card waits reads Needs you under its own head (#{seat}), not under Today's; " <>
+           "pressed it shows the job's canvas, and it goes as the card is dismissed",
+         %{conn: conn, me: me} do
+      work = workspace!(me, "Trip")
+      card = asks!(me, work, "Which hotel?")
+      desktop = settled_desktop!(conn, unquote(seat))
+      panel = child!(desktop, "aqua-panel")
+      waits = "#aqua-panel-band > #aqua-panel-waits"
+
+      pick_own!(panel, work)
+      on_thread!(child!(panel, "aqua-panel-pane"), work.id)
+      wait_until(fn -> has_element?(panel, waits, "Needs you") end)
+
+      panel |> element(waits) |> render_click()
+      wait_until(fn -> screen(desktop) == work.id end)
+      assert open?(panel) == (unquote(seat) == "desk")
+      assert has_element?(panel, waits, "Needs you")
+
+      if unquote(seat) == "hand", do: to_strip!(panel)
+      pick_own!(panel, :today)
+      wait_until(fn -> screen(desktop) == "daily" and not has_element?(panel, waits) end)
+
+      if unquote(seat) == "hand", do: to_strip!(panel)
+      pick_own!(panel, work)
+      wait_until(fn -> has_element?(panel, waits, "Needs you") end)
+      canvas_dismiss!(me, work.id, work.id, card)
+      wait_until(fn -> not has_element?(panel, waits) end)
+      Cyfr.Test.Sandbox.end_views()
+    end
+  end
+
   test "Needs you, pressed while a page covers the daily thread's canvas, " <>
          "closes the page onto that canvas at its address",
        %{conn: conn, mine: mine, me: me} do
     _card = daily_asks!(me, "Call Ana?")
     desktop = settled_desktop!(conn)
     {panel, _html} = open_panel(desktop)
-    assert has_element?(panel, "#aqua-panel-day-waits", "Needs you")
+    assert has_element?(panel, "#aqua-panel-waits", "Needs you")
     assert screen(desktop) == "daily"
 
     render_hook(desktop, "page_shown", %{"path" => "/a/@me/settings"})
-    panel |> element("#aqua-panel-day-waits") |> render_click()
+    panel |> element("#aqua-panel-waits") |> render_click()
     assert_push_event(desktop, "navigate", move)
 
     assert Map.delete(move, :move) == %{
@@ -1277,7 +1312,7 @@ defmodule PrismWeb.AquaPanelLiveTest do
     panel |> element("#aqua-panel-today") |> render_click()
     {:ok, today} = Threads.day(actor, Aqua.today(me))
     on_thread!(child!(panel, "aqua-panel-pane"), today.id)
-    assert has_element?(panel, "#aqua-panel-day-waits", "Needs you")
+    assert has_element?(panel, "#aqua-panel-waits", "Needs you")
     Cyfr.Test.Sandbox.end_views()
   end
 

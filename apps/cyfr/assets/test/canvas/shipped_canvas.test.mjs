@@ -37,7 +37,6 @@ import {
   answerCard,
   answeredWithError,
   emptyWords,
-  dayHeading,
   choosesAtOnce,
   chooseCard,
   askAqua,
@@ -88,10 +87,10 @@ import {
   today,
   told,
   week
-} from "../../../../../seed/entries/local/t/canvas/0.15.3/src/model.ts"
-import * as canvasModel from "../../../../../seed/entries/local/t/canvas/0.15.3/src/model.ts"
+} from "../../../../../seed/entries/local/t/canvas/0.15.4/src/model.ts"
+import * as canvasModel from "../../../../../seed/entries/local/t/canvas/0.15.4/src/model.ts"
 
-const VERSION = new URL("../../../../../seed/entries/local/t/canvas/0.15.3/", import.meta.url)
+const VERSION = new URL("../../../../../seed/entries/local/t/canvas/0.15.4/", import.meta.url)
 const SCAFFOLD = new URL("../../../lib/compendium/scaffold.ex", import.meta.url)
 
 const manifest = () => JSON.parse(readFileSync(new URL("cyfr-manifest.json", VERSION), "utf8"))
@@ -304,7 +303,7 @@ const {workspace, daily} = vector.bindings
 // The thread the SDK tells a canvas bound to a binding's subject.
 const threadOf = (binding) =>
   binding.subject === "daily"
-    ? {kind: "daily", id: "daily", title: "2026-12-05"}
+    ? {kind: "daily", id: "daily", title: "Today"}
     : {kind: "workspace", id: binding.subject, title: "Move the blog"}
 
 // A binding's picture heard whole, as after an open: each item at its own
@@ -407,15 +406,14 @@ describe("the runs", () => {
     assert.deepEqual(state.runs.map((r) => r.execution_id), ["weather"])
     assert.deepEqual(recentRows(state, 8).rows.map((row) => row.name), ["weather"])
     assert.deepEqual(causes(state), [])
-    assert.equal(today(state, new Date("2026-12-05T09:00:00Z")).sentence, "Your last run finished.")
+    assert.equal(today(state).sentence, "Your last run finished.")
   })
 
-  test("the heading, the week's today and a scheduled run's day are one calendar day, the person's", () => {
+  test("the week's today and a scheduled run's day are one calendar day, the person's", () => {
     // The shell says Kiritimati, where 10:05Z is 00:05 on Sunday the 6th; a run at 11:00Z is that day too.
     const now = new Date("2026-12-05T10:05:00Z")
     const state = fold(zoned("Pacific/Kiritimati"), "schedules.changes", {kind: "changed", schedule_id: "s1", name: "Morning", status: "active", next_run_at: "2026-12-05T11:00:00Z", last_run_at: "2026-10-31T12:30:00Z"}, 1)
     const sunday = new Date("2026-12-06T12:00:00Z")
-    assert.equal(today(state, now).date, sunday.toLocaleDateString(undefined, {weekday: "long", day: "numeric", month: "long", timeZone: "UTC"}))
     const [first] = week(state, now)
     assert.deepEqual(
       [first.today, first.day, first.label, first.next],
@@ -423,15 +421,6 @@ describe("the runs", () => {
     )
     // A run long past is named by its date there: the 31st of October at 12:30Z is the 1st of November.
     assert.equal(scheduleRows(state, now)[0].last, new Date("2026-11-01T12:00:00Z").toLocaleDateString(undefined, {day: "numeric", month: "short", timeZone: "UTC"}))
-  })
-
-  test("the day is said in the person's zone", () => {
-    const now = new Date("2026-12-05T11:00:00Z")
-    const said = (timeZone) => now.toLocaleDateString(undefined, {weekday: "long", day: "numeric", month: "long", timeZone})
-    // The 6th at Kiritimati and the 4th twelve hours west of Greenwich, whatever the frame's own zone.
-    assert.equal(today(zoned("Pacific/Kiritimati"), now).date, said("Pacific/Kiritimati"))
-    assert.equal(today(zoned("Etc/GMT+12"), now).date, said("Etc/GMT+12"))
-    assert.notEqual(said("Pacific/Kiritimati"), said("Etc/GMT+12"))
   })
 })
 
@@ -741,19 +730,19 @@ describe("the delivery contract", () => {
       await settle()
       const lists = ["runs.changes", "schedules.changes", CARDS]
       for (const stream of lists) assert.equal(told(p.state(), stream), false, stream)
-      assert.equal(today(p.state(), new Date()).sentence, "")
+      assert.equal(today(p.state()).sentence, "")
       assert.equal(nothingYet(p.state()), false)
       for (const stream of lists) p.tell(stream, "snapshot")
       for (const stream of lists) assert.equal(told(p.state(), stream), true, stream)
       // With no run the day says nothing of runs, told or not.
-      assert.equal(today(p.state(), new Date()).sentence, "")
+      assert.equal(today(p.state()).sentence, "")
       assert.equal(nothingYet(p.state()), true)
       p.tell("runs.changes", "resync")
       assert.equal(told(p.state(), "runs.changes"), true)
       // A list denied is no longer told: its section says so, and nothing says it is empty.
       p.tell("runs.changes", "denied", {class: "forbidden", message: "x", stage: "admission"})
       assert.equal(told(p.state(), "runs.changes"), false)
-      assert.equal(today(p.state(), new Date()).sentence, "")
+      assert.equal(today(p.state()).sentence, "")
     } finally {
       p.stop()
     }
@@ -950,7 +939,7 @@ describe("what needs attention", () => {
     )
     assert.deepEqual(causes(state), [])
     assert.deepEqual(recentRows(state, 8).rows.map((row) => [row.status, row.reason]), [["warn", "Stopped at a question"], ["warn", "Stopped at a question"]])
-    assert.equal(today(state, new Date()).sentence, "None of your last 2 runs failed.")
+    assert.equal(today(state).sentence, "None of your last 2 runs failed.")
     const causesOfPayload = ["failed", "cancelled", "timed_out", "refused", "needs_setup", "stopped_at_question",
       "rate_limited", "unavailable", "bad_input", "not_found", "uncertain"]
     assert.deepEqual(causesOfPayload.map(shortReason).filter((said) => /wait/i.test(said)), [])
@@ -966,7 +955,7 @@ describe("what needs attention", () => {
     const shown = JSON.stringify([
       causes(state).map(({short, entries}) => [short, entries.map((e) => e.name)]),
       recentRows(state, 20).rows.map(({name, detail, reason, starter}) => [name, detail, reason, starter]),
-      today(state, new Date("2026-11-15T09:00:00Z")).sentence
+      today(state).sentence
     ])
     for (const cls of classes) assert.ok(!shown.includes(cls), cls)
     assert.equal(causes(state)[0].class, undefined)
@@ -977,7 +966,7 @@ describe("what needs attention", () => {
 
   test("each cause is stated alone and drawn as every other is: no grant is said to fix one", () => {
     const state = folded(failedFor("a", "r:local.openai:2.0.0", "setup_required", "needs_setup"))
-    assert.equal(today(state, new Date()).sentence, "Your last run failed.")
+    assert.equal(today(state).sentence, "Your last run failed.")
     assert.match(component("CauseRow"), /<Dot status="warn" \/>/)
   })
 
@@ -989,23 +978,21 @@ describe("what needs attention", () => {
   })
 
   test("the day says how many runs failed", () => {
-    const now = new Date("2026-10-30T09:00:00Z")
-    assert.equal(today(day(), now).sentence, "17 of your last 20 runs failed.")
+    assert.equal(today(day()).sentence, "17 of your last 20 runs failed.")
     const one = folded(
       failedFor("a", "r:local.openai:2.0.0", "setup_required", "needs_setup"),
       failedFor("b", "r:local.openai:2.0.0", "setup_required", "needs_setup"),
       run("c", "completed")
     )
-    assert.equal(today(one, now).sentence, "2 of your last 3 runs failed.")
-    assert.equal(today(folded(run("a", "completed"), run("b", "completed")), now).sentence, "None of your last 2 runs failed.")
-    assert.equal(today(snapshotted(folded(run("a", "started")), "runs.changes"), now).sentence, "")
-    assert.equal(today(snapshotted(EMPTY, "runs.changes"), now).sentence, "")
-    assert.equal(today(EMPTY, now).sentence, "")
-    assert.match(today(EMPTY, now).date, /30/)
+    assert.equal(today(one).sentence, "2 of your last 3 runs failed.")
+    assert.equal(today(folded(run("a", "completed"), run("b", "completed"))).sentence, "None of your last 2 runs failed.")
+    assert.equal(today(snapshotted(folded(run("a", "started")), "runs.changes")).sentence, "")
+    assert.equal(today(snapshotted(EMPTY, "runs.changes")).sentence, "")
+    assert.equal(today(EMPTY).sentence, "")
   })
 
   test("one last run that did not fail is said by how it ended", () => {
-    const said = (item) => today(folded(item), new Date()).sentence
+    const said = (item) => today(folded(item)).sentence
     assert.equal(said(run("a", "completed")), "Your last run finished.")
     assert.equal(said({...run("a", "completed"), answered: "err"}), "Your last run ended with an error.")
     assert.equal(said(failed("a", {error: {class: "confirmation_required", cause: "stopped_at_question"}})), "Your last run stopped at a question.")
@@ -1042,7 +1029,7 @@ describe("a run that answered with an error", () => {
     assert.deepEqual([answeredWithError(answered("a", "err")), answeredWithError(answered("b", "ok")), answeredWithError(run("c", "completed"))], [true, false, false])
     // A run still under way has not answered, whatever it carries.
     assert.equal(answeredWithError({...run("d", "started"), answered: "err"}), false)
-    assert.equal(today(state, new Date()).sentence, "None of your last 3 runs failed.")
+    assert.equal(today(state).sentence, "None of your last 3 runs failed.")
     assert.deepEqual(causes(state), [])
   })
 
@@ -1615,14 +1602,15 @@ describe("the thread's cards", () => {
     assert.match(component("Heading"), /\{said\.some\(Boolean\) && <p>/)
   })
 
-  test("the daily thread is headed by its day as a person writes it, never by digits", () => {
-    const at = new Date("2026-12-18T10:00:00Z")
-    const day = (title, zone = "UTC") => dayHeading({kind: "daily", id: "daily", title}, at, zone)
-    assert.equal(day("2026-12-05"), "Saturday, December 5")
-    // A title that is no day, and no title, read as today in the person's zone.
-    assert.equal(day("Today"), "Friday, December 18")
-    assert.equal(day("", "Pacific/Kiritimati"), "Saturday, December 19")
-    assert.equal(today(bound(EMPTY, {kind: "daily", id: "daily", title: "2026-12-05"}), at).date, "Saturday, December 5")
+  test("the daily thread is headed by the date its cards' stream sends, the same in every zone, and never by digits", () => {
+    const own = {id: "daily", kind: "thread", title: "2026-12-05", status: null, done: 0, of: 0}
+    const opened = bound(EMPTY, {kind: "daily", id: "daily", title: "Today"})
+    const told = (state, item = own, revision = 1) => fold(resynced(state, CARDS), CARDS, item, revision)
+    for (const zone of ["Pacific/Kiritimati", "Etc/GMT+12"]) assert.equal(today(told(zoned(zone, opened))).date, "Saturday, December 5", zone)
+    // The thread's date moves on, and the heading with it.
+    assert.equal(today(told(told(opened), {...own, title: "2026-12-06"}, 2)).date, "Sunday, December 6")
+    // Before the cards are told, the thread's name alone.
+    assert.equal(today(opened).date, "Today")
   })
 
   test("a thread with nothing on it says so in one line with the way to Aqua, once its cards are told", async () => {
@@ -2008,7 +1996,7 @@ describe("a shared thread", () => {
   test("draws the chat's heading and its cards alone, none of the person's own runs or schedules", () => {
     assert.match(
       page(),
-      /if \(state\.thread\?\.kind === "shared"\) \{\s*return \(\s*<main className="stacked">\s*<Heading state=\{state\} now=\{now\} \/>\s*<Thread state=\{state\} \/>\s*<\/main>\s*\);\s*\}/
+      /if \(state\.thread\?\.kind === "shared"\) \{\s*return \(\s*<main className="stacked">\s*<Heading state=\{state\} \/>\s*<Thread state=\{state\} \/>\s*<\/main>\s*\);\s*\}/
     )
   })
 
@@ -2308,6 +2296,14 @@ describe("the page's look", () => {
     for (const [, name] of rest.matchAll(/var\((--[\w-]+)\)/g)) assert.ok(names.has(name) || name === "--inset", name)
   })
 
+  test("lays its parts out in tracks that never grow past it, so a long line is cut and nothing stands off the screen", () => {
+    const sheet = css()
+    for (const rule of ["main", ".column", ".item"])
+      assert.match(sheet, new RegExp(`^${rule.replace(".", "\\.")} \\{[^}]*grid-template-columns: minmax\\(0, 1fr\\);`, "m"), rule)
+    // A card's least width is never more than the page has.
+    for (const [, least] of sheet.matchAll(/repeat\(auto-fill, minmax\((.*), 1fr\)\)/g)) assert.match(least, /^min\(\d+px, 100%\)$/)
+  })
+
   test("text keeps one scale, 14px read, 13px secondary, 12px a label, the heading alone above it, and a control is at least 32px, 40px on the hand", () => {
     const sizes = new Set([...css().matchAll(/font-size: (\d+)px/g)].map(([, px]) => Number(px)))
     assert.deepEqual([...sizes].sort((a, b) => a - b), [12, 13, 14, 22])
@@ -2323,10 +2319,10 @@ describe("the page's look", () => {
 })
 
 describe("the manifest", () => {
-  test("is a tincture by its block alone: no type key, at 0.15.3, the canvas's name", () => {
+  test("is a tincture by its block alone: no type key, at 0.15.4, the canvas's name", () => {
     const declared = manifest()
     assert.equal("type" in declared, false)
-    assert.equal(declared.version, "0.15.3")
+    assert.equal(declared.version, "0.15.4")
     assert.equal(declared.name, "canvas")
     assert.equal(declared.publisher, "local")
     assert.equal(typeof declared.tincture, "object")

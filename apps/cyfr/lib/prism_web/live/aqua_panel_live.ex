@@ -115,8 +115,9 @@ defmodule PrismWeb.AquaPanelLive do
 
   Under the head a band says what the thread says of itself, a chip for
   each thing, and takes no room with nothing to say. What it says today is
-  Needs you, of a card of the daily thread's that waits on the person; a
-  press shows the canvas that card is on (`waits`).
+  Needs you, while a card on the canvas of the thread shown waits on the
+  person: a daily thread's, a workspace thread's, or its room's for a crew
+  member's. A press shows that canvas (`waits`).
 
   On a thread of the person's athanor the panel is the thread, open as
   `PrismWeb.ThreadPaneLive`, which draws a daily thread as one timeline
@@ -1494,7 +1495,7 @@ defmodule PrismWeb.AquaPanelLive do
 
   def handle_event("menu", _params, socket), do: {:noreply, socket}
 
-  # What waits on the person in the daily thread, pressed: its canvas, where
+  # What waits on the person in the thread shown, pressed: its canvas, where
   # the card is, as a press on a thread reaches it, and in the hand, which
   # has one side before the person, that side.
   def handle_event("waits", _params, %{assigns: %{thread: %{} = thread}} = socket) do
@@ -2558,11 +2559,11 @@ defmodule PrismWeb.AquaPanelLive do
         <div id="aqua-panel-band" role="status" class="aqua-panel-band">
           <button
             :if={waits?(assigns)}
-            id="aqua-panel-day-waits"
+            id="aqua-panel-waits"
             type="button"
             phx-click={@open && "waits"}
             aria-disabled={not @open && "true"}
-            title={@open && "Show the daily thread's canvas, where the card waits"}
+            title={@open && "Show the canvas, where the card waits"}
             class="aqua-panel-needs"
           >
             Needs you
@@ -3275,11 +3276,21 @@ defmodule PrismWeb.AquaPanelLive do
   defp chat?(%{external: %{}, to: to}), do: to == "chat"
   defp chat?(%{open: open, screen: screen}), do: not open and shared?(screen)
 
-  # Whether a card of the daily thread shown waits on the person.
-  defp waits?(%{external: nil, daily_waits: waits, thread: thread, screen: screen}),
-    do: waits and (daily?(thread) or (is_nil(thread) and screen == "daily"))
+  # Whether a card on the canvas of the thread shown waits on the person.
+  defp waits?(%{external: nil} = assigns) do
+    case canvas_of(assigns) do
+      "daily" -> assigns.daily_waits
+      id -> assigns.threads |> works() |> Enum.any?(&(&1.id == id and &1.waits_on_you))
+    end
+  end
 
   defp waits?(_assigns), do: false
+
+  # The canvas the thread shown lives in, known before the shell shows it; a
+  # crew member's, or none, is the one on screen.
+  defp canvas_of(%{thread: %{kind: "daily"}}), do: "daily"
+  defp canvas_of(%{thread: %{kind: "workspace", id: id}}), do: id
+  defp canvas_of(%{screen: screen}), do: screen
 
   defp menu_label(true), do: "People and options for this chat"
   defp menu_label(false), do: "This thread's menu"

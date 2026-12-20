@@ -1175,18 +1175,21 @@ export function scope(thread: Thread | null): string | null {
 }
 
 // The daily thread's day as a person writes it, "Friday, December 18": the
-// thread's own day when its title is one (`2026-12-18`, read as that
-// calendar day), today's in the person's zone otherwise.
-export function dayHeading(thread: Thread | null, now: Date, zone: string | null): string {
-  const own = /^(\d{4})-(\d{2})-(\d{2})$/.exec(thread?.title ?? "");
-  const day = own ? Date.UTC(Number(own[1]), Number(own[2]) - 1, Number(own[3])) : calendarDay(now, zone);
-  return said(day, { weekday: "long", month: "long", day: "numeric" });
+// day its own item of the cards names (`2026-12-18`, read as that calendar
+// day), so every screen of one person says one day, whatever zone each is
+// in. Until the cards are told it is the thread's name, "Today".
+export function dayHeading(state: State): string {
+  const own: Item = (state.thread && state.cards.get(state.thread.id)) || {};
+  const title = text(own.title) || state.thread?.title || "";
+  const named = /^(\d{4})-(\d{2})-(\d{2})$/.exec(title);
+  if (!named) return title;
+  return said(Date.UTC(Number(named[1]), Number(named[2]) - 1, Number(named[3])), { weekday: "long", month: "long", day: "numeric" });
 }
 
 // What the day says: the date, and one sentence about the held runs, none
 // while there is no run to speak of.
-export function today(state: State, now: Date): { date: string; sentence: string } {
-  const date = dayHeading(state.thread, now, state.zone);
+export function today(state: State): { date: string; sentence: string } {
+  const date = dayHeading(state);
   const settled = state.runs.filter((run) => run.kind !== "started");
   const failed = settled.filter(runFailed).length;
   if (settled.length === 0) return { date, sentence: "" };

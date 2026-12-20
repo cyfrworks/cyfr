@@ -765,5 +765,13 @@ defmodule Prima.CardTest do
         assert Card.parse_key(bad) == :error
       end
     end
+
+    test "a line's plain keys read as their cards' titles; a key with a day, of no card or inside a word stays" do
+      line = "C3 is done, (C5) waits; C9, 2026-11-29/C3, C3x and aC5 stay."
+      assert Card.keys_in(line) == [3, 5, 9]
+
+      assert Card.titled(line, %{3 => "Buy coffee", 5 => "Which stall?"}) ==
+               "«Buy coffee» is done, («Which stall?») waits; C9, 2026-11-29/C3, C3x and aC5 stay."
+    end
   end
 end

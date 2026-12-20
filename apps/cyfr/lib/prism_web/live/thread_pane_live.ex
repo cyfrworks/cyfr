@@ -125,7 +125,7 @@ defmodule PrismWeb.ThreadPaneLive do
 
   What a turn asks of the browser is its sender's alone, heard by each of
   their panes on the turn's thread: a page the assistant points at is
-  offered as a link under the thread (`<dom>-links`), never followed, so
+  offered as a link under that thread and no other (`<dom>-links`), never followed, so
   the page the person is reading stays, a tincture's as a button, "Open
   ‹name›", whose one press opens it on the desktop, and a thread's
   (`ui.thread.show`) the same by its title; every other intent is pushed
@@ -155,7 +155,7 @@ defmodule PrismWeb.ThreadPaneLive do
   # The `sent_by` of a person's line; any other names an agent.
   @person "person"
 
-  # How many pages the assistant may leave pointed at in the panel at once.
+  # How many pages the assistant may leave pointed at under a thread at once.
   @max_links 5
 
   # The thread events that carry a row the pane draws, each with its files
@@ -276,7 +276,7 @@ defmodule PrismWeb.ThreadPaneLive do
         if(connected?(socket), do: model_ready(ctx, agents(ctx)), else: :pending)
       )
       |> assign(:own?, Users.own_athanor?(ctx.instance, ctx.user_id, ctx.athanor_id))
-      |> assign(:links, [])
+      |> assign(:links, %{})
       |> assign(:held_send, nil)
       |> assign(:model_override, nil)
       |> assign(:models_by_provider, %{})
@@ -392,7 +392,8 @@ defmodule PrismWeb.ThreadPaneLive do
       |> assign(:stop_ends, false)
       # A link to the thread opened has been followed.
       |> update(:links, fn links ->
-        Enum.reject(links, &(thread && String.ends_with?(&1.to, "&ref=" <> thread.id)))
+        opened? = &(thread && String.ends_with?(&1.to, "&ref=" <> thread.id))
+        Map.new(links, fn {id, pages} -> {id, Enum.reject(pages, opened?)} end)
       end)
       |> assign(:reach, %{days: @days, rows: @timeline})
       |> assign(:earlier_read, 0)
@@ -1109,9 +1110,8 @@ defmodule PrismWeb.ThreadPaneLive do
   end
 
   # A page the assistant pointed at, taken or left.
-  def handle_event("dismiss_link", %{"to" => to}, socket) do
-    {:noreply, assign(socket, :links, Enum.reject(socket.assigns.links, &(&1.to == to)))}
-  end
+  def handle_event("dismiss_link", %{"to" => to}, socket),
+    do: {:noreply, put_links(socket, Enum.reject(links_here(socket.assigns), &(&1.to == to)))}
 
   def handle_event("validate_upload", _params, socket), do: {:noreply, socket}
 
@@ -2018,15 +2018,20 @@ defmodule PrismWeb.ThreadPaneLive do
         %{to: to, opens: opens}
       end
 
-    socket =
-      update(socket, :links, fn links ->
-        (Enum.reverse(offered) ++ links) |> Enum.uniq_by(& &1.to) |> Enum.take(@max_links)
-      end)
+    links = (Enum.reverse(offered) ++ links_here(socket.assigns)) |> Enum.uniq_by(& &1.to)
+    socket = put_links(socket, Enum.take(links, @max_links))
 
     if rest == [],
       do: socket,
       else: push_event(socket, "aqua:intents", %{pane: pane_id(socket), intents: rest})
   end
+
+  # The pages pointed at under the thread shown.
+  defp links_here(%{links: links, thread: thread}),
+    do: Map.get(links, thread && thread.id, [])
+
+  defp put_links(%{assigns: %{thread: thread}} = socket, pages),
+    do: update(socket, :links, &Map.put(&1, thread && thread.id, pages))
 
   defp pane_id(socket), do: socket.assigns.dom <> "-pane"
 
@@ -2460,11 +2465,14 @@ defmodule PrismWeb.ThreadPaneLive do
       </div>
 
       <div
-        :if={@links != []}
+        :if={links_here(assigns) != []}
         id={@dom <> "-links"}
         class="flex flex-col gap-1 border-t border-border-default px-3 py-1.5 text-label text-text-muted"
       >
-        <div :for={%{to: to, opens: opens} <- @links} class="flex min-w-0 items-center gap-2">
+        <div
+          :for={%{to: to, opens: opens} <- links_here(assigns)}
+          class="flex min-w-0 items-center gap-2"
+        >
           <.link
             :if={opens}
             navigate={to}
@@ -2556,6 +2564,15 @@ defmodule PrismWeb.ThreadPaneLive do
           <.upload_refusal upload={@uploads.attachments} />
         </div>
 
+        <%!-- Stop stands over the box, as a chat's Insert does, so the box's
+              own line is one in both: attach, the words and Send. --%>
+        <div
+          :if={@running or @paused or @queued > 0 or @stop_ends}
+          id={@dom <> "-stop"}
+          class="flex justify-end"
+        >
+          <.stop_button cancel_requested={@cancel_requested} />
+        </div>
         <div class="flex items-end gap-1.5 rounded-2xl border border-border-control bg-surface-raised p-2 has-[textarea:focus-visible]:outline-3 has-[textarea:focus-visible]:outline-offset-2 has-[textarea:focus-visible]:outline-border-focus">
           <label
             class="icon-button relative cursor-pointer has-focus-visible:outline-3 has-focus-visible:outline-border-focus"
@@ -2598,10 +2615,6 @@ defmodule PrismWeb.ThreadPaneLive do
           >
             Send <.icon name="send" class="h-[18px] w-[18px]" />
           </.button>
-          <.stop_button
-            :if={@running or @paused or @queued > 0 or @stop_ends}
-            cancel_requested={@cancel_requested}
-          />
         </div>
       </form>
     </section>
@@ -3425,10 +3438,6 @@ defmodule PrismWeb.ThreadPaneLive do
 
   defp shown_content(row), do: row.content
 
-  # A card's key in a line an agent wrote, alone as a word: `C17`. A key
-  # another day's thread carries (`2026-12-18/C17`) is left as written.
-  @card_key ~r/(?<![\w\/])C([1-9][0-9]*)(?![\w])/
-
   @doc """
   The titles of the cards `row`'s line names by their keys, read into
   `titles` (`%{thread_id => %{seq => title}}`) when the line names one it
@@ -3441,7 +3450,7 @@ defmodule PrismWeb.ThreadPaneLive do
       when is_binary(thread_id) and is_binary(content) do
     held = Map.get(titles, thread_id, %{})
 
-    if agent_text?(row) and Enum.any?(card_seqs(content), &(not is_map_key(held, &1))) do
+    if agent_text?(row) and Enum.any?(Prima.Card.keys_in(content), &(not is_map_key(held, &1))) do
       case Aqua.card_titles(ctx, thread_id) do
         %{} = read -> Map.put(titles, thread_id, read)
         nil -> titles
@@ -3453,26 +3462,14 @@ defmodule PrismWeb.ThreadPaneLive do
 
   def card_titles(titles, _ctx, _row), do: titles
 
-  defp card_seqs(content),
-    do: for([_key, seq] <- Regex.scan(@card_key, content), do: String.to_integer(seq))
-
   defp agent_text?(row), do: row.kind == "text" and row.sent_by != @person
 
   # A line an agent wrote, each card it names by its key named by its
   # title; a key of no card read stays as written.
   defp named(content, %{thread_id: thread_id} = row, titles) when is_binary(content) do
-    held = Map.get(titles, thread_id, %{})
-
-    if held != %{} and agent_text?(row) do
-      Regex.replace(@card_key, content, fn key, seq ->
-        case held[String.to_integer(seq)] do
-          nil -> key
-          title -> "«" <> title <> "»"
-        end
-      end)
-    else
-      content
-    end
+    if agent_text?(row),
+      do: Prima.Card.titled(content, Map.get(titles, thread_id, %{})),
+      else: content
   end
 
   defp named(content, _row, _titles), do: content
