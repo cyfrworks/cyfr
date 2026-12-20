@@ -2078,7 +2078,7 @@ defmodule Cyfr.Boundaries do
       purge_global: 2,
       refused: 3
     ],
-    "Sanctum.DeviceCerts" => [challenge_key: 3, verify_connect: 4, verify_request: 2],
+    "Sanctum.DeviceCerts" => [challenge_key: 3, now: 0, verify_connect: 4, verify_request: 2],
     "Sanctum.DeviceUnlock" => [
       admit: 5,
       closed: 4,

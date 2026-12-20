@@ -438,7 +438,7 @@ defmodule Emissary.Web.DeviceChannel do
     do: {:ok, %{state | challenge: nil, connect: nil, deadline: nil}}
 
   def handle_info({__MODULE__, :expiry, token}, %{expiry: {token, _timer}} = state) do
-    if now() >= state.cert.expires_at,
+    if Sanctum.DeviceCerts.now() >= state.cert.expires_at,
       do: refuse(assign_call(state), :certificate_expired),
       else: {:ok, arm_expiry(state)}
   end
@@ -528,7 +528,7 @@ defmodule Emissary.Web.DeviceChannel do
   defp receive_message({:proof, %{proof: proof}}, %{client: nil} = state) do
     cond do
       is_nil(state.challenge) -> refuse(state, :proof_unchallenged)
-      now() >= state.challenge.expires_at -> refuse(state, :proof_expired)
+      Sanctum.DeviceCerts.now() >= state.challenge.expires_at -> refuse(state, :proof_expired)
       true -> prove(proof, state)
     end
   end
@@ -576,7 +576,7 @@ defmodule Emissary.Web.DeviceChannel do
          {:proof, %{proof: proof}},
          %{challenge: %Challenge{purpose: :renew} = challenge} = state
        ) do
-    if now() >= challenge.expires_at,
+    if Sanctum.DeviceCerts.now() >= challenge.expires_at,
       do: refuse(state, :proof_expired),
       else: prove(proof, state)
   end
@@ -622,7 +622,7 @@ defmodule Emissary.Web.DeviceChannel do
            state.ctx.client_ip
          ) do
       {:ok, request} ->
-        state = arm(%{state | hello: {:asked, client_id, request}}, request.expires_at - now())
+        state = arm(%{state | hello: {:asked, client_id, request}}, Prima.SignIn.lifetime_ms())
         {:reply, :ok, {:text, wire({:sign_in_request, %{request: request}})}, state}
 
       {:error, reason} ->
@@ -671,9 +671,9 @@ defmodule Emissary.Web.DeviceChannel do
              client_id: client_id,
              device_key: device_key,
              nonce: :crypto.strong_rand_bytes(Challenge.nonce_bytes()),
-             now: now()
+             now: Sanctum.DeviceCerts.now()
            ) do
-      state = arm(%{state | connect: body, challenge: challenge}, challenge.expires_at - now())
+      state = arm(%{state | connect: body, challenge: challenge}, Challenge.lifetime_ms())
       {:reply, :ok, {:text, wire({:challenge, %{challenge: challenge}})}, state}
     else
       {:error, reason} when reason == :unavailable or is_tuple(reason) -> refuse(state, reason)
@@ -1346,12 +1346,17 @@ defmodule Emissary.Web.DeviceChannel do
   defp field_names(map), do: map |> Map.keys() |> Enum.map(&to_string/1) |> Enum.sort()
 
   # The proof must arrive within `ms`: a timer whose token the state
-  # holds, replacing the one before, so a stale timer decides nothing.
+  # holds, replacing the one before, so a stale timer decides nothing. It
+  # counts time passed, not a clock's reading, so no clock set back keeps a
+  # challenge or a hello's request open longer.
   defp arm(state, ms), do: %{state | deadline: timer(state.deadline, :deadline, ms)}
 
   # The bound certificate's expiry, on this home's clock.
   defp arm_expiry(state),
-    do: %{state | expiry: timer(state.expiry, :expiry, state.cert.expires_at - now())}
+    do: %{
+      state
+      | expiry: timer(state.expiry, :expiry, state.cert.expires_at - Sanctum.DeviceCerts.now())
+    }
 
   defp keepalive(state),
     do: %{state | keepalive: timer(state.keepalive, :keepalive, @keepalive_ms)}
@@ -1366,6 +1371,4 @@ defmodule Emissary.Web.DeviceChannel do
   defp cancel(nil), do: false
 
   defp wire(message), do: message |> Device.encode() |> Jason.encode!()
-
-  defp now, do: System.system_time(:millisecond)
 end
