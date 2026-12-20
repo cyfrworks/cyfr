@@ -708,7 +708,7 @@ defmodule PrismWeb.ApiKeysLiveTest do
       assert css =~ ~r/\.page-bar \{[^}]*position: sticky;[^}]*bottom: -2rem;/
       # The scroll it sticks in keeps that much under its content.
       layout = "../../../lib/prism_web/components/layouts/app.html.heex"
-      assert File.read!(Path.expand(layout, __DIR__)) =~ ~r/<main class="[^"]*\bpb-8\b/
+      assert File.read!(Path.expand(layout, __DIR__)) =~ ~r/<main\s[^>]*class="[^"]*\bpb-8\b/
     end
   end
 end
