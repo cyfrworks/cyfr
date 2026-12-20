@@ -982,8 +982,10 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
   `Aqua.known_program/2` keeps: the `listing` it last gave, which names a
   stored choice and grants nothing, the `version` it last named, how it
   last answered, `checked`, and whether it is being installed now,
-  `installing`; and `checking`, whether it is one of the
-  programs the page names as being checked now.
+  `installing`; `checking`, whether it is one of the
+  programs the page names as being checked now; and `was`, the account
+  it stood on before the page heard from it, which a press's ask leaves
+  standing while it runs.
   """
   @spec known(term(), [String.t()], map(), [String.t()]) :: map()
   def known(ctx, programs, accounts, checking) do
@@ -997,7 +999,8 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
          version: known.version,
          checked: known.checked,
          installing: known.installing,
-         checking: program in checking or known.checking
+         checking: program in checking or known.checking,
+         was: account(:error, known)
        }}
     end)
   end
@@ -2562,11 +2565,13 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
   slot :inner_block, required: true
   slot :note
 
-  # The last row of every form that offers a program's models, New crew
-  # member and a member's Edit: its button, then where the program's list
-  # stands (`listing_line/1`), then its note. Under every control, so none
-  # moves as the list comes and that line goes.
-  defp form_foot(assigns) do
+  @doc """
+  The last row of every form that offers a program's models, New crew
+  member, a member's Edit and the Aqua page's second step: its button,
+  then where the program's list stands, then its note. Under every
+  control, so none moves as the list comes and that line goes.
+  """
+  def form_foot(assigns) do
     ~H"""
     <div data-test="form-foot" class="flex flex-wrap items-center gap-x-3 gap-y-1 pt-1">
       {render_slot(@inner_block)}
