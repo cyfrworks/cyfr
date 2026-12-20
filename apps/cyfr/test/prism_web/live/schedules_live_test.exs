@@ -830,6 +830,91 @@ defmodule PrismWeb.SchedulesLiveTest do
       assert words.("0 24 * * *", winter, "Etc/UTC") == nil
     end
 
+    # The third press: Monday, Wednesday and Friday at midnight UTC read
+    # raw on both screens, though a range of days read in words.
+    test "a schedule on a list of days reads in words on each screen, its days moved with the hour",
+         %{conn: conn, ctx: ctx} do
+      row = line!(ctx, "shop check", %{cron_expression: "0 0 * * 1,3,5"})
+
+      {east, _html} = on_screen(conn, "Asia/Singapore")
+      when_east = east |> element(~s(#schedule-rows [data-test="schedule-when"])) |> render()
+      assert when_east =~ "Monday, Wednesday and Friday at 8:00 AM"
+      refute when_east =~ "1,3,5"
+
+      # Midnight UTC is the afternoon before in Los Angeles.
+      {west, _html} = on_screen(conn, "America/Los_Angeles")
+      assert row_text(west, row) =~ ~r/Tuesday, Thursday and Sunday at [45]:00 PM/
+      when_west = west |> element(~s(#schedule-rows [data-test="schedule-when"])) |> render()
+      refute when_west =~ "1,3,5"
+      # The cron stands among the details once the row speaks it.
+      assert has_element?(west, ~s([data-test="schedule-cron-expression"]), "0 0 * * 1,3,5")
+    end
+
+    test "any set of days of the week, and a few days of the month, read in words east and west of UTC" do
+      words = fn cron, zone ->
+        PrismWeb.SchedulesLive.when_words(cron, ~U[2026-01-15 12:00:00Z], fn at ->
+          {:ok, local} = DateTime.shift_zone(at, zone, Tz.TimeZoneDatabase)
+          local
+        end)
+      end
+
+      # In January Singapore is UTC+8, Auckland UTC+13, Los Angeles UTC-8.
+      shapes = [
+        {"0 0 * * 0-6", "Every day at 8:00 AM", "Every day at 4:00 PM"},
+        {"0 0 * * 1-5", "Weekdays at 8:00 AM", "Sunday to Thursday at 4:00 PM"},
+        {"0 12 * * 0,6", "Weekends at 8:00 PM", "Weekends at 4:00 AM"},
+        {"0 0 * * 6,0", "Weekends at 8:00 AM", "Friday and Saturday at 4:00 PM"},
+        {"0 0 * * 3", "Every Wednesday at 8:00 AM", "Every Tuesday at 4:00 PM"},
+        {"0 0 * * 2-6", "Tuesday to Saturday at 8:00 AM", "Weekdays at 4:00 PM"},
+        {"0 0 * * 5,6,0,1", "Friday to Monday at 8:00 AM", "Thursday to Sunday at 4:00 PM"},
+        {"0 0 * * 1,3,5", "Monday, Wednesday and Friday at 8:00 AM",
+         "Tuesday, Thursday and Sunday at 4:00 PM"},
+        {"0 0 * * 1,4", "Monday and Thursday at 8:00 AM", "Wednesday and Sunday at 4:00 PM"},
+        {"0 0 1 * *", "The 1st of every month at 8:00 AM",
+         "The last day of every month at 4:00 PM"},
+        {"0 0 1,15 * *", "The 1st and the 15th of every month at 8:00 AM",
+         "The 14th and the last day of every month at 4:00 PM"},
+        {"0 0 2,12,22 * *", "The 2nd, the 12th and the 22nd of every month at 8:00 AM",
+         "The 1st, the 11th and the 21st of every month at 4:00 PM"}
+      ]
+
+      for {cron, east, west} <- shapes do
+        assert {cron, words.(cron, "Asia/Singapore")} == {cron, east}
+        assert {cron, words.(cron, "America/Los_Angeles")} == {cron, west}
+      end
+
+      # Late enough in UTC, the days east are the next ones.
+      assert words.("0 12 * * 1,3,5", "Pacific/Auckland") ==
+               "Tuesday, Thursday and Saturday at 1:00 AM"
+
+      assert words.("0 20 * * 6,0", "Asia/Singapore") == "Sunday and Monday at 4:00 AM"
+      assert words.("0 20 * * 1-5", "Asia/Singapore") == "Tuesday to Saturday at 4:00 AM"
+
+      assert words.("0 20 1,15 * *", "Asia/Singapore") ==
+               "The 2nd and the 16th of every month at 4:00 AM"
+
+      # No zone known: UTC, said.
+      assert PrismWeb.SchedulesLive.when_words("0 0 * * 1,3,5", ~U[2026-01-15 12:00:00Z], fn _ ->
+               nil
+             end) == "Monday, Wednesday and Friday at 12:00 AM UTC"
+
+      # What no short line says truly is shown as written: several times,
+      # both kinds of day, more than three days of the month, a day of the
+      # month not every month has, or one moved onto such a day.
+      for cron <- [
+            "0 9,17 * * 1,3,5",
+            "0 9 1 * 1",
+            "0 9 1,8,15,22 * *",
+            "0 9 29 * *",
+            "0 9 * 1-6 1,3"
+          ] do
+        assert {cron, words.(cron, "Etc/UTC")} == {cron, nil}
+      end
+
+      assert words.("0 20 28 * *", "Asia/Singapore") == nil
+      assert words.("0 20 28 * *", "Etc/UTC") == "The 28th of every month at 8:00 PM"
+    end
+
     # The span ("in 1h") and, under it, the instant in the person's own
     # zone: no hover holds a time.
     test "a row's next run shows the instant under its span, in the person's own zone",
