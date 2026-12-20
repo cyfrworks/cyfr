@@ -44,7 +44,7 @@ defmodule Cyfr.DocsDriftTest do
     assert paragraph =~ "the first step, **Connect a program or a key**,"
     assert page =~ ~s(title="Connect a program or a key")
     assert paragraph =~ "press **Run Aqua on OpenCode**"
-    assert page =~ ~r/id="aqua-run-on-press">Run Aqua on \{@chosen\.title\}</
+    assert page =~ ~r/id="aqua-run-on-press"[^>]*>\s*Run Aqua on \{@chosen\.title\}\s*</
     refute paragraph =~ "Set up Aqua"
     refute paragraph =~ "tick OpenCode"
   end
