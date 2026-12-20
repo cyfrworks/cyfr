@@ -5503,7 +5503,8 @@ defmodule PrismWeb.AquaPanelLiveTest do
       Cyfr.Test.Sandbox.end_views()
     end
 
-    test "New under Aqua opens the panel on today's thread, made then, and its canvas, with the box ready",
+    test "New under Aqua is new work: nothing is made until the person sends, and the send " <>
+           "opens a workspace thread of its own, their words its opening, where they stand",
          %{conn: conn, me: me, team: team} do
       actor = Sanctum.Context.actor(me)
       day = Aqua.today(me)
@@ -5515,26 +5516,117 @@ defmodule PrismWeb.AquaPanelLiveTest do
       assert letters(panel, "daily") == to_string(day.day)
       assert says(panel, "daily") == today(me)
 
-      new = ~s(#aqua-strip-start[aria-label="New work with Aqua"])
+      new = ~s(#aqua-strip-start[aria-label="New workspace thread"])
+      assert has_element?(panel, new, "a thread for one piece of work")
       panel |> element(new, "New") |> render_click()
       assert_push_event(panel, "aqua:compose", %{})
-      assert {:ok, today} = Threads.day(actor, day)
-      pane = on_thread!(child!(panel, "aqua-panel-pane"), today.id)
-      assert has_element?(child!(desktop!(conn), "aqua-panel"), "#aqua-panel-sheet")
+      pane = child!(panel, "aqua-panel-pane")
+      wait_until(fn -> :sys.get_state(pane.pid).socket.assigns.drafting end)
 
-      # From a chat, Aqua's New leaves it for today's thread.
+      # The panel on no thread: headed New work, New's row marked and no
+      # thread's, nothing in a menu, the box asking what is to be done and
+      # taking words alone.
+      assert has_element?(panel, "#aqua-panel-day-name", "New work")
+      assert has_element?(panel, ~s(#aqua-strip-start[aria-current="true"]))
+      assert marked(panel) == []
+      refute has_element?(panel, "#aqua-panel-more")
+      refute has_element?(panel, ~s(#aqua-panel-sheet [data-test="sides"]))
+      assert has_element?(pane, "#aqua-panel-pane-thread", "It gets a thread of its own.")
+      assert has_element?(pane, "#aqua-panel-pane-thread", "Files can be added once it is sent.")
+      assert has_element?(pane, ~s(textarea[placeholder="What do you want done?"]))
+      refute has_element?(pane, ~s(#aqua-panel-pane-composer input[type="file"]))
+
+      # The press made nothing, and leaving leaves nothing.
+      assert {:error, :not_found} = Threads.day(actor, day)
       pick_chat!(panel, team)
       external!(panel, team)
-      assert marked(panel) == [team.id]
+      assert Threads.list(actor, kind: "workspace") == []
+      assert unwritten_today?(actor, day)
+
+      # From a chat, Aqua's New leaves it for new work.
       panel |> aqua!() |> element(new) |> render_click()
-      assert_push_event(panel, "aqua:compose", %{})
-      wait_until(fn -> marked(panel) == ["daily"] end)
+      wait_until(fn -> :sys.get_state(pane.pid).socket.assigns.drafting end)
       assert has_element?(panel, ~s(#aqua-panel-sheet[data-to="aqua"]))
-      on_thread!(pane, today.id)
       refute has_element?(panel, "#aqua-panel-about")
       refute find_live_child(panel, "chat-thread-" <> team.id)
 
+      words = "\n\nPlan the garden\nwith raised beds by the fence"
+      pane |> form("#aqua-panel-pane-composer", %{"message" => words}) |> render_submit()
+
+      assert [work] = Threads.list(actor, kind: "workspace")
+      assert %{title: "Plan the garden", tags: tags} = work
+      assert tags in [nil, []]
+      on_thread!(pane, work.id)
+      refute :sys.get_state(pane.pid).socket.assigns.drafting
+      wait_until(fn -> has_element?(panel, "#aqua-panel-day-name", "Plan the garden") end)
+      assert has_element?(panel, "#aqua-panel-more")
+      assert has_element?(panel, "#aqua-panel-tabs")
+      assert marked(panel) == [work.id]
+
+      me_id = me.user_id
+      trimmed = String.trim(words)
+
+      assert [%{kind: "opening", author: ^me_id, content: ^trimmed}] =
+               Threads.messages(actor, work.id)
+
+      # Today's thread holds the pointer alone: the words went to the new
+      # thread, never to today's.
+      {:ok, today} = Threads.day(actor, day)
+
+      assert [%{kind: "pointer", author: ^me_id, workspace_id: id}] =
+               Threads.messages(actor, today.id)
+
+      assert id == work.id
+
       Cyfr.Test.Sandbox.end_views()
+    end
+
+    # Today's thread holds nothing: unmade, or made by a chat's pick with
+    # no line in it.
+    defp unwritten_today?(actor, day) do
+      case Threads.day(actor, day) do
+        {:error, :not_found} -> true
+        {:ok, today} -> Threads.messages(actor, today.id) == []
+      end
+    end
+
+    test "new work refused keeps its words in the box and says why, and opens nothing",
+         %{conn: conn, me: me} do
+      actor = Sanctum.Context.actor(me)
+      panel = child!(settled_desktop!(conn), "aqua-panel")
+      panel |> element("#aqua-strip-start") |> render_click()
+      pane = child!(panel, "aqua-panel-pane")
+      wait_until(fn -> :sys.get_state(pane.pid).socket.assigns.drafting end)
+
+      # More than an opening holds.
+      words = String.duplicate("a", 32 * 1024 + 1)
+      pane |> element("#aqua-panel-pane-textarea") |> render_change(%{"message" => words})
+      html = pane |> form("#aqua-panel-pane-composer", %{"message" => words}) |> render_submit()
+
+      assert html =~ "That is too long for new work: up to 32 KiB of text."
+      assert :sys.get_state(pane.pid).socket.assigns.drafting
+      assert :sys.get_state(pane.pid).socket.assigns.input == words
+      assert Threads.list(actor, kind: "workspace") == []
+
+      Cyfr.Test.Sandbox.end_views()
+    end
+
+    test "new work's title is its first line holding words, cut at a word within 64 characters, " <>
+           "or at 64 in one long word, and the title rule takes each" do
+      long_word = String.duplicate("m", 70)
+      words = Enum.map_join(1..20, " ", &"word#{&1}")
+
+      for {typed, title} <- [
+            {"\n \n  Plan the garden  \nmore", "Plan the garden"},
+            {long_word, String.duplicate("m", 64)},
+            {"\r\n" <> long_word <> " after", String.duplicate("m", 64)},
+            {words, "word1 word2 word3 word4 word5 word6 word7 word8 word9 word10"},
+            {"tab\there\u0085and", "tab here and"},
+            {" \n\u2028\t", "New work"}
+          ] do
+        assert Aqua.title_from(typed) == title
+        assert {:ok, ^title} = Aqua.Crew.parse_title(title, "workspace.open")
+      end
     end
 
     test "the pin lays the panel over the canvas or keeps it beside: written to the person's preferences, which a new panel reads",

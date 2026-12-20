@@ -647,11 +647,8 @@ defmodule Aqua.Providers.WorkspaceTest do
                  })
                )
 
-      # The person's session names a daily thread and its posts, or nothing.
+      # The person's session names a daily thread, or opens nothing.
       assert {:error, {:invalid_argument, _}} = Workspace.handle("workspace", ctx, args)
-
-      assert {:error, {:invalid_argument, _}} =
-               Workspace.handle("workspace", ctx, Map.merge(args, %{"thread" => daily.id}))
 
       workspace = open!(ctx, daily)
 
@@ -672,6 +669,56 @@ defmodule Aqua.Providers.WorkspaceTest do
                open(ctx, daily, %{"refs" => Enum.map(1..21, &"msg_#{&1}")})
 
       assert [_one] = Threads.list(actor(ctx), kind: "workspace")
+    end
+
+    test "the person's own words, naming no post of the daily thread, open a thread of their " <>
+           "own: the pointer is the one line on the daily thread, and the report lands there",
+         %{ctx: ctx, daily: daily} do
+      script!([
+        call("r1", "workspace", %{
+          "action" => "report",
+          "outcome" => "done",
+          "summary" => "The garden is planned."
+        }),
+        reply("Reported."),
+        reply("Your garden plan is ready.")
+      ])
+
+      ask = "Plan the garden\nwith raised beds"
+
+      assert {:ok, %{workspace: id, title: "Plan the garden", tags: []}} =
+               Workspace.handle("workspace", ctx, %{
+                 "action" => "open",
+                 "thread" => daily.id,
+                 "title" => "Plan the garden",
+                 "ask" => ask
+               })
+
+      assert %{opened_from: nil, workspace_state: "open"} = thread(ctx, id)
+      me = ctx.user_id
+      daily_id = daily.id
+
+      # Their words are the opening, theirs, and name the daily thread and
+      # no post of it.
+      assert [%{kind: "opening", author: ^me, content: ^ask} = opening] = rows(ctx, id)
+
+      assert %{"ask" => ^ask, "asked_by" => ^me, "from" => from, "refs" => []} =
+               Tape.payload(opening)
+
+      assert from == %{"thread" => daily_id}
+
+      # Nothing of theirs stands on the daily thread but the pointer.
+      assert [%{kind: "pointer", author: ^me, workspace_id: ^id}] = rows(ctx, daily.id)
+
+      assert {:ok, %{"applied" => 1}} = drain(ctx)
+      [%{turn_id: turn_id}] = Enum.filter(rows(ctx, id), &(&1.kind == "opening"))
+      await_status(ctx, turn_id, "completed")
+      assert %{} = Crew.drain_all(Instances.a())
+
+      {:ok, today} = Aqua.Day.current(ctx)
+
+      assert [%{content: "The garden is planned.", workspace_id: ^id}] =
+               Enum.filter(rows(ctx, today.id), &(&1.kind == "report"))
     end
 
     test "a new thread asks nothing of the person's screen: the post in their daily thread names it",

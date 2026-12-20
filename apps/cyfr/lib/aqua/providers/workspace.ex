@@ -63,7 +63,11 @@ defmodule Aqua.Providers.Workspace do
   other kind of thread is refused `:not_addressable`. Outside a chain it
   is the person's own interactive session (`consent: :interactive`),
   naming a daily thread of their athanor and posts of it, the newest of
-  which asked. `report` is a chain's only, from a turn of the workspace
+  which asked, or none: an opening with no posts is the person's own
+  words, written for this thread alone (New in Aqua's panel,
+  `PrismWeb.ThreadPaneLive`), and its envelope names the daily thread
+  and no asking post. Either way the pointer and the report land on
+  that daily thread. `report` is a chain's only, from a turn of the workspace
   thread it reports. `canvas` is a chain's only, the soul's own turn
   under its person (`Arca.TurnStorage.own_turn/3`): from a daily thread
   for a workspace thread it names, or from a workspace thread for itself;
@@ -139,7 +143,7 @@ defmodule Aqua.Providers.Workspace do
             ),
             Arg.new("refs", {:array, Arg.new(nil, :string)},
               description:
-                "open: up to #{@refs_max} ids of that daily thread's posts the work refers to, read as they are when the work starts"
+                "open: up to #{@refs_max} ids of that daily thread's posts the work refers to, read as they are when the work starts; the person's own opening may name none, its ask then their words for this thread alone"
             ),
             Arg.new("attachments", {:array, file},
               description:
@@ -461,32 +465,36 @@ defmodule Aqua.Providers.Workspace do
   defp opener(%Context{user_id: user_id} = ctx, %{"thread" => thread_id} = args)
        when is_binary(user_id) and is_binary(thread_id) do
     with :ok <- Aqua.Runner.Admission.standing(ctx, ctx.athanor_id),
-         {:ok, %{kind: "daily"} = daily} <- thread(ctx, thread_id),
-         [_ | _] = ids <- args["refs"] || {:error, :refs_required} do
+         {:ok, %{kind: "daily"} = daily} <- thread(ctx, thread_id) do
       {:ok,
        %{
          turn: nil,
          daily: daily,
          person: user_id,
          origin: ctx.origin,
-         asked: List.last(ids),
+         asked: newest(args["refs"]),
          author: user_id,
          sent_by: Aqua.Runner.Admission.person()
        }}
     else
       {:ok, _not_daily} -> {:error, :not_a_daily_thread}
-      [] -> {:error, :refs_required}
       {:error, _} = refused -> refused
     end
   end
 
   defp opener(%Context{}, _args), do: {:error, :thread_required}
 
+  # The post that asked, the newest the person names; none for words
+  # written for the thread itself. `refs/3` holds the list to its shape.
+  defp newest([_ | _] = ids), do: List.last(ids)
+  defp newest(_none), do: nil
+
   # Where the opening was asked: the daily thread and message, and the
   # turn that opened it, whose chat asked beside the workspace thread's
   # turn is bound to (`Aqua.Crew`).
   defp from_of(%{daily: daily, asked: asked, turn: turn}) do
-    from = %{"thread" => daily.id, "message" => asked}
+    from = %{"thread" => daily.id}
+    from = if asked, do: Map.put(from, "message", asked), else: from
     if turn, do: Map.put(from, "turn", turn.id), else: from
   end
 
@@ -975,9 +983,6 @@ defmodule Aqua.Providers.Workspace do
 
   defp refusal(:thread_required),
     do: {:invalid_argument, "workspace.open names the daily thread its posts are of"}
-
-  defp refusal(:refs_required),
-    do: {:invalid_argument, "workspace.open names at least one post of that daily thread"}
 
   defp refusal(:reported),
     do: {:conflict, "this turn has reported its work already"}

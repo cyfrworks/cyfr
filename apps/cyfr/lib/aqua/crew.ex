@@ -576,6 +576,46 @@ defmodule Aqua.Crew do
     do: {:error, {:invalid_argument, "#{operation} takes 'title' as text"}}
 
   @doc """
+  The title a workspace thread the person opens with their own words
+  starts with, one `parse_title/2` takes: the first line of the words
+  that holds any, cut at the last space within `title_max/0` characters,
+  counted as that rule counts them, or at that many where one word runs
+  past it. Aqua's first turn there names it like the person's others.
+  """
+  @spec title_from(String.t()) :: String.t()
+  def title_from(words) do
+    max = @title_max
+
+    line =
+      words
+      |> String.split(["\r\n", "\n", "\r", "\u2028", "\u2029"])
+      |> Enum.map(&plain/1)
+      |> Enum.find("New work", &(&1 != ""))
+
+    case String.codepoints(line) do
+      points when length(points) <= max ->
+        line
+
+      points ->
+        head = points |> Enum.take(max + 1) |> Enum.join()
+
+        case Regex.run(~r/^(.*\S)\s/su, head) do
+          [_, cut] -> cut
+          nil -> points |> Enum.take(max) |> Enum.join()
+        end
+    end
+  end
+
+  # A line as a title holds it: what the title rule refuses a space, and
+  # spaces run together.
+  defp plain(line) do
+    line
+    |> String.replace(@title_control, " ")
+    |> String.replace(~r/\s+/u, " ")
+    |> String.trim()
+  end
+
+  @doc """
   A workspace thread's tags as `operation` takes them, measured as they
   are kept: each trimmed and written in lower case, 1 to `tag_max/0` code
   points of plain text on one line with no comma, a repeat dropped and

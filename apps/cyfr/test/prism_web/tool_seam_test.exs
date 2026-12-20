@@ -324,7 +324,8 @@ defmodule PrismWeb.ToolSeamTest do
 
   # The chat's verbs go through the tool surface: the same `thread` and
   # `shared_thread` actions a headless client calls, from the views that
-  # hold them: Aqua's pane for the person's own threads, the panel, which
+  # hold them: Aqua's pane for the person's own threads, a workspace
+  # thread their new work opens among them, the panel, which
   # makes the person's own day and their threads with people, and the
   # shared thread it opens for the threads they share. None of them writes
   # a thread through its store or its authority's facade: the tool is the
@@ -333,7 +334,7 @@ defmodule PrismWeb.ToolSeamTest do
   # of the thread's.
   @chat_verbs %{
     "apps/cyfr/lib/prism_web/live/thread_pane_live.ex" =>
-      ~w(thread.today thread.attach thread.send thread.discard thread.stop),
+      ~w(thread.today thread.attach thread.send thread.discard thread.stop workspace.open),
     "apps/cyfr/lib/prism_web/live/aqua_panel_live.ex" =>
       ~w(thread.today shared_thread.create shared_thread.add shared_thread.pair),
     "apps/cyfr/lib/prism_web/live/shared_thread_live.ex" =>

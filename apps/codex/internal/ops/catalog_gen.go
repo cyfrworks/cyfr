@@ -9153,7 +9153,7 @@ type WorkspaceOpenArgs struct {
 	Workspace Field[string] `json:"workspace,omitzero"`
 	// open: the daily thread the posts are of, when the person opens one; a turn opens from its own
 	Thread Field[string] `json:"thread,omitzero"`
-	// open: up to 20 ids of that daily thread's posts the work refers to, read as they are when the work starts
+	// open: up to 20 ids of that daily thread's posts the work refers to, read as they are when the work starts; the person's own opening may name none, its ask then their words for this thread alone
 	Refs Field[[]string] `json:"refs,omitzero"`
 	// open: files of that daily thread's posts to carry into the workspace thread, each {message_id, stored_name}
 	Attachments Field[[]WorkspaceOpenArgsAttachmentsItem] `json:"attachments,omitzero"`

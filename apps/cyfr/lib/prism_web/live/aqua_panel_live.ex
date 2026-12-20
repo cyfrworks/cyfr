@@ -47,9 +47,12 @@ defmodule PrismWeb.AquaPanelLive do
   is unfolded or not, and the row that keeps it out of sight wears its
   numbers (`read_beneath/1`).
 
-  Under the list New makes the tab's kind. Under Aqua it shows today's
-  thread with the box ready: a piece of work starts with what the person
-  asks Aqua (`new_work`). Under Chats it opens a card beside the strip
+  Under the list New makes the tab's kind. Under Aqua it is new work
+  (`new_work`, `drafting`): the panel on no thread, headed New work, with
+  neither the thread's menu nor the hand's two sides, since there is no
+  thread yet, and its pane's box ready; the send opens a workspace thread
+  of its own (`PrismWeb.ThreadPaneLive`), which the panel then shows as
+  any. Leaving it before the send leaves nothing. Under Chats it opens a card beside the strip
   (`people`, `starting`) with the people admitted to this CYFR
   (`shared_thread.people_here`), a click on whom finds or makes the pair
   of the two of them (`shared_thread.pair`) and picks it, and where that
@@ -263,6 +266,8 @@ defmodule PrismWeb.AquaPanelLive do
       # for their menu, which its head opened (`menu`).
       |> assign(:menu, false)
       |> assign(:thread, nil)
+      # New work on screen, before its send makes its thread.
+      |> assign(:drafting, false)
       |> assign(:day, nil)
       |> assign(:today, nil)
       |> assign(:unread, 0)
@@ -758,6 +763,7 @@ defmodule PrismWeb.AquaPanelLive do
     if(held && thread && held.id != thread.id, do: end_news(socket), else: socket)
     |> leave_start()
     |> assign(:thread, thread)
+    |> assign(:drafting, false)
     |> assign(:tab, "thread")
     |> assign(:steps, nil)
     |> read_threads()
@@ -1091,11 +1097,20 @@ defmodule PrismWeb.AquaPanelLive do
   # switch, which would read the thread it turns to.
   defp switch_pane(%{assigns: %{pane: pid} = assigns} = socket, thread) when is_pid(pid) do
     socket = if in_sight(assigns) == true, do: socket, else: tell_sight(socket)
-    send(pid, {:switch_thread, thread && thread.id})
+    send(pid, {:switch_thread, if(thread == :new, do: :new, else: thread && thread.id)})
     socket
   end
 
   defp switch_pane(socket, _thread), do: socket
+
+  # The pane turned to what the panel shows.
+  defp switch_pane(socket),
+    do: switch_pane(socket, if(socket.assigns.drafting, do: :new, else: socket.assigns.thread))
+
+  # What the pane is on when it shows what the panel does: new work, or the
+  # thread's id.
+  defp pane_on(%{drafting: true}), do: :new
+  defp pane_on(%{thread: thread}), do: thread && thread.id
 
   # ============================================================================
   # External threads
@@ -1572,11 +1587,19 @@ defmodule PrismWeb.AquaPanelLive do
 
   def handle_event("close_people", _params, socket), do: {:noreply, socket}
 
-  # New under Aqua: a piece of work starts with what the person asks
-  # Aqua, so today's thread is shown with its box ready.
-  def handle_event("new_work", params, socket) do
-    {:noreply, socket} = handle_event("today", params, socket)
-    {:noreply, push_event(socket, "aqua:compose", %{})}
+  # New under Aqua: new work, on no thread until its send opens one; the
+  # canvas stays as it is till then.
+  def handle_event("new_work", _params, socket) do
+    {:noreply,
+     socket
+     |> from_strip()
+     |> end_refusal()
+     |> drop_external()
+     |> end_news()
+     |> leave_start()
+     |> assign(thread: nil, drafting: true, showing: "thread", tab: "thread", steps: nil)
+     |> switch_pane(:new)
+     |> push_event("aqua:compose", %{})}
   end
 
   # In a chat, "Ask Aqua about this chat": today's thread with the chat
@@ -1797,11 +1820,9 @@ defmodule PrismWeb.AquaPanelLive do
   # The pane is live: this is where a thread switch goes, and the room and
   # its sight are told it again.
   @impl true
-  def handle_info({:pane, _pane, {:ready, pid, thread_id}}, socket) do
+  def handle_info({:pane, _pane, {:ready, pid, on}}, socket) do
     socket = assign(socket, pane: pid, told_room: nil, told_sight: nil)
-    current = socket.assigns.thread && socket.assigns.thread.id
-    socket = if current != thread_id, do: switch_pane(socket, socket.assigns.thread), else: socket
-    {:noreply, socket}
+    {:noreply, if(on != pane_on(socket.assigns), do: switch_pane(socket), else: socket)}
   end
 
   # The pane asked for a thread of the person's: a crew member's thread or
@@ -2247,15 +2268,16 @@ defmodule PrismWeb.AquaPanelLive do
             </button>
           </li>
         </ul>
-        <%!-- New is of the tab's kind: a piece of work with Aqua at once, or
-              the card of people to write to. --%>
+        <%!-- New is of the tab's kind: new work, which its send gives a
+              thread of its own, or the card of people to write to. --%>
         <button
           :if={@phase == :ready}
           id="aqua-strip-start"
           type="button"
           phx-click={start_event(@door, @starting)}
-          aria-label={if @door == "chats", do: "New chat", else: "New work with Aqua"}
+          aria-label={if @door == "chats", do: "New chat", else: "New workspace thread"}
           aria-expanded={@door == "chats" && to_string(@starting)}
+          aria-current={(@door == "aqua" and @drafting and @open) && "true"}
           class="aqua-strip-row aqua-strip-start"
         >
           <span class="aqua-strip-icon" aria-hidden="true"><.icon name="plus" /></span>
@@ -2263,7 +2285,11 @@ defmodule PrismWeb.AquaPanelLive do
             words={[
               if((@door == "chats" and @threads) && @strip == [], do: "Start a chat", else: "New")
             ]}
-            hint={if @door == "chats", do: "chat with a person or a group", else: "work with Aqua"}
+            hint={
+              if @door == "chats",
+                do: "chat with a person or a group",
+                else: "a thread for one piece of work"
+            }
           />
         </button>
 
@@ -2523,13 +2549,16 @@ defmodule PrismWeb.AquaPanelLive do
                 Today
               </button>
           <% end %>
-          <.sides at={if @open, do: "messages", else: "canvas"} />
+          <%!-- New work has no thread yet: no canvas of its own to turn
+                to and nothing in a menu. --%>
+          <.sides :if={not @drafting} at={if @open, do: "messages", else: "canvas"} />
           <%!-- The menu of what the panel shows, which the panel's hook
                 opens and closes: the pane's, of the thread's model, soul or
                 role and usage, or the chat's, of its people and what is done
                 to it. --%>
           <% chat? = chat?(assigns) %>
           <button
+            :if={chat? or not @drafting}
             id="aqua-panel-more"
             type="button"
             data-aqua-menu-toggle
@@ -2727,6 +2756,7 @@ defmodule PrismWeb.AquaPanelLive do
                   %{
                     "athanor_id" => @athanor.id,
                     "thread_id" => @thread && @thread.id,
+                    "new_work" => @drafting,
                     "room" => @room,
                     "paste_to" => @paste_to,
                     "in_sight" => @in_sight,
@@ -3194,6 +3224,8 @@ defmodule PrismWeb.AquaPanelLive do
        when is_nil(today) or id != today.id,
        do: id
 
+  # New work on screen is New's row's, and no thread's.
+  defp on_row(%{drafting: true, open: true}), do: nil
   defp on_row(%{screen: screen}), do: screen
 
   # What is counted on a row, and summed over its rows on a tab. Working:
@@ -3360,6 +3392,8 @@ defmodule PrismWeb.AquaPanelLive do
   # its row of the strip has, an earlier day by its day, so what the menu
   # does is seen to be that day's. One a closed panel holds none of is named
   # from its row too.
+  defp head_name(%{external: nil, drafting: true}), do: "New work"
+
   defp head_name(%{external: nil, thread: %{kind: kind} = thread}) when kind != "daily",
     do: thread_name(thread)
 
