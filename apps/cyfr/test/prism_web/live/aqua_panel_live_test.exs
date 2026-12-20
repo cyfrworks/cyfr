@@ -316,12 +316,12 @@ defmodule PrismWeb.AquaPanelLiveTest do
     today
   end
 
-  # The panel's header names a daily thread Aqua, whatever its day, and
-  # nowhere by its ISO date; the thread's one name is its day in words, as
-  # its row's title holds it.
-  defp named!(panel, thread) do
+  # The panel's header names today's thread Aqua and an earlier day's by its
+  # day in words, its one name, as its row's title holds it, and nowhere by
+  # its ISO date.
+  defp named!(panel, thread, name \\ "Aqua") do
     assert thread.title == Calendar.strftime(thread.day, "%a %-d %b %Y")
-    assert has_element?(panel, "#aqua-panel-day-name", "Aqua")
+    assert has_element?(panel, "#aqua-panel-day-name", ~r/^\s*#{name}\s*$/)
 
     refute panel |> element("#aqua-panel-sheet > header") |> render() =~
              Date.to_iso8601(thread.day)
@@ -739,7 +739,7 @@ defmodule PrismWeb.AquaPanelLiveTest do
     assert has_element?(pane, ~s(#{menu} option[value="kept-model-1"][selected]))
 
     Cyfr.Test.ScriptedWorker.script([model_reply("hello you")])
-    pane |> form("form", %{"message" => "hello me"}) |> render_submit()
+    pane |> form("#aqua-panel-pane-composer", %{"message" => "hello me"}) |> render_submit()
 
     _you_thread = settled_today!(me)
     [request] = model_requests()
@@ -2266,7 +2266,7 @@ defmodule PrismWeb.AquaPanelLiveTest do
 
     {panel, _html} = open_panel(desktop!(conn))
     pane = show!(panel, earlier.id)
-    named!(panel, earlier)
+    named!(panel, earlier, earlier.title)
 
     Cyfr.Test.ScriptedWorker.script([model_reply("Noted today.")])
     pane |> form("form", %{"message" => "from an earlier day"}) |> render_submit()
@@ -3033,7 +3033,7 @@ defmodule PrismWeb.AquaPanelLiveTest do
 
     show!(panel, earlier.id)
     assert has_element?(panel, "#aqua-panel-sheet")
-    named!(panel, earlier)
+    named!(panel, earlier, earlier.title)
 
     show!(panel, crew.id)
     assert has_element?(panel, "#aqua-panel-day-name", "builder's thread")
@@ -3630,7 +3630,7 @@ defmodule PrismWeb.AquaPanelLiveTest do
       assert has_element?(panel, "#aqua-panel-ask-aqua", "Ask Aqua about this chat")
       refute has_element?(panel, "#aqua-panel-about")
       refute has_element?(panel, "#aqua-panel-to")
-      assert has_element?(panel, ~s(div.hidden > #aqua-panel-pane))
+      assert has_element?(panel, ~s(div.hidden #aqua-panel-pane))
       refute has_element?(panel, ~s(#aqua-panel-chat.hidden))
       chat = child!(panel, "chat-thread-" <> team.id)
       pane = on_thread!(child!(panel, "aqua-panel-pane"), today!(me).id)
@@ -3646,7 +3646,7 @@ defmodule PrismWeb.AquaPanelLiveTest do
       assert has_element?(panel, "#aqua-panel-about #aqua-panel-to-chat", "Back to the chat")
       refute has_element?(panel, "#aqua-panel-ask-aqua")
       assert has_element?(panel, ~s(#aqua-panel-chat.hidden))
-      refute has_element?(panel, ~s(div.hidden > #aqua-panel-pane))
+      refute has_element?(panel, ~s(div.hidden #aqua-panel-pane))
       assert room_of(panel) == %{"shared_thread_id" => team.id, "title" => team.title}
       assert has_element?(pane, ~s(p[id$="-read-room"]))
 
@@ -5026,7 +5026,7 @@ defmodule PrismWeb.AquaPanelLiveTest do
       Cyfr.Test.Sandbox.end_views()
     end
 
-    test "in the hand the head is the same over Messages and over Canvas, its name and the menu's button among it: a job's, a crew member's, an earlier day's under that day, an archived chat's, one of two of a title and Aqua's asked about a chat",
+    test "in the hand the head is the same over Messages and over Canvas, an earlier day's under that day and one of two chats of a title told apart",
          %{conn: conn, me: me, user: user, team: team} do
       today = today!(me)
       {:ok, earlier} = Threads.daily(Sanctum.Context.actor(me), Date.add(today.day, -2))

@@ -2143,6 +2143,7 @@ defmodule PrismWeb.ThreadPaneLive do
           <%= cond do %>
             <% @models_loaded and @models_by_provider != %{} and not crew?(@thread) -> %>
               <.model_override
+                id={@dom <> "-model"}
                 thread={@thread && @thread.id}
                 label={model_label(@assistant, @token_usage, @running)}
                 models_by_provider={@models_by_provider}
@@ -2792,6 +2793,7 @@ defmodule PrismWeb.ThreadPaneLive do
     """
   end
 
+  attr :id, :string, required: true
   attr :thread, :string, required: true
   attr :label, :string, required: true
   attr :models_by_provider, :map, required: true
@@ -2803,7 +2805,7 @@ defmodule PrismWeb.ThreadPaneLive do
   # from one, naming the thread it was drawn for.
   defp model_override(assigns) do
     ~H"""
-    <form phx-change="select_model" class="contents">
+    <form id={@id} phx-change="select_model" class="contents">
       <input type="hidden" name="thread" value={@thread} />
       <select
         data-menu-choice
