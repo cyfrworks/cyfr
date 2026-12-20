@@ -166,7 +166,8 @@ async function chooser(notice, state, connected = OPEN, hash = APP + (notice ? `
       return {...file.picture, close() {}}
     },
     addEventListener: (type, f) => { went.onWindow[type] = f },
-    setTimeout: (f, ms) => { went.timers.push({f, ms}) },
+    setTimeout: (f, ms) => { const t = {f, ms}; went.timers.push(t); return t },
+    clearTimeout: (t) => { went.timers = went.timers.filter((x) => x !== t); went.cleared = [...(went.cleared ?? []), t] },
     URLSearchParams,
     document,
     sessionStorage: {getItem: (k) => stored.get(k) ?? null, setItem: (k, v) => stored.set(k, v)},
@@ -1422,6 +1423,64 @@ test("a kept CYFR silent after a wake says it is opening until it answers, and n
   }
   assert.deepEqual(went.asked.map(([, b]) => b.again ?? false), [false, true, true, true], "the same asks as ever, no more")
   assert.equal($("join").hidden, true, "the CYFR opened, and the page never came")
+})
+
+// The thirty seconds change what is shown and nothing else: an ask in
+// flight when they end is answered as ever, its refusal shown the moment
+// it comes and no ask added; an ask queued keeps its time; and a refusal,
+// or Cancel, before them leaves no timer behind.
+test("the opening's end changes only what is shown: an ask queued or in flight goes on as it was", async () => {
+  const PRIVATE = "http://h-xeypbemm44chehc5.localhost:4000"
+  const join = {request: "cyfr-join/1/" + "ab".repeat(32), code: "0123456789abcdef", check: "fedcba98", size: 29, path: "M4 4h1v1h-1z", before: true}
+  const silent = {cyfr: PRIVATE, join}, refused = {cyfr: PRIVATE, join: {...join, refused: true}}
+  const run = async (went, ms) => {
+    const t = went.timers.find((x) => x.ms === ms)
+    went.timers = went.timers.filter((x) => x !== t)
+    t.f()
+    await settled()
+  }
+  // In flight: the poll begun at 27 s answers a refusal after 30 s.
+  let answer
+  const flight = await chooser("", {}, silent, APP, {setup: {"/bootstrap/connect": [silent, new Promise((resolve) => { answer = resolve })]}})
+  flight.$("address").value = "cyfr://link/1/4000/tcabc"
+  flight.$("connect").fire("submit")
+  await settled()
+  await run(flight.went, 3000)
+  assert.equal(flight.went.asked.length, 2, "the poll is in flight")
+  await run(flight.went, 30000)
+  assert.deepEqual([flight.$("join").hidden, flight.$("wait").hidden, flight.$("silent").textContent], [false, true, ONE], "the page, and only that")
+  assert.deepEqual(flight.went.timers, [], "no ask added by the opening's end")
+  answer(refused)
+  await settled()
+  assert.equal(flight.$("silent").textContent, REFUSED, "the refusal is shown the moment it comes")
+  assert.deepEqual([flight.went.timers, flight.went.asked.length], [[], 2], "and nothing more is asked")
+
+  // Queued: the next ask keeps the time it was given.
+  const queued = await chooser("", {}, silent)
+  queued.$("address").value = "cyfr://link/1/4000/tcabc"
+  queued.$("connect").fire("submit")
+  await settled()
+  const next = queued.went.timers.find((t) => t.ms === 3000)
+  await run(queued.went, 30000)
+  assert.deepEqual(queued.went.timers, [next], "the queued ask, the same one, and no other")
+
+  // A refusal before the thirty seconds, and Cancel, clear the timer.
+  const early = await chooser("", {}, silent, APP, {setup: {"/bootstrap/connect": [silent, refused]}})
+  early.$("address").value = "cyfr://link/1/4000/tcabc"
+  early.$("connect").fire("submit")
+  await settled()
+  const timer = early.went.timers.find((t) => t.ms === 30000)
+  await run(early.went, 3000)
+  assert.equal(early.$("silent").textContent, REFUSED)
+  assert.ok(early.went.cleared.includes(timer) && !early.went.timers.includes(timer), "a refusal clears the opening's timer")
+  const cancelled = await chooser("", {}, silent)
+  cancelled.$("address").value = "cyfr://link/1/4000/tcabc"
+  cancelled.$("connect").fire("submit")
+  await settled()
+  const held = cancelled.went.timers.find((t) => t.ms === 30000)
+  cancelled.$("unjoin").fire("click")
+  await settled()
+  assert.ok(cancelled.went.cleared.includes(held) && !cancelled.went.timers.includes(held), "Cancel clears it")
 })
 
 // A CYFR that refused this computer at its door is asked nothing more by

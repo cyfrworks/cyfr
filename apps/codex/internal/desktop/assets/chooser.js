@@ -52,8 +52,9 @@ function state(wait){return ask("/bootstrap/state",main.connect?{address:main.co
 // the CYFR does not answer takes the link's ten seconds. Where cyfr could
 // not reach the link's relay (offline), the page says so beside it.
 // joinLast is the answer the request shows, timed and tried the asks
-// (joinAt) whose TRYING began and ended.
-let joinAt=null,joinNo=0,joinHome="",joinLast=null,timed=null,tried=null;
+// (joinAt) whose TRYING began and ended, trying the timer of the one
+// opening now.
+let joinAt=null,joinNo=0,joinHome="",joinLast=null,timed=null,tried=null,trying=null;
 // A QR code drawn from the modules cyfr answers with: a dark path on a
 // light square of side size.
 function qr(size,path,label){const n="http://www.w3.org/2000/svg",svg=document.createElementNS(n,"svg"),bg=document.createElementNS(n,"rect"),dark=document.createElementNS(n,"path");
@@ -79,12 +80,16 @@ function joined(a){joinHome=a.cyfr;const b=!!a.join.before;$("letin").textConten
 // page says where the waiting one says it opens by itself.
 if(a.join.refused){joinNo++;return}
 const at=joinAt,no=++joinNo;setTimeout(()=>{if(at===joinAt&&no===joinNo)post("/bootstrap/connect",Object.assign({again:true},at)).then(a=>{if(at===joinAt&&no===joinNo)connected(a)})},3000)}
-function unjoin(){joinAt=null;joinNo++;joinLast=null;$("copied").textContent=""}
+// TRYING's end changes what is shown and nothing else: the ask queued or
+// in flight goes on as it was, and an answer shows the moment it comes.
+function untry(){clearTimeout(trying);trying=null}
+function unjoin(){untry();joinAt=null;joinNo++;joinLast=null;$("copied").textContent=""}
 // A CYFR open is main's to show, in the app; on a box's screen the page goes
 // on to the device's pages, or, with something to tell, offers them.
 function show(a,told){say(a.error||told,true,a.error&&a.again);const stay=!!(a.next&&told),join=!!(a.join&&joinAt),at=joinAt,
 opening=join&&!main.box&&!!a.join.before&&!a.join.refused&&tried!==at;if(!join)unjoin();
-if(opening&&timed!==at){timed=at;setTimeout(()=>{if(at===joinAt&&joinLast){tried=at;show(joinLast)}},TRYING)}
+if(!opening&&trying){untry();tried=at}
+if(opening&&timed!==at){untry();timed=at;trying=setTimeout(()=>{trying=null;if(at===joinAt){tried=at;$("wait").hidden=true;$("join").hidden=false}},TRYING)}
 if(opening&&!at.kept)$("which").textContent=a.cyfr;$("wait").hidden=!opening;$("join").hidden=!join||opening;if(join){joinLast=a;joined(a)}$("choose").hidden=stay||join;$("road").hidden=!stay;
 if(stay){$("open").textContent=a.cyfr;$("words").onclick=()=>location.assign(a.next)}
 else if(a.next&&main.box)location.replace(a.next)}
