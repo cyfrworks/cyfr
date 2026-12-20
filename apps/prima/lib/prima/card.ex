@@ -894,6 +894,36 @@ defmodule Prima.Card do
 
   def parse_key(_value), do: :error
 
+  # A plain key alone as a word, or a title already named in guillemets,
+  # whose words are text whatever they hold. A key with a day
+  # (`2026-12-18/C17`) is no plain key.
+  @key_in_text ~r/«[^»]*»|(?<![\w\/])C([1-9][0-9]*)(?![\w])/
+
+  @doc "The `seq` of each plain key `text` names outside a title named in it."
+  @spec keys_in(String.t()) :: [pos_integer()]
+  def keys_in(text) when is_binary(text),
+    do: for([_key, seq] <- Regex.scan(@key_in_text, text), do: String.to_integer(seq))
+
+  @doc """
+  `text` with each plain key in it as the title `titles` holds for its
+  `seq`, in guillemets; a key of none, and anything inside a title already
+  named, stays as written. A plain key names a card within one thread, so
+  `titles` are those of the thread `text` was written in.
+  """
+  @spec titled(String.t(), %{pos_integer() => String.t()}) :: String.t()
+  def titled(text, titles) when is_binary(text) and is_map(titles) do
+    Regex.replace(@key_in_text, text, fn
+      named, "" ->
+        named
+
+      key, seq ->
+        case titles[String.to_integer(seq)] do
+          nil -> key
+          title -> "«" <> title <> "»"
+        end
+    end)
+  end
+
   defp parse_seq("C" <> digits) do
     if digits =~ ~r/\A[1-9][0-9]*\z/, do: {:ok, String.to_integer(digits)}, else: :error
   end

@@ -642,7 +642,8 @@ defmodule Aqua.PromptTest do
                     "thread's id; naming another from a workspace thread is refused. A `next` " <>
                     "continues only the list it came from: pass it as `cursor` with the same " <>
                     "`thread` and the same `closed`, since anything else is refused or reads " <>
-                    "another thread. You write cards only in your own thread.\n"
+                    "another thread. You write cards only in your own thread, and a key names a " <>
+                    "card of its own thread alone: outside it, name the card by its title.\n"
     @canvas_message "A message from a canvas says what a canvas did to cards on the person's " <>
                       "screen: an answer's words in it may be the person's typing or the " <>
                       "canvas's own. A change of a card's `params` alone comes in no message: " <>

@@ -1993,6 +1993,48 @@ defmodule PrismWeb.ThreadPaneLiveTest do
     refute_push_event(pane, "aqua:intents", %{intents: _})
   end
 
+  test "a page Aqua points at stands under the thread it was offered in alone, until it is pressed or dismissed",
+       %{conn: conn, athanor: athanor, here: here, thread: thread} do
+    {panel, pane} = panel_pane(conn, thread)
+    {:ok, other} = Aqua.Day.current(here)
+
+    offered = [PrismWeb.Focus.path(route(athanor), "/activities")]
+
+    offer = fn id ->
+      intents = [%{kind: "navigate", to: "/activities"}]
+      Aqua.Tape.announce(here, id, :intents, %{intents: intents, user_id: here.user_id})
+      Prima.Test.Wait.wait_until(fn -> links(pane) == offered end)
+    end
+
+    offer.(thread.id)
+
+    turn = fn id ->
+      send(panel.pid, {:open, :aqua, id})
+      render(panel)
+      on_thread!(pane, id)
+    end
+
+    turn.(other.id)
+    assert links(pane) == []
+    offer.(other.id)
+    turn.(thread.id)
+    assert links(pane) == offered
+
+    pane |> element(~s(button[phx-click="dismiss_link"])) |> render_click()
+    assert links(pane) == []
+    turn.(other.id)
+    assert links(pane) == offered
+
+    # Pressed, it is spent here alone.
+    turn.(thread.id)
+    offer.(thread.id)
+    pane |> element(~s([id$="-links"] a)) |> render_click()
+    assert links(pane) == []
+    turn.(other.id)
+    assert links(pane) == offered
+    Cyfr.Test.Sandbox.end_views()
+  end
+
   test "a navigate is offered only for a page the console serves", %{
     conn: conn,
     user: user,
@@ -2571,6 +2613,14 @@ defmodule PrismWeb.ThreadPaneLiveTest do
 
     Aqua.ThreadList.changed(here, workspace.id)
     Prima.Test.Wait.wait_until(fn -> has_element?(pane, stop, "Stop") end)
+
+    # It stands on a line of its own over the box, whose line keeps the
+    # width it has with nothing to stop. The box never gives way: what
+    # stands over it does, in a place of its own that scrolls.
+    assert has_element?(pane, ~s([id$="-composer"].shrink-0))
+    assert has_element?(pane, ~s([id$="-over"].min-h-0.overflow-y-auto + [id$="-composer"]))
+    assert has_element?(pane, ~s|[id$="-composer"] > [id$="-stop"]:has(+ div > textarea) #{stop}|)
+    refute has_element?(pane, ~s|div:has(> textarea) #{stop}|)
 
     {:ok, current} = Aqua.Tape.turn(here, planner.id)
     {:ok, _} = Aqua.Tape.finish(here, current, "cancelled", %{error: "ended"})

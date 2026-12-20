@@ -745,6 +745,32 @@ defmodule Aqua.Providers.WorkspaceTest do
     end
   end
 
+  test "a report names each card of its thread by its title, since its key names another card where it lands",
+       %{ctx: ctx, daily: daily} do
+    workspace = open!(ctx, daily)
+    turn = running!(ctx, work!(ctx, workspace))
+
+    {:ok, [%{key: key}]} =
+      Tape.put_cards(ctx, turn, %{
+        fence: turn.fence,
+        cards: [%{"title" => "Shed leak checklist"}]
+      })
+
+    assert {:ok, _} =
+             Workspace.handle(
+               "workspace",
+               Sanctum.Context.enter_guest(ctx),
+               Map.merge(lineage_of(turn), %{
+                 "action" => "report",
+                 "outcome" => "done",
+                 "summary" => "The checklist is on #{key}; C999999 is no card."
+               })
+             )
+
+    said = "The checklist is on «Shed leak checklist»; C999999 is no card."
+    assert [%{snapshot: %{"summary" => ^said}}] = records(ctx, "workspace_report")
+  end
+
   describe "the state's moves" do
     test "a turn that ends failed with no report is the server's error, reported; a cancel nobody named moves nothing",
          %{ctx: ctx, daily: daily} do
