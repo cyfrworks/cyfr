@@ -1982,23 +1982,15 @@ defmodule PrismWeb.AquaLive do
   # or failed its check alone, which asks its default model, and listed
   # others. One CYFR ships no definition of is a member's own, and says
   # itself whether it needs one.
-  defp connected?(%{programs: programs, listings: listings}, known, name) do
+  defp connected?(programs, known, name) do
     shipped = Enum.find(programs || [], &(&1.name == name))
     stands = shipped == nil or shipped.state == :ready
     unsigned = shipped == nil or shipped.sign_in == :optional
-    %{account: account, installing: installing} = known[name]
+    %{account: account, installing: installing, listing: listing} = known[name]
 
     stands and not installing and
-      (SetUpComponent.unanswered(known[name]) == nil or listed_models(listings, name) != []) and
+      (SetUpComponent.unanswered(known[name]) == nil or match?(%{models: [_ | _]}, listing)) and
       (account == :signed_in or (account == nil and unsigned))
-  end
-
-  # The models `name` listed to this view, each as its id and its name.
-  defp listed_models(listings, name) do
-    case listings[name] do
-      {:ok, %{models: models}} -> Enum.map(models, &{&1.id, Map.get(&1, :name) || &1.id})
-      _unlisted -> []
-    end
   end
 
   # What Aqua can be put on in step 2, as the crew's form offers them
@@ -2012,7 +2004,7 @@ defmodule PrismWeb.AquaLive do
       assigns.providers
     )
     |> Enum.filter(fn
-      %{value: "program:" <> name} -> connected?(assigns, known, name)
+      %{value: "program:" <> name} -> connected?(assigns.programs, known, name)
       _key -> true
     end)
   end
@@ -2025,7 +2017,14 @@ defmodule PrismWeb.AquaLive do
 
   defp run_on_models(%{value: "program:" <> name}, listings, known) do
     first = if SetUpComponent.unanswered(known[name]), do: @choose, else: "Its default model"
-    [{"", first} | listed_models(listings, name)]
+
+    listed =
+      case listings[name] do
+        {:ok, %{models: models}} -> Enum.map(models, &{&1.id, Map.get(&1, :name) || &1.id})
+        _unlisted -> []
+      end
+
+    [{"", first} | listed]
   end
 
   # Why the default model of the program chosen in step 2 is not offered.

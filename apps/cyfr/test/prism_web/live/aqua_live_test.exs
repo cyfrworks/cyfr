@@ -1617,8 +1617,10 @@ defmodule PrismWeb.AquaLiveTest do
       at_limit.(view)
       Cyfr.Test.Sandbox.end_views()
 
-      # Every later visit reads the same, until a check is answered.
+      # Every later visit reads the same, until a check is answered, and from
+      # the first: what the program listed is known before this visit's ask.
       {view, _html} = mount_athanor(conn, "/aqua")
+      at_limit.(view)
       loaded!(view, fake, [{row, listing()}])
       at_limit.(view)
       view |> element(~s(#aqua-card-aqua [data-test="check-failed-again"])) |> render_click()
