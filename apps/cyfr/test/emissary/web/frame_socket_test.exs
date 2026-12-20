@@ -2023,6 +2023,25 @@ defmodule Emissary.Web.FrameSocketTest do
                )
     end
 
+    test "puts of a frame whose credential is gone are recorded up to its invocation rate, and the rest answered rate_limited with no row",
+         %{source: source} do
+      fresh_for_the_case!()
+      Cyfr.Test.Settings.put("frame_invocation_max", 4)
+      Cyfr.Test.Settings.put("frame_invocation_window_ms", 60_000)
+      frame = state_frame!(source, state_canvas!(source), "daily")
+      # The binding subscribe takes the first request of the window.
+      socket = screen!(frame, ["frame.state"])
+      {:ok, _} = TinctureAuth.revoke_frame(source, frame.id)
+      assert %{"type" => "ended"} = answer(socket, 1)
+
+      reasons = for call <- 1..10, do: put!(socket, call, "plan", "late", 0)["reason"]
+
+      assert reasons ==
+               List.duplicate("not_found", 3) ++ List.duplicate("rate_limited", 7)
+
+      assert [_, _, _] = refused_rows()
+    end
+
     test "a tell reaches the scope's other screens that hear frame.told, never its sender nor a screen of cards alone",
          %{source: source} do
       fresh_for_the_case!()

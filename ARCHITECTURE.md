@@ -238,7 +238,7 @@ A row or document the host owns publishes fenced: staged immutable, committed on
 
 ### 6.4 Decision audit
 
-The gate records a decision for every admission but the reads its catalog lists as unrecorded, for every refusal, and a completion after. A frame's tell reaches only the other open frames of the same binding that subscribe to tells, and is never stored or recorded. Audit traffic never consumes the capacity renewing ownership needs.
+The gate records a decision for every admission but the reads its catalog lists as unrecorded, for every refusal, and a completion after. A frame's tell, never stored, reaches only its binding's other open frames hearing tells; once its right ends, its refusal alone is recorded. Audit traffic never consumes the capacity renewing ownership needs.
 
 ### 6.5 Attempts and outcomes
 

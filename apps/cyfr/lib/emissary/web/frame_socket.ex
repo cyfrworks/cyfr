@@ -123,12 +123,14 @@ defmodule Emissary.Web.FrameSocket do
   other; its put takes no use of the share and no seat's allowance.
 
   A put is charged one request of the frame's invocation rate, which its
-  invokes share, and in a shared thread one of the seat's allowance
-  (`{:frame_seat, instance, thread, person}`, on the frame's settings),
-  then admitted through the gate as `state.put` under the frame's context
-  with `frame_socket` set, so each admitted put is one decision; the gate
-  is its one entry. It is answered by its `call`: `saved` with the key's
-  stored revision, or `refused` with the reason the gate's refusal names
+  invokes share, before its frame's standing is read, so one over the
+  rate is refused unrecorded whoever sends it, and in a shared thread
+  one of the seat's allowance (`{:frame_seat, instance, thread,
+  person}`, on the frame's settings), then admitted through the gate as
+  `state.put` under the frame's context with `frame_socket` set, so each
+  admitted put is one decision; the gate is its one entry. It is
+  answered by its `call`: `saved` with the key's stored revision, or
+  `refused` with the reason the gate's refusal names
   (`Prima.TinctureWire.put_refusals/0`), a `stale` one with the key's
   revision and value as they stand.
 
@@ -477,25 +479,36 @@ defmodule Emissary.Web.FrameSocket do
 
   # A put, answered by its call: only on a connection bound to its frame
   # that holds a live `frame.state` subscription, under the frame's
-  # standing as an ask reads it (`asked/2`).
-  defp put(%{call: call} = fields, state) do
-    {frames, state} = asked(state, @state_stream)
+  # standing as an ask reads it (`asked/2`). It is charged as an invoke is
+  # before that standing is read, so a frame whose right ended writes no
+  # more refused rows than its rate allows.
+  defp put(%{call: call} = fields, %{caller: %{} = caller} = state) do
+    case FrameAdmission.charge(caller) do
+      :ok ->
+        {frames, state} = asked(state, @state_stream)
 
-    answer =
-      case held(state, @state_stream) do
-        nil -> TinctureWire.refused(call, "not_found")
-        %{grant: grant} -> put_answer(call, admitted_put(fields, grant, state.caller))
-      end
+        answer =
+          case held(state, @state_stream) do
+            nil -> TinctureWire.refused(call, "not_found")
+            %{grant: grant} -> put_answer(call, admitted_put(fields, grant, state.caller))
+          end
 
-    push(frames ++ [text(answer)], idle_if_empty(state))
+        push(frames ++ [text(answer)], idle_if_empty(state))
+
+      {:error, _over_the_rate} = refused ->
+        {:push, [text(put_answer(call, refused))], state}
+    end
   end
+
+  defp put(%{call: call}, state),
+    do: {:push, [text(TinctureWire.refused(call, "not_found"))], state}
 
   # The frame's standing before a put or a tell, which a frame asks for and
   # a stream it holds does not: a frame that no longer stands is refused
   # and the refusal recorded. A frame that holds no subscription to
   # `stream` is read again whatever its context's freshness, since its
-  # right's end may be what ended it. A connection bound to no frame, or
-  # to a validation trial, has nothing to ask with.
+  # right's end may be what ended it. A validation trial has nothing to
+  # ask with.
   defp asked(%{caller: %{ctx: %Context{frame: %{mode: :live}} = ctx}} = state, stream) do
     if held(state, stream) != nil and Sanctum.Caller.fresh?(ctx),
       do: {[], state},
@@ -504,12 +517,11 @@ defmodule Emissary.Web.FrameSocket do
 
   defp asked(state, _stream), do: {[], state}
 
-  # Charged as an invoke is, and in a shared thread to the seat, then the
-  # gate's: the value travels as compact JSON text, which the operation
-  # declares bulk, so the log holds its length alone.
+  # Charged in a shared thread to the seat, then the gate's: the value
+  # travels as compact JSON text, which the operation declares bulk, so the
+  # log holds its length alone.
   defp admitted_put(%{key: key, value: value, base: base, send: send}, grant, caller) do
-    with :ok <- FrameAdmission.charge(caller),
-         :ok <- seat_allowance(caller.ctx, grant) do
+    with :ok <- seat_allowance(caller.ctx, grant) do
       ctx = %{caller.ctx | frame_socket: true, request_id: Prima.UUID7.request_id(), call_id: nil}
 
       Sanctum.Gate.call_external("state", ctx, %{
