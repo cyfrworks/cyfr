@@ -2279,11 +2279,11 @@ defmodule PrismWeb.AquaLive do
               <.button type="submit" id="aqua-run-on-press" disabled={@chosen_asked != nil}>
                 Run Aqua on {@chosen.title}
               </.button>
-              <%!-- One word, beside the button that names the program, so
-                    the row holds at a phone's width. --%>
-              <:note :if={@chosen_asked}>
-                <p data-test="run-on-checking" class="text-label text-text-secondary">Checking…</p>
-              </:note>
+              <:line :if={@chosen_asked}>
+                <p data-test="run-on-checking" class="truncate text-label text-text-secondary">
+                  Checking…
+                </p>
+              </:line>
             </AgentsComponent.form_foot>
           </form>
         </.step>

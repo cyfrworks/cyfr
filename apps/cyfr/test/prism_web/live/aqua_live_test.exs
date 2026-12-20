@@ -4421,7 +4421,19 @@ defmodule PrismWeb.AquaLiveTest do
         end)
       end
 
-      foot = fn form -> form <> ~s( [data-test="form-foot"]:last-child) end
+      # The foot's one row: the form's button and one line, cut, never
+      # wrapped, so the row holds at every width.
+      foot = fn form ->
+        form <> ~s( [data-test="form-foot"]:last-child [data-test="form-foot-row"])
+      end
+
+      lines = fn view, form ->
+        view
+        |> render()
+        |> LazyHTML.from_fragment()
+        |> LazyHTML.query(foot.(form) <> " p")
+        |> Enum.count()
+      end
 
       {view, _html} = mount_athanor(conn, "/aqua")
       state = card <> ~s( [data-test="member-state"])
@@ -4449,12 +4461,14 @@ defmodule PrismWeb.AquaLiveTest do
       assert words(view, connected) == settled[connected]
       assert has_element?(view, run_on <> " select#aqua-run-on-model[disabled]")
       assert has_element?(view, run_on <> " button#aqua-run-on-press[disabled]")
-      assert has_element?(view, foot.(run_on), "Checking…")
+      assert has_element?(view, foot.(run_on) <> " p.truncate", "Checking…")
 
       for form <- [new, card] do
         assert has_element?(view, form <> ~s( select[aria-label="effort"][disabled]))
-        assert has_element?(view, foot.(form), "Asking OpenCode")
+        assert has_element?(view, foot.(form) <> " p.truncate", "Asking OpenCode")
       end
+
+      for form <- [new, card, run_on], do: assert(lines.(view, form) == 1, form)
 
       lists!(fake, row, fn ->
         has_element?(view, new <> ~s( option[value="opus"])) and
@@ -6019,7 +6033,7 @@ defmodule PrismWeb.AquaLiveTest do
 
     # Chosen again, a program shows the models it listed last while it is
     # asked: what the form shows is not yet what Make takes, so Make waits
-    # for this ask's list and the form says so.
+    # for this ask's list, closed, and the foot's one line says it is asked.
     test "while a program is asked again the form says so and Make waits for its list",
          %{conn: conn, ctx: ctx} do
       fake = backends!()
@@ -6027,7 +6041,7 @@ defmodule PrismWeb.AquaLiveTest do
       brain = "program:claude-code"
       new = "#aqua-new-member"
       listed = new <> ~s( option[value="opus"])
-      waits = new <> ~s( [data-test="make-waits"])
+      waits = new <> ~s( [data-test="form-foot-row"] [data-test="asking"])
       make = new <> ~s( button[type="submit"])
 
       {view, _html} = mount_athanor(conn, "/aqua")
@@ -6039,7 +6053,7 @@ defmodule PrismWeb.AquaLiveTest do
       view |> form(new, %{"name" => "Maker", "brain" => brain}) |> render_change()
       settled(fn -> has_element?(view, waits) end, "the program asked again")
       assert has_element?(view, listed)
-      assert has_element?(view, waits, "You can make the crew member once it is here.")
+      assert has_element?(view, waits, "Asking Claude Code…")
       assert has_element?(view, make <> "[disabled]")
 
       # A press already on its way writes nothing and says nothing failed.

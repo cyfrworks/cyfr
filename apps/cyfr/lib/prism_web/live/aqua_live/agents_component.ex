@@ -2563,25 +2563,33 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
   attr :member, :string, default: nil
   attr :myself, :any, default: "#aqua-agents"
   slot :inner_block, required: true
+  slot :line
   slot :note
 
   @doc """
-  The last row of every form that offers a program's models, New crew
-  member, a member's Edit and the Aqua page's second step: its button,
-  then where the program's list stands, then its note. Under every
-  control, so none moves as the list comes and that line goes.
+  The foot of every form that offers a program's models, New crew member,
+  a member's Edit and the Aqua page's second step, under every control:
+  one row of its button and where the program's list stands (`line`, or
+  the program's `listing_line/1`), which is cut, never wrapped, so the
+  row is one line at any width and nothing moves as that line comes and
+  goes; then its note, on a row of its own.
   """
   def form_foot(assigns) do
     ~H"""
-    <div data-test="form-foot" class="flex flex-wrap items-center gap-x-3 gap-y-1 pt-1">
-      {render_slot(@inner_block)}
-      <.listing_line
-        :if={@program}
-        program={@program}
-        listing={@listing}
-        member={@member}
-        myself={@myself}
-      />
+    <div data-test="form-foot" class="space-y-1 pt-1">
+      <div data-test="form-foot-row" class="flex items-center gap-x-3">
+        {render_slot(@inner_block)}
+        <div class="min-w-0">
+          <.listing_line
+            :if={@program}
+            program={@program}
+            listing={@listing}
+            member={@member}
+            myself={@myself}
+          />
+          {render_slot(@line)}
+        </div>
+      </div>
       {render_slot(@note)}
     </div>
     """
@@ -2600,7 +2608,9 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
 
   defp listing_line(%{listing: :asking} = assigns) do
     ~H"""
-    <p class="text-label text-text-secondary">Asking {program_title(@program)}…</p>
+    <p data-test="asking" class="truncate text-label text-text-secondary">
+      Asking {program_title(@program)}…
+    </p>
     """
   end
 
@@ -2895,11 +2905,6 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
         >
           Make crew member
         </button>
-        <:note :if={@asking?}>
-          <p data-test="make-waits" class="text-label text-text-secondary">
-            Its list is being read again. You can make the crew member once it is here.
-          </p>
-        </:note>
       </.form_foot>
     </form>
     """
