@@ -109,6 +109,8 @@ defmodule PrismWeb.TipsLive do
         </p>
         <p>
           A longer job gets a workspace thread of its own, which Aqua opens on a canvas of its own.
+          <strong>New</strong>
+          under Aqua starts one: write what you want done, and it gets a thread of its own.
         </p>
       </.tip>
 

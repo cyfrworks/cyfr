@@ -9143,7 +9143,7 @@ func (args *WorkspaceListArgs) UnmarshalJSON(data []byte) error {
 
 // WorkspaceOpenArgs carries arguments for workspace.open.
 type WorkspaceOpenArgs struct {
-	// open: a short title for a new workspace thread, plain text on one line of at most 64 characters
+	// open: a short title for a new workspace thread, plain text on one line of at most 64 characters; the person's own open may leave it out, and the first line of the ask names it
 	Title Field[string] `json:"title,omitzero"`
 	// open: a new workspace thread's tags. A tag groups it with the person's other threads that carry it: give one they already use, and leave this out where none fits, since a tag none of them carries is not given. At most 8 of at most 32 characters each, on one line with no comma
 	Tags Field[[]string] `json:"tags,omitzero"`
@@ -9153,7 +9153,7 @@ type WorkspaceOpenArgs struct {
 	Workspace Field[string] `json:"workspace,omitzero"`
 	// open: the daily thread the posts are of, when the person opens one; a turn opens from its own
 	Thread Field[string] `json:"thread,omitzero"`
-	// open: up to 20 ids of that daily thread's posts the work refers to, read as they are when the work starts
+	// open: up to 20 ids of that daily thread's posts the work refers to, read as they are when the work starts; the person's own opening may name none, its ask then their words for this thread alone
 	Refs Field[[]string] `json:"refs,omitzero"`
 	// open: files of that daily thread's posts to carry into the workspace thread, each {message_id, stored_name}
 	Attachments Field[[]WorkspaceOpenArgsAttachmentsItem] `json:"attachments,omitzero"`
@@ -9161,6 +9161,8 @@ type WorkspaceOpenArgs struct {
 	Scrolls Field[[]string] `json:"scrolls,omitzero"`
 	// open: keep this work's browser apart from the person's other work
 	Apart Field[bool] `json:"apart,omitzero"`
+	// open, the person's own: the time zone of the screen the ask was written on, such as Asia/Singapore, which the times it names are read in
+	TimeZone Field[string] `json:"time_zone,omitzero"`
 }
 
 // MarshalJSON supplies the operation's fixed action discriminator.
