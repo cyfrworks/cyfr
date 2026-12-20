@@ -230,7 +230,12 @@ defmodule Emissary.Web.DeviceChannelTest do
       on_exit(fn -> File.rm_rf!(dir) end)
       shim = Path.join(dir, "jumped_clock.so")
       source = Path.expand("../../support/jumped_clock.c", __DIR__)
-      assert {_, 0} = System.cmd("cc", ["-shared", "-fPIC", "-o", shim, source])
+
+      assert {_, 0} =
+               System.cmd("cc", ["-shared", "-fPIC", "-o", shim, source],
+                 env: for({name, _} <- System.get_env(), name != "PATH", do: {name, nil})
+               )
+
       ahead = Path.join(dir, "ahead")
       File.write!(ahead, "0")
 
