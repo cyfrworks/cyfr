@@ -1384,7 +1384,7 @@ defmodule PrismWeb.AquaPanelLiveTest do
     assert {:ok, _} =
              Arca.Cards.send(actor, work.id, %{
                frame: work.id,
-               canvas: "t:local.canvas:0.15.4",
+               canvas: "t:local.canvas:0.15.5",
                acts: [%{"card" => id, "act" => "answer", "question" => q, "words" => "Yes"}],
                person_id: me.user_id,
                origin: :interactive,
@@ -3151,6 +3151,58 @@ defmodule PrismWeb.AquaPanelLiveTest do
     assert has_element?(panel, "#aqua-panel-today", "Today")
 
     Cyfr.Test.Sandbox.end_views()
+  end
+
+  # The third press's C5: one person's two screens in two zones, each with
+  # Today's canvas. Midnight writes nothing, so the canvas of a screen that
+  # stood open through it held its picture of the day before: the first
+  # screen to see the date move tells every other.
+  test "a day that turns with nothing written is told to every screen of the person's, in whatever zone each is",
+       %{conn: conn, me: me} do
+    instance = Arca.Test.SuiteBoot.instance()
+    actor = Sanctum.Context.actor(me)
+
+    # The app in the east, then the browser in the west: the person's day
+    # is the last opened screen's, and both say it.
+    app = child!(desktop!(put_connect_params(conn, %{"time_zone" => @east})), "aqua-panel")
+    browser = child!(desktop!(put_connect_params(conn, %{"time_zone" => @west})), "aqua-panel")
+    before = Aqua.today(me)
+    {:ok, %{"time_zone" => @west}} = person_prefs(instance, me.user_id)
+    wait_until(fn -> says_today?(app, before) end, 2_000, "the app's day, the browser's")
+    assert says_today?(browser, before)
+
+    # Midnight, as the person's day reads it: the date moves with nothing
+    # written and nothing told.
+    :ok = Cyfr.Bus.subscribe(actor, Cyfr.Bus.cards(actor, "daily"))
+    {:ok, user} = Sanctum.Tenancy.Users.get(instance, me.user_id)
+    {:ok, _user} = Sanctum.Tenancy.Users.put_prefs(instance, user, %{"time_zone" => @east})
+    after_midnight = Aqua.today(me)
+    assert Date.after?(after_midnight, before)
+    refute_received %Cyfr.Bus.Cards{kind: :reset}
+
+    # The app looks at its clock and tells; the browser, which has not
+    # looked, turns with it, and so does every canvas on the daily cards.
+    send(app.pid, :day)
+    assert_receive %Cyfr.Bus.Cards{kind: :reset, id: "daily"}, 2_000
+    wait_until(fn -> says_today?(browser, after_midnight) end, 2_000, "the browser's new day")
+    assert says_today?(app, after_midnight)
+    refute says_today?(browser, before)
+
+    {:ok, picture} = Cyfr.Providers.Cards.picture(me, "daily")
+    assert %{title: title} = Enum.find(picture, &(&1.id == "daily" and &1.kind == "thread"))
+    assert title == Date.to_iso8601(after_midnight)
+
+    # A look that finds the day it holds tells nothing.
+    send(browser.pid, :day)
+    _ = render(browser)
+    refute_receive %Cyfr.Bus.Cards{kind: :reset}, 200
+
+    Cyfr.Test.Sandbox.end_views()
+  end
+
+  defp person_prefs(instance, user_id) do
+    with {:ok, user} <- Sanctum.Tenancy.Users.get(instance, user_id),
+         do: {:ok, Sanctum.Tenancy.Users.prefs(user)}
   end
 
   # Place 39 (walk 22's presses): another screen of the person's moving

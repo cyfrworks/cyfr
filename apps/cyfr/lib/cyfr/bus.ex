@@ -508,13 +508,14 @@ defmodule Cyfr.Bus do
       struct: Cards,
       match: {:prefix, "bus:cards:"},
       template: "tenant:<athanor_id>:bus:cards:<thread>",
-      producers: ["Cyfr.TelemetryBridge", "Aqua.Reading"],
+      producers: ["Cyfr.TelemetryBridge", "Aqua.Day"],
       consumers: ["stream:cards.changes", "PrismWeb.AquaPanelLive"],
       reason:
         "one thread's cards moved, on that thread's own topic (a workspace thread's id, or " <>
           "daily for every daily thread), so a frame bound to one thread hears no other " <>
           "thread's cards; Aqua's panel reads again whether a daily card waits; and the " <>
-          "person's zone moved, which moves the day the daily picture names"
+          "person's day may have moved, by a move of their zone or at midnight, which moves " <>
+          "the day the daily picture names"
     },
     %{
       key: :frame_state,
