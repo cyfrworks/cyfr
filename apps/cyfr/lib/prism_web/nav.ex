@@ -372,6 +372,14 @@ defmodule PrismWeb.Nav do
     base == @desktop_path or page_of(base) in items(administrator?)
   end
 
+  @doc """
+  The page `path` is, or is a record under (a query or a fragment
+  allowed), or nil: what a link to it is called by the page's own name.
+  """
+  @spec page(String.t()) :: item() | nil
+  def page(path) when is_binary(path),
+    do: path |> String.split(["?", "#"], parts: 2) |> hd() |> page_of()
+
   # The item a path is, or is a record under: the longest of those that
   # hold it, so a page of Settings' own is that page and never Settings.
   defp page_of(path) do

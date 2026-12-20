@@ -494,7 +494,9 @@
 
   /* The head over a thread's messages and over its canvas. The name has the
    * room the way back, the switch and the menu leave it, in two lines where
-   * it needs them; the strip says which day is today. */
+   * it needs them, broken between words alone: a word longer than its line
+   * is cut at the end with the mark, as the last line is; the strip says
+   * which day is today. */
   .aqua-panel-head .aqua-desk { display: none; }
   .aqua-panel > .aqua-panel-head { padding-block: 2px 1px; }
   .aqua-hand button { padding-inline: 10px; }
@@ -503,7 +505,8 @@
     -webkit-box-orient: vertical;
     -webkit-line-clamp: 2;
     white-space: normal;
-    overflow-wrap: anywhere;
+    overflow-wrap: normal;
+    text-overflow: ellipsis;
     font-size: var(--text-read);
     line-height: 1.2;
   }

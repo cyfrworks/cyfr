@@ -139,7 +139,7 @@ defmodule PrismWeb.SchedulesLive do
     {"0 0 * * *", {:daily, 0}},
     {"0 9 * * *", {:daily, 9}},
     {"0 9 * * 1-5", {:weekdays, 9}},
-    {"0 0 * * 0", {:weekly, 0}},
+    {"0 0 * * 0", {{:weekly, 7}, 0}},
     {"0 0 1 * *", {:monthly, 0}}
   ]
   @preset_crons Enum.map(@cron_presets, &elem(&1, 0))
@@ -373,12 +373,24 @@ defmodule PrismWeb.SchedulesLive do
      |> open_new(params)}
   end
 
+  @doc """
+  What an address's query, as the page reads it (`handle_params/3`), fills
+  the New Schedule form with: nil when it opens no form (no `new`), else
+  each field it holds as text, one held as other than a string
+  (`name[a]=b`) read as absent. The one reading of it: the page opens its
+  form by it, and Aqua's offer of the page says the name it fills in by it
+  (`PrismWeb.ThreadPaneLive`).
+  """
+  @spec prefill(map()) :: %{String.t() => String.t()} | nil
+  def prefill(%{"new" => _} = params),
+    do: for({key, value} <- params, is_binary(value), into: %{}, do: {key, value})
+
+  def prefill(_params), do: nil
+
   # `?new` opens the New Schedule form filled with what the query names;
   # the form's own read of the reagents waits for the connection.
-  defp open_new(socket, %{"new" => _} = params) do
-    # A field the query holds as other than a string (`name[a]=b`) is
-    # read as absent.
-    params = for {key, value} <- params, is_binary(value), into: %{}, do: {key, value}
+  defp open_new(socket, %{"new" => _} = query) do
+    params = prefill(query)
     cron = params["cron_expression"] || ""
 
     preset =
@@ -946,14 +958,17 @@ defmodule PrismWeb.SchedulesLive do
 
     socket
     |> assign(:whens, for(cron <- @preset_crons, do: {cron, when_words(cron, now, to_local)}))
+    |> assign(:clock, {now, to_local})
     |> assign(:zoned, to_local.(now) != nil)
   end
 
   @doc """
-  A preset's words for the person, or nil for a cron that is no preset.
+  A cron's words for the person: a preset's, or those of a cron that runs
+  at one time of day every day, on weekdays, on one day of the week or on
+  the 1st of the month; nil for any other, which is shown as written.
 
   A preset that names no time of day reads the same everywhere. One that
-  does is worded from the next time it fires at or after `now`, read on
+  does, and any other cron so worded, is worded from the next time it fires at or after `now`, read on
   the person's clock by `to_local` (an instant of UTC to the same instant
   in their zone, or nil when their zone is not known): the hour is theirs
   at that firing, so the words move with a clock change, and where their
@@ -964,7 +979,7 @@ defmodule PrismWeb.SchedulesLive do
   @spec when_words(String.t(), DateTime.t(), (DateTime.t() -> DateTime.t() | nil)) ::
           String.t() | nil
   def when_words(cron, %DateTime{} = now, to_local) when is_function(to_local, 1) do
-    case List.keyfind(@cron_presets, cron, 0) do
+    case List.keyfind(@cron_presets, cron, 0) || one_time_of_day(cron) do
       nil ->
         nil
 
@@ -972,31 +987,76 @@ defmodule PrismWeb.SchedulesLive do
         words
 
       {_cron, {kind, hour}} ->
-        fires = next_fire(kind, hour, now)
+        when_words(kind, {hour, 0}, now, to_local)
 
-        case to_local.(fires) do
-          %DateTime{} = local ->
-            shift = Date.diff(DateTime.to_date(local), DateTime.to_date(fires))
-            in_words(kind, clock(local), shift, local)
-
-          nil ->
-            in_words(kind, clock(fires) <> " UTC", 0, fires)
-        end
+      {_cron, {kind, hour, minute}} ->
+        when_words(kind, {hour, minute}, now, to_local)
     end
   end
 
-  # The next instant, at or after `now`, a preset of `kind` fires at `hour` UTC.
-  defp next_fire(kind, hour, now) do
-    at = fn date -> DateTime.new!(date, Time.new!(hour, 0, 0), "Etc/UTC") end
+  defp when_words(kind, at, now, to_local) do
+    fires = next_fire(kind, at, now)
+
+    case to_local.(fires) do
+      %DateTime{} = local ->
+        shift = Date.diff(DateTime.to_date(local), DateTime.to_date(fires))
+        in_words(kind, clock(local), shift, local)
+
+      nil ->
+        in_words(kind, clock(fires) <> " UTC", 0, fires)
+    end
+  end
+
+  # A cron of one time of day, by what it fires on as the scheduler reads it
+  # (`Opus.cron/1`), however it is spelled: one minute and one hour, every
+  # month, and every day, the weekdays, one day of the week or the 1st.
+  defp one_time_of_day(cron) do
+    with {:ok, %{minute: [minute], hour: [hour], month: month, dom: dom, dow: dow}} <-
+           Opus.cron(cron),
+         true <- every?(month, 1..12),
+         kind when kind != nil <- timed_kind(every?(dom, 1..31), dom, every?(dow, 0..6), dow) do
+      {cron, {kind, hour, minute}}
+    else
+      _other -> nil
+    end
+  end
+
+  defp every?(values, range), do: Enum.sort(Enum.uniq(values)) == Enum.to_list(range)
+
+  defp timed_kind(true, _dom, true, _dow), do: :daily
+  defp timed_kind(false, [1], true, _dow), do: :monthly
+
+  defp timed_kind(true, _dom, false, dow) do
+    case Enum.sort(Enum.uniq(dow)) do
+      [1, 2, 3, 4, 5] -> :weekdays
+      [0] -> {:weekly, 7}
+      [day] -> {:weekly, day}
+      _days -> nil
+    end
+  end
+
+  defp timed_kind(_dom?, _dom, _dow?, _dow), do: nil
+
+  # The next instant, at or after `now`, a cron of `kind` fires at `hour`
+  # and `minute` UTC.
+  defp next_fire(kind, {hour, minute}, now) do
+    at = fn date -> DateTime.new!(date, Time.new!(hour, minute, 0), "Etc/UTC") end
     today = DateTime.to_date(now)
     from = if DateTime.compare(at.(today), now) == :lt, do: Date.add(today, 1), else: today
 
     date =
       case kind do
-        :daily -> from
-        :weekdays -> Enum.find(Date.range(from, Date.add(from, 6)), &(Date.day_of_week(&1) <= 5))
-        :weekly -> Enum.find(Date.range(from, Date.add(from, 6)), &(Date.day_of_week(&1) == 7))
-        :monthly -> if from.day == 1, do: from, else: from |> Date.end_of_month() |> Date.add(1)
+        :daily ->
+          from
+
+        :weekdays ->
+          Enum.find(Date.range(from, Date.add(from, 6)), &(Date.day_of_week(&1) <= 5))
+
+        {:weekly, day} ->
+          Enum.find(Date.range(from, Date.add(from, 6)), &(Date.day_of_week(&1) == day))
+
+        :monthly ->
+          if from.day == 1, do: from, else: from |> Date.end_of_month() |> Date.add(1)
       end
 
     at.(date)
@@ -1007,7 +1067,7 @@ defmodule PrismWeb.SchedulesLive do
   defp in_words(:weekdays, clock, 1, _fires), do: "Tuesday to Saturday at #{clock}"
   defp in_words(:weekdays, clock, _earlier, _fires), do: "Sunday to Thursday at #{clock}"
 
-  defp in_words(:weekly, clock, _shift, fires),
+  defp in_words({:weekly, _day}, clock, _shift, fires),
     do: "Every #{Enum.at(@days, Date.day_of_week(fires) - 1)} at #{clock}"
 
   defp in_words(:monthly, clock, 0, _fires), do: "The 1st of every month at #{clock}"
@@ -1021,15 +1081,13 @@ defmodule PrismWeb.SchedulesLive do
     "#{twelve}:#{String.pad_leading(Integer.to_string(minute), 2, "0")} #{half}"
   end
 
-  # What a row says of when its schedule runs: a preset's words, or nil
-  # for one set for one time or by a cron of its own.
-  defp preset_words(whens, sched) do
-    case {sched, List.keyfind(whens, f(sched, :cron_expression), 0)} do
-      {%{once: true}, _preset} -> nil
-      {_sched, {_cron, words}} -> words
-      {_sched, nil} -> nil
-    end
-  end
+  # What a row says of when its schedule runs, on the clock the page read
+  # (`worded/1`): its cron's words, or nil for one set for one time or by a
+  # cron no words say.
+  defp preset_words(_clock, %{once: true}), do: nil
+
+  defp preset_words({now, to_local}, sched),
+    do: when_words(f(sched, :cron_expression) || "", now, to_local)
 
   defp once?(sched), do: match?(%{once: true}, sched)
 
@@ -1352,9 +1410,9 @@ defmodule PrismWeb.SchedulesLive do
                 data-test="schedule-when"
               >
                 <span :if={once?(sched)}>Once</span>
-                <span :if={preset_words(@whens, sched)}>{preset_words(@whens, sched)}</span>
+                <span :if={preset_words(@clock, sched)}>{preset_words(@clock, sched)}</span>
                 <code
-                  :if={!once?(sched) and is_nil(preset_words(@whens, sched))}
+                  :if={!once?(sched) and is_nil(preset_words(@clock, sched))}
                   class="text-note"
                   title="A cron expression, read in UTC"
                 >
@@ -1478,11 +1536,11 @@ defmodule PrismWeb.SchedulesLive do
                     {f(sched, :reference)}
                   </dd>
                   <%!-- The cron stands here unless the row itself shows it. --%>
-                  <dt :if={once?(sched) or preset_words(@whens, sched)} class="text-text-muted">
+                  <dt :if={once?(sched) or preset_words(@clock, sched)} class="text-text-muted">
                     Cron, in UTC
                   </dt>
                   <dd
-                    :if={once?(sched) or preset_words(@whens, sched)}
+                    :if={once?(sched) or preset_words(@clock, sched)}
                     class="font-mono"
                     data-test="schedule-cron-expression"
                   >

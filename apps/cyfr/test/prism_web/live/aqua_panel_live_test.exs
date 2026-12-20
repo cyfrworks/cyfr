@@ -146,7 +146,8 @@ defmodule PrismWeb.AquaPanelLiveTest do
   end
 
   # The unread number each tab wears, Aqua's and then Chats', 0 where none
-  # is drawn. Its words say the same.
+  # is drawn. Its words say the same while a post is unread; with all read
+  # and a question waiting they say that alone.
   defp counts(panel) do
     html = panel |> render() |> LazyHTML.from_fragment()
 
@@ -161,8 +162,11 @@ defmodule PrismWeb.AquaPanelLiveTest do
           [n] -> String.to_integer(n)
         end
 
-      assert String.contains?(says, "unread") == n > 0, says
-      assert n == 0 or String.ends_with?(says, "#{n} unread"), says
+      case Regex.run(~r/(\d+) unread/, says) do
+        [_, k] -> assert String.to_integer(k) == n, says
+        nil -> assert n == 0 or String.ends_with?(says, "Needs you"), says
+      end
+
       n
     end
     |> List.to_tuple()
@@ -777,7 +781,8 @@ defmodule PrismWeb.AquaPanelLiveTest do
 
     html = intents(pane, you_thread, user, [%{kind: "navigate", to: "/activities?id=req_abc"}])
     refute_push_event(pane, "aqua:intents", %{intents: _})
-    assert html =~ "Aqua points to"
+    # A page by its own name (E8), its link to the address asked.
+    assert has_element?(pane, ~s([data-opens="Activities"]), "Open Activities")
     assert html =~ PrismWeb.Focus.path(route(mine), "/activities?id=req_abc")
 
     # The panel is on the thread it was on, Aqua asked about the chat, and
@@ -786,9 +791,37 @@ defmodule PrismWeb.AquaPanelLiveTest do
     assert has_element?(panel, ~s(#aqua-panel-sheet[data-to="aqua"]))
     assert find_live_child(panel, "chat-thread-" <> team.id)
 
-    # Dismissed, it is gone.
+    # Dismissed, it is gone, its address with it.
     pane |> element(~s(button[phx-click="dismiss_link"])) |> render_click()
-    refute render(pane) =~ "Aqua points to"
+    refute has_element?(pane, "[data-opens]")
+
+    refute has_element?(
+             pane,
+             ~s(a[href="#{PrismWeb.Focus.path(route(mine), "/activities?id=req_abc")}"])
+           )
+
+    # E8: a page Settings names is offered by its name, with the name of
+    # what a new form there is filled with, never as its address.
+    form = "/schedules?new=&name=nine+o%27clock+check&cron_expression=0+1+*+*+*"
+    html = intents(pane, you_thread, user, [%{kind: "navigate", to: form}])
+    refute html =~ "Aqua points to"
+
+    assert has_element?(
+             pane,
+             "[data-opens]",
+             "Open Schedules with “nine o'clock check” filled in"
+           )
+
+    # A filling is said only where the page does it, as the page reads the
+    # address: never on a page that fills nothing, nor for a name its form
+    # reads as absent.
+    for to <- ["/settings?new=&name=Example", "/schedules?new=&name=Example&name%5Bx%5D=Other"] do
+      intents(pane, you_thread, user, [%{kind: "navigate", to: to}])
+    end
+
+    assert has_element?(pane, ~s([data-opens="Settings"]))
+    assert has_element?(pane, ~s([data-opens="Schedules"]))
+    refute render(pane) =~ "“Example” filled in"
 
     # The turn the send started has ended, so no model call of it is
     # still being dispatched when the test does.
@@ -1090,7 +1123,7 @@ defmodule PrismWeb.AquaPanelLiveTest do
     # of its state but that it waits on the person.
     assert says(panel, going.id) == "Going, 1 working"
     assert says(panel, idle.id) == "Idle"
-    assert says(panel, waiting.id) =~ ~r/^Waiting, \d unread, Needs you$/
+    assert says(panel, waiting.id) == "Waiting, Needs you"
     assert says(panel, unread.id) == "Finished unread, 1 unread"
     assert says(panel, read.id) == "Finished read"
     refute has_element?(panel, "#aqua-strip-thread-#{shelved.id}")
@@ -1674,7 +1707,10 @@ defmodule PrismWeb.AquaPanelLiveTest do
 
     # A run that failed is said and counted; one the person stopped is not
     # said: they know.
-    assert says(panel, waiting.id) =~ ~r/^Account, \d unread, Needs you$/
+    assert [_, n] = Regex.run(~r/^Account, (\d) unread, Needs you$/, says(panel, waiting.id))
+    # The number is the unread, its question among them and never counted
+    # again: the words' number.
+    assert has_element?(panel, "#aqua-strip-thread-#{waiting.id} .aqua-strip-unread", n)
     assert says(panel, stopped.id) =~ ~r/^Halted, \d unread$/
     assert says(panel, broken.id) =~ ~r/^Broken, \d unread, Failed$/
 
@@ -1684,10 +1720,12 @@ defmodule PrismWeb.AquaPanelLiveTest do
       :ok = Aqua.mark_read(me, workspace.id, last.seq)
     end
 
-    # A question waits until it is answered, read or not, and counts.
+    # A question waits until it is answered, read or not, and counts, said
+    # as what it is: nothing is unread there.
     wait_until(fn -> says(panel, broken.id) == "Broken" end)
     wait_until(fn -> says(panel, stopped.id) == "Halted" end)
-    wait_until(fn -> says(panel, waiting.id) == "Account, 1 unread, Needs you" end)
+    wait_until(fn -> says(panel, waiting.id) == "Account, Needs you" end)
+    assert has_element?(panel, "#aqua-strip-thread-#{waiting.id} .aqua-strip-unread", "1")
 
     Cyfr.Test.Sandbox.end_views()
   end
@@ -3752,7 +3790,7 @@ defmodule PrismWeb.AquaPanelLiveTest do
       _card = daily_asks!(me, "Call Ana?")
 
       wait_until(
-        fn -> says(panel, "daily") == today(me) <> ", 1 unread, Needs you" end,
+        fn -> says(panel, "daily") == today(me) <> ", Needs you" end,
         5_000,
         "Needs you on today's row of the strip"
       )
@@ -4607,7 +4645,7 @@ defmodule PrismWeb.AquaPanelLiveTest do
 
       assert says(panel, "daily") == today(me)
       daily_asks!(me, "Call Ana?")
-      wait_until(fn -> says(panel, "daily") == today(me) <> ", 1 unread, Needs you" end)
+      wait_until(fn -> says(panel, "daily") == today(me) <> ", Needs you" end)
 
       Cyfr.Test.Sandbox.end_views()
     end

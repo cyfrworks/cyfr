@@ -3232,16 +3232,27 @@ defmodule PrismWeb.AquaPanelLive do
   # one while a turn is running in the thread, or a crew member's under it,
   # so a tab counts the threads at work. Unread: its posts the person
   # has not seen, a run that failed among them by the post it ends with, and
-  # one at least while a question of it waits on them.
+  # one at least while a question of it waits on them: the one number the
+  # user ruled (#8687, #8694). Its words are true of it: "N unread" while a
+  # post is unread, and "Needs you" while a question waits, a state said
+  # after the number and never counted again, alone once all is read.
   defp counted(thread) do
+    waiting = if(thread.waits_on_you, do: 1, else: 0)
+
     %{
       working: if(thread.working, do: 1, else: 0),
-      unread: max(thread.unread, if(thread.waits_on_you, do: 1, else: 0))
+      unread: max(thread.unread, waiting),
+      posts: thread.unread,
+      waiting: waiting
     }
   end
 
-  defp counted_words(%{working: working, unread: unread}),
-    do: [working > 0 && "#{working} working", unread > 0 && "#{unread} unread"]
+  defp counted_words(%{working: working, unread: unread, posts: posts, waiting: waiting}),
+    do: [
+      working > 0 && "#{working} working",
+      posts > 0 && "#{unread} unread",
+      waiting > 0 && work_state("needs_you")
+    ]
 
   # A row's name, today's with its date, made or not yet, and after it its
   # numbers in words and what else a person would open it for: what a screen
@@ -3250,7 +3261,6 @@ defmodule PrismWeb.AquaPanelLive do
     Enum.filter(
       [name, thread[:date] | counted_words(counted(thread))] ++
         [
-          thread.waits_on_you && work_state("needs_you"),
           thread.state == "error" && thread.unread > 0 && "Failed",
           thread.archived && "Archived"
         ],
@@ -3363,7 +3373,9 @@ defmodule PrismWeb.AquaPanelLive do
 
     sums = %{
       working: Enum.sum_by(counts, & &1.working),
-      unread: Enum.sum_by(counts, & &1.unread)
+      unread: Enum.sum_by(counts, & &1.unread),
+      posts: Enum.sum_by(counts, & &1.posts),
+      waiting: Enum.sum_by(counts, & &1.waiting)
     }
 
     Map.put(sums, :words, Enum.filter([name | counted_words(sums)], & &1))
