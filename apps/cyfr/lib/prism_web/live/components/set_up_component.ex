@@ -333,8 +333,8 @@ defmodule PrismWeb.SetUpComponent do
         &{:noreply, installed(&1, name, result)}
       )
 
-  def handle_async({:install, {name, _tag}}, {:exit, _reason}, socket),
-    do: {:noreply, unpress_of(socket, name, :install)}
+  def handle_async({:install, {name, tag}}, {:exit, _reason}, socket),
+    do: CyfrWeb.ContextGuard.deliver(unpress_of(socket, name, :install), tag, &{:noreply, &1})
 
   def handle_async(:sign_in, {:ok, {tag, result}}, socket),
     do: CyfrWeb.ContextGuard.deliver(socket, tag, &{:noreply, signing_in(&1, result)})
@@ -350,10 +350,9 @@ defmodule PrismWeb.SetUpComponent do
         &{:noreply, answered(&1, result)}
       )
 
-  def handle_async(:check, {:exit, _reason}, socket), do: {:noreply, unpress(socket, :check)}
-
   # A call cancelled answered nothing: what cancelled it set the window
-  # as it goes on (a new sign-in, its own terminal, a close).
+  # as it goes on (a new sign-in, its own terminal, a close). A check's
+  # press otherwise lost ends at its bound (`@look_ms`).
   def handle_async(_step, {:exit, _reason}, socket), do: {:noreply, socket}
 
   defp unpress_of(%{assigns: %{program: %{name: name}}} = socket, name, step),
