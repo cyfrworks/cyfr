@@ -86,6 +86,12 @@ defmodule Sanctum.Gate.CallLogTest do
     )
   end
 
+  # Every field called `state` in an answer's declaration.
+  defp states(%Prima.Arg{name: "state"} = field), do: [field]
+  defp states(%Prima.Arg{type: {:record, fields}}), do: Enum.flat_map(fields, &states/1)
+  defp states(%Prima.Arg{type: {_list_or_map, item}}), do: states(item)
+  defp states(%Prima.Arg{}), do: []
+
   defp row(call_id), do: Arca.Repo.get(Arca.Schemas.CallLog, call_id)
 
   defp stored(call_id),
@@ -367,6 +373,45 @@ defmodule Sanctum.Gate.CallLogTest do
       assert inner["session_token"] == "[REDACTED]"
       assert inner["secret"] == "[REDACTED]"
       assert inner["name"] == "my-key"
+    end
+
+    # How a thing stands is the person's own record; a sign-in's `state`,
+    # under the same name, is a secret.
+    test "keeps how a thing stands, and redacts any other state", %{ctx: ctx} do
+      stored = fn output -> ctx |> closed_output(output) |> decode_json() end
+
+      assert %{"workspace" => "thr_1", "state" => "open"} =
+               stored.(%{workspace: "thr_1", title: "Moon report", state: "open"})
+
+      assert %{"state" => "[REDACTED]"} =
+               stored.(%{url: "https://accounts.example.com/auth", state: "kT3xqO-0penYs"})
+
+      # A thread's own state, whatever its keys hold, stays out of the log.
+      assert %{"state" => "[REDACTED]"} = stored.(%{state: %{"draft" => "open"}})
+    end
+
+    # The sanitizer's words are the ones the answers give: each a `state`
+    # declares, and for a `state` declared as free text, its owner's. A new
+    # free-text one is decided here, the grant's being the secret.
+    test "the states the log keeps are the ones an answer says a thing stands in, and no other" do
+      declared =
+        for %{name: tool, operations: operations} <- Sanctum.Catalog.list_tools(),
+            operation <- operations,
+            %{type: :string} = state <-
+              Enum.flat_map(Prima.Operation.entries(operation), &states/1),
+            do: {tool <> "." <> operation.action, state.enum}
+
+      assert for({name, nil} <- declared, uniq: true, do: name) |> Enum.sort() ==
+               ~w(aqua.status card.read confirmation.confirm confirmation.pending
+                  vault.authorize workspace.list workspace.open workspace.report)
+
+      words =
+        Enum.flat_map(declared, fn {_name, enum} -> enum || [] end) ++
+          ~w(bundled bundled_modified user) ++
+          ["asked", "at work", "stopped", "done" | Arca.Schemas.Message.outcomes()] ++
+          Arca.Schemas.PendingConfirmation.states() ++ Arca.Schemas.Thread.workspace_states()
+
+      assert Enum.sort(Prima.Sanitizer.state_words()) == words |> Enum.uniq() |> Enum.sort()
     end
 
     test "redacts credentials in structuredContent", %{ctx: ctx} do

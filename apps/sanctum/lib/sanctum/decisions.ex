@@ -229,16 +229,14 @@ defmodule Sanctum.Decisions do
     do: Arca.DecisionLog.list(Context.actor(ctx), opts)
 
   @doc """
-  How many of the caller's athanor's decisions `list/2`'s options hold:
-  `total`, `refused` and `failed` (`Arca.DecisionLog.stats/2`). A context
-  with no athanor is `{:error, :no_athanor}`.
+  How many of the caller's athanor's decisions `list/2`'s options hold
+  (`Arca.DecisionLog.count/2`). A context with no athanor is
+  `{:error, :no_athanor}`.
   """
-  @spec stats(Context.t(), keyword()) ::
-          {:ok,
-           %{total: non_neg_integer(), refused: non_neg_integer(), failed: non_neg_integer()}}
-          | {:error, :no_athanor | :database_error}
-  def stats(%Context{} = ctx, opts) when is_list(opts),
-    do: Arca.DecisionLog.stats(Context.actor(ctx), opts)
+  @spec count(Context.t(), keyword()) ::
+          {:ok, non_neg_integer()} | {:error, :no_athanor | :database_error}
+  def count(%Context{} = ctx, opts) when is_list(opts),
+    do: Arca.DecisionLog.count(Context.actor(ctx), opts)
 
   @doc """
   The calls CYFR's own screens make to keep themselves current, which a

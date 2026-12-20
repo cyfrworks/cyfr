@@ -110,7 +110,10 @@ defmodule Emissary.Web.FrameSocket do
   it) that holds a live subscription to its stream, `frame.state` or
   `frame.told`: a validation trial holds none. Before either, the frame's
   context is established again once it is past the session-freshness
-  bound, so a frame whose right ended is refused within that bound.
+  bound, or when the frame holds no such subscription, so a frame whose
+  right ended is refused within that bound, and what it still asks on a
+  connection whose streams ended with its right is refused too. That
+  refusal is recorded once, as a `subscribe`'s is.
 
   A frame bound to no thread keeps its tincture's state, one scope in
   the tincture's owner's athanor (`Sanctum.Streams.scope/1`): the owner's
@@ -120,21 +123,23 @@ defmodule Emissary.Web.FrameSocket do
   other; its put takes no use of the share and no seat's allowance.
 
   A put is charged one request of the frame's invocation rate, which its
-  invokes share, and in a shared thread one of the seat's allowance
-  (`{:frame_seat, instance, thread, person}`, on the frame's settings),
-  then admitted through the gate as `state.put` under the frame's context
-  with `frame_socket` set, so each admitted put is one decision; the gate
-  is its one entry. It is answered by its `call`: `saved` with the key's
-  stored revision, or `refused` with the reason the gate's refusal names
+  invokes share, before its frame's standing is read, so one over the
+  rate is refused unrecorded whoever sends it, and in a shared thread
+  one of the seat's allowance (`{:frame_seat, instance, thread,
+  person}`, on the frame's settings), then admitted through the gate as
+  `state.put` under the frame's context with `frame_socket` set, so each
+  admitted put is one decision; the gate is its one entry. It is
+  answered by its `call`: `saved` with the key's stored revision, or
+  `refused` with the reason the gate's refusal names
   (`Prima.TinctureWire.put_refusals/0`), a `stale` one with the key's
   revision and value as they stand.
 
   A tell's value is compact JSON of at most 3,072 bytes. It is published
   on its grant's topic, the scope's, with the person who told it and a
   revision higher than the frame's last; at most 20 a second leave a
-  frame, and the rest are dropped. A tell is never answered, stored or
-  recorded, and never handed back to the frame that told it: a refused
-  one is dropped too.
+  frame, and the rest are dropped. A tell is never answered or stored, and
+  never handed back to the frame that told it: a refused one is dropped
+  too, and only one refused because the frame's right ended is recorded.
 
   A thread's cards and a scope's state carry the revision stored with
   each item, which a screen orders their changes by: it is never raised.
@@ -164,7 +169,9 @@ defmodule Emissary.Web.FrameSocket do
       any subscription is held. One revalidation serves every
       subscription: a refusal ends each with it as its error, and a flow
       that no longer covers a stream ends that subscription with the
-      flow's refusal;
+      flow's refusal. A subscription ended so is a stream's end, told the
+      frame and not recorded: the frame asked for nothing. What it asks
+      next is refused and recorded;
     * on overflow: a connection whose mailbox holds more than 1,000
       messages has fallen too far behind to deliver faithfully. It lets
       go of every fact it has not delivered: a canvas-readable stream is
@@ -472,14 +479,13 @@ defmodule Emissary.Web.FrameSocket do
 
   # A put, answered by its call: only on a connection bound to its frame
   # that holds a live `frame.state` subscription, under the frame's
-  # context established again when it is no longer fresh.
-  defp put(%{call: call} = fields, state) do
-    case held(state, @state_stream) do
-      nil ->
-        {:push, [text(TinctureWire.refused(call, "not_found"))], state}
-
-      _held ->
-        {frames, state} = fresh(state)
+  # standing as an ask reads it (`asked/2`). It is charged as an invoke is
+  # before that standing is read, so a frame whose right ended writes no
+  # more refused rows than its rate allows.
+  defp put(%{call: call} = fields, %{caller: %{} = caller} = state) do
+    case FrameAdmission.charge(caller) do
+      :ok ->
+        {frames, state} = asked(state, @state_stream)
 
         answer =
           case held(state, @state_stream) do
@@ -488,15 +494,34 @@ defmodule Emissary.Web.FrameSocket do
           end
 
         push(frames ++ [text(answer)], idle_if_empty(state))
+
+      {:error, _over_the_rate} = refused ->
+        {:push, [text(put_answer(call, refused))], state}
     end
   end
 
-  # Charged as an invoke is, and in a shared thread to the seat, then the
-  # gate's: the value travels as compact JSON text, which the operation
-  # declares bulk, so the log holds its length alone.
+  defp put(%{call: call}, state),
+    do: {:push, [text(TinctureWire.refused(call, "not_found"))], state}
+
+  # The frame's standing before a put or a tell, which a frame asks for and
+  # a stream it holds does not: a frame that no longer stands is refused
+  # and the refusal recorded. A frame that holds no subscription to
+  # `stream` is read again whatever its context's freshness, since its
+  # right's end may be what ended it. A validation trial has nothing to
+  # ask with.
+  defp asked(%{caller: %{ctx: %Context{frame: %{mode: :live}} = ctx}} = state, stream) do
+    if held(state, stream) != nil and Sanctum.Caller.fresh?(ctx),
+      do: {[], state},
+      else: revalidate(state, :asked)
+  end
+
+  defp asked(state, _stream), do: {[], state}
+
+  # Charged in a shared thread to the seat, then the gate's: the value
+  # travels as compact JSON text, which the operation declares bulk, so the
+  # log holds its length alone.
   defp admitted_put(%{key: key, value: value, base: base, send: send}, grant, caller) do
-    with :ok <- FrameAdmission.charge(caller),
-         :ok <- seat_allowance(caller.ctx, grant) do
+    with :ok <- seat_allowance(caller.ctx, grant) do
       ctx = %{caller.ctx | frame_socket: true, request_id: Prima.UUID7.request_id(), call_id: nil}
 
       Sanctum.Gate.call_external("state", ctx, %{
@@ -553,13 +578,13 @@ defmodule Emissary.Web.FrameSocket do
 
   # A tell, never answered: only on a connection bound to its frame that
   # holds a live `frame.told` subscription, at most 20 a second, of a value
-  # of at most 3,072 bytes, under the frame's context established again
-  # when it is no longer fresh. Anything else is dropped.
+  # of at most 3,072 bytes, under the frame's standing as an ask reads it
+  # (`asked/2`). Anything else is dropped.
   defp tell(value, state) do
-    with %{} <- held(state, @told_stream),
-         :ok <- tell_rate(state.caller),
+    with %{} = caller <- state.caller,
+         :ok <- tell_rate(caller),
          true <- byte_size(Jason.encode!(value)) <= @max_told_bytes do
-      {frames, state} = fresh(state)
+      {frames, state} = asked(state, @told_stream)
 
       case held(state, @told_stream) do
         nil -> push(frames, idle_if_empty(state))
@@ -1235,10 +1260,11 @@ defmodule Emissary.Web.FrameSocket do
 
   # The frame established again, held to its credential's row under the
   # newest bearer it sent, with its version and grant: a refusal ends every
-  # subscription, recorded once as the connection's refusal (a suspension
-  # aside, which ends nothing for good: the frame opens them again once
-  # shown), and each grant's deadline follows the row's.
-  defp revalidate(%{caller: caller} = state) do
+  # subscription, and each grant's deadline follows the row's. `why` is
+  # `:held` for what the connection holds open, whose end nobody asked for
+  # and is not recorded, and `:asked` for a put or a tell, whose refusal is
+  # recorded once (a suspension's aside: the frame asks again once shown).
+  defp revalidate(%{caller: caller} = state, why \\ :held) do
     case FrameAdmission.frame(state.instance, caller.bearer, state.client_ip,
            path: state.path,
            entry: state.entry,
@@ -1253,7 +1279,9 @@ defmodule Emissary.Web.FrameSocket do
         end)
 
       {:error, refusal} ->
-        if refusal.reason != :frame_suspended, do: record(state, refusal, caller.ctx)
+        if why == :asked and refusal.reason != :frame_suspended,
+          do: record(state, refusal, caller.ctx)
+
         frames = for {sub, _entry} <- state.subs, do: text(TinctureWire.ended(sub, refusal))
         {frames, Enum.reduce(Map.keys(state.subs), state, &drop(&2, &1))}
     end

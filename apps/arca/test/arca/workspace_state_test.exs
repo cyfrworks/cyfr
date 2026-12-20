@@ -314,7 +314,7 @@ defmodule Arca.WorkspaceStateTest do
         })
 
       assert {:ok, %{state: "error", waits_since: %DateTime{}}} =
-               TurnStorage.nudge_view(a, w.id, 1)
+               TurnStorage.nudge_view(a, w.id, 1, 3)
 
       assert {:ok, {:opening, %{id: id}}} = TurnStorage.workspace_cause(a, w.id)
       assert id == f.id
@@ -421,7 +421,7 @@ defmodule Arca.WorkspaceStateTest do
       assert {turn(a, t).status, turn(a, t).ended_as} == {"uncertain", "error"}
       assert {state(a, w), rule(a, w)} == {"error", "error"}
       assert [%{snapshot: %{"outcome" => "error"}}] = reports(a)
-      {:ok, view} = TurnStorage.nudge_view(a, w.id, 1)
+      {:ok, view} = TurnStorage.nudge_view(a, w.id, 1, 3)
       assert view.state == "error"
     end
 
@@ -434,7 +434,7 @@ defmodule Arca.WorkspaceStateTest do
       {:ok, _} = restore!(a)
       assert {state(a, w), rule(a, w)} == {"done", "done"}
       assert [%{snapshot: %{"outcome" => "done"}}] = reports(a)
-      {:ok, view} = TurnStorage.nudge_view(a, w.id, 1)
+      {:ok, view} = TurnStorage.nudge_view(a, w.id, 1, 3)
       assert view.state == "done"
     end
 
