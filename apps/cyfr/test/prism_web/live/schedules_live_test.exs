@@ -661,15 +661,12 @@ defmodule PrismWeb.SchedulesLiveTest do
                Arca.CronSchedule.get(Sanctum.Context.actor(ctx), oldest.id)
     end
 
+    # The page on a screen whose browser reports `zone`.
+    defp on_screen(conn, zone),
+      do: mount_athanor(put_connect_params(conn, %{"time_zone" => zone}), "/schedules")
+
     # A cron expression is read in UTC: a preset that names a time of day
     # says so, and so does the Custom field.
-    # The person's zone, as the shell stores what their browser reports.
-    defp zone!(ctx, zone) do
-      instance = Arca.Test.SuiteBoot.instance()
-      {:ok, user} = Sanctum.Tenancy.Users.get(instance, ctx.user_id)
-      {:ok, _} = Sanctum.Tenancy.Users.put_prefs(instance, user, %{"time_zone" => zone})
-    end
-
     defp presets(view) do
       view
       |> element(~s(select[name="cron_preset"]))
@@ -681,7 +678,7 @@ defmodule PrismWeb.SchedulesLiveTest do
       )
     end
 
-    test "the form's presets say their time on the person's clock, send the same cron, and Custom says it is read in UTC",
+    test "the form's presets say their time on the screen's clock, send the same cron, and Custom says it is read in UTC",
          %{conn: conn, ctx: ctx} do
       # No zone known yet: the hour is said in UTC, and the page says so.
       {view, _html} = mount_athanor(conn, "/schedules")
@@ -691,8 +688,7 @@ defmodule PrismWeb.SchedulesLiveTest do
       assert has_element?(view, ~s([data-test="schedule-zone"]), "the times shown are in UTC")
 
       # Singapore keeps one offset all year, eight hours ahead.
-      zone!(ctx, "Asia/Singapore")
-      {view, _html} = mount_athanor(conn, "/schedules")
+      {view, _html} = on_screen(conn, "Asia/Singapore")
       render_click(view, "toggle_create")
 
       assert presets(view) == %{
@@ -737,7 +733,36 @@ defmodule PrismWeb.SchedulesLiveTest do
                "Format: minute hour day-of-month month day-of-week, read in UTC"
     end
 
-    test "a preset's words follow the person's zone, its clock changes, and the day it falls on there" do
+    # C5: the person's stored zone is the last screen's they opened or
+    # wrote from, which words no time of day on another.
+    test "each screen words a schedule on its own clock, and a second one moves neither those words nor when it runs",
+         %{conn: conn, ctx: ctx} do
+      :ok = Aqua.put_reading(ctx.instance, ctx.user_id, %{"time_zone" => "Etc/UTC"})
+      {phone, _html} = on_screen(conn, "Asia/Singapore")
+      render_click(phone, "toggle_create")
+      render_change(phone, "change", %{"cron_preset" => "0 9 * * *"})
+
+      render_submit(phone, "create", %{
+        "name" => "words",
+        "target" => "aqua",
+        "line" => "ten words",
+        "missed_runs" => "skip"
+      })
+
+      {:ok, made} = schedule(ctx, %{"name" => "words"})
+      assert row_text(phone, made) =~ "Every day at 5:00 PM"
+
+      {laptop, _html} = on_screen(conn, "Etc/UTC")
+      assert row_text(laptop, made) =~ "Every day at 9:00 AM"
+      refute row_text(laptop, made) =~ "5:00 PM"
+
+      render_click(phone, "refresh")
+      assert row_text(phone, made) =~ "Every day at 5:00 PM"
+      assert {:ok, now} = schedule(ctx, %{"name" => "words"})
+      assert {now.cron_expression, now.next_run_at} == {"0 9 * * *", made.next_run_at}
+    end
+
+    test "a preset's words follow the zone they are read in, its clock changes, and the day it falls on there" do
       words = fn cron, now, zone ->
         PrismWeb.SchedulesLive.when_words(cron, now, fn at ->
           {:ok, local} = DateTime.shift_zone(at, zone, Tz.TimeZoneDatabase)

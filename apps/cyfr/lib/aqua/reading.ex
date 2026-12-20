@@ -4,7 +4,8 @@
 defmodule Aqua.Reading do
   @moduledoc """
   How the person reads: their time zone and language, as their own browser
-  reports them when the shell connects (`PrismWeb.ShellLive`), stored as
+  reports them when the shell connects (`PrismWeb.ShellLive`) and when
+  they write to Aqua (`PrismWeb.ThreadPaneLive`), stored as
   `time_zone` and `locale` in their preferences. A report is one write:
   each value kept when it reads as CYFR's one definition of a zone or a
   language (`Opus.Browser.zone?/1`, `language?/1`), and when any kept value
@@ -15,12 +16,12 @@ defmodule Aqua.Reading do
   only the report's own keys are patched, so the person's other
   preferences stand.
 
-  A write that moves the zone is told to the person's screens
-  (`Cyfr.Bus.ReadingChanged`), and as a reset on their athanor's daily
+  A write that moves the zone is told as a reset on their athanor's daily
   cards (`Cyfr.Providers.Cards`), whose picture names the day by its
   daily thread, so each of their screens then says the day it reads:
   one person has one day everywhere, the one of the screen they opened
-  last.
+  or wrote from last. A time of day is each screen's own, on its own
+  clock, and the stored zone words none of them on a page.
 
   The zone reads the person's day (`Aqua.Day`), and both the pages Aqua's
   browser shows (`Aqua.BrowserSetting.start/1`), exactly as reported:
@@ -31,7 +32,6 @@ defmodule Aqua.Reading do
   value that does not read is none.
   """
 
-  alias Cyfr.Bus.ReadingChanged
   alias Sanctum.Tenancy.Users
 
   @keys %{"time_zone" => &Opus.Browser.zone?/1, "locale" => &Opus.Browser.language?/1}
@@ -65,23 +65,15 @@ defmodule Aqua.Reading do
     end
   end
 
-  # A write that moved the zone is told: to the person's screens, and as
-  # a reset on their athanor's daily cards, whose picture names the day by
-  # its daily thread and is read again in the new zone, by every canvas
-  # bound to it and by Aqua's panel. The write stands whether or not the
-  # telling reached anyone.
+  # A write that moved the zone is told as a reset on the person's
+  # athanor's daily cards, whose picture names the day by its daily thread
+  # and is read again in the new zone, by every canvas bound to it and by
+  # Aqua's panel. The write stands whether or not the telling reached
+  # anyone.
   defp moved(instance, user_id, stored, kept) do
     with %{"time_zone" => zone} <- kept,
-         false <- zone == stored["time_zone"] do
-      _told =
-        Cyfr.Bus.broadcast_global(
-          instance,
-          Cyfr.Bus.reading(user_id),
-          ReadingChanged.new(user_id, zone)
-        )
-
-      _reset = daily_reset(instance, user_id)
-    end
+         false <- zone == stored["time_zone"],
+         do: daily_reset(instance, user_id)
 
     :ok
   end

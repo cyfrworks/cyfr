@@ -96,7 +96,6 @@ defmodule Cyfr.Bus do
     ProgramRows,
     Progress,
     Prompt,
-    ReadingChanged,
     Request,
     ScheduleCompleted,
     ScheduleTurnDue,
@@ -652,18 +651,6 @@ defmodule Cyfr.Bus do
         "the subject is the person: a shared thread is no athanor's, so its change is told " <>
           "to each of its people on their own topic"
     },
-    %{
-      key: :reading,
-      scope: :global,
-      struct: ReadingChanged,
-      match: {:prefix, "aqua:reading:"},
-      template: "aqua:reading:<user_id>",
-      producers: ["Aqua.Reading"],
-      consumers: ["PrismWeb.ShellLive"],
-      reason:
-        "the subject is the person: their time zone reads their one day in every athanor " <>
-          "they open, so each of their screens says the day it now reads"
-    },
     # --- instance rows: a frame's grant names one, picked from its
     # credential row (`granted: true`); no declaration does
     # (`grantable?/2`) ---
@@ -1201,11 +1188,6 @@ defmodule Cyfr.Bus do
   @spec shared_threads(String.t()) :: String.t()
   def shared_threads(user_id) when is_binary(user_id) and user_id != "",
     do: "sanctum:shared_threads:" <> user_id
-
-  @doc "One person's time zone moved (`Cyfr.Bus.ReadingChanged`)."
-  @spec reading(String.t()) :: String.t()
-  def reading(user_id) when is_binary(user_id) and user_id != "",
-    do: "aqua:reading:" <> user_id
 
   @doc "One person's frame credentials suspended or revoked (`Cyfr.Bus.FrameCredential`)."
   @spec frame_credentials(String.t()) :: String.t()

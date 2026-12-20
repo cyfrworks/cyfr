@@ -466,6 +466,29 @@ defmodule PrismWeb.ThreadPaneLiveTest do
     Cyfr.Test.Sandbox.end_views()
   end
 
+  # C5: an hour the person names is the one on the screen they write from,
+  # though another of their screens connected since.
+  test "Aqua is given the zone of the screen the person writes from, not the one that connected last",
+       %{conn: conn, user: user, athanor: athanor, here: here, thread: thread} do
+    connected!(athanor, user)
+    script_model!([model_reply("Every morning, then.")])
+    singapore = %{"time_zone" => "Asia/Singapore"}
+    phone = open_pane(put_connect_params(conn, singapore), athanor, thread)
+
+    # The day the message joins is the phone's too.
+    :ok = Aqua.put_reading(here.instance, here.user_id, singapore)
+    {:ok, today} = Aqua.Day.current(here)
+    ended = hear_turns(here, today.id)
+    :ok = Aqua.put_reading(here.instance, here.user_id, %{"time_zone" => "Europe/Berlin"})
+
+    phone |> form("form", %{"message" => "@aqua ten words every day at 9"}) |> render_submit()
+    ended.()
+
+    assert [request | _] = model_requests()
+    assert request["system"] =~ "in the person's time zone, Asia/Singapore;"
+    Cyfr.Test.Sandbox.end_views()
+  end
+
   test "files are attached from the keyboard: the box's file field can take the focus and is named",
        %{conn: conn, athanor: athanor, thread: thread} do
     pane = open_pane(conn, athanor, thread)

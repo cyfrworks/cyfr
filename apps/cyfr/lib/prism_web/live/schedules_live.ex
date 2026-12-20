@@ -17,11 +17,14 @@ defmodule PrismWeb.SchedulesLive do
   runs it missed and its last success. The row a focus link names
   (`?id=sched_…`) is marked and stands open.
 
-  A time of day is worded on the person's own clock (`when_words/3`): the
+  A time of day is worded on the clock of the screen that shows it
+  (`when_words/3`), as every other time on the page is: the
   cron a preset sends is read in UTC and is the same for everyone, and the
   words are computed from it each time the list is read or the form
-  opened, from the next time it fires and the zone the person's
-  preferences hold (`Cyfr.Day.local/3`), so they follow a clock change;
+  opened, from the next time it fires and the zone this screen's browser
+  reported as the page connected (`Cyfr.Day.in_zone/2`), so they follow a
+  clock change, and a screen in another zone changes neither these words
+  nor when anything runs;
   where the day differs there, the words name the person's day. With no
   zone known they say UTC.
 
@@ -122,7 +125,7 @@ defmodule PrismWeb.SchedulesLive do
   @tool_page 1000
 
   # The presets, by the cron each sends, which is read in UTC. One that
-  # names a time of day is worded on the person's clock (`when_words/3`),
+  # names a time of day is worded on the screen's clock (`when_words/3`),
   # from what it is: daily, on weekdays, weekly on Sunday, or monthly on
   # the 1st, at an hour of UTC. The others read the same everywhere.
   @cron_presets [
@@ -202,6 +205,7 @@ defmodule PrismWeb.SchedulesLive do
       |> assign(:made, nil)
       # What the form refuses, each under its own field: `%{field => words}`.
       |> assign(:refused, %{})
+      |> assign(:zone, (get_connect_params(socket) || %{})["time_zone"])
       |> worded()
 
     {:ok, socket}
@@ -933,22 +937,17 @@ defmodule PrismWeb.SchedulesLive do
 
   # ————— when a schedule runs, in the person's words —————
 
-  # The presets' words as the person reads them now, by cron, and whether
-  # their zone is known: read again with the list and as the form opens,
-  # so they follow the person's zone and its clock changes.
-  defp worded(socket) do
+  # The presets' words on this screen's clock now, by cron, and whether
+  # its zone is known: read again with the list and as the form opens, so
+  # they follow its clock changes.
+  defp worded(%{assigns: %{zone: zone}} = socket) do
     now = DateTime.utc_now()
-    to_local = local_clock(socket.assigns[:context])
+    to_local = &Cyfr.Day.in_zone(zone, &1)
 
     socket
     |> assign(:whens, for(cron <- @preset_crons, do: {cron, when_words(cron, now, to_local)}))
     |> assign(:zoned, to_local.(now) != nil)
   end
-
-  defp local_clock(%{instance: instance, user_id: user_id}),
-    do: &Cyfr.Day.local(instance, user_id, &1)
-
-  defp local_clock(_none), do: fn _at -> nil end
 
   @doc """
   A preset's words for the person, or nil for a cron that is no preset.

@@ -188,6 +188,7 @@ defmodule PrismWeb.ThreadPaneLive do
       socket
       |> assign(:dom, socket.id)
       |> beside(session)
+      |> assign(:reading, Map.take(get_connect_params(socket) || %{}, ["time_zone", "locale"]))
       |> open(ctx, session)
 
     if connected?(socket) do
@@ -1532,6 +1533,10 @@ defmodule PrismWeb.ThreadPaneLive do
   defp send_message(socket, message, files) do
     ctx = socket.assigns.context
     message_id = Prima.UUID7.generate_id("msg")
+
+    # Aqua reads the hours the person names in the zone of the screen they
+    # write from, so it is the person's before the message's day is read.
+    _kept = Aqua.put_reading(ctx.instance, ctx.user_id, socket.assigns.reading)
 
     with {:ok, thread_id} <- destination(socket, files),
          {:ok, refs} <- attach(ctx, thread_id, message_id, files) do
