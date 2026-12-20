@@ -303,8 +303,10 @@ func (c hungConn) Close() error {
 }
 
 // A close that hangs holds back nothing: its connection carries nothing more,
-// the peer's other connection ends, and the tunnel is cut in its second, a
-// second drop of the key meanwhile putting that off by nothing.
+// the peer's other connections end, the other hung one's close among them,
+// and the tunnel is cut in its second, a second drop of the key meanwhile
+// putting that off by nothing. Two hang, so that whatever order the closes
+// are made in, one waited on keeps another from beginning.
 func TestServiceDropWaitsOnNoClose(t *testing.T) {
 	t.Parallel()
 	clk := newFakeClock()
@@ -316,19 +318,29 @@ func TestServiceDropWaitsOnNoClose(t *testing.T) {
 	open := r.dial(t, c)
 	fmt.Fprintf(open, "GET /before HTTP/1.1\r\nHost: %s\r\n\r\n", r.host())
 	readBody(t, open)
-	hung := &peerConn{Conn: hungConn{closing: make(chan struct{}), release: make(chan struct{})}, key: k, s: r.svc}
-	t.Cleanup(func() { close(hung.Conn.(hungConn).release) })
-	r.svc.mu.Lock()
-	r.svc.conns[k][hung] = struct{}{}
-	r.svc.mu.Unlock()
+	var hung []*peerConn
+	for range 2 {
+		pc := &peerConn{Conn: hungConn{closing: make(chan struct{}), release: make(chan struct{})}, key: k, s: r.svc}
+		t.Cleanup(func() { close(pc.Conn.(hungConn).release) })
+		hung = append(hung, pc)
+		r.svc.mu.Lock()
+		r.svc.conns[k][pc] = struct{}{}
+		r.svc.mu.Unlock()
+	}
 
 	go r.svc.drop(k)
-	<-hung.Conn.(hungConn).closing
-	if n, err := hung.Read(make([]byte, 8)); n != 0 || !errors.Is(err, net.ErrClosed) {
-		t.Errorf("the connection still closing read %d, %v", n, err)
-	}
-	if n, err := hung.Write([]byte("page")); n != 0 || !errors.Is(err, net.ErrClosed) {
-		t.Errorf("the connection still closing wrote %d, %v", n, err)
+	for i, pc := range hung {
+		select {
+		case <-pc.Conn.(hungConn).closing:
+		case <-time.After(3 * time.Second):
+			t.Fatalf("hung connection %d was not closed within 3 s of the drop", i)
+		}
+		if n, err := pc.Read(make([]byte, 8)); n != 0 || !errors.Is(err, net.ErrClosed) {
+			t.Errorf("a connection still closing read %d, %v", n, err)
+		}
+		if n, err := pc.Write([]byte("page")); n != 0 || !errors.Is(err, net.ErrClosed) {
+			t.Errorf("a connection still closing wrote %d, %v", n, err)
+		}
 	}
 	open.SetReadDeadline(time.Now().Add(3 * time.Second))
 	if b, err := io.ReadAll(open); len(b) > 0 || isTimeout(err) {

@@ -249,7 +249,6 @@ defmodule Emissary.Web.DeviceChannelTest do
           ]
         })
 
-      File.write!(ahead, "114")
       {pub, private} = :crypto.generate_key(:eddsa, :ed25519)
 
       answered = fn clock ->
@@ -268,11 +267,26 @@ defmodule Emissary.Web.DeviceChannelTest do
         Proof.verify(Proof.sign(challenge, private), challenge, now)
       end
 
-      assert answered.(fn -> :peer.call(vm, Sanctum.DeviceCerts, :now, []) end) == :ok
+      gap = fn ->
+        :peer.call(vm, System, :os_time, [:millisecond]) -
+          :peer.call(vm, System, :system_time, [:millisecond])
+      end
 
+      # Erlang takes up a jump in one step, at a check of its own that may
+      # land at any moment. A jump it took up before the control's gap was
+      # read leaves no gap, and the clock is put further ahead and read
+      # again; a gap still there was there through the control.
+      {result, control} =
+        Enum.reduce_while(1..5, nil, fn tries, _ ->
+          File.write!(ahead, Integer.to_string(114 * tries))
+          result = answered.(fn -> :peer.call(vm, Sanctum.DeviceCerts, :now, []) end)
+          control = answered.(fn -> :peer.call(vm, System, :system_time, [:millisecond]) end)
+          if gap.() > 100_000, do: {:halt, {result, control}}, else: {:cont, nil}
+        end)
+
+      assert result == :ok
       # The control: the two clocks are apart there.
-      assert answered.(fn -> :peer.call(vm, System, :system_time, [:millisecond]) end) ==
-               {:error, :expired}
+      assert control == {:error, :expired}
     end
 
     test "one clock dates a connection's challenge and checks its answer", %{glass: glass} do
@@ -285,15 +299,30 @@ defmodule Emissary.Web.DeviceChannelTest do
       assert :trace.function(session, {Sanctum.DeviceCerts, :now, 0}, read, [:local]) == 1
 
       {state, challenge} = connected(glass)
-      assert {[DeviceChannel], [dated]} = clock_reads(session)
+      assert {[{DeviceChannel, _, _}], [dated]} = clock_reads(session)
       assert challenge.expires_at == dated + Challenge.lifetime_ms()
 
-      assert {:push, [{:text, _standing}], _state} =
+      assert {:push, [{:text, _standing}], state} =
                send_frame(state, proof_message(challenge, glass))
 
+      # The proof's arrival is checked by it (not only the expiry armed after).
       {readers, _times} = clock_reads(session)
-      assert DeviceChannel in readers
-      assert Sanctum.DeviceCerts in readers
+      assert {DeviceChannel, :receive_message, 2} in readers
+      assert {Sanctum.DeviceCerts, :verify_connect, 4} in readers
+
+      assert {:reply, :ok, {:text, json}, state} =
+               send_frame(state, Device.encode({:renew, %{client_id: glass.client_id}}))
+
+      {:ok, {:challenge, %{challenge: renewal}}} = Device.decode(Jason.decode!(json), :home)
+      assert {[{DeviceChannel, _, _}], [dated]} = clock_reads(session)
+      assert renewal.expires_at == dated + Challenge.lifetime_ms()
+
+      assert {:push, [{:text, _certificate}, {:text, _standing}], _renewed} =
+               send_frame(state, proof_message(renewal, glass))
+
+      {readers, _times} = clock_reads(session)
+      assert {DeviceChannel, :receive_message, 2} in readers
+      assert {Sanctum.DeviceCerts, :verify_connect, 4} in readers
     end
 
     test "each connection draws its own nonce", %{glass: glass} do
@@ -3846,8 +3875,9 @@ defmodule Emissary.Web.DeviceChannelTest do
     relay_to(test)
   end
 
-  # Who read `Sanctum.DeviceCerts.now/0` in this process since the last
-  # call, and what each read was answered, in order.
+  # Which function read `Sanctum.DeviceCerts.now/0` in this process since
+  # the last call, as `{module, function, arity}`, and what each read was
+  # answered, in order.
   defp clock_reads(session) do
     delivered = :trace.delivered(session, self())
     assert_receive {:trace_delivered, _test, ^delivered}, 5_000
@@ -3856,7 +3886,7 @@ defmodule Emissary.Web.DeviceChannelTest do
 
   defp clock_reads_now(readers, times) do
     receive do
-      {:trace, _test, :call, _now, {reader, _function, _arity}} ->
+      {:trace, _test, :call, _now, {_module, _function, _arity} = reader} ->
         clock_reads_now([reader | readers], times)
 
       {:trace, _test, :return_from, _now, time} ->
