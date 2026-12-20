@@ -1390,7 +1390,7 @@ defmodule PrismWeb.AquaPanelLiveTest do
     assert {:ok, _} =
              Arca.Cards.send(actor, work.id, %{
                frame: work.id,
-               canvas: "t:local.canvas:0.15.4",
+               canvas: "t:local.canvas:0.15.5",
                acts: [%{"card" => id, "act" => "answer", "question" => q, "words" => "Yes"}],
                person_id: me.user_id,
                origin: :interactive,

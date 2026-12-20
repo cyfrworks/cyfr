@@ -87,10 +87,10 @@ import {
   today,
   told,
   week
-} from "../../../../../seed/entries/local/t/canvas/0.15.4/src/model.ts"
-import * as canvasModel from "../../../../../seed/entries/local/t/canvas/0.15.4/src/model.ts"
+} from "../../../../../seed/entries/local/t/canvas/0.15.5/src/model.ts"
+import * as canvasModel from "../../../../../seed/entries/local/t/canvas/0.15.5/src/model.ts"
 
-const VERSION = new URL("../../../../../seed/entries/local/t/canvas/0.15.4/", import.meta.url)
+const VERSION = new URL("../../../../../seed/entries/local/t/canvas/0.15.5/", import.meta.url)
 const SCAFFOLD = new URL("../../../lib/compendium/scaffold.ex", import.meta.url)
 
 const manifest = () => JSON.parse(readFileSync(new URL("cyfr-manifest.json", VERSION), "utf8"))
@@ -2351,10 +2351,10 @@ describe("the page's look", () => {
 })
 
 describe("the manifest", () => {
-  test("is a tincture by its block alone: no type key, at 0.15.4, the canvas's name", () => {
+  test("is a tincture by its block alone: no type key, at 0.15.5, the canvas's name", () => {
     const declared = manifest()
     assert.equal("type" in declared, false)
-    assert.equal(declared.version, "0.15.4")
+    assert.equal(declared.version, "0.15.5")
     assert.equal(declared.name, "canvas")
     assert.equal(declared.publisher, "local")
     assert.equal(typeof declared.tincture, "object")
