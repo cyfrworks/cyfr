@@ -125,12 +125,15 @@ defmodule PrismWeb.ThreadPaneLive do
 
   What a turn asks of the browser is its sender's alone, heard by each of
   their panes on the turn's thread: a page the assistant points at is
-  offered as a link under that thread and no other (`<dom>-links`), never followed, so
+  offered as a link under that thread and no other (`<dom>-links`), until
+  it is pressed or shut, and never followed, so
   the page the person is reading stays, a tincture's as a button, "Open
   ‹name›", whose one press opens it on the desktop, and a thread's
   (`ui.thread.show`) the same by its title; every other intent is pushed
   as `aqua:intents` naming this pane. Nothing a turn asks moves the
-  person's screen: every move is their own press.
+  person's screen: every move is their own press. The panel keeps a copy of
+  the offers (`links` of the session it mounts a pane with), so a pane put
+  away and mounted again offers what it offered.
 
   The panel's own header names Aqua and the thread, so the pane draws no
   name or thread label of its own, and its model override, soul or crew
@@ -276,7 +279,7 @@ defmodule PrismWeb.ThreadPaneLive do
         if(connected?(socket), do: model_ready(ctx, agents(ctx)), else: :pending)
       )
       |> assign(:own?, Users.own_athanor?(ctx.instance, ctx.user_id, ctx.athanor_id))
-      |> assign(:links, %{})
+      |> assign(:links, Map.get(session, "links", %{}))
       |> assign(:held_send, nil)
       |> assign(:model_override, nil)
       |> assign(:models_by_provider, %{})
@@ -390,11 +393,6 @@ defmodule PrismWeb.ThreadPaneLive do
       |> assign(:works, %{})
       |> assign(:titles, %{})
       |> assign(:stop_ends, false)
-      # A link to the thread opened has been followed.
-      |> update(:links, fn links ->
-        opened? = &(thread && String.ends_with?(&1.to, "&ref=" <> thread.id))
-        Map.new(links, fn {id, pages} -> {id, Enum.reject(pages, opened?)} end)
-      end)
       |> assign(:reach, %{days: @days, rows: @timeline})
       |> assign(:earlier_read, 0)
       |> assign(:day_ids, [])
@@ -1110,7 +1108,7 @@ defmodule PrismWeb.ThreadPaneLive do
   end
 
   # A page the assistant pointed at, taken or left.
-  def handle_event("dismiss_link", %{"to" => to}, socket),
+  def handle_event(taken, %{"to" => to}, socket) when taken in ["dismiss_link", "follow_link"],
     do: {:noreply, put_links(socket, Enum.reject(links_here(socket.assigns), &(&1.to == to)))}
 
   def handle_event("validate_upload", _params, socket), do: {:noreply, socket}
@@ -2030,8 +2028,11 @@ defmodule PrismWeb.ThreadPaneLive do
   defp links_here(%{links: links, thread: thread}),
     do: Map.get(links, thread && thread.id, [])
 
-  defp put_links(%{assigns: %{thread: thread}} = socket, pages),
-    do: update(socket, :links, &Map.put(&1, thread && thread.id, pages))
+  defp put_links(%{assigns: %{thread: thread}} = socket, pages) do
+    socket = update(socket, :links, &Map.put(&1, thread && thread.id, pages))
+    tell_host(socket, {:links, socket.assigns.links})
+    socket
+  end
 
   defp pane_id(socket), do: socket.assigns.dom <> "-pane"
 
@@ -2441,90 +2442,97 @@ defmodule PrismWeb.ThreadPaneLive do
         </div>
       </div>
 
-      <div
-        :if={@held_send}
-        class="flex items-center gap-2 bg-warning-surface px-3 py-2 text-label text-status-warning"
-      >
-        <span class="truncate">
-          Still being prepared — your message is held and goes when the athanor is ready.
-        </span>
-        <button
-          type="button"
-          phx-click="retry_send"
-          class={["ml-auto border-current", button_class("secondary", "sm")]}
-        >
-          Retry
-        </button>
-        <button
-          type="button"
-          phx-click="discard_send"
-          class="min-h-6 rounded-full px-2 py-0.5 text-text-secondary hover:text-text-primary"
-        >
-          Discard
-        </button>
-      </div>
-
-      <div
-        :if={links_here(assigns) != []}
-        id={@dom <> "-links"}
-        class="flex flex-col gap-1 border-t border-border-default px-3 py-1.5 text-label text-text-muted"
-      >
+      <%!-- What stands over the box gives way after the thread, scrolling in
+            its own place, so the box, its Attach, Send and Stop stay in
+            sight at any height. --%>
+      <div id={@dom <> "-over"} class="min-h-0 shrink overflow-y-auto">
         <div
-          :for={%{to: to, opens: opens} <- links_here(assigns)}
-          class="flex min-w-0 items-center gap-2"
+          :if={@held_send}
+          class="flex items-center gap-2 bg-warning-surface px-3 py-2 text-label text-status-warning"
         >
-          <.link
-            :if={opens}
-            navigate={to}
-            data-opens={opens}
-            class="truncate rounded-md bg-accent-primary px-2.5 text-note font-medium leading-7 text-on-accent hover:bg-accent-hover"
-          >
-            Open {opens}
-          </.link>
-          <span :if={!opens} class="shrink-0">Aqua points to</span>
-          <.link
-            :if={!opens}
-            navigate={to}
-            class="truncate leading-6 text-text-primary underline hover:text-text-secondary"
-          >
-            {to}
-          </.link>
+          <span class="truncate">
+            Still being prepared — your message is held and goes when the athanor is ready.
+          </span>
           <button
             type="button"
-            phx-click="dismiss_link"
-            phx-value-to={to}
-            aria-label="Dismiss"
-            class="ml-auto grid min-h-8 min-w-8 shrink-0 place-items-center rounded-full text-text-muted hover:text-text-primary"
+            phx-click="retry_send"
+            class={["ml-auto border-current", button_class("secondary", "sm")]}
           >
-            <.icon name="close" class="h-4 w-4" />
+            Retry
+          </button>
+          <button
+            type="button"
+            phx-click="discard_send"
+            class="min-h-6 rounded-full px-2 py-0.5 text-text-secondary hover:text-text-primary"
+          >
+            Discard
           </button>
         </div>
-      </div>
 
-      <div
-        :if={@reads_notice?}
-        id={@dom <> "-reads-notice"}
-        class="flex items-start gap-2 border-t border-border-default px-3 py-1.5 text-label text-text-secondary"
-      >
-        <p class="min-w-0 flex-1">
-          Aqua reads your shared threads when you ask about them. What it reads there, other people's words included, goes to your model provider.
-        </p>
-        <button
-          type="button"
-          phx-click="dismiss_reads_notice"
-          class="min-h-6 shrink-0 px-1 text-text-muted hover:text-text-primary"
+        <div
+          :if={links_here(assigns) != []}
+          id={@dom <> "-links"}
+          class="flex flex-col gap-1 border-t border-border-default px-3 py-1.5 text-label text-text-muted"
         >
-          Got it
-        </button>
-      </div>
+          <div
+            :for={%{to: to, opens: opens} <- links_here(assigns)}
+            class="flex min-w-0 items-center gap-2"
+          >
+            <.link
+              :if={opens}
+              navigate={to}
+              phx-click={JS.push("follow_link", value: %{to: to})}
+              data-opens={opens}
+              class="truncate rounded-md bg-accent-primary px-2.5 text-note font-medium leading-7 text-on-accent hover:bg-accent-hover"
+            >
+              Open {opens}
+            </.link>
+            <span :if={!opens} class="shrink-0">Aqua points to</span>
+            <.link
+              :if={!opens}
+              navigate={to}
+              phx-click={JS.push("follow_link", value: %{to: to})}
+              class="truncate leading-6 text-text-primary underline hover:text-text-secondary"
+            >
+              {to}
+            </.link>
+            <button
+              type="button"
+              phx-click="dismiss_link"
+              phx-value-to={to}
+              aria-label="Dismiss"
+              class="ml-auto grid min-h-8 min-w-8 shrink-0 place-items-center rounded-full text-text-muted hover:text-text-primary"
+            >
+              <.icon name="close" class="h-4 w-4" />
+            </button>
+          </div>
+        </div>
 
-      <p
-        :if={asked_beside(@room) != nil and not crew?(@thread)}
-        id={@dom <> "-read-room"}
-        class="border-t border-border-default px-3 py-1.5 text-note text-text-secondary"
-      >
-        Only you see this. Aqua reads that chat when your question needs it.
-      </p>
+        <div
+          :if={@reads_notice?}
+          id={@dom <> "-reads-notice"}
+          class="flex items-start gap-2 border-t border-border-default px-3 py-1.5 text-label text-text-secondary"
+        >
+          <p class="min-w-0 flex-1">
+            Aqua reads your shared threads when you ask about them. What it reads there, other people's words included, goes to your model provider.
+          </p>
+          <button
+            type="button"
+            phx-click="dismiss_reads_notice"
+            class="min-h-6 shrink-0 px-1 text-text-muted hover:text-text-primary"
+          >
+            Got it
+          </button>
+        </div>
+
+        <p
+          :if={asked_beside(@room) != nil and not crew?(@thread)}
+          id={@dom <> "-read-room"}
+          class="border-t border-border-default px-3 py-1.5 text-note text-text-secondary"
+        >
+          Only you see this. Aqua reads that chat when your question needs it.
+        </p>
+      </div>
 
       <div
         :if={crew?(@thread) and (@running or @paused or @queued > 0)}
@@ -2539,7 +2547,7 @@ defmodule PrismWeb.ThreadPaneLive do
         id={@dom <> "-composer"}
         phx-submit="submit"
         phx-change="validate_upload"
-        class="space-y-2 px-4 pt-3 pb-5"
+        class="shrink-0 space-y-2 px-4 pt-3 pb-5"
       >
         <div :if={@uploads.attachments.entries != []} class="flex flex-wrap gap-1">
           <div

@@ -77,6 +77,10 @@ main.stacked {
 
 .today h1 {
   margin: 0;
+  /* A name of one long word wraps where it must, as a card's title does,
+     so it never widens the page. */
+  min-width: 0;
+  overflow-wrap: anywhere;
   font-size: 22px;
   font-weight: 600;
   letter-spacing: -0.01em;

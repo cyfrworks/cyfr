@@ -1228,7 +1228,7 @@ defmodule Cyfr.CrossLanguageDriftTest do
     end
   end
 
-  test "an end that is no failure is called the same by the canvas and by CYFR's pages" do
+  test "an end that is no failure is the same set of causes, called the same, on the canvas and on CYFR's pages" do
     canvas =
       "seed/entries/local/t/canvas/*/src/model.ts"
       |> tracked()
@@ -1239,6 +1239,14 @@ defmodule Cyfr.CrossLanguageDriftTest do
       words = Cyfr.Bus.Execution.no_failure(class)
       assert canvas =~ ~s(["#{Cyfr.Bus.Payload.cause(class)}", "#{words}"])
     end
+
+    [_, listed] = Regex.run(~r/^const NO_FAILURE = \[([^\]]*)\];$/m, canvas)
+
+    excluded =
+      for [_, cause] <- Regex.scan(~r/"([a-z_]+)"/, listed), into: MapSet.new(), do: cause
+
+    assert excluded ==
+             MapSet.new(Cyfr.Bus.Execution.no_failure(), &to_string(Cyfr.Bus.Payload.cause(&1)))
   end
 
   test "every copy of model:chat is the model crate's, byte for byte" do

@@ -272,6 +272,8 @@ defmodule PrismWeb.AquaPanelLive do
       # And those of both tabs that hold something to count, unfolded or not.
       |> assign(:beneath, [])
       |> assign(:pane, nil)
+      # The offers the pane holds, by thread, handed to the next pane mounted.
+      |> assign(:offers, %{})
       |> assign(:daily_waits, false)
       # Whether a turn runs in today's thread.
       |> assign(:cooking, false)
@@ -1820,6 +1822,9 @@ defmodule PrismWeb.AquaPanelLive do
     {:noreply, SystemLayer.relay(socket, pid, prompt, layer_id())}
   end
 
+  def handle_info({:pane, _pane, {:links, links}}, socket),
+    do: {:noreply, assign(socket, :offers, links)}
+
   def handle_info({:pane, _pane, _message}, socket), do: {:noreply, socket}
 
   # The chat's yes or no (Remove, Archive, Leave): asked on the same layer,
@@ -2725,6 +2730,7 @@ defmodule PrismWeb.AquaPanelLive do
                     "room" => @room,
                     "paste_to" => @paste_to,
                     "in_sight" => @in_sight,
+                    "links" => @offers,
                     "entry" => @request_entry,
                     "peer" => @request_peer
                   },
@@ -3276,11 +3282,17 @@ defmodule PrismWeb.AquaPanelLive do
   defp chat?(%{external: %{}, to: to}), do: to == "chat"
   defp chat?(%{open: open, screen: screen}), do: not open and shared?(screen)
 
-  # Whether a card on the canvas of the thread shown waits on the person.
+  # Whether a card on the canvas of the thread shown waits on the person:
+  # a job listed, or one archived, which the strip's foot counts
+  # (`read_beneath/1`) while it waits.
   defp waits?(%{external: nil} = assigns) do
     case canvas_of(assigns) do
-      "daily" -> assigns.daily_waits
-      id -> assigns.threads |> works() |> Enum.any?(&(&1.id == id and &1.waits_on_you))
+      "daily" ->
+        assigns.daily_waits
+
+      id ->
+        works((assigns.threads || []) ++ assigns.beneath)
+        |> Enum.any?(&(&1.id == id and &1.waits_on_you))
     end
   end
 

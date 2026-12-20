@@ -2315,6 +2315,8 @@ describe("the page's look", () => {
     const sheet = css()
     for (const rule of ["main", ".column", ".item"])
       assert.match(sheet, new RegExp(`^${rule.replace(".", "\\.")} \\{[^}]*grid-template-columns: minmax\\(0, 1fr\\);`, "m"), rule)
+    // A heading of one long word wraps where it must.
+    assert.match(sheet, /^\.today h1 \{[^}]*min-width: 0;[^}]*overflow-wrap: anywhere;/m)
     // A card's least width is never more than the page has.
     for (const [, least] of sheet.matchAll(/repeat\(auto-fill, minmax\((.*), 1fr\)\)/g)) assert.match(least, /^min\(\d+px, 100%\)$/)
   })

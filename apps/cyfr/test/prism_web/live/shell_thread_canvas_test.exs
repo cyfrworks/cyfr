@@ -1608,9 +1608,10 @@ defmodule PrismWeb.ShellThreadCanvasTest do
                {"Open Shelved", link.(shelved.id)}
              ]
 
-      # The press: the page goes to the link's address, which its hook
-      # hands the shell.
+      # The press: the pane hears it, and the page goes to the link's
+      # address, which its hook hands the shell.
       press = fn address ->
+        pane(view) |> element(~s([id$="-links"] a[href="#{address}"])) |> render_click()
         %{"shell" => key, "ref" => ref} = URI.decode_query(URI.parse(address).query)
         render_hook(view, "shell_key", %{"key" => key, "ref" => ref})
         followed!(view)

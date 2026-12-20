@@ -773,5 +773,12 @@ defmodule Prima.CardTest do
       assert Card.titled(line, %{3 => "Buy coffee", 5 => "Which stall?"}) ==
                "«Buy coffee» is done, («Which stall?») waits; C9, 2026-11-29/C3, C3x and aC5 stay."
     end
+
+    test "a title already named is text: a key inside it stays as written, however often it is repeated" do
+      line = Card.titled("Finished C7.", %{7 => "Inspect seat C4"})
+      assert line == "Finished «Inspect seat C4»."
+      assert Card.keys_in(line) == []
+      assert Card.titled(line, %{4 => "Call Ana?"}) == line
+    end
   end
 end

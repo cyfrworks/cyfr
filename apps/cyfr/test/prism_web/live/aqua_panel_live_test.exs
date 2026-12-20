@@ -1243,6 +1243,130 @@ defmodule PrismWeb.AquaPanelLiveTest do
     end
   end
 
+  test "an offer under a job lasts in the hand while the person visits its question on the canvas and comes back",
+       %{conn: conn, me: me, user: user} do
+    work = workspace!(me, "Trip")
+    target = workspace!(me, "Budget")
+    asks!(me, work)
+    desktop = settled_desktop!(conn, "hand")
+    panel = child!(desktop, "aqua-panel")
+    pick_own!(panel, work)
+    pane = on_thread!(child!(panel, "aqua-panel-pane"), work.id)
+    wait_until(fn -> screen(desktop) == work.id end)
+    intents(pane, work, user, [%{kind: "navigate", to: "/?shell=threads&ref=" <> target.id}])
+    assert has_element?(pane, "#aqua-panel-pane-links", "Open Budget")
+    press!(panel, "#aqua-panel-waits")
+    refute open?(panel)
+    press!(panel, "#aqua-panel-sheet [phx-value-side=messages]")
+    again = on_thread!(child!(panel, "aqua-panel-pane"), work.id)
+    assert has_element?(again, "#aqua-panel-pane-links", "Open Budget")
+    Cyfr.Test.Sandbox.end_views()
+  end
+
+  test "an archived job whose card still waits reads Needs you under its head", %{
+    conn: conn,
+    me: me
+  } do
+    work = workspace!(me, "Trip")
+    asks!(me, work)
+    actor = Sanctum.Context.actor(me)
+    {:ok, _} = Threads.archive(actor, work.id)
+    desktop = settled_desktop!(conn, "hand")
+    panel = child!(desktop, "aqua-panel")
+    earlier!(panel)
+    assert says(panel, work.id) =~ "Needs you"
+    press!(panel, "#aqua-strip-thread-#{work.id} button")
+    on_thread!(child!(panel, "aqua-panel-pane"), work.id)
+    wait_until(fn -> screen(desktop) == work.id end)
+    showed = has_element?(panel, "#aqua-panel-waits", "Needs you")
+    answer!(me, work)
+    assert showed, "no Needs you on a card that waits in an archived job"
+    Cyfr.Test.Sandbox.end_views()
+  end
+
+  test "an offer under one thread stays when its destination is opened from the strip", %{
+    conn: conn,
+    me: me,
+    user: user
+  } do
+    a = workspace!(me, "Trip")
+    b = workspace!(me, "Budget")
+    target = workspace!(me, "Shed")
+    desktop = settled_desktop!(conn)
+    panel = child!(desktop, "aqua-panel")
+
+    for work <- [a, b] do
+      pick_own!(panel, work)
+      pane = on_thread!(child!(panel, "aqua-panel-pane"), work.id)
+      intents(pane, work, user, [%{kind: "navigate", to: "/?shell=threads&ref=" <> target.id}])
+      assert has_element?(pane, "#aqua-panel-pane-links", "Open Shed")
+    end
+
+    pick_own!(panel, target)
+    on_thread!(child!(panel, "aqua-panel-pane"), target.id)
+    pick_own!(panel, a)
+    pane = on_thread!(child!(panel, "aqua-panel-pane"), a.id)
+    assert has_element?(pane, "#aqua-panel-pane-links", "Open Shed")
+    Cyfr.Test.Sandbox.end_views()
+  end
+
+  test "a title a report named is drawn as written when Aqua repeats it on Today, a key inside it included",
+       %{conn: conn, me: me} do
+    work = workspace!(me, "Trip")
+    today = today!(me)
+    _ = daily_asks!(me, "Call Ana?")
+    [{seq, "Call Ana?"}] = Map.to_list(Aqua.Providers.Card.titles(me, today.id))
+    turn = at_work!(me, work)
+
+    {:ok, [%{key: key}]} =
+      Aqua.Tape.put_cards(me, turn, %{
+        fence: turn.fence,
+        cards: [%{"title" => "Inspect seat C#{seq}"}]
+      })
+
+    report = Aqua.Providers.Card.titled(me, work.id, "Finished #{key}.")
+    assert report == "Finished «Inspect seat C#{seq}»."
+
+    {:ok, row} =
+      Aqua.Tape.append(me, today.id, %{
+        author: Prima.Author.agent(),
+        sent_by: "aqua",
+        content: report
+      })
+
+    {panel, _} = open_panel(settled_desktop!(conn))
+    pane = on_thread!(child!(panel, "aqua-panel-pane"), today.id)
+
+    drawn =
+      pane
+      |> render()
+      |> LazyHTML.from_fragment()
+      |> LazyHTML.query(~s([id$="-m-#{row.id}"] [data-raw-content]))
+      |> LazyHTML.attribute("data-raw-content")
+
+    assert drawn == [report]
+    Cyfr.Test.Sandbox.end_views()
+  end
+
+  defp answer!(me, work) do
+    actor = Sanctum.Context.actor(me)
+
+    {:ok, %{cards: [%{card: %{id: id, question: q, waits: true}}]}} =
+      Arca.Cards.read(actor, work.id)
+
+    assert {:ok, _} =
+             Arca.Cards.send(actor, work.id, %{
+               frame: work.id,
+               canvas: "t:local.canvas:0.15.4",
+               acts: [%{"card" => id, "act" => "answer", "question" => q, "words" => "Yes"}],
+               person_id: me.user_id,
+               origin: :interactive,
+               frame_credential: Arca.Test.Cards.frame!(actor, work.id, me.user_id).id
+             })
+
+    assert %{waiting: 0} = Aqua.cards_counts(me, work.id)
+  end
+
   test "Needs you, pressed while a page covers the daily thread's canvas, " <>
          "closes the page onto that canvas at its address",
        %{conn: conn, mine: mine, me: me} do
