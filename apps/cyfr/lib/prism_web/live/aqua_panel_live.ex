@@ -3232,29 +3232,27 @@ defmodule PrismWeb.AquaPanelLive do
   # one while a turn is running in the thread, or a crew member's under it,
   # so a tab counts the threads at work. Unread: its posts the person
   # has not seen, a run that failed among them by the post it ends with, and
-  # one more while a question of it waits on them, in the one number the
-  # user ruled (#8687, #8694). The words tell the two apart: the posts
-  # unread (`posts`) and the threads that need the person (`waiting`), which
-  # add up to the number, so a thread read to its end whose question waits
-  # says it needs them and nothing unread.
+  # one at least while a question of it waits on them: the one number the
+  # user ruled (#8687, #8694). Its words are true of it: "N unread" while a
+  # post is unread, and "Needs you" while a question waits, a state said
+  # after the number and never counted again, alone once all is read.
   defp counted(thread) do
     waiting = if(thread.waits_on_you, do: 1, else: 0)
 
     %{
       working: if(thread.working, do: 1, else: 0),
-      unread: thread.unread + waiting,
+      unread: max(thread.unread, waiting),
       posts: thread.unread,
       waiting: waiting
     }
   end
 
-  defp counted_words(%{working: working, posts: posts}),
-    do: [working > 0 && "#{working} working", posts > 0 && "#{posts} unread"]
-
-  # A tab's: how many of its threads need the person, after the rest.
-  defp summed_words(%{waiting: 0} = sums), do: counted_words(sums)
-  defp summed_words(%{waiting: 1} = sums), do: counted_words(sums) ++ ["1 needs you"]
-  defp summed_words(%{waiting: n} = sums), do: counted_words(sums) ++ ["#{n} need you"]
+  defp counted_words(%{working: working, unread: unread, posts: posts, waiting: waiting}),
+    do: [
+      working > 0 && "#{working} working",
+      posts > 0 && "#{unread} unread",
+      waiting > 0 && work_state("needs_you")
+    ]
 
   # A row's name, today's with its date, made or not yet, and after it its
   # numbers in words and what else a person would open it for: what a screen
@@ -3263,7 +3261,6 @@ defmodule PrismWeb.AquaPanelLive do
     Enum.filter(
       [name, thread[:date] | counted_words(counted(thread))] ++
         [
-          thread.waits_on_you && work_state("needs_you"),
           thread.state == "error" && thread.unread > 0 && "Failed",
           thread.archived && "Archived"
         ],
@@ -3381,7 +3378,7 @@ defmodule PrismWeb.AquaPanelLive do
       waiting: Enum.sum_by(counts, & &1.waiting)
     }
 
-    Map.put(sums, :words, Enum.filter([name | summed_words(sums)], & &1))
+    Map.put(sums, :words, Enum.filter([name | counted_words(sums)], & &1))
   end
 
   defp daily?(thread), do: match?(%{kind: "daily"}, thread)

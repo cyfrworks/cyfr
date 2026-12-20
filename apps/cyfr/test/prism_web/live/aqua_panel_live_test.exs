@@ -146,8 +146,8 @@ defmodule PrismWeb.AquaPanelLiveTest do
   end
 
   # The unread number each tab wears, Aqua's and then Chats', 0 where none
-  # is drawn. Its words say the same: the posts unread and the threads that
-  # need the person, which add up to it.
+  # is drawn. Its words say the same while a post is unread; with all read
+  # and a question waiting they say that alone.
   defp counts(panel) do
     html = panel |> render() |> LazyHTML.from_fragment()
 
@@ -162,11 +162,11 @@ defmodule PrismWeb.AquaPanelLiveTest do
           [n] -> String.to_integer(n)
         end
 
-      said =
-        for [_, k] <- Regex.scan(~r/(\d+) (?:unread|needs? you)/, says),
-            do: String.to_integer(k)
+      case Regex.run(~r/(\d+) unread/, says) do
+        [_, k] -> assert String.to_integer(k) == n, says
+        nil -> assert n == 0 or String.ends_with?(says, "Needs you"), says
+      end
 
-      assert Enum.sum(said) == n, says
       n
     end
     |> List.to_tuple()
@@ -1691,7 +1691,10 @@ defmodule PrismWeb.AquaPanelLiveTest do
 
     # A run that failed is said and counted; one the person stopped is not
     # said: they know.
-    assert says(panel, waiting.id) =~ ~r/^Account, \d unread, Needs you$/
+    assert [_, n] = Regex.run(~r/^Account, (\d) unread, Needs you$/, says(panel, waiting.id))
+    # The number is the unread, its question among them and never counted
+    # again: the words' number.
+    assert has_element?(panel, "#aqua-strip-thread-#{waiting.id} .aqua-strip-unread", n)
     assert says(panel, stopped.id) =~ ~r/^Halted, \d unread$/
     assert says(panel, broken.id) =~ ~r/^Broken, \d unread, Failed$/
 
