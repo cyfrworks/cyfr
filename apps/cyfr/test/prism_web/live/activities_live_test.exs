@@ -718,6 +718,140 @@ defmodule PrismWeb.ActivitiesLiveTest do
           do: assert(has_element?(view, ~s(tr[data-call-id="#{row.call_id}"])))
     end
 
+    test "a call refused for its argument, or stopped at a question, is no failure: its row " <>
+           "says which, and neither System nor the failed list counts it",
+         %{conn: conn} do
+      ctx = athanor_context()
+
+      [wrong, stopped, broke] =
+        for class <- [:invalid_argument, :confirmation_required, :internal] do
+          own = %{ctx | request_id: Prima.UUID7.request_id()}
+          call = decision(own, tool: "execution", action: "run")
+          :ok = Sanctum.Decisions.open(own, call, %{input: %{}})
+          refusal = %Prima.Refusal{class: class, reason: class, message: "No."}
+          :ok = Sanctum.Decisions.close(own, call.call_id, %{result: {:error, refusal}})
+          call.call_id
+        end
+
+      row = &~s(tr[data-call-id="#{&1}"])
+      outcome = &(row.(&1) <> ~s( [data-test="activity-outcome"]))
+
+      {view, _html} = mount_athanor(conn, "/activities?time=1h")
+      settled_render(view)
+      assert has_element?(view, outcome.(wrong), "Bad input")
+      assert has_element?(view, row.(wrong), "failed: invalid_argument")
+      assert has_element?(view, outcome.(stopped), "Stopped at a question")
+      assert has_element?(view, row.(broke), "failed: internal")
+      refute has_element?(view, outcome.(broke))
+      listed = rows(view)
+
+      {system, _html} = mount_athanor(conn, "/settings/system")
+      settled_render(system)
+      assert has_element?(system, ~s([data-test="stats-total"] dd), "#{listed}")
+      assert has_element?(system, ~s([data-test="stats-failed"] dd), ~r/^\s*1\s*$/)
+
+      {view, _html} = mount_athanor(conn, "/activities?time=1h&admission=failed")
+      settled_render(view)
+      assert has_element?(view, row.(broke))
+      assert rows(view) == 1
+    end
+
+    test "a change that waits for the person's confirmation says so, never that it stopped at " <>
+           "a question",
+         %{conn: conn} do
+      ctx = athanor_context()
+      call = decision(ctx, tool: "key", action: "create")
+      :ok = Sanctum.Decisions.open(ctx, call, %{input: %{}})
+
+      signal =
+        {:confirmation_required, %{id: "a", operation: "key.create", expires_at: "2026-12-20"}}
+
+      :ok = Sanctum.Decisions.close(ctx, call.call_id, %{result: {:error, signal}})
+
+      {view, _html} = mount_athanor(conn, "/activities")
+      settled_render(view)
+      row = ~s(tr[data-call-id="#{call.call_id}"])
+
+      assert has_element?(
+               view,
+               row <> ~s( [data-test="activity-outcome"]),
+               "Asked you to confirm"
+             )
+
+      assert has_element?(view, row, "failed: confirmation_required")
+      refute has_element?(view, row, "question")
+    end
+
+    test "a request's detail says of a run refused for its argument what its row says, by its " <>
+           "row, by its link and with no call decided for it",
+         %{conn: conn} do
+      said = &(&1 <> ~s( [data-test="run-outcome"]))
+      called = athanor_context()
+      call = decision(called, tool: "execution", action: "run")
+      :ok = Sanctum.Decisions.open(called, call, %{input: %{}})
+      refused_run!(%{called | call_id: call.call_id})
+
+      {view, _html} = mount_athanor(conn, "/activities")
+      settled_render(view)
+      view |> element(~s(tr[data-call-id="#{call.call_id}"])) |> render_click()
+      settled_render(view)
+      assert has_element?(view, said.("td[colspan]"), "Bad input")
+
+      uncalled = athanor_context()
+      refused_run!(uncalled)
+
+      for ctx <- [called, uncalled] do
+        {view, _html} = mount_athanor(conn, "/activities?id=#{ctx.request_id}")
+        settled_render(view)
+        assert has_element?(view, said.("#activity-focus"), "Bad input")
+      end
+    end
+
+    test "every call of a request says its full time in the detail, its newest or not", %{
+      conn: conn
+    } do
+      ctx = athanor_context()
+      day = DateTime.add(DateTime.utc_now(), -30, :day)
+      early = %{day | hour: 3, minute: 17}
+      late = %{day | hour: 4, minute: 52}
+
+      [old, newest] =
+        for at <- [early, late] do
+          call = decision(ctx, tool: "schedule", action: "create", inserted_at: at)
+          :ok = Sanctum.Decisions.open(ctx, call, %{input: %{}})
+          call.call_id
+        end
+
+      {view, _html} = mount_athanor(conn, "/activities")
+      settled_render(view)
+      view |> element(~s(tr[data-call-id="#{old}"])) |> render_click()
+      settled_render(view)
+
+      for {id, at} <- [{old, early}, {newest, late}] do
+        stamp = ~s([data-test="decision-at"][datetime="#{DateTime.to_iso8601(at)}"])
+        assert has_element?(view, ~s([data-decision="#{id}"] time) <> stamp)
+        refute has_element?(view, ~s([data-decision="#{id}"] time[data-local="day"]))
+      end
+    end
+
+    test "a row older than a week says its day alone, and its detail the instant", %{conn: conn} do
+      ctx = athanor_context()
+      at = DateTime.add(DateTime.utc_now(), -30, :day)
+      old = decision(ctx, tool: "schedule", action: "create", inserted_at: at)
+      :ok = Sanctum.Decisions.open(ctx, old, %{input: %{}})
+
+      {view, _html} = mount_athanor(conn, "/activities")
+      settled_render(view)
+      row = ~s(tr[data-call-id="#{old.call_id}"])
+      stamp = ~s([datetime="#{DateTime.to_iso8601(at)}"])
+      assert has_element?(view, row <> ~s( time[data-local="day"]) <> stamp)
+
+      render_click(view, "toggle_expand", %{"id" => old.request_id})
+      settled_render(view)
+      assert has_element?(view, ~s(td[colspan] dl time) <> stamp)
+      refute has_element?(view, ~s(td[colspan] dl time[data-local="day"]))
+    end
+
     test "an admitted call whose run answered its error case reads as that error first", %{
       conn: conn
     } do
@@ -773,6 +907,18 @@ defmodule PrismWeb.ActivitiesLiveTest do
       | athanor_id: seated_athanor().id,
         request_id: Prima.UUID7.request_id()
     }
+  end
+
+  # A run under `ctx`, refused for a missing argument.
+  defp refused_run!(ctx) do
+    record =
+      Opus.Record.new(ctx, "r:local.http:2.0.4", %{"function" => "api#read", "args" => %{}},
+        function: "api#read"
+      )
+
+    {:ok, record} = Opus.Record.write_started(ctx, record)
+    failed = Opus.Record.fail(record, "args/url: the parameter is missing", :invalid_argument)
+    :ok = Opus.Record.write_failed(failed, retention_class: "api")
   end
 
   # One decision under `ctx`, or under none for the host's row, with

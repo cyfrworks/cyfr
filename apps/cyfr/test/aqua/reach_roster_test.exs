@@ -44,9 +44,6 @@ defmodule Aqua.ReachRosterTest do
     {"apps/cyfr/lib/aqua/nudge.ex", "nudges", nil} =>
       {"apps/cyfr/test/aqua/nudge_test.exs",
        "a quiet workspace's nudge is bound to the chat its opening was asked beside"},
-    {"apps/cyfr/lib/aqua/nudge.ex", "posted", nil} =>
-      {"apps/cyfr/test/aqua/nudge_test.exs",
-       "a waiting workspace's reminder is bound to the chat its opening was asked beside"},
     {"apps/cyfr/lib/aqua/schedule_turns.ex", "work", nil} =>
       {"apps/cyfr/test/aqua/schedule_turns_test.exs",
        "a schedule made beside a chat fires its turn beside that chat"},

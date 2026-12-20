@@ -1178,18 +1178,29 @@ defmodule PrismWeb.CoreComponents do
   @doc """
   How long ago, or how far ahead, `at` is (`PrismWeb.DisplayHelpers.relative_time/1`):
   "2h ago", "in 3d"; past seven days either way, the instant itself, in
-  the person's own zone (`local_time/1`). `exact` puts the instant on a
-  line under the span, where no other place on the page shows it.
+  the person's own zone (`local_time/1`), or its day alone with `day`, for a
+  narrow column whose row says the instant where it opens. `exact` puts the
+  instant on a line under the span, where no other place on the page shows it.
   """
   attr :at, :any, required: true
   attr :exact, :boolean, default: false
+  attr :day, :boolean, default: false
 
   def ago(assigns) do
-    assigns = assign(assigns, :span, PrismWeb.DisplayHelpers.relative_time(assigns.at))
+    {span, instant} =
+      case PrismWeb.DisplayHelpers.relative_time(assigns.at) do
+        %DateTime{} = instant -> {nil, instant}
+        span -> {span, nil}
+      end
+
+    assigns = assign(assigns, span: span, instant: instant)
 
     ~H"""
-    <.local_time :if={match?(%DateTime{}, @span)} at={@span} />{if !match?(%DateTime{}, @span),
-      do: @span}<.local_time :if={@exact and !match?(%DateTime{}, @span)} at={@at} class="block" />
+    <.local_time :if={@instant} at={@instant} day={@day} />{@span}<.local_time
+      :if={@exact and @span}
+      at={@at}
+      class="block"
+    />
     """
   end
 

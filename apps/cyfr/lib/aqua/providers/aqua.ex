@@ -1060,7 +1060,7 @@ defmodule Aqua.Providers.Aqua do
 
   def handle(%Context{} = ctx, %{"action" => "create", "name" => name} = args) do
     with :ok <- validate_name(name),
-         :ok <- refute_reserved(name),
+         :ok <- AquaPath.free_name(name),
          :ok <- no_crew_tools(name, args),
          :ok <- no_crew_prompt(name, args),
          :ok <- validate_options(args["options"]),
@@ -1702,15 +1702,6 @@ defmodule Aqua.Providers.Aqua do
       Logger.error("[Aqua.Providers.Aqua] #{where} failed: #{inspect(reason)}")
       {:error, {:unavailable, "Storage"}}
     end
-  end
-
-  defp refute_reserved(name) do
-    if AquaPath.soul?(name),
-      do:
-        {:error,
-         {:invalid_argument,
-          "'#{name}' is Aqua's instructions — it comes with CYFR and is edited with update, never created"}},
-      else: :ok
   end
 
   defp bundled_delete_message(name) do

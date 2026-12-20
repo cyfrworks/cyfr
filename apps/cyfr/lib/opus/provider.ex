@@ -280,11 +280,20 @@ defmodule Opus.Provider do
   defp duration(ms) when is_integer(ms), do: "#{ms}ms"
   defp duration(nil), do: "-"
 
+  # A run's status as its log says it, with what its end is called where it
+  # is no failure: "failed (Bad input)".
+  defp status(%{status: status, error_class: class}) do
+    case Cyfr.Bus.Execution.no_failure(class) do
+      nil -> "#{status}"
+      words -> "#{status} (#{words})"
+    end
+  end
+
   # Format execution record as human-readable logs
   defp format_execution_logs(record) do
     lines = [
       "=== Execution #{record.id} ===",
-      "Status: #{record.status}",
+      "Status: #{status(record)}",
       "Function: #{record.function}",
       "Digest: #{record.reference_digest || "unknown"}",
       "Started: #{Prima.Time.iso8601(record.started_at)}",
@@ -588,6 +597,15 @@ defmodule Opus.Provider do
     )
   end
 
+  defp error_class_field do
+    Arg.new("error_class", :string,
+      required: true,
+      nullable: true,
+      enum: Enum.map(Prima.Refusal.classes(), &Atom.to_string/1),
+      description: "The kind of error it is; confirmation_required where it stopped at a question"
+    )
+  end
+
   defp executions_answers do
     run =
       Arg.new(
@@ -604,13 +622,7 @@ defmodule Opus.Provider do
            Arg.new("completed_at", :string, required: true, nullable: true),
            Arg.new("duration_ms", :integer, required: true, nullable: true),
            Arg.new("error", :string, required: true, nullable: true),
-           Arg.new("error_class", :string,
-             required: true,
-             nullable: true,
-             enum: Enum.map(Prima.Refusal.classes(), &Atom.to_string/1),
-             description:
-               "The kind of error it is; confirmation_required where it stopped at a question"
-           ),
+           error_class_field(),
            Arg.new("answered", :string,
              required: true,
              nullable: true,
@@ -663,6 +675,7 @@ defmodule Opus.Provider do
          Arg.new("completed_at", :string, required: true, nullable: true),
          Arg.new("duration_ms", :integer, required: true, nullable: true),
          Arg.new("error", :string, required: true, nullable: true),
+         error_class_field(),
          Arg.new("function", :string, required: true),
          Arg.new("reference_digest", :string, required: true, nullable: true),
          Arg.new("reference", :string, required: true),
@@ -961,6 +974,7 @@ defmodule Opus.Provider do
          completed_at: record.completed_at && DateTime.to_iso8601(record.completed_at),
          duration_ms: record.duration_ms,
          error: record.error,
+         error_class: record.error_class && Atom.to_string(record.error_class),
          function: record.function,
          reference_digest: record.reference_digest,
          reference: record.reference,

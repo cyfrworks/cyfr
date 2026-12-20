@@ -1938,9 +1938,30 @@ defmodule Opus.ProviderTest do
       # Content should be text logs
       assert is_binary(content)
       assert content =~ "=== Execution #{execution_id} ==="
-      assert content =~ "Status: failed"
+      assert content =~ "Status: failed\n"
       assert content =~ "Function: api#run"
       assert content =~ "Error:"
+    end
+
+    test "a run refused for its arguments says Bad input in its log, with its class", %{
+      ctx: ctx
+    } do
+      record =
+        Opus.Record.new(ctx, "r:local.http:2.0.4", %{"function" => "api#read", "args" => %{}},
+          function: "api#read"
+        )
+
+      {:ok, record} = Opus.Record.write_started(ctx, record)
+      failed = Opus.Record.fail(record, "args/url: the parameter is missing", :invalid_argument)
+      :ok = Opus.Record.write_failed(failed, retention_class: "api")
+
+      assert {:ok, %{status: "failed", error_class: "invalid_argument", logs: logs}} =
+               Provider.handle("execution", ctx, %{
+                 "action" => "logs",
+                 "execution_id" => record.id
+               })
+
+      assert logs =~ "Status: failed (Bad input)\n"
     end
 
     test "returns error for non-existent execution logs", %{ctx: ctx} do

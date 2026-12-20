@@ -2707,6 +2707,18 @@ defmodule PrismWeb.ThreadPaneLive do
             athanor_route={@athanor_route}
             links={Threads.payload(@msg)["links"] || []}
           />
+          <%!-- The server's line of a thread that waits on its person leads
+                there (`Aqua.Nudge`). --%>
+          <button
+            :if={match?(%{kind: "system", workspace_id: id} when is_binary(id), @msg)}
+            id={@dom <> "-msg-" <> @msg.id <> "-open"}
+            type="button"
+            phx-click="open_thread"
+            phx-value-id={@msg.workspace_id}
+            class="min-h-6 px-1 text-label text-text-primary underline hover:text-text-secondary"
+          >
+            Open
+          </button>
           <%!-- A line you may paste onto one of your chats: yours,
               or your assistant's in your own athanor. It names
               the chat its question was asked beside, the others
