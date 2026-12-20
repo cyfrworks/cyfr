@@ -7,8 +7,9 @@ defmodule Compendium.Provisioning do
   `entries/` and registered as rows, and the published entries the
   bundle depends on pulled from the registry. The seed tree is the
   shipped default: what a release ships later is offered, never pushed,
-  and a reset copies it in again. The athanor's Aqua is seeded by Aqua
-  itself, at its first read.
+  save a shipped canvas the athanor never changed, which follows the
+  release (`sync_seeds/1`); a reset copies it in again. The athanor's
+  Aqua is seeded by Aqua itself, at its first read.
 
   The registry pull runs as the person whose sign-in caused it, or as the
   seed context; either carries no token (`Compendium.Pull`).
@@ -367,9 +368,12 @@ defmodule Compendium.Provisioning do
   Make every provisioned athanor whole against the seed media a release
   shipped — without changing what the athanor chose. A shipped version a
   row names but the tree no longer holds is copied back, and the bundle's
-  published dependencies are re-pulled. Newer shipped versions are NOT
-  copied in: they read as available until a person pulls them, so an
-  upgrade never changes an athanor under its person. A version a release stops shipping
+  published dependencies are re-pulled. A shipped canvas the athanor
+  holds only older versions of and never changed follows the release
+  (`Compendium.Canvas.follows/2`): its newest shipped version is pulled
+  as Update pulls it, and the shell's trial moves the person onto it at
+  the next showing. Every other newer shipped version is NOT copied in:
+  it reads as available until a person pulls it. A version a release stops shipping
   is not taken away either: the athanor's copy stays registered, wherever
   its layout placed it, and is the athanor's own from then on, which its
   person deletes plainly.
@@ -418,6 +422,7 @@ defmodule Compendium.Provisioning do
     end
 
     heal_shipped(ctx, athanor.id, claim)
+    follow_canvases(ctx, athanor.id, claim)
 
     case AutoIndexer.scan(ctx: ctx) do
       {:ok, %{registered: registered}} when registered > 0 ->
@@ -491,6 +496,55 @@ defmodule Compendium.Provisioning do
     end
 
     :ok
+  end
+
+  # The shipped canvases this athanor holds older and never changed, each
+  # pulled under the sync's claim as Update pulls it. The canvas's versions
+  # are asked again as the copy commits (`Compendium.Canvas.unchanged/3`),
+  # so a version written or a restore made since the decision keeps the
+  # copy out. A copy already there is `:exists`, so a second start pulls nothing
+  # twice; a copy cut off holds nothing, and the next start makes it.
+  defp follow_canvases(ctx, athanor_id, claim) do
+    with {:ok, rows} <-
+           Arca.EntryStorage.list_entries(Context.actor(ctx), kind: "t", limit: :none),
+         {:ok, %{follow: follow, unread: unread}} <- Compendium.Canvas.follows(ctx, rows) do
+      for {%{name: name}, reason} <- unread do
+        Logger.warning(
+          "[Provisioning] #{athanor_id}: canvas #{name} not followed, its versions unread: " <>
+            inspect(reason)
+        )
+      end
+
+      for {offer, revision} <- follow, do: follow_canvas(ctx, athanor_id, claim, offer, revision)
+    else
+      {:error, reason} ->
+        Logger.warning("[Provisioning] #{athanor_id}: canvases not followed — #{inspect(reason)}")
+    end
+
+    :ok
+  end
+
+  defp follow_canvas(ctx, athanor_id, claim, %{ref: ref, name: name, version: version}, revision) do
+    case Pull.pull_shipped(ctx, ref,
+           claim: fence(claim),
+           verify: fn -> Compendium.Canvas.unchanged(ctx, name, revision) end
+         ) do
+      {:ok, _pulled} ->
+        Logger.info(
+          "[Provisioning] #{athanor_id}: canvas #{name} follows the release to #{version}"
+        )
+
+      {:error, :exists} ->
+        :ok
+
+      {:error, :changed} ->
+        Logger.info("[Provisioning] #{athanor_id}: canvas #{name} changed meanwhile; kept")
+
+      {:error, reason} ->
+        Logger.warning(
+          "[Provisioning] #{athanor_id}: canvas #{name} not followed — #{inspect(reason)}"
+        )
+    end
   end
 
   # ---------------------------------------------------------------------------

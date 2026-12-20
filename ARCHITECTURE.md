@@ -11,7 +11,7 @@ CYFR is a home for a person's work with AI and a place to talk with other people
 ### 1.2 Principles
 
 - **One owner per fact.** Each schema, policy, operation, topic, protocol shape and setting has one authoritative module, and everything else is derived from and checked against it.
-- **One contract per operation.** An operation, `tool.action`, means the same through every caller, and its owner decides what a call takes and declares what it answers: a missing argument never widens a change; the owner describes a change's effect before it and returns what it took; a refusal or a failed read never shows as empty; every caller reads an answer by its declaration; and one check, driven by the operation catalog, runs the same examples through every caller to the owner.
+- **One contract per operation.** An operation, `tool.action`, means the same through every caller, and its owner decides what a call takes and declares what it answers: a missing argument never widens a change; the owner describes a change's effect before it and returns what it took; a refusal or a failed read never shows as empty; and every caller reads an answer by its declaration, held by one catalog-driven check (§12).
 - **Downward calls are direct; upward needs are ports; reactions are events** (§4).
 - **Three guards, each with one owner.** Sanctum's gate admits operations, Arca scopes rows by the actor, and security rows have one reader (§6.2).
 - **Fail closed.** Identity, standing, ownership and catalog completeness are settled before work is admitted, and a guarded call before its effect; a control that cannot answer refuses.
@@ -234,7 +234,7 @@ Only Sanctum reads security rows, and only Sanctum and Arca name their stores, b
 
 ### 6.3 Publication
 
-A row or document the host owns publishes fenced: staged immutable, committed only while the writer's live ownership and the revision it read still hold, verified in its writing transaction. The resource revision, the lease generation and the lease row's **fence**, its write token and never a publication's identity, are kept apart.
+A row or document the host owns publishes fenced: staged immutable, committed only while the writer's live ownership and the revision it read still hold, verified in its writing transaction. Resource revision, lease generation and the lease row's **fence**, its write token and never a publication's identity, stay apart.
 
 ### 6.4 Decision audit
 
@@ -258,7 +258,7 @@ Configuration is parsed explicitly, an invalid security-relevant value refused. 
 
 ### 6.9 Backup, runtime and budgets
 
-- Update, backup and restore are the machine's `cyfr` commands; each stops this host's stack, carrying every CYFR. Each refuses while a lease outside the stack stands, whatever its release.
+- Update, backup and restore are the machine's `cyfr` commands; each stops this host's stack, carrying every CYFR, and refuses while a lease outside it stands, whatever its release. A shipped default nobody changed follows the release; a changed one is kept and offered.
 - A restore is declared: an opening consumes its marker under its lease before its gate opens, and its one transition retires or suspends every authority the backup carried, so restored authority never re-enables itself, but for a program's own sign-in, live again with its kept folder. *Not built yet:* an outside rollback floor against an undeclared restore.
 - A storage reserve keeps headroom to take authority away (`Cyfr.StorageReserve`): below it the gate admits only reads and what takes authority away, and renewal and shutdown never refuse.
 - Startup and shutdown run in dependency order; the proof that measures a latency budget states it.

@@ -732,7 +732,7 @@ defmodule PrismWeb.CanvasLive do
               type="button"
               id="canvas-newer"
               phx-click="canvas_newer"
-              title={"#{@waiting.canvas.name} #{@waiting.canvas.version}: update it in Preferences"}
+              title={"#{@waiting.canvas.name} #{@waiting.canvas.version}: yours was changed, so it stays until you update it in Preferences"}
               aria-label={"A newer version of #{@waiting.canvas.name} is ready"}
             >
               <span class="canvas-dock-wait-long">

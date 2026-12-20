@@ -39,6 +39,13 @@ defmodule Compendium.Canvas do
       nothing else.
     * `restore/2` makes the kept version the working one again, while it
       is still installed, and keeps the one it replaces.
+    * A shipped canvas newer than what the athanor holds is one decision
+      read twice: `offers/2`, what the person is offered (one they lack,
+      or one they changed: `changed?/1`), and `follows/2`, the ones they
+      never changed, which follow the release by themselves. A version
+      edited by hand in place, not written as a new one, reads unchanged
+      and follows, kept one restore away. Apps that are no canvases do
+      not follow: they have no trial before they show.
 
   A canvas never writes its own source, so nothing it reads reaches a
   version: it declares no system action and its credential reaches no
@@ -284,6 +291,158 @@ defmodule Compendium.Canvas do
          {:ok, stored, revision} <- document(ctx, canvas) do
       {:ok, %{canvas: canvas.reference, document: stored, revision: revision}}
     end
+  end
+
+  @typedoc """
+  A shipped canvas newer than what the athanor holds: its `name`, the
+  shipped `version` a pull brings, `ref` naming that version, and `held`,
+  the newest version the athanor holds of it, nil when it holds none.
+  """
+  @type offer :: %{
+          ref: String.t(),
+          name: String.t(),
+          version: String.t(),
+          held: String.t() | nil
+        }
+
+  @typedoc "A version the athanor holds, as its listing or its rows name it."
+  @type held :: %{
+          required(:publisher) => String.t() | nil,
+          required(:name) => String.t(),
+          required(:version) => String.t(),
+          optional(atom()) => term()
+        }
+
+  @doc """
+  What the person is offered of the canvases CYFR ships: each one the
+  athanor holds no version of, to install, and each it holds only older
+  than the shipped version and changed (`changed?/1`), to update. A
+  shipped canvas the athanor holds older and never changed is no offer:
+  it follows the release by itself (`follows/2`). `held` is the athanor's
+  listing, whose newest version on the shipped line decides "newer", the
+  athanor's own among them, so a newer own version is never offered an
+  older one. A canvas whose versions cannot be read is offered; a seed
+  that cannot be read offers nothing. The settings and the dock read it.
+  """
+  @spec offers(Context.t(), [held()]) :: [offer()]
+  def offers(%Context{} = ctx, held) when is_list(held) do
+    case newer(ctx, held) do
+      {:ok, newer} -> for {offer, state} <- newer, not match?({:follows, _}, state), do: offer
+      {:error, _unread} -> []
+    end
+  end
+
+  @doc """
+  The shipped canvases that follow the release in this athanor: each one
+  it holds only older versions of and never changed (`changed?/1`), with
+  the revision of its versions the decision read. The boot's seed sync
+  pulls each as Update pulls it (`Compendium.Provisioning.sync_seeds/1`),
+  asking `unchanged/3` as the copy commits, and the shell's trial moves
+  the person onto it at the next showing. A canvas whose versions cannot
+  be read does not follow and is answered apart, with why. A seed that
+  cannot be read is `{:error, term}`.
+
+  A version of a shipped canvas edited by hand through Files or the
+  `source` tool, in place and not as a new version, is not told apart by
+  the rows: it follows all the same, and the edited version stays the
+  kept one, one restore away. Only canvases follow: an app that is no
+  canvas has no trial before it shows.
+  """
+  @spec follows(Context.t(), [held()]) ::
+          {:ok, %{follow: [{offer(), non_neg_integer()}], unread: [{offer(), term()}]}}
+          | {:error, term()}
+  def follows(%Context{} = ctx, held) when is_list(held) do
+    with {:ok, newer} <- newer(ctx, held) do
+      {:ok,
+       %{
+         follow: for({offer, {:follows, revision}} <- newer, do: {offer, revision}),
+         unread: for({offer, {:unread, reason}} <- newer, do: {offer, reason})
+       }}
+    end
+  end
+
+  @doc """
+  Whether the versions of the shipped canvas `name` are still at
+  `revision`, the one its follow was decided on, read from their row
+  alone: `:ok`, or `{:error, :changed}` once anything was published
+  since (a version written, a restore, a trial's outcome). It is the
+  check its pull asks as it commits (`Arca.Overlay.commit_unit/4`'s
+  `verify:`), under the commit's write lock, so a person who writes a
+  version or restores one meanwhile is not overridden.
+  """
+  @spec unchanged(Context.t(), String.t(), non_neg_integer()) ::
+          :ok | {:error, :changed | term()}
+  def unchanged(%Context{} = ctx, name, revision)
+      when is_binary(name) and is_integer(revision) do
+    key = Prima.EntryRef.canvas_key(EntryPath.default_publisher(), name)
+
+    case CanvasVersions.revision(Context.actor(ctx), key) do
+      {:ok, ^revision} -> :ok
+      {:ok, _moved} -> {:error, :changed}
+      {:error, _} = error -> error
+    end
+  end
+
+  @doc """
+  Whether a canvas's versions say the person changed it, so a newer
+  shipped version is offered and never taken by itself: a write allocated
+  a version of it (`allocated`, Aqua's or the person's), or a restore
+  stands (its kept version is newer than its working one).
+  """
+  @spec changed?(Arca.CanvasVersions.document()) :: boolean()
+  def changed?(%{allocated: allocated, working: working, kept: kept}) do
+    is_binary(allocated) or
+      (is_binary(kept) and is_binary(working) and Compendium.Semver.compare(kept, working) == :gt)
+  end
+
+  # Each shipped canvas newer than the athanor's newest version of it, with
+  # its state: offered to install (none held), offered to update (held
+  # and changed), following (held and unchanged), or unread.
+  defp newer(ctx, held) do
+    local = EntryPath.default_publisher()
+
+    with {:ok, shipped} <- Compendium.Provenance.shipped_canvases(ctx.instance) do
+      {:ok,
+       Enum.flat_map(shipped, fn %{name: name, version: version} ->
+         newest = newest_held(held, local, name)
+
+         if is_nil(newest) or Compendium.Semver.strictly_newer?(version, newest) do
+           offer = %{
+             ref: Prima.EntryRef.build(@kind, local, name, version),
+             name: name,
+             version: version,
+             held: newest
+           }
+
+           [{offer, state(ctx, offer)}]
+         else
+           []
+         end
+       end)}
+    end
+  end
+
+  defp state(_ctx, %{held: nil}), do: :offered
+
+  defp state(ctx, %{name: name}) do
+    case document(ctx, canvas(EntryPath.default_publisher(), name)) do
+      {:ok, document, revision} ->
+        if changed?(document), do: :offered, else: {:follows, revision}
+
+      {:error, reason} ->
+        {:unread, reason}
+    end
+  end
+
+  defp newest_held(held, local, name) do
+    held
+    |> Enum.filter(&(&1.name == name and EntryPath.normalize_publisher(&1.publisher) == local))
+    |> Enum.map(& &1.version)
+    |> Enum.reduce(nil, fn version, newest ->
+      if is_nil(newest) or Compendium.Semver.strictly_newer?(version, newest),
+        do: version,
+        else: newest
+    end)
   end
 
   @doc """

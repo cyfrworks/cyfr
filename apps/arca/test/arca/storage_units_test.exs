@@ -474,6 +474,36 @@ defmodule Arca.StorageUnitsTest do
     end
   end
 
+  describe "stamped_commit/6's verify:" do
+    test "is asked under the commit's lock: a refusal moves nothing and is the answer, and " <>
+           ":ok commits",
+         %{actor: actor, key: key} do
+      {:ok, draft} = StorageUnits.register_draft(actor, @root, key, "wrt_1")
+      test = self()
+
+      refused = fn ->
+        send(test, {:asked, Arca.Repo.in_transaction?()})
+        {:error, :changed}
+      end
+
+      assert {:error, :changed} =
+               StorageUnits.stamped_commit(actor, draft, nil, "wrt_1", identity("rev_1"),
+                 verify: refused
+               )
+
+      assert_received {:asked, true}
+      assert %{state: "draft", current_revision: nil} = row(draft.id)
+      assert {:ok, []} = Arca.Test.StorageJournal.journal(actor, @root, key)
+
+      assert {:committed, _generation} =
+               StorageUnits.stamped_commit(actor, draft, nil, "wrt_1", identity("rev_1"),
+                 verify: fn -> :ok end
+               )
+
+      assert %{state: "committed", current_revision: "rev_1"} = row(draft.id)
+    end
+  end
+
   describe "the projection generation" do
     defp change(actor, key) do
       {:ok, token} = Arca.StorageProjectionChanges.snapshot(actor, @root, units: [key])

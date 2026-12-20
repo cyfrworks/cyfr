@@ -128,6 +128,17 @@ defmodule Arca.CanvasVersionsTest do
     assert {:ok, %{document: ^working, revision: 2}} = CanvasVersions.get(actor, name)
   end
 
+  test "revision/2 reads the revision from the row alone, 0 for none", %{
+    actor: actor,
+    name: name
+  } do
+    assert {:ok, 0} = CanvasVersions.revision(actor, name)
+    {:ok, 1} = CanvasVersions.publish(actor, name, document(%{working: "1.0.0"}), 0)
+    {:ok, 2} = CanvasVersions.publish(actor, name, document(%{working: "1.0.1"}), 1)
+    assert {:ok, 2} = CanvasVersions.revision(actor, name)
+    assert {:error, :invalid_canvas} = CanvasVersions.revision(actor, "markets")
+  end
+
   test "a publication over a newer revision is refused and leaves the document", %{
     actor: actor,
     name: name
