@@ -310,6 +310,17 @@ func currentOf(t *testing.T, a *app) string {
 	return strings.TrimSpace(string(raw))
 }
 
+// A recovery code, drawn with a break allowed after each group's hyphen
+// (shell's groups), breaks only there, in the app's style and a box
+// screen's: never inside a group.
+func TestARecoveryCodeBreaksOnlyBetweenItsGroups(t *testing.T) {
+	for name, css := range map[string]string{"the app": deviceCSS, "a box's screen": screenCSS} {
+		if !strings.Contains(css, ".code.groups{word-break:normal;overflow-wrap:normal}") {
+			t.Errorf("%s's style breaks a recovery code inside a group", name)
+		}
+	}
+}
+
 // What the account service's page is opened with and what it ends at are the
 // contract's, which its own tests read too.
 func TestThePasskeysPageContract(t *testing.T) {
@@ -689,7 +700,7 @@ func TestALockAsksAgainAndKeepsTheAccountSignedIn(t *testing.T) {
 
 var (
 	shownPassphrase   = regexp.MustCompile(`<p class="code">([a-z ]+)</p>`)
-	shownRecoveryCode = regexp.MustCompile(`<p class="code">([^<]+)</p>`)
+	shownRecoveryCode = regexp.MustCompile(`<p class="code groups">((?:[^<]+-<wbr>)*[^<]+)</p>`)
 )
 
 // Where the key is under a PIN or a passphrase, the passkey's page is offered
@@ -959,7 +970,7 @@ func TestTheAppClosedAtTheRecoveryCodeFinishesOrBeginsAgain(t *testing.T) {
 				if m == nil {
 					t.Fatalf("typed %v: no recovery code is shown:\n%s", typed, page)
 				}
-				return m[1]
+				return strings.ReplaceAll(m[1], "<wbr>", "")
 			}
 			code := atTheCode()
 			a.End()

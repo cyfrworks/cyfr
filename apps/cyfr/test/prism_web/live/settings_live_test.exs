@@ -128,6 +128,12 @@ defmodule PrismWeb.SettingsLiveTest do
       person = test_user()
       {view, _html} = conn |> log_in_user(person) |> mount_athanor("/settings")
       assert has_element?(view, "#settings-search")
+      # The search's keys are offered only where a keyboard is the pointer's.
+      assert has_element?(
+               view,
+               ~s(#settings-search [data-test="search-keys"][class~="pointer-coarse:hidden"])
+             )
+
       refute has_element?(view, ~s([data-test="device-lock"]))
 
       %{account: account, dir: dir} = Sanctum.Test.DirectoryServer.member!(person.user_id)

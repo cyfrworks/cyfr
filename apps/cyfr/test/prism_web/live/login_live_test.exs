@@ -873,7 +873,8 @@ defmodule PrismWeb.LoginLiveTest do
     end
 
     # A claim's record is answered once and listed by nothing: it stays on
-    # the page until the person goes on from it, each part with its Copy.
+    # the page until the person goes on from it, each part with its Copy,
+    # under the Registry's title and heading, not a sign-in's welcome.
     test "a claim shows the DNS record to add until the person goes on from it, each part to copy",
          %{conn: conn, dir: dir} do
       asked = asked!(conn, dir, %{"action" => "claim_publisher", "slug" => "acme.com"})
@@ -907,6 +908,11 @@ defmodule PrismWeb.LoginLiveTest do
 
       assert copied =~ ~s("text":"#{name}")
       assert copied =~ ~s("text":"#{value}")
+
+      assert page_title(view) =~ "Registry"
+      assert view |> element("[data-test=registry-heading]") |> render() =~ "Registry"
+      refute render(view) =~ "Welcome to"
+      refute render(view) =~ "Dear Alchemist"
 
       went_on!(view, asked.ctx)
     end
