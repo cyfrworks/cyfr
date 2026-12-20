@@ -1805,7 +1805,7 @@ async function handOneAtATime(page) {
 // by the keyboard is the one the next line sent asks for, and none another
 // thread's does. And in the hand two chats of one title are told apart by the
 // same head, as tall, over the messages and over the canvas, which begins
-// under it.
+// under it and over which what an act of the chat's menu answers is seen.
 const MENU = "#aqua-panel-pane-menu";
 async function stepThreadMenu(page, name, viewport) {
   const hand = viewport.posture === "hand";
@@ -1931,6 +1931,12 @@ async function stepThreadMenu(page, name, viewport) {
     await handAt(page, "canvas");
     await settle();
     seen.twins.canvas = await head();
+    // What an act of the chat's menu answers is seen and in reach there.
+    await page.click("#aqua-panel-more");
+    await page.waitForSelector("#shared-more");
+    await page.click("#shared-tell-aqua");
+    await page.waitForSelector("#shared-flash-info");
+    seen.told = { side: await handShows(page), in_reach: await foundAt(page, "#shared-flash-info") };
     for (const id of twins) {
       const gone = await ask({ op: "shared", action: "archive", arguments: { thread: id } });
       if (!OK(gone)) throw new Error(`a chat was not archived: ${JSON.stringify(gone)}`);
@@ -1949,7 +1955,8 @@ async function stepThreadMenu(page, name, viewport) {
   const steps = seen.steps.open && seen.steps.archive && seen.steps.thread;
   const model = closed(seen.model) && seen.model.kept === 1 && seen.sent.model === "proof-model-1" && seen.sent_elsewhere.model !== "proof-model-1";
   const twins = !hand || (!!seen.twins.messages.tells && JSON.stringify(seen.twins.messages) === JSON.stringify(seen.twins.canvas) && seen.twins.canvas.bottom === seen.twins.canvas.canvas && seen.twins.canvas.bottom > HAND_HEAD);
-  return note("thread_menu", name, alone && steps && model && twins, seen);
+  const told = !hand || (seen.told.side === "canvas" && seen.told.in_reach);
+  return note("thread_menu", name, alone && steps && model && twins && told, seen);
 }
 
 // controls: every control the frame shows has a name a screen reader hears
