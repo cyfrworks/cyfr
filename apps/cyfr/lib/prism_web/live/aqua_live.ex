@@ -206,6 +206,10 @@ defmodule PrismWeb.AquaLive do
   def mount(_params, _session, socket) do
     socket =
       socket
+      # What each program's row showed since the page opened, by program
+      # (`remember_rows/1`): its room is kept while the page stands.
+      |> assign(:row_room, %{})
+      |> attach_hook(:row_room, :after_render, &remember_rows/1)
       |> assign(:page_title, "Aqua")
       |> assign(:active_nav, "aqua")
       |> assign(:loading, true)
@@ -1542,6 +1546,7 @@ defmodule PrismWeb.AquaLive do
   attr :shipped_keys, :map, default: %{}
   attr :key_open, :any, default: nil
   attr :key_said, :map, default: %{}
+  attr :room, :map, default: %{}
 
   def programs_panel(assigns) do
     keys =
@@ -1600,13 +1605,15 @@ defmodule PrismWeb.AquaLive do
             >
               {state_words(program, @known)}
             </span>
-            <span class="justify-self-end">
+            <%!-- A button's height whether or not the row has one now: a
+                  row whose check passed offers none, and keeps its height. --%>
+            <span class="min-h-10 justify-self-end">
               <.program_button program={program} known={@known} athanor={@athanor} />
             </span>
           </div>
           <.row_said
-            :if={said = row_said(program.name, @said, @listings, @known)}
-            said={said}
+            said={row_said(program.name, @said, @listings, @known)}
+            shown={@room[program.name] || []}
           />
         </div>
 
@@ -1845,21 +1852,69 @@ defmodule PrismWeb.AquaLive do
     do: PrismWeb.Focus.path(athanor, "/vault?" <> URI.encode_query(%{"need" => key.ref}))
 
   attr :said, :any, required: true
+  attr :shown, :list, default: []
 
-  # What a row's button caused, said under that row.
+  # What a row's button caused, said under that row. What the row showed
+  # since the page opened keeps its room in the same cell, unseen and
+  # unread (`SetUpComponent.room_of/2`), so the row never grows shorter
+  # while a person is on the page.
   defp row_said(assigns) do
+    assigns =
+      assign(assigns, :rooms, SetUpComponent.room_of(assigns.shown, said_sentence(assigns.said)))
+
     ~H"""
-    <p
-      role="status"
-      data-test="row-said"
-      class={[
-        "mt-1 text-note wrap-anywhere",
-        if(elem(@said, 0) == :error, do: "text-status-warning", else: "text-text-secondary")
-      ]}
-    >
-      {elem(@said, 1)}
-    </p>
+    <div :if={@said || @rooms != []} class="mt-1 grid">
+      <p
+        :if={@said}
+        role="status"
+        data-test="row-said"
+        class={[
+          "[grid-area:1/1] text-note wrap-anywhere",
+          if(elem(@said, 0) == :error, do: "text-status-warning", else: "text-text-secondary")
+        ]}
+      >
+        {elem(@said, 1)}
+      </p>
+      <p
+        :for={room <- @rooms}
+        aria-hidden="true"
+        data-test="row-held"
+        class="invisible [grid-area:1/1] text-note wrap-anywhere"
+      >
+        {room}
+      </p>
+    </div>
     """
+  end
+
+  defp said_sentence({_kind, sentence}) when is_binary(sentence), do: sentence
+  defp said_sentence(_none), do: nil
+
+  # What each program's row shows, remembered after each render for as long
+  # as the page stands (`SetUpComponent.room_of/2`), read as the row drew it.
+  defp remember_rows(%{assigns: %{programs: [_ | _] = programs} = assigns} = socket) do
+    {_standing, _accounts, known} = rows_known(assigns)
+
+    room =
+      Enum.reduce(programs, assigns.row_room, fn %{name: name}, room ->
+        case said_sentence(row_said(name, assigns.said, assigns.listings, known)) do
+          nil -> room
+          sentence -> Map.update(room, name, [sentence], &Enum.uniq(&1 ++ [sentence]))
+        end
+      end)
+
+    if room == assigns.row_room, do: socket, else: assign(socket, :row_room, room)
+  end
+
+  defp remember_rows(socket), do: socket
+
+  # The programs whose row stands, how each account is known, and what is
+  # known of each, as the page reads them for a render.
+  defp rows_known(assigns) do
+    standing = standing(assigns.programs, assigns.agents_read)
+    accounts = unasked(assigns, standing)
+    checking = Map.keys(assigns.checking)
+    {standing, accounts, AgentsComponent.known(assigns.context, standing, accounts, checking)}
   end
 
   # Why its program's last install failed, the owner's word; else the row's
@@ -2125,10 +2180,7 @@ defmodule PrismWeb.AquaLive do
 
   @impl true
   def render(assigns) do
-    standing = standing(assigns.programs, assigns.agents_read)
-    accounts = unasked(assigns, standing)
-    checking = Map.keys(assigns.checking)
-    known = AgentsComponent.known(assigns.context, standing, accounts, checking)
+    {standing, accounts, known} = rows_known(assigns)
     program = assigns.set_up && Opus.Programs.Definition.brain(assigns.set_up)
     down = crew_down(assigns.agents_read, assigns.providers, assigns)
     read = assigns.agents_read
@@ -2267,6 +2319,7 @@ defmodule PrismWeb.AquaLive do
               shipped_keys={@shipped_keys}
               key_open={@key_open}
               key_said={@key_said}
+              room={@row_room}
             />
           </div>
         </.step>
@@ -2398,6 +2451,7 @@ defmodule PrismWeb.AquaLive do
               shipped_keys={@shipped_keys}
               key_open={@key_open}
               key_said={@key_said}
+              room={@row_room}
             />
           </div>
         </section>
@@ -2462,6 +2516,7 @@ defmodule PrismWeb.AquaLive do
         program={@set_up_program}
         start={@set_up_start}
         facts={@set_up_facts}
+        row_shown={(@set_up_program && @row_room[@set_up_program.name]) || []}
         terminal={@terminal}
       />
 

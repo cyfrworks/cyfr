@@ -524,6 +524,14 @@ defmodule PrismWeb.SetUpComponent do
 
   defp checked(_unchecked), do: nil
 
+  # How the window's last check ended, said under its button; nothing while
+  # a check is out.
+  defp said_now(%{checking?: false, checked: {failed, sentence}})
+       when failed in [:refused, :answered_not],
+       do: sentence
+
+  defp said_now(_out_or_answered), do: nil
+
   # ————— a known program, on each page that lists it —————
 
   @doc """
@@ -676,6 +684,16 @@ defmodule PrismWeb.SetUpComponent do
   def why_unanswered(%{checked: checked}, heard \\ nil),
     do: checked[:reason] || heard || "It gave no answer."
 
+  @doc """
+  What a program's row showed since the page opened that it does not show
+  `now`, kept for its room alone, so the row never grows shorter while a
+  person is on the page: unseen, never read aloud, and decided on by
+  nothing. `shown` is every sentence the row showed, in the order it first
+  showed them (`PrismWeb.AquaLive` remembers them).
+  """
+  @spec room_of([String.t()], String.t() | nil) :: [String.t()]
+  def room_of(shown, now), do: Enum.reject(shown, &(&1 == now))
+
   @doc "What a program asks of a person before it answers, on its row."
   @spec need(map()) :: String.t()
   def need(%{sign_in: :optional}), do: "free models, no sign-in needed"
@@ -694,13 +712,23 @@ defmodule PrismWeb.SetUpComponent do
   answered, or of whose program nothing is known, offers Check: its
   answer says whether the program is there. A program with no sign-in step has its check
   left until a check answered, and a row that stands as none of these has
-  none. `disabled` while the page works.
+  none. `disabled` while the page works; while its check runs, the row
+  keeps the button it stood with, disabled.
   """
   def row_button(assigns) do
+    %{program: program, known: known} = assigns
+    checking? = state(program, known) == "checking"
+
+    # While a check runs, the row keeps the button it stood with, disabled,
+    # so the row keeps its height until the answer comes.
+    shown =
+      if checking?, do: Map.update!(known, program.name, &%{&1 | checking: false}), else: known
+
     assigns =
       assigns
-      |> assign(:next, next_step(assigns.program, assigns.known))
-      |> assign(:state, state(assigns.program, assigns.known))
+      |> assign(:next, next_step(program, shown))
+      |> assign(:state, state(program, shown))
+      |> assign(:disabled, assigns.disabled or checking?)
 
     ~H"""
     <button
@@ -800,6 +828,8 @@ defmodule PrismWeb.SetUpComponent do
       |> assign(:signed_in?, signed_in?(assigns))
       |> assign(:plan, plan(assigns))
       |> assign(:checked, checked(assigns))
+      |> then(&assign(&1, :said_now, said_now(&1)))
+      |> then(&assign(&1, :rooms, room_of(&1[:row_shown] || [], &1.said_now)))
       # While the program is asked or checked, whether it is there is what
       # the answer says: no install is offered before it.
       |> assign(
@@ -971,15 +1001,14 @@ defmodule PrismWeb.SetUpComponent do
                 >
                   {if @checked, do: "Check again", else: "Check"}
                 </button>
-                <%!-- While a check is out, how an earlier one ended is not said. --%>
-                <.said
-                  :if={not @checking? and match?({:refused, _}, @checked)}
-                  sentence={elem(@checked, 1)}
-                />
-                <.said
-                  :if={not @checking? and match?({:answered_not, _}, @checked)}
-                  sentence={elem(@checked, 1)}
-                />
+                <%!-- While a check is out, how an earlier one ended is not said.
+                      What the program's row showed keeps its room, in one
+                      cell, so nothing in the window moves as an answer
+                      comes or goes. --%>
+                <span :if={@said_now || @rooms != []} class="grid">
+                  <.said :if={@said_now} sentence={@said_now} />
+                  <.said :for={room <- @rooms} sentence={room} held />
+                </span>
               </div>
             </.step>
           </div>
@@ -1237,10 +1266,29 @@ defmodule PrismWeb.SetUpComponent do
   end
 
   attr :sentence, :string, required: true
+  attr :held, :boolean, default: false
+
+  defp said(%{held: true} = assigns) do
+    ~H"""
+    <span
+      aria-hidden="true"
+      class="invisible [grid-area:1/1] text-label"
+      data-test="set-up-held"
+    >
+      {@sentence}
+    </span>
+    """
+  end
 
   defp said(assigns) do
     ~H"""
-    <span role="status" class="text-label text-status-warning" data-test="set-up-said">{@sentence}</span>
+    <span
+      role="status"
+      class="[grid-area:1/1] text-label text-status-warning"
+      data-test="set-up-said"
+    >
+      {@sentence}
+    </span>
     """
   end
 end

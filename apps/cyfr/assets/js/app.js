@@ -20,6 +20,7 @@ import Terminal from "./hooks/terminal"
 import WorkspaceStream from "./hooks/workspace_stream"
 import Sheet from "./hooks/sheet"
 import SettingsWindow from "./hooks/settings_window"
+import HoldStill from "./hooks/hold_still"
 import InvitationQr from "./hooks/invitation_qr"
 import RestoreFold from "./hooks/restore_fold"
 import ScrollBottom from "./hooks/scroll_bottom"
@@ -51,6 +52,7 @@ Hooks.AquaChat = AquaChat
 Hooks.AquaPanel = AquaPanel
 Hooks.Sheet = Sheet
 Hooks.SettingsWindow = SettingsWindow
+Hooks.HoldStill = HoldStill
 Hooks.InvitationQr = InvitationQr
 Hooks.RestoreFold = RestoreFold
 Hooks.AquaPage = AquaPage

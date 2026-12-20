@@ -1496,10 +1496,12 @@ defmodule PrismWeb.AquaLiveTest do
       Cyfr.Test.Sandbox.end_views()
     end
 
-    # While a check is out nothing says how an earlier one ended; when it
-    # ends, the window and the row say the same, read from the owner.
-    test "Set up's check says nothing of an earlier check while it runs, and its end is the " <>
-           "row's at once",
+    # While a check is out nothing says how an earlier one ended, and the
+    # room of what the row showed is kept, unseen and unread; when it ends,
+    # the window and the row say the same, read from the owner, and the
+    # room of what the row showed before stays while the page stands.
+    test "Set up's check says nothing of an earlier check while it runs, keeping its room, " <>
+           "and its end is the row's at once",
          %{conn: conn, ctx: ctx} do
       fake = backends!()
       row = brain_row!(ctx, "opencode")
@@ -1515,10 +1517,26 @@ defmodule PrismWeb.AquaLiveTest do
 
       render_click(view, "set_up", %{"program" => "opencode", "start" => "check"})
       assert has_element?(view, check, "Checking…")
-      refute has_element?(view, check, "It gave no answer.")
+      refute has_element?(view, check <> ~s( [data-test="set-up-said"]))
+
+      assert has_element?(
+               view,
+               check <> ~s( [data-test="set-up-held"][aria-hidden="true"].invisible),
+               "It gave no answer."
+             )
+
       # The owner tells every page of the check as it begins.
       settled(fn -> has_element?(view, program, "Checking…") end, "the row checking")
-      refute has_element?(view, program <> ~s( [data-test="row-said"]), "It gave no answer.")
+      refute has_element?(view, program <> ~s( [data-test="row-said"]))
+
+      assert has_element?(
+               view,
+               program <> ~s( [data-test="row-held"][aria-hidden="true"].invisible),
+               "It gave no answer."
+             )
+
+      # The row keeps the button it stood with, disabled, and so its height.
+      assert has_element?(view, program <> ~s( [data-test="check"][disabled]), "Check")
 
       words = "OpenCode did not answer CYFR's check: Free usage limit reached"
 
@@ -1526,10 +1544,194 @@ defmodule PrismWeb.AquaLiveTest do
         "check" => &%{"t" => "refused", "id" => &1["id"], "reason" => words}
       })
 
-      assert has_element?(view, check, words)
+      assert has_element?(view, check <> ~s( [data-test="set-up-said"]), words)
+      assert has_element?(view, check <> ~s( [data-test="set-up-held"]), "It gave no answer.")
       # The owner tells every page of the check's end as it keeps it.
       settled(fn -> has_element?(view, program, "Check failed") end, "the row's end")
       assert has_element?(view, program <> ~s( [data-test="row-said"]), words)
+      assert has_element?(view, program <> ~s( [data-test="row-held"]), "It gave no answer.")
+      refute has_element?(view, program <> ~s( [data-test="check"][disabled]))
+      assert has_element?(view, program <> ~s( [data-test="check"]), "Check")
+      Cyfr.Test.Sandbox.end_views()
+    end
+
+    # A check whose reason takes two lines: the row says it before, keeps its
+    # room unseen and unread while the next check is out, the page
+    # remembering what it showed, and says it again when it ends the same way. The
+    # same words in the same place take the same lines at every width.
+    test "a row keeps the room of a two-line reason while it is checked again", %{
+      conn: conn,
+      ctx: ctx
+    } do
+      fake = backends!()
+      row = brain_row!(ctx, "opencode")
+      actor = Sanctum.Context.actor(ctx)
+      program = "#aqua-program-opencode"
+      check = "#set-up-window #set-up-check"
+
+      words =
+        "OpenCode did not answer CYFR's check: > build · big-pickle Error: Free usage limit " <>
+          "reached. Connect a provider or subscribe to OpenCode Go to keep going, or switch models."
+
+      earlier = %{at: DateTime.utc_now(), ready: false, reason: words}
+      key = Arca.Cache.Keys.brain_known(actor, row.id, row.epoch, :checked)
+      :ok = Arca.Cache.put(key, earlier, :timer.hours(1))
+      {view, _html} = mount_athanor(conn, "/aqua")
+      loaded!(view, fake, [{row, listing()}])
+
+      line = fn view, test ->
+        view |> element(program <> ~s( [data-test="#{test}"])) |> render()
+      end
+
+      # The classes that place and size a line, its colour and its being unseen aside.
+      layout = fn html ->
+        [class] = html |> LazyHTML.from_fragment() |> LazyHTML.attribute("class")
+
+        class
+        |> String.split()
+        |> Enum.reject(&(&1 == "invisible" or String.starts_with?(&1, "text-status")))
+        |> Enum.sort()
+      end
+
+      before = line.(view, "row-said")
+      assert before =~ "switch models."
+
+      render_click(view, "set_up", %{"program" => "opencode", "start" => "check"})
+      settled(fn -> has_element?(view, program <> ~s( [data-test="row-held"])) end, "the room")
+      held = line.(view, "row-held")
+      refute has_element?(view, program <> ~s( [data-test="row-said"]))
+      assert held =~ ~s(aria-hidden="true")
+
+      assert LazyHTML.text(LazyHTML.from_fragment(held)) ==
+               LazyHTML.text(LazyHTML.from_fragment(before))
+
+      assert layout.(held) == layout.(before)
+      assert held =~ "invisible"
+      assert has_element?(view, check <> ~s( [data-test="set-up-held"]), "switch models.")
+      refute has_element?(view, check <> ~s( [data-test="set-up-said"]))
+
+      drives!(fake, row, fn -> has_element?(view, program, "Check failed") end, %{
+        "check" => &%{"t" => "refused", "id" => &1["id"], "reason" => words},
+        "models" => &listed(&1["id"], listing(), row)
+      })
+
+      assert line.(view, "row-said") == before
+      refute has_element?(view, program <> ~s( [data-test="row-held"]))
+      Cyfr.Test.Sandbox.end_views()
+    end
+
+    # The earlier failure's words are room alone: a check that is killed
+    # reads No answer, and its row's line never says the earlier outcome.
+    test "a check killed after one that failed in words reads No answer, never those words", %{
+      conn: conn,
+      ctx: ctx
+    } do
+      fake = backends!()
+      row = brain_row!(ctx, "opencode")
+      actor = Sanctum.Context.actor(ctx)
+      program = "#aqua-program-opencode"
+      words = "OpenCode did not answer CYFR's check: Free usage limit reached"
+      earlier = %{at: DateTime.utc_now(), ready: false, reason: words}
+      key = Arca.Cache.Keys.brain_known(actor, row.id, row.epoch, :checked)
+      :ok = Arca.Cache.put(key, earlier, :timer.hours(1))
+      {view, _html} = mount_athanor(conn, "/aqua")
+      loaded!(view, fake, [{row, listing()}])
+      assert has_element?(view, program <> ~s( [data-test="row-said"]), words)
+
+      check_all!(view)
+      hello!(fake, row)
+      {_session, %{"id" => _id}} = sent!("check")
+      settled(fn -> has_element?(view, program, "Checking…") end, "the check out")
+      assert %{check: {holder, monitor}} = Opus.Brain.watch(ctx, row.id, row.epoch)
+      Process.exit(holder, :kill)
+      assert_receive {:DOWN, ^monitor, :process, ^holder, :killed}, 5_000
+
+      look!(view)
+      settled(fn -> has_element?(view, program, "No answer") end, "the killed check")
+      refute has_element?(view, program <> ~s( [data-test="row-said"]), words)
+      refute has_element?(view, program <> ~s( [data-test="program-state"]), words)
+      # Its room stays, unseen and unread.
+      assert has_element?(view, program <> ~s( [data-test="row-held"][aria-hidden="true"]), words)
+      Cyfr.Test.Sandbox.end_views()
+    end
+
+    # A failing check retried to success: the row and Set up's sheet keep
+    # the room of the reason they showed, unseen and unread, for as long as
+    # the page stands, so nothing under them moves up as the answer comes.
+    test "a failing check retried to success keeps the room of its reason, on the row and in Set up",
+         %{conn: conn, ctx: ctx} do
+      fake = backends!()
+      row = brain_row!(ctx, "opencode")
+      actor = Sanctum.Context.actor(ctx)
+      program = "#aqua-program-opencode"
+      check = "#set-up-window #set-up-check"
+
+      words =
+        "OpenCode did not answer CYFR's check: > build · big-pickle Error: Free usage limit " <>
+          "reached. Connect a provider or subscribe to OpenCode Go to keep going, or switch models."
+
+      earlier = %{at: DateTime.utc_now(), ready: false, reason: words}
+      key = Arca.Cache.Keys.brain_known(actor, row.id, row.epoch, :checked)
+      :ok = Arca.Cache.put(key, earlier, :timer.hours(1))
+      {view, _html} = mount_athanor(conn, "/aqua")
+      loaded!(view, fake, [{row, listing()}])
+      assert has_element?(view, program <> ~s( [data-test="row-said"]), words)
+
+      render_click(view, "set_up", %{"program" => "opencode", "start" => "check"})
+
+      drives!(fake, row, fn -> has_element?(view, program, "No sign-in needed") end, %{
+        "check" => &%{"t" => "ready", "id" => &1["id"]},
+        "models" => &listed(&1["id"], listing(), row)
+      })
+
+      held = ~s([data-test="row-held"][aria-hidden="true"].invisible)
+      refute has_element?(view, program <> ~s( [data-test="row-said"]))
+      assert has_element?(view, program <> " " <> held, words)
+      # It offers no button now, and its cell keeps a button's height.
+      refute has_element?(view, program <> " button")
+      assert has_element?(view, program <> " span.min-h-10")
+      refute has_element?(view, check <> ~s( [data-test="set-up-said"]))
+
+      assert has_element?(
+               view,
+               check <> ~s( [data-test="set-up-held"][aria-hidden="true"].invisible),
+               words
+             )
+
+      Cyfr.Test.Sandbox.end_views()
+    end
+
+    # LiveView blurs a focused select whose copy on the page differs from
+    # its render, which closes a list the person opened, and the page marks
+    # the option it shows: so each of the form's selects marks the one it
+    # shows, the placeholder while nothing is chosen.
+    test "New crew member's selects each mark the one option they show, chosen or not",
+         %{conn: conn, ctx: ctx} do
+      fake = backends!()
+      row = brain_row!(ctx, "opencode")
+      new = "#aqua-new-member"
+      {view, _html} = mount_athanor(conn, "/aqua")
+      loaded!(view, fake, [{row, listing()}])
+      new_member!(view, new)
+
+      selected = fn name ->
+        view
+        |> element(new <> ~s( select[name="#{name}"]))
+        |> render()
+        |> LazyHTML.from_fragment()
+        |> LazyHTML.query("option[selected]")
+        |> Enum.map(&(LazyHTML.attribute(&1, "value") |> List.first()))
+      end
+
+      assert selected.("brain") == [""]
+      assert selected.("model") == [""]
+
+      view |> form(new, %{"name" => "Scout", "brain" => "program:opencode"}) |> render_change()
+      assert selected.("brain") == ["program:opencode"]
+      assert length(selected.("model")) == 1
+      lists!(fake, row, fn -> idle?(view) end)
+      assert selected.("brain") == ["program:opencode"]
+      assert selected.("model") == [""]
       Cyfr.Test.Sandbox.end_views()
     end
 
