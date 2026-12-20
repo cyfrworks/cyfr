@@ -214,6 +214,9 @@ func (d Dialer) open(ctx context.Context, device Device, key Signer, report func
 		// many joining at once or this computer asking too often.
 		return nil, refusal.Of(resp, "rate_limited", refusal.Busy)
 	}
+	if err != nil && resp != nil && resp.StatusCode != http.StatusSwitchingProtocols {
+		return nil, fmt.Errorf("%w (%w)", ErrUnavailable, refusal.Status(resp.StatusCode))
+	}
 	if err != nil {
 		return nil, fmt.Errorf("%w (%w)", ErrUnavailable, err)
 	}
@@ -439,7 +442,7 @@ func closeReason(err error) error {
 	case 4400:
 		return ErrRefused
 	}
-	return fmt.Errorf("%w (%v)", ErrUnavailable, err)
+	return fmt.Errorf("%w (%w)", ErrUnavailable, err)
 }
 
 // read delivers answers to their intents and renewals until the channel

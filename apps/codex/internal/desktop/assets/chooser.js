@@ -110,7 +110,9 @@ return role==="invite"?[" To get a new one, ask whoever invited you."]:role==="s
 if(main.connect)opens("");
 // A Connect pressed before this first read is answered: the read names the
 // account it joins as, and neither shows nor opens anything else (pressed).
-state(125).then(a=>{epoch=a.epoch||0;called=a.name||"";me=a.account||"";folder(a);if(a.setup)run=a.setup.run;if(pressed!==null){saying();return}const of=main.told.map(n=>n.split(" ")[1]).find(Boolean);if(main.way!=="add"&&(of||a.cyfr))$("address").value=of||a.cyfr;const told=main.told.map(n=>n.split(" ")).filter(([n])=>notices[n]).map(([n,of])=>notices[n].replace("{CYFR}",of||"")).join(" ");show(a,told);if(a.setup&&!a.setup.done)progress(a.setup);else if(main.connect)reopen(main.connect);else if(main.way==="box"&&main.box)box();else if(a.resume&&!told)reopen(a.resume);else if(a.resume_box&&main.box&&!told)box()});
+// The list's + (way=add) shows Connect, or the setup it is in the middle
+// of, and goes on to no CYFR by itself, however soon it is pressed.
+state(125).then(a=>{epoch=a.epoch||0;called=a.name||"";me=a.account||"";folder(a);if(a.setup)run=a.setup.run;if(pressed!==null){saying();return}const of=main.told.map(n=>n.split(" ")[1]).find(Boolean);if(main.way!=="add"&&(of||a.cyfr))$("address").value=of||a.cyfr;const told=main.told.map(n=>n.split(" ")).filter(([n])=>notices[n]).map(([n,of])=>notices[n].replace("{CYFR}",of||"")).join(" ");show(a,told);if(a.setup&&!a.setup.done)progress(a.setup);else if(main.connect)reopen(main.connect);else if(main.way==="box"&&main.box)box();else if(main.way!=="add"&&!told){if(a.resume)reopen(a.resume);else if(a.resume_box&&main.box)box()}});
 $("connect").addEventListener("submit",e=>{e.preventDefault();connect($("address").value)});
 // The address field holds one address, the CYFR shown filled in, and none
 // where the list's + is pressed (way=add), to add another:
