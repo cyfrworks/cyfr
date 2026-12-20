@@ -4100,7 +4100,7 @@ defmodule PrismWeb.AquaLiveTest do
       assert texts(view, new <> ~s( select[name="options[effort]"] option)) ==
                ["default", "low", "high", "max"]
 
-      refute has_element?(view, new <> ~s( [name="options[access]"]))
+      refute has_element?(view, new <> ~s{ [name="options[access]"]:not([disabled])})
 
       # An access the driver does not list writes nothing, and the form
       # shows the driver's own choices again.
@@ -4249,7 +4249,7 @@ defmodule PrismWeb.AquaLiveTest do
       choose!(view, new, "Opus", "reagent:openai")
       refute has_element?(view, effort)
       # A key has no access to choose.
-      refute has_element?(view, new <> ~s( [name="options[access]"]))
+      refute has_element?(view, new <> ~s{ [name="options[access]"]:not([disabled])})
 
       pick = %{"name" => "Opus", "brain" => "reagent:openai"}
       view |> form(new, Map.put(pick, "model", "open-1")) |> render_change()
@@ -4384,18 +4384,16 @@ defmodule PrismWeb.AquaLiveTest do
       Cyfr.Test.Sandbox.end_views()
     end
 
-    # The list arrives under the pointer: every control stands where it
-    # stood before, the model's among them, so a press lands on what was
-    # pressed. What is said of the list stands under the controls.
     # Every form that offers a program's models, New crew member, a
     # member's Edit and the page's second step, holds each control in its
-    # place while the program is asked again: what waits on the list
-    # stands from the first, closed until it came, and the line saying it
-    # is asked stands in the form's last row, under them all, so nothing
-    # moves as it goes. The first step keeps its line, so nothing under it
-    # moves either.
-    test "every form that offers a program's models keeps its controls in one order while " <>
-           "the program is asked again and after, the ask said under them all",
+    # place through every ask of the program, one still out, one answered
+    # and one refused: every control the form can have stands from the
+    # first drawing, closed until it can be used, and what the form says of
+    # the ask stands in its foot, under the controls, the form's button at
+    # the top of the foot's row: Asking… and Checking… one line, cut, a
+    # refusal whole, with its Try again. The first step keeps its line.
+    test "every form that offers a program's models keeps its controls through an ask still " <>
+           "out, answered and refused, what it says of the ask in its foot",
          %{conn: conn, ctx: ctx} do
       fake = backends!()
       row = brain_row!(ctx, "opencode")
@@ -4404,35 +4402,34 @@ defmodule PrismWeb.AquaLiveTest do
       card = "#aqua-card-opencode"
       run_on = "#aqua-run-on"
       connected = ~s(#aqua-step-connect [data-test="connected"])
+      reason = "The program could not list its models. Check the connection and try again."
 
-      # Each control a form shows, in the order it stands, by its label.
+      # Each control a form shows, in the order it stands, by its label;
+      # what its foot says of the ask apart.
       controls = fn view, form ->
         view
         |> render()
         |> LazyHTML.from_fragment()
         |> LazyHTML.query(
-          form <> " select, " <> form <> " input:not([type=hidden]), " <> form <> " button"
+          Enum.map_join(
+            ["select", "input:not([type=hidden])", "button:not([data-test])"],
+            ", ",
+            &(form <> " " <> &1)
+          )
         )
         |> Enum.map(fn control ->
           Enum.find_value(
             ["aria-label", "placeholder", "id"],
+            String.trim(LazyHTML.text(control)),
             &List.first(LazyHTML.attribute(control, &1))
           )
         end)
       end
 
-      # The foot's one row: the form's button and one line, cut, never
-      # wrapped, so the row holds at every width.
+      # The foot's row: the form's button first, at the row's top, then
+      # what the form says of the ask.
       foot = fn form ->
-        form <> ~s( [data-test="form-foot"]:last-child [data-test="form-foot-row"])
-      end
-
-      lines = fn view, form ->
-        view
-        |> render()
-        |> LazyHTML.from_fragment()
-        |> LazyHTML.query(foot.(form) <> " p")
-        |> Enum.count()
+        form <> ~s( [data-test="form-foot"]:last-child [data-test="form-foot-row"].items-start)
       end
 
       {view, _html} = mount_athanor(conn, "/aqua")
@@ -4442,34 +4439,31 @@ defmodule PrismWeb.AquaLiveTest do
       assert settled[connected] == ["OpenCode connected Connect another"]
       assert "aqua-run-on-press" in settled[run_on]
 
+      # Still out.
       edit!(view, "opencode")
       choose!(view, new, "Opus", "program:opencode")
-
       asked = %{new => controls.(view, new), card => controls.(view, card)}
 
-      assert Enum.take(asked[new], 6) == [
-               "Name",
-               "Program or key",
-               "Model",
-               "Good at",
-               "Avoid",
-               "effort"
-             ]
+      assert asked[new] ==
+               ["Name", "Program or key", "Model", "Good at", "Avoid", "effort", "Access"] ++
+                 ["Make crew member"]
 
-      assert ["Program or key", "Model", "effort"] -- asked[card] == []
+      assert ["Program or key", "Model", "effort", "Access for OpenCode"] -- asked[card] == []
       assert controls.(view, run_on) == settled[run_on]
       assert words(view, connected) == settled[connected]
       assert has_element?(view, run_on <> " select#aqua-run-on-model[disabled]")
       assert has_element?(view, run_on <> " button#aqua-run-on-press[disabled]")
+      assert has_element?(view, foot.(run_on) <> " > button:first-child")
       assert has_element?(view, foot.(run_on) <> " p.truncate", "Checking…")
 
       for form <- [new, card] do
         assert has_element?(view, form <> ~s( select[aria-label="effort"][disabled]))
+        assert has_element?(view, form <> ~s( select[data-test="access"][disabled]))
+        assert has_element?(view, foot.(form) <> " > button:first-child")
         assert has_element?(view, foot.(form) <> " p.truncate", "Asking OpenCode")
       end
 
-      for form <- [new, card, run_on], do: assert(lines.(view, form) == 1, form)
-
+      # Answered.
       lists!(fake, row, fn ->
         has_element?(view, new <> ~s( option[value="opus"])) and
           has_element?(view, card <> ~s(-model option[value="opus"])) and
@@ -4479,12 +4473,201 @@ defmodule PrismWeb.AquaLiveTest do
       for form <- [new, card] do
         assert controls.(view, form) == asked[form]
         refute has_element?(view, form, "Asking OpenCode")
+        # The driver lists one access choice: it stands, closed, showing it.
+        assert has_element?(
+                 view,
+                 form <> ~s( select[data-test="access"][disabled] option),
+                 "Full access, no approvals"
+               )
       end
 
       assert controls.(view, run_on) == settled[run_on]
       assert words(view, connected) == settled[connected]
       refute has_element?(view, run_on, "Checking…")
       refute has_element?(view, new <> ~s( select[name="model"][disabled]))
+
+      # Refused: asked again by each crew form, and its refusal said whole
+      # in the foot, after the form's button, every control standing.
+      view |> element(card <> "-done") |> render_click()
+      edit!(view, "opencode")
+      change = &(view |> form(new, &1) |> render_change())
+      change.(%{"name" => "Opus", "brain" => ""})
+      change.(%{"name" => "Opus", "brain" => "program:opencode"})
+
+      lists!(
+        fake,
+        row,
+        fn ->
+          has_element?(view, new <> ~s( [data-test="listing-failed"])) and
+            has_element?(view, card <> ~s( [data-test="listing-failed"]))
+        end,
+        {:refused, reason}
+      )
+
+      for form <- [new, card] do
+        assert controls.(view, form) == asked[form]
+        assert has_element?(view, foot.(form) <> " > button:first-child")
+        assert has_element?(view, foot.(form) <> ~s( [data-test="listing-failed"]), reason)
+        assert has_element?(view, foot.(form) <> ~s( [data-test="list-again"]), "Try again")
+      end
+
+      Cyfr.Test.Sandbox.end_views()
+    end
+
+    # A refused listing leaves the form with no model it can take: Make
+    # stays closed, since a member names a model, and Try again is the way on.
+    test "Make stays closed while the program gave no list", %{conn: conn, ctx: ctx} do
+      fake = backends!()
+      row = brain_row!(ctx, "opencode")
+      new = "#aqua-new-member"
+      make = new <> ~s( button[type="submit"])
+      {view, _html} = mount_athanor(conn, "/aqua")
+      loaded!(view, fake, [{row, listing()}])
+      choose!(view, new, "Maker", "program:opencode")
+      settled(fn -> has_element?(view, make <> "[disabled]") end, "Make waiting")
+
+      reason = "The program could not list its models. Check the connection and try again."
+
+      lists!(
+        fake,
+        row,
+        fn -> has_element?(view, new <> ~s( [data-test="listing-failed"]), reason) end,
+        {:refused, reason}
+      )
+
+      assert has_element?(view, new <> ~s( select[name="model"][disabled]))
+      assert has_element?(view, make <> "[disabled]")
+      assert has_element?(view, new <> ~s( [data-test="list-again"]), "Try again")
+      Cyfr.Test.Sandbox.end_views()
+    end
+
+    # Access stands in both crew forms from the first drawing, closed; the
+    # first list that names two choices opens it in place.
+    test "Access stands closed in both crew forms before the first list, and opens for two choices",
+         %{conn: conn, ctx: ctx} do
+      fake = backends!()
+      row = brain_row!(ctx, "opencode")
+      :ok = member!(ctx, "opencode")
+      new = "#aqua-new-member"
+      card = "#aqua-card-opencode"
+      access = ~s( select[data-test="access"])
+      {view, _html} = mount_athanor(conn, "/aqua")
+      edit!(view, "opencode")
+      choose!(view, new, "Maker", "program:opencode")
+      settled(fn -> has_element?(view, new <> ~s( [data-test="asking"])) end, "the first list")
+
+      for form <- [new, card],
+          do: assert(has_element?(view, form <> access <> "[disabled]"), form)
+
+      choices = [
+        %{"id" => "read", "name" => "Read only"},
+        %{"id" => "write", "name" => "Read and write"}
+      ]
+
+      lists!(
+        fake,
+        row,
+        fn ->
+          has_element?(view, new <> access <> ":not([disabled])") and
+            has_element?(view, card <> access <> ":not([disabled])")
+        end,
+        {:access, choices}
+      )
+
+      for form <- [new, card], do: assert(has_element?(view, form <> access, "Read and write"))
+      Cyfr.Test.Sandbox.end_views()
+    end
+
+    # Step 2 through a check of its program: still out, its default model
+    # refused, asked again and answered. Model and Run stand where they
+    # stood; Checking… and the refusal stand in the foot, under them.
+    test "step 2 keeps Model and Run in place through a check, its default model's refusal said in its foot",
+         %{conn: conn, ctx: ctx} do
+      fake = backends!()
+      row = brain_row!(ctx, "opencode")
+      run_on = "#aqua-run-on"
+      foot = run_on <> ~s( [data-test="form-foot"]:last-child [data-test="form-foot-row"])
+      {view, _html} = mount_athanor(conn, "/aqua")
+      loaded!(view, fake, [{row, listing()}])
+      assert has_element?(view, "#aqua-run-on-model:not([disabled])")
+      before = texts(view, run_on <> " label")
+
+      check_all!(view)
+      assert has_element?(view, "#aqua-run-on-model[disabled]")
+      assert has_element?(view, foot <> ~s( [data-test="run-on-checking"]), "Checking…")
+
+      said = "Free usage limit reached."
+      checked!(view, fake, row, %{"t" => "refused", "reason" => said})
+
+      settled(
+        fn -> has_element?(view, foot <> ~s( [data-test="default-down"]), said) end,
+        "the refusal"
+      )
+
+      assert has_element?(view, "#aqua-run-on-model[required]:not([disabled])")
+      assert has_element?(view, foot <> " > button#aqua-run-on-press:first-child")
+      assert texts(view, run_on <> " label") == before
+
+      check_all!(view)
+      assert has_element?(view, "#aqua-run-on-model[disabled]")
+      assert has_element?(view, foot <> ~s( [data-test="run-on-checking"]), "Checking…")
+
+      checked!(view, fake, row, %{"t" => "ready"})
+      settled(fn -> not has_element?(view, "#aqua-run-on-model[disabled]") end, "the check ended")
+      refute has_element?(view, ~s([data-test="default-down"]))
+      Cyfr.Test.Sandbox.end_views()
+    end
+
+    # A returning page asks a program it knows: step 2 waits on that ask as
+    # on any other, closed and saying so.
+    test "step 2 is closed while a returning page asks its program", %{conn: conn, ctx: ctx} do
+      fake = backends!()
+      row = brain_row!(ctx, "opencode")
+      {view, _html} = mount_athanor(conn, "/aqua")
+      loaded!(view, fake, [{row, listing()}])
+      assert has_element?(view, "#aqua-run-on-press:not([disabled])")
+
+      {returning, _html} = mount_athanor(conn, "/aqua")
+      hello!(fake, row)
+      {_session, %{"id" => id}} = ScriptedBackends.sent!("models")
+      assert has_element?(returning, "#aqua-run-on-press[disabled]")
+      assert has_element?(returning, ~s(#aqua-run-on [data-test="run-on-checking"]), "Checking…")
+
+      say(fake, row, listed(id, listing(), row))
+      settled(fn -> has_element?(returning, "#aqua-run-on-press:not([disabled])") end, "the list")
+      refute has_element?(returning, ~s([data-test="run-on-checking"]))
+      Cyfr.Test.Sandbox.end_views()
+    end
+
+    # What a step says of a program is its owner's current answer: a check
+    # that finds it signed out takes it out of step 2 and out of what step 1
+    # names, whatever the page's earlier listing said.
+    test "a check that finds the program signed out takes it out of steps 1 and 2",
+         %{conn: conn, ctx: ctx} do
+      fake = backends!()
+      row = brain_row!(ctx, "claude-code")
+      connected = ~s(#aqua-step-connect [data-test="connected"])
+      {view, _html} = mount_athanor(conn, "/aqua")
+      loaded!(view, fake, [{row, listing()}])
+      assert has_element?(view, connected, "Claude Code connected")
+
+      check_all!(view)
+
+      checked!(view, fake, row, %{
+        "t" => "refused",
+        "reason" => "Sign in again.",
+        "account" => "signed_out"
+      })
+
+      assert %{checking: false, account: :signed_out} = Opus.Brain.known(ctx, row.id, row.epoch)
+
+      settled(
+        fn -> not has_element?(view, connected, "Claude Code connected") end,
+        "step 1 no more naming it"
+      )
+
+      refute has_element?(view, ~s(#aqua-run-on-brain option[value="program:claude-code"]))
+      refute has_element?(view, ~s(#aqua-run-on input[value="program:claude-code"]))
       Cyfr.Test.Sandbox.end_views()
     end
 
@@ -4635,7 +4818,7 @@ defmodule PrismWeb.AquaLiveTest do
         "the card on the program"
       )
 
-      refute has_element?(view, "#aqua-card-Opus-access")
+      refute has_element?(view, "#aqua-card-Opus-access select:not([disabled])")
 
       assert model_choices(view, "Opus") == [
                {"", "The program's default"},
@@ -4659,7 +4842,7 @@ defmodule PrismWeb.AquaLiveTest do
                {"openai::open-2", "open-2"}
              ]
 
-      refute has_element?(view, "#aqua-card-Opus-access")
+      refute has_element?(view, "#aqua-card-Opus-access select:not([disabled])")
       model!(view, "Opus", "openai::open-1")
 
       assert {:ok,
@@ -5035,7 +5218,7 @@ defmodule PrismWeb.AquaLiveTest do
 
         # Its driver lists one access choice, which tells a person nothing:
         # the card shows none.
-        refute has_element?(view, "#aqua-card-mine-access")
+        refute has_element?(view, "#aqua-card-mine-access select:not([disabled])")
 
         # Saved elsewhere, the access is the member's own.
         [choice] = driver_access(command)
@@ -5357,9 +5540,10 @@ defmodule PrismWeb.AquaLiveTest do
     end
 
     # Access is a choice only where a program's driver lists two or more:
-    # with fewer, one tells a person nothing, so the form, the editor and
-    # the closed card show none, a form that shows none sends none and the
-    # member stores none, and the driver runs its first. A member's stored
+    # with fewer, one tells a person nothing, so the form and the editor
+    # show it closed, as they show it before the list came, the closed card
+    # shows none, a closed control sends none and the member stores none,
+    # and the driver runs its first. A member's stored
     # access is kept through a write of another option.
     for {count, access} <- [
           {0, []},
@@ -5371,7 +5555,7 @@ defmodule PrismWeb.AquaLiveTest do
            ]}
         ] do
       @tag access: access
-      test "with #{count} access choices, Access shows only for two or more, and a stored " <>
+      test "with #{count} access choices, Access opens only for two or more, and a stored " <>
              "access is kept",
            %{conn: conn, ctx: ctx, access: access} do
         fake = backends!()
@@ -5402,7 +5586,8 @@ defmodule PrismWeb.AquaLiveTest do
 
         view |> form(new, %{"model" => "opus"}) |> render_change()
         picker = new <> ~s( select[name="options[access]"])
-        assert has_element?(view, new <> ~s( [name="options[access]"])) == shown?
+        assert has_element?(view, new <> ~s( select[name="options[access]"]))
+        assert has_element?(view, new <> ~s{ [name="options[access]"]:not([disabled])}) == shown?
 
         if shown? do
           refute has_element?(view, picker <> "[disabled]")
@@ -5442,7 +5627,8 @@ defmodule PrismWeb.AquaLiveTest do
           listing
         )
 
-        assert has_element?(view, "#aqua-card-Kept-access") == shown?
+        assert has_element?(view, "#aqua-card-Kept-access select")
+        assert has_element?(view, "#aqua-card-Kept-access select:not([disabled])") == shown?
 
         # Where it is a choice, the one picked in the editor is saved.
         if shown? do
@@ -5512,7 +5698,7 @@ defmodule PrismWeb.AquaLiveTest do
         end)
 
         # Each driver lists one access choice, so neither card shows one.
-        refute has_element?(view, "#aqua-card-mine-access")
+        refute has_element?(view, "#aqua-card-mine-access select:not([disabled])")
 
         unmoved = get_agent(ctx, "mine")
         harness!(view, "mine", "program:#{to}")
@@ -5535,7 +5721,7 @@ defmodule PrismWeb.AquaLiveTest do
 
         assert options == %{"effort" => "high"}
 
-        refute has_element?(view, "#aqua-card-mine-access")
+        refute has_element?(view, "#aqua-card-mine-access select:not([disabled])")
 
         Cyfr.Test.Sandbox.end_views()
 

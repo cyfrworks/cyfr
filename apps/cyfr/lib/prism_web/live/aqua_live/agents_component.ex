@@ -37,10 +37,11 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
   editor and for the model picked in the form; a program's editor offers
   what its program lists when asked (`Aqua.program_listing/2`): its
   models, the efforts of the one chosen, and its access choices in the
-  driver's words. Access, in the form, the editor and on a closed card,
-  shows only while the driver lists two or more choices: one tells a
-  person nothing, and a form that shows none sends none, so the driver
-  runs its first. A member's stored access is kept.
+  driver's words. Access stands in the form and the editor for every
+  program from the first drawing, closed until the list came and while
+  the driver lists fewer than two choices, showing the one it lists: a
+  closed control sends none, so the driver runs its first. A member's
+  stored access is kept.
 
   A write is decided on the member as it is stored then, read at the
   write, and on a list asked in this opening of its editor. The model and
@@ -948,12 +949,15 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
   # `listing` is the list it offers (nil until one came) and `last` the one
   # the program gave before: its effort and its access, each standing from
   # the first and closed until the list came, so the list fills them in
-  # place. The access a driver lists stands where its last list named it.
+  # place. Access shows the choices the list names, or the last list's
+  # while it is asked, and stays closed while they are fewer than two.
   defp program_controls(listing, last, model) do
+    access = (listing || last || %{})[:access] || []
+
     %{
       options: effort_option(listing || %{models: []}, model),
-      access: access_choices(listing || last),
-      access_closed: is_nil(listing)
+      access: access,
+      access_closed: is_nil(listing) or length(access) < 2
     }
   end
 
@@ -1005,7 +1009,9 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
     end)
   end
 
-  # A program the page has not heard from yet stands as it was last known:
+  # A program stands as the page's own last ask answered, which a check's
+  # end takes back (`PrismWeb.AquaLive`), so the owner's word stands after
+  # it. One the page has not heard from yet stands as it was last known:
   # signed in or out as its driver said, neither where it listed without
   # saying, not checked where it last gave no answer, and where nothing is
   # known of it checking while it is asked.
@@ -1108,11 +1114,6 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
       _unlisted -> nil
     end
   end
-
-  # A program's access choices as a person is offered them: its driver's,
-  # while it lists two or more, else none.
-  defp access_choices(%{access: [_, _ | _] = access}), do: access
-  defp access_choices(_listing), do: []
 
   defp named_choice(choices, id),
     do: Enum.find_value(choices, id, fn choice -> if choice.id == id, do: choice.name end)
@@ -2287,7 +2288,7 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
 
         <%!-- A program brain's access: its driver's choices, in its words. --%>
         <form
-          :if={@access != []}
+          :if={@access_stands}
           id={"aqua-card-#{@agent["name"]}-access"}
           phx-change="editor_set_option"
           phx-auto-recover="ignore"
@@ -2554,6 +2555,7 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
       program_default: listing && Map.get(listing, :default),
       options_here: options,
       access: if(offer, do: offer.access, else: []),
+      access_stands: offer != nil,
       access_closed: offer != nil and offer.access_closed
     ]
   end
@@ -2564,30 +2566,44 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
   attr :myself, :any, default: "#aqua-agents"
   slot :inner_block, required: true
   slot :line
+  slot :said
   slot :note
 
   @doc """
   The foot of every form that offers a program's models, New crew member,
-  a member's Edit and the Aqua page's second step, under every control:
-  one row of its button and where the program's list stands (`line`, or
-  the program's `listing_line/1`), which is cut, never wrapped, so the
-  row is one line at any width and nothing moves as that line comes and
-  goes; then its note, on a row of its own.
+  a member's Edit and the Aqua page's second step, under every control,
+  where everything the form says of an ask stands: its button first, at
+  the top of the foot's row, then what it says. Asking… and Checking…
+  (`line`, or the program's `listing_line/1` while it is asked) are one
+  line beside the button, cut, never wrapped; a refusal (`said`, or the
+  program's refusal) is said whole, beside the button where it has room
+  and under it where it has not, growing the foot downward. Then its
+  note, on a row of its own. Nothing above the foot moves for what it
+  says.
   """
   def form_foot(assigns) do
+    asking? = assigns.program != nil and assigns.listing == :asking
+    refused? = assigns.program != nil and not match?({:ok, _}, assigns.listing) and not asking?
+
+    assigns = assign(assigns, asking?: asking?, refused?: refused?)
+
     ~H"""
     <div data-test="form-foot" class="space-y-1 pt-1">
-      <div data-test="form-foot-row" class="flex items-center gap-x-3">
+      <div data-test="form-foot-row" class="flex flex-wrap items-start gap-x-3 gap-y-1">
         {render_slot(@inner_block)}
-        <div class="min-w-0">
+        <div :if={@asking? or @line != []} class="flex min-h-10 min-w-0 basis-0 grow items-center">
+          <.listing_line :if={@asking?} program={@program} listing={@listing} />
+          {render_slot(@line)}
+        </div>
+        <div :if={@refused? or @said != []} class="flex min-h-10 min-w-0 basis-48 grow items-center">
           <.listing_line
-            :if={@program}
+            :if={@refused?}
             program={@program}
             listing={@listing}
             member={@member}
             myself={@myself}
           />
-          {render_slot(@line)}
+          {render_slot(@said)}
         </div>
       </div>
       {render_slot(@note)}
@@ -2608,7 +2624,7 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
 
   defp listing_line(%{listing: :asking} = assigns) do
     ~H"""
-    <p data-test="asking" class="truncate text-label text-text-secondary">
+    <p data-test="asking" class="min-w-0 truncate text-label text-text-secondary">
       Asking {program_title(@program)}…
     </p>
     """
@@ -2616,7 +2632,7 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
 
   defp listing_line(assigns) do
     ~H"""
-    <p class="flex flex-wrap items-center gap-2 text-label">
+    <p class="flex min-w-0 flex-wrap items-center gap-x-2 text-label">
       <span
         :if={match?({kind, _} when kind in [:error, :signed_out], @listing)}
         data-test="listing-failed"
@@ -2813,7 +2829,11 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
       |> assign(:models, models)
       |> assign(:options, options)
       |> assign(:access, if(brain && offer, do: offer.access, else: []))
+      |> assign(:access_stands, brain != nil and offer != nil)
       |> assign(:access_closed, offer != nil and offer.access_closed)
+      # Make waits for a model it can take: while the list is asked, and
+      # where none came, since a member names a model.
+      |> assign(:no_model?, program != nil and is_nil(models))
       |> assign(:chosen, params["options"] || %{})
 
     ~H"""
@@ -2889,7 +2909,7 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
           />
         </label>
         <.access_select
-          :if={@access != []}
+          :if={@access_stands}
           access={@access}
           value={@chosen["access"]}
           name="options[access]"
@@ -2900,7 +2920,7 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
       <.form_foot program={@program} listing={@listings[@program]}>
         <button
           type="submit"
-          disabled={@asking?}
+          disabled={@asking? or @no_model?}
           class={button_class("secondary", "sm")}
         >
           Make crew member
@@ -2942,6 +2962,7 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
         disabled={@disabled}
         class={["disabled:cursor-not-allowed", field_class()]}
       >
+        <option :if={@access == []} value="">default</option>
         <option :for={choice <- @access} value={choice.id} selected={choice.id == @value}>
           {choice.name}
         </option>
