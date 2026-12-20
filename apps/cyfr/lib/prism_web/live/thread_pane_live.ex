@@ -38,8 +38,9 @@ defmodule PrismWeb.ThreadPaneLive do
   `{:switch_thread, :new}`, or mounts with `new_work` in the session, and
   that reports itself `:new`: the box asks what is to be done and takes
   words alone, and their send opens a workspace thread of its own on the
-  person's road (`workspace.open` naming today's daily thread), titled by
-  their first line (`Aqua.title_from/1`) and tagged with nothing; the pane
+  person's road (`workspace.open` naming today's daily thread and no
+  title, which the provider makes of their first line) and tagged with
+  nothing; the pane
   turns to it and asks its host to show it. Nothing is made before the
   send, and a refused one leaves the words in the box. The box keeps its
   draft under `new` (`AquaChat`), which a send that opens lets go, and it
@@ -1603,7 +1604,6 @@ defmodule PrismWeb.ThreadPaneLive do
                %{
                  "thread" => daily,
                  "ask" => message,
-                 "title" => Aqua.title_from(message),
                  "time_zone" => socket.assigns.time_zone
                },
                fn {_k, v} -> is_nil(v) end

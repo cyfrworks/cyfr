@@ -724,6 +724,40 @@ defmodule Aqua.Providers.WorkspaceTest do
                Enum.filter(rows(ctx, today.id), &(&1.kind == "report"))
     end
 
+    test "new work's title is its first line holding words, cut at a word within 64 characters, " <>
+           "or at 64 in one long word, and the title rule takes each" do
+      long_word = String.duplicate("m", 70)
+      words = Enum.map_join(1..20, " ", &"word#{&1}")
+
+      for {typed, title} <- [
+            {"\n \n  Plan the garden  \nmore", "Plan the garden"},
+            {long_word, String.duplicate("m", 64)},
+            {"\r\n" <> long_word <> " after", String.duplicate("m", 64)},
+            {words, "word1 word2 word3 word4 word5 word6 word7 word8 word9 word10"},
+            {"tab\there\u0085and", "tab here and"},
+            {" \n\u2028\t", "New work"}
+          ] do
+        assert Aqua.Crew.title_from(typed) == title
+        assert {:ok, ^title} = Aqua.Crew.parse_title(title, "workspace.open")
+      end
+    end
+
+    test "the person's own open with no title takes its first line; Aqua's road still names one",
+         %{ctx: ctx, daily: daily} do
+      assert {:ok, %{title: "Plan the garden"}} =
+               Workspace.handle("workspace", ctx, %{
+                 "action" => "open",
+                 "thread" => daily.id,
+                 "ask" => "\n Plan the garden\nwith raised beds"
+               })
+
+      args =
+        Map.merge(lineage_of(turn!(ctx, daily.id)), %{"action" => "open", "ask" => "write it"})
+
+      assert {:error, {:invalid_argument, _}} =
+               Workspace.handle("workspace", Sanctum.Context.enter_guest(ctx), args)
+    end
+
     test "a new thread asks nothing of the person's screen: the post in their daily thread names it",
          %{ctx: ctx, daily: daily} do
       :ok = Runner.subscribe(ctx.instance, daily.id, ctx.athanor_id)

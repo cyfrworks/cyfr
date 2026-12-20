@@ -9143,7 +9143,7 @@ func (args *WorkspaceListArgs) UnmarshalJSON(data []byte) error {
 
 // WorkspaceOpenArgs carries arguments for workspace.open.
 type WorkspaceOpenArgs struct {
-	// open: a short title for a new workspace thread, plain text on one line of at most 64 characters
+	// open: a short title for a new workspace thread, plain text on one line of at most 64 characters; the person's own open may leave it out, and the first line of the ask names it
 	Title Field[string] `json:"title,omitzero"`
 	// open: a new workspace thread's tags. A tag groups it with the person's other threads that carry it: give one they already use, and leave this out where none fits, since a tag none of them carries is not given. At most 8 of at most 32 characters each, on one line with no comma
 	Tags Field[[]string] `json:"tags,omitzero"`

@@ -5664,24 +5664,6 @@ defmodule PrismWeb.AquaPanelLiveTest do
       Cyfr.Test.Sandbox.end_views()
     end
 
-    test "new work's title is its first line holding words, cut at a word within 64 characters, " <>
-           "or at 64 in one long word, and the title rule takes each" do
-      long_word = String.duplicate("m", 70)
-      words = Enum.map_join(1..20, " ", &"word#{&1}")
-
-      for {typed, title} <- [
-            {"\n \n  Plan the garden  \nmore", "Plan the garden"},
-            {long_word, String.duplicate("m", 64)},
-            {"\r\n" <> long_word <> " after", String.duplicate("m", 64)},
-            {words, "word1 word2 word3 word4 word5 word6 word7 word8 word9 word10"},
-            {"tab\there\u0085and", "tab here and"},
-            {" \n\u2028\t", "New work"}
-          ] do
-        assert Aqua.title_from(typed) == title
-        assert {:ok, ^title} = Aqua.Crew.parse_title(title, "workspace.open")
-      end
-    end
-
     test "the pin lays the panel over the canvas or keeps it beside: written to the person's preferences, which a new panel reads",
          %{conn: conn, user: user} do
       prefs = fn ->

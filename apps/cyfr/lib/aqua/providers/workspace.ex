@@ -67,7 +67,9 @@ defmodule Aqua.Providers.Workspace do
   words, written for this thread alone (New in Aqua's panel,
   `PrismWeb.ThreadPaneLive`), and its envelope names the daily thread
   and no asking post. Either way the pointer and the report land on
-  that daily thread. The person's opening keeps the zone of the screen it
+  that daily thread. A new thread the person opens with no title is
+  titled by the first line of their ask (`Aqua.Crew.title_from/1`).
+  The person's opening keeps the zone of the screen it
   was written on (`time_zone`), as their line does; an unknown zone is
   none, and Aqua's road names none, its asking line keeping its own. `report` is a chain's only, from a turn of the workspace
   thread it reports. `canvas` is a chain's only, the soul's own turn
@@ -124,7 +126,7 @@ defmodule Aqua.Providers.Workspace do
           [
             Arg.new("title", :string,
               description:
-                "open: a short title for a new workspace thread, plain text on one line of at most #{Aqua.Crew.title_max()} characters",
+                "open: a short title for a new workspace thread, plain text on one line of at most #{Aqua.Crew.title_max()} characters; the person's own open may leave it out, and the first line of the ask names it",
               max: Aqua.Crew.title_max()
             ),
             tags_arg(
@@ -343,6 +345,7 @@ defmodule Aqua.Providers.Workspace do
          {:ok, apart} <- apart(args["apart"]),
          {:ok, scrolls} <- Aqua.Crew.scrolls(ctx, args["scrolls"], "workspace.open"),
          {:ok, from} <- opener(ctx, args),
+         title = titled(title, args["workspace"], from, ask),
          {:ok, refs} <- refs(ctx, from, args["refs"]),
          {:ok, files} <- files(ctx, from.daily.id, args["attachments"]),
          {:ok, target} <- target(ctx, args["workspace"], title, tags, from) do
@@ -496,6 +499,11 @@ defmodule Aqua.Providers.Workspace do
   end
 
   defp opener(%Context{}, _args), do: {:error, :thread_required}
+
+  # The person's own new thread with no title takes its title from their
+  # words (`Aqua.Crew.title_from/1`); Aqua's road names one.
+  defp titled(nil, nil, %{turn: nil}, ask), do: Aqua.Crew.title_from(ask)
+  defp titled(title, _workspace, _from, _ask), do: title
 
   # The post that asked, the newest the person names; none for words
   # written for the thread itself. `refs/3` holds the list to its shape.

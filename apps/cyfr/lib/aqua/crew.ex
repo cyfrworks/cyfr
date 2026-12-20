@@ -580,7 +580,8 @@ defmodule Aqua.Crew do
   starts with, one `parse_title/2` takes: the first line of the words
   that holds any, cut at the last space within `title_max/0` characters,
   counted as that rule counts them, or at that many where one word runs
-  past it. Aqua's first turn there names it like the person's others.
+  past it, for `workspace.open` on the person's road when they give no
+  title. Aqua's first turn there names it like the person's others.
   """
   @spec title_from(String.t()) :: String.t()
   def title_from(words) do

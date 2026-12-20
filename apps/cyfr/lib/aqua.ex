@@ -80,10 +80,6 @@ defmodule Aqua do
   @spec participants() :: [module()]
   def participants, do: [Aqua.Runner, Aqua.Nudge]
 
-  @doc "The title the person's own words open a workspace thread with. See `Aqua.Crew.title_from/1`."
-  @spec title_from(String.t()) :: String.t()
-  defdelegate title_from(words), to: Aqua.Crew
-
   @doc "The model listing the console's pickers show. See `Aqua.Models.catalogue/1`."
   @spec models(Context.t()) :: {:ok, map()} | {:error, :forbidden | :unavailable}
   defdelegate models(ctx), to: Models, as: :catalogue
