@@ -160,6 +160,16 @@ test("at the page's top a shrink above cannot be given way to, and nothing else 
   assert.equal(p.el.scrollTop, 64)
 })
 
+test("a patch in the frame after the pointer moved holds the control it moved to", () => {
+  const p = page({top: 64})
+  p.point(p.rows.step)
+  // Onto Model, and a patch before the next frame.
+  p.send("pointermove", {clientX: 5, clientY: p.at(p.rows.model) + 1})
+  const was = p.at(p.rows.model)
+  p.patch(() => (p.rows.reason.h = 0))
+  assert.equal(p.at(p.rows.model), was)
+})
+
 test("a change below what is pointed at moves nothing", () => {
   const p = page({top: 64})
   p.point(p.rows.model)

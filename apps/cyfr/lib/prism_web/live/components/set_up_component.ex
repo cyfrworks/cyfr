@@ -524,16 +524,13 @@ defmodule PrismWeb.SetUpComponent do
 
   defp checked(_unchecked), do: nil
 
-  # While a check is out, the room of how the earlier one ended: its own
-  # words until the owner holds the check, then the owner's (`room_of/2`).
-  defp room(%{checking?: false}), do: nil
+  # How the window's last check ended, said under its button; nothing while
+  # a check is out.
+  defp said_now(%{checking?: false, checked: {failed, sentence}})
+       when failed in [:refused, :answered_not],
+       do: sentence
 
-  defp room(%{facts: %{checking: true} = facts}), do: room_of(facts)
-
-  defp room(%{checked: {failed, sentence}}) when failed in [:refused, :answered_not],
-    do: sentence
-
-  defp room(_unchecked), do: nil
+  defp said_now(_out_or_answered), do: nil
 
   # ————— a known program, on each page that lists it —————
 
@@ -688,28 +685,14 @@ defmodule PrismWeb.SetUpComponent do
     do: checked[:reason] || heard || "It gave no answer."
 
   @doc """
-  While a program is checked again, what its row said of how the earlier
-  answer failed, for the room a page keeps for it alone (`Opus.Brain`'s
-  `room`): never shown, read aloud or decided on. Nil while it is not
-  checked, and where the earlier answer did not fail or its row said
-  nothing of it.
+  What a program's row showed since the page opened that it does not show
+  `now`, kept for its room alone, so the row never grows shorter while a
+  person is on the page: unseen, never read aloud, and decided on by
+  nothing. `shown` is every sentence the row showed, in the order it first
+  showed them (`PrismWeb.AquaLive` remembers them).
   """
-  @spec room_of(map() | nil, String.t() | nil) :: String.t() | nil
-  def room_of(known, heard \\ nil)
-
-  def room_of(%{checking: true, checked: %{ready: false} = checked} = known, heard) do
-    # The owner's kept words while the check is out; its own answer's in the
-    # moment it is kept before the check is seen to end, and the earlier
-    # answer's before the owner holds the check.
-    with true <- unanswered(%{known | checking: false}) != nil,
-         room when room != nil <- checked[:room] || checked[:reason] do
-      if is_binary(room), do: room, else: why_unanswered(%{checked: %{}}, heard)
-    else
-      _no_room -> nil
-    end
-  end
-
-  def room_of(_known, _heard), do: nil
+  @spec room_of([String.t()], String.t() | nil) :: [String.t()]
+  def room_of(shown, now), do: Enum.reject(shown, &(&1 == now))
 
   @doc "What a program asks of a person before it answers, on its row."
   @spec need(map()) :: String.t()
@@ -845,7 +828,8 @@ defmodule PrismWeb.SetUpComponent do
       |> assign(:signed_in?, signed_in?(assigns))
       |> assign(:plan, plan(assigns))
       |> assign(:checked, checked(assigns))
-      |> then(&assign(&1, :room, room(&1)))
+      |> then(&assign(&1, :said_now, said_now(&1)))
+      |> then(&assign(&1, :rooms, room_of(&1[:row_shown] || [], &1.said_now)))
       # While the program is asked or checked, whether it is there is what
       # the answer says: no install is offered before it.
       |> assign(
@@ -1017,17 +1001,14 @@ defmodule PrismWeb.SetUpComponent do
                 >
                   {if @checked, do: "Check again", else: "Check"}
                 </button>
-                <%!-- While a check is out, how an earlier one ended is not said:
-                      its room is kept, so nothing in the window moves until
-                      the answer comes. --%>
-                <.said :if={@checking? and @room} sentence={@room} held />
-                <.said
-                  :if={
-                    not @checking? and
-                      match?({failed, _} when failed in [:refused, :answered_not], @checked)
-                  }
-                  sentence={elem(@checked, 1)}
-                />
+                <%!-- While a check is out, how an earlier one ended is not said.
+                      What the program's row showed keeps its room, in one
+                      cell, so nothing in the window moves as an answer
+                      comes or goes. --%>
+                <span :if={@said_now || @rooms != []} class="grid">
+                  <.said :if={@said_now} sentence={@said_now} />
+                  <.said :for={room <- @rooms} sentence={room} held />
+                </span>
               </div>
             </.step>
           </div>
@@ -1289,13 +1270,25 @@ defmodule PrismWeb.SetUpComponent do
 
   defp said(%{held: true} = assigns) do
     ~H"""
-    <span aria-hidden="true" class="invisible text-label" data-test="set-up-held">{@sentence}</span>
+    <span
+      aria-hidden="true"
+      class="invisible [grid-area:1/1] text-label"
+      data-test="set-up-held"
+    >
+      {@sentence}
+    </span>
     """
   end
 
   defp said(assigns) do
     ~H"""
-    <span role="status" class="text-label text-status-warning" data-test="set-up-said">{@sentence}</span>
+    <span
+      role="status"
+      class="[grid-area:1/1] text-label text-status-warning"
+      data-test="set-up-said"
+    >
+      {@sentence}
+    </span>
     """
   end
 end

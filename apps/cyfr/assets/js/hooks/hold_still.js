@@ -52,9 +52,11 @@ const HoldStill = {
       this.on.push(() => target.removeEventListener(type, handler, options))
     }
 
+    // Read at once, not at the next frame: a patch landing in that frame
+    // would else be measured against the control the pointer just left.
     const point = (event) => {
       this.pointer = {x: event.clientX, y: event.clientY}
-      this.soon()
+      this.mark()
     }
     listen(this.el, "pointermove", point, {passive: true})
     listen(this.el, "pointerdown", point, {passive: true})
@@ -105,7 +107,7 @@ const HoldStill = {
     if (this.frame) cancelAnimationFrame(this.frame)
   },
 
-  // Read again at the next frame: a pointer moves many times a frame.
+  // Read again at the next frame, once what was held is gone.
   soon() {
     if (this.frame) return
     this.frame = requestAnimationFrame(() => {
