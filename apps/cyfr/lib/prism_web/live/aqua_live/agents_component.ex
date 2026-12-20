@@ -1016,8 +1016,8 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
   def signed_out?(_known, nil), do: false
   def signed_out?(known, program), do: get_in(known, [program, :account]) == :signed_out
 
-  # How a brain stands on its card: a program being installed or checked, as that; one
-  # found signed out, whatever else it waits on, since what is known is a
+  # How a brain stands on its card: a program being installed or checked,
+  # as that; one found signed out, whatever else it waits on, since what is known is a
   # standing row's alone; a ready reagent as the page's read of its key
   # row says (`key_standing/2`); a ready program as the
   # page's ask was answered (`known/4`), its last answer having failed or

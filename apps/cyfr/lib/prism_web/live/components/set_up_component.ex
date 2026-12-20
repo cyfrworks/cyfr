@@ -559,8 +559,8 @@ defmodule PrismWeb.SetUpComponent do
   @doc """
   Whether a program last did not answer, by what is known of it (`known/4`
   of the Aqua page's roster), and how: `:check_failed` with its reason,
-  `:no_answer` when none came, nil while it is asked again or installed, and for one
-  that answered or is known signed out, which its account says.
+  `:no_answer` when none came, nil while it is asked again or installed,
+  and for one that answered or is known signed out, which its account says.
   """
   @spec unanswered(map() | nil) :: :check_failed | :no_answer | nil
   def unanswered(%{checking: true}), do: nil

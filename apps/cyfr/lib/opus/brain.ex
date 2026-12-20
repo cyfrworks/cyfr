@@ -145,7 +145,7 @@ defmodule Opus.Brain do
       epoch the caller showed: the program's own updater, run by its
       driver in the row's folder (the wire's `update`). Its answer is the
       versions before and after, or the driver's refusal, whose words,
-      the updater's own among them, go to that caller alone. A program
+      the updater's own among them, go to whoever asked for it alone. A program
       missing from the folder is installed so (no version before).
     * **Sign-in** (`sign_in/3`, `code/4`) runs as an update does, for the
       person who started it: its holder, one per row under a key no
@@ -171,8 +171,9 @@ defmodule Opus.Brain do
   update still out (`watch/3`), which starts none, and reads how it ended.
   An update tells the athanor's readers of its programs as it begins
   (`Cyfr.Bus.ProgramRows`), so a page open elsewhere watches it too. A
-  discovery or a check asked while the backends service does not answer, as while it starts
-  beside the CYFR, asks the service again until its deadline.
+  discovery or a check asked while the backends service does not answer, as
+  while it starts beside the CYFR, asks the service again until its
+  deadline.
 
   A forgetting transaction answers the sessions it owed
   (`t:Arca.ThreadStorage.forgotten/0`), and its caller closes their holders
@@ -202,9 +203,9 @@ defmodule Opus.Brain do
   where it did not, why: the driver's words, or none where no answer came
   (`reason`). A failed check asked the program's default model alone, so
   once the program listed its models it speaks of that one. It stands until
-  a check answers, a failed discovery until any answer; a turn whose native
-  turn ended well, or an update that did, ends either. A driver that read its program signed out
-  answered a discovery.
+  a check answers, a failed discovery until any answer; a native turn or an
+  update that ended well ends either. A driver that read its program signed
+  out answered a discovery.
 
   This module is the one writer of all four, in `Arca.Cache` by the
   athanor, the row and its epoch, for a day, the last report winning. A
@@ -244,7 +245,7 @@ defmodule Opus.Brain do
   itself.
 
   A holder of one command ends the same ways, on its caller's exit but
-  for a discovery or a check, and at the command's deadline, from when its caller asked: a minute, or
+  for one that is the row's, and at the command's deadline, from when its caller asked: a minute, or
   for an update the driver's own bound on it, twelve minutes. Ending
   there ends the driver, and its updater's process group with it; what
   the updater had done by then stands. The
@@ -284,9 +285,7 @@ defmodule Opus.Brain do
   alias Opus.Programs.Session
 
   # The commands that are the row's, not their caller's (moduledoc).
-  @kept ~w(models check)
-  # The one commands the row's own, and not their caller's (moduledoc).
-  @rows ["update" | @kept]
+  @rows ~w(models check update)
   @registry Opus.Brain.Registry
   @holders Opus.Brain.Holders
   @open_ms 60_000
@@ -2030,7 +2029,7 @@ defmodule Opus.Brain do
   # asked again each second for what is left of a discovery's or a check's
   # deadline: nobody else asks for them again. Any other refusal stands.
   defp held_again(%{once: %{command: %{"t" => t}}} = state, :backends_unavailable = reason)
-       when t in @kept do
+       when t in ["models", "check"] do
     if left(state, @hold_retry_ms + 1) > @hold_retry_ms do
       Process.sleep(@hold_retry_ms)
       hold(state)
