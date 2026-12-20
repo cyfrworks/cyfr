@@ -86,8 +86,9 @@ defmodule PrismWeb.ShellLive.Waiting do
 
   @doc """
   The newer version of the person's canvas, read again: the first offer
-  of an update (`Compendium.canvas_offers/2`) to a canvas their layout
-  names that they have not put away at that version, or none. A layout
+  of an update (`Compendium.canvas_offers/2`) to a canvas they changed
+  that their layout names and they have not put away at that version, or
+  none. A layout
   or preferences that cannot be read keep what was last shown.
   """
   @spec canvas(Phoenix.LiveView.Socket.t()) :: Phoenix.LiveView.Socket.t()
@@ -98,9 +99,8 @@ defmodule PrismWeb.ShellLive.Waiting do
       drawn_on = for key <- ["daily", "workspace"], name = local_name(document[key]), do: name
 
       offers =
-        for %{held: held} = offer <-
+        for %{changed: true} = offer <-
               Compendium.canvas_offers(ctx, Prism.TinctureRegistry.list_tinctures(ctx)),
-            held != nil,
             not closed?(user, ctx, offer),
             into: %{},
             do: {offer.name, %{name: offer.name, version: offer.version}}

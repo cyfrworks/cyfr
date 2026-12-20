@@ -6,7 +6,8 @@ defmodule Aqua.Files.ShippedTest do
   `Aqua.Files.Shipped` knows the text the seed ships now, the soul's and
   the rules file's: a change to `seed/aqua/aqua.md` or `seed/aqua/rules.md`
   lands with its digest added there, or the release that ships it could
-  not tell its own words from a person's at the next one.
+  not tell its own words from a person's at the next one. Every soul it
+  lists shipped with the tools the seed's soul offers.
   """
   use ExUnit.Case, async: true
 
@@ -23,7 +24,26 @@ defmodule Aqua.Files.ShippedTest do
 
       assert Shipped.shipped?(unit, digest),
              "seed/aqua/#{unquote(file)} changed: add #{digest} to its list in " <>
-               "apps/cyfr/lib/aqua/files/shipped.ex, in this change"
+               "apps/cyfr/lib/aqua/files/shipped.ex, in this change" <>
+               if(unquote(file) == "aqua.md",
+                 do:
+                   " (its tools digest: #{Shipped.tools_digest(File.read!(Path.join(@seed, "aqua.md")))})",
+                 else: ""
+               )
+    end
+  end
+
+  # A soul follows into the seed's prompt keeping its own tools: every
+  # listed soul shipped with the tools the seed's soul offers, so the
+  # new prompt names nothing it is not offered.
+  test "every listed soul shipped with the seed's tools" do
+    seed_tools = Shipped.tools_digest(File.read!(Path.join(@seed, "aqua.md")))
+    assert is_binary(seed_tools)
+
+    for {prompt, tools} <- Shipped.souls() do
+      assert tools == seed_tools,
+             "the soul whose prompt is #{prompt} shipped with other tools than the seed's: " <>
+               "take it out of apps/cyfr/lib/aqua/files/shipped.ex (see its header)"
     end
   end
 

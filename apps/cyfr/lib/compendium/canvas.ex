@@ -40,12 +40,13 @@ defmodule Compendium.Canvas do
     * `restore/2` makes the kept version the working one again, while it
       is still installed, and keeps the one it replaces.
     * A shipped canvas newer than what the athanor holds is one decision
-      read twice: `offers/2`, what the person is offered (one they lack,
-      or one they changed: `changed?/1`), and `follows/2`, the ones they
-      never changed, which follow the release by themselves. A version
-      edited by hand in place, not written as a new one, reads unchanged
-      and follows, kept one restore away. Apps that are no canvases do
-      not follow: they have no trial before they show.
+      read twice: `offers/2`, what the person is offered (each one, marked
+      where they changed it: `changed?/1`), and `follows/2`, the ones
+      they never changed, which follow the release by themselves. A
+      version edited by hand in place, or scaffolded or forked under the
+      shipped name below the release's, reads unchanged and follows, kept
+      one restore away. Apps that are no canvases do not follow: they have
+      no trial before they show.
 
   A canvas never writes its own source, so nothing it reads reaches a
   version: it declares no system action and its credential reaches no
@@ -295,14 +296,17 @@ defmodule Compendium.Canvas do
 
   @typedoc """
   A shipped canvas newer than what the athanor holds: its `name`, the
-  shipped `version` a pull brings, `ref` naming that version, and `held`,
-  the newest version the athanor holds of it, nil when it holds none.
+  shipped `version` a pull brings, `ref` naming that version, `held`,
+  the newest version the athanor holds of it, nil when it holds none,
+  and `changed`, true only when its versions say the person changed it
+  (`changed?/1`), so it is kept back until they update it.
   """
   @type offer :: %{
           ref: String.t(),
           name: String.t(),
           version: String.t(),
-          held: String.t() | nil
+          held: String.t() | nil,
+          changed: boolean()
         }
 
   @typedoc "A version the athanor holds, as its listing or its rows name it."
@@ -316,18 +320,21 @@ defmodule Compendium.Canvas do
   @doc """
   What the person is offered of the canvases CYFR ships: each one the
   athanor holds no version of, to install, and each it holds only older
-  than the shipped version and changed (`changed?/1`), to update. A
-  shipped canvas the athanor holds older and never changed is no offer:
-  it follows the release by itself (`follows/2`). `held` is the athanor's
-  listing, whose newest version on the shipped line decides "newer", the
-  athanor's own among them, so a newer own version is never offered an
-  older one. A canvas whose versions cannot be read is offered; a seed
-  that cannot be read offers nothing. The settings and the dock read it.
+  than the shipped version, to update, `changed` where they changed it
+  (`changed?/1`). One never changed is offered too, though it follows the
+  release by itself at the next start (`follows/2`), so a copy refused
+  there still leaves the person a way; once it is held it is no offer. A
+  canvas whose versions cannot be read is offered, not `changed`. `held`
+  is the athanor's listing, whose newest version on the shipped line
+  decides "newer", the athanor's own among them, so a newer own version
+  is never offered an older one. A seed that cannot be read offers
+  nothing. Preferences reads every offer; the dock tells only of a
+  `changed` one.
   """
   @spec offers(Context.t(), [held()]) :: [offer()]
   def offers(%Context{} = ctx, held) when is_list(held) do
     case newer(ctx, held) do
-      {:ok, newer} -> for {offer, state} <- newer, not match?({:follows, _}, state), do: offer
+      {:ok, newer} -> for {offer, state} <- newer, do: %{offer | changed: state == :changed}
       {:error, _unread} -> []
     end
   end
@@ -345,7 +352,9 @@ defmodule Compendium.Canvas do
   A version of a shipped canvas edited by hand through Files or the
   `source` tool, in place and not as a new version, is not told apart by
   the rows: it follows all the same, and the edited version stays the
-  kept one, one restore away. Only canvases follow: an app that is no
+  kept one, one restore away. So does a version the person scaffolded or
+  forked under the shipped name, numbered below the release's: it has no
+  `allocated` and no restore. Only canvases follow: an app that is no
   canvas has no trial before it shows.
   """
   @spec follows(Context.t(), [held()]) ::
@@ -396,8 +405,8 @@ defmodule Compendium.Canvas do
   end
 
   # Each shipped canvas newer than the athanor's newest version of it, with
-  # its state: offered to install (none held), offered to update (held
-  # and changed), following (held and unchanged), or unread.
+  # its state: to install (none held), changed (held and changed),
+  # following (held and unchanged), or unread.
   defp newer(ctx, held) do
     local = EntryPath.default_publisher()
 
@@ -411,7 +420,8 @@ defmodule Compendium.Canvas do
              ref: Prima.EntryRef.build(@kind, local, name, version),
              name: name,
              version: version,
-             held: newest
+             held: newest,
+             changed: false
            }
 
            [{offer, state(ctx, offer)}]
@@ -422,12 +432,12 @@ defmodule Compendium.Canvas do
     end
   end
 
-  defp state(_ctx, %{held: nil}), do: :offered
+  defp state(_ctx, %{held: nil}), do: :install
 
   defp state(ctx, %{name: name}) do
     case document(ctx, canvas(EntryPath.default_publisher(), name)) do
       {:ok, document, revision} ->
-        if changed?(document), do: :offered, else: {:follows, revision}
+        if changed?(document), do: :changed, else: {:follows, revision}
 
       {:error, reason} ->
         {:unread, reason}

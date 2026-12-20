@@ -178,11 +178,12 @@ defmodule Aqua.Files.Template do
   rules file, to what this release ships where each still holds a text
   an earlier release shipped, unchanged (`Aqua.Files.Shipped`). The soul
   goes back as a reset takes it back: its prompt is the release's, and
-  every choice of the person's in the file stays (the crew member it runs
-  on, its title, description and what it avoids, whether it is off, its
-  program, model and options, and what it may use and how). The rules
-  file is the release's whole. A copy the person changed, one already the
-  release's and one that does not parse are left as they are.
+  every other field of the file stays (its title and description, the
+  crew member it runs on, whether it is off, and the tools it may use and
+  how they are chosen). Which souls follow at all is `Aqua.Files.Shipped`'s
+  list: only those whose tools are the release's. The rules file is the
+  release's whole. A copy the person changed, one already the release's
+  and one that does not parse are left as they are.
 
   Each copy is decided again as it commits (`Arca.Overlay.commit_unit/4`'s
   `verify:`): one changed since it was read is left. `opts` carries

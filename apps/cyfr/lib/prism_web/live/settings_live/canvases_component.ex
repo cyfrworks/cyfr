@@ -12,11 +12,12 @@ defmodule PrismWeb.SettingsLive.CanvasesComponent do
   the `layout` tool as the person and edits it with that one key
   replaced; an edit over a layout published since is read and made once
   more. Below them, each canvas CYFR ships that the athanor lacks has
-  Install, and one it holds only older and the person changed has Update
-  (`Compendium.canvas_offers/2`; one they never changed follows the
-  release by itself), each the Compendium page's pull (`entry.pull`) of
-  the version the row names; the settings then offer it, and picking it
-  is the person's own act.
+  Install, and one it holds only older has Update
+  (`Compendium.canvas_offers/2`; one they never changed also follows the
+  release by itself at the next start, and one they changed says it was
+  kept), each the Compendium page's pull (`entry.pull`) of the version the
+  row names; the settings then offer it, and picking it is the person's
+  own act.
 
   The component owns its reads and its writes: it reads the settings as
   it is first drawn, and again after each pick and each pull. What a
@@ -258,7 +259,7 @@ defmodule PrismWeb.SettingsLive.CanvasesComponent do
             </button>
           </div>
           <p
-            :if={offer.held}
+            :if={offer.changed}
             data-test="aqua-canvas-offer-kept"
             class="text-label text-text-secondary"
           >

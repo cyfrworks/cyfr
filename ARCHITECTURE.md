@@ -258,10 +258,10 @@ Configuration is parsed explicitly, an invalid security-relevant value refused. 
 
 ### 6.9 Backup, runtime and budgets
 
-- Update, backup and restore are the machine's `cyfr` commands; each stops this host's stack, carrying every CYFR, and refuses while a lease outside it stands, whatever its release. A shipped default nobody changed follows the release; a changed one is kept and offered.
+- Update, backup and restore are the machine's `cyfr` commands; each stops this host's stack, carrying every CYFR, and refuses while a lease outside it stands, whatever its release. A shipped canvas or Aqua file nobody changed follows the release; a changed one is kept and offered.
 - A restore is declared: an opening consumes its marker under its lease before its gate opens, and its one transition retires or suspends every authority the backup carried, so restored authority never re-enables itself, but for a program's own sign-in, live again with its kept folder. *Not built yet:* an outside rollback floor against an undeclared restore.
 - A storage reserve keeps headroom to take authority away (`Cyfr.StorageReserve`): below it the gate admits only reads and what takes authority away, and renewal and shutdown never refuse.
-- Startup and shutdown run in dependency order; the proof that measures a latency budget states it.
+- Startup and shutdown run in dependency order; the proof measuring a latency budget states it.
 
 ## 7. The screen and tinctures
 
@@ -312,4 +312,4 @@ Work runs unattended on what its manifest declares and what its person answered 
 
 Edges between applications are Mix dependencies. Edges inside `arca`, `sanctum` and `cyfr` are Boundary declarations, which the compiler checks in every build but the test build. The rest is a roster of `Cyfr.Boundaries`, each row with its reason, held by scans of the source and the compiled modules. Seam tests hold actor-first arguments, the markers and the security-read seam. Drift tests hold every derived view to its owner. One set of examples generated from the operation catalog runs through every caller to its owner, comparing what arrived, where it was refused and what it returned, and each owner's tests hold its real answers to their declarations. One vector file per protocol two languages implement is read by a test on every side, and containment suites run the shipped image in each role.
 
-A change to a principle, a layer edge, a port, a channel or an invariant two or more parts keep changes this document in the same change. A change to one part's behaviour changes that part's documentation and leaves this document alone.
+A change to a principle, a layer edge, a port, a channel or an invariant two or more parts keep changes this document with it. A change to one part's behaviour changes that part's documentation and leaves this document alone.

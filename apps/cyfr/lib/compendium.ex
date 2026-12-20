@@ -421,9 +421,9 @@ defmodule Compendium do
   @doc """
   What the person is offered of the canvases CYFR ships, against the
   athanor's listing `held` (`Compendium.Canvas.offers/2`): each one the
-  athanor lacks, to install, and each one it holds older and changed, to
-  update. One it holds older and never changed follows the release by
-  itself and is no offer.
+  athanor lacks, to install, and each one it holds older, to update,
+  marked `changed` where the person changed it. One never changed also
+  follows the release by itself at the next start.
   """
   @spec canvas_offers(Context.t(), [Compendium.Canvas.held()]) :: [Compendium.Canvas.offer()]
   defdelegate canvas_offers(ctx, held), to: Compendium.Canvas, as: :offers

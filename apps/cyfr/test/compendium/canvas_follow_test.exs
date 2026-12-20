@@ -6,9 +6,11 @@ defmodule Compendium.CanvasFollowTest do
   A shipped canvas nobody changed follows the release
   (`Compendium.Canvas.follows/2`, `Compendium.Provisioning.sync_seeds/1`):
   the boot's seed sync pulls its newest shipped version as Update pulls
-  it, and the shell's trial moves the person onto it. One the person
-  changed, a version written (`allocated`) or a restore standing, is kept
-  and offered (`Compendium.Canvas.offers/2`), across every start; a newer
+  it, and the shell's trial moves the person onto it; until then it is
+  offered as a plain Update. One the person changed, a version written
+  (`allocated`) or a restore standing, is kept and offered as changed
+  (`Compendium.Canvas.offers/2`), across every start; one whose versions
+  cannot be read neither follows nor is said to be changed; a newer
   own version is neither offered nor followed; a canvas the athanor lacks
   is offered to install as before. A write or a restore landing between
   the decision and the copy's commit keeps the copy out; a second start
@@ -53,7 +55,7 @@ defmodule Compendium.CanvasFollowTest do
   end
 
   describe "a canvas never changed" do
-    test "follows the release at the next start, as Update pulls it, and is no offer",
+    test "follows the release at the next start, as Update pulls it, and is no offer once held",
          %{seed: seed, ctx: ctx, actor: actor} do
       ship!(seed, "canvas", @shipped)
       fill!(ctx)
@@ -61,8 +63,10 @@ defmodule Compendium.CanvasFollowTest do
 
       next_release!(seed, "canvas", @shipped, @next)
 
-      # Before the start: the person is offered nothing; the canvas follows.
-      assert Canvas.offers(ctx, rows!(ctx)) == []
+      # Before the start the canvas follows, and Preferences still offers
+      # it as a plain Update, in case its copy is refused there.
+      assert [%{name: "canvas", version: @next, held: @shipped, changed: false}] =
+               Canvas.offers(ctx, rows!(ctx))
 
       assert {:ok, %{follow: [{%{name: "canvas", version: @next, held: @shipped}, _rev}]}} =
                Canvas.follows(ctx, rows!(ctx))
@@ -120,7 +124,7 @@ defmodule Compendium.CanvasFollowTest do
 
       assert {:ok, :available} = Arca.Overlay.unit_status(actor, version_dir(@next))
 
-      assert [%{name: "canvas", version: @next, held: @shipped}] =
+      assert [%{name: "canvas", version: @next, held: @shipped, changed: true}] =
                Canvas.offers(ctx, rows!(ctx))
     end
 
@@ -138,7 +142,7 @@ defmodule Compendium.CanvasFollowTest do
         assert {:ok, :available} = Arca.Overlay.unit_status(actor, version_dir(@next))
       end
 
-      assert [%{name: "canvas", version: @next}] = Canvas.offers(ctx, rows!(ctx))
+      assert [%{name: "canvas", version: @next, changed: true}] = Canvas.offers(ctx, rows!(ctx))
       assert %{document: %{working: "0.15.3", kept: @shipped}} = versions_now!(ctx)
     end
 
@@ -161,6 +165,31 @@ defmodule Compendium.CanvasFollowTest do
 
       assert {:ok, :available} = Arca.Overlay.unit_status(actor, version_dir(@next))
     end
+  end
+
+  test "a canvas whose versions cannot be read neither follows nor is said to be changed",
+       %{seed: seed, ctx: ctx, actor: actor} do
+    ship!(seed, "canvas", @shipped)
+    fill!(ctx)
+    versions!(ctx, %{working: @shipped})
+    next_release!(seed, "canvas", @shipped, @next)
+
+    # Its stored bytes no longer hold the digest their row records.
+    {1, _} =
+      Arca.Repo.update_all(
+        from(d in Arca.Schemas.FencedDocument,
+          where: d.athanor_id == ^ctx.athanor_id and d.key == ^CanvasVersions.key(@key)
+        ),
+        set: [digest: "sha256:" <> String.duplicate("0", 64)]
+      )
+
+    assert [%{name: "canvas", held: @shipped, changed: false}] = Canvas.offers(ctx, rows!(ctx))
+
+    assert {:ok, %{follow: [], unread: [{%{name: "canvas"}, _corrupt}]}} =
+             Canvas.follows(ctx, rows!(ctx))
+
+    assert :ok = Compendium.Provisioning.sync_seeds(Arca.Test.SuiteBoot.instance())
+    assert {:ok, :available} = Arca.Overlay.unit_status(actor, version_dir(@next))
   end
 
   test "a newer own version is neither offered nor followed", %{
@@ -188,7 +217,7 @@ defmodule Compendium.CanvasFollowTest do
     fill!(ctx)
     ship!(seed, "kanban", "1.4.1", from: "kanban")
 
-    assert [%{name: "kanban", held: nil}] = Canvas.offers(ctx, rows!(ctx))
+    assert [%{name: "kanban", held: nil, changed: false}] = Canvas.offers(ctx, rows!(ctx))
     assert {:ok, %{follow: []}} = Canvas.follows(ctx, rows!(ctx))
     assert :ok = Compendium.Provisioning.sync_seeds(Arca.Test.SuiteBoot.instance())
 

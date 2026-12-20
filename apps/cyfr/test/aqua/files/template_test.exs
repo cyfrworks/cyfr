@@ -262,6 +262,16 @@ defmodule Aqua.Files.TemplateTest do
       assert {:ok, []} = AquaTemplate.follow(ctx)
     end
 
+    test "a soul as alpha.19 shipped it, which offered other tools, is kept", %{ctx: ctx} do
+      fill!(ctx)
+      actor = Sanctum.Context.actor(ctx)
+      alpha19 = File.read!(Path.expand("../../support/fixtures/aqua_alpha19.md", __DIR__))
+      :ok = Arca.put(actor, AquaPath.soul_file(), alpha19)
+
+      assert {:ok, []} = AquaTemplate.follow(ctx)
+      assert {:ok, ^alpha19} = Arca.get(actor, AquaPath.soul_file())
+    end
+
     test "a soul the person changed is kept as they made it", %{ctx: ctx} do
       fill!(ctx)
       actor = Sanctum.Context.actor(ctx)
