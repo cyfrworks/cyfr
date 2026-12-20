@@ -1350,7 +1350,7 @@ defmodule PrismWeb.ProgramsLiveTest do
         "update" => &%{"t" => "refused", "id" => &1["id"], "reason" => refused}
       })
 
-      refute has_element?(view, "#set-up-install", earlier)
+      refute has_element?(view, ~s(#set-up-install [data-test="set-up-said"]), earlier)
 
       # Another screen's install failed later: that is now the newest word.
       later = "OpenCode's installer failed. It last said: exit 7."
@@ -1370,7 +1370,7 @@ defmodule PrismWeb.ProgramsLiveTest do
         "the later failure"
       )
 
-      refute has_element?(view, "#set-up-install", refused)
+      refute has_element?(view, ~s(#set-up-install [data-test="set-up-said"]), refused)
     end
 
     # The check after an install is its owner's (`Opus.Brain`): an install
@@ -1431,7 +1431,7 @@ defmodule PrismWeb.ProgramsLiveTest do
 
     # A change of a program's hosts forgets what was known of it
     # (`Opus.Brain.known/3`, by the row's epoch). Its Check opens the window
-    # on the check, sent, with no install offered before its answer, which is
+    # on the check, sent, its Install disabled before the answer, which is
     # what says whether the program is there; refused, both are offered.
     test "a program whose hosts changed offers Check, and its window checks it at once",
          %{conn: conn, athanor: athanor} do
@@ -1453,11 +1453,16 @@ defmodule PrismWeb.ProgramsLiveTest do
       assert has_element?(view, "#set-up-window #set-up-check", "Checking…")
       assert has_element?(view, ~s(#set-up-window [data-test="set-up-check"]))
       install = ~s(#set-up-window [data-test="set-up-install"])
-      refute has_element?(view, install)
+      assert has_element?(view, install <> "[disabled]", "Install")
 
-      drives!(fake, row, fn -> has_element?(view, install, "Install") end, %{
-        "check" => &%{"t" => "refused", "id" => &1["id"], "reason" => "Not here."}
-      })
+      drives!(
+        fake,
+        row,
+        fn -> has_element?(view, install <> ":not([disabled])", "Install") end,
+        %{
+          "check" => &%{"t" => "refused", "id" => &1["id"], "reason" => "Not here."}
+        }
+      )
 
       assert has_element?(view, ~s(#set-up-window [data-test="set-up-check"]), "Check again")
     end

@@ -1701,6 +1701,129 @@ defmodule PrismWeb.AquaLiveTest do
       Cyfr.Test.Sandbox.end_views()
     end
 
+    # A check starting or ending changes no height in Set up's window: step
+    # 1's Install, offered beside the check while nothing says the program
+    # is there, stands disabled while it is checked, the window saying
+    # Checking… and nothing of the install, and is offered again when the
+    # check fails.
+    test "through a failing check Set up's step 1 keeps its Install, disabled", %{
+      conn: conn,
+      ctx: ctx
+    } do
+      fake = backends!()
+      row = brain_row!(ctx, "opencode")
+      actor = Sanctum.Context.actor(ctx)
+      step = "#set-up-window #set-up-install"
+      install = step <> ~s( button[data-test="set-up-install"])
+      words = "OpenCode did not answer CYFR's check: Free usage limit reached"
+      earlier = %{at: DateTime.utc_now(), ready: false, reason: words}
+      key = Arca.Cache.Keys.brain_known(actor, row.id, row.epoch, :checked)
+      :ok = Arca.Cache.put(key, earlier, :timer.hours(1))
+      {view, _html} = mount_athanor(conn, "/aqua")
+      loaded!(view, fake, [{row, listing()}])
+
+      render_click(view, "set_up", %{"program" => "opencode"})
+      assert has_element?(view, install <> ":not([disabled])", "Install")
+
+      view |> element(~s(#set-up-window [data-test="set-up-check"])) |> render_click()
+      assert has_element?(view, step <> ~s( [data-test="set-up-state"]), "Checking…")
+      assert has_element?(view, install <> "[disabled]", "Install")
+      refute has_element?(view, step <> ~s( [data-test="set-up-said"]))
+      refute has_element?(view, step, "Installed on your CYFR")
+
+      drives!(
+        fake,
+        row,
+        fn -> not has_element?(view, "#set-up-window #set-up-check", "Checking…") end,
+        %{"check" => &%{"t" => "refused", "id" => &1["id"], "reason" => words}}
+      )
+
+      assert has_element?(view, install <> ":not([disabled])", "Install")
+      refute has_element?(view, step <> ~s( [data-test="set-up-held"]))
+      Cyfr.Test.Sandbox.end_views()
+    end
+
+    # A check that passes says the program is installed, and step 1 keeps
+    # the room of the Install it offered and the sentence it said, unseen,
+    # unread and out of reach, while the window stands; opened again, it
+    # holds no room it never showed.
+    test "a passing check keeps the room of what Set up's step 1 showed while the window stands",
+         %{conn: conn, ctx: ctx} do
+      fake = backends!()
+      row = brain_row!(ctx, "opencode")
+      actor = Sanctum.Context.actor(ctx)
+      program = "#aqua-program-opencode"
+      step = "#set-up-window #set-up-install"
+      held = step <> ~s( [data-test="set-up-held"][aria-hidden="true"].invisible)
+      earlier = %{at: DateTime.utc_now(), ready: false, reason: "Free usage limit reached"}
+      key = Arca.Cache.Keys.brain_known(actor, row.id, row.epoch, :checked)
+      :ok = Arca.Cache.put(key, earlier, :timer.hours(1))
+      {view, _html} = mount_athanor(conn, "/aqua")
+      loaded!(view, fake, [{row, listing()}])
+
+      render_click(view, "set_up", %{"program" => "opencode", "start" => "check"})
+
+      drives!(fake, row, fn -> has_element?(view, program, "No sign-in needed") end, %{
+        "check" => &%{"t" => "ready", "id" => &1["id"]},
+        "models" => &listed(&1["id"], listing(), row)
+      })
+
+      assert has_element?(view, step <> "[data-done=true]")
+      assert has_element?(view, step <> " p:not(.invisible)", "Installed on your CYFR")
+      assert has_element?(view, held <> " button[disabled]", "Install")
+      assert has_element?(view, held, "CYFR installs OpenCode")
+      refute has_element?(view, step <> ~s( button[data-test="set-up-install"]))
+
+      view
+      |> element(~s(#set-up-window button[phx-click="close"][aria-label="Close"]))
+      |> render_click()
+
+      render_click(view, "set_up", %{"program" => "opencode"})
+      assert has_element?(view, step, "Installed on your CYFR")
+      refute has_element?(view, step <> ~s( [data-test="set-up-held"]))
+      Cyfr.Test.Sandbox.end_views()
+    end
+
+    # The line Aqua's card shows while its program's check is out keeps its
+    # room, unseen and unread, after the check ends, for as long as the
+    # page stands, so nothing under the card moves up as the answer comes.
+    test "the line a check shows on Aqua's card keeps its room after the check", %{
+      conn: conn,
+      ctx: ctx
+    } do
+      fake = backends!()
+      row = aqua_on_opencode!(ctx)
+      card = "#aqua-card-aqua"
+      held = card <> ~s( [data-test="check-takes-held"][aria-hidden="true"].invisible)
+      {view, _html} = mount_athanor(conn, "/aqua")
+      lists!(fake, row, fn -> has_element?(view, @pill, "Ready") and idle?(view) end)
+      refute has_element?(view, card <> ~s( [data-test="check-takes-held"]))
+
+      check_all!(view)
+      assert has_element?(view, card <> ~s( [data-test="check-takes"]), "has up to 90 seconds")
+      refute has_element?(view, card <> ~s( [data-test="check-takes-held"]))
+
+      drives!(fake, row, fn -> has_element?(view, @pill, "Ready") and idle?(view) end, %{
+        "check" => &%{"t" => "ready", "id" => &1["id"]},
+        "models" => &listed(&1["id"], listing(), row)
+      })
+
+      refute has_element?(view, card <> ~s( [data-test="check-takes"]))
+      assert has_element?(view, held, "OpenCode has up to 90 seconds to answer.")
+
+      check_all!(view)
+      assert has_element?(view, card <> ~s( [data-test="check-takes"]), "has up to 90 seconds")
+      refute has_element?(view, card <> ~s( [data-test="check-takes-held"]))
+
+      drives!(fake, row, fn -> has_element?(view, @pill, "Ready") and idle?(view) end, %{
+        "check" => &%{"t" => "ready", "id" => &1["id"]},
+        "models" => &listed(&1["id"], listing(), row)
+      })
+
+      assert has_element?(view, held, "OpenCode has up to 90 seconds to answer.")
+      Cyfr.Test.Sandbox.end_views()
+    end
+
     # LiveView blurs a focused select whose copy on the page differs from
     # its render, which closes a list the person opened, and the page marks
     # the option it shows: so each of the form's selects marks the one it
@@ -1936,7 +2059,7 @@ defmodule PrismWeb.AquaLiveTest do
       refute has_element?(view, "#set-up-check", "Checking…")
     end
 
-    test "a check pressed on one screen hides Install on another screen already open",
+    test "a check pressed on one screen disables Install on another screen already open",
          %{conn: conn, ctx: ctx} do
       fake = backends!()
       row = brain_row!(ctx, "opencode")
@@ -1954,7 +2077,7 @@ defmodule PrismWeb.AquaLiveTest do
       {_session, %{"id" => id}} = sent!("check")
 
       try do
-        refute has_element?(second, install, "Install")
+        assert has_element?(second, install <> "[disabled]", "Install")
       after
         say(fake, row, %{"t" => "ready", "id" => id})
       end
@@ -2142,26 +2265,28 @@ defmodule PrismWeb.AquaLiveTest do
       Cyfr.Test.Sandbox.end_views()
     end
 
-    # Whether a program is there is what the answer out will say, so Set up
-    # offers no install before it.
+    # Whether a program is there is what the answer out will say, so Set up's
+    # Install stands disabled before it, keeping its place.
     test "Set up offers Install only once the program asked is known not to be there",
          %{conn: conn, ctx: ctx} do
       fake = backends!()
       row = brain_row!(ctx, "opencode")
       install = ~s([data-test="set-up-install"])
+      offered = install <> ":not([disabled])"
       {view, _html} = mount_athanor(conn, "/aqua")
       settled(fn -> has_element?(view, "#aqua-program-opencode", "Checking…") end, "the ask")
       render_click(view, "set_up", %{"program" => "opencode"})
       assert has_element?(view, "#set-up-install", "Checking…")
-      refute has_element?(view, install)
+      assert has_element?(view, install <> "[disabled]", "Install")
 
-      lists!(fake, row, fn -> has_element?(view, install, "Install") end, {:refused, "Not here."})
+      lists!(fake, row, fn -> has_element?(view, offered, "Install") end, {:refused, "Not here."})
       refute has_element?(view, "#set-up-install", "Checking…")
 
       # Checked, as the window's own Check asks, the same.
       view |> element(~s([data-test="set-up-check"])) |> render_click()
       assert has_element?(view, "#set-up-install", "Checking…")
-      refute has_element?(view, install)
+      assert has_element?(view, install <> "[disabled]", "Install")
+      refute has_element?(view, offered)
       Cyfr.Test.Sandbox.end_views()
     end
 

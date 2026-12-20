@@ -209,6 +209,9 @@ defmodule PrismWeb.AquaLive do
       # What each program's row showed since the page opened, by program
       # (`remember_rows/1`): its room is kept while the page stands.
       |> assign(:row_room, %{})
+      # The programs whose check the crew's cards said was out since the
+      # page opened (`remember_rows/1`): the line keeps its room after.
+      |> assign(:check_room, [])
       |> attach_hook(:row_room, :after_render, &remember_rows/1)
       |> assign(:page_title, "Aqua")
       |> assign(:active_nav, "aqua")
@@ -1903,7 +1906,15 @@ defmodule PrismWeb.AquaLive do
         end
       end)
 
-    if room == assigns.row_room, do: socket, else: assign(socket, :row_room, room)
+    checks =
+      Enum.uniq(
+        assigns.check_room ++
+          for({name, %{checking: true}} <- known, is_map_key(assigns.checking, name), do: name)
+      )
+
+    socket
+    |> then(&if(room == assigns.row_room, do: &1, else: assign(&1, :row_room, room)))
+    |> then(&if(checks == assigns.check_room, do: &1, else: assign(&1, :check_room, checks)))
   end
 
   defp remember_rows(socket), do: socket
@@ -2419,6 +2430,7 @@ defmodule PrismWeb.AquaLive do
           down={@down}
           heard={@heard}
           checking={Map.keys(@checking)}
+          check_room={@check_room}
         />
 
         <%!-- Once Aqua is set up the programs and keys stand folded under

@@ -107,6 +107,9 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
      |> assign(:program_listings, %{})
      |> assign(:heard, %{})
      |> assign(:checking, [])
+     # The programs whose check a card said was out since the page opened
+     # (`PrismWeb.AquaLive`): the line keeps its room after.
+     |> assign(:check_room, [])
      |> assign(:program_accounts, %{})
      |> assign(:installing, nil)
      # What each press said, by the place beside the button that caused
@@ -1779,6 +1782,7 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
             known={@known}
             heard={@heard}
             checking={@checking}
+            check_room={@check_room}
           />
         </div>
       </section>
@@ -1834,6 +1838,7 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
             made={@made == member["name"]}
             heard={@heard}
             checking={@checking}
+            check_room={@check_room}
           />
           <div
             :for={member <- @refused}
@@ -2017,6 +2022,7 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
   attr :said, :map, default: %{}
   attr :made, :boolean, default: false
   attr :checking, :list, default: []
+  attr :check_room, :list, default: []
   attr :heard, :map, default: %{}
 
   # One crew member's row: its name, what it runs on, how it stands, and
@@ -2108,6 +2114,7 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
         known={@known}
         heard={@heard}
         checking={@checking}
+        check_room={@check_room}
         told={@aqua?}
       />
       <.notice said={@said[{:member, @agent["name"]}]} />
@@ -2359,6 +2366,7 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
   # What the page heard of each program beyond what is known of it.
   attr :heard, :map, default: %{}
   attr :checking, :list, default: []
+  attr :check_room, :list, default: []
   # Whether Aqua's own line above already says this member's program's words.
   attr :told, :boolean, default: false
 
@@ -2377,6 +2385,14 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
           if(not &1.told, do: why(&1.standing, &1.known[&1.program], &1.heard[&1.program]))
         )
       )
+      |> then(
+        &assign(
+          &1,
+          :takes,
+          &1.standing == :checking and &1.program in &1.checking and not &1.told
+        )
+      )
+      |> then(&assign(&1, :took, not &1.takes and &1.program in &1.check_room and not &1.told))
 
     ~H"""
     <div class="flex flex-wrap items-center gap-2 text-label">
@@ -2408,17 +2424,29 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
       >
         Sign in
       </button>
-      <%!-- A check is out: how long it can take. --%>
-      <span
-        :if={@standing == :checking and @program in @checking and not @told}
-        data-test="check-takes"
-        class="text-text-secondary"
-      >
-        {program_title(@program)} has up to 90 seconds to answer.
-      </span>
-      <%!-- What the program said when it last did not answer, and when. --%>
-      <span :if={@why} data-test="program-why" class="min-w-0 text-status-warning wrap-anywhere">
-        {@why}
+      <%!-- A check is out: how long it can take; else what the program
+            said when it last did not answer. Once the check's line was
+            said, its room stays in the same cell, unseen and unread, while
+            the page stands, so a check's end moves nothing under it. --%>
+      <span :if={@takes or @took or @why} class="grid min-w-0">
+        <span :if={@takes} data-test="check-takes" class="[grid-area:1/1] text-text-secondary">
+          {program_title(@program)} has up to 90 seconds to answer.
+        </span>
+        <span
+          :if={@took}
+          aria-hidden="true"
+          data-test="check-takes-held"
+          class="invisible [grid-area:1/1]"
+        >
+          {program_title(@program)} has up to 90 seconds to answer.
+        </span>
+        <span
+          :if={@why}
+          data-test="program-why"
+          class="[grid-area:1/1] min-w-0 text-status-warning wrap-anywhere"
+        >
+          {@why}
+        </span>
       </span>
       <span :if={@why && @standing in [:check_failed, :no_answer]} class="text-text-secondary">
         Checked <.local_time at={@known[@program].checked.at} />

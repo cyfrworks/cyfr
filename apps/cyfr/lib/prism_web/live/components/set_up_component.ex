@@ -96,6 +96,8 @@ defmodule PrismWeb.SetUpComponent do
     |> assign(:finishing, false)
     |> assign(:code_refused, nil)
     |> assign(:check, nil)
+    # What step 1 showed since the window opened (`remember/1`).
+    |> assign(:stood, [])
   end
 
   @impl true
@@ -149,13 +151,13 @@ defmodule PrismWeb.SetUpComponent do
 
     if opened? and program != nil and step do
       {:noreply, socket} = CyfrWeb.ContextGuard.guard(socket, &{:noreply, step.(&1)})
-      {:ok, socket}
+      {:ok, remember(socket)}
     else
-      {:ok, socket}
+      {:ok, remember(socket)}
     end
   end
 
-  def update(assigns, socket), do: {:ok, socket |> assign(assigns) |> held()}
+  def update(assigns, socket), do: {:ok, socket |> assign(assigns) |> held() |> remember()}
 
   # A press the owner is seen to hold is the owner's from then.
   defp held(%{assigns: %{facts: facts}} = socket) do
@@ -532,6 +534,10 @@ defmodule PrismWeb.SetUpComponent do
 
   defp said_now(_out_or_answered), do: nil
 
+  # When the window's last check was answered; nothing while a check is out.
+  defp answered(%{checking?: false, checked: {:ready, at}}), do: at
+  defp answered(_out_or_unanswered), do: nil
+
   # ————— a known program, on each page that lists it —————
 
   @doc """
@@ -802,10 +808,9 @@ defmodule PrismWeb.SetUpComponent do
 
   # ————— render —————
 
-  @impl true
-  def render(%{program: nil} = assigns), do: ~H"<div id={@id}></div>"
-
-  def render(assigns) do
+  # What the window draws from its assigns, read for a render and for
+  # what the window remembers it showed (`remember/1`).
+  defp view(assigns) do
     program_name = assigns.program.name
 
     # An install or a check is out while the owner holds it, wherever it
@@ -829,9 +834,11 @@ defmodule PrismWeb.SetUpComponent do
       |> assign(:plan, plan(assigns))
       |> assign(:checked, checked(assigns))
       |> then(&assign(&1, :said_now, said_now(&1)))
+      |> then(&assign(&1, :answered, answered(&1)))
       |> then(&assign(&1, :rooms, room_of(&1[:row_shown] || [], &1.said_now)))
       # While the program is asked or checked, whether it is there is what
-      # the answer says: no install is offered before it.
+      # the answer says: an Install that stood stands disabled until it
+      # comes, and the install's last outcome is not said.
       |> assign(
         :asked?,
         assigns.install != :asked and not assigns.installing? and
@@ -844,6 +851,36 @@ defmodule PrismWeb.SetUpComponent do
         match?(%{panel: "set-up", name: ^program_name}, assigns.terminal)
       )
       |> assign(:terminal_running?, terminal_running?(assigns.terminal, program_name))
+
+    assign(assigns, :install_shows, install_shows(assigns))
+  end
+
+  # What step 1 shows below its title: which sentence says where the
+  # program is, whether its row of the Install button stands, and the
+  # install's last outcome.
+  defp install_shows(assigns) do
+    said = install_said(assigns)
+
+    [if(assigns.installed?, do: :installed, else: :not_installed)] ++
+      if(assigns.installed?, do: [], else: [:install]) ++
+      if(said, do: [{:said, said}], else: [])
+  end
+
+  # What step 1 showed since the window opened on its program, kept for
+  # its room alone as `room_of/2` keeps a row's: a step of the window may
+  # grow while it stands, never grow shorter.
+  defp remember(%{assigns: %{program: %{}} = assigns} = socket) do
+    stood = Enum.uniq(assigns.stood ++ view(assigns).install_shows)
+    if stood == assigns.stood, do: socket, else: assign(socket, :stood, stood)
+  end
+
+  defp remember(socket), do: socket
+
+  @impl true
+  def render(%{program: nil} = assigns), do: ~H"<div id={@id}></div>"
+
+  def render(assigns) do
+    assigns = view(assigns)
 
     ~H"""
     <div id={@id}>
@@ -875,21 +912,50 @@ defmodule PrismWeb.SetUpComponent do
               <:state :if={@installed? and @version}>{@version}</:state>
               <:state :if={@installing?}>Installing…</:state>
               <:state :if={@asked? and not @installed?}>Checking…</:state>
-              <p :if={@installed?} class="text-label text-text-secondary">
-                Installed on your CYFR with its vendor's own installer, in a folder of its own.
-              </p>
-              <p :if={not @installed?} class="text-label text-text-secondary">
-                CYFR installs {@program.title} with its vendor's own installer, in a folder of its own.
-              </p>
+              <%!-- What step 1 showed since the window opened and shows no
+                    more keeps its room, unseen and unread, so no answer
+                    makes the window shorter. --%>
+              <div class="grid">
+                <p :if={@installed?} class="[grid-area:1/1] text-label text-text-secondary">
+                  Installed on your CYFR with its vendor's own installer, in a folder of its own.
+                </p>
+                <p :if={not @installed?} class="[grid-area:1/1] text-label text-text-secondary">
+                  CYFR installs {@program.title} with its vendor's own installer, in a folder of its own.
+                </p>
+                <p
+                  :if={@installed? and :not_installed in @stood}
+                  aria-hidden="true"
+                  class="invisible [grid-area:1/1] text-label"
+                  data-test="set-up-held"
+                >
+                  CYFR installs {@program.title} with its vendor's own installer, in a folder of its own.
+                </p>
+                <p
+                  :if={not @installed? and :installed in @stood}
+                  aria-hidden="true"
+                  class="invisible [grid-area:1/1] text-label"
+                  data-test="set-up-held"
+                >
+                  Installed on your CYFR with its vendor's own installer, in a folder of its own.
+                </p>
+              </div>
               <div
-                :if={not @installed? and not @asked?}
-                class="mt-2 flex flex-wrap items-center gap-3"
+                :if={@installed? and :install in @stood}
+                aria-hidden="true"
+                class="invisible mt-2 flex flex-wrap items-center gap-3"
+                data-test="set-up-held"
               >
+                <button type="button" disabled class={button_class("primary", "sm")}>Install</button>
+                <span :if={Enum.any?(@stood, &match?({:said, _}, &1))} class="grid">
+                  <.said :for={{:said, sentence} <- @stood} sentence={sentence} held />
+                </span>
+              </div>
+              <div :if={not @installed?} class="mt-2 flex flex-wrap items-center gap-3">
                 <button
                   type="button"
                   phx-click="install"
                   phx-target={@myself}
-                  disabled={@installing?}
+                  disabled={@installing? or @asked?}
                   data-test="set-up-install"
                   class={button_class("primary", "sm")}
                 >
@@ -904,8 +970,25 @@ defmodule PrismWeb.SetUpComponent do
                 </span>
                 <%!-- The newest outcome: this window's own press's refusal,
                       which the owner may not keep, or the owner's word of
-                      a later install's failure, another screen's too. --%>
-                <.said :if={install_said(assigns)} sentence={install_said(assigns)} />
+                      a later install's failure, another screen's too; its
+                      room alone while the program is asked. What else the
+                      row showed keeps its room in the same cell. --%>
+                <span
+                  :if={install_said(assigns) || Enum.any?(@stood, &match?({:said, _}, &1))}
+                  class="grid"
+                >
+                  <.said
+                    :if={install_said(assigns)}
+                    sentence={install_said(assigns)}
+                    held={@asked?}
+                  />
+                  <.said
+                    :for={{:said, sentence} <- @stood}
+                    :if={sentence != install_said(assigns)}
+                    sentence={sentence}
+                    held
+                  />
+                </span>
               </div>
             </.step>
 
@@ -984,9 +1067,6 @@ defmodule PrismWeb.SetUpComponent do
               id="set-up-check"
             >
               <:state :if={@checking?}>Checking…</:state>
-              <:state :if={match?({:ready, _}, @checked) and not @checking?}>
-                Answered <.ago at={elem(@checked, 1)} />
-              </:state>
               <p class="text-label text-text-secondary">
                 CYFR sends {@program.title} one short message and waits for the reply.
               </p>
@@ -1001,11 +1081,19 @@ defmodule PrismWeb.SetUpComponent do
                 >
                   {if @checked, do: "Check again", else: "Check"}
                 </button>
-                <%!-- While a check is out, how an earlier one ended is not said.
-                      What the program's row showed keeps its room, in one
-                      cell, so nothing in the window moves as an answer
-                      comes or goes. --%>
-                <span :if={@said_now || @rooms != []} class="grid">
+                <%!-- How the last check ended, answered or not; nothing while
+                      a check is out. What the program's row showed keeps
+                      its room, in one cell, so nothing in the window moves
+                      as an answer comes or goes. --%>
+                <span :if={@said_now || @answered || @rooms != []} class="grid">
+                  <span
+                    :if={@answered}
+                    role="status"
+                    class="[grid-area:1/1] text-label text-status-success"
+                    data-test="set-up-answered"
+                  >
+                    Answered <.ago at={@answered} />
+                  </span>
                   <.said :if={@said_now} sentence={@said_now} />
                   <.said :for={room <- @rooms} sentence={room} held />
                 </span>
