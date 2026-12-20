@@ -541,9 +541,11 @@ defmodule Aqua.ProgramTest do
 
       {:ok, %{prompt: prompt}} = Aqua.Files.Template.shipped_agent(Instances.a(), "aqua")
 
+      # CYFR's part opens by saying it stands where the file says otherwise.
       assert opening ==
                String.trim_trailing(prompt) <>
                  "\n\n---\n\n" <>
+                 "Where your file above says otherwise, CYFR's instructions below stand.\n\n" <>
                  Aqua.Reader.deliver(
                    Instances.a(),
                    Aqua.Prompt.briefing(Instances.a(), true, false, true, true, true),
