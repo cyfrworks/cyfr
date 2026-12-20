@@ -59,7 +59,10 @@ defmodule Prism.Arrangement do
   alias Prima.Layout
 
   @default_tile_share 3000
-  @window %{w: 4000, h: 6000}
+  # A window opens as large as ten cascaded steps keep inside the canvas:
+  # half its width and most of its height, room for a tincture's words and
+  # its name in the title bar beside the controls.
+  @window %{w: 5000, h: 6800}
   @cascade 300
   @browser_window %{x: 5800, y: 600, w: 4000, h: 6000}
 
@@ -142,7 +145,7 @@ defmodule Prism.Arrangement do
 
   def open(ref, _size, _desk, placed) do
     step = rem(placed, 10) * @cascade
-    app(ref, :window, %{geometry: Map.merge(@window, %{x: 1000 + step, y: 800 + step})})
+    app(ref, :window, %{geometry: Map.merge(@window, %{x: 1000 + step, y: 500 + step})})
   end
 
   @doc """

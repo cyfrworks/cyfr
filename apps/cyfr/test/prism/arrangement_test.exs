@@ -405,6 +405,9 @@ defmodule Prism.ArrangementTest do
       assert %{placement: :window, geometry: first} = Arrangement.open(@a, nil, "desk", 0)
       assert %{placement: :window, geometry: second} = Arrangement.open(@a, nil, "desk", 1)
       assert second.x > first.x and second.y > first.y
+      # Half the canvas's width and most of its height, so its words and its
+      # name in the title bar are not cut.
+      assert first.w >= 5000 and first.h >= 6800
 
       for placed <- 0..40 do
         layout = layout([])

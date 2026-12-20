@@ -88,9 +88,9 @@ defmodule PrismWeb.TipsLive do
         <p data-glossary="tincture">{Prima.Glossary.sentence(:tincture)}</p>
         <p data-glossary="canvas">{Prima.Glossary.sentence(:canvas)}</p>
         <p>
-          Or ask Aqua: press <strong>Aqua</strong>
-          above the list of your threads, then <strong>Today</strong>
-          in it, and say there what you want to see. It changes either choice,
+          Or ask Aqua: press <strong>Aqua</strong>, the capybara above your threads, then
+          <strong>Today</strong>, the thread marked with today's date, and say there what you
+          want to see. It changes either choice,
           names another canvas for one workspace thread, or writes a new version of a canvas,
           which is checked to start before it shows.
         </p>

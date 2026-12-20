@@ -73,7 +73,8 @@ defmodule PrismWeb.TipsLiveTest do
     assert has_element?(
              view,
              "#tip-canvases",
-             "press Aqua above the list of your threads, then Today in it, and say there what you want to see"
+             "press Aqua, the capybara above your threads, then Today, the thread marked with " <>
+               "today's date, and say there what you want to see"
            )
 
     refute render(view) =~ "Ctrl+J"

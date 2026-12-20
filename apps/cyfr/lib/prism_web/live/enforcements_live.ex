@@ -232,7 +232,7 @@ defmodule PrismWeb.EnforcementsLive do
       <p class="text-label text-text-muted max-w-2xl">
         Every allow / deny decision from CYFR's enforcement chokepoints —
         pre-execution gate, HTTP egress, tincture rate limit — lands here.
-        Click a row to jump to the request's full causal chain in Activity.
+        Click a row to jump to the request's full causal chain in Activities.
       </p>
 
       <form id="enforcements-filter" phx-change="filter" class="flex items-center gap-3 flex-wrap">
