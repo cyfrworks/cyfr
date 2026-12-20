@@ -98,14 +98,18 @@ defmodule PrismWeb.DeviceUnlockControllerTest do
     assert Arca.Repo.get(Arca.Schemas.Session, answer.session_id) == nil
   end
 
-  test "an older app is one whose release cannot show this CYFR's confirmations" do
+  test "an older app is one whose release cannot show this CYFR's confirmations " <>
+         "and is before this CYFR's own" do
     older? = &PrismWeb.DeviceUnlockController.older_app?("Mozilla/5.0 #{&1} Chrome/156.0.0.0")
 
-    for product <- ["CYFR/0.6.0-alpha.22", "CYFR/0.6.0-alpha.9", "CYFR/0.5.0"],
+    for product <- ["CYFR/0.6.0-alpha.9", "CYFR/0.5.0"],
         do: assert(older?.(product), product)
 
     for product <- [
           "CYFR/#{Prima.Confirmation.first_app()}",
+          # The app built from this CYFR's own tree, before the release
+          # that raised first_app/0 too.
+          "CYFR/#{Prima.Version.current()}",
           "CYFR/0.6.0-alpha.100",
           "CYFR/0.6.0",
           # A package of no release: CI's, a rehearsal's, the source's own.

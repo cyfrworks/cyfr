@@ -3346,7 +3346,7 @@ defmodule PrismWeb.SystemLayerTest do
     test "an app too old to show a confirmation is told to update and offered no window, " <>
            "and its device's answer is taken as any is",
          %{user: user, local: local} do
-      {view, name} = key_asked(user, agent("CYFR/0.6.0-alpha.22 "))
+      {view, name} = key_asked(user, agent("CYFR/0.6.0-alpha.9 "))
 
       told = fn ->
         refute_push_event(view, "system_layer:confirm_here", %{})
@@ -3408,7 +3408,7 @@ defmodule PrismWeb.SystemLayerTest do
 
     test "an older app's first render with a pending confirmation offers only the update" do
       user = test_user()
-      older_agent = agent("CYFR/0.6.0-alpha.22 ")
+      older_agent = agent("CYFR/0.6.0-alpha.9 ")
       {_asking, _name} = key_asked(user, older_agent)
 
       conn =
@@ -3427,8 +3427,14 @@ defmodule PrismWeb.SystemLayerTest do
       Cyfr.Test.Sandbox.end_views()
     end
 
-    test "an app that can show a confirmation, and one of no release, open the device's window" do
-      for product <- ["CYFR/#{Prima.Confirmation.first_app()} ", "CYFR/0.0.0-ci ", ""] do
+    test "an app that can show a confirmation, one of this CYFR's own release, " <>
+           "and one of no release, open the device's window" do
+      for product <- [
+            "CYFR/#{Prima.Confirmation.first_app()} ",
+            "CYFR/#{Prima.Version.current()} ",
+            "CYFR/0.0.0-ci ",
+            ""
+          ] do
         {view, _name} = key_asked(test_user(), agent(product))
         assert_push_event(view, "system_layer:confirm_here", %{url: url})
         assert url =~ "http://127.0.0.1:7340/confirm?ref=cnr_"
@@ -3439,7 +3445,7 @@ defmodule PrismWeb.SystemLayerTest do
     end
 
     test "a browser is offered its passkey, whatever it calls itself" do
-      for product <- ["", "CYFR/0.6.0-alpha.22 "] do
+      for product <- ["", "CYFR/0.6.0-alpha.9 "] do
         {view, _name} = key_asked(test_user(), agent(product), [])
         assert has_element?(view, ~s([data-test="confirm-passkey"])), product
 
