@@ -1208,6 +1208,88 @@ test("while Update CYFR is open the app's window gives the keyboard to it alone,
   }
 })
 
+// What a window of the app's is given the keyboard as, in world.keyboard
+// beside the views' own.
+const named = (w, name) => {
+  w.focus = () => world.keyboard.push(name)
+  return w
+}
+
+// Every road to the keyboard passes the one order: the sign-in shown again
+// and a passkey's page that loads late stand under Update CYFR too.
+test("a sign-in shown again, and a passkey's page that finishes its load, leave the keyboard to Update CYFR open over them", async () => {
+  await started({account: false})
+  child.say({type: "account", id: 1, url: OPENED})
+  await settled()
+  world.stalled = true
+  passkeyPage().webContents.reload()
+  world.stalled = false
+  press("http://127.0.0.1:7340/rail/update")
+  await turned()
+  const w = named(updateWindow(), "update")
+  world.keyboard = []
+  passkeyPage().webContents.emit("did-finish-load")
+  assert.deepEqual(world.keyboard, ["update"], "the passkey's page loaded")
+  passkeyPage().webContents.emit("render-process-gone", {}, {reason: "killed"})
+  await settled()
+  child.say({type: "not-signed-in"})
+  await settled()
+  assert.ok(!world.keyboard.includes(content().id), "the sign-in shown again")
+  w.destroy()
+  world.keyboard = []
+  frame().activate()
+  assert.deepEqual(world.keyboard, [content().id], "its own once Update CYFR is closed")
+})
+
+// A confirmation holds the keyboard before Update CYFR does, whichever of
+// them came first, and Update CYFR before the page.
+test("a confirmation's window keeps the keyboard over Update CYFR, and gives it back to it as it closes", async () => {
+  await signedIn()
+  const page = content()
+  press("http://127.0.0.1:7340/rail/update")
+  await turned()
+  const update = named(updateWindow(), "update")
+  const opened = named(confirmationOpened(page), "confirmation")
+  world.keyboard = []
+  rail().webContents.emit("focus")
+  await turned()
+  frame().activate()
+  update.webContents.emit("did-finish-load")
+  press("http://127.0.0.1:7340/rail/update")
+  await turned()
+  assert.deepEqual([...new Set(world.keyboard)], ["confirmation"], "the rail, the app's window, and a press for Update CYFR")
+  opened.destroy()
+  world.keyboard = []
+  frame().activate()
+  assert.deepEqual(world.keyboard, ["update"])
+  update.destroy()
+  world.keyboard = []
+  frame().activate()
+  assert.deepEqual(world.keyboard, [page.id])
+})
+
+// A one step's window holds nothing while it is hidden, and the keyboard
+// from when it shows.
+test("a one step shown as the ordinary confirmation keeps the keyboard it was given, a rail's focus told after it too", async () => {
+  await signedIn()
+  const page = content()
+  press("http://127.0.0.1:7340/rail/update")
+  await turned()
+  named(updateWindow(), "update")
+  page.webContents.opens({url: "http://127.0.0.1:7340/confirm?ref=cfm_1&one=1"})
+  const opened = named(new BrowserWindow({webPreferences: {session: page.webContents.session}}), "confirmation")
+  page.webContents.emit("did-create-window", opened)
+  world.keyboard = []
+  frame().activate()
+  assert.deepEqual(world.keyboard, ["update"], "hidden, it holds nothing")
+  world.keyboard = []
+  rail().webContents.emit("focus")
+  opened.webContents.getTitle = () => "CYFR"
+  opened.webContents.emit("did-finish-load")
+  await turned()
+  assert.deepEqual([...new Set(world.keyboard)], ["confirmation"])
+})
+
 // As the update it started opens the app again, both windows come up at once.
 test("the app the update opened again gives the keyboard to Update CYFR, and to the sign-in once it is closed", async () => {
   world.updatedSwitch = ""
