@@ -211,6 +211,18 @@ defmodule PrismWeb.ThreadPaneLiveTest do
     end
   end
 
+  # The screen under the panel shows the thread `id`, as the shell told the
+  # panel, and the panel has drawn it.
+  defp shown!(panel, id) do
+    Prima.Test.Wait.wait_until(
+      fn -> :sys.get_state(panel.pid).socket.assigns.screen == id end,
+      5_000,
+      "the screen to show the thread"
+    )
+
+    render(panel)
+  end
+
   # The pane in its host: Aqua's panel on the desktop, opened at `thread`
   # as a canvas's `aqua` setting opens it. Answers the panel and its pane.
   defp panel_pane(conn, thread) do
@@ -1952,13 +1964,16 @@ defmodule PrismWeb.ThreadPaneLiveTest do
         if named, do: Arca.Test.EarlierRows.name!(row, named), else: row
       end
 
-    {_panel, pane} = panel_pane(conn, thread)
+    {panel, pane} = panel_pane(conn, thread)
     open = &~s([id$="-msg-#{&1.id}-open"])
     assert has_element?(pane, open.(line), "Open")
     refute has_element?(pane, open.(note))
 
     pane |> element(open.(line)) |> render_click()
     on_thread!(pane, workspace.id)
+    # The press turns the screen too: its views are shown before the test
+    # ends them, or a stop lands under a view still joining.
+    shown!(panel, workspace.id)
     Cyfr.Test.Sandbox.end_views()
   end
 
