@@ -331,6 +331,12 @@ func handleToolError(err error, prefix ...string) error {
 	if pending := (*mcp.ConfirmationError)(nil); errors.As(err, &pending) && pending.Tag == "confirmation_required" {
 		return errors.New(confirmationSentence(pending))
 	}
+	// A call refused for what it was given says so in the word every other
+	// view of a run says (Cyfr.Bus.Execution's no-failure words: "Bad
+	// input"), its sentence then naming the argument and what it must be.
+	if refused := (*refusal.Error)(nil); errors.As(err, &refused) && refused.Class == "invalid_argument" {
+		return fmt.Errorf("Bad input: %w", err)
+	}
 	if len(prefix) > 0 && prefix[0] != "" {
 		return fmt.Errorf("%s: %w", prefix[0], err)
 	}

@@ -590,7 +590,7 @@ fn rule(ty: &Type) -> String {
             "an f64 is a number in its range, or \"NaN\", \"Infinity\" or \"-Infinity\""
         }
         Type::Char => "a char is a string of one Unicode scalar value",
-        Type::String => "a string is a JSON string",
+        Type::String => "a string is text in double quotes",
         Type::List(list) if matches!(list.ty(), Type::U8) => {
             "a list<u8> is padded base64 text in the standard alphabet"
         }
