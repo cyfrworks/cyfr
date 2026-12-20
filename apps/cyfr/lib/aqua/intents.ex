@@ -17,7 +17,8 @@ defmodule Aqua.Intents do
   their screen or takes their keyboard.
 
   The vocabulary, exactly the kinds `validate/1` reads (any other is
-  refused as unknown), reaches the browser and nothing else: no
+  refused as unknown; every refusal is `{:invalid_argument, sentence}`,
+  `Prima.Refusal`'s, naming what of the intent is malformed), reaches the browser and nothing else: no
   intent writes a person's state. Arranging the canvases is the `layout`
   tool's `edit`, called through the gate like any tool.
   """
@@ -42,7 +43,7 @@ defmodule Aqua.Intents do
     with {:ok, id} <- string_field(obj, "thread") do
       if Prima.UUID7.id?(id, "thread"),
         do: {:ok, %{kind: "navigate", to: "/?shell=threads&ref=" <> id}},
-        else: {:error, "ui.thread.show: 'thread' must be a thread's id"}
+        else: {:error, {:invalid_argument, "ui.thread.show: 'thread' must be a thread's id"}}
     end
   end
 
@@ -51,14 +52,15 @@ defmodule Aqua.Intents do
       text when is_binary(text) ->
         if byte_size(text) > @max_clipboard_bytes do
           {:error,
-           "ui.copy_clipboard: 'text' exceeds #{@max_clipboard_bytes} bytes " <>
-             "(got #{byte_size(text)})"}
+           {:invalid_argument,
+            "ui.copy_clipboard: 'text' exceeds #{@max_clipboard_bytes} bytes " <>
+              "(got #{byte_size(text)})"}}
         else
           {:ok, %{kind: "copy_clipboard", text: sanitize_clipboard(text)}}
         end
 
       _ ->
-        {:error, "ui.copy_clipboard: requires string 'text'"}
+        {:error, {:invalid_argument, "ui.copy_clipboard: requires string 'text'"}}
     end
   end
 
@@ -97,7 +99,8 @@ defmodule Aqua.Intents do
     end
   end
 
-  def validate(%{"kind" => kind}), do: {:error, "unknown kind: #{inspect(kind)}"}
+  def validate(%{"kind" => kind}),
+    do: {:error, {:invalid_argument, "unknown kind: #{inspect(kind)}"}}
 
   defp focus_intent(obj, key, prefix, path_fn) do
     with {:ok, id} <- string_field(obj, key),
@@ -110,7 +113,7 @@ defmodule Aqua.Intents do
   defp string_field(obj, key) do
     case Map.get(obj, key) do
       v when is_binary(v) and v != "" -> {:ok, v}
-      _ -> {:error, "requires non-empty string '#{key}'"}
+      _ -> {:error, {:invalid_argument, "requires non-empty string '#{key}'"}}
     end
   end
 
@@ -125,7 +128,7 @@ defmodule Aqua.Intents do
 
     if Regex.match?(@page_path, path) and not Enum.any?(segments, &(&1 in [".", ".."])),
       do: :ok,
-      else: {:error, "ui.navigate: path #{inspect(path)} is not a page path"}
+      else: {:error, {:invalid_argument, "ui.navigate: path #{inspect(path)} is not a page path"}}
   end
 
   # The clipboard is the one action whose output leaves the browser: whatever
@@ -155,7 +158,8 @@ defmodule Aqua.Intents do
     if Regex.match?(@id_re, value) do
       :ok
     else
-      {:error, "#{kind}: #{key} #{inspect(value)} contains disallowed characters"}
+      {:error,
+       {:invalid_argument, "#{kind}: #{key} #{inspect(value)} contains disallowed characters"}}
     end
   end
 
@@ -163,7 +167,7 @@ defmodule Aqua.Intents do
     if String.starts_with?(value, prefix) do
       :ok
     else
-      {:error, "focus.#{key} #{inspect(value)} must start with #{prefix}"}
+      {:error, {:invalid_argument, "focus.#{key} #{inspect(value)} must start with #{prefix}"}}
     end
   end
 end
