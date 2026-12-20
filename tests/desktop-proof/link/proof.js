@@ -197,9 +197,10 @@ async function linkPhase() {
   // not_open_now: the installation that invitation listed, removed under
   // Devices at x.test's browser address and confirmed on this device, is
   // let in no more. Pressed on the rail, the CYFR at the private address is
-  // said in one sentence, that it does not open for you now, off or out of
-  // reach or you no longer in it, whoever runs it able to say which and to
-  // invite you again, the request under it; Cancel says the same.
+  // opening while the app tries it, then does not open for you now: off or
+  // out of reach, it opens once back; blocked or no longer in it, whoever
+  // runs it can say and invite you again; only this device taken off it,
+  // the request under it lets it in again; Cancel says the same.
   await select(HOME)
   w = await prismAt(HOME)
   await toDevices(w)
@@ -226,15 +227,16 @@ async function linkPhase() {
     title: document.querySelector("#join h1").textContent.replace(/\\s+/g, " ").trim(),
     sentence: document.querySelector("#silent").textContent, request: document.querySelector("#request").textContent,
     qr: !!document.querySelector("#qr svg path")?.getAttribute("d"), invited: !document.querySelector("#invited").hidden,
+    onlyThis: !document.querySelector("#onlythis").hidden,
     error: document.querySelector("#notice").textContent})`), "the CYFR that does not open now", 60_000)
   await shot("not-open-now", chooser)
   await js(chooser.webContents, `document.querySelector("#unjoin").click(); 1`)
   const cancelled = await waitFor(() => js(chooser.webContents, `document.querySelector("#notice").textContent || null`), "Cancel's words")
-  const one = "It is off or out of reach, or you are no longer in it. Whoever runs it can tell you which, and invite you again."
+  const one = "It may be off or out of reach: it then opens here by itself once it is back. If you were blocked or are no longer in it, whoever runs it can tell you, and invite you again."
   row("not_open_now", !!invitedInstall && notOpen.title === `The CYFR at ${PRIVATE} does not open for you now` && notOpen.sentence === one &&
-    /^cyfr-join\/1\/[0-9a-f]{64}$/.test(notOpen.request) && notOpen.qr && !notOpen.invited && notOpen.error === "" &&
+    /^cyfr-join\/1\/[0-9a-f]{64}$/.test(notOpen.request) && notOpen.qr && !notOpen.invited && notOpen.onlyThis && notOpen.error === "" &&
     cancelled === `The CYFR at ${PRIVATE} does not open for you now. ${one}`,
-  "an installation removed under Devices, pressed on the rail, is said in one sentence, its request under it, and Cancel says the same",
+  "an installation removed under Devices, pressed on the rail, names each case with its step, its request under it, and Cancel says the same",
   {removed: invitedInstall, ...notOpen, cancelled})
 
   // browser_invitation: People at x.test's browser address makes another
