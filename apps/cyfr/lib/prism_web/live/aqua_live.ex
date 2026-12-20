@@ -1782,8 +1782,9 @@ defmodule PrismWeb.AquaLive do
     """
   end
 
-  # A row's own notice, else why its program last did not answer, why its
-  # list did not come, or what it said as it answered signed out.
+  # A row's own notice, else, but while its program is being installed, why
+  # it last did not answer, why its list did not come, or what it said as it
+  # answered signed out.
   defp row_said(name, said, listings, known) do
     known = known[name]
 
@@ -1795,6 +1796,7 @@ defmodule PrismWeb.AquaLive do
 
     cond do
       said[name] -> said[name]
+      known.installing -> nil
       SetUpComponent.unanswered(known) -> {:error, SetUpComponent.why_unanswered(known, heard)}
       heard != nil and known.account in [:not_checked, :signed_out] -> {:error, heard}
       true -> nil

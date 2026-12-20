@@ -1365,7 +1365,7 @@ defmodule PrismWeb.AquaLiveTest do
       |> render_click()
 
       settled(fn -> has_element?(view, program, "Installing…") end, "the install")
-      refute has_element?(view, program, said)
+      assert texts(view, program <> ~s( [data-test="row-said"])) == []
 
       drives!(fake, row, fn -> has_element?(view, program, "No sign-in needed") end, %{
         "update" => &%{"t" => "updated", "id" => &1["id"], "after" => "1.18.2"},
