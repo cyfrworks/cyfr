@@ -714,12 +714,6 @@ defmodule PrismWeb.ThreadPaneLiveTest do
             content: words,
             payload: Map.merge(%{"ask" => words, "asked_by" => here.user_id}, payload)
           },
-          pointer: %{
-            author: Prima.Author.agent(),
-            sent_by: "aqua",
-            content: "Job",
-            payload: %{"workspace" => "w", "title" => "Job"}
-          },
           files: fn _thread, _message -> {:ok, []} end,
           person_id: here.user_id,
           origin: :interactive
@@ -761,12 +755,6 @@ defmodule PrismWeb.ThreadPaneLiveTest do
           sent_by: "person",
           content: "write the moon report",
           payload: %{"ask" => "write the moon report"}
-        },
-        pointer: %{
-          author: Prima.Author.agent(),
-          sent_by: "aqua",
-          content: "Moon report",
-          payload: %{"workspace" => "w", "title" => "Moon report"}
         },
         files: fn _thread, _message -> {:ok, []} end,
         person_id: here.user_id,
@@ -906,12 +894,6 @@ defmodule PrismWeb.ThreadPaneLiveTest do
           content: "write the moon report",
           payload: %{"ask" => "write the moon report"}
         },
-        pointer: %{
-          author: Prima.Author.agent(),
-          sent_by: "aqua",
-          content: "Moon report",
-          payload: %{"title" => "Moon report"}
-        },
         files: fn _thread, _message -> {:ok, []} end,
         person_id: here.user_id,
         origin: :interactive
@@ -1011,12 +993,6 @@ defmodule PrismWeb.ThreadPaneLiveTest do
           content: "write the moon report",
           payload: %{"ask" => "write the moon report"}
         },
-        pointer: %{
-          author: Prima.Author.agent(),
-          sent_by: "aqua",
-          content: "Moon report",
-          payload: %{"workspace" => "w", "title" => "Moon report"}
-        },
         files: fn _thread, _message -> {:ok, []} end,
         person_id: here.user_id,
         origin: :interactive
@@ -1086,12 +1062,6 @@ defmodule PrismWeb.ThreadPaneLiveTest do
           sent_by: "person",
           content: "write the moon report",
           payload: %{"ask" => "write the moon report"}
-        },
-        pointer: %{
-          author: Prima.Author.agent(),
-          sent_by: "aqua",
-          content: "Moon report",
-          payload: %{"workspace" => "w", "title" => "Moon report"}
         },
         files: fn _thread, _message -> {:ok, []} end,
         person_id: here.user_id,
@@ -1426,12 +1396,6 @@ defmodule PrismWeb.ThreadPaneLiveTest do
             sent_by: "person",
             content: "write the moon report",
             payload: %{"ask" => "write the moon report"}
-          },
-          pointer: %{
-            author: Prima.Author.agent(),
-            sent_by: "aqua",
-            content: "Moon report",
-            payload: %{"workspace" => "w", "title" => "Moon report"}
           },
           files: fn _thread, _message -> {:ok, []} end,
           person_id: ctx.user_id,
@@ -1937,7 +1901,6 @@ defmodule PrismWeb.ThreadPaneLiveTest do
           content: "write the moon report",
           payload: %{"ask" => "write the moon report"}
         },
-        pointer: %{author: Prima.Author.agent(), sent_by: "aqua", content: "Moon report"},
         files: fn _thread, _message -> {:ok, []} end,
         person_id: here.user_id,
         origin: :interactive
@@ -2736,7 +2699,6 @@ defmodule PrismWeb.ThreadPaneLiveTest do
           content: "write the moon report",
           payload: %{"ask" => "write the moon report"}
         },
-        pointer: %{author: Prima.Author.agent(), sent_by: "aqua", content: "Moon report"},
         files: fn _thread, _message -> {:ok, []} end,
         person_id: here.user_id,
         origin: :interactive
@@ -3827,7 +3789,6 @@ defmodule PrismWeb.ThreadPaneLiveTest do
             content: "review",
             payload: %{"ask" => "review"}
           },
-          pointer: %{author: "aqua", sent_by: "aqua", content: "Review"},
           files: fn _thread, _message -> {:ok, []} end,
           person_id: here.user_id,
           origin: :interactive

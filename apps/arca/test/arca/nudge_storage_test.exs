@@ -57,7 +57,6 @@ defmodule Arca.NudgeStorageTest do
           content: "write the moon report",
           payload: %{"ask" => "write the moon report"}
         },
-        pointer: %{author: "aqua", sent_by: "aqua", content: "Moon report", payload: %{}},
         files: fn _thread, _message -> {:ok, []} end,
         person_id: actor.user_id,
         origin: :interactive
@@ -280,7 +279,6 @@ defmodule Arca.NudgeStorageTest do
         content: "do the next task",
         payload: %{"ask" => "do the next task"}
       },
-      pointer: %{author: "aqua", sent_by: "aqua", content: "Moon report", payload: %{}},
       files: fn _thread, _message -> {:ok, []} end,
       person_id: actor.user_id,
       origin: :schedule
@@ -694,33 +692,20 @@ defmodule Arca.NudgeStorageTest do
           cards: [%{"title" => "Which date?", "asks" => "words"}]
         })
 
-      assert %{workspace_state: "needs_you", waits_since: %DateTime{}} =
-               thread(actor, workspace.id)
+      assert %{workspace_state: "needs_you"} = thread(actor, workspace.id)
 
       :ok = aged!(actor)
       assert {:ok, %{due?: true}} = TurnStorage.nudge_view(actor, workspace.id, @quiet, @most)
       assert {:ok, %{joined: true, message: %{turn_id: joined}}} = nudge(actor, workspace, held)
       assert joined == turn.id
 
-      # Nothing left to run: it only waits, for the reminder alone.
+      # Nothing left to run: it only waits on its person, which the list
+      # and the thread itself say, and nothing nudges it.
       cancel!(actor, turn)
       :ok = aged!(actor)
-
-      assert {:ok, %{state: "needs_you", due?: false}} =
-               TurnStorage.nudge_view(actor, workspace.id, @quiet, @most)
-
+      assert %{workspace_state: "needs_you"} = thread(actor, workspace.id)
+      assert {:ok, %{due?: false}} = TurnStorage.nudge_view(actor, workspace.id, @quiet, @most)
       assert {:error, {:workspace_state, "needs_you"}} = nudge(actor, workspace, held)
-
-      # Its wait past the quiet period, the reminder lands.
-      %{waits_since: since} = thread(actor, workspace.id)
-
-      from(c in Thread, where: c.id == ^workspace.id)
-      |> Arca.Repo.update_all(set: [waits_since: DateTime.add(since, -(@quiet + 60), :second)])
-
-      assert {:ok, %{message: %{workspace_id: reminded}}} =
-               post(actor, daily, thread(actor, workspace.id), held)
-
-      assert reminded == workspace.id
 
       # A request still out to a crew member is work: a nudge opens a turn
       # for it, and that turn's line stands as it starts.
@@ -978,231 +963,6 @@ defmodule Arca.NudgeStorageTest do
 
   defp thread_row(row), do: Arca.Repo.get!(Message, row.id)
 
-  # ---- the wait ------------------------------------------------------------
-
-  describe "the wait a reminder names" do
-    test "a move into needs you or error starts a wait; one out keeps it; the next starts a new one, later than the last whatever the clock",
-         %{actor: actor, daily: daily} do
-      workspace = at_rest!(actor, daily)
-      assert thread(actor, workspace.id).waits_since == nil
-
-      turn = running!(actor, workspace)
-      needs_you!(actor, turn)
-      %{workspace_state: "needs_you", waits_since: began} = thread(actor, workspace.id)
-      assert %DateTime{} = began
-
-      # Its turn's end is no move.
-      cancel!(actor, turn)
-      assert %{workspace_state: "needs_you", waits_since: ^began} = thread(actor, workspace.id)
-
-      # The person's post puts it back to work, and the wait stays.
-      answer!(actor, workspace)
-      assert %{workspace_state: "open", waits_since: ^began} = thread(actor, workspace.id)
-
-      # A clock behind the last wait still starts a later one.
-      ahead = DateTime.add(DateTime.utc_now(), 3600, :second)
-
-      from(c in Thread, where: c.id == ^workspace.id)
-      |> Arca.Repo.update_all(set: [waits_since: ahead])
-
-      needs_you!(actor, running!(actor, workspace))
-      assert thread(actor, workspace.id).waits_since == DateTime.add(ahead, 1, :microsecond)
-    end
-  end
-
-  # ---- the post of a wait --------------------------------------------------
-
-  describe "the server's post of a wait" do
-    defp waiting!(actor, daily) do
-      workspace = at_rest!(actor, daily)
-      needs_you!(actor, running!(actor, workspace))
-      thread(actor, workspace.id)
-    end
-
-    # A wait begun past the quiet period: its stamp moved back, as the
-    # period passes without a wait.
-    defp waited!(actor, daily) do
-      waiting = waiting!(actor, daily)
-      past = DateTime.add(waiting.waits_since, -(@quiet + 60), :second)
-
-      from(c in Thread, where: c.id == ^waiting.id)
-      |> Arca.Repo.update_all(set: [waits_since: past])
-
-      thread(actor, waiting.id)
-    end
-
-    # The line as the tick writes it (`Aqua.Nudge`): a `system` row of no
-    # turn on `day`, named by its wait on that day.
-    defp post(actor, day, wait, held, extra \\ %{}) do
-      since = Map.get(extra, :waits_since, wait.waits_since)
-
-      TurnStorage.accept_message(
-        actor,
-        day.id,
-        Map.merge(
-          %{
-            message: %{
-              kind: "system",
-              author: "system",
-              sent_by: "system",
-              content: Map.get(extra, :content, "#{wait.title} is waiting on you"),
-              workspace_id: wait.id,
-              client_id: "wait:#{wait.id}:#{DateTime.to_iso8601(since)}"
-            },
-            wait: %{waits_since: since, quiet: @quiet},
-            claim: held
-          },
-          Map.drop(extra, [:waits_since, :content])
-        )
-      )
-    end
-
-    defp posts(actor, day),
-      do:
-        for(
-          %{kind: "system", sent_by: "system"} = row <- Threads.messages(actor, day.id),
-          do: row.id
-        )
-
-    test "lands as a line of the server's that opens no turn; it counts as unread, keeps its wait, moves none, and is its own receipt on its day",
-         %{actor: actor, daily: daily, held: held} do
-      wait = waited!(actor, daily)
-      {:ok, today} = Arca.Test.Days.thread(actor)
-      {:ok, unread} = Threads.unread(actor, thread(actor, today.id))
-
-      assert {:ok, %{message: row, turn: nil}} = post(actor, today, wait, held)
-
-      assert %{kind: "system", author: "system", sent_by: "system", workspace_id: named} = row
-      assert named == wait.id and row.turn_id == nil
-      assert {:ok, []} = TurnStorage.open_turns(actor, today.id)
-      assert Jason.decode!(row.payload)["waits_since"] == DateTime.to_iso8601(wait.waits_since)
-      assert {:ok, count} = Threads.unread(actor, thread(actor, today.id))
-      assert count == unread + 1
-
-      # The post moves no wait: the thread waits as it did, since the stamp.
-      assert %{workspace_state: "needs_you", waits_since: since} = thread(actor, wait.id)
-      assert since == wait.waits_since
-
-      # The same wait on the same day is the same post, whatever its words
-      # have become since.
-      assert {:error, :duplicate_client_id} = post(actor, today, wait, held)
-
-      assert {:error, :duplicate_client_id} =
-               post(actor, today, wait, held, %{content: "Renamed is waiting on you"})
-
-      assert posts(actor, today) == [row.id]
-
-      # The next day's thread takes the wait's line again.
-      {:ok, tomorrow} = Arca.Test.Days.thread(actor)
-      assert {:ok, %{message: again}} = post(actor, tomorrow, wait, held)
-      assert posts(actor, tomorrow) == [again.id]
-    end
-
-    test "a wait decided, moved, too young or archived, a workspace thread gone or a daily thread archived lands no post",
-         %{actor: actor, daily: daily, held: held} do
-      {:ok, today} = Arca.Test.Days.thread(actor)
-
-      decided = waited!(actor, daily)
-      answer!(actor, decided)
-      assert {:error, :wait_moved} = post(actor, today, decided, held)
-
-      young = waiting!(actor, daily)
-      assert {:error, :not_quiet} = post(actor, today, young, held)
-
-      moved = waited!(actor, daily)
-      earlier = DateTime.add(moved.waits_since, -1, :second)
-      assert {:error, :wait_moved} = post(actor, today, moved, held, %{waits_since: earlier})
-
-      archived = waited!(actor, daily)
-      archive!(archived.id)
-      assert {:error, :thread_archived} = post(actor, today, archived, held)
-      assert thread(actor, archived.id).archived_at
-
-      gone = waited!(actor, daily)
-
-      assert {:ok, _} =
-               Arca.Test.Deletion.delete(actor, gone.id, Map.put(@grant, :error, "deleted"))
-
-      assert {:error, :workspace_gone} = post(actor, today, gone, held)
-
-      kept = waited!(actor, daily)
-      {:ok, archived_day} = Arca.Test.Days.thread(actor)
-      archive!(archived_day.id)
-      assert {:error, :thread_archived} = post(actor, archived_day, kept, held)
-
-      assert posts(actor, today) == [] and posts(actor, archived_day) == []
-      assert {:ok, []} = TurnStorage.open_turns(actor, today.id)
-      assert {:ok, []} = TurnStorage.open_turns(actor, archived_day.id)
-    end
-
-    test "a wait decided, archived or taken out of the archive after its post leaves the line as it was, and admits no second that day",
-         %{actor: actor, daily: daily, held: held} do
-      {:ok, today} = Arca.Test.Days.thread(actor)
-      wait = waited!(actor, daily)
-      {:ok, %{message: row}} = post(actor, today, wait, held)
-
-      answer!(actor, wait)
-      archive!(wait.id)
-      assert posts(actor, today) == [row.id]
-
-      # Archived and taken out again with its stamp unchanged: the same
-      # wait, whose post this day already holds.
-      again = waited!(actor, daily)
-      {:ok, %{message: first}} = post(actor, today, again, held)
-      archive!(again.id)
-
-      from(c in Thread, where: c.id == ^again.id)
-      |> Arca.Repo.update_all(set: [archived_at: nil])
-
-      assert thread(actor, again.id).waits_since == again.waits_since
-      assert {:error, :duplicate_client_id} = post(actor, today, again, held)
-      assert posts(actor, today) == [row.id, first.id]
-    end
-
-    test "a claim lost lands no post", %{actor: actor, daily: daily, held: held} do
-      wait = waited!(actor, daily)
-      {:ok, today} = Arca.Test.Days.thread(actor)
-
-      # Its lease ran out: still this holder's row, and nobody's to act on.
-      from(c in Arca.Schemas.JobClaim,
-        where: c.kind == "aqua_nudge" and c.key == ^actor.athanor_id
-      )
-      |> Arca.Repo.update_all(set: [lease_until: DateTime.add(DateTime.utc_now(), -60, :second)])
-
-      assert {:error, :lapsed} = post(actor, today, wait, held)
-
-      # A peer took it over.
-      {:ok, _taken} =
-        Arca.JobClaims.claim(
-          Arca.Test.SuiteBoot.instance(),
-          "aqua_nudge",
-          actor.athanor_id,
-          "boot_other",
-          60_000
-        )
-
-      assert {:error, :taken} = post(actor, today, wait, held)
-
-      assert posts(actor, today) == []
-      assert {:ok, []} = TurnStorage.open_turns(actor, today.id)
-    end
-
-    test "deleting a workspace thread takes its posts with it", %{
-      actor: actor,
-      daily: daily,
-      held: held
-    } do
-      wait = waited!(actor, daily)
-      {:ok, today} = Arca.Test.Days.thread(actor)
-      {:ok, %{message: row}} = post(actor, today, wait, held)
-
-      assert {:ok, _} =
-               Arca.Test.Deletion.delete(actor, wait.id, Map.put(@grant, :error, "deleted"))
-
-      refute row.id in Enum.map(Threads.messages(actor, today.id), & &1.id)
-    end
-  end
-
   # ---- the archive ---------------------------------------------------------
 
   describe "an archived thread" do
@@ -1230,8 +990,7 @@ defmodule Arca.NudgeStorageTest do
 
       refute Enum.any?(rows, &(&1.id in [archived.id, kept.id]))
 
-      assert {:ok, %{archived?: true, due?: false}} =
-               TurnStorage.nudge_view(actor, archived.id, @quiet, @most)
+      assert {:ok, %{due?: false}} = TurnStorage.nudge_view(actor, archived.id, @quiet, @most)
 
       assert thread(actor, archived.id).archived_at
     end
@@ -1239,13 +998,18 @@ defmodule Arca.NudgeStorageTest do
 
   # ---- the reads -----------------------------------------------------------
 
-  test "the candidates are the CYFR's working and waiting workspace threads, a page at a time",
+  test "the candidates are the CYFR's working and waiting workspace threads, a page at a time; " <>
+         "one in error is none",
        %{actor: actor, daily: daily} do
     ids = for _ <- 1..3, do: at_rest!(actor, daily).id
     done = open!(actor, daily)
+    broken = open!(actor, daily)
 
     from(c in Thread, where: c.id == ^done.id)
     |> Arca.Repo.update_all(set: [workspace_state: "done"])
+
+    from(c in Thread, where: c.id == ^broken.id)
+    |> Arca.Repo.update_all(set: [workspace_state: "error"])
 
     mine = fn rows -> for %{athanor_id: a, id: id} <- rows, a == actor.athanor_id, do: id end
 
@@ -1259,5 +1023,6 @@ defmodule Arca.NudgeStorageTest do
 
     assert Enum.sort(mine.(first) ++ mine.(rest)) == Enum.sort(ids)
     refute done.id in mine.(first ++ rest)
+    refute broken.id in mine.(first ++ rest)
   end
 end

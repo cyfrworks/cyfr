@@ -309,8 +309,8 @@ defmodule Aqua do
   defdelegate thread_canvas(ctx, thread), to: Aqua.ThreadList, as: :canvas
 
   @doc """
-  One workspace thread as a view reads it, with the daily thread's post it
-  was opened from (`Aqua.Providers.Workspace.record/2`).
+  One workspace thread as a view reads it
+  (`Aqua.Providers.Workspace.record/2`).
   """
   @spec workspace(Context.t(), String.t()) :: {:ok, map()} | {:error, term()}
   defdelegate workspace(ctx, thread_id), to: Aqua.Providers.Workspace, as: :record

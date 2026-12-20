@@ -542,9 +542,8 @@ defmodule Aqua.Runner do
 
   The same consumer delivers a workspace thread's opening with
   `:opening` (the opening row its transaction wrote, on which the turn
-  opens, in place of a new row), and a workspace thread's report into a daily thread with `:report`,
-  `:kind` (`"report"`) and `:workspace_id` (the thread it reports, which
-  must still stand when it lands). Neither steers a turn already there.
+  opens, in place of a new row), which never steers a turn already
+  there.
 
   It delivers a thread's canvas acts with `:batch` (`%{rows, quiet,
   person_id, origin}`, the acts it tells, judged in the acceptance) and
@@ -975,8 +974,8 @@ defmodule Aqua.Runner do
       opened_before?(state, ctx, opts) ->
         accept_turn(state, ctx, name, text, opts)
 
-      # A schedule's fire, an opening and a report are each a turn of
-      # their own, never a steer of another.
+      # A schedule's fire and an opening are each a turn of their own,
+      # never a steer of another.
       not own_turn?(opts) and steer?(state, ctx, name, opts) ->
         steer(state, ctx, name, text, opts)
 
@@ -991,7 +990,7 @@ defmodule Aqua.Runner do
     end
   end
 
-  defp own_turn?(opts), do: Enum.any?([:schedule, :opening, :report], &Keyword.has_key?(opts, &1))
+  defp own_turn?(opts), do: Enum.any?([:schedule, :opening], &Keyword.has_key?(opts, &1))
 
   # A `client_id` that already opened a turn is offered as that turn's
   # opener again, never as a steer of it or a turn behind it: the tape
@@ -1241,8 +1240,6 @@ defmodule Aqua.Runner do
       client_id: Keyword.get(opts, :client_id),
       payload: payload(opts)
     }
-    |> put_present(:kind, Keyword.get(opts, :kind))
-    |> put_present(:workspace_id, Keyword.get(opts, :workspace_id))
   end
 
   defp author(ctx, sent_by, opts) do

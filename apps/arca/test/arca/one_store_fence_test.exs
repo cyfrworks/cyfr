@@ -79,8 +79,9 @@ defmodule Arca.OneStoreFenceTest do
     Arca.Test.Actor.local(athanor_id: athanor_id, user_id: user_id)
   end
 
-  # A person's own threads: a daily with their line in it, and a workspace
-  # thread opened from it with its opening, each as the row it is.
+  # A person's own threads: a daily with their line in it and Aqua's
+  # answer, which they have not read, and a workspace thread opened from
+  # it with its opening, each as the row it is.
   defp own!(%Prima.Actor{} = actor) do
     {:ok, daily} = Arca.Test.Days.thread(actor)
 
@@ -89,6 +90,13 @@ defmodule Arca.OneStoreFenceTest do
         author: actor.user_id,
         sent_by: "person",
         content: "write the moon report"
+      })
+
+    {:ok, _answered} =
+      Threads.append(actor, daily.id, %{
+        author: Prima.Author.agent(),
+        sent_by: "aqua",
+        content: "I will open a workspace thread for it."
       })
 
     {:ok, %{workspace: workspace}} =
@@ -104,7 +112,6 @@ defmodule Arca.OneStoreFenceTest do
           content: "write the moon report",
           payload: %{"ask" => "write the moon report"}
         },
-        pointer: %{author: "aqua", sent_by: "aqua", content: "Moon report", payload: %{}},
         files: fn _thread, _message -> {:ok, []} end,
         person_id: actor.user_id,
         origin: :interactive
@@ -786,7 +793,6 @@ defmodule Arca.OneStoreFenceTest do
         content: "write the sun report",
         payload: %{"ask" => "write the sun report"}
       },
-      pointer: %{author: "aqua", sent_by: "aqua", content: "Sun report", payload: %{}},
       files: fn _thread, _message -> {:ok, []} end,
       person_id: actor.user_id,
       origin: :interactive

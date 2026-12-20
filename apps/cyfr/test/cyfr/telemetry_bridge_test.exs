@@ -421,12 +421,6 @@ defmodule Cyfr.TelemetryBridgeTest do
             content: "write the moon report",
             payload: %{"ask" => "write the moon report"}
           },
-          pointer: %{
-            author: Prima.Author.agent(),
-            sent_by: "aqua",
-            content: "Moon report",
-            payload: %{"title" => "Moon report"}
-          },
           files: fn _thread, _message -> {:ok, []} end,
           person_id: user.id,
           origin: :interactive

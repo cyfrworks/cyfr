@@ -680,8 +680,7 @@ defmodule Aqua.Providers.WorkspaceTest do
           "outcome" => "done",
           "summary" => "The garden is planned."
         }),
-        reply("Reported."),
-        reply("Your garden plan is ready.")
+        reply("Reported.")
       ])
 
       ask = "Plan the garden\nwith raised beds"
@@ -720,7 +719,7 @@ defmodule Aqua.Providers.WorkspaceTest do
 
       {:ok, today} = Aqua.Day.current(ctx)
 
-      assert [%{content: "The garden is planned.", workspace_id: ^id}] =
+      assert [%{content: "The garden is planned.", workspace_id: ^id, turn_id: nil}] =
                Enum.filter(rows(ctx, today.id), &(&1.kind == "report"))
     end
 
@@ -1128,7 +1127,7 @@ defmodule Aqua.Providers.WorkspaceTest do
   end
 
   describe "the report's delivery" do
-    test "a report is delivered once after a crash before the wake, on the daily thread current then, and the daily turn reads it",
+    test "a report is delivered once after a crash before the wake, on the daily thread current then, opens no turn and asks no model, and the next daily turn reads it",
          %{ctx: ctx, daily: daily} do
       script!([
         call("r1", "workspace", %{
@@ -1145,6 +1144,7 @@ defmodule Aqua.Providers.WorkspaceTest do
       [%{turn_id: turn_id}] = Enum.filter(rows(ctx, workspace.id), &(&1.kind == "opening"))
       await_status(ctx, turn_id, "completed")
       assert thread(ctx, workspace.id).workspace_state == "done"
+      asked = length(chats(@model))
 
       # Nothing woke the consumer; its tick delivers the report.
       [record] = records(ctx, "workspace_report")
@@ -1153,14 +1153,21 @@ defmodule Aqua.Providers.WorkspaceTest do
 
       {:ok, today} = Aqua.Day.current(ctx)
 
-      assert [
-               %{sent_by: "aqua", content: "The moon report is written.", turn_id: daily_turn} =
-                 report
-             ] =
+      assert [%{sent_by: "aqua", content: "The moon report is written.", turn_id: nil} = report] =
                Enum.filter(rows(ctx, today.id), &(&1.kind == "report"))
 
       assert report.workspace_id == workspace.id
       assert %{"outcome" => "done", "from_turn" => ^turn_id} = Tape.payload(report)
+
+      # The report is a row for the person: no turn opened on the daily
+      # thread, and no model was asked because of it.
+      assert {:ok, []} = Tape.open_turns(ctx, today.id)
+      assert length(chats(@model)) == asked
+      refute Enum.any?(chats(@model), &(sent(&1) =~ "Report from"))
+
+      # The next turn the person starts there reads it.
+      {:ok, %{turn_id: daily_turn}} =
+        Runner.send_message(ctx, today.id, "Is the moon report done?", :no_chat, [])
 
       await_status(ctx, daily_turn, "completed")
       assert [read | _] = chats(@model) |> Enum.filter(&(sent(&1) =~ "Report from"))
@@ -1175,7 +1182,7 @@ defmodule Aqua.Providers.WorkspaceTest do
       assert [_once] = Enum.filter(rows(ctx, today.id), &(&1.kind == "report"))
     end
 
-    test "the threads a workspace thread's turn read reach the daily turn that reads its report",
+    test "the threads a workspace thread's turn read reach the next daily turn, which reads its report",
          %{ctx: ctx, daily: daily} do
       script!([reply("Working."), reply("The moon is full tonight.")])
       workspace = open!(ctx, daily)
@@ -1192,7 +1199,11 @@ defmodule Aqua.Providers.WorkspaceTest do
 
       assert %{} = Crew.drain_all(Instances.a())
       {:ok, today} = Aqua.Day.current(ctx)
-      [%{turn_id: daily_turn}] = Enum.filter(rows(ctx, today.id), &(&1.kind == "report"))
+      [%{turn_id: nil}] = Enum.filter(rows(ctx, today.id), &(&1.kind == "report"))
+
+      {:ok, %{turn_id: daily_turn}} =
+        Runner.send_message(ctx, today.id, "What did the moon thread find?", :no_chat, [])
+
       await_status(ctx, daily_turn, "completed")
 
       # What the reporting turn read rides with the report, beside the
@@ -1202,7 +1213,6 @@ defmodule Aqua.Providers.WorkspaceTest do
 
     test "a report delivered after midnight lands on the new day's daily thread",
          %{ctx: ctx, daily: daily} do
-      script!([reply("Working."), reply("Your report arrived.")])
       :ok = Aqua.put_reading(Instances.a(), ctx.user_id, %{"time_zone" => @west})
       workspace = open!(ctx, daily)
       turn = turn!(ctx, workspace.id)
@@ -1302,9 +1312,7 @@ defmodule Aqua.Providers.WorkspaceTest do
           "outcome" => "done",
           "summary" => "Second done"
         }),
-        reply("Reported the second."),
-        reply("The first is done."),
-        reply("The second is done.")
+        reply("Reported the second.")
       ])
 
       workspace = open!(ctx, daily)
@@ -1544,7 +1552,7 @@ defmodule Aqua.Providers.WorkspaceTest do
     end
 
     test "a report's file carries the read threads of the post that held it, not only the " <>
-           "reporting turn's",
+           "reporting turn's, to the next daily turn",
          %{ctx: ctx, daily: daily} do
       script!([reply("Here is the chart."), reply("More.")])
       workspace = open!(ctx, daily)
@@ -1579,11 +1587,15 @@ defmodule Aqua.Providers.WorkspaceTest do
 
       assert %{} = Crew.drain_all(Instances.a())
       {:ok, today} = Aqua.Day.current(ctx)
-      [report] = Enum.filter(rows(ctx, today.id), &(&1.kind == "report"))
+      [%{turn_id: nil} = report] = Enum.filter(rows(ctx, today.id), &(&1.kind == "report"))
       assert [%{"read_threads" => ["thr_moon"]}] = Aqua.Attachments.refs_of(report)
-      await_status(ctx, report.turn_id, "completed")
 
-      assert read_threads(ctx, report.turn_id) == Enum.sort(["thr_moon", workspace.id])
+      # The next daily turn reads the report and its file's read threads.
+      {:ok, %{turn_id: reader}} =
+        Runner.send_message(ctx, today.id, "Show me the chart.", :no_chat, [])
+
+      await_status(ctx, reader, "completed")
+      assert read_threads(ctx, reader) == Enum.sort(["thr_moon", workspace.id])
     end
   end
 

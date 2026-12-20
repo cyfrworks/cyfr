@@ -363,6 +363,7 @@ defmodule Aqua.Reader do
 
   defp words(%{kind: "opening"} = row, reading), do: {:said, opening_text(row, reading)}
   defp words(%{kind: "pointer"} = row, _reading), do: {:said, pointer_text(row)}
+  defp words(%{kind: "report", workspace_id: nil} = row, _reading), do: {:said, ended_text(row)}
   defp words(%{kind: "report"} = row, _reading), do: {:said, report_text(row)}
   defp words(%{kind: "nudge"} = row, _reading), do: {:said, server_text(row)}
 
@@ -631,6 +632,15 @@ defmodule Aqua.Reader do
 
     "[Report from the workspace thread \"#{payload["title"] || ""}\" (#{row.workspace_id}): " <>
       "#{reported(payload)}]\n" <> (row.content || "")
+  end
+
+  # A workspace thread's own report, its closing word: how its work ended,
+  # then the summary or the server's reason.
+  defp ended_text(row) do
+    case Tape.payload(row) do
+      %{"outcome" => "error"} -> "[Aqua could not run this workspace thread]\n"
+      _done -> "[This workspace thread's work was reported done]\n"
+    end <> (row.content || "")
   end
 
   # The outcome as the reading model is told it: Aqua's `done` or the

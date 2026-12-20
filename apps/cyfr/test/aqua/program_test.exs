@@ -9665,7 +9665,6 @@ defmodule Aqua.ProgramTest do
             content: "build a tip calculator",
             payload: %{"ask" => "build a tip calculator", "asked_by" => ctx.user_id}
           }),
-        pointer: %{author: "aqua", sent_by: "aqua", content: "Tip calculator app", payload: %{}},
         files: fn _thread, _message -> {:ok, []} end,
         person_id: ctx.user_id,
         origin: :interactive

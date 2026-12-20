@@ -28,10 +28,7 @@ defmodule Aqua.ReachRosterTest do
        "a failed delegation's reply returns to the asking chat"},
     {"apps/cyfr/lib/aqua/crew.ex", "work", "workspace_open"} =>
       {"apps/cyfr/test/aqua/providers/workspace_test.exs",
-       "a workspace opened from a question beside a chat, and the turn its report lands in"},
-    {"apps/cyfr/lib/aqua/crew.ex", "report", nil} =>
-      {"apps/cyfr/test/aqua/crew_test.exs",
-       "a refused workspace opening's report returns to the asking chat"},
+       "a workspace opened from a question beside a chat reads only that chat"},
     {"apps/cyfr/lib/aqua/crew.ex", "work", "canvas_send"} =>
       {"apps/cyfr/test/aqua/crew_test.exs",
        "a workspace thread's state notice is bound to the chat its work was asked beside"},
@@ -58,7 +55,6 @@ defmodule Aqua.ReachRosterTest do
     "crew_request" => {"apps/cyfr/lib/aqua/crew.ex", "deliver_request", nil},
     "crew_reply" => {"apps/cyfr/lib/aqua/crew.ex", "work", "crew_reply"},
     "workspace_open" => {"apps/cyfr/lib/aqua/crew.ex", "work", "workspace_open"},
-    "workspace_report" => {"apps/cyfr/lib/aqua/crew.ex", "report", nil},
     "canvas_send" => {"apps/cyfr/lib/aqua/crew.ex", "work", "canvas_send"},
     "card_send" => {"apps/cyfr/lib/aqua/crew.ex", "tell", nil},
     "schedule_outcome" => :sends_no_turn,

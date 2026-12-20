@@ -74,16 +74,9 @@ defmodule Aqua.Crew do
 
     * An opening (`workspace_open`) starts the workspace thread's turn
       on the opening row its transaction wrote, as the person who asked.
-    * A report (`workspace_report`) lands on the daily thread current
-      when it is delivered (`Aqua.Day`), sent by the soul, with the files
-      it carries copied from the workspace thread's posts into its own
-      row first, under an id its record decides. Where a try copies is
-      recorded before its first byte (`Arca.ConsumerReceipts.place/4`),
-      so a delivery tried again first discards what an earlier try
-      stored there, whatever day or thread that was, and the receipt
-      clears it. It opens or waits as a turn of the soul on the daily
-      thread, which tells the person.
-
+      One refused for good ends with the server's report of why in the
+      workspace thread itself (`Aqua.Tape.refuse_opening/4`). Nothing
+      a workspace thread does is delivered to a daily thread.
   A record whose workspace thread is gone is receipted `refused` and
   delivers nothing; a delivery in flight when it goes lands nothing
   (`Arca.TurnStorage.accept_message/3`).
@@ -171,7 +164,6 @@ defmodule Aqua.Crew do
     "crew_request",
     "crew_reply",
     "workspace_open",
-    "workspace_report",
     "card_send",
     "canvas_send"
   ]
@@ -188,7 +180,7 @@ defmodule Aqua.Crew do
   @title_control ~r/[\x{0}-\x{1F}\x{7F}-\x{9F}\x{2028}\x{2029}]/u
 
   @undeliverable [
-    # A request, opening or report whose asking work cannot be read
+    # A request or opening whose asking work cannot be read
     # (`Aqua.Tape.reach/2`) is never sent unbound.
     :no_cause,
     :archived,
@@ -1201,12 +1193,9 @@ defmodule Aqua.Crew do
   defp lane(%Prima.OutboxRecord{kind: "crew_reply", snapshot: snapshot}),
     do: {:reply, snapshot["asking_thread_id"]}
 
-  # A workspace thread's openings in order, and every report to the daily
-  # thread in order.
+  # A workspace thread's openings in order.
   defp lane(%Prima.OutboxRecord{kind: "workspace_open", snapshot: snapshot}),
     do: {:opening, snapshot["workspace_id"]}
-
-  defp lane(%Prima.OutboxRecord{kind: "workspace_report"}), do: :report
 
   # A thread's canvas sends, in order.
   defp lane(%Prima.OutboxRecord{kind: "card_send", snapshot: snapshot}),
@@ -1273,16 +1262,6 @@ defmodule Aqua.Crew do
         receipt: receipt(record, held, "applied")
       )
       |> delivered("applied", fn reason -> opening_refused(ctx, record, reason, held) end)
-    else
-      {:error, reason} -> refused(record, reason, held)
-    end
-  end
-
-  defp work(%Prima.OutboxRecord{kind: "workspace_report"} = record, held) do
-    with {:ok, ctx} <- continuation(held.instance, record),
-         {:ok, daily} <- Aqua.Day.current(ctx),
-         {:ok, reach} <- report_reach(ctx, record.snapshot) do
-      report(ctx, daily, record, reach, held)
     else
       {:error, reason} -> refused(record, reason, held)
     end
@@ -1458,36 +1437,6 @@ defmodule Aqua.Crew do
     end
   end
 
-  # The report's files copied under its row on today's daily thread, an
-  # earlier try's discarded first, then the row landed with its receipt;
-  # a landing that fails leaves no copy.
-  defp report(ctx, daily, %Prima.OutboxRecord{snapshot: snapshot} = record, reach, held) do
-    id = report_id(record)
-
-    with :ok <- place_copy(ctx, record, daily.id, id),
-         {:ok, files} <-
-           Aqua.Attachments.carried(ctx, snapshot["workspace_id"], snapshot["attachments"] || []),
-         {:ok, refs} <- Aqua.Attachments.copy(ctx, daily.id, id, files) do
-      ctx
-      |> Runner.send_message(daily.id, report_text(snapshot), reach,
-        id: id,
-        sent_by: Prima.AgentRef.soul_name(),
-        report: snapshot,
-        kind: "report",
-        workspace_id: snapshot["workspace_id"],
-        attachments: refs,
-        payload: report_payload(snapshot),
-        receipt: receipt(record, held, "applied")
-      )
-      |> tap(&unlanded(&1, ctx, daily.id, id))
-      |> delivered("applied", fn reason -> refused(record, reason, held) end)
-    else
-      {:error, reason} ->
-        _ = Aqua.Attachments.discard(ctx, daily.id, id)
-        refused(record, reason, held)
-    end
-  end
-
   # One message of a thread's batch: as many of its acts as fit in a
   # message's bound, oldest first, sent as the record's person in the
   # server's voice. Its acceptance judges the batch again under the
@@ -1596,7 +1545,7 @@ defmodule Aqua.Crew do
   end
 
   # The request delivered into the member's own thread, its files copied
-  # under the delivered row first, as a report's are: an earlier try's
+  # under the delivered row first: an earlier try's
   # copies discarded at its recorded place, this try's place recorded
   # before its first byte, and a landing that fails leaves no copy. A copy
   # that cannot be made ends the request with the member's failed reply
@@ -1682,7 +1631,7 @@ defmodule Aqua.Crew do
 
   defp opening_row(_ctx, _snapshot), do: {:error, :not_a_workspace}
 
-  # What an earlier try of this report stored goes before this try
+  # What an earlier try of this delivery stored goes before this try
   # copies: its place is recorded, and committed, before its first byte
   # (`Arca.ConsumerReceipts.place/4`), so a try that died leaves it
   # known, and its bytes are discarded there whatever became of the
@@ -1708,15 +1657,9 @@ defmodule Aqua.Crew do
   defp discard_earlier(_ctx, {:error, _} = refused), do: refused
 
   @doc false
-  # The report's row id, decided by its record: every try of one delivery
-  # stores its copies under the same id, so a later try finds and
-  # discards an earlier one's on the same daily thread.
-  @spec report_id(Prima.OutboxRecord.t()) :: String.t()
-  def report_id(%Prima.OutboxRecord{} = record), do: record_id(record, "msg_rpt_")
-
-  @doc false
-  # The delivered request's row id, decided by its record as a report's
-  # is: every try copies the request's files under the same id.
+  # The delivered request's row id, decided by its record: every try
+  # copies the request's files under the same id, so a later try finds
+  # and discards an earlier one's.
   @spec request_copy_id(Prima.OutboxRecord.t()) :: String.t()
   def request_copy_id(%Prima.OutboxRecord{} = record), do: record_id(record, "msg_req_")
 
@@ -1731,42 +1674,6 @@ defmodule Aqua.Crew do
       |> binary_part(0, 26)
 
     prefix <> digest
-  end
-
-  # What a report says: the summary the soul wrote in the workspace
-  # thread; the server's `error` report says Aqua could not run there, and
-  # why; a report with no summary says the thread is done.
-  defp report_text(%{"outcome" => "error", "title" => title} = snapshot) do
-    case String.trim(snapshot["summary"] || "") do
-      "" -> "Aqua could not run the workspace thread \"#{title}\"."
-      why -> "Aqua could not run the workspace thread \"#{title}\": #{why}"
-    end
-  end
-
-  defp report_text(%{"summary" => summary} = snapshot) when is_binary(summary) do
-    case String.trim(summary) do
-      "" -> done(snapshot)
-      text -> text
-    end
-  end
-
-  defp report_text(snapshot), do: done(snapshot)
-
-  defp done(%{"title" => title}), do: "The workspace thread \"#{title}\" is done."
-
-  # What a report row names beside its text: the workspace thread and its
-  # title, the outcome, the turn it came from, whose read threads a turn
-  # reading it joins (`from_turn`), the read threads the record kept, and
-  # whether its summary was cut.
-  defp report_payload(snapshot) do
-    %{
-      "workspace" => snapshot["workspace_id"],
-      "title" => snapshot["title"],
-      "outcome" => snapshot["outcome"],
-      "from_turn" => snapshot["turn_id"],
-      "read_threads" => snapshot["read_threads"] || [],
-      "truncated" => snapshot["truncated"] == true
-    }
   end
 
   # A send's answer: landed with its receipt, a receipt already there, a
@@ -1812,8 +1719,8 @@ defmodule Aqua.Crew do
     |> delivered("refused", fn cannot -> refused(record, cannot, held) end)
   end
 
-  # An opening whose delivery is refused for good: the daily thread is
-  # told why its work could not start, by the server's `error` report
+  # An opening whose delivery is refused for good: the workspace thread
+  # says why its work could not start, by the server's `error` report
   # with the refused receipt in its transaction (`Aqua.Tape.refuse_opening/4`),
   # unless nobody is left to tell or the work was never refused
   # (`@untold`), when the receipt alone is written.
@@ -1824,9 +1731,7 @@ defmodule Aqua.Crew do
       ctx
       |> Tape.refuse_opening(snapshot["workspace_id"], snapshot["opening_id"], %{
         receipt: receipt(record, held, "refused"),
-        summary: "the work could not start (#{Aqua.Ops.render_refusal(reason)})",
-        person_id: snapshot["person_id"],
-        origin: snapshot["origin"]
+        summary: "the work could not start (#{Aqua.Ops.render_refusal(reason)})"
       })
       |> case do
         {:ok, _thread} -> {:ok, "refused"}
@@ -1908,18 +1813,6 @@ defmodule Aqua.Crew do
   end
 
   defp request_row(_ctx, _request_id), do: {:error, :not_addressable}
-
-  # A report's reach (`Aqua.Tape.reach/2`): its reporting turn's, or, for
-  # the server's report of an opening refused before any turn, that
-  # opening's.
-  defp report_reach(ctx, %{"turn_id" => turn_id}) when is_binary(turn_id),
-    do: Tape.reach(ctx, {:turn, turn_id})
-
-  defp report_reach(ctx, %{"opening_id" => opening_id}) when is_binary(opening_id) do
-    with {:ok, opening} <- Tape.message(ctx, opening_id), do: Tape.reach(ctx, {:opening, opening})
-  end
-
-  defp report_reach(_ctx, _snapshot), do: {:error, :no_cause}
 
   # A state notice's reach: a workspace thread's state tells of that
   # thread's work, beside the chat its work was asked beside; the shelf

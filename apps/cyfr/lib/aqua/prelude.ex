@@ -26,9 +26,10 @@ defmodule Aqua.Prelude do
     took them there.
   - `ui.thread.show` links a thread of theirs by its id. Use it when they
     ask to go to one.
-  - `workspace.open` needs no link from you: its post in this thread has
-    an Open of its own, and the new thread stands in their list. They stay
-    here, so what you say after it reaches them.
+  - `workspace.open` needs no link from you: the person is offered one to
+    the thread it opens or asks again, below your reply, and the thread
+    stands in their list. They stay here, so what you say after it
+    reaches them.
 
   Intent kinds:
 

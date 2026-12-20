@@ -3,10 +3,10 @@
 
 defmodule Arca.WorkspaceStorageTest do
   @moduledoc """
-  A workspace thread's rows: opened in one transaction with its opening,
-  its pointer and its record, or none of them; its state moved by the
-  write that moves it; and a row that names it landing only while it
-  stands.
+  A workspace thread's rows: opened in one transaction with its opening
+  and its record, or none of them, writing nothing on a daily thread; its
+  state moved by the write that moves it; and how its work ended, a row
+  of its own.
   """
 
   use ExUnit.Case, async: false
@@ -45,7 +45,6 @@ defmodule Arca.WorkspaceStorageTest do
           content: "write the moon report",
           payload: %{"ask" => "write the moon report"}
         },
-        pointer: %{author: "aqua", sent_by: "aqua", content: "Moon report", payload: %{}},
         files: fn _thread, _message -> {:ok, []} end,
         person_id: actor.user_id,
         origin: :interactive
@@ -58,6 +57,9 @@ defmodule Arca.WorkspaceStorageTest do
     {:ok, records} = Arca.Outbox.pending(actor, "crew_delivery", kind)
     records
   end
+
+  # Every report row of the athanor's workspace threads, oldest first.
+  defp reports(actor), do: Arca.Test.Room.reports(actor)
 
   defp state(actor, id), do: elem(Threads.get(actor, id), 1).workspace_state
 
@@ -108,15 +110,28 @@ defmodule Arca.WorkspaceStorageTest do
       })
   end
 
-  test "an opening commits its thread, opening, pointer and record together, or none of them",
+  test "an opening commits its thread, opening and record together, or none of them, and " <>
+         "writes nothing on the daily thread",
        %{actor: actor, daily: daily} do
     workspace = open!(actor, daily)
+    id = workspace.id
 
     assert %{kind: "workspace", workspace_state: "open", opened_from: "msg_ask"} = workspace
     assert [%{kind: "opening", sent_by: "person"}] = Threads.messages(actor, workspace.id)
-    assert [%{kind: "pointer", workspace_id: id}] = Threads.messages(actor, daily.id)
-    assert id == workspace.id
+    assert Threads.messages(actor, daily.id) == []
     assert [%{source_kind: "thread", source_id: ^id}] = records(actor, "workspace_open")
+
+    # A further ask writes nothing there either.
+    {:ok, _again} =
+      TurnStorage.open_workspace(actor, opening(actor, daily, %{workspace_id: workspace.id}))
+
+    assert Threads.messages(actor, daily.id) == []
+
+    # The person's own words, naming no post, name no daily thread at all.
+    assert {:ok, %{workspace: %{id: own}}} =
+             TurnStorage.open_workspace(actor, opening(actor, daily, %{daily_id: nil}))
+
+    assert [%{kind: "opening"}] = Threads.messages(actor, own)
 
     # A refusal after the files were stored writes no row.
     refused =
@@ -125,9 +140,9 @@ defmodule Arca.WorkspaceStorageTest do
       })
 
     assert {:error, :storage_full} = TurnStorage.open_workspace(actor, refused)
-    assert [_one] = Threads.list(actor, kind: "workspace")
-    assert [_pointer] = Threads.messages(actor, daily.id)
-    assert [_record] = records(actor, "workspace_open")
+    assert [_, _] = Threads.list(actor, kind: "workspace")
+    assert Threads.messages(actor, daily.id) == []
+    assert [_, _, _] = records(actor, "workspace_open")
 
     # Only a daily thread opens one, and only an athanor's own.
     assert {:error, :not_a_daily_thread} =
@@ -138,7 +153,7 @@ defmodule Arca.WorkspaceStorageTest do
     assert {:error, :not_found} = TurnStorage.open_workspace(other, opening(other, daily, %{}))
   end
 
-  test "a deletion leaves nothing of a report, whichever comes first: one that landed goes with it, and one after it lands nothing",
+  test "a deletion leaves nothing of a report an earlier release left on a daily thread, whichever comes first: one that landed goes with it, and one after it lands nothing",
        %{actor: actor, daily: daily} do
     report = fn workspace ->
       %{
@@ -237,7 +252,7 @@ defmodule Arca.WorkspaceStorageTest do
 
     one = start!(actor, opening_turn!(actor, workspace, first))
 
-    {:ok, %{workspace_state: "open"}} =
+    {:ok, %{workspace: %{workspace_state: "open"}}} =
       TurnStorage.report_workspace(actor, one.id, "done", %{
         fence: one.fence,
         summary: "First done"
@@ -255,14 +270,13 @@ defmodule Arca.WorkspaceStorageTest do
     finish!(actor, one)
     two = start!(actor, opening_turn!(actor, workspace, second))
 
-    {:ok, %{workspace_state: "done"}} =
+    {:ok, %{workspace: %{workspace_state: "done"}}} =
       TurnStorage.report_workspace(actor, two.id, "done", %{
         fence: two.fence,
         summary: "Second done"
       })
 
-    assert ["First done", "Second done"] =
-             for(record <- records(actor, "workspace_report"), do: record.snapshot["summary"])
+    assert ["First done", "Second done"] = for(report <- reports(actor), do: report.summary)
 
     assert state(actor, workspace.id) == "done"
   end
@@ -427,8 +441,7 @@ defmodule Arca.WorkspaceStorageTest do
     turns
   end
 
-  defp report_outcomes(actor),
-    do: for(r <- records(actor, "workspace_report"), do: r.snapshot["outcome"])
+  defp report_outcomes(actor), do: for(r <- reports(actor), do: r.outcome)
 
   test "Aqua reports its work done; failed and needs_you are no outcome: a thread waits on its person only through a card",
        %{actor: actor, daily: daily} do
@@ -439,17 +452,23 @@ defmodule Arca.WorkspaceStorageTest do
                TurnStorage.report_workspace(actor, turn.id, outcome, %{fence: turn.fence})
     end
 
-    assert records(actor, "workspace_report") == []
+    assert reports(actor) == []
 
-    assert {:ok, %{workspace_state: "done"}} =
+    assert {:ok, %{workspace: %{workspace_state: "done"}, report: row}} =
              TurnStorage.report_workspace(actor, turn.id, "done", %{
                fence: turn.fence,
                summary: "The account is set up."
              })
 
-    assert [%{snapshot: snapshot}] = records(actor, "workspace_report")
-    assert %{"outcome" => "done", "turn_id" => turn_id} = snapshot
-    assert turn_id == turn.id
+    # The report is a row of the thread itself, the soul's, of no turn, and
+    # nothing is left for a daily thread: no record, no row there.
+    assert [%{outcome: "done", summary: "The account is set up.", turn_id: nil} = report] =
+             reports(actor)
+
+    assert %{thread_id: thread_id, author: "aqua"} = report
+    assert thread_id == workspace.id
+    assert %{kind: "report", sent_by: "aqua", workspace_id: nil} = row
+    assert Threads.messages(actor, daily.id) == []
 
     # The turn reported, read from its own row: it takes no second report.
     assert {:error, :reported} =
@@ -481,12 +500,10 @@ defmodule Arca.WorkspaceStorageTest do
 
       case @reported do
         nil ->
-          assert records(actor, "workspace_report") == []
+          assert reports(actor) == []
 
         outcome ->
-          assert [%{snapshot: %{"outcome" => ^outcome, "summary" => summary}}] =
-                   records(actor, "workspace_report")
-
+          assert [%{outcome: ^outcome, summary: summary, author: "system"}] = reports(actor)
           assert summary == "the model could not be reached"
       end
     end
@@ -589,7 +606,7 @@ defmodule Arca.WorkspaceStorageTest do
       assert {:ok, %{status: "cancelled"}} = TurnStorage.get(actor, turn.id)
       assert state(actor, workspace.id) == "stopped"
       assert open_turns(actor, workspace.id) == []
-      assert records(actor, "workspace_report") == []
+      assert reports(actor) == []
     end
 
     test "with a crew member running and Aqua idle: the member's turn ends with no reply",
@@ -605,7 +622,7 @@ defmodule Arca.WorkspaceStorageTest do
       assert state(actor, workspace.id) == "stopped"
       assert open_turns(actor, child.id) == []
       assert {:ok, []} = Arca.Outbox.pending(actor, "crew_delivery", "crew_reply")
-      assert records(actor, "workspace_report") == []
+      assert reports(actor) == []
     end
 
     test "with Aqua and a crew member running: all ends",
@@ -617,7 +634,7 @@ defmodule Arca.WorkspaceStorageTest do
       assert {:ok, %{cancelled: cancelled}} = stop!(actor, workspace)
       assert Enum.sort(Enum.map(cancelled, & &1.turn_id)) == Enum.sort([turn.id, member.id])
       assert state(actor, workspace.id) == "stopped"
-      assert records(actor, "workspace_report") == []
+      assert reports(actor) == []
     end
 
     test "each turn it ends that had started leaves the line that names who stopped it; " <>
@@ -869,22 +886,22 @@ defmodule Arca.WorkspaceStorageTest do
 
     refuse = fn ->
       TurnStorage.refuse_opening(actor, workspace.id, opening.id, %{
-        summary: "the work could not start (a limit was reached)",
-        person_id: actor.user_id,
-        origin: "interactive"
+        summary: "the work could not start (a limit was reached)"
       })
     end
 
-    assert {:ok, %{workspace_state: "error"}} = refuse.()
+    assert {:ok, %{workspace: %{workspace_state: "error"}, report: row}} = refuse.()
     assert {:ok, %{status: "error"}} = Threads.get_message(actor, opening.id)
 
-    assert [%{snapshot: %{"outcome" => "error", "read_threads" => []} = snapshot}] =
-             records(actor, "workspace_report")
+    assert [%{outcome: "error", turn_id: nil, author: "system", thread_id: thread_id} = report] =
+             reports(actor)
 
-    assert snapshot["turn_id"] == nil
-    assert snapshot["summary"] == "the work could not start (a limit was reached)"
+    assert thread_id == workspace.id
+    assert report.summary == "the work could not start (a limit was reached)"
+    assert row.thread_id == workspace.id
+    assert Threads.messages(actor, daily.id) == []
     assert {:error, :opening_ended} = refuse.()
-    assert length(records(actor, "workspace_report")) == 1
+    assert length(reports(actor)) == 1
 
     assert {:error, :opening_ended} =
              TurnStorage.accept_message(actor, workspace.id, %{
@@ -913,11 +930,9 @@ defmodule Arca.WorkspaceStorageTest do
     {:ok, _} = ended!(actor, turn, "completed")
     assert state(actor, workspace.id) == "open"
 
-    assert {:ok, %{workspace_state: "done"}} =
+    assert {:ok, %{workspace: %{workspace_state: "done"}, report: nil}} =
              TurnStorage.refuse_opening(actor, workspace.id, opening.id, %{
-               summary: "the work could not start",
-               person_id: actor.user_id,
-               origin: "interactive"
+               summary: "the work could not start"
              })
 
     assert {:ok, %{status: "error"}} = Threads.get_message(actor, opening.id)
@@ -944,9 +959,7 @@ defmodule Arca.WorkspaceStorageTest do
 
     assert {:ok, _} =
              TurnStorage.refuse_opening(actor, workspace.id, opening.id, %{
-               summary: "old delivery refused",
-               person_id: actor.user_id,
-               origin: "interactive"
+               summary: "old delivery refused"
              })
 
     assert state(actor, workspace.id) == "done"
@@ -1022,9 +1035,7 @@ defmodule Arca.WorkspaceStorageTest do
 
     {:ok, _} =
       TurnStorage.refuse_opening(actor, workspace.id, opening.id, %{
-        summary: "old opening refused",
-        person_id: actor.user_id,
-        origin: "interactive"
+        summary: "old opening refused"
       })
 
     assert state(actor, workspace.id) == "done"
@@ -1064,9 +1075,7 @@ defmodule Arca.WorkspaceStorageTest do
 
     {:ok, _} =
       TurnStorage.refuse_opening(actor, workspace.id, opening.id, %{
-        summary: "new work could not start",
-        person_id: actor.user_id,
-        origin: "interactive"
+        summary: "new work could not start"
       })
 
     assert state(actor, workspace.id) == "error"
@@ -1076,9 +1085,7 @@ defmodule Arca.WorkspaceStorageTest do
   describe "an opening refused for good, by the thread's own order" do
     defp refuse(actor, workspace, opening) do
       TurnStorage.refuse_opening(actor, workspace.id, opening.id, %{
-        summary: "the work could not start",
-        person_id: actor.user_id,
-        origin: "interactive"
+        summary: "the work could not start"
       })
     end
 
@@ -1102,7 +1109,7 @@ defmodule Arca.WorkspaceStorageTest do
 
       {:ok, _} = refuse(actor, first, older)
       assert state(actor, first.id) == "open"
-      assert records(actor, "workspace_report") == []
+      assert reports(actor) == []
       {:ok, _} = refuse(actor, first, newer)
       assert state(actor, first.id) == "error"
       assert report_outcomes(actor) == ["error"]
@@ -1131,9 +1138,11 @@ defmodule Arca.WorkspaceStorageTest do
 
       {:ok, _} = refuse(actor, stopped, waiting)
       assert state(actor, stopped.id) == "stopped"
-      assert records(actor, "workspace_report") == []
+      assert reports(actor) == []
 
-      # An error no report could tell: its turn's stored origin reads as none.
+      # An error whose turn's stored origin reads as none: its report is a
+      # row of the thread itself, which needs nobody's identity, so it is
+      # told all the same, and the refusal after it adds none.
       {:ok, other} = Arca.Test.Days.thread(actor)
       {failed, turn} = at_work!(actor, other)
       waiting = asked_again!(actor, other, failed)
@@ -1144,11 +1153,12 @@ defmodule Arca.WorkspaceStorageTest do
 
       {:ok, _} = ended!(actor, turn, "cancelled", %{ended_by: :recovery})
       assert ended_as(actor, turn) == "error"
-      assert records(actor, "workspace_report") == []
+      assert [%{outcome: "error", thread_id: told}] = reports(actor)
+      assert told == failed.id
 
       {:ok, _} = refuse(actor, failed, waiting)
       assert state(actor, failed.id) == "error"
-      assert records(actor, "workspace_report") == []
+      assert [%{thread_id: ^told}] = reports(actor)
     end
 
     test "a report or a person's post either side of the refusal: the later word stands",
