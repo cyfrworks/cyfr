@@ -597,11 +597,14 @@ defmodule Aqua.Crew do
         line
 
       points ->
-        head = points |> Enum.take(max + 1) |> Enum.join()
+        # `plain/1` leaves single spaces and none at either end, so the
+        # last space within one more than the bound ends the last word
+        # that fits.
+        head = Enum.take(points, max + 1)
 
-        case Regex.run(~r/^(.*\S)\s/su, head) do
-          [_, cut] -> cut
+        case Enum.find_index(Enum.reverse(head), &(&1 == " ")) do
           nil -> points |> Enum.take(max) |> Enum.join()
+          from_end -> head |> Enum.take(max - from_end) |> Enum.join()
         end
     end
   end
