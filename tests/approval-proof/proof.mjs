@@ -1182,7 +1182,7 @@ async function main() {
     await page.locator(`button[phx-click="ask_revoke"][phx-value-id="${ids[WORK.name]}"]`).click({ timeout: 30_000 });
     await answerAsk(page);
     // The one reagent whose standing answer names it asks its line again.
-    const revoked = await told(page, "Allowed, no longer served: ");
+    const revoked = await told(page, "Will ask again: ");
     // Root B's decided entry, held to its next use, is refused.
     const b1Use = useOf(b1, "GET", "https://api.openai.com/v1/models");
     const usedB1 = await used(b1Use);

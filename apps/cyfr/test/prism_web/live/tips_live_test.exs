@@ -8,6 +8,8 @@ defmodule PrismWeb.TipsLiveTest do
   """
   use PrismWeb.ConnCase, async: false
 
+  import Prima.Test.Wait
+
   alias PrismWeb.{Nav, TipsLive}
 
   test "Settings lists Tips" do
@@ -62,14 +64,19 @@ defmodule PrismWeb.TipsLiveTest do
            )
   end
 
-  test "the canvases tip says where Aqua's button stands", %{conn: conn} do
+  # Ctrl+J opens the thread on screen, which may be a chat: the tip names
+  # the one place where what is written goes to Aqua.
+  test "the canvases tip says in which thread to ask Aqua, and by no key that opens a chat",
+       %{conn: conn} do
     {view, _html} = conn |> log_in_user(test_user()) |> mount_athanor("/tips")
 
     assert has_element?(
              view,
              "#tip-canvases",
-             "press Aqua's button, at the top left (Ctrl+J)"
+             "press Aqua above the list of your threads, then Today in it, and say there what you want to see"
            )
+
+    refute render(view) =~ "Ctrl+J"
   end
 
   test "the people tip says a browser's link opens only here while CYFR has no browser address and the CYFR app takes the same link or its QR code, and the keys tip says each key needs a confirmation and the terminal waits for Enter",
@@ -122,8 +129,6 @@ defmodule PrismWeb.TipsLiveTest do
   test "the cards tip says where Aqua asks, what a card takes and where a longer job goes",
        %{conn: conn} do
     {view, _html} = conn |> log_in_user(test_user()) |> mount_athanor("/tips")
-
-    assert List.keyfind(TipsLive.show_me(), "cards", 0) == {"cards", "/"}
 
     for words <- [
           "Aqua writes its work on the thread's canvas as cards",
@@ -182,8 +187,10 @@ defmodule PrismWeb.TipsLiveTest do
 
       conn = log_in_user(conn, user)
 
-      # People is the administrators'.
-      for {id, path} <- TipsLive.show_me(), unquote(admin?) or id != "people" do
+      # People is the administrators'. A tip whose Show me is the panel's
+      # presses is the test below.
+      for {id, path} when is_binary(path) <- TipsLive.show_me(),
+          unquote(admin?) or id != "people" do
         {view, _html} = mount_athanor(conn, "/tips")
         to = athanor_path(path)
 
@@ -194,5 +201,62 @@ defmodule PrismWeb.TipsLiveTest do
         assert {:ok, _page, _html} = live(conn, to)
       end
     end
+  end
+
+  # The presses as the browser makes them, from a chat on screen: a link to
+  # the desktop's address would leave it there. Nor can the link have an
+  # address beside them: the page's script then makes no press of it.
+  for posture <- ~w(hand desk) do
+    test "Show me of the cards goes from a chat to today's canvas, under the tab that lists workspace threads, at a #{posture}",
+         %{conn: conn} do
+      user = test_user()
+      conn = log_in_user(conn, user)
+      {:ok, chat} = Sanctum.SharedThreads.create(instance(), user.user_id, "Garden club")
+      {view, _html} = mount_athanor(conn, "/tips")
+      refute has_element?(view, "#tip-cards-show[data-phx-link]")
+
+      [presses] =
+        view
+        |> element("#tip-cards-show", "Show me")
+        |> render()
+        |> LazyHTML.from_fragment()
+        |> LazyHTML.attribute("phx-click")
+
+      {desktop, _html} = mount_desktop(conn, unquote(posture))
+      panel = find_live_child(desktop, "aqua-panel")
+      on? = &has_element?(panel, &1)
+      row = "#aqua-strip-thread-#{chat.id}"
+      wait_until(fn -> on?.("#aqua-strip-chats") end)
+      panel |> element("#aqua-strip-chats") |> render_click()
+      panel |> element(row <> " button") |> render_click()
+      wait_until(fn -> shown(desktop) == chat.id end)
+
+      # They are the table's, each to the panel, in its order.
+      {"cards", {:panel, events}} = List.keyfind(TipsLive.show_me(), "cards", 0)
+      pushed = for ["push", push] <- Jason.decode!(presses), do: push
+
+      assert Enum.map(pushed, &{&1["event"], &1["value"] || %{}, &1["target"]}) ==
+               for(
+                 {event, value} <- events,
+                 do: {event, value |> Jason.encode!() |> Jason.decode!(), "#aqua-panel-root"}
+               )
+
+      for %{"event" => event, "target" => target} = push <- pushed,
+          do: panel |> with_target(target) |> render_click(event, push["value"] || %{})
+
+      wait_until(fn -> shown(desktop) == "daily" end)
+      assert on?.(~s(#aqua-panel-button[aria-selected="true"]))
+      # The canvas, and neither the strip nor the messages over it.
+      assert on?.(~s|#aqua-panel-root[data-showing="thread"]:not([data-open])|)
+      Cyfr.Test.Sandbox.end_views()
+    end
+  end
+
+  defp instance, do: Arca.Test.SuiteBoot.instance()
+
+  # The thread the desktop shows.
+  defp shown(desktop) do
+    render(desktop)
+    :sys.get_state(desktop.pid).socket.assigns.shown
   end
 end

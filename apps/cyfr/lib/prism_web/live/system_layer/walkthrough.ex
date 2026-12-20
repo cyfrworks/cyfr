@@ -10,12 +10,13 @@ defmodule PrismWeb.SystemLayer.Walkthrough do
 
   It is no prompt. It asks nothing, grants nothing and waits in no queue:
   the page under it stays live, nothing is dimmed and no focus is held.
-  Of the person's own it reads and writes one thing, the key `walkthrough`
-  of `users.prefs`. Going to a step's place does what the person's own
-  press of that place does, by that press's one event and nothing beside
-  it: the message box is come to by the panel's Today, which makes today's
-  thread where the day has none, and its posts are then read as they come
-  in sight, by the pane's own rule.
+  Of the person's own it writes one thing, the key `walkthrough` of
+  `users.prefs`, and reads that and whether Aqua has a crew member to run
+  on. Going to a step's place does what the person's own press of that
+  place does, by that press's one event and nothing beside it: the message
+  box is come to by the panel's Today, which makes today's thread where the
+  day has none, and its posts are then read as they come in sight, by the
+  pane's own rule.
 
   `@walks` holds every walkthrough whole, each word a person reads among
   them. A step is:
@@ -33,6 +34,9 @@ defmodule PrismWeb.SystemLayer.Walkthrough do
       those before it once its `when`, a selector, is on the page. The last
       is the step done; until then its Next is quiet, since the page's own
       button is the one to press.
+    * `unset`, for a step that promises Aqua's work: the title and words it
+      has instead while Aqua has no crew member to run on
+      (`aqua.list`'s `member_refusal`), read as the step is come to.
 
   The `first` one offers itself: its first step is the offer, shown to
   whom `first_step/1` says, where its target is before them and nowhere
@@ -111,7 +115,12 @@ defmodule PrismWeb.SystemLayer.Walkthrough do
         keep: ["#aqua-panel-pane-links", "#aqua-panel-pane-reads-notice"],
         title: "Ask Aqua something",
         words:
-          "Write here as you would to a person. Try: “Make a card with three things I should do today.”"
+          "Write here as you would to a person. Try: “Make a card with three things I should do today.”",
+        unset: %{
+          title: "Aqua needs a program first",
+          words:
+            "This is where you write to Aqua. To answer, it needs a program or a key: press Back to set one up on Aqua's page, or find Aqua in Settings later."
+        }
       },
       %{
         place: :strip,
@@ -125,7 +134,12 @@ defmodule PrismWeb.SystemLayer.Walkthrough do
         target: "#canvas",
         title: "Aqua's work shows here",
         words:
-          "Tasks, notes and its questions to you appear as cards. When something needs your answer, a button at the foot of the screen says so."
+          "Tasks, notes and its questions to you appear as cards. When something needs your answer, a button at the foot of the screen says so.",
+        unset: %{
+          title: "Aqua's work will show here",
+          words:
+            "Once Aqua has a program or a key, its tasks, notes and questions to you appear here as cards. Until then, Aqua puts nothing here."
+        }
       },
       %{
         place: :strip,
@@ -207,7 +221,8 @@ defmodule PrismWeb.SystemLayer.Walkthrough do
   defp first_step(_none_kept), do: 0
 
   @impl true
-  def mount(socket), do: {:ok, assign(socket, walk: nil, step: 0, moves: 0, read: false)}
+  def mount(socket),
+    do: {:ok, assign(socket, walk: nil, step: 0, moves: 0, read: false, unset: false)}
 
   @impl true
   def update(assigns, socket) do
@@ -229,7 +244,7 @@ defmodule PrismWeb.SystemLayer.Walkthrough do
        when is_binary(athanor) and is_binary(user_id) do
     with {:ok, user} <- Users.get(ctx.instance, user_id),
          step when is_integer(step) <- user |> Users.prefs() |> first_step(),
-         do: assign(socket, walk: "first", step: min(step, length(steps("first")) - 1)),
+         do: socket |> assign(:walk, "first") |> at(min(step, length(steps("first")) - 1)),
          else: (_shown_nothing -> socket)
   end
 
@@ -257,7 +272,21 @@ defmodule PrismWeb.SystemLayer.Walkthrough do
   # `moves` counts the moves a press made: the hook goes to the step's
   # place at each, and stays where the person is on a page opened again.
   defp move(socket, step),
-    do: socket |> assign(step: step) |> update(:moves, &(&1 + 1)) |> keep(step)
+    do: socket |> at(step) |> update(:moves, &(&1 + 1)) |> keep(step)
+
+  # At `step`, with whether Aqua has nothing to run on where its words ask.
+  # A list that cannot be read changes no words.
+  defp at(%{assigns: %{walk: walk}} = socket, step) do
+    unset? = walk |> steps() |> Enum.at(step) |> is_map_key(:unset)
+    assign(socket, step: step, unset: unset? and aqua_unset?(socket))
+  end
+
+  defp aqua_unset?(socket) do
+    case PrismWeb.Ops.call_tool(socket, "aqua.list", %{"detail" => true}) do
+      {:ok, %{guides: guides}} -> Enum.any?(guides, &is_map_key(&1, :member_refusal))
+      _unread -> false
+    end
+  end
 
   defp leave(socket), do: socket |> keep("done") |> assign(:walk, nil)
 
@@ -280,6 +309,7 @@ defmodule PrismWeb.SystemLayer.Walkthrough do
   def render(assigns) do
     steps = steps(assigns.walk)
     now = Enum.at(steps, assigns.step)
+    now = if assigns.unset, do: Map.merge(now, now.unset), else: now
     last? = assigns.step == length(steps) - 1
 
     assigns =
