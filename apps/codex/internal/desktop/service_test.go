@@ -687,7 +687,9 @@ func TestALockBeforeTheFirstConnectionErasesTheKeyAndTheProof(t *testing.T) {
 	if m := b.next(t); m.Type != TypeLocked {
 		t.Fatalf("main heard %+v", m)
 	}
-	if page := b.press("/recovery", url.Values{"proof": {proof[1]}}).Body.String(); strings.Contains(page, code[1]) {
+	// Neither as drawn nor as typed.
+	if page := b.press("/recovery", url.Values{"proof": {proof[1]}}).Body.String(); strings.Contains(page, code[1]) ||
+		strings.Contains(page, strings.ReplaceAll(code[1], "<wbr>", "")) {
 		t.Fatalf("the proof still shows the recovery code after the lock:\n%s", page)
 	}
 }
