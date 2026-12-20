@@ -1662,12 +1662,12 @@ defmodule PrismWeb.VaultLiveTest do
 
       assert ask_card(view).sentence =~
                Sanctum.Catalog.words("vault.revoke").sentence <>
-                 " Its shares: none. Allowed, no longer served: r:local.grok."
+                 " Its shares: none. Will ask again: r:local.grok."
 
       html = answer_ask(view)
 
       assert html =~
-               "Done. Credential: Bound key. Its shares: none. Allowed, no longer served: " <>
+               "Done. Credential: Bound key. Its shares: none. Will ask again: " <>
                  "r:local.grok."
 
       refute html =~ "failed"
@@ -4082,7 +4082,7 @@ defmodule PrismWeb.VaultLiveTest do
                title: "Revoke the credential bridge-token?",
                sentence:
                  Sanctum.Catalog.words("vault.revoke").sentence <>
-                   " Its shares: none. Allowed, no longer served: none. " <> unknown,
+                   " Its shares: none. Will ask again: none. " <> unknown,
                label: "Revoke entry"
              }
 

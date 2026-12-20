@@ -96,7 +96,12 @@ defmodule PrismWeb.LinkScreensTest do
       assert has_element?(view, ~s([data-test="invitation-save-qr"]), "Save QR code")
 
       # Copy QR code is the page's script's to show, where the browser can.
-      assert has_element?(view, ~s([data-test="invitation-copy-qr"].hidden), "Copy QR code")
+      assert has_element?(
+               view,
+               ~s(button[data-copy][data-test="invitation-copy-qr"].hidden [data-copy-label]),
+               "Copy QR code"
+             )
+
       refute has_element?(view, ~s([data-test="invitation-local"]))
 
       [copy] =

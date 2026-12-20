@@ -926,11 +926,13 @@ defmodule Sanctum.Providers.Vault do
   defp lines([]), do: "none"
   defp lines(lines), do: lines
 
+  # Read in the question and in the receipt alike, so each label is true
+  # before the act and after it.
   defp effect_labels,
     do: [
       {"entry", "Credential"},
       {"shares", "Its shares"},
-      {"affected", "Allowed, no longer served"},
+      {"affected", "Will ask again"},
       {"value", "Its value"}
     ]
 

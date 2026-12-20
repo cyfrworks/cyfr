@@ -680,13 +680,7 @@ defmodule PrismWeb.LoginLive do
                 <dt class="text-label text-text-secondary">{label}</dt>
                 <dd class="flex items-center gap-2">
                   <code class="min-w-0 flex-1 break-all rounded-md bg-surface-overlay px-2 py-2 text-label text-text-primary">{text}</code>
-                  <.button
-                    variant="ghost"
-                    aria-label={"Copy the " <> String.downcase(label)}
-                    phx-click={Phoenix.LiveView.JS.dispatch("phx:clipboard", detail: %{text: text})}
-                  >
-                    Copy
-                  </.button>
+                  <.copy_button text={text} what={"the " <> String.downcase(label)} />
                 </dd>
               </div>
             </dl>

@@ -76,6 +76,29 @@ defmodule PrismWeb.ConnectionsSharedTest do
       assert press =~ "https://cyfr.example/hooks/wh_1"
       refute hd(LazyHTML.attribute(button, "class")) =~ "bg-accent-primary"
     end
+
+    test "with no text copies what its page's script writes: marked to answer, with no press of its own" do
+      button =
+        render_component(&CoreComponents.copy_button/1, label: "Copy QR code")
+        |> LazyHTML.from_fragment()
+        |> LazyHTML.query("button[data-copy]")
+
+      assert button |> LazyHTML.query("[data-copy-label]") |> LazyHTML.text() == "Copy QR code"
+      assert LazyHTML.attribute(button, "phx-click") == []
+    end
+
+    # A button of a page's own that copies is drawn without what the browser
+    # answers into, and a press of it says nothing.
+    test "is the one way a page copies: no other dispatches the copy" do
+      lib = Path.expand("../../lib", __DIR__)
+
+      copying =
+        for path <- Prima.Test.SourceTree.files!(Path.join(lib, "**/*.{ex,heex}")),
+            Prima.Test.SourceTree.read(path) =~ "phx:clipboard",
+            do: Path.relative_to(path, lib)
+
+      assert copying == ["prism_web/components/core_components.ex"]
+    end
   end
 
   describe "a row's answer" do

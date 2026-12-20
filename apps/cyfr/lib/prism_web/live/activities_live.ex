@@ -50,8 +50,6 @@ defmodule PrismWeb.ActivitiesLive do
 
   alias Cyfr.Bus
 
-  alias Phoenix.LiveView.JS
-
   require Logger
 
   @page_size 50
@@ -863,31 +861,23 @@ defmodule PrismWeb.ActivitiesLive do
       <dl class="grid grid-cols-2 md:grid-cols-4 gap-3 text-note">
         <div class="min-w-0">
           <dt class="text-label text-text-muted">Request ID</dt>
-          <dd class="text-text-primary mt-0.5 font-mono text-label flex items-center gap-1.5">
+          <dd class="text-text-primary mt-0.5 font-mono text-label flex flex-wrap items-center gap-1.5">
             <span class="min-w-0 break-words">
               <.machine_name text={@tree.request_id || "—"} />
             </span>
-            <button
+            <.copy_button
               :if={@tree.request_id}
-              phx-click={JS.dispatch("phx:clipboard", detail: %{text: @tree.request_id})}
-              class="text-text-muted hover:text-text-secondary shrink-0"
-              title="Copy"
-            >
-              <.icon name="clipboard" class="h-3.5 w-3.5" />
-            </button>
+              text={@tree.request_id}
+              what="the request ID"
+              class="-ml-4 font-sans"
+            />
           </dd>
         </div>
         <div :if={@decision} class="min-w-0">
           <dt class="text-label text-text-muted">Call ID</dt>
-          <dd class="text-text-primary mt-0.5 font-mono text-label flex items-center gap-1.5">
+          <dd class="text-text-primary mt-0.5 font-mono text-label flex flex-wrap items-center gap-1.5">
             <span class="min-w-0 break-words"><.machine_name text={@decision.call_id} /></span>
-            <button
-              phx-click={JS.dispatch("phx:clipboard", detail: %{text: @decision.call_id})}
-              class="text-text-muted hover:text-text-secondary shrink-0"
-              title="Copy"
-            >
-              <.icon name="clipboard" class="h-3.5 w-3.5" />
-            </button>
+            <.copy_button text={@decision.call_id} what="the call ID" class="-ml-4 font-sans" />
           </dd>
         </div>
         <div :if={@log != %{}} class="min-w-0">
@@ -1018,39 +1008,21 @@ defmodule PrismWeb.ActivitiesLive do
         <section :if={@has_input} class={if !@has_right, do: "md:col-span-2", else: ""}>
           <div class="flex items-center justify-between mb-1">
             <h4 class="text-label font-medium text-text-secondary">Input</h4>
-            <button
-              phx-click={JS.dispatch("phx:clipboard", detail: %{text: format_input(f(@log, :input))})}
-              class="text-text-muted hover:text-text-secondary"
-              title="Copy"
-            >
-              <.icon name="clipboard" class="h-3.5 w-3.5" />
-            </button>
+            <.copy_button text={format_input(f(@log, :input))} what="the input" />
           </div>
           <pre class="text-label text-text-secondary bg-surface-base rounded-md p-3 overflow-auto max-h-48 whitespace-pre-wrap break-words"><code data-test="call-input">{format_input(f(@log, :input))}</code></pre>
         </section>
         <section :if={@has_output} class={if !@has_input, do: "md:col-span-2", else: ""}>
           <div class="flex items-center justify-between mb-1">
             <h4 class="text-label font-medium text-text-secondary">Output</h4>
-            <button
-              phx-click={JS.dispatch("phx:clipboard", detail: %{text: format_json(f(@log, :output))})}
-              class="text-text-muted hover:text-text-secondary"
-              title="Copy"
-            >
-              <.icon name="clipboard" class="h-3.5 w-3.5" />
-            </button>
+            <.copy_button text={format_json(f(@log, :output))} what="the output" />
           </div>
           <pre class="text-label text-text-secondary bg-surface-base rounded-md p-3 overflow-auto max-h-48 whitespace-pre-wrap break-words"><code>{format_json(f(@log, :output))}</code></pre>
         </section>
         <section :if={@show_error} class={if !@has_input, do: "md:col-span-2", else: ""}>
           <div class="flex items-center justify-between mb-1">
             <h4 class="text-label font-medium text-status-error">Error</h4>
-            <button
-              phx-click={JS.dispatch("phx:clipboard", detail: %{text: to_string(f(@log, :error))})}
-              class="text-text-muted hover:text-text-secondary"
-              title="Copy"
-            >
-              <.icon name="clipboard" class="h-3.5 w-3.5" />
-            </button>
+            <.copy_button text={to_string(f(@log, :error))} what="the error" />
           </div>
           <pre class="text-label text-status-error bg-error-surface rounded-md p-3 overflow-auto max-h-48 whitespace-pre-wrap break-words"><code>{f(@log, :error)}</code></pre>
         </section>

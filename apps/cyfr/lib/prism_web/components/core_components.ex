@@ -994,13 +994,16 @@ defmodule PrismWeb.CoreComponents do
   names what is copied for a reader who cannot see what it stands beside.
   The press is answered on the button, by the browser (`assets/js/clipboard.js`):
   it reads "Copied" for a moment, or "Could not copy", and a reader hears
-  the same from its status element.
+  the same from its status element. Every Copy button is this one. One with
+  no `text` copies what its page's own script writes, which answers the same
+  (`InvitationQr`).
   """
-  attr :text, :string, required: true
+  attr :text, :string, default: nil
   attr :what, :string, default: nil
   attr :label, :string, default: "Copy"
   attr :variant, :string, default: "ghost"
   attr :size, :string, default: "sm"
+  attr :class, :string, default: ""
   attr :rest, :global
 
   def copy_button(assigns) do
@@ -1009,9 +1012,10 @@ defmodule PrismWeb.CoreComponents do
       type="button"
       variant={@variant}
       size={@size}
+      class={@class}
       data-copy
       aria-label={@what && "Copy #{@what}"}
-      phx-click={JS.dispatch("phx:clipboard", detail: %{text: @text})}
+      phx-click={@text && JS.dispatch("phx:clipboard", detail: %{text: @text})}
       phx-mounted={JS.ignore_attributes(["data-copied"])}
       {@rest}
     >

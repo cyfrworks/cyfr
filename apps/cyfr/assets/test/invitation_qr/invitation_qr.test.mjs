@@ -75,6 +75,40 @@ test("Copy QR code is shown where a picture can be copied, and stays hidden else
   }
 })
 
+test("Copy QR code says on itself that the picture was copied, or that it could not be", async () => {
+  const held = Object.getOwnPropertyDescriptor(globalThis, "navigator")
+  for (const [write, words] of [
+    [() => Promise.resolve(), "Copied"],
+    [() => Promise.reject(new Error("denied")), "Could not copy"]
+  ]) {
+    const label = {textContent: "Copy QR code"}
+    let answered
+    const said = new Promise((resolve) => { answered = resolve })
+    const copy = {
+      closest: (selector) => (["[data-qr-copy]", "[data-copy]"].includes(selector) ? copy : null),
+      querySelector: (selector) => (selector === "[data-copy-label]" ? label : null),
+      setAttribute: () => answered(),
+      removeAttribute() {}
+    }
+    // The item takes the picture's promise, which this browser never draws.
+    globalThis.window = {
+      ClipboardItem: function ClipboardItem() {},
+      XMLSerializer: class { serializeToString() { return "<svg/>" } },
+      Image: class {}
+    }
+    Object.defineProperty(globalThis, "navigator", {configurable: true, value: {clipboard: {write}}})
+    const svg = {viewBox: {baseVal: {width: 21}}}
+    const hook = Object.assign(Object.create(InvitationQr), {el: {querySelector: () => svg}})
+    try {
+      hook.clicked({target: copy})
+      await said
+      assert.equal(label.textContent, words)
+    } finally {
+      Object.defineProperty(globalThis, "navigator", held)
+    }
+  }
+})
+
 // The vector file's codes, as the page draws them, read back by the CYFR
 // app's own reader, jsQR, at the size the page draws each and at the size
 // of the picture Save QR code makes: nearest-pixel sampling, as a screen
