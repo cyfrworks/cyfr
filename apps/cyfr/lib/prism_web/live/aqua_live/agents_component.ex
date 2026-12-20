@@ -960,15 +960,16 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
   @doc """
   What the page knows of each program in `programs`, the ones whose row
   stands: its `account` as the page's own last ask answered (`accounts`,
-  `PrismWeb.AquaLive`), `:checking` while a press's ask runs and
-  `:installing` while Set up installs it; before the load's ask answered, what `Aqua.known_program/2` keeps of it, so a
+  `PrismWeb.AquaLive`), `:checking` while a press's ask runs; before the
+  load's ask answered, what `Aqua.known_program/2` keeps of it, so a
   visit shows at once what was known and the ask checks behind it: the
   account its driver last said, else neither where it listed before,
   else `:checking`, or `:not_checked` where the page marks it `:unasked`,
   nothing being out or waiting for it. Beside it, what
   `Aqua.known_program/2` keeps: the `listing` it last gave, which names a
-  stored choice and grants nothing, the `version` it last named and how it
-  last answered, `checked`; and `checking`, whether it is one of the
+  stored choice and grants nothing, the `version` it last named, how it
+  last answered, `checked`, and whether it is being installed now,
+  `installing`; and `checking`, whether it is one of the
   programs the page names as being checked now.
   """
   @spec known(term(), [String.t()], map(), [String.t()]) :: map()
@@ -982,7 +983,8 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
          listing: known.listing,
          version: known.version,
          checked: known.checked,
-         checking: program in checking
+         installing: known.installing,
+         checking: program in checking or known.checking
        }}
     end)
   end
@@ -1014,13 +1016,14 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
   def signed_out?(_known, nil), do: false
   def signed_out?(known, program), do: get_in(known, [program, :account]) == :signed_out
 
-  # How a brain stands on its card: a program being checked, as that; one
-  # found signed out, whatever else it waits on, since what is known is a
+  # How a brain stands on its card: a program being installed or checked,
+  # as that; one found signed out, whatever else it waits on, since what is known is a
   # standing row's alone; a ready reagent as the page's read of its key
   # row says (`key_standing/2`); a ready program as the
   # page's ask was answered (`known/4`), its last answer having failed or
   # not come said before that, as the program's own row says it
-  # (`PrismWeb.SetUpComponent.unanswered/1`), and when it said neither,
+  # (`PrismWeb.SetUpComponent.unanswered/1`), unless that was the default
+  # model's failure and the member names another, and when it said neither,
   # needing no sign-in for a program that answers unsigned, else
   # installed.
   defp standing(status, agent, known, providers) do
@@ -1028,16 +1031,28 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
     ready? = match?({:ready, _name}, status)
 
     cond do
+      ready? and match?(%{installing: true}, known[program]) -> :installing
       ready? and match?(%{checking: true}, known[program]) -> :checking
       signed_out?(known, program) -> :signed_out
       not ready? -> nil
       is_nil(program) -> key_standing(agent, providers)
-      true -> answered_standing(known[program], program)
+      true -> answered_standing(known[program], program, agent["model"])
     end
   end
 
-  defp answered_standing(known, program),
-    do: PrismWeb.SetUpComponent.unanswered(known) || known[:account] || unsigned(program)
+  defp answered_standing(known, program, model) do
+    failed = if speaks_for?(known, model), do: PrismWeb.SetUpComponent.unanswered(known)
+    failed || known[:account] || unsigned(program)
+  end
+
+  # Whether how the program last answered speaks for a member on `model`: a
+  # check asks the program's default model, so once the program listed its
+  # models a failed one says nothing of a member that names another.
+  defp speaks_for?(%{checked: %{ready: false} = checked, listing: %{} = listing}, model)
+       when model not in [nil, ""],
+       do: checked[:asked] == :models or model == listing[:default]
+
+  defp speaks_for?(_known, _model), do: true
 
   # A reagent member's key as the page last read its brain's row
   # (`Aqua.providers/1`): a brain that declares no need needs no key, one
@@ -1667,7 +1682,7 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
       )
 
     ~H"""
-    <div id="aqua-agents" class="space-y-6">
+    <div id="aqua-agents" phx-hook="LocalTimes" class="space-y-6">
       <%!-- What Aqua runs on, in every state: the member, its program or
             key and model, each said once; that it runs on none yet; the
             way to another member where there is one; and why the one
@@ -2727,8 +2742,9 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
     options =
       cond do
         is_nil(program) -> assigns.draft.options
-        brain && listing -> effort_option(listing, params["model"])
-        true -> []
+        is_nil(brain) -> []
+        # Closed until the list came, so it holds its place from the first.
+        true -> effort_option(listing || %{models: []}, params["model"])
       end
 
     assigns =
@@ -2751,7 +2767,10 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
       class="space-y-1"
     >
       <p class="font-medium text-text-primary">New crew member</p>
-      <div class="flex flex-wrap items-center gap-2">
+      <%!-- Each control keeps its place, and its width, whatever the list
+            brings: the model's stands before it came, what a list may add
+            comes last, and what is said of the list stands under them all. --%>
+      <div class="grid grid-cols-1 items-center gap-2 @lg:grid-cols-2 @3xl:grid-cols-3">
         <input
           type="text"
           name="name"
@@ -2761,32 +2780,47 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
           pattern="[A-Za-z0-9][A-Za-z0-9_-]*"
           title="Letters, digits, - and _"
           required
-          class={field_class()}
+          class={["w-full min-w-0", field_class()]}
         />
         <select
           name="brain"
           aria-label="Program or key"
-          class={field_class()}
+          class={["w-full min-w-0", field_class()]}
         >
           <option value="">Choose a program or key</option>
           <.withdrawn :if={@program} brains={@brains} value={@params["brain"]} />
           <.brain_choices brains={@brains} chosen={@params["brain"]} />
         </select>
-        <.listing_line :if={@program} program={@program} listing={@listings[@program]} />
         <select
-          :if={@models}
           name="model"
           aria-label="Model"
-          class={field_class()}
+          disabled={is_nil(@models)}
+          class={["w-full min-w-0 disabled:cursor-not-allowed", field_class()]}
         >
           <option value="">Choose a model</option>
-          <option :for={{id, name} <- @models} value={id} selected={id == @params["model"]}>
+          <option :for={{id, name} <- @models || []} value={id} selected={id == @params["model"]}>
             {name}
           </option>
         </select>
+        <input
+          type="text"
+          name="description"
+          value={@params["description"]}
+          aria-label="Good at"
+          placeholder="Good at (optional)"
+          class={["w-full min-w-0", field_class()]}
+        />
+        <input
+          type="text"
+          name="avoid"
+          value={@params["avoid"]}
+          aria-label="Avoid"
+          placeholder="Avoid (optional)"
+          class={["w-full min-w-0", field_class()]}
+        />
         <label
           :for={option <- @options}
-          class="flex items-center gap-2 text-label text-text-secondary"
+          class="flex min-w-0 items-center gap-2 text-label text-text-secondary"
         >
           <span class="text-label text-text-muted">{option["name"]}</span>
           <.option_input
@@ -2802,22 +2836,8 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
           name="options[access]"
           label="Access"
         />
-        <input
-          type="text"
-          name="description"
-          value={@params["description"]}
-          aria-label="Good at"
-          placeholder="Good at (optional)"
-          class={field_class()}
-        />
-        <input
-          type="text"
-          name="avoid"
-          value={@params["avoid"]}
-          aria-label="Avoid"
-          placeholder="Avoid (optional)"
-          class={field_class()}
-        />
+      </div>
+      <div class="flex flex-wrap items-center gap-2 pt-1">
         <button
           type="submit"
           disabled={@asking?}
@@ -2825,6 +2845,7 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
         >
           Make crew member
         </button>
+        <.listing_line :if={@program} program={@program} listing={@listings[@program]} />
         <p :if={@asking?} data-test="make-waits" class="text-label text-text-secondary">
           Its list is being read again. You can make the crew member once it is here.
         </p>

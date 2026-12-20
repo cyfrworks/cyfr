@@ -82,7 +82,7 @@ defmodule Aqua.FacadeTest do
     tool_title: 1,
     turn_reachable?: 2,
     virtual_tool_catalog: 0,
-    watch_check: 2,
+    watch_program: 2,
     workspace: 2,
     workspace_thread: 2,
     workspace_threads: 1

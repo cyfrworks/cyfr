@@ -116,9 +116,11 @@ defmodule Aqua do
   @spec known_program(Context.t(), map()) :: Opus.Brain.known()
   defdelegate known_program(ctx, agent), to: Models
 
-  @doc "Watch the check of an agent's program that is out. See `Aqua.Models.watch_check/2`."
-  @spec watch_check(Context.t(), map()) :: reference() | nil
-  defdelegate watch_check(ctx, agent), to: Models
+  @doc "Watch the check and the install of an agent's program that are out. See `Aqua.Models.watch_program/2`."
+  @spec watch_program(Context.t(), map()) :: %{
+          optional(:check | :update) => {pid(), reference()}
+        }
+  defdelegate watch_program(ctx, agent), to: Models
 
   @doc """
   The words a person reads for the permission `action` of `tool`: those

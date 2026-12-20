@@ -689,6 +689,8 @@ defmodule PrismWeb.CoreComponents do
   slot :actions
 
   def page_header(assigns) do
+    # The acts stand beside the title where they fit, else on lines of their
+    # own, as many as they take: no word of theirs widens the page.
     ~H"""
     <div class="flex flex-wrap items-start justify-between gap-x-4 gap-y-3">
       <div class="min-w-0">
@@ -697,7 +699,7 @@ defmodule PrismWeb.CoreComponents do
           {@explain}
         </p>
       </div>
-      <div :if={@actions != []} class="flex shrink-0 items-center gap-2">
+      <div :if={@actions != []} class="flex min-w-0 flex-wrap items-center gap-2">
         {render_slot(@actions)}
       </div>
     </div>

@@ -344,6 +344,22 @@ defmodule PrismWeb.LookTest do
                0
     end
 
+    test "its acts take a line of their own, and more, where they do not fit beside its title" do
+      assigns = %{}
+
+      html =
+        rendered_to_string(~H"""
+        <CoreComponents.page_header title="Aqua">
+          <:actions><span id="act">Checking…</span></:actions>
+        </CoreComponents.page_header>
+        """)
+
+      acts = html |> LazyHTML.from_fragment() |> LazyHTML.query("div:has(> #act)")
+      classes = acts |> LazyHTML.attribute("class") |> hd() |> String.split()
+      assert "flex-wrap" in classes and "min-w-0" in classes
+      refute "shrink-0" in classes
+    end
+
     test "a part carries its heading and at most one line under it" do
       assigns = %{}
 

@@ -26,7 +26,7 @@ defmodule Aqua.Models do
       name standing (`t:status/0`);
     * `program_listing/2` — what an agent's program lists, by asking it;
       `known_program/2` — what is known of that program, never asking;
-      `program_checking?/2` — whether a check of it is out;
+      `watch_program/2` — the check and the install of it that are out;
     * `providers/1` — every brain the athanor can connect, with what it
       needs and how it stands, which Aqua's setup offers;
     * `models/2` — one brain asked for its models, the answer connecting
@@ -85,6 +85,14 @@ defmodule Aqua.Models do
   @listing_concurrency 5
   @listing_timeout_ms 30_000
   @capabilities_ttl_ms :timer.hours(24)
+  @nothing_known %{
+    account: nil,
+    listing: nil,
+    version: nil,
+    checked: nil,
+    checking: false,
+    installing: false
+  }
 
   @doc """
   The capabilities of `model` on `resolved_ref`: the brain's
@@ -282,23 +290,24 @@ defmodule Aqua.Models do
   def known_program(%Context{} = ctx, %{"program" => name}) when is_binary(name) do
     case program(ctx, name) do
       {:ok, %{row: row_id, epoch: epoch}} -> Opus.Brain.known(ctx, row_id, epoch)
-      {:error, _not_standing} -> %{account: nil, listing: nil, version: nil, checked: nil}
+      {:error, _not_standing} -> @nothing_known
     end
   end
 
-  def known_program(%Context{}, _agent),
-    do: %{account: nil, listing: nil, version: nil, checked: nil}
+  def known_program(%Context{}, _agent), do: @nothing_known
 
   @doc """
-  Watch the check of the program `agent` names that is out, whoever asked
-  it (`Opus.Brain.watch_check/3`), nil when none is: one a page left, say,
-  which another page waits for and never sends again.
+  Watch the check and the install or update of the program `agent` names
+  that are out, whoever asked (`Opus.Brain.watch/3`): one a page left, say,
+  or another screen began, which this page waits for and never sends again.
   """
-  @spec watch_check(Context.t(), map()) :: reference() | nil
-  def watch_check(%Context{} = ctx, %{"program" => name}) when is_binary(name) do
+  @spec watch_program(Context.t(), map()) :: %{
+          optional(:check | :update) => {pid(), reference()}
+        }
+  def watch_program(%Context{} = ctx, %{"program" => name}) when is_binary(name) do
     case program(ctx, name) do
-      {:ok, %{row: row_id, epoch: epoch}} -> Opus.Brain.watch_check(ctx, row_id, epoch)
-      {:error, _not_standing} -> nil
+      {:ok, %{row: row_id, epoch: epoch}} -> Opus.Brain.watch(ctx, row_id, epoch)
+      {:error, _not_standing} -> %{}
     end
   end
 

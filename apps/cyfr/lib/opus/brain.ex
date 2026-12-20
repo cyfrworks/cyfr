@@ -145,7 +145,7 @@ defmodule Opus.Brain do
       epoch the caller showed: the program's own updater, run by its
       driver in the row's folder (the wire's `update`). Its answer is the
       versions before and after, or the driver's refusal, whose words,
-      the updater's own among them, go to that caller alone. A program
+      the updater's own among them, go to whoever asked for it alone. A program
       missing from the folder is installed so (no version before).
     * **Sign-in** (`sign_in/3`, `code/4`) runs as an update does, for the
       person who started it: its holder, one per row under a key no
@@ -162,12 +162,20 @@ defmodule Opus.Brain do
       the driver's words, and known with its time. It says nothing of
       the account.
 
-  A discovery or a check once begun is the row's, not its caller's: its
+  A discovery, a check or an update once begun is the row's, not its
+  caller's, and a row has one of each at a time: its
   holder runs on to its answer or its deadline though whoever asked is
   gone, keeps what it learnt itself (below), and gives the answer to
   every caller that asks the same of the row meanwhile. So a page that
-  closes loses no answer, and one that comes back watches the check still
-  out (`watch_check/3`), which starts none, and reads how it ended.
+  closes loses no answer, and one that comes back watches the check or the
+  update still out (`watch/3`), which starts none, and reads how it ended.
+  An update tells the athanor's readers of its programs as it begins
+  (`Cyfr.Bus.ProgramRows`), so a page open elsewhere watches it too; so does
+  a check, and each tells its end. A discovery or a check asked while the
+  backends service does not answer, as while it starts beside the CYFR,
+  asks the service again until its deadline. One asked while an update of
+  the row is out is refused, and an update waits for the discovery and the
+  check out to end: no other session runs in the folder an updater writes.
 
   A forgetting transaction answers the sessions it owed
   (`t:Arca.ThreadStorage.forgotten/0`), and its caller closes their holders
@@ -195,9 +203,14 @@ defmodule Opus.Brain do
   check's end, whichever way it ended, and a discovery's that reached the
   program and gave no list. It says whether the program answered and,
   where it did not, why: the driver's words, or none where no answer came
-  (`reason`). A failed check stands until a check answers, a failed
-  discovery until any answer. A driver that read its program signed out
-  answered a discovery.
+  (`reason`). A failed check asked the program's default model alone, so
+  once the program listed its models it speaks of that one. It stands until
+  a check answers, a failed discovery until any answer; an update that ended
+  well ends either, and a native turn that ended well ends a failed
+  discovery and, where it ran on the default model, a failed check. A check
+  is known as not answered from when it begins, so one that is killed is
+  never read as an earlier check's outcome. A driver that read its program
+  signed out answered a discovery.
 
   This module is the one writer of all four, in `Arca.Cache` by the
   athanor, the row and its epoch, for a day, the last report winning. A
@@ -237,7 +250,7 @@ defmodule Opus.Brain do
   itself.
 
   A holder of one command ends the same ways, on its caller's exit but
-  for a discovery or a check, and at the command's deadline, from when its caller asked: a minute, or
+  for one that is the row's, and at the command's deadline, from when its caller asked: a minute, or
   for an update the driver's own bound on it, twelve minutes. Ending
   there ends the driver, and its updater's process group with it; what
   the updater had done by then stands. The
@@ -277,7 +290,7 @@ defmodule Opus.Brain do
   alias Opus.Programs.Session
 
   # The commands that are the row's, not their caller's (moduledoc).
-  @kept ~w(models check)
+  @rows ~w(models check update)
   @registry Opus.Brain.Registry
   @holders Opus.Brain.Holders
   @open_ms 60_000
@@ -286,6 +299,7 @@ defmodule Opus.Brain do
   @recv_wait_ms 20_000
   @read_retries 60
   @read_retry_ms 1_000
+  @hold_retry_ms 1_000
   # How long what is known of a program is kept (moduledoc).
   @known_ms :timer.hours(24)
   # A cleanup's, a discovery's or a check's deadline, from when its caller
@@ -377,7 +391,9 @@ defmodule Opus.Brain do
               optional(:reason) => String.t() | nil,
               optional(:asked) => :models
             }
-            | nil
+            | nil,
+          checking: boolean(),
+          installing: boolean()
         }
 
   @doc """
@@ -655,18 +671,23 @@ defmodule Opus.Brain do
 
   @doc """
   What is known of the program of the row `row_id` at `epoch` in the
-  context's athanor (moduledoc, "What is known of a program"). It asks
-  nothing: nil where nothing is known.
+  context's athanor (moduledoc, "What is known of a program"), whether it
+  is being checked now and whether it is being installed now: an update is
+  out and no version is known. It asks nothing: nil where nothing is known.
   """
   @spec known(Sanctum.Context.t(), String.t(), pos_integer()) :: known()
   def known(%Sanctum.Context{} = ctx, row_id, epoch) do
     actor = Sanctum.Context.actor(ctx)
+    version = recalled(actor, row_id, epoch, :version)
 
     %{
       account: recalled(actor, row_id, epoch, :account),
       listing: recalled(actor, row_id, epoch, :listing),
-      version: recalled(actor, row_id, epoch, :version),
-      checked: recalled(actor, row_id, epoch, :checked)
+      version: version,
+      checked: recalled(actor, row_id, epoch, :checked),
+      checking: is_pid(whereis(ctx.instance, ctx.athanor_id, checking(row_id, epoch))),
+      installing:
+        version == nil and is_pid(whereis(ctx.instance, ctx.athanor_id, updating(row_id, epoch)))
     }
   end
 
@@ -726,6 +747,7 @@ defmodule Opus.Brain do
              :row_not_found
            ),
          :ok <- brain_row(row),
+         :ok <- not_installing(instance, athanor_id, row),
          {:ok, pid} <- shared_holder(instance, {athanor_id, key.(row)}) do
       command = %{"t" => "models", "id" => id}
       ask = fn -> ask_once(pid, &{:once, owner(instance, athanor_id, row), command, &1}) end
@@ -780,7 +802,8 @@ defmodule Opus.Brain do
   the refusal of the owner's hold, the session's open or the line's
   write, and `{:error, :lost}` for an answer that did not come by the
   deadline, the driver's own bound on the updater with the way out and a
-  margin.
+  margin. One asked while another of the row runs is given that one's
+  answer.
   """
   @spec update(Sanctum.Context.t(), String.t(), pos_integer()) ::
           {:ok, %{before: String.t() | nil, after: String.t()}} | {:error, term()}
@@ -791,12 +814,12 @@ defmodule Opus.Brain do
 
     with :ok <- interactive(ctx),
          {:ok, row} <- brain_row_at(ctx, row_id, epoch),
-         {:ok, pid} <- holder(instance, {athanor_id, id}) do
+         {:ok, pid} <- shared_holder(instance, {athanor_id, updating(row_id, epoch)}) do
       command = %{"t" => "update", "id" => id}
-      ask = &{:once, owner(instance, athanor_id, row), command, &1}
+      once = &{:once, owner(instance, athanor_id, row), command, &1}
 
-      case ask_once(pid, ask, @update_ms) do
-        {:ok, %{"t" => "updated", "id" => ^id, "after" => later} = updated} ->
+      case gone_after(pid, fn -> ask_once(pid, once, @update_ms) end) do
+        {:ok, %{"t" => "updated", "after" => later} = updated} ->
           case Wire.program_version(later) do
             nil -> {:error, :unreadable}
             later -> {:ok, %{before: Wire.program_version(updated["before"]), after: later}}
@@ -944,6 +967,7 @@ defmodule Opus.Brain do
 
     with :ok <- interactive(ctx),
          {:ok, row} <- brain_row_at(ctx, row_id, epoch),
+         :ok <- not_installing(instance, athanor_id, row),
          {:ok, pid} <- shared_holder(instance, {athanor_id, checking(row_id, epoch)}) do
       owner = owner(instance, athanor_id, row)
       command = %{"t" => "check", "id" => id}
@@ -982,20 +1006,35 @@ defmodule Opus.Brain do
   end
 
   @doc """
-  Watch the check of the row `row_id` at `epoch` that is out, whoever
-  asked it (`check/3`): a monitor of the calling process, whose `:DOWN`
-  comes once the check is over and how it ended is known (`known/3`), or
-  nil when none is out. It starts none.
+  Watch what is out of the row `row_id` at `epoch`, its check (`check/3`)
+  and its update (`update/3`), whoever asked: for each that is, its holder
+  with a monitor of the calling process, whose `:DOWN` comes once it is over
+  and how it ended is known (`known/3`). It starts none.
   """
-  @spec watch_check(Sanctum.Context.t(), String.t(), pos_integer()) :: reference() | nil
-  def watch_check(%Sanctum.Context{} = ctx, row_id, epoch) do
-    pid = whereis(ctx.instance, ctx.athanor_id, checking(row_id, epoch))
-    pid && Process.monitor(pid)
+  @spec watch(Sanctum.Context.t(), String.t(), pos_integer()) :: %{
+          optional(:check | :update) => {pid(), reference()}
+        }
+  def watch(%Sanctum.Context{} = ctx, row_id, epoch) do
+    for {what, key} <- [check: checking(row_id, epoch), update: updating(row_id, epoch)],
+        pid = whereis(ctx.instance, ctx.athanor_id, key),
+        into: %{},
+        do: {what, {pid, Process.monitor(pid)}}
   end
 
   # A row's check holder, one per row at its epoch, keyed apart from every
   # thread and from the row's sign-in.
   defp checking(row_id, epoch), do: "check:#{row_id}:#{epoch}"
+
+  # A row's update holder, one per row at its epoch.
+  defp updating(row_id, epoch), do: "update:#{row_id}:#{epoch}"
+
+  # A program being installed or updated is asked nothing: its folder is the
+  # updater's until it ends (moduledoc).
+  defp not_installing(instance, athanor_id, %{id: row_id, epoch: epoch}) do
+    if whereis(instance, athanor_id, updating(row_id, epoch)),
+      do: {:error, :installing},
+      else: :ok
+  end
 
   # A row's listing holder, one per row at its epoch.
   defp listing(row), do: "models:#{row.id}:#{row.epoch}"
@@ -1345,7 +1384,7 @@ defmodule Opus.Brain do
   # An event's account member, which only the three events that may say
   # it carry, and a `started`'s version and an `updated`'s after
   # (`Opus.Brain.Wire`); any other event changes nothing.
-  defp learn(owner, event) do
+  defp learn(owner, event, model \\ nil) do
     case event do
       %{"account" => "signed_in"} -> remember(owner, :account, :signed_in)
       %{"account" => "signed_out"} -> remember(owner, :account, :signed_out)
@@ -1355,7 +1394,8 @@ defmodule Opus.Brain do
     case event do
       %{"t" => "started", "version" => version} -> remember_version(owner, version)
       %{"t" => "updated", "after" => version} -> remember_version(owner, version)
-      _no_version -> :ok
+      %{"t" => "idle", "stop" => "end_turn"} -> failure_over(owner, model)
+      _neither -> :ok
     end
   end
 
@@ -1365,6 +1405,7 @@ defmodule Opus.Brain do
   # does a discovery that never reached it: a page asks that one again
   # itself, and a check only a person's press asks.
   defp ended_once(%{once: %{row_changed: true}}), do: :ok
+  defp ended_once(%{once: %{answer: {:error, :installing}}}), do: :ok
   defp ended_once(%{session: nil, once: %{command: %{"t" => "models"}}}), do: :ok
   defp ended_once(%{owner: owner, once: once}), do: keep(owner, once.command, once.answer)
 
@@ -1389,7 +1430,37 @@ defmodule Opus.Brain do
   defp keep(owner, %{"t" => "check"}, answer),
     do: remember(owner, :checked, failed(answer))
 
+  # What the program last failed with was another version's, or none's.
+  defp keep(owner, %{"t" => "update"}, {:ok, %{"t" => "updated"}}), do: failure_over(owner, :any)
+
   defp keep(_owner, _command, _answer), do: :ok
+
+  # The program answered since it last failed to, on `model` (`:any` for an
+  # update, nil for its default): that failure ends, where it was a failed
+  # discovery's or the default model's, which a check asks.
+  defp failure_over(owner, model) do
+    with %{ready: false} = failed <- last_answer(owner),
+         true <- failed[:asked] == :models or default_model?(owner, model) do
+      owner |> known_key(:checked) |> Arca.Cache.invalidate()
+      changed(owner)
+    end
+
+    :ok
+  end
+
+  defp default_model?(_owner, model) when model in [:any, nil, ""], do: true
+
+  defp default_model?(owner, model) do
+    actor = Prima.Actor.in_athanor(owner.instance, owner.athanor_id)
+    match?(%{default: ^model}, recalled(actor, owner.server_id, owner.epoch, :listing))
+  end
+
+  # Each page that shows the athanor's programs reads them again.
+  defp changed(owner) do
+    actor = Prima.Actor.in_athanor(owner.instance, owner.athanor_id)
+    rows = Cyfr.Bus.ProgramRows.new(actor, :changed)
+    Cyfr.Bus.broadcast(actor, Cyfr.Bus.program_rows(actor), rows)
+  end
 
   # A discovery that answered ends what an earlier one failed with.
   defp listing_answered(owner) do
@@ -1616,6 +1687,7 @@ defmodule Opus.Brain do
        harness: :none,
        asks: %{},
        generation: nil,
+       model: nil,
        hold_asked: false,
        until: nil,
        once: nil,
@@ -1665,14 +1737,14 @@ defmodule Opus.Brain do
   def handle_call(:end_sign_in, _from, %{once: nil, owner: nil} = state),
     do: {:stop, :normal, :ok, state}
 
-  # A discovery or a check asked of a row that is being asked the same:
+  # A discovery, a check or an update asked of a row that is out already:
   # the answer is this caller's too.
   def handle_call(
         {:once, owner, %{"t" => t}, _until},
         from,
         %{owner: owner, once: %{command: %{"t" => t}} = once} = state
       )
-      when t in @kept,
+      when t in @rows,
       do: {:noreply, %{state | once: Map.update(once, :joined, [from], &[from | &1])}}
 
   # A call that comes while the holder's one command is out waits for the
@@ -1799,8 +1871,8 @@ defmodule Opus.Brain do
     do: {:reply, {:error, :busy}, state}
 
   defp open_once(state, owner, command, until, {caller, _} = from, kind) do
-    # A discovery or a check outlives its caller (moduledoc).
-    monitor = if command["t"] not in @kept, do: Process.monitor(caller)
+    # One that is the row's outlives its caller (moduledoc).
+    monitor = if command["t"] not in @rows, do: Process.monitor(caller)
 
     once =
       Map.merge(kind, %{from: from, monitor: monitor, command: command, answer: {:error, :lost}})
@@ -1808,14 +1880,65 @@ defmodule Opus.Brain do
     state = %{claimed(state) | owner: owner, until: until, once: once}
     Process.send_after(self(), :once_over, left(state, @sign_in_ms))
 
-    # Each refusal stops with the state that holds what was taken, so the
-    # way out (`terminate/2`) closes the lifetime a failed open was given
-    # and gives back its owner before the caller is answered.
-    with {:ok, held} <- hold(state),
-         {:ok, opened} <- fresh(held) do
-      {:noreply, read_from(opened, 0)}
-    else
-      {:error, reason, left} -> {:stop, :normal, answering(left, {:error, reason})}
+    case begun(state, command["t"]) do
+      :ok ->
+        # Each refusal stops with the state that holds what was taken, so the
+        # way out (`terminate/2`) closes the lifetime a failed open was given
+        # and gives back its owner before the caller is answered.
+        with {:ok, held} <- hold(state),
+             {:ok, opened} <- fresh(held) do
+          {:noreply, read_from(opened, 0)}
+        else
+          {:error, reason, left} -> {:stop, :normal, answering(left, {:error, reason})}
+        end
+
+      {:error, reason} ->
+        {:stop, :normal, answering(state, {:error, reason})}
+    end
+  end
+
+  # What a command that is the row's does as it begins, inside its own
+  # holder, so no two holders of a row decide it apart. A discovery or a
+  # check is refused while an update of the row is out, and an update waits
+  # for the discovery and the check out to end first: no other session runs
+  # in the folder an updater writes. A check is known as not answered before
+  # it asks, so one that is killed is never read as an earlier check's
+  # outcome. An update and a check tell the athanor's readers of its programs
+  # as they begin (`Cyfr.Bus.ProgramRows`).
+  defp begun(%{owner: owner} = state, t) when t in ["models", "check"] do
+    with :ok <- not_installing(state.instance, state.athanor_id, row_of(owner)) do
+      if t == "check" do
+        remember(owner, :checked, %{at: DateTime.utc_now(), ready: false, reason: nil})
+        changed(owner)
+      end
+
+      :ok
+    end
+  end
+
+  defp begun(%{owner: owner} = state, "update") do
+    row = row_of(owner)
+    changed(owner)
+
+    for key <- [checking(row.id, row.epoch), listing(row)],
+        pid = whereis(state.instance, state.athanor_id, key),
+        do: ended_by(pid, left(state, @update_ms))
+
+    :ok
+  end
+
+  defp begun(_state, _t), do: :ok
+
+  defp row_of(owner), do: %{id: owner.server_id, epoch: owner.epoch}
+
+  # Waits for `pid` to end, `wait` milliseconds at most.
+  defp ended_by(pid, wait) do
+    monitor = Process.monitor(pid)
+
+    receive do
+      {:DOWN, ^monitor, :process, ^pid, _reason} -> :ok
+    after
+      wait -> Process.demonitor(monitor, [:flush])
     end
   end
 
@@ -1909,10 +2032,18 @@ defmodule Opus.Brain do
     {:noreply, state}
   end
 
+  # An update or a check that began tells its end too.
+  defp told?(%{once: %{command: %{"t" => t}, answer: answer}, owner: owner})
+       when t in ["update", "check"] and owner != nil,
+       do: answer != {:error, :installing}
+
+  defp told?(_state), do: false
+
   # The fast path: the box closes what a holder leaves however it ends.
   @impl true
   def terminate(reason, state) do
     if state.once && reason != :shutdown, do: ended_once(state)
+    if told?(state), do: changed(state.owner)
 
     disconnect(state)
     if state.once && state.once.from, do: GenServer.reply(state.once.from, state.once.answer)
@@ -1974,12 +2105,27 @@ defmodule Opus.Brain do
 
         case Programs.hold(state.owner, wait) do
           {:ok, grant} -> {:ok, %{asked | grant: grant}}
-          {:error, reason} -> {:error, reason, asked}
+          {:error, reason} -> held_again(asked, reason)
         end
     end
   end
 
   defp hold(state), do: {:ok, state}
+
+  # A service that does not answer, as one that starts beside the CYFR, is
+  # asked again each second for what is left of a discovery's or a check's
+  # deadline: nobody else asks for them again. Any other refusal stands.
+  defp held_again(%{once: %{command: %{"t" => t}}} = state, :backends_unavailable = reason)
+       when t in ["models", "check"] do
+    if left(state, @hold_retry_ms + 1) > @hold_retry_ms do
+      Process.sleep(@hold_retry_ms)
+      hold(state)
+    else
+      {:error, reason, state}
+    end
+  end
+
+  defp held_again(state, reason), do: {:error, reason, state}
 
   # A new process: its lifetime, minted here before the open is sent, and
   # once more under a grant of the boot that runs when the
@@ -2193,7 +2339,7 @@ defmodule Opus.Brain do
 
   defp apply_event(state, seq, event) do
     with {:ok, answered} <- answered(state, event) do
-      if state.once == nil, do: learn(state.owner, event)
+      if state.once == nil, do: learn(state.owner, event, state.model)
       {:ok, %{answered | applied: seq}}
     end
   end
@@ -2327,7 +2473,8 @@ defmodule Opus.Brain do
       state
       | outstanding: {"start", nil},
         harness: :starting,
-        generation: command["gen"]
+        generation: command["gen"],
+        model: get_in(command, ["config", "model"])
     }
 
   defp written(state, %{"t" => "answer", "id" => id, "ask" => ask}),

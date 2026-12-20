@@ -411,8 +411,9 @@ defmodule PrismWeb.AnswersRunsTest do
     # Set up's window, its steps' readers each handed its call's least
     # answer as the window's task delivers it: install, sign-in and code
     # read the row's id and epoch from `programs.list` before their call,
-    # which the least list leaves empty, and the window draws a check's
-    # answer only for a program installed and signed in, which none is here.
+    # which the least list leaves empty. How a check ended is read from what
+    # is known of the program, so its answer moves the program and ends the
+    # press, and nothing in the window is said from it.
     test "Set up's check answered its least answer says the program answered",
          %{conn: conn, athanor: athanor} do
       html =
@@ -424,8 +425,7 @@ defmodule PrismWeb.AnswersRunsTest do
           least("test", "checked")
         )
 
-      assert [state] = text(html, ~s(#set-up-check[data-done="true"] [data-test="set-up-state"]))
-      assert state =~ "Answered"
+      assert text(html, ~s(#set-up-check [data-test="set-up-state"])) == []
       assert_received {:set_up, :moved, "claude-code"}
     end
 
@@ -464,10 +464,11 @@ defmodule PrismWeb.AnswersRunsTest do
       # The last: a listing under way at Install answers while it runs.
       ready = %{row: :ready}
       known = PrismWeb.SetUpComponent.facts(:ready, %{account: nil, version: "1.0.0"}, nil)
-      assert check.(:running, ready) == 0
+      assert check.({:pressed, make_ref()}, ready) == 0
       assert check.({:refused, "No room."}, ready) == 1
       assert check.({:refused, "No room."}, known) == 1
-      assert check.(:running, known) == 0
+      assert check.({:pressed, make_ref()}, known) == 0
+      assert check.(nil, Map.put(known, :installing, true)) == 0
     end
 
     test "Set up's install answered its least answer is done, at the version it named",
