@@ -28,13 +28,11 @@ defmodule Aqua.Runner.Admission do
       the soul's turn. A request row whose sender is the person is
       answered the same way: no send writes one, but such a row stays
       pending until its member answers it.
-    * A line of the server's is a turn of the soul under the `schedule`
-      origin, whatever names its text holds: a line with nobody present
-      asks no crew member. A schedule's line (`:schedule`) is sent as the
-      person, into a daily thread or the workspace thread the schedule
-      names (`Aqua.ScheduleTurns`), and a post of the server's own
-      (`:server`) by the server (`Prima.Author.system/0`), into a daily
-      thread. No other kind of thread admits one.
+    * A schedule's line (`:schedule`) is a turn of the soul under the
+      `schedule` origin, whatever names its text holds: a line with
+      nobody present asks no crew member. It is sent as the person, into
+      a daily thread or the workspace thread the schedule names
+      (`Aqua.ScheduleTurns`). No other kind of thread admits one.
     * A workspace thread's opening (`:opening`, the row its opening's
       transaction wrote there) is a turn of the soul in that workspace
       thread, which works it, sent by the person who asked.
@@ -52,7 +50,6 @@ defmodule Aqua.Runner.Admission do
   @rooms Aqua.Tape.room_kinds()
 
   @person "person"
-  @server Prima.Author.system()
 
   @typedoc "What a send is: a turn of the named agent, opened or a steer of one."
   @type decision :: {:turn, String.t()}
@@ -77,8 +74,7 @@ defmodule Aqua.Runner.Admission do
   sender is told: `:empty`, `:message_too_long`, `:archived`,
   `:not_member`, `:not_addressable`. `opts`:
   `:attachments`, `:schedule` (a
-  schedule's line) and `:server` (a post of the server's own), each
-  admitted only under the `schedule` origin, `:opening`
+  schedule's line, admitted only under the `schedule` origin), `:opening`
   (the opening row a workspace thread's delivery starts), `:report` (a
   workspace thread's report delivered to a daily thread), `:sent_by`
   (`"person"` when absent), `:request` (the request row a delivery
@@ -158,7 +154,6 @@ defmodule Aqua.Runner.Admission do
     decided =
       cond do
         Keyword.has_key?(opts, :schedule) -> scheduled(thread, sent_by, ctx.origin)
-        Keyword.get(opts, :server) == true -> servers(thread, sent_by, @server, ctx.origin)
         true -> address(thread, sent_by, opts)
       end
 
@@ -186,13 +181,6 @@ defmodule Aqua.Runner.Admission do
     do: {:ok, {:turn, Prima.AgentRef.soul_name()}}
 
   defp scheduled(_thread, _sent_by, _origin), do: {:error, :not_addressable}
-
-  # A line of the server's own on a daily thread, sent by the server: the
-  # soul's turn, whatever names its text holds.
-  defp servers(%{kind: "daily"}, sent_by, sent_by, :schedule),
-    do: {:ok, {:turn, Prima.AgentRef.soul_name()}}
-
-  defp servers(_thread, _sent_by, _expected, _origin), do: {:error, :not_addressable}
 
   # An opening, delivered into the workspace thread that holds it, sent by
   # the person who asked.

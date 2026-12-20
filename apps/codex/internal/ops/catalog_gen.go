@@ -12870,19 +12870,21 @@ func (value *ExecutionListAnswerExecutionsItemAnswered) UnmarshalJSON(data []byt
 
 // ExecutionLogsAnswer is what execution.logs answers.
 type ExecutionLogsAnswer struct {
-	ExecutionId     string                    `json:"execution_id"`
-	RequestId       *string                   `json:"request_id"`
-	UserId          string                    `json:"user_id"`
-	Status          ExecutionLogsAnswerStatus `json:"status"`
-	StartedAt       string                    `json:"started_at"`
-	CompletedAt     *string                   `json:"completed_at"`
-	DurationMs      *Int                      `json:"duration_ms"`
-	Error           *string                   `json:"error"`
-	Function        string                    `json:"function"`
-	ReferenceDigest *string                   `json:"reference_digest"`
-	Reference       string                    `json:"reference"`
-	Input           json.RawMessage           `json:"input"`
-	Output          json.RawMessage           `json:"output"`
+	ExecutionId string                    `json:"execution_id"`
+	RequestId   *string                   `json:"request_id"`
+	UserId      string                    `json:"user_id"`
+	Status      ExecutionLogsAnswerStatus `json:"status"`
+	StartedAt   string                    `json:"started_at"`
+	CompletedAt *string                   `json:"completed_at"`
+	DurationMs  *Int                      `json:"duration_ms"`
+	Error       *string                   `json:"error"`
+	// The kind of error it is; confirmation_required where it stopped at a question
+	ErrorClass      *ExecutionLogsAnswerErrorClass `json:"error_class"`
+	Function        string                         `json:"function"`
+	ReferenceDigest *string                        `json:"reference_digest"`
+	Reference       string                         `json:"reference"`
+	Input           json.RawMessage                `json:"input"`
+	Output          json.RawMessage                `json:"output"`
 	// The execution's record as text
 	Logs string `json:"logs"`
 }
@@ -12904,6 +12906,14 @@ type ExecutionLogsAnswerStatus string
 // UnmarshalJSON reads only the values the declaration lists.
 func (value *ExecutionLogsAnswerStatus) UnmarshalJSON(data []byte) error {
 	return decodeEnum(data, (*string)(value), "running", "completed", "failed", "cancelled")
+}
+
+// ExecutionLogsAnswerErrorClass is one of "unauthenticated", "forbidden", "confirmation_required", "setup_required", "invalid_argument", "not_found", "conflict", "stale", "rate_limited", "not_owner", "unavailable", "corrupt", "timeout", "cancelled", "uncertain", "internal".
+type ExecutionLogsAnswerErrorClass string
+
+// UnmarshalJSON reads only the values the declaration lists.
+func (value *ExecutionLogsAnswerErrorClass) UnmarshalJSON(data []byte) error {
+	return decodeEnum(data, (*string)(value), "unauthenticated", "forbidden", "confirmation_required", "setup_required", "invalid_argument", "not_found", "conflict", "stale", "rate_limited", "not_owner", "unavailable", "corrupt", "timeout", "cancelled", "uncertain", "internal")
 }
 
 // ExecutionReadResourceAnswer is what execution.read_resource answers.

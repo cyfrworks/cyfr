@@ -31,8 +31,8 @@ defmodule Arca.Schemas.Message do
   and a `report` the daily thread's post of a workspace thread's
   outcome. A pointer and a report
   name their workspace thread in `workspace_id`, by which they go with it
-  when it is deleted, as the server's post of its wait on its person
-  does: a `text` row sent by `system` on a daily thread, its payload's
+  when it is deleted, as the server's line of its wait on its person
+  does: a `system` row of no turn on a daily thread, its payload's
   `waits_since` the wait it names (`Aqua.Nudge`).
 
   A model's call's result, a `tool_result`, is `proposed` when it offers

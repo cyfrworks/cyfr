@@ -2071,12 +2071,12 @@ defmodule Cyfr.Boundaries do
       background: 0,
       close: 3,
       correlate: 2,
+      count: 2,
       list: 2,
       open: 2,
       open: 3,
       purge_global: 2,
-      refused: 3,
-      stats: 2
+      refused: 3
     ],
     "Sanctum.DeviceCerts" => [challenge_key: 3, now: 0, verify_connect: 4, verify_request: 2],
     "Sanctum.DeviceUnlock" => [

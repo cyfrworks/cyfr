@@ -976,14 +976,18 @@ defmodule PrismWeb.SharedThreadLive do
             phx-click="tell_aqua"
             data-menu-act
             class={[
-              "min-h-9 rounded-2xl px-2.5 py-1.5 text-left text-label",
+              "flex min-h-9 items-center gap-3 rounded-2xl px-2.5 py-1.5 text-left text-label",
               if(tell_aqua?(assigns),
                 do: "bg-work-surface font-semibold text-status-success",
                 else: "border border-border-control text-text-secondary hover:bg-surface-overlay"
               )
             ]}
           >
-            Tell my Aqua when a card or the canvas changes
+            <span class="min-w-0 flex-1">Tell my Aqua when a card or the canvas changes</span>
+            <%!-- A reader hears it from the switch itself. --%>
+            <span aria-hidden="true" data-test="tell-aqua-state" class="shrink-0 font-semibold">
+              {if tell_aqua?(assigns), do: "On", else: "Off"}
+            </span>
           </button>
           <p id="shared-tell-aqua-note" class="sr-only">
             Aqua gets CYFR's note that it changed, never anyone's words.

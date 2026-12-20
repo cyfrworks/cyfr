@@ -4,8 +4,11 @@
 // An invitation's QR code, as the page drew it (`PrismWeb.QR`), made a
 // picture to copy or save (`PrismWeb.SettingsLive.InvitationLinks`): its
 // SVG drawn on a canvas as a PNG, here, with no service asked. **Copy QR
-// code** shows only where the browser can put a picture on the clipboard;
-// **Save QR code** downloads the picture.
+// code** shows only where the browser can put a picture on the clipboard,
+// and answers as every Copy button does (`clipboard.js`); **Save QR code**
+// downloads the picture.
+
+import {answer} from "../clipboard.js"
 
 // The picture's side is near this many pixels, a whole number of them a
 // module (`side`): enough for a phone's camera to read off a screen, and
@@ -81,8 +84,8 @@ const InvitationQr = {
     if (!svg) return
     if (event.target.closest("[data-qr-copy]")) {
       // The item takes the promise, so the write starts inside the click.
-      const item = new window.ClipboardItem({"image/png": pngOf(svg)})
-      navigator.clipboard.write([item]).catch(() => {})
+      const item = () => new window.ClipboardItem({"image/png": pngOf(svg)})
+      answer(event.target, () => navigator.clipboard.write([item()]))
     } else if (event.target.closest("[data-qr-save]")) {
       pngOf(svg)
         .then((blob) => {

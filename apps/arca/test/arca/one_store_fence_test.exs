@@ -804,7 +804,8 @@ defmodule Arca.OneStoreFenceTest do
         options: %{"agent" => "aqua"}
       },
       work: nil,
-      quiet: @ii_b_quiet
+      quiet: @ii_b_quiet,
+      most: 3
     }
   end
 
@@ -830,7 +831,7 @@ defmodule Arca.OneStoreFenceTest do
       # it may not see, Bob's thread his own actor's call finds}
       reads = [
         {"stop_ends?/2", &TurnStorage.stop_ends?/2, false, theirs.workspace},
-        {"nudge_view/3", &TurnStorage.nudge_view(&1, &2, @ii_b_quiet), {:error, :not_found},
+        {"nudge_view/4", &TurnStorage.nudge_view(&1, &2, @ii_b_quiet, 3), {:error, :not_found},
          theirs.workspace},
         {"line_stands/2",
          &TurnStorage.line_stands(&1, %{id: "trn_none", sent_by: "system", thread_id: &2}),

@@ -199,7 +199,7 @@ defmodule Sanctum.Providers.Vault do
           words: %{
             title: "Add the credential",
             sentence:
-              "It is sealed in your vault, and only what you allow when you are asked may use it.",
+              "Adding it seals it in your vault, and only what you allow when you are asked may use it.",
             labels: @sent ++ [{"field_names", "Stored as"}, {"disclosed", "Reagents may read it"}]
           }
         ),
@@ -261,7 +261,8 @@ defmodule Sanctum.Providers.Vault do
           ],
           words: %{
             title: "Replace the value of the credential",
-            sentence: "What uses it gets the new value from now on, and the old one is gone."
+            sentence:
+              "Replacing it gives what uses it the new value from then on and discards the old one for good."
           }
         ),
         Operation.new(
@@ -298,7 +299,8 @@ defmodule Sanctum.Providers.Vault do
           ],
           words: %{
             title: "Widen the reach of the credential",
-            sentence: "It may go to more places, or show its fields to what uses it, as listed.",
+            sentence:
+              "Widening it lets it go to more places, or show its fields to what uses it, as listed.",
             labels: [
               {"destination", "Destination"},
               {"destination_before", "Destination before"},
@@ -375,7 +377,7 @@ defmodule Sanctum.Providers.Vault do
           words: %{
             title: "Connect an account as the credential",
             sentence:
-              "The account's tokens are sealed in your vault, and only what you allow when you are asked may use them.",
+              "Connecting it seals the account's tokens in your vault, and only what you allow when you are asked may use them.",
             labels: @sent ++ [{"disclosed", "Reagents may read it"}]
           }
         ),
@@ -393,8 +395,8 @@ defmodule Sanctum.Providers.Vault do
           words: %{
             title: "Revoke the credential",
             sentence:
-              "It stops working at once and its shares end. Answers that allowed something " <>
-                "to use it stay, and no longer serve: each asks again.",
+              "Revoking it stops it working at once and ends its shares. Answers that allowed " <>
+                "something to use it stay but no longer serve: each asks again.",
             labels: effect_labels()
           }
         ),
@@ -411,8 +413,8 @@ defmodule Sanctum.Providers.Vault do
           words: %{
             title: "Delete the credential",
             sentence:
-              "Its value is erased and cannot be brought back, and its shares end. Answers " <>
-                "that allowed something to use it stay, and no longer serve: each asks again.",
+              "Deleting it erases its value for good and ends its shares. Answers that allowed " <>
+                "something to use it stay but no longer serve: each asks again.",
             labels: effect_labels()
           }
         )
@@ -866,7 +868,8 @@ defmodule Sanctum.Providers.Vault do
   def described_revoke(_ctx, _args, took), do: took_receipt(took)
 
   @doc false
-  # The same, of deleting the entry, whose value is erased.
+  # The same, of deleting the entry. That its value was erased is the
+  # receipt's fact alone: before the act, the words' sentence says it.
   def described_delete(%Context{} = ctx, %{"id" => id}) when is_binary(id),
     do: described_effect(ctx, id, :delete)
 
@@ -878,7 +881,8 @@ defmodule Sanctum.Providers.Vault do
   defp described_effect(ctx, id, act) do
     case Vault.impact(ctx, id, act) do
       {:ok, impact} ->
-        {:ok, %{details: effect_details(took_answer(impact, id, act)), takes: %{}}}
+        took = impact |> took_answer(id, act) |> Map.delete(:value)
+        {:ok, %{details: effect_details(took), takes: %{}}}
 
       {:error, reason} ->
         {:error, fmt(reason)}
@@ -924,11 +928,13 @@ defmodule Sanctum.Providers.Vault do
   defp lines([]), do: "none"
   defp lines(lines), do: lines
 
+  # Read in the question and in the receipt alike, so each label is true
+  # before the act and after it.
   defp effect_labels,
     do: [
       {"entry", "Credential"},
       {"shares", "Its shares"},
-      {"affected", "Allowed, no longer served"},
+      {"affected", "Will ask again"},
       {"value", "Its value"}
     ]
 

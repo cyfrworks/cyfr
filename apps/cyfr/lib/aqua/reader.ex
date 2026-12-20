@@ -370,7 +370,7 @@ defmodule Aqua.Reader do
       Tape.request?(row) and own?(row, me) -> :none
       Tape.request?(row) -> {:said, request_text(row, reading)}
       # Before the reader's own speech: a line in the server's voice, a
-      # schedule's or the server's own post, which a reading that names no
+      # schedule's or a canvas's message, which a reading that names no
       # reader reads as its own.
       server?(row) -> {:said, server_text(row, frames(reading))}
       own?(row, me) -> {:own, row.content || ""}
