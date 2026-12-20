@@ -3713,8 +3713,8 @@ defmodule PrismWeb.ThreadPaneLive do
   defp role_of(%{author: @agent_author} = msg),
     do: if(ended?(msg), do: "ended", else: "assistant")
 
-  # A post in the server's voice: a schedule's line, or a post of the
-  # server's own (`Aqua.Nudge`), never the person's.
+  # A post in the server's voice: a schedule's line, or a canvas's message,
+  # never the person's.
   defp role_of(%{kind: "text", author: @system_author}), do: "server"
 
   defp role_of(_), do: "user"
