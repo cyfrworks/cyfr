@@ -2808,13 +2808,13 @@ defmodule Opus.ProgramsTest do
 
       Scripted.refuse_once(fake, "home", "unavailable")
       assert {:error, _refused} = Programs.home(ctx.instance, ctx.athanor_id, row.id, :reset)
-      assert Opus.Brain.known(ctx, row.id, row.epoch) == known
+      assert Opus.Brain.known(ctx, row.id, row.epoch) == Map.put(known, :installing, false)
 
       assert :ok = Programs.home(ctx.instance, ctx.athanor_id, row.id, :reset)
-      nothing = %{account: nil, listing: nil, version: nil, checked: nil}
+      nothing = %{account: nil, listing: nil, version: nil, checked: nil, installing: false}
       assert Opus.Brain.known(ctx, row.id, row.epoch) == nothing
       assert Opus.Brain.known(ctx, row.id, row.epoch + 1) == nothing
-      assert Opus.Brain.known(ctx, "mcp_another", row.epoch) == known
+      assert Opus.Brain.known(ctx, "mcp_another", row.epoch) == Map.put(known, :installing, false)
     end
 
     test "a retire that does not land is sent again on every tick until it does",

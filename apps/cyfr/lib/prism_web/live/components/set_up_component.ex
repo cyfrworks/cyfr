@@ -295,10 +295,8 @@ defmodule PrismWeb.SetUpComponent do
 
   # An install whose call was lost goes on, or never began: the page says
   # which (`facts/3`).
-  def handle_async({:install, {name, _tag}}, {:exit, _reason}, socket) do
-    mine? = name(socket.assigns.program) == name and socket.assigns.install == :running
-    {:noreply, if(mine?, do: assign(socket, :install, nil), else: socket)}
-  end
+  def handle_async({:install, {name, tag}}, {:exit, _reason}, socket),
+    do: CyfrWeb.ContextGuard.deliver(socket, tag, &{:noreply, install_lost(&1, name)})
 
   def handle_async(:sign_in, {:ok, {tag, result}}, socket),
     do: CyfrWeb.ContextGuard.deliver(socket, tag, &{:noreply, signing_in(&1, result)})
@@ -312,6 +310,11 @@ defmodule PrismWeb.SetUpComponent do
   # A call cancelled answered nothing: what cancelled it set the window
   # as it goes on (a new sign-in, its own terminal, a close).
   def handle_async(_step, {:exit, _reason}, socket), do: {:noreply, socket}
+
+  defp install_lost(%{assigns: %{program: %{name: name}, install: :running}} = socket, name),
+    do: assign(socket, :install, nil)
+
+  defp install_lost(socket, _name), do: socket
 
   # An install's end is the window's while it shows that program, and the
   # page's row's either way.
