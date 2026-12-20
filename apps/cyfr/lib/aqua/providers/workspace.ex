@@ -31,9 +31,11 @@ defmodule Aqua.Providers.Workspace do
     * `report` is the soul's there: from a turn of the workspace thread
       it reports, under that turn's fence, `done` (with what worked and
       what did not in its summary, each card it names by its key named by its
-      title there, `Aqua.Providers.Card.titled/3`), with the files of the thread's posts
-      it carries, which the thread becomes once nothing else it accepted
-      remains to run and no card of it waits on its person, and the
+      title there, `Aqua.Providers.Card.titled/3`), with the files of the
+      thread's posts it carries, which the thread becomes once nothing else
+      it accepted remains to run and no card of it waits on its person,
+      and reads done only while no task card of it stands open: its answer
+      names the ones that do, for the turn to go on with. The
       `workspace_report` record lands the report on the daily thread
       current when it is delivered. The host makes the other moves, and
       alone says a thread is `stopped` or in `error`
@@ -649,7 +651,7 @@ defmodule Aqua.Providers.Workspace do
        %{
          workspace: thread.id,
          state: thread.workspace_state,
-         note: "The daily thread is told, as a post of its own."
+         note: "The daily thread is told, as a post of its own." <> open_tasks(ctx, thread)
        }}
     else
       {:error, reason} -> {:error, refusal(reason)}
@@ -660,6 +662,32 @@ defmodule Aqua.Providers.Workspace do
     do: {:error, {:invalid_argument, "workspace.report takes an 'outcome' of done"}}
 
   defp report(%Context{}, _args), do: {:error, :not_in_a_turn}
+
+  # What the report leaves open, said for the turn to go on with if it
+  # can: a job reported with a task card still open reads open until none
+  # is (`Arca.TurnStorage`'s state rule, `Prima.Card.open_task?/1`). It
+  # names the cards and no tool: what closes one is the turn's to know.
+  defp open_tasks(ctx, %{workspace_state: "open"} = thread) do
+    case Arca.Cards.read(Context.actor(ctx), thread.id, per_card: 0) do
+      {:ok, %{cards: entries}} ->
+        case for(
+               %{card: %{thread_id: thread_id} = card, key: key} <- entries,
+               thread_id == thread.id and Prima.Card.open_task?(card),
+               do: named(key, card.fields["title"])
+             ) do
+          [] -> ""
+          open -> " The job stays open while these task cards are open: #{Enum.join(open, ", ")}."
+        end
+
+      {:error, _unread} ->
+        ""
+    end
+  end
+
+  defp open_tasks(_ctx, _thread), do: ""
+
+  defp named(key, title) when is_binary(title) and title != "", do: "#{key} «#{title}»"
+  defp named(key, _untitled), do: key
 
   defp summary(text) when is_binary(text) do
     case String.trim(text) do

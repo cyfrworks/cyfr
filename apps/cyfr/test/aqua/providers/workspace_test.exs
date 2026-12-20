@@ -855,6 +855,93 @@ defmodule Aqua.Providers.WorkspaceTest do
     assert [%{snapshot: %{"summary" => ^said}}] = records(ctx, "workspace_report")
   end
 
+  test "a report with a task card open lands and says the job stays open while it is, " <>
+         "naming the open tasks and no tool; closing them reads done with no second report",
+       %{ctx: ctx, daily: daily} do
+    workspace = open!(ctx, daily)
+    turn = running!(ctx, work!(ctx, workspace))
+
+    {:ok, [_group, %{key: book}, %{key: plan}, _done, _dropped, _note]} =
+      Tape.put_cards(ctx, turn, %{
+        fence: turn.fence,
+        cards: [
+          %{"title" => "Weekend away", "kind" => "group", "as" => "g"},
+          %{"title" => "Book the stay", "kind" => "task", "inside" => "g"},
+          %{"title" => "Plan the basics", "kind" => "task", "inside" => "g"},
+          %{"title" => "Pick dates", "kind" => "task", "inside" => "g", "mark" => "done"},
+          %{"title" => "Rent a van", "kind" => "task", "inside" => "g", "mark" => "dropped"},
+          %{"title" => "What we know", "kind" => "note", "inside" => "g"}
+        ]
+      })
+
+    # Taken as any report is, and the job reads open while its tasks are:
+    # a note, a done and a dropped task are none of them.
+    assert {:ok, %{state: "open", note: note}} = report!(ctx, turn, "Dates picked.")
+
+    assert note ==
+             "The daily thread is told, as a post of its own. The job stays open while these " <>
+               "task cards are open: #{book} «Book the stay», #{plan} «Plan the basics»."
+
+    assert [%{snapshot: %{"summary" => "Dates picked."}}] = records(ctx, "workspace_report")
+    assert thread(ctx, workspace.id).workspace_state == "open"
+
+    {:ok, _} =
+      Tape.put_cards(ctx, turn, %{
+        fence: turn.fence,
+        cards: [%{"card" => book, "mark" => "done"}, %{"card" => plan, "mark" => "dropped"}]
+      })
+
+    assert thread(ctx, workspace.id).workspace_state == "done"
+    assert length(records(ctx, "workspace_report")) == 1
+  end
+
+  test "a report with no task open says nothing of tasks", %{ctx: ctx, daily: daily} do
+    workspace = open!(ctx, daily)
+    turn = running!(ctx, work!(ctx, workspace))
+
+    assert {:ok, %{state: "done", note: "The daily thread is told, as a post of its own."}} =
+             report!(ctx, turn, "Done.")
+  end
+
+  test "a report from a crew thread, or from Today with a task of its own open, is refused " <>
+         "as reporting no workspace thread",
+       %{ctx: ctx, daily: daily} do
+    workspace = open!(ctx, daily)
+    {:ok, child} = Threads.crew_thread(actor(ctx), workspace.id, "planner")
+
+    {:ok, %{turn: member}} =
+      TurnStorage.accept_message(actor(ctx), child.id, %{
+        message: %{author: ctx.user_id, sent_by: "person", content: "plan it"},
+        turn: %{agent: "planner", requested_by: ctx.user_id, origin: :interactive}
+      })
+
+    assert {:error, {:invalid_argument, "workspace.report reports the workspace thread" <> _}} =
+             report!(ctx, running!(ctx, member), "Done.")
+
+    today = running!(ctx, turn!(ctx, daily.id))
+
+    {:ok, [_task]} =
+      Tape.put_cards(ctx, today, %{
+        fence: today.fence,
+        cards: [%{"title" => "Today's task", "kind" => "task"}]
+      })
+
+    assert {:error, {:invalid_argument, "workspace.report reports the workspace thread" <> _}} =
+             report!(ctx, today, "Done.")
+  end
+
+  defp report!(ctx, turn, summary) do
+    Workspace.handle(
+      "workspace",
+      Sanctum.Context.enter_guest(ctx),
+      Map.merge(lineage_of(turn), %{
+        "action" => "report",
+        "outcome" => "done",
+        "summary" => summary
+      })
+    )
+  end
+
   describe "the state's moves" do
     test "a turn that ends failed with no report is the server's error, reported; a cancel nobody named moves nothing",
          %{ctx: ctx, daily: daily} do
