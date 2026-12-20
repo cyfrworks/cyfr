@@ -718,6 +718,62 @@ defmodule PrismWeb.ActivitiesLiveTest do
           do: assert(has_element?(view, ~s(tr[data-call-id="#{row.call_id}"])))
     end
 
+    test "a call refused for its argument, or stopped at a question, is no failure: its row " <>
+           "says which, and neither System nor the failed list counts it",
+         %{conn: conn} do
+      ctx = athanor_context()
+
+      [wrong, stopped, broke] =
+        for class <- [:invalid_argument, :confirmation_required, :internal] do
+          own = %{ctx | request_id: Prima.UUID7.request_id()}
+          call = decision(own, tool: "execution", action: "run")
+          :ok = Sanctum.Decisions.open(own, call, %{input: %{}})
+          refusal = %Prima.Refusal{class: class, reason: class, message: "No."}
+          :ok = Sanctum.Decisions.close(own, call.call_id, %{result: {:error, refusal}})
+          call.call_id
+        end
+
+      row = &~s(tr[data-call-id="#{&1}"])
+      outcome = &(row.(&1) <> ~s( [data-test="activity-outcome"]))
+
+      {view, _html} = mount_athanor(conn, "/activities?time=1h")
+      settled_render(view)
+      assert has_element?(view, outcome.(wrong), "Bad input")
+      assert has_element?(view, row.(wrong), "failed: invalid_argument")
+      assert has_element?(view, outcome.(stopped), "Stopped at a question")
+      assert has_element?(view, row.(broke), "failed: internal")
+      refute has_element?(view, outcome.(broke))
+      listed = rows(view)
+
+      {system, _html} = mount_athanor(conn, "/settings/system")
+      settled_render(system)
+      assert has_element?(system, ~s([data-test="stats-total"] dd), "#{listed}")
+      assert has_element?(system, ~s([data-test="stats-failed"] dd), ~r/^\s*1\s*$/)
+
+      {view, _html} = mount_athanor(conn, "/activities?time=1h&admission=failed")
+      settled_render(view)
+      assert has_element?(view, row.(broke))
+      assert rows(view) == 1
+    end
+
+    test "a row older than a week says its day alone, and its detail the instant", %{conn: conn} do
+      ctx = athanor_context()
+      at = DateTime.add(DateTime.utc_now(), -30, :day)
+      old = decision(ctx, tool: "schedule", action: "create", inserted_at: at)
+      :ok = Sanctum.Decisions.open(ctx, old, %{input: %{}})
+
+      {view, _html} = mount_athanor(conn, "/activities")
+      settled_render(view)
+      row = ~s(tr[data-call-id="#{old.call_id}"])
+      stamp = ~s([datetime="#{DateTime.to_iso8601(at)}"])
+      assert has_element?(view, row <> ~s( time[data-local="day"]) <> stamp)
+
+      render_click(view, "toggle_expand", %{"id" => old.request_id})
+      settled_render(view)
+      assert has_element?(view, ~s(td[colspan] dl time) <> stamp)
+      refute has_element?(view, ~s(td[colspan] dl time[data-local="day"]))
+    end
+
     test "an admitted call whose run answered its error case reads as that error first", %{
       conn: conn
     } do

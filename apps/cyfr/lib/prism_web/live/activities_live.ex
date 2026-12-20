@@ -40,7 +40,10 @@ defmodule PrismWeb.ActivitiesLive do
   (`Sanctum.Decisions.background/0`) are left out unless the person asks
   for them (`?all=1`). A call that started a run which answered its
   reagent's error case says so before its technical outcome
-  (`Opus.answered_err/2`).
+  (`Opus.answered_err/2`), and so does one whose work ended without a
+  failure: an argument it could not use, a stop at a question
+  (`Cyfr.Bus.Execution.no_failure/1`). The decision filter's "failed"
+  leaves those out.
   """
 
   use PrismWeb, :live_view
@@ -311,7 +314,7 @@ defmodule PrismWeb.ActivitiesLive do
   @doc """
   What the list shows of the last hour with no filter but the app's own
   calls left out, counted: `total`, the `refused` and the `failed` among
-  them, which System says, each the list filtered so
+  them, which System says, each the count of the list its link opens
   (`list_filters/1`).
   """
   @spec last_hour(Sanctum.Context.t()) ::
@@ -319,8 +322,18 @@ defmodule PrismWeb.ActivitiesLive do
            %{total: non_neg_integer(), refused: non_neg_integer(), failed: non_neg_integer()}}
           | {:error, term()}
   def last_hour(%Sanctum.Context{} = ctx) do
+    counted = fn ctx, decision ->
+      Sanctum.Decisions.count(
+        ctx,
+        list_filters(%{time_filter: "1h", admission_filter: decision})
+      )
+    end
+
     with {:ok, ctx} <- CyfrWeb.ContextGuard.check(ctx),
-         do: Sanctum.Decisions.stats(ctx, list_filters(%{time_filter: "1h"}))
+         {:ok, total} <- counted.(ctx, nil),
+         {:ok, refused} <- counted.(ctx, "refused"),
+         {:ok, failed} <- counted.(ctx, "failed"),
+         do: {:ok, %{total: total, refused: refused, failed: failed}}
   end
 
   # The caller's context, once it still stands: a long-lived socket's
@@ -409,8 +422,9 @@ defmodule PrismWeb.ActivitiesLive do
   defp put_opt(opts, key, value), do: Keyword.put(opts, key, value)
 
   # The decision filter: an admission, or `failed`, admitted work that
-  # ended failed. A name outside the vocabulary filters nothing.
-  defp decided("failed"), do: [admission: :admitted, completion: :failed]
+  # ended in a failure. A name outside the vocabulary filters nothing.
+  defp decided("failed"),
+    do: [admission: :admitted, completion: :failed, except_class: Bus.Execution.no_failure()]
 
   defp decided(name) when is_binary(name) do
     case Enum.find(Prima.Decision.admissions(), &(Atom.to_string(&1) == name)) do
@@ -493,13 +507,21 @@ defmodule PrismWeb.ActivitiesLive do
   defp completion_status(%{completion: :uncertain}), do: "degraded"
   defp completion_status(_decision), do: "unknown"
 
-  # An admitted call that started a run which answered its reagent's
-  # error case: the person's outcome is that error, whatever ended
-  # technically.
-  defp answered_err?(%{admission: :admitted, call_id: id}, answered),
-    do: MapSet.member?(answered, id)
+  # What an admitted call came to for the person, as `{status, words}`,
+  # where its technical outcome does not say it: a run it started answered
+  # its reagent's error case, or the work ended without a failure. Nil
+  # otherwise.
+  defp outcome(%{admission: :admitted, call_id: id, completion_class: class}, answered) do
+    no_failure = Bus.Execution.no_failure(class)
 
-  defp answered_err?(_decision, _answered), do: false
+    cond do
+      MapSet.member?(answered, id) -> {"failed", "ended with an error"}
+      no_failure -> {"degraded", no_failure}
+      true -> nil
+    end
+  end
+
+  defp outcome(_decision, _answered), do: nil
 
   defp completion_label(%{admission: :refused}), do: "—"
   defp completion_label(%{completion: nil}), do: "unknown"
@@ -649,11 +671,12 @@ defmodule PrismWeb.ActivitiesLive do
               how it was decided and how it ended; Plane, Execs and Request
               ID are the row's detail's to say. A name wraps after its marks
               (`machine_name/1`), so no word is cut in two and no row runs
-              past the card. --%>
+              past the card. A day of another year takes one line from
+              55rem up, two below it. --%>
         <table class="block w-full @min-[52rem]:table @min-[52rem]:table-fixed">
           <thead class="sr-only border-b border-border-default bg-surface-raised @min-[52rem]:not-sr-only @min-[52rem]:table-header-group">
             <tr>
-              <th class="w-[4.5rem] px-3 py-2 text-left text-label font-medium text-text-muted">
+              <th class="w-[4.5rem] @min-[55rem]:w-[7rem] px-3 py-2 text-left text-label font-medium text-text-muted">
                 When
               </th>
               <th class="px-3 py-2 text-left text-label font-medium text-text-muted">
@@ -681,6 +704,7 @@ defmodule PrismWeb.ActivitiesLive do
               <% id = decision.request_id || "-" %>
               <% fan_out = Map.get(@fan_outs, id, 0) %>
               <% at = Prima.Time.iso8601(decision.inserted_at) %>
+              <% outcome = outcome(decision, @answered_err) %>
               <tr
                 phx-click="toggle_expand"
                 phx-value-id={id}
@@ -690,11 +714,11 @@ defmodule PrismWeb.ActivitiesLive do
                   if(@expanded_id == id, do: "bg-surface-overlay", else: "hover:bg-surface-overlay")
                 ]}
               >
-                <td class="w-16 text-label text-text-secondary @min-[52rem]:table-cell @min-[52rem]:w-auto @min-[52rem]:px-3 @min-[52rem]:py-2">
-                  <.ago at={at} />
+                <td class="w-[5.5rem] whitespace-nowrap text-label text-text-secondary @min-[52rem]:table-cell @min-[52rem]:w-auto @min-[52rem]:whitespace-normal @min-[52rem]:px-3 @min-[52rem]:py-2">
+                  <.ago at={at} day />
                 </td>
                 <td
-                  class="min-w-0 basis-[calc(100%-5rem)] break-words font-mono text-label text-text-secondary @min-[52rem]:table-cell @min-[52rem]:px-3 @min-[52rem]:py-2"
+                  class="min-w-0 basis-[calc(100%-6.5rem)] break-words font-mono text-label text-text-secondary @min-[52rem]:table-cell @min-[52rem]:px-3 @min-[52rem]:py-2"
                   title={operation_label(decision)}
                 >
                   <.row_open
@@ -731,20 +755,17 @@ defmodule PrismWeb.ActivitiesLive do
                     —
                   </span>
                   <.decision_state
-                    :if={answered_err?(decision, @answered_err)}
-                    status="failed"
+                    :if={outcome}
+                    status={elem(outcome, 0)}
                     data-test="activity-outcome"
                   >
-                    ended with an error
+                    {elem(outcome, 1)}
                   </.decision_state>
-                  <span
-                    :if={answered_err?(decision, @answered_err)}
-                    class="block text-label text-text-muted"
-                  >
-                    {completion_label(decision)}
+                  <span :if={outcome} class="block text-label text-text-muted">
+                    <.machine_name text={completion_label(decision)} />
                   </span>
                   <.decision_state
-                    :if={decision.admission != :refused and !answered_err?(decision, @answered_err)}
+                    :if={decision.admission != :refused and !outcome}
                     status={completion_status(decision)}
                   >
                     <.machine_name text={completion_label(decision)} />

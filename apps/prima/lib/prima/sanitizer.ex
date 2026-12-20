@@ -81,6 +81,22 @@ defmodule Prima.Sanitizer do
   # error, and `t` is a short name for anything.
   @exact_raw_sensitive_keys ~w(_t _session)
 
+  # Under the whole key `state`, the words CYFR's own answers say how a
+  # thing stands in: a workspace thread, a card's job, a file of Aqua's
+  # tree, a confirmation, a question, an invitation, a chat's person. One
+  # of them is no credential, being public, so it stays readable; any
+  # other value under `state` may be a sign-in's single-use one, and is
+  # redacted. A state CYFR begins to answer joins this list
+  # (`Sanctum.Gate.CallLogTest` holds it to the answers' declarations).
+  @state_words ~w(
+    open needs_you done stopped error asked failed uncertain
+    bundled bundled_modified user
+    pending confirmed consumed cancelled voided expired
+    allowed denied left
+    redeemed revoked
+    added invited removed
+  ) ++ ["at work"]
+
   @placeholder "[REDACTED]"
 
   @camel_case_boundary ~r/([a-z0-9])([A-Z])/
@@ -128,7 +144,9 @@ defmodule Prima.Sanitizer do
 
   Recursively traverses maps and lists. Keys matching known sensitive
   patterns are replaced with `"[REDACTED]"`, and so is each credential of
-  a `Prima.CredentialShape` shape inside any string value.
+  a `Prima.CredentialShape` shape inside any string value. A `state` that is
+  one of the words CYFR says how a thing stands in is kept; any other is
+  replaced, as a sign-in's `state` is a secret.
 
   ## Examples
 
@@ -137,6 +155,9 @@ defmodule Prima.Sanitizer do
 
       iex> Prima.Sanitizer.sanitize(%{"nested" => %{"api_key" => "abc123"}})
       %{"nested" => %{"api_key" => "[REDACTED]"}}
+
+      iex> Prima.Sanitizer.sanitize(%{"workspace" => %{"state" => "open"}, "state" => "kT3xq"})
+      %{"workspace" => %{"state" => "open"}, "state" => "[REDACTED]"}
 
       iex> Prima.Sanitizer.sanitize(%{"note" => "use whsec_" <> String.duplicate("x", 32) <> " here"})
       %{"note" => "use [REDACTED] here"}
@@ -153,17 +174,8 @@ defmodule Prima.Sanitizer do
     |> then(&struct(mod, &1))
   end
 
-  def sanitize(data) when is_map(data) do
-    data
-    |> Enum.map(fn {key, value} ->
-      if sensitive_key?(key) do
-        {key, @placeholder}
-      else
-        {key, sanitize(value)}
-      end
-    end)
-    |> Map.new()
-  end
+  def sanitize(data) when is_map(data),
+    do: Map.new(data, fn {key, value} -> {key, sanitized(key, value)} end)
 
   # A list may be improper, as iodata is (`["<p>" | "text"]`): its tail is
   # sanitized as any other value, so no shape raises.
@@ -173,9 +185,8 @@ defmodule Prima.Sanitizer do
   # Check two-tuples as key/value pairs before traversing general tuples.
   # This redacts credential headers such as {"authorization", "Bearer ..."}.
   # Structs are handled by the preceding clause.
-  def sanitize({key, value}) when is_binary(key) or is_atom(key) do
-    if sensitive_key?(key), do: {key, @placeholder}, else: {key, sanitize(value)}
-  end
+  def sanitize({key, value}) when is_binary(key) or is_atom(key),
+    do: {key, sanitized(key, value)}
 
   def sanitize(data) when is_tuple(data) do
     data
@@ -189,6 +200,11 @@ defmodule Prima.Sanitizer do
   def sanitize(data) when is_binary(data), do: Prima.CredentialShape.redact(data, @placeholder)
 
   def sanitize(data), do: data
+
+  defp sanitized(key, value) when key in ["state", :state] and value in @state_words, do: value
+
+  defp sanitized(key, value),
+    do: if(sensitive_key?(key), do: @placeholder, else: sanitize(value))
 
   defp sanitize_tail([head | tail]), do: [sanitize(head) | sanitize_tail(tail)]
   defp sanitize_tail(tail), do: sanitize(tail)
