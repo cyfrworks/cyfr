@@ -1605,6 +1605,52 @@ defmodule Aqua.Files.ProviderToolTest do
       assert %{state: "bundled_modified"} = Enum.find(files, &(&1.path == "aqua/aqua.md"))
     end
 
+    test "no crew member is made under a name CYFR writes lines by: the soul's, the server's or " <>
+           "the person's",
+         %{ctx: ctx} do
+      actor = Sanctum.Context.actor(ctx)
+
+      for name <- ["aqua", "system", "person"] do
+        refused =
+          {:error,
+           {:invalid_argument,
+            "'#{name}' is a name CYFR itself uses, so no crew member can have it. " <>
+              "Choose another name."}}
+
+        assert Tool.handle("aqua", ctx, %{"action" => "create", "name" => name}) == refused
+
+        # The other way to make one, in Files.
+        assert Arca.Files.write(actor, "aqua/crew/#{name}.md", "---\ntitle: Mine\n---\n") ==
+                 refused
+
+        refute Arca.exists?(actor, Aqua.Files.Path.crew_file(name))
+      end
+
+      # One already there under such a name is edited and deleted as any.
+      held = Aqua.Files.Path.crew_file("system")
+
+      {:ok, _} =
+        Arca.Overlay.commit_unit(actor, held, {:files, [{[], "---\ntitle: Old\n---\n"}]},
+          cap: :exempt
+        )
+
+      assert {:ok, _} =
+               Arca.Files.write(actor, "aqua/crew/system.md", "---\ntitle: Ours\n---\n")
+
+      assert {:ok, %{updated: "system"}} =
+               Tool.handle("aqua", ctx, %{
+                 "action" => "update",
+                 "name" => "system",
+                 "title" => "Mine"
+               })
+
+      assert {:ok, %{type: "crew", title: "Mine"}} =
+               Tool.handle("aqua", ctx, %{"action" => "get", "name" => "system"})
+
+      assert {:ok, _} = Tool.handle("aqua", ctx, %{"action" => "delete", "name" => "system"})
+      refute Arca.exists?(actor, held)
+    end
+
     test "the soul is edited, never created or deleted", %{ctx: ctx} do
       assert {:error, {:invalid_argument, msg}} =
                Tool.handle("aqua", ctx, %{
@@ -1613,7 +1659,7 @@ defmodule Aqua.Files.ProviderToolTest do
                  "content" => "x"
                })
 
-      assert msg =~ "is Aqua's instructions — it comes with CYFR"
+      assert msg =~ "'aqua' is a name CYFR itself uses"
 
       assert {:error, {:invalid_argument, msg}} =
                Tool.handle("aqua", ctx, %{"action" => "delete", "name" => "aqua"})

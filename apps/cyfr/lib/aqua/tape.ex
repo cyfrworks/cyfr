@@ -136,7 +136,7 @@ defmodule Aqua.Tape do
   when that turn is Aqua's and asks a model, or opens one as the
   context's person under its origin with the `:options` of the work it is
   bound to (`:work`, the turn the binding was read from). `attrs`:
-  `:content`, `:options`, `:work`, `:quiet`, `:claim`,
+  `:content`, `:options`, `:work`, `:quiet`, `:most`, `:claim`,
   `:slot`, `:join_only`. The row is broadcast after the commit, and a turn it
   opened announced as an acceptance's is.
   """
@@ -147,6 +147,7 @@ defmodule Aqua.Tape do
       turn: line_turn(ctx, Map.get(attrs, :options, %{})),
       work: Map.fetch!(attrs, :work),
       quiet: Map.fetch!(attrs, :quiet),
+      most: Map.fetch!(attrs, :most),
       claim: Map.fetch!(attrs, :claim),
       slot: Map.fetch!(attrs, :slot),
       join_only: Map.get(attrs, :join_only, false)
