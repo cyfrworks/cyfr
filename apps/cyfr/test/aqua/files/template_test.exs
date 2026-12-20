@@ -6,7 +6,9 @@ defmodule Aqua.Files.TemplateTest do
   The shipped Aqua tree as the athanor's own: a fill copies it in, a
   release that changes the seed changes nothing until a reset asks for it,
   an edited copy is restored by `reset/2` while member work is kept
-  (`all: true` for the exact shipped set), no pack of scrolls is part of
+  (`all: true` for the exact shipped set), a copy still holding an
+  earlier release's text follows the seed with the person's choices kept
+  (`follow/2`) while one they changed is kept, no pack of scrolls is part of
   the template, and `seed_check/1` fails loud on a v2 or empty
   mount.
   """
@@ -217,6 +219,105 @@ defmodule Aqua.Files.TemplateTest do
     assert {:ok, %{prompt: prompt, member: "scribe"}} = AquaAgent.get(ctx, "aqua")
     assert prompt == soul.prompt
     assert {:ok, [%{path: "aqua/aqua.md", state: :bundled} | _]} = AquaTemplate.status(ctx)
+  end
+
+  describe "follow/2" do
+    # The soul and the rules file as 0.6.0-alpha.22 shipped them, texts
+    # `Aqua.Files.Shipped` knows; the seed here ships other words, as a
+    # newer release's would.
+    @alpha22_soul Path.expand("../../support/fixtures/aqua_alpha22.md", __DIR__)
+    @shipped_rules Path.expand("../../../../../seed/aqua/rules.md", __DIR__)
+
+    test "an earlier release's soul follows to the seed's prompt; the person's choices stay",
+         %{ctx: ctx} do
+      fill!(ctx)
+      actor = Sanctum.Context.actor(ctx)
+      {:ok, old} = AquaAgent.parse("aqua", File.read!(@alpha22_soul))
+
+      chosen = %{
+        old
+        | member: "scribe",
+          tools: ["files.read"],
+          tools_mode: :manual,
+          disabled: true,
+          title: "Mine"
+      }
+
+      :ok = Arca.put(actor, AquaPath.soul_file(), AquaAgent.serialize(chosen))
+
+      assert {:ok, ["aqua/aqua.md"]} = AquaTemplate.follow(ctx)
+
+      assert {:ok,
+              %{
+                prompt: "soul prompt v1",
+                member: "scribe",
+                tools: ["files.read"],
+                tools_mode: :manual,
+                disabled: true,
+                title: "Mine"
+              }} = AquaAgent.get(ctx, "aqua")
+
+      assert {:ok, [%{path: "aqua/aqua.md", state: :bundled} | _]} = AquaTemplate.status(ctx)
+      # Done once: the next call finds the release's text and does nothing.
+      assert {:ok, []} = AquaTemplate.follow(ctx)
+    end
+
+    test "a soul as alpha.19 shipped it, which offered other tools, is kept", %{ctx: ctx} do
+      fill!(ctx)
+      actor = Sanctum.Context.actor(ctx)
+      alpha19 = File.read!(Path.expand("../../support/fixtures/aqua_alpha19.md", __DIR__))
+      :ok = Arca.put(actor, AquaPath.soul_file(), alpha19)
+
+      assert {:ok, []} = AquaTemplate.follow(ctx)
+      assert {:ok, ^alpha19} = Arca.get(actor, AquaPath.soul_file())
+    end
+
+    test "a soul the person changed is kept as they made it", %{ctx: ctx} do
+      fill!(ctx)
+      actor = Sanctum.Context.actor(ctx)
+      {:ok, old} = AquaAgent.parse("aqua", File.read!(@alpha22_soul))
+      ours = AquaAgent.serialize(%{old | prompt: old.prompt <> "\nAnd my own line."})
+      :ok = Arca.put(actor, AquaPath.soul_file(), ours)
+
+      assert {:ok, []} = AquaTemplate.follow(ctx)
+      assert {:ok, ^ours} = Arca.get(actor, AquaPath.soul_file())
+
+      assert {:ok, [%{path: "aqua/aqua.md", state: :bundled_modified} | _]} =
+               AquaTemplate.status(ctx)
+    end
+
+    test "a copy already the release's changes nothing", %{ctx: ctx} do
+      fill!(ctx)
+      actor = Sanctum.Context.actor(ctx)
+      {:ok, before} = Arca.get(actor, AquaPath.soul_file())
+      {:ok, mark} = Arca.Overlay.change_mark(actor, AquaPath.soul_file())
+
+      assert {:ok, []} = AquaTemplate.follow(ctx)
+      assert {:ok, ^before} = Arca.get(actor, AquaPath.soul_file())
+      assert {:ok, ^mark} = Arca.Overlay.change_mark(actor, AquaPath.soul_file())
+
+      # Any edit of the copy moves its mark, which a follow compares as it
+      # commits.
+      :ok = Arca.put(actor, AquaPath.soul_file(), before)
+      assert {:ok, %{ready: true} = moved} = Arca.Overlay.change_mark(actor, AquaPath.soul_file())
+      assert moved.generation > mark.generation
+    end
+
+    test "the rules file follows by its bytes when they are an earlier release's, and an " <>
+           "edited one is kept",
+         %{ctx: ctx, template: template} do
+      File.write!(Path.join(template, "rules.md"), "rules a newer release ships\n")
+      fill!(ctx)
+      actor = Sanctum.Context.actor(ctx)
+
+      :ok = Arca.put(actor, AquaPath.rules_file(), File.read!(@shipped_rules))
+      assert {:ok, ["aqua/rules.md"]} = AquaTemplate.follow(ctx)
+      assert {:ok, "rules a newer release ships\n"} = Arca.get(actor, AquaPath.rules_file())
+
+      :ok = Arca.put(actor, AquaPath.rules_file(), "my own rules\n")
+      assert {:ok, []} = AquaTemplate.follow(ctx)
+      assert {:ok, "my own rules\n"} = Arca.get(actor, AquaPath.rules_file())
+    end
   end
 
   test "reset restores edited copies, pulls what ships, and KEEPS athanor-made agents", %{

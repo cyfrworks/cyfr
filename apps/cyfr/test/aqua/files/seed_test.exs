@@ -18,7 +18,8 @@ defmodule Aqua.Files.SeedTest do
   agents copies the shipped tree in under the athanor's claim and indexes
   it, a second read seeds nothing, a shipped soul that is not well-formed
   seeds nothing and says so, and the boot's re-sync keeps a unit the
-  person edited.
+  person edited and brings one an earlier release shipped to the
+  release's.
   """
 
   use ExUnit.Case, async: false
@@ -184,6 +185,20 @@ defmodule Aqua.Files.SeedTest do
     # The boot's re-sync, a seed of its own, keeps it too.
     assert :ok = Aqua.Files.Seed.sync(Arca.Test.SuiteBoot.instance())
     assert {:ok, ^unparseable} = Arca.get(actor, AquaPath.soul_file())
+  end
+
+  test "the boot's re-sync brings a soul an earlier release shipped to the release's words",
+       %{ctx: ctx, actor: actor} do
+    _athanor = Sanctum.TestContext.ready!(ctx.athanor_id)
+    assert :ok = Aqua.Files.Seed.ensure(ctx)
+
+    alpha22 = File.read!(Path.expand("../../support/fixtures/aqua_alpha22.md", __DIR__))
+    :ok = Arca.put(actor, AquaPath.soul_file(), alpha22)
+
+    assert :ok = Aqua.Files.Seed.sync(Arca.Test.SuiteBoot.instance())
+
+    assert {:ok, %{prompt: "the shipped soul"}} = Aqua.Files.Agent.get(ctx, "aqua")
+    assert {:ok, %{entry_kind: "aqua_seed", outcome: "released"}} = Claims.current(actor)
   end
 
   test "the boot's re-sync keeps a unit the person edited", %{ctx: ctx, actor: actor} do

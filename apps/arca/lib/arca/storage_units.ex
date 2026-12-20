@@ -283,6 +283,14 @@ defmodule Arca.StorageUnits do
   whose claim a successor took, moves no pointer even after the server
   has won a newer slot back. Either loss answers `{:error, :not_owner}`.
   Without it the writer is the server as it stands.
+
+  `verify:` in `opts`, a function of no arguments, is the higher owner's
+  check, asked inside the same transaction once the writer is verified
+  and before the pointer moves: anything but `:ok` refuses the commit
+  with that answer and moves nothing. It reads only its owner's rows,
+  calls no network and writes nothing. Every transaction takes the one
+  write lock (`Arca.Repo.locking_transaction/2`), so what it read stands
+  until the commit lands.
   """
   @spec stamped_commit(
           Prima.Actor.t(),
@@ -300,7 +308,8 @@ defmodule Arca.StorageUnits do
              | :not_owner
              | :outcome_unknown
              | :no_athanor
-             | :instance_closed}
+             | :instance_closed
+             | term()}
   def stamped_commit(
         %Prima.Actor{} = actor,
         %StorageUnit{} = unit,
@@ -316,7 +325,15 @@ defmodule Arca.StorageUnits do
          :ok <- owned(athanor, unit),
          {:ok, writer} <- writer(actor, Keyword.get(opts, :claim)) do
       rescuing_db(actor, "commit", fn ->
-        move_pointer(actor, athanor, unit, expected_revision, writer_token, identity, writer)
+        move_pointer(
+          actor,
+          athanor,
+          unit,
+          expected_revision,
+          writer_token,
+          identity,
+          {writer, Keyword.get(opts, :verify)}
+        )
       end)
     end
   end
@@ -765,12 +782,13 @@ defmodule Arca.StorageUnits do
          expected_revision,
          writer_token,
          identity,
-         writer
+         {writer, verify}
        ) do
     now = Arca.ServerMetaStorage.now!()
 
     Arca.Repo.locking_transaction(fn ->
       unless writes?(actor, writer), do: Arca.Repo.rollback(:not_owner)
+      verify!(verify)
 
       case swap(athanor, id, expected_revision, writer_token, identity, now) do
         [{root, unit_key}] ->
@@ -825,6 +843,17 @@ defmodule Arca.StorageUnits do
       )
 
     keys
+  end
+
+  # The higher owner's check, asked under the commit's write lock.
+  defp verify!(nil), do: :ok
+
+  defp verify!(verify) when is_function(verify, 0) do
+    case verify.() do
+      :ok -> :ok
+      {:error, reason} -> Arca.Repo.rollback(reason)
+      other -> Arca.Repo.rollback(other)
+    end
   end
 
   defp append_journal!(athanor, id, expected_revision, identity, now) do

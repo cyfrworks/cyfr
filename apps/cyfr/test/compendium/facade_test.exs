@@ -50,6 +50,7 @@ defmodule Compendium.FacadeTest do
     # The builds that run now, which the Builds page names as it opens.
     builds_in_flight: 1,
     builds_pool: 1,
+    canvas_offers: 2,
     canvas_versions: 2,
     # Whether a build compiles an entry: Builds' picker offers only those
     # (`Compendium.Builds.compiles?/2`).
@@ -84,7 +85,6 @@ defmodule Compendium.FacadeTest do
     resolve: 2,
     resolve_activation: 2,
     resolve_verified_activation: 2,
-    shipped_canvases: 1,
     # The manifest CYFR ships for a release, read from the seed while the
     # athanor's copy is byte for byte what ships, else `:not_shipped`
     # (`Compendium.Provenance.shipped_manifest/2`): what `Aqua.shipped_key/2`
