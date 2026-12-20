@@ -130,6 +130,8 @@ defmodule PrismWeb.TipsLiveTest do
        %{conn: conn} do
     {view, _html} = conn |> log_in_user(test_user()) |> mount_athanor("/tips")
 
+    assert List.keyfind(TipsLive.show_me(), "cards", 0) == {"cards", "/"}
+
     for words <- [
           "Aqua writes its work on the thread's canvas as cards",
           "Answer a question on its card, or dismiss a card you do not need",
@@ -187,10 +189,11 @@ defmodule PrismWeb.TipsLiveTest do
 
       conn = log_in_user(conn, user)
 
-      # People is the administrators', and the cards' opens no page (the
-      # test below).
-      for {id, path} when path != nil <- TipsLive.show_me(),
-          unquote(admin?) or id != "people" do
+      # People is the administrators', and the cards' is no page (the test
+      # below).
+      for {id, path} <- TipsLive.show_me(),
+          unquote(admin?) or id != "people",
+          id != "cards" do
         {view, _html} = mount_athanor(conn, "/tips")
         to = athanor_path(path)
 

@@ -21,19 +21,20 @@ defmodule PrismWeb.TipsLive do
   on_mount PrismWeb.SystemLayer.Hook
 
   # Each tip's "Show me", by the tip's id: a path under the athanor,
-  # linked through `PrismWeb.Nav.href/2`; the cards' has none.
+  # linked through `PrismWeb.Nav.href/2`; the cards' is the desktop's, gone
+  # to by presses (`to_cards/0`).
   @show_me [
     {"aqua", "/aqua"},
     {"canvases", "/settings/preferences#canvases"},
-    {"cards", nil},
+    {"cards", "/"},
     {"developer", "/activities"},
     {"people", "/settings/people"},
     {"keys", "/api-keys"},
     {"failures", "/executions"}
   ]
 
-  @doc "Each tip's id and the page its \"Show me\" opens, in the page's order."
-  @spec show_me() :: [{String.t(), String.t() | nil}]
+  @doc "Each tip's id and where its \"Show me\" goes, in the page's order."
+  @spec show_me() :: [{String.t(), String.t()}]
   def show_me, do: @show_me
 
   @impl true
@@ -191,7 +192,7 @@ defmodule PrismWeb.TipsLive do
 
   attr :turn, JS,
     default: nil,
-    doc: "the presses that go to the place it describes, where that is no page"
+    doc: "the presses that go to the place it describes, in place of its address"
 
   attr :show, :boolean,
     default: true,
@@ -211,7 +212,7 @@ defmodule PrismWeb.TipsLive do
         </div>
         <.link
           :if={@show}
-          navigate={if @to, do: PrismWeb.Nav.href(@to, @athanor_route)}
+          navigate={if is_nil(@turn), do: PrismWeb.Nav.href(@to, @athanor_route)}
           phx-click={@turn}
           id={"tip-" <> @id <> "-show"}
           class="inline-block text-note text-text-primary underline hover:text-text-secondary"
