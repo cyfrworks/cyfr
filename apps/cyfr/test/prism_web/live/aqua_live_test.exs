@@ -1356,6 +1356,10 @@ defmodule PrismWeb.AquaLiveTest do
       check_all!(view)
       checked!(view, fake, row, %{"t" => "refused", "reason" => said})
       settled(fn -> has_element?(view, program, "Check failed") end, "the failed check")
+      # The check done, its list is asked for once more, and refused again.
+      loaded!(view, fake, [
+        {row, {:refused, "OpenCode did not list its models: it did not start"}}
+      ])
 
       render_click(view, "set_up", %{"program" => "opencode"})
       view |> element(~s([data-test="set-up-install"])) |> render_click()
