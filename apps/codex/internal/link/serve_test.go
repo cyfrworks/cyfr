@@ -322,7 +322,7 @@ func TestServiceDropWaitsOnNoClose(t *testing.T) {
 	r.svc.conns[k][hung] = struct{}{}
 	r.svc.mu.Unlock()
 
-	r.svc.drop(k)
+	go r.svc.drop(k)
 	<-hung.Conn.(hungConn).closing
 	if n, err := hung.Read(make([]byte, 8)); n != 0 || !errors.Is(err, net.ErrClosed) {
 		t.Errorf("the connection still closing read %d, %v", n, err)
