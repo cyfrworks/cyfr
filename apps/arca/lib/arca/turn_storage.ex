@@ -2443,12 +2443,12 @@ defmodule Arca.TurnStorage do
   end
 
   @doc """
-  As a turn the server's nudge opened first starts (`Aqua.Loop`), whether
-  its line still stands to be answered, read and never written: while the
-  workspace thread, read without this turn, is in a state a nudge takes
-  (`nudged_state?/4`) and is not archived. The server opens no turn in any
-  other thread, so none stands there; a turn anyone else opened always
-  does. Answers `{:ok, boolean}`,
+  As a turn the server's line opened first starts (`Aqua.Loop`), whether
+  its line still stands to be answered, read and never written: a
+  workspace thread's nudge while the thread, read without this turn, is
+  in a state a nudge takes (`nudged_state?/4`) and is not archived. Any
+  other turn's line stands, and a turn whose thread is gone asks nothing.
+  Answers `{:ok, boolean}`,
   or `{:error, :database_error}` when the store cannot answer and
   `{:error, :instance_closed}` when its CYFR is not open here, on which
   the turn asks no model.
@@ -2466,7 +2466,16 @@ defmodule Arca.TurnStorage do
           state = work_state!(athanor_id, workspace, turn_id)
           {:ok, nudged_state?(athanor_id, workspace, state, turn_id)}
 
-        _archived_or_gone ->
+        %Thread{kind: "workspace"} ->
+          {:ok, false}
+
+        # No nudge opens a turn in any other thread: what reads `system` as
+        # its sender there is a crew member's answer on the daily thread,
+        # whatever the member is called, and Aqua reads it.
+        %Thread{} ->
+          {:ok, true}
+
+        nil ->
           {:ok, false}
       end
     end)
