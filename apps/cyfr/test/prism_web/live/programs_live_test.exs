@@ -1305,6 +1305,17 @@ defmodule PrismWeb.ProgramsLiveTest do
     # (`Opus.Brain.known/3`, by the row's epoch). Its Check opens the window
     # on the check, sent, with no install offered before its answer, which is
     # what says whether the program is there; refused, both are offered.
+    # A program that gave its list answered, as Aqua's page reads it: it is
+    # not "Not checked" here while Aqua's page says it needs no sign-in.
+    test "a program that listed reads as Aqua's page reads it, never Not checked",
+         %{conn: conn, athanor: athanor} do
+      row = brain_row!(athanor, "opencode")
+      listing = %{models: [%{id: "big", name: "Big", efforts: []}], access: [], default: nil}
+      known!(athanor, row, :listing, listing)
+      {view, _html} = mount_athanor(conn, "/programs", athanor)
+      assert cell(view, "opencode", "state") == "No sign-in needed"
+    end
+
     test "a program whose hosts changed offers Check, and its window checks it at once",
          %{conn: conn, athanor: athanor} do
       fake = controller!()

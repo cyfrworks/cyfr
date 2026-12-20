@@ -638,7 +638,7 @@ defmodule PrismWeb.ProgramsLive do
   def handle_info({:set_up, :create, name}, socket),
     do: {:noreply, socket |> SetUpComponent.create(name) |> created()}
 
-  def handle_info({:set_up, moved, _name}, socket) when moved in [:moved, :signed_in],
+  def handle_info({:set_up, moved, _name}, socket) when moved in [:moved, :signed_in, :checked],
     do: {:noreply, refresh_servers(socket)}
 
   def handle_info({:set_up, :install_refused, name, sentence}, socket),
@@ -1529,8 +1529,9 @@ defmodule PrismWeb.ProgramsLive do
   # Each brain's row in `list` (`programs.list`'s `brain`) with
   # `:brain`: its id and epoch as listed, which its Update carries, what is
   # known of its program (`Aqua.known_program/2`, which asks it nothing),
-  # its crew and which of them Aqua runs on. Nothing known of it at all is
-  # not checked: the page claims no install it has not heard of.
+  # its crew and which of them Aqua runs on. Nothing known of it at all, no
+  # list it gave among it, is not checked: the page claims no install it
+  # has not heard of. A list it gave answered, as on Aqua's page.
   defp with_brains(ctx, list) do
     {crew, runs_on} =
       if Enum.any?(list, & &1[:brain]), do: crew(ctx), else: {%{}, nil}
@@ -1554,7 +1555,7 @@ defmodule PrismWeb.ProgramsLive do
     end)
   end
 
-  defp account(%{account: nil, version: nil, checked: nil}), do: :not_checked
+  defp account(%{account: nil, version: nil, checked: nil, listing: nil}), do: :not_checked
   defp account(%{account: account}), do: account
 
   # The enabled crew members' names by the program each names, as the

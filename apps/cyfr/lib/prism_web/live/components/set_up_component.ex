@@ -27,8 +27,9 @@ defmodule PrismWeb.SetUpComponent do
   the page answers with `create/2`); opening the
   program's own terminal (`{:set_up, :terminal, name}`), drawn here from
   the page's `terminal`; asking the program again once a step moved it
-  (`{:set_up, :moved, name}`); a finished sign-in (`{:set_up, :signed_in,
-  name}`); and closing (`{:set_up, :close}`). An install is the program's
+  (`{:set_up, :moved, name}`); a check's end, which the page takes as its
+  own check's (`{:set_up, :checked, name}`); a finished sign-in
+  (`{:set_up, :signed_in, name}`); and closing (`{:set_up, :close}`). An install is the program's
   own and runs on when the window closes (`Opus.Brain.update/3`), so every
   page knows of it; the page is told why one was refused while the window
   is not on it, `{:set_up, :install_refused, name, sentence}`. Closing early decides
@@ -363,13 +364,14 @@ defmodule PrismWeb.SetUpComponent do
 
   # An install's end is the window's while it shows that program, and the
   # page's row's either way.
-  defp installed(%{assigns: %{program: %{name: name} = program}} = socket, name, result) do
+  defp installed(%{assigns: %{program: %{name: name}}} = socket, name, result) do
     case result do
+      # A program that needs no sign-in is checked as soon as it is there,
+      # by the page that watched its install, whether this window is open
+      # or not (`PrismWeb.AquaLive`).
       {:ok, %{after: version}} ->
         moved(name)
-        socket = assign(socket, :install, {:done, version})
-        # A program that needs no sign-in is checked as soon as it is there.
-        if program.sign_in == :optional, do: check(socket), else: socket
+        assign(socket, :install, {:done, version})
 
       {:error, reason} ->
         assign(socket, :install, {:refused, error_message(reason)})
@@ -428,8 +430,11 @@ defmodule PrismWeb.SetUpComponent do
 
   defp coded(socket, {:error, reason}), do: ended(socket, error_message(reason))
 
+  # A check's end is the page's as its own check's is (`{:set_up, :checked,
+  # name}`): it says nothing of the account, so nothing is asked again of a
+  # program whose list came.
   defp answered(socket, {:ok, %{status: "ready"}}) do
-    moved(socket.assigns.program.name)
+    send(self(), {:set_up, :checked, socket.assigns.program.name})
     socket
   end
 
@@ -437,7 +442,7 @@ defmodule PrismWeb.SetUpComponent do
   # the store knows of the program as much as one that answered ready. Its
   # words stand until the owner knows of a later outcome.
   defp answered(socket, {:error, reason}) do
-    moved(socket.assigns.program.name)
+    send(self(), {:set_up, :checked, socket.assigns.program.name})
     known = get_in(socket.assigns.facts, [:checked, :at])
     assign(socket, :check, {:refused, error_message(reason), known})
   end
@@ -941,9 +946,13 @@ defmodule PrismWeb.SetUpComponent do
                 >
                   {if @checked, do: "Check again", else: "Check"}
                 </button>
-                <.said :if={match?({:refused, _}, @checked)} sentence={elem(@checked, 1)} />
+                <%!-- While a check is out, how an earlier one ended is not said. --%>
                 <.said
-                  :if={match?({:answered_not, _}, @checked)}
+                  :if={not @checking? and match?({:refused, _}, @checked)}
+                  sentence={elem(@checked, 1)}
+                />
+                <.said
+                  :if={not @checking? and match?({:answered_not, _}, @checked)}
                   sentence={elem(@checked, 1)}
                 />
               </div>

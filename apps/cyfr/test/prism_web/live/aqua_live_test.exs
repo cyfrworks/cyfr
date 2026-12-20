@@ -1333,6 +1333,8 @@ defmodule PrismWeb.AquaLiveTest do
 
       drives!(fake, row, fn -> ready.(elsewhere) and ready.(back) end, %{
         "update" => &%{"t" => "updated", "id" => &1["id"], "after" => "1.18.2"},
+        # A program that needs no sign-in is checked once it is there.
+        "check" => &%{"t" => "ready", "id" => &1["id"]},
         "models" => &listed(&1["id"], listing(), row)
       })
 
@@ -1444,6 +1446,90 @@ defmodule PrismWeb.AquaLiveTest do
       Cyfr.Test.Sandbox.end_views()
     end
 
+    # A program that needs no sign-in is checked once its install ends well,
+    # by the page that watched it, whether Set up's window is open or not.
+    # The check is the owner's: it runs to its end though the page goes, and
+    # a page opened after says how it ended, a failure above all.
+    test "a check after an install is asked with Set up's window closed, ends though the page " <>
+           "went, and a fresh page says how it ended",
+         %{conn: conn, ctx: ctx} do
+      fake = backends!()
+      program = "#aqua-program-opencode"
+      words = "OpenCode did not answer CYFR's check: Free usage limit reached"
+      {view, _html} = mount_athanor(conn, "/aqua")
+      settled(fn -> has_element?(view, program <> ~s( [data-test="set-up"])) end, "the page")
+      view |> element(program <> ~s( [data-test="set-up"])) |> render_click()
+      view |> element(~s([data-test="set-up-install"])) |> render_click()
+      confirmed!(ctx, "programs.create")
+      settled(fn -> rows(ctx, "opencode") != [] end, "the row")
+      [row] = rows(ctx, "opencode")
+
+      view
+      |> element(~s(#set-up-window button[phx-click="close"][aria-label="Close"]))
+      |> render_click()
+
+      known = fn -> Aqua.known_program(ctx, %{"program" => "opencode"}) end
+
+      drives!(fake, row, fn -> known.().checking end, %{
+        "update" => &%{"t" => "updated", "id" => &1["id"], "after" => "1.18.2"},
+        "models" => &listed(&1["id"], listing(), row)
+      })
+
+      leave!(view)
+
+      drives!(fake, row, fn -> is_binary(get_in(known.(), [:checked, :reason])) end, %{
+        "check" => &%{"t" => "refused", "id" => &1["id"], "reason" => words}
+      })
+
+      {fresh, _html} = mount_athanor(conn, "/aqua")
+
+      drives!(fake, row, fn -> idle?(fresh) end, %{
+        "models" => &listed(&1["id"], listing(), row)
+      })
+
+      assert has_element?(fresh, program, "Check failed")
+      assert has_element?(fresh, program <> ~s( [data-test="row-said"]), words)
+      assert has_element?(fresh, ~s([data-test="default-down"]), words)
+      Cyfr.Test.Sandbox.end_views()
+    end
+
+    # While a check is out nothing says how an earlier one ended; when it
+    # ends, the window and the row say the same, read from the owner.
+    test "Set up's check says nothing of an earlier check while it runs, and its end is the " <>
+           "row's at once",
+         %{conn: conn, ctx: ctx} do
+      fake = backends!()
+      row = brain_row!(ctx, "opencode")
+      actor = Sanctum.Context.actor(ctx)
+      program = "#aqua-program-opencode"
+      check = "#set-up-window #set-up-check"
+      earlier = %{at: DateTime.utc_now(), ready: false, reason: nil}
+      key = Arca.Cache.Keys.brain_known(actor, row.id, row.epoch, :checked)
+      :ok = Arca.Cache.put(key, earlier, :timer.hours(1))
+      {view, _html} = mount_athanor(conn, "/aqua")
+      loaded!(view, fake, [{row, listing()}])
+      assert has_element?(view, program, "No answer")
+
+      render_click(view, "set_up", %{"program" => "opencode", "start" => "check"})
+      assert has_element?(view, check, "Checking…")
+      refute has_element?(view, check, "It gave no answer.")
+      # The owner tells every page of the check as it begins.
+      settled(fn -> has_element?(view, program, "Checking…") end, "the row checking")
+      refute has_element?(view, program <> ~s( [data-test="row-said"]), "It gave no answer.")
+
+      words = "OpenCode did not answer CYFR's check: Free usage limit reached"
+
+      drives!(fake, row, fn -> not has_element?(view, check, "Checking…") end, %{
+        "check" => &%{"t" => "refused", "id" => &1["id"], "reason" => words}
+      })
+
+      assert has_element?(view, check, words)
+      # The owner tells every page of the check's end as it keeps it.
+      settled(fn -> has_element?(view, program, "Check failed") end, "the row's end")
+      assert has_element?(view, program <> ~s( [data-test="row-said"]), words)
+      Cyfr.Test.Sandbox.end_views()
+    end
+
     # A half-installed program refuses what asks it. What it said then goes
     # with a good install, and no page keeps it.
     test "what a program said before it was there goes once its install ended well",
@@ -1478,6 +1564,8 @@ defmodule PrismWeb.AquaLiveTest do
 
       drives!(fake, row, fn -> has_element?(view, program, "No sign-in needed") end, %{
         "update" => &%{"t" => "updated", "id" => &1["id"], "after" => "1.18.2"},
+        # A program that needs no sign-in is checked once it is there.
+        "check" => &%{"t" => "ready", "id" => &1["id"]},
         "models" => &listed(&1["id"], listing(), row)
       })
 

@@ -516,7 +516,9 @@ defmodule PrismWeb.AquaLive do
   end
 
   # An install is over: one that ended well named its version, and its
-  # program is asked; of one that did not, the page that began it says why.
+  # program is asked, and checked where it needs no sign-in, a check the
+  # owner holds to its end though this page goes; how one that did not end
+  # well ended is the owner's (`Opus.Brain`).
   defp install_over(socket, name) do
     socket =
       socket
@@ -526,7 +528,16 @@ defmodule PrismWeb.AquaLive do
       |> update(:asked_on_load, &MapSet.put(&1, name))
       |> load_section(:setup)
 
-    if known(socket, name).version, do: ask(socket, [{:ask, name, :press}]), else: socket
+    if known(socket, name).version,
+      do: socket |> ask([{:ask, name, :press}]) |> check_unsigned(name),
+      else: socket
+  end
+
+  defp check_unsigned(socket, name) do
+    case Opus.Programs.Definition.brain(name) do
+      %{sign_in: :optional} -> check_programs(socket, [name])
+      _signs_in -> socket
+    end
   end
 
   # The check of `name` answered: it is out no more, nor is the run it was
@@ -701,6 +712,15 @@ defmodule PrismWeb.AquaLive do
      |> update(:said, &Map.delete(&1, name))
      |> load_section(:setup)
      |> ask([{:ask, name, :press}])}
+  end
+
+  # Set up's check ended: as this page's own check's end (`ask_unanswered/2`).
+  def handle_info({:set_up, :checked, name}, socket) do
+    {:noreply,
+     socket
+     |> update(:said, &Map.delete(&1, name))
+     |> load_section(:setup)
+     |> ask_unanswered(name)}
   end
 
   def handle_info({:set_up, :install_refused, name, sentence}, socket),
