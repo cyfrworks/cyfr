@@ -3112,8 +3112,11 @@ defmodule Opus.BrainTest do
       wait_until(fn -> known.().install != nil end, 5_000, "the failed install known")
       assert_receive %Cyfr.Bus.ProgramRows{kind: :changed}, 5_000
 
-      assert %{installing: false, version: nil, install: %{at: %DateTime{}, reason: reason}} =
-               known.()
+      assert %{
+               installing: false,
+               version: nil,
+               install: %{at: %DateTime{}, reason: reason, kind: :failed}
+             } = known.()
 
       assert reason ==
                "Claude Code's installer took too long, so CYFR stopped it. " <>
@@ -3227,6 +3230,153 @@ defmodule Opus.BrainTest do
       )
     end
 
+    # A person at a screen, their context bound to a session as a page's
+    # is, and validated longer ago than the caller bound, as an install's
+    # is by the time it ends: what they may do is read again.
+    defp screen!(ctx) do
+      {:ok, session} = Sanctum.TestContext.create_session(ctx)
+
+      {:ok, screen} =
+        Sanctum.Caller.establish(ctx.instance, session.token, entry: :loopback, via: :screen)
+
+      {%{screen | validated_at: DateTime.add(DateTime.utc_now(), -60, :second)}, session}
+    end
+
+    # The check after an install goes through the entry a pressed Check
+    # takes, with the installer's context: a person who stopped standing
+    # while their install ran is asked no check, and no session opens.
+    for {how, stop} <- [
+          {"denied at the door",
+           quote do
+             fn ctx, _session ->
+               {:ok, _} =
+                 Arca.Doors.insert(Prima.Actor.system(ctx.instance), %{
+                   kind: "person",
+                   value: ctx.user_id,
+                   effect: "deny"
+                 })
+             end
+           end},
+          {"signed out",
+           quote do
+             fn ctx, session ->
+               Sanctum.Session.destroy(ctx.instance, session.token, :loopback)
+             end
+           end},
+          {"whose athanor was archived",
+           quote do
+             fn ctx, _session ->
+               {1, _} =
+                 Arca.Repo.update_all(
+                   from(a in Arca.Schemas.Athanor, where: a.id == ^ctx.athanor_id),
+                   set: [status: "archived"]
+                 )
+             end
+           end}
+        ] do
+      @tag stop: stop
+      test "a person #{how} while their install ran is asked no check after it",
+           %{fake: fake, ctx: ctx} do
+        open = brain_row!(ctx, "opencode")
+        {screen, session} = screen!(ctx)
+        stop = unquote(stop)
+
+        task = Task.async(fn -> Brain.update(screen, open.id, open.epoch) end)
+        %{"t" => "update", "id" => id} = once_driver!(fake, open)
+        stop.(ctx, session)
+        say(fake, open, %{"t" => "updated", "id" => id, "after" => "1.18.2"})
+        assert {:ok, %{after: "1.18.2"}} = Task.await(task, 10_000)
+        refute_receive {:session, "open", _check, _fields}, 1_500
+        # Refused at the entry, before any check began.
+        assert Brain.known(ctx, open.id, open.epoch).checked == nil
+      end
+    end
+
+    test "a person who still stands is checked once after their install",
+         %{fake: fake, ctx: ctx} do
+      open = brain_row!(ctx, "opencode")
+      {screen, _session} = screen!(ctx)
+
+      task = Task.async(fn -> Brain.update(screen, open.id, open.epoch) end)
+      %{"t" => "update", "id" => id} = once_driver!(fake, open)
+      say(fake, open, %{"t" => "updated", "id" => id, "after" => "1.18.2"})
+      assert {:ok, %{after: "1.18.2"}} = Task.await(task, 10_000)
+
+      %{"t" => "check", "id" => check} = once_driver!(fake, open)
+      say(fake, open, %{"t" => "ready", "id" => check})
+      refute_receive {:session, "open", _another, _fields}, 300
+    end
+
+    # Any answer from the updater's road shows the program is in its
+    # folder: a failed install is over, and check and listing open again.
+    test "an answer from the updater's road ends a failed install", %{fake: fake, ctx: ctx} do
+      open = brain_row!(ctx, "opencode")
+      known = fn -> Brain.known(ctx, open.id, open.epoch) end
+
+      for reason <- [
+            "OpenCode named no version CYFR reads, so CYFR did not update it.",
+            "OpenCode's updater failed: curl: (6) Could not resolve host"
+          ] do
+        task = Task.async(fn -> Brain.update(ctx, open.id, open.epoch) end)
+        %{"t" => "update", "id" => id} = once_driver!(fake, open)
+
+        say(fake, open, %{
+          "t" => "refused",
+          "id" => id,
+          "reason" => "OpenCode's installer failed: exit 6"
+        })
+
+        _failed = Task.await(task, 10_000)
+        wait_until(fn -> known.().install != nil end, 5_000, "the failed install")
+
+        task = Task.async(fn -> Brain.update(ctx, open.id, open.epoch) end)
+        %{"t" => "update", "id" => id} = once_driver!(fake, open)
+        say(fake, open, %{"t" => "refused", "id" => id, "reason" => reason})
+        assert {:error, {:refused, ^reason}} = Task.await(task, 10_000)
+        wait_until(fn -> known.().install == nil end, 5_000, reason)
+        refute_receive {:session, "open", _check, _fields}, 300
+      end
+    end
+
+    # The driver's sentences are matched whole: a program's own words,
+    # which come after "<kind>: ", are what they were.
+    test "a program's own words that carry the driver's sentences are what they were",
+         %{fake: fake, ctx: ctx} do
+      open = brain_row!(ctx, "opencode")
+      known = fn -> Brain.known(ctx, open.id, open.epoch) end
+
+      task = Task.async(fn -> Brain.check(ctx, open.id, open.epoch) end)
+      %{"t" => "check", "id" => id} = once_driver!(fake, open)
+
+      echo =
+        "OpenCode did not answer CYFR's check: Error: the plugin foo is not installed in " <>
+          "this row's folder yet; install it first."
+
+      say(fake, open, %{"t" => "refused", "id" => id, "reason" => echo})
+      assert {:error, {:refused, _words}} = Task.await(task, 10_000)
+
+      wait_until(
+        fn -> match?(%{checked: %{ready: false, reason: r}} when is_binary(r), known.()) end,
+        5_000,
+        "the check"
+      )
+
+      assert known.().install == nil
+
+      task = Task.async(fn -> Brain.update(ctx, open.id, open.epoch) end)
+      %{"t" => "update", "id" => id} = once_driver!(fake, open)
+
+      ended =
+        "OpenCode's installer failed: note: OpenCode's installer ended, and then OpenCode " <>
+          "named no version CYFR reads."
+
+      say(fake, open, %{"t" => "refused", "id" => id, "reason" => ended})
+      assert {:error, {:refused, _words}} = Task.await(task, 10_000)
+      wait_until(fn -> known.().install != nil end, 5_000, "the failed install")
+      assert %{kind: :failed} = known.().install
+      refute_receive {:session, "open", _check, _fields}, 300
+    end
+
     # A restart forgets a failed install. A discovery that did not start,
     # of a program no version of which is known, asks the driver's check,
     # whose words say whether the program is in its folder: one it finds
@@ -3255,7 +3405,7 @@ defmodule Opus.BrainTest do
       assert Task.await(task, 10_000) == {:error, :not_installed}
 
       wait_until(fn -> known.().install != nil end, 5_000, "not installed known")
-      assert %{install: %{reason: ^missing}, version: nil} = known.()
+      assert %{install: %{reason: ^missing, kind: :missing}, version: nil} = known.()
       assert Brain.models(ctx, row.id) == {:error, :not_installed}
       assert Brain.check(ctx, row.id, row.epoch) == {:error, :not_installed}
       refute_receive {:session, "open", _asked, _fields}, 300

@@ -1847,10 +1847,11 @@ defmodule PrismWeb.ProgramsLive do
                         known={known(server)}
                         disabled={@working != nil}
                       />
-                      <%!-- A program whose install failed is not there:
-                            its row offers Install again alone. --%>
+                      <%!-- A program whose install failed, or found
+                            missing, is not there: its row offers its
+                            install alone. --%>
                       <.button
-                        :if={server[:enabled] != false and !install_failed(server)}
+                        :if={server[:enabled] != false and !not_there?(server)}
                         variant="ghost"
                         size="sm"
                         phx-click="open"
@@ -2014,6 +2015,9 @@ defmodule PrismWeb.ProgramsLive do
 
   defp install_failed(%{brain: %{known: known}}), do: SetUpComponent.install_failed(known)
   defp install_failed(_server), do: nil
+
+  defp not_there?(%{brain: %{known: %{install: %{}}}}), do: true
+  defp not_there?(_server), do: false
 
   defp title(server) do
     case server[:brain] && Opus.Programs.Definition.brain(server[:name]) do

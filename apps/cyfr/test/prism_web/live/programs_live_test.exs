@@ -1315,8 +1315,26 @@ defmodule PrismWeb.ProgramsLiveTest do
       assert has_element?(view, ~s(tr[data-install-failed="opencode"]), reason)
     end
 
+    # A program found missing with no install tried (after a restart, a
+    # folder reset) is Not installed, offering Install; Install failed is
+    # said only of an install that failed, with the installer's words.
+    test "a row found missing with no install tried reads Not installed and offers Install",
+         %{conn: conn, athanor: athanor} do
+      row = brain_row!(athanor, "opencode")
+      missing = "OpenCode is not installed in this row's folder yet; install it first."
+      known!(athanor, row, :install, %{at: DateTime.utc_now(), reason: missing, kind: :missing})
+      {view, _html} = mount_athanor(conn, "/programs", athanor)
+      name = ~s(tr[data-name="opencode"])
+      assert cell(view, "opencode", "state") == "Not installed"
+      assert has_element?(view, name <> ~s( [data-test="install"]), "Install")
+      refute has_element?(view, name <> ~s( [data-test="install"]), "Install again")
+      refute has_element?(view, name <> ~s( [data-test="row-terminal"]))
+      refute has_element?(view, ~s(tr[data-install-failed="opencode"]))
+    end
+
     # The window says the newest outcome: its own Install's refusal over
-    # the owner's word of an earlier install that failed.
+    # the owner's word of an earlier install that failed, and the owner's
+    # word of a later one, another screen's, over its own refusal.
     test "Set up says its own Install's refusal over an earlier failed install",
          %{conn: conn, athanor: athanor} do
       fake = controller!()
@@ -1333,6 +1351,26 @@ defmodule PrismWeb.ProgramsLiveTest do
       })
 
       refute has_element?(view, "#set-up-install", earlier)
+
+      # Another screen's install failed later: that is now the newest word.
+      later = "OpenCode's installer failed. It last said: exit 7."
+      at = DateTime.add(DateTime.utc_now(), 1, :second)
+      known!(athanor, row, :install, %{at: at, reason: later, kind: :failed})
+      actor = ctx(athanor)
+
+      Cyfr.Bus.broadcast(
+        actor,
+        Cyfr.Bus.program_rows(actor),
+        Cyfr.Bus.ProgramRows.new(actor, :changed)
+      )
+
+      Prima.Test.Wait.wait_until(
+        fn -> has_element?(view, "#set-up-install", later) end,
+        5_000,
+        "the later failure"
+      )
+
+      refute has_element?(view, "#set-up-install", refused)
     end
 
     # The check after an install is its owner's (`Opus.Brain`): an install

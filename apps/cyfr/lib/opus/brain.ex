@@ -213,10 +213,10 @@ defmodule Opus.Brain do
   signed out answered a discovery.
 
   An install that failed is known with its time and the installer's words,
-  cut to what a person reads (`install`): the program is not in the row's
+  cut to what a person reads (`install`, of `kind` `:failed`): the program is not in the row's
   folder, so a discovery and a check of it are refused (`:not_installed`)
   and ask nothing. So is a program a check found missing from its folder,
-  in its driver's words; a discovery that did not start, of a row no
+  in its driver's words, with no install tried (`kind` `:missing`); a discovery that did not start, of a row no
   version of which is known, as after a restart, asks that check once. An
   install or update that ended well, whatever its version's reading, or
   any version the program named since, ends it. One that ended well, of a
@@ -406,7 +406,7 @@ defmodule Opus.Brain do
             | nil,
           checking: boolean(),
           installing: boolean(),
-          install: %{at: DateTime.t(), reason: String.t()} | nil
+          install: %{at: DateTime.t(), reason: String.t(), kind: :failed | :missing} | nil
         }
 
   @doc """
@@ -812,9 +812,16 @@ defmodule Opus.Brain do
     end
   end
 
-  # The driver's own words for a program its row's folder does not hold
-  # (`brainwire`'s startCheck); the wire carries no other mark of it.
-  defp not_installed?(said), do: String.contains?(said, " is not installed in this row's folder")
+  # The driver's own sentence, whole, for a program its row's folder does
+  # not hold (`brainwire`'s startCheck); the wire carries no other mark of
+  # it. A program's words come after "<kind>: ", which this has none of,
+  # so no program's output can be it.
+  defp not_installed?(said),
+    do:
+      Regex.match?(
+        ~r/\A[^:\n]+ is not installed in this row's folder yet; install it first\.\z/,
+        said
+      )
 
   @doc """
   Whether `row`, a program row, is a row a brain runs in, enabled or not:
@@ -856,7 +863,10 @@ defmodule Opus.Brain do
          {:ok, row} <- brain_row_at(ctx, row_id, epoch),
          {:ok, pid} <- shared_holder(instance, {athanor_id, updating(row_id, epoch)}) do
       command = %{"t" => "update", "id" => id}
-      owner = Map.put(owner(instance, athanor_id, row), :check_after, unsigned?(row))
+      # The installer's own context, for the check an install that ended
+      # well asks through `check/3` (`check_after/1`), of a program that
+      # needs no sign-in.
+      owner = Map.put(owner(instance, athanor_id, row), :check_after, unsigned?(row) && ctx)
       once = &{:once, owner, command, &1}
 
       case gone_after(pid, fn -> ask_once(pid, once, @update_ms) end) do
@@ -1497,7 +1507,7 @@ defmodule Opus.Brain do
     remember(owner, :checked, failed(answer))
 
     if not_installed?(detail(reason)) do
-      remember(owner, :install, %{at: DateTime.utc_now(), reason: detail(reason)})
+      remember(owner, :install, %{at: DateTime.utc_now(), reason: detail(reason), kind: :missing})
       changed(owner)
     end
 
@@ -1525,8 +1535,12 @@ defmodule Opus.Brain do
         install_over(owner)
         check_after(owner)
 
+      # The program is in its folder: its install is not what failed.
+      updater_road?(reason) ->
+        install_over(owner)
+
       words = install_words(detail(reason)) ->
-        remember(owner, :install, %{at: DateTime.utc_now(), reason: words})
+        remember(owner, :install, %{at: DateTime.utc_now(), reason: words, kind: :failed})
         changed(owner)
 
       true ->
@@ -1600,30 +1614,42 @@ defmodule Opus.Brain do
     end
   end
 
-  # The driver's words for an installer or updater that ended, its program
-  # then naming no version CYFR reads (`brainwire`'s update).
+  # The driver's sentence, whole, for an installer or updater that ended,
+  # its program then naming no version CYFR reads (`brainwire`'s update).
   defp ended_unread?(reason),
-    do: String.contains?(reason, ["'s installer ended, and then", "'s updater ended, and then"])
+    do:
+      Regex.match?(
+        ~r/\A([^:\n]+)'s (?:installer|updater) ended, and then \1 named no version CYFR reads\.\z/,
+        reason
+      )
+
+  # An answer from the updater's road, which the driver takes only for a
+  # program in its folder (`brainwire`'s update): its refusals, whole
+  # sentence or kind before the program's words.
+  defp updater_road?(reason),
+    do:
+      Regex.match?(~r/\A[^:\n]+'s updater failed(?:: |\.\z)/, reason) or
+        Regex.match?(
+          ~r/\A[^:\n]+ named no version CYFR reads, so CYFR did not update it\.\z/,
+          reason
+        )
 
   # The check an install or update that ended well asks of a program that
-  # needs no sign-in, once, as the next thing its holder does, by the same
-  # owner: the athanor and the row the person who installed it asked the
-  # install of (`update/3`). Nothing else asks it: no page, event or frame.
-  # Its holder tells the pages as it begins and ends, as any check's does.
-  defp check_after(%{check_after: true} = owner) do
-    owner = Map.delete(owner, :check_after)
-    key = {owner.athanor_id, checking(owner.server_id, owner.epoch)}
+  # needs no sign-in, once, as the next thing its holder does: through
+  # `check/3`, the entry a pressed Check takes, with the context of the
+  # person who asked the install (`update/3`), so it is refused exactly
+  # where their press would be (no longer standing, the athanor archived,
+  # the row not at its epoch, an install out, a failed install). Asked
+  # once the install's holder has ended: a check asked while the row's
+  # update is out is refused, its folder the updater's. Nothing else asks
+  # it: no page, event or frame.
+  defp check_after(%{check_after: %Sanctum.Context{} = ctx} = owner) do
     install = self()
 
-    # Asked once the install's holder has ended: a check asked while the
-    # row's update is out is refused, its folder the updater's.
     {:ok, _asker} =
       Task.start(fn ->
         ended_by(install, way_out() + @answer_margin_ms)
-
-        with {:ok, pid} <- shared_holder(owner.instance, key) do
-          ask_once(pid, &{:once, owner, %{"t" => "check", "id" => command_id("chk_")}, &1})
-        end
+        check(ctx, owner.server_id, owner.epoch)
       end)
 
     :ok

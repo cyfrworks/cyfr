@@ -2048,6 +2048,7 @@ defmodule PrismWeb.AquaLive do
     checking: "Checking…",
     installing: "Installing…",
     install_failed: "Install failed",
+    not_installed: "Not installed",
     not_checked: "Not checked",
     check_failed: "Check failed",
     no_answer: "No answer",

@@ -1056,6 +1056,7 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
     cond do
       ready? and match?(%{installing: true}, known[program]) -> :installing
       ready? and match?(%{checking: true}, known[program]) -> :checking
+      ready? and match?(%{install: %{kind: :missing}}, known[program]) -> :not_installed
       ready? and match?(%{install: %{}}, known[program]) -> :install_failed
       signed_out?(known, program) -> :signed_out
       not ready? -> nil
@@ -1946,6 +1947,7 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
       :checking -> "Checking…"
       :installing -> "Installing…"
       :install_failed -> "Install failed"
+      :not_installed -> "Not installed"
       :not_checked -> "Not checked"
       :disabled -> "Disabled"
       :not_ready -> "Not ready"
@@ -2331,7 +2333,14 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
   defp state_class(:ready), do: "text-status-success"
 
   defp state_class(state)
-       when state in [:not_ready, :signed_out, :check_failed, :no_answer, :install_failed],
+       when state in [
+              :not_ready,
+              :signed_out,
+              :check_failed,
+              :no_answer,
+              :install_failed,
+              :not_installed
+            ],
        do: "text-status-warning"
 
   defp state_class(_waiting), do: "text-text-secondary"

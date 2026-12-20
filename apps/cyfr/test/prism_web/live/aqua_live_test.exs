@@ -1545,8 +1545,9 @@ defmodule PrismWeb.AquaLiveTest do
 
       # Its list did not start and no version of it is known: the owner
       # asks the driver's check, which finds it missing from its folder,
-      # and the row says so, offering Install.
-      drives!(fake, row, fn -> has_element?(view, program, said) end, %{
+      # and the row says Not installed, offering Install: no install was
+      # tried, so none failed.
+      drives!(fake, row, fn -> has_element?(view, program, "Not installed") end, %{
         "models" =>
           &%{
             "t" => "refused",
@@ -1556,7 +1557,10 @@ defmodule PrismWeb.AquaLiveTest do
         "check" => &%{"t" => "refused", "id" => &1["id"], "reason" => said}
       })
 
-      assert has_element?(view, program <> ~s( [data-test="install"]))
+      assert has_element?(view, program <> ~s( [data-test="install"]), "Install")
+      refute has_element?(view, program <> ~s( [data-test="install"]), "Install again")
+      refute has_element?(view, program, "Install failed")
+      refute has_element?(view, program, said)
 
       render_click(view, "set_up", %{"program" => "opencode"})
       view |> element(~s([data-test="set-up-install"])) |> render_click()
