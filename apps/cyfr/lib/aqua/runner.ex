@@ -549,7 +549,10 @@ defmodule Aqua.Runner do
   `:standing`, as the person who sent under their session's origin: a
   post of theirs in all it may do, written in the server's voice, that
   never acknowledges a turn paused on an uncertain call and waits behind
-  it, as a line of the server's does.
+  it, as a line of the server's does. It delivers a page's notice with
+  `:nudge` (what it tells, judged in the acceptance) and its receipt, or,
+  for a shared thread's, which has none, with `:claim` (`%{claim, slot}`,
+  the sending job's claim and this server's slot, judged there too).
 
   A schedule's turn consumer (`Aqua.ScheduleTurns`) sends with
   `:schedule` (`%{schedule_id, occurrence_id}`) and the schedule's name

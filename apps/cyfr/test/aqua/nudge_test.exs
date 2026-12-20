@@ -328,6 +328,42 @@ defmodule Aqua.NudgeTest do
     refute second =~ "only read the thread"
   end
 
+  test "a page of the thread that saves by itself, however often, is no post of the person's: " <>
+         "the thread is nudged three times",
+       %{ctx: ctx, daily: daily} do
+    script!(for n <- 1..20, do: reply("Noted #{n}."))
+    {workspace, opening} = open!(ctx, daily)
+    await_status(ctx, opening, "completed")
+    page = Arca.Test.Cards.frame!(actor(ctx), workspace.id, ctx.user_id)
+
+    Enum.reduce(1..6, 0, fn n, base ->
+      :ok = aged!(ctx)
+      _ticked = tick(ctx)
+      for %{turn_id: id} <- nudges(ctx, workspace.id), do: await_status(ctx, id, "completed")
+
+      # The page saves, and its notice is Aqua's next turn there.
+      {:ok, %{revision: saved}} =
+        Arca.FrameState.put(actor(ctx), {:frame, page.id}, workspace.id, %{
+          key: "clock",
+          value: n,
+          base: base,
+          send: true
+        })
+
+      from(f in Arca.Schemas.FrameState, where: f.scope == ^workspace.id and f.key == "")
+      |> Arca.Repo.update_all(set: [sent_at: past()])
+
+      assert {:ok, %{"applied" => 1}} = Crew.drain(Instances.a(), ctx.athanor_id)
+      notices = Enum.filter(rows(ctx, workspace.id), &is_map(Tape.payload(&1)["nudge"]))
+      assert [%{author: "system", sent_by: "person", turn_id: told} | _] = Enum.reverse(notices)
+      assert length(notices) == n
+      await_status(ctx, told, "completed")
+      saved
+    end)
+
+    assert length(nudges(ctx, workspace.id)) == Nudge.most_nudges()
+  end
+
   # ---- the server's line of a wait ------------------------------------------
 
   test "a workspace thread that waits on its person gets one line of the server's on today's daily thread, " <>
@@ -491,6 +527,20 @@ defmodule Aqua.NudgeTest do
     :ok = set!(archived, archived_at: nil)
     assert tick(ctx) == %{"reminded:told" => 1}
     assert Enum.map(lines(ctx, today.id), & &1.workspace_id) == told ++ [archived.id]
+  end
+
+  test "a line refused as it is written leaves the next wait told", %{ctx: ctx} do
+    waits = [waiting!(ctx, "First wait"), waiting!(ctx, "Second wait")]
+    [first, second] = Enum.sort_by(waits, & &1.id)
+
+    # The thread's stored state still says error; its rows, which the
+    # line's write reads, say its work waits for its turn.
+    from(m in Message, where: m.thread_id == ^first.id and m.kind == "opening")
+    |> Arca.Repo.update_all(set: [status: nil])
+
+    assert tick(ctx) == %{"reminded:wait_moved" => 1, "reminded:told" => 1}
+    assert [%{workspace_id: told}] = all_lines(ctx)
+    assert told == second.id
   end
 
   test "a wait is told on each date of its person's: the tick makes today's daily thread for it, " <>

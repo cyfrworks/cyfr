@@ -1762,6 +1762,56 @@ defmodule PrismWeb.ThreadPaneLiveTest do
     end
   end
 
+  test "the line of a wait has Open under it, which turns the panel to the thread that waits; " <>
+         "a server's note of no thread has none",
+       %{conn: conn, here: here, thread: thread} do
+    actor = Sanctum.Context.actor(here)
+
+    {:ok, %{workspace: workspace}} =
+      Arca.TurnStorage.open_workspace(actor, %{
+        daily_id: thread.id,
+        id: Prima.UUID7.generate_id("thread"),
+        title: "Moon report",
+        opening: %{
+          id: Prima.UUID7.generate_id("msg"),
+          author: here.user_id,
+          sent_by: "person",
+          content: "write the moon report",
+          payload: %{"ask" => "write the moon report"}
+        },
+        pointer: %{author: Prima.Author.agent(), sent_by: "aqua", content: "Moon report"},
+        files: fn _thread, _message -> {:ok, []} end,
+        person_id: here.user_id,
+        origin: :interactive
+      })
+
+    [line, note] =
+      for named <- [%{workspace_id: workspace.id}, %{}] do
+        {:ok, row} =
+          Threads.append(
+            actor,
+            thread.id,
+            Map.merge(named, %{
+              kind: "system",
+              author: Prima.Author.system(),
+              sent_by: Prima.Author.system(),
+              content: Aqua.Nudge.reminder_line("Moon report", "needs_you")
+            })
+          )
+
+        row
+      end
+
+    {_panel, pane} = panel_pane(conn, thread)
+    open = &~s([id$="-msg-#{&1.id}-open"])
+    assert has_element?(pane, open.(line), "Open")
+    refute has_element?(pane, open.(note))
+
+    pane |> element(open.(line)) |> render_click()
+    on_thread!(pane, workspace.id)
+    Cyfr.Test.Sandbox.end_views()
+  end
+
   test "the thread shown is read to its newest row as it opens and as each row lands, never back",
        %{conn: conn, athanor: athanor, here: here, thread: thread} do
     actor = Sanctum.Context.actor(here)

@@ -185,6 +185,15 @@ defmodule Arca.NudgeStorageTest do
   # card that waits on them, which ends the wait on them, and their post
   # there is new work.
   defp answer!(actor, workspace) do
+    dismissed!(actor, workspace)
+
+    {:ok, _} =
+      TurnStorage.accept_message(actor, workspace.id, %{
+        message: %{author: actor.user_id, sent_by: "person", content: "The first."}
+      })
+  end
+
+  defp dismissed!(actor, workspace) do
     waiting =
       from(m in Message,
         where: m.athanor_id == ^actor.athanor_id and m.thread_id == ^workspace.id,
@@ -204,11 +213,6 @@ defmodule Arca.NudgeStorageTest do
           frame_credential: Arca.Test.Cards.frame!(actor, workspace.id, actor.user_id).id
         })
     end
-
-    {:ok, _} =
-      TurnStorage.accept_message(actor, workspace.id, %{
-        message: %{author: actor.user_id, sent_by: "person", content: "The first."}
-      })
   end
 
   defp stop!(actor, workspace),
@@ -471,8 +475,8 @@ defmodule Arca.NudgeStorageTest do
       assert for(_ <- 1..@most, do: asked.()) == List.duplicate(:nudged, @most)
       assert {:error, :nudges_spent} = asked.()
 
-      # A line the server writes for the person, in a turn of `origin`: a
-      # schedule's is no post of theirs, a canvas's message of their acts is.
+      # A turn opened on a line the server writes as the person's: a
+      # schedule's, or a page's notice, which keeps the person's origin.
       written = fn origin ->
         {:ok, %{turn: turn}} =
           TurnStorage.accept_message(actor, workspace.id, %{
@@ -480,18 +484,32 @@ defmodule Arca.NudgeStorageTest do
             turn: %{agent: "aqua", requested_by: actor.user_id, origin: origin}
           })
 
-        cancel!(actor, start!(actor, turn))
+        start!(actor, turn)
       end
 
-      written.(:schedule)
-      assert {:error, :nudges_spent} = asked.()
+      for origin <- [:schedule, :interactive] do
+        cancel!(actor, written.(origin))
+        assert {:error, :nudges_spent} = asked.(), "#{origin} is no post of theirs"
+      end
+
       assert length(nudges(actor, workspace.id)) == @most
 
+      # Their act on a card, from the thread's canvas, and their post are.
+      asking = written.(:schedule)
+
+      {:ok, [_]} =
+        Arca.Cards.put(actor, asking.id, %{
+          fence: asking.fence,
+          cards: [%{"title" => "Which date?", "asks" => "words"}]
+        })
+
+      cancel!(actor, asking)
+
       for posts <- [
-            fn -> Threads.append(actor, workspace.id, persons("go on")) end,
-            fn -> written.(:interactive) end
+            fn -> dismissed!(actor, workspace) end,
+            fn -> {:ok, _} = Threads.append(actor, workspace.id, persons("go on")) end
           ] do
-        {:ok, _} = posts.()
+        posts.()
         assert for(_ <- 1..@most, do: asked.()) == List.duplicate(:nudged, @most)
         assert {:error, :nudges_spent} = asked.()
       end
@@ -500,7 +518,10 @@ defmodule Arca.NudgeStorageTest do
                TurnStorage.nudge_view(actor, workspace.id, @quiet, @most)
 
       # A thread no person has posted in is counted from its start.
-      from(m in Message, where: m.thread_id == ^workspace.id and m.sent_by == "person")
+      from(m in Message,
+        where: m.thread_id == ^workspace.id,
+        where: m.sent_by == "person" or not is_nil(m.card_id)
+      )
       |> Arca.Repo.update_all(set: [sent_by: "aqua", author: "assistant"])
 
       assert {:error, :nudges_spent} = asked.()

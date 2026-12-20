@@ -217,8 +217,6 @@ defmodule Arca.TurnStorage do
   # The states in which a workspace thread waits on its person, whose wait
   # its reminders name (`waits_since`).
   @waiting ~w(needs_you error)
-  # The origin of a turn whose person is known to be there (`Prima.Origin`).
-  @present Prima.Origin.to_wire(:interactive)
   # How a turn ended its room's work (`Arca.Schemas.Turn.endings/0`).
   @endings Arca.Schemas.Turn.endings()
   # A workspace thread's state moved (`settle_work!/2`).
@@ -2324,21 +2322,22 @@ defmodule Arca.TurnStorage do
   end
 
   # Whether the thread holds `most` nudges or more since a person last
-  # posted there, or since it began where none has. A row is a person's
-  # when it is sent as theirs and they wrote it, or the server wrote it
-  # for their acts on the thread's canvas, in a turn of their own origin;
-  # a schedule's line or a page's notice, sent as theirs with nobody known
-  # to be there, is none. A crew thread under it admits no post of a
-  # person's, so the thread's own rows are all there is to read.
+  # posted there, or since it began where none has. A person's are the
+  # rows they wrote and their acts on a card from the thread's canvas, the
+  # only card rows in the server's voice that name a card (`Arca.Cards`);
+  # any other line the server writes as theirs, a schedule's or a page's
+  # notice, says nothing of their being there. A crew thread under it
+  # admits no post of a person's, so the thread's own rows are all there
+  # is to read.
   # arca:db-raise-ok inside the caller's transaction
   defp nudges_spent?(athanor_id, workspace_id, most) when is_integer(most) and most > 0 do
     posted =
       from(m in Message,
-        left_join: t in Turn,
-        on: t.id == m.turn_id and t.athanor_id == m.athanor_id,
         where: m.athanor_id == ^athanor_id and m.thread_id == ^workspace_id,
-        where: m.sent_by == "person",
-        where: m.author != ^Message.system_author() or t.origin == ^@present,
+        where:
+          (m.sent_by == "person" and m.author != ^Message.system_author()) or
+            (m.kind == "card" and not is_nil(m.card_id) and
+               m.sent_by == ^Message.system_author()),
         select: coalesce(max(m.seq), 0)
       )
 
@@ -2444,12 +2443,12 @@ defmodule Arca.TurnStorage do
   end
 
   @doc """
-  As a turn a server's line opened first starts (`Aqua.Loop`), whether
-  its line still stands to be answered, read and never written: a
-  workspace thread's nudge while the thread, read without this turn,
-  is in a state a nudge takes (`nudged_state?/4`) and is not archived.
-  Any other turn's line stands,
-  and a turn whose thread is gone asks nothing. Answers `{:ok, boolean}`,
+  As a turn the server's nudge opened first starts (`Aqua.Loop`), whether
+  its line still stands to be answered, read and never written: while the
+  workspace thread, read without this turn, is in a state a nudge takes
+  (`nudged_state?/4`) and is not archived. The server opens no turn in any
+  other thread, so none stands there; a turn anyone else opened always
+  does. Answers `{:ok, boolean}`,
   or `{:error, :database_error}` when the store cannot answer and
   `{:error, :instance_closed}` when its CYFR is not open here, on which
   the turn asks no model.
@@ -2467,13 +2466,7 @@ defmodule Arca.TurnStorage do
           state = work_state!(athanor_id, workspace, turn_id)
           {:ok, nudged_state?(athanor_id, workspace, state, turn_id)}
 
-        %Thread{kind: "workspace"} ->
-          {:ok, false}
-
-        %Thread{} ->
-          {:ok, true}
-
-        nil ->
+        _archived_or_gone ->
           {:ok, false}
       end
     end)
