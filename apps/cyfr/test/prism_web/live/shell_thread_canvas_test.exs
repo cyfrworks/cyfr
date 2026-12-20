@@ -1643,7 +1643,8 @@ defmodule PrismWeb.ShellThreadCanvasTest do
 
       aqua_asks!(view, person, %{"kind" => "ui.navigate", "path" => form})
       refute_push_event(view, "navigate", %{}, 50)
-      assert offered(view) == [{to, to}]
+      # Named by the page and the name it fills in (E8), its link the address.
+      assert offered(view) == [{"Open Schedules with “supplier-check” filled in", to}]
     end
   end
 
