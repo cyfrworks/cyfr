@@ -4,9 +4,7 @@
 defmodule Aqua.Reading do
   @moduledoc """
   How the person reads: their time zone and language, as their own browser
-  reports them when the shell connects (`PrismWeb.ShellLive`) and when
-  a line they sent from that screen is accepted (`Aqua.Runner`; a refused
-  one tells nothing), stored as
+  reports them when the shell connects (`PrismWeb.ShellLive`), stored as
   `time_zone` and `locale` in their preferences. A report is one write:
   each value kept when it reads as CYFR's one definition of a zone or a
   language (`Opus.Browser.zone?/1`, `language?/1`), and when any kept value
@@ -21,11 +19,8 @@ defmodule Aqua.Reading do
   cards (`Cyfr.Providers.Cards`), whose picture names the day by its
   daily thread, so each of their screens then says the day it reads:
   one person has one day everywhere, the one of the screen they opened
-  or wrote from last. A time of day is each screen's own, on its own
-  clock, and the stored zone words none of them on a page.
-
-  The two are one reading, of one screen, and move together: a line sent
-  from a screen takes its language with its zone, as opening it does.
+  last. A time of day on a page is each screen's own, on its own clock,
+  and one in a line the person sends is its line's (`Aqua.Reader`).
 
   The zone reads the person's day (`Aqua.Day`), and both the pages Aqua's
   browser shows (`Aqua.BrowserSetting.start/1`), exactly as reported:
@@ -50,21 +45,10 @@ defmodule Aqua.Reading do
   @spec put(Prima.Instance.t(), String.t(), map()) :: :ok | {:error, term()}
   def put(%Prima.Instance{} = instance, user_id, report)
       when is_binary(user_id) and is_map(report) do
-    kept = taken(report)
+    kept = for {key, valid?} <- @keys, valid?.(report[key]), into: %{}, do: {key, report[key]}
 
     if kept == %{}, do: {:error, :invalid}, else: keep(instance, user_id, kept)
   end
-
-  @doc """
-  What `report` says that reads: its `"time_zone"` and `"locale"`, each
-  only when CYFR's one definition takes it; empty for a report of neither
-  or for what is no map.
-  """
-  @spec taken(term()) :: map()
-  def taken(report) when is_map(report),
-    do: for({key, valid?} <- @keys, valid?.(report[key]), into: %{}, do: {key, report[key]})
-
-  def taken(_report), do: %{}
 
   defp keep(instance, user_id, kept) do
     with {:ok, user} <- Users.get(instance, user_id) do

@@ -8300,8 +8300,8 @@ type ThreadSendArgs struct {
 	Model Field[string] `json:"model,omitzero"`
 	// send: the shared thread the question is asked beside (shared_thread_id, title), bound into the turn it opens: that turn's threads reads address that chat alone
 	Room Field[ThreadSendArgsRoom] `json:"room,omitzero"`
-	// send: the time zone and language of the screen it is written on, the person's once the send is accepted
-	Reading Field[ThreadSendArgsReading] `json:"reading,omitzero"`
+	// send: the time zone of the screen this message was written on, such as Asia/Singapore, which the times it names are read in; it says nothing of any other message
+	TimeZone Field[string] `json:"time_zone,omitzero"`
 }
 
 // MarshalJSON supplies the operation's fixed action discriminator.
@@ -8355,22 +8355,6 @@ func (args *ThreadSendArgsRoom) UnmarshalJSON(data []byte) error {
 		return err
 	}
 	*args = ThreadSendArgsRoom(value)
-	return nil
-}
-
-type ThreadSendArgsReading struct {
-	TimeZone Field[string] `json:"time_zone,omitzero"`
-	Locale   Field[string] `json:"locale,omitzero"`
-}
-
-// UnmarshalJSON refuses unknown fields and preserves required presence.
-func (args *ThreadSendArgsReading) UnmarshalJSON(data []byte) error {
-	type fields ThreadSendArgsReading
-	var value fields
-	if err := decodeRecord(data, &value); err != nil {
-		return err
-	}
-	*args = ThreadSendArgsReading(value)
 	return nil
 }
 

@@ -6,9 +6,9 @@ defmodule Aqua.Day do
   The person's day, and the daily thread that holds it.
 
   The day is the person's own: the date now in their time zone, which the
-  browser reports when the shell connects and when they write to Aqua,
-  stored as `time_zone` in their preferences, with their language, when
-  either differs from what is stored (`Aqua.Reading`). `UTC`
+  browser reports when the shell connects and the shell stores as
+  `time_zone` in their preferences, with their language, when either
+  differs from what is stored (`Aqua.Reading`, `PrismWeb.ShellLive`). `UTC`
   until one arrives, and for a stored zone the zone database does not
   know; the date is read in `Cyfr.Day`, which alone of the two reads the
   zone database. `today/1` reads that preference for the day, and `stored_zone/1` for

@@ -5954,6 +5954,22 @@ defmodule Aqua.ProgramTest do
       assert :completed = Task.await(loop, 30_000)
     end
 
+    test "a line's own zone is said beside it, where the facts name another",
+         %{ctx: ctx, thread: thread, row: row, fake: fake} do
+      zone = %{"time_zone" => "Asia/Singapore"}
+      turn = accept!(ctx, thread, row, "every day at 9", zone)
+      loop = run(ctx, turn)
+      started!(fake, row)
+
+      assert [%{"type" => "text", "text" => text}] = sent()["content"]
+      assert text =~ "every day at 9\n\n[Written in the time zone Asia/Singapore:"
+
+      [input] = inputs(ctx, turn)
+      say(fake, row, accepted(input))
+      say(fake, row, idle(turn, [input.id]))
+      assert :completed = Task.await(loop, 30_000)
+    end
+
     # The rules ride a program's start instructions, which each harness's
     # driver hands its program on the path it already has.
     test "a program receives the athanor's rules at its start, and an edit reaches the next turn",

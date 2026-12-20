@@ -104,8 +104,16 @@ defmodule Aqua.Prompt do
   @typedoc "How many of a thread's cards are open, and how many of them wait on the person."
   @type cards :: %{open: non_neg_integer(), waiting: non_neg_integer()}
 
-  @typedoc "A composed prompt: the instructions, the turn's facts, and the two joined as `text`."
-  @type composed :: %{instructions: String.t(), facts: String.t(), text: String.t()}
+  @typedoc """
+  A composed prompt: the instructions, the turn's facts, the two joined as
+  `text`, and the person's zone as the facts name it, nil where not known.
+  """
+  @type composed :: %{
+          instructions: String.t(),
+          facts: String.t(),
+          text: String.t(),
+          zone: String.t() | nil
+        }
 
   # Said to the soul alone, when it is offered `card.put`: how the work is
   # written as cards, the two rules a canvas's `params` keep, and what a
@@ -207,17 +215,25 @@ defmodule Aqua.Prompt do
         if(cards?, do: @cards, else: [])
       ])
 
+    now = DateTime.utc_now()
+    local = Cyfr.Day.local(ctx.instance, ctx.user_id, now)
+
     facts =
       [
         requests(Keyword.get(opts, :requests, [])),
         if(cards?, do: cards(Keyword.get(opts, :cards)), else: []),
         this_turn(Keyword.get(opts, :turn_id), ctx.origin),
-        clock(ctx)
+        clock(local, now)
       ]
       |> IO.iodata_to_binary()
       |> String.replace_prefix(@section, "")
 
-    %{instructions: instructions, facts: facts, text: system(instructions, facts)}
+    %{
+      instructions: instructions,
+      facts: facts,
+      text: system(instructions, facts),
+      zone: local && local.time_zone
+    }
   end
 
   @doc """
@@ -426,14 +442,7 @@ defmodule Aqua.Prompt do
   # the zone their day is read in (`Cyfr.Day`), which it names, and then
   # in UTC, the zone a schedule's cron expression is read in; in UTC alone,
   # saying so, when their zone is not known.
-  defp clock(%Context{instance: instance, user_id: user_id}) do
-    now = DateTime.utc_now()
-
-    [
-      @section,
-      "## Now\n\nCurrent date: " | now_words(Cyfr.Day.local(instance, user_id, now), now)
-    ]
-  end
+  defp clock(local, now), do: [@section, "## Now\n\nCurrent date: " | now_words(local, now)]
 
   defp now_words(nil, now),
     do: [

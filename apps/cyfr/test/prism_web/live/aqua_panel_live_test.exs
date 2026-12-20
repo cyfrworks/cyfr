@@ -2162,18 +2162,15 @@ defmodule PrismWeb.AquaPanelLiveTest do
     reloaded =
       on_thread!(child!(child!(desktop!(conn), "aqua-panel"), "aqua-panel-pane"), thread_id)
 
-    # It carries the zone of the screen it was written on, which is not the
-    # person's while it is held.
-    zone = %{"time_zone" => "Pacific/Auckland"}
-    render_hook(reloaded, "restore_draft", Map.put(envelope, "reading", zone))
+    # It keeps the zone it was written in.
+    held = Map.put(envelope, "time_zone", "Pacific/Auckland")
+    render_hook(reloaded, "restore_draft", held)
     assert render(reloaded) =~ "Retry"
 
     assert_push_event(reloaded, "aqua:held_send", %{
-      envelope: %{"message_id" => ^message_id, "reading" => ^zone}
+      envelope: %{"message_id" => ^message_id, "time_zone" => "Pacific/Auckland"}
     })
 
-    {:ok, held} = Sanctum.Tenancy.Users.get(ctx.instance, ctx.user_id)
-    refute Sanctum.Tenancy.Users.prefs(held)["time_zone"] == "Pacific/Auckland"
     assert [] == Threads.latest_messages(Sanctum.Context.actor(ctx), thread_id, 10)
 
     # The fill completes: every pane holding the send retries on its own,

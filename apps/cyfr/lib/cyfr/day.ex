@@ -54,8 +54,7 @@ defmodule Cyfr.Day do
   `at` on the clock of `zone`, as a browser reports its own; nil for one
   that is no zone (`Opus.Browser.zone?/1`). A time of day a page words is
   read here in the zone of the screen that shows it, which is not always
-  the person's stored one: that is the last screen's they opened or wrote
-  from.
+  the person's stored one: that is the last screen's they opened.
   """
   @spec in_zone(term(), DateTime.t()) :: DateTime.t() | nil
   def in_zone(zone, %DateTime{} = at) when is_binary(zone) do

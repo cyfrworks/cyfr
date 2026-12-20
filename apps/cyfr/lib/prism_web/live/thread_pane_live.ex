@@ -188,7 +188,7 @@ defmodule PrismWeb.ThreadPaneLive do
       socket
       |> assign(:dom, socket.id)
       |> beside(session)
-      |> assign(:reading, Aqua.reading(get_connect_params(socket) || %{}))
+      |> assign(:time_zone, text_or_nil((get_connect_params(socket) || %{})["time_zone"]))
       |> open(ctx, session)
 
     if connected?(socket) do
@@ -1544,7 +1544,7 @@ defmodule PrismWeb.ThreadPaneLive do
         attachments: refs,
         model: socket.assigns.model_override,
         room: asked_beside(socket.assigns.room),
-        reading: socket.assigns.reading
+        time_zone: socket.assigns.time_zone
       }
 
       case offer(socket, envelope) do
@@ -1660,7 +1660,7 @@ defmodule PrismWeb.ThreadPaneLive do
       "attachments" => envelope.attachments,
       "model" => envelope.model,
       "room" => envelope.room,
-      "reading" => envelope.reading
+      "time_zone" => envelope.time_zone
     }
     |> Map.reject(fn {_k, v} -> is_nil(v) end)
   end
@@ -1709,9 +1709,9 @@ defmodule PrismWeb.ThreadPaneLive do
          message_id: message_id,
          text: text,
          attachments: attachments,
-         model: if(is_binary(params["model"]), do: params["model"]),
+         model: text_or_nil(params["model"]),
          room: room,
-         reading: Aqua.reading(params["reading"] || %{})
+         time_zone: text_or_nil(params["time_zone"])
        }}
     else
       _ -> :error
@@ -1719,6 +1719,8 @@ defmodule PrismWeb.ThreadPaneLive do
   end
 
   defp restored(_socket, _params), do: :error
+
+  defp text_or_nil(text), do: if(is_binary(text), do: text)
 
   defp readable?(socket, thread_id) when is_binary(thread_id),
     do: match?({:ok, _}, Threads.get(Sanctum.Context.actor(socket.assigns.context), thread_id))
