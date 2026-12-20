@@ -153,38 +153,21 @@ defmodule Arca.WorkspaceStorageTest do
     assert {:error, :not_found} = TurnStorage.open_workspace(other, opening(other, daily, %{}))
   end
 
-  test "a deletion leaves nothing of a report an earlier release left on a daily thread, whichever comes first: one that landed goes with it, and one after it lands nothing",
+  test "a deletion takes with it a report an earlier release left on a daily thread",
        %{actor: actor, daily: daily} do
-    report = fn workspace ->
-      %{
+    workspace = open!(actor, daily)
+
+    landed =
+      Arca.Test.EarlierRows.append!(actor, daily.id, %{
         author: "aqua",
         sent_by: "aqua",
         kind: "report",
         workspace_id: workspace.id,
         content: "Done."
-      }
-    end
+      })
 
-    # The report lands, then the deletion: it goes with the thread.
-    first = open!(actor, daily)
-
-    {:ok, %{message: landed}} =
-      TurnStorage.accept_message(actor, daily.id, %{message: report.(first)})
-
-    {:ok, _} = Arca.Test.Deletion.delete(actor, first.id)
+    {:ok, _} = Arca.Test.Deletion.delete(actor, workspace.id)
     refute Enum.any?(Threads.messages(actor, daily.id), &(&1.id == landed.id))
-
-    # The deletion, then the report: it lands nothing.
-    second = open!(actor, daily)
-    {:ok, _} = Arca.Test.Deletion.delete(actor, second.id)
-
-    assert {:error, :workspace_gone} =
-             TurnStorage.accept_message(actor, daily.id, %{message: report.(second)})
-
-    refute Enum.any?(
-             Threads.messages(actor, daily.id),
-             &(&1.workspace_id in [first.id, second.id])
-           )
   end
 
   test "the setting archives a thread an open turn has read all the same, and deleting it by hand waits on that turn's standing",
@@ -281,28 +264,37 @@ defmodule Arca.WorkspaceStorageTest do
     assert state(actor, workspace.id) == "done"
   end
 
-  test "a row naming a workspace thread lands only while it stands", %{actor: actor, daily: daily} do
+  test "a message naming a workspace thread is refused, nothing written, on any thread",
+       %{actor: actor, daily: daily} do
     workspace = open!(actor, daily)
 
-    report = %{
-      author: "aqua",
-      sent_by: "aqua",
-      kind: "report",
-      workspace_id: workspace.id,
-      content: "Done."
-    }
+    for thread_id <- [daily.id, workspace.id] do
+      before = Threads.messages(actor, thread_id)
 
-    assert {:ok, %{message: %{workspace_id: id}}} =
-             TurnStorage.accept_message(actor, daily.id, %{message: report})
+      assert {:error, :not_addressable} =
+               TurnStorage.accept_message(actor, thread_id, %{
+                 message: %{
+                   author: "aqua",
+                   sent_by: "aqua",
+                   kind: "report",
+                   workspace_id: workspace.id,
+                   content: "Done."
+                 }
+               })
 
-    assert id == workspace.id
+      assert Threads.messages(actor, thread_id) == before
+    end
 
-    {:ok, _} = Arca.Test.Deletion.delete(actor, workspace.id)
+    # The thread's own append names none: what it is handed is not kept.
+    {:ok, row} =
+      Threads.append(actor, daily.id, %{
+        author: "aqua",
+        sent_by: "aqua",
+        content: "a line",
+        workspace_id: workspace.id
+      })
 
-    assert {:error, :workspace_gone} =
-             TurnStorage.accept_message(actor, daily.id, %{message: report})
-
-    refute Enum.any?(Threads.messages(actor, daily.id), &(&1.workspace_id == workspace.id))
+    assert row.workspace_id == nil
   end
 
   # ---------------------------------------------------------------------------
@@ -505,6 +497,46 @@ defmodule Arca.WorkspaceStorageTest do
           assert summary == "the model could not be reached"
       end
     end
+  end
+
+  # A turn's end is said once in the job: by the turn's own line where it
+  # left one, whatever its words, else by the server's report.
+  for {kind, words} <- [
+        {"system", "Aqua stopped at a question: Delete the logs? Its card went to your screens."},
+        {"system", "The model refused its key: invalid x-api-key"},
+        {"turn_aborted", "the turn was interrupted too many times"}
+      ] do
+    @kind kind
+    @words words
+    test "a failed turn that left its own #{kind} line, worded otherwise than its error, " <>
+           "gets no report row: #{words}",
+         %{actor: actor, daily: daily} do
+      {workspace, turn} = at_work!(actor, daily)
+
+      {:ok, _} =
+        TurnStorage.append_turn_row(actor, turn.id, %{
+          fence: turn.fence,
+          author: "system",
+          sent_by: "system",
+          kind: @kind,
+          content: @words
+        })
+
+      assert {:ok, %{report: nil}} =
+               ended!(actor, turn, "failed", %{error: "This turn asks its person first."})
+
+      assert state(actor, workspace.id) == "error"
+      assert reports(actor) == []
+      assert [_said] = for(%{kind: k} <- Threads.messages(actor, workspace.id), k == @kind, do: k)
+    end
+  end
+
+  test "a failed turn that said nothing of its end gets the server's report row, once",
+       %{actor: actor, daily: daily} do
+    {workspace, turn} = at_work!(actor, daily)
+    assert {:ok, %{report: %{kind: "report"}}} = ended!(actor, turn, "failed")
+    assert state(actor, workspace.id) == "error"
+    assert [%{outcome: "error", summary: "the model could not be reached"}] = reports(actor)
   end
 
   test "a turn's end names who cancelled it on a cancel only, by a name storage knows",

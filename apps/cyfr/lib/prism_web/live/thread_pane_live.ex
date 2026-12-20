@@ -2845,7 +2845,7 @@ defmodule PrismWeb.ThreadPaneLive do
           content={@msg.content}
           author={"#{speaker(@msg, @members, @context)} asked #{@msg.addressee} · #{request_state(@msg)}"}
           attachments={attachments(@msg)}
-          attachment_href={&attachment_path(@athanor_route, @msg.id, &1)}
+          attachment_href={&attachment_path(@athanor_route, @msg.id, &1["stored_name"])}
           athanor_route={@athanor_route}
           links={Threads.payload(@msg)["links"] || []}
         />
@@ -2894,7 +2894,9 @@ defmodule PrismWeb.ThreadPaneLive do
           at={@msg.inserted_at}
           aqua={aqua?(@msg)}
           attachments={closing_files(@msg)}
-          attachment_href={&attachment_path(@athanor_route, closing_post(@msg, &1), &1)}
+          attachment_href={
+            &attachment_path(@athanor_route, closing_post(@msg, &1), &1["stored_name"])
+          }
           athanor_route={@athanor_route}
         />
       <% card?(@msg) -> %>
@@ -2915,7 +2917,7 @@ defmodule PrismWeb.ThreadPaneLive do
             at={@msg.inserted_at}
             aqua={aqua?(@msg)}
             attachments={attachments(@msg)}
-            attachment_href={&attachment_path(@athanor_route, @msg.id, &1)}
+            attachment_href={&attachment_path(@athanor_route, @msg.id, &1["stored_name"])}
             athanor_route={@athanor_route}
             links={Threads.payload(@msg)["links"] || []}
           />
@@ -3190,7 +3192,7 @@ defmodule PrismWeb.ThreadPaneLive do
   A post as the pane draws it, by its `role` and `author`: it draws what it
   holds, whoever wrote it, a picture in place, which opens large over the
   page, any other file a chip that downloads (`attachment_href`, a
-  function of the stored name), a file marked `"removed"` (deleted from
+  function of the file's ref), a file marked `"removed"` (deleted from
   Files) a line saying so, and a link a link, never fetched. Only the
   assistant's text is read as Markdown. A server's line and an agent's
   row of a turn that ended short of done (`"ended"`: a crew member's
@@ -3261,7 +3263,7 @@ defmodule PrismWeb.ThreadPaneLive do
               class="block min-h-6 rounded-lg hover:opacity-90"
             >
               <img
-                src={@attachment_href.(a["stored_name"])}
+                src={@attachment_href.(a)}
                 alt={a["filename"]}
                 loading="lazy"
                 class="max-h-48 max-w-full rounded-lg"
@@ -3276,7 +3278,7 @@ defmodule PrismWeb.ThreadPaneLive do
                 class="fixed inset-0 z-50 flex flex-col items-center justify-center gap-2 bg-scrim/85 p-4"
               >
                 <img
-                  src={@attachment_href.(a["stored_name"])}
+                  src={@attachment_href.(a)}
                   alt={a["filename"]}
                   class="max-h-[90%] max-w-full object-contain"
                 />
@@ -3300,7 +3302,7 @@ defmodule PrismWeb.ThreadPaneLive do
           <%= for a <- @files do %>
             <a
               :if={@attachment_href && a["stored_name"]}
-              href={@attachment_href.(a["stored_name"])}
+              href={@attachment_href.(a)}
               download={a["filename"]}
               class={button_class("secondary")}
             >
@@ -3413,7 +3415,7 @@ defmodule PrismWeb.ThreadPaneLive do
         content={@reply.content}
         author={"#{agent_name(@reply.sent_by)} · #{outcome_words(@reply.outcome)}"}
         attachments={attachments(@reply)}
-        attachment_href={&attachment_path(@athanor_route, @reply.id, &1)}
+        attachment_href={&attachment_path(@athanor_route, @reply.id, &1["stored_name"])}
         athanor_route={@athanor_route}
         links={@payload["links"] || []}
       />
@@ -3455,7 +3457,7 @@ defmodule PrismWeb.ThreadPaneLive do
         content={@msg.content}
         author={@author}
         attachments={attachments(@msg)}
-        attachment_href={&attachment_path(@athanor_route, @msg.id, &1)}
+        attachment_href={&attachment_path(@athanor_route, @msg.id, &1["stored_name"])}
         athanor_route={@athanor_route}
         links={@payload["links"] || []}
       />
@@ -3988,12 +3990,8 @@ defmodule PrismWeb.ThreadPaneLive do
 
   defp closing_files(msg), do: Threads.payload(msg)["files"] || []
 
-  defp closing_post(msg, stored_name) do
-    Enum.find_value(closing_files(msg), msg.id, fn
-      %{"stored_name" => ^stored_name, "message_id" => id} -> id
-      _other -> nil
-    end)
-  end
+  # The post a file the report names is stored under: its own ref says.
+  defp closing_post(msg, ref), do: ref["message_id"] || msg.id
 
   # A workspace thread's pointer, whose post is the title it was written
   # with, and its report, which names the thread by the title it has now,

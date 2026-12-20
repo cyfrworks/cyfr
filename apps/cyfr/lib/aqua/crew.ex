@@ -1636,7 +1636,7 @@ defmodule Aqua.Crew do
   # (`Arca.ConsumerReceipts.place/4`), so a try that died leaves it
   # known, and its bytes are discarded there whatever became of the
   # thread that place was under. Then this try records its own place,
-  # today's thread.
+  # the member's thread it copies under.
   defp place_copy(ctx, record, thread_id, id) do
     actor = Sanctum.Context.actor(ctx)
     source = Prima.OutboxRecord.source(record)

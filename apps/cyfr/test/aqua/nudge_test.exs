@@ -424,6 +424,26 @@ defmodule Aqua.NudgeTest do
         do: Map.put(row, :payload, Tape.payload(row))
   end
 
+  test "an athanor whose claim another boot holds is busy for the tick, which writes nothing " <>
+         "until it is released",
+       %{ctx: ctx, daily: daily} do
+    script!([reply("On it."), reply("Going on.")])
+    {workspace, opening} = open!(ctx, daily)
+    await_status(ctx, opening, "completed")
+    :ok = aged!(ctx)
+
+    {:ok, other} =
+      Arca.JobClaims.claim(Instances.a(), "aqua_nudge", ctx.athanor_id, "boot_other", 60_000)
+
+    assert tick(ctx) == :busy
+    assert nudges(ctx, workspace.id) == []
+
+    assert :ok = Arca.JobClaims.release(Instances.a(), other)
+    assert %{"opened" => 1} = tick(ctx)
+    assert [%{turn_id: turn_id}] = nudges(ctx, workspace.id)
+    await_status(ctx, turn_id, "completed")
+  end
+
   # ---- a wait on the person -------------------------------------------------
 
   test "a job that waits on its person for an hour lands nothing on any daily thread of the " <>

@@ -618,12 +618,15 @@ defmodule Aqua.TurnReadThreadsTest do
             author: Prima.Author.agent(),
             sent_by: "aqua",
             kind: "report",
-            workspace_id: gone.id,
             content: "Charted.",
             payload: %{"attachments" => refs}
           },
           turn: %{agent: "aqua", requested_by: ctx.user_id, model: @model_id}
         })
+
+      # An earlier release's report naming its workspace thread, its turn
+      # still to run at the update.
+      _named = Arca.Test.EarlierRows.name!(%{id: id}, gone.id)
 
       script!([reply("Noted.")])
       handler = "projected-#{System.unique_integer([:positive])}"
@@ -1335,15 +1338,19 @@ defmodule Aqua.TurnReadThreadsTest do
     gone
   end
 
+  # A row of `thread`'s; one naming a workspace thread is one an earlier
+  # release wrote (`Arca.Test.EarlierRows`).
   defp say!(ctx, thread, content, fields \\ %{}) do
-    {:ok, row} =
-      Threads.append(
-        Sanctum.Context.actor(ctx),
-        thread.id,
-        Map.merge(%{author: ctx.user_id, sent_by: "person", content: content}, fields)
-      )
+    attrs = Map.merge(%{author: ctx.user_id, sent_by: "person", content: content}, fields)
 
-    row
+    case attrs do
+      %{workspace_id: _named} ->
+        Arca.Test.EarlierRows.append!(Sanctum.Context.actor(ctx), thread.id, attrs)
+
+      _own ->
+        {:ok, row} = Threads.append(Sanctum.Context.actor(ctx), thread.id, attrs)
+        row
+    end
   end
 
   # In the loop's process, as it has read its rows and before it joins them.

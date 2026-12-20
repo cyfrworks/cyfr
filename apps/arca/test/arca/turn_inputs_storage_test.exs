@@ -221,15 +221,11 @@ defmodule Arca.TurnInputsStorageTest do
     workspace
   end
 
-  # The workspace thread's report, as Aqua writes it on the daily thread.
-  defp report(workspace, content),
-    do: %{
-      author: "aqua",
-      sent_by: "aqua",
-      kind: "report",
-      workspace_id: workspace.id,
-      content: content
-    }
+  # A workspace thread's report as an earlier release wrote it on the
+  # daily thread, before it names its workspace thread
+  # (`Arca.Test.EarlierRows.name!/2`).
+  defp report(content),
+    do: %{author: "aqua", sent_by: "aqua", kind: "report", content: content}
 
   # The turn's own post, which opened it.
   defp opening(actor, turn) do
@@ -503,12 +499,14 @@ defmodule Arca.TurnInputsStorageTest do
     assert rows |> Enum.map(& &1.id) |> Enum.filter(&(&1 in ids)) == ids
   end
 
-  test "a report Aqua wrote is its Aqua turn's post, the one that opened it and one that joined " <>
+  test "an earlier release's report is its Aqua turn's post, opening it or joining it, each " <>
+         "carried once, " <>
          "it, each carried once, while what the program says is never handed back to it",
        %{actor: actor, daily: daily, turn: first} do
     {:ok, _} = finish(actor, first, "cancelled")
     workspace = workspace!(actor, daily)
-    turn = running!(actor, daily, report(workspace, "Done: the moon report."))
+    turn = running!(actor, daily, report("Done: the moon report."))
+    _named = Arca.Test.EarlierRows.name!(%{id: turn.message_id}, workspace.id)
     _start = start!(actor, turn)
 
     assert {:ok, [opened]} = TurnStorage.brain_posts(actor, turn.id)
@@ -533,9 +531,11 @@ defmodule Arca.TurnInputsStorageTest do
     # attendant carries it, and the turn cannot complete past it.
     {:ok, %{message: joined}} =
       TurnStorage.accept_message(actor, daily.id, %{
-        message: report(workspace, "Also: the tides."),
+        message: report("Also: the tides."),
         steer_turn_id: turn.id
       })
+
+    joined = Arca.Test.EarlierRows.name!(joined, workspace.id)
 
     assert joined.turn_id == turn.id
     assert {:error, :steer_pending} = finish(actor, turn, "completed")

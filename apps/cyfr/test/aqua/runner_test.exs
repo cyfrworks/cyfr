@@ -3140,6 +3140,33 @@ defmodule Aqua.RunnerTest do
       assert reports(ctx) == []
     end
 
+    # The loop's own line says it otherwise than the error the turn ends
+    # with: that line is the turn's end said once, and no report repeats it.
+    test "a key the model refused leaves its own line alone in the job, worded otherwise than " <>
+           "the error, and no report",
+         %{ctx: ctx, workspace: ws} do
+      start_supervised!(
+        {ScriptedWorker,
+         ref: @model,
+         script: [],
+         describe: {:declined, %{"kind" => "authentication", "message" => "invalid x-api-key"}}}
+      )
+
+      {:ok, %{turn_id: id}} = Runner.send_message(ctx, ws.id, "@aqua go", :no_chat, [])
+      await_ended!(ctx, id)
+      assert {:ok, %{status: "failed", error: error}} = Tape.turn(ctx, id)
+      assert thread_state(ctx, ws.id) == "error"
+
+      shown =
+        for row <- Arca.ThreadStorage.messages(Sanctum.Context.actor(ctx), ws.id),
+            row.kind in ["system", "report", "turn_aborted"],
+            do: {row.kind, row.content}
+
+      assert [{"system", line}] = shown
+      refute line == error
+      assert reports(ctx) == []
+    end
+
     # No reason a turn's own record answers reaches a turn's end, or the
     # report its daily thread is told, as its atom: each
     # (`Prima.Refusal.turn_reasons/0`), the end of a turn failed and
@@ -3173,8 +3200,9 @@ defmodule Aqua.RunnerTest do
       end
     end
 
-    test "a loop that crashes leaves its turn uncertain: the thread reads error, with one " <>
-           "report saying why",
+    # The crash leaves the turn's own line: that is its end said once.
+    test "a loop that crashes leaves its turn uncertain: the thread reads error, its own line " <>
+           "says why, and no report",
          %{ctx: ctx, workspace: ws} do
       script!([{:probe, self()}, reply("never sent")])
       {:ok, %{turn_id: id}} = Runner.send_message(ctx, ws.id, "@aqua go", :no_chat, [])
@@ -3190,7 +3218,14 @@ defmodule Aqua.RunnerTest do
       assert {:ok, %{status: "uncertain", error: error}} = Tape.turn(ctx, id)
       assert is_binary(error) and error != ""
       assert thread_state(ctx, ws.id) == "error"
-      assert [%{"outcome" => "error", "turn_id" => ^id, "summary" => ^error}] = reports(ctx)
+
+      shown =
+        for row <- Arca.ThreadStorage.messages(Sanctum.Context.actor(ctx), ws.id),
+            row.kind in ["system", "report", "turn_aborted"],
+            do: row.kind
+
+      assert shown == ["turn_aborted"]
+      assert reports(ctx) == []
     end
   end
 

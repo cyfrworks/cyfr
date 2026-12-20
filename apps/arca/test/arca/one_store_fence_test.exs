@@ -824,8 +824,8 @@ defmodule Arca.OneStoreFenceTest do
   # rows and never read it, so there is no read here to fence:
   # `join_threads/4` and `put_step/3`'s `:threads` (a turn's read
   # threads), `open_workspace/2`'s `opened_from`, `append_turn_row/3`'s
-  # `reply_to` and `workspace_id`, and `report_workspace/4`'s attachments'
-  # message ids.
+  # `reply_to`, and `report_workspace/4`'s attachments' message ids. A
+  # row's `workspace_id` no writer keeps (`Arca.ThreadStorage.append/3`).
   describe "the athanor side answers another's ids as ones it may not see: TurnStorage" do
     test "the reads answer another's thread and a shared thread as none, with nothing written",
          %{a: a, b: b, theirs: theirs} = ctx do
@@ -948,16 +948,16 @@ defmodule Arca.OneStoreFenceTest do
              ) ==
                Map.new(ids, &{&1, {:error, :thread_not_found}})
 
-      # A report on Ann's daily thread naming the workspace thread it tells
-      # of.
+      # A row naming a workspace thread, as earlier releases wrote one on a
+      # daily thread: refused whoever's thread it names, Ann's own too.
       report =
         &%{author: "aqua", sent_by: "aqua", kind: "report", content: "done", workspace_id: &1}
 
       assert ii_b_answers(
-               ids,
+               [mine.workspace.id | ids],
                &TurnStorage.accept_message(a, mine.daily.id, %{message: report.(&1)})
              ) ==
-               Map.new(ids, &{&1, {:error, :workspace_gone}})
+               Map.new([mine.workspace.id | ids], &{&1, {:error, :not_addressable}})
 
       # The opening of Ann's workspace thread a delivery starts the turn of.
       for {_thread, line} <- pairs do
@@ -991,11 +991,6 @@ defmodule Arca.OneStoreFenceTest do
                  message: post.(b),
                  turn: opens.(b)
                })
-
-      assert {:ok, %{message: %{workspace_id: workspace_id}}} =
-               TurnStorage.accept_message(a, mine.daily.id, %{message: report.(mine.workspace.id)})
-
-      assert workspace_id == mine.workspace.id
 
       assert {:ok, %{turn: %{id: _}}} =
                TurnStorage.accept_message(a, mine.workspace.id, %{

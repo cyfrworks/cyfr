@@ -1436,28 +1436,24 @@ defmodule Aqua.Providers.WorkspaceTest do
         })
 
       # A pointer and a report an earlier release left on the daily thread.
-      {:ok, _} =
-        TurnStorage.accept_message(actor(ctx), daily.id, %{
-          message: %{
-            author: Prima.Author.agent(),
-            sent_by: "aqua",
-            kind: "pointer",
-            workspace_id: workspace.id,
-            content: "Moon report",
-            payload: %{"workspace" => workspace.id, "title" => "Moon report"}
-          }
+      _pointer =
+        Arca.Test.EarlierRows.append!(actor(ctx), daily.id, %{
+          author: Prima.Author.agent(),
+          sent_by: "aqua",
+          kind: "pointer",
+          workspace_id: workspace.id,
+          content: "Moon report",
+          payload: %{"workspace" => workspace.id, "title" => "Moon report"}
         })
 
-      {:ok, _} =
-        TurnStorage.accept_message(actor(ctx), daily.id, %{
-          message: %{
-            author: Prima.Author.agent(),
-            sent_by: "aqua",
-            kind: "report",
-            workspace_id: workspace.id,
-            content: "Done.",
-            payload: %{"workspace" => workspace.id, "title" => "Moon report", "outcome" => "done"}
-          }
+      _report =
+        Arca.Test.EarlierRows.append!(actor(ctx), daily.id, %{
+          author: Prima.Author.agent(),
+          sent_by: "aqua",
+          kind: "report",
+          workspace_id: workspace.id,
+          content: "Done.",
+          payload: %{"workspace" => workspace.id, "title" => "Moon report", "outcome" => "done"}
         })
 
       earlier = compaction!(ctx, daily, "before it read")
@@ -1495,25 +1491,6 @@ defmodule Aqua.Providers.WorkspaceTest do
       assert reports(ctx) == []
       {:ok, today} = Aqua.Day.current(ctx)
       refute Enum.any?(rows(ctx, today.id), &(&1.kind == "report"))
-    end
-
-    test "a row naming a deleted workspace thread lands nothing on the daily thread",
-         %{ctx: ctx, daily: daily} do
-      workspace = open!(ctx, daily)
-      {:ok, _} = Cyfr.Test.Deletion.delete_thread(ctx, workspace.id)
-
-      assert {:error, :workspace_gone} =
-               TurnStorage.accept_message(actor(ctx), daily.id, %{
-                 message: %{
-                   author: Prima.Author.agent(),
-                   sent_by: "aqua",
-                   kind: "report",
-                   workspace_id: workspace.id,
-                   content: "Done."
-                 }
-               })
-
-      refute Enum.any?(rows(ctx, daily.id), &(&1.kind == "report"))
     end
 
     test "the setting keeps a workspace thread at work and archives a finished one, writing nothing on the daily thread, and the person's list marks it archived",

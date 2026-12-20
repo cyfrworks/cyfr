@@ -231,11 +231,13 @@ defmodule PrismWeb.ThreadPaneLiveTest do
           author: Prima.Author.agent(),
           sent_by: "aqua",
           kind: "pointer",
-          workspace_id: workspace.id,
           content: workspace.title,
           payload: %{"workspace" => workspace.id, "title" => workspace.title}
         }
       })
+
+    # An earlier release's row, naming its workspace thread.
+    row = Arca.Test.EarlierRows.name!(row, workspace.id)
 
     row
   end
@@ -788,7 +790,6 @@ defmodule PrismWeb.ThreadPaneLiveTest do
           author: Prima.Author.agent(),
           sent_by: "aqua",
           kind: "report",
-          workspace_id: workspace.id,
           content: "The moon report is written.",
           payload: %{
             "workspace" => workspace.id,
@@ -806,6 +807,9 @@ defmodule PrismWeb.ThreadPaneLiveTest do
           }
         }
       })
+
+    # An earlier release's row, naming its workspace thread.
+    report = Arca.Test.EarlierRows.name!(report, workspace.id)
 
     kept!(actor, report)
     pointer = pointer!(actor, thread, workspace)
@@ -924,11 +928,13 @@ defmodule PrismWeb.ThreadPaneLiveTest do
           author: Prima.Author.agent(),
           sent_by: "aqua",
           kind: "report",
-          workspace_id: workspace.id,
           content: "The moon report is written.",
           payload: %{"workspace" => workspace.id, "title" => "Moon report", "outcome" => "done"}
         }
       })
+
+    # An earlier release's row, naming its workspace thread.
+    report = Arca.Test.EarlierRows.name!(report, workspace.id)
 
     pointer = pointer!(actor, thread, workspace)
     {_panel, pane} = panel_pane(conn, thread)
@@ -1094,13 +1100,15 @@ defmodule PrismWeb.ThreadPaneLiveTest do
           author: Prima.Author.agent(),
           sent_by: "aqua",
           kind: "report",
-          workspace_id: workspace.id,
           content:
             ~s|Aqua could not run the workspace thread "Moon report": | <>
               Prima.Refusal.message({:harness, "Aqua", {:provider, "provider_error", words}}),
           payload: %{"workspace" => workspace.id, "title" => "Moon report", "outcome" => "error"}
         }
       })
+
+    # An earlier release's row, naming its workspace thread.
+    report = Arca.Test.EarlierRows.name!(report, workspace.id)
 
     pane = open_pane(conn, athanor, thread)
     card = ~s([id$="-m-#{report.id}"])
@@ -1931,21 +1939,17 @@ defmodule PrismWeb.ThreadPaneLiveTest do
       })
 
     [line, note] =
-      for named <- [%{workspace_id: workspace.id}, %{}] do
+      for named <- [workspace.id, nil] do
         {:ok, row} =
-          Threads.append(
-            actor,
-            thread.id,
-            Map.merge(named, %{
-              kind: "system",
-              author: Prima.Author.system(),
-              sent_by: Prima.Author.system(),
-              content:
-                ~s(The workspace thread "Moon report" is waiting on you. Open that thread to answer.)
-            })
-          )
+          Threads.append(actor, thread.id, %{
+            kind: "system",
+            author: Prima.Author.system(),
+            sent_by: Prima.Author.system(),
+            content:
+              ~s(The workspace thread "Moon report" is waiting on you. Open that thread to answer.)
+          })
 
-        row
+        if named, do: Arca.Test.EarlierRows.name!(row, named), else: row
       end
 
     {_panel, pane} = panel_pane(conn, thread)
@@ -2137,6 +2141,80 @@ defmodule PrismWeb.ThreadPaneLiveTest do
     heard.(thread.id, here.user_id)
     assert links(pane) == [PrismWeb.Focus.path(route(athanor), intent.to)]
     refute_push_event(pane, "aqua:intents", %{intents: _})
+  end
+
+  test "a job's report names its files by the posts that hold them: two of one name open each " <>
+         "its own post's file",
+       %{conn: conn, athanor: athanor, here: here} do
+    actor = Sanctum.Context.actor(here)
+
+    {:ok, %{workspace: job}} =
+      Arca.TurnStorage.open_workspace(actor, %{
+        id: Prima.UUID7.generate_id("thread"),
+        title: "Charts",
+        opening: %{
+          id: Prima.UUID7.generate_id("msg"),
+          author: here.user_id,
+          sent_by: "person",
+          content: "chart it twice",
+          payload: %{"ask" => "chart it twice"}
+        },
+        files: fn _thread, _message -> {:ok, []} end,
+        person_id: here.user_id,
+        origin: :interactive
+      })
+
+    png = %{"filename" => "chart.png", "media_type" => "image/png", "bytes" => "PNG"}
+
+    [first, second] =
+      for _ <- 1..2 do
+        id = Prima.UUID7.generate_id("msg")
+        {:ok, [ref]} = Aqua.Attachments.copy(here, job.id, id, [png])
+
+        {:ok, _} =
+          Threads.append(actor, job.id, %{
+            id: id,
+            author: Prima.Author.agent(),
+            sent_by: "aqua",
+            content: "a chart",
+            payload: %{"post" => true, "attachments" => [ref]}
+          })
+
+        Map.put(ref, "message_id", id)
+      end
+
+    # Both stored under one name, each under its own post.
+    assert first["stored_name"] == second["stored_name"]
+
+    {:ok, report} =
+      Threads.append(actor, job.id, %{
+        kind: "report",
+        author: Prima.Author.agent(),
+        sent_by: "aqua",
+        content: "Two charts.",
+        payload: %{"outcome" => "done", "files" => [first, second]}
+      })
+
+    pane = open_pane(conn, athanor, job)
+
+    hrefs =
+      pane
+      |> render()
+      |> LazyHTML.from_fragment()
+      |> LazyHTML.query(~s([id$="-m-#{report.id}"] button > img))
+      |> LazyHTML.attribute("src")
+
+    expected =
+      for ref <- [first, second],
+          do:
+            PrismWeb.ThreadPaneLive.attachment_path(
+              route(athanor),
+              ref["message_id"],
+              ref["stored_name"]
+            )
+
+    assert hrefs == expected
+    Cyfr.Test.Sandbox.end_views()
   end
 
   test "a job offered under the daily thread is offered no more once the job is deleted, " <>

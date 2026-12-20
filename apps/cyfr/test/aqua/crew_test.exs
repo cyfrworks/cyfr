@@ -2649,6 +2649,39 @@ defmodule Aqua.CrewTest do
     assert {:ok, "PNGBYTES"} = Arca.get(actor(ctx), path)
   end
 
+  # An earlier try records where it copies before its first byte; a later
+  # try discards there whatever became of that place's thread.
+  test "a request delivered again discards what an earlier try copied under a thread deleted " <>
+         "since",
+       %{ctx: ctx, room: room} do
+    script!([reply("One square.")])
+    message_id = Prima.UUID7.generate_id("msg")
+    png = %{"filename" => "square.png", "media_type" => "image/png", "bytes" => "PNGBYTES"}
+    {:ok, refs} = Aqua.Attachments.store(ctx, room.id, message_id, [png])
+    _request = filed_request!(ctx, room, "what is this?", message_id, refs)
+
+    [record] = pending(ctx, "crew_request")
+    id = Crew.request_copy_id(record)
+    source = Prima.OutboxRecord.source(record)
+    {:ok, gone} = Arca.Test.Days.thread(actor(ctx))
+
+    :ok =
+      Arca.ConsumerReceipts.place(actor(ctx), "crew_delivery", source, %{
+        thread_id: gone.id,
+        message_id: id
+      })
+
+    # The thread goes while the try copies, and the try's bytes land after.
+    {:ok, _} = Arca.Test.Deletion.delete(actor(ctx), gone.id)
+    {:ok, [_residue]} = Aqua.Attachments.copy(ctx, gone.id, id, [%{png | "bytes" => "STALE"}])
+    residue = Threads.blob_root(gone.id) ++ [id]
+    assert {:ok, [_]} = Arca.Storage.list_prefix(actor(ctx), residue)
+
+    assert {:ok, %{"applied" => 1}} = drain(ctx)
+    assert [_ref] = refs_of(row(ctx, id))
+    assert Arca.Storage.list_prefix(actor(ctx), residue) in [{:ok, []}, {:error, :not_found}]
+  end
+
   test "a request whose file is gone ends with the member's reply saying so, not a wait",
        %{ctx: ctx, room: room} do
     message_id = Prima.UUID7.generate_id("msg")

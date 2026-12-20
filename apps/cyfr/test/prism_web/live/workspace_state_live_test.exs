@@ -173,17 +173,19 @@ defmodule PrismWeb.WorkspaceStateLiveTest do
 
     # The pointer an earlier release would have written there: such rows
     # stay, and read the job's state as it is now.
-    {:ok, _} =
+    {:ok, %{message: written}} =
       TurnStorage.accept_message(Sanctum.Context.actor(me), today.id, %{
         message: %{
           author: Prima.Author.agent(),
           sent_by: "aqua",
           kind: "pointer",
-          workspace_id: id,
           content: title,
           payload: %{"workspace" => id, "title" => title}
         }
       })
+
+    # An earlier release's row, naming its workspace thread.
+    _named = Arca.Test.EarlierRows.name!(written, id)
 
     {:ok, workspace} = Threads.get(Sanctum.Context.actor(me), id)
     workspace

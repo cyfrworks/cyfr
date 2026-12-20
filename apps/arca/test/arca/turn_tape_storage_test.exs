@@ -1649,7 +1649,7 @@ defmodule Arca.TurnTapeStorageTest do
       assert read_ids(actor, next) == held ++ [stars.id, last.id, again.id]
     end
 
-    test "a report an earlier release wrote into a running daily turn is a steer as a person's post is: held " <>
+    test "an earlier release's report joined to a turn running at the update is a steer: held " <>
            "until a round takes it in, kept from completing the turn, carried by that round " <>
            "alone and read where it carried it",
          %{actor: actor, thread: thread} do
@@ -1681,11 +1681,13 @@ defmodule Arca.TurnTapeStorageTest do
             author: "aqua",
             sent_by: "aqua",
             kind: "report",
-            workspace_id: workspace.id,
             content: "Done: the moon report."
           },
           steer_turn_id: turn.id
         })
+
+      # Naming its workspace thread, as that release wrote it.
+      report = Arca.Test.EarlierRows.name!(report, workspace.id)
 
       assert report.turn_id == turn.id
       result = result!(actor, turn, read)

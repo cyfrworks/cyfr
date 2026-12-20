@@ -360,6 +360,29 @@ defmodule Aqua.RunnerRecoveryTest do
       assert ScriptedWorker.calls() == []
     end
 
+    test "taken over too many times is aborted, its own line its end, with no report beside it",
+         %{ctx: ctx} do
+      start_supervised!({ScriptedWorker, ref: @model, script: []})
+      ws = workspace!(ctx)
+      turn = open_turn!(ctx, ws)
+      stored!(turn, status: "running", recovery_attempts: 3, recovery_limit: 3)
+
+      recovered!(ctx, ws)
+
+      assert {:ok, %{status: "uncertain", error: "the turn was interrupted too many times"}} =
+               Tape.turn(ctx, turn.id)
+
+      assert workspace_state(ctx, ws.id) == "error"
+
+      shown =
+        for row <- Arca.ThreadStorage.messages(Sanctum.Context.actor(ctx), ws.id),
+            row.kind in ["system", "report", "turn_aborted"],
+            do: row.kind
+
+      assert shown == ["turn_aborted"]
+      assert reports(ctx) == []
+    end
+
     test "whose sender the athanor is no longer", %{ctx: ctx} do
       start_supervised!({ScriptedWorker, ref: @model, script: []})
       ws = workspace!(ctx)

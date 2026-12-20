@@ -1139,11 +1139,13 @@ defmodule Aqua.ProgramTest do
             author: Prima.Author.agent(),
             sent_by: "aqua",
             kind: "report",
-            workspace_id: workspace.id,
             content: text
           },
           turn: %{agent: "aqua", requested_by: ctx.user_id}
         })
+
+      # An earlier release's report, naming its workspace thread.
+      _named = Arca.Test.EarlierRows.name!(%{id: turn.message_id}, workspace.id)
 
       {:ok, turn} =
         TurnStorage.pin_program(Sanctum.Context.actor(ctx), turn.id, row.id, %{fence: turn.fence})
@@ -1226,11 +1228,13 @@ defmodule Aqua.ProgramTest do
             author: Prima.Author.agent(),
             sent_by: "aqua",
             kind: "report",
-            workspace_id: workspace.id,
             content: text
           },
           turn: %{agent: "aqua", requested_by: ctx.user_id}
         })
+
+      # An earlier release's report, naming its workspace thread.
+      _named = Arca.Test.EarlierRows.name!(%{id: reporting.message_id}, workspace.id)
 
       {:ok, reporting} =
         TurnStorage.pin_program(Sanctum.Context.actor(ctx), reporting.id, row.id, %{
@@ -1282,11 +1286,13 @@ defmodule Aqua.ProgramTest do
             author: Prima.Author.agent(),
             sent_by: "aqua",
             kind: "report",
-            workspace_id: workspace.id,
             content: text
           },
           steer_turn_id: turn.id
         })
+
+      # An earlier release's report, naming its workspace thread.
+      joined = Arca.Test.EarlierRows.name!(joined, workspace.id)
 
       say(fake, row, idle(turn, [input.id]))
       handed = sent()
@@ -1311,11 +1317,13 @@ defmodule Aqua.ProgramTest do
             author: Prima.Author.agent(),
             sent_by: "aqua",
             kind: "report",
-            workspace_id: workspace.id,
             content: "Done."
           },
           turn: %{agent: "aqua", requested_by: ctx.user_id}
         })
+
+      # An earlier release's report, naming its workspace thread.
+      _named = Arca.Test.EarlierRows.name!(%{id: turn.message_id}, workspace.id)
 
       {:ok, turn} =
         TurnStorage.pin_program(Sanctum.Context.actor(ctx), turn.id, row.id, %{fence: turn.fence})
@@ -1351,11 +1359,13 @@ defmodule Aqua.ProgramTest do
             author: Prima.Author.agent(),
             sent_by: "aqua",
             kind: "report",
-            workspace_id: workspace.id,
             content: "Done."
           },
           steer_turn_id: turn.id
         })
+
+      # An earlier release's report, naming its workspace thread.
+      joined = Arca.Test.EarlierRows.name!(joined, workspace.id)
 
       # As the attendant has read the posts that wait, and before it joins
       # the one it hands over, the workspace thread is deleted.
@@ -1420,11 +1430,13 @@ defmodule Aqua.ProgramTest do
               author: Prima.Author.agent(),
               sent_by: "aqua",
               kind: "report",
-              workspace_id: workspace.id,
               content: "Done."
             },
             steer_turn_id: turn.id
           })
+
+        # An earlier release's report, naming its workspace thread.
+        joined = Arca.Test.EarlierRows.name!(joined, workspace.id)
 
         # The turn takes the idle, finds the report pending and so does not
         # end: it says to the harness what it is owed, the report among it,
@@ -6191,11 +6203,13 @@ defmodule Aqua.ProgramTest do
             author: Prima.Author.agent(),
             sent_by: "aqua",
             kind: "report",
-            workspace_id: workspace.id,
             content: "Done."
           },
           steer_turn_id: turn.id
         })
+
+      # An earlier release's report, naming its workspace thread.
+      joined = Arca.Test.EarlierRows.name!(joined, workspace.id)
 
       :ok = Tape.announce(ctx, thread.id, :message, joined)
       assert {:unwritten, _} = Task.await(loop, 15_000)
@@ -6474,17 +6488,19 @@ defmodule Aqua.ProgramTest do
       assert %{"t" => "start", "pending" => [pending]} = sent()
       assert pending == input.id
 
-      {:ok, _report} =
+      {:ok, %{message: report}} =
         TurnStorage.accept_message(Sanctum.Context.actor(ctx), thread.id, %{
           message: %{
             author: Prima.Author.agent(),
             sent_by: "aqua",
             kind: "report",
-            workspace_id: workspace.id,
             content: "Work finished."
           },
           steer_turn_id: turn.id
         })
+
+      # An earlier release's report, naming its workspace thread.
+      Arca.Test.EarlierRows.name!(report, workspace.id)
 
       say(fake, row, started([]))
 
@@ -8614,11 +8630,18 @@ defmodule Aqua.ProgramTest do
 
     offer!(ctx, ["gh:search", "gh:fail", "gh:t" <> mark])
 
+    # A row naming a workspace thread is one an earlier release wrote.
     append = fn attrs ->
-      {:ok, row} =
-        Arca.ThreadStorage.append(actor, thread.id, Map.merge(%{content: said.("words")}, attrs))
+      attrs = Map.merge(%{content: said.("words")}, attrs)
 
-      row
+      case attrs do
+        %{workspace_id: _named} ->
+          Arca.Test.EarlierRows.append!(actor, thread.id, attrs)
+
+        _own ->
+          {:ok, row} = Arca.ThreadStorage.append(actor, thread.id, attrs)
+          row
+      end
     end
 
     append.(%{
@@ -9531,15 +9554,20 @@ defmodule Aqua.ProgramTest do
     :ok = :sys.suspend(attendant, 10_000)
   end
 
+  # A row of `thread`'s; one naming a workspace thread is one an earlier
+  # release wrote (`Arca.Test.EarlierRows`).
   defp row!(ctx, thread, text, fields \\ %{}) do
-    {:ok, said} =
-      Tape.append(
-        ctx,
-        thread.id,
-        Map.merge(%{author: ctx.user_id, sent_by: "person", kind: "text", content: text}, fields)
-      )
+    attrs =
+      Map.merge(%{author: ctx.user_id, sent_by: "person", kind: "text", content: text}, fields)
 
-    said
+    case attrs do
+      %{workspace_id: _named} ->
+        Arca.Test.EarlierRows.append!(Sanctum.Context.actor(ctx), thread.id, attrs)
+
+      _own ->
+        {:ok, said} = Tape.append(ctx, thread.id, attrs)
+        said
+    end
   end
 
   # The pointer an earlier release wrote on the daily thread at a workspace

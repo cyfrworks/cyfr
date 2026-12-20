@@ -1996,12 +1996,14 @@ defmodule Aqua.LoopTest do
           author: Prima.Author.agent(),
           sent_by: "aqua",
           kind: "report",
-          workspace_id: workspace.id,
           content: "Built it.",
           payload: %{"title" => "Tip calculator app", "outcome" => "done", "attachments" => refs}
         },
         steer_turn_id: turn.id
       })
+
+    # An earlier release's report, naming its workspace thread.
+    _named = Arca.Test.EarlierRows.name!(%{id: id}, workspace.id)
 
     send(worker, :continue)
     assert :completed = Task.await(task, 60_000)

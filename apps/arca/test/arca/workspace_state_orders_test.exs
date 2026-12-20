@@ -11,8 +11,9 @@ defmodule Arca.WorkspaceStateOrdersTest do
   the room this test keeps from the events alone, independent of the
   code; a write is admitted exactly when the model says it is, each
   refused write with the reason the model gives, and a refused write
-  moves nothing; every admitted report and every error ending has its
-  report row in the workspace thread; a room with work that can run never
+  moves nothing; every admitted report, and every error ending of a turn
+  that left no line of its own, has its report row in the workspace
+  thread; a room with work that can run never
   reads Stopped.
 
   The orders are a set of 1,108 that reaches every pair of a modelled
@@ -1230,7 +1231,7 @@ defmodule Arca.WorkspaceStateOrdersTest do
     {w, p} = open!(a, d)
 
     model = %{
-      turns: %{p.id => %{who: :p, status: "running", ending: nil}},
+      turns: %{p.id => %{who: :p, status: "running", ending: nil, spoke: false}},
       p: p.id,
       requests: [],
       window: 0,
@@ -1445,20 +1446,33 @@ defmodule Arca.WorkspaceStateOrdersTest do
   defp admitted?(_refused), do: false
 
   # The model after an admitted `event`, which recorded its endings at `at`.
-  defp step(model, :p_pause, _at, _row, _answer), do: put_p(model, status: "paused")
+  # A pause, the loop's or a recovery's, leaves P's own line of why it
+  # stopped (its `turn_aborted` row), which says its end from then on.
+  defp step(model, :p_pause, _at, _row, _answer), do: put_p(model, status: "paused", spoke: true)
   defp step(model, :p_resume, _at, _row, _answer), do: put_p(model, status: "running")
   defp step(model, :p_steer, _at, row, _answer), do: %{model | window: row}
-  defp step(model, :p_recovery, _at, _row, _answer), do: put_p(model, status: "paused")
+
+  defp step(model, :p_recovery, _at, _row, _answer),
+    do: put_p(model, status: "paused", spoke: true)
 
   defp step(model, :p_report, at, _row, _answer),
     do: %{put_p(model, ending: {"done", at}) | reports: model.reports + 1}
 
-  # P's end records an error, with its report, unless P reported inside
-  # the window.
+  # P's end records an error unless P reported inside the window, with a
+  # report row unless P left a line of its own saying why it stopped.
   defp step(model, :p_end, at, _row, _answer) do
-    if reported?(model, model.turns[model.p]),
-      do: put_p(model, status: "failed"),
-      else: %{put_p(model, status: "failed", ending: {"error", at}) | reports: model.reports + 1}
+    p = model.turns[model.p]
+
+    cond do
+      reported?(model, p) ->
+        put_p(model, status: "failed")
+
+      p.spoke ->
+        put_p(model, status: "failed", ending: {"error", at})
+
+      true ->
+        %{put_p(model, status: "failed", ending: {"error", at}) | reports: model.reports + 1}
+    end
   end
 
   # The request lands pending; its turn starts unless another turn of C's
