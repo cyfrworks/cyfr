@@ -87,10 +87,10 @@ import {
   today,
   told,
   week
-} from "../../../../../seed/entries/local/t/canvas/0.15.4/src/model.ts"
-import * as canvasModel from "../../../../../seed/entries/local/t/canvas/0.15.4/src/model.ts"
+} from "../../../../../seed/entries/local/t/canvas/0.15.5/src/model.ts"
+import * as canvasModel from "../../../../../seed/entries/local/t/canvas/0.15.5/src/model.ts"
 
-const VERSION = new URL("../../../../../seed/entries/local/t/canvas/0.15.4/", import.meta.url)
+const VERSION = new URL("../../../../../seed/entries/local/t/canvas/0.15.5/", import.meta.url)
 const SCAFFOLD = new URL("../../../lib/compendium/scaffold.ex", import.meta.url)
 
 const manifest = () => JSON.parse(readFileSync(new URL("cyfr-manifest.json", VERSION), "utf8"))
@@ -1628,6 +1628,21 @@ describe("the thread's cards", () => {
     assert.equal(today(opened).date, "Today")
   })
 
+  test("the week ahead starts from the day the daily thread is headed by, whatever the screen's own date", () => {
+    const opened = bound(EMPTY, {kind: "daily", id: "daily", title: "Today"})
+    const told = (state, title) => fold(resynced(state, CARDS), CARDS, {id: "daily", kind: "thread", title, status: null, done: 0, of: 0}, 1)
+    // 16:01Z: still Sunday the 20th on a screen in UTC, already Monday the 21st in Kiritimati.
+    const now = new Date("2026-12-20T16:01:00Z")
+    for (const [zone, title, day] of [["Etc/UTC", "2026-12-21", 21], ["Pacific/Kiritimati", "2026-12-20", 20]]) {
+      const state = told(zoned(zone, opened), title)
+      const [first] = week(state, now)
+      assert.deepEqual([today(state).date.endsWith(` ${day}`), first.today, first.day], [true, true, day], zone)
+    }
+    // A workspace thread names no day: the week starts from the screen's own date.
+    const workspaceThread = zoned("Pacific/Kiritimati", bound(EMPTY, {kind: "workspace", id: "thread_w", title: "Garden plan"}))
+    assert.equal(week(workspaceThread, now)[0].day, 21)
+  })
+
   test("a thread with nothing on it says so in one line with the way to Aqua, once its cards are told", async () => {
     const own = {id: "daily", kind: "thread", title: "2026-12-18", status: null, done: 0, of: 0}
     const empty = bound(EMPTY, {kind: "daily", id: "daily", title: "2026-12-18"})
@@ -2336,10 +2351,10 @@ describe("the page's look", () => {
 })
 
 describe("the manifest", () => {
-  test("is a tincture by its block alone: no type key, at 0.15.4, the canvas's name", () => {
+  test("is a tincture by its block alone: no type key, at 0.15.5, the canvas's name", () => {
     const declared = manifest()
     assert.equal("type" in declared, false)
-    assert.equal(declared.version, "0.15.4")
+    assert.equal(declared.version, "0.15.5")
     assert.equal(declared.name, "canvas")
     assert.equal(declared.publisher, "local")
     assert.equal(typeof declared.tincture, "object")

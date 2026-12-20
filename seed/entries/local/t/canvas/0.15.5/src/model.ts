@@ -1184,15 +1184,26 @@ export function scope(thread: Thread | null): string | null {
 }
 
 // The daily thread's day as a person writes it, "Friday, December 18": the
-// day its own item of the cards names (`2026-12-18`, read as that calendar
-// day), so every screen of one person says one day, whatever zone each is
-// in. Until the cards are told it is the thread's name, "Today".
+// day its own item of the cards names (`threadDay`), so every screen of one
+// person says one day, whatever zone each is in. Until the cards are told it
+// is the thread's name, "Today".
 export function dayHeading(state: State): string {
+  const day = threadDay(state);
+  return day === null ? threadTitle(state) : said(day, { weekday: "long", month: "long", day: "numeric" });
+}
+
+// The person's day as the thread's own item of the cards names it
+// (`2026-12-18`, read as that calendar day, as `calendarDay` answers one),
+// or null where it names none: a workspace thread, or before the cards are
+// told.
+function threadDay(state: State): number | null {
+  const named = /^(\d{4})-(\d{2})-(\d{2})$/.exec(threadTitle(state));
+  return named ? Date.UTC(Number(named[1]), Number(named[2]) - 1, Number(named[3])) : null;
+}
+
+function threadTitle(state: State): string {
   const own: Item = (state.thread && state.cards.get(state.thread.id)) || {};
-  const title = text(own.title) || state.thread?.title || "";
-  const named = /^(\d{4})-(\d{2})-(\d{2})$/.exec(title);
-  if (!named) return title;
-  return said(Date.UTC(Number(named[1]), Number(named[2]) - 1, Number(named[3])), { weekday: "long", month: "long", day: "numeric" });
+  return text(own.title) || state.thread?.title || "";
 }
 
 // What the day says: the date, and one sentence about the held runs, none
@@ -1341,12 +1352,14 @@ export interface Day {
   next: string[];
 }
 
-// The next seven days from `now`'s, in the person's zone, each with the
-// live schedules whose next run (the stream's `next_run_at`, as the server
-// plans it) falls on it. The canvas reads no cron expression: what fires
-// after the next run is the server's to say.
+// The next seven days from the person's day, the one the daily thread is
+// headed by (`threadDay`), the same on every screen; where the thread names
+// none, from `now`'s on the frame's clock. Each day holds the live schedules
+// whose next run (the stream's `next_run_at`, as the server plans it) falls
+// on it on the frame's clock. The canvas reads no cron expression: what
+// fires after the next run is the server's to say.
 export function week(state: State, now: Date): Day[] {
-  const start = calendarDay(now, state.zone);
+  const start = threadDay(state) ?? calendarDay(now, state.zone);
   const days: Day[] = Array.from({ length: 7 }, (_, i) => {
     const day = start + i * DAY_MS;
     return {
