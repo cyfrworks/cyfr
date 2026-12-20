@@ -1847,8 +1847,10 @@ defmodule PrismWeb.ProgramsLive do
                         known={known(server)}
                         disabled={@working != nil}
                       />
+                      <%!-- A program whose install failed is not there:
+                            its row offers Install again alone. --%>
                       <.button
-                        :if={server[:enabled] != false}
+                        :if={server[:enabled] != false and !install_failed(server)}
                         variant="ghost"
                         size="sm"
                         phx-click="open"

@@ -1540,20 +1540,23 @@ defmodule PrismWeb.AquaLiveTest do
       fake = backends!()
       row = brain_row!(ctx, "opencode")
       program = "#aqua-program-opencode"
-      said = "OpenCode did not start for CYFR's check"
+      said = "OpenCode is not installed in this row's folder yet; install it first."
       {view, _html} = mount_athanor(conn, "/aqua")
 
-      loaded!(view, fake, [
-        {row, {:refused, "OpenCode did not list its models: it did not start"}}
-      ])
+      # Its list did not start and no version of it is known: the owner
+      # asks the driver's check, which finds it missing from its folder,
+      # and the row says so, offering Install.
+      drives!(fake, row, fn -> has_element?(view, program, said) end, %{
+        "models" =>
+          &%{
+            "t" => "refused",
+            "id" => &1["id"],
+            "reason" => "OpenCode did not list its models: it did not start"
+          },
+        "check" => &%{"t" => "refused", "id" => &1["id"], "reason" => said}
+      })
 
-      check_all!(view)
-      checked!(view, fake, row, %{"t" => "refused", "reason" => said})
-      settled(fn -> has_element?(view, program, "Check failed") end, "the failed check")
-      # The check done, its list is asked for once more, and refused again.
-      loaded!(view, fake, [
-        {row, {:refused, "OpenCode did not list its models: it did not start"}}
-      ])
+      assert has_element?(view, program <> ~s( [data-test="install"]))
 
       render_click(view, "set_up", %{"program" => "opencode"})
       view |> element(~s([data-test="set-up-install"])) |> render_click()

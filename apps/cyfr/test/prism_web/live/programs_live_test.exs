@@ -1301,10 +1301,85 @@ defmodule PrismWeb.ProgramsLiveTest do
       assert has_element?(view, ~s(tr[data-settings="claude-code"] [data-test="update-program"]))
     end
 
-    # A change of a program's hosts forgets what was known of it
-    # (`Opus.Brain.known/3`, by the row's epoch). Its Check opens the window
-    # on the check, sent, with no install offered before its answer, which is
-    # what says whether the program is there; refused, both are offered.
+    # A program whose install failed is not there: its row offers Install
+    # again and nothing that needs the program.
+    test "a row whose install failed offers Install again and no terminal",
+         %{conn: conn, athanor: athanor} do
+      row = brain_row!(athanor, "opencode")
+      reason = "OpenCode's installer failed. It last said: exit 6."
+      known!(athanor, row, :install, %{at: DateTime.utc_now(), reason: reason})
+      {view, _html} = mount_athanor(conn, "/programs", athanor)
+      name = ~s(tr[data-name="opencode"])
+      assert has_element?(view, name <> ~s( [data-test="install"]), "Install again")
+      refute has_element?(view, name <> ~s( [data-test="row-terminal"]))
+      assert has_element?(view, ~s(tr[data-install-failed="opencode"]), reason)
+    end
+
+    # The window says the newest outcome: its own Install's refusal over
+    # the owner's word of an earlier install that failed.
+    test "Set up says its own Install's refusal over an earlier failed install",
+         %{conn: conn, athanor: athanor} do
+      fake = controller!()
+      row = brain_row!(athanor, "opencode")
+      earlier = "OpenCode's installer failed. It last said: exit 6."
+      known!(athanor, row, :install, %{at: DateTime.utc_now(), reason: earlier})
+      {view, _html} = mount_athanor(conn, "/programs", athanor)
+      # The row's Install again opens the window installing.
+      view |> element(~s(tr[data-name="opencode"] [data-test="install"])) |> render_click()
+      refused = "OpenCode's updater failed: npm's installer cache is gone"
+
+      drives!(fake, row, fn -> has_element?(view, "#set-up-install", refused) end, %{
+        "update" => &%{"t" => "refused", "id" => &1["id"], "reason" => refused}
+      })
+
+      refute has_element?(view, "#set-up-install", earlier)
+    end
+
+    # The check after an install is its owner's (`Opus.Brain`): an install
+    # begun here and left running with the window closed, of a program that
+    # needs no sign-in, is checked once it ended well, with no Aqua page
+    # open, and the row says how it ended.
+    test "an install begun here with the window closed is checked once it ended well",
+         %{conn: conn, athanor: athanor} do
+      fake = controller!()
+      row = brain_row!(athanor, "opencode")
+      test = self()
+      {view, _html} = mount_athanor(conn, "/programs", athanor)
+      view |> element(~s(tr[data-name="opencode"] [data-test="check"])) |> render_click()
+
+      drives!(fake, row, fn -> has_element?(view, "#set-up-check", "Not now.") end, %{
+        "check" => &%{"t" => "refused", "id" => &1["id"], "reason" => "Not now."}
+      })
+
+      view |> element(~s([data-test="set-up-install"])) |> render_click()
+
+      view
+      |> element(~s(#set-up-window button[phx-click="close"][aria-label="Close"]))
+      |> render_click()
+
+      checked? = fn ->
+        receive do
+          :checked -> true
+        after
+          0 -> false
+        end
+      end
+
+      drives!(fake, row, checked?, %{
+        "update" => &%{"t" => "updated", "id" => &1["id"], "after" => "1.18.2"},
+        "check" => fn command ->
+          send(test, :checked)
+          %{"t" => "ready", "id" => command["id"]}
+        end
+      })
+
+      Prima.Test.Wait.wait_until(
+        fn -> cell(view, "opencode", "state") == "No sign-in needed" end,
+        5_000,
+        "the row checked"
+      )
+    end
+
     # A program that gave its list answered, as Aqua's page reads it: it is
     # not "Not checked" here while Aqua's page says it needs no sign-in.
     test "a program that listed reads as Aqua's page reads it, never Not checked",
@@ -1316,6 +1391,10 @@ defmodule PrismWeb.ProgramsLiveTest do
       assert cell(view, "opencode", "state") == "No sign-in needed"
     end
 
+    # A change of a program's hosts forgets what was known of it
+    # (`Opus.Brain.known/3`, by the row's epoch). Its Check opens the window
+    # on the check, sent, with no install offered before its answer, which is
+    # what says whether the program is there; refused, both are offered.
     test "a program whose hosts changed offers Check, and its window checks it at once",
          %{conn: conn, athanor: athanor} do
       fake = controller!()

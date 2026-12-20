@@ -516,9 +516,8 @@ defmodule PrismWeb.AquaLive do
   end
 
   # An install is over: one that ended well named its version, and its
-  # program is asked, and checked where it needs no sign-in, a check the
-  # owner holds to its end though this page goes; how one that did not end
-  # well ended is the owner's (`Opus.Brain`).
+  # program is asked; the owner checks one that needs no sign-in itself,
+  # and how one that did not end well ended is the owner's (`Opus.Brain`).
   defp install_over(socket, name) do
     socket =
       socket
@@ -528,16 +527,7 @@ defmodule PrismWeb.AquaLive do
       |> update(:asked_on_load, &MapSet.put(&1, name))
       |> load_section(:setup)
 
-    if known(socket, name).version,
-      do: socket |> ask([{:ask, name, :press}]) |> check_unsigned(name),
-      else: socket
-  end
-
-  defp check_unsigned(socket, name) do
-    case Opus.Programs.Definition.brain(name) do
-      %{sign_in: :optional} -> check_programs(socket, [name])
-      _signs_in -> socket
-    end
+    if known(socket, name).version, do: ask(socket, [{:ask, name, :press}]), else: socket
   end
 
   # The check of `name` answered: it is out no more, nor is the run it was
@@ -1445,6 +1435,9 @@ defmodule PrismWeb.AquaLive do
     do: sentence
 
   defp unlisted_words(_socket, :closing, _title), do: Prima.Refusal.message(:closing)
+
+  defp unlisted_words(_socket, :not_installed, title),
+    do: "#{title} is not installed: its install failed. Install it again."
 
   # No room: what holds the memory, the person's own programs by name.
   defp unlisted_words(socket, {:refused, {:capacity, held}, _boot}, title),

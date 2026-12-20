@@ -367,8 +367,7 @@ defmodule PrismWeb.SetUpComponent do
   defp installed(%{assigns: %{program: %{name: name}}} = socket, name, result) do
     case result do
       # A program that needs no sign-in is checked as soon as it is there,
-      # by the page that watched its install, whether this window is open
-      # or not (`PrismWeb.AquaLive`).
+      # by its owner (`Opus.Brain`), whether this window is open or not.
       {:ok, %{after: version}} ->
         moved(name)
         assign(socket, :install, {:done, version})
@@ -844,12 +843,16 @@ defmodule PrismWeb.SetUpComponent do
                 >
                   Waiting for you to confirm it.
                 </span>
-                <%!-- The owner's word of the last install first: this
-                      window's own refusal is a press's, which the owner
-                      may not keep. --%>
+                <%!-- The newest outcome: this window's own press's refusal,
+                      which the owner may not keep, else the owner's word
+                      of the last install. --%>
                 <.said
-                  :if={@facts[:install_failed] || match?({:refused, _}, @install)}
-                  sentence={@facts[:install_failed] || elem(@install, 1)}
+                  :if={match?({:refused, _}, @install) || @facts[:install_failed]}
+                  sentence={
+                    if match?({:refused, _}, @install),
+                      do: elem(@install, 1),
+                      else: @facts[:install_failed]
+                  }
                 />
               </div>
             </.step>

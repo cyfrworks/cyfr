@@ -3117,7 +3117,7 @@ defmodule Opus.BrainTest do
 
       assert reason ==
                "Claude Code's installer took too long, so CYFR stopped it. " <>
-                 "It last said: fetching claude-2.1.339.tar."
+                 "It last said: fetching /home/cyfr/.cache/claude/claude-2.1.339.tar."
 
       assert Brain.check(ctx, row.id, row.epoch) == {:error, :not_installed}
       assert Brain.models(ctx, row.id) == {:error, :not_installed}
@@ -3132,6 +3132,135 @@ defmodule Opus.BrainTest do
       assert known.().version == "2.1.339"
     end
 
+    # The installer's last line is masked before it is cut: a secret in an
+    # address goes, and no cut leaves part of one.
+    test "an installer's last line is masked, then cut to 160 characters" do
+      secret = "c2VjcmV0LXNpZ25hdHVyZS1ub3QtdG8tYmUtc2hvd24"
+      address = "https://dl.example.com/v1/opencode.tar.gz?X-Amz-Signature=#{secret}"
+      words = "OpenCode's installer failed: curl: (28) Failed to connect: #{address}"
+      read = Brain.install_words(Brain.detail(words))
+      refute read =~ secret
+      assert read =~ "https://dl.example.com/v1/opencode.tar.gz?X-Amz-Signature="
+
+      long = "OpenCode's installer failed: " <> String.duplicate("a", 150) <> " " <> address
+      read = Brain.install_words(Brain.detail(long))
+      refute read =~ String.slice(secret, 0, 6)
+
+      assert String.length(read) <=
+               String.length("OpenCode's installer failed. It last said: ") + 161
+    end
+
+    # An install or update that ended well, of a program that needs no
+    # sign-in, is followed by its check, once, which the install's own
+    # holder asks for the same athanor and row: no page asks it. One that
+    # failed is not, nor one of a program that signs in.
+    test "an install that ended well, of a program that needs no sign-in, is checked once by " <>
+           "its owner; one that failed, or of a program that signs in, is not",
+         %{fake: fake, ctx: ctx, row: row} do
+      task = Task.async(fn -> Brain.update(ctx, row.id, row.epoch) end)
+      %{"t" => "update", "id" => id} = once_driver!(fake, row)
+      say(fake, row, %{"t" => "updated", "id" => id, "after" => "2.1.339"})
+      assert {:ok, _versions} = Task.await(task, 10_000)
+      refute_receive {:session, "open", _check, _fields}, 300
+
+      open = brain_row!(ctx, "opencode")
+      known = fn -> Brain.known(ctx, open.id, open.epoch) end
+
+      task = Task.async(fn -> Brain.update(ctx, open.id, open.epoch) end)
+      %{"t" => "update", "id" => id} = once_driver!(fake, open)
+
+      say(fake, open, %{
+        "t" => "refused",
+        "id" => id,
+        "reason" => "OpenCode's updater failed: exit 1"
+      })
+
+      assert {:error, {:refused, _words}} = Task.await(task, 10_000)
+      refute_receive {:session, "open", _check, _fields}, 300
+
+      task = Task.async(fn -> Brain.update(ctx, open.id, open.epoch) end)
+      %{"t" => "update", "id" => id} = once_driver!(fake, open)
+      say(fake, open, %{"t" => "updated", "id" => id, "after" => "1.18.2"})
+      assert {:ok, %{after: "1.18.2"}} = Task.await(task, 10_000)
+
+      %{"t" => "check", "id" => check} = once_driver!(fake, open)
+      say(fake, open, %{"t" => "ready", "id" => check})
+      wait_until(fn -> match?(%{checked: %{ready: true}}, known.()) end, 5_000, "the check")
+      refute_receive {:session, "open", _another, _fields}, 300
+    end
+
+    # An installer that ended, its program naming no version CYFR reads,
+    # ended well: it ends an earlier failed install, whatever its version's
+    # reading, and is checked; nothing keeps the row refused.
+    test "an installer that ended with no version CYFR reads ends an earlier failure and is checked",
+         %{fake: fake, ctx: ctx} do
+      open = brain_row!(ctx, "opencode")
+      known = fn -> Brain.known(ctx, open.id, open.epoch) end
+
+      task = Task.async(fn -> Brain.update(ctx, open.id, open.epoch) end)
+      %{"t" => "update", "id" => id} = once_driver!(fake, open)
+
+      say(fake, open, %{
+        "t" => "refused",
+        "id" => id,
+        "reason" => "OpenCode's installer failed: exit 6"
+      })
+
+      assert {:error, {:refused, "OpenCode's installer failed. It last said: exit 6."}} =
+               Task.await(task, 10_000)
+
+      wait_until(fn -> known.().install != nil end, 5_000, "the failed install")
+
+      unread = "OpenCode's installer ended, and then OpenCode named no version CYFR reads."
+      task = Task.async(fn -> Brain.update(ctx, open.id, open.epoch) end)
+      %{"t" => "update", "id" => id} = once_driver!(fake, open)
+      say(fake, open, %{"t" => "refused", "id" => id, "reason" => unread})
+      assert {:error, {:refused, ^unread}} = Task.await(task, 10_000)
+
+      %{"t" => "check", "id" => check} = once_driver!(fake, open)
+      say(fake, open, %{"t" => "ready", "id" => check})
+
+      wait_until(
+        fn -> match?(%{install: nil, checked: %{ready: true}}, known.()) end,
+        5_000,
+        "ended"
+      )
+    end
+
+    # A restart forgets a failed install. A discovery that did not start,
+    # of a program no version of which is known, asks the driver's check,
+    # whose words say whether the program is in its folder: one it finds
+    # missing is known as not installed and asked nothing more. Any other
+    # refusal asks nothing more.
+    test "a discovery that did not start, of a program no version is known of, asks its " <>
+           "check once and knows it not installed; any other refusal asks nothing more",
+         %{fake: fake, ctx: ctx, row: row} do
+      known = fn -> Brain.known(ctx, row.id, row.epoch) end
+
+      task = Task.async(fn -> Brain.models(ctx, row.id) end)
+      %{"t" => "models", "id" => id} = once_driver!(fake, row)
+      other = "Claude Code did not list its models: the network is down"
+      say(fake, row, %{"t" => "refused", "id" => id, "reason" => other})
+      assert Task.await(task, 10_000) == {:error, {:refused, other}}
+      refute_receive {:session, "open", _check, _fields}, 300
+
+      task = Task.async(fn -> Brain.models(ctx, row.id) end)
+      %{"t" => "models", "id" => id} = once_driver!(fake, row)
+      not_started = "Claude Code did not list its models: it did not start"
+      say(fake, row, %{"t" => "refused", "id" => id, "reason" => not_started})
+
+      %{"t" => "check", "id" => check} = once_driver!(fake, row)
+      missing = "Claude Code is not installed in this row's folder yet; install it first."
+      say(fake, row, %{"t" => "refused", "id" => check, "reason" => missing})
+      assert Task.await(task, 10_000) == {:error, :not_installed}
+
+      wait_until(fn -> known.().install != nil end, 5_000, "not installed known")
+      assert %{install: %{reason: ^missing}, version: nil} = known.()
+      assert Brain.models(ctx, row.id) == {:error, :not_installed}
+      assert Brain.check(ctx, row.id, row.epoch) == {:error, :not_installed}
+      refute_receive {:session, "open", _asked, _fields}, 300
+    end
+
     test "an installer's refusal reads as its last line, and any other refusal is no installer's" do
       for {words, read} <- [
             {"OpenCode's installer failed: it did not start.",
@@ -3139,8 +3268,11 @@ defmodule Opus.BrainTest do
             {"OpenCode's installer failed: curl: (6) Could not resolve host\nexit 6",
              "OpenCode's installer failed. It last said: exit 6."},
             {"OpenCode's installer failed.", "OpenCode's installer failed."},
-            {"OpenCode's installer ended, and then OpenCode named no version CYFR reads.",
-             "OpenCode's installer ended, and then OpenCode named no version CYFR reads."},
+            {"OpenCode's installer ended, and then OpenCode named no version CYFR reads.", nil},
+            {"OpenCode's installer failed: Downloading https://github.com/sst/opencode/releases/download/v1.18.2/opencode-linux-x64.zip",
+             "OpenCode's installer failed. It last said: Downloading https://github.com/sst/opencode/releases/download/v1.18.2/opencode-linux-x64.zip."},
+            {"OpenCode's installer failed: Installing to ~/.local/bin and /usr/local/bin",
+             "OpenCode's installer failed. It last said: Installing to ~/.local/bin and /usr/local/bin."},
             {"OpenCode's updater failed: npm's installer cache is gone", nil},
             {"This row's command does not run OpenCode as its installer leaves it.", nil}
           ] do
