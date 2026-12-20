@@ -3502,7 +3502,8 @@ defmodule PrismWeb.VaultLiveTest do
       {view, _} = vault!(terry)
       render_click(view, "ask_delete", %{"id" => entry.id})
       asked = ask_card(view).sentence
-      assert asked =~ "Its value is erased and cannot be brought back"
+      assert asked =~ "Deleting it erases its value for good and ends its shares."
+      refute asked =~ "Its value is erased"
       assert asked =~ "Its shares: everyone on this CYFR."
       refute asked =~ "Its value: erased."
       assert answer_ask(view) =~ "Its value: erased."

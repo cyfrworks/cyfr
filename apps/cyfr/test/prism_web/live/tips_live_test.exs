@@ -130,8 +130,6 @@ defmodule PrismWeb.TipsLiveTest do
        %{conn: conn} do
     {view, _html} = conn |> log_in_user(test_user()) |> mount_athanor("/tips")
 
-    assert List.keyfind(TipsLive.show_me(), "cards", 0) == {"cards", "/"}
-
     for words <- [
           "Aqua writes its work on the thread's canvas as cards",
           "Answer a question on its card, or dismiss a card you do not need",
@@ -189,11 +187,10 @@ defmodule PrismWeb.TipsLiveTest do
 
       conn = log_in_user(conn, user)
 
-      # People is the administrators', and the cards' is no page (the test
-      # below).
-      for {id, path} <- TipsLive.show_me(),
-          unquote(admin?) or id != "people",
-          id != "cards" do
+      # People is the administrators'. A tip whose Show me is the panel's
+      # presses is the test below.
+      for {id, path} when is_binary(path) <- TipsLive.show_me(),
+          unquote(admin?) or id != "people" do
         {view, _html} = mount_athanor(conn, "/tips")
         to = athanor_path(path)
 
@@ -234,7 +231,17 @@ defmodule PrismWeb.TipsLiveTest do
       panel |> element(row <> " button") |> render_click()
       wait_until(fn -> shown(desktop) == chat.id end)
 
-      for ["push", %{"event" => event, "target" => target} = push] <- Jason.decode!(presses),
+      # They are the table's, each to the panel, in its order.
+      {"cards", {:panel, events}} = List.keyfind(TipsLive.show_me(), "cards", 0)
+      pushed = for ["push", push] <- Jason.decode!(presses), do: push
+
+      assert Enum.map(pushed, &{&1["event"], &1["value"] || %{}, &1["target"]}) ==
+               for(
+                 {event, value} <- events,
+                 do: {event, value |> Jason.encode!() |> Jason.decode!(), "#aqua-panel-root"}
+               )
+
+      for %{"event" => event, "target" => target} = push <- pushed,
           do: panel |> with_target(target) |> render_click(event, push["value"] || %{})
 
       wait_until(fn -> shown(desktop) == "daily" end)

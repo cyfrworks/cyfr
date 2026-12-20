@@ -86,7 +86,7 @@
         ],
         "words": {
           "title": "Add the credential",
-          "sentence": "It is sealed in your vault, and only what you allow when you are asked may use it."
+          "sentence": "Adding it seals it in your vault, and only what you allow when you are asked may use it."
         },
         "one_step": false
       },
@@ -211,7 +211,7 @@
         ],
         "words": {
           "title": "Connect an account as the credential",
-          "sentence": "The account's tokens are sealed in your vault, and only what you allow when you are asked may use them."
+          "sentence": "Connecting it seals the account's tokens in your vault, and only what you allow when you are asked may use them."
         },
         "one_step": false
       },
