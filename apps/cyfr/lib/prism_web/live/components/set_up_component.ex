@@ -697,9 +697,16 @@ defmodule PrismWeb.SetUpComponent do
   @spec room_of(map() | nil, String.t() | nil) :: String.t() | nil
   def room_of(known, heard \\ nil)
 
-  def room_of(%{checking: true, checked: %{room: room}} = known, heard) when room != nil do
-    if unanswered(%{known | checking: false}),
-      do: if(is_binary(room), do: room, else: why_unanswered(%{checked: %{}}, heard))
+  def room_of(%{checking: true, checked: %{ready: false} = checked} = known, heard) do
+    # The owner's kept words while the check is out; its own answer's in the
+    # moment it is kept before the check is seen to end, and the earlier
+    # answer's before the owner holds the check.
+    with true <- unanswered(%{known | checking: false}) != nil,
+         room when room != nil <- checked[:room] || checked[:reason] do
+      if is_binary(room), do: room, else: why_unanswered(%{checked: %{}}, heard)
+    else
+      _no_room -> nil
+    end
   end
 
   def room_of(_known, _heard), do: nil

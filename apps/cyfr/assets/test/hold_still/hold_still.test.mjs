@@ -42,7 +42,9 @@ function page({top = 0} = {}) {
       getClientRects: () => (n.hidden ? [] : [box(0, n.h)]),
       focus: () => {
         doc.activeElement = n
-        el.dispatchEvent(new Event("focusin"))
+        const event = new Event("focusin")
+        Object.defineProperty(event, "target", {value: n})
+        el.dispatchEvent(event)
       },
       getBoundingClientRect: () => box(offset(n) - el.scrollTop, n.h),
       ...more
@@ -99,7 +101,9 @@ function page({top = 0} = {}) {
     },
     focus(n) {
       doc.activeElement = n
-      send("focusin")
+      const event = new Event("focusin")
+      Object.defineProperty(event, "target", {value: n})
+      el.dispatchEvent(event)
     },
     scroll(to) {
       el.scrollTop = to
@@ -290,6 +294,18 @@ test("a focused control a change closes keeps its place, and has the focus back 
   assert.equal(p.at(p.rows.model), was)
   p.patch(() => (p.rows.model.disabled = false))
   assert.equal(p.doc.activeElement, p.rows.model)
+})
+
+test("a focus LiveView gives back to the held field in its patch does not hide the patch's move", () => {
+  const p = page({top: 64})
+  p.focus(p.rows.model)
+  const was = p.at(p.rows.model)
+  p.patch(() => {
+    p.rows.reason.h = 0
+    // LiveView's restoreFocus, inside the same patch, before the observer hears it.
+    p.rows.model.focus()
+  })
+  assert.equal(p.at(p.rows.model), was)
 })
 
 test("a focus the person moved meanwhile is theirs, and is not taken back", () => {

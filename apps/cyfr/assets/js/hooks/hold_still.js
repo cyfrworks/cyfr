@@ -58,7 +58,11 @@ const HoldStill = {
     }
     listen(this.el, "pointermove", point, {passive: true})
     listen(this.el, "pointerdown", point, {passive: true})
-    listen(this.el, "focusin", () => {
+    // A focus given back to what is held already, as LiveView gives it back
+    // to a focused field it patched, is no move of the person's: read then,
+    // the place would be the patched one, and the change would go unseen.
+    listen(this.el, "focusin", (event) => {
+      if (this.held && event.target === this.held.el) return
       this.lost = null
       this.mark()
     })

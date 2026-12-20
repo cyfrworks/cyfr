@@ -1690,6 +1690,40 @@ defmodule PrismWeb.AquaLiveTest do
       Cyfr.Test.Sandbox.end_views()
     end
 
+    # LiveView blurs a focused select whose copy on the page differs from
+    # its render, which closes a list the person opened, and the page marks
+    # the option it shows: so each of the form's selects marks the one it
+    # shows, the placeholder while nothing is chosen.
+    test "New crew member's selects each mark the one option they show, chosen or not",
+         %{conn: conn, ctx: ctx} do
+      fake = backends!()
+      row = brain_row!(ctx, "opencode")
+      new = "#aqua-new-member"
+      {view, _html} = mount_athanor(conn, "/aqua")
+      loaded!(view, fake, [{row, listing()}])
+      new_member!(view, new)
+
+      selected = fn name ->
+        view
+        |> element(new <> ~s( select[name="#{name}"]))
+        |> render()
+        |> LazyHTML.from_fragment()
+        |> LazyHTML.query("option[selected]")
+        |> Enum.map(&(LazyHTML.attribute(&1, "value") |> List.first()))
+      end
+
+      assert selected.("brain") == [""]
+      assert selected.("model") == [""]
+
+      view |> form(new, %{"name" => "Scout", "brain" => "program:opencode"}) |> render_change()
+      assert selected.("brain") == ["program:opencode"]
+      assert length(selected.("model")) == 1
+      lists!(fake, row, fn -> idle?(view) end)
+      assert selected.("brain") == ["program:opencode"]
+      assert selected.("model") == [""]
+      Cyfr.Test.Sandbox.end_views()
+    end
+
     # A half-installed program refuses what asks it. What it said then goes
     # with a good install, and no page keeps it.
     test "what a program said before it was there goes once its install ended well",

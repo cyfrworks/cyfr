@@ -1752,7 +1752,7 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
               aria-describedby="aqua-runs-on-member-refusal"
               class={["w-full", field_class()]}
             >
-              <option :if={not @named} value="">Choose a crew member</option>
+              <option :if={not @named} value="" selected>Choose a crew member</option>
               <option
                 :for={member <- [@holder | @choices]}
                 :if={member}
@@ -2879,7 +2879,11 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
           aria-label="Program or key"
           class={["w-full min-w-0", field_class()]}
         >
-          <option value="">Choose a program or key</option>
+          <%!-- Each select marks the option it shows: LiveView blurs a
+                focused select whose page copy differs from the render,
+                which closes its open list, and the page marks the one
+                shown. --%>
+          <option value="" selected={@params["brain"] in [nil, ""]}>Choose a program or key</option>
           <.withdrawn :if={@program} brains={@brains} value={@params["brain"]} />
           <.brain_choices brains={@brains} chosen={@params["brain"]} />
         </select>
@@ -2889,7 +2893,12 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
           disabled={is_nil(@models)}
           class={["w-full min-w-0 disabled:cursor-not-allowed", field_class()]}
         >
-          <option value="">Choose a model</option>
+          <option
+            value=""
+            selected={@params["model"] not in Enum.map(@models || [], &elem(&1, 0))}
+          >
+            Choose a model
+          </option>
           <option :for={{id, name} <- @models || []} value={id} selected={id == @params["model"]}>
             {name}
           </option>
@@ -2975,8 +2984,12 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
         disabled={@disabled}
         class={["disabled:cursor-not-allowed", field_class()]}
       >
-        <option :if={@access == []} value="">default</option>
-        <option :for={choice <- @access} value={choice.id} selected={choice.id == @value}>
+        <option :if={@access == []} value="" selected>default</option>
+        <option
+          :for={{choice, i} <- Enum.with_index(@access)}
+          value={choice.id}
+          selected={choice.id == @value or (i == 0 and @value not in Enum.map(@access, & &1.id))}
+        >
           {choice.name}
         </option>
       </select>
