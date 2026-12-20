@@ -3705,7 +3705,7 @@ defmodule Aqua.CrewTest do
     end
 
     test "a model that only reports again while a task stands open is refused each time and " <>
-           "stopped at the turn's step cap: no report lands and the job stays open",
+           "stopped at the turn's step cap: none lands, and the job reads the stop, never done",
          %{ctx: ctx, room: room} do
       report = %{"action" => "report", "outcome" => "done", "summary" => "Done."}
 
@@ -3741,9 +3741,12 @@ defmodule Aqua.CrewTest do
         assert row.content =~ "a task card of it is still open: #{task} «Book the stay»"
       end
 
-      assert pending(ctx, "workspace_report") == []
-      refute Enum.any?(rows(ctx, room.id), &(&1.kind == "report"))
-      refute work_state(ctx, workspace.id) == "done"
+      # No report of Aqua's landed: the one report is the server's, of the
+      # turn stopped at its cap, and the job reads that error, never done.
+      assert [%{snapshot: %{"outcome" => "error", "summary" => "Aqua stopped: " <> _}}] =
+               pending(ctx, "workspace_report")
+
+      assert work_state(ctx, workspace.id) == "error"
     end
 
     test "a workspace thread's batch opens Aqua's turn there; a thread whose work was done is " <>
