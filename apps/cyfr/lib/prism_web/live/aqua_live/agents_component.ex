@@ -944,6 +944,19 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
     [%{"name" => "effort", "kind" => "enum", "values" => efforts}]
   end
 
+  # What a form offers beside a program's model, for `model`, while
+  # `listing` is the list it offers (nil until one came) and `last` the one
+  # the program gave before: its effort and its access, each standing from
+  # the first and closed until the list came, so the list fills them in
+  # place. The access a driver lists stands where its last list named it.
+  defp program_controls(listing, last, model) do
+    %{
+      options: effort_option(listing || %{models: []}, model),
+      access: access_choices(listing || last),
+      access_closed: is_nil(listing)
+    }
+  end
+
   defp program_options(listing, model),
     do: effort_option(listing, model) ++ access_option(listing.access)
 
@@ -2178,14 +2191,6 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
           </select>
         </form>
 
-        <.listing_line
-          :if={@asked}
-          program={@asked}
-          listing={@asked_listing}
-          member={@agent["name"]}
-          myself={@myself}
-        />
-
         <%!-- Each change writes the agent's model, so a reconnect replays
               no change: the choice the page held may be older than the
               model another session wrote meanwhile. A program brain's
@@ -2292,10 +2297,11 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
             value={Map.get(@agent["options"] || %{}, "access")}
             name="value"
             label={"Access for " <> (@agent["title"] || @agent["name"])}
+            disabled={@access_closed}
           />
         </form>
 
-        <div class="flex items-center gap-3">
+        <.form_foot program={@asked} listing={@asked_listing} member={@agent["name"]} myself={@myself}>
           <button
             id={"aqua-card-#{@agent["name"]}-done"}
             type="button"
@@ -2306,8 +2312,10 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
           >
             Done
           </button>
-          <p class="text-label text-text-muted">Offered Aqua's tools on every job.</p>
-        </div>
+          <:note>
+            <p class="text-label text-text-muted">Offered Aqua's tools on every job.</p>
+          </:note>
+        </.form_foot>
       </div>
     </div>
     """
@@ -2520,11 +2528,15 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
     here? = is_nil(moving_to)
     ready? = match?({:ready, _}, assigns.status)
 
+    offer =
+      if mine? and here?,
+        do: program_controls(listing, get_in(assigns.known, [program, :listing]), agent["model"])
+
     options =
       cond do
         not here? -> []
         is_nil(program) -> assigns.brain_options
-        listing -> effort_option(listing, agent["model"])
+        offer -> offer.options
         true -> []
       end
 
@@ -2538,8 +2550,36 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
       # its models; the empty value stays the member's way to follow it.
       program_default: listing && Map.get(listing, :default),
       options_here: options,
-      access: if(here?, do: access_choices(listing), else: [])
+      access: if(offer, do: offer.access, else: []),
+      access_closed: offer != nil and offer.access_closed
     ]
+  end
+
+  attr :program, :string, default: nil
+  attr :listing, :any, default: nil
+  attr :member, :string, default: nil
+  attr :myself, :any, default: "#aqua-agents"
+  slot :inner_block, required: true
+  slot :note
+
+  # The last row of every form that offers a program's models, New crew
+  # member and a member's Edit: its button, then where the program's list
+  # stands (`listing_line/1`), then its note. Under every control, so none
+  # moves as the list comes and that line goes.
+  defp form_foot(assigns) do
+    ~H"""
+    <div data-test="form-foot" class="flex flex-wrap items-center gap-x-3 gap-y-1 pt-1">
+      {render_slot(@inner_block)}
+      <.listing_line
+        :if={@program}
+        program={@program}
+        listing={@listing}
+        member={@member}
+        myself={@myself}
+      />
+      {render_slot(@note)}
+    </div>
+    """
   end
 
   attr :program, :string, required: true
@@ -2739,12 +2779,15 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
         true -> nil
       end
 
+    offer =
+      program &&
+        program_controls(listing, get_in(assigns.known, [program, :listing]), params["model"])
+
     options =
       cond do
         is_nil(program) -> assigns.draft.options
         is_nil(brain) -> []
-        # Closed until the list came, so it holds its place from the first.
-        true -> effort_option(listing || %{models: []}, params["model"])
+        true -> offer.options
       end
 
     assigns =
@@ -2754,7 +2797,8 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
       |> assign(:asking?, asking?)
       |> assign(:models, models)
       |> assign(:options, options)
-      |> assign(:access, if(brain, do: access_choices(listing), else: []))
+      |> assign(:access, if(brain && offer, do: offer.access, else: []))
+      |> assign(:access_closed, offer != nil and offer.access_closed)
       |> assign(:chosen, params["options"] || %{})
 
     ~H"""
@@ -2835,9 +2879,10 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
           value={@chosen["access"]}
           name="options[access]"
           label="Access"
+          disabled={@access_closed}
         />
       </div>
-      <div class="flex flex-wrap items-center gap-2 pt-1">
+      <.form_foot program={@program} listing={@listings[@program]}>
         <button
           type="submit"
           disabled={@asking?}
@@ -2845,11 +2890,12 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
         >
           Make crew member
         </button>
-        <.listing_line :if={@program} program={@program} listing={@listings[@program]} />
-        <p :if={@asking?} data-test="make-waits" class="text-label text-text-secondary">
-          Its list is being read again. You can make the crew member once it is here.
-        </p>
-      </div>
+        <:note :if={@asking?}>
+          <p data-test="make-waits" class="text-label text-text-secondary">
+            Its list is being read again. You can make the crew member once it is here.
+          </p>
+        </:note>
+      </.form_foot>
     </form>
     """
   end
@@ -2873,6 +2919,7 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
   attr :value, :string, default: nil
   attr :name, :string, required: true
   attr :label, :string, required: true
+  attr :disabled, :boolean, default: false
 
   def access_select(assigns) do
     ~H"""
@@ -2882,7 +2929,8 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
         name={@name}
         aria-label={@label}
         data-test="access"
-        class={field_class()}
+        disabled={@disabled}
+        class={["disabled:cursor-not-allowed", field_class()]}
       >
         <option :for={choice <- @access} value={choice.id} selected={choice.id == @value}>
           {choice.name}

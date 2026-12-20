@@ -4387,33 +4387,63 @@ defmodule PrismWeb.AquaLiveTest do
     # The list arrives under the pointer: every control stands where it
     # stood before, the model's among them, so a press lands on what was
     # pressed. What is said of the list stands under the controls.
-    test "New crew member's controls stand in one order before its program's list comes and after",
+    # Every form that offers a program's models, New crew member and a
+    # member's Edit, holds each control in its place while the list is
+    # asked: the model and the effort stand from the first, closed until
+    # the list came, and the line saying it is asked stands in the form's
+    # last row, under them all, so nothing moves as it goes.
+    test "every form that offers a program's models keeps its controls in one order before " <>
+           "the list comes and after, the ask said under them all",
          %{conn: conn, ctx: ctx} do
       fake = backends!()
       row = brain_row!(ctx, "opencode")
+      :ok = member!(ctx, "opencode")
       new = "#aqua-new-member"
-      model = new <> ~s( select[name="model"])
+      card = "#aqua-card-opencode"
 
-      stand = ["name", "brain", "model", "description", "avoid", "options[effort]"]
-
-      # The form's controls, in the order they stand.
-      controls = fn view ->
+      # Each control a form shows, in the order it stands, by its label.
+      controls = fn view, form ->
         view
         |> render()
         |> LazyHTML.from_fragment()
-        |> LazyHTML.query(new <> " [name]")
-        |> LazyHTML.attribute("name")
+        |> LazyHTML.query(form <> " select, " <> form <> " input:not([type=hidden])")
+        |> Enum.map(fn control ->
+          Enum.find_value(
+            ["aria-label", "placeholder"],
+            &List.first(LazyHTML.attribute(control, &1))
+          )
+        end)
       end
 
-      {view, _html} = mount_athanor(conn, "/aqua")
-      choose!(view, new, "Opus", "program:opencode")
-      assert controls.(view) == stand
-      assert has_element?(view, model <> "[disabled]")
-      assert has_element?(view, new <> " > div:last-child", "Asking OpenCode")
+      foot = fn form -> form <> ~s( [data-test="form-foot"]:last-child) end
 
-      lists!(fake, row, fn -> has_element?(view, model <> ~s( option[value="opus"])) end)
-      assert controls.(view) == stand
-      refute has_element?(view, model <> "[disabled]")
+      {view, _html} = mount_athanor(conn, "/aqua")
+      edit!(view, "opencode")
+      choose!(view, new, "Opus", "program:opencode")
+
+      before = %{new => controls.(view, new), card => controls.(view, card)}
+      assert before[new] == ["Name", "Program or key", "Model", "Good at", "Avoid", "effort"]
+      assert Enum.take(before[card], -3) == ["Program or key", "Model", "effort"]
+      assert has_element?(view, new <> ~s( select[name="model"][disabled]))
+      assert has_element?(view, card <> ~s(-model select[aria-label="Model"]))
+
+      for form <- [new, card] do
+        assert has_element?(view, form <> ~s( select[aria-label="effort"][disabled]))
+        assert has_element?(view, foot.(form), "Asking OpenCode")
+      end
+
+      lists!(fake, row, fn ->
+        has_element?(view, new <> ~s( option[value="opus"])) and
+          has_element?(view, card <> ~s(-model option[value="opus"]))
+      end)
+
+      for form <- [new, card] do
+        assert controls.(view, form) == before[form]
+        refute has_element?(view, form, "Asking OpenCode")
+      end
+
+      refute has_element?(view, new <> ~s( select[name="model"][disabled]))
+
       Cyfr.Test.Sandbox.end_views()
     end
 
