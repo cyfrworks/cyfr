@@ -205,7 +205,7 @@ $("copy").addEventListener("click",()=>copy("request","copied","The request coul
 $("copyrun").addEventListener("click",()=>copy("commands","copiedrun","The commands could not be copied: select them and copy them."));
 // Cancel says what the page said: a CYFR that let this computer in before
 // in the page's own one sentence, any other that this computer is not let in.
-$("unjoin").addEventListener("click",()=>{const at=joinAt&&joinHome,before=!$("silent").hidden,said=$("silent").textContent;unjoin();show({});if(at)post("/bootstrap/cancel",{cyfr:at});
+$("unjoin").addEventListener("click",()=>{const at=joinAt&&joinHome,before=!$("silent").hidden,said=joinLast&&joinLast.join.refused?REFUSED:SILENT;unjoin();show({});if(at)post("/bootstrap/cancel",{cyfr:at});
 say(before?"The CYFR at "+at+NOOPEN+". "+said:"This computer is not let in. Its request stays the same: connect again to show it.")});
 // Ways in: how the CYFR set up in the folder shown is reached, and a change
 // of its browser address. The kinds, who reaches CYFR by each, the options
