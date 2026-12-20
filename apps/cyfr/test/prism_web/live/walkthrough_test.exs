@@ -38,8 +38,11 @@ defmodule PrismWeb.WalkthroughTest do
   defp start(view, walk),
     do: view |> with_target("#walkthrough") |> render_click("start", %{"walk" => walk})
 
+  # The step by its target and its title, the one it has with no assistant
+  # set up too, as these people have none.
   defp at?(view, walk, step) do
-    %{title: title, target: target} = Enum.at(Walkthrough.steps(walk), step)
+    %{target: target} = now = Enum.at(Walkthrough.steps(walk), step)
+    titles = for %{title: title} <- [now, now[:unset]], do: title
 
     [named] =
       view
@@ -48,7 +51,7 @@ defmodule PrismWeb.WalkthroughTest do
       |> LazyHTML.from_fragment()
       |> LazyHTML.attribute("data-turns")
 
-    has_element?(view, "#walkthrough-title", title) and
+    Enum.any?(titles, &has_element?(view, "#walkthrough-title", &1)) and
       match?([%{"when" => nil, "target" => ^target} | _], Jason.decode!(named))
   end
 
@@ -98,6 +101,54 @@ defmodule PrismWeb.WalkthroughTest do
     assert at?(view, "first", 2)
     assert kept(user) == 2
     assert has_element?(view, ~s(#walkthrough[data-moves="1"]))
+  end
+
+  # What each step that promises Aqua's work says while Aqua has nothing to
+  # run on: no message invited that only answers that it is not set up, and
+  # no empty canvas shown as what came of one.
+  test "with no assistant set up the message box and the canvas say Aqua needs a program first, and once it is set up what they said",
+       %{conn: conn, user: user} do
+    [ask, shows] =
+      for {%{unset: unset} = step, n} <- Enum.with_index(Walkthrough.steps("first")),
+          do: {n, step, unset}
+
+    says? = fn view, %{title: title, words: words} ->
+      has_element?(view, "#walkthrough-title", title) and
+        has_element?(view, "#walkthrough-words", words)
+    end
+
+    assert {_n, %{place: :messages}, %{title: "Aqua needs a program first", words: words}} = ask
+    assert words =~ "press Back to set one up on Aqua's page"
+    assert {_n, %{place: :canvas}, %{title: "Aqua's work will show here"}} = shows
+
+    for {n, step, unset} <- [ask, shows] do
+      keep!(user, %{"walkthrough" => n})
+      view = desktop!(conn)
+      assert says?.(view, unset)
+      refute says?.(view, step)
+    end
+
+    keep!(user, %{"walkthrough" => elem(ask, 0)})
+    view = desktop!(conn)
+    set_up!(user)
+
+    # Back to Aqua's page and on again: the step reads how Aqua stands now.
+    press(view, "back")
+    press(view, "next")
+    assert says?.(view, elem(ask, 1))
+    keep!(user, %{"walkthrough" => elem(shows, 0)})
+    assert conn |> desktop!() |> says?.(elem(shows, 1))
+  end
+
+  # Aqua on a crew member, as the person's press on its page leaves it.
+  defp set_up!(user) do
+    athanor_id = Process.get(:prism_test_athanor_id)
+    ctx = %{Sanctum.TestContext.local() | user_id: user.user_id, athanor_id: athanor_id}
+    file = &Arca.put(Sanctum.Context.actor(ctx), &1, &2)
+    member = "---\ntitle: Ada\nbrain_ref: r:local.openai\nmodel: open-1\n---\n"
+    :ok = file.(Aqua.Files.Path.crew_file("ada"), member)
+    :ok = file.(Aqua.Files.Path.soul_file(), "---\ntitle: Aqua\nmember: ada\n---\n\nsoul\n")
+    {:ok, _} = Aqua.Files.Index.sync(ctx)
   end
 
   test "it is taken again from its first step, and writes no other preference", %{
@@ -211,7 +262,7 @@ defmodule PrismWeb.WalkthroughTest do
   test "its words are a person's" do
     for walk <- ["first", "aqua"],
         step <- Walkthrough.steps(walk),
-        turn <- [step | step[:turns] || []],
+        turn <- [step | step[:turns] || []] ++ List.wrap(step[:unset]),
         do: PrismWeb.Vocabulary.refute_vocabulary(turn.title <> " " <> turn.words)
   end
 end

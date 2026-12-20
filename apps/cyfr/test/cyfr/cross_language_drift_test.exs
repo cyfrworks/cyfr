@@ -1228,6 +1228,27 @@ defmodule Cyfr.CrossLanguageDriftTest do
     end
   end
 
+  test "an end that is no failure is the same set of causes, called the same, on the canvas and on CYFR's pages" do
+    canvas =
+      "seed/entries/local/t/canvas/*/src/model.ts"
+      |> tracked()
+      |> Enum.max_by(&(&1 |> Path.split() |> Enum.at(5)), Version)
+      |> read!()
+
+    for class <- Cyfr.Bus.Execution.no_failure() do
+      words = Cyfr.Bus.Execution.no_failure(class)
+      assert canvas =~ ~s(["#{Cyfr.Bus.Payload.cause(class)}", "#{words}"])
+    end
+
+    [_, listed] = Regex.run(~r/^const NO_FAILURE = \[([^\]]*)\];$/m, canvas)
+
+    excluded =
+      for [_, cause] <- Regex.scan(~r/"([a-z_]+)"/, listed), into: MapSet.new(), do: cause
+
+    assert excluded ==
+             MapSet.new(Cyfr.Bus.Execution.no_failure(), &to_string(Cyfr.Bus.Payload.cause(&1)))
+  end
+
   test "every copy of model:chat is the model crate's, byte for byte" do
     # The interface is the model reagents' own; a guest that speaks it (the
     # chat fixture, a later model reagent) copies the crate's file.

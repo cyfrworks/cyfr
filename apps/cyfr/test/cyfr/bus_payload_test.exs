@@ -504,6 +504,17 @@ defmodule Cyfr.BusPayloadTest do
                %{class: :confirmation_required, cause: :stopped_at_question}
     end
 
+    test "an argument a run could not use and a stop at a question are no failure, and no other class is" do
+      assert Enum.sort(Execution.no_failure()) == [:confirmation_required, :invalid_argument]
+
+      assert Execution.no_failure(:invalid_argument) == "Bad input"
+      assert Execution.no_failure("invalid_argument") == "Bad input"
+      assert Execution.no_failure(:confirmation_required) == "Stopped at a question"
+
+      for class <- [nil | Prima.Refusal.classes() -- Execution.no_failure()],
+          do: assert(Execution.no_failure(class) == nil, inspect(class))
+    end
+
     test "a tenant payload refuses an actor that names no athanor, and a field it does not declare" do
       assert_raise ArgumentError, fn ->
         Execution.new(%Prima.Actor{instance: @instance}, :started)

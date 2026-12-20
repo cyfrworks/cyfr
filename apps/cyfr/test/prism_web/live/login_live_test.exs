@@ -900,7 +900,10 @@ defmodule PrismWeb.LoginLiveTest do
       assert record |> LazyHTML.query("code") |> Enum.map(&LazyHTML.text/1) == [name, value]
 
       copied =
-        record |> LazyHTML.query("button") |> LazyHTML.attribute("phx-click") |> Enum.join()
+        record
+        |> LazyHTML.query("button[data-copy]")
+        |> LazyHTML.attribute("phx-click")
+        |> Enum.join()
 
       assert copied =~ ~s("text":"#{name}")
       assert copied =~ ~s("text":"#{value}")

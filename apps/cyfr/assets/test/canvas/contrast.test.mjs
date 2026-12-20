@@ -109,7 +109,7 @@ const HINT = ["::placeholder"]
 // Each canvas: what is read, named, as the elements it stands in from the
 // page inward; and its marks, whose own ground is what is seen.
 const CANVASES = {
-  "canvas/0.15.3": {
+  "canvas/0.15.4": {
     text: {
       "a section's heading": [[".card"], [".card h2"]],
       "a note": [[".card"], [".note"]],
@@ -273,7 +273,7 @@ describe("the village's picture", () => {
 
 describe("the previews", () => {
   // Dark pictures: each word on the nearest filled shape drawn under it.
-  for (const at of ["canvas/0.15.3", "kanban/1.4.1", "overview/2.0.2"]) {
+  for (const at of ["canvas/0.15.4", "kanban/1.4.1", "overview/2.0.2"]) {
     test(`${at}: what waits is in purple, and a word on a filled shape is read`, () => {
       const svg = read(`${at}/public/media/preview-1.svg`)
       const {roles} = sheet(read(`${at}/src/index.css`))

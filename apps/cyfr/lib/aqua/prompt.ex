@@ -143,7 +143,8 @@ defmodule Aqua.Prompt do
            "naming another from a workspace thread is refused. A `next` continues only the " <>
            "list it came from: pass it as `cursor` with the same `thread` and the same " <>
            "`closed`, since anything else is refused or reads another thread. You write " <>
-           "cards only in your own thread.\n" <>
+           "cards only in your own thread, and a key names a card of its own thread alone: " <>
+           "outside it, name the card by its title.\n" <>
            "- The one exception is a shared thread, only on the person's word: `card.read` " <>
            "and `card.put` with `thread` naming a shared thread the person sits in read and " <>
            "write its cards, " <>

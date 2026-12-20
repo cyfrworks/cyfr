@@ -1104,6 +1104,47 @@ defmodule Aqua.CrewTest do
     end
   end
 
+  # A member already there under the server's name, which none is made
+  # under now (`Aqua.Files.Path.free_name/1`).
+  test "a member named system answers on the daily thread and Aqua reads it", %{
+    ctx: ctx,
+    room: room
+  } do
+    script!([reply("The plan is ready."), reply("Your helper has the plan.")])
+
+    {:ok, _} =
+      Arca.Overlay.commit_unit(
+        actor(ctx),
+        Aqua.Files.Path.crew_file("system"),
+        {:files,
+         [
+           {[],
+            "---\ntitle: system\ndescription: Plans.\navoid: Building.\n" <>
+              "brain_ref: #{@model}\nmodel: claude-sonnet-5-5\n---\n"}
+         ]},
+        cap: :exempt
+      )
+
+    {:ok, _} = Aqua.Files.Index.sync(ctx)
+
+    assert room.kind == "daily"
+    request = soul_request!(ctx, room, "system", "plan the move")
+    {:ok, _} = drain(ctx)
+    await_status(ctx, delivered_turn(ctx, child!(ctx, room, "system"), request.id), "completed")
+    {:ok, _} = drain(ctx)
+
+    %{turn_id: back} = Enum.find(rows(ctx, room.id), &(&1.reply_to == request.id))
+    await_status(ctx, back, "completed")
+    assert {:ok, %{sent_by: "system", agent: "aqua"}} = Tape.turn(ctx, back)
+
+    assert ["Your helper has the plan."] ==
+             for(
+               %{turn_id: ^back, sent_by: "aqua", kind: "text", content: said} <-
+                 rows(ctx, room.id),
+               do: said
+             )
+  end
+
   # A member has no prompt: CYFR briefs it, the scroll list follows in the
   # runtime context, and the job is the turn's message, never its prompt.
   test "a member with no prompt is briefed by CYFR, handed its job apart, and its reply goes back to Aqua",
@@ -3697,8 +3738,8 @@ defmodule Aqua.CrewTest do
       _ticked = Aqua.Nudge.tick(Instances.a())
       assert [_nudge] = Enum.filter(rows(ctx, workspace.id), &(&1.kind == "nudge"))
 
-      # The admission is as it was: no server's reminder in a workspace
-      # thread, and no person's post in a crew thread.
+      # The admission: no line sent as the server's own in any thread of
+      # Aqua's, and no person's post in a crew thread.
       {:ok, schedule} =
         Sanctum.Tenancy.continuation(
           Instances.a(),
@@ -3708,13 +3749,15 @@ defmodule Aqua.CrewTest do
           :assistant
         )
 
-      thread = %{id: workspace.id, kind: "workspace", parent_id: nil, agent: nil}
+      for kind <- ["daily", "workspace"] do
+        thread = %{id: workspace.id, kind: kind, parent_id: nil, agent: nil}
 
-      assert {:error, :not_addressable} =
-               Aqua.Runner.Admission.check(schedule, ctx.athanor_id, thread, "waits",
-                 server: true,
-                 sent_by: Prima.Author.system()
-               )
+        assert {:error, :not_addressable} =
+                 Aqua.Runner.Admission.check(schedule, ctx.athanor_id, thread, "waits",
+                   server: true,
+                   sent_by: Prima.Author.system()
+                 )
+      end
 
       crew = %{id: "thr_crew", kind: "crew", parent_id: workspace.id, agent: "planner"}
 

@@ -174,7 +174,8 @@ defmodule PrismWeb.AquaLiveTest do
           setting <- item[:settings] || [],
           do: item.path <> setting.at
 
-    links = settings ++ for {_tip, path} <- PrismWeb.TipsLive.show_me(), do: path
+    links =
+      settings ++ for {_tip, path} when is_binary(path) <- PrismWeb.TipsLive.show_me(), do: path
 
     refute Enum.any?(links, &(&1 =~ "canvases=1"))
     assert Enum.count(links, &(&1 == "/settings/preferences#canvases")) == 2

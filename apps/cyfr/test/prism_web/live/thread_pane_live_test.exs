@@ -1803,7 +1803,7 @@ defmodule PrismWeb.ThreadPaneLiveTest do
     refute has_element?(pane, ~s([id$="-m-msg_nudge"] [data-role="user"]))
   end
 
-  test "a post of the server's own on a daily thread counts as unread, and is drawn as the server's " <>
+  test "the line of a wait on a daily thread counts as unread, and is drawn as the server's " <>
          "on opening the pane and as it lands, never as the person's or the assistant's",
        %{conn: conn, athanor: athanor, here: here, thread: thread} do
     actor = Sanctum.Context.actor(here)
@@ -1813,6 +1813,7 @@ defmodule PrismWeb.ThreadPaneLiveTest do
     post = fn content ->
       {:ok, row} =
         Aqua.Tape.append(here, thread.id, %{
+          kind: "system",
           author: Prima.Author.system(),
           sent_by: Prima.Author.system(),
           content: content
@@ -1821,25 +1822,75 @@ defmodule PrismWeb.ThreadPaneLiveTest do
       row
     end
 
-    kept = post.("Needs your attention: the workspace thread Moon report is waiting on you.")
+    kept = post.(Aqua.Nudge.reminder_line("Moon report", "needs_you"))
     {:ok, unseen} = Threads.get(actor, thread.id)
     assert {:ok, count} = Threads.unread(actor, unseen)
     assert count == before + 1
 
     pane = open_pane(conn, athanor, thread)
-    landed = post.("Needs your attention: the workspace thread Sun report ran into an error.")
+    landed = post.(Aqua.Nudge.reminder_line("Sun report", "error"))
     Prima.Test.Wait.wait_until(fn -> has_element?(pane, ~s([id$="-m-#{landed.id}"])) end)
 
     for row <- [kept, landed] do
       shown = ~s([id$="-m-#{row.id}"])
       assert has_element?(pane, shown, row.content)
-      assert has_element?(pane, ~s(#{shown} [data-role="server"]))
+      assert has_element?(pane, ~s(#{shown} [data-role="system"]))
       assert has_element?(pane, "#{shown} .items-start")
       refute has_element?(pane, "#{shown} .items-end")
       refute has_element?(pane, ~s(#{shown} [data-role="user"]))
       refute has_element?(pane, ~s(#{shown} [phx-hook="MarkdownContent"]))
       refute has_element?(pane, shown, "Schedule ·")
     end
+  end
+
+  test "the line of a wait has Open under it, which turns the panel to the thread that waits; " <>
+         "a server's note of no thread has none",
+       %{conn: conn, here: here, thread: thread} do
+    actor = Sanctum.Context.actor(here)
+
+    {:ok, %{workspace: workspace}} =
+      Arca.TurnStorage.open_workspace(actor, %{
+        daily_id: thread.id,
+        id: Prima.UUID7.generate_id("thread"),
+        title: "Moon report",
+        opening: %{
+          id: Prima.UUID7.generate_id("msg"),
+          author: here.user_id,
+          sent_by: "person",
+          content: "write the moon report",
+          payload: %{"ask" => "write the moon report"}
+        },
+        pointer: %{author: Prima.Author.agent(), sent_by: "aqua", content: "Moon report"},
+        files: fn _thread, _message -> {:ok, []} end,
+        person_id: here.user_id,
+        origin: :interactive
+      })
+
+    [line, note] =
+      for named <- [%{workspace_id: workspace.id}, %{}] do
+        {:ok, row} =
+          Threads.append(
+            actor,
+            thread.id,
+            Map.merge(named, %{
+              kind: "system",
+              author: Prima.Author.system(),
+              sent_by: Prima.Author.system(),
+              content: Aqua.Nudge.reminder_line("Moon report", "needs_you")
+            })
+          )
+
+        row
+      end
+
+    {_panel, pane} = panel_pane(conn, thread)
+    open = &~s([id$="-msg-#{&1.id}-open"])
+    assert has_element?(pane, open.(line), "Open")
+    refute has_element?(pane, open.(note))
+
+    pane |> element(open.(line)) |> render_click()
+    on_thread!(pane, workspace.id)
+    Cyfr.Test.Sandbox.end_views()
   end
 
   test "the thread shown is read to its newest row as it opens and as each row lands, never back",
@@ -2021,6 +2072,48 @@ defmodule PrismWeb.ThreadPaneLiveTest do
     heard.(thread.id, here.user_id)
     assert links(pane) == [PrismWeb.Focus.path(route(athanor), intent.to)]
     refute_push_event(pane, "aqua:intents", %{intents: _})
+  end
+
+  test "a page Aqua points at stands under the thread it was offered in alone, until it is pressed or dismissed",
+       %{conn: conn, athanor: athanor, here: here, thread: thread} do
+    {panel, pane} = panel_pane(conn, thread)
+    {:ok, other} = Aqua.Day.current(here)
+
+    offered = [PrismWeb.Focus.path(route(athanor), "/activities")]
+
+    offer = fn id ->
+      intents = [%{kind: "navigate", to: "/activities"}]
+      Aqua.Tape.announce(here, id, :intents, %{intents: intents, user_id: here.user_id})
+      Prima.Test.Wait.wait_until(fn -> links(pane) == offered end)
+    end
+
+    offer.(thread.id)
+
+    turn = fn id ->
+      send(panel.pid, {:open, :aqua, id})
+      render(panel)
+      on_thread!(pane, id)
+    end
+
+    turn.(other.id)
+    assert links(pane) == []
+    offer.(other.id)
+    turn.(thread.id)
+    assert links(pane) == offered
+
+    pane |> element(~s(button[phx-click="dismiss_link"])) |> render_click()
+    assert links(pane) == []
+    turn.(other.id)
+    assert links(pane) == offered
+
+    # Pressed, it is spent here alone.
+    turn.(thread.id)
+    offer.(thread.id)
+    pane |> element(~s([id$="-links"] a)) |> render_click()
+    assert links(pane) == []
+    turn.(other.id)
+    assert links(pane) == offered
+    Cyfr.Test.Sandbox.end_views()
   end
 
   test "a navigate is offered only for a page the console serves", %{
@@ -2601,6 +2694,14 @@ defmodule PrismWeb.ThreadPaneLiveTest do
 
     Aqua.ThreadList.changed(here, workspace.id)
     Prima.Test.Wait.wait_until(fn -> has_element?(pane, stop, "Stop") end)
+
+    # It stands on a line of its own over the box, whose line keeps the
+    # width it has with nothing to stop. The box never gives way: what
+    # stands over it does, in a place of its own that scrolls.
+    assert has_element?(pane, ~s([id$="-composer"].shrink-0))
+    assert has_element?(pane, ~s([id$="-over"].min-h-0.overflow-y-auto + [id$="-composer"]))
+    assert has_element?(pane, ~s|[id$="-composer"] > [id$="-stop"]:has(+ div > textarea) #{stop}|)
+    refute has_element?(pane, ~s|div:has(> textarea) #{stop}|)
 
     {:ok, current} = Aqua.Tape.turn(here, planner.id)
     {:ok, _} = Aqua.Tape.finish(here, current, "cancelled", %{error: "ended"})

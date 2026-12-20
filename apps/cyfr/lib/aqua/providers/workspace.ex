@@ -30,7 +30,8 @@ defmodule Aqua.Providers.Workspace do
       press, and the thread stands in the person's list.
     * `report` is the soul's there: from a turn of the workspace thread
       it reports, under that turn's fence, `done` (with what worked and
-      what did not in its summary), with the files of the thread's posts
+      what did not in its summary, each card it names by its key named by its
+      title there, `Aqua.Providers.Card.titled/3`), with the files of the thread's posts
       it carries, which the thread becomes once nothing else it accepted
       remains to run and no card of it waits on its person, and the
       `workspace_report` record lands the report on the daily thread
@@ -612,6 +613,7 @@ defmodule Aqua.Providers.Workspace do
     with {:ok, summary} <- summary(args["summary"]),
          {:ok, turn} <- Tape.held_turn(ctx, args),
          {:ok, attachments} <- reported_files(ctx, turn.thread_id, args["attachments"]),
+         summary = Aqua.Providers.Card.titled(ctx, turn.thread_id, summary),
          {:ok, thread} <-
            Tape.report_workspace(ctx, turn, outcome, %{summary: summary, attachments: attachments}) do
       {:ok,

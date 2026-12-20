@@ -50,7 +50,6 @@ defmodule PrismWeb.ExecutionsLive do
   on_mount PrismWeb.SystemLayer.Hook
 
   alias Cyfr.Bus.Execution
-  alias Phoenix.LiveView.JS
 
   require Logger
 
@@ -483,7 +482,8 @@ defmodule PrismWeb.ExecutionsLive do
               function and how it stands; the group's row above says its
               count, time and age, and its detail its ids. A name wraps
               after its marks (`machine_name/1`), so no word is cut in two
-              and no row runs past the card. --%>
+              and no row runs past the card. A day of another year takes one
+              line from 55rem up, two below it. --%>
         <table class="block w-full @min-[52rem]:table @min-[52rem]:table-fixed">
           <thead class="sr-only border-b border-border-default bg-surface-raised @min-[52rem]:not-sr-only @min-[52rem]:table-header-group">
             <tr>
@@ -502,7 +502,7 @@ defmodule PrismWeb.ExecutionsLive do
               <th class="w-[9.75rem] px-4 py-2 text-left text-label font-medium text-text-muted">
                 Execution
               </th>
-              <th class="w-24 px-4 py-2 text-left text-label font-medium text-text-muted">
+              <th class="w-24 @min-[55rem]:w-[7.5rem] px-4 py-2 text-left text-label font-medium text-text-muted">
                 Started
               </th>
             </tr>
@@ -544,7 +544,7 @@ defmodule PrismWeb.ExecutionsLive do
                       <span :if={group.total_duration_ms > 0}>
                         {format_duration(group.total_duration_ms)}
                       </span>
-                      <span><.ago at={group.latest_started_at} /></span>
+                      <span><.ago at={group.latest_started_at} day /></span>
                     </div>
                   </div>
                 </td>
@@ -600,11 +600,11 @@ defmodule PrismWeb.ExecutionsLive do
                         Ended with an error
                       </span>
                       <span
-                        :if={f(exec, :error_class) == "confirmation_required"}
+                        :if={Execution.no_failure(f(exec, :error_class))}
                         class="block text-note text-status-warning"
                         data-test="execution-outcome"
                       >
-                        Stopped at a question
+                        {Execution.no_failure(f(exec, :error_class))}
                       </span>
                       <.status_indicator status={to_string(f(exec, :status) || "unknown")} />
                       <button
@@ -624,7 +624,7 @@ defmodule PrismWeb.ExecutionsLive do
                       <span title={eid}>{short(eid)}</span>
                     </td>
                     <td class="hidden px-4 py-2 text-label text-text-secondary @min-[52rem]:table-cell">
-                      <.ago at={f(exec, :started_at)} />
+                      <.ago at={f(exec, :started_at)} day />
                     </td>
                   </tr>
 
@@ -671,7 +671,7 @@ defmodule PrismWeb.ExecutionsLive do
     function = f(detail, :function)
 
     "#{format_ref(f(detail, :reference))}#{if function, do: " " <> function} · " <>
-      to_string(f(detail, :status) || "unknown")
+      (Execution.no_failure(f(detail, :error_class)) || to_string(f(detail, :status) || "unknown"))
   end
 
   attr :detail, :map, required: true
@@ -701,33 +701,29 @@ defmodule PrismWeb.ExecutionsLive do
       <dl class="grid grid-cols-2 md:grid-cols-4 gap-3 text-note">
         <div class="min-w-0">
           <dt class="text-label text-text-muted">Execution ID</dt>
-          <dd class="text-text-primary mt-0.5 font-mono text-label flex items-center gap-1.5">
+          <dd class="text-text-primary mt-0.5 font-mono text-label flex flex-wrap items-center gap-1.5">
             <span class="min-w-0 break-words">
               <.machine_name text={f(@detail, :execution_id) || "—"} />
             </span>
-            <button
-              phx-click={JS.dispatch("phx:clipboard", detail: %{text: f(@detail, :execution_id)})}
-              class="text-text-muted hover:text-text-secondary shrink-0"
-              title="Copy"
-            >
-              <.icon name="clipboard" class="h-3.5 w-3.5" />
-            </button>
+            <.copy_button
+              text={f(@detail, :execution_id)}
+              what="the execution ID"
+              class="-ml-4 font-sans"
+            />
           </dd>
         </div>
         <div class="min-w-0">
           <dt class="text-label text-text-muted">Request ID</dt>
-          <dd class="text-text-primary mt-0.5 font-mono text-label flex items-center gap-1.5">
+          <dd class="text-text-primary mt-0.5 font-mono text-label flex flex-wrap items-center gap-1.5">
             <span class="min-w-0 break-words">
               <.machine_name text={f(@detail, :request_id) || "—"} />
             </span>
-            <button
+            <.copy_button
               :if={f(@detail, :request_id)}
-              phx-click={JS.dispatch("phx:clipboard", detail: %{text: f(@detail, :request_id)})}
-              class="text-text-muted hover:text-text-secondary shrink-0"
-              title="Copy"
-            >
-              <.icon name="clipboard" class="h-3.5 w-3.5" />
-            </button>
+              text={f(@detail, :request_id)}
+              what="the request ID"
+              class="-ml-4 font-sans"
+            />
           </dd>
         </div>
         <div class="min-w-0">
@@ -757,43 +753,21 @@ defmodule PrismWeb.ExecutionsLive do
         <section :if={@has_input} class={if !@has_right, do: "md:col-span-2", else: ""}>
           <div class="flex items-center justify-between mb-1">
             <h4 class="text-label font-medium text-text-secondary">Input</h4>
-            <button
-              phx-click={
-                JS.dispatch("phx:clipboard", detail: %{text: format_json(f(@detail, :input))})
-              }
-              class="text-text-muted hover:text-text-secondary"
-              title="Copy"
-            >
-              <.icon name="clipboard" class="h-3.5 w-3.5" />
-            </button>
+            <.copy_button text={format_json(f(@detail, :input))} what="the input" />
           </div>
           <pre class="text-label text-text-secondary bg-surface-base rounded-md p-3 overflow-auto max-h-48 whitespace-pre-wrap break-words"><code>{format_json(f(@detail, :input))}</code></pre>
         </section>
         <section :if={@has_output} class={if !@has_input, do: "md:col-span-2", else: ""}>
           <div class="flex items-center justify-between mb-1">
             <h4 class="text-label font-medium text-text-secondary">Output</h4>
-            <button
-              phx-click={
-                JS.dispatch("phx:clipboard", detail: %{text: format_json(f(@detail, :output))})
-              }
-              class="text-text-muted hover:text-text-secondary"
-              title="Copy"
-            >
-              <.icon name="clipboard" class="h-3.5 w-3.5" />
-            </button>
+            <.copy_button text={format_json(f(@detail, :output))} what="the output" />
           </div>
           <pre class="text-label text-text-secondary bg-surface-base rounded-md p-3 overflow-auto max-h-48 whitespace-pre-wrap break-words"><code>{format_json(f(@detail, :output))}</code></pre>
         </section>
         <section :if={@show_error} class={if !@has_input, do: "md:col-span-2", else: ""}>
           <div class="flex items-center justify-between mb-1">
             <h4 class="text-label font-medium text-status-error">Error</h4>
-            <button
-              phx-click={JS.dispatch("phx:clipboard", detail: %{text: to_string(f(@detail, :error))})}
-              class="text-text-muted hover:text-text-secondary"
-              title="Copy"
-            >
-              <.icon name="clipboard" class="h-3.5 w-3.5" />
-            </button>
+            <.copy_button text={to_string(f(@detail, :error))} what="the error" />
           </div>
           <pre class="text-label text-status-error bg-error-surface rounded-md p-3 overflow-auto max-h-48 whitespace-pre-wrap break-words"><code>{f(@detail, :error)}</code></pre>
         </section>
@@ -802,13 +776,7 @@ defmodule PrismWeb.ExecutionsLive do
       <section :if={f(@detail, :logs) not in [nil, "", []]}>
         <div class="flex items-center justify-between mb-1">
           <h4 class="text-label font-medium text-text-secondary">Logs</h4>
-          <button
-            phx-click={JS.dispatch("phx:clipboard", detail: %{text: to_string(f(@detail, :logs))})}
-            class="text-text-muted hover:text-text-secondary"
-            title="Copy"
-          >
-            <.icon name="clipboard" class="h-3.5 w-3.5" />
-          </button>
+          <.copy_button text={to_string(f(@detail, :logs))} what="the logs" />
         </div>
         <pre class="text-label text-text-secondary bg-surface-base rounded-md p-3 overflow-auto max-h-48 whitespace-pre-wrap break-words"><code>{f(@detail, :logs)}</code></pre>
       </section>
