@@ -971,14 +971,13 @@ defmodule PrismWeb.SetUpComponent do
                 >
                   {if @checked, do: "Check again", else: "Check"}
                 </button>
-                <%!-- While a check is out, how an earlier one ended is not said. --%>
+                <%!-- While a check is out, how an earlier one ended is not said:
+                      its room is kept, so nothing in the window moves until
+                      the answer comes. --%>
                 <.said
-                  :if={not @checking? and match?({:refused, _}, @checked)}
+                  :if={match?({failed, _} when failed in [:refused, :answered_not], @checked)}
                   sentence={elem(@checked, 1)}
-                />
-                <.said
-                  :if={not @checking? and match?({:answered_not, _}, @checked)}
-                  sentence={elem(@checked, 1)}
+                  held={@checking?}
                 />
               </div>
             </.step>
@@ -1237,6 +1236,13 @@ defmodule PrismWeb.SetUpComponent do
   end
 
   attr :sentence, :string, required: true
+  attr :held, :boolean, default: false
+
+  defp said(%{held: true} = assigns) do
+    ~H"""
+    <span aria-hidden="true" class="invisible text-label" data-test="set-up-held">{@sentence}</span>
+    """
+  end
 
   defp said(assigns) do
     ~H"""

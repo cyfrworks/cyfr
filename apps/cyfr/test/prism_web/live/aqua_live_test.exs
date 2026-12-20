@@ -1496,10 +1496,12 @@ defmodule PrismWeb.AquaLiveTest do
       Cyfr.Test.Sandbox.end_views()
     end
 
-    # While a check is out nothing says how an earlier one ended; when it
-    # ends, the window and the row say the same, read from the owner.
-    test "Set up's check says nothing of an earlier check while it runs, and its end is the " <>
-           "row's at once",
+    # While a check is out nothing says how an earlier one ended, and its
+    # room is kept, unseen and unread, so nothing under it moves until the
+    # answer comes; when it ends, the window and the row say the same, read
+    # from the owner.
+    test "Set up's check says nothing of an earlier check while it runs, keeping its room, " <>
+           "and its end is the row's at once",
          %{conn: conn, ctx: ctx} do
       fake = backends!()
       row = brain_row!(ctx, "opencode")
@@ -1515,10 +1517,23 @@ defmodule PrismWeb.AquaLiveTest do
 
       render_click(view, "set_up", %{"program" => "opencode", "start" => "check"})
       assert has_element?(view, check, "Checking…")
-      refute has_element?(view, check, "It gave no answer.")
+      refute has_element?(view, check <> ~s( [data-test="set-up-said"]))
+
+      assert has_element?(
+               view,
+               check <> ~s( [data-test="set-up-held"][aria-hidden="true"].invisible),
+               "It gave no answer."
+             )
+
       # The owner tells every page of the check as it begins.
       settled(fn -> has_element?(view, program, "Checking…") end, "the row checking")
-      refute has_element?(view, program <> ~s( [data-test="row-said"]), "It gave no answer.")
+      refute has_element?(view, program <> ~s( [data-test="row-said"]))
+
+      assert has_element?(
+               view,
+               program <> ~s( [data-test="row-held"][aria-hidden="true"].invisible),
+               "It gave no answer."
+             )
 
       words = "OpenCode did not answer CYFR's check: Free usage limit reached"
 
@@ -1526,10 +1541,47 @@ defmodule PrismWeb.AquaLiveTest do
         "check" => &%{"t" => "refused", "id" => &1["id"], "reason" => words}
       })
 
-      assert has_element?(view, check, words)
+      assert has_element?(view, check <> ~s( [data-test="set-up-said"]), words)
+      refute has_element?(view, check <> ~s( [data-test="set-up-held"]))
       # The owner tells every page of the check's end as it keeps it.
       settled(fn -> has_element?(view, program, "Check failed") end, "the row's end")
       assert has_element?(view, program <> ~s( [data-test="row-said"]), words)
+      refute has_element?(view, program <> ~s( [data-test="row-held"]))
+      Cyfr.Test.Sandbox.end_views()
+    end
+
+    # The newcomer's case: a program chosen in New crew member while a check
+    # of it is out stays chosen as the check ends. What a check changes is
+    # its row's, never what the person chose.
+    test "a program chosen in New crew member while its check runs stays chosen when it ends",
+         %{conn: conn, ctx: ctx} do
+      fake = backends!()
+      row = brain_row!(ctx, "opencode")
+      actor = Sanctum.Context.actor(ctx)
+      program = "#aqua-program-opencode"
+      new = "#aqua-new-member"
+      chosen = new <> ~s( select[name="brain"] option[value="program:opencode"][selected])
+      earlier = %{at: DateTime.utc_now(), ready: false, reason: nil}
+      key = Arca.Cache.Keys.brain_known(actor, row.id, row.epoch, :checked)
+      :ok = Arca.Cache.put(key, earlier, :timer.hours(1))
+      {view, _html} = mount_athanor(conn, "/aqua")
+      loaded!(view, fake, [{row, listing()}])
+      new_member!(view, new)
+
+      render_click(view, "set_up", %{"program" => "opencode", "start" => "check"})
+      settled(fn -> has_element?(view, program, "Checking…") end, "the row checking")
+      view |> form(new, %{"name" => "Scout", "brain" => "program:opencode"}) |> render_change()
+      assert has_element?(view, chosen)
+
+      words = "OpenCode did not answer CYFR's check: Free usage limit reached"
+
+      drives!(fake, row, fn -> has_element?(view, program, "Check failed") end, %{
+        "check" => &%{"t" => "refused", "id" => &1["id"], "reason" => words},
+        "models" => &listed(&1["id"], listing(), row)
+      })
+
+      assert has_element?(view, chosen)
+      assert has_element?(view, new <> ~s( input[name="name"][value="Scout"]))
       Cyfr.Test.Sandbox.end_views()
     end
 

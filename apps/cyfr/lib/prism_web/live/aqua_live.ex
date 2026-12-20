@@ -1846,7 +1846,17 @@ defmodule PrismWeb.AquaLive do
 
   attr :said, :any, required: true
 
-  # What a row's button caused, said under that row.
+  # What a row's button caused, said under that row. While a check runs,
+  # the room of how the last one ended is kept, unseen and unread, so
+  # nothing under the row moves until the answer comes.
+  defp row_said(%{said: {:held, _sentence}} = assigns) do
+    ~H"""
+    <p aria-hidden="true" data-test="row-held" class="invisible mt-1 text-note wrap-anywhere">
+      {elem(@said, 1)}
+    </p>
+    """
+  end
+
   defp row_said(assigns) do
     ~H"""
     <p
@@ -1865,7 +1875,8 @@ defmodule PrismWeb.AquaLive do
   # Why its program's last install failed, the owner's word; else the row's
   # own notice; else, but while its program is being installed, why it last
   # did not answer, why its list did not come, or what it said as it
-  # answered signed out.
+  # answered signed out; else, while it is checked again, the room of why
+  # it last did not answer, held.
   defp row_said(name, said, listings, known) do
     known = known[name]
 
@@ -1881,9 +1892,15 @@ defmodule PrismWeb.AquaLive do
       match?(%{installing: true}, known) -> nil
       SetUpComponent.unanswered(known) -> {:error, SetUpComponent.why_unanswered(known, heard)}
       heard != nil and known.account in [:not_checked, :signed_out] -> {:error, heard}
+      checked_again?(known) -> {:held, SetUpComponent.why_unanswered(known, heard)}
       true -> nil
     end
   end
+
+  defp checked_again?(%{checking: true} = known),
+    do: SetUpComponent.unanswered(%{known | checking: false}) != nil
+
+  defp checked_again?(_known), do: false
 
   # A program row's state in the words every page gives it
   # (`SetUpComponent.state_words/2`), and a row turned off, unfit or
