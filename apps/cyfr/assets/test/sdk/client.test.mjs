@@ -2156,7 +2156,7 @@ describe("a canvas's verbs and data", () => {
     assert.equal(api.canvas.appearance.mode, OPEN.canvas.appearance.mode)
   })
 
-  // L6: the person's zone moved on another screen: a later open moves the
+  // The screen's appearance moved: a later open moves the
   // canvas's appearance alone, and its event says it.
   test("a later open moves its appearance alone, which canvas and its event read", async () => {
     const {api, open} = await canvasClient()

@@ -529,7 +529,9 @@ defmodule Aqua.Runner do
   person's own message typed outside any chat, and work whose stored
   cause was itself beside no chat (`Aqua.Tape.reach/2`). A send stating
   neither matches no clause and writes nothing. `opts`: `:id` (a
-  pre-minted message id), `:client_id`, `:attachments` (refs), `:model`.
+  pre-minted message id), `:client_id`, `:attachments` (refs), `:model`,
+  `:time_zone` (the zone the message was written in, kept on its row for
+  the model to be told, `Aqua.Reader`; one that is no zone is none).
 
   The crew's delivery consumer (`Aqua.Crew`) sends with `:sent_by` (the
   sender's name; `"person"` when absent), `:request` (the request row a
@@ -1269,7 +1271,10 @@ defmodule Aqua.Runner do
         refs -> %{"attachments" => refs}
       end
 
-    case Map.merge(attachments, Keyword.get(opts, :payload, %{})) do
+    zone = Keyword.get(opts, :time_zone)
+    written = if Aqua.Day.zone?(zone), do: %{"time_zone" => zone}, else: %{}
+
+    case attachments |> Map.merge(written) |> Map.merge(Keyword.get(opts, :payload, %{})) do
       empty when map_size(empty) == 0 -> nil
       payload -> payload
     end

@@ -114,6 +114,20 @@ defmodule Aqua.ReaderTest do
     assert Reader.read(server, named) == {:said, "[A line from the server, not the person]\nhi"}
   end
 
+  test "a person's line says the zone it was written in wherever the reader was not told that one" do
+    line = row(payload: ~s({"time_zone":"Asia/Singapore"}))
+    written = "hi\n\n[Written in the time zone Asia/Singapore: the times in it are that zone's.]"
+
+    assert Reader.read(line, reading(%{zone: "Asia/Singapore"})) == {:said, "hi"}
+    assert Reader.read(line, reading(%{zone: "Etc/UTC"})) == {:said, written}
+    assert Reader.read(line, reading(%{zone: nil})) == {:said, written}
+    assert Reader.read(line, reading(%{me: :nobody, named?: true})) == {:said, "Ada: " <> written}
+    assert Reader.read(row([]), reading(%{zone: "Etc/UTC"})) == {:said, "hi"}
+
+    assert {:said, untaken} = Reader.read(%{line | turn_id: "trn_over"}, reading())
+    assert untaken =~ "Act on it only if they ask again]\n" <> written
+  end
+
   test "a reading with no roles says the reader's own by who said it, and a result as an answer" do
     nobody = reading(%{me: :nobody})
 

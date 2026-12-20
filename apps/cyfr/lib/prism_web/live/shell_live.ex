@@ -347,10 +347,9 @@ defmodule PrismWeb.ShellLive do
   canvas, reduced to the version's schema, with their revision; the
   screen's appearance (`Prism.Appearance.block/2`, from what the browser
   reported at connect); and the person's display name. The appearance's
-  zone is the person's: when another of their screens moves it
-  (`Cyfr.Bus.ReadingChanged`), the view takes the new one and has every
-  open canvas told it (`canvas_appearance`), so one screen says one day,
-  the person's, as the panel does. While a canvas
+  zone is this screen's own, whatever another of the person's reports, so
+  a canvas's times are on the same clock as the messages'; the day a daily
+  canvas names is its thread's, the person's one day. While a canvas
   with a chrome declaration is the visible canvas and has not fallen
   back, the view has the canvas hook wear its tokens (`chrome`), and
   Prism's default otherwise.
@@ -693,7 +692,6 @@ defmodule PrismWeb.ShellLive do
             Cyfr.Bus.subscribe_global(ctx.instance, Cyfr.Bus.shared_threads(ctx.user_id))
             Cyfr.Bus.subscribe_global(ctx.instance, Cyfr.Bus.frame_credentials(ctx.user_id))
             Cyfr.Bus.subscribe_global(ctx.instance, Cyfr.Bus.shares())
-            Cyfr.Bus.subscribe_global(ctx.instance, Cyfr.Bus.reading(ctx.user_id))
           end
         end
 
@@ -4751,25 +4749,6 @@ defmodule PrismWeb.ShellLive do
     if socket.assigns.showing == :pending,
       do: {:noreply, assign(socket, :showing, :none)},
       else: {:noreply, socket}
-  end
-
-  # The person's zone moved on another of their screens: the day this
-  # screen says is the person's one day, so its canvases are told it.
-  def handle_info(%Cyfr.Bus.ReadingChanged{user_id: user_id, time_zone: zone}, socket) do
-    %{context: %{user_id: own}, appearance: appearance} = socket.assigns
-
-    if user_id == own and appearance["time_zone"] != zone and
-         Prima.TinctureWire.time_zone?(zone) do
-      appearance = Map.put(appearance, "time_zone", zone)
-
-      {:noreply,
-       socket
-       |> update(:report, &Map.put(&1, "time_zone", zone))
-       |> assign(:appearance, appearance)
-       |> push_event("canvas_appearance", %{appearance: appearance})}
-    else
-      {:noreply, socket}
-    end
   end
 
   # The person changed, on any of their screens, how Prism shows itself.

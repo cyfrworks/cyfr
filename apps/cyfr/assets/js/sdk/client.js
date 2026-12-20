@@ -307,8 +307,8 @@ export function createClient({
       return
     }
     if (told === "canvas") {
-      // A later open is the person's appearance moved (their time zone,
-      // which reads their one day): it moves the appearance alone, since
+      // A later open is the screen's appearance moved (light or dark):
+      // it moves the appearance alone, since
       // the preferences move only by the answers to its writes.
       if (kind === "canvas") {
         desktop = {...desktop, appearance: args.appearance}
@@ -1072,7 +1072,7 @@ export function createClient({
      * `appearance` (`mode`, `accent`, `locale`, `time_zone`, `safe_areas`)
      * and `person` (`name`, their display name, or null). Null until the
      * canvas's open arrives; `cyfr.on("canvas", …)` hears it then,
-     * after each write, and as the person's time zone moves.
+     * after each write, and as the screen's appearance moves.
      */
     get canvas() {
       return desktopValue()

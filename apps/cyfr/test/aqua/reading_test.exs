@@ -91,29 +91,6 @@ defmodule Aqua.ReadingTest do
     assert prefs(user.id)["locale"] == "en-GB"
   end
 
-  # L6: one person has one day everywhere: a report that moves the zone is
-  # told to their screens; one that moves the language alone, or nothing,
-  # tells nothing.
-  test "a report that moves the zone is told to the person's screens, and no other", %{
-    user: user
-  } do
-    :ok = Cyfr.Bus.subscribe_global(Instances.a(), Cyfr.Bus.reading(user.id))
-    report = %{"time_zone" => "Asia/Tokyo", "locale" => "ja-JP"}
-
-    assert :ok = Aqua.put_reading(Instances.a(), user.id, report)
-    assert_receive %Cyfr.Bus.ReadingChanged{user_id: user_id, time_zone: "Asia/Tokyo"}
-    assert user_id == user.id
-
-    assert :ok = Aqua.put_reading(Instances.a(), user.id, report)
-    assert :ok = Aqua.put_reading(Instances.a(), user.id, %{report | "locale" => "en-GB"})
-    refute_receive %Cyfr.Bus.ReadingChanged{}, 100
-
-    assert :ok =
-             Aqua.put_reading(Instances.a(), user.id, %{report | "time_zone" => "Europe/Paris"})
-
-    assert_receive %Cyfr.Bus.ReadingChanged{time_zone: "Europe/Paris"}
-  end
-
   # Place 39 (walk 22's presses): the daily picture names the day by its
   # daily thread, so a moved zone is a reset on the person's daily cards,
   # which every canvas bound to it, and Aqua's panel, read again at once.
@@ -128,6 +105,7 @@ defmodule Aqua.ReadingTest do
     assert :ok = Aqua.put_reading(Instances.a(), user.id, report)
     assert_receive %Cyfr.Bus.Cards{kind: :reset, id: "daily"}
 
+    assert :ok = Aqua.put_reading(Instances.a(), user.id, report)
     assert :ok = Aqua.put_reading(Instances.a(), user.id, %{report | "locale" => "en-GB"})
     refute_receive %Cyfr.Bus.Cards{}, 100
   end

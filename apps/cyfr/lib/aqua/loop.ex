@@ -1148,18 +1148,19 @@ defmodule Aqua.Loop do
       system: spec.system,
       facts: spec.facts,
       tools: spec.tools,
-      history: history(spec.guest, state.turn)
+      history: history(spec, state.turn)
     }
   end
 
   # The turn's rows `keep?` keeps, and `handed`, rows to hand over beside
   # them, joined to the turn in one join before they are read
-  # (`Aqua.Reader.join/5`), with their reading.
-  defp history(guest, turn) do
+  # (`Aqua.Reader.join/5`), with their reading, which holds the zone the
+  # turn's facts name.
+  defp history(%Turn{guest: guest, zone: zone}, turn) do
     fn keep?, handed ->
       with {:ok, rows} <- Tape.projection(guest, turn),
            {:ok, joined} <- Reader.join(guest, turn, handed ++ Enum.filter(rows, keep?)),
-           do: {:ok, %{rows: joined.rows, reading: joined.reading}}
+           do: {:ok, %{rows: joined.rows, reading: %{joined.reading | zone: zone}}}
     end
   end
 

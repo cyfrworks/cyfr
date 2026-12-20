@@ -466,6 +466,87 @@ defmodule PrismWeb.ThreadPaneLiveTest do
     Cyfr.Test.Sandbox.end_views()
   end
 
+  # C5: an hour a line names is the hour on the screen it was written on.
+  # The laptop opened last, so the person's day and the turn's own clock are
+  # its, and a send moves neither.
+  describe "a line from a screen in another zone than the one opened last" do
+    @laptop %{"time_zone" => "Etc/UTC", "locale" => "en-US"}
+    @phone %{"time_zone" => "Asia/Singapore", "locale" => "en-SG"}
+    @written "\n\n[Written in the time zone Asia/Singapore: the times in it are that zone's.]"
+
+    setup %{conn: conn, user: user, athanor: athanor, here: here, thread: thread} do
+      connected!(athanor, user)
+      phone = open_pane(put_connect_params(conn, @phone), athanor, thread)
+      :ok = Aqua.put_reading(here.instance, here.user_id, @laptop)
+      {:ok, today} = Aqua.Day.current(here)
+      %{phone: phone, today: today}
+    end
+
+    test "reaches Aqua with its own zone as the first line of a turn", %{phone: phone} = held do
+      script_model!([model_reply("Every morning, then.")])
+      ended = hear_turns(held.here, held.today.id)
+      phone |> form("form", %{"message" => "@aqua ten words every day at 9"}) |> render_submit()
+      ended.()
+
+      assert [request | _] = model_requests()
+      assert request["system"] =~ "in the person's time zone, Etc/UTC;"
+      assert request_text(request) =~ "ten words every day at 9" <> @written
+      assert reading(held.here) == @laptop
+      Cyfr.Test.Sandbox.end_views()
+    end
+
+    test "reaches Aqua with its own zone as a follow-up into the laptop's running turn",
+         %{phone: phone} = held do
+      script_model!([{:hold, self()}, model_reply("First."), model_reply("At nine, then.")])
+      laptop = open_pane(put_connect_params(held.conn, @laptop), held.athanor, held.thread)
+      ended = hear_turns(held.here, held.today.id)
+      laptop |> form("form", %{"message" => "@aqua plan my mornings"}) |> render_submit()
+      assert_receive {:scripted_probe, player, _execution}, 30_000
+
+      phone |> form("form", %{"message" => "@aqua make that every day at 9"}) |> render_submit()
+      send(player, :continue)
+      ended.()
+
+      text = model_requests() |> List.last() |> request_text()
+      assert text =~ "make that every day at 9" <> @written
+      # The laptop's own line is on the clock the turn was told, and says none.
+      assert text =~ "plan my mornings"
+      refute text =~ "plan my mornings\n\n[Written"
+      assert reading(held.here) == @laptop
+      Cyfr.Test.Sandbox.end_views()
+    end
+
+    test "moves nothing of the person's when it is refused", %{phone: phone, here: here} do
+      long = String.duplicate("a", Aqua.Runner.Admission.max_message_bytes() + 1)
+      phone |> form("form", %{"message" => long}) |> render_submit()
+      assert reading(here) == @laptop
+      Cyfr.Test.Sandbox.end_views()
+    end
+
+    test "is an ordinary line where the screen reports no zone, or one nobody knows", held do
+      script_model!(List.duplicate(model_reply("Hello."), 3))
+      ended = hear_turns(held.here, held.today.id)
+
+      for zone <- [%{}, %{"time_zone" => "Not/A_Zone"}, %{"time_zone" => 7}] do
+        pane = open_pane(put_connect_params(held.conn, zone), held.athanor, held.thread)
+        pane |> form("form", %{"message" => "@aqua hello"}) |> render_submit()
+        ended.()
+      end
+
+      actor = Sanctum.Context.actor(held.here)
+      lines = Enum.filter(Threads.messages(actor, held.today.id), &(&1.content == "@aqua hello"))
+      assert Enum.map(lines, & &1.payload) == [nil, nil, nil]
+      assert [_, _, _] = requests = model_requests()
+      for request <- requests, do: refute(request_text(request) =~ "[Written in")
+      Cyfr.Test.Sandbox.end_views()
+    end
+  end
+
+  defp reading(here) do
+    {:ok, person} = Sanctum.Tenancy.Users.get(here.instance, here.user_id)
+    person |> Sanctum.Tenancy.Users.prefs() |> Map.take(["time_zone", "locale"])
+  end
+
   test "files are attached from the keyboard: the box's file field can take the focus and is named",
        %{conn: conn, athanor: athanor, thread: thread} do
     pane = open_pane(conn, athanor, thread)

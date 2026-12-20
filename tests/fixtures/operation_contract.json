@@ -2470,6 +2470,8 @@
 {"args":{"client_id":"x","model":""},"name":"model \"\"","outcome":{"passed":{"client_id":"x","model":""}}},
 {"args":{"client_id":"x","room":null},"canonical":{"class":"invalid_argument","message":"thread.send: the argument room is null; leave it out to keep it as it stands, or give it a value. An argument that can be cleared names the value that clears it in its description"},"name":"room null","outcome":{"refused":{"class":"invalid_argument","message":"Field 'room' must be an object"}}},
 {"args":{"client_id":"x","room":{}},"name":"room {}","outcome":{"refused":{"class":"invalid_argument","message":"Missing required field: room.shared_thread_id"}}},
+{"args":{"client_id":"x","time_zone":null},"canonical":{"class":"invalid_argument","message":"thread.send: the argument time_zone is null; leave it out to keep it as it stands, or give it a value. An argument that can be cleared names the value that clears it in its description"},"name":"time_zone null","outcome":{"refused":{"class":"invalid_argument","message":"Field 'time_zone' must be a string"}}},
+{"args":{"client_id":"x","time_zone":""},"name":"time_zone \"\"","outcome":{"passed":{"client_id":"x","time_zone":""}}},
 {"args":{"action":"send","client_id":"x"},"name":"second action","named":true,"outcome":{"passed":{"client_id":"x"}}}
 ]},
 {"action":"stop","answer_schemas":{"stopped":{"additionalProperties":false,"properties":{"stopped":{"type":"boolean"}},"required":["stopped"],"type":"object"}},"answers":{"stopped":{"full":{"stopped":true},"least":{"stopped":false},"whole":{"stopped":true}}},"planes":["external"],"tool":"thread","examples":[

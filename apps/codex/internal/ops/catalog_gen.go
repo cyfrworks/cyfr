@@ -8300,6 +8300,8 @@ type ThreadSendArgs struct {
 	Model Field[string] `json:"model,omitzero"`
 	// send: the shared thread the question is asked beside (shared_thread_id, title), bound into the turn it opens: that turn's threads reads address that chat alone
 	Room Field[ThreadSendArgsRoom] `json:"room,omitzero"`
+	// send: the time zone of the screen this message was written on, such as Asia/Singapore, which the times it names are read in; it says nothing of any other message
+	TimeZone Field[string] `json:"time_zone,omitzero"`
 }
 
 // MarshalJSON supplies the operation's fixed action discriminator.
