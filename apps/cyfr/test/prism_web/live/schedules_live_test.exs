@@ -687,6 +687,12 @@ defmodule PrismWeb.SchedulesLiveTest do
       assert presets(view)["0 * * * *"] == "Every hour"
       assert has_element?(view, ~s([data-test="schedule-zone"]), "the times shown are in UTC")
 
+      # A zone by its shape that no one knows is none reported.
+      {view, _html} = on_screen(conn, "Not/A_Zone")
+      render_click(view, "toggle_create")
+      assert presets(view)["0 9 * * *"] == "Every day at 9:00 AM UTC"
+      assert has_element?(view, ~s([data-test="schedule-zone"]), "the times shown are in UTC")
+
       # Singapore keeps one offset all year, eight hours ahead.
       {view, _html} = on_screen(conn, "Asia/Singapore")
       render_click(view, "toggle_create")

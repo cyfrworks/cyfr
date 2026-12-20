@@ -238,6 +238,10 @@ defmodule Aqua do
   @spec thread_state(Prima.Instance.t(), String.t(), String.t()) :: map() | {:error, term()}
   defdelegate thread_state(instance, thread_id, athanor_id), to: Aqua.Runner, as: :joined
 
+  @doc "What a browser's report says that reads (`Aqua.Reading.taken/1`)."
+  @spec reading(term()) :: map()
+  defdelegate reading(report), to: Aqua.Reading, as: :taken
+
   @doc """
   Keep the person's browser's report of their time zone and language, a
   map that may hold `"time_zone"` and `"locale"`, as theirs, in one write

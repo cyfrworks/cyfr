@@ -529,7 +529,9 @@ defmodule Aqua.Runner do
   person's own message typed outside any chat, and work whose stored
   cause was itself beside no chat (`Aqua.Tape.reach/2`). A send stating
   neither matches no clause and writes nothing. `opts`: `:id` (a
-  pre-minted message id), `:client_id`, `:attachments` (refs), `:model`.
+  pre-minted message id), `:client_id`, `:attachments` (refs), `:model`,
+  `:reading` (the sender's screen's, which is the person's from the
+  acceptance on, before the turn it opens reads it; `Aqua.Reading`).
 
   The crew's delivery consumer (`Aqua.Crew`) sends with `:sent_by` (the
   sender's name; `"person"` when absent), `:request` (the request row a
@@ -1117,6 +1119,7 @@ defmodule Aqua.Runner do
         {:reply, {:ok, result(row, turn.id, true, :steer)}, touch(acknowledge(state, ctx))}
 
       {:ok, %{message: row, replayed: replayed}} ->
+        keep_reading(ctx, opts)
         {:reply, {:ok, result(row, turn_id, replayed, :steer)}, touch(acknowledge(state, ctx))}
 
       # The turn ended before its end reached this process: the line opens
@@ -1187,6 +1190,7 @@ defmodule Aqua.Runner do
         {:reply, {:ok, result(row, nil, false, :content)}, touch(state)}
 
       {:ok, %{message: row, turn: turn}} ->
+        keep_reading(ctx, opts)
         state = admitted(%{state | agent: name}, ctx, turn)
         {:reply, {:ok, result(row, turn.id, false, :turn)}, touch(state)}
 
@@ -1196,6 +1200,13 @@ defmodule Aqua.Runner do
       {:error, reason} ->
         {:reply, {:error, reason}, state}
     end
+  end
+
+  # What an accepted send told of the screen it was written on. One whose
+  # write fails leaves the person's last one standing, and the send stands.
+  defp keep_reading(ctx, opts) do
+    with %{} = reading <- Keyword.get(opts, :reading),
+         do: Aqua.Reading.put(ctx.instance, ctx.user_id, reading)
   end
 
   # A turn accepted for this thread, started now or queued behind the one

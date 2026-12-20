@@ -472,21 +472,61 @@ defmodule PrismWeb.ThreadPaneLiveTest do
        %{conn: conn, user: user, athanor: athanor, here: here, thread: thread} do
     connected!(athanor, user)
     script_model!([model_reply("Every morning, then.")])
-    singapore = %{"time_zone" => "Asia/Singapore"}
+    singapore = %{"time_zone" => "Asia/Singapore", "locale" => "en-SG"}
     phone = open_pane(put_connect_params(conn, singapore), athanor, thread)
+    berlin = %{"time_zone" => "Europe/Berlin", "locale" => "de-DE"}
+    :ok = Aqua.put_reading(here.instance, here.user_id, berlin)
 
-    # The day the message joins is the phone's too.
-    :ok = Aqua.put_reading(here.instance, here.user_id, singapore)
+    # The message joins the day as it stood when it was sent.
     {:ok, today} = Aqua.Day.current(here)
     ended = hear_turns(here, today.id)
-    :ok = Aqua.put_reading(here.instance, here.user_id, %{"time_zone" => "Europe/Berlin"})
-
     phone |> form("form", %{"message" => "@aqua ten words every day at 9"}) |> render_submit()
     ended.()
 
     assert [request | _] = model_requests()
     assert request["system"] =~ "in the person's time zone, Asia/Singapore;"
+    # One screen's reading is one: its language moved with its zone.
+    assert reading(here) == singapore
     Cyfr.Test.Sandbox.end_views()
+  end
+
+  # A refused send changes nothing: not the person's zone, and so not the
+  # day every screen of theirs shares.
+  test "a refused line leaves the person's zone and language as they were",
+       %{conn: conn, user: user, athanor: athanor, here: here, thread: thread} do
+    connected!(athanor, user)
+    singapore = %{"time_zone" => "Asia/Singapore", "locale" => "en-SG"}
+    phone = open_pane(put_connect_params(conn, singapore), athanor, thread)
+    berlin = %{"time_zone" => "Europe/Berlin", "locale" => "de-DE"}
+    :ok = Aqua.put_reading(here.instance, here.user_id, berlin)
+
+    long = String.duplicate("a", Aqua.Runner.Admission.max_message_bytes() + 1)
+    phone |> form("form", %{"message" => long}) |> render_submit()
+    assert reading(here) == berlin
+    Cyfr.Test.Sandbox.end_views()
+  end
+
+  # A screen whose zone nobody knows sends all the same, and tells none.
+  test "a line from a screen whose zone no one knows is sent, and the zone kept is the one before",
+       %{conn: conn, user: user, athanor: athanor, here: here, thread: thread} do
+    connected!(athanor, user)
+    script_model!([model_reply("Hello.")])
+    odd = %{"time_zone" => "Not/A_Zone", "locale" => 7}
+    pane = open_pane(put_connect_params(conn, odd), athanor, thread)
+    berlin = %{"time_zone" => "Europe/Berlin", "locale" => "de-DE"}
+    :ok = Aqua.put_reading(here.instance, here.user_id, berlin)
+    {:ok, today} = Aqua.Day.current(here)
+    ended = hear_turns(here, today.id)
+
+    pane |> form("form", %{"message" => "@aqua hello"}) |> render_submit()
+    ended.()
+    assert reading(here) == berlin
+    Cyfr.Test.Sandbox.end_views()
+  end
+
+  defp reading(here) do
+    {:ok, person} = Sanctum.Tenancy.Users.get(here.instance, here.user_id)
+    person |> Sanctum.Tenancy.Users.prefs() |> Map.take(["time_zone", "locale"])
   end
 
   test "files are attached from the keyboard: the box's file field can take the focus and is named",

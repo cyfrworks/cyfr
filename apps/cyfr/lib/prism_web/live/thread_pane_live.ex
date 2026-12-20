@@ -188,7 +188,7 @@ defmodule PrismWeb.ThreadPaneLive do
       socket
       |> assign(:dom, socket.id)
       |> beside(session)
-      |> assign(:reading, Map.take(get_connect_params(socket) || %{}, ["time_zone", "locale"]))
+      |> assign(:reading, Aqua.reading(get_connect_params(socket) || %{}))
       |> open(ctx, session)
 
     if connected?(socket) do
@@ -1534,10 +1534,6 @@ defmodule PrismWeb.ThreadPaneLive do
     ctx = socket.assigns.context
     message_id = Prima.UUID7.generate_id("msg")
 
-    # Aqua reads the hours the person names in the zone of the screen they
-    # write from, so it is the person's before the message's day is read.
-    _kept = Aqua.put_reading(ctx.instance, ctx.user_id, socket.assigns.reading)
-
     with {:ok, thread_id} <- destination(socket, files),
          {:ok, refs} <- attach(ctx, thread_id, message_id, files) do
       envelope = %{
@@ -1547,7 +1543,8 @@ defmodule PrismWeb.ThreadPaneLive do
         text: message,
         attachments: refs,
         model: socket.assigns.model_override,
-        room: asked_beside(socket.assigns.room)
+        room: asked_beside(socket.assigns.room),
+        reading: socket.assigns.reading
       }
 
       case offer(socket, envelope) do
@@ -1662,7 +1659,8 @@ defmodule PrismWeb.ThreadPaneLive do
       "client_id" => envelope.client_id,
       "attachments" => envelope.attachments,
       "model" => envelope.model,
-      "room" => envelope.room
+      "room" => envelope.room,
+      "reading" => envelope.reading
     }
     |> Map.reject(fn {_k, v} -> is_nil(v) end)
   end
@@ -1712,7 +1710,8 @@ defmodule PrismWeb.ThreadPaneLive do
          text: text,
          attachments: attachments,
          model: if(is_binary(params["model"]), do: params["model"]),
-         room: room
+         room: room,
+         reading: Aqua.reading(params["reading"] || %{})
        }}
     else
       _ -> :error
