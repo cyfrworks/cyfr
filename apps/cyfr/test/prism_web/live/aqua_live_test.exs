@@ -1489,9 +1489,9 @@ defmodule PrismWeb.AquaLiveTest do
       end
 
       settled(fn -> is_pid(holder.()) end, "the question asked")
-      # The first hold has been refused by then: its controller heard of it.
-      controller = GenServer.whereis(Opus.Programs.via("local"))
-      settled(fn -> :sys.get_state(controller).owners != %{} end, "the service asked")
+      # Refused at its first try, the question stays out for the next.
+      asked = Process.monitor(holder.())
+      refute_receive {:DOWN, ^asked, :process, _holder, _ended}, 1_500
       assert has_element?(view, brain, "Checking…")
       ScriptedBackends.up(fake)
       lists!(fake, row, fn -> has_element?(view, brain, "No sign-in needed") end)
