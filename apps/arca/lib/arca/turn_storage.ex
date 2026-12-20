@@ -87,11 +87,12 @@ defmodule Arca.TurnStorage do
   (`ended_as`, at the room's position `ended_seq`, in the room's order of
   its recorded endings `ended_order`): its report `done`
   (`report_workspace/4`, once a turn since the person's newest word, with
-  the `workspace_report` record); an end of the workspace thread's own
-  turn that did not report (`finish/4`) `error` when it failed, was
-  uncertain or was cancelled because the server could neither resume nor
-  start it (`:ended_by` `:recovery`), with an `error` report whose summary
-  is the error, and `stopped`, with no report, when an act of the person
+  its report row); an end of the workspace thread's own turn that did not
+  report (`finish/4`) `error` when it failed, was uncertain or was
+  cancelled because the server could neither resume nor start it
+  (`:ended_by` `:recovery`), said once in the thread: by the line its
+  ender handed the end (`finish/4`'s `:line`), else by an `error` report
+  whose summary is the error; and `stopped`, with no report, when an act of the person
   cancelled it (`:ended_by` `:person`: a stop, a deletion of what it
   read, the athanor's archive); a crew member's turn records only the
   person's stop, its error staying a reply to its parent. An opening
@@ -1039,7 +1040,7 @@ defmodule Arca.TurnStorage do
   # requests expired before the turns end, so the end that settles a
   # workspace room finds them answered for. Each job that had started
   # leaves its stopped row (`stopped_rows!/4`). Each turn it ended
-  # records `stopped` on its own row (`ended_work!/5`), as each request it
+  # records `stopped` on its own row (`ended_work!/6`), as each request it
   # expired reads, and its workspace room's state is asked again
   # (`work_state!/3`).
   # arca:db-raise-ok inside the caller's transaction
@@ -1831,7 +1832,7 @@ defmodule Arca.TurnStorage do
 
     for turn <- Arca.Repo.all(from(t in Turn, where: t.status in ^@open, order_by: [asc: t.id])) do
       actor = Prima.Actor.in_athanor(instance, turn.athanor_id)
-      {_ended, _settled, _closed, _reported} = ended!(actor, turn, "uncertain", attrs, :reply)
+      {_ended, _settled, _closed, _told} = ended!(actor, turn, "uncertain", attrs, :reply)
       turn.id
     end
   end
@@ -1881,18 +1882,19 @@ defmodule Arca.TurnStorage do
   # act records `stopped` on any turn of the room, a report before it
   # included; a turn of the workspace thread itself that did not report
   # since the person's newest word records its `error` (`ending/2`), and
-  # its end is said once in the thread: by the turn's own line where it
-  # left one (`spoke?/2`), whatever its words, else by the server's report
-  # row with the error (`reported!/5`); a crew member's error stays a
-  # reply to its parent; a page's call records nothing. Answers the
-  # report's row, or nil.
+  # its end is said once in the thread: by the line its ender handed the
+  # end (`line`, written by `ended!/5` in this transaction), else by the
+  # server's report row with the error (`reported!/5`); a crew member's
+  # error stays a reply to its parent; a page's call records nothing.
+  # Answers the report's row, or nil.
   # arca:db-raise-ok inside the caller's transaction
   defp ended_work!(
          %Prima.Actor{athanor_id: athanor_id} = actor,
          %Turn{} = turn,
          status,
          attrs,
-         reply
+         reply,
+         line
        ) do
     with %Thread{} = workspace <- work_of(athanor_id, thread!(athanor_id, turn.thread_id)) do
       own = workspace.id == turn.thread_id
@@ -1914,7 +1916,7 @@ defmodule Arca.TurnStorage do
       error = Map.get(attrs, :error) || ""
 
       row =
-        if ending == "error" and reply == :reply and not spoke?(athanor_id, turn),
+        if ending == "error" and reply == :reply and is_nil(line),
           do: reported!(actor, workspace, turn, "error", %{summary: error})
 
       if reply == :reply, do: settle_work!(actor, workspace)
@@ -1922,21 +1924,6 @@ defmodule Arca.TurnStorage do
     else
       _not_work -> nil
     end
-  end
-
-  # Whether `turn` left a line of its own in its thread saying why it
-  # stopped: a `system` row of the turn (`Aqua.Loop`'s sentence of a
-  # failure, a refused key, a question left unanswered) or its
-  # `turn_aborted` row (a stop, a restart, a recovery that gave up). That
-  # line says the turn's end, whatever its words, so no report repeats it.
-  # arca:db-raise-ok inside the caller's transaction
-  defp spoke?(athanor_id, %Turn{id: turn_id, thread_id: thread_id}) do
-    Arca.Repo.exists?(
-      from(m in Message,
-        where: m.athanor_id == ^athanor_id and m.thread_id == ^thread_id,
-        where: m.turn_id == ^turn_id and m.kind in ["system", "turn_aborted"]
-      )
-    )
   end
 
   # How a workspace thread's own turn that did not report ended its work:
@@ -2826,7 +2813,10 @@ defmodule Arca.TurnStorage do
   @doc """
   End a turn: the one terminal transaction. `status` is
   `completed | failed | cancelled | uncertain`; `attrs`: `:fence`,
-  `:error`, and on a cancel `:ended_by`, who cancelled it: `:person`
+  `:error`, `:line`, the line the turn's end says in its thread, written
+  in this transaction (`%{kind: "system" | "turn_aborted", content:
+  text}`, with an optional `:payload`), and on a cancel `:ended_by`, who
+  cancelled it: `:person`
   for an act of the person's (a stop, a deletion of what it read, the
   athanor's archive) or `:recovery` for a turn the
   server could neither resume nor start for its sender, which a
@@ -2852,9 +2842,11 @@ defmodule Arca.TurnStorage do
   `settled`, for the caller to announce and stop after the commit. It
   closes the turn's open step questions too (`Arca.Questions.close_turn!/2`),
   which the answered turn carries as `closed_questions`, for the caller
-  to announce after the commit, and as `report` the report's row an
-  error of a workspace thread's own turn wrote in that thread, or nil,
-  for the caller to tell its viewers.
+  to announce after the commit, and as `line` the row `:line` wrote and
+  as `report` the report's row an error of a workspace thread's own turn
+  handed no line wrote in that thread, each or nil, for the caller to
+  tell its viewers: the end of such a turn is said once, by its line or
+  by its report.
   """
   @spec finish(Prima.Actor.t(), String.t(), String.t(), map()) ::
           {:ok, map()} | {:error, term()}
@@ -2876,7 +2868,7 @@ defmodule Arca.TurnStorage do
           if status == "completed" and calls_pending?(athanor_id, turn),
             do: Arca.Repo.rollback(:call_pending)
 
-          {ended, settled, closed, reported} = ended!(actor, turn, status, attrs, :reply)
+          {ended, settled, closed, told} = ended!(actor, turn, status, attrs, :reply)
 
           [%{settled: settled}] =
             settle_reservations!(Prima.Actor.in_athanor(actor.instance, athanor_id), [
@@ -2885,7 +2877,12 @@ defmodule Arca.TurnStorage do
 
           ended
           |> Arca.Data.project()
-          |> Map.merge(%{settled: settled, closed_questions: closed, report: reported})
+          |> Map.merge(%{
+            settled: settled,
+            closed_questions: closed,
+            line: told.line,
+            report: told.report
+          })
         end)
       end)
     end)
@@ -2903,8 +2900,10 @@ defmodule Arca.TurnStorage do
   # moment the end is visible. Answers the ended turn, the runs ended,
   # whose charges and own reservations the caller settles after its last
   # end (`settle_reservations!/2`), the step questions closed, for the
-  # caller to announce after the commit, and the report's row a workspace
-  # thread's error wrote there (`ended_work!/5`), or nil.
+  # caller to announce after the commit, and the rows the end wrote in the
+  # turn's thread: the line its ender handed it (`end_line!/3`) and the
+  # report's row a workspace thread's error wrote there
+  # (`ended_work!/6`), each or nil.
   # arca:db-raise-ok inside the caller's transaction
   defp ended!(
          %Prima.Actor{athanor_id: athanor_id} = actor,
@@ -2920,6 +2919,7 @@ defmodule Arca.TurnStorage do
     in_athanor = Prima.Actor.in_athanor(actor.instance, athanor_id)
     settled = Arca.Execution.end_turn_runs!(in_athanor, turn.id)
     closed = Arca.Questions.close_turn!(in_athanor, turn.id)
+    line = end_line!(actor, turn, Map.get(attrs, :line))
 
     {1, _} =
       from(t in Turn,
@@ -2944,7 +2944,7 @@ defmodule Arca.TurnStorage do
           final_text(athanor_id, turn, status, attrs)
         )
 
-    reported = ended_work!(actor, turn, status, attrs, reply)
+    reported = ended_work!(actor, turn, status, attrs, reply, line)
 
     Arca.ThreadStorage.release_all!(
       Prima.Actor.in_athanor(actor.instance, athanor_id),
@@ -2952,7 +2952,31 @@ defmodule Arca.TurnStorage do
       turn.id
     )
 
-    {turn!(athanor_id, turn.id), settled, closed, reported}
+    {turn!(athanor_id, turn.id), settled, closed, %{line: line, report: reported}}
+  end
+
+  # The line its ender hands a turn's end (`finish/4`'s `:line`), written
+  # in the turn's thread in the end's own transaction, so a line and its
+  # end never come apart: the loop's sentence of a failure, or the aborted
+  # mark of a turn the runner gave up or a crash ended. Answers the row,
+  # or nil when the end was handed none.
+  # arca:db-raise-ok inside the caller's transaction
+  defp end_line!(_actor, _turn, nil), do: nil
+
+  defp end_line!(
+         %Prima.Actor{athanor_id: athanor_id} = actor,
+         %Turn{} = turn,
+         %{kind: kind, content: content} = line
+       )
+       when kind in ["system", "turn_aborted"] and is_binary(content) do
+    Arca.ThreadStorage.insert_message!(actor, thread!(athanor_id, turn.thread_id), %{
+      author: Message.system_author(),
+      sent_by: turn.agent,
+      kind: kind,
+      content: content,
+      payload: Map.get(line, :payload),
+      turn_id: turn.id
+    })
   end
 
   # Who cancelled a turn is named on a cancel only (`finish/4`).
@@ -3048,7 +3072,7 @@ defmodule Arca.TurnStorage do
       turn = turn!(athanor_id, turn_id)
       _grant = standing!(actor, turn, attrs, required_for("cancelled"))
 
-      {_ended, settled, closed, _reported} =
+      {_ended, settled, closed, _told} =
         ended!(actor, turn, "cancelled", attrs, reply_to(reply, turn))
 
       %{

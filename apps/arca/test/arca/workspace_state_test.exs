@@ -93,8 +93,8 @@ defmodule Arca.WorkspaceStateTest do
       assert state(a, w) == "done"
     end
 
-    test "a crew member stopped before its parent's pause leaves the recovery's error, said " <>
-           "by the pause's own line and no report beside it",
+    test "a crew member stopped before its parent's pause leaves the recovery's error and " <>
+           "its report",
          %{actor: a, w: w, t: t} do
       {_, c} = ask!(a, w)
       c = start!(a, c)
@@ -105,10 +105,7 @@ defmodule Arca.WorkspaceStateTest do
 
       {:ok, _} = finish(a, t, "cancelled", %{ended_by: :recovery, error: "lost"})
       assert state(a, w) == "error"
-      assert reports(a) == []
-
-      assert [_line] =
-               for(%{kind: "turn_aborted"} <- Arca.ThreadStorage.messages(a, w.id), do: :line)
+      assert [%{summary: "lost", outcome: "error"}] = reports(a)
     end
 
     test "the paused parent beside a second crew member is still waiting on its person",
@@ -463,7 +460,7 @@ defmodule Arca.WorkspaceStateTest do
     end
 
     test "a declared restore ends a paused turn as every ending is recorded: the room reads " <>
-           "Error, said by the pause's own line, and the nudge reads the same",
+           "Error, as its report says, and the nudge reads the same",
          %{actor: a, w: w, t: t} do
       pause!(a, t)
       assert state(a, w) == "stopped"
@@ -472,7 +469,7 @@ defmodule Arca.WorkspaceStateTest do
       assert t.id in change.uncertain_turn_ids
       assert {turn(a, t).status, turn(a, t).ended_as} == {"uncertain", "error"}
       assert {state(a, w), rule(a, w)} == {"error", "error"}
-      assert reports(a) == []
+      assert [%{outcome: "error"}] = reports(a)
       {:ok, view} = TurnStorage.nudge_view(a, w.id, 1, 3)
       assert view.state == "error"
     end

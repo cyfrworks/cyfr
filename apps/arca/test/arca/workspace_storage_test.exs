@@ -499,8 +499,8 @@ defmodule Arca.WorkspaceStorageTest do
     end
   end
 
-  # A turn's end is said once in the job: by the turn's own line where it
-  # left one, whatever its words, else by the server's report.
+  # A turn's end is said once in the job: by the line its ender hands the
+  # end, whatever its words, else by the server's report.
   for {kind, words} <- [
         {"system", "Aqua stopped at a question: Delete the logs? Its card went to your screens."},
         {"system", "The model refused its key: invalid x-api-key"},
@@ -508,8 +508,42 @@ defmodule Arca.WorkspaceStorageTest do
       ] do
     @kind kind
     @words words
-    test "a failed turn that left its own #{kind} line, worded otherwise than its error, " <>
-           "gets no report row: #{words}",
+    test "a failed turn whose end carries its own #{kind} line, worded otherwise than its " <>
+           "error, has that line and no report row: #{words}",
+         %{actor: actor, daily: daily} do
+      {workspace, turn} = at_work!(actor, daily)
+
+      assert {:ok, %{line: %{kind: @kind, content: @words}, report: nil}} =
+               ended!(actor, turn, "failed", %{
+                 error: "This turn asks its person first.",
+                 line: %{kind: @kind, content: @words}
+               })
+
+      assert state(actor, workspace.id) == "error"
+      assert reports(actor) == []
+
+      assert [{@kind, @words}] =
+               for(
+                 %{kind: k, content: c} <- Threads.messages(actor, workspace.id),
+                 k in ["system", "turn_aborted"],
+                 do: {k, c}
+               )
+    end
+  end
+
+  # A line the turn wrote while it went on says nothing of its end, so
+  # an end that carries none is said by the server's report all the same.
+  for {kind, words, payload} <- [
+        {"turn_aborted", "the server restarted while the assistant was working",
+         %{"restarted" => true}},
+        {"system",
+         "Planner runs on another program now, so it starts over from the thread's posts.", nil}
+      ] do
+    @kind kind
+    @words words
+    @payload payload
+    test "a turn that wrote a #{kind} line while it went on, then failed with no line, " <>
+           "gets the server's report: #{words}",
          %{actor: actor, daily: daily} do
       {workspace, turn} = at_work!(actor, daily)
 
@@ -519,15 +553,13 @@ defmodule Arca.WorkspaceStorageTest do
           author: "system",
           sent_by: "system",
           kind: @kind,
-          content: @words
+          content: @words,
+          payload: @payload
         })
 
-      assert {:ok, %{report: nil}} =
-               ended!(actor, turn, "failed", %{error: "This turn asks its person first."})
-
+      assert {:ok, %{line: nil, report: %{kind: "report"}}} = ended!(actor, turn, "failed")
       assert state(actor, workspace.id) == "error"
-      assert reports(actor) == []
-      assert [_said] = for(%{kind: k} <- Threads.messages(actor, workspace.id), k == @kind, do: k)
+      assert [%{outcome: "error", summary: "the model could not be reached"}] = reports(actor)
     end
   end
 

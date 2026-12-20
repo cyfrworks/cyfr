@@ -216,21 +216,36 @@ defmodule Aqua.Tape do
   """
   @spec append_aborted(Context.t(), turn(), String.t(), map()) ::
           {:ok, row()} | {:error, term()}
-  def append_aborted(%Context{} = ctx, turn, reason, said \\ %{})
-      when is_binary(reason) and is_map(said) do
-    row = %{author: Prima.Author.system(), kind: "turn_aborted", content: reason}
-    turn_row(ctx, turn, if(said == %{}, do: row, else: Map.put(row, :payload, said)))
-  end
+  def append_aborted(%Context{} = ctx, turn, reason, said \\ %{}),
+    do: turn_row(ctx, turn, Map.put(aborted_line(reason, said), :author, Prima.Author.system()))
 
   @doc """
-  A line in the server's voice that `turn`'s loop writes in its thread,
-  its failure's sentence among them, under the fence `turn` holds: a loop
-  whose turn was taken writes none (`{:error, :superseded}`), and a turn
-  that is over takes none (`{:error, :not_open}`).
+  A line in the server's voice that a turn writes in its thread while it
+  goes on, under the fence `turn` holds: a loop whose turn was taken
+  writes none (`{:error, :superseded}`), and a turn that is over takes
+  none (`{:error, :not_open}`). A line that says the turn's end is handed
+  to the end instead (`end_line/1`, `finish/4`).
   """
   @spec append_line(Context.t(), turn(), String.t()) :: {:ok, row()} | {:error, term()}
-  def append_line(%Context{} = ctx, turn, text) when is_binary(text) do
-    turn_row(ctx, turn, %{author: Prima.Author.system(), kind: "system", content: text})
+  def append_line(%Context{} = ctx, turn, text),
+    do: turn_row(ctx, turn, Map.put(end_line(text), :author, Prima.Author.system()))
+
+  @doc """
+  A line in the server's voice, as a turn's end takes it (`finish/4`'s
+  `:line`): written in the end's own transaction, it says the end, and a
+  workspace thread's own turn ended in error gets no report beside it.
+  """
+  @spec end_line(String.t()) :: %{kind: String.t(), content: String.t()}
+  def end_line(text) when is_binary(text), do: %{kind: "system", content: text}
+
+  @doc """
+  The `turn_aborted` mark as a turn's end takes it (`finish/4`'s
+  `:line`), its reason and what it says beside it (`append_aborted/4`).
+  """
+  @spec aborted_line(String.t(), map()) :: map()
+  def aborted_line(reason, said \\ %{}) when is_binary(reason) and is_map(said) do
+    line = %{kind: "turn_aborted", content: reason}
+    if said == %{}, do: line, else: Map.put(line, :payload, said)
   end
 
   # A row the turn owns, written inside its fence. Each changes what
@@ -339,8 +354,9 @@ defmodule Aqua.Tape do
   grant to stand; a turn that fails, is cancelled or ends uncertain
   retires work and needs only the stored stamp. A turn with a reply
   address recorded its reply there, and the crew's delivery consumer is
-  woken after the commit; a workspace thread's error report the end
-  wrote there (`finish/4`'s `report`) is broadcast on that thread.
+  woken after the commit; the line the end was handed (`:line`) and a
+  workspace thread's error report the end wrote there (`finish/4`'s
+  `line` and `report`) are broadcast on that thread.
   """
   @spec finish(Context.t(), turn(), String.t(), map()) :: {:ok, turn()} | {:error, term()}
   def finish(%Context{} = ctx, turn, status, attrs \\ %{}) do
@@ -357,6 +373,7 @@ defmodule Aqua.Tape do
       Opus.questions_closed(ctx.instance, finished.athanor_id, finished.closed_questions)
       Opus.end_turn_programs(ctx.instance, finished.athanor_id, finished.id)
       announce_lists(ctx, turn.thread_id, {:ended, finished})
+      if finished.line, do: broadcast(ctx, turn.thread_id, :message, finished.line)
       if finished.report, do: broadcast(ctx, turn.thread_id, :message, finished.report)
       broadcast(ctx, turn.thread_id, :turn_finished, nil)
       if finished.asking_thread_id, do: wake_crew(ctx)
@@ -618,7 +635,7 @@ defmodule Aqua.Tape do
     do: closed(ctx, turn, step, outcome, attrs, {:current, ctx.instance})
 
   @doc """
-  Close a dispatched step a turn's abort settles (`Aqua.Loop.abort/6`), as
+  Close a dispatched step a turn's abort settles (`Aqua.Loop.abort/5`), as
   `close_step/5` does but as part of the write that retires the turn: it
   passes on the turn's stored stamp alone, so a turn whose athanor was
   archived is still cancelled.

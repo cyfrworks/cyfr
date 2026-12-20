@@ -2306,7 +2306,13 @@ defmodule Aqua.ProgramTest do
       assert {:ok, aborted} = Aqua.Loop.abort(ctx, open, "stopped", stop)
       assert_receive %Cyfr.Bus.ThreadEvent{kind: :delta_abandoned, data: abandoned}, 10_000
       assert abandoned == marker(turn, open.fence, "msg_1", 0)
-      {:ok, _} = Tape.finish(ctx, aborted, "cancelled", %{error: "stopped"})
+
+      {:ok, _} =
+        Tape.finish(ctx, aborted, "cancelled", %{
+          error: "stopped",
+          line: Tape.aborted_line("stopped")
+        })
+
       refute_received %Cyfr.Bus.ThreadEvent{kind: :delta_abandoned}
     end
 
@@ -5146,7 +5152,12 @@ defmodule Aqua.ProgramTest do
       assert_receive {:DOWN, _ref, :process, pid, _reason} when pid == loop.pid, 10_000
       assert running_sessions(fake, row) == []
 
-      {:ok, _} = Tape.finish(ctx, aborted, "cancelled", %{error: "stopped"})
+      {:ok, _} =
+        Tape.finish(ctx, aborted, "cancelled", %{
+          error: "stopped",
+          line: Tape.aborted_line("stopped")
+        })
+
       assert {:ok, %{status: "cancelled"}} = Tape.turn(ctx, turn.id)
       refute_received {:session, "send", _wire, _fields}
     end
@@ -5189,7 +5200,13 @@ defmodule Aqua.ProgramTest do
       send(closing, :go)
       assert {:ok, aborted} = Task.await(stopping, 30_000)
       assert_receive {:DOWN, _ref, :process, pid, _reason} when pid == loop.pid, 10_000
-      {:ok, _} = Tape.finish(ctx, aborted, "cancelled", %{error: "stopped"})
+
+      {:ok, _} =
+        Tape.finish(ctx, aborted, "cancelled", %{
+          error: "stopped",
+          line: Tape.aborted_line("stopped")
+        })
+
       assert {:ok, %{status: "cancelled"}} = Tape.turn(ctx, turn.id)
 
       # The tool's step settles by its own record: a start whose effect
@@ -5271,7 +5288,13 @@ defmodule Aqua.ProgramTest do
       {:ok, open} = Tape.turn(ctx, turn.id)
       assert {:ok, aborted} = Aqua.Loop.abort(ctx, open, "stopped")
       assert_receive {:DOWN, _ref, :process, pid, _reason} when pid == loop.pid, 10_000
-      {:ok, _} = Tape.finish(ctx, aborted, "cancelled", %{error: "stopped"})
+
+      {:ok, _} =
+        Tape.finish(ctx, aborted, "cancelled", %{
+          error: "stopped",
+          line: Tape.aborted_line("stopped")
+        })
+
       send(opening, :go)
 
       Prima.Test.Wait.wait_until(
@@ -5866,7 +5889,13 @@ defmodule Aqua.ProgramTest do
 
       {:ok, open} = Tape.turn(ctx, turn.id)
       assert {:ok, aborted} = Aqua.Loop.abort(ctx, open, "stopped", waiting_out(loop))
-      {:ok, _} = Tape.finish(ctx, aborted, "cancelled", %{error: "stopped"})
+
+      {:ok, _} =
+        Tape.finish(ctx, aborted, "cancelled", %{
+          error: "stopped",
+          line: Tape.aborted_line("stopped")
+        })
+
       assert system_lines(ctx, thread, turn) == []
       assert running_sessions(fake, row) == []
       assert [%{id: id}] = inputs(ctx, turn)
@@ -10459,7 +10488,12 @@ defmodule Aqua.ProgramTest do
   defp stop!(ctx, turn, loop) do
     {:ok, open} = Tape.turn(ctx, turn.id)
     assert {:ok, aborted} = Aqua.Loop.abort(ctx, open, "stopped", waiting_out(loop))
-    {:ok, _} = Tape.finish(ctx, aborted, "cancelled", %{error: "stopped"})
+
+    {:ok, _} =
+      Tape.finish(ctx, aborted, "cancelled", %{
+        error: "stopped",
+        line: Tape.aborted_line("stopped")
+      })
   end
 
   # What the pane draws of a thread (`PrismWeb.ThreadPaneLive`): its posts,
