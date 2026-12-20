@@ -25,7 +25,6 @@ defmodule Aqua.TurnReadThreadsTest do
   alias Cyfr.Test.Instances
 
   import Ecto.Query, only: [from: 2]
-  import Prima.Test.Wait
 
   alias Aqua.Tape
   alias Arca.ThreadStorage, as: Threads

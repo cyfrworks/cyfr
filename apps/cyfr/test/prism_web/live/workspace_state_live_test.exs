@@ -3,8 +3,9 @@
 
 defmodule PrismWeb.WorkspaceStateLiveTest do
   @moduledoc """
-  A workspace thread's state, as the strip's row of it and
-  today's pointer to it read it on every desktop of theirs: a write that
+  A workspace thread's state, as the strip's row of it and a pointer an
+  earlier release left on today's thread read it on every desktop of
+  theirs: a write that
   moves it tells them after its commit (`Arca.TurnStorage`'s one rule,
   `[:cyfr, :arca, :thread, :moved]`), whoever wrote, and no other
   person's list hears it.
@@ -93,7 +94,7 @@ defmodule PrismWeb.WorkspaceStateLiveTest do
   end
 
   # Two desktops of the person, each with the Aqua panel open: the panel
-  # and its pane, which shows today's thread and its pointers. The panel
+  # and its pane, which shows today's thread and the pointer there. The panel
   # mounts its pane once a thread is open, as Ctrl+J opens it.
   defp desktops(conn, user) do
     for device <- [conn, log_in_user(build_conn(), user)] do
@@ -107,7 +108,7 @@ defmodule PrismWeb.WorkspaceStateLiveTest do
   end
 
   # The strip's row counts a run while the thread is at work, and no other
-  # time, and today's pointer reads `label`, on every desktop.
+  # time, and the pointer on today's thread reads `label`, on every desktop.
   defp shows!(views, workspace, state, label) do
     for {panel, pane} <- views do
       wait_until(
@@ -168,6 +169,20 @@ defmodule PrismWeb.WorkspaceStateLiveTest do
         "refs" => [asked.id],
         "title" => title,
         "ask" => title
+      })
+
+    # The pointer an earlier release would have written there: such rows
+    # stay, and read the job's state as it is now.
+    {:ok, _} =
+      TurnStorage.accept_message(Sanctum.Context.actor(me), today.id, %{
+        message: %{
+          author: Prima.Author.agent(),
+          sent_by: "aqua",
+          kind: "pointer",
+          workspace_id: id,
+          content: title,
+          payload: %{"workspace" => id, "title" => title}
+        }
       })
 
     {:ok, workspace} = Threads.get(Sanctum.Context.actor(me), id)

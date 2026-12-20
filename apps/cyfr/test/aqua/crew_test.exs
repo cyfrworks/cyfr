@@ -3717,7 +3717,6 @@ defmodule Aqua.CrewTest do
       script!([
         call("r1", "workspace", %{"action" => "report", "outcome" => "done", "summary" => "Done."}),
         reply("Reported."),
-        reply("Told."),
         reply("Noted."),
         reply("Still at it.")
       ])
@@ -3726,7 +3725,8 @@ defmodule Aqua.CrewTest do
       assert {:ok, %{"applied" => 1}} = drain(ctx)
       %{turn_id: opened} = Enum.find(rows(ctx, workspace.id), &(&1.kind == "opening"))
       await_status(ctx, opened, "completed")
-      assert {:ok, %{"applied" => 1}} = drain(ctx)
+      # Its report stands in the thread: nothing is left to deliver.
+      assert {:ok, %{}} = drain(ctx)
       assert work_state(ctx, workspace.id) == "done"
 
       [%{id: plan}] = cards!(ctx, workspace, [%{"title" => "Plan"}])

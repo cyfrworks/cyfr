@@ -58,6 +58,12 @@ defmodule Sanctum.Gate.ErrorAdoptionTest do
     # `Prima.TinctureWire.max_function_name_bytes/0`, the one definition of
     # that ceiling. The number may only go down.
     "apps/prima/lib/prima/tincture_wire.ex" => 37,
+    # The intents' shape sentences, each naming what of an intent the `ui`
+    # tool was handed is malformed. None is new: the scan reaches the module
+    # because `workspace.open` offers the thread it opened or asked again
+    # by `ui.thread.show`'s one definition (`Aqua.Intents.validate/1`). The
+    # number may only go down.
+    "apps/cyfr/lib/aqua/intents.ex" => 7,
     # The reference grammar's sentences, each naming the fix, among them
     # the refusals of a long-form reference, of s: and of a kindless one:
     # one grammar, one error shape.

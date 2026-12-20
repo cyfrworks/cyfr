@@ -3579,22 +3579,23 @@ defmodule PrismWeb.AquaPanelLiveTest do
       # tab at once.
       render_click(a, "close", %{})
       fire!(me, earlier, "Weekly")
-      wait_until(fn -> summed(b) == {3, 3} end, 5_000, "the post counted")
+      wait_until(fn -> summed(b) == {4, 4} end, 5_000, "the post counted")
 
       # Folded, the row has the numbers of its rows, and what comes there
-      # and is read elsewhere moves them; chats the same.
+      # and is read elsewhere moves them; chats the same. The archived job
+      # holds two of them, its report and the post after it.
       press!(b, "#aqua-strip-earlier")
-      assert says_foot.(b) =~ "2 unread"
-      assert summed(b) == {3, 3}
-      fire!(me, earlier, "Weekly")
-      wait_until(fn -> says_foot.(b) =~ "3 unread" end, 5_000, "the folded day's post counted")
+      assert says_foot.(b) =~ "3 unread"
       assert summed(b) == {4, 4}
+      fire!(me, earlier, "Weekly")
+      wait_until(fn -> says_foot.(b) =~ "4 unread" end, 5_000, "the folded day's post counted")
+      assert summed(b) == {5, 5}
       press!(a, "#aqua-strip-thread-#{earlier.id} button")
-      wait_until(fn -> says_foot.(b) =~ "1 unread" end, 5_000, "the day read in the other window")
-      assert summed(b) == {2, 2}
+      wait_until(fn -> says_foot.(b) =~ "2 unread" end, 5_000, "the day read in the other window")
+      assert summed(b) == {3, 3}
 
       {:ok, _} = Sanctum.SharedThreads.archive(instance(), user.user_id, team.id)
-      wait_until(fn -> counts(b) == {2, 1} end, 5_000, "the archived chat on its tab")
+      wait_until(fn -> counts(b) == {3, 1} end, 5_000, "the archived chat on its tab")
       chats!(b)
       assert says_foot.(b) =~ ~s(aria-label="Archived chats, 1 unread")
       assert summed(b) == {1, 1}
