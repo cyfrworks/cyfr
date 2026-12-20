@@ -32,11 +32,15 @@ defmodule Aqua.IntentsTest do
     end
   end
 
-  test "ui.thread.show is a thread's link by its id, and nothing else" do
+  test "ui.thread.show is a thread's or a chat's link by its id, carrying it, and nothing else" do
     id = Prima.UUID7.generate_id("thread")
+    chat = Prima.UUID7.generate_id("sth")
 
     assert Intents.validate(%{"kind" => "ui.thread.show", "thread" => id}) ==
-             {:ok, %{kind: "navigate", to: "/?shell=threads&ref=" <> id}}
+             {:ok, %{kind: "navigate", to: "/?shell=threads&ref=" <> id, thread: id}}
+
+    assert Intents.validate(%{"kind" => "ui.thread.show", "thread" => chat}) ==
+             {:ok, %{kind: "navigate", to: "/?shell=threads&ref=" <> chat, thread: chat}}
 
     for args <- [
           %{},
@@ -47,6 +51,8 @@ defmodule Aqua.IntentsTest do
           %{"thread" => 42},
           %{"thread" => ["daily"]},
           %{"thread" => "req_" <> Prima.UUID7.generate()},
+          %{"thread" => "sth_-"},
+          %{"thread" => "shm_" <> Prima.UUID7.generate()},
           %{"thread" => "thread_-"},
           %{"thread" => "thread_" <> String.upcase(Prima.UUID7.generate())},
           %{"thread" => id <> "/../x"},

@@ -101,6 +101,9 @@ defmodule PrismWeb.SharedThreadLive do
     socket =
       socket
       |> assign(:thread_id, thread_id)
+      # Opened by Aqua's take of the person to it (`PrismWeb.AquaPanelLive`):
+      # its box mounts without taking the keyboard.
+      |> assign(:taken, session["taken"] == true)
       |> assign(:thread, nil)
       |> assign(:gone, nil)
       |> assign(:people, [])
@@ -1227,6 +1230,7 @@ defmodule PrismWeb.SharedThreadLive do
             id="shared-input"
             name="content"
             phx-hook="AquaChat"
+            data-taken={@taken}
             data-author={@context.user_id}
             data-thread={@thread_id}
             phx-change="update_input"

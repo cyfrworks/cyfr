@@ -145,18 +145,39 @@ defmodule PrismWeb.ThreadPaneLive do
   it is pressed or shut, and never followed, so
   the page the person is reading stays, a tincture's as a button, "Open
   ‹name›", whose one press opens it on the desktop, and a thread's
-  (`ui.thread.show`) the same by its title, and a page Settings names the
+  (`ui.thread.show`) the same by its title, a chat's by its one name as
+  the person's own seat reads it, and a page Settings names the
   same by that page's name, with the name a new form there is filled
   with ("Open Schedules with “…” filled in"); an address no page names is
   offered as it is. Every other intent is pushed
-  as `aqua:intents` naming this pane. Nothing a turn asks moves the
-  person's screen: every move is their own press. The panel keeps a copy of
+  as `aqua:intents` naming this pane. A turn moves the person's screen
+  only to a thread they asked to go to, as below; every other move is
+  their own press. The panel keeps a copy of
   the offers (`links` of the session it mounts a pane with), so a pane put
   away and mounted again offers what it offered, but for a thread's link
   whose thread is gone: one deleted while the pane stands leaves at once
   (`Cyfr.Bus.ThreadListed` `:removed`), and a pane mounted again offers
   none that leads nowhere. A thread Aqua's daily turn opened or asked
   again (`workspace.open`) is offered the same way, by that call itself.
+
+  ## Going where the person asked
+
+  A thread's link (`ui.thread.show`) is the one offer a turn's end may
+  follow for the person, as their press on it would, and the pane decides
+  it from what it knows. The turn was started by a message this pane sent
+  (the announcement names the turn's message, and the pane keeps the ids
+  of the messages it sent), so no other screen of the person's, no other
+  person's, and no turn nobody asked from it (a schedule's, a nudge's, a
+  crew member's, or `workspace.open`'s own offer, which names no message)
+  is followed. The pane shows a daily thread. The turn ended completed:
+  one in error or stopped follows nothing. Nothing was pressed, typed,
+  pasted or dropped on the page since that send: the pane's hook says so
+  once (`touched`, which carries nothing and can only hold the move back,
+  so a page that never says it loses only its own protection). The last
+  thread the turn linked and this pane offered is then asked of the host
+  (`{:switch, id}`), which opens it as a press of the link lands, while
+  the panel is open before the person, covered by no page and asking
+  about no chat. In every other case the link stands under the reply.
 
   The panel's own header names Aqua and the thread, so the pane draws no
   name or thread label of its own, and its model override, soul or crew
@@ -300,8 +321,13 @@ defmodule PrismWeb.ThreadPaneLive do
         if(connected?(socket), do: model_ready(ctx, agents(ctx)), else: :pending)
       )
       |> assign(:own?, Users.own_athanor?(ctx.instance, ctx.user_id, ctx.athanor_id))
-      |> assign(:links, leading(Map.get(session, "links", %{}), &thread_of(ctx, &1)))
+      |> assign(:links, leading(Map.get(session, "links", %{}), &linked(ctx, &1)))
       |> assign(:held_send, nil)
+      # The ids of the messages this pane sent since the page was last
+      # touched, and the thread a turn answering one of them linked to be
+      # taken to ("Going where the person asked").
+      |> assign(:sent, MapSet.new())
+      |> assign(:going, nil)
       |> assign(:model_override, nil)
       |> assign(:models_by_provider, %{})
       |> assign(:models_loaded, false)
@@ -379,6 +405,18 @@ defmodule PrismWeb.ThreadPaneLive do
   end
 
   defp thread_of(_ctx, _none), do: nil
+
+  # A thread a link may name: one of the athanor's, or a chat the person
+  # sits in that neither they nor its people archived, read through their
+  # own seat, titled with its one name; nil for any other.
+  defp linked(ctx, "sth_" <> _ = id) do
+    case PrismWeb.Ops.call_tool(ctx, "shared_thread.get", %{"thread" => id}) do
+      {:ok, %{status: "active", archived_by_you: false, name: name}} -> %{title: name}
+      _gone -> nil
+    end
+  end
+
+  defp linked(ctx, id), do: thread_of(ctx, id)
 
   # A daily or a workspace thread: one the person archives.
   defp room?(%{kind: kind}), do: kind in ["daily", "workspace"]
@@ -841,6 +879,7 @@ defmodule PrismWeb.ThreadPaneLive do
     # only then.
     |> assign(:turn_replied, false)
     |> assign(:cancel_requested, false)
+    |> assign(:going, nil)
   end
 
   defp apply_live(socket, %{} = live) do
@@ -1151,6 +1190,13 @@ defmodule PrismWeb.ThreadPaneLive do
   def handle_event(taken, %{"to" => to}, socket) when taken in ["dismiss_link", "follow_link"],
     do: {:noreply, put_links(socket, Enum.reject(links_here(socket.assigns), &(&1.to == to)))}
 
+  # The page was pressed, typed, pasted or dropped on, or left for a frame,
+  # since this pane's latest send (the pane's hook, once each send): every
+  # send before it is forgotten, so no turn answering one takes the person
+  # anywhere. It carries nothing, and can only hold a move back.
+  def handle_event("touched", _params, socket),
+    do: {:noreply, assign(socket, sent: MapSet.new(), going: nil)}
+
   def handle_event("validate_upload", _params, socket), do: {:noreply, socket}
 
   def handle_event("cancel_upload", %{"ref" => ref}, socket) do
@@ -1264,6 +1310,13 @@ defmodule PrismWeb.ThreadPaneLive do
   # The thread it is already on is left alone: a host that patched its
   # address to the thread this pane just created must not reset the tape.
   # `:new` turns it to new work not yet sent (`draft/1`).
+  # The host took the person where a thread's link under this thread led,
+  # as a press of it would: the link is taken, as a pressed one is.
+  def handle_info({:followed, id}, socket) do
+    links = Enum.reject(links_here(socket.assigns), &(linked_thread(&1.to) == id))
+    {:noreply, put_links(socket, links)}
+  end
+
   def handle_info({:switch_thread, id}, socket) do
     if id == on(socket) do
       {:noreply, socket}
@@ -1425,6 +1478,7 @@ defmodule PrismWeb.ThreadPaneLive do
     socket = assign(socket, :announcement, "Aqua is thinking.")
 
     socket
+    |> assign(:going, nil)
     |> assign(:turn_replied, false)
     |> assign(:running, true)
     |> assign(:paused, false)
@@ -1449,7 +1503,9 @@ defmodule PrismWeb.ThreadPaneLive do
     |> assign(:paused, true)
   end
 
-  defp handle_thread_event(socket, :turn_finished, _data) do
+  defp handle_thread_event(socket, :turn_finished, data) do
+    socket = go(socket, data)
+
     said =
       if socket.assigns.turn_replied, do: "Aqua replied.", else: "Aqua stopped without a reply."
 
@@ -1467,8 +1523,10 @@ defmodule PrismWeb.ThreadPaneLive do
 
   # Client intents are the sender's alone: another member's browser must
   # not navigate because this one asked.
-  defp handle_thread_event(socket, :intents, %{intents: intents, user_id: user_id}) do
-    if user_id == socket.assigns.context.user_id, do: push_intents(socket, intents), else: socket
+  defp handle_thread_event(socket, :intents, %{intents: intents, user_id: user_id} = data) do
+    if user_id == socket.assigns.context.user_id,
+      do: socket |> push_intents(intents) |> going(intents, data[:message_id]),
+      else: socket
   end
 
   defp handle_thread_event(socket, :error, text), do: put_flash(socket, :error, text)
@@ -1591,7 +1649,7 @@ defmodule PrismWeb.ThreadPaneLive do
 
       case offer(socket, envelope) do
         {:refused, socket} -> {:noreply, socket}
-        {_taken, socket} -> {:noreply, drop_files(socket)}
+        {_taken, socket} -> {:noreply, socket |> drop_files() |> watching(message_id)}
       end
     else
       {:error, reason} -> {:noreply, refuse(socket, reason)}
@@ -2104,6 +2162,44 @@ defmodule PrismWeb.ThreadPaneLive do
     )
   end
 
+  # A send this pane made: its message is one of the pane's, and the page
+  # is watched for a touch (`aqua:watch`, the pane's hook).
+  defp watching(socket, message_id) do
+    socket
+    |> update(:sent, &MapSet.put(&1, message_id))
+    |> push_event("aqua:watch", %{pane: pane_id(socket)})
+  end
+
+  # The thread a turn of this pane's own send linked on a daily thread, as
+  # offered under it: the last one stands to be taken to.
+  defp going(%{assigns: %{thread: %{kind: "daily"}, sent: sent}} = socket, intents, message_id)
+       when is_binary(message_id) do
+    offered = MapSet.new(links_here(socket.assigns), & &1.to)
+    route = socket.assigns.athanor_route
+
+    target =
+      for %{thread: id, to: to} when is_binary(id) <- intents,
+          MapSet.member?(offered, PrismWeb.Nav.href(to, route)),
+          do: id
+
+    if MapSet.member?(sent, message_id) and target != [],
+      do: assign(socket, :going, List.last(target)),
+      else: socket
+  end
+
+  defp going(socket, _intents, _message_id), do: socket
+
+  # The turn ended completed, and the page was not touched since the send
+  # it answers (a touch forgets every send before it): the thread it linked
+  # is asked of the host, which takes the person there by the link's own
+  # road; any other end takes no one anywhere.
+  defp go(%{assigns: %{going: id}} = socket, %{status: "completed"}) when is_binary(id) do
+    tell_host(socket, {:switch, id})
+    assign(socket, :going, nil)
+  end
+
+  defp go(socket, _end), do: assign(socket, :going, nil)
+
   # Navigate intents are page paths (`/activities`); the athanor this pane
   # is on is added here, so the assistant never addresses another athanor's
   # pages. A navigate never moves the page the person is reading: it is
@@ -2203,7 +2299,7 @@ defmodule PrismWeb.ThreadPaneLive do
           {:ok, name}
 
         %{"shell" => "threads", "ref" => id} ->
-          with %{} = thread <- thread_of(ctx, id) || :error, do: {:ok, room_name(thread)}
+          with %{} = thread <- linked(ctx, id) || :error, do: {:ok, room_name(thread)}
 
         _other ->
           {:ok, nil}

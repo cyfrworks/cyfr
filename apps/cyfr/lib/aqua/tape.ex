@@ -375,7 +375,7 @@ defmodule Aqua.Tape do
       announce_lists(ctx, turn.thread_id, {:ended, finished})
       if finished.line, do: broadcast(ctx, turn.thread_id, :message, finished.line)
       if finished.report, do: broadcast(ctx, turn.thread_id, :message, finished.report)
-      broadcast(ctx, turn.thread_id, :turn_finished, nil)
+      broadcast(ctx, turn.thread_id, :turn_finished, %{status: status})
       if finished.asking_thread_id, do: wake_crew(ctx)
       end_fire(ctx, finished)
       {:ok, finished}
@@ -1039,7 +1039,7 @@ defmodule Aqua.Tape do
     cancelled
     |> Enum.map(& &1.thread_id)
     |> Enum.uniq()
-    |> Enum.each(&broadcast(ctx, &1, :turn_finished, nil))
+    |> Enum.each(&broadcast(ctx, &1, :turn_finished, %{status: "cancelled"}))
   end
 
   @doc """

@@ -576,9 +576,10 @@ defmodule Aqua.PromptTest do
   # An athanor keeps its own copy of the soul across a release
   # (`Aqua.Files.Template`): an older copy still tells Aqua to show the
   # thread after `workspace.open`, and the prelude every turn reads says
-  # what showing one does.
-  test "a soul whose copy says to show the new thread is told by the prelude that it moves " <>
-         "no screen",
+  # what showing one does: it takes the person there only when they asked
+  # to go, and its words must be true whether it did or left a link.
+  test "a soul whose copy says to show the new thread is told by the prelude when showing one " <>
+         "moves the screen, and to say what is true of both outcomes",
        %{ctx: ctx} do
     shipped = File.read!(Path.expand("../../../../seed/aqua/aqua.md", __DIR__))
 
@@ -614,12 +615,28 @@ defmodule Aqua.PromptTest do
     assert instructions =~ "end your turn by showing them\nthe new thread with `ui.thread.show`"
 
     assert instructions =~
-             "- You cannot move the person's screen. A page, a record or a thread you\n" <>
-               "  point at is a link under this thread, and their press on it is how\n" <>
-               "  they get there: say the link is below, never that you opened it or\n" <>
-               "  took them there.\n"
+             "- `ui.thread.show` takes them to a thread of theirs by its id, a daily or\n" <>
+               "  workspace thread (`thread_...`) or a chat they sit in (`sth_...`), when\n" <>
+               "  they ask to go to one, and only then. From today's thread it happens as\n" <>
+               "  your turn ends, if they are still there and have touched nothing since\n" <>
+               "  they wrote; otherwise, and from any other thread always, its link\n" <>
+               "  stands below your reply. You cannot know which, so say what is true of\n" <>
+               "  both"
+
+    assert instructions =~ "Never say they are there."
 
     assert instructions =~ "`workspace.open` needs no link from you"
+  end
+
+  # The `ui` tool reaches every turn, a workspace thread's Aqua and a crew
+  # member's too, and only today's thread's pane ever takes the person
+  # anywhere: its description says so, in words true of both outcomes.
+  test "the ui tool says a thread is opened from today's thread alone, and the link stands from any other" do
+    {tools, _unhanded} = Aqua.Loop.Request.tools(%{})
+    assert %{"description" => said} = Enum.find(tools, &(&1["name"] == "ui"))
+    assert said =~ "From today's thread, a thread they asked to go to (ui.thread.show)"
+    assert said =~ "otherwise, and from any other thread always, its link stands below"
+    assert said =~ "You cannot tell which, so say what is true of both."
   end
 
   test "the console prelude is part of the one composition, and lists no approvals", %{ctx: ctx} do

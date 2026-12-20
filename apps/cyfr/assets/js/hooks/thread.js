@@ -21,6 +21,15 @@
 //   dropped. It is kept in sessionStorage under this pane's id, and offered
 //   back as `restore_draft` when the pane mounts, so a reload mid-wait
 //   retries the same send under the same identity.
+// - `aqua:watch` (`{pane}`) follows each send of this pane: the first
+//   press, key, paste or drop anywhere on the page after it, or the page
+//   losing the focus (to a canvas app's frame, whose own events the page
+//   never hears), is told once as `touched`, which carries nothing. The server takes the person to a
+//   thread their message asked for only while none was told (the pane's
+//   "Going where the person asked"), so this can only hold a move back.
+
+// What counts as the person being at something since their send.
+const TOUCHES = ["click", "keydown", "paste", "drop"]
 
 import {isMac} from "../platform.js"
 
@@ -72,6 +81,10 @@ const Thread = {
 
     this.el.addEventListener("keydown", this._onKeyDown)
 
+    this.handleEvent("aqua:watch", ({pane}) => {
+      if (pane === this.el.id) this._watch()
+    })
+
     this.handleEvent("aqua:intents", ({pane, intents}) => {
       if (pane !== this.el.id || !Array.isArray(intents)) return
       for (const intent of intents) {
@@ -82,6 +95,24 @@ const Thread = {
         }
       }
     })
+  },
+
+  // Watched afresh: the first touch after this is told, once.
+  _watch() {
+    this._unwatch()
+    this._onTouch = () => {
+      this._unwatch()
+      this.pushEventTo(this.el, "touched", {})
+    }
+    for (const kind of TOUCHES) document.addEventListener(kind, this._onTouch, true)
+    window.addEventListener("blur", this._onTouch)
+  },
+
+  _unwatch() {
+    if (!this._onTouch) return
+    for (const kind of TOUCHES) document.removeEventListener(kind, this._onTouch, true)
+    window.removeEventListener("blur", this._onTouch)
+    this._onTouch = null
   },
 
   _dispatchIntent(intent) {
@@ -100,6 +131,7 @@ const Thread = {
   },
 
   destroyed() {
+    this._unwatch()
     if (this._onKeyDown) {
       this.el.removeEventListener("keydown", this._onKeyDown)
     }

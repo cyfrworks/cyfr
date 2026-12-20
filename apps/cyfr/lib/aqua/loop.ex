@@ -149,6 +149,8 @@ defmodule Aqua.Loop do
                         "them: the person can make this schedule on the Schedules page themself"
   @schedule_form_offered "The New Schedule form, filled in with this, is linked under the chat. " <>
                            "Nothing is scheduled until the person opens it and presses Create."
+  @no_thread_shown "ui.thread.show: no thread or chat of the person's by that id is open to " <>
+                     "them, so nothing is shown: it may be gone or archived, or not theirs"
 
   defmodule State do
     @moduledoc false
@@ -1808,8 +1810,14 @@ defmodule Aqua.Loop do
   end
 
   defp execute(%State{} = state, _step, %Call{kind: :ui, args: args}) do
-    with {:ok, intent} <- Aqua.Intents.validate(args) do
-      announce(state, :intents, %{intents: [intent], user_id: ctx(state).user_id})
+    with {:ok, intent} <- Aqua.Intents.validate(args),
+         :ok <- showable(ctx(state), intent) do
+      announce(state, :intents, %{
+        intents: [intent],
+        user_id: ctx(state).user_id,
+        message_id: state.turn.message_id
+      })
+
       {:ok, "done"}
     end
   end
@@ -1855,6 +1863,28 @@ defmodule Aqua.Loop do
   # A handed tool as MCP's Tool object, the shape `tools.list` answers.
   defp listed(%{"name" => name, "description" => description, "parameters" => schema}),
     do: %{"name" => name, "description" => description, "inputSchema" => schema}
+
+  # A thread's link names a thread the turn's person may open as their
+  # press would: one of their athanor's not archived, or a chat they sit
+  # in that neither they nor its people archived, read through their own
+  # seat. Any other is
+  # refused in one sentence, the same for one that is gone, archived or
+  # another person's, so the refusal tells nothing of whose it is.
+  defp showable(ctx, %{thread: "sth_" <> _ = id}) do
+    case Sanctum.SharedThreads.get(ctx.instance, ctx.user_id, id) do
+      {:ok, %{status: "active", archived_by_you: false}} -> :ok
+      _gone -> {:error, {:invalid_argument, @no_thread_shown}}
+    end
+  end
+
+  defp showable(ctx, %{thread: id}) do
+    case Tape.thread(ctx, id) do
+      {:ok, %{archived_at: nil}} -> :ok
+      _gone -> {:error, {:invalid_argument, @no_thread_shown}}
+    end
+  end
+
+  defp showable(_ctx, _intent), do: :ok
 
   # A reagent's schedule asked by the turn, offered to the sender as the
   # form they press Create on: a link, as any page pointed at is.
