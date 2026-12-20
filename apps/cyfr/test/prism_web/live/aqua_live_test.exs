@@ -1340,6 +1340,110 @@ defmodule PrismWeb.AquaLiveTest do
       Cyfr.Test.Sandbox.end_views()
     end
 
+    # An install that failed is the program's outcome, as a check's is:
+    # every page open says it when it ends, with the installer's words and
+    # Install again, a page opened later says the same, and nothing asks
+    # the program that is not there. An install that ends well ends it on
+    # every page.
+    test "an install that fails is told on every page open and on a fresh one, its program " <>
+           "asked nothing, and an install that ends well ends it everywhere",
+         %{conn: conn, ctx: ctx} do
+      fake = backends!()
+      program = "#aqua-program-opencode"
+      failed = "Install failed"
+
+      read =
+        "OpenCode's installer took too long, so CYFR stopped it. It last said: " <>
+          "Downloading release pack…"
+
+      {elsewhere, _html} = mount_athanor(conn, "/aqua")
+
+      settled(
+        fn -> has_element?(elsewhere, program <> ~s([data-state="program_missing"])) end,
+        "the other screen"
+      )
+
+      {programs, _html} = mount_athanor(conn, "/programs")
+      {view, _html} = mount_athanor(conn, "/aqua")
+      settled(fn -> has_element?(view, program <> ~s( [data-test="set-up"])) end, "the page")
+      view |> element(program <> ~s( [data-test="set-up"])) |> render_click()
+      view |> element(~s([data-test="set-up-install"])) |> render_click()
+      confirmed!(ctx, "programs.create")
+      settled(fn -> rows(ctx, "opencode") != [] end, "the row")
+      assert [row] = rows(ctx, "opencode")
+
+      view
+      |> element(~s(#set-up-window button[phx-click="close"][aria-label="Close"]))
+      |> render_click()
+
+      told = fn page ->
+        has_element?(page, program, failed) and has_element?(page, program, read)
+      end
+
+      on_programs = ~s([data-install-failed="opencode"])
+
+      drives!(
+        fake,
+        row,
+        fn ->
+          told.(elsewhere) and told.(view) and has_element?(programs, on_programs, read)
+        end,
+        %{
+          "update" =>
+            &%{
+              "t" => "refused",
+              "id" => &1["id"],
+              "reason" =>
+                "OpenCode's installer failed: Downloading release pack…\n" <>
+                  "[CYFR stopped it before it ended.]"
+            },
+          # A page that learnt of the row before its install began may have
+          # asked it, and a driver answers so of a program not there.
+          "models" =>
+            &%{
+              "t" => "refused",
+              "id" => &1["id"],
+              "reason" => "OpenCode did not list its models: it did not start"
+            }
+        }
+      )
+
+      for page <- [elsewhere, view] do
+        assert has_element?(page, program <> ~s([data-state="install_failed"]))
+        assert has_element?(page, program <> ~s( [data-test="install"]), "Install again")
+        refute has_element?(page, program, "Not checked")
+      end
+
+      assert has_element?(programs, ~s([data-test="install"]), "Install again")
+
+      # Set up's window, opened on a page that did not begin it, says it too.
+      render_click(elsewhere, "set_up", %{"program" => "opencode"})
+      assert has_element?(elsewhere, "#set-up-install", read)
+      assert has_element?(elsewhere, ~s([data-test="set-up-install"]), "Install")
+
+      elsewhere
+      |> element(~s(#set-up-window button[phx-click="close"][aria-label="Close"]))
+      |> render_click()
+
+      {fresh, _html} = mount_athanor(conn, "/aqua")
+      settled(fn -> told.(fresh) and idle?(fresh) end, "the fresh page")
+      refute has_element?(fresh, program, "Check failed")
+      assert asked_of(fake, row) == []
+
+      fresh |> element(program <> ~s( [data-test="install"])) |> render_click()
+      ready = &has_element?(&1, program, "No sign-in needed")
+
+      drives!(fake, row, fn -> Enum.all?([elsewhere, view, fresh], ready) end, %{
+        "update" => &%{"t" => "updated", "id" => &1["id"], "after" => "1.18.2"},
+        "check" => &%{"t" => "ready", "id" => &1["id"]},
+        "models" => &listed(&1["id"], listing(), row)
+      })
+
+      for page <- [elsewhere, view, fresh], do: refute(has_element?(page, program, failed))
+      settled(fn -> not has_element?(programs, on_programs) end, "the Programs page")
+      Cyfr.Test.Sandbox.end_views()
+    end
+
     # A half-installed program refuses what asks it. What it said then goes
     # with a good install, and no page keeps it.
     test "what a program said before it was there goes once its install ended well",
@@ -8298,6 +8402,18 @@ defmodule PrismWeb.AquaLiveTest do
 
   # Whether the page holds no ask of a program, out or waiting.
   defp idle?(view), do: match?(%{out: nil, waiting: []}, :sys.get_state(view.pid).socket.assigns)
+
+  # The commands sent to `row`'s sessions since, the mailbox's, by type.
+  defp asked_of(fake, row) do
+    receive do
+      {:session, "send", %{"lines" => [line], "session" => session}, _fields} ->
+        if Map.has_key?(ScriptedBackends.sessions(fake, row.id), session),
+          do: [Jason.decode!(line)["t"] | asked_of(fake, row)],
+          else: asked_of(fake, row)
+    after
+      300 -> []
+    end
+  end
 
   # Check again pressed: it reads Checking… and takes no press meanwhile.
   defp check_all!(view) do

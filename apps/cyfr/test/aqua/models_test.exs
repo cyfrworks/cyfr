@@ -200,7 +200,8 @@ defmodule Aqua.ModelsTest do
       version: nil,
       checked: nil,
       checking: false,
-      installing: false
+      installing: false,
+      install: nil
     }
 
     agent = %{"program" => name}
@@ -227,7 +228,7 @@ defmodule Aqua.ModelsTest do
     end
 
     assert Aqua.known_program(ctx, agent) ==
-             Map.merge(known, %{checking: false, installing: false})
+             Map.merge(known, %{checking: false, installing: false, install: nil})
 
     assert Aqua.known_program(ctx, %{"brain_ref" => "r:local.openai"}) == nothing
 

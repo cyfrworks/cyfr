@@ -316,6 +316,7 @@ defmodule PrismWeb.AquaLive do
           case params["start"] do
             "sign_in" -> :sign_in
             "check" -> :check
+            "install" -> :install
             _none -> nil
           end
 
@@ -415,7 +416,11 @@ defmodule PrismWeb.AquaLive do
   def handle_event("check_all", params, %{assigns: assigns} = socket) do
     named = fn name -> params["program"] in [nil, name] end
     names = Enum.filter(standing(assigns.programs, assigns.agents_read), named)
-    busy? = &(is_map_key(assigns.checking, &1) or is_map_key(assigns.installs, &1))
+
+    busy? =
+      &(is_map_key(assigns.checking, &1) or is_map_key(assigns.installs, &1) or
+          known(socket, &1).install != nil)
+
     {:noreply, check_programs(socket, Enum.reject(names, busy?))}
   end
 
@@ -1126,7 +1131,15 @@ defmodule PrismWeb.AquaLive do
   # authorizes nothing until it answered, so asking takes the last answer
   # away.
   defp ask(%{assigns: %{installs: installs}} = socket, items) do
-    items = Enum.reject(items, fn item -> is_map_key(installs, elem(item, 1)) end)
+    # Nor is one whose install failed: it is not there (`Opus.Brain`).
+    items =
+      Enum.reject(items, fn item ->
+        name = elem(item, 1)
+
+        is_map_key(installs, name) or
+          (match?({:ask, _name, _by}, item) and known(socket, name).install != nil)
+      end)
+
     names = for {:ask, name, _by} <- items, do: name
 
     socket
@@ -1823,8 +1836,9 @@ defmodule PrismWeb.AquaLive do
     """
   end
 
-  # A row's own notice, else, but while its program is being installed, why
-  # it last did not answer, why its list did not come, or what it said as it
+  # Why its program's last install failed, the owner's word; else the row's
+  # own notice; else, but while its program is being installed, why it last
+  # did not answer, why its list did not come, or what it said as it
   # answered signed out.
   defp row_said(name, said, listings, known) do
     known = known[name]
@@ -1836,6 +1850,7 @@ defmodule PrismWeb.AquaLive do
       end
 
     cond do
+      failed = SetUpComponent.install_failed(known) -> {:error, failed}
       said[name] -> said[name]
       match?(%{installing: true}, known) -> nil
       SetUpComponent.unanswered(known) -> {:error, SetUpComponent.why_unanswered(known, heard)}
@@ -2006,6 +2021,7 @@ defmodule PrismWeb.AquaLive do
   @waits %{
     checking: "Checking…",
     installing: "Installing…",
+    install_failed: "Install failed",
     not_checked: "Not checked",
     check_failed: "Check failed",
     no_answer: "No answer",

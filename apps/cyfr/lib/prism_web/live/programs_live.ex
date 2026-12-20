@@ -298,6 +298,7 @@ defmodule PrismWeb.ProgramsLive do
           case params["start"] do
             "sign_in" -> :sign_in
             "check" -> :check
+            "install" -> :install
             _none -> nil
           end
 
@@ -1869,6 +1870,19 @@ defmodule PrismWeb.ProgramsLive do
                     </div>
                   </td>
                 </tr>
+                <%!-- Why its program's last install failed, the owner's
+                      word, while no press on the row answered since. --%>
+                <tr
+                  :if={!(@answer && @answer.at == server[:name]) && install_failed(server)}
+                  class="block @4xl:table-row"
+                  data-install-failed={server[:name]}
+                >
+                  <td colspan="5" class="block min-w-0 px-4 pb-3 @4xl:table-cell">
+                    <p role="status" class="text-note text-status-warning wrap-anywhere">
+                      {install_failed(server)}
+                    </p>
+                  </td>
+                </tr>
                 <%!-- What the last press on this row answered, under it. --%>
                 <tr
                   :if={@answer && @answer.at == server[:name] && !@answer[:field]}
@@ -1994,6 +2008,9 @@ defmodule PrismWeb.ProgramsLive do
   defp brain_program(_server), do: nil
 
   defp known(%{name: name, brain: %{known: known}}), do: %{name => known}
+
+  defp install_failed(%{brain: %{known: known}}), do: SetUpComponent.install_failed(known)
+  defp install_failed(_server), do: nil
 
   defp title(server) do
     case server[:brain] && Opus.Programs.Definition.brain(server[:name]) do

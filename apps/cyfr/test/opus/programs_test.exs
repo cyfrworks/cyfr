@@ -2792,7 +2792,16 @@ defmodule Opus.ProgramsTest do
       }
 
       checked = %{at: ~U[2026-12-09 10:00:00Z], ready: true}
-      known = %{account: :signed_in, listing: listing, version: "2.1.337", checked: checked}
+      install = %{at: ~U[2026-12-09 09:00:00Z], reason: "Claude Code's installer failed."}
+
+      known = %{
+        account: :signed_in,
+        listing: listing,
+        version: "2.1.337",
+        checked: checked,
+        install: install
+      }
+
       places = [{row.id, row.epoch}, {row.id, row.epoch + 1}, {"mcp_another", row.epoch}]
 
       keys =
@@ -2820,7 +2829,8 @@ defmodule Opus.ProgramsTest do
         version: nil,
         checked: nil,
         checking: false,
-        installing: false
+        installing: false,
+        install: nil
       }
 
       assert Opus.Brain.known(ctx, row.id, row.epoch) == nothing

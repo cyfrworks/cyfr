@@ -138,6 +138,7 @@ defmodule PrismWeb.SetUpComponent do
       case assigns[:start] do
         :sign_in -> &sign_in/1
         :check -> &check/1
+        :install -> &install/1
         _none -> nil
       end
 
@@ -524,8 +525,9 @@ defmodule PrismWeb.SetUpComponent do
     %{
       row: row,
       installing: installing,
+      install_failed: install_failed(known),
       installed:
-        row == :ready and not installing and
+        row == :ready and not installing and install_failed(known) == nil and
           (account in [:signed_in, :signed_out] or known[:version] != nil or
              match?(%{ready: true}, known[:checked]) or
              (account == nil and not match?(%{ready: false}, known[:checked]))),
@@ -550,6 +552,7 @@ defmodule PrismWeb.SetUpComponent do
     case known[name] do
       %{installing: true} -> "installing"
       %{checking: true} -> "checking"
+      %{install: %{}} -> "install_failed"
       %{account: account} when account != nil -> to_string(account)
       _neither -> "installed"
     end
@@ -578,6 +581,7 @@ defmodule PrismWeb.SetUpComponent do
       {"installed", _check} -> "Installed"
       {"checking", _check} -> "Checking…"
       {"installing", _check} -> "Installing…"
+      {"install_failed", _check} -> "Install failed"
       {"not_checked", _check} -> "Not checked"
       {"program_missing", _check} -> "Not installed"
       _other -> nil
@@ -597,7 +601,8 @@ defmodule PrismWeb.SetUpComponent do
       {"signed_in", _check} ->
         "text-status-success"
 
-      {state, _check} when state in ["signed_out", "program_disabled", "program_unfit"] ->
+      {state, _check}
+      when state in ["signed_out", "install_failed", "program_disabled", "program_unfit"] ->
         "text-status-warning"
 
       {"model_unavailable", _check} ->
@@ -617,12 +622,22 @@ defmodule PrismWeb.SetUpComponent do
   @spec unanswered(map() | nil) :: :check_failed | :no_answer | nil
   def unanswered(%{checking: true}), do: nil
   def unanswered(%{installing: true}), do: nil
+  def unanswered(%{install: %{}}), do: nil
 
   def unanswered(%{account: account, checked: %{ready: false} = checked})
       when account in [nil, :signed_in, :not_checked],
       do: if(checked[:reason], do: :check_failed, else: :no_answer)
 
   def unanswered(_answered), do: nil
+
+  @doc """
+  Why a program's last install failed, in the owner's words
+  (`Opus.Brain.install_words/1`), nil while nothing says it failed.
+  """
+  @spec install_failed(map() | nil) :: String.t() | nil
+  def install_failed(%{installing: true}), do: nil
+  def install_failed(%{install: %{reason: reason}}), do: reason
+  def install_failed(_known), do: nil
 
   @doc """
   Why a program last did not answer (`unanswered/1`), in the words every
@@ -645,7 +660,8 @@ defmodule PrismWeb.SetUpComponent do
   @doc """
   A program row's one button, its next step, which opens the window
   through the page's `set_up` event: Set up on its steps, Sign in on its
-  sign-in started, Check on its check. A row whose last check was not
+  sign-in started, Check on its check, Install again on its install
+  started, for a program whose last install failed. A row whose last check was not
   answered, or of whose program nothing is known, offers Check: its
   answer says whether the program is there. A program with no sign-in step has its check
   left until a check answered, and a row that stands as none of these has
@@ -672,6 +688,7 @@ defmodule PrismWeb.SetUpComponent do
 
   defp next_step(program, known) do
     case {state(program, known), get_in(known, [program.name, :checked])} do
+      {"install_failed", _checked} -> :install
       {"not_checked", _checked} -> :check
       {state, %{ready: false}} when state in ["signed_in", "installed"] -> :check
       {"installed", %{ready: true}} when program.sign_in == :optional -> nil
@@ -682,6 +699,7 @@ defmodule PrismWeb.SetUpComponent do
     end
   end
 
+  defp next_words(:install), do: "Install again"
   defp next_words(:check), do: "Check"
   defp next_words(:set_up), do: "Set up"
   defp next_words(:sign_in), do: "Sign in"
@@ -821,7 +839,13 @@ defmodule PrismWeb.SetUpComponent do
                 >
                   Waiting for you to confirm it.
                 </span>
-                <.said :if={match?({:refused, _}, @install)} sentence={elem(@install, 1)} />
+                <%!-- The owner's word of the last install first: this
+                      window's own refusal is a press's, which the owner
+                      may not keep. --%>
+                <.said
+                  :if={@facts[:install_failed] || match?({:refused, _}, @install)}
+                  sentence={@facts[:install_failed] || elem(@install, 1)}
+                />
               </div>
             </.step>
 

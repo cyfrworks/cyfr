@@ -91,7 +91,8 @@ defmodule Aqua.Models do
     version: nil,
     checked: nil,
     checking: false,
-    installing: false
+    installing: false,
+    install: nil
   }
 
   @doc """
