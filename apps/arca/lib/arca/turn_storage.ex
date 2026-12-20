@@ -377,7 +377,7 @@ defmodule Arca.TurnStorage do
             if Map.get(attrs, :standing) == true and thread.archived_at,
               do: Arca.Repo.rollback(:thread_archived)
 
-            still_waits!(workspace, thread, Map.get(attrs, :wait))
+            still_waits!(actor, workspace, thread, Map.get(attrs, :wait))
             still_asked!(actor, Map.get(attrs, :reply_address))
             batch = Map.get(attrs, :batch)
             if batch, do: Arca.Cards.due!(actor, thread, batch, Map.get(attrs, :receipt))
@@ -1350,10 +1350,14 @@ defmodule Arca.TurnStorage do
   # room without (a nudge's turn asking, as it starts, whether its line
   # still stands).
   # arca:db-raise-ok inside the caller's transaction
-  defp work_state!(athanor_id, %Thread{kind: "workspace"} = workspace, except \\ nil) do
+  defp work_state!(
+         %Prima.Actor{athanor_id: athanor_id} = actor,
+         %Thread{kind: "workspace"} = workspace,
+         except \\ nil
+       ) do
     if waiting_card?(athanor_id, workspace.id),
       do: "needs_you",
-      else: reported(room_state(room!(athanor_id, workspace, except)), athanor_id, workspace)
+      else: reported(room_state(room!(athanor_id, workspace, except)), actor, workspace)
   end
 
   # A thread reported done with a task card still open, as its canvas
@@ -1361,10 +1365,10 @@ defmodule Arca.TurnStorage do
   # finished. The card write that closes the last one asks the rule again
   # (`settle_state!/2`), and the thread reads done with no second report.
   # arca:db-raise-ok inside the caller's transaction
-  defp reported("done", athanor_id, workspace),
-    do: if(Arca.Cards.open_task?(athanor_id, workspace), do: "open", else: "done")
+  defp reported("done", actor, workspace),
+    do: if(Arca.Cards.open_task?(actor, workspace), do: "open", else: "done")
 
-  defp reported(state, _athanor_id, _workspace), do: state
+  defp reported(state, _actor, _workspace), do: state
 
   # The table, in its order: work that can run reads `open`; a paused
   # turn, whatever waits behind it, `stopped`, its pause line saying why;
@@ -1675,7 +1679,7 @@ defmodule Arca.TurnStorage do
          %Thread{kind: "workspace"} = workspace
        ) do
     moved =
-      case work_state!(athanor_id, workspace) do
+      case work_state!(actor, workspace) do
         same when same == workspace.workspace_state ->
           workspace
 
@@ -1883,7 +1887,7 @@ defmodule Arca.TurnStorage do
   def state!(%Prima.Actor{athanor_id: athanor_id} = actor, %Thread{kind: "workspace"} = workspace)
       when is_binary(athanor_id) and athanor_id != "" do
     Arca.Repo.Errors.bound!(actor)
-    work_state!(athanor_id, workspace)
+    work_state!(actor, workspace)
   end
 
   # A crew member's turn paused or went on: its room's cards show how the
@@ -2014,24 +2018,25 @@ defmodule Arca.TurnStorage do
   # archived, reading `needs_you` or `error` since exactly the stamp the
   # post names, and for at least `quiet` seconds by the database's clock.
   # arca:db-raise-ok inside the caller's transaction
-  defp still_waits!(_workspace, _thread, nil), do: :ok
+  defp still_waits!(_actor, _workspace, _thread, nil), do: :ok
 
   # A line of a wait takes neither thread out of the archive, as new work
   # would (`new_work!/2`): an archived one admits none.
-  defp still_waits!(%Thread{archived_at: %DateTime{}}, _thread, %{}),
+  defp still_waits!(_actor, %Thread{archived_at: %DateTime{}}, _thread, %{}),
     do: Arca.Repo.rollback(:thread_archived)
 
-  defp still_waits!(_workspace, %Thread{archived_at: %DateTime{}}, %{}),
+  defp still_waits!(_actor, _workspace, %Thread{archived_at: %DateTime{}}, %{}),
     do: Arca.Repo.rollback(:thread_archived)
 
   defp still_waits!(
-         %Thread{athanor_id: athanor_id, waits_since: %DateTime{} = since} = workspace,
+         actor,
+         %Thread{waits_since: %DateTime{} = since} = workspace,
          _thread,
          %{waits_since: %DateTime{} = named, quiet: quiet}
        )
        when is_integer(quiet) and quiet > 0 do
     cond do
-      work_state!(athanor_id, workspace) not in @waiting ->
+      work_state!(actor, workspace) not in @waiting ->
         Arca.Repo.rollback(:wait_moved)
 
       DateTime.compare(since, named) != :eq ->
@@ -2046,7 +2051,7 @@ defmodule Arca.TurnStorage do
     end
   end
 
-  defp still_waits!(_workspace, _thread, _wait), do: Arca.Repo.rollback(:wait_moved)
+  defp still_waits!(_actor, _workspace, _thread, _wait), do: Arca.Repo.rollback(:wait_moved)
 
   # The row of a wait's line keeps the stamp it was checked against.
   defp with_wait(message, nil), do: message
@@ -2153,7 +2158,7 @@ defmodule Arca.TurnStorage do
     if thread.kind != "workspace", do: Arca.Repo.rollback(:not_a_workspace)
     if thread.archived_at, do: Arca.Repo.rollback(:thread_archived)
 
-    state = work_state!(athanor_id, thread)
+    state = work_state!(actor, thread)
 
     unless nudged_state?(athanor_id, thread, state),
       do: Arca.Repo.rollback({:workspace_state, state})
@@ -2478,7 +2483,7 @@ defmodule Arca.TurnStorage do
     Arca.Repo.Errors.on_file(actor, "Arca.TurnStorage.line_stands", fn ->
       case Arca.Repo.get_by(Thread, athanor_id: athanor_id, id: thread_id) do
         %Thread{kind: "workspace", archived_at: nil} = workspace ->
-          state = work_state!(athanor_id, workspace, turn_id)
+          state = work_state!(actor, workspace, turn_id)
           {:ok, nudged_state?(athanor_id, workspace, state, turn_id)}
 
         %Thread{kind: "workspace"} ->

@@ -1730,9 +1730,9 @@ defmodule Arca.Cards do
   # (`Prima.Card.open_task?/1`), as its canvas counts its tasks: what keeps
   # a reported thread from reading done (`Arca.TurnStorage`'s state rule).
   # Cards whose rows do not fold count as none. An in-transaction helper.
-  @spec open_task?(String.t(), Thread.t()) :: boolean()
+  @spec open_task?(Prima.Actor.t(), Thread.t()) :: boolean()
   # arca:db-raise-ok inside the caller's transaction
-  def open_task?(athanor_id, %Thread{kind: "workspace"} = workspace)
+  def open_task?(%Prima.Actor{athanor_id: athanor_id}, %Thread{kind: "workspace"} = workspace)
       when is_binary(athanor_id) and athanor_id != "" do
     case card_rows!(athanor_id, workspace) do
       {[], _rows} ->
