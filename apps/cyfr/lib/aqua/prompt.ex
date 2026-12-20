@@ -135,8 +135,7 @@ defmodule Aqua.Prompt do
            "to its card with `thread.post` naming it in `card`, and close a card with its " <>
            "`mark` when its work is accepted. A workspace thread is not done while a task " <>
            "card of it is still open, and reads open until none is, reported or not: go on " <>
-           "with that task, or close one no longer wanted with its `mark` `dropped`. A " <>
-           "report that lands on the daily thread may settle a card of it: close that card. " <>
+           "with that task, or close one no longer wanted with its `mark` `dropped`. " <>
            "When a member's reply asks the person, answer " <>
            "it yourself when you know the answer, or else ask the person with a card, your " <>
            "recommendation in its words.\n\n" <>
@@ -503,12 +502,14 @@ defmodule Aqua.Prompt do
     [
       "\n\n---\n\n## Where you are\n\nYou are on the person's daily thread, where they talk " <>
         "to you. Answer quick things here; open a workspace thread for real work " <>
-        "(`workspace.open`), and its report comes back here. Give that thread a tag only when " <>
-        "the person's other threads already carry one that fits it, and a new tag only when " <>
-        "they ask for one in their own words.\n\nThe person reads a report here as it " <>
-        "lands, with Open under it, so never tell it again. In a turn a report starts, do " <>
-        "what follows from it, such as a next step the person asked for, and say only " <>
-        "that, in a line. Where nothing follows, say no more than a few words."
+        "(`workspace.open`). Give that thread a tag only when the person's other threads " <>
+        "already carry one that fits it, and a new tag only when they ask for one in their " <>
+        "own words. Send a further ask to one already open with `workspace.open` and its " <>
+        "`workspace`.\n\n" <>
+        "Nothing of a workspace thread comes back here by itself. From here you see across " <>
+        "them: `workspace.list` says how each stands, and `thread.events` and `card.read` with " <>
+        "`thread` read one's posts and cards. Look when the person asks how something stands, " <>
+        "or before you send one a further ask."
     ]
   end
 
@@ -524,7 +525,9 @@ defmodule Aqua.Prompt do
         "`thread.post` for files, pictures and links, or a word while you wait mid-turn, " <>
         "never to say again what your reply says. When it is done, " <>
         "report it with `workspace.report` as `done`, saying what worked and what did not. " <>
-        "The report lands on the daily thread. While you wait on something " <>
+        "Its summary is shown here as this thread's closing word, so after it end your turn " <>
+        "with nothing more, or a few words, and never say the summary again. While you wait " <>
+        "on something " <>
         "outside, such as a build or a run elsewhere, say so in a post here.\n\n" <>
         "On your first turn here, read what was asked, and see with `workspace.list` how " <>
         "the person's other threads are named and tagged. With `workspace.canvas`, give this " <>

@@ -42,7 +42,7 @@ defmodule Arca.ThreadStorage do
   remains in it or in a crew thread under it; the setting's archive also
   leaves a thread with a card that waits on its person. It is an ordinary thread
   behind the list's Archived filter: it stays readable and searchable,
-  admits everything but the server's nudge and reminder (`Aqua.Nudge`),
+  admits everything but the server's nudge (`Aqua.Nudge`),
   and keeps its files. New work there takes
   it out again (`unarchive!/2`). A crew member's thread is never
   archived: it is retired (`retire/2`), never while work runs in it. No thread
@@ -2319,6 +2319,8 @@ defmodule Arca.ThreadStorage do
   stored as JSON), `:status`,
   `:execution_id`, and `:card_id`, the card a post is on: the first row
   of a card of the actor's athanor, else `{:error, {:card, :not_found}}`.
+  It names no workspace thread (`workspace_id`): nothing writes one any
+  more, and the rows earlier releases wrote with one stay as they are.
   A revision of a card is never the caller's: only the card's own writes
   (`Arca.Cards`) assign one. The thread is read inside the transaction
   and must be the actor's athanor's, else `{:error, :not_found}` with
@@ -2573,7 +2575,6 @@ defmodule Arca.ThreadStorage do
       execution_id: attrs[:execution_id],
       turn_id: attrs[:turn_id],
       client_id: attrs[:client_id],
-      workspace_id: attrs[:workspace_id],
       card_id: attrs[:card_id],
       inserted_at: now
     }

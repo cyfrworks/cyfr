@@ -157,14 +157,19 @@ defmodule Aqua.RunnerRecoveryTest do
   defp workspace_state(ctx, id),
     do: elem(Arca.ThreadStorage.get(Sanctum.Context.actor(ctx), id), 1).workspace_state
 
-  # Every workspace_report the athanor recorded, delivered or not.
+  # Every report row the athanor's workspace threads hold, oldest first:
+  # how each one's work ended, in the thread itself
+  # (`Arca.Test.Room.reports/1`).
   defp reports(ctx) do
-    from(r in Arca.Schemas.OutboxRecord,
-      where: r.athanor_id == ^ctx.athanor_id and r.kind == "workspace_report",
-      select: r.snapshot
-    )
-    |> Arca.Repo.all()
-    |> Enum.map(&Jason.decode!/1)
+    for report <- Arca.Test.Room.reports(Sanctum.Context.actor(ctx)) do
+      %{
+        "outcome" => report.outcome,
+        "summary" => report.summary,
+        "turn_id" => report.turn_id,
+        "thread_id" => report.thread_id,
+        "id" => report.id
+      }
+    end
   end
 
   defp steps!(ctx, turn_id) do
@@ -328,8 +333,8 @@ defmodule Aqua.RunnerRecoveryTest do
 
   # A workspace thread's turn the recovery can neither resume nor start
   # for its sender is Aqua that could not run there: the thread reads
-  # error, with one report saying why, unless the turn's stored origin
-  # reads as none, under which no report could be delivered.
+  # error, with one report in the thread itself saying why, whatever the
+  # turn's stored origin reads, since that row needs nobody's identity.
   describe "a workspace thread's turn a runner cannot recover" do
     test "whose stored origin names none", %{ctx: ctx} do
       start_supervised!({ScriptedWorker, ref: @model, script: []})
@@ -346,8 +351,36 @@ defmodule Aqua.RunnerRecoveryTest do
                  "(no_origin)"
 
       assert workspace_state(ctx, ws.id) == "error"
-      assert reports(ctx) == []
+      turn_id = turn.id
+
+      assert [%{"outcome" => "error", "summary" => ^error, "turn_id" => ^turn_id} = report] =
+               reports(ctx)
+
+      assert report["thread_id"] == ws.id
       assert ScriptedWorker.calls() == []
+    end
+
+    test "taken over too many times is aborted, its own line its end, with no report beside it",
+         %{ctx: ctx} do
+      start_supervised!({ScriptedWorker, ref: @model, script: []})
+      ws = workspace!(ctx)
+      turn = open_turn!(ctx, ws)
+      stored!(turn, status: "running", recovery_attempts: 3, recovery_limit: 3)
+
+      recovered!(ctx, ws)
+
+      assert {:ok, %{status: "uncertain", error: "the turn was interrupted too many times"}} =
+               Tape.turn(ctx, turn.id)
+
+      assert workspace_state(ctx, ws.id) == "error"
+
+      shown =
+        for row <- Arca.ThreadStorage.messages(Sanctum.Context.actor(ctx), ws.id),
+            row.kind in ["system", "report", "turn_aborted"],
+            do: row.kind
+
+      assert shown == ["turn_aborted"]
+      assert reports(ctx) == []
     end
 
     test "whose sender the athanor is no longer", %{ctx: ctx} do

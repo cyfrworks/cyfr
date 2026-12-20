@@ -1,25 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright 2026 CYFR Works Inc.
 
-defmodule Aqua.Providers.WorkspaceTest.DyingCopy do
-  @moduledoc false
-  use Arca.Storage.TestDouble
-
-  # A report's copy (`Aqua.Crew` names a report's row `msg_rpt_…`): the
-  # hook the delivering process holds runs before the bytes are written,
-  # and the try dies once they are, as a node that goes down
-  # mid-delivery does.
-  def put(actor, path, content) do
-    if Enum.any?(path, &String.starts_with?(&1, "msg_rpt_")) do
-      if hook = Process.get(:before_report_copy), do: hook.()
-      :ok = Arca.Adapters.Local.put(actor, path, content)
-      raise "the node went down mid-delivery"
-    else
-      Arca.Adapters.Local.put(actor, path, content)
-    end
-  end
-end
-
 defmodule Aqua.Providers.WorkspaceTest.LostDatabase do
   @moduledoc false
   use Arca.Storage.TestDouble
@@ -43,10 +24,11 @@ end
 defmodule Aqua.Providers.WorkspaceTest do
   @moduledoc """
   Workspace threads: opened from a daily thread in one transaction with
-  their pointer and the record that starts the soul's turn there, reporting
-  back to the daily thread current when the report is delivered, every
-  move of their state in the transaction of the write that moves it, and
-  forgotten with everything other threads kept of them. The crew's
+  the record that starts the soul's turn there, writing nothing on the
+  daily thread; reported in the thread itself, its closing word, of which
+  nothing goes to a daily thread; every move of their state in the
+  transaction of the write that moves it; and forgotten with everything
+  other threads kept of them. The crew's
   delivery consumer is off in the suite (`:crew_delivery_enabled`), so
   each case drains by hand, as its wake and its tick do.
   """
@@ -66,8 +48,6 @@ defmodule Aqua.Providers.WorkspaceTest do
 
   @model "r:local.openai"
   @chat Aqua.ModelChat.functions().chat
-  @west "Etc/GMT+12"
-  @east "Etc/GMT-14"
 
   setup do
     Arca.Cache.init()
@@ -127,6 +107,35 @@ defmodule Aqua.Providers.WorkspaceTest do
   defp records(ctx, kind) do
     {:ok, records} = Arca.Outbox.pending(actor(ctx), "crew_delivery", kind)
     records
+  end
+
+  # Every report row the athanor's workspace threads hold, oldest first:
+  # how each one's work ended, in the thread itself
+  # (`Arca.Test.Room.reports/1`).
+  defp reports(ctx) do
+    for report <- Arca.Test.Room.reports(actor(ctx)) do
+      %{
+        "outcome" => report.outcome,
+        "summary" => report.summary,
+        "turn_id" => report.turn_id,
+        "thread_id" => report.thread_id,
+        "files" => report.files,
+        "id" => report.id
+      }
+    end
+  end
+
+  # Every row on the athanor's daily threads, by id: what a job could have
+  # written there.
+  defp daily_rows(ctx) do
+    from(m in Arca.Schemas.Message,
+      join: t in Arca.Schemas.Thread,
+      on: t.id == m.thread_id and t.athanor_id == m.athanor_id,
+      where: m.athanor_id == ^ctx.athanor_id and t.kind == "daily",
+      select: m.id
+    )
+    |> Arca.Repo.all()
+    |> Enum.sort()
   end
 
   defp await_status(ctx, turn_id, status) do
@@ -296,46 +305,6 @@ defmodule Aqua.Providers.WorkspaceTest do
 
   defp sent(call), do: Jason.encode!(request_of(call)["messages"])
 
-  # A workspace thread whose turn reported done with a chart it posted,
-  # the turn stopped: the `workspace_report` record waiting for its
-  # delivery.
-  defp charted!(ctx, daily) do
-    script!([reply("Working."), reply("Here it is.")])
-    workspace = open!(ctx, daily)
-    turn = work!(ctx, workspace)
-    chart = Prima.UUID7.generate_id("msg")
-    png = %{"filename" => "chart.png", "media_type" => "image/png", "bytes" => "PNG-chart"}
-    {:ok, [ref]} = Aqua.Attachments.copy(ctx, workspace.id, chart, [png])
-
-    {:ok, _} =
-      Tape.post(ctx, turn, %{
-        id: chart,
-        content: "",
-        payload: %{"post" => true, "attachments" => [ref]}
-      })
-
-    {:ok, _} =
-      Tape.report_workspace(ctx, running!(ctx, turn), "done", %{
-        summary: "Charted.",
-        attachments: [%{"message_id" => chart, "stored_name" => ref["stored_name"]}]
-      })
-
-    stop!(ctx, turn)
-    [record] = records(ctx, "workspace_report")
-    record
-  end
-
-  # `fun` under the double whose report copy dies once written: a
-  # delivery try in it dies there.
-  defp dying_try(fun) do
-    {answer, _log} =
-      ExUnit.CaptureLog.with_log(fn ->
-        Prima.Test.Env.with_app_env(:arca, :test_storage_adapter, __MODULE__.DyingCopy, fun)
-      end)
-
-    answer
-  end
-
   # `fun` under the double that loses the database once an opening's copy
   # is written.
   defp lost_database(fun) do
@@ -356,7 +325,7 @@ defmodule Aqua.Providers.WorkspaceTest do
   end
 
   describe "opening" do
-    test "the soul opens one from its daily turn: the thread, its opening and the daily thread's pointer land with one record, and the turn goes on",
+    test "the soul opens one from its daily turn: the thread and its opening land with one record, nothing is written on the daily thread, and the turn goes on",
          %{ctx: ctx, daily: daily} do
       script!([
         call("w1", "workspace", %{
@@ -395,9 +364,10 @@ defmodule Aqua.Providers.WorkspaceTest do
 
       assert asked_by == ctx.user_id
 
-      pointer = Enum.find(rows(ctx, daily.id), &(&1.kind == "pointer"))
-      assert %{sent_by: "aqua", workspace_id: workspace_id} = pointer
-      assert workspace_id == workspace.id
+      # The daily thread holds the person's ask and Aqua's own reply, and
+      # nothing of the job.
+      refute Enum.any?(rows(ctx, daily.id), &(&1.kind in ["pointer", "report"]))
+      refute Enum.any?(rows(ctx, daily.id), &(&1.workspace_id == workspace.id))
 
       assert [%{snapshot: %{"opening_id" => opening_id}}] = records(ctx, "workspace_open")
       assert opening_id == opening.id
@@ -488,9 +458,9 @@ defmodule Aqua.Providers.WorkspaceTest do
       refute Arca.exists?(actor(ctx), ["threads", workspace_id, opening_id, "0-moon.png"])
       assert copies(ctx, workspace_id, opening_id) == []
 
-      # Nothing of the opening was written: no thread, no pointer (the post
-      # it was asked from is the daily thread's one new row), no record,
-      # and the post's own file stays.
+      # Nothing of the opening was written: no thread (the post it was asked
+      # from is the daily thread's one new row), no record, and the post's
+      # own file stays.
       assert Threads.list(actor(ctx), kind: "workspace") == []
       assert {:error, :not_found} = Threads.get(actor(ctx), workspace_id)
       assert [%{kind: kind}] = rows(ctx, daily.id) -- daily_rows
@@ -530,7 +500,7 @@ defmodule Aqua.Providers.WorkspaceTest do
       assert records(ctx, "workspace_open") == []
     end
 
-    test "two openings at once make two workspace threads, each with its pointer and record",
+    test "two openings at once make two workspace threads, each with its record, and nothing on the daily thread",
          %{ctx: ctx, daily: daily} do
       opened =
         ["Moon report", "Sun report"]
@@ -543,8 +513,7 @@ defmodule Aqua.Providers.WorkspaceTest do
       assert Threads.list(actor(ctx), kind: "workspace") |> Enum.map(& &1.id) |> Enum.sort() ==
                Enum.sort([a, b])
 
-      pointed = for %{kind: "pointer", workspace_id: id} <- rows(ctx, daily.id), do: id
-      assert Enum.sort(pointed) == Enum.sort([a, b])
+      refute Enum.any?(rows(ctx, daily.id), &(&1.workspace_id in [a, b]))
 
       assert records(ctx, "workspace_open") |> Enum.map(& &1.source_id) |> Enum.sort() ==
                Enum.sort([a, b])
@@ -647,8 +616,10 @@ defmodule Aqua.Providers.WorkspaceTest do
                  })
                )
 
-      # The person's session names a daily thread, or opens nothing.
-      assert {:error, {:invalid_argument, _}} = Workspace.handle("workspace", ctx, args)
+      # The person's session naming posts names their daily thread, or opens
+      # nothing.
+      assert {:error, {:invalid_argument, _}} =
+               Workspace.handle("workspace", ctx, Map.put(args, "refs", ["msg_x"]))
 
       workspace = open!(ctx, daily)
 
@@ -671,25 +642,25 @@ defmodule Aqua.Providers.WorkspaceTest do
       assert [_one] = Threads.list(actor(ctx), kind: "workspace")
     end
 
-    test "the person's own words, naming no post of the daily thread, open a thread of their " <>
-           "own: the pointer is the one line on the daily thread, and the report lands there",
-         %{ctx: ctx, daily: daily} do
+    test "the person's own words, naming no post and no daily thread, open a thread of their " <>
+           "own; nothing of it, its report included, is written on a daily thread",
+         %{ctx: ctx} do
       script!([
         call("r1", "workspace", %{
           "action" => "report",
           "outcome" => "done",
           "summary" => "The garden is planned."
         }),
-        reply("Reported."),
-        reply("Your garden plan is ready.")
+        reply("Reported.")
       ])
 
       ask = "Plan the garden\nwith raised beds"
 
+      before = daily_rows(ctx)
+
       assert {:ok, %{workspace: id, title: "Plan the garden", tags: []}} =
                Workspace.handle("workspace", ctx, %{
                  "action" => "open",
-                 "thread" => daily.id,
                  "title" => "Plan the garden",
                  "ask" => ask,
                  # A zone nobody knows is none.
@@ -698,20 +669,32 @@ defmodule Aqua.Providers.WorkspaceTest do
 
       assert %{opened_from: nil, workspace_state: "open"} = thread(ctx, id)
       me = ctx.user_id
-      daily_id = daily.id
 
-      # Their words are the opening, theirs, and name the daily thread and
-      # no post of it.
+      # Their words are the opening, theirs, and name no daily thread and no
+      # post of one.
       assert [%{kind: "opening", author: ^me, content: ^ask} = opening] = rows(ctx, id)
 
       assert %{"ask" => ^ask, "asked_by" => ^me, "from" => from, "refs" => []} =
                Tape.payload(opening)
 
-      assert from == %{"thread" => daily_id}
+      assert from == %{}
       refute Map.has_key?(Tape.payload(opening), "time_zone")
 
-      # Nothing of theirs stands on the daily thread but the pointer.
-      assert [%{kind: "pointer", author: ^me, workspace_id: ^id}] = rows(ctx, daily.id)
+      # Nothing of theirs stands on any daily thread.
+      assert daily_rows(ctx) == before
+
+      # Naming refs or files of a daily thread needs that thread.
+      for named <- [
+            %{"refs" => [opening.id]},
+            %{"attachments" => [%{"message_id" => opening.id, "stored_name" => "x"}]}
+          ] do
+        assert {:error, {:invalid_argument, "workspace.open names the daily thread" <> _}} =
+                 Workspace.handle(
+                   "workspace",
+                   ctx,
+                   Map.merge(%{"action" => "open", "title" => "More", "ask" => "more"}, named)
+                 )
+      end
 
       assert {:ok, %{"applied" => 1}} = drain(ctx)
       [%{turn_id: turn_id}] = Enum.filter(rows(ctx, id), &(&1.kind == "opening"))
@@ -720,8 +703,9 @@ defmodule Aqua.Providers.WorkspaceTest do
 
       {:ok, today} = Aqua.Day.current(ctx)
 
-      assert [%{content: "The garden is planned.", workspace_id: ^id}] =
-               Enum.filter(rows(ctx, today.id), &(&1.kind == "report"))
+      assert [%{"summary" => "The garden is planned.", "thread_id" => ^id}] = reports(ctx)
+      assert daily_rows(ctx) == before
+      refute Enum.any?(rows(ctx, today.id), &(&1.kind == "report"))
     end
 
     test "new work's title is its first line holding words, cut at a word within 64 characters, " <>
@@ -786,21 +770,65 @@ defmodule Aqua.Providers.WorkspaceTest do
       refute Map.has_key?(by.(fired), "by")
     end
 
-    test "a new thread asks nothing of the person's screen: the post in their daily thread names it",
+    test "a job Aqua's daily turn opens, or asks again, is offered to that turn's person as a " <>
+           "link under the daily thread, never a move or a row; the person's own open offers none",
          %{ctx: ctx, daily: daily} do
       :ok = Runner.subscribe(ctx.instance, daily.id, ctx.athanor_id)
-      args = Map.merge(lineage_of(turn!(ctx, daily.id)), %{"action" => "open"})
-      args = Map.merge(args, %{"title" => "Moon report", "ask" => "write it"})
+      turn = turn!(ctx, daily.id)
+      before = daily_rows(ctx)
+      args = Map.merge(lineage_of(turn), %{"action" => "open"})
 
-      assert {:ok, %{workspace: moon}} =
-               Workspace.handle("workspace", Sanctum.Context.enter_guest(ctx), args)
+      assert {:ok, %{workspace: moon, note: note}} =
+               Workspace.handle(
+                 "workspace",
+                 Sanctum.Context.enter_guest(ctx),
+                 Map.merge(args, %{"title" => "Moon report", "ask" => "write it"})
+               )
 
-      assert Enum.any?(
-               Threads.messages(actor(ctx), daily.id),
-               &(Threads.payload(&1)["workspace"] == moon)
-             )
+      # One offer, the thread's link as `ui.thread.show` names it, to the
+      # turn's person alone, carrying no turn: an offer, never followed.
+      to = "/?shell=threads&ref=" <> moon
 
-      refute_received %Cyfr.Bus.ThreadEvent{kind: :intents}
+      assert_receive %Cyfr.Bus.ThreadEvent{
+        kind: :intents,
+        thread_id: thread_id,
+        data: %{intents: [%{kind: "navigate", to: ^to}], user_id: user_id} = offered
+      }
+
+      assert {thread_id, user_id} == {daily.id, ctx.user_id}
+      assert Map.keys(offered) |> Enum.sort() == [:intents, :user_id]
+      assert note =~ "the person has a link to it under your reply"
+      assert note =~ "Nothing of it comes back here by itself"
+
+      # A further ask offers it again; a second job, one of its own.
+      assert {:ok, %{workspace: ^moon}} =
+               Workspace.handle(
+                 "workspace",
+                 Sanctum.Context.enter_guest(ctx),
+                 Map.merge(args, %{"workspace" => moon, "ask" => "and the tides"})
+               )
+
+      assert_receive %Cyfr.Bus.ThreadEvent{kind: :intents, data: %{intents: [%{to: ^to}]}}
+
+      assert {:ok, %{workspace: sun}} =
+               Workspace.handle(
+                 "workspace",
+                 Sanctum.Context.enter_guest(ctx),
+                 Map.merge(args, %{"title" => "Sun report", "ask" => "and the sun"})
+               )
+
+      sun_to = "/?shell=threads&ref=" <> sun
+      assert_receive %Cyfr.Bus.ThreadEvent{kind: :intents, data: %{intents: [%{to: ^sun_to}]}}
+
+      # The person's own open stands them in the job: no offer.
+      assert {:ok, %{note: own_note}} =
+               Workspace.handle("workspace", ctx, %{"action" => "open", "ask" => "plan it"})
+
+      assert own_note == "The work goes on in its own workspace thread."
+      refute_receive %Cyfr.Bus.ThreadEvent{kind: :intents}, 200
+
+      # Nothing of any of it is a row on a daily thread.
+      assert daily_rows(ctx) == before
     end
   end
 
@@ -823,7 +851,7 @@ defmodule Aqua.Providers.WorkspaceTest do
 
       assert {:error, :superseded} = Tape.report_workspace(ctx, turn, "done", %{summary: "late"})
       assert rows(ctx, workspace.id) == before
-      assert records(ctx, "workspace_report") == []
+      assert reports(ctx) == []
       assert thread(ctx, workspace.id).workspace_state == "open"
 
       {:ok, current} = Tape.turn(ctx, turn.id)
@@ -833,7 +861,7 @@ defmodule Aqua.Providers.WorkspaceTest do
                Tape.post(ctx, current, %{id: id, content: "late", payload: nil})
 
       assert {:error, :not_open} = Tape.report_workspace(ctx, current, "done", %{summary: "late"})
-      assert records(ctx, "workspace_report") == []
+      assert reports(ctx) == []
     end
 
     test "a report from a turn of a daily thread is refused; a workspace thread reports once",
@@ -852,12 +880,15 @@ defmodule Aqua.Providers.WorkspaceTest do
       assert {:error, :reported} =
                Tape.report_workspace(ctx, running!(ctx, turn), "done", %{summary: "again"})
 
-      assert [%{snapshot: %{"outcome" => "done", "summary" => "Done."}}] =
-               records(ctx, "workspace_report")
+      assert [%{"outcome" => "done", "summary" => "Done.", "thread_id" => thread_id}] =
+               reports(ctx)
+
+      assert thread_id == workspace.id
     end
   end
 
-  test "a report names each card of its thread by its title, since its key names another card where it lands",
+  test "a report keeps its words as written: it stands in its own thread, where a key names " <>
+         "that thread's own card",
        %{ctx: ctx, daily: daily} do
     workspace = open!(ctx, daily)
     turn = running!(ctx, work!(ctx, workspace))
@@ -868,19 +899,10 @@ defmodule Aqua.Providers.WorkspaceTest do
         cards: [%{"title" => "Shed leak checklist"}]
       })
 
-    assert {:ok, _} =
-             Workspace.handle(
-               "workspace",
-               Sanctum.Context.enter_guest(ctx),
-               Map.merge(lineage_of(turn), %{
-                 "action" => "report",
-                 "outcome" => "done",
-                 "summary" => "The checklist is on #{key}; C999999 is no card."
-               })
-             )
-
-    said = "The checklist is on «Shed leak checklist»; C999999 is no card."
-    assert [%{snapshot: %{"summary" => ^said}}] = records(ctx, "workspace_report")
+    said = "The checklist is on #{key}; C999999 is no card."
+    assert {:ok, _} = report!(ctx, turn, said)
+    assert [%{"summary" => ^said, "thread_id" => thread_id}] = reports(ctx)
+    assert thread_id == workspace.id
   end
 
   test "a report with a task card open lands and says the job stays open while it is, " <>
@@ -907,10 +929,11 @@ defmodule Aqua.Providers.WorkspaceTest do
     assert {:ok, %{state: "open", note: note}} = report!(ctx, turn, "Dates picked.")
 
     assert note ==
-             "The daily thread is told, as a post of its own. The job stays open while these " <>
-               "task cards are open: #{book} «Book the stay», #{plan} «Plan the basics»."
+             "The summary stands in this thread as its closing word: end your turn with " <>
+               "nothing more, or a few words, never the summary again. The job stays open " <>
+               "while these task cards are open: #{book} «Book the stay», #{plan} «Plan the basics»."
 
-    assert [%{snapshot: %{"summary" => "Dates picked."}}] = records(ctx, "workspace_report")
+    assert [%{"summary" => "Dates picked."}] = reports(ctx)
     assert thread(ctx, workspace.id).workspace_state == "open"
 
     {:ok, _} =
@@ -920,15 +943,18 @@ defmodule Aqua.Providers.WorkspaceTest do
       })
 
     assert thread(ctx, workspace.id).workspace_state == "done"
-    assert length(records(ctx, "workspace_report")) == 1
+    assert length(reports(ctx)) == 1
   end
 
   test "a report with no task open says nothing of tasks", %{ctx: ctx, daily: daily} do
     workspace = open!(ctx, daily)
     turn = running!(ctx, work!(ctx, workspace))
 
-    assert {:ok, %{state: "done", note: "The daily thread is told, as a post of its own."}} =
-             report!(ctx, turn, "Done.")
+    assert {:ok, %{state: "done", note: note}} = report!(ctx, turn, "Done.")
+
+    assert note ==
+             "The summary stands in this thread as its closing word: end your turn with " <>
+               "nothing more, or a few words, never the summary again."
   end
 
   test "a report from a crew thread, or from Today with a task of its own open, is refused " <>
@@ -976,13 +1002,13 @@ defmodule Aqua.Providers.WorkspaceTest do
       workspace = open!(ctx, daily)
       {:ok, _} = Tape.finish(ctx, turn!(ctx, workspace.id), "cancelled", %{error: "stopped"})
       assert thread(ctx, workspace.id).workspace_state == "open"
-      assert records(ctx, "workspace_report") == []
+      assert reports(ctx) == []
 
       {:ok, _} = Tape.finish(ctx, work!(ctx, workspace), "failed", %{error: "the build broke"})
       assert thread(ctx, workspace.id).workspace_state == "error"
 
-      assert [%{snapshot: %{"outcome" => "error", "summary" => "the build broke"}}] =
-               records(ctx, "workspace_report")
+      assert [%{"outcome" => "error", "summary" => "the build broke"}] =
+               reports(ctx)
     end
 
     test "Aqua asks the person with a card: once its turn ends the thread needs them, " <>
@@ -1007,8 +1033,7 @@ defmodule Aqua.Providers.WorkspaceTest do
       await_status(ctx, turn_id, "completed")
       assert thread(ctx, workspace.id).workspace_state == "needs_you"
 
-      assert [%{snapshot: %{"outcome" => "done", "turn_id" => ^turn_id} = snapshot}] =
-               records(ctx, "workspace_report")
+      assert [%{"outcome" => "done", "turn_id" => ^turn_id} = snapshot] = reports(ctx)
 
       assert snapshot["summary"] == "Asked which account the report goes to."
 
@@ -1052,7 +1077,7 @@ defmodule Aqua.Providers.WorkspaceTest do
                  Tape.report_workspace(ctx, turn, outcome, %{summary: "Which account?"})
       end
 
-      assert records(ctx, "workspace_report") == []
+      assert reports(ctx) == []
       assert thread(ctx, workspace.id).workspace_state == "open"
     end
 
@@ -1064,14 +1089,14 @@ defmodule Aqua.Providers.WorkspaceTest do
       {:ok, _} = Tape.report_workspace(ctx, running!(ctx, first), "done", %{summary: "Done."})
       stop!(ctx, first)
       assert thread(ctx, workspace.id).workspace_state == "done"
-      reported = records(ctx, "workspace_report")
+      reported = reports(ctx)
 
       # Accepted and running, then failed: the thread stays done.
       call = page_turn!(ctx, workspace)
       assert thread(ctx, workspace.id).workspace_state == "done"
       {:ok, _} = Tape.finish(ctx, call, "failed", %{error: "the brain could not be described"})
       assert thread(ctx, workspace.id).workspace_state == "done"
-      assert records(ctx, "workspace_report") == reported
+      assert reports(ctx) == reported
 
       # At work, a page's turn that ends uncertain leaves it at work.
       post!(ctx, workspace, "one more thing")
@@ -1079,7 +1104,7 @@ defmodule Aqua.Providers.WorkspaceTest do
       assert thread(ctx, workspace.id).workspace_state == "open"
       {:ok, _} = Tape.finish(ctx, page_turn!(ctx, workspace), "uncertain", %{error: "lost"})
       assert thread(ctx, workspace.id).workspace_state == "open"
-      assert records(ctx, "workspace_report") == reported
+      assert reports(ctx) == reported
 
       # In error by Aqua's own turn, it stays in error when a page's turn
       # completes.
@@ -1088,7 +1113,7 @@ defmodule Aqua.Providers.WorkspaceTest do
       assert thread(ctx, workspace.id).workspace_state == "error"
       {:ok, _} = Tape.finish(ctx, page_turn!(ctx, workspace), "completed")
       assert thread(ctx, workspace.id).workspace_state == "error"
-      assert length(records(ctx, "workspace_report")) == length(reported) + 1
+      assert length(reports(ctx)) == length(reported) + 1
     end
 
     test "a finished one opens again when the person writes in it, or when an ask is sent there, and reports nothing",
@@ -1122,13 +1147,15 @@ defmodule Aqua.Providers.WorkspaceTest do
       openings = for %{kind: "opening", content: ask} <- rows(ctx, workspace.id), do: ask
       assert openings == ["write the moon report", "try again"]
 
-      assert length(records(ctx, "workspace_report")) == 2
+      assert length(reports(ctx)) == 2
       assert length(records(ctx, "workspace_open")) == 2
     end
   end
 
-  describe "the report's delivery" do
-    test "a report is delivered once after a crash before the wake, on the daily thread current then, and the daily turn reads it",
+  describe "the report in the job" do
+    test "a report stands in its own thread as its closing word, and nothing of the job stands " <>
+           "on any daily thread of the person's, the current one and yesterday's: no row, no " <>
+           "unread mark, no record, no turn, no model asked",
          %{ctx: ctx, daily: daily} do
       script!([
         call("r1", "workspace", %{
@@ -1136,50 +1163,48 @@ defmodule Aqua.Providers.WorkspaceTest do
           "outcome" => "done",
           "summary" => "The moon report is written."
         }),
-        reply("Reported."),
-        reply("Your moon report is ready.")
+        reply("Reported.")
       ])
 
+      {:ok, today} = Aqua.Day.current(ctx)
+      {:ok, yesterday} = Threads.daily(actor(ctx), Date.add(today.day, -1))
+      days = Enum.uniq_by([daily, today, yesterday], & &1.id)
+      unread = fn id -> elem(Threads.unread(actor(ctx), thread(ctx, id)), 1) end
       workspace = open!(ctx, daily)
+      before = daily_rows(ctx)
+      marks = Map.new(days, &{&1.id, unread.(&1.id)})
+
       assert {:ok, %{"applied" => 1}} = drain(ctx)
       [%{turn_id: turn_id}] = Enum.filter(rows(ctx, workspace.id), &(&1.kind == "opening"))
       await_status(ctx, turn_id, "completed")
       assert thread(ctx, workspace.id).workspace_state == "done"
+      asked = length(chats(@model))
 
-      # Nothing woke the consumer; its tick delivers the report.
-      [record] = records(ctx, "workspace_report")
-      assert %{} = Crew.drain_all(Instances.a())
-      assert {:ok, "applied"} = outcome(ctx, record)
+      # The report: a row of the job itself, the soul's, of no turn, naming
+      # the turn it came from.
+      assert [%{kind: "report", sent_by: "aqua", turn_id: nil} = report] =
+               Enum.filter(rows(ctx, workspace.id), &(&1.kind == "report"))
 
-      {:ok, today} = Aqua.Day.current(ctx)
-
-      assert [
-               %{sent_by: "aqua", content: "The moon report is written.", turn_id: daily_turn} =
-                 report
-             ] =
-               Enum.filter(rows(ctx, today.id), &(&1.kind == "report"))
-
-      assert report.workspace_id == workspace.id
+      assert report.content == "The moon report is written."
       assert %{"outcome" => "done", "from_turn" => ^turn_id} = Tape.payload(report)
 
-      await_status(ctx, daily_turn, "completed")
-      assert [read | _] = chats(@model) |> Enum.filter(&(sent(&1) =~ "Report from"))
-      assert sent(read) =~ ~s(Report from the workspace thread \\"Moon report\\")
-      assert sent(read) =~ "The moon report is written."
-
-      # The daily turn read the workspace thread, and the daily thread the
-      # workspace thread's turn read through its opening.
-      assert read_threads(ctx, daily_turn) == Enum.sort([daily.id, workspace.id])
-
+      # Nothing for a daily thread: no record to deliver, and a drain lands
+      # nothing anywhere.
+      assert reports(ctx) |> length() == 1
+      assert {:ok, %{}} = drain(ctx)
       assert %{} = Crew.drain_all(Instances.a())
-      assert [_once] = Enum.filter(rows(ctx, today.id), &(&1.kind == "report"))
+      assert daily_rows(ctx) == before
+      for %{id: id} <- days, do: assert(unread.(id) == marks[id], id)
+      for %{id: id} <- days, do: assert({:ok, []} = Tape.open_turns(ctx, id))
+      assert length(chats(@model)) == asked
+      refute Enum.any?(chats(@model), &(sent(&1) =~ "Report from"))
     end
 
-    test "the threads a workspace thread's turn read reach the daily turn that reads its report",
+    test "a later turn of the job reads its report, joining the threads the reporting turn read",
          %{ctx: ctx, daily: daily} do
-      script!([reply("Working."), reply("The moon is full tonight.")])
+      script!([reply("Full moon tonight, as reported.")])
       workspace = open!(ctx, daily)
-      turn = turn!(ctx, workspace.id)
+      turn = work!(ctx, workspace)
 
       # What the reporting turn read: another thread's posts.
       read!(turn, ["thr_moon"])
@@ -1190,43 +1215,18 @@ defmodule Aqua.Providers.WorkspaceTest do
 
       stop!(ctx, turn)
 
-      assert %{} = Crew.drain_all(Instances.a())
-      {:ok, today} = Aqua.Day.current(ctx)
-      [%{turn_id: daily_turn}] = Enum.filter(rows(ctx, today.id), &(&1.kind == "report"))
-      await_status(ctx, daily_turn, "completed")
+      {:ok, %{turn_id: later}} =
+        Runner.send_message(ctx, workspace.id, "What did you find?", :no_chat, [])
 
-      # What the reporting turn read rides with the report, beside the
-      # workspace thread it came from.
-      assert read_threads(ctx, daily_turn) == Enum.sort(["thr_moon", workspace.id])
+      await_status(ctx, later, "completed")
+      assert [read | _] = chats(@model) |> Enum.filter(&(sent(&1) =~ "reported done"))
+      assert sent(read) =~ "Full moon tonight."
+      assert "thr_moon" in read_threads(ctx, later)
     end
 
-    test "a report delivered after midnight lands on the new day's daily thread",
+    test "an envelope's file and a report's file each read back from the row that holds it; " <>
+           "a report names its files where they stand and copies none",
          %{ctx: ctx, daily: daily} do
-      script!([reply("Working."), reply("Your report arrived.")])
-      :ok = Aqua.put_reading(Instances.a(), ctx.user_id, %{"time_zone" => @west})
-      workspace = open!(ctx, daily)
-      turn = turn!(ctx, workspace.id)
-      {:ok, _} = Tape.report_workspace(ctx, running!(ctx, turn), "done", %{summary: "Done."})
-      stop!(ctx, turn)
-      {:ok, before} = Aqua.Day.current(ctx)
-
-      :ok = Aqua.put_reading(Instances.a(), ctx.user_id, %{"time_zone" => @east})
-      {:ok, after_midnight} = Aqua.Day.current(ctx)
-      assert after_midnight.id != before.id
-
-      [record] = records(ctx, "workspace_report")
-      assert %{} = Crew.drain_all(Instances.a())
-      assert {:ok, "applied"} = outcome(ctx, record)
-
-      assert [%{kind: "report"}] =
-               Enum.filter(rows(ctx, after_midnight.id), &(&1.kind == "report"))
-
-      assert Enum.filter(rows(ctx, before.id), &(&1.kind == "report")) == []
-    end
-
-    test "an envelope's file and a report's file each read back from the row that holds it",
-         %{ctx: ctx, daily: daily} do
-      script!([reply("Working."), reply("Here it is.")])
       blob = %{"filename" => "moon.png", "media_type" => "image/png", "bytes" => "PNG-moon"}
       shot = Prima.UUID7.generate_id("msg")
       {:ok, [ref]} = Aqua.Attachments.store(ctx, daily.id, shot, [blob])
@@ -1256,9 +1256,9 @@ defmodule Aqua.Providers.WorkspaceTest do
 
       assert Base.decode64!(data) == "PNG-moon"
 
-      # The workspace thread posts a picture and reports it.
+      # The workspace thread posts a picture and reports it, by the tool.
       chart = Prima.UUID7.generate_id("msg")
-      turn = turn!(ctx, workspace.id)
+      turn = running!(ctx, turn!(ctx, workspace.id))
       png = %{"filename" => "chart.png", "media_type" => "image/png", "bytes" => "PNG-chart"}
       {:ok, [chart_ref]} = Aqua.Attachments.copy(ctx, workspace.id, chart, [png])
 
@@ -1269,22 +1269,30 @@ defmodule Aqua.Providers.WorkspaceTest do
           payload: %{"post" => true, "attachments" => [chart_ref]}
         })
 
-      {:ok, _} =
-        Tape.report_workspace(ctx, running!(ctx, turn), "done", %{
-          summary: "Charted.",
-          attachments: [%{"message_id" => chart, "stored_name" => chart_ref["stored_name"]}]
-        })
+      assert {:ok, _} =
+               Workspace.handle(
+                 "workspace",
+                 Sanctum.Context.enter_guest(ctx),
+                 Map.merge(lineage_of(turn), %{
+                   "action" => "report",
+                   "outcome" => "done",
+                   "summary" => "Charted.",
+                   "attachments" => [
+                     %{"message_id" => chart, "stored_name" => chart_ref["stored_name"]}
+                   ]
+                 })
+               )
 
-      stop!(ctx, turn)
-      assert %{} = Crew.drain_all(Instances.a())
-      {:ok, today} = Aqua.Day.current(ctx)
-      [report] = Enum.filter(rows(ctx, today.id), &(&1.kind == "report"))
-      [copied] = Aqua.Attachments.refs_of(report)
+      # The report names the post's own file, as that post keeps it, by the
+      # post that holds it, and reads it back from there.
+      assert [%{"files" => [named], "id" => report_id}] = reports(ctx)
+      assert named == Map.put(chart_ref, "message_id", chart)
 
       assert [%{"data" => data}] =
-               Aqua.Attachments.load(ctx, today.id, [%{message_id: report.id, ref: copied}])
+               Aqua.Attachments.load(ctx, workspace.id, [%{message_id: chart, ref: named}])
 
       assert Base.decode64!(data) == "PNG-chart"
+      assert copies(ctx, workspace.id, report_id) == []
     end
 
     # Every opening accepted reports once.
@@ -1302,9 +1310,7 @@ defmodule Aqua.Providers.WorkspaceTest do
           "outcome" => "done",
           "summary" => "Second done"
         }),
-        reply("Reported the second."),
-        reply("The first is done."),
-        reply("The second is done.")
+        reply("Reported the second.")
       ])
 
       workspace = open!(ctx, daily)
@@ -1317,140 +1323,17 @@ defmodule Aqua.Providers.WorkspaceTest do
       for %{kind: "opening", turn_id: turn_id} <- rows(ctx, workspace.id),
           do: await_status(ctx, turn_id, "completed")
 
+      # The person reads two reports in the job, in order.
       assert [
-               %{snapshot: %{"outcome" => "done", "summary" => "First done"}},
-               %{snapshot: %{"outcome" => "done", "summary" => "Second done"}}
-             ] = records(ctx, "workspace_report")
+               %{"outcome" => "done", "summary" => "First done"},
+               %{"outcome" => "done", "summary" => "Second done"}
+             ] = reports(ctx)
 
       assert thread(ctx, workspace.id).workspace_state == "done"
-
-      # The person reads two reports on the daily thread, in order.
-      assert %{} = Crew.drain_all(Instances.a())
-      {:ok, today} = Aqua.Day.current(ctx)
-
-      assert ["First done", "Second done"] =
-               for(%{kind: "report", content: text} <- rows(ctx, today.id), do: text)
     end
 
-    # A try that dies after its copy leaves the place it recorded first;
-    # the next try discards there, behind any number of daily threads and
-    # across midnight.
-    test "a report tried again after midnight discards what a try that died copied, behind 200 more recently active daily threads",
-         %{ctx: ctx, daily: daily} do
-      :ok = Aqua.put_reading(Instances.a(), ctx.user_id, %{"time_zone" => @west})
-      record = charted!(ctx, daily)
-      id = Crew.report_id(record)
-      {:ok, earlier} = Aqua.Day.current(ctx)
-
-      assert {:error, :crashed} = dying_try(fn -> drain(ctx) end)
-      assert [_residue] = copies(ctx, earlier.id, id)
-
-      now = DateTime.utc_now()
-
-      rows =
-        for _ <- 1..200 do
-          %{
-            id: Prima.UUID7.generate_id("thread"),
-            athanor_id: ctx.athanor_id,
-            kind: "daily",
-            day: Arca.Test.Days.next(),
-            title: "a day",
-            created_by: ctx.user_id,
-            inserted_at: now,
-            updated_at: now,
-            last_message_at: DateTime.add(now, 60)
-          }
-        end
-
-      {200, _} = Arca.Repo.insert_all(Arca.Schemas.Thread, rows)
-
-      :ok = Aqua.put_reading(Instances.a(), ctx.user_id, %{"time_zone" => @east})
-      {:ok, today} = Aqua.Day.current(ctx)
-      assert today.id != earlier.id
-
-      assert %{} = Crew.drain_all(Instances.a())
-      assert {:ok, "applied"} = outcome(ctx, record)
-      assert [%{id: ^id} = report] = Enum.filter(rows(ctx, today.id), &(&1.kind == "report"))
-      assert [_one] = Aqua.Attachments.refs_of(report)
-      assert copies(ctx, earlier.id, id) == []
-    end
-
-    test "a report tried again discards what a try copied under a daily thread deleted while it copied",
-         %{ctx: ctx, daily: daily} do
-      record = charted!(ctx, daily)
-      id = Crew.report_id(record)
-      {:ok, earlier} = Aqua.Day.current(ctx)
-      test = self()
-
-      # The try has read its day and starts to copy; the person deletes
-      # that day's thread; then the copy writes and the try dies.
-      dying_try(fn ->
-        try =
-          Task.async(fn ->
-            Process.put(:before_report_copy, fn ->
-              send(test, :copying)
-              assert_receive :go, 10_000
-            end)
-
-            drain(ctx)
-          end)
-
-        assert_receive :copying, 10_000
-        assert {:ok, _} = Arca.Test.Deletion.delete(actor(ctx), earlier.id)
-        send(try.pid, :go)
-        assert {:error, :crashed} = Task.await(try, 15_000)
-      end)
-
-      assert [_residue] = copies(ctx, earlier.id, id)
-
-      {:ok, today} = Aqua.Day.current(ctx)
-      assert today.id != earlier.id
-
-      assert %{} = Crew.drain_all(Instances.a())
-      assert {:ok, "applied"} = outcome(ctx, record)
-      assert [%{id: ^id}] = Enum.filter(rows(ctx, today.id), &(&1.kind == "report"))
-      assert copies(ctx, earlier.id, id) == []
-    end
-
-    test "a report tried again discards what the earlier try stored under its row",
-         %{ctx: ctx, daily: daily} do
-      script!([reply("Working."), reply("Here it is.")])
-      workspace = open!(ctx, daily)
-      turn = turn!(ctx, workspace.id)
-      chart = Prima.UUID7.generate_id("msg")
-      png = %{"filename" => "chart.png", "media_type" => "image/png", "bytes" => "PNG-chart"}
-      {:ok, [ref]} = Aqua.Attachments.copy(ctx, workspace.id, chart, [png])
-
-      {:ok, _} =
-        Tape.post(ctx, turn, %{
-          id: chart,
-          content: "",
-          payload: %{"post" => true, "attachments" => [ref]}
-        })
-
-      {:ok, _} =
-        Tape.report_workspace(ctx, running!(ctx, turn), "done", %{
-          summary: "Charted.",
-          attachments: [%{"message_id" => chart, "stored_name" => ref["stored_name"]}]
-        })
-
-      stop!(ctx, turn)
-
-      # An earlier try that crashed after its copy and before its row.
-      {:ok, today} = Aqua.Day.current(ctx)
-      [record] = records(ctx, "workspace_report")
-      id = Crew.report_id(record)
-      {:ok, [_residue]} = Aqua.Attachments.copy(ctx, today.id, id, [png])
-
-      assert %{} = Crew.drain_all(Instances.a())
-      assert {:ok, "applied"} = outcome(ctx, record)
-      [report] = Enum.filter(rows(ctx, today.id), &(&1.kind == "report"))
-      assert report.id == id
-      assert [_one] = Aqua.Attachments.refs_of(report)
-    end
-
-    test "a follow-up Aqua writes on its report's delivery, with no line of the person's, " <>
-           "leaves the workspace Done once its turn ends",
+    test "a follow-up Aqua writes from the daily thread after the job is Done, with no line of " <>
+           "the person's in the job, leaves the job Done once its turn ends",
          %{ctx: ctx, daily: daily} do
       workspace = open!(ctx, daily)
 
@@ -1466,7 +1349,7 @@ defmodule Aqua.Providers.WorkspaceTest do
           "workspace" => workspace.id,
           "ask" => "Keep this draft. Nothing else to do."
         }),
-        reply("The moon report is ready."),
+        reply("I asked it to keep the draft."),
         reply("No changes.")
       ])
 
@@ -1475,15 +1358,12 @@ defmodule Aqua.Providers.WorkspaceTest do
       await_status(ctx, turn_id, "completed")
       assert %{workspace_state: "done"} = thread(ctx, workspace.id)
 
-      # The report's delivery wakes Aqua's daily turn, which writes the
-      # follow-up into the workspace thread as its own line.
-      assert {:ok, %{"applied" => 1}} = drain(ctx)
-      {:ok, today} = Aqua.Day.current(ctx)
+      # The person, on the daily thread, has Aqua write the follow-up into
+      # the job as its own line.
+      {:ok, %{turn_id: daily_turn}} =
+        Runner.send_message(ctx, daily.id, "keep that draft", :no_chat, [])
 
-      [%{sent_by: "aqua", turn_id: report}] =
-        Enum.filter(rows(ctx, today.id), &(&1.kind == "report"))
-
-      await_status(ctx, report, "completed")
+      await_status(ctx, daily_turn, "completed")
 
       assert [_, %{sent_by: "aqua", author: "aqua"}] =
                Enum.filter(rows(ctx, workspace.id), &(&1.kind == "opening"))
@@ -1501,8 +1381,9 @@ defmodule Aqua.Providers.WorkspaceTest do
   end
 
   describe "a copied file's provenance" do
-    # A file copied into an opening or a report carries the read threads
-    # of the post that held it.
+    # A file copied into an opening carries the read threads of the post
+    # that held it. A report copies none: it names its files where they
+    # stand.
     test "an opening's file carries the read threads of the daily post it was copied from, " <>
            "refs or none",
          %{ctx: ctx, daily: daily} do
@@ -1542,53 +1423,10 @@ defmodule Aqua.Providers.WorkspaceTest do
       # thread its opening refers to.
       assert read_threads(ctx, turn_id) == Enum.sort(["thr_moon", daily.id])
     end
-
-    test "a report's file carries the read threads of the post that held it, not only the " <>
-           "reporting turn's",
-         %{ctx: ctx, daily: daily} do
-      script!([reply("Here is the chart."), reply("More.")])
-      workspace = open!(ctx, daily)
-
-      # One turn of the workspace thread read another thread's posts and
-      # posted a chart; another, which read none, reports it.
-      poster = turn!(ctx, workspace.id, "chart it")
-      read!(poster, ["thr_moon"])
-      {:ok, poster} = Tape.turn(ctx, poster.id)
-      chart = Prima.UUID7.generate_id("msg")
-      png = %{"filename" => "chart.png", "media_type" => "image/png", "bytes" => "PNG-chart"}
-      {:ok, [ref]} = Aqua.Attachments.copy(ctx, workspace.id, chart, [png])
-
-      {:ok, _} =
-        Tape.post(ctx, poster, %{
-          id: chart,
-          content: "",
-          payload: %{"post" => true, "attachments" => [ref]}
-        })
-
-      stop!(ctx, poster)
-      reporter = work!(ctx, workspace)
-
-      {:ok, _} =
-        Tape.report_workspace(ctx, running!(ctx, reporter), "done", %{
-          summary: "Charted.",
-          attachments: [%{"message_id" => chart, "stored_name" => ref["stored_name"]}]
-        })
-
-      stop!(ctx, reporter)
-      assert read_threads(ctx, reporter.id) == []
-
-      assert %{} = Crew.drain_all(Instances.a())
-      {:ok, today} = Aqua.Day.current(ctx)
-      [report] = Enum.filter(rows(ctx, today.id), &(&1.kind == "report"))
-      assert [%{"read_threads" => ["thr_moon"]}] = Aqua.Attachments.refs_of(report)
-      await_status(ctx, report.turn_id, "completed")
-
-      assert read_threads(ctx, report.turn_id) == Enum.sort(["thr_moon", workspace.id])
-    end
   end
 
   describe "forgetting" do
-    test "deleting a workspace thread removes its pointer and reports, voids its queued deliveries, and in a thread that read it deletes the later compactions, clears the session and stops the turn that read it",
+    test "deleting a workspace thread removes an earlier release's pointer and report, voids its queued delivery, and in a thread that read it deletes the later compactions, clears the session and stops the turn that read it",
          %{ctx: ctx, daily: daily} do
       workspace = open!(ctx, daily)
 
@@ -1597,17 +1435,25 @@ defmodule Aqua.Providers.WorkspaceTest do
           summary: "Done."
         })
 
-      # A report landed earlier on the daily thread, by its row.
-      {:ok, _} =
-        TurnStorage.accept_message(actor(ctx), daily.id, %{
-          message: %{
-            author: Prima.Author.agent(),
-            sent_by: "aqua",
-            kind: "report",
-            workspace_id: workspace.id,
-            content: "Done.",
-            payload: %{"workspace" => workspace.id, "title" => "Moon report", "outcome" => "done"}
-          }
+      # A pointer and a report an earlier release left on the daily thread.
+      _pointer =
+        Arca.Test.EarlierRows.append!(actor(ctx), daily.id, %{
+          author: Prima.Author.agent(),
+          sent_by: "aqua",
+          kind: "pointer",
+          workspace_id: workspace.id,
+          content: "Moon report",
+          payload: %{"workspace" => workspace.id, "title" => "Moon report"}
+        })
+
+      _report =
+        Arca.Test.EarlierRows.append!(actor(ctx), daily.id, %{
+          author: Prima.Author.agent(),
+          sent_by: "aqua",
+          kind: "report",
+          workspace_id: workspace.id,
+          content: "Done.",
+          payload: %{"workspace" => workspace.id, "title" => "Moon report", "outcome" => "done"}
         })
 
       earlier = compaction!(ctx, daily, "before it read")
@@ -1637,36 +1483,17 @@ defmodule Aqua.Providers.WorkspaceTest do
       assert %{brain_session: nil, brain_generation: raised} = thread(ctx, daily.id)
       assert raised == generation + 1
 
-      # Its queued deliveries deliver nothing, each receipted once.
+      # Its queued delivery delivers nothing, receipted once; its own
+      # report went with it.
       [opening_record] = records(ctx, "workspace_open")
-      [report_record] = records(ctx, "workspace_report")
       assert %{} = Crew.drain_all(Instances.a())
       assert {:ok, "refused"} = outcome(ctx, opening_record)
-      assert {:ok, "refused"} = outcome(ctx, report_record)
+      assert reports(ctx) == []
       {:ok, today} = Aqua.Day.current(ctx)
       refute Enum.any?(rows(ctx, today.id), &(&1.kind == "report"))
     end
 
-    test "a delivery from a deleted workspace thread lands nothing on the daily thread",
-         %{ctx: ctx, daily: daily} do
-      workspace = open!(ctx, daily)
-      {:ok, _} = Cyfr.Test.Deletion.delete_thread(ctx, workspace.id)
-
-      assert {:error, :workspace_gone} =
-               TurnStorage.accept_message(actor(ctx), daily.id, %{
-                 message: %{
-                   author: Prima.Author.agent(),
-                   sent_by: "aqua",
-                   kind: "report",
-                   workspace_id: workspace.id,
-                   content: "Done."
-                 }
-               })
-
-      refute Enum.any?(rows(ctx, daily.id), &(&1.kind == "report"))
-    end
-
-    test "the setting keeps a workspace thread at work and archives a finished one, every pointer kept, and the person's list marks it archived",
+    test "the setting keeps a workspace thread at work and archives a finished one, writing nothing on the daily thread, and the person's list marks it archived",
          %{ctx: ctx, daily: daily} do
       working = open!(ctx, daily, %{"title" => "Working"})
       finished = open!(ctx, daily, %{"title" => "Finished"})
@@ -1692,8 +1519,7 @@ defmodule Aqua.Providers.WorkspaceTest do
       assert Enum.map(archived, & &1.id) == [finished.id]
       active = Threads.list(actor(ctx), kind: "workspace", archived: false)
       assert Enum.map(active, & &1.id) == [working.id]
-      pointed = for %{kind: "pointer", workspace_id: id} <- rows(ctx, daily.id), do: id
-      assert Enum.sort(pointed) == Enum.sort([working.id, finished.id])
+      refute Enum.any?(rows(ctx, daily.id), &(&1.workspace_id in [working.id, finished.id]))
 
       {:ok, listed} = Aqua.threads(ctx, title: nil)
       assert %{archived: true, state: "done"} = Enum.find(listed, &(&1.id == finished.id))
@@ -2364,7 +2190,8 @@ defmodule Aqua.Providers.WorkspaceTest do
       {:ok, listed} = Workspace.records(ctx)
       assert listed |> Enum.map(& &1.id) |> Enum.sort() == Enum.sort([working.id, finished.id])
       done = Enum.find(listed, &(&1.id == finished.id))
-      assert %{state: "done", unread: 1, waits_on_you: false, title: "Finished"} = done
+      # Its post and its report, the job's closing word, both new.
+      assert %{state: "done", unread: 2, waits_on_you: false, title: "Finished"} = done
 
       [last | _] = Enum.reverse(rows(ctx, finished.id))
       :ok = Aqua.mark_read(ctx, finished.id, last.seq)
@@ -2373,8 +2200,10 @@ defmodule Aqua.Providers.WorkspaceTest do
       assert listed |> Enum.map(& &1.id) |> Enum.sort() == Enum.sort([working.id, finished.id])
       assert %{state: "done", unread: 0} = Enum.find(listed, &(&1.id == finished.id))
 
-      assert {:ok, %{id: id, state: "done", opened_from: from}} = Aqua.workspace(ctx, finished.id)
-      assert id == finished.id and is_binary(from)
+      # What a view reads names no post it was opened from: nothing reads it.
+      assert {:ok, %{id: id, state: "done"} = record} = Aqua.workspace(ctx, finished.id)
+      assert id == finished.id
+      refute Map.has_key?(record, :opened_from)
       assert {:error, :not_found} = Aqua.workspace(ctx, daily.id)
 
       assert {:ok, %{count: 2, workspaces: tool_listed}} =
@@ -2426,7 +2255,8 @@ defmodule Aqua.Providers.WorkspaceTest do
 
       assert %{state: "needs_you", waits_on_you: true, unread: 1} = by_id[waiting.id]
       assert %{state: "stopped", waits_on_you: false, unread: 1} = by_id[stopped.id]
-      assert %{state: "error", waits_on_you: false, unread: 1} = by_id[broken.id]
+      # Its post and the server's report of the error, both new.
+      assert %{state: "error", waits_on_you: false, unread: 2} = by_id[broken.id]
 
       for workspace <- [waiting, stopped, broken] do
         [last | _] = Enum.reverse(rows(ctx, workspace.id))
@@ -2456,7 +2286,7 @@ defmodule Aqua.Providers.WorkspaceTest do
     row
   end
 
-  test "a workspace opened from a question beside a chat, and the turn its report lands in, read only that chat: the person's DM is refused to both",
+  test "a workspace opened from a question beside a chat reads only that chat: the person's DM is refused to it, and its report opens no turn anywhere",
        %{ctx: ctx, daily: daily} do
     other = Cyfr.Test.ShareFixtures.person!("Bo")
     board = Cyfr.Test.ShareFixtures.thread!([ctx.user_id, other.user.id], "Studio")
@@ -2481,9 +2311,7 @@ defmodule Aqua.Providers.WorkspaceTest do
         "outcome" => "done",
         "summary" => "Answered."
       }),
-      reply("Reported."),
-      call("w4", "threads", %{"action" => "read", "thread" => dm.id}),
-      reply("Work completed.")
+      reply("Reported.")
     ])
 
     {:ok, %{turn_id: first}} =
@@ -2500,16 +2328,14 @@ defmodule Aqua.Providers.WorkspaceTest do
     assert {:ok, %{"applied" => 1}} = drain(ctx)
     opening = Enum.find(rows(ctx, workspace.id), &(&1.kind == "opening"))
     await_status(ctx, opening.turn_id, "completed")
-    assert {:ok, %{"applied" => 1}} = drain(ctx)
+    assert [%{"thread_id" => thread_id, "turn_id" => from}] = reports(ctx)
+    assert {thread_id, from} == {workspace.id, opening.turn_id}
+    assert {:ok, %{}} = drain(ctx)
     {:ok, today} = Aqua.Day.current(ctx)
-    report = Enum.find(rows(ctx, today.id), &(&1.kind == "report"))
-    await_status(ctx, report.turn_id, "completed")
+    refute Enum.any?(rows(ctx, today.id), &(&1.kind == "report"))
+    assert {:ok, []} = Tape.open_turns(ctx, today.id)
 
-    for {id, thread_id} <- [
-          {first, daily.id},
-          {opening.turn_id, workspace.id},
-          {report.turn_id, today.id}
-        ] do
+    for {id, thread_id} <- [{first, daily.id}, {opening.turn_id, workspace.id}] do
       {:ok, turn} = Tape.turn(ctx, id)
       assert Tape.asked_beside(turn) == beside, thread_id
 

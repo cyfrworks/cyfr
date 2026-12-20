@@ -36,9 +36,6 @@ defmodule Aqua.Runner.Admission do
     * A workspace thread's opening (`:opening`, the row its opening's
       transaction wrote there) is a turn of the soul in that workspace
       thread, which works it, sent by the person who asked.
-    * A workspace thread's report (`:report`) is a turn of the soul in a
-      daily thread, sent by the soul that worked it. No other kind of
-      thread admits one.
 
   Anything else is refused `:not_addressable`.
   """
@@ -75,8 +72,7 @@ defmodule Aqua.Runner.Admission do
   `:not_member`, `:not_addressable`. `opts`:
   `:attachments`, `:schedule` (a
   schedule's line, admitted only under the `schedule` origin), `:opening`
-  (the opening row a workspace thread's delivery starts), `:report` (a
-  workspace thread's report delivered to a daily thread), `:sent_by`
+  (the opening row a workspace thread's delivery starts), `:sent_by`
   (`"person"` when absent), `:request` (the request row a delivery
   carries into a child thread) and `:reply` (`%{request: row, ...}`, the
   request a member's reply answers). Answers the decision and the
@@ -166,7 +162,6 @@ defmodule Aqua.Runner.Admission do
   defp address(thread, sent_by, opts) do
     cond do
       opening = Keyword.get(opts, :opening) -> opening(thread, sent_by, opening)
-      Keyword.has_key?(opts, :report) -> report(thread, sent_by)
       reply = Keyword.get(opts, :reply) -> reply(thread, sent_by, reply)
       request = Keyword.get(opts, :request) -> delivered(thread, sent_by, request)
       sent_by == @person -> persons(thread)
@@ -188,16 +183,6 @@ defmodule Aqua.Runner.Admission do
     do: {:ok, {:turn, Prima.AgentRef.soul_name()}}
 
   defp opening(_thread, _sent_by, _opening), do: {:error, :not_addressable}
-
-  # A report, delivered into a daily thread by the soul whose workspace
-  # thread it reports.
-  defp report(%{kind: "daily"}, sent_by) when is_binary(sent_by) do
-    if Prima.AgentRef.soul?(sent_by),
-      do: {:ok, {:turn, sent_by}},
-      else: {:error, :not_addressable}
-  end
-
-  defp report(_thread, _sent_by), do: {:error, :not_addressable}
 
   # A member's reply: on the thread of the request it answers, which was
   # addressed to it, a turn of the soul. A request row the person sent,

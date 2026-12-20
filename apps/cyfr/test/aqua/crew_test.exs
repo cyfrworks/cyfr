@@ -42,8 +42,9 @@ defmodule Aqua.CrewTest do
   member's child thread, the member's turn there replies on the room on
   every exit, and who may post where is the admission rule's. In a
   workspace thread the person stopped, a delivery lands nothing that
-  would start work again; an opening refused for good is told to the
-  daily thread by the server's error report. The delivery consumer is
+  would start work again; an opening refused for good says why in the
+  workspace thread itself, by the server's error report. The delivery
+  consumer is
   off in the suite (`:crew_delivery_enabled`), so each case drains by
   hand, which is what its wake and its tick do.
   """
@@ -2648,6 +2649,39 @@ defmodule Aqua.CrewTest do
     assert {:ok, "PNGBYTES"} = Arca.get(actor(ctx), path)
   end
 
+  # An earlier try records where it copies before its first byte; a later
+  # try discards there whatever became of that place's thread.
+  test "a request delivered again discards what an earlier try copied under a thread deleted " <>
+         "since",
+       %{ctx: ctx, room: room} do
+    script!([reply("One square.")])
+    message_id = Prima.UUID7.generate_id("msg")
+    png = %{"filename" => "square.png", "media_type" => "image/png", "bytes" => "PNGBYTES"}
+    {:ok, refs} = Aqua.Attachments.store(ctx, room.id, message_id, [png])
+    _request = filed_request!(ctx, room, "what is this?", message_id, refs)
+
+    [record] = pending(ctx, "crew_request")
+    id = Crew.request_copy_id(record)
+    source = Prima.OutboxRecord.source(record)
+    {:ok, gone} = Arca.Test.Days.thread(actor(ctx))
+
+    :ok =
+      Arca.ConsumerReceipts.place(actor(ctx), "crew_delivery", source, %{
+        thread_id: gone.id,
+        message_id: id
+      })
+
+    # The thread goes while the try copies, and the try's bytes land after.
+    {:ok, _} = Arca.Test.Deletion.delete(actor(ctx), gone.id)
+    {:ok, [_residue]} = Aqua.Attachments.copy(ctx, gone.id, id, [%{png | "bytes" => "STALE"}])
+    residue = Threads.blob_root(gone.id) ++ [id]
+    assert {:ok, [_]} = Arca.Storage.list_prefix(actor(ctx), residue)
+
+    assert {:ok, %{"applied" => 1}} = drain(ctx)
+    assert [_ref] = refs_of(row(ctx, id))
+    assert Arca.Storage.list_prefix(actor(ctx), residue) in [{:ok, []}, {:error, :not_found}]
+  end
+
   test "a request whose file is gone ends with the member's reply saying so, not a wait",
        %{ctx: ctx, room: room} do
     message_id = Prima.UUID7.generate_id("msg")
@@ -3330,11 +3364,9 @@ defmodule Aqua.CrewTest do
       assert reports(ctx) == []
     end
 
-    test "an opening refused for good tells the daily thread by the server's error report, and " <>
-           "the workspace thread reads error",
+    test "an opening refused for good says why in the workspace thread by the server's error " <>
+           "report, and the workspace thread reads error, with nothing on any daily thread",
          %{ctx: ctx, room: daily} do
-      # The report's delivery starts Aqua's turn on the daily thread.
-      script!([reply("I will tell the person.")])
       workspace = workspace!(ctx, daily)
       [opening] = rows(ctx, workspace.id)
 
@@ -3352,20 +3384,23 @@ defmodule Aqua.CrewTest do
       assert %{status: "error", turn_id: nil} = row(ctx, opening.id)
       assert room_turns(ctx, workspace) == []
       assert work_state(ctx, workspace.id) == "error"
-      # The server's report, of no turn.
-      assert [%{"outcome" => "error", "summary" => ^why} = snapshot] = reports(ctx)
-      assert snapshot["turn_id"] == nil
+      # The server's report, of no turn, in the workspace thread itself:
+      # the reason stands where the person opens the job.
+      assert [%{"outcome" => "error", "summary" => ^why, "turn_id" => nil} = report] =
+               reports(ctx)
 
-      # Delivered, it lands on the daily thread current then.
-      assert {:ok, %{"applied" => 1}} = drain(ctx)
+      assert report["thread_id"] == workspace.id
+      assert %{author: "system", sent_by: "system"} = row(ctx, report["id"])
+
+      # Nothing of it is on a daily thread, nothing is left to deliver, and
+      # no turn opened anywhere.
       {:ok, today} = Aqua.Day.current(ctx)
-      report = Enum.find(rows(ctx, today.id), &(&1.kind == "report"))
-      assert report.content == "Aqua could not run the workspace thread \"Moon report\": " <> why
-      assert %{sent_by: "aqua", workspace_id: workspace_id} = report
-      assert workspace_id == workspace.id
-      assert %{"outcome" => "error", "from_turn" => nil} = Tape.payload(report)
-      await_status(ctx, report.turn_id, "completed")
-      assert pending(ctx, "workspace_report") == []
+
+      for thread <- Enum.uniq([daily, today]),
+          do: refute(Enum.any?(rows(ctx, thread.id), &(&1.kind in ["pointer", "report"])))
+
+      assert {:ok, %{}} = drain(ctx)
+      assert {:ok, []} = Tape.open_turns(ctx, today.id)
     end
 
     test "an opening whose workspace thread the person deleted before its delivery posts nothing",
@@ -3450,14 +3485,19 @@ defmodule Aqua.CrewTest do
 
   defp work_state(ctx, id), do: elem(Threads.get(actor(ctx), id), 1).workspace_state
 
-  # Every workspace_report the athanor recorded, delivered or not.
+  # Every report row the athanor's workspace threads hold, oldest first:
+  # how each one's work ended, in the thread itself
+  # (`Arca.Test.Room.reports/1`).
   defp reports(ctx) do
-    from(r in Arca.Schemas.OutboxRecord,
-      where: r.athanor_id == ^ctx.athanor_id and r.kind == "workspace_report",
-      select: r.snapshot
-    )
-    |> Arca.Repo.all()
-    |> Enum.map(&Jason.decode!/1)
+    for report <- Arca.Test.Room.reports(Sanctum.Context.actor(ctx)) do
+      %{
+        "outcome" => report.outcome,
+        "summary" => report.summary,
+        "turn_id" => report.turn_id,
+        "thread_id" => report.thread_id,
+        "id" => report.id
+      }
+    end
   end
 
   defp outcome(ctx, source_kind, source_id) do
@@ -3710,7 +3750,6 @@ defmodule Aqua.CrewTest do
       script!([
         call("r1", "workspace", %{"action" => "report", "outcome" => "done", "summary" => "Done."}),
         reply("Reported."),
-        reply("Told."),
         reply("Noted."),
         reply("Still at it.")
       ])
@@ -3719,7 +3758,8 @@ defmodule Aqua.CrewTest do
       assert {:ok, %{"applied" => 1}} = drain(ctx)
       %{turn_id: opened} = Enum.find(rows(ctx, workspace.id), &(&1.kind == "opening"))
       await_status(ctx, opened, "completed")
-      assert {:ok, %{"applied" => 1}} = drain(ctx)
+      # Its report stands in the thread: nothing is left to deliver.
+      assert {:ok, %{}} = drain(ctx)
       assert work_state(ctx, workspace.id) == "done"
 
       [%{id: plan}] = cards!(ctx, workspace, [%{"title" => "Plan"}])
@@ -5576,64 +5616,6 @@ defmodule Aqua.CrewTest do
                Arca.Cards.read(Prima.Actor.system(ctx.instance), board.id, user: third.user.id)
 
       refute entry.card.fields["title"] =~ "private-bird-312"
-    end
-
-    test "a refused workspace opening's report returns to the asking chat", %{
-      ctx: ctx,
-      room: room
-    } do
-      other = Cyfr.Test.ShareFixtures.person!("Bo")
-      board = Cyfr.Test.ShareFixtures.thread!([other.user.id, ctx.user_id], "Bo studio")
-
-      for person <- [ctx.user_id, other.user.id],
-          do: Sanctum.Test.People.admit!(person, Instances.a())
-
-      {:ok, dm} = Sanctum.SharedThreads.pair(Instances.a(), ctx.user_id, other.user.id)
-
-      {:ok, _} =
-        Sanctum.SharedThreads.post(Instances.a(), other.user.id, dm.id, "private-bird-312")
-
-      beside = %{"shared_thread_id" => board.id, "title" => "Bo studio"}
-
-      script!([
-        call("o", "workspace", %{
-          "action" => "open",
-          "title" => "Studio report",
-          "ask" => "What did Bo say?"
-        }),
-        reply("Working."),
-        call("l", "threads", %{"action" => "list"}),
-        call("rd", "threads", %{"action" => "read", "thread" => dm.id}),
-        reply("Noted.")
-      ])
-
-      {:ok, %{turn_id: id}} =
-        Runner.send_message(
-          ctx,
-          room.id,
-          "Have the workspace report on this chat.",
-          {:beside, beside},
-          []
-        )
-
-      await_status(ctx, id, "completed")
-      [workspace] = Threads.list(actor(ctx), kind: "workspace")
-      [opening] = rows(ctx, workspace.id)
-
-      {1, _} =
-        Arca.Repo.update_all(from(m in Arca.Schemas.Message, where: m.id == ^opening.id),
-          set: [content: String.duplicate("x", 32 * 1024 + 1)]
-        )
-
-      assert {:ok, %{"refused" => 1}} = drain(ctx)
-      assert {:ok, %{"applied" => 1}} = drain(ctx)
-      {:ok, today} = Aqua.Day.current(ctx)
-      report = Enum.find(rows(ctx, today.id), &(&1.kind == "report"))
-      await_status(ctx, report.turn_id, "completed")
-      {:ok, returned} = Tape.turn(ctx, report.turn_id)
-      results = for r <- rows(ctx, today.id), r.turn_id == report.turn_id, do: {r.kind, r.content}
-      refute inspect(results) =~ "private-bird-312"
-      assert Tape.asked_beside(returned) == beside
     end
 
     test "threads.list's titles and member names reach the model inside the outside frame", %{

@@ -19,7 +19,11 @@ defmodule Arca.Outbox do
   retention (`Arca.Retention.OutboxRecords`) keeps a record until the last
   of them has receipted it, and then for the athanor's retention value
   after the newest of those receipts; the receipts go with it. A record
-  some consumer has not receipted is never pruned, whatever its age.
+  some consumer has not receipted is never pruned, whatever its age. A
+  record of a kind the roster no longer lists, which nothing will ever
+  deliver, is pruned by its age alone: the retention value after the
+  newest of its writing and its receipts, so nothing of a person's stays
+  on file because its kind left the code.
 
   Every function that names an athanor takes the `Prima.Actor` first and
   matches it in its head; an actor whose athanor is nil or the empty
@@ -45,7 +49,6 @@ defmodule Arca.Outbox do
     "crew_request" => ["crew_delivery"],
     "crew_reply" => ["crew_delivery"],
     "workspace_open" => ["crew_delivery"],
-    "workspace_report" => ["crew_delivery"],
     "card_send" => ["crew_delivery"],
     "canvas_send" => ["crew_delivery"],
     "brain_forget" => ["brain_cleanup"]
@@ -188,8 +191,9 @@ defmodule Arca.Outbox do
   @doc """
   Delete — or, with `dry_run`, count — the records in the actor's
   athanor that every consumer of their kind has receipted, the newest of
-  those receipts before `cutoff`, with their receipts. Answers how many
-  records went (or would go).
+  those receipts before `cutoff`, and the records of a kind no consumer
+  lists written, and receipted if at all, before `cutoff`, each with its
+  receipts. Answers how many records went (or would go).
   """
   @spec prune(Prima.Actor.t(), DateTime.t(), boolean()) ::
           {:ok, non_neg_integer()} | {:error, :no_athanor | :database_error | :instance_closed}
@@ -198,9 +202,11 @@ defmodule Arca.Outbox do
     Errors.on_file(actor, "Arca.Outbox.prune", fn ->
       Arca.Repo.locking_transaction(fn ->
         done =
-          for {kind, consumers} <- @consumers,
-              key <- receipted_before(athanor_id, kind, consumers, cutoff),
-              do: key
+          for(
+            {kind, consumers} <- @consumers,
+            key <- receipted_before(athanor_id, kind, consumers, cutoff),
+            do: key
+          ) ++ unlisted_before(athanor_id, cutoff)
 
         unless dry_run, do: Enum.each(done, &delete_record(athanor_id, &1))
         length(done)
@@ -222,6 +228,26 @@ defmodule Arca.Outbox do
       where: r.athanor_id == ^athanor_id and r.kind == ^kind and c.consumer in ^consumers,
       group_by: [r.source_kind, r.source_id, r.source_revision, r.kind],
       having: count(c.consumer, :distinct) == ^length(consumers) and max(c.inserted_at) < ^cutoff,
+      select: {r.source_kind, r.source_id, r.source_revision, r.kind}
+    )
+    |> Arca.Repo.all()
+  end
+
+  # The keys of the records of a kind no consumer lists, which nothing will
+  # deliver: written before `cutoff`, and their newest receipt, if any,
+  # before it too.
+  # arca:db-raise-ok inside the prune's transaction
+  defp unlisted_before(athanor_id, cutoff) do
+    from(r in OutboxRecord,
+      left_join: c in ConsumerReceipt,
+      on:
+        c.athanor_id == r.athanor_id and c.source_kind == r.source_kind and
+          c.source_id == r.source_id and c.source_revision == r.source_revision,
+      where: r.athanor_id == ^athanor_id and r.kind not in ^Map.keys(@consumers),
+      group_by: [r.source_kind, r.source_id, r.source_revision, r.kind],
+      having:
+        max(r.inserted_at) < ^cutoff and
+          (is_nil(max(c.inserted_at)) or max(c.inserted_at) < ^cutoff),
       select: {r.source_kind, r.source_id, r.source_revision, r.kind}
     )
     |> Arca.Repo.all()

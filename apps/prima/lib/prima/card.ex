@@ -684,8 +684,8 @@ defmodule Prima.Card do
 
   @doc """
   Whether a card makes its thread wait on its person: it waits and no
-  dismissed card it sits inside hides it. "Needs you", the reminder and the
-  idle archive read this and nothing else.
+  dismissed card it sits inside hides it. "Needs you" and the idle archive
+  read this and nothing else.
   """
   @spec visible_and_waiting?(t()) :: boolean()
   def visible_and_waiting?(%__MODULE__{waits: waits, hidden: hidden}), do: waits and not hidden

@@ -1967,15 +1967,19 @@ defmodule Aqua.Providers.ThreadTest do
       |> Map.from_struct()
     end
 
+    # A row of `thread`'s; one naming a workspace thread is one an earlier
+    # release wrote (`Arca.Test.EarlierRows`).
     defp say!(ctx, thread, content, attrs \\ %{}) do
-      {:ok, row} =
-        Threads.append(
-          Sanctum.Context.actor(ctx),
-          thread.id,
-          Map.merge(%{author: ctx.user_id, sent_by: "person", content: content}, attrs)
-        )
+      attrs = Map.merge(%{author: ctx.user_id, sent_by: "person", content: content}, attrs)
 
-      row
+      case attrs do
+        %{workspace_id: _named} ->
+          Arca.Test.EarlierRows.append!(Sanctum.Context.actor(ctx), thread.id, attrs)
+
+        _own ->
+          {:ok, row} = Threads.append(Sanctum.Context.actor(ctx), thread.id, attrs)
+          row
+      end
     end
 
     defp search(ctx, args), do: call(ctx, Map.put(args, "action", "search"))

@@ -700,13 +700,14 @@ defmodule Aqua.PromptTest do
         assert cards =~ "close a card with its `mark` when its work is accepted"
 
         # A job with a task still open is not done: it reads open, reported
-        # or not, and the turn goes on with the task or drops it; a report
-        # on the daily thread closes the card it settles there.
+        # or not, and the turn goes on with the task or drops it. No report
+        # lands on the daily thread, so none settles a card there.
         assert cards =~
                  "A workspace thread is not done while a task card of it is still open, and " <>
                    "reads open until none is, reported or not: go on with that task, or close " <>
-                   "one no longer wanted with its `mark` `dropped`. A report that lands on the " <>
-                   "daily thread may settle a card of it: close that card."
+                   "one no longer wanted with its `mark` `dropped`. When"
+
+        refute cards =~ "lands on the daily thread"
 
         assert cards =~
                  "When a member's reply asks the person, answer it yourself when you know the " <>
@@ -1258,9 +1259,16 @@ defmodule Aqua.PromptTest do
                  "mid-turn, never to say again what your reply says."
 
       # Done says what worked and what did not, and nothing else is a
-      # report; a wait on something outside is said in a post.
+      # report; its summary is the thread's closing word, which the turn
+      # never says again; a wait on something outside is said in a post.
       [cue | _] = String.split(where, "\n\n---\n\n", parts: 2)
-      assert cue =~ "as `done`, saying what worked and what did not. The report lands"
+
+      assert cue =~
+               "as `done`, saying what worked and what did not. Its summary is shown here as " <>
+                 "this thread's closing word, so after it end your turn with nothing more, or a " <>
+                 "few words, and never say the summary again."
+
+      refute cue =~ "daily thread."
       refute cue =~ "needs_you"
       refute cue =~ "failed"
       assert cue =~ "While you wait on something outside, such as a build or a run elsewhere"
@@ -1320,13 +1328,18 @@ defmodule Aqua.PromptTest do
                "Give that thread a tag only when the person's other threads already carry one " <>
                  "that fits it, and a new tag only when they ask for one in their own words."
 
-      # A report the person reads as it lands is never told again: the turn
-      # it starts does what follows from it and says only that.
+      # A further ask goes to a job already open; nothing of a job comes
+      # back here by itself, and Aqua looks when the person asks.
       assert where =~
-               "The person reads a report here as it lands, with Open under it, so never tell " <>
-                 "it again. In a turn a report starts, do what follows from it, such as a next " <>
-                 "step the person asked for, and say only that, in a line. Where nothing " <>
-                 "follows, say no more than a few words."
+               "Send a further ask to one already open with `workspace.open` and its `workspace`."
+
+      assert where =~
+               "Nothing of a workspace thread comes back here by itself. From here you see " <>
+                 "across them: `workspace.list` says how each stands, and `thread.events` and " <>
+                 "`card.read` with `thread` read one's posts and cards. Look when the person " <>
+                 "asks how something stands, or before you send one a further ask."
+
+      refute where =~ "report"
 
       refute where =~ "workspace.canvas"
       refute where =~ "canvas"
@@ -1354,7 +1367,8 @@ defmodule Aqua.PromptTest do
       for {where, old, new} <- [
             {%{kind: :workspace, title: "Moon report", tags: [], ask: "write it"},
              "post what you make with `thread.post`", "never to say again what your reply says"},
-            {%{kind: :daily}, "where you tell the person", "so never tell it again"}
+            {%{kind: :daily}, "where you tell the person",
+             "Nothing of a workspace thread comes back here by itself"}
           ] do
         text = Prompt.compose(ctx, agent: soul, where: where).text
 
@@ -1387,7 +1401,6 @@ defmodule Aqua.PromptTest do
             content: "write the moon report",
             payload: %{"ask" => "write the moon report"}
           },
-          pointer: %{author: ctx.user_id, sent_by: "person", content: "Moon report", payload: %{}},
           files: fn _thread, _message -> {:ok, []} end,
           person_id: ctx.user_id,
           origin: :interactive

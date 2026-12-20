@@ -38,9 +38,9 @@ defmodule PrismWeb.ThreadPaneLive do
   `{:switch_thread, :new}`, or mounts with `new_work` in the session, and
   that reports itself `:new`: the box asks what is to be done and takes
   words alone, and their send opens a workspace thread of its own on the
-  person's road (`workspace.open` naming today's daily thread and no
+  person's road (`workspace.open` naming no daily thread, no post and no
   title, which the provider makes of their first line) and tagged with
-  nothing; the pane
+  nothing, writing nothing on a daily thread; the pane
   turns to it and asks its host to show it. Nothing is made before the
   send, and a refused one leaves the words in the box. The box keeps its
   draft under `new` (`AquaChat`), which a send that opens lets go, and it
@@ -101,8 +101,12 @@ defmodule PrismWeb.ThreadPaneLive do
   dismissing it writes `users.prefs`' `aqua_reads_threads_seen`, so it is
   said once.
 
-  A workspace thread's pointer and each of its reports on a daily thread
-  is a card: the post as it was written (a report's summary with its
+  A workspace thread's own report is its closing word, drawn as Aqua's
+  post headed Report (or, for the server's, as CYFR's sentence that Aqua
+  could not run it) with the files it names, from the posts that hold
+  them. Nothing of a workspace thread is written on a daily thread any
+  more; the pointer and each report earlier releases left there is a
+  card: the post as it was written (a report's summary with its
   pictures, files and links), the workspace thread's state as it is now
   (`Aqua.workspace/2`, worded by `PrismWeb.DisplayHelpers.work_state/1`,
   never the outcome the report was written with), and Open, which asks
@@ -148,7 +152,11 @@ defmodule PrismWeb.ThreadPaneLive do
   as `aqua:intents` naming this pane. Nothing a turn asks moves the
   person's screen: every move is their own press. The panel keeps a copy of
   the offers (`links` of the session it mounts a pane with), so a pane put
-  away and mounted again offers what it offered.
+  away and mounted again offers what it offered, but for a thread's link
+  whose thread is gone: one deleted while the pane stands leaves at once
+  (`Cyfr.Bus.ThreadListed` `:removed`), and a pane mounted again offers
+  none that leads nowhere. A thread Aqua's daily turn opened or asked
+  again (`workspace.open`) is offered the same way, by that call itself.
 
   The panel's own header names Aqua and the thread, so the pane draws no
   name or thread label of its own, and its model override, soul or crew
@@ -292,7 +300,7 @@ defmodule PrismWeb.ThreadPaneLive do
         if(connected?(socket), do: model_ready(ctx, agents(ctx)), else: :pending)
       )
       |> assign(:own?, Users.own_athanor?(ctx.instance, ctx.user_id, ctx.athanor_id))
-      |> assign(:links, Map.get(session, "links", %{}))
+      |> assign(:links, leading(Map.get(session, "links", %{}), &thread_of(ctx, &1)))
       |> assign(:held_send, nil)
       |> assign(:model_override, nil)
       |> assign(:models_by_provider, %{})
@@ -1219,6 +1227,8 @@ defmodule PrismWeb.ThreadPaneLive do
   end
 
   def handle_info(%ThreadListed{kind: :removed, id: id}, socket) do
+    socket = unlink(socket, id)
+
     cond do
       Map.has_key?(socket.assigns.works, id) -> {:noreply, drop_work(socket, id)}
       # A day of the timeline was deleted: the days that stand are drawn
@@ -1589,26 +1599,20 @@ defmodule PrismWeb.ThreadPaneLive do
   end
 
   # New work sent: a workspace thread of its own, opened on the person's
-  # own road (`workspace.open` naming today's daily thread and no post of
-  # it), with their words as its opening and its first line as its title
-  # until Aqua names it like their others; no tag, since they named none.
-  # Today's thread shows the pointer, and the report when the work ends.
-  # The pane then stands in it, and its host shows it. Refused, the words
-  # stay in the box and the page says why.
+  # own road (`workspace.open` naming no daily thread and no post), with
+  # their words as its opening and its first line as its title until Aqua
+  # names it like their others; no tag, since they named none. Nothing is
+  # written on any daily thread. The pane then stands in it, and its host
+  # shows it. Refused, the words stay in the box and the page says why.
   defp open_work(socket, message) do
     ctx = socket.assigns.context
 
-    with {:ok, %{id: daily}} <- PrismWeb.Ops.call_tool(ctx, "thread.today", %{}),
-         {:ok, %{workspace: id}} <-
+    with {:ok, %{workspace: id}} <-
            PrismWeb.Ops.call_tool(
              ctx,
              "workspace.open",
              Map.reject(
-               %{
-                 "thread" => daily,
-                 "ask" => message,
-                 "time_zone" => socket.assigns.time_zone
-               },
+               %{"ask" => message, "time_zone" => socket.assigns.time_zone},
                fn {_k, v} -> is_nil(v) end
              )
            ) do
@@ -2132,6 +2136,43 @@ defmodule PrismWeb.ThreadPaneLive do
     if rest == [],
       do: socket,
       else: push_event(socket, "aqua:intents", %{pane: pane_id(socket), intents: rest})
+  end
+
+  # A thread's links offered under any thread, as `links` holds them,
+  # with those to a thread `found` no longer finds taken out.
+  defp leading(links, found) do
+    Map.new(links, fn {thread_id, pages} ->
+      {thread_id,
+       Enum.reject(pages, fn %{to: to} ->
+         case linked_thread(to) do
+           nil -> false
+           id -> is_nil(found.(id))
+         end
+       end)}
+    end)
+  end
+
+  # A deleted thread's links taken out from under every thread.
+  defp unlink(socket, id) do
+    links = leading(socket.assigns.links, &if(&1 == id, do: nil, else: :kept))
+
+    if links == socket.assigns.links do
+      socket
+    else
+      socket = assign(socket, :links, links)
+      tell_host(socket, {:links, links})
+      socket
+    end
+  end
+
+  # The thread a link's address opens (`ui.thread.show`'s), or nil.
+  defp linked_thread(to) do
+    with %URI{query: query} when is_binary(query) <- URI.parse(to),
+         %{"shell" => "threads", "ref" => id} <- URI.decode_query(query) do
+      id
+    else
+      _other -> nil
+    end
   end
 
   # The pages pointed at under the thread shown.
@@ -2804,7 +2845,7 @@ defmodule PrismWeb.ThreadPaneLive do
           content={@msg.content}
           author={"#{speaker(@msg, @members, @context)} asked #{@msg.addressee} · #{request_state(@msg)}"}
           attachments={attachments(@msg)}
-          attachment_href={&attachment_path(@athanor_route, @msg.id, &1)}
+          attachment_href={&attachment_path(@athanor_route, @msg.id, &1["stored_name"])}
           athanor_route={@athanor_route}
           links={Threads.payload(@msg)["links"] || []}
         />
@@ -2844,6 +2885,20 @@ defmodule PrismWeb.ThreadPaneLive do
           msg={@msg}
           athanor_route={@athanor_route}
         />
+      <% closing?(@msg) -> %>
+        <.message_bubble
+          id={@dom <> "-msg-" <> @msg.id}
+          role={role_of(@msg)}
+          content={@msg.content}
+          author={closing_label(@msg)}
+          at={@msg.inserted_at}
+          aqua={aqua?(@msg)}
+          attachments={closing_files(@msg)}
+          attachment_href={
+            &attachment_path(@athanor_route, closing_post(@msg, &1), &1["stored_name"])
+          }
+          athanor_route={@athanor_route}
+        />
       <% card?(@msg) -> %>
         <.work_card
           id={@dom <> "-msg-" <> @msg.id}
@@ -2862,7 +2917,7 @@ defmodule PrismWeb.ThreadPaneLive do
             at={@msg.inserted_at}
             aqua={aqua?(@msg)}
             attachments={attachments(@msg)}
-            attachment_href={&attachment_path(@athanor_route, @msg.id, &1)}
+            attachment_href={&attachment_path(@athanor_route, @msg.id, &1["stored_name"])}
             athanor_route={@athanor_route}
             links={Threads.payload(@msg)["links"] || []}
           />
@@ -3137,7 +3192,7 @@ defmodule PrismWeb.ThreadPaneLive do
   A post as the pane draws it, by its `role` and `author`: it draws what it
   holds, whoever wrote it, a picture in place, which opens large over the
   page, any other file a chip that downloads (`attachment_href`, a
-  function of the stored name), a file marked `"removed"` (deleted from
+  function of the file's ref), a file marked `"removed"` (deleted from
   Files) a line saying so, and a link a link, never fetched. Only the
   assistant's text is read as Markdown. A server's line and an agent's
   row of a turn that ended short of done (`"ended"`: a crew member's
@@ -3208,7 +3263,7 @@ defmodule PrismWeb.ThreadPaneLive do
               class="block min-h-6 rounded-lg hover:opacity-90"
             >
               <img
-                src={@attachment_href.(a["stored_name"])}
+                src={@attachment_href.(a)}
                 alt={a["filename"]}
                 loading="lazy"
                 class="max-h-48 max-w-full rounded-lg"
@@ -3223,7 +3278,7 @@ defmodule PrismWeb.ThreadPaneLive do
                 class="fixed inset-0 z-50 flex flex-col items-center justify-center gap-2 bg-scrim/85 p-4"
               >
                 <img
-                  src={@attachment_href.(a["stored_name"])}
+                  src={@attachment_href.(a)}
                   alt={a["filename"]}
                   class="max-h-[90%] max-w-full object-contain"
                 />
@@ -3247,7 +3302,7 @@ defmodule PrismWeb.ThreadPaneLive do
           <%= for a <- @files do %>
             <a
               :if={@attachment_href && a["stored_name"]}
-              href={@attachment_href.(a["stored_name"])}
+              href={@attachment_href.(a)}
               download={a["filename"]}
               class={button_class("secondary")}
             >
@@ -3360,7 +3415,7 @@ defmodule PrismWeb.ThreadPaneLive do
         content={@reply.content}
         author={"#{agent_name(@reply.sent_by)} · #{outcome_words(@reply.outcome)}"}
         attachments={attachments(@reply)}
-        attachment_href={&attachment_path(@athanor_route, @reply.id, &1)}
+        attachment_href={&attachment_path(@athanor_route, @reply.id, &1["stored_name"])}
         athanor_route={@athanor_route}
         links={@payload["links"] || []}
       />
@@ -3402,7 +3457,7 @@ defmodule PrismWeb.ThreadPaneLive do
         content={@msg.content}
         author={@author}
         attachments={attachments(@msg)}
-        attachment_href={&attachment_path(@athanor_route, @msg.id, &1)}
+        attachment_href={&attachment_path(@athanor_route, @msg.id, &1["stored_name"])}
         athanor_route={@athanor_route}
         links={@payload["links"] || []}
       />
@@ -3886,6 +3941,10 @@ defmodule PrismWeb.ThreadPaneLive do
   defp role_of(%{author: @agent_author} = msg),
     do: if(ended?(msg), do: "ended", else: "assistant")
 
+  # The server's report that a workspace thread could not run, its own
+  # closing word: CYFR's sentence, drawn as text.
+  defp role_of(%{kind: "report", author: @system_author}), do: "ended"
+
   # A post in the server's voice: a schedule's line, or a canvas's message,
   # never the person's.
   defp role_of(%{kind: "text", author: @system_author}), do: "server"
@@ -3913,6 +3972,26 @@ defmodule PrismWeb.ThreadPaneLive do
 
   defp notice?(%{kind: "nudge"}), do: true
   defp notice?(msg), do: is_map(Threads.payload(msg)["nudge"])
+
+  # A workspace thread's own report, its closing word, written in the
+  # thread itself (`Arca.TurnStorage.report_workspace/4`): no Open, since
+  # the person stands in it, and the files it names drawn from the posts
+  # that hold them. A report on a daily thread, of an earlier release,
+  # names its workspace thread and is a card (`card?/1`).
+  defp closing?(%{kind: "report", workspace_id: nil}), do: true
+  defp closing?(_msg), do: false
+
+  defp closing_label(msg) do
+    case Threads.payload(msg)["outcome"] do
+      "error" -> "Aqua could not run this"
+      _done -> "Report"
+    end
+  end
+
+  defp closing_files(msg), do: Threads.payload(msg)["files"] || []
+
+  # The post a file the report names is stored under: its own ref says.
+  defp closing_post(msg, ref), do: ref["message_id"] || msg.id
 
   # A workspace thread's pointer, whose post is the title it was written
   # with, and its report, which names the thread by the title it has now,

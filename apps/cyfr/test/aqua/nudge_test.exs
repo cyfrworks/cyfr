@@ -29,10 +29,6 @@ defmodule Aqua.NudgeTest do
 
   @model "r:local.openai"
   @chat Aqua.ModelChat.functions().chat
-  # At any instant the person's date in @east (UTC+14) is one or two days
-  # after their date in @west (UTC-12).
-  @west "Etc/GMT+12"
-  @east "Pacific/Kiritimati"
 
   setup do
     Arca.Cache.init()
@@ -116,22 +112,18 @@ defmodule Aqua.NudgeTest do
     {elem(Threads.get(actor(ctx), id), 1), turn_id}
   end
 
-  # Everything the athanor's rows say happened, moved back past the quiet
-  # period in the order it happened, and with `waits: true` when its waits began too: a wait's stamp
-  # moved is another wait.
-  defp aged!(ctx, opts \\ [waits: true]) do
-    waits = if opts[:waits], do: [{Thread, [:waits_since]}], else: []
-
-    for {schema, fields} <-
-          [
-            {Message, [:inserted_at]},
-            {Turn, [:accepted_at, :ended_at]},
-            {TurnStep, [:started_at, :ended_at]}
-          ] ++ waits,
+  # Everything the athanor's rows say happened, moved back `seconds`, past
+  # the quiet period unless named, in the order it happened.
+  defp aged!(ctx, seconds \\ Nudge.quiet_seconds() + 60) do
+    for {schema, fields} <- [
+          {Message, [:inserted_at]},
+          {Turn, [:accepted_at, :ended_at]},
+          {TurnStep, [:started_at, :ended_at]}
+        ],
         field <- fields,
         %{^field => %DateTime{} = at} = row <-
           Arca.Repo.all(from(r in schema, where: r.athanor_id == ^ctx.athanor_id)) do
-      earlier = DateTime.add(at, -(Nudge.quiet_seconds() + 60), :second)
+      earlier = DateTime.add(at, -seconds, :second)
       from(r in schema, where: r.id == ^row.id) |> Arca.Repo.update_all(set: [{field, earlier}])
     end
 
@@ -384,11 +376,8 @@ defmodule Aqua.NudgeTest do
 
     {workspace, opening} = open!(ctx, daily)
     await_status(ctx, opening, "completed")
-    assert [%{snapshot: %{"outcome" => "done"}}] = reports(ctx)
+    assert [%{payload: %{"outcome" => "done"}}] = reports(ctx, workspace.id)
     assert state(ctx, workspace.id) == "open"
-
-    # The report lands on the daily thread.
-    assert {:ok, %{"applied" => 1}} = Crew.drain(Instances.a(), ctx.athanor_id)
 
     # Quiet past the period: nudged, and its turn earns no other.
     :ok = aged!(ctx)
@@ -429,15 +418,36 @@ defmodule Aqua.NudgeTest do
     assert state(ctx, workspace.id) == "open"
   end
 
-  defp reports(ctx) do
-    {:ok, records} = Arca.Outbox.pending(actor(ctx), "crew_delivery", "workspace_report")
-    records
+  # The report rows a workspace thread holds, its own closing words.
+  defp reports(ctx, thread_id) do
+    for %{kind: "report"} = row <- rows(ctx, thread_id),
+        do: Map.put(row, :payload, Tape.payload(row))
   end
 
-  # ---- the server's line of a wait ------------------------------------------
+  test "an athanor whose claim another boot holds is busy for the tick, which writes nothing " <>
+         "until it is released",
+       %{ctx: ctx, daily: daily} do
+    script!([reply("On it."), reply("Going on.")])
+    {workspace, opening} = open!(ctx, daily)
+    await_status(ctx, opening, "completed")
+    :ok = aged!(ctx)
 
-  test "a workspace thread that waits on its person gets one line of the server's on today's daily thread, " <>
-         "which opens no turn, asks no model and moves no wait",
+    {:ok, other} =
+      Arca.JobClaims.claim(Instances.a(), "aqua_nudge", ctx.athanor_id, "boot_other", 60_000)
+
+    assert tick(ctx) == :busy
+    assert nudges(ctx, workspace.id) == []
+
+    assert :ok = Arca.JobClaims.release(Instances.a(), other)
+    assert %{"opened" => 1} = tick(ctx)
+    assert [%{turn_id: turn_id}] = nudges(ctx, workspace.id)
+    await_status(ctx, turn_id, "completed")
+  end
+
+  # ---- a wait on the person -------------------------------------------------
+
+  test "a job that waits on its person for an hour lands nothing on any daily thread of the " <>
+         "person's, moves no unread count and asks no model",
        %{ctx: ctx, daily: daily} do
     script!([
       call("c1", "card", %{
@@ -449,384 +459,57 @@ defmodule Aqua.NudgeTest do
         "outcome" => "done",
         "summary" => "Asked which account the report goes to."
       }),
-      reply("Asked."),
-      reply("The moon report needs you."),
-      reply("Going on with assumptions.")
+      reply("Asked.")
     ])
 
     {workspace, opening} = open!(ctx, daily)
     await_status(ctx, opening, "completed")
     assert state(ctx, workspace.id) == "needs_you"
+    assert {:ok, %{}} = Crew.drain(Instances.a(), ctx.athanor_id)
 
-    # The report lands on today's daily thread and its turn tells the
-    # person; the daily thread is idle after it.
-    assert {:ok, %{"applied" => 1}} = Crew.drain(Instances.a(), ctx.athanor_id)
+    # Yesterday's thread and today's, as the person's days stand.
     {:ok, today} = Aqua.Day.current(ctx)
-    [%{turn_id: told}] = Enum.filter(rows(ctx, today.id), &(&1.kind == "report"))
-    await_status(ctx, told, "completed")
-    assert {:ok, []} = Tape.open_turns(ctx, today.id)
-
-    :ok = aged!(ctx)
-    {:ok, waiting} = Threads.get(actor(ctx), workspace.id)
+    {:ok, yesterday} = Threads.daily(actor(ctx), Date.add(today.day, -1))
+    days = [daily, today, yesterday] |> Enum.uniq_by(& &1.id)
+    # Each day's rows by id and words (aging moves their stamps) and its
+    # unread count.
+    seen = fn id -> {Enum.map(rows(ctx, id), &{&1.id, &1.content}), unread(ctx, id)} end
+    before = Map.new(days, &{&1.id, seen.(&1.id)})
     asked = length(sent())
-    {:ok, unseen} = Threads.get(actor(ctx), today.id)
-    {:ok, unread} = Threads.unread(actor(ctx), unseen)
-    assert tick(ctx) == %{"reminded:told" => 1}
 
-    assert [%{sent_by: "system", turn_id: nil} = line] = lines(ctx, today.id)
-    assert line.workspace_id == workspace.id
-    assert line.client_id == Nudge.client_id(wait_of(waiting))
-    assert line.content == Nudge.reminder_line("Moon report", "needs_you")
+    :ok = aged!(ctx, 60 * 60)
+    assert tick(ctx) == %{}
+    assert {:ok, %{}} = Crew.drain(Instances.a(), ctx.athanor_id)
 
-    assert line.content ==
-             "The workspace thread \"Moon report\" is waiting on you. Open that thread to answer."
+    for %{id: id} <- days, do: assert(seen.(id) == before[id], id)
 
-    assert Tape.payload(line)["waits_since"] == DateTime.to_iso8601(waiting.waits_since)
-    assert Threads.unread(actor(ctx), unseen) == {:ok, unread + 1}
+    assert daily_rows(ctx) ==
+             days
+             |> Enum.flat_map(&elem(before[&1.id], 0))
+             |> Enum.map(&elem(&1, 0))
+             |> Enum.sort()
 
-    # Nothing of Aqua's runs because of it, on the daily thread or there.
-    assert {:ok, []} = Tape.open_turns(ctx, today.id)
     assert {:ok, []} = Tape.open_turns(ctx, workspace.id)
     assert length(sent()) == asked
-
-    assert [%{status: "pending"}] =
-             Enum.filter(rows(ctx, workspace.id), &(&1.kind == "card" and is_nil(&1.card_id)))
-
-    # The wait is as it was, and a later tick writes nothing more.
-    assert {:ok, %{workspace_state: "needs_you", waits_since: since}} =
-             Threads.get(actor(ctx), workspace.id)
-
-    assert since == waiting.waits_since
-    assert tick(ctx) == %{}
-    assert ids(lines(ctx, today.id)) == [line.id]
+    assert state(ctx, workspace.id) == "needs_you"
   end
 
-  test "a wait younger than the quiet period gets no line", %{ctx: ctx} do
-    young = DateTime.add(DateTime.utc_now(), -(Nudge.quiet_seconds() - 60), :second)
-    _wait = waiting!(ctx, "Moon report", "needs_you", young)
-
-    assert tick(ctx) == %{}
-    assert all_lines(ctx) == []
-    assert {:error, :not_found} = Threads.day(actor(ctx), Aqua.Day.today(ctx))
+  defp unread(ctx, thread_id) do
+    {:ok, thread} = Threads.get(actor(ctx), thread_id)
+    {:ok, unread} = Threads.unread(actor(ctx), thread)
+    unread
   end
 
-  test "a line that lands while a turn runs on the daily thread joins it in nothing, and neither " <>
-         "that turn nor a later one is handed it",
-       %{ctx: ctx} do
-    script!([
-      {:probe, self()},
-      call("l1", "threads", %{"action" => "list"}),
-      reply("Here is your day."),
-      reply("Good night.")
-    ])
-
-    _wait = waiting!(ctx, "Moon report")
-    {:ok, today} = Aqua.Day.current(ctx)
-
-    {:ok, %{turn_id: persons}} =
-      Aqua.Runner.send_message(ctx, today.id, "What is on today?", :no_chat, [])
-
-    assert_receive {:scripted_probe, player, _}, 60_000
-    on_exit(fn -> send(player, :continue) end)
-
-    assert tick(ctx) == %{"reminded:told" => 1}
-    assert [%{turn_id: nil} = line] = lines(ctx, today.id)
-    assert {:ok, [%{id: ^persons}]} = Tape.open_turns(ctx, today.id)
-    send(player, :continue)
-    await_status(ctx, persons, "completed")
-
-    {:ok, %{turn_id: later}} =
-      Aqua.Runner.send_message(ctx, today.id, "That is all.", :no_chat, [])
-
-    await_status(ctx, later, "completed")
-    assert answers(ctx, today.id, later) == ["Good night."]
-    assert length(sent()) == 3
-    refute Enum.any?(sent(), &(&1 =~ json(line.content)))
-  end
-
-  test "a wait's line on the day is its receipt: a later tick, as after a lost answer or a restart, " <>
-         "writes nothing, also once the workspace thread's title has changed",
-       %{ctx: ctx} do
-    wait = waiting!(ctx, "Moon report")
-
-    assert tick(ctx) == %{"reminded:told" => 1}
-    {:ok, today} = Aqua.Day.current(ctx)
-    [line] = lines(ctx, today.id)
-
-    assert tick(ctx) == %{}
-    :ok = set!(wait, title: "Sun report")
-    assert tick(ctx) == %{}
-
-    assert [%{id: id, content: content}] = lines(ctx, today.id)
-    assert id == line.id
-    assert content == Nudge.reminder_line("Moon report", "error")
-
-    assert content ==
-             "The workspace thread \"Moon report\" ran into an error. " <>
-               "Open that thread to see what happened."
-  end
-
-  test "an athanor whose claim another boot holds is busy for the tick, which writes nothing " <>
-         "until it is released",
-       %{ctx: ctx} do
-    _wait = waiting!(ctx, "Moon report")
-
-    {:ok, other} =
-      Arca.JobClaims.claim(Instances.a(), "aqua_nudge", ctx.athanor_id, "boot_other", 60_000)
-
-    assert tick(ctx) == :busy
-    assert all_lines(ctx) == []
-
-    assert :ok = Arca.JobClaims.release(Instances.a(), other)
-    assert tick(ctx) == %{"reminded:told" => 1}
-    assert [_line] = all_lines(ctx)
-  end
-
-  test "each wait has a line of its own, and a wait taken out of the archive is told by the next " <>
-         "tick alone",
-       %{ctx: ctx} do
-    waits = [waiting!(ctx, "First wait"), waiting!(ctx, "Second wait")]
-    archived = waiting!(ctx, "Archived wait")
-    :ok = set!(archived, archived_at: DateTime.utc_now())
-    {:ok, today} = Aqua.Day.current(ctx)
-
-    assert tick(ctx) == %{"reminded:told" => 2}
-    told = Enum.map(lines(ctx, today.id), & &1.workspace_id)
-    assert Enum.sort(told) == Enum.sort(ids(waits))
-
-    :ok = set!(archived, archived_at: nil)
-    assert tick(ctx) == %{"reminded:told" => 1}
-    assert Enum.map(lines(ctx, today.id), & &1.workspace_id) == told ++ [archived.id]
-  end
-
-  test "a line refused as it is written leaves the next wait told", %{ctx: ctx} do
-    waits = [waiting!(ctx, "First wait"), waiting!(ctx, "Second wait")]
-    [first, second] = Enum.sort_by(waits, & &1.id)
-
-    # The thread's stored state still says error; its rows, which the
-    # line's write reads, say its work waits for its turn.
-    from(m in Message, where: m.thread_id == ^first.id and m.kind == "opening")
-    |> Arca.Repo.update_all(set: [status: nil])
-
-    assert tick(ctx) == %{"reminded:wait_moved" => 1, "reminded:told" => 1}
-    assert [%{workspace_id: told}] = all_lines(ctx)
-    assert told == second.id
-  end
-
-  test "a wait is told on each date of its person's: the tick makes today's daily thread for it, " <>
-         "a new date's thread takes it again, and the first date's holds it once",
-       %{ctx: ctx} do
-    wait = waiting!(ctx, "Moon report", "needs_you")
-
-    :ok = Aqua.put_reading(Instances.a(), ctx.user_id, %{"time_zone" => @west})
-    first = Aqua.Day.today(ctx)
-    assert {:error, :not_found} = Threads.day(actor(ctx), first)
-
-    assert tick(ctx) == %{"reminded:told" => 1}
-    assert {:ok, west} = Threads.day(actor(ctx), first)
-    assert [line] = lines(ctx, west.id)
-    assert line.client_id == Nudge.client_id(wait_of(wait))
-
-    :ok = Aqua.put_reading(Instances.a(), ctx.user_id, %{"time_zone" => @east})
-    second = Aqua.Day.today(ctx)
-    refute second == first
-    assert tick(ctx) == %{"reminded:told" => 1}
-    assert {:ok, east} = Threads.day(actor(ctx), second)
-    assert [again] = lines(ctx, east.id)
-    assert again.client_id == Nudge.client_id(wait_of(wait))
-    assert ids(lines(ctx, west.id)) == [line.id]
-
-    :ok = Aqua.put_reading(Instances.a(), ctx.user_id, %{"time_zone" => @west})
-    assert tick(ctx) == %{}
-    assert Enum.sort(ids(all_lines(ctx))) == Enum.sort([line.id, again.id])
-  end
-
-  test "a line whose workspace thread's title names a crew member asks that member nothing",
-       %{ctx: ctx} do
-    member!(ctx, "planner")
-    _wait = waiting!(ctx, "Ask @planner for the plan")
-
-    assert tick(ctx) == %{"reminded:told" => 1}
-    {:ok, today} = Aqua.Day.current(ctx)
-    assert [%{addressee: nil, turn_id: nil} = line] = lines(ctx, today.id)
-    assert line.content =~ "@planner"
-    assert Threads.children(actor(ctx), today.id) == []
-  end
-
-  test "a wait decided or archived before the tick gets no line; one decided and archived after " <>
-         "keeps its line",
-       %{ctx: ctx} do
-    decided = waiting!(ctx, "Decided wait", "needs_you")
-    archived = waiting!(ctx, "Archived wait")
-    :ok = dismissed!(ctx, decided)
-    :ok = set!(archived, archived_at: DateTime.utc_now())
-
-    assert tick(ctx) == %{}
-    assert all_lines(ctx) == []
-
-    kept = waiting!(ctx, "Kept wait", "needs_you")
-    assert tick(ctx) == %{"reminded:told" => 1}
-    {:ok, today} = Aqua.Day.current(ctx)
-    assert [%{workspace_id: named} = line] = lines(ctx, today.id)
-    assert named == kept.id
-
-    :ok = dismissed!(ctx, kept)
-    :ok = set!(kept, archived_at: DateTime.utc_now())
-
-    assert tick(ctx) == %{}
-    assert ids(lines(ctx, today.id)) == [line.id]
-  end
-
-  # A workspace thread of the athanor's reading `state` since `since`, its
-  # wait begun past the quiet period unless named: `error` as its work last
-  # ended, or `needs_you` as a card Aqua put on its turn waits, the work
-  # reported done and the turn over.
-  defp waiting!(ctx, title, state \\ "error", since \\ past())
-
-  defp waiting!(ctx, title, "needs_you", since) do
-    thread = workspace!(ctx, title, "open")
-
-    {:ok, %{turn: turn}} =
-      TurnStorage.accept_message(actor(ctx), thread.id, %{
-        message: %{author: ctx.user_id, sent_by: "person", content: title},
-        turn: %{agent: "aqua", requested_by: ctx.user_id, origin: :interactive}
-      })
-
-    {:ok, [_]} =
-      Arca.Cards.put(actor(ctx), turn.id, %{
-        fence: turn.fence,
-        cards: [%{"title" => "Which account?", "asks" => "words"}]
-      })
-
-    # Running under its athanor's standing, as a start stamps a turn: a
-    # running turn reports, and its end writes under the stamp.
-    {:ok, grant} = Sanctum.ExecutionStanding.capture(ctx)
-
-    {1, _} =
-      Arca.Repo.update_all(
-        from(t in Arca.Schemas.Turn, where: t.id == ^turn.id),
-        set: [status: "running", athanor_generation: grant.generation]
-      )
-
-    {:ok, _} =
-      TurnStorage.report_workspace(actor(ctx), turn.id, "done", %{
-        fence: turn.fence,
-        summary: "Asked which account."
-      })
-
-    {:ok, current} = Tape.turn(ctx, turn.id)
-    {:ok, _} = Tape.finish(ctx, current, "completed")
-    :ok = set!(thread, waits_since: since)
-    {:ok, %{workspace_state: "needs_you"} = waiting} = Threads.get(actor(ctx), thread.id)
-    waiting
-  end
-
-  defp waiting!(ctx, title, state, since) do
-    thread = workspace!(ctx, title, state)
-    :ok = set!(thread, waits_since: since)
-    elem(Threads.get(actor(ctx), thread.id), 1)
-  end
-
-  # A workspace thread with its opening, as every one has: this one its
-  # person's own, asked beside no chat, and ended.
-  defp workspace!(ctx, title, state) do
-    thread =
-      Arca.Repo.insert!(%Thread{
-        id: Prima.UUID7.generate_id("thread"),
-        athanor_id: ctx.athanor_id,
-        created_by: ctx.user_id,
-        kind: "workspace",
-        title: title,
-        workspace_state: state
-      })
-
-    {:ok, _opening} =
-      Arca.Instance.bind(ctx.instance, fn ->
-        Arca.Repo.locking_transaction(fn ->
-          Threads.insert_message!(actor(ctx), thread, %{
-            kind: "opening",
-            author: ctx.user_id,
-            sent_by: "person",
-            status: "error",
-            content: title
-          })
-        end)
-      end)
-
-    thread
-  end
-
-  # The person's answer in `thread`: their canvas dismisses each card that
-  # waits on them, which ends its wait on them, and their post there is
-  # new work.
-  defp dismissed!(ctx, thread) do
-    for %{kind: "card", card_id: nil, status: "pending"} = card <- rows(ctx, thread.id) do
-      {:ok, _} =
-        Arca.Cards.send(actor(ctx), thread.id, %{
-          frame: thread.id,
-          canvas: "t:alice.board:1.0.0",
-          acts: [%{"card" => card.id, "act" => "dismiss"}],
-          person_id: ctx.user_id,
-          origin: :interactive,
-          frame_credential: Arca.Test.Cards.frame!(actor(ctx), thread.id, ctx.user_id).id
-        })
-    end
-
-    {:ok, _} =
-      TurnStorage.accept_message(actor(ctx), thread.id, %{
-        message: %{author: ctx.user_id, sent_by: "person", content: "Not now."}
-      })
-
-    {:ok, %{workspace_state: "open"}} = Threads.get(actor(ctx), thread.id)
-    :ok
-  end
-
-  defp set!(thread, fields) do
-    {1, _} =
-      from(t in Thread, where: t.athanor_id == ^thread.athanor_id and t.id == ^thread.id)
-      |> Arca.Repo.update_all(set: fields)
-
-    :ok
-  end
-
-  defp wait_of(thread), do: %{workspace_id: thread.id, waits_since: thread.waits_since}
-
-  # The server's lines of waits on a daily thread, oldest first.
-  defp lines(ctx, thread_id),
-    do: Enum.filter(rows(ctx, thread_id), &(&1.kind == "system" and is_binary(&1.workspace_id)))
-
-  # The same on every thread of the athanor.
-  defp all_lines(ctx) do
+  # Every row on the athanor's daily threads, by id.
+  defp daily_rows(ctx) do
     from(m in Message,
-      where: m.athanor_id == ^ctx.athanor_id and m.kind == "system",
-      where: not is_nil(m.workspace_id)
+      join: t in Thread,
+      on: t.id == m.thread_id and t.athanor_id == m.athanor_id,
+      where: m.athanor_id == ^ctx.athanor_id and t.kind == "daily",
+      select: m.id
     )
     |> Arca.Repo.all()
-  end
-
-  defp ids(rows), do: Enum.map(rows, & &1.id)
-
-  # What Aqua said in a turn, oldest first.
-  defp answers(ctx, thread_id, turn_id) do
-    for %{turn_id: ^turn_id, author: author, content: content} <- rows(ctx, thread_id),
-        author == Prima.Author.agent(),
-        do: content
-  end
-
-  # `text` as a model's request spells it, inside a JSON string.
-  defp json(text), do: text |> Jason.encode!() |> String.slice(1..-2//1)
-
-  # A crew member on the athanor's roster.
-  defp member!(ctx, name) do
-    :ok =
-      Arca.put(
-        actor(ctx),
-        Aqua.Files.Path.crew_file(name),
-        "---\ntitle: #{name}\ndescription: Plans.\navoid: Building.\n" <>
-          "brain_ref: #{@model}\nmodel: claude-sonnet-5-5\n---\n"
-      )
-
-    {:ok, _} = Aqua.Files.Index.sync(ctx)
+    |> Enum.sort()
   end
 
   test "a quiet workspace's nudge is bound to the chat its opening was asked beside", %{

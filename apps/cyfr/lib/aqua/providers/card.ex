@@ -878,19 +878,6 @@ defmodule Aqua.Providers.Card do
   end
 
   @doc """
-  `text`, written in `thread_id`, as it reads in any other thread: each card
-  it names by its key named by its title (`Prima.Card.titled/2`), since a
-  key names another card there. Cards that cannot be read leave it as
-  written.
-  """
-  @spec titled(Context.t(), String.t(), String.t()) :: String.t()
-  def titled(%Context{} = ctx, thread_id, text) when is_binary(text) do
-    if Prima.Card.keys_in(text) == [],
-      do: text,
-      else: Prima.Card.titled(text, titles(ctx, thread_id) || %{})
-  end
-
-  @doc """
   The open turn a chain's call is the soul's own call of, for every call
   that writes or reads a thread's cards (`card.put`, `card.read`, and a
   post that names a card). The gate's marks come first: a page's call

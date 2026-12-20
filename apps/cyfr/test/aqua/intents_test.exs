@@ -27,7 +27,8 @@ defmodule Aqua.IntentsTest do
     assert kinds() != []
 
     for kind <- kinds() do
-      refute Intents.validate(%{"kind" => kind}) == {:error, "unknown kind: #{inspect(kind)}"}
+      refute Intents.validate(%{"kind" => kind}) ==
+               {:error, {:invalid_argument, "unknown kind: #{inspect(kind)}"}}
     end
   end
 
@@ -51,14 +52,25 @@ defmodule Aqua.IntentsTest do
           %{"thread" => id <> "/../x"},
           %{"thread" => id <> "\n"}
         ] do
-      assert {:error, _said} =
+      assert {:error, {:invalid_argument, _said}} =
                Intents.validate(Map.put(args, "kind", "ui.thread.show"))
     end
   end
 
+  # A refusal is `Prima.Refusal`'s, which the turn's step renders for the
+  # model (`Aqua.Loop.Binding.render/2`): the sentence still reaches it.
+  test "a malformed intent is refused as an invalid argument, its sentence what the model reads" do
+    assert {:error, {:invalid_argument, said} = reason} =
+             Intents.validate(%{"kind" => "ui.navigate", "path" => "https://example.invalid/x"})
+
+    assert said =~ "is not a page path"
+    assert Aqua.Ops.render_refusal(reason) =~ said
+  end
+
   test "a request for the person's keyboard, or to open or close a panel, is unknown" do
     for kind <- ~w(ui.overlay.focus_input ui.overlay.open ui.overlay.close) do
-      assert Intents.validate(%{"kind" => kind}) == {:error, "unknown kind: #{inspect(kind)}"}
+      assert Intents.validate(%{"kind" => kind}) ==
+               {:error, {:invalid_argument, "unknown kind: #{inspect(kind)}"}}
     end
   end
 
@@ -67,7 +79,7 @@ defmodule Aqua.IntentsTest do
 
     for kind <- ["ui.layout.edit", "ui.layout.set", "layout.edit"] do
       assert Intents.validate(%{"kind" => kind, "document" => %{}}) ==
-               {:error, "unknown kind: #{inspect(kind)}"}
+               {:error, {:invalid_argument, "unknown kind: #{inspect(kind)}"}}
     end
   end
 

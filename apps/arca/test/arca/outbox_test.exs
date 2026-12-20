@@ -466,6 +466,65 @@ defmodule Arca.OutboxTest do
       assert receipts(done) == 0 and receipts(recent) == 1 and receipts(theirs) == 1
     end
 
+    # A kind that left the code (a workspace thread's report did) has no
+    # consumer to receipt it and nothing to deliver it: its records go by
+    # their age, so nothing of a person's stays on file for good.
+    test "prunes a record of a kind no consumer lists by its age, the newest of its writing " <>
+           "and its receipts, with its receipts",
+         %{athanor: athanor, neighbour: neighbour} do
+      [delivered, undelivered, lately, young] = for _ <- 1..4, do: record(athanor)
+      theirs = record(neighbour)
+
+      for {who, r} <- [
+            {athanor, delivered},
+            {athanor, undelivered},
+            {athanor, lately},
+            {athanor, young},
+            {neighbour, theirs}
+          ],
+          do: :ok = Outbox.put!(actor(who), r)
+
+      for r <- [delivered, lately],
+          do:
+            :ok =
+              ConsumerReceipts.record(
+                actor(athanor),
+                claim!(athanor),
+                :none,
+                receipt(r, "applied")
+              )
+
+      long_ago = DateTime.add(DateTime.utc_now(), -40 * 86_400, :second)
+      aged!(delivered, long_ago)
+
+      for r <- [delivered, undelivered, lately, theirs] do
+        {1, _} =
+          Arca.Repo.update_all(
+            from(o in OutboxRecord, where: o.source_id == ^r.source_id),
+            set: [inserted_at: long_ago]
+          )
+      end
+
+      # Their kind is one the code does not know any more.
+      {5, _} =
+        Arca.Repo.update_all(
+          from(o in OutboxRecord, where: o.athanor_id in ^[athanor, neighbour]),
+          set: [kind: "a_kind_the_code_does_not_know"]
+        )
+
+      refute "a_kind_the_code_does_not_know" in Prima.OutboxRecord.kinds()
+      cutoff = DateTime.add(DateTime.utc_now(), -30 * 86_400, :second)
+      assert {:ok, 2} = Outbox.prune(actor(athanor), cutoff, true)
+      assert rows(athanor) == 4
+
+      assert {:ok, 2} = Arca.Retention.cleanup(actor(athanor), "outbox_record_days")
+      refute row?(delivered) or row?(undelivered)
+      assert receipts(delivered) == 0
+      # Receipted inside the window, written inside it, or another athanor's: kept.
+      assert row?(lately) and row?(young) and row?(theirs)
+      assert receipts(lately) == 1
+    end
+
     test "is the nineteenth kind, kept 30 days by default" do
       assert Arca.Retention.OutboxRecords in Arca.Retention.kinds()
       assert Arca.Retention.OutboxRecords.key() == "outbox_record_days"

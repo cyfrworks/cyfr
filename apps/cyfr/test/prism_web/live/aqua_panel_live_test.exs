@@ -853,8 +853,9 @@ defmodule PrismWeb.AquaPanelLiveTest do
     workspace
   end
 
-  # Its work done: a post of Aqua's the person has not seen, a report, and
-  # the turn ended.
+  # Its work done: its report, the job's closing word, then a post of
+  # Aqua's after it, neither seen by the person, and the turn ended. A
+  # finished job unread holds those two new rows.
   defp finished!(me, workspace) do
     me = %{me | origin: :interactive}
     actor = Sanctum.Context.actor(me)
@@ -876,6 +877,8 @@ defmodule PrismWeb.AquaPanelLiveTest do
         recovery_limit: 3
       })
 
+    {:ok, _} = Aqua.Tape.report_workspace(me, turn, "done", %{summary: "Done."})
+
     {:ok, post} =
       Aqua.Tape.post(me, turn, %{
         id: Prima.UUID7.generate_id("msg"),
@@ -883,7 +886,6 @@ defmodule PrismWeb.AquaPanelLiveTest do
         payload: %{"post" => true}
       })
 
-    {:ok, _} = Aqua.Tape.report_workspace(me, turn, "done", %{summary: "Done."})
     {:ok, current} = Aqua.Tape.turn(me, turn.id)
     {:ok, _} = Aqua.Tape.finish(me, current, "cancelled", %{error: "stopped"})
     post
@@ -1124,7 +1126,8 @@ defmodule PrismWeb.AquaPanelLiveTest do
     assert says(panel, going.id) == "Going, 1 working"
     assert says(panel, idle.id) == "Idle"
     assert says(panel, waiting.id) == "Waiting, Needs you"
-    assert says(panel, unread.id) == "Finished unread, 1 unread"
+    # A finished job unread holds its report and the post after it.
+    assert says(panel, unread.id) == "Finished unread, 2 unread"
     assert says(panel, read.id) == "Finished read"
     refute has_element?(panel, "#aqua-strip-thread-#{shelved.id}")
 
@@ -1343,22 +1346,13 @@ defmodule PrismWeb.AquaPanelLiveTest do
     Cyfr.Test.Sandbox.end_views()
   end
 
-  test "a title a report named is drawn as written when Aqua repeats it on Today, a key inside it included",
+  test "a job's card title Aqua names on Today in guillemets is drawn as written, a key inside " <>
+         "it included",
        %{conn: conn, me: me} do
-    work = workspace!(me, "Trip")
     today = today!(me)
     _ = daily_asks!(me, "Call Ana?")
     [{seq, "Call Ana?"}] = Map.to_list(Aqua.Providers.Card.titles(me, today.id))
-    turn = at_work!(me, work)
-
-    {:ok, [%{key: key}]} =
-      Aqua.Tape.put_cards(me, turn, %{
-        fence: turn.fence,
-        cards: [%{"title" => "Inspect seat C#{seq}"}]
-      })
-
-    report = Aqua.Providers.Card.titled(me, work.id, "Finished #{key}.")
-    assert report == "Finished «Inspect seat C#{seq}»."
+    report = "Finished «Inspect seat C#{seq}»."
 
     {:ok, row} =
       Aqua.Tape.append(me, today.id, %{
@@ -1859,9 +1853,10 @@ defmodule PrismWeb.AquaPanelLiveTest do
     view = desktop!(conn)
     panel = child!(view, "aqua-panel")
     fire!(me, today!(me), "Morning brief")
-    # Today's one post and the workspace thread's, behind Aqua's door, and the
-    # setup's External thread with an unread line.
-    wait_until(fn -> counts(panel) == {2, 1} end)
+    # Today's one post and the workspace thread's two (its report and the
+    # post after it), behind Aqua's door, and the setup's External thread
+    # with an unread line.
+    wait_until(fn -> counts(panel) == {3, 1} end)
 
     :ok = Aqua.mark_read(me, workspace.id, seen.seq)
 
@@ -3461,7 +3456,8 @@ defmodule PrismWeb.AquaPanelLiveTest do
       # Drawn with the panel closed.
       assert strip(panel) == ["daily", going.id]
       assert says(panel, "daily") == today(me) <> ", 1 unread"
-      assert says(panel, going.id) == "Going, 1 unread"
+      # A finished job unread holds its report and the post after it.
+      assert says(panel, going.id) == "Going, 2 unread"
 
       chats!(panel)
       assert strip(panel) == [pair.id, team.id]
@@ -3550,7 +3546,7 @@ defmodule PrismWeb.AquaPanelLiveTest do
       assert listed == going.id
       assert Enum.sort(more) == Enum.sort([earlier.id, shelved.id])
       assert says(panel, earlier.id) == earlier.title
-      assert says(panel, shelved.id) == "Shelved, 1 unread, Archived"
+      assert says(panel, shelved.id) == "Shelved, 2 unread, Archived"
 
       panel |> press!("#aqua-strip-thread-#{shelved.id} button")
       on_thread!(child!(panel, "aqua-panel-pane"), shelved.id)
@@ -3614,12 +3610,13 @@ defmodule PrismWeb.AquaPanelLiveTest do
       [a, b] = panels = for _ <- 1..2, do: child!(settled_desktop!(conn), "aqua-panel")
 
       for panel <- panels do
-        assert says_foot.(panel) =~ ~s(aria-label="Earlier and archived, 2 unread")
-        assert summed(panel) == {3, 3}
+        # The archived job's report and its post, beside the earlier day's.
+        assert says_foot.(panel) =~ ~s(aria-label="Earlier and archived, 3 unread")
+        assert summed(panel) == {4, 4}
         earlier!(panel)
         assert says_foot.(panel) =~ ~s(aria-label="Earlier and archived")
         refute says_foot.(panel) =~ "data-unread"
-        assert summed(panel) == {3, 3}
+        assert summed(panel) == {4, 4}
       end
 
       press!(a, "#aqua-strip-thread-#{earlier.id} button")
@@ -3627,29 +3624,30 @@ defmodule PrismWeb.AquaPanelLiveTest do
 
       for panel <- panels do
         wait_until(fn -> says(panel, earlier.id) == earlier.title end, 5_000, "the day read")
-        assert summed(panel) == {2, 2}
+        assert summed(panel) == {3, 3}
       end
 
       # A post there counts again where it is not open, on its row and the
       # tab at once.
       render_click(a, "close", %{})
       fire!(me, earlier, "Weekly")
-      wait_until(fn -> summed(b) == {3, 3} end, 5_000, "the post counted")
+      wait_until(fn -> summed(b) == {4, 4} end, 5_000, "the post counted")
 
       # Folded, the row has the numbers of its rows, and what comes there
-      # and is read elsewhere moves them; chats the same.
+      # and is read elsewhere moves them; chats the same. The archived job
+      # holds two of them, its report and the post after it.
       press!(b, "#aqua-strip-earlier")
-      assert says_foot.(b) =~ "2 unread"
-      assert summed(b) == {3, 3}
-      fire!(me, earlier, "Weekly")
-      wait_until(fn -> says_foot.(b) =~ "3 unread" end, 5_000, "the folded day's post counted")
+      assert says_foot.(b) =~ "3 unread"
       assert summed(b) == {4, 4}
+      fire!(me, earlier, "Weekly")
+      wait_until(fn -> says_foot.(b) =~ "4 unread" end, 5_000, "the folded day's post counted")
+      assert summed(b) == {5, 5}
       press!(a, "#aqua-strip-thread-#{earlier.id} button")
-      wait_until(fn -> says_foot.(b) =~ "1 unread" end, 5_000, "the day read in the other window")
-      assert summed(b) == {2, 2}
+      wait_until(fn -> says_foot.(b) =~ "2 unread" end, 5_000, "the day read in the other window")
+      assert summed(b) == {3, 3}
 
       {:ok, _} = Sanctum.SharedThreads.archive(instance(), user.user_id, team.id)
-      wait_until(fn -> counts(b) == {2, 1} end, 5_000, "the archived chat on its tab")
+      wait_until(fn -> counts(b) == {3, 1} end, 5_000, "the archived chat on its tab")
       chats!(b)
       assert says_foot.(b) =~ ~s(aria-label="Archived chats, 1 unread")
       assert summed(b) == {1, 1}
@@ -4568,7 +4566,7 @@ defmodule PrismWeb.AquaPanelLiveTest do
       # A post in the oldest moves its row up, counted.
       _post = finished!(me, report)
       wait_until(fn -> strip(panel) == ["daily", report.id, waiting.id] end)
-      assert says(panel, report.id) == "Moon report, 1 unread"
+      assert says(panel, report.id) == "Moon report, 2 unread"
       assert has_element?(icon(panel, report.id, tint))
 
       # The pair, with nothing said yet, stands by its making, after the
@@ -4597,16 +4595,17 @@ defmodule PrismWeb.AquaPanelLiveTest do
       {b, _html} = open_panel(settled_desktop!(conn))
       panels = [a, b]
       both = fn check -> for p <- panels, do: wait_until(fn -> check.(p) end) end
-      counted? = fn p, id -> has_element?(icon(p, id, "[data-unread='1']")) end
+      counted? = fn p, id, n -> has_element?(icon(p, id, "[data-unread='#{n}']")) end
 
       work = workspace!(me, "Mine")
       both.(&(work.id in strip(&1)))
 
       # New on both, and read on one it is read on the other.
+      # A finished job: its report and the post after it.
       _post = finished!(me, work)
-      both.(&counted?.(&1, work.id))
+      both.(&counted?.(&1, work.id, 2))
       render_click(icon(b, work.id))
-      both.(&(not counted?.(&1, work.id)))
+      both.(&(not counted?.(&1, work.id, 2)))
       {:ok, _} = Threads.archive(Sanctum.Context.actor(me), work.id)
       both.(&(strip(&1) == ["daily"]))
       for p <- panels, do: refute(invisible.id in strip(earlier!(p)))
@@ -4618,7 +4617,7 @@ defmodule PrismWeb.AquaPanelLiveTest do
         Sanctum.SharedThreads.add(instance(), other.user_id, group.id, user_id: user.user_id)
 
       {:ok, _} = Sanctum.SharedThreads.post(instance(), other.user_id, group.id, "Morning")
-      both.(&(strip(&1) == [group.id, team.id] and counted?.(&1, group.id)))
+      both.(&(strip(&1) == [group.id, team.id] and counted?.(&1, group.id, 1)))
       {:ok, _} = Sanctum.SharedThreads.rename(instance(), other.user_id, group.id, "Older team")
       both.(&(letters(&1, group.id) == "OT"))
 
@@ -4990,18 +4989,19 @@ defmodule PrismWeb.AquaPanelLiveTest do
         |> LazyHTML.attribute("aria-label")
       end
 
-      assert rows.() == ["Boxes, 1 unread", "Boxes, 1 unread"]
-      tab = ~s(#aqua-panel-button[aria-label="Aqua, 1 working, 1 unread"])
+      # A finished job unread holds its report and the post after it.
+      assert rows.() == ["Boxes, 2 unread", "Boxes, 2 unread"]
+      tab = ~s(#aqua-panel-button[aria-label="Aqua, 1 working, 2 unread"])
       assert has_element?(panel, tab)
 
       # Open, a heading says its name alone, its rows having the numbers.
       assert heading_says(panel, "travel") == "travel"
       refute has_element?(panel, heading("travel") <> " .aqua-strip-counts")
       panel |> element(heading("travel")) |> render_click()
-      assert heading_says(panel, "travel") == "travel, 1 working, 1 unread"
+      assert heading_says(panel, "travel") == "travel, 1 working, 2 unread"
       assert {"travel", false, []} in listed(panel)
-      assert has_element?(panel, heading("travel") <> ~s( [data-working="1"][data-unread="1"]))
-      assert rows.() == ["Boxes, 1 unread"]
+      assert has_element?(panel, heading("travel") <> ~s( [data-working="1"][data-unread="2"]))
+      assert rows.() == ["Boxes, 2 unread"]
       assert has_element?(panel, tab)
 
       :ok = Aqua.mark_read(me, boxes.id, post.seq)
@@ -5665,14 +5665,11 @@ defmodule PrismWeb.AquaPanelLiveTest do
       assert [%{kind: "opening", author: ^me_id, content: ^trimmed}] =
                Threads.messages(actor, work.id)
 
-      # Today's thread holds the pointer alone: the words went to the new
-      # thread, never to today's.
-      {:ok, today} = Threads.day(actor, day)
-
-      assert [%{kind: "pointer", author: ^me_id, workspace_id: id}] =
-               Threads.messages(actor, today.id)
-
-      assert id == work.id
+      # Its envelope names no daily thread, and today's thread is still
+      # unmade, or made by the chat's pick with nothing in it: the words
+      # went to the new thread, and nothing of it to a daily thread.
+      assert Threads.payload(hd(Threads.messages(actor, work.id)))["from"] == %{}
+      assert unwritten_today?(actor, day)
 
       Cyfr.Test.Sandbox.end_views()
     end

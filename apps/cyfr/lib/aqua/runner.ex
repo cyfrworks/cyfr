@@ -542,9 +542,8 @@ defmodule Aqua.Runner do
 
   The same consumer delivers a workspace thread's opening with
   `:opening` (the opening row its transaction wrote, on which the turn
-  opens, in place of a new row), and a workspace thread's report into a daily thread with `:report`,
-  `:kind` (`"report"`) and `:workspace_id` (the thread it reports, which
-  must still stand when it lands). Neither steers a turn already there.
+  opens, in place of a new row), which never steers a turn already
+  there.
 
   It delivers a thread's canvas acts with `:batch` (`%{rows, quiet,
   person_id, origin}`, the acts it tells, judged in the acceptance) and
@@ -975,8 +974,8 @@ defmodule Aqua.Runner do
       opened_before?(state, ctx, opts) ->
         accept_turn(state, ctx, name, text, opts)
 
-      # A schedule's fire, an opening and a report are each a turn of
-      # their own, never a steer of another.
+      # A schedule's fire and an opening are each a turn of their own,
+      # never a steer of another.
       not own_turn?(opts) and steer?(state, ctx, name, opts) ->
         steer(state, ctx, name, text, opts)
 
@@ -991,7 +990,7 @@ defmodule Aqua.Runner do
     end
   end
 
-  defp own_turn?(opts), do: Enum.any?([:schedule, :opening, :report], &Keyword.has_key?(opts, &1))
+  defp own_turn?(opts), do: Enum.any?([:schedule, :opening], &Keyword.has_key?(opts, &1))
 
   # A `client_id` that already opened a turn is offered as that turn's
   # opener again, never as a steer of it or a turn behind it: the tape
@@ -1241,8 +1240,6 @@ defmodule Aqua.Runner do
       client_id: Keyword.get(opts, :client_id),
       payload: payload(opts)
     }
-    |> put_present(:kind, Keyword.get(opts, :kind))
-    |> put_present(:workspace_id, Keyword.get(opts, :workspace_id))
   end
 
   defp author(ctx, sent_by, opts) do
@@ -1622,7 +1619,7 @@ defmodule Aqua.Runner do
   defp returned(%{live: live} = state, {:error, reason} = refused) when reason != :held do
     Logger.warning("[Aqua.Runner] turn #{live.turn_id} did not run: #{inspect(reason)}")
 
-    case write_end(state, live, "failed", describe(reason)) do
+    case write_end(state, live, "failed", describe(reason), nil, Aqua.Loop.unrun_line(reason)) do
       :ok -> {:noreply, after_loop(state, refused)}
       {:error, _unwritten} -> unwritten(state)
     end
@@ -1870,8 +1867,8 @@ defmodule Aqua.Runner do
   # entry only after its durable cancellation succeeds; a later send is
   # processed after this call and opens new work. `by` is who cancelled
   # the turns, which their end names (`Arca.TurnStorage.finish/4`); `said`
-  # what each started one's aborted mark says beside the reason
-  # (`Aqua.Loop.abort/6`).
+  # what each one's aborted mark says beside the reason
+  # (`Aqua.Tape.aborted_line/2`).
   defp cancel_work(state, reason, by, said \\ %{}) do
     Enum.reduce_while(Enum.uniq(open_turns(state)), {:ok, state}, fn id, {:ok, state} ->
       cancelled =
@@ -1901,11 +1898,10 @@ defmodule Aqua.Runner do
                turn,
                reason,
                fn -> Aqua.Loop.Worker.stop(local_holder(state, id)) end,
-               state.instance.activation,
-               said
+               state.instance.activation
              ),
            :ok <- acting(state),
-           {:ok, _} <- Tape.finish(state.ctx, aborted, status, ended(reason, by)) do
+           {:ok, _} <- Tape.finish(state.ctx, aborted, status, aborted_end(reason, by, said)) do
         :ok
       else
         {:error, :not_open} -> terminal_target(state, id)
@@ -1916,6 +1912,11 @@ defmodule Aqua.Runner do
 
   defp ended(reason, nil), do: %{error: reason}
   defp ended(reason, by), do: %{error: reason, ended_by: by}
+
+  # The end of an aborted turn, which writes its aborted mark: the line
+  # that says why it ended, in the end's own transaction.
+  defp aborted_end(reason, by, said),
+    do: Map.put(ended(reason, by), :line, Tape.aborted_line(reason, said))
 
   # A turn whose end storage has written, by a cancellation of its thread
   # or a concurrent completion: its loop and every worker under it, then
@@ -1983,11 +1984,12 @@ defmodule Aqua.Runner do
   end
 
   # The entry's fence is the loop's: only a take raises one, and a turn
-  # taken since is its taker's to end.
-  defp write_end(state, %{turn_id: id, fence: fence}, status, error, by \\ nil) do
+  # taken since is its taker's to end. `line` is the line that says why
+  # it ended, which the end writes (`Aqua.Loop.unrun_line/1`), or nil.
+  defp write_end(state, %{turn_id: id, fence: fence}, status, error, by, line \\ nil) do
     turn = %{id: id, thread_id: state.id, fence: fence}
 
-    case Tape.finish(state.ctx, turn, status, ended(error, by)) do
+    case Tape.finish(state.ctx, turn, status, Map.put(ended(error, by), :line, line)) do
       {:error, reason} when reason not in @taken ->
         Logger.warning("[Aqua.Runner] turn #{id} not ended: #{inspect(reason)}")
         {:error, reason}
@@ -2117,7 +2119,7 @@ defmodule Aqua.Runner do
   defp give_up(state, turn, why) do
     with {:ok, aborted} <-
            Aqua.Loop.abort(state.ctx, turn, why, fn -> :ok end, state.instance.activation),
-         {:ok, _ended} <- Tape.finish(state.ctx, aborted, "uncertain", %{error: why}) do
+         {:ok, _ended} <- Tape.finish(state.ctx, aborted, "uncertain", aborted_end(why, nil, %{})) do
       touch(state)
     else
       {:error, reason} ->

@@ -9151,7 +9151,7 @@ type WorkspaceOpenArgs struct {
 	Ask string `json:"ask"`
 	// open: an existing workspace thread to send this ask to, in place of a title
 	Workspace Field[string] `json:"workspace,omitzero"`
-	// open: the daily thread the posts are of, when the person opens one; a turn opens from its own
+	// open: the daily thread whose posts or files the person's own opening names, needed only with refs or attachments; a turn opens from its own
 	Thread Field[string] `json:"thread,omitzero"`
 	// open: up to 20 ids of that daily thread's posts the work refers to, read as they are when the work starts; the person's own opening may name none, its ask then their words for this thread alone
 	Refs Field[[]string] `json:"refs,omitzero"`

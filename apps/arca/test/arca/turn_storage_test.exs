@@ -254,7 +254,6 @@ defmodule Arca.TurnStorageTest do
             content: "and the tides",
             payload: %{"ask" => "and the tides", "asked_by" => actor.user_id}
           }),
-        pointer: %{author: "aqua", sent_by: "aqua", content: "Moon report", payload: %{}},
         files: fn _thread, _message -> {:ok, []} end,
         person_id: actor.user_id,
         origin: :interactive
@@ -276,7 +275,6 @@ defmodule Arca.TurnStorageTest do
             content: "write the moon report",
             payload: %{"ask" => "write the moon report", "asked_by" => actor.user_id}
           }),
-        pointer: %{author: "aqua", sent_by: "aqua", content: "Moon report", payload: %{}},
         files: fn _thread, _message -> {:ok, []} end,
         person_id: actor.user_id,
         origin: :interactive
