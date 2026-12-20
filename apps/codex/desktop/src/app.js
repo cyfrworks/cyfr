@@ -182,6 +182,7 @@ export function startApp({cyfr, keyStore = process.platform === "darwin" || proc
   let contentSession = null
   let routed = Promise.resolve(true) // whether contentSession took the last route it was given
   const children = new Set() // the content's confirmation windows
+  let confirmation = null // the one of them that shows, hidden ones not (showConfirmation)
   let accountView = null // the passkey's page, shown over the content
   let updateWindow = null // Update CYFR's window, over the content
   let generation = 0
@@ -234,7 +235,7 @@ export function startApp({cyfr, keyStore = process.platform === "darwin" || proc
     }
     if (effect.rename && rail) {
       // A change of its fragment alone, which the rail's page hears.
-      rail.webContents.focus()
+      give(rail)
       rail.webContents.loadURL(`${LOOPBACK}/rail/#rename=${encodeURIComponent(effect.rename.home)}`).catch(() => {})
     }
     if (effect.route && contentSession) {
@@ -247,7 +248,7 @@ export function startApp({cyfr, keyStore = process.platform === "darwin" || proc
     if (effect.signin) {
       if (effect.signin === "again" && alive(content)) {
         // The sign-in shown again where it stands, with what its page holds.
-        content.webContents.focus()
+        give(content)
         content.webContents.loadURL(`${LOOPBACK}/`).catch(() => {})
       } else openContent(`${LOOPBACK}/`, freshSession())
     }
@@ -300,7 +301,7 @@ export function startApp({cyfr, keyStore = process.platform === "darwin" || proc
     if (effect.external) shell.openExternal(effect.external.url).catch(() => say("the person's browser did not open"))
     if (effect.show && frame && !frame.isDestroyed()) {
       if (frame.isMinimized()) frame.restore()
-      frame.focus()
+      give(frame)
     }
   }
 
@@ -495,14 +496,31 @@ export function startApp({cyfr, keyStore = process.platform === "darwin" || proc
   // rail is the part that last held the keyboard only when they pressed or
   // typed in it (openRail).
   function keyboardBack() {
-    const part = keyboardHeld === "rail" && rail ? rail : accountView ?? content
-    if (part && !part.webContents.isDestroyed()) part.webContents.focus()
+    if (keyboardHeld === "rail" && rail) give(rail)
+    else keyboardToContent()
   }
   // The page the person sees: the passkey's page while it shows over the
   // sign-in, never the sign-in under it.
-  function keyboardToContent() {
-    const page = accountView ?? content
-    if (page && !page.webContents.isDestroyed()) page.webContents.focus()
+  const keyboardToContent = () => give(accountView ?? content)
+
+  // The one way the app gives the keyboard to anything, `to` what it is
+  // asked for, a view of its window or a window. What stands over that holds
+  // it first, in this order: a confirmation's window, then Update CYFR's
+  // while it is open, then `to`. A page given the keyboard behind either
+  // brings the app's window forward again, which takes the keyboard from it,
+  // and where no window manager keeps it on top covers it too.
+  function give(to) {
+    const stands = (w) => w && !w.isDestroyed() ? w : null
+    const holder = stands(confirmation) ?? stands(updateWindow) ?? to
+    if (holder instanceof WebContentsView) {
+      if (alive(holder)) holder.webContents.focus()
+    } else stands(holder)?.focus()
+  }
+  // A confirmation's window shown, with the keyboard.
+  function showConfirmation(w) {
+    confirmation = w
+    w.show()
+    give(w)
   }
 
   // Where the rail is: the list at the window's left, on the box's screen
@@ -573,7 +591,7 @@ export function startApp({cyfr, keyStore = process.platform === "darwin" || proc
     })
     w.webContents.on("will-attach-webview", (event) => event.preventDefault())
     w.webContents.once("did-finish-load", () => {
-      if (!w.isDestroyed()) w.focus()
+      give(w)
     })
     ends(w.webContents, endsOf(w))
     return w
@@ -618,8 +636,7 @@ export function startApp({cyfr, keyStore = process.platform === "darwin" || proc
       if (fallen || !shown) return then()
       fallen = true
       w.loadURL(shown).catch(() => {})
-      w.show()
-      w.focus()
+      showConfirmation(w)
     }
     return {
       failed: (code, url) => (fallen ? ordinary.failed(code, url) : closingLoad(fall(() => ordinary.lost()))(code)),
@@ -713,12 +730,10 @@ export function startApp({cyfr, keyStore = process.platform === "darwin" || proc
   // "update"): shown, or brought forward where it is. A page that failed
   // to load closes it, and one lost is loaded again; its close, the
   // person's or main's, is told to cyfr.
+  const updateOpen = () => !!updateWindow && !updateWindow.isDestroyed()
   function openUpdate(url) {
     ensureFrame()
-    if (updateWindow && !updateWindow.isDestroyed()) {
-      updateWindow.focus()
-      return
-    }
+    if (updateOpen()) return give(updateWindow)
     const w = window(appSession(), {...overContent(560, 640), parent: frame, title: "Update CYFR"}, (w) => ({
       failed: closingLoad(() => { if (!w.isDestroyed()) w.destroy() }),
       lost: () => { if (!w.isDestroyed()) w.webContents.reload() }
@@ -736,7 +751,7 @@ export function startApp({cyfr, keyStore = process.platform === "darwin" || proc
   // window, or as the cyfr that served it ends, whose read token and offer
   // end with it, so no press of it reaches the next.
   function closeUpdate() {
-    if (updateWindow && !updateWindow.isDestroyed()) updateWindow.destroy()
+    if (updateOpen()) updateWindow.destroy()
   }
 
   // The content's view, at `address` in session `ses`: what showed before
@@ -759,7 +774,7 @@ export function startApp({cyfr, keyStore = process.platform === "darwin" || proc
     partKey(contents, () => {
       if (content !== v || !rail || rail.webContents.isDestroyed()) return
       keyboardHeld = "rail"
-      rail.webContents.focus()
+      give(rail)
     })
     ends(contents, {failed: (code, url) => heard({type: "load-failed", code, url}), lost: () => heard({type: "lost"})})
     confine(contents, "content")
@@ -779,8 +794,7 @@ export function startApp({cyfr, keyStore = process.platform === "darwin" || proc
       if (asking) {
         asking.webContents.loadURL(url).catch(() => {})
         if (asking.isMinimized()) asking.restore()
-        asking.show()
-        asking.focus()
+        showConfirmation(asking)
         return {action: "deny"}
       }
       opening = url
@@ -801,12 +815,12 @@ export function startApp({cyfr, keyStore = process.platform === "darwin" || proc
       if (oneStep) {
         opened.webContents.on("did-finish-load", () => {
           if (!opened.isDestroyed() && !oneStepPage(opened.webContents.getTitle())) {
-            opened.show()
-            opened.focus()
+            showConfirmation(opened)
           }
         })
-      }
+      } else confirmation = opened
       opened.on("closed", () => {
+        if (confirmation === opened) confirmation = null
         children.delete(opened)
         if (asking === opened) asking = null
       })
@@ -893,7 +907,7 @@ export function startApp({cyfr, keyStore = process.platform === "darwin" || proc
     })
     contents.on("did-finish-load", () => {
       waits(false)
-      if (accountView === v) contents.focus()
+      if (accountView === v) give(v)
     })
     const bound = setTimeout(() => heard({type: "account-left"}), ACCOUNT_BOUND_MS)
     bound.unref?.()
@@ -909,7 +923,7 @@ export function startApp({cyfr, keyStore = process.platform === "darwin" || proc
     partKey(contents, () => {
       if (accountView !== v || !rail || rail.webContents.isDestroyed()) return
       keyboardHeld = "rail"
-      rail.webContents.focus()
+      give(rail)
     })
     ends(contents, {failed: closingLoad(failed), lost: failed})
     // What that event cannot do: cancel a navigation before its request is
@@ -931,7 +945,7 @@ export function startApp({cyfr, keyStore = process.platform === "darwin" || proc
     contents.setWindowOpenHandler(() => ({action: "deny"}))
     frame.contentView.addChildView(v)
     layout()
-    contents.focus()
+    give(v)
     contents.loadURL(address).catch(() => {})
   }
 
@@ -942,7 +956,7 @@ export function startApp({cyfr, keyStore = process.platform === "darwin" || proc
     if (frame && !frame.isDestroyed()) frame.contentView.removeChildView(v)
     if (alive(v)) v.webContents.close()
     // The page it stood over has the keyboard again.
-    if (alive(content)) content.webContents.focus()
+    keyboardToContent()
   }
 
   function message(text) {
