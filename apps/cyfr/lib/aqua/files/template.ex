@@ -12,12 +12,15 @@ defmodule Aqua.Files.Template do
   (`Arca.Overlay`); from then on the soul, the rules file and the crew are
   the athanor's own, and the seed is the default a reset copies in again.
   An athanor made before the seed shipped a unit sees it as available
-  until a reset pulls it. The seed ships no crew member: every member is
+  until a reset pulls it. A copy still holding a text an earlier release
+  shipped, unchanged, follows the release (`follow/2`); one the person
+  changed is kept, with its difference and Reset. The seed ships no crew member: every member is
   one the athanor made. The packs under `aqua/scrolls/` are no part of a
   reset or of this status: `cyfr` follows the release at each boot and
   every other pack is the person's (`Aqua.Files.Packs`).
 
-  This module is the seed-side surface: `seed_check/1` (is the
+  This module is the seed-side surface: `follow/2` (shipped copies
+  nobody changed brought to the release), `seed_check/1` (is the
   install's template well-formed — provisioning fails loud on a mount
   with no soul), `files/1` (what the seed ships), `status/1` (each unit's
   provenance, from the overlay), `reset/3` (restore edited copies of
@@ -31,6 +34,7 @@ defmodule Aqua.Files.Template do
 
   alias Aqua.Files.Agent, as: AquaAgent
   alias Aqua.Files.Path, as: AquaPath
+  alias Aqua.Files.Shipped
   alias Sanctum.Context
 
   @seed_prefix Arca.Storage.seed_prefix("aqua")
@@ -160,18 +164,93 @@ defmodule Aqua.Files.Template do
 
     if unit == AquaPath.soul_file() do
       with {:ok, held} <- Arca.get(actor, unit),
-           {:ok, shipped} <- seed_soul(Sanctum.system_context(ctx.instance)) do
-        {:ok, prompt(held) != {:ok, String.trim_trailing(shipped.prompt || "")}}
+           {:ok, shipped} <- seed_bytes(ctx, unit) do
+        held = Shipped.digest(unit, held)
+        {:ok, is_nil(held) or held != Shipped.digest(unit, shipped)}
       end
     else
       Arca.Overlay.edited?(actor, unit)
     end
   end
 
-  defp prompt(binary) do
-    with {:ok, %{prompt: prompt}} <- AquaAgent.parse(AquaPath.soul_name(), binary),
-         do: {:ok, String.trim_trailing(prompt || "")}
+  @doc """
+  Bring the athanor's copies of Aqua's shipped files, the soul and the
+  rules file, to what this release ships where each still holds a text
+  an earlier release shipped, unchanged (`Aqua.Files.Shipped`). The soul
+  goes back as a reset takes it back: its prompt is the release's, and
+  every other field of the file stays (its title and description, the
+  crew member it runs on, whether it is off, and the tools it may use and
+  how they are chosen). Which souls follow at all is `Aqua.Files.Shipped`'s
+  list: only those whose tools are the release's. The rules file is the
+  release's whole. A copy the person changed, one already the release's
+  and one that does not parse are left as they are.
+
+  Each copy is decided again as it commits (`Arca.Overlay.commit_unit/4`'s
+  `verify:`): one changed since it was read is left. `opts` carries
+  the caller's `claim:`, under which each commit lands. Answers the files
+  that followed; stops at the first that could not be read or written,
+  each commit being whole, so the next call finishes what is left.
+  """
+  @spec follow(Context.t(), keyword()) :: {:ok, [String.t()]} | {:error, term()}
+  def follow(%Context{} = ctx, opts \\ []) when is_list(opts) do
+    Context.require_tenant!(ctx)
+
+    with :ok <- seed_check(ctx.instance),
+         {:ok, statuses} <- agent_statuses(ctx) do
+      for(
+        {unit, :shipped} <- statuses,
+        unit in [AquaPath.soul_file(), AquaPath.rules_file()],
+        do: unit
+      )
+      |> Enum.sort()
+      |> Enum.reduce_while({:ok, []}, fn unit, {:ok, followed} ->
+        case follow_unit(ctx, unit, Keyword.take(opts, [:claim])) do
+          :followed -> {:cont, {:ok, followed ++ [Enum.join(unit, "/")]}}
+          :kept -> {:cont, {:ok, followed}}
+          {:error, _} = error -> {:halt, error}
+        end
+      end)
+    end
   end
+
+  # The unit's change mark is read before its bytes, and must be served:
+  # an edit under way leaves the copy for the next call. The same mark is
+  # asked again as the commit lands, from its row alone, so an edit begun
+  # since the bytes were read keeps the copy as the person made it.
+  defp follow_unit(ctx, unit, opts) do
+    actor = Sanctum.Context.actor(ctx)
+
+    with {:ok, %{ready: true} = mark} <- Arca.Overlay.change_mark(actor, unit),
+         {:ok, held} <- Arca.get(actor, unit),
+         {:ok, shipped} <- seed_bytes(ctx, unit) do
+      digest = Shipped.digest(unit, held)
+
+      if digest != Shipped.digest(unit, shipped) and Shipped.shipped?(unit, digest) do
+        unchanged = fn ->
+          case Arca.Overlay.change_mark(actor, unit) do
+            {:ok, ^mark} -> :ok
+            {:ok, _moved} -> {:error, :changed}
+            {:error, _} = error -> error
+          end
+        end
+
+        case revert(ctx, unit, false, [verify: unchanged] ++ opts) do
+          :ok -> :followed
+          {:error, :changed} -> :kept
+          {:error, _} = error -> error
+        end
+      else
+        :kept
+      end
+    else
+      {:ok, %{ready: false}} -> :kept
+      {:error, _} = error -> error
+    end
+  end
+
+  # What the seed ships at `unit`, read as the install.
+  defp seed_bytes(ctx, unit),
+    do: Arca.get(Prima.Actor.system(ctx.instance), @seed_prefix ++ tl(unit))
 
   @doc """
   Reset the soul, the rules file and the crew to what ships: every edited
@@ -365,7 +444,7 @@ defmodule Aqua.Files.Template do
     with :ok <- restorable(ctx, unit),
          :ok <- as_shown(ctx, [{unit, :restore}], shown) do
       # A copy held goes back as a reset's does; one not held is copied in.
-      case revert(ctx, unit, false) do
+      case revert(ctx, unit, false, []) do
         {:error, :not_found} -> Arca.Overlay.pull_shipped(Sanctum.Context.actor(ctx), unit)
         reverted -> reverted
       end
@@ -404,7 +483,7 @@ defmodule Aqua.Files.Template do
   end
 
   # One step of a reset taken.
-  defp take(ctx, unit, :revert, all?), do: outcome(revert(ctx, unit, all?))
+  defp take(ctx, unit, :revert, all?), do: outcome(revert(ctx, unit, all?, []))
 
   defp take(ctx, unit, :pull, _all?),
     do: outcome(Arca.Overlay.pull_shipped(Sanctum.Context.actor(ctx), unit))
@@ -428,10 +507,11 @@ defmodule Aqua.Files.Template do
   # member it runs on stays too, but with `all`, which deletes every
   # member the athanor made and names none. A copy that does not parse
   # goes back whole. It is committed as a restore of what ships is
-  # (`Arca.Overlay.commit_unit/4`, held to this server's slot), replacing
-  # what stands, which the card's fingerprint was compared with; a copy
-  # not held answers `{:error, :not_found}`.
-  defp revert(ctx, unit, all?) do
+  # (`Arca.Overlay.commit_unit/4`, held to this server's slot, or to the
+  # `claim:` in `opts`, and asked its `verify:` as it commits),
+  # replacing what stands, which the card's fingerprint was compared with;
+  # a copy not held answers `{:error, :not_found}`.
+  defp revert(ctx, unit, all?, opts) do
     actor = Sanctum.Context.actor(ctx)
 
     if unit == AquaPath.soul_file() do
@@ -439,10 +519,15 @@ defmodule Aqua.Files.Template do
            {:ok, held} <- Arca.get(actor, unit),
            {:ok, bytes} <- prompt_shipped(held, shipped, all?),
            {:ok, _written} <-
-             Arca.Overlay.commit_unit(actor, unit, {:files, [{[], bytes}]}, cap: :exempt),
+             Arca.Overlay.commit_unit(
+               actor,
+               unit,
+               {:files, [{[], bytes}]},
+               [cap: :exempt] ++ opts
+             ),
            do: :ok
     else
-      Arca.Overlay.pull_shipped(actor, unit)
+      Arca.Overlay.pull_shipped(actor, unit, opts)
     end
   end
 

@@ -144,12 +144,12 @@ defmodule PrismWeb.ShellWaitingTest do
   end
 
   # The canvas `name`'s working version, as a glass's validation leaves it.
-  defp working!(ctx, name, version) do
+  defp working!(ctx, name, version, fields \\ %{}) do
     {:ok, _} =
       Arca.CanvasVersions.publish(
         Sanctum.Context.actor(ctx),
         Prima.EntryRef.canvas_key("local", name),
-        Map.merge(Arca.CanvasVersions.empty(), %{working: version}),
+        Map.merge(Arca.CanvasVersions.empty(), Map.put(fields, :working, version)),
         0
       )
   end
@@ -648,11 +648,13 @@ defmodule PrismWeb.ShellWaitingTest do
   describe "a newer version of the person's canvas" do
     @line "#canvas-dock-waits #canvas-newer"
 
-    # The canvas `name` held at 1.0.0, its working version, while CYFR
-    # ships it at `shipped`.
+    # The canvas `name` held at 1.0.0, a version Aqua wrote and its working
+    # one, while CYFR ships it at `shipped`: a canvas the person changed,
+    # which is kept and told of. One never changed follows the release by
+    # itself and is not told of.
     defp older!(ctx, name, shipped) do
       canvas!(ctx, name, "1.0.0")
-      working!(ctx, name, "1.0.0")
+      working!(ctx, name, "1.0.0", %{allocated: "1.0.0"})
       Cyfr.Test.AquaPage.shipped!([{name, shipped, %{"canvas" => %{}}}])
     end
 
@@ -680,6 +682,18 @@ defmodule PrismWeb.ShellWaitingTest do
         [version, name | _athanor] = rest |> String.split(":") |> Enum.reverse()
         {name, version}
       end
+    end
+
+    test "is not told of a canvas the person never changed, which follows the release by itself",
+         %{conn: conn, ctx: ctx, user: user, athanor: athanor} do
+      canvas!(ctx, "garden", "1.0.0")
+      working!(ctx, "garden", "1.0.0")
+      Cyfr.Test.AquaPage.shipped!([{"garden", "1.1.0", %{"canvas" => %{}}}])
+      layout!(user, athanor, "t:local.garden")
+      view = shell!(conn)
+
+      refute has_element?(view, @line)
+      refute has_element?(view, "#canvas-dock")
     end
 
     test "is told in the dock, and its press opens Preferences at Canvases",
@@ -853,9 +867,9 @@ defmodule PrismWeb.ShellWaitingTest do
     test "two screens that put away different canvases both keep theirs, each under a key of its own",
          %{conn: conn, ctx: ctx, user: user, athanor: athanor} do
       canvas!(ctx, "garden", "1.0.0")
-      working!(ctx, "garden", "1.0.0")
+      working!(ctx, "garden", "1.0.0", %{allocated: "1.0.0"})
       canvas!(ctx, "meadow", "1.0.0")
-      working!(ctx, "meadow", "1.0.0")
+      working!(ctx, "meadow", "1.0.0", %{allocated: "1.0.0"})
 
       Cyfr.Test.AquaPage.shipped!([
         {"garden", "1.1.0", %{"canvas" => %{}}},
@@ -927,7 +941,7 @@ defmodule PrismWeb.ShellWaitingTest do
 
       # Their athanor holds the same canvas as old, and their layout names it.
       canvas!(their_ctx, "garden", "1.0.0")
-      working!(their_ctx, "garden", "1.0.0")
+      working!(their_ctx, "garden", "1.0.0", %{allocated: "1.0.0"})
       layout!(other, theirs, "t:local.garden")
       assert has_element?(shell!(others), @line)
 
