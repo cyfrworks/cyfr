@@ -116,18 +116,19 @@ defmodule Aqua.Loop.ProgramAccessTest do
       {thread, turn} = accept!(ctx, room, "openai-codex", "fix the build")
       loop = Task.async(fn -> Aqua.Loop.run(ctx: ctx, turn_id: turn.id) end)
       {start, work} = played!(fake, row, turn)
+      assert Map.keys(work) == ["id", "t", "work"]
 
-      assert Map.delete(start, "system") == %{
+      assert Map.drop(start, ["system", "tools"]) == %{
                "t" => "start",
                "gen" => 0,
                "config" => %{
                  "model" => "gpt-6.1-sol",
                  "effort" => "high",
                  "access" => "full-access"
-               },
-               "tools" => work["tools"]
+               }
              }
 
+      assert [%{"name" => _} | _] = start["tools"]
       assert Task.await(loop, 30_000) == :completed
       started!(ctx, thread, turn, row)
     end
