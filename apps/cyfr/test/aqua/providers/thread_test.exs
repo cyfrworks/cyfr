@@ -1417,19 +1417,69 @@ defmodule Aqua.Providers.ThreadTest do
       assert {:ok, %{status: "cancelled"}} = Aqua.Tape.turn(ctx, turn_id)
     end
 
-    test "the card names each program that may keep files of the thread, by its row's driver",
+    # A copy is what a program was not shown to have removed: whatever its
+    # driver, whether the thread holds its session now or let go of it, and
+    # until the removal is confirmed or the folder it lies in is emptied.
+    test "the card and the receipt name every program whose copy of the thread is not known to be gone",
          %{ctx: ctx, thread: thread} do
-      leaves = program_row!(ctx, "my-harness", Opus.Programs.Definition.brain("claude-code"))
-      leaves_none = program_row!(ctx, "codex", Opus.Programs.Definition.brain("opencode"))
-
-      worked_on!(thread, leaves_none)
+      actor = Sanctum.Context.actor(ctx)
+      claude = program_row!(ctx, "my-harness", Opus.Programs.Definition.brain("claude-code"))
+      opencode = program_row!(ctx, "opencode", Opus.Programs.Definition.brain("opencode"))
+      codex = program_row!(ctx, "codex", Opus.Programs.Definition.brain("openai-codex"))
       assert sentence(ctx, thread) == "It cannot be brought back."
 
-      worked_on!(thread, leaves)
+      # One program: its session held now, then let go of by Start afresh with
+      # its removal owed (its row disabled, say, so it is not asked), then
+      # refused.
+      one =
+        "It cannot be brought back. OpenCode may keep copies. Empty folder in Programs clears " <>
+          "its local files."
 
-      assert sentence(ctx, thread) ==
-               "It cannot be brought back, though Claude Code may keep some of it in its own files " <>
-                 "until its folder is emptied on the Programs page."
+      worked_on!(thread, opencode)
+      assert sentence(ctx, thread) == one
+      assert :ok = Aqua.Tape.start_afresh(ctx, thread.id, 0)
+      assert sentence(ctx, thread) == one
+      settled!(actor, thread, 0, "refused")
+      assert sentence(ctx, thread) == one
+
+      # A thread that moved on to another program: both.
+      worked_on!(thread, claude)
+
+      both =
+        "It cannot be brought back. Claude Code and OpenCode may keep copies. Empty folder in " <>
+          "Programs clears their local files."
+
+      assert sentence(ctx, thread) == both
+
+      # A removal confirmed names its program no more.
+      assert :ok = Aqua.Tape.start_afresh(ctx, thread.id, 1)
+      settled!(actor, thread, 1, "applied")
+      assert sentence(ctx, thread) == one
+
+      # The delete of a thread says after it what the card said before.
+      worked_on!(thread, codex)
+
+      {:ok, %{takes: takes}} =
+        Sanctum.Catalog.describe(ctx, "thread.delete", %{"thread" => thread.id})
+
+      args = Map.merge(%{"action" => "delete", "thread" => thread.id}, takes)
+      assert {:ok, %{copies: copies} = went} = call(ctx, args)
+      assert Enum.sort(copies) == ["OpenAI Codex", "OpenCode"]
+
+      assert {:ok, %{details: %{"copies" => said}}} =
+               Aqua.Providers.Thread.described_delete(ctx, args, went)
+
+      assert said =~ ~r/^(OpenAI Codex and OpenCode|OpenCode and OpenAI Codex) may keep copies\./
+    end
+
+    test "a delete no program worked in says nothing of copies", %{ctx: ctx, thread: thread} do
+      {:ok, %{takes: takes}} =
+        Sanctum.Catalog.describe(ctx, "thread.delete", %{"thread" => thread.id})
+
+      args = Map.merge(%{"action" => "delete", "thread" => thread.id}, takes)
+      assert {:ok, %{copies: []} = went} = call(ctx, args)
+      assert {:ok, %{details: details}} = Aqua.Providers.Thread.described_delete(ctx, args, went)
+      refute Map.has_key?(details, "copies")
     end
 
     test "the card names a program that only read the thread too", %{ctx: ctx, thread: reader} do
@@ -1452,9 +1502,8 @@ defmodule Aqua.Providers.ThreadTest do
       worked_on!(reader, program_row!(ctx, "mine", Opus.Programs.Definition.brain("claude-code")))
 
       assert sentence(ctx, target) ==
-               "Work running in #{reader.title} stops, and it cannot be brought back, though " <>
-                 "Claude Code may keep some of it in its own files until its folder is emptied on the " <>
-                 "Programs page."
+               "Work running in #{reader.title} stops, and it cannot be brought back. Claude Code " <>
+                 "may keep copies. Empty folder in Programs clears its local files."
     end
 
     defp program_row!(ctx, name, %{command: command}) do
@@ -1479,6 +1528,20 @@ defmodule Aqua.Providers.ThreadTest do
             brain_progress: Jason.encode!(%{"row" => row.id})
           ]
         )
+    end
+
+    # The removal of the thread's session at `generation`, ended `outcome`.
+    defp settled!(actor, thread, generation, outcome) do
+      {:ok, _} =
+        Arca.Repo.transaction(fn ->
+          Arca.ConsumerReceipts.put!(actor, %{
+            source_kind: "thread",
+            source_id: thread.id,
+            source_revision: Integer.to_string(generation),
+            consumer: Opus.Brain.Cleanup.consumer(),
+            outcome: outcome
+          })
+        end)
     end
 
     defp sentence(ctx, thread) do

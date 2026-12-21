@@ -987,7 +987,7 @@ defmodule PrismWeb.AquaLiveTest do
         not checking?(back) and idle?(back)
       end)
 
-      assert texts(back, said) == ["Check failed just now: " <> refusal]
+      assert texts(back, said) == ["Check failed just now (Default model): " <> refusal]
       refute "check" in asked_of(fake, row)
       Cyfr.Test.Sandbox.end_views()
     end
@@ -1117,7 +1117,7 @@ defmodule PrismWeb.AquaLiveTest do
         assert texts(view, program <> ~s( [data-test="program-state"])) == ["No sign-in needed"]
 
         assert texts(view, program <> ~s( [data-test="row-said"])) == [
-                 "Check failed just now: " <> why
+                 "Check failed just now (Default model): " <> why
                ]
 
         # Others of its models may be run on, so it is asked for them.
@@ -1199,7 +1199,7 @@ defmodule PrismWeb.AquaLiveTest do
         assert texts(view, "#aqua-card-claude-code" <> state) == ["Check failed"]
 
         assert texts(view, ~s(#aqua-program-claude-code [data-test="row-said"])) ==
-                 ["Check failed just now: Not now."]
+                 ["Check failed just now (Default model): Not now."]
 
         assert has_element?(view, again <> ":not([disabled])", "Check")
       end
@@ -1212,7 +1212,7 @@ defmodule PrismWeb.AquaLiveTest do
       })
 
       assert texts(view, ~s(#aqua-program-opencode [data-test="row-said"])) ==
-               ["Check failed just now: Still not."]
+               ["Check failed just now (Default model): Still not."]
 
       alone.()
       Cyfr.Test.Sandbox.end_views()
@@ -1567,7 +1567,7 @@ defmodule PrismWeb.AquaLiveTest do
       )
 
       # One answer, on the row and in the window.
-      failed = ["Check failed just now: " <> words]
+      failed = ["Check failed just now (Default model): " <> words]
       assert words(view, program <> ~s( [data-test="row-said"])) == failed
       assert words(view, check <> ~s( [data-test="set-up-said"])) == failed
       assert has_element?(view, program <> ~s( [data-test="row-held"]), "It gave no answer.")
@@ -2267,7 +2267,7 @@ defmodule PrismWeb.AquaLiveTest do
       lists!(fake, row, fn -> has_element?(view, program, "Check failed") and idle?(view) end)
 
       assert texts(view, program <> ~s( [data-test="row-said"])) == [
-               "Check failed just now: " <> said
+               "Check failed just now (Default model): " <> said
              ]
 
       assert has_element?(view, @pill, "Ready")
@@ -2281,6 +2281,53 @@ defmodule PrismWeb.AquaLiveTest do
       {_session, %{"id" => id, "model" => "opus"}} = sent!("check")
       say(fake, row, %{"t" => "refused", "id" => id, "reason" => said})
       settled(fn -> has_element?(view, @pill, "Check failed") end, "Aqua's own model failed")
+
+      # Its result names that model, and so it does once Aqua is on another.
+      result = ["Check failed just now (Opus): " <> said]
+      drives!(fake, row, fn -> idle?(view) end, %{})
+      assert texts(view, program <> ~s( [data-test="row-said"])) == result
+      {:ok, _} = Cyfr.Test.AquaTool.call(ctx, %{put | "model" => "haiku"})
+      {view, _html} = mount_athanor(conn, "/aqua")
+      loaded!(view, fake, [{row, listing()}])
+      assert has_element?(view, @pill, "Ready")
+      assert texts(view, program <> ~s( [data-test="row-said"])) == result
+      render_click(view, "set_up", %{"program" => "opencode"})
+      assert has_element?(view, ~s(#set-up-check [data-test="set-up-said"]), hd(result))
+      Cyfr.Test.Sandbox.end_views()
+    end
+
+    # A result it answered names its model too, by its own word where the
+    # program's list has no name for it.
+    test "a check that was answered says when, and by which model", %{conn: conn, ctx: ctx} do
+      fake = backends!()
+      row = brain_row!(ctx, "opencode")
+      key = Arca.Cache.Keys.brain_known(Sanctum.Context.actor(ctx), row.id, row.epoch, :checked)
+      {view, _html} = mount_athanor(conn, "/aqua")
+      loaded!(view, fake, [{row, listing()}])
+
+      for {model, name} <- [{"haiku", "Haiku"}, {nil, "Default model"}, {"gone-1", "gone-1"}] do
+        ready = %{at: DateTime.utc_now(), ready: true, reason: nil, model: model}
+        :ok = Arca.Cache.put(key, ready, 600_000)
+        {view, _html} = mount_athanor(conn, "/aqua")
+        loaded!(view, fake, [{row, listing()}])
+        render_click(view, "set_up", %{"program" => "opencode"})
+        assert words(view, "#set-up-check") |> hd() =~ "Answered just now (#{name})"
+      end
+
+      Cyfr.Test.Sandbox.end_views()
+    end
+
+    # Cursor is met nowhere but in its own terminal, which is said wherever a
+    # program is chosen.
+    test "each place a program is chosen says where Cursor is available", %{conn: conn, ctx: ctx} do
+      fake = backends!()
+      row = aqua_on_opencode!(ctx)
+      {view, _html} = mount_athanor(conn, "/aqua")
+      loaded!(view, fake, [{row, listing()}])
+      says = "Cursor is available only in its own terminal on the Programs page."
+      assert has_element?(view, "#aqua-programs", says)
+      view |> element("#aqua-new-member-open") |> render_click()
+      assert has_element?(view, "#aqua-new-member", says)
       Cyfr.Test.Sandbox.end_views()
     end
 
@@ -2315,8 +2362,7 @@ defmodule PrismWeb.AquaLiveTest do
       needs = %{"program" => "outdated", "version" => "2.1.353", "account" => nil}
 
       own =
-        "This row runs a command of your own, so change it to cyfr-claude-code claude on the " <>
-          "Programs page, then press Update."
+        "In Programs, change the command to cyfr-claude-code claude, then choose Update."
 
       for {offers, buttons, said} <- [{["update"], ["Update"], []}, {[], [], [own]}] do
         {view, _html} = mount_athanor(conn, "/aqua")
@@ -2385,6 +2431,40 @@ defmodule PrismWeb.AquaLiveTest do
       end
     end
 
+    # The row left the standing list, taken off or turned off, before the
+    # press arrived: the button was drawn all the same, so it is answered.
+    for left <- ["was taken off", "was turned off"] do
+      test "Check of a program that #{left} says so and sends nothing", %{conn: conn, ctx: ctx} do
+        fake = backends!()
+        row = aqua_on_opencode!(ctx)
+        actor = Sanctum.Context.actor(ctx)
+        key = Arca.Cache.Keys.brain_known(actor, row.id, row.epoch, :checked)
+        failed = %{at: DateTime.utc_now(), ready: false, reason: "No.", model: nil}
+        :ok = Arca.Cache.put(key, failed, 600_000)
+        {view, _html} = mount_athanor(conn, "/aqua")
+        lists!(fake, row, fn -> has_element?(view, @pill, "Check failed") and idle?(view) end)
+        button = ~s(#aqua-card-aqua [data-test="check-failed-again"])
+        press = drawn_press(view, button)
+
+        {:ok, _} =
+          case unquote(left) do
+            "was taken off" ->
+              Arca.ProgramStorage.delete(actor, row.name, %{id: row.id, epoch: row.epoch})
+
+            "was turned off" ->
+              Arca.ProgramStorage.set_enabled(actor, row.name, false)
+          end
+
+        notice = Cyfr.Bus.ProgramRows.new(actor, :changed)
+        :ok = Cyfr.Bus.broadcast(actor, Cyfr.Bus.program_rows(actor), notice)
+        settled(fn -> not has_element?(view, button) end, "the row gone from the list")
+        press.()
+        refused = "This program changed since this page showed it, so open the page again."
+        settled(fn -> render(view) =~ refused end, "the refusal")
+        Cyfr.Test.Sandbox.end_views()
+      end
+    end
+
     # A page may lose the word that ends its wait, as one whose person could
     # not be confirmed in that second does (`CyfrWeb.ContextGuard`). It looks
     # at what it waits for by itself, and says what is known by then.
@@ -2423,7 +2503,7 @@ defmodule PrismWeb.AquaLiveTest do
       settled(
         fn ->
           texts(view, program <> ~s( [data-test="row-said"])) == [
-            "Check failed just now: " <> said
+            "Check failed just now (Default model): " <> said
           ]
         end,
         "the check"
@@ -2855,7 +2935,7 @@ defmodule PrismWeb.AquaLiveTest do
       )
 
       assert texts(view, brain <> ~s( [data-test="row-said"])) == [
-               "Check failed just now: Not now."
+               "Check failed just now (Default model): Not now."
              ]
 
       Cyfr.Test.Sandbox.end_views()
@@ -2925,7 +3005,7 @@ defmodule PrismWeb.AquaLiveTest do
       render_click(view, "check_program", drawn(view, "claude-code"))
       assert watched_tasks(view) == [task]
       checked!(view, fake, row, %{"t" => "refused", "reason" => refusal})
-      assert texts(view, said) == ["Check failed just now: " <> refusal]
+      assert texts(view, said) == ["Check failed just now (Default model): " <> refusal]
 
       check!(view)
       checked!(view, fake, row, %{"t" => "ready"})
@@ -3552,7 +3632,7 @@ defmodule PrismWeb.AquaLiveTest do
         name = unquote(name)
         row = brain_row!(ctx, name)
         program = "#aqua-program-" <> name
-        failed = "Check failed just now: Please sign in again"
+        failed = "Check failed just now (Default model): Please sign in again"
         :ok = member!(ctx, name)
         member = ~s(#aqua-card-#{name} [data-test="member-state"])
         refused = &%{"t" => "refused", "id" => &1["id"], "reason" => "Please sign in again"}
@@ -3724,7 +3804,9 @@ defmodule PrismWeb.AquaLiveTest do
         press = drawn_press(view, unquote(button))
         new = replaced!(Sanctum.Context.actor(ctx), row)
         assert new.id != row.id
-        settled(fn -> has_element?(view, program, "Not checked") end, "the new row, drawn")
+        # The new one is Cursor's.
+        another = "Its row on the Programs page runs another program"
+        settled(fn -> has_element?(view, program, another) end, "the new row, drawn")
         press.()
         refused = "This program changed since this page showed it, so open the page again."
         window = ~s([data-test="set-up-own-terminal"])
@@ -8848,7 +8930,7 @@ defmodule PrismWeb.AquaLiveTest do
       assert texts(view, program <> ~s( [data-test="program-state"])) == ["Ready"]
 
       assert texts(view, program <> ~s( [data-test="row-said"])) ==
-               ["Check failed just now: It gave no answer."]
+               ["Check failed just now (Default model): It gave no answer."]
 
       assert has_element?(
                view,

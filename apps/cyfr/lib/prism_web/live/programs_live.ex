@@ -2090,9 +2090,11 @@ defmodule PrismWeb.ProgramsLive do
                 </tr>
                 <%!-- Why its program's last install failed or it last did not
                       answer, or what one that cannot be run needs, while no
-                      press on the row answered since. --%>
+                      press on the row answered since. An update clears what a
+                      check said before it, so a check that failed is said
+                      beside its answer. --%>
                 <tr
-                  :if={!(@answer && @answer.at == server[:name]) && trouble(server)}
+                  :if={trouble_beside(server, @answer)}
                   class="block @4xl:table-row"
                   data-trouble={server[:name]}
                 >
@@ -2235,6 +2237,11 @@ defmodule PrismWeb.ProgramsLive do
   defp brain_program(_server), do: nil
 
   defp known(%{name: name, brain: %{known: known}}), do: %{name => known}
+
+  defp trouble_beside(%{name: name} = server, %{at: name}),
+    do: with(line when not is_tuple(line) <- trouble(server), do: nil)
+
+  defp trouble_beside(server, _answered_elsewhere), do: trouble(server)
 
   defp trouble(%{brain: %{known: known}}), do: SetUpComponent.trouble(known)
   defp trouble(_server), do: nil

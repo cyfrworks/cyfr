@@ -1207,12 +1207,12 @@ defmodule PrismWeb.ProgramsLiveTest do
 
   describe "a brain's row" do
     # The kept brain row of the program brain `name`, its command as the
-    # brain's definition holds it.
-    defp brain_row!(athanor, name \\ "claude-code") do
+    # brain's definition holds it, under that name or the person's own.
+    defp brain_row!(athanor, name \\ "claude-code", called \\ nil) do
       {:ok, row} =
         Arca.ProgramStorage.insert(ctx(athanor), %{
           cap: 0,
-          name: name,
+          name: called || name,
           talk: "brain",
           home: "kept",
           command: Opus.Programs.Definition.brain(name).command,
@@ -1388,7 +1388,7 @@ defmodule PrismWeb.ProgramsLiveTest do
         fake,
         row,
         fn ->
-          shows?(view, ~s([data-test="set-up-did"]), "Unchanged: still 1.5.3") and
+          shows?(view, ~s([data-test="set-up-did"]), "Update complete. Version 1.5.3.") and
             cell(view, "antigravity", "state") == "Needs an update"
         end,
         %{"status" => &status(&1["id"], old)}
@@ -1415,6 +1415,131 @@ defmodule PrismWeb.ProgramsLiveTest do
       answer = ~s(tr[data-answer="antigravity"] [data-test="row-answer"])
       assert has_element?(view, answer, "Updated from 1.5.3 to 1.6.1")
       assert cell(view, "antigravity", "state") == "Needs sign-in"
+    end
+
+    # A row acts by its id, whatever it is named: beside the row CYFR makes
+    # under its own name, each press reaches the one it stands on, in a window
+    # that says which that is.
+    test "every action a renamed row draws reaches that row, in that row's window",
+         %{conn: conn, athanor: athanor, user: user} do
+      fake = controller!()
+      mine = brain_row!(athanor, "claude-code", "my-claude")
+      shipped = brain_row!(athanor)
+      at = ~s(tr[data-name="my-claude"])
+      close = ~s(#set-up-window [data-test="set-up-close"])
+
+      titled = fn view ->
+        has_element?(view, "#set-up-window", "Set up Claude Code (my-claude)")
+      end
+
+      stands!(ctx(athanor), shipped, account: :signed_out)
+
+      # Update, with the row's own answer to it.
+      stands!(ctx(athanor), mine, program: :outdated, version: "2.1.337")
+      {view, _html} = mount_athanor(conn, "/programs", athanor)
+      view |> element(at <> ~s( [data-test="update"]), "Update") |> render_click()
+      assert titled.(view)
+      id = updating!(fake, mine)
+      say(fake, mine, updated(id, "changed", "2.1.337", "2.1.353"))
+
+      drives!(fake, mine, fn -> cell(view, "my-claude", "state") == "Ready" end, %{
+        "status" => &status(&1["id"], %{"version" => "2.1.353"})
+      })
+
+      assert has_element?(view, ~s([data-test="set-up-did"]), "Updated from 2.1.337 to 2.1.353")
+      view |> element(close) |> render_click()
+
+      # Check asks that row's program alone.
+      view |> element(at <> ~s( [data-test="check"]), "Check") |> render_click()
+      assert titled.(view)
+
+      drives!(
+        fake,
+        mine,
+        fn -> has_element?(view, ~s(tr[data-trouble="my-claude"]), "Not now.") end,
+        %{"check" => &%{"t" => "refused", "id" => &1["id"], "reason" => "Not now."}}
+      )
+
+      refute has_element?(view, ~s(tr[data-trouble="claude-code"]))
+      view |> element(close) |> render_click()
+
+      # Sign in opens its login in that row's folder.
+      stands!(ctx(athanor), mine, account: :signed_out)
+      {view, _html} = mount_athanor(conn, "/programs", athanor)
+      view |> element(at <> ~s( [data-test="sign-in"]), "Sign in") |> render_click()
+      assert has_element?(view, "#set-up-window", "Sign in to Claude Code (my-claude)")
+
+      signing = fn ->
+        {:ok, running} = Opus.Programs.running(person(user, athanor))
+        for %{row_id: id} <- running, do: id
+      end
+
+      assert eventually(fn -> signing.() == [mine.id] end)
+      assert Scripted.sessions(fake, shipped.id) == %{}
+      Cyfr.Test.Sandbox.end_views()
+    end
+
+    # What a check said was of the program before its update: once one ran it
+    # says nothing of the program there now, the same version or not.
+    test "an update that brought the same version clears an earlier check",
+         %{conn: conn, athanor: athanor, user: user} do
+      fake = controller!()
+      row = brain_row!(athanor)
+      stands!(ctx(athanor), row, program: :outdated, version: "2.1.353")
+      known!(athanor, row, :checked, %{at: DateTime.utc_now(), ready: false, reason: "Not now."})
+      {view, _html} = mount_athanor(conn, "/programs", athanor)
+      view |> element(~s(tr[data-name="claude-code"] [data-test="update"])) |> render_click()
+      id = updating!(fake, row)
+      say(fake, row, updated(id, "unchanged", "2.1.353", "2.1.353"))
+
+      drives!(fake, row, fn -> cell(view, "claude-code", "state") == "Ready" end, %{
+        "status" => &status(&1["id"], %{"version" => "2.1.353"})
+      })
+
+      assert has_element?(view, ~s([data-test="set-up-did"]), "Update complete. Version 2.1.353.")
+      assert Opus.Brain.known(person(user, athanor), row.id, row.epoch).checked == nil
+      refute has_element?(view, ~s(tr[data-trouble="claude-code"]))
+      refute has_element?(view, "#set-up-check", "Not now.")
+      Cyfr.Test.Sandbox.end_views()
+    end
+
+    # What cannot be run is not described as if it could be.
+    test "the window of a program with no Check says so in place of what Check does",
+         %{conn: conn, athanor: athanor} do
+      controller!()
+      row = brain_row!(athanor, "antigravity")
+
+      stands!(ctx(athanor), row,
+        account: :signed_in,
+        version: "1.6.1",
+        offers: [:update, :terminal]
+      )
+
+      other = brain_row!(athanor, "opencode")
+      stands!(ctx(athanor), other, account: :unknown)
+      {view, _html} = mount_athanor(conn, "/programs", athanor)
+      sends = "one short message"
+
+      for {name, words} <- [
+            {"antigravity", "Check is unavailable for Antigravity."},
+            {"opencode", "CYFR sends OpenCode one short message and waits for the reply."}
+          ] do
+        render_click(view, "set_up", %{"program" => name})
+        assert has_element?(view, ~s([data-test="set-up-check-words"]), words), name
+        assert has_element?(view, "#set-up-check", sends) == (name == "opencode"), name
+        assert has_element?(view, ~s([data-test="set-up-check"])) == (name == "opencode"), name
+      end
+    end
+
+    test "Cursor's row and the list to add from say where it is available",
+         %{conn: conn, athanor: athanor} do
+      says = "Cursor is available only in its own terminal on the Programs page."
+      {view, _html} = mount_athanor(conn, "/programs", athanor)
+      assert render(view) =~ says
+      row = brain_row!(athanor, "cursor")
+      stands!(ctx(athanor), row, account: :unknown)
+      {view, _html} = mount_athanor(conn, "/programs", athanor)
+      assert cell(view, "cursor", "used-by") == says
     end
 
     # Only what its status offers stands: one that is missing is installed
@@ -1454,8 +1579,7 @@ defmodule PrismWeb.ProgramsLiveTest do
       row = brain_row!(athanor, "claude-code")
 
       own =
-        "This row runs a command of your own, so change it to cyfr-claude-code claude on the " <>
-          "Programs page, then press Update."
+        "In Programs, change the command to cyfr-claude-code claude, then choose Update."
 
       for {offers, buttons, says} <- [
             {[:update], ["Update"], "Version 2.1.353 needs an update before CYFR can use it."},
@@ -1854,7 +1978,7 @@ defmodule PrismWeb.ProgramsLiveTest do
       id = updating!(fake, row)
       say(fake, row, updated(id, "unchanged", "2.1.337", "2.1.337"))
       upgraded(view)
-      assert cell(view, "claude-code", "update-line") == "Unchanged: still 2.1.337"
+      assert cell(view, "claude-code", "update-line") == "Update complete. Version 2.1.337."
       assert cell(view, "claude-code", "version") == "2.1.337"
       assert has_element?(view, button)
       assert has_element?(view, ~s([data-test="reset-folder"]))
@@ -2323,7 +2447,7 @@ defmodule PrismWeb.ProgramsLiveTest do
       assert has_element?(
                view,
                ~s(tr[data-trouble="cursor"]),
-               "Check failed just now: " <> reason
+               "Check failed just now (Default model): " <> reason
              )
 
       offered = ~s{tr[data-name="cursor"] [phx-click="set_up"]:not([disabled])}

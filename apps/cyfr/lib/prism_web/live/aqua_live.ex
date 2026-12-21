@@ -1255,8 +1255,10 @@ defmodule PrismWeb.AquaLive do
     for brain <- brains do
       {state, _name} = Map.get(status, brain.name, {:model_unavailable, brain.name})
 
+      # One that runs only in its own terminal is another program here too.
       other? =
-        state == :ready and Aqua.known_program(ctx, %{"program" => brain.name}).shipped != brain
+        state in [:ready, :program_left_out] and
+          Aqua.known_program(ctx, %{"program" => brain.name}).shipped != brain
 
       Map.put(brain, :state, if(other?, do: :another_program, else: state))
     end

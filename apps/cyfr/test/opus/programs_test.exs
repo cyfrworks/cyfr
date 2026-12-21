@@ -2777,6 +2777,75 @@ defmodule Opus.ProgramsTest do
                Arca.ThreadStorage.get(actor, other.id)
     end
 
+    # The folder took each copy that lay in it, so no program is asked to
+    # remove one, and a thread's delete names none.
+    test "a reset settles the removals of the folder it emptied, and no other's",
+         %{ctx: ctx, fake: fake, row: row} do
+      actor = Sanctum.Context.actor(ctx)
+      consumer = Opus.Brain.Cleanup.consumer()
+      {:ok, held} = Arca.Test.Days.thread(actor)
+      {:ok, let_go} = Arca.Test.Days.thread(actor)
+      keep_session!(held, "session-held", row.id)
+
+      owed =
+        for {row_id, generation, outcome} <- [
+              {row.id, 3, nil},
+              {row.id, 4, "refused"},
+              {row.id, 5, "applied"},
+              {"mcp_another", 6, "refused"}
+            ] do
+          record =
+            Prima.OutboxRecord.brain_forget(%{
+              athanor_id: ctx.athanor_id,
+              thread_id: let_go.id,
+              row_id: row_id,
+              session: "session-#{generation}",
+              generation: generation
+            })
+
+          source = Prima.OutboxRecord.source(record)
+
+          {:ok, _} =
+            Arca.Repo.transaction(fn ->
+              :ok = Arca.Outbox.put!(actor, record)
+
+              if outcome,
+                do:
+                  Arca.ConsumerReceipts.put!(
+                    actor,
+                    Map.merge(source, %{consumer: consumer, outcome: outcome})
+                  )
+            end)
+
+          source
+        end
+
+      outcomes = fn ->
+        for source <- owed, do: Arca.ConsumerReceipts.outcome(actor, consumer, source)
+      end
+
+      # A reset the box refused took nothing.
+      before = outcomes.()
+      Scripted.refuse_once(fake, "home", "unavailable")
+      assert {:error, _refused} = Programs.home(ctx.instance, ctx.athanor_id, row.id, :reset)
+      assert outcomes.() == before
+
+      # The refused reset let the thread's session go, its removal owed.
+      assert {:ok, [_ | _]} = Opus.Brain.Cleanup.owed(ctx.instance, ctx.athanor_id, [row.id])
+      keep_session!(held, "session-again", row.id)
+      assert :ok = Programs.home(ctx.instance, ctx.athanor_id, row.id, :reset)
+
+      assert outcomes.() == [
+               {:ok, "superseded"},
+               {:ok, "superseded"},
+               {:ok, "applied"},
+               {:ok, "refused"}
+             ]
+
+      assert {:ok, []} = Opus.Brain.Cleanup.owed(ctx.instance, ctx.athanor_id, [row.id])
+      assert {:ok, %{programs: []}} = Arca.ThreadStorage.deletion(actor, held.id)
+    end
+
     # What is known of a program went with its folder: a reset the box
     # acknowledged forgets it at every epoch of the row, and a reset the
     # box refused forgets nothing.

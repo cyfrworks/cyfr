@@ -1398,9 +1398,9 @@ defmodule PrismWeb.SetUpComponent do
           <div class="border-b border-border-default px-5 py-4">
             <h3 class="text-read font-medium text-text-primary">
               {cond do
-                @shown == :sign_in -> "Sign in to #{@program.title}"
+                @shown == :sign_in -> "Sign in to #{named(@program)}"
                 @program.sign_in == :optional -> "Its own terminal"
-                true -> "Sign in to #{@program.title}, in its own terminal"
+                true -> "Sign in to #{named(@program)}, in its own terminal"
               end}
             </h3>
             <p

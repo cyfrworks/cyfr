@@ -466,6 +466,71 @@ defmodule Arca.OutboxTest do
       assert receipts(done) == 0 and receipts(recent) == 1 and receipts(theirs) == 1
     end
 
+    # What a program may still keep of a thread is read from here as the
+    # thread is deleted, however long after its removal ended unconfirmed.
+    test "keeps a removal that ended refused while its thread stands", %{athanor: athanor} do
+      who = actor(athanor)
+      {:ok, stands} = Arca.Test.Days.thread(who)
+      gone = "thr_gone_#{System.unique_integer([:positive])}"
+      long_ago = DateTime.add(DateTime.utc_now(), -40 * 86_400, :second)
+      cutoff = DateTime.add(DateTime.utc_now(), -30 * 86_400, :second)
+
+      [refused, applied, went] =
+        for {thread, generation, outcome} <- [
+              {stands.id, 0, "refused"},
+              {stands.id, 1, "applied"},
+              {gone, 0, "refused"}
+            ] do
+          record =
+            Prima.OutboxRecord.brain_forget(%{
+              athanor_id: athanor,
+              thread_id: thread,
+              row_id: "mcp_1",
+              session: "sess_1",
+              generation: generation
+            })
+
+          :ok = Outbox.put!(who, record)
+          source = Prima.OutboxRecord.source(record)
+
+          ConsumerReceipts.put!(
+            who,
+            Map.merge(source, %{consumer: "brain_cleanup", outcome: outcome})
+          )
+
+          record
+        end
+
+      revisions = fn ->
+        from(r in OutboxRecord,
+          where: r.athanor_id == ^athanor,
+          select: {r.source_id, r.source_revision}
+        )
+        |> Arca.Repo.all()
+        |> Enum.sort()
+      end
+
+      for table <- [OutboxRecord, Arca.Schemas.ConsumerReceipt],
+          do:
+            Arca.Repo.update_all(from(r in table, where: r.athanor_id == ^athanor),
+              set: [inserted_at: long_ago]
+            )
+
+      assert {:ok, 2} = Outbox.prune(who, cutoff, false)
+      assert revisions.() == [{stands.id, "0"}]
+
+      assert {:ok, [%{source_revision: "0"}]} =
+               Outbox.unsettled(who, "brain_cleanup", "brain_forget")
+
+      assert {:ok, []} = Outbox.pending(who, "brain_cleanup", "brain_forget")
+
+      # Its folder emptied: the removal is settled, and nothing is kept.
+      _ = {refused, applied, went}
+      :ok = ConsumerReceipts.supersede(who, "brain_cleanup", [Prima.OutboxRecord.source(refused)])
+      assert {:ok, []} = Outbox.unsettled(who, "brain_cleanup", "brain_forget")
+      assert {:ok, 1} = Outbox.prune(who, cutoff, false)
+    end
+
     # A kind that left the code (a workspace thread's report did) has no
     # consumer to receipt it and nothing to deliver it: its records go by
     # their age, so nothing of a person's stays on file for good.

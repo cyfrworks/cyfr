@@ -549,15 +549,13 @@ defmodule Prima.RefusalTest do
     {{:harness, "Aqua", {:start_failed, :unanswered, :none}}, :unavailable,
      "Aqua could not start: its program did not answer in time."},
     {{:harness, "Aqua", {:start_failed, :uncertain, :message}}, :unavailable,
-     "Aqua could not go on: its program did not say whether it still has this thread's session, " <>
-       "so nothing was sent to it. Start afresh, or send a message to try again."},
+     "Aqua couldn't reopen this conversation."},
+    {{:harness, "Aqua", {:asked, "Claude Code"}}, :unavailable,
+     "Claude Code asked a question and stopped before you could answer."},
     {{:harness, "Scout", {:start_failed, :uncertain, :ask}}, :unavailable,
-     "Scout could not go on: its program did not say whether it still has this thread's " <>
-       "session, so nothing was sent to it. Start it afresh in its thread, or ask Scout for it " <>
-       "again."},
+     "Scout couldn't reopen this conversation."},
     {{:harness, "Aqua", {:start_failed, :uncertain, :none}}, :unavailable,
-     "Aqua could not go on: its program did not say whether it still has this thread's session, " <>
-       "so nothing was sent to it. Start it afresh in its thread."},
+     "Aqua couldn't reopen this conversation."},
     {{:harness, "Aqua", {:start_failed, :servers_unlisted, :message}}, :unavailable,
      "Aqua could not start: its program did not list its MCP servers. Open its terminal on " <>
        "the Programs page to check them."},
