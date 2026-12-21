@@ -16,8 +16,10 @@ import (
 	"path/filepath"
 	"reflect"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"testing"
 	"time"
@@ -36,6 +38,9 @@ func TestMain(m *testing.M) {
 	case os.Getenv(driverMainEnv) != "":
 		os.Exit(run(os.Args[1:]))
 	}
+	// The race detector holds each process a second at its exit, and the
+	// stand-ins are many.
+	os.Setenv("GORACE", "atexit_sleep_ms=0")
 	// No test sees the host's packs: a test that plants some sets its own.
 	brainwire.PacksRoot = "/nonexistent/cyfr/scrolls"
 	os.Exit(m.Run())
@@ -70,7 +75,12 @@ type wireSession struct {
 	done   chan int
 	stderr *lockedBuffer
 	home   string
+	d      *driver
 }
+
+// sockets counts the tests' drivers: each is its own space's, with a tool
+// socket of its own name.
+var sockets atomic.Int64
 
 func startDriver(t *testing.T) *wireSession {
 	t.Helper()
@@ -96,9 +106,13 @@ func startDriverWith(t *testing.T, home string, command []string, set ...func(*b
 	for _, f := range set {
 		f(c)
 	}
-	d := newDriver(command, c, home)
+	d := newDriver(command, c, home).(*driver)
+	d.socketName = fmt.Sprintf("cyfr-codex-test-%d-%d", os.Getpid(), sockets.Add(1))
+	s.d = d
 	stop := make(chan os.Signal)
+	over := make(chan struct{})
 	go func() {
+		defer close(over)
 		status := brainwire.Serve(c, d, inR, stop)
 		_ = outW.Close()
 		s.done <- status
@@ -121,7 +135,8 @@ func startDriverWith(t *testing.T, home string, command []string, set ...func(*b
 			s.events <- e
 		}
 	}()
-	t.Cleanup(func() { s.in.Close() })
+	// The harness is gone with the driver before the home is.
+	t.Cleanup(func() { s.in.Close(); <-over })
 	return s
 }
 
@@ -228,7 +243,7 @@ func started(s *wireSession, config map[string]any) string {
 
 func work(s *wireSession, id, turn string) {
 	s.t.Helper()
-	s.send(map[string]any{"t": "work", "id": id, "work": turn, "tools": []any{filesTool}})
+	s.send(map[string]any{"t": "work", "id": id, "work": turn})
 	if e := s.expect("accepted"); e["id"] != id {
 		s.t.Fatalf("the work is accepted by its id: %v", e)
 	}
@@ -382,7 +397,7 @@ func TestAPostWhoseSteerMayHaveBeenTakenIsNeverWrittenAgain(t *testing.T) {
 			t.Fatalf("a post whose delivery is not known is not accepted: %v", e)
 		}
 	}
-	if refused["id"] != "stp_second" || refused["reason"] != steerUnknownSentence {
+	if refused["id"] != "stp_second" || refused["reason"] != takenUnknownSentence || refused["why"] != "uncertain" {
 		t.Fatalf("the post is refused as of a delivery not known: %v", refused)
 	}
 	if strings.Contains(s.output(), "Hello from the fake") {
@@ -405,16 +420,77 @@ func TestAUsageLimitSaysWhenItLifts(t *testing.T) {
 			errs = append(errs, e)
 		}
 	}
-	want := "OpenAI Codex reported a usage or rate limit; it lifts at 11:16 UTC on 24 November 2026: HARNESS-WORDS You've hit your usage limit. Try again at 11:16 AM."
-	if len(errs) != 1 || errs[0]["type"] != "rate_limited" || errs[0]["message"] != want {
-		t.Fatalf("one error, a rate limit's, saying when it lifts: %v", errs)
+	want := "OpenAI Codex reported a usage limit used up; it lifts at 11:16 UTC on 24 November 2026: HARNESS-WORDS You've hit your usage limit. Try again at 11:16 AM."
+	if len(errs) != 1 || errs[0]["type"] != "usage_limited" || errs[0]["message"] != want {
+		t.Fatalf("one error, a usage limit's, saying when it lifts: %v", errs)
+	}
+}
+
+// asked is every method the harness was asked in the home, in order.
+func asked(home string) []string {
+	held, _ := os.ReadFile(filepath.Join(home, "asked"))
+	return strings.Fields(string(held))
+}
+
+// A limit and its reset are the turn's that reported them: a later turn's
+// failure that names none says none.
+func TestALimitIsItsOwnTurns(t *testing.T) {
+	s := startDriver(t)
+	startFresh(s, map[string]any{})
+	work(s, "stp_work", "trn_1")
+	message := func(id, words string) any {
+		postText(s, id, "trn_1", words)
+		return ofType(s.until("idle"), "error")[0]["message"]
+	}
+	const own = "OpenAI Codex reported a rate limit: HARNESS-WORDS slow down"
+	if said := message("stp_first", "limited"); !strings.Contains(said.(string), "it lifts at 11:16 UTC") {
+		t.Fatalf("a turn's own reset is said (a positive control): %v", said)
+	}
+	if said := message("stp_second", "throttled"); said != own {
+		t.Fatalf("the turn before's reset is not this one's: %v", said)
+	}
+}
+
+// The driver takes a post and an answer of the work begun alone: one of a
+// work never begun, or of one another has followed, is refused, with
+// nothing of it given to Codex.
+func TestAPostAndAnAnswerAreTheWorkBeguns(t *testing.T) {
+	s := startDriver(t)
+	startFresh(s, map[string]any{})
+	refused := func(command map[string]any) {
+		t.Helper()
+		s.send(command)
+		if e := s.expect("refused"); e["id"] != command["id"] || e["reason"] != anotherWork || e["why"] != nil {
+			t.Fatalf("%v is refused as another work's: %v", command["t"], e)
+		}
+	}
+	post := func(id, turn string) map[string]any {
+		return map[string]any{"t": "post", "id": id, "work": turn, "content": []any{map[string]any{"type": "text", "text": "hello"}}}
+	}
+	refused(post("stp_early", "trn_1"))
+	work(s, "stp_work", "trn_1")
+	refused(post("stp_other", "trn_2"))
+	if all := asked(s.home); slices.Contains(all, "turn/start") {
+		t.Fatalf("neither was given to Codex: %v", all)
+	}
+	postText(s, "stp_post", "trn_1", "read it")
+	got := s.until("ask")
+	answer := map[string]any{"t": "answer", "id": "stp_answer", "ask": got[len(got)-1]["ask"], "content": "three lines", "is_error": false}
+	work(s, "stp_next", "trn_2")
+	refused(answer)
+	work(s, "stp_back", "trn_1")
+	s.send(answer)
+	s.expect("accepted")
+	if said := saidOf(s.until("idle")); said != `The tool answered "three lines", success true` {
+		t.Fatalf("the call was held for its own work's answer: %q", said)
 	}
 }
 
 // A close during a native turn asks Codex to stop it in its own way,
 // `turn/interrupt` naming the turn, before its input closes, so its
-// rollout keeps the turn as interrupted (0.169.0 answers one at once and
-// ends the turn so, measured).
+// rollout keeps the turn as interrupted (0.167.0 and 0.179.0 answer one at
+// once and end the turn so, measured), and then leaves the thread; one with
+// no turn under way leaves it alone.
 func TestACloseDuringATurnInterruptsItFirst(t *testing.T) {
 	s := startDriver(t)
 	session := startFresh(s, map[string]any{})
@@ -430,9 +506,41 @@ func TestACloseDuringATurnInterruptsItFirst(t *testing.T) {
 	if !regexp.MustCompile(`\{"turnId":"[^"]+","type":"fake_interrupted"\}`).Match(kept) {
 		t.Fatalf("the close asked Codex to interrupt the turn under way: %s", kept)
 	}
+	if all := asked(s.home); !reflect.DeepEqual(all[len(all)-2:], []string{"turn/interrupt", "thread/unsubscribe"}) {
+		t.Fatalf("the turn is stopped, then the thread left: %v", all)
+	}
+	idle := startDriverIn(t, t.TempDir())
+	t.Setenv("HOME", idle.home)
+	startFresh(idle, map[string]any{})
+	idle.end()
+	if all := asked(idle.home); all[len(all)-1] != "thread/unsubscribe" || slices.Contains(all, "turn/interrupt") {
+		t.Fatalf("with no turn the thread is left alone: %v", all)
+	}
 }
 
-func TestAnAskIsHeldAndAnsweredByItsRequestsID(t *testing.T) {
+// A harness that says nothing of the turn's end holds the close for no
+// more than the driver's bound, and no process of it is left.
+func TestACloseWaitsForATurnsEndOnlySoLong(t *testing.T) {
+	t.Setenv("FAKE_NO_END", "1")
+	s := startDriver(t)
+	startFresh(s, map[string]any{})
+	work(s, "stp_work", "trn_1")
+	postText(s, "stp_first", "trn_1", "slow")
+	s.expect("text")
+	h := s.d.h
+	began := time.Now()
+	s.end()
+	if took := time.Since(began); took < leaveWait || took > leaveWait+4*time.Second {
+		t.Fatalf("the close waits out its bound and no more: %s", took)
+	}
+	select {
+	case <-h.Done:
+	default:
+		t.Fatal("the harness outlived the close")
+	}
+}
+
+func TestAnAskIsHeldAndAnswered(t *testing.T) {
 	s := startDriver(t)
 	startFresh(s, map[string]any{})
 	work(s, "stp_work", "trn_1")
@@ -442,8 +550,8 @@ func TestAnAskIsHeldAndAnsweredByItsRequestsID(t *testing.T) {
 		ask = e
 	}
 	arguments := ask["arguments"].(map[string]any)
-	if ask["name"] != "files" || ask["ask"] != "call_read" || ask["work"] != "trn_1" || arguments["path"] != "notes.txt" || len(arguments) != 3 {
-		t.Fatalf("an ask names CYFR's tool, Codex's call id and the call's arguments: %v", ask)
+	if ask["name"] != "files" || !brainwire.IsUUID(ask["ask"].(string)) || ask["work"] != "trn_1" || arguments["path"] != "notes.txt" || len(arguments) != 3 {
+		t.Fatalf("an ask names CYFR's tool, an id of its own and the call's arguments: %v", ask)
 	}
 	if !strings.Contains(s.output(), `"count":12345678901234567890`) {
 		t.Fatal("a call's numbers are passed on as the model wrote them")
@@ -451,18 +559,18 @@ func TestAnAskIsHeldAndAnsweredByItsRequestsID(t *testing.T) {
 	// A work while the call is held writes nothing to Codex, so it ends
 	// nothing Codex holds.
 	work(s, "stp_again", "trn_1")
-	s.send(map[string]any{"t": "answer", "id": "stp_answer", "ask": "call_read", "content": "three lines", "is_error": false})
+	s.send(map[string]any{"t": "answer", "id": "stp_answer", "ask": ask["ask"], "content": "three lines", "is_error": false})
 	s.expect("accepted")
 	if said := saidOf(s.until("idle")); said != `The tool answered "three lines", success true` {
 		t.Fatalf("Codex reads CYFR's answer as the call's result: %q", said)
 	}
-	s.send(map[string]any{"t": "answer", "id": "stp_twice", "ask": "call_read", "content": "again", "is_error": false})
+	s.send(map[string]any{"t": "answer", "id": "stp_twice", "ask": ask["ask"], "content": "again", "is_error": false})
 	if e := s.expect("refused"); e["id"] != "stp_twice" {
 		t.Fatalf("an ask is answered once: %v", e)
 	}
 	postText(s, "stp_post_2", "trn_1", "read it")
-	s.until("ask")
-	s.send(map[string]any{"t": "answer", "id": "stp_refusal", "ask": "call_read", "content": "not allowed", "is_error": true})
+	got := s.until("ask")
+	s.send(map[string]any{"t": "answer", "id": "stp_refusal", "ask": got[len(got)-1]["ask"], "content": "not allowed", "is_error": true})
 	s.expect("accepted")
 	if said := saidOf(s.until("idle")); said != `The tool answered "not allowed", success false` {
 		t.Fatalf("a refusal reaches Codex as a call CYFR did not run: %q", said)
@@ -480,8 +588,66 @@ func TestACallOfAnotherThreadIsRefusedToCodexAndNotAsked(t *testing.T) {
 			t.Fatalf("a call of a thread not the session's is no ask: %v", e)
 		}
 	}
-	if said := saidOf(got); said != "the stranger's call ran false" {
+	if said := saidOf(got); said != `the stranger's call answered "CYFR runs no call of a thread but its session's.", success false` {
 		t.Fatalf("Codex is told CYFR ran no such call: %q", said)
+	}
+}
+
+// A call that reaches the driver before its item is shown once the item
+// says whose it is, under the turn's work.
+func TestACallThatComesBeforeItsItemIsAskedOnceItHasOne(t *testing.T) {
+	s := startDriver(t)
+	startFresh(s, map[string]any{})
+	work(s, "stp_work", "trn_1")
+	postText(s, "stp_post", "trn_1", "early")
+	got := s.until("ask")
+	ask := got[len(got)-1]
+	if ask["work"] != "trn_1" || ask["arguments"].(map[string]any)["path"] != "first.txt" {
+		t.Fatalf("the ask names its turn's work: %v", ask)
+	}
+	s.send(map[string]any{"t": "answer", "id": "stp_answer", "ask": ask["ask"], "content": "one line", "is_error": false})
+	s.expect("accepted")
+	if said := saidOf(s.until("idle")); said != `The tool answered "one line", success true` {
+		t.Fatalf("the answer reaches the call: %q", said)
+	}
+}
+
+// A call Codex ends before CYFR answered is held no more: its answer is
+// refused, and reaches nothing.
+func TestAnAskCodexEndedTakesNoAnswer(t *testing.T) {
+	s := startDriver(t)
+	startFresh(s, map[string]any{})
+	work(s, "stp_work", "trn_1")
+	postText(s, "stp_post", "trn_1", "withdrawn")
+	got := s.until("ask")
+	ask := got[len(got)-1]
+	if arguments := ask["arguments"].(map[string]any); len(arguments) != 0 {
+		t.Fatalf("a call with no arguments is asked with none: %v", ask)
+	}
+	postText(s, "stp_steer", "trn_1", "now")
+	if said := saidOf(s.until("idle")); said != `The tool answered "OpenAI Codex ended this call before CYFR answered it.", success false` {
+		t.Fatalf("the call ended is let go: %q", said)
+	}
+	s.send(map[string]any{"t": "answer", "id": "stp_answer", "ask": ask["ask"], "content": "late", "is_error": false})
+	if e := s.expect("refused"); e["id"] != "stp_answer" {
+		t.Fatalf("an answer to it is refused: %v", e)
+	}
+}
+
+// No call of CYFR's tools is an own tool's, whoever made it.
+func TestACallOfCyfrsToolIsNoOwn(t *testing.T) {
+	s := startDriver(t)
+	startFresh(s, map[string]any{})
+	work(s, "stp_work", "trn_1")
+	for id, words := range map[string]string{"stp_a": "withdrawn", "stp_b": "stranger"} {
+		postText(s, id, "trn_1", words)
+		if words == "withdrawn" {
+			s.until("ask")
+			postText(s, "stp_go", "trn_1", "now")
+		}
+		if own := ofType(s.until("idle"), "own"); len(own) != 0 {
+			t.Fatalf("%s: a call of CYFR's tool is shown as no own tool: %v", words, own)
+		}
 	}
 }
 
@@ -526,6 +692,22 @@ func TestCodexsActivityIsItsCallsAndOwnWords(t *testing.T) {
 	}
 }
 
+// A sub-agent newer models' threads tell of in an item for each thing it
+// comes to is one own tool, its start.
+func TestASubAgentIsShownOnce(t *testing.T) {
+	s := startDriver(t)
+	startFresh(s, map[string]any{})
+	work(s, "stp_work", "trn_1")
+	postText(s, "stp_post", "trn_1", "activated")
+	var own []string
+	for _, e := range ofType(s.until("idle"), "own") {
+		own = append(own, fmt.Sprintf("%v:%v:%v", e["call"], e["name"], e["phase"]))
+	}
+	if !reflect.DeepEqual(own, []string{"act_started:subAgentActivity:start", "act_started:subAgentActivity:end"}) {
+		t.Fatalf("the call of the sub-agent, once: %v", own)
+	}
+}
+
 func TestTheHarnessesOwnToolRunsInItsBoxShownByNameOnly(t *testing.T) {
 	s := startDriver(t)
 	startFresh(s, map[string]any{})
@@ -563,6 +745,18 @@ func TestAFailedTurnIsTypedAndSaysCodexsWords(t *testing.T) {
 	}
 	if errorsSeen != 1 || got[len(got)-1]["stop"] != "error" {
 		t.Fatalf("one error, the turn ended in error: %v", got)
+	}
+}
+
+// A turn Codex says was interrupted is cancelled: no error of anyone's.
+func TestAnInterruptedTurnIsCancelled(t *testing.T) {
+	s := startDriver(t)
+	startFresh(s, map[string]any{})
+	work(s, "stp_work", "trn_1")
+	postText(s, "stp_post", "trn_1", "stopped")
+	got := s.until("idle")
+	if idle := got[len(got)-1]; idle["stop"] != "cancelled" || fmt.Sprint(idle["answered"]) != "[stp_post]" || len(ofType(got, "error")) != 0 {
+		t.Fatalf("cancelled, and no error: %v", got)
 	}
 }
 
@@ -627,13 +821,63 @@ func TestUsageIsTheThreadsTotalAndUnknownStaysUnknown(t *testing.T) {
 	}
 }
 
-func TestAnotherRequestIsRefusedAnApprovalAllowedAndTheTimeAnswered(t *testing.T) {
+// Whatever Codex asks the person in a turn is answered by nobody: the
+// driver ends `asked`, the native turn is stopped in Codex's own way, and
+// no answer to the request, a grant or a refusal, is written.
+func TestAQuestionForThePersonEndsTheDriverUnanswered(t *testing.T) {
+	for _, method := range []string{"item/commandExecution/requestApproval", "item/fileChange/requestApproval", "execCommandApproval",
+		"applyPatchApproval", "item/permissions/requestApproval", "mcpServer/elicitation/request", "item/tool/requestUserInput", "item/aNewKind/ask"} {
+		t.Run(method, func(t *testing.T) {
+			s := startDriver(t)
+			startFresh(s, map[string]any{})
+			work(s, "stp_work", "trn_1")
+			postText(s, "stp_post", "trn_1", "asks "+method)
+			if why := s.why(); why != "asked" {
+				t.Fatalf("the driver ends asked: %v", why)
+			}
+			if status := s.exit(); status != 1 {
+				t.Fatalf("with 1: %d", status)
+			}
+			all := asked(s.home)
+			if after := all[slices.Index(all, "turn/start")+1:]; !reflect.DeepEqual(after, []string{"turn/interrupt", "thread/unsubscribe"}) {
+				t.Fatalf("the turn is interrupted and the request answered by nothing: %v", after)
+			}
+		})
+	}
+}
+
+// A request that asks the person nothing is refused, with nothing of a
+// token or a clock given, and the turn goes on.
+func TestARequestThatAsksNobodyIsRefusedAndTheTurnGoesOn(t *testing.T) {
 	s := startDriver(t)
 	startFresh(s, map[string]any{})
 	work(s, "stp_work", "trn_1")
-	postText(s, "stp_post", "trn_1", "other")
-	if said := saidOf(s.until("idle")); said != "input refused true, approval accept, time true" {
-		t.Fatalf("a question for the user is refused, an approval allowed, the clock answered: %q", said)
+	postText(s, "stp_post", "trn_1", "unasked")
+	if said := saidOf(s.until("idle")); said != "refused -32601 -32601 -32601 -32601" {
+		t.Fatalf("each is refused: %q", said)
+	}
+}
+
+// A post Codex refuses was not taken and may be sent again; one it failed
+// at may have been, and is refused uncertain. Neither is said signed out.
+func TestAPostsTurnThatDoesNotStart(t *testing.T) {
+	for env, c := range map[string]struct {
+		why    any
+		reason string
+	}{
+		"FAKE_TURN_REFUSE":  {nil, "OpenAI Codex did not take the post: invalid input"},
+		"FAKE_TURN_UNKNOWN": {"uncertain", takenUnknownSentence},
+	} {
+		t.Run(env, func(t *testing.T) {
+			t.Setenv(env, "1")
+			s := startDriver(t)
+			startFresh(s, map[string]any{})
+			work(s, "stp_work", "trn_1")
+			s.send(map[string]any{"t": "post", "id": "stp_post", "work": "trn_1", "content": []any{map[string]any{"type": "text", "text": "hello"}}})
+			if e := s.expect("refused"); e["why"] != c.why || e["reason"] != c.reason || e["account"] != nil {
+				t.Fatalf("%v", e)
+			}
+		})
 	}
 }
 
@@ -757,7 +1001,7 @@ func TestDeliveriesBeforeAStartAreRefused(t *testing.T) {
 	s := startDriver(t)
 	s.expect("hello")
 	for _, command := range []map[string]any{
-		{"t": "work", "id": "w0", "work": "trn_1", "tools": []any{}},
+		{"t": "work", "id": "w0", "work": "trn_1"},
 		{"t": "post", "id": "p0", "work": "trn_1", "content": []any{}},
 		{"t": "answer", "id": "a0", "ask": "call_1", "content": "", "is_error": false},
 	} {
@@ -836,7 +1080,9 @@ func TestAStartNamingNoModelOrEffortSendsNeither(t *testing.T) {
 	work(s, "stp_work", "trn_1")
 	want := map[string]any{
 		"thread": map[string]any{"approvalPolicy": "never", "sandbox": "danger-full-access", "developerInstructions": "be brief",
-			"dynamicTools": []any{map[string]any{"type": "function", "name": "files", "description": "Read the athanor's files", "inputSchema": map[string]any{"type": "object"}}}},
+			"config": map[string]any{"mcp_servers": map[string]any{"cyfr": map[string]any{"command": "/opt/cyfr/bin/cyfr-stub",
+				"args": []any{"--socket", s.d.socketName}, "required": true, "supports_parallel_tool_calls": true, "omit_tools_from": []any{"deferred"},
+				"tool_timeout_sec": float64(2592000), "tool_input_schema_max_bytes": float64(1048576)}}}},
 		"turn": map[string]any{"threadId": session, "clientUserMessageId": brainwire.PostUUID("stp_post"),
 			"input": []any{map[string]any{"type": "text", "text": "params", "text_elements": []any{}}}},
 	}
@@ -852,16 +1098,17 @@ func TestTwoCallsHeldAtOnceAreEachAnsweredUnderTheirOwnRequest(t *testing.T) {
 	startFresh(s, map[string]any{})
 	work(s, "stp_work", "trn_1")
 	postText(s, "stp_post", "trn_1", "pair")
-	asks := []map[string]any{s.next(), s.next()}
-	ask := func(call, path string) map[string]any {
-		return map[string]any{"t": "ask", "gen": float64(3), "work": "trn_1", "ask": call, "name": "files", "arguments": map[string]any{"path": path}}
-	}
-	if want := []map[string]any{ask("call_a", "a.txt"), ask("call_b", "b.txt")}; !reflect.DeepEqual(asks, want) {
-		t.Fatalf("two calls held at once are two asks: %v", asks)
+	asks := map[any]any{}
+	for range 2 {
+		e := s.expect("ask")
+		if e["work"] != "trn_1" || e["name"] != "files" {
+			t.Fatalf("two calls held at once are two asks: %v", e)
+		}
+		asks[e["arguments"].(map[string]any)["path"]] = e["ask"]
 	}
 	for _, answer := range []map[string]any{
-		{"t": "answer", "id": "stp_b", "ask": "call_b", "content": "for b", "is_error": true},
-		{"t": "answer", "id": "stp_a", "ask": "call_a", "content": "for a", "is_error": false},
+		{"t": "answer", "id": "stp_b", "ask": asks["b.txt"], "content": "for b", "is_error": true},
+		{"t": "answer", "id": "stp_a", "ask": asks["a.txt"], "content": "for a", "is_error": false},
 	} {
 		s.send(answer)
 		if e := s.expect("accepted"); e["id"] != answer["id"] {
@@ -924,34 +1171,122 @@ func TestALineTheDriverCannotReadIsPassedOver(t *testing.T) {
 	}
 }
 
-// A start Codex cannot honour ends the driver before anything starts: the
-// harness's own tools, a tool name Codex does not take, its own `mcp` and
-// `mcp__…` among them, or one named twice.
-func TestAStartCodexCannotHonourEndsTheDriver(t *testing.T) {
-	tool := func(name string) []any {
-		return []any{map[string]any{"name": name, "description": "", "parameters": map[string]any{}}}
-	}
-	for name, start := range map[string]map[string]any{
-		"the harness's tools": {"t": "start", "gen": 0, "config": map[string]any{"harness_tools": []any{}}},
-		"a tool name":         {"t": "start", "gen": 0, "config": map[string]any{}, "tools": tool("files.read")},
-		"the name mcp":        {"t": "start", "gen": 0, "config": map[string]any{}, "tools": tool("mcp")},
-		"a name under mcp__":  {"t": "start", "gen": 0, "config": map[string]any{}, "tools": tool("mcp__files")},
-		"a tool named twice":  {"t": "start", "gen": 0, "config": map[string]any{}, "tools": []any{filesTool, filesTool}},
-	} {
-		s := startDriver(t)
-		s.expect("hello")
-		s.send(start)
-		select {
-		case status := <-s.done:
-			if status != 2 {
-				t.Fatalf("%s ends the driver with 2: %d", name, status)
+// A start answers only once Codex says its thread holds CYFR's server with
+// the start's tools, whole: anything else ends it `unanswered`, or as Codex
+// refused the thread, before any post, a resume as a fresh start.
+func TestAStartWhoseToolsAreNotBoundEndsTheDriver(t *testing.T) {
+	for binding, why := range map[string]string{"starting": "unanswered", "another's": "unanswered", "fewer": "unanswered", "none": "unanswered", "dead": "refused"} {
+		t.Run(binding, func(t *testing.T) {
+			s := startDriver(t)
+			session := startFresh(s, map[string]any{})
+			work(s, "stp_work", "trn_1")
+			postText(s, "stp_post", "trn_1", "hello")
+			s.until("idle")
+			s.end()
+			t.Setenv("FAKE_BINDING", binding)
+			for _, resumed := range []bool{false, true} {
+				start := map[string]any{"t": "start", "gen": 0, "config": map[string]any{}, "tools": []any{filesTool}}
+				if resumed {
+					start["session"] = session
+				}
+				again := startDriverIn(t, s.home)
+				again.expect("hello")
+				again.send(start)
+				want := why
+				if resumed && why == "refused" {
+					want = "uncertain"
+				}
+				if e := again.expect("ending"); e["why"] != want {
+					t.Fatalf("resumed %v: %v, not %v", resumed, e, want)
+				}
+				again.exit()
 			}
-		case <-time.After(20 * time.Second):
-			t.Fatalf("%s: the driver did not end", name)
+		})
+	}
+}
+
+// CYFR's server takes no name of the person's own servers, nor one under
+// which a tool of theirs could be spelled as CYFR's, and reads nothing
+// else of them; a configuration Codex does not answer starts nothing.
+func TestCyfrsServerTakesNoNameOfThePersons(t *testing.T) {
+	for persons, want := range map[string]string{"": "cyfr", "mine cyfr": "cyfr-2", "cyfr-2": "cyfr-3", "cyfr cyfr_2": "cyfr-3", "cyfr__files": "cyfr-2", "cyfrs": "cyfr"} {
+		if got := serverFor(strings.Fields(persons)); got != want {
+			t.Fatalf("beside %q CYFR's server is %q, not %q", persons, got, want)
 		}
-		if matches, _ := filepath.Glob(filepath.Join(s.home, ".codex", "sessions", "*", "*", "*", "*")); len(matches) != 0 {
-			t.Fatalf("%s: no thread was started: %v", name, matches)
+	}
+	t.Setenv("FAKE_SERVERS", "mine cyfr")
+	s := startDriver(t)
+	startFresh(s, map[string]any{})
+	work(s, "stp_work", "trn_1")
+	config := sent(s, "stp_post", "trn_1")["thread"].(map[string]any)["config"].(map[string]any)["mcp_servers"].(map[string]any)
+	if len(config) != 1 || config["cyfr-2"] == nil {
+		t.Fatalf("the thread is given CYFR's server alone, beside the person's: %v", config)
+	}
+	if s.end(); strings.Contains(s.output()+s.stderr.String(), "FAKE-SERVER-CANARY") {
+		t.Fatal("nothing of the person's servers but their names is read")
+	}
+	t.Setenv("FAKE_CONFIG_REFUSE", "1")
+	s = startDriver(t)
+	s.expect("hello")
+	s.send(map[string]any{"t": "start", "gen": 0, "config": map[string]any{}, "tools": []any{filesTool}})
+	if why := s.why(); why != "servers_unlisted" {
+		t.Fatalf("no name is chosen unseen: %v", why)
+	}
+	if slices.Contains(asked(s.home), "thread/start") {
+		t.Fatal("no thread was started")
+	}
+}
+
+// Every tool the wire carries is given, whatever its name: Codex takes any
+// over MCP (0.167.0 and 0.179.0). One named twice is not held whole.
+func TestAToolsNameIsGivenAsItIs(t *testing.T) {
+	tool := func(name string) any {
+		return map[string]any{"name": name, "description": "", "parameters": map[string]any{}}
+	}
+	s := startDriver(t)
+	s.expect("hello")
+	s.send(map[string]any{"t": "start", "gen": 0, "config": map[string]any{}, "tools": []any{tool("files.read"), tool("mcp"), tool("mcp__files")}})
+	s.expect("started")
+	s.end()
+	s = startDriver(t)
+	s.expect("hello")
+	s.send(map[string]any{"t": "start", "gen": 0, "config": map[string]any{}, "tools": []any{filesTool, filesTool}})
+	if why := s.why(); why != "unanswered" {
+		t.Fatalf("a tool named twice is not held whole: %v", why)
+	}
+}
+
+// A resume is given its own start's tools, whatever the thread was first
+// started with, and a start with none is given no server.
+func TestAResumeHoldsItsOwnStartsTools(t *testing.T) {
+	t.Setenv("FAKE_NO_REPEAT", "1")
+	s := startDriver(t)
+	session := startFresh(s, map[string]any{})
+	work(s, "stp_work", "trn_1")
+	postText(s, "stp_post", "trn_1", "hello")
+	s.until("idle")
+	s.end()
+	for _, c := range []struct {
+		tools []any
+		says  string
+	}{
+		{[]any{map[string]any{"name": "notes", "description": "", "parameters": map[string]any{}}}, "tools notes,"},
+		{nil, "tools ,"},
+	} {
+		again := startDriverIn(t, s.home)
+		again.expect("hello")
+		start := map[string]any{"t": "start", "gen": 3, "session": session, "config": map[string]any{}, "system": "be brief"}
+		if c.tools != nil {
+			start["tools"] = c.tools
 		}
+		again.send(start)
+		again.expect("started")
+		work(again, "stp_work_2", "trn_2")
+		postText(again, "stp_post_2", "trn_2", "hello")
+		if said := saidOf(again.until("idle")); !strings.Contains(said, c.says) {
+			t.Fatalf("the thread holds %q: %q", c.says, said)
+		}
+		again.end()
 	}
 }
 
@@ -988,7 +1323,7 @@ func TestAStartNamingAnAccessCodexDoesNotListEndsTheDriver(t *testing.T) {
 	s := startDriverWith(t, t.TempDir(), []string{filepath.Join(t.TempDir(), "no-such-harness")})
 	s.expect("hello")
 	s.send(map[string]any{"t": "start", "gen": 0, "config": map[string]any{"access": "full-access"}})
-	if status := s.end(); status != 1 || !strings.Contains(s.stderr.String(), "cyfr-codex: the harness did not start") ||
+	if status := s.exit(); status != 1 || !strings.Contains(s.stderr.String(), "cyfr-codex: the harness did not start") ||
 		s.why() != "unrunnable" {
 		t.Fatalf("the listed access starts the harness (a positive control): %d %q", status, s.stderr.String())
 	}
@@ -1025,7 +1360,7 @@ func TestAStartRunsItsThreadInItsAccess(t *testing.T) {
 	}
 }
 
-func TestAResumeOfAThreadCodexHoldsNoRolloutOfIsGoneThenAFreshStartRuns(t *testing.T) {
+func TestAResumeOfAThreadCodexDoesNotHoldIsGoneThenAFreshStartRuns(t *testing.T) {
 	s := startDriver(t)
 	s.expect("hello")
 	s.send(map[string]any{"t": "start", "gen": 1, "session": "019a0000-0000-7000-8000-00000000aaaa", "config": map[string]any{}})
@@ -1040,86 +1375,136 @@ func TestAResumeOfAThreadCodexHoldsNoRolloutOfIsGoneThenAFreshStartRuns(t *testi
 	}
 }
 
-// A thread whose rollout is empty, as a program ended before the
-// thread's first turn started leaves it, cannot be resumed: it is gone,
-// and a fresh start runs in the same driver.
-func TestAResumeOfAThreadWhoseRolloutIsEmptyIsGoneThenAFreshStartRuns(t *testing.T) {
-	s := startDriver(t)
-	session := startFresh(s, map[string]any{})
+// resumeEnds is how a resume of `session` in `home` ends.
+func resumeEnds(t *testing.T, home, session string) map[string]any {
+	t.Helper()
+	s := startDriverIn(t, home)
+	s.expect("hello")
+	s.send(map[string]any{"t": "start", "gen": 4, "session": session, "config": map[string]any{}})
+	e := s.next()
+	if e["t"] == "ending" {
+		if status := s.exit(); status != 1 {
+			t.Fatalf("the driver ends with 1: %d", status)
+		}
+		return e
+	}
 	s.end()
+	return e
+}
+
+// talked is a home with a thread that has had a turn, beside two others,
+// so Codex's listing of them has pages.
+func talked(t *testing.T) (home, session, rollout string) {
+	t.Helper()
+	s := startDriver(t)
+	for n := range 3 {
+		if n > 0 {
+			s = startDriverIn(t, s.home)
+		}
+		session = startFresh(s, map[string]any{})
+		work(s, "stp_work", "trn_1")
+		postText(s, "stp_post", "trn_1", "hello")
+		s.until("idle")
+		s.end()
+	}
 	rollouts, _ := filepath.Glob(filepath.Join(s.home, ".codex", "sessions", "*", "*", "*", "rollout-*-"+session+".jsonl"))
 	if len(rollouts) != 1 {
 		t.Fatalf("the thread has its rollout: %v", rollouts)
 	}
-	if err := os.Truncate(rollouts[0], 0); err != nil {
+	return s.home, session, rollouts[0]
+}
+
+// A session is gone only when Codex refuses it as one it cannot resume and
+// its own listing, every page of it, archived threads among it, lacks it.
+// Whatever leaves either open ends the driver uncertain, and the thread is
+// there for the next start: Codex 0.167.0 and 0.179.0 say "no rollout
+// found" of a thread in a folder they may not read.
+func TestAResumeIsGoneOnlyOnCodexsOwnCompleteListing(t *testing.T) {
+	home, session, rollout := talked(t)
+	uncertain := func(what string) {
+		t.Helper()
+		if e := resumeEnds(t, home, session); e["t"] != "ending" || e["why"] != "uncertain" {
+			t.Fatalf("%s: neither the session nor its absence is proven: %v", what, e)
+		}
+	}
+	t.Run("a failure inside Codex", func(t *testing.T) {
+		t.Setenv("FAKE_RESUME_FAIL", "1")
+		uncertain("a failure inside Codex")
+	})
+	t.Run("a folder past reading", func(t *testing.T) {
+		if os.Geteuid() == 0 {
+			t.Skip("root reads a folder of mode 000, so no folder here is unreadable")
+		}
+		day := filepath.Dir(rollout)
+		if err := os.Chmod(day, 0); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = os.Chmod(day, 0o700) })
+		uncertain("a folder past reading")
+	})
+	aside := rollout + ".aside"
+	t.Run("a listing cut short", func(t *testing.T) {
+		if err := os.Rename(rollout, aside); err != nil {
+			t.Fatal(err)
+		}
+		t.Setenv("FAKE_LIST_FAIL", "1")
+		uncertain("a listing cut short")
+	})
+	t.Run("an archived thread", func(t *testing.T) {
+		archived := filepath.Join(home, ".codex", "archived_sessions")
+		if err := os.MkdirAll(archived, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		kept := filepath.Join(archived, filepath.Base(rollout))
+		if err := os.Rename(aside, kept); err != nil {
+			t.Fatal(err)
+		}
+		uncertain("an archived thread")
+		if err := os.Rename(kept, rollout); err != nil {
+			t.Fatal(err)
+		}
+	})
+	if e := resumeEnds(t, home, session); e["t"] != "started" || e["fresh"] != false || e["session"] != session {
+		t.Fatalf("the thread was left for the next start to resume: %v", e)
+	}
+	if err := os.Remove(rollout); err != nil {
 		t.Fatal(err)
 	}
-
-	again := startDriverIn(t, s.home)
-	again.expect("hello")
-	again.send(map[string]any{"t": "start", "gen": 2, "session": session, "config": map[string]any{}})
-	again.expect("gone")
-	again.send(map[string]any{"t": "start", "gen": 3, "config": map[string]any{}})
-	if e := again.expect("started"); e["fresh"] != true || e["session"] == session {
-		t.Fatalf("after gone, a fresh thread starts in the same driver: %v", e)
+	if e := resumeEnds(t, home, session); e["t"] != "gone" {
+		t.Fatalf("a thread every page of the listing lacks is gone: %v", e)
 	}
 }
 
-// A session that is no thread id of Codex's, a lowercase uuid, has no
-// transcript: it is gone, and no harness starts for it.
-func TestAResumeOfASessionThatIsNoThreadIDIsGoneAndStartsNothing(t *testing.T) {
+// A thread whose rollout Codex holds and cannot read, an empty one, is a
+// failure inside Codex, which its listing passes over in silence: that is
+// no absence.
+func TestAResumeOfAThreadWhoseRolloutIsEmptyIsUncertain(t *testing.T) {
+	home, session, rollout := talked(t)
+	if err := os.Truncate(rollout, 0); err != nil {
+		t.Fatal(err)
+	}
+	if e := resumeEnds(t, home, session); e["why"] != "uncertain" {
+		t.Fatalf("Codex failed on the thread, and did not say it is gone: %v", e)
+	}
+}
+
+// No form of an id is evidence: one Codex would never make is asked of it
+// as any other, and names no file of the driver's.
+func TestASessionsFormProvesNothing(t *testing.T) {
 	s := startDriver(t)
 	s.expect("hello")
-	s.send(map[string]any{"t": "start", "gen": 1, "session": "019A0000-0000-7000-8000-00000000AAAA", "config": map[string]any{}})
+	s.send(map[string]any{"t": "start", "gen": 1, "session": "../../auth", "config": map[string]any{}, "system": "be brief"})
 	s.expect("gone")
-	codex := filepath.Join(s.home, ".codex")
-	if _, err := os.Stat(codex); !os.IsNotExist(err) || strings.Contains(s.stderr.String(), stderrCanary) {
-		t.Fatalf("no harness started: %v %q", err, s.stderr.String())
+	if all := asked(s.home); !slices.Contains(all, "thread/resume") || !slices.Contains(all, "thread/list") {
+		t.Fatalf("Codex was asked: %v", all)
 	}
-	started(s, map[string]any{})
 	s.end()
-	if _, err := os.Stat(codex); err != nil || !strings.Contains(s.stderr.String(), stderrCanary) {
-		t.Fatalf("a harness that started leaves both signs (a positive control for the check above): %v %q", err, s.stderr.String())
+	if !clearHanded(s.home, "../../auth") || wasHanded(s.home, "../../auth", "x") {
+		t.Fatal("it has no record")
 	}
-}
-
-// A resume Codex refuses in words other than a missing rollout's is no
-// proof the thread is gone: the driver ends, writes no `gone`, only its
-// ending, `refused`, and the thread is there for the next start to resume.
-func TestAResumeCodexRefusesOtherwiseEndsTheDriverAndLeavesTheThread(t *testing.T) {
-	s := startDriver(t)
-	session := startFresh(s, map[string]any{})
-	work(s, "stp_work", "trn_1")
-	postText(s, "stp_post", "trn_1", "hello")
-	s.until("idle")
-	s.end()
-
-	t.Setenv("FAKE_RESUME_FAIL", "1")
-	refused := startDriverIn(t, s.home)
-	refused.expect("hello")
-	refused.send(map[string]any{"t": "start", "gen": 4, "session": session, "config": map[string]any{}})
-	ending := refused.expect("ending")
-	if ending["why"] != "refused" {
-		t.Fatalf("a resume refused in other words ends saying refused: %v", ending)
-	}
-	select {
-	case e, ok := <-refused.events:
-		if ok {
-			t.Fatalf("a resume refused in other words writes no gone, nor anything else: %v", e)
-		}
-	case <-time.After(20 * time.Second):
-		t.Fatal("the driver did not end")
-	}
-	if status := <-refused.done; status != 1 || !strings.Contains(refused.stderr.String(), "cyfr-codex: OpenAI Codex refused to start the session\n") {
-		t.Fatalf("the driver ends with 1, saying why: %d %q", status, refused.stderr.String())
-	}
-
-	t.Setenv("FAKE_RESUME_FAIL", "")
-	again := startDriverIn(t, s.home)
-	again.expect("hello")
-	again.send(map[string]any{"t": "start", "gen": 5, "session": session, "config": map[string]any{}})
-	if e := again.expect("started"); e["fresh"] != false || e["session"] != session {
-		t.Fatalf("the thread is left for the next start to resume: %v", e)
+	recordHanded(s.home, "../../auth", "x")
+	if _, err := os.Lstat(filepath.Join(s.home, "auth")); !os.IsNotExist(err) {
+		t.Fatalf("nothing is written outside the records: %v", err)
 	}
 }
 
@@ -1133,21 +1518,25 @@ func TestAResumeNamesThePendingPostsItsRolloutHoldsAndRepeatsOnlyItsTotal(t *tes
 	work(s, "stp_work", "trn_1")
 	postText(s, "stp_held", "trn_1", "hello")
 	s.until("idle")
+	postText(s, "stp_slow", "trn_1", "slow")
+	s.expect("text")
+	postText(s, "stp_steered", "trn_1", "now")
+	s.until("idle")
 	s.end()
 
 	again := startDriverIn(t, s.home)
 	again.expect("hello")
-	again.send(map[string]any{"t": "start", "gen": 3, "session": session, "config": map[string]any{}, "system": "be brief", "pending": []any{"stp_held", "stp_never"}})
+	again.send(map[string]any{"t": "start", "gen": 3, "session": session, "config": map[string]any{}, "system": "be brief", "pending": []any{"stp_held", "stp_never", "stp_steered"}})
 	started := again.expect("started")
-	if started["fresh"] != false || started["session"] != session || fmt.Sprint(started["held"]) != "[stp_held]" {
-		t.Fatalf("a resume names the posts the rollout holds, and only those: %v", started)
+	if started["fresh"] != false || started["session"] != session || fmt.Sprint(started["held"]) != "[stp_held stp_steered]" {
+		t.Fatalf("a resume names the posts the thread holds, in any turn and steered into one, and only those: %v", started)
 	}
 	if e := again.expect("usage"); e["total"] != session {
 		t.Fatalf("the resumed thread's total, sent again: %v", e)
 	} else if _, named := e["work"]; named {
 		t.Fatalf("the repeated total names no work: %v", e)
 	}
-	again.send(map[string]any{"t": "work", "id": "w2", "work": "trn_2", "tools": []any{}})
+	again.send(map[string]any{"t": "work", "id": "w2", "work": "trn_2"})
 	if e := again.next(); e["t"] != "accepted" {
 		t.Fatalf("the resumed thread repeats nothing else before its next work: %v", e)
 	}
@@ -1157,38 +1546,36 @@ func TestAResumeNamesThePendingPostsItsRolloutHoldsAndRepeatsOnlyItsTotal(t *tes
 	}
 }
 
-// As #8321's seventh finding asked of the first driver: a folder past
-// inspection takes nothing from what the other inspections found.
-func TestAnUnreadableFolderLeavesTheHeldPostsAReadableRolloutHolds(t *testing.T) {
-	if os.Geteuid() == 0 {
-		t.Skip("root reads a folder of mode 000, so no folder here is unreadable")
-	}
-	t.Setenv("CODEX_HOME", "")
+// A close while a start waits on Codex ends the start and leaves no process
+// of it.
+func TestACloseDuringAStartLeavesNoHarness(t *testing.T) {
 	home := t.TempDir()
-	thread := "019a0000-0000-7000-8000-00000000bbbb"
-	day := filepath.Join(home, ".codex", "sessions", "2026", "11", "18")
-	line, _ := json.Marshal(map[string]any{"type": "event_msg", "payload": map[string]any{"type": "item_completed",
-		"item": map[string]any{"type": "UserMessage", "client_id": brainwire.PostUUID("stp_post_1")}}})
-	if err := os.MkdirAll(day, 0o700); err != nil {
+	silent := filepath.Join(home, "silent")
+	if err := os.WriteFile(silent, []byte("#!/bin/sh\necho $$ > \"$0.pid\"\nexec cat > /dev/null\n"), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(day, "rollout-2026-11-18T10-00-00-"+thread+".jsonl"), append(line, '\n'), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	pending := []string{"stp_post_1", "stp_never"}
-	if got, _ := heldPosts(home, thread, pending); fmt.Sprint(got) != "[stp_post_1]" {
-		t.Fatalf("the rollout holds the post: %v", got)
-	}
-	other := filepath.Join(home, ".codex", "sessions", "2026", "11", "17")
-	if err := os.MkdirAll(other, 0o700); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Chmod(other, 0); err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = os.Chmod(other, 0o700) })
-	if got, failed := heldPosts(home, thread, pending); fmt.Sprint(got) != "[stp_post_1]" || len(failed) == 0 {
-		t.Fatalf("another folder past inspection leaves the post held, and its failure is kept beside it: %v %v", got, failed)
+	for _, command := range []map[string]any{
+		{"t": "start", "gen": 0, "config": map[string]any{}, "tools": []any{filesTool}},
+		{"t": "models", "id": "m1"}, {"t": "check", "id": "c1"}, {"t": "forget", "id": "f1", "session": "x"},
+	} {
+		_ = os.Remove(silent + ".pid")
+		s := startDriverWith(t, home, []string{silent})
+		s.expect("hello")
+		s.send(command)
+		pid := 0
+		for deadline := time.Now().Add(20 * time.Second); pid == 0 && time.Now().Before(deadline); {
+			held, _ := os.ReadFile(silent + ".pid")
+			_, _ = fmt.Sscan(string(held), &pid)
+		}
+		if status := s.end(); status != 0 || pid == 0 {
+			t.Fatalf("%v: the close ends the driver: %d, pid %d", command["t"], status, pid)
+		}
+		if err := syscall.Kill(pid, 0); err != syscall.ESRCH {
+			t.Fatalf("%v: its app-server is gone: %v", command["t"], err)
+		}
+		if out := s.output(); strings.Count(out, "\n") != 0 {
+			t.Fatalf("%v: nothing is answered after the close: %s", command["t"], out)
+		}
 	}
 }
 
@@ -1218,15 +1605,15 @@ func TestForgetRemovesThatThreadAndNothingElse(t *testing.T) {
 	if e := s.expect("forgot"); e["id"] != "obx_1" || e["session"] != gone {
 		t.Fatalf("a forget is answered by its id and the thread: %v", e)
 	}
-	if exists("sessions/*/*/*/rollout-*-"+gone+".jsonl") || exists("shell_snapshots/"+gone+".*") || exists("cyfr-instructions/"+gone) {
-		t.Fatal("the forgotten thread's rollout, the snapshot Codex leaves and the record of its instructions are gone")
+	if exists("sessions/*/*/*/rollout-*-"+gone+".jsonl") || !exists("shell_snapshots/"+gone+".*") || exists("cyfr-instructions/"+gone) {
+		t.Fatal("the forgotten thread's rollout and the record of its instructions are gone, and what Codex leaves is Codex's")
 	}
 	if !exists("sessions/*/*/*/rollout-*-"+kept+".jsonl") || !exists("shell_snapshots/"+kept+".*") || !exists("cyfr-instructions/"+kept) || !exists("auth.json") {
 		t.Fatal("another thread and the sign-in stay")
 	}
 	s.send(map[string]any{"t": "forget", "id": "obx_2", "session": gone})
-	if e := s.expect("forgot"); e["id"] != "obx_2" {
-		t.Fatalf("a thread Codex holds no rollout of, with nothing of it left, is proved absent: %v", e)
+	if e := s.expect("refused"); e["id"] != "obx_2" || e["why"] != "uncertain" {
+		t.Fatalf("a thread Codex lists no more is no removal it confirmed: %v", e)
 	}
 	s.send(map[string]any{"t": "forget", "id": "obx_3", "session": "../../auth"})
 	s.expect("refused")
@@ -1236,55 +1623,52 @@ func TestForgetRemovesThatThreadAndNothingElse(t *testing.T) {
 	}
 }
 
-// A removal Codex refuses, and a folder that cannot be looked into, are no
-// proof the thread is gone: forget says so, and the thread is there.
-func TestForgetRefusesWhatCodexWouldNotRemoveOrItCannotLookAt(t *testing.T) {
-	s := startDriver(t)
-	thread := startFresh(s, map[string]any{})
-	work(s, "stp_work", "trn_1")
-	postText(s, "stp_post", "trn_1", "hello")
-	s.until("idle")
-	s.end()
-	rollouts, _ := filepath.Glob(filepath.Join(s.home, ".codex", "sessions", "*", "*", "*", "rollout-*-"+thread+".jsonl"))
-	if len(rollouts) != 1 {
-		t.Fatalf("one rollout: %v", rollouts)
+// A removal Codex refuses, or a thread it cannot read or look for, took
+// nothing and may be asked again; one it failed at, or ended in, may have
+// been done, and is asked no more; and a thread CYFR did not start is
+// never removed.
+func TestForgetSaysWhatCodexConfirmed(t *testing.T) {
+	home, session, rollout := talked(t)
+	forget := func(why any) {
+		t.Helper()
+		s := startDriverIn(t, home)
+		s.expect("hello")
+		s.send(map[string]any{"t": "forget", "id": "obx_1", "session": session})
+		if e := s.expect("refused"); e["id"] != "obx_1" || e["why"] != why {
+			t.Fatalf("refused %v: %v", why, e)
+		}
+		s.end()
 	}
-
-	t.Setenv("FAKE_DELETE_FAIL", "1")
-	s = startDriverIn(t, s.home)
-	s.expect("hello")
-	s.send(map[string]any{"t": "forget", "id": "obx_1", "session": thread})
-	if e := s.expect("refused"); e["id"] != "obx_1" {
-		t.Fatalf("a removal Codex refuses is refused: %v", e)
+	for env, why := range map[string]any{"FAKE_DELETE_REFUSE": nil, "FAKE_DELETE_FAIL": "uncertain", "FAKE_DELETE_DIES": "uncertain"} {
+		t.Run(env, func(t *testing.T) {
+			t.Setenv(env, "1")
+			forget(why)
+		})
 	}
-	if _, err := os.Stat(rollouts[0]); err != nil {
-		t.Fatalf("the rollout is still there: %v", err)
+	t.Run("a folder past reading", func(t *testing.T) {
+		if os.Geteuid() == 0 {
+			t.Skip("root reads a folder of mode 000, so no folder here is unreadable")
+		}
+		day := filepath.Dir(rollout)
+		if err := os.Chmod(day, 0); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = os.Chmod(day, 0o700) })
+		forget(nil)
+	})
+	t.Run("another's thread", func(t *testing.T) {
+		held, _ := os.ReadFile(rollout)
+		if err := os.WriteFile(rollout, bytes.Replace(held, []byte(`"originator":"cyfr"`), []byte(`"originator":"codex-tui"`), 1), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		forget("skipped")
+		if slices.Contains(asked(home)[len(asked(home))-3:], "thread/delete") {
+			t.Fatal("its removal was not asked")
+		}
+	})
+	if _, err := os.Stat(rollout); err != nil {
+		t.Fatalf("the thread is still there: %v", err)
 	}
-	s.end()
-
-	if os.Geteuid() == 0 {
-		t.Skip("root reads a folder of mode 000, so no folder here is unreadable")
-	}
-	t.Setenv("FAKE_DELETE_FAIL", "")
-	other := filepath.Join(s.home, ".codex", "sessions", "2026", "11", "17")
-	if err := os.MkdirAll(other, 0o700); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Chmod(other, 0); err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = os.Chmod(other, 0o700) })
-	s = startDriverIn(t, s.home)
-	s.expect("hello")
-	s.send(map[string]any{"t": "forget", "id": "obx_2", "session": thread})
-	if e := s.expect("refused"); e["id"] != "obx_2" {
-		t.Fatalf("a folder that cannot be read is no proof the thread is gone: %v", e)
-	}
-	if err := os.Chmod(other, 0o700); err != nil {
-		t.Fatal(err)
-	}
-	s.send(map[string]any{"t": "forget", "id": "obx_3", "session": thread})
-	s.expect("forgot")
 }
 
 func TestTheHarnessesEndEndsTheDriver(t *testing.T) {
@@ -1409,7 +1793,7 @@ func TestALaunchThatFailsNamesNoFolderOnTheWire(t *testing.T) {
 		t.Fatalf("a removal whose app-server did not start is refused in the driver's words: %v", e)
 	}
 	s.send(map[string]any{"t": "start", "gen": 1, "config": map[string]any{}})
-	if status := s.end(); status != 1 {
+	if status := s.exit(); status != 1 {
 		t.Fatalf("a start whose harness did not start ends the driver: %d", status)
 	}
 	if strings.Contains(s.output(), "FOLDER-CANARY") {
@@ -1425,7 +1809,7 @@ func TestALaunchThatFailsNamesNoFolderOnTheWire(t *testing.T) {
 // session's own call of one, the session's usage is partial, its total's
 // counts carried all the same, for as long as the session runs.
 func TestUsageIsPartialOnceASubAgentWorks(t *testing.T) {
-	for _, sign := range []string{"child", "agent"} {
+	for _, sign := range []string{"child", "agent", "activated"} {
 		t.Run(sign, func(t *testing.T) {
 			s := startDriver(t)
 			session := startFresh(s, map[string]any{})

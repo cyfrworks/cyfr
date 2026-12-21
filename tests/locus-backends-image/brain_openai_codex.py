@@ -21,29 +21,37 @@ with exactly its members.
   at a time and gone after: that it is there, its version, its account
   and plan by an app-server's `account/read`, and that its driver offers
   a check.
+- A `check` of a model is `ready` after one prompt to that model, in a
+  thread Codex does not keep, started read-only, never asking and with
+  every switch for something that runs off, and leaves no process and no
+  thread.
 - A start runs the app-server and starts a thread with the start's tools as
-  its dynamic tools, its system prompt as developer instructions, its model,
+  the image's own stub, an MCP server beside the person's of the same name,
+  its system prompt as developer instructions, its model,
   and, in the full access it names, Codex's own sandbox and asking off, and
   `started` names the new thread; a work writes nothing; a post is a turn,
   streamed as `text` and said whole, the start's effort its own, its own
-  command shown by name only and its patch approval allowed, its usage the
+  command shown by name only, its usage the
   thread's total, and its `idle` naming the post, every event naming the
   post's work.
 - A post while the turn works is added to it (`turn/steer`), and the turn's
   `idle` names both posts.
-- An ask of CYFR's tool is passed up with its arguments, held, and answered
-  by an `answer`, which reaches Codex as the call's result.
+- An ask of CYFR's tool comes through the stub with its arguments, held, and
+  is answered by an `answer`, which reaches Codex as the call's result.
+- What Codex asks the person in a turn is answered by nobody: the driver
+  ends `asked`, the turn interrupted and the thread left in Codex's way.
 - A start of a session the person's packs are bound into
   (/run/cyfr/scrolls, held and named as Opus holds them) names each pack's
   `skills/` to Codex before the thread starts, and a turn's post lists the
   skills of each and reaches one by the name Codex gives it.
 - A new process, started resuming the thread with no access named, holds
-  it, and `held` names the post its rollout holds and not one it never had.
-- A resume of a thread the folder does not hold is `gone`, and a fresh
+  it with its own start's tools, and `held` names the post Codex reads back
+  in it and not one it never had.
+- A resume of a thread Codex's whole listing lacks is `gone`, and a fresh
   start runs in the same driver.
-- `forget` removes that thread's rollout and the shell snapshot Codex
-  leaves, and leaves another thread's and the sign-in; the running thread
-  is not forgotten.
+- `forget` has Codex delete that thread, touches nothing Codex leaves of it,
+  and leaves another thread's and the sign-in; asked again it is refused,
+  `uncertain`; the running thread is not forgotten.
 - Every command line the vectors refuse (their `refuse` lines from the
   holder) ends the driver, its one line its `ending`, `broken`; a start
   naming an access the driver does not list, fresh or resuming, ends it
@@ -233,6 +241,15 @@ def main():
                listed)
         eventually(lambda: not harnesses(stack), "the listing's app-server to end")
 
+        # ————— a check of a model —————
+        d.send({"t": "check", "id": "chk_1", "model": "fake-mini"})
+        expect(d.expect("ready", "a check of a model is answered ready") == {"t": "ready", "id": "chk_1"}, "by its id")
+        eventually(lambda: not harnesses(stack), "the check's app-server to end")
+        expect(home_has(c, ".codex/fake-checked/fake-mini") and not home_has(c, ".codex/fake-checked/fake-sol")
+               and not home_has(c, ".codex/fake-checked/none"),
+               "the model asked is the one the program was given, and no other")
+        expect(not home_has(c, ".codex/sessions/2026/11/18/rollout-*"), "the check kept no thread")
+
         # ————— a start, a work and a post —————
         d.send({"t": "start", "gen": 4, "config": {"model": "fake-mini", "effort": "xhigh", "access": "full-access"},
                 "system": SYSTEM, "tools": [FILES]})
@@ -241,7 +258,7 @@ def main():
         thread = started["session"]
         expect(started["fresh"] is True and started["held"] == [] and len(thread) == 36, "a new thread holding nothing",
                started)
-        d.send({"t": "work", "id": "stp_work_1", "work": WORK, "tools": [FILES]})
+        d.send({"t": "work", "id": "stp_work_1", "work": WORK})
         expect(d.expect("accepted", "the work is accepted, writing nothing")["id"] == "stp_work_1", "by the work's id")
         d.send({"t": "post", "id": "stp_post_1", "work": WORK, "content": [{"type": "text", "text": "say hello"}]})
         turn = d.until("idle")
@@ -249,10 +266,10 @@ def main():
         streamed = "".join(e["delta"] for e in turn if e["t"] == "text")
         said = [e["text"] for e in turn if e["t"] == "said"]
         expect(said and streamed == said[0]
-               and f"thread {thread}, model fake-mini, effort xhigh, tools files, policy never/danger-full-access, patch accept" in said[0]
+               and f"thread {thread}, model fake-mini, effort xhigh, tools files, policy never/danger-full-access" in said[0]
                and f'instructions "{SYSTEM}"' in said[0],
                "the reply streams and is said whole; the thread runs the start's tools, model and prompt in the box's "
-               "policy, the effort per turn, and its patch approval is allowed", said)
+               "policy, the effort per turn", said)
         expect([(e["name"], e["phase"]) for e in turn if e["t"] == "own"]
                == [("commandExecution", "start"), ("commandExecution", "end")],
                "Codex's own command is shown by name only", turn)
@@ -279,12 +296,12 @@ def main():
                and steered[-1]["answered"] == ["stp_post_2", "stp_post_3"],
                "the post is steered into the turn, and the turn's idle names both posts", steered)
 
-        # ————— an ask of CYFR's tool, answered by its request's id —————
+        # ————— an ask of CYFR's tool, answered by its id —————
         d.send({"t": "post", "id": "stp_post_4", "work": WORK, "content": [{"type": "text", "text": "read notes"}]})
         asked = [e for e in d.until("ask") if e["t"] == "ask"][0]
         expect(asked["name"] == "files" and asked["arguments"] == {"action": "read", "path": "notes.txt"}
-               and asked["ask"].startswith("call_"),
-               "an ask names CYFR's tool as CYFR names it, Codex's call id and its arguments", asked)
+               and len(asked["ask"]) == 36 and asked["work"] == WORK,
+               "an ask names CYFR's tool as CYFR names it, an id of its own, its arguments and its work", asked)
         d.send({"t": "answer", "id": "stp_answer_1", "ask": asked["ask"], "content": "three lines", "is_error": False})
         answered = d.until("idle")
         said = [e["text"] for e in answered if e["t"] == "said"]
@@ -299,7 +316,7 @@ def main():
         d.expect("hello", "a process with the person's packs says hello")
         d.send({"t": "start", "gen": 4, "config": {}, "system": SYSTEM})
         d.expect("started", "a start with the packs answers started")
-        d.send({"t": "work", "id": "stp_work_packs", "work": "trn_brain_packs", "tools": []})
+        d.send({"t": "work", "id": "stp_work_packs", "work": "trn_brain_packs"})
         d.expect("accepted", "its work is accepted")
         d.send({"t": "post", "id": "stp_post_skills", "work": "trn_brain_packs", "content": [{"type": "text", "text": "skills"}]})
         said = [e["text"] for e in d.until("idle") if e["t"] == "said"]
@@ -318,17 +335,17 @@ def main():
         d = Driver(c, "brain-two")
         d.expect("hello", "a new process says hello")
         d.send({"t": "start", "gen": 4, "session": thread, "config": {"model": "fake-sol"}, "system": SYSTEM,
-                "pending": ["stp_post_1", "stp_never"]})
+                "pending": ["stp_post_1", "stp_never"], "tools": [{**FILES, "name": "notes"}]})
         resumed = d.expect("started", "a resume answers started")
         expect(resumed == {"t": "started", "session": thread, "fresh": False, "held": ["stp_post_1"], "version": "0.169.0"},
                "the resumed thread is the same, and held names the post its rollout holds", resumed)
-        d.send({"t": "work", "id": "stp_work_2", "work": "trn_brain_2", "tools": []})
+        d.send({"t": "work", "id": "stp_work_2", "work": "trn_brain_2"})
         d.expect("accepted", "the resumed thread's work is accepted")
         d.send({"t": "post", "id": "stp_post_5", "work": "trn_brain_2", "content": [{"type": "text", "text": "say hello"}]})
         said = [e["text"] for e in d.until("idle") if e["t"] == "said"]
-        expect(said and f"thread {thread}, model fake-sol" in said[0] and "tools files" in said[0]
+        expect(said and f"thread {thread}, model fake-sol" in said[0] and "tools notes" in said[0]
                and "policy never/danger-full-access" in said[0],
-               "the new process runs the thread with the new model, the tools it started with and the first access's policy",
+               "the new process runs the thread with the new model, this start's tools and the first access's policy",
                said)
 
         # ————— a thread the folder does not hold —————
@@ -340,7 +357,7 @@ def main():
         d.expect("gone", "a resume of a thread the folder does not hold is gone")
         d.send({"t": "start", "gen": 6, "config": {}, "tools": [FILES]})
         other = d.expect("started", "a fresh start runs after gone")["session"]
-        d.send({"t": "work", "id": "stp_work_3", "work": "trn_brain_3", "tools": []})
+        d.send({"t": "work", "id": "stp_work_3", "work": "trn_brain_3"})
         d.expect("accepted", "its work is accepted")
         d.send({"t": "post", "id": "stp_post_6", "work": "trn_brain_3", "content": [{"type": "text", "text": "say hello"}]})
         d.until("idle")
@@ -352,14 +369,23 @@ def main():
         d.send({"t": "forget", "id": "obx_1", "session": thread})
         expect(d.expect("forgot", "forget is answered") == {"t": "forgot", "id": "obx_1", "session": thread},
                "by its id and the thread")
-        expect(not home_has(c, rollout(thread)) and not home_has(c, snapshot(thread)),
-               "the forgotten thread's rollout and its snapshot are gone from the folder")
+        expect(not home_has(c, rollout(thread)) and home_has(c, snapshot(thread)),
+               "the forgotten thread's rollout is gone from the folder, and what Codex leaves of it is not the driver's to remove")
+        d.send({"t": "forget", "id": "obx_again", "session": thread})
+        expect(d.expect("refused", "a thread Codex lists no more is no removal it confirmed").get("why") == "uncertain", "it is uncertain")
         expect(home_has(c, rollout(other)) and home_has(c, snapshot(other)) and home_has(c, ".codex/auth.json"),
                "another thread and the sign-in stay")
         d.send({"t": "forget", "id": "obx_2", "session": other})
         expect(d.expect("refused", "the running thread is not forgotten")["id"] == "obx_2", "by its id")
+
+        # ————— what Codex asks the person is answered by nobody —————
+        d.send({"t": "post", "id": "stp_post_7", "work": "trn_brain_3", "content": [{"type": "text", "text": "patch"}]})
+        expect(d.until("ending")[-1] == json.loads(ending("asked")), "the driver ends asked")
         seen += d.lines
         d.close()
+        eventually(lambda: not harnesses(stack), "the asking session's app-server to end")
+        expect(home_has(c, ".codex/fake-left") and not home_has(c, ".codex/fake-patch-answered"),
+               "the turn was interrupted and the thread left, and the request answered by nothing")
 
         # ————— a command the wire refuses ends the driver —————
         for i, refused in enumerate(r for r in VECTORS["refuse"] if r["from"] == "holder"):

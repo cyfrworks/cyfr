@@ -229,7 +229,7 @@ defmodule Opus.Programs.UpgradeTest do
     assert runs_nothing(fn -> upgrade(ctx, "claude-code", theirs.id, theirs.epoch) end) ==
              {:error,
               {:conflict,
-               "Claude Code changed since this page showed it, so open the page again."}}
+               "This program changed since this page showed it, so open the page again."}}
   end
 
   test "another athanor's row alone is not found, and nothing runs", %{ctx: ctx} do
@@ -240,6 +240,48 @@ defmodule Opus.Programs.UpgradeTest do
              {:error, {:not_found, "Program", "codex"}}
 
     refute_ran()
+  end
+
+  test "a check while another model's is out says so by the program's title, whatever the row's " <>
+         "name",
+       %{fake: fake, ctx: ctx} do
+    row = row!(ctx, "cursor")
+
+    check = fn model ->
+      Sanctum.Gate.call_external("programs", ctx, %{
+        "action" => "test",
+        "name" => row.name,
+        "model" => model
+      })
+    end
+
+    task = Task.async(fn -> check.("opus") end)
+    assert %{"t" => "check", "id" => id, "model" => "opus"} = driver!(fake, row)
+
+    assert check.("haiku") ==
+             {:error,
+              {:conflict,
+               "Claude Code is being checked on another model. Try again once that is over."}}
+
+    say(fake, row, %{"t" => "ready", "id" => id})
+    assert {:ok, %{name: "cursor", status: "ready"}} = Task.await(task, 10_000)
+  end
+
+  test "a check that names the row it was shown sends nothing to one changed or made since",
+       %{ctx: ctx} do
+    row = row!(ctx, "claude-code")
+    args = %{"action" => "test", "name" => row.name}
+    changed = "This program changed since this page showed it, so open the page again."
+
+    for shown <- [
+          %{"id" => row.id, "epoch" => row.epoch + 1},
+          %{"id" => "prg_another", "epoch" => row.epoch},
+          %{"id" => "prg_another"},
+          %{"epoch" => row.epoch + 1}
+        ] do
+      press = fn -> Sanctum.Gate.call_external("programs", ctx, Map.merge(args, shown)) end
+      assert runs_nothing(press) == {:error, {:conflict, changed}}
+    end
   end
 
   test "a row changed since the page showed it is refused in the binding's words, and nothing " <>
@@ -257,7 +299,7 @@ defmodule Opus.Programs.UpgradeTest do
     assert runs_nothing(fn -> upgrade(ctx, row.name, row.id, shown) end) ==
              {:error,
               {:conflict,
-               "Claude Code changed since this page showed it, so open the page again."}}
+               "This program changed since this page showed it, so open the page again."}}
   end
 
   # A status is the caller's own row's at the epoch they saw, answered as its
@@ -306,7 +348,7 @@ defmodule Opus.Programs.UpgradeTest do
       assert runs_nothing(fn -> status.(id, epoch) end) ==
                {:error,
                 {:conflict,
-                 "Claude Code changed since this page showed it, so open the page again."}}
+                 "This program changed since this page showed it, so open the page again."}}
     end
 
     key = %{ctx | auth_method: :api_key, permissions: MapSet.new([:admin])}

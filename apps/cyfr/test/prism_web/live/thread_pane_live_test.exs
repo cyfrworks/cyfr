@@ -4322,6 +4322,89 @@ defmodule PrismWeb.ThreadPaneLiveTest do
     row
   end
 
+  describe "a thread whose program did not say whether it holds its session" do
+    test "offers its person to start afresh, which lets the session go and sends nothing",
+         %{conn: conn, athanor: athanor, here: here, thread: thread} do
+      actor = Sanctum.Context.actor(here)
+      held!(thread, program_row!(actor), "sess_unsaid")
+      offer = "button[phx-click=start_afresh]"
+      line = "Aqua couldn't reopen this thread."
+      strip = ~s([id$="-afresh"])
+      choice = "Send a message to retry, or start a new session with this thread's posts."
+      worked = "The earlier message may already have been worked on."
+
+      ended! = fn taken ->
+        {:ok, %{turn: turn}} =
+          Aqua.Tape.accept(here, thread.id, %{
+            message: %{author: here.user_id, sent_by: "person", content: "go on"},
+            turn: %{agent: "aqua", requested_by: here.user_id, model: "scripted-small"}
+          })
+
+        end_line = Aqua.Tape.end_line(line, %{"afresh" => 0, "taken" => taken})
+        {:ok, _} = Aqua.Tape.finish(here, turn, "failed", %{error: line, line: end_line})
+      end
+
+      # Where the program may have worked on a post that a new session is
+      # given again, that is said before the press.
+      ended!.(false)
+      pane = open_pane(conn, athanor, thread)
+      assert has_element?(pane, strip, choice)
+      refute has_element?(pane, strip, worked)
+      ended!.(true)
+
+      Prima.Test.Wait.wait_until(
+        fn -> has_element?(pane, strip, worked <> " " <> choice) end,
+        5_000,
+        "the warning"
+      )
+
+      pane = open_pane(conn, athanor, thread)
+      assert has_element?(pane, strip, worked <> " " <> choice)
+      other = open_pane(conn, athanor, thread)
+      assert has_element?(pane, offer, "Start afresh")
+      count = length(Threads.messages(actor, thread.id))
+      pane |> element(offer) |> render_click()
+      refute has_element?(pane, offer)
+      assert render(pane) =~ "Your next request will use this thread&#39;s posts."
+      assert {:ok, %{session: nil, generation: 1}} = Aqua.Tape.brain(here, thread.id)
+      assert length(Threads.messages(actor, thread.id)) == count
+
+      # A page left open says why its press does nothing, and one opened
+      # since offers none.
+      other |> element(offer) |> render_click()
+      assert render(other) =~ "This thread has gone on since"
+      refute has_element?(open_pane(conn, athanor, thread), offer)
+      Cyfr.Test.Sandbox.end_views()
+    end
+  end
+
+  # A member's thread takes no line, so what retries it is asking the member.
+  test "a member's thread says to ask the member again beside Start afresh",
+       %{conn: conn, athanor: athanor, here: here, thread: room} do
+    actor = Sanctum.Context.actor(here)
+    {:ok, child} = Threads.crew_thread(actor, room.id, "explorer")
+    held!(child, program_row!(actor), "sess_unsaid")
+
+    {:ok, %{turn: turn}} =
+      Aqua.Tape.accept(here, child.id, %{
+        message: %{author: here.user_id, sent_by: "person", content: "go on"},
+        turn: %{agent: "explorer", requested_by: here.user_id, model: "scripted-small"}
+      })
+
+    line = "explorer couldn't reopen this thread."
+    end_line = Aqua.Tape.end_line(line, %{"afresh" => 0, "taken" => false})
+    {:ok, _} = Aqua.Tape.finish(here, turn, "failed", %{error: line, line: end_line})
+    pane = open_pane(conn, athanor, child)
+
+    assert has_element?(
+             pane,
+             ~s([id$="-afresh"]),
+             "Ask explorer again to retry, or start a new session with this thread's posts."
+           )
+
+    Cyfr.Test.Sandbox.end_views()
+  end
+
   # `session` held on `thread` as a driver's batch stores it, with its row.
   defp held!(thread, row, session) do
     {1, _} =

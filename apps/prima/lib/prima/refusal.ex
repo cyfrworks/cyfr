@@ -1015,6 +1015,12 @@ defmodule Prima.Refusal do
          "or add a program whose talk is brain, with a kept folder and a command that starts " <>
          "with its driver"}
 
+  defp row({:crew_unready, member, :program_left_out}) when is_binary(member),
+    do:
+      {:setup_required,
+       "#{member}'s program documents no way to be given instructions, so it runs only in its " <>
+         "own terminal — choose another program or key on its card on the Aqua page"}
+
   defp row({:crew_unready, member, :signed_out}) when is_binary(member),
     do:
       {:setup_required,
@@ -2297,6 +2303,11 @@ defmodule Prima.Refusal do
   # the thread (`:message`), asking it again (`:ask`, a crew member's job),
   # or nothing that reader can do (`:none`, a schedule's or another
   # source's turn).
+  # What stands in the thread for good: what to do about it is said beside
+  # its offer while that stands (`Aqua.Tape.end_line/2`).
+  defp harness(member, {:start_failed, :uncertain, then}) when then in [:message, :ask, :none],
+    do: {:unavailable, "#{member} couldn't reopen this thread."}
+
   defp harness(member, {:start_failed, why, then}) when then in [:message, :ask, :none] do
     case start_failed(member, why) do
       {said, :again} -> {:unavailable, said <> again(member, then)}
@@ -2337,6 +2348,11 @@ defmodule Prima.Refusal do
        "#{member} was interrupted after it was handed your last message, and it is not " <>
          "handed that message again. Send a message to go on."}
 
+  # A question of the program's own that no driver answers for the person.
+  # A question no one can answer from here, by the program's own title.
+  defp harness(_member, {:asked, program}) when is_binary(program),
+    do: {:unavailable, "#{program} asked a question and stopped before you could answer."}
+
   defp harness(member, :ended), do: {:unavailable, "#{member} stopped before it finished."}
 
   defp harness(member, {:ended, stop}) when is_binary(stop),
@@ -2362,6 +2378,17 @@ defmodule Prima.Refusal do
      "#{member} reached a usage or rate limit. It answers again once the limit lifts. Another " <>
        "model may meet the same limit; to try one, press Edit on the crew member's row on the " <>
        "Aqua page. " <> said}
+  end
+
+  # A plan's, a credit's or a spending limit used up, which waiting a moment
+  # does not lift.
+  defp harness(member, {:provider, "usage_limited", text}) when is_binary(text) do
+    {class, said} = harness(member, {:provider, "limit", text})
+
+    {class,
+     "#{member} used up what its plan or key allows. It answers again once that resets or is " <>
+       "raised; to use another program or key, press Edit on the crew member's row on the Aqua " <>
+       "page. " <> said}
   end
 
   # The provider's or the program's own words, masked of credential shapes
@@ -2396,7 +2423,7 @@ defmodule Prima.Refusal do
 
   defp start_failed(member, :outdated),
     do:
-      {"#{member} could not start: its program is older than CYFR can drive.",
+      {"#{member} could not start: its program needs an update.",
        "Update it on the Programs page."}
 
   defp start_failed(member, :unsupported),

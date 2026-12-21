@@ -7,26 +7,26 @@ Driven only by requests signed as CYFR signs them (harness.py), as the
 holder (`Opus.Brain`) drives it: an owner whose brain row is
 `cyfr-antigravity` (the image's cyfr-acp, under Antigravity's name)
 followed by the program's command, kept. The program is fake-acp.mjs, a
-stand-in for `agy acp` speaking the lines agy 1.5.16 was probed writing,
-which keeps its sessions in the folder as agy does and starts the
+stand-in for `agy acp` and agy's own commands, speaking the lines agy
+1.5.28 writes, which keeps its sessions in the folder as agy does and starts the
 image's `cyfr-stub --socket` for CYFR's tools as agy starts a stdio
 server. Every line the driver writes is read against the wire's vectors
 (tests/fixtures/brain_wire.json): its message is one of the events, with
 exactly its members.
 
 - A run session's first line is the driver's `hello`, naming the wire's
-  version and a boot of its own; `models` with no program running makes a
-  listing session of the driver's own, leaves no process of it and no file
-  of that session, and lists each model with the efforts the program has a
-  variant of and the one access the driver honours, full access with no
-  approvals.
+  version and a boot of its own; `models` makes a session of the driver's own,
+  reads each model's levels by choosing it, and removes that session by the
+  program's own command, leaving no process: each model and level is one a
+  start can ask for, beside the one access the driver honours, named as the
+  program names its mode.
 - `status` is answered from the program's own documented commands, run one
   at a time and gone after: that it is there, its version, its login by
   the exit of `agy login --status` and never its words, and that its driver
-  offers a check.
-- A start makes a session with CYFR's server and the start's instructions
-  in agy's own place for them, its model and effort set as the session's
-  config options, and `started` names the new session once the stub has
+  offers nothing: a `check` is unsupported.
+- A start makes a session with CYFR's server, its model and effort set as
+  the session's config options, its first prompt led by the start's
+  instructions as embedded context, and `started` names the new session once the stub has
   listed the start's tools; a work writes nothing; a post is a prompt,
   streamed as `text` and said whole, the program's own tool shown by name
   only, its usage the prompt's under the session's model, `partial`, and
@@ -43,19 +43,22 @@ exactly its members.
   binds a socket of its own: each session's asks are its own and each is
   answered in its own session, and a process of a third space reaches
   neither socket.
+- A permission agy asks for in a turn is answered by no one: the driver ends
+  `asked`, the turn cancelled.
 - A new process, started resuming the session, holds it: the session's
   history, the start's tools and instructions, and `held` naming none; a
   resume the program answers by loading is the same, and nothing of the
   load's replay reaches the wire.
 - A resume of a session the folder does not hold is `gone`, and a fresh
   start runs in the same driver.
-- `forget` removes that session's files, and leaves another session's,
-  the index every session shares and the sign-in; the running session is
-  not forgotten.
+- `forget` is the program's own removal, proved by a new server's word that
+  it has no such session: that one is gone, another, the index every
+  session shares and the sign-in stay, and so do its logs, which agy
+  keeps and CYFR never touches; the running session is not forgotten.
 - Every command line the vectors refuse (their `refuse` lines from the
   holder) ends the driver, its one line its `ending`, `broken`; a start
   naming an access the driver does not list, fresh or resuming, ends it
-  with `unfit`, and one naming the program's own tools with `broken`.
+  with `unfit`.
 - Nothing of the program's standard error, its folder, its tier or its
   sign-in reaches a line of the driver's.
 - On a terminal, the driver runs the program's command unchanged: the
@@ -67,6 +70,7 @@ Prerequisites: harness.py's. Usage: tests/locus-backends-image/brain_antigravity
 
 import json
 import os
+import re
 import sys
 import uuid
 
@@ -100,8 +104,11 @@ CLI = ".gemini/antigravity-cli"
 # under, as Antigravity does.
 SHARED = (f"{CLI}/*_summaries.db", f"{CLI}/*_summaries_proto.pb")
 SIGNIN = ".gemini/oauth_creds.json"
-LISTED = [("gemini-4-neon", ["low", "medium", "high", "xhigh"]), ("gemini-3.8-flash", ["low", "medium", "high"]),
-          ("gpt-oss-120b-medium", [])]
+PREAMBLE = "Your current instructions, in place of any given earlier in this session:\n"
+LEVELS = ["low", "medium", "high", "xhigh"]
+LISTED = [("gemini-4-neon", LEVELS), ("gemini-3.8-flash", LEVELS), ("gpt-oss-120b-medium", LEVELS)]
+# The name CYFR's server takes, made up for each process.
+TOOLS = r"tools cyfr-tools-[0-9a-f]{16}/files, "
 TIMEOUT_S = 60
 
 
@@ -173,13 +180,22 @@ def home_has(c, path):
     return word == "present"
 
 
-def session_files(session):
-    return (f"{CLI}/brain/{session}", f"{CLI}/*/{session}.db", f"{CLI}/annotations/{session}.pbtxt")
+def database(session):
+    """The session's database, by a pattern that leaves out the program's own word for its folder."""
+    return f"{CLI}/*/{session}.db"
+
+
+def logs(session):
+    return f"{CLI}/brain/{session}"
+
+
+def ending_event(why):
+    return {"t": "ending", "why": why}
 
 
 def fresh_turn(d, work, post, words):
     """A work and a post of `words` in the session `d` runs: the post's turn, to its idle."""
-    d.send({"t": "work", "id": f"stp_work_{post}", "work": work, "tools": [FILES]})
+    d.send({"t": "work", "id": f"stp_work_{post}", "work": work})
     d.expect("accepted", f"the work before {post} is accepted, writing nothing")
     d.send({"t": "post", "id": post, "work": work, "content": [{"type": "text", "text": words}]})
     return d.until("idle")
@@ -209,20 +225,20 @@ def main():
         d.send({"t": "status", "id": "sts_1"})
         stands = d.expect("status", "status is answered by the program's own documented commands")
         expect(stands == {"t": "status", "id": "sts_1", "program": "available", "version": "1.5.28", "account": "signed_in",
-                          "offers": ["check"]},
-               "it is there, at the version it names, signed in by its login's own status, and is offered a check", stands)
+                          "offers": []},
+               "it is there, at the version it names, signed in by its login's own status, and offered nothing", stands)
         eventually(lambda: not harnesses(stack), "the status's program to end")
         d.send({"t": "models", "id": "mdl_1"})
-        listed = d.expect("models", "models with no program running is listed from a session of the driver's own")
+        listed = d.expect("models", "models are listed from a session of the driver's own")
         expect([(m["id"], m["efforts"]) for m in listed["models"]] == LISTED
                and listed["models"][0]["name"] == "Gemini 4 Neon"
-               and listed["access"] == [{"id": "full-access", "name": "Full access, no approvals"}],
-               "the listing is the session's models, each with the efforts it has a variant of, and the driver's one "
-               "access", listed)
+               and listed["access"] == [{"id": "full-access", "name": "Default"}],
+               "the listing is the session's models with their levels, and the driver's one access by its mode's name", listed)
         eventually(lambda: not harnesses(stack), "the listing's program to end")
-        expect(home_has(c, SHARED[0]) and not home_has(c, f"{CLI}/*/*.db")
-               and not home_has(c, f"{CLI}/brain/*") and not home_has(c, f"{CLI}/annotations/*"),
-               "the listing's session is gone from the folder, and the index the program keeps of it stays")
+        expect(not home_has(c, f"{CLI}/*/????????-*.db"), "the listing's session is removed")
+        d.send({"t": "check", "id": "chk_1", "model": LISTED[0][0]})
+        expect(d.expect("refused", "a check is refused").get("why") == "unsupported",
+               "a check has no documented way to run with no tool")
 
         # ————— a start, a work and a post —————
         d.send({"t": "start", "gen": 4, "config": {"model": "gemini-3.8-flash", "effort": "medium", "access": "full-access"},
@@ -237,12 +253,12 @@ def main():
         streamed = "".join(e["delta"] for e in turn if e["t"] == "text")
         said = [e["text"] for e in turn if e["t"] == "said"]
         expect(said and streamed == said[0]
-               and f"session {first}, opened by new, model gemini-3.8-flash, effort medium, mode default, tools mcp_cyfr_files, "
-                   f'blocks 1, earlier 0, instructions "{SYSTEM}"' in said[0],
-               "the reply streams and is said whole; the session runs the start's model and effort, the default "
-               "mode, CYFR's tools through its server, and the instructions in agy's own place, not the prompt",
+               and f"session {first}, opened by new, model gemini-3.8-flash, effort medium, mode default, tools " in said[0]
+               and re.search(TOOLS + "blocks 1, earlier 0, instructions " + re.escape(json.dumps(PREAMBLE + SYSTEM)), said[0]),
+               "the reply streams and is said whole; the session runs the start's model at its level, the default "
+               "mode, CYFR's tools through its server, and the prompt embeds the instructions beside the job",
                said)
-        expect([(e["name"], e["phase"]) for e in turn if e["t"] == "own"] == [("read", "start"), ("read", "end")],
+        expect([(e["name"], e["phase"]) for e in turn if e["t"] == "own"] == [("read_file", "start"), ("read_file", "end")],
                "the program's own tool is shown by name only", turn)
         usage = [e for e in turn if e["t"] == "usage"]
         expect(len(usage) == 1 and usage[0]["accounting"] == "partial" and "result" in usage[0]
@@ -288,8 +304,9 @@ def main():
         d.send({"t": "post", "id": "stp_post_5", "work": WORK, "content": [{"type": "text", "text": "say hello"}]})
         later = d.until("idle")
         expect(later[0] == {"t": "accepted", "id": "stp_post_5"} and later[-1]["answered"] == ["stp_post_5"]
-               and "earlier 4," in [e["text"] for e in later if e["t"] == "said"][0],
-               "the later post, written again after the idle, is the session's next prompt", later)
+               and 'earlier 4, instructions "".' in [e["text"] for e in later if e["t"] == "said"][0],
+               "the later post, written again after the idle, is the session's next prompt, its instructions not "
+               "handed again", later)
 
         # ————— a second session of the same home at once —————
         b = Driver(c, "brain-beside")
@@ -298,7 +315,7 @@ def main():
         beside = b.expect("started", "a second session starts while the first runs, its socket bound in its own space")
         second = beside["session"]
         expect(beside["fresh"] is True and second != first, "a session of its own", beside)
-        b.send({"t": "work", "id": "stp_work_b", "work": "trn_brain_b", "tools": [FILES]})
+        b.send({"t": "work", "id": "stp_work_b", "work": "trn_brain_b"})
         b.expect("accepted", "the second session's work is accepted")
         reached = probe_run(c, "reach", r"""printf '%s\n' '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}' """
                             r"""'{"jsonrpc":"2.0","id":2,"method":"tools/list","params":{}}' | /opt/cyfr/bin/cyfr-stub --socket cyfr-tools""")
@@ -332,8 +349,8 @@ def main():
         expect(resumed == {"t": "started", "session": first, "fresh": False, "held": [], "version": "1.5.28"},
                "the resumed session is the same, and held names none, since agy returns no prompt's id", resumed)
         said = [e["text"] for e in fresh_turn(d, "trn_brain_2", "stp_post_7", "say hello") if e["t"] == "said"]
-        expect(said and f"session {first}, opened by resume, model gemini-4-neon, effort high, mode default, tools mcp_cyfr_files, "
-                        f'blocks 1, earlier 6, instructions "{SYSTEM}"' in said[0],
+        expect(said and f"session {first}, opened by resume, model gemini-4-neon, effort high, mode default, tools " in said[0]
+               and re.search(TOOLS + "blocks 1, earlier 6, instructions " + re.escape(json.dumps(PREAMBLE + SYSTEM)), said[0]),
                "the new process holds the session's history, with the new model, the start's tools and instructions",
                said)
         seen += d.lines
@@ -354,6 +371,21 @@ def main():
         seen += d.lines
         d.close()
 
+        # ————— a permission asked for in a turn —————
+        d = Driver(c, "brain-asked")
+        d.expect("hello", "a process to be asked something says hello")
+        d.send({"t": "start", "gen": 6, "config": {}, "tools": [FILES]})
+        d.expect("started", "it starts")
+        d.send({"t": "work", "id": "stp_work_ask", "work": WORK})
+        d.expect("accepted", "its work is accepted")
+        d.send({"t": "post", "id": "stp_post_ask", "work": WORK, "content": [{"type": "text", "text": "ask first"}]})
+        expect(d.until("ending")[-1] == ending_event("asked"), "the driver ends asked, answering nothing")
+        seen += d.lines
+        d.close()
+        eventually(lambda: not harnesses(stack), "the asking program to end")
+        expect(json.loads(probe_run(c, "permission", 'cat "$HOME/permission.json"')) == {"outcome": {"outcome": "cancelled"}},
+               "the question was cancelled with its turn, never decided")
+
         # ————— a session the folder does not hold —————
         d = Driver(c, "brain-three")
         d.expect("hello", "another process says hello")
@@ -364,17 +396,19 @@ def main():
         fresh_turn(d, "trn_brain_4", "stp_post_9", "say hello")
 
         # ————— forget —————
-        expect(all(home_has(c, f) for f in session_files(first) + session_files(second) + SHARED + (SIGNIN,)),
-               "both sessions' files, the shared index and the sign-in are in the folder (a positive control)")
-        d.send({"t": "forget", "id": "obx_1", "session": first})
-        expect(d.expect("forgot", "forget is answered") == {"t": "forgot", "id": "obx_1", "session": first},
-               "by its id and the session")
-        expect(not any(home_has(c, f) for f in session_files(first)), "the forgotten session's files are gone")
-        expect(all(home_has(c, f) for f in session_files(second) + SHARED + (SIGNIN,)),
-               "another session's files, the index every session shares and the sign-in stay")
+        kept = (database(second), logs(first), logs(second)) + SHARED + (SIGNIN,)
+        expect(all(home_has(c, f) for f in (database(first),) + kept),
+               "both sessions, their logs, the shared index and the sign-in are in the folder (a positive control)")
+        for obx in ("obx_1", "obx_again"):
+            d.send({"t": "forget", "id": obx, "session": first})
+            expect(d.expect("forgot", "forget is answered, and again of one already absent") == {"t": "forgot", "id": obx, "session": first},
+                   "by its id and the session")
+        expect(not home_has(c, database(first)), "the forgotten session is gone")
+        expect(all(home_has(c, f) for f in kept),
+               "another session, the index every session shares and the sign-in stay, and the logs agy keeps")
         d.send({"t": "forget", "id": "obx_2", "session": third})
         expect(d.expect("refused", "the running session is not forgotten")["id"] == "obx_2", "by its id")
-        expect(home_has(c, session_files(third)[1]), "the running session's files stay")
+        expect(home_has(c, database(third)), "the running session stays")
         seen += d.lines
         d.close()
 
@@ -388,15 +422,13 @@ def main():
             expect(not running and lines == [ending("broken")], f"the driver ends on it and writes only its ending, broken: {refused['name']}", lines)
             r.close()
         for key, start in (("brain-unlisted-access", {"t": "start", "gen": 9, "config": {"access": "default"}, "tools": [FILES]}),
-                           ("brain-unlisted-access-resumed", {"t": "start", "gen": 9, "session": second, "config": {"access": "auto"}}),
-                           ("brain-own-tools", {"t": "start", "gen": 9, "config": {"harness_tools": ["read_file"]}})):
+                           ("brain-unlisted-access-resumed", {"t": "start", "gen": 9, "session": second, "config": {"access": "auto"}})):
             r = Driver(c, key)
             r.expect("hello", f"{key}: a driver to refuse a start it cannot honour")
             status, answer = c.send(OWNER, r.session, [json.dumps(start)])
             expect(status == 200, f"{key}: the start is written", answer)
             lines, _after, running = c.lines_until(OWNER, r.session, lambda got: False, r.after, timeout_s=TIMEOUT_S)
-            why = "broken" if key == "brain-own-tools" else "unfit"
-            expect(not running and lines == [ending(why)], f"{key}: the start ends the driver and writes only its ending, {why}", lines)
+            expect(not running and lines == [ending("unfit")], f"{key}: the start ends the driver and writes only its ending, unfit", lines)
             r.close()
         eventually(lambda: not harnesses(stack), "no program to run for a refused start")
 

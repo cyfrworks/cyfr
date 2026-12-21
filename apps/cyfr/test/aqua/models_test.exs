@@ -194,7 +194,7 @@ defmodule Aqua.ModelsTest do
     actor = Context.actor(ctx)
     name = "known-#{System.unique_integer([:positive])}"
 
-    nothing = Opus.Brain.nothing_known()
+    nothing = Aqua.Models.nothing_known()
     agent = %{"program" => name}
     assert Aqua.known_program(ctx, agent) == nothing
 
@@ -208,7 +208,11 @@ defmodule Aqua.ModelsTest do
         env: %{}
       })
 
-    assert Aqua.known_program(ctx, agent) == %{nothing | shown: {row.id, row.epoch}}
+    # The row's driver says what it is, whatever the row is called.
+    shipped = Prima.Drivers.named("cyfr-claude-code")
+
+    assert Aqua.known_program(ctx, agent) ==
+             %{nothing | shipped: shipped, shown: {row.id, row.epoch}}
 
     listing = %{models: [%{id: "opus", name: "Opus", efforts: []}], access: [], default: nil}
     checked = %{at: ~U[2026-12-09 10:00:00Z], ready: false, reason: nil}
@@ -225,6 +229,7 @@ defmodule Aqua.ModelsTest do
                version: "2.1.337",
                account: :signed_out,
                offers: [:update, :check],
+               shipped: shipped,
                unsaid: false,
                listing: listing,
                checked: checked
@@ -233,7 +238,31 @@ defmodule Aqua.ModelsTest do
     assert Aqua.known_program(ctx, %{"brain_ref" => "r:local.openai"}) == nothing
 
     {:ok, _raised} = Arca.ProgramStorage.bump_epoch(actor, row.id)
-    assert Aqua.known_program(ctx, agent) == %{nothing | shown: {row.id, row.epoch + 1}}
+
+    assert Aqua.known_program(ctx, agent) == %{
+             nothing
+             | shipped: shipped,
+               shown: {row.id, row.epoch + 1}
+           }
+  end
+
+  # A program CYFR drives in Programs alone is no brain of Aqua's or a crew
+  # member's, by its driver and not its name, and is known all the same.
+  test "a program with no documented way to be given instructions is left out, and known" do
+    ctx = Sanctum.TestContext.local()
+    actor = Context.actor(ctx)
+
+    for {name, command, status} <- [
+          {"my-editor", "cyfr-cursor cursor-agent", {:program_left_out, "my-editor"}},
+          {"cursor", "cyfr-codex codex", {:ready, "cursor"}}
+        ] do
+      row = %{cap: 0, name: name, talk: "brain", home: "kept", command: command, env: %{}}
+      {:ok, _row} = Arca.ProgramStorage.insert(actor, row)
+      agent = %{"name" => name, "program" => name}
+      assert Aqua.model_status(ctx, [agent]) == %{name => status}
+      [driver | _program] = String.split(command)
+      assert Aqua.known_program(ctx, agent).shipped == Prima.Drivers.named(driver)
+    end
   end
 
   test "a model status needs a context" do

@@ -1026,8 +1026,7 @@ defmodule Aqua.ProgramTest do
       assert work == %{
                "t" => "work",
                "id" => start_step.id,
-               "work" => turn.id,
-               "tools" => json(spec.tools)
+               "work" => turn.id
              }
 
       post = sent()
@@ -2370,6 +2369,37 @@ defmodule Aqua.ProgramTest do
       assert byte_size(line) <= byte_size(said) + Opus.Brain.Wire.max_detail_bytes()
     end
 
+    for {native, line, words} <- [
+          {"cancelled its own turn", %{"t" => "idle", "answered" => [], "stop" => "cancelled"},
+           "stopped before it finished (cancelled)."},
+          {"used up its plan",
+           %{"t" => "error", "type" => "usage_limited", "message" => "It resets on Monday."},
+           "used up what its plan or key allows. It answers again once that resets or is raised; " <>
+             "to use another program or key, press Edit on the crew member's row on the Aqua " <>
+             "page. #{@title} could not answer: It resets on Monday."},
+          {"was not answered in time",
+           %{"t" => "error", "type" => "timed_out", "message" => "The provider did not answer."},
+           "could not answer: The provider did not answer."}
+        ] do
+      @tag native: line, words: words
+      test "a program that #{native} fails the turn, saying which, and is asked nothing again",
+           %{ctx: ctx, thread: thread, row: row, fake: fake, native: line, words: words} do
+        turn = accept!(ctx, thread, row, "work on it")
+        loop = run(ctx, turn)
+        started!(fake, row)
+        _post = sent()
+        [input] = inputs(ctx, turn)
+        say(fake, row, accepted(input))
+        say(fake, row, Map.merge(line, %{"gen" => 0, "work" => turn.id}))
+
+        said = "#{@title} #{words}"
+        assert {:failed, ^said} = Task.await(loop, 30_000)
+        assert system_lines(ctx, thread, turn) == [said]
+        assert {:ok, %{error: ^said}} = Tape.turn(ctx, turn.id)
+        assert Enum.map(inputs(ctx, turn), & &1.action) == ["post"]
+      end
+    end
+
     test "a program's error longer than the wire's bound is saved cut within it, its mark " <>
            "of the cut inside",
          %{ctx: ctx, thread: thread, row: row, fake: fake} do
@@ -3696,8 +3726,7 @@ defmodule Aqua.ProgramTest do
       assert work == %{
                "t" => "work",
                "id" => start_step(ctx, turn).id,
-               "work" => turn.id,
-               "tools" => json(spec!(ctx, turn).tools)
+               "work" => turn.id
              }
 
       assert inputs(ctx, turn) == []
@@ -3818,8 +3847,7 @@ defmodule Aqua.ProgramTest do
       assert work == %{
                first_work
                | "id" => start_step(ctx, next).id,
-                 "work" => next.id,
-                 "tools" => json(spec!(ctx, next).tools)
+                 "work" => next.id
              }
 
       # A post written before the work is taken is written nothing yet.
@@ -3948,8 +3976,7 @@ defmodule Aqua.ProgramTest do
       assert work == %{
                "t" => "work",
                "id" => start_step(ctx, next).id,
-               "work" => next.id,
-               "tools" => json(spec!(ctx, next).tools)
+               "work" => next.id
              }
 
       say(fake, row, %{"t" => "accepted", "id" => work["id"]})
@@ -4782,6 +4809,248 @@ defmodule Aqua.ProgramTest do
       assert system_lines(ctx, thread, turn) == [line]
     end
 
+    test "a resume whose session its program neither gave nor said gone sends nothing and " <>
+           "keeps the session, until its person starts afresh from the thread's posts",
+         %{ctx: ctx, thread: thread, row: row, fake: fake} do
+      ctx = %{ctx | origin: :interactive}
+      earlier = accept!(ctx, thread, row, "first")
+      loop = run(ctx, earlier)
+      started!(fake, row)
+      _post = sent()
+      [input] = inputs(ctx, earlier)
+      say(fake, row, accepted(input))
+      say(fake, row, idle(earlier, [input.id]))
+      assert :completed = Task.await(loop, 30_000)
+      {:ok, before} = Tape.brain(ctx, thread.id)
+      turn = accept!(ctx, thread, row, "go on")
+      loop = run(ctx, turn)
+      opened!(fake, row, "boot-two")
+      assert %{"t" => "start", "session" => @session} = sent()
+      # A line after the hello commits only once the start's write has
+      # returned, so the driver ends while the harness starts.
+      say(fake, row, text(turn, "msg_0", "starting", :none))
+      committed!(ctx, thread, 2, "boot-two")
+      say(fake, row, %{"t" => "ending", "why" => "uncertain"})
+      Scripted.end_sessions(fake, row.id)
+
+      line = "#{@title} couldn't reopen this thread."
+      assert {:failed, ^line} = Task.await(loop, 30_000)
+      refute_received {:session, "send", _wire, _fields}
+      assert {:ok, %{session: @session, generation: generation}} = Tape.brain(ctx, thread.id)
+      assert generation == before.generation
+      assert owed(ctx) == []
+
+      # The turn's line offers it, at the session it was said of, and says of
+      # no post that the program may have worked on it: it had none unanswered.
+      rows = Arca.ThreadStorage.messages(Sanctum.Context.actor(ctx), thread.id)
+      assert %{kind: "system", content: ^line} = offer = List.last(rows)
+      assert Arca.ThreadStorage.payload(offer) == %{"afresh" => generation, "taken" => false}
+
+      # The person's word lets the session go, its removal owed, and sends
+      # nothing.
+      assert :ok = Tape.start_afresh(ctx, thread.id, generation)
+      assert {:ok, %{session: nil, generation: raised}} = Tape.brain(ctx, thread.id)
+      assert raised == generation + 1
+      assert owed(ctx) == [forget_record(ctx, thread, row, @session, generation)]
+      assert Tape.start_afresh(ctx, thread.id, generation) == {:error, :session_moved}
+      refute_received {:session, "send", _wire, _fields}
+
+      # Their next message starts a new session, the posts before it context.
+      next = accept!(ctx, thread, row, "and now?")
+      loop = run(ctx, next)
+      opened!(fake, row, "boot-three")
+      %{start: start} = begun!(fake, row)
+      refute Map.has_key?(start, "session")
+      post = sent()
+      assert [%{"text" => "and now?"}] = post["content"]
+      said = inspect(post["context"])
+      assert said =~ "first" and said =~ "go on" and said =~ "as context only"
+      say(fake, row, %{"t" => "accepted", "id" => post["id"]})
+      say(fake, row, %{idle(next, [post["id"]]) | "gen" => raised})
+      assert :completed = Task.await(loop, 30_000)
+    end
+
+    test "a program that ends at work and is uncertain as it is resumed is said to have " <>
+           "taken the post, until a turn completes",
+         %{ctx: ctx, thread: thread, row: row, fake: fake} do
+      ctx = %{ctx | origin: :interactive}
+      line = "#{@title} couldn't reopen this thread."
+
+      offered = fn ->
+        rows = Arca.ThreadStorage.messages(Sanctum.Context.actor(ctx), thread.id)
+        assert %{kind: "system", content: ^line} = List.last(rows)
+        Arca.ThreadStorage.payload(List.last(rows))
+      end
+
+      unsure! = fn loop, boot, at ->
+        opened!(fake, row, boot)
+        assert %{"t" => "start", "session" => @session} = start = sent()
+        say(fake, row, text(at, "msg_#{boot}", "starting", :none))
+        committed!(ctx, thread, 2, boot)
+        say(fake, row, %{"t" => "ending", "why" => "uncertain"})
+        Scripted.end_sessions(fake, row.id)
+        assert {:failed, ^line} = Task.await(loop, 30_000)
+        start
+      end
+
+      turn = accept!(ctx, thread, row, "work on it")
+      loop = run(ctx, turn)
+      started!(fake, row)
+      _post = sent()
+      [input] = inputs(ctx, turn)
+      say(fake, row, accepted(input))
+      committed!(ctx, thread, 4)
+      Scripted.end_sessions(fake, row.id)
+      assert %{"pending" => [held]} = unsure!.(loop, "boot-two", turn)
+      assert held == input.id
+      assert %{"afresh" => generation, "taken" => true} = offered.()
+
+      # The next message's own post is never sent, and the earlier one is
+      # still unanswered.
+      next = accept!(ctx, thread, row, "go on")
+      unsure!.(run(ctx, next), "boot-three", next)
+      assert inputs(ctx, next) == []
+      assert offered.() == %{"afresh" => generation, "taken" => true}
+      refute_received {:session, "send", _wire, _fields}
+    end
+
+    # A finished turn answers only the posts before it: one handed over after
+    # it, and lost with the program, is still said as taken.
+    test "a post handed over after a completed turn is said as taken when the resume is uncertain",
+         %{ctx: ctx, thread: thread, row: row, fake: fake} do
+      ctx = %{ctx | origin: :interactive}
+      earlier = accept!(ctx, thread, row, "first")
+      loop = run(ctx, earlier)
+      started!(fake, row)
+      _post = sent()
+      [input] = inputs(ctx, earlier)
+      say(fake, row, accepted(input))
+      say(fake, row, idle(earlier, [input.id]))
+      assert :completed = Task.await(loop, 30_000)
+
+      turn = accept!(ctx, thread, row, "second")
+      loop = run(ctx, turn)
+      post = resumed_to_post!(fake, row, "boot-two")
+      say(fake, row, %{"t" => "accepted", "id" => post["id"]})
+      committed!(ctx, thread, 2, "boot-two")
+      Scripted.end_sessions(fake, row.id)
+      opened!(fake, row, "boot-three")
+      assert %{"t" => "start", "session" => @session} = sent()
+      say(fake, row, text(turn, "msg_3", "starting", :none))
+      committed!(ctx, thread, 2, "boot-three")
+      say(fake, row, %{"t" => "ending", "why" => "uncertain"})
+      Scripted.end_sessions(fake, row.id)
+      assert {:failed, _line} = Task.await(loop, 30_000)
+      rows = Arca.ThreadStorage.messages(Sanctum.Context.actor(ctx), thread.id)
+      assert %{"taken" => true} = Arca.ThreadStorage.payload(List.last(rows))
+    end
+
+    # Not known not to have been taken is said as taken: the turns could not
+    # be read as the offer was made.
+    test "an uncertain resume whose posts cannot be read is said to have taken one",
+         %{ctx: ctx, thread: thread, row: row, fake: fake} do
+      ctx = %{ctx | origin: :interactive}
+      earlier = accept!(ctx, thread, row, "first")
+      loop = run(ctx, earlier)
+      started!(fake, row)
+      _post = sent()
+      [input] = inputs(ctx, earlier)
+      say(fake, row, accepted(input))
+      say(fake, row, idle(earlier, [input.id]))
+      assert :completed = Task.await(loop, 30_000)
+
+      turn = accept!(ctx, thread, row, "go on")
+      loop = run(ctx, turn)
+      opened!(fake, row, "boot-two")
+      assert %{"t" => "start", "session" => @session} = sent()
+      say(fake, row, text(turn, "msg_0", "starting", :none))
+      committed!(ctx, thread, 2, "boot-two")
+
+      # The turns are away once the start's step closed with the failure, so
+      # the offer's read of them fails, and are put back as that read ends.
+      closed? = &(&1[:source] == "turn_steps" and &1[:query] =~ ~r/^UPDATE/)
+
+      after_read!(loop.pid, &match?(%{result: {:error, _}}, &1), fn ->
+        Arca.Repo.query!("ALTER TABLE turns_away RENAME TO turns")
+      end)
+
+      after_read!(loop.pid, closed?, fn ->
+        Arca.Repo.query!("ALTER TABLE turns RENAME TO turns_away")
+      end)
+
+      say(fake, row, %{"t" => "ending", "why" => "uncertain"})
+      Scripted.end_sessions(fake, row.id)
+      assert {:failed, _line} = Task.await(loop, 30_000)
+      rows = Arca.ThreadStorage.messages(Sanctum.Context.actor(ctx), thread.id)
+      assert %{"taken" => true} = Arca.ThreadStorage.payload(List.last(rows))
+    end
+
+    test "a resume that ends any other way offers no new session",
+         %{ctx: ctx, thread: thread, row: row, fake: fake} do
+      ctx = %{ctx | origin: :interactive}
+      earlier = accept!(ctx, thread, row, "first")
+      loop = run(ctx, earlier)
+      started!(fake, row)
+      _post = sent()
+      [input] = inputs(ctx, earlier)
+      say(fake, row, accepted(input))
+      say(fake, row, idle(earlier, [input.id]))
+      assert :completed = Task.await(loop, 30_000)
+
+      for why <- ["unanswered", "refused"] do
+        turn = accept!(ctx, thread, row, "go on")
+        loop = run(ctx, turn)
+        opened!(fake, row, "boot-#{why}")
+        assert %{"t" => "start", "session" => @session} = sent()
+        say(fake, row, text(turn, "msg_#{why}", "starting", :none))
+        committed!(ctx, thread, 2, "boot-#{why}")
+        say(fake, row, %{"t" => "ending", "why" => why})
+        Scripted.end_sessions(fake, row.id)
+        assert {:failed, line} = Task.await(loop, 30_000)
+        rows = Arca.ThreadStorage.messages(Sanctum.Context.actor(ctx), thread.id)
+        assert %{kind: "system", content: ^line} = offer = List.last(rows)
+        assert {why, Arca.ThreadStorage.payload(offer)} == {why, %{}}
+      end
+
+      assert {:ok, %{session: @session}} = Tape.brain(ctx, thread.id)
+    end
+
+    # No driver answers a question of its program's for the person, and going
+    # on with the session would meet the same one.
+    test "a program that asks the person something ends the work saying so, and is not opened again",
+         %{ctx: ctx, thread: thread, row: row, fake: fake} do
+      turn = accept!(ctx, thread, row, "remove the build folder")
+      loop = run(ctx, turn)
+      started!(fake, row)
+      _post = sent()
+      [input] = inputs(ctx, turn)
+      say(fake, row, accepted(input))
+      committed!(ctx, thread, 4)
+      say(fake, row, %{"t" => "ending", "why" => "asked"})
+      Scripted.end_sessions(fake, row.id)
+
+      line = "Claude Code asked a question and stopped before you could answer."
+
+      assert {:failed, ^line} = Task.await(loop, 30_000)
+      refute_receive {:session, "open", _open, _fields}, 300
+    end
+
+    test "tools of CYFR's own past what its program takes of a list start nothing",
+         %{ctx: ctx, thread: thread, fake: fake} do
+      ctx = %{ctx | origin: :interactive}
+      row = brain_row!(ctx, "antigravity", "cyfr-antigravity agy")
+      offer!(ctx, every_tool())
+      turn = accept!(ctx, thread, row, "work on it")
+
+      line =
+        "#{@title} could not start: its program takes fewer tools than Aqua offers its crew. " <>
+          "Turn some off on the Aqua page."
+
+      assert {:failed, ^line} = Task.await(run(ctx, turn), 30_000)
+      refute_received {:session, "open", _open, _fields}
+      assert Scripted.sessions(fake, row.id) == %{}
+    end
+
     test "a driver on an older brain wire than CYFR's ends the turn saying so, and what " <>
            "brings it to CYFR's release",
          %{ctx: ctx, thread: thread, row: row, fake: fake} do
@@ -4911,8 +5180,7 @@ defmodule Aqua.ProgramTest do
       assert work == %{
                first_work
                | "id" => start_step(ctx, last).id,
-                 "work" => last.id,
-                 "tools" => json(spec!(ctx, last).tools)
+                 "work" => last.id
              }
 
       say(fake, row, %{"t" => "accepted", "id" => work["id"]})
@@ -5049,6 +5317,32 @@ defmodule Aqua.ProgramTest do
                },
                "baseline" => %{"total" => %{"thread" => @session, "counts" => tokens(130)}}
              }
+    end
+
+    test "a post the program may have taken is never written again, and the turn ends uncertain",
+         %{ctx: ctx, thread: thread, row: row, fake: fake} do
+      turn = accept!(ctx, thread, row, "first")
+      loop = run(ctx, turn)
+      started!(fake, row)
+      _post = sent()
+      [input] = inputs(ctx, turn)
+      reason = "Claude Code did not say whether it took the post."
+
+      say(fake, row, %{
+        "t" => "refused",
+        "id" => input.id,
+        "reason" => reason,
+        "why" => "uncertain"
+      })
+
+      line =
+        "#{@title} was interrupted after it was handed your last message, and it is not " <>
+          "handed that message again. Send a message to go on."
+
+      assert {:failed, ^line} = Task.await(loop, 30_000)
+      refute_received {:session, "send", _wire, _fields}
+      # It is no refusal, which would say the post was not written.
+      assert [%{dispatch_state: "uncertain", outcome: "uncertain"}] = inputs(ctx, turn)
     end
 
     test "a post whose write is uncertain is never written again: the resume names it, the " <>
@@ -5675,8 +5969,7 @@ defmodule Aqua.ProgramTest do
       assert work == %{
                first_work
                | "id" => start_step(ctx, next).id,
-                 "work" => next.id,
-                 "tools" => json(spec!(ctx, next).tools)
+                 "work" => next.id
              }
 
       say(fake, row, %{"t" => "accepted", "id" => work["id"]})
@@ -5741,8 +6034,7 @@ defmodule Aqua.ProgramTest do
       assert work == %{
                first_work
                | "id" => start_step(ctx, next).id,
-                 "work" => next.id,
-                 "tools" => json(spec!(ctx, next).tools)
+                 "work" => next.id
              }
 
       say(fake, row, %{"t" => "accepted", "id" => work["id"]})
@@ -7994,9 +8286,8 @@ defmodule Aqua.ProgramTest do
       offer!(ctx, ["gh:search"])
       turn = accept!(ctx, thread, row, "search for it")
       loop = run(ctx, turn)
-      %{start: start, work: work} = started!(fake, row)
+      %{start: start} = started!(fake, row)
       assert handed_search() in start["tools"]
-      assert handed_search() in work["tools"]
       _post = sent()
       [input] = inputs(ctx, turn)
       say(fake, row, accepted(input))
@@ -8038,9 +8329,8 @@ defmodule Aqua.ProgramTest do
       offering!(ctx)
       turn = accept!(ctx, thread, row, "read them")
       loop = run(ctx, turn)
-      %{start: start, work: work} = started!(fake, row)
+      %{start: start} = started!(fake, row)
       assert handed_offerings(start["tools"]) == ["docs__prompts", "docs__resources"]
-      assert handed_offerings(work["tools"]) == ["docs__prompts", "docs__resources"]
       _post = sent()
       [input] = inputs(ctx, turn)
       say(fake, row, accepted(input))
@@ -8112,11 +8402,12 @@ defmodule Aqua.ProgramTest do
       refute_received {:called, _path, _call}
     end
 
-    # A name that would spell no one key, or a definition some harness
-    # would not carry whole, is handed to no harness, each saying why, and
-    # nothing of the turn is refused for it: the start and the work stand.
+    # A name that would spell no one key, or an argument no proxied call
+    # carries, is handed to no harness, and what a program does not take
+    # whole not to that program, each saying why; nothing of the turn is
+    # refused for it.
     @tag harness: :api
-    test "names and definitions no harness carries, on the model's harness",
+    test "names and definitions a turn does not hand, on the model's harness",
          %{ctx: ctx, thread: thread} do
       uncarried!(ctx)
       turn = api_turn!(ctx, thread, "search for it", [answer("Hi.")])
@@ -8124,28 +8415,31 @@ defmodule Aqua.ProgramTest do
       assert not_handed(ctx, turn) == uncarried_reasons()
 
       assert for(%{"name" => name} <- chat_tools(), String.contains?(name, "__"), do: name) ==
-               ["gh__search"]
+               ~w(gh__bare_result gh__big gh__error_tool gh__result_tool gh__search gh__wordy
+                  mcp__search)
     end
 
     @tag harness: :program
-    test "names and definitions no harness carries, on a program",
+    test "names and definitions a turn does not hand, on a program",
          %{ctx: ctx, thread: thread, row: row, fake: fake} do
       uncarried!(ctx)
       turn = accept!(ctx, thread, row, "search for it")
       loop = run(ctx, turn)
-      %{start: start, work: work} = started!(fake, row)
+      %{start: start} = started!(fake, row)
 
-      for tools <- [start["tools"], work["tools"]] do
-        assert for(%{"name" => name} <- tools, String.contains?(name, "__"), do: name) ==
-                 ["gh__search"]
-      end
+      # Claude Code keeps no more of a description than its first 16,384
+      # characters.
+      assert for(%{"name" => name} <- start["tools"], String.contains?(name, "__"), do: name) ==
+               ~w(gh__bare_result gh__big gh__error_tool gh__result_tool gh__search mcp__search)
 
       _post = sent()
       [input] = inputs(ctx, turn)
       say(fake, row, accepted(input))
       say(fake, row, idle(turn, [input.id]))
       assert :completed = Task.await(loop, 30_000)
-      assert not_handed(ctx, turn) == uncarried_reasons()
+
+      assert not_handed(ctx, turn) ==
+               Map.put(uncarried_reasons(), "gh:wordy", :uncarried)
     end
   end
 
@@ -9211,6 +9505,21 @@ defmodule Aqua.ProgramTest do
     }
 
   # `keys` on Aqua's list, as the person puts them there.
+  # Every tool of CYFR's own.
+  defp every_tool do
+    catalog =
+      for tool <- Sanctum.Catalog.list_tools(),
+          action <- Map.keys(Sanctum.Annotations.actions_of(tool)),
+          do: "#{tool.name}.#{action}"
+
+    hands =
+      for {tool, %{actions: actions}} <- Aqua.Hands.catalog(),
+          action <- Map.keys(actions),
+          do: "#{tool}.#{action}"
+
+    catalog ++ hands
+  end
+
   defp offer!(ctx, keys) do
     {:ok, _} =
       Cyfr.Test.AquaTool.call(ctx, %{"action" => "update", "name" => "aqua", "tools_add" => keys})
@@ -9278,6 +9587,7 @@ defmodule Aqua.ProgramTest do
       Aqua.Loop.Turn.tools(
         ctx,
         spec.offered,
+        spec.program && Prima.Drivers.named(spec.program.driver).tools,
         nil,
         Aqua.Reader.mark(Instances.a(), turn.thread_id)
       )
@@ -9323,8 +9633,9 @@ defmodule Aqua.ProgramTest do
 
   @long_tool String.duplicate("t", 61)
 
-  # Servers and tools of names that spell no one key, and definitions some
-  # harness would not carry whole, beside `gh:search`.
+  # Servers and tools of names that spell no one key, arguments no proxied
+  # call carries, and what one program or another would not take, beside
+  # `gh:search`.
   defp uncarried!(ctx) do
     stub = HTTPStub.open()
     tool = &%{search_tool() | "name" => &1}
@@ -9353,7 +9664,11 @@ defmodule Aqua.ProgramTest do
     for {name, path} <- [{"a__b", "/ab"}, {"ends_", "/ends"}, {"mcp", "/mcp"}],
         do: served!(ctx, stub, name, [search_tool()], path: path)
 
-    offer!(ctx, Map.keys(uncarried_reasons()) ++ ["gh:search"])
+    offer!(
+      ctx,
+      Map.keys(uncarried_reasons()) ++
+        ~w(gh:search gh:result_tool gh:error_tool gh:wordy gh:big gh:bare_result mcp:search)
+    )
   end
 
   defp uncarried_reasons,
@@ -9363,14 +9678,8 @@ defmodule Aqua.ProgramTest do
       ("gh:" <> @long_tool) => :name,
       "a__b:search" => :name,
       "ends_:search" => :name,
-      "mcp:search" => :name,
-      "gh:result_tool" => :uncarried,
-      "gh:error_tool" => :uncarried,
       "gh:act" => :uncarried,
       "gh:threaded" => :uncarried,
-      "gh:wordy" => :uncarried,
-      "gh:big" => :uncarried,
-      "gh:bare_result" => :uncarried,
       "gh:bare_action" => :uncarried,
       "gh:composed_action" => :uncarried
     }

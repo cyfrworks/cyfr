@@ -57,6 +57,13 @@ var (
 	// WhyUnanswered: the program did not answer its start, or CYFR's
 	// tools did not reach it, within the driver's bound.
 	WhyUnanswered = Why{"unanswered"}
+	// WhyUncertain: the program did not give the session the start names
+	// and did not say it is gone, so nothing ran and the session stays.
+	WhyUncertain = Why{"uncertain"}
+	// WhyAsked: the program asked the person something in a turn. The wire
+	// carries no question, and no driver answers one for the person: the
+	// native turn was stopped and nothing was answered.
+	WhyAsked = Why{"asked"}
 	// WhyServersUnlisted: the program did not list its MCP servers, so no
 	// name for CYFR's could be chosen beside the person's own.
 	WhyServersUnlisted = Why{"servers_unlisted"}
@@ -89,7 +96,7 @@ var (
 )
 
 // Whys are the codes an `ending` may name, in the wire's order.
-var Whys = []Why{WhyUnanswered, WhyServersUnlisted, WhyRefused, WhyOutdated, WhyUnsupported,
+var Whys = []Why{WhyUnanswered, WhyUncertain, WhyAsked, WhyServersUnlisted, WhyRefused, WhyOutdated, WhyUnsupported,
 	WhyEnded, WhyUnrunnable, WhyUnreadable, WhyUnfit, WhyTooManyTools, WhyBroken}
 
 func whyCodes() []string {
@@ -146,11 +153,6 @@ func (c *Conn) Emit(e *Event) error {
 // TextCutNote ends a text cut to fit one line of the wire.
 const TextCutNote = "…[CYFR cut this text to fit one line of the wire.]"
 
-// QuestionsDeclined is what a harness's model reads when a driver declines
-// its harness's own question tool: it is told to ask in its reply instead.
-const QuestionsDeclined = "CYFR does not take this tool's questions. Ask the person in your reply instead, " +
-	"in words, with the choices as a short list, and end your turn."
-
 // EmitText writes an event carrying text as its member `name`, cut to fit
 // one line when it would not, with a note saying so.
 func (c *Conn) EmitText(e *Event, name, text string) error {
@@ -182,6 +184,12 @@ func (c *Conn) refuseStanding(id, reason, program, version string) error {
 // harness's own account answer was signed out.
 func (c *Conn) RefuseSignedOut(id, reason string) error {
 	return c.Emit(NewEvent("refused").Set("id", id).Set("reason", reason).Set("account", SignedOut))
+}
+
+// RefuseAs refuses the command `id` for `reason` as one that is no plain
+// refusal, `why` one of Unsupported, Uncertain and Skipped.
+func (c *Conn) RefuseAs(id, why, reason string) error {
+	return c.Emit(NewEvent("refused").Set("id", id).Set("reason", reason).Set("why", why))
 }
 
 // Accept answers the command `id`: the harness took it.
@@ -300,7 +308,7 @@ func Unserved(c *Conn, end Fatal) int {
 }
 
 // command reads one command and hands it to the driver, but for what
-// brainwire answers for every driver: `update`, `status` and `check`, and,
+// brainwire answers for every driver, `update` and `status`, and,
 // before the driver first runs its program for
 // anything else, the program's version held to its floor,
 // which ends a start (`outdated` or `unsupported`) and refuses any other.
@@ -321,8 +329,6 @@ func (c *Conn) command(d Driver, line []byte) error {
 		return nil
 	case "status":
 		return c.startStatus(Str(members, "id"))
-	case "check":
-		return c.startCheck(Str(members, "id"))
 	}
 	if c.program != nil && !c.checkedOnce {
 		c.checkedOnce = true
@@ -347,8 +353,8 @@ func (c *Conn) checked(d Driver, t string, members map[string]json.RawMessage) e
 		}
 		return c.refuseStanding(Str(members, "id"), refusal.words, refusal.program, refusal.version)
 	}
-	// Its forget may need no program (cmd/cyfr-acp removes files).
-	if t == "models" {
+	// A driver says itself what a forget of a program not there leaves.
+	if t == "models" || t == "check" {
 		switch p := c.program; c.stands {
 		case Missing:
 			return c.refuseStanding(Str(members, "id"), p.Title+" is not installed.", Missing, "")

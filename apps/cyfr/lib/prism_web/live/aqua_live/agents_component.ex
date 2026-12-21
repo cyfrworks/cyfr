@@ -1190,31 +1190,22 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
       {_state, {:ask, _reason}} ->
         :no_answer
 
-      {_state, {:check, _reason}} when model in [nil, ""] ->
-        :check_failed
-
+      # A check speaks of the model it asked, and of no member on another.
       {state, {:check, _reason}} ->
-        if other_model?(known[program], model), do: stands(state, program), else: :check_failed
+        if Aqua.checked_for?(known[program], model),
+          do: :check_failed,
+          else: stands(state, known[program])
 
       {state, nil} ->
-        stands(state, program)
+        stands(state, known[program])
     end
   end
 
   # A program that has no way to say, one CYFR ships knowing its own models
   # need no sign-in apart.
-  defp stands("unknown", program) do
-    case Opus.Programs.Definition.brain(program) do
-      %{sign_in: :optional} -> :no_sign_in
-      _required_or_none -> :cannot_tell
-    end
-  end
-
-  defp stands(state, _program), do: Map.fetch!(@standings, state)
-
-  # Whether `model` is known to be another than the default one a check asks.
-  defp other_model?(%{listing: %{default: default}}, model), do: model != default
-  defp other_model?(_unlisted, _model), do: false
+  defp stands("unknown", %{shipped: %{sign_in: :optional}}), do: :no_sign_in
+  defp stands("unknown", _known), do: :cannot_tell
+  defp stands(state, _known), do: Map.fetch!(@standings, state)
 
   # A reagent member's key as the page last read its brain's row
   # (`Aqua.providers/1`): a brain that declares no need needs no key, one
@@ -1250,7 +1241,7 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
   # Whether a row says its program's state in the sentence a turn on it
   # is refused with: a row that is missing, or stands but cannot run.
   defp program_said?({state, _}),
-    do: state in [:program_missing, :program_disabled, :program_unfit]
+    do: state in [:program_missing, :program_disabled, :program_unfit, :program_left_out]
 
   defp program_said?(_status), do: false
 
@@ -2350,6 +2341,7 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
             <.withdrawn :if={@moving_to && @chosen_program} brains={@brains} value={@moving_to} />
             <.brain_choices brains={@brains} chosen={@shown} />
           </select>
+          <SetUp.not_offered />
         </form>
 
         <%!-- Each change writes the agent's model, so a reconnect replays
@@ -2600,6 +2592,9 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
           type="button"
           phx-click={@next == :check && "check_program"}
           phx-value-program={@program}
+          phx-value-id={@row && elem(@row, 0)}
+          phx-value-epoch={@row && elem(@row, 1)}
+          phx-value-member={@agent["name"]}
           disabled={@next != :check or check_off?(@known, @installs, @program)}
           aria-hidden={@seen != :check && "true"}
           data-test={if @next == :check, do: "check-failed-again", else: "check-failed-again-held"}
@@ -2733,7 +2728,8 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
 
   # The line as it is drawn: its words and its button now, what it said
   # and stood with before (`room`), and the button seen, while a check is
-  # out the one that stood as it began.
+  # out the one that stood as it began. Its Check is of the row it is drawn
+  # for, by its id and epoch.
   defp shown_line(%{program: program, room: room} = assigns) do
     {why, next} =
       line(assigns.standing, assigns.known[program], assigns.heard[program], assigns.told)
@@ -2743,6 +2739,7 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
     [
       why: why,
       next: next,
+      row: (assigns.known[program] || %{})[:shown],
       checked_at:
         if(next == :check, do: assigns.known[program].checked.at, else: room.checked_at),
       held: SetUp.room_of(room.said, why),
@@ -3162,6 +3159,7 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
           disabled={@access_closed}
         />
       </div>
+      <SetUp.not_offered />
       <.form_foot program={@program} listing={@listings[@program]}>
         <button
           type="submit"

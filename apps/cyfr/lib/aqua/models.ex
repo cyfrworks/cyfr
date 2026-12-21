@@ -61,7 +61,9 @@ defmodule Aqua.Models do
   whose talk is brain, with a kept folder and a command that starts with
   a brain's driver, enabled), which is signed in when the program says so;
   `:program_unfit` when it is not a program a brain runs in (Aqua's
-  browser and a bare harness among them), `:program_disabled` when it is
+  browser and a bare harness among them), `:program_left_out` when CYFR
+  drives it in Programs alone, its maker documenting no way to give it a
+  turn's instructions, `:program_disabled` when it is
   turned off, `:program_missing` when the athanor has no row of that
   name, the one state its install is offered in, and `:model_unavailable`
   when the store could not answer; each carries the name the agent names.
@@ -74,7 +76,8 @@ defmodule Aqua.Models do
            | :model_unavailable
            | :program_missing
            | :program_disabled
-           | :program_unfit, String.t()}
+           | :program_unfit
+           | :program_left_out, String.t()}
 
   # Aqua's brains, by name: the seeded model reagents, each read at its
   # newest installed release. Choosing another reagent as a brain is a
@@ -270,23 +273,63 @@ defmodule Aqua.Models do
     with {:ok, %{row: row_id}} <- program(ctx, name), do: Opus.Brain.models(ctx, row_id)
   end
 
+  @typedoc "What is known of a program row (`t:Opus.Brain.known/0`), and `shipped` (`known_program/2`)."
+  @type known :: map()
+
   @doc """
   What is known of the program `agent` names, at its row's epoch
   (`Opus.Brain.known/3`): how it stands, its version and its account, as its
   last status answered them, what it last listed and its last check. It
   never asks the program.
-  Nothing is known of a name whose row does not stand (`program/2`), or of
-  an agent that names no program.
+  Nothing is known of a name whose row does not stand as a brain's, one left
+  out of Aqua and crew standing all the same, or of an agent that names no
+  program. With it, `shipped`, what CYFR ships of the
+  driver that row runs (`Prima.Drivers`), nil where nothing is known: what a
+  page says of a program is that driver's, whatever the row is called.
   """
-  @spec known_program(Context.t(), map()) :: Opus.Brain.known()
+  @spec known_program(Context.t(), map()) :: known()
   def known_program(%Context{} = ctx, %{"program" => name}) when is_binary(name) do
-    case program(ctx, name) do
-      {:ok, %{row: row_id, epoch: epoch}} -> Opus.Brain.known(ctx, row_id, epoch)
-      {:error, _not_standing} -> Opus.Brain.nothing_known()
+    case standing(Arca.ProgramStorage.get(Context.actor(ctx), name)) do
+      {:ok, %{row: row_id, epoch: epoch, driver: driver}} ->
+        ctx |> Opus.Brain.known(row_id, epoch) |> Map.put(:shipped, Prima.Drivers.named(driver))
+
+      {:error, _not_standing} ->
+        nothing_known()
     end
   end
 
-  def known_program(%Context{}, _agent), do: Opus.Brain.nothing_known()
+  def known_program(%Context{}, _agent), do: nothing_known()
+
+  @doc "What `known_program/2` answers where nothing is known."
+  @spec nothing_known() :: known()
+  def nothing_known, do: Map.put(Opus.Brain.nothing_known(), :shipped, nil)
+
+  @doc """
+  The model a check of the program row named `program` asks: the one the
+  crew member `member`, or Aqua for nil, is on now where it runs on that
+  program, and nil, the program's own default, anywhere else.
+  """
+  @spec selected_model(Context.t(), String.t(), String.t() | nil) :: String.t() | nil
+  def selected_model(%Context{} = ctx, program, member \\ nil) when is_binary(program) do
+    name = member || Prima.AgentRef.soul_name()
+
+    with {:ok, agents, _refused} <- Aqua.Files.Agent.list(ctx),
+         %{program: ^program, model: model} <- Enum.find(agents, &(&1.name == name)) do
+      model
+    else
+      _on_another -> nil
+    end
+  end
+
+  @doc """
+  Whether the check `known` holds asked `model`, nil for the program's own
+  default (`Opus.Brain.same_model?/3`).
+  """
+  @spec checked_for?(known(), String.t() | nil) :: boolean()
+  def checked_for?(%{listing: listing, checked: %{} = checked}, model),
+    do: Opus.Brain.same_model?(listing, checked[:model], model)
+
+  def checked_for?(%{}, _model), do: false
 
   @doc """
   Watch the status, the check and the install or update of the program
@@ -297,7 +340,7 @@ defmodule Aqua.Models do
           optional(:status | :check | :update) => {pid(), reference()}
         }
   def watch_program(%Context{} = ctx, %{"program" => name}) when is_binary(name) do
-    case program(ctx, name) do
+    case standing(Arca.ProgramStorage.get(Context.actor(ctx), name)) do
       {:ok, %{row: row_id, epoch: epoch}} -> Opus.Brain.watch(ctx, row_id, epoch)
       {:error, _not_standing} -> %{}
     end
@@ -850,6 +893,17 @@ defmodule Aqua.Models do
   def pinned_program(%Context{} = ctx, row_id) when is_binary(row_id),
     do: suited(Arca.ProgramStorage.get_by_id(Context.actor(ctx), row_id))
 
+  # A row Aqua and crew may run on: a brain's row that stands (`standing/1`),
+  # else `{:error, {:program_left_out, name}}` for one CYFR drives in Programs
+  # alone (`works?`, `Prima.Drivers`), or why it does not stand.
+  defp suited(row) do
+    with {:ok, %{driver: driver, name: name} = program} <- standing(row) do
+      if match?(%{works?: true}, Prima.Drivers.named(driver)),
+        do: {:ok, program},
+        else: {:error, {:program_left_out, name}}
+    end
+  end
+
   # A row a brain runs in: `{:ok, %{row, epoch, name, driver}}` for an
   # enabled program whose talk is brain, with a kept folder and a command
   # that starts with a brain's driver (`Arca.ProgramStorage.driver/1`); else
@@ -858,7 +912,7 @@ defmodule Aqua.Models do
   # for a fit one that is disabled, `{:error, :program_missing}` or
   # `{:error, :unavailable}`. The holder checks the row again as it writes
   # (`Opus.Brain`).
-  defp suited({:ok, %{talk: "brain", home: "kept"} = row}) do
+  defp standing({:ok, %{talk: "brain", home: "kept"} = row}) do
     case {Arca.ProgramStorage.driver(row), row.enabled} do
       {nil, _enabled} ->
         {:error, {:program_unfit, row.name}}
@@ -871,9 +925,9 @@ defmodule Aqua.Models do
     end
   end
 
-  defp suited({:ok, row}), do: {:error, {:program_unfit, row.name}}
-  defp suited({:error, :not_found}), do: {:error, :program_missing}
-  defp suited({:error, _unanswered}), do: {:error, :unavailable}
+  defp standing({:ok, row}), do: {:error, {:program_unfit, row.name}}
+  defp standing({:error, :not_found}), do: {:error, :program_missing}
+  defp standing({:error, _unanswered}), do: {:error, :unavailable}
 
   # A brain is ready when an own or shared entry fits its need. A
   # reagent none of the list names is missing, as one with no release

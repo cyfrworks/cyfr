@@ -8,184 +8,191 @@ package main
 import (
 	"encoding/json"
 	"fmt"
-	"sort"
+	"maps"
+	"slices"
 	"strings"
-	"time"
 	"unicode"
 	"unicode/utf16"
 
 	"github.com/cyfr/locus/keeper/internal/brainwire"
 )
 
-// Claude Code's own protocol on its standard input and output, as the
-// driver speaks it: the command line a session starts with, the lines
-// written to it and the lines read back. It runs `-p` with stream-json in
-// and out; every line is one JSON object: `user` messages and
-// `control_request`/`control_response` in both directions. CYFR's tools
-// reach it through `mcp_set_servers`, one MCP stdio server, `cyfr-stub`,
-// given the tools on its command line, since an argument is bounded and a
-// tool list is not; the system prompt goes on the `initialize` request as
-// `appendSystemPrompt`, so the harness keeps its own prompt. These shapes
-// were read from Claude Code 2.1.318 and held on 2.1.323 in the live probe.
-//
-// The MCP servers a person set up in Claude Code itself (its user, local
-// and project configuration, a plugin's) stay beside CYFR's, as Codex's
-// stay beside its: they are the program's own, which CYFR neither decides
-// nor removes, hides or switches off. Claude Code starts them as it
-// starts, apart from the turn: one that fails to start, or wants a
-// sign-in, is left failed, and one that never answers is given up at
-// Claude Code's own connect timeout, 30 s (`MCP_TIMEOUT`), while the start
-// and the turn go on (2.1.323). Their calls are the program's own tools,
-// allowed like the rest, never CYFR's asks: none passes CYFR's gate, the
-// Aqua page's list or a member's access, which decide only what CYFR hands
-// the harness. A member's access (Default mode alone today) is Claude
-// Code's own setting over what it does with its own tools, and the driver
-// allows every call of theirs as it allows the rest: what a person's server
-// does when called is that server's, which no access covers, a read-only
-// one included were one offered.
+// The bridge (sdk/bridge.mjs) as the driver speaks to it: what starts it, the
+// jobs written to it and the lines it answers, which carry the SDK's own
+// types (sdk.d.ts of the version sdk/package.json pins).
 
-// baseArgv is what every session starts with: stream-json both ways,
-// partial messages for streaming, and every permission ask of the
-// harness's put to the driver.
-var baseArgv = []string{
-	"-p",
-	"--input-format", "stream-json",
-	"--output-format", "stream-json",
-	"--verbose",
-	"--include-partial-messages",
-	"--permission-prompt-tool", "stdio",
-}
-
-const (
-	// stubServer is the name CYFR's server takes unless a server of the
-	// person's own holds it (serverFor).
-	stubServer = "cyfr"
-	// stubBinary is CYFR's stub by its absolute path in the image
-	// (Dockerfile.locus), never by name: npx puts a project's own package
-	// binaries ahead of the PATH it inherits, so a name could run another.
+// nodePath and bridgePath are the image's (Dockerfile.locus), each
+// absolute, so no `node` of the person's is found in
+// their place, and stubBinary is CYFR's MCP stdio server. Vars, so a test can
+// put a stand-in there.
+var (
+	nodePath   = "/usr/local/bin/node"
+	bridgePath = "/opt/cyfr/lib/claude-code/bridge.mjs"
 	stubBinary = "/opt/cyfr/bin/cyfr-stub"
-	initID     = "cyfr-initialize"
-	statusID   = "cyfr-status"
-	toolsID    = "cyfr-tools"
-	// maxResultChars is what Claude Code takes from one tool call through
-	// `updatedInput`, measured on 2.1.318 (not measured again on the pinned
-	// 2.1.323): 50,000 characters arrive whole, 50,625 are replaced by its
-	// own note.
-	maxResultChars = 50000
 )
 
-// accessChoices are the access choices the driver lists, each with the
-// arguments Claude Code starts and resumes with in it; a start naming none
-// runs in the first. Default mode is the harness's default permission
-// mode: it asks the driver before each of its own tools, which the driver
-// allows, and before each of CYFR's, which CYFR's gate decides.
-var accessChoices = []brainwire.Access[[]string]{
-	{Choice: brainwire.Choice{ID: "default", Name: "Default mode"}, Native: []string{"--permission-mode", "default"}},
+// bridgeArgv starts the bridge on the SDK in the row's folder `home`, where
+// the program's install and its update put it.
+func bridgeArgv(home string) []string {
+	return []string{nodePath, bridgePath, sdk.Path(home, "sdk.mjs")}
 }
 
-// harnessArgv is the harness's command line: its own command, then the
-// base, a `--plugin-dir` for each of the athanor's packs in its space
-// (`brainwire.Packs`), which Claude Code loads as plugins for this
-// process alone, each named by its `.claude-plugin/plugin.json` or else
-// by its folder, beside the person's own; then the session, the start's
-// model and effort, its access's arguments and the harness's own tools.
-func harnessArgv(command, packs []string, session string, resume bool, config brainwire.Config, access []string) []string {
-	argv := append([]string{}, command...)
-	argv = append(argv, baseArgv...)
-	for _, pack := range packs {
-		argv = append(argv, "--plugin-dir", pack)
-	}
-	if resume {
-		argv = append(argv, "--resume", session)
-	} else {
-		argv = append(argv, "--session-id", session)
-	}
-	for _, pair := range [][2]string{
-		{"--model", config.Model},
-		{"--effort", config.Effort},
-	} {
-		if pair[1] != "" {
-			argv = append(argv, pair[0], pair[1])
-		}
-	}
-	argv = append(argv, access...)
-	if config.HarnessTools != nil {
-		argv = append(argv, "--tools", strings.Join(*config.HarnessTools, ","))
-	}
-	return argv
-}
-
-func controlRequest(id string, request map[string]any) []byte {
-	line, _ := brainwire.Marshal(map[string]any{"type": "control_request", "request_id": id, "request": request})
+// job is one line to the bridge.
+func job(members map[string]any) []byte {
+	line, _ := brainwire.Marshal(members)
 	return line
 }
 
-// initializeLine carries CYFR's system prompt, appended to the harness's.
-// The snapshot is off at every start: with it, a resume replays the prompt
-// the session was first started with and never reads this one (2.1.323).
-func initializeLine(system string) []byte {
-	request := map[string]any{"subtype": "initialize", "systemPromptSnapshot": false}
-	if system != "" {
-		request["appendSystemPrompt"] = system
-	}
-	return controlRequest(initID, request)
+// checkPrompt is the one short message a check sends.
+const checkPrompt = "Reply with the single word OK."
+
+// maxResultChars is what Claude Code takes from one tool call: a longer
+// result it saves to a file and hands its model the file's name (its
+// documentation of MCP output limits).
+const maxResultChars = 50000
+
+// accessChoices are the access choices the driver lists, each with the
+// permission mode a session starts and resumes in; a start naming none runs
+// in the first. In Default mode Claude Code asks before what its own rules do
+// not allow, and what it asks ends the turn: the driver allows nothing.
+var accessChoices = []brainwire.Access[string]{
+	{Choice: brainwire.Choice{ID: "default", Name: "Default mode"}, Native: "default"},
 }
 
-// statusLine asks the harness for its MCP servers, the person's own among
-// them, which it names as soon as it has read its configuration, before
-// any has started.
-func statusLine() []byte {
-	return controlRequest(statusID, map[string]any{"subtype": "mcp_status"})
+// reply is one line of the bridge's, by its `t`.
+type reply struct {
+	T       string          `json:"t"`
+	Words   string          `json:"words"`
+	Models  []listedModel   `json:"models"`
+	Servers []string        `json:"servers"`
+	Held    []string        `json:"held"`
+	Bound   []sessionServer `json:"bound"`
+	Message json.RawMessage `json:"message"`
+	// A check's outcome: the model asked for as the listing resolves it, what
+	// Claude Code said it ran with, the tools it called and its result.
+	Expected string      `json:"expected"`
+	Init     *sdkMessage `json:"init"`
+	Called   []string    `json:"called"`
+	Error    string      `json:"error"`
+	Result   *sdkMessage `json:"result"`
 }
 
-// listedServers are the servers' names a `mcp_status` answer lists, and
-// whether it lists them: `mcpServers` a list, empty when there are none.
-// An answer that lists none, or names a server without a name, says
-// nothing of the person's servers, so no name can be chosen beside them.
-func listedServers(response json.RawMessage) ([]string, bool) {
-	var status struct {
-		Servers *[]struct {
-			Name string `json:"name"`
-		} `json:"mcpServers"`
-	}
-	if json.Unmarshal(response, &status) != nil || status.Servers == nil {
-		return nil, false
-	}
-	names := make([]string, 0, len(*status.Servers))
-	for _, s := range *status.Servers {
-		if s.Name == "" {
-			return nil, false
+// listedModel is a ModelInfo, as far as the driver reads it.
+type listedModel struct {
+	Value       string   `json:"value"`
+	DisplayName string   `json:"displayName"`
+	Efforts     []string `json:"supportedEffortLevels"`
+}
+
+// sessionServer is an MCP server as a session names it.
+type sessionServer struct {
+	Name   string   `json:"name"`
+	Source string   `json:"source"`
+	Status string   `json:"status"`
+	Tools  []string `json:"tools"`
+}
+
+// ours says that the server is one the driver set, connected, and holds
+// exactly the tools `want`, sorted.
+func (s sessionServer) ours(want []string) bool {
+	return s.Source == "dynamic" && s.Status == "connected" && slices.Equal(slices.Sorted(slices.Values(s.Tools)), want)
+}
+
+// sdkMessage is an SDKMessage, as far as the driver reads it.
+type sdkMessage struct {
+	Type            string          `json:"type"`
+	Subtype         string          `json:"subtype"`
+	UUID            string          `json:"uuid"`
+	ParentToolUseID string          `json:"parent_tool_use_id"`
+	UserMessageIDs  []string        `json:"user_message_uuids"`
+	Event           json.RawMessage `json:"event"`
+	Message         json.RawMessage `json:"message"`
+	Error           string          `json:"error"`
+	RateLimitInfo   json.RawMessage `json:"rate_limit_info"`
+	// An init's.
+	Model   string          `json:"model"`
+	Tools   []string        `json:"tools"`
+	Servers []sessionServer `json:"mcp_servers"`
+	// A result's.
+	IsError        bool            `json:"is_error"`
+	Result         string          `json:"result"`
+	Errors         []string        `json:"errors"`
+	StopReason     string          `json:"stop_reason"`
+	TerminalReason string          `json:"terminal_reason"`
+	APIErrorStatus int             `json:"api_error_status"`
+	Usage          json.RawMessage `json:"usage"`
+	ModelUsage     json.RawMessage `json:"modelUsage"`
+}
+
+// main is a message of the main session, not of a subagent's.
+func (m *sdkMessage) main() bool { return m.ParentToolUseID == "" }
+
+// failing is why a check's outcome is no answer, or "": it ran with a tool or
+// a server, called one, answered from another model, or ended in anything but
+// a success with words in it.
+func (r *reply) failing() string {
+	switch {
+	case r.Result == nil || r.Init == nil:
+		return "Claude Code ended CYFR's check without a result."
+	case len(r.Init.Tools) > 0 || len(r.Init.Servers) > 0 || len(r.Called) > 0:
+		return "Claude Code ran CYFR's check with tools it was started without, so the check does not count."
+	case r.Error != "" || r.Result.IsError || r.Result.Subtype != "success":
+		kind := statusKinds[r.Result.APIErrorStatus]
+		if kind == "" {
+			kind = errorKind(r.Error)
 		}
-		names = append(names, s.Name)
+		return brainwire.Reason(errorSentence(kind), []byte(strings.Join(append([]string{r.Result.Result}, r.Result.Errors...), "\n")))
+	case r.Expected != "" && family(r.Init.Model) != family(r.Expected) || !r.answeredBy(r.Init.Model):
+		return "Claude Code answered CYFR's check with another model than the one asked for."
+	case strings.TrimSpace(r.Result.Result) == "":
+		return "Claude Code answered CYFR's check with nothing."
 	}
-	return names, true
+	return ""
 }
 
-// serverFor is the name CYFR's server takes beside the servers the harness
-// lists: `cyfr`, or else the first of `cyfr-2`, `cyfr-3`… that no listed
-// server takes. Claude Code names a tool `mcp__<server>__<tool>`, each
-// character of the server's name that is not a letter, a digit, `_` or
-// `-` written `_`, and a server the driver sets replaces one of the
-// person's of the same name, and a tool of the same whole name, for the
-// life of the process (2.1.323). A listed server takes a name when its
-// tools' prefix, `mcp__<its name so written>__`, begins with that name's,
-// `mcp__<name>__`: then a tool of theirs could be spelled as one of
-// CYFR's. So neither shadows the other: no server of theirs is named as
-// CYFR's, and no tool of theirs begins with CYFR's prefix.
+// answeredBy says whether the result counts words written by `model`.
+func (r *reply) answeredBy(model string) bool {
+	entries, _ := usageOf(r.Result.ModelUsage)
+	for name, counts := range entries {
+		if family(name) == family(model) && counts["output_tokens"] > 0 {
+			return true
+		}
+	}
+	return false
+}
+
+// family is a model's name without the context window Claude Code writes
+// after it (`[1m]`).
+func family(model string) string {
+	name, _, _ := strings.Cut(model, "[")
+	return name
+}
+
+// cyfrServer is the name CYFR's server takes unless a server of the person's
+// own holds it (serverFor).
+const cyfrServer = "cyfr"
+
+// serverFor is the name CYFR's server takes beside the servers Claude Code
+// lists: `cyfr`, or else the first of `cyfr-2`, `cyfr-3`… that none of them
+// takes (nameTaken), since a server set under the name of one of theirs would
+// replace it for the session.
 func serverFor(listed []string) string {
-	taken := func(name string) bool {
-		for _, other := range listed {
-			if strings.HasPrefix(toolPrefix(toolNamePart(other)), toolPrefix(name)) {
-				return true
-			}
-		}
-		return false
-	}
-	name := stubServer
-	for n := 2; taken(name); n++ {
-		name = fmt.Sprintf("%s-%d", stubServer, n)
+	name := cyfrServer
+	for n := 2; nameTaken(name, listed); n++ {
+		name = fmt.Sprintf("%s-%d", cyfrServer, n)
 	}
 	return name
+}
+
+// nameTaken says whether a tool of one of `others` could be spelled as one of
+// the server `name`'s. Claude Code names a tool `mcp__<server>__<tool>`, each
+// character of the server's name that is not a letter, a digit, `_` or `-`
+// written `_`, so a server takes a name when its tools' prefix begins with
+// that name's.
+func nameTaken(name string, others []string) bool {
+	return slices.ContainsFunc(others, func(other string) bool {
+		return strings.HasPrefix(toolPrefix(toolNamePart(other)), toolPrefix(name))
+	})
 }
 
 // toolNamePart is a server's name as Claude Code writes it in its tools'.
@@ -201,38 +208,8 @@ func toolNamePart(server string) string {
 // toolPrefix begins the name of each tool of CYFR's server `server`.
 func toolPrefix(server string) string { return "mcp__" + server + "__" }
 
-// stubTool is one tool as the stub's argument.
-func stubTool(t brainwire.Tool) (string, error) {
-	line, err := brainwire.StubArgument(t)
-	return string(line), err
-}
-
-// setToolsLine sets CYFR's tools: the stub `server` with each as one
-// argument, or no server when there are none. It sets only the servers the
-// driver sets; the person's own are untouched.
-func setToolsLine(id, server string, args []string) []byte {
-	servers := map[string]any{}
-	if len(args) > 0 {
-		servers[server] = map[string]any{"type": "stdio", "command": stubBinary, "args": args}
-	}
-	return controlRequest(id, map[string]any{"subtype": "mcp_set_servers", "servers": servers})
-}
-
-// userLine is a user message of content blocks in the harness's (the
-// Messages API's) shapes, under the uuid its results name it by.
-func userLine(content []any, uuid string) []byte {
-	line, _ := brainwire.Marshal(map[string]any{
-		"type":               "user",
-		"uuid":               uuid,
-		"message":            map[string]any{"role": "user", "content": content},
-		"parent_tool_use_id": nil,
-		"session_id":         "",
-	})
-	return line
-}
-
-// harnessBlocks are the wire's content blocks in the Messages API's shapes.
-func harnessBlocks(blocks []brainwire.Block) []any {
+// apiBlocks are the wire's content blocks in the Messages API's shapes.
+func apiBlocks(blocks []brainwire.Block) []any {
 	out := make([]any, 0, len(blocks))
 	for _, b := range blocks {
 		if b.Type == "text" {
@@ -245,50 +222,6 @@ func harnessBlocks(blocks []brainwire.Block) []any {
 		})
 	}
 	return out
-}
-
-// allowLine allows the ask `id` with the input the call runs with.
-func allowLine(id string, input any) []byte {
-	line, _ := brainwire.Marshal(map[string]any{
-		"type": "control_response",
-		"response": map[string]any{
-			"subtype":    "success",
-			"request_id": id,
-			"response":   map[string]any{"behavior": "allow", "updatedInput": input},
-		},
-	})
-	return line
-}
-
-// questionTool is the harness's own tool that asks the person a question
-// (2.1.323, probed).
-const questionTool = "AskUserQuestion"
-
-// denyLine refuses a permission with words the harness's model reads as
-// the tool's error.
-func denyLine(id, message string) []byte {
-	line, _ := brainwire.Marshal(map[string]any{
-		"type": "control_response",
-		"response": map[string]any{
-			"subtype":    "success",
-			"request_id": id,
-			"response":   map[string]any{"behavior": "deny", "message": message},
-		},
-	})
-	return line
-}
-
-// unansweredLine refuses a control request the driver does not answer.
-func unansweredLine(id, subtype string) []byte {
-	line, _ := brainwire.Marshal(map[string]any{
-		"type": "control_response",
-		"response": map[string]any{
-			"subtype":    "error",
-			"request_id": id,
-			"error":      fmt.Sprintf("CYFR does not answer %s", subtype),
-		},
-	})
-	return line
 }
 
 // bounded is `content` within what Claude Code takes from one call, the
@@ -316,39 +249,15 @@ func bounded(content string) string {
 	return kept.String()
 }
 
-// answeredInput is an ask's input with CYFR's answer: the call's arguments
-// and the answer as `result`, or as `error` for a refusal, which the stub
-// returns as the tool's content.
-func answeredInput(arguments map[string]any, content string, isError bool) map[string]any {
-	input := callArguments(arguments)
-	key := "result"
-	if isError {
-		key = "error"
-	}
-	input[key] = bounded(content)
-	return input
-}
-
-// callArguments are a call's arguments as the model made them, without
-// the members the stub answers from.
-func callArguments(input map[string]any) map[string]any {
-	out := make(map[string]any, len(input))
-	for k, v := range input {
-		if k != "result" && k != "error" {
-			out[k] = v
-		}
-	}
-	return out
-}
-
-// errorKind is the wire's error type for an error the harness typed an
-// assistant message with: its account's, the provider's, the request's
-// or the model's.
+// errorKind is the wire's error type for the error an assistant message
+// carries (SDKAssistantMessageError).
 func errorKind(err string) string {
 	switch err {
 	case "authentication_failed", "oauth_org_not_allowed", "account_on_hold", "verification_required",
-		"billing_error", "cloud_credential_error":
+		"cloud_credential_error":
 		return "authentication"
+	case "billing_error":
+		return "usage_limited"
 	case "rate_limit":
 		return "rate_limited"
 	case "overloaded":
@@ -361,75 +270,51 @@ func errorKind(err string) string {
 	return "provider_error"
 }
 
-// answerWait bounds the harness's answer to a start (its `initialize` and
-// its `mcp_status`) and to a work's `mcp_set_servers`, the answers the
-// driver holds a command for, as listingWait bounds a listing's: 2.1.323
-// answers each within a second (measured), and a start's first fetch of
-// the program is a listing's. A var, so a test can shorten it.
-var answerWait = listingWait
-
-// toolsLateSentence refuses a work whose tools the harness did not start
-// within answerWait.
-func toolsLateSentence() string {
-	return fmt.Sprintf("Claude Code did not start CYFR's tools within %d seconds, so the work was not begun; send it again.", int(answerWait/time.Second))
-}
-
-// unsendableSentence is the driver's kind for a turn whose request the
-// API refused for a message of the session's own history: a previous
-// message id it does not take (Claude Code 2.1.323 ended every later turn
-// of such a session so, its request's 400). Nothing the person sent was
-// invalid, and the session cannot go on, so the driver removes it
-// (result): the next message starts a fresh session from the thread's
-// posts. The API's own words follow it (failure).
-const unsendableSentence = "Claude Code's session holds a message its model's API no longer takes, so this session could not go on; nothing you sent was refused, and your next message starts a fresh one from this thread's posts"
-
-// unsendableWords are the API's words, in a failed result's `result`, for
-// that refusal; they are read there alone, never in what the model said.
-const unsendableWords = "diagnostics.previous_message_id"
+// statusKinds are the HTTP statuses of a failed request that say more than
+// its message's error: Claude Code types a 529 and a timeout `server_error`.
+var statusKinds = map[int]string{408: "timed_out", 429: "rate_limited", 504: "timed_out", 529: "overloaded"}
 
 // refusalSentence is the driver's kind for a turn the model refused to
-// answer and kept to (a result whose stop is `refusal`, 2.1.323): no
-// request of the person's was invalid, so it is said as what it is. The
-// model's own words follow it (failure).
+// answer (a result whose stop is `refusal`): no request of the
+// person's was invalid, so it is said as what it is.
 const refusalSentence = "Claude Code's model declined to answer this; rephrase the request, or choose another model"
 
-// limitSentence is the driver's kind for a rate limit, with when it lifts
-// when the harness said (rejectedUntil).
-func limitSentence(resets int64) string {
-	if resets <= 0 {
-		return "Claude Code reported a rate limit"
-	}
-	return "Claude Code reported a rate limit; " + brainwire.UntilWords(resets)
+// rateLimit is a limit Claude Code said was reached (SDKRateLimitInfo), which
+// it says of a plan's limits alone.
+type rateLimit struct {
+	Status   string  `json:"status"`
+	ResetsAt float64 `json:"resetsAt"`
 }
 
-// rejectedUntil is when a limit lifts by a `rate_limit_event`'s
-// `rate_limit_info`, in the shape T3 Code reads from a subscription's
-// session (ClaudeAdapterV2.ts: `status`, and `resetsAt` in Unix seconds; a
-// key's session sends none, as 2.1.323 sent none on one): its reset while
-// its status is `rejected`, or 0, a limit not reached or one that does not
-// read.
-func rejectedUntil(info json.RawMessage) int64 {
-	var limit struct {
-		Status string  `json:"status"`
-		Resets float64 `json:"resetsAt"`
+// reached is the limit a `rate_limit_event` says was reached, or nil.
+func reached(info json.RawMessage) *rateLimit {
+	var limit rateLimit
+	if json.Unmarshal(info, &limit) != nil || limit.Status != "rejected" {
+		return nil
 	}
-	if json.Unmarshal(info, &limit) != nil || limit.Status != "rejected" || limit.Resets <= 0 {
-		return 0
-	}
-	return int64(limit.Resets)
+	return &limit
 }
 
-// errorSentence is the driver's one-line kind of an error of the
-// harness's, which the harness's own words follow (failure). An account's
-// error says only what the type tells: the account or key the program ran
-// with was refused, its sign-in or a key in its environment; the Codex
-// driver says it alike.
+func (l *rateLimit) sentence() string {
+	if l.ResetsAt <= 0 {
+		return errorSentence("usage_limited")
+	}
+	return errorSentence("usage_limited") + "; " + brainwire.UntilWords(int64(l.ResetsAt))
+}
+
+// errorSentence is the driver's one-line kind of an error of Claude Code's,
+// which the program's own words follow (failure). An account's error says
+// only what the type tells: the account or key it ran with was refused.
 func errorSentence(kind string) string {
 	switch kind {
 	case "authentication":
 		return "The account or key Claude Code used was refused; check its sign-in on the program's terminal, or a key in its settings"
 	case "rate_limited":
-		return limitSentence(0)
+		return "Claude Code reported a rate limit"
+	case "usage_limited":
+		return "Claude Code reported a usage limit reached"
+	case "timed_out":
+		return "Claude Code's request timed out"
 	case "overloaded":
 		return "Claude Code reported its provider overloaded"
 	case "invalid_request":
@@ -440,106 +325,118 @@ func errorSentence(kind string) string {
 	return "Claude Code reported an error of its provider"
 }
 
-// harnessLine is one line of the harness's output, as far as the driver
-// reads it.
-type harnessLine struct {
-	Type            string          `json:"type"`
-	Subtype         string          `json:"subtype"`
-	Status          string          `json:"status"`
-	UUID            string          `json:"uuid"`
-	ParentToolUseID *string         `json:"parent_tool_use_id"`
-	UserMessageIDs  []string        `json:"user_message_uuids"`
-	Event           json.RawMessage `json:"event"`
-	Message         json.RawMessage `json:"message"`
-	Error           *string         `json:"error"`
-	IsError         *bool           `json:"is_error"`
-	NumTurns        *int            `json:"num_turns"`
-	Errors          []any           `json:"errors"`
-	ModelUsage      json.RawMessage `json:"model_usage_since_last_result"`
-	RequestID       string          `json:"request_id"`
-	Request         json.RawMessage `json:"request"`
-	Response        json.RawMessage `json:"response"`
-	APIErrorStatus  *int            `json:"api_error_status"`
-	StopReason      string          `json:"stop_reason"`
-	Result          json.RawMessage `json:"result"`
-	RateLimitInfo   json.RawMessage `json:"rate_limit_info"`
-}
-
-// main is a line of the main session, not of a subagent's.
-func (l *harnessLine) main() bool { return l.ParentToolUseID == nil || *l.ParentToolUseID == "" }
-
-// noTranscript is the result a `--resume` of a session the folder holds
-// no transcript of ends with, as Claude Code 2.1.318 wrote it and the
-// pinned 2.1.323 still did in the live probe: no turn
-// ran, and its errors name the session in the harness's own words
-// (claude_words.go).
-func (l *harnessLine) noTranscript() bool {
-	if l.Type != "result" || l.NumTurns == nil || *l.NumTurns != 0 {
-		return false
-	}
-	for _, e := range l.Errors {
-		if s, ok := e.(string); ok && strings.HasPrefix(s, noTranscriptWords) {
-			return true
-		}
-	}
-	return false
-}
-
-// harnessCounts are the wire's counts by the names the harness gives
-// them in each model's usage. Its thinking tokens are already inside its
-// output tokens and its cache writes of either lifetime inside its cache
-// writes, so neither is counted again.
-var harnessCounts = map[string]string{
+// countNames are the wire's counts by the names a ModelUsage gives them. Its
+// thinking tokens are inside its output tokens and its cache writes of either
+// lifetime inside its cache writes, so neither is counted again.
+var countNames = map[string]string{
 	"input_tokens":       "inputTokens",
 	"output_tokens":      "outputTokens",
 	"cache_read_tokens":  "cacheReadInputTokens",
 	"cache_write_tokens": "cacheCreationInputTokens",
 }
 
-// accounting reads a result's usage as Claude Code 2.1.323 reports it:
-// `model_usage_since_last_result`, each model's usage of every request
-// the harness made since its last result, its side requests included,
-// keyed by the model. The result's own `usage` counts the main requests
-// alone, which that already holds, so it is not read: adding it would
-// count them twice. A result with no such usage, as before the
-// harness's first request, is "unavailable", never zeros; one with an
-// entry or a count that does not read is "partial", with the models that
-// did; otherwise "complete".
-func accounting(raw json.RawMessage) (string, []brainwire.ModelCounts) {
-	var byModel map[string]json.RawMessage
-	if len(raw) == 0 || json.Unmarshal(raw, &byModel) != nil || byModel == nil {
-		return "unavailable", nil
-	}
-	names := make([]string, 0, len(byModel))
-	for name := range byModel {
-		names = append(names, name)
-	}
-	sort.Strings(names)
-	read := "complete"
-	models := []brainwire.ModelCounts{}
-	for _, name := range names {
-		counts, ok := modelCountsOf(byModel[name])
-		if !ok || !brainwire.IsID(name) || len(models) == brainwire.MaxList {
-			read = "partial"
-			continue
-		}
-		models = append(models, brainwire.ModelCounts{Model: name, Counts: counts})
-	}
-	return read, models
+// turnNames are the same of a result's own `usage`.
+var turnNames = map[string]string{
+	"input_tokens":       "input_tokens",
+	"output_tokens":      "output_tokens",
+	"cache_read_tokens":  "cache_read_input_tokens",
+	"cache_write_tokens": "cache_creation_input_tokens",
 }
 
-func modelCountsOf(raw json.RawMessage) (map[string]uint64, bool) {
+type counts = map[string]uint64
+
+// usageOf is each model's counts of a result's `modelUsage`, and whether every
+// one of them read; nil when it carries none.
+func usageOf(raw json.RawMessage) (map[string]counts, bool) {
+	var entries map[string]json.RawMessage
+	if json.Unmarshal(raw, &entries) != nil || entries == nil {
+		return nil, false
+	}
+	read, whole := map[string]counts{}, true
+	for model, entry := range entries {
+		if c, ok := countsOf(entry, countNames); ok && brainwire.IsID(model) {
+			read[model] = c
+		} else {
+			whole = false
+		}
+	}
+	return read, whole
+}
+
+func countsOf(raw json.RawMessage, names map[string]string) (counts, bool) {
 	var usage map[string]json.RawMessage
 	if json.Unmarshal(raw, &usage) != nil || usage == nil {
 		return nil, false
 	}
-	counts := map[string]uint64{}
-	for name, key := range harnessCounts {
+	read := counts{}
+	for name, key := range names {
 		var n uint64
 		if !brainwire.IsCount(usage[key]) || json.Unmarshal(usage[key], &n) != nil {
 			return nil, false
 		}
-		counts[name] = n
+		read[name] = n
 	}
-	return counts, true
+	return read, true
+}
+
+// ledger is what the session has counted so far. A result's `modelUsage` is a
+// running total of every request of the session's, its subagents' and side
+// requests included, so what a result adds is its total less the last one's.
+// A resumed session's begins with what its earlier processes counted, which
+// nothing says apart (`known` is false until its first result): that result
+// is said by its own `usage`, the main requests' alone, and so `partial`.
+type ledger struct {
+	known bool
+	total map[string]counts
+	// model is the one the turn under way runs on.
+	model string
+}
+
+func (l *ledger) result(m sdkMessage) (string, []brainwire.ModelCounts) {
+	total, whole := usageOf(m.ModelUsage)
+	// A result written as a session failed carries an empty total.
+	if total == nil || len(total) == 0 && len(l.total) > 0 {
+		return "unavailable", nil
+	}
+	last, known := l.total, l.known
+	if !whole {
+		// A model whose entry did not read stands where it last did.
+		for model, c := range last {
+			if _, read := total[model]; !read {
+				total[model] = c
+			}
+		}
+	}
+	l.total, l.known = total, true
+	if !known {
+		c, ok := countsOf(m.Usage, turnNames)
+		if !ok || !brainwire.IsID(l.model) {
+			return "unavailable", nil
+		}
+		return "partial", []brainwire.ModelCounts{{Model: l.model, Counts: c}}
+	}
+	// A total below the last began anew.
+	for model, c := range last {
+		for name, n := range c {
+			if total[model][name] < n {
+				last = nil
+			}
+		}
+	}
+	read := "complete"
+	if !whole {
+		read = "partial"
+	}
+	models := []brainwire.ModelCounts{}
+	for _, model := range slices.Sorted(maps.Keys(total)) {
+		added, any := counts{}, false
+		for name, n := range total[model] {
+			added[name] = n - last[model][name]
+			any = any || added[name] > 0
+		}
+		if any && len(models) < brainwire.MaxList {
+			models = append(models, brainwire.ModelCounts{Model: model, Counts: added})
+		}
+	}
+	return read, models
 }

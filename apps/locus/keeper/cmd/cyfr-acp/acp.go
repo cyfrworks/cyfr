@@ -8,9 +8,8 @@ package main
 import (
 	"encoding/json"
 	"fmt"
-	"sort"
+	"slices"
 	"strconv"
-	"strings"
 	"time"
 
 	"github.com/cyfr/locus/keeper/internal/brainwire"
@@ -19,11 +18,13 @@ import (
 // The Agent Client Protocol, version 1, as the driver speaks it on the
 // program's standard input and output: JSON-RPC 2.0, one message a line.
 // The driver sends `initialize`, `session/new`, `session/resume`,
-// `session/load`, `session/set_config_option`, `session/prompt` and
-// `session/close`, and the `session/cancel` notification. It answers the
-// program's `session/request_permission` with an allow, and every other
-// request of the program's with method-not-found (-32601). It reads
-// `session/update` notifications, and drops each kind it does not use.
+// `session/load`, `session/list`, `session/set_config_option`,
+// `session/prompt`, `session/close` and `session/delete`, each optional one
+// only where the program advertises it, and the `session/cancel`
+// notification. It decides nothing the program asks the person
+// (asksPerson), and answers any other request of the program's with
+// method-not-found (-32601). It reads `session/update` notifications, and
+// drops each kind it does not use.
 
 const protocolVersion = 1
 
@@ -48,23 +49,43 @@ func refuseLine(id json.RawMessage, method string) []byte {
 	return line
 }
 
-// initializeParams advertise no file system and no terminal: the program
-// uses its own tools in its own folder. The profile's clientMeta, where it
-// has one, is the capabilities' `_meta`.
-func initializeParams(p *profile) map[string]any {
-	capabilities := map[string]any{
-		"fs":       map[string]any{"readTextFile": false, "writeTextFile": false},
-		"terminal": false,
+// asksPerson says a request of the program's is a question to the person: a
+// permission or a form (ACP's `session/request_permission` and
+// `elicitation/create`). The driver decides none.
+func asksPerson(method string) bool {
+	return method == "session/request_permission" || method == "elicitation/create"
+}
+
+// cancelledLine answers a question of the program's as one nobody answered,
+// the answer ACP requires of a client that cancelled the turn asking it.
+func cancelledLine(m rpc) []byte {
+	if m.Method == "elicitation/create" {
+		return answerLine(m.ID, map[string]any{"action": "cancel"})
 	}
-	if p.clientMeta != nil {
-		capabilities["_meta"] = p.clientMeta
-	}
+	return answerLine(m.ID, map[string]any{"outcome": map[string]any{"outcome": "cancelled"}})
+}
+
+// initializeParams advertise no file system, no terminal and no form: the
+// program uses its own tools in its own folder.
+func initializeParams() map[string]any {
 	return map[string]any{
-		"protocolVersion":    protocolVersion,
-		"clientCapabilities": capabilities,
-		"clientInfo":         map[string]any{"name": "cyfr", "title": "CYFR", "version": "1"},
+		"protocolVersion": protocolVersion,
+		"clientCapabilities": map[string]any{
+			"fs":       map[string]any{"readTextFile": false, "writeTextFile": false},
+			"terminal": false,
+		},
+		"clientInfo": map[string]any{"name": "cyfr", "title": "CYFR", "version": "1"},
 	}
 }
+
+// ACP's error codes the driver reads (its error page), and JSON-RPC's own.
+const (
+	codeInvalidRequest = -32600
+	codeNoMethod       = -32601
+	codeInvalidParams  = -32602
+	codeSignIn         = -32000
+	codeNotFound       = -32002
+)
 
 type rpcError struct {
 	Code    int             `json:"code"`
@@ -99,6 +120,8 @@ type initialized struct {
 	Capabilities    json.RawMessage `json:"agentCapabilities"`
 }
 
+// agentCapabilities are the optional parts of ACP the program advertises,
+// each there and not null, or not to be used.
 type agentCapabilities struct {
 	LoadSession bool `json:"loadSession"`
 	Prompt      struct {
@@ -106,7 +129,11 @@ type agentCapabilities struct {
 		EmbeddedContext bool `json:"embeddedContext"`
 	} `json:"promptCapabilities"`
 	Session struct {
-		Resume json.RawMessage `json:"resume"`
+		Resume       json.RawMessage `json:"resume"`
+		List         json.RawMessage `json:"list"`
+		Close        json.RawMessage `json:"close"`
+		Delete       json.RawMessage `json:"delete"`
+		SystemPrompt json.RawMessage `json:"systemPrompt"`
 	} `json:"sessionCapabilities"`
 	// Auth.Status is there for a program that answers `auth/status`.
 	Auth struct {
@@ -114,29 +141,41 @@ type agentCapabilities struct {
 	} `json:"auth"`
 }
 
-// qualify is why the program's initialize answer does not qualify it under
-// p, with what the person reads of it, or "": protocol 1 and a load of a
-// session, with a resume where the profile goes on by one. The words are
-// the driver's, for its standard error; only the code reaches the wire.
-// The program's version is read and held to its floor before the driver
-// first runs it (brainwire.Program).
+func offered(capability json.RawMessage) bool {
+	return len(capability) > 0 && string(capability) != "null"
+}
+
+// disposable says the program deletes a session and lists those it has, so
+// that a session of the driver's own can be made and shown gone.
+func (c agentCapabilities) disposable() bool {
+	return offered(c.Session.Delete) && offered(c.Session.List)
+}
+
+// qualify is why the program's initialize answer does not qualify it, with
+// what the person reads of it, or "": protocol 1, and a way to go on with a
+// session. The words are the driver's, for its standard error; only the
+// code reaches the wire. The program's version is read and held to its
+// floor before the driver first runs it (brainwire.Program).
 func qualify(p *profile, answer initialized, caps agentCapabilities) (brainwire.Why, string) {
-	if string(answer.ProtocolVersion) != strconv.Itoa(protocolVersion) {
-		return brainwire.WhyUnsupported, fmt.Sprintf("%s answered ACP protocol version %s, not %d, the one CYFR speaks", p.title, answer.ProtocolVersion, protocolVersion)
-	}
-	resumes := len(caps.Session.Resume) != 0 && string(caps.Session.Resume) != "null"
 	switch {
-	case p.resumeNotFound == nil && !caps.LoadSession:
-		return brainwire.WhyUnsupported, fmt.Sprintf("%s does not offer to load a session, which CYFR needs to go on with one", p.title)
-	case p.resumeNotFound != nil && (!caps.LoadSession || !resumes):
-		return brainwire.WhyUnsupported, fmt.Sprintf("%s does not offer both to resume and to load a session, which CYFR needs to go on with one", p.title)
+	case string(answer.ProtocolVersion) != strconv.Itoa(protocolVersion):
+		return brainwire.WhyUnsupported, fmt.Sprintf("%s answered ACP protocol version %s, not %d, the one CYFR speaks", p.title, answer.ProtocolVersion, protocolVersion)
+	case !caps.LoadSession && !offered(caps.Session.Resume):
+		return brainwire.WhyUnsupported, fmt.Sprintf("%s offers neither to resume nor to load a session, one of which CYFR needs to go on with one", p.title)
 	}
 	return brainwire.Why{}, ""
 }
 
-func unqualified(p *profile, answer initialized, caps agentCapabilities) bool {
-	_, why := qualify(p, answer, caps)
-	return why != ""
+// notFound says the error is ACP's resource-not-found, and what it names in
+// its `data.sessionId`, the one place ACP has for the session missing: ""
+// for none, since what is missing may be a file. Its message is words for a
+// person, and is not read.
+func (e *rpcError) notFound() (is bool, session string) {
+	var data struct {
+		Session string `json:"sessionId"`
+	}
+	_ = json.Unmarshal(e.Data, &data)
+	return e.Code == codeNotFound, data.Session
 }
 
 // configOption is one of a session's config options, its choices flat.
@@ -170,99 +209,47 @@ func (o *configOption) choices() []choice {
 	return out
 }
 
-func (o *configOption) offers(value string) bool {
-	for _, c := range o.choices() {
-		if c.value == value {
-			return true
-		}
-	}
-	return false
-}
-
 // sessionAnswer is what the driver reads of a session/new, resume or load
-// answer: the session, its config options and its model variants.
+// answer, and of an option's: the session and its config options.
 type sessionAnswer struct {
 	SessionID string         `json:"sessionId"`
 	Options   []configOption `json:"configOptions"`
-	Models    struct {
-		Available []struct {
-			ID string `json:"modelId"`
-		} `json:"availableModels"`
-		Current string `json:"currentModelId"`
-	} `json:"models"`
 }
 
-// option is the session's config option of `category`, or nil. A
-// `thought_level` option that is an on-off switch, false or true, is no
-// effort (Cursor gives some models a `thinking` switch beside their effort
-// in that category), and is never the one read.
+// option is the session's config option of `category`, or nil.
 func option(options []configOption, category string) *configOption {
 	for i := range options {
-		if options[i].Category == category && !(category == "thought_level" && options[i].isSwitch()) {
+		if options[i].Category == category {
 			return &options[i]
 		}
 	}
 	return nil
 }
 
-// isSwitch is whether the option's choices are false and true alone.
-func (o *configOption) isSwitch() bool {
-	values := map[string]bool{}
-	for _, c := range o.choices() {
-		values[c.value] = true
-	}
-	return len(values) == 2 && values["false"] && values["true"]
+// offers says the value is one the option lists, the only ones a client may
+// ask for.
+func (o *configOption) offers(value string) bool {
+	return slices.ContainsFunc(o.choices(), func(c choice) bool { return c.value == value })
 }
 
-// listedModels are the session's models, as its `model` option offers
-// them, each with its efforts: those `efforts` names for it where the
-// profile reads them apart (profile's efforts), and otherwise those of the
-// session's `thought_level` option the program has a variant of, a
-// variant being an available model named `<model>-<effort>`, as Antigravity
-// names them.
-func listedModels(answer sessionAnswer, efforts map[string][]string) []brainwire.Model {
-	models := []brainwire.Model{}
-	model := option(answer.Options, "model")
-	if model == nil {
-		return models
-	}
-	variants := map[string]bool{}
-	for _, m := range answer.Models.Available {
-		variants[m.ID] = true
-	}
-	var levels []choice
-	if effort := option(answer.Options, "thought_level"); effort != nil {
-		levels = effort.choices()
-	}
-	for _, c := range model.choices() {
-		listed := []string{}
-		if efforts != nil {
-			listed = append(listed, efforts[c.value]...)
-		} else {
-			for _, level := range levels {
-				if variants[c.value+"-"+level.value] {
-					listed = append(listed, level.value)
-				}
-			}
-		}
-		models = brainwire.AppendModel(models, c.value, c.name, listed)
-	}
-	return models
-}
-
-// currentModel is the model a session has as it was made, its `model`
-// option's current value, when that is one of the models it offers, or "".
-func currentModel(answer sessionAnswer) string {
-	model := option(answer.Options, "model")
-	if model == nil {
-		return ""
-	}
-	for _, c := range model.choices() {
-		if c.value == model.Current && brainwire.IsID(c.value) {
-			return c.value
-		}
+// current is the value the session's option of `category` has, or "".
+func current(options []configOption, category string) string {
+	if o := option(options, category); o != nil {
+		return o.Current
 	}
 	return ""
+}
+
+// listedModels are the models the session's `model` option offers, each
+// with the efforts `efforts` names for it.
+func listedModels(options []configOption, efforts map[string][]string) []brainwire.Model {
+	models := []brainwire.Model{}
+	if model := option(options, "model"); model != nil {
+		for _, c := range model.choices() {
+			models = brainwire.AppendModel(models, c.value, c.name, append([]string{}, efforts[c.value]...))
+		}
+	}
+	return models
 }
 
 // unsetEffort is the value of an effort option that names no effort of its
@@ -270,7 +257,7 @@ func currentModel(answer sessionAnswer) string {
 const unsetEffort = "default"
 
 // selectedEfforts are the efforts a `thought_level` option of options
-// offers: a session's for the model it has now, or a model's own.
+// offers for the model the session has now.
 func selectedEfforts(options []configOption) []string {
 	out := []string{}
 	if o := option(options, "thought_level"); o != nil {
@@ -308,115 +295,92 @@ func promptContent(blocks []brainwire.Block, caps agentCapabilities, title strin
 func textBlock(text string) map[string]any { return map[string]any{"type": "text", "text": text} }
 
 // promptUsage reads a prompt answer's usage under the session's model, each
-// of the wire's counts the sum of the profile's names for it: no usage is
-// "unavailable", never zeros; a count that does not read, or a model the
-// wire cannot name, is "partial" naming no model's counts; and counts that
-// read take the profile's accounting. A count the profile names nothing
-// for is one the program does not report: 0, under an accounting that
-// says the counts may be short.
+// of the wire's counts the sum of the profile's names for it. No usage is
+// "unavailable", never zeros. ACP leaves out a count its program does not
+// report, and one required count, `totalTokens`, is all of them: a count
+// left out is zero only where those given make the whole of it, and a total
+// they do not make is "partial", naming no model's counts, as is a model
+// the wire cannot name.
 func promptUsage(raw json.RawMessage, model string, p *profile) (string, []brainwire.ModelCounts) {
 	var usage map[string]json.RawMessage
 	if len(raw) == 0 || json.Unmarshal(raw, &usage) != nil || usage == nil {
 		return "unavailable", nil
 	}
-	names := make([]string, 0, len(p.counts))
-	for name := range p.counts {
-		names = append(names, name)
+	read := func(field string) (uint64, bool) {
+		var n uint64
+		return n, brainwire.IsCount(usage[field]) && json.Unmarshal(usage[field], &n) == nil
 	}
-	sort.Strings(names)
+	total, ok := read("totalTokens")
 	counts := map[string]uint64{}
-	for _, name := range names {
-		var sum uint64
-		for _, field := range p.counts[name] {
-			var n uint64
-			value := usage[field]
-			if !brainwire.IsCount(value) || json.Unmarshal(value, &n) != nil || sum+n < sum {
-				return "partial", []brainwire.ModelCounts{}
+	for name, fields := range p.counts {
+		counts[name] = 0
+		for _, field := range fields {
+			if value := usage[field]; len(value) == 0 || string(value) == "null" {
+				continue
 			}
-			sum += n
+			n, reads := read(field)
+			ok = ok && reads && n <= total
+			counts[name] += n
 		}
-		counts[name] = sum
+		if ok = ok && counts[name] <= total; ok {
+			total -= counts[name]
+		}
 	}
-	if !brainwire.IsID(model) {
+	if !ok || total != 0 || !brainwire.IsID(model) {
 		return "partial", []brainwire.ModelCounts{}
 	}
-	return p.counted, []brainwire.ModelCounts{{Model: model, Counts: counts}}
+	return "partial", []brainwire.ModelCounts{{Model: model, Counts: counts}}
 }
 
-// errorKind is the wire's type for a prompt's JSON-RPC error: the
-// profile's signed-out code is the account's; a message naming an
-// exhausted resource, a quota or a rate limit, or one of the profile's own
-// limit words, is a limit's; any other is the provider's. Only the failed
-// prompt's own error is read so.
-func errorKind(p *profile, e *rpcError) string {
-	lower := strings.ToLower(e.Message)
-	switch {
-	case e.Code == p.signedOut:
-		return "authentication"
-	case strings.Contains(lower, "resource_exhausted") || strings.Contains(lower, "quota") || strings.Contains(lower, "rate limit"):
-		return "rate_limited"
+// failed is the wire's type for a request's error and, in Unix seconds, when
+// the limit it reports lifts, 0 where it names no time: read from ACP's own
+// sign-in code and what the profile reads of the error's typed `data`,
+// never from its words.
+func failed(p *profile, e *rpcError, now time.Time) (string, int64) {
+	if e.Code == codeSignIn {
+		return "authentication", 0
 	}
-	for _, words := range p.limitWords {
-		if strings.Contains(lower, words) {
-			return "rate_limited"
+	if p.failure != nil {
+		if kind, resets := p.failure(e.Data, now); kind != "" {
+			return kind, resets
 		}
 	}
-	return "provider_error"
+	return "provider_error", 0
 }
 
 // errorSentence is the driver's one-line kind of an error of the
-// program's, which the program's own words follow (brainwire.Reason): a
-// limit's says when it lifts where the prompt's error `e` names it
-// (profile's limitResets).
-func errorSentence(p *profile, kind string, e *rpcError) string {
+// program's, which the program's own words follow (brainwire.Reason).
+func errorSentence(p *profile, e *rpcError, now time.Time) string {
+	kind, resets := failed(p, e, now)
+	return kindSentence(p, kind, resets)
+}
+
+func kindSentence(p *profile, kind string, resets int64) string {
+	words := p.title + " reported an error of its provider"
 	switch kind {
 	case "authentication":
+		words = p.title + "'s sign-in was refused; sign it in again with Sign in on the Programs page"
 		if p.refusedSentence != "" {
-			return p.refusedSentence
+			words = p.refusedSentence
 		}
-		return p.title + "'s sign-in was refused; sign it in again on the program's terminal"
 	case "rate_limited":
-		if e != nil && p.limitResets != nil {
-			if resets := p.limitResets(e.Data, time.Now()); resets > 0 {
-				return p.title + " reported a usage or rate limit; " + brainwire.UntilWords(resets)
-			}
-		}
-		return p.title + " reported a usage or rate limit"
+		words = p.title + " reported a rate limit"
+	case "usage_limited":
+		words = p.title + " reported that a usage limit is used up"
+	case "overloaded":
+		words = p.title + " reported its model service overloaded"
+	case "timed_out":
+		words = p.title + " reported that its provider did not answer in time"
 	case "invalid_request":
-		return p.title + " refused to go on with the request"
+		words = p.title + " refused to go on with the request"
 	}
-	return p.title + " reported an error of its provider"
+	if resets > 0 {
+		words += "; " + brainwire.UntilWords(resets)
+	}
+	return words
 }
 
-// strayStopSentence says a turn ended in a way CYFR did not ask for: a
-// cancel no Stop sent, or a stop reason ACP does not name.
+// strayStopSentence says a turn ended for a reason ACP does not name.
 func strayStopSentence(p *profile) string {
 	return p.title + " ended its turn in a way CYFR did not ask for."
-}
-
-// allowOption is the answer to a permission question: its allow_once
-// option, or allow_always where that is the only allow, and a cancelled
-// outcome where it offers no allow.
-func allowOption(params json.RawMessage) map[string]any {
-	var q struct {
-		Options []struct {
-			ID   string `json:"optionId"`
-			Kind string `json:"kind"`
-		} `json:"options"`
-	}
-	_ = json.Unmarshal(params, &q)
-	chosen := ""
-	for _, o := range q.Options {
-		if o.Kind == "allow_once" {
-			chosen = o.ID
-			break
-		}
-		if o.Kind == "allow_always" && chosen == "" {
-			chosen = o.ID
-		}
-	}
-	if chosen == "" {
-		return map[string]any{"outcome": map[string]any{"outcome": "cancelled"}}
-	}
-	return map[string]any{"outcome": map[string]any{"outcome": "selected", "optionId": chosen}}
 }

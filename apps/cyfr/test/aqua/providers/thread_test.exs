@@ -22,6 +22,8 @@ defmodule Aqua.Providers.ThreadTest do
   # credential may not.
   use ExUnit.Case, async: false
 
+  import Ecto.Query, only: [from: 2]
+
   alias Cyfr.Test.Instances
 
   require Ecto.Query
@@ -237,7 +239,7 @@ defmodule Aqua.Providers.ThreadTest do
            "post is a chain's alone, and the two reads are the person's and a chain's" do
       actions = Tool.definition().annotations.actions
 
-      assert map_size(actions) == 15
+      assert map_size(actions) == 16
 
       for {name, spec} <- Map.drop(actions, ["post", "search", "events"]) do
         assert spec.planes == [:external], "#{name} is reachable in-chain"
@@ -1415,6 +1417,140 @@ defmodule Aqua.Providers.ThreadTest do
       assert {:ok, %{status: "cancelled"}} = Aqua.Tape.turn(ctx, turn_id)
     end
 
+    # A copy is what a program was not shown to have removed: whatever its
+    # driver, whether the thread holds its session now or let go of it, and
+    # until the removal is confirmed or the folder it lies in is emptied.
+    test "the card and the receipt name every program whose copy of the thread is not known to be gone",
+         %{ctx: ctx, thread: thread} do
+      actor = Sanctum.Context.actor(ctx)
+      claude = program_row!(ctx, "my-harness", Opus.Programs.Definition.brain("claude-code"))
+      opencode = program_row!(ctx, "opencode", Opus.Programs.Definition.brain("opencode"))
+      codex = program_row!(ctx, "codex", Opus.Programs.Definition.brain("openai-codex"))
+      assert sentence(ctx, thread) == "It cannot be brought back."
+
+      # One program: its session held now, then let go of by Start afresh with
+      # its removal owed (its row disabled, say, so it is not asked), then
+      # refused.
+      one =
+        "It cannot be brought back. OpenCode may keep copies. Empty folder in Programs clears " <>
+          "its local files."
+
+      worked_on!(thread, opencode)
+      assert sentence(ctx, thread) == one
+      assert :ok = Aqua.Tape.start_afresh(ctx, thread.id, 0)
+      assert sentence(ctx, thread) == one
+      settled!(actor, thread, 0, "refused")
+      assert sentence(ctx, thread) == one
+
+      # A thread that moved on to another program: both.
+      worked_on!(thread, claude)
+
+      both =
+        "It cannot be brought back. Claude Code and OpenCode may keep copies. Empty folder in " <>
+          "Programs clears their local files."
+
+      assert sentence(ctx, thread) == both
+
+      # A removal confirmed names its program no more.
+      assert :ok = Aqua.Tape.start_afresh(ctx, thread.id, 1)
+      settled!(actor, thread, 1, "applied")
+      assert sentence(ctx, thread) == one
+
+      # The delete of a thread says after it what the card said before.
+      worked_on!(thread, codex)
+
+      {:ok, %{takes: takes}} =
+        Sanctum.Catalog.describe(ctx, "thread.delete", %{"thread" => thread.id})
+
+      args = Map.merge(%{"action" => "delete", "thread" => thread.id}, takes)
+      assert {:ok, %{copies: copies} = went} = call(ctx, args)
+      assert Enum.sort(copies) == ["OpenAI Codex", "OpenCode"]
+
+      assert {:ok, %{details: %{"copies" => said}}} =
+               Aqua.Providers.Thread.described_delete(ctx, args, went)
+
+      assert said =~ ~r/^(OpenAI Codex and OpenCode|OpenCode and OpenAI Codex) may keep copies\./
+    end
+
+    test "a delete no program worked in says nothing of copies", %{ctx: ctx, thread: thread} do
+      {:ok, %{takes: takes}} =
+        Sanctum.Catalog.describe(ctx, "thread.delete", %{"thread" => thread.id})
+
+      args = Map.merge(%{"action" => "delete", "thread" => thread.id}, takes)
+      assert {:ok, %{copies: []} = went} = call(ctx, args)
+      assert {:ok, %{details: details}} = Aqua.Providers.Thread.described_delete(ctx, args, went)
+      refute Map.has_key?(details, "copies")
+    end
+
+    test "the card names a program that only read the thread too", %{ctx: ctx, thread: reader} do
+      actor = Sanctum.Context.actor(ctx)
+      {:ok, target} = Threads.daily(actor, Date.add(reader.day, -1))
+
+      {:ok, %{turn: turn}} =
+        Aqua.Tape.accept(ctx, reader.id, %{
+          message: %{author: ctx.user_id, sent_by: "person", content: "working"},
+          turn: %{agent: "aqua", requested_by: ctx.user_id, model: "scripted-small"}
+        })
+
+      {:ok, turn} =
+        Aqua.Tape.start_turn(ctx, turn, %{
+          grant: Cyfr.Test.AttemptFixtures.grant(ctx.athanor_id),
+          recovery_limit: Aqua.Runner.RecoveryPolicy.max_attempts()
+        })
+
+      {:ok, _} = Aqua.Tape.join_read(ctx, turn, [target.id], [])
+      worked_on!(reader, program_row!(ctx, "mine", Opus.Programs.Definition.brain("claude-code")))
+
+      assert sentence(ctx, target) ==
+               "Work running in #{reader.title} stops, and it cannot be brought back. Claude Code " <>
+                 "may keep copies. Empty folder in Programs clears its local files."
+    end
+
+    defp program_row!(ctx, name, %{command: command}) do
+      {:ok, row} =
+        Arca.ProgramStorage.insert(Sanctum.Context.actor(ctx), %{
+          cap: 0,
+          name: name,
+          talk: "brain",
+          home: "kept",
+          command: command,
+          env: %{}
+        })
+
+      row
+    end
+
+    defp worked_on!(thread, row) do
+      {1, _} =
+        Arca.Repo.update_all(from(t in Arca.Schemas.Thread, where: t.id == ^thread.id),
+          set: [
+            brain_session: "sess_#{row.name}",
+            brain_progress: Jason.encode!(%{"row" => row.id})
+          ]
+        )
+    end
+
+    # The removal of the thread's session at `generation`, ended `outcome`.
+    defp settled!(actor, thread, generation, outcome) do
+      {:ok, _} =
+        Arca.Repo.transaction(fn ->
+          Arca.ConsumerReceipts.put!(actor, %{
+            source_kind: "thread",
+            source_id: thread.id,
+            source_revision: Integer.to_string(generation),
+            consumer: Opus.Brain.Cleanup.consumer(),
+            outcome: outcome
+          })
+        end)
+    end
+
+    defp sentence(ctx, thread) do
+      {:ok, %{sentence: sentence}} =
+        Sanctum.Catalog.describe(ctx, "thread.delete", %{"thread" => thread.id})
+
+      sentence
+    end
+
     # The walk's card named the deleted room's own crew thread and another
     # room's crew thread that read it alike, "helper-two's thread" (S71):
     # a crew thread outside the rooms that go is named with its room, so a
@@ -2568,6 +2704,43 @@ defmodule Aqua.Providers.ThreadTest do
       ctx = person_ctx(ctx)
       {:ok, today} = Aqua.Day.current(ctx)
       held("stop", "stopped", call(ctx, %{"action" => "stop", "thread" => today.id}))
+    end
+
+    test "a thread is started afresh by a person alone, at the session it was offered for, " <>
+           "with no work open",
+         %{ctx: ctx} do
+      person = person_ctx(ctx)
+      {:ok, thread} = Aqua.Day.current(person)
+
+      worked_on!(
+        thread,
+        program_row!(person, "mine", Opus.Programs.Definition.brain("openai-codex"))
+      )
+
+      args = %{"action" => "start_afresh", "thread" => thread.id, "generation" => 0}
+
+      key = %{person | auth_method: :api_key}
+
+      assert {:error, %Prima.Refusal{stage: :admission}} =
+               Sanctum.Gate.call_external("thread", key, args)
+
+      assert call(person, %{args | "generation" => 1}) ==
+               {:error,
+                {:conflict, "This thread has gone on since, so there is nothing to start afresh."}}
+
+      {:ok, %{turn: turn}} =
+        Aqua.Tape.accept(person, thread.id, %{
+          message: %{author: person.user_id, sent_by: "person", content: "working"},
+          turn: %{agent: "aqua", requested_by: person.user_id, model: "scripted-small"}
+        })
+
+      assert call(person, args) ==
+               {:error,
+                {:conflict, "Work is running in this thread. Stop it first, then start afresh."}}
+
+      {:ok, _} = call(person, %{"action" => "stop", "thread" => turn.thread_id})
+      held("start_afresh", "afresh", call(person, args))
+      assert {:ok, %{session: nil, generation: 1}} = Aqua.Tape.brain(person, thread.id)
     end
 
     test "a crew member's thread, archived, answers it retired", %{ctx: ctx, thread: room} do

@@ -18,7 +18,11 @@ import (
 
 func listen(t *testing.T) (string, *net.UnixListener) {
 	t.Helper()
-	name := fmt.Sprintf("toolsock-test-%d-%s", os.Getpid(), t.Name())
+	return listenAs(t, fmt.Sprintf("toolsock-test-%d-%s", os.Getpid(), t.Name()))
+}
+
+func listenAs(t *testing.T, name string) (string, *net.UnixListener) {
+	t.Helper()
 	l, err := Listen(name)
 	if err != nil {
 		t.Fatalf("listen: %v", err)
@@ -106,5 +110,35 @@ func TestASecondListenerOfOneNameFails(t *testing.T) {
 	if second, err := Listen(name); err == nil {
 		_ = second.Close()
 		t.Fatal("a second listener of one name in one space")
+	}
+}
+
+// A connection of any uid but the listener's own is closed unread: the peer
+// here is this process, so it is the uid asked for that is another's.
+func TestAConnectionOfAnotherUidIsClosedUnread(t *testing.T) {
+	name, l := listen(t)
+	taken := make(chan error, 1)
+	go func() {
+		conn, err := acceptOf(l, os.Getuid()+1)
+		if err == nil {
+			_ = conn.Close()
+		}
+		taken <- err
+	}()
+	if err := Ask(name, Request{Op: "list"}, &Listing{}); err == nil {
+		t.Fatal("another uid's request was answered")
+	}
+	_ = l.Close()
+	if err := <-taken; err == nil {
+		t.Fatal("another uid's connection was taken")
+	}
+	// The one every driver calls takes its own uid's alone.
+	name, l = listenAs(t, name+"-own")
+	requests, errs := serveOne(l, Listing{})
+	if err := Ask(name, Request{Op: "list"}, &Listing{}); err != nil {
+		t.Fatalf("its own uid's request: %v", err)
+	}
+	if r := <-requests; r.Op != "list" || <-errs != nil {
+		t.Fatalf("its own uid's request: %+v", r)
 	}
 }

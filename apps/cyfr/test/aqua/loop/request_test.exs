@@ -133,7 +133,7 @@ defmodule Aqua.Loop.RequestTest do
     assert ext["description"] == "Search"
   end
 
-  test "every tool of CYFR's own is one every harness carries whole" do
+  test "every tool of CYFR's own is one each program takes" do
     keys =
       for tool <- Sanctum.Catalog.list_tools(),
           action <- Map.keys(Sanctum.Annotations.actions_of(tool)),
@@ -144,10 +144,51 @@ defmodule Aqua.Loop.RequestTest do
           action <- Map.keys(actions),
           do: "#{tool}.#{action}"
 
-    for tool <- Request.tool_definitions(Aqua.Offered.resolve(keys ++ hands, {:ok, true})) do
-      assert Opus.Brain.carried?(tool), tool["name"]
+    for tool <- Request.tool_definitions(Aqua.Offered.resolve(keys ++ hands, {:ok, true})),
+        %{driver: driver, tools: takes} <- Prima.Drivers.all() do
+      assert String.length(tool["description"]) <= (takes.max_description || :infinity),
+             "#{driver} #{tool["name"]}"
     end
   end
+
+  # What a program takes beyond the line's own bounds is that program's: the
+  # same entries are handed whole to a model.
+  test "outside tools are held to what the turn's own program takes, and to no other's" do
+    entry = fn name, description ->
+      %{name: name, description: description, input_schema: %{"type" => "object"}}
+    end
+
+    long = String.duplicate("x", 16_385)
+    entries = [entry.("mcp:search", "Search"), entry.("gh:wordy", long), entry.("gh:search", "")]
+    handed = fn tools -> for(%{"name" => n} <- tools, String.contains?(n, "__"), do: n) end
+    all = ["gh__search", "gh__wordy", "mcp__search"]
+    offered = fn driver -> Request.tools(%{}, external: entries, limits: takes(driver)) end
+
+    assert {tools, unhanded} = Request.tools(%{}, external: entries)
+    assert {handed.(tools), unhanded} == {all, %{}}
+
+    for {driver, left_out} <- [
+          {"cyfr-claude-code", ["gh:wordy"]},
+          {"cyfr-codex", []},
+          {"cyfr-opencode", []}
+        ] do
+      {tools, unhanded} = offered.(driver)
+      assert Map.keys(unhanded) == left_out, driver
+      assert Enum.all?(Map.values(unhanded), &(&1 == :uncarried)), driver
+      assert handed.(tools) == all -- Enum.map(left_out, &String.replace(&1, ":", "__")), driver
+    end
+
+    # A list is full at what the program takes of one.
+    {own, _none} = Request.tools(%{})
+    room = takes("cyfr-antigravity").max_bytes - Opus.Brain.tools_bytes(own)
+    big = entry.("gh:a", String.duplicate("x", room))
+    small = entry.("gh:b", "")
+
+    assert {^own, %{"gh:a" => :past_the_line, "gh:b" => :past_the_line}} =
+             Request.tools(%{}, external: [big, small], limits: takes("cyfr-antigravity"))
+  end
+
+  defp takes(driver), do: Prima.Drivers.named(driver).tools
 
   test "outside tools are handed in key order while the list fits its line, none past the " <>
          "first that does not, and each other with why" do
@@ -174,9 +215,9 @@ defmodule Aqua.Loop.RequestTest do
 
     assert {:ok, _line} =
              Opus.Brain.Wire.encode(%{
-               "t" => "work",
-               "id" => "w",
-               "work" => "w",
+               "t" => "start",
+               "gen" => 0,
+               "config" => %{},
                "tools" => tools
              })
   end

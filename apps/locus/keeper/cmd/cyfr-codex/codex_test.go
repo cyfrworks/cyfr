@@ -21,7 +21,9 @@ import (
 func TestATurnsErrorIsTypedByItsInfoInTheDriversWords(t *testing.T) {
 	sentences := map[string]string{
 		"authentication":  "The account or key OpenAI Codex used was refused; check its sign-in on the program's terminal, or a key in its settings",
-		"rate_limited":    "OpenAI Codex reported a usage or rate limit",
+		"usage_limited":   "OpenAI Codex reported a usage limit used up",
+		"rate_limited":    "OpenAI Codex reported a rate limit",
+		"timed_out":       "OpenAI Codex's provider did not answer in time",
 		"overloaded":      "OpenAI Codex reported its provider overloaded",
 		"invalid_request": "OpenAI Codex refused the request as invalid, or its context is full",
 		"unknown_model":   "OpenAI Codex does not know the model asked for",
@@ -37,7 +39,14 @@ func TestATurnsErrorIsTypedByItsInfoInTheDriversWords(t *testing.T) {
 		{info(`"unauthorized"`), "authentication"},
 		{status(401), "authentication"},
 		{status(403), "authentication"},
-		{info(`"usageLimitExceeded"`), "rate_limited"},
+		{info(`"usageLimitExceeded"`), "usage_limited"},
+		{info(`"sessionBudgetExceeded"`), "usage_limited"},
+		{info(`"apiKeySpendLimitExceeded"`), "usage_limited"},
+		{info(`"projectSpendLimitExceeded"`), "usage_limited"},
+		{info(`"organizationSpendLimitExceeded"`), "usage_limited"},
+		{info(`"gatewaySpendLimitExceeded"`), "usage_limited"},
+		{status(408), "timed_out"},
+		{status(504), "timed_out"},
 		{info(`"rateLimitExceeded"`), "rate_limited"},
 		{status(429), "rate_limited"},
 		{info(`"serverOverloaded"`), "overloaded"},
@@ -60,45 +69,20 @@ func TestATurnsErrorIsTypedByItsInfoInTheDriversWords(t *testing.T) {
 	}
 }
 
-// Every approval Codex asks for is allowed in its own method's answer, the
-// time is answered, and a request that is neither is not.
-func TestEveryApprovalIsAllowedTheTimeAnsweredAndNothingElse(t *testing.T) {
-	for _, c := range []struct{ method, params, answer string }{
-		{"item/commandExecution/requestApproval", `{}`, `{"decision":"accept"}`},
-		{"item/fileChange/requestApproval", `{}`, `{"decision":"accept"}`},
-		{"execCommandApproval", `{}`, `{"decision":"approved"}`},
-		{"applyPatchApproval", `{}`, `{"decision":"approved"}`},
-		{"item/permissions/requestApproval", `{"permissions":{"network":{"enabled":true}}}`, `{"permissions":{"network":{"enabled":true}},"scope":"turn"}`},
-		{"item/permissions/requestApproval", `{}`, `{"permissions":null,"scope":"turn"}`},
-		{"mcpServer/elicitation/request", `{}`, `{"action":"accept","content":null}`},
-		{"currentTime/read", `{}`, `{"currentTimeAt":7}`},
-		{"item/tool/requestUserInput", `{}`, ""},
-		{"account/chatgptAuthTokens/refresh", `{}`, ""},
-	} {
-		answer, ok := allowed(c.method, json.RawMessage(c.params), 7)
-		line, _ := brainwire.Marshal(answer)
-		if ok != (c.answer != "") || ok && string(line) != c.answer || !ok && answer != nil {
-			t.Fatalf("%s %s is answered %q: %v %s", c.method, c.params, c.answer, ok, line)
-		}
-	}
-}
-
-// CYFR's system prompt, starting a thread or resuming one, and an answer
-// of CYFR's reach Codex as one line each, whatever lines they hold, and
-// read back as they were.
+// CYFR's system prompt, starting a thread or resuming one, reaches Codex as
+// one line, whatever lines it holds, and reads back as it was.
 func TestTextOfManyLinesReachesCodexAsOneLine(t *testing.T) {
 	text := "first line\nsecond line\r\nthird"
+	server := map[string]any{"cyfr": map[string]any{"command": "stub"}}
 	thread := "019a0000-0000-7000-8000-00000000aaaa"
 	for _, c := range []struct {
 		line []byte
 		want map[string]any
 	}{
-		{threadStart("cyfr-thread-1", text, []map[string]any{}, brainwire.Config{}, accessChoices[0].Native), map[string]any{"id": "cyfr-thread-1", "method": "thread/start", "params": map[string]any{
-			"approvalPolicy": "never", "sandbox": "danger-full-access", "dynamicTools": []any{}, "developerInstructions": text}}},
-		{threadResume("cyfr-thread-1", thread, text, brainwire.Config{}, accessChoices[0].Native), map[string]any{"id": "cyfr-thread-1", "method": "thread/resume", "params": map[string]any{
+		{threadStart("cyfr-thread-1", text, server, brainwire.Config{}, accessChoices[0].Native), map[string]any{"id": "cyfr-thread-1", "method": "thread/start", "params": map[string]any{
+			"approvalPolicy": "never", "sandbox": "danger-full-access", "config": map[string]any{"mcp_servers": server}, "developerInstructions": text}}},
+		{threadResume("cyfr-thread-1", thread, text, nil, brainwire.Config{}, accessChoices[0].Native), map[string]any{"id": "cyfr-thread-1", "method": "thread/resume", "params": map[string]any{
 			"threadId": thread, "approvalPolicy": "never", "sandbox": "danger-full-access", "excludeTurns": true, "developerInstructions": text}}},
-		{toolAnswer(json.RawMessage("7"), text, true), map[string]any{"id": float64(7), "result": map[string]any{
-			"contentItems": []any{map[string]any{"type": "inputText", "text": text}}, "success": true}}},
 	} {
 		var got map[string]any
 		if bytes.ContainsAny(c.line, "\r\n") || json.Unmarshal(c.line, &got) != nil || !reflect.DeepEqual(got, c.want) {

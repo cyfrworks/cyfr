@@ -288,6 +288,7 @@ const (
 	ThreadList              = "list"
 	ThreadSearch            = "search"
 	ThreadSend              = "send"
+	ThreadStartAfresh       = "start_afresh"
 	ThreadStop              = "stop"
 	ThreadTags              = "tags"
 	ThreadToday             = "today"
@@ -351,7 +352,7 @@ var Actions = map[string][]string{
 	"shared_thread": {"add", "archive", "attach", "create", "get", "leave", "list", "messages", "pair", "people", "people_here", "post", "remove", "rename", "tell_aqua", "unarchive"},
 	"state":         {"put"},
 	"system":        {"notify", "status"},
-	"thread":        {"aloud", "archive", "attach", "delete", "deletion", "discard", "events", "get", "list", "search", "send", "stop", "tags", "today"},
+	"thread":        {"aloud", "archive", "attach", "delete", "deletion", "discard", "events", "get", "list", "search", "send", "start_afresh", "stop", "tags", "today"},
 	"tincture":      {"invoke_protected"},
 	"tools":         {"list"},
 	"vault":         {"authorize", "create", "delete", "list", "rebind", "rename", "revoke", "rotate", "set_default", "status"},
@@ -422,7 +423,7 @@ var Destroys = map[string]Destroy{
 	"schedule.delete":         {Arg: "schedule_id", Person: false, Title: "Delete the schedule", Sentence: "", Labels: map[string]string{"name": "Schedule", "schedule": "Schedule", "schedule_id": "Id"}},
 	"share.revoke":            {Arg: "share_id", Person: true, Title: "Stop sharing", Sentence: "", Labels: map[string]string{"offered_to": "Offered to", "shared": "Shared", "visits": "Visits ended"}},
 	"shared_thread.remove":    {Arg: "user_id", Person: false, Title: "Remove {name} from this chat", Sentence: "", Labels: map[string]string{"person": "Removed", "user_id": "Person id"}},
-	"thread.delete":           {Arg: "thread", Person: true, Title: "Delete the thread", Sentence: "It cannot be brought back.", Labels: map[string]string{"deleted": "Deleted", "forgets": "Forgets it", "goes": "Goes", "not_stopped": "Not confirmed stopped", "readers": "Forgot it", "shown_readers": "Reader ids", "shown_threads": "Thread ids", "shown_working": "Ends work", "stopped": "Stopped", "thread": "Thread", "work": "Work"}},
+	"thread.delete":           {Arg: "thread", Person: true, Title: "Delete the thread", Sentence: "It cannot be brought back.", Labels: map[string]string{"copies": "Copies", "deleted": "Deleted", "forgets": "Forgets it", "goes": "Goes", "not_stopped": "Not confirmed stopped", "readers": "Forgot it", "shown_readers": "Reader ids", "shown_threads": "Thread ids", "shown_working": "Ends work", "stopped": "Stopped", "thread": "Thread", "work": "Work"}},
 	"webhook.revoke":          {Arg: "name", Person: false, Title: "Revoke the webhook", Sentence: "Its address stops working, for good.", Labels: map[string]string{}},
 }
 
@@ -898,6 +899,8 @@ func ArgsFor(tool, action string) any {
 		return &ThreadSearchArgs{}
 	case "thread.send":
 		return &ThreadSendArgs{}
+	case "thread.start_afresh":
+		return &ThreadStartAfreshArgs{}
 	case "thread.stop":
 		return &ThreadStopArgs{}
 	case "thread.tags":
@@ -1416,6 +1419,8 @@ func AnswerFor(tool, action string) any {
 		return &ThreadSearchAnswer{}
 	case "thread.send":
 		return &ThreadSendAnswer{}
+	case "thread.start_afresh":
+		return &ThreadStartAfreshAnswer{}
 	case "thread.stop":
 		return &ThreadStopAnswer{}
 	case "thread.tags":
@@ -5695,6 +5700,12 @@ func (args *ProgramsStatusArgs) UnmarshalJSON(data []byte) error {
 type ProgramsTestArgs struct {
 	// The program's name (required for every action but list; refresh takes it or all)
 	Name string `json:"name"`
+	// The model a brain's program is asked on, by the id it lists; its own default when absent
+	Model Field[string] `json:"model,omitzero"`
+	// The program's id (prg_…) as the caller read it: another program of the name is refused and nothing is taken
+	Id Field[string] `json:"id,omitzero"`
+	// The row's epoch as the caller read it: one changed since is refused and nothing starts
+	Epoch Field[int] `json:"epoch,omitzero"`
 }
 
 // MarshalJSON supplies the operation's fixed action discriminator.
@@ -8362,6 +8373,34 @@ func (args *ThreadSendArgsRoom) UnmarshalJSON(data []byte) error {
 		return err
 	}
 	*args = ThreadSendArgsRoom(value)
+	return nil
+}
+
+// ThreadStartAfreshArgs carries arguments for thread.start_afresh.
+type ThreadStartAfreshArgs struct {
+	// The thread whose program did not say whether it still has its session: the session is let go, nothing is sent, and the next turn starts on the thread's posts
+	Thread string `json:"thread"`
+	// The session's generation as the failure's line names it (afresh): refused once the thread holds another
+	Generation int `json:"generation"`
+}
+
+// MarshalJSON supplies the operation's fixed action discriminator.
+func (args ThreadStartAfreshArgs) MarshalJSON() ([]byte, error) {
+	type fields ThreadStartAfreshArgs
+	return json.Marshal(struct {
+		Action string `json:"action"`
+		fields
+	}{Action: ThreadStartAfresh, fields: fields(args)})
+}
+
+// UnmarshalJSON refuses unknown fields and preserves required presence.
+func (args *ThreadStartAfreshArgs) UnmarshalJSON(data []byte) error {
+	type fields ThreadStartAfreshArgs
+	var value fields
+	if err := decodeRecord(data, &value); err != nil {
+		return err
+	}
+	*args = ThreadStartAfreshArgs(value)
 	return nil
 }
 
@@ -18645,6 +18684,8 @@ type ThreadDeleteAnswer struct {
 	Stopped []string `json:"stopped"`
 	// The turns not confirmed stopped
 	NotStopped []string `json:"not_stopped"`
+	// The programs that may keep copies of it, by title
+	Copies []string `json:"copies"`
 }
 
 // UnmarshalJSON reads a required field's presence and ignores a field it does not name.
@@ -18958,6 +18999,22 @@ func (answer *ThreadSendAnswer) UnmarshalJSON(data []byte) error {
 		return err
 	}
 	*answer = ThreadSendAnswer(value)
+	return nil
+}
+
+// ThreadStartAfreshAnswer is what thread.start_afresh answers.
+type ThreadStartAfreshAnswer struct {
+	Afresh bool `json:"afresh"`
+}
+
+// UnmarshalJSON reads a required field's presence and ignores a field it does not name.
+func (answer *ThreadStartAfreshAnswer) UnmarshalJSON(data []byte) error {
+	type fields ThreadStartAfreshAnswer
+	var value fields
+	if err := decodeAnswer(data, &value); err != nil {
+		return err
+	}
+	*answer = ThreadStartAfreshAnswer(value)
 	return nil
 }
 

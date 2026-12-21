@@ -208,7 +208,7 @@ A run reaches only what its manifest declares; a call outside it is refused unas
 
 ### 5.5 Credentials
 
-A reagent's credential lives in one vault entry bound to its destination, attached to its request, sent once to the pinned address. Only a run whose person answered its secret line holds it, recorded by the run's attempt before the value reaches it; a share's material and an attach-only entry's never reach a run; a run disclosed one or dispensed one since calls no reagent, itself included, and no tool, and its output is masked of it (`Prima.Authority.credential_holder?/1`). A registry push token lives outside the vault (`Sanctum.RegistryCredentials`), as does a program's sign-in, in its kept folder, which CYFR opens only to snapshot and restore, its terminal unlogged. A typed secret reaches its page as a one-use token (`CyfrWeb.TypedSecrets`).
+A reagent's credential lives in one vault entry bound to its destination, attached to its request, sent once to the pinned address. Only a run whose person answered its secret line holds it, recorded by the run's attempt before the value reaches it; a share's material and an attach-only entry's never reach a run; a run disclosed one or dispensed one since calls no reagent, itself included, and no tool, and its output is masked of it (`Prima.Authority.credential_holder?/1`). A registry push token lives outside the vault (`Sanctum.RegistryCredentials`), as does a program's sign-in, in its kept folder, its terminal unlogged: the control plane opens that folder only to snapshot and restore, and only the program's driver works in it: by the program's documented ways and folders, and on CYFR's own files. A typed secret reaches its page as a one-use token (`CyfrWeb.TypedSecrets`).
 
 ### 5.6 Egress
 
@@ -261,7 +261,7 @@ Configuration is parsed explicitly, an invalid security-relevant value refused. 
 - Update, backup and restore are the machine's `cyfr` commands; each stops this host's stack, carrying every CYFR, and refuses while a lease outside it stands, whatever its release. A shipped canvas or Aqua file nobody changed follows the release; a changed one is kept and offered.
 - A restore is declared: an opening consumes its marker under its lease before its gate opens, and its one transition retires or suspends every authority the backup carried, so restored authority never re-enables itself, but for a program's own sign-in, live again with its kept folder. *Not built yet:* an outside rollback floor against an undeclared restore.
 - A storage reserve keeps headroom to take authority away (`Cyfr.StorageReserve`): below it the gate admits only reads and what takes authority away, and renewal and shutdown never refuse.
-- Startup and shutdown run in dependency order; the proof measuring a latency budget states it.
+- Startup and shutdown run in dependency order.
 
 ## 7. The screen and tinctures
 
@@ -312,4 +312,4 @@ Work runs unattended on what its manifest declares and what its person answered 
 
 Edges between applications are Mix dependencies. Edges inside `arca`, `sanctum` and `cyfr` are Boundary declarations, which the compiler checks in every build but the test build. The rest is a roster of `Cyfr.Boundaries`, each row with its reason, held by scans of the source and the compiled modules. Seam tests hold actor-first arguments, the markers and the security-read seam. Drift tests hold every derived view to its owner. One set of examples generated from the operation catalog runs through every caller to its owner, comparing what arrived, where it was refused and what it returned, and each owner's tests hold its real answers to their declarations. One vector file per protocol two languages implement is read by a test on every side, and containment suites run the shipped image in each role.
 
-A change to a principle, a layer edge, a port, a channel or an invariant two or more parts keep changes this document with it. A change to one part's behaviour changes that part's documentation and leaves this document alone.
+A change to a principle, a layer edge, a port, a channel or an invariant two or more parts keep changes this document with it.

@@ -76,6 +76,7 @@ updates:
     directories:
       - /apps/codex/desktop
       - /apps/cyfr/assets
+      - /apps/locus/keeper/cmd/cyfr-claude-code/sdk
       - /tests/browser
       - /tests/tincture-proof/game
     schedule:

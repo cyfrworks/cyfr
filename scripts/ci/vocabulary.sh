@@ -42,14 +42,12 @@ if [ "$(uname -s)" = Darwin ]; then regex=-P; fi
 paths='apps config wit scripts tests .github Caddyfile docker-compose.yml Dockerfile Dockerfile.locus docker-entrypoint.sh .env.example .env.locus.example .gitignore .dockerignore README.md ARCHITECTURE.md CONTRIBUTING.md reagent-guide.md configuration-guide.md integration-guide.md tincture-guide.md identity-guide.md devices-guide.md'
 # The passphrase word list is BIP-0039's English list, third-party
 # data pinned by its SHA-256 (internal/holder), not CYFR's words.
-# The stand-in for Claude Code writes the line the harness itself
-# writes for a session it holds no transcript of, word for word,
-# since the brain driver reads those words: the harness's, not
-# CYFR's. The driver holds them in one file of those
-# words alone. Antigravity's stand-in and its driver's one file of its
-# words name the folders the program keeps its sessions in, the same way.
+# Antigravity's own command that removes a session is held in one file of
+# its driver's, which its stand-in answers, and Claude Code's stand-in says
+# what Claude Code says of a session it does not hold: the programs' words,
+# not CYFR's.
 # This script spells every pattern it refuses.
-excl=':(exclude)**/node_modules/** :(exclude)**/package-lock.json :(exclude)**/priv/static/** :(exclude)apps/codex/internal/holder/bip39_english.txt :(exclude)tests/locus-backends-image/fake-claude.mjs :(exclude)apps/locus/keeper/cmd/cyfr-claude-code/claude_words.go :(exclude)tests/locus-backends-image/fake-acp.mjs :(exclude)apps/locus/keeper/cmd/cyfr-acp/antigravity_words.go :(exclude)scripts/ci/vocabulary.sh'
+excl=':(exclude)**/node_modules/** :(exclude)**/package-lock.json :(exclude)**/priv/static/** :(exclude)apps/codex/internal/holder/bip39_english.txt :(exclude)tests/locus-backends-image/fake-claude.mjs :(exclude)tests/locus-backends-image/fake-acp.mjs :(exclude)apps/locus/keeper/cmd/cyfr-acp/antigravity_words.go :(exclude)scripts/ci/vocabulary.sh'
 fail=0
 # A path the list names that is gone, or a pattern git grep cannot
 # read (exit 2 or more), fails: either would end that part of the

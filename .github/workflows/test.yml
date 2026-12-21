@@ -872,6 +872,8 @@ jobs:
           cp mix.lock "$island/"
           cp -R apps/prima "$island/apps/"
           cp -R deps wit _tools "$island/"
+          # The drivers' declaration, which Prima embeds (Prima.Drivers).
+          cp --parents apps/locus/keeper/internal/drivers/drivers.json "$island/"
           cp -R tests/fixtures "$island/tests/"
           cp -R seed/entries "$island/seed/"
           jq -r '.cases[] | .path // empty' tests/fixtures/reagent_features.json |
@@ -914,6 +916,8 @@ jobs:
           cp mix.lock "$island/"
           cp -R apps/prima apps/arca "$island/apps/"
           cp -R deps wit "$island/"
+          # The drivers' declaration, which Prima embeds (Prima.Drivers).
+          cp --parents apps/locus/keeper/internal/drivers/drivers.json "$island/"
           cd "$island/apps/arca"
           mix compile --warnings-as-errors
           mix test
@@ -950,6 +954,8 @@ jobs:
           cp mix.lock "$island/"
           cp -R apps/prima apps/arca apps/sanctum "$island/apps/"
           cp -R deps wit "$island/"
+          # The drivers' declaration, which Prima embeds (Prima.Drivers).
+          cp --parents apps/locus/keeper/internal/drivers/drivers.json "$island/"
           cp -R tests/fixtures "$island/tests/"
           cd "$island/apps/sanctum"
           mix compile --warnings-as-errors
@@ -1831,14 +1837,15 @@ jobs:
       - name: Aqua's browser
         run: python3 tests/locus-backends-image/browser.py cyfr-locus:backends
 
-      # Claude Code's brain driver beside a fake harness in a kept folder,
-      # spoken to over the brain wire as its holder speaks it: hello, the
-      # harness's listing, a start with its flags, a work's tools on the
-      # stub, a post's turn naming the post, an ask answered through
-      # cyfr-stub, a resume that holds the session and names what its
-      # transcript holds, gone, forget of one session alone, nothing of
-      # stderr, the folder or the sign-in on the wire, and the harness
-      # unchanged on a terminal.
+      # Claude Code's brain driver beside a stand-in Claude Code in a kept
+      # folder, spoken to over the brain wire as its holder speaks it: no
+      # session without Anthropic's SDK, which its update fetches into that
+      # folder from npm's registry and no image or artifact holds, the
+      # listing and the check, a start with its options and its
+      # tools bound, a post's turn naming the post, an ask answered through
+      # cyfr-stub, a question that ends the turn unanswered, a resume, gone
+      # and uncertain, forget of one session alone, and nothing of stderr,
+      # the folder or the sign-in on the wire.
       - name: Claude Code's brain driver
         run: python3 tests/locus-backends-image/brain_claude_code.py cyfr-locus:backends
 

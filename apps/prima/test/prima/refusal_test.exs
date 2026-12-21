@@ -531,6 +531,15 @@ defmodule Prima.RefusalTest do
      "Ada reached a usage or rate limit. It answers again once the limit lifts. Another model " <>
        "may meet the same limit; to try one, press Edit on the crew member's row on the Aqua " <>
        "page. Ada could not answer: Slow down."},
+    # A plan used up is not the limit that lifts by waiting a moment.
+    {{:harness, "Aqua", {:provider, "usage_limited", "It resets on Monday."}}, :unavailable,
+     "Aqua used up what its plan or key allows. It answers again once that resets or is raised; " <>
+       "to use another program or key, press Edit on the crew member's row on the Aqua page. " <>
+       "Aqua could not answer: It resets on Monday."},
+    {{:harness, "Aqua", {:provider, "timed_out", "The provider did not answer."}}, :unavailable,
+     "Aqua could not answer: The provider did not answer."},
+    {{:harness, "Aqua", {:ended, "cancelled"}}, :unavailable,
+     "Aqua stopped before it finished (cancelled)."},
     # A failed start, by what its driver, the start clock or the service
     # said, each with what starts the member again where it is read.
     {{:harness, "Aqua", {:start_failed, :unanswered, :message}}, :unavailable,
@@ -539,6 +548,14 @@ defmodule Prima.RefusalTest do
      "Scout could not start: its program did not answer in time. Ask Scout for it again."},
     {{:harness, "Aqua", {:start_failed, :unanswered, :none}}, :unavailable,
      "Aqua could not start: its program did not answer in time."},
+    {{:harness, "Aqua", {:start_failed, :uncertain, :message}}, :unavailable,
+     "Aqua couldn't reopen this thread."},
+    {{:harness, "Aqua", {:asked, "Claude Code"}}, :unavailable,
+     "Claude Code asked a question and stopped before you could answer."},
+    {{:harness, "Scout", {:start_failed, :uncertain, :ask}}, :unavailable,
+     "Scout couldn't reopen this thread."},
+    {{:harness, "Aqua", {:start_failed, :uncertain, :none}}, :unavailable,
+     "Aqua couldn't reopen this thread."},
     {{:harness, "Aqua", {:start_failed, :servers_unlisted, :message}}, :unavailable,
      "Aqua could not start: its program did not list its MCP servers. Open its terminal on " <>
        "the Programs page to check them."},
@@ -546,7 +563,7 @@ defmodule Prima.RefusalTest do
      "Aqua could not start: its program refused to start a session. Open its terminal on the " <>
        "Programs page to see why."},
     {{:harness, "Aqua", {:start_failed, :outdated, :message}}, :unavailable,
-     "Aqua could not start: its program is older than CYFR can drive. Update it on the " <>
+     "Aqua could not start: its program needs an update. Update it on the " <>
        "Programs page."},
     {{:harness, "Aqua", {:start_failed, :unsupported, :none}}, :unavailable,
      "Aqua could not start: this version of its program is not one CYFR can drive. Check its " <>

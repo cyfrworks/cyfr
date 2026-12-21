@@ -63,7 +63,7 @@ func startStub(t *testing.T, name string) *stub {
 	outR, outW := io.Pipe()
 	s := &stub{in: inW, out: bufio.NewScanner(outR), done: make(chan error, 1)}
 	go func() {
-		err := serveSource(inR, outW, socket(name))
+		err := serve(inR, outW, socket(name))
 		_ = outW.Close()
 		s.done <- err
 	}()
@@ -204,4 +204,44 @@ func TestSocketModeWithNoDriverAnswersThatCyfrsToolsAreNotReachable(t *testing.T
 		t.Fatalf("the words name CYFR's tools: %q", unreachable)
 	}
 	s.close(t)
+}
+
+func TestAnythingButAToolsRequestIsAnsweredWithoutTheDriver(t *testing.T) {
+	s := startStub(t, fmt.Sprintf("cyfr-stub-test-%d-none", os.Getpid()))
+	for _, c := range []struct {
+		message string
+		code    float64
+	}{
+		{`{"jsonrpc":"2.0","id":8,"method":"resources/list"}`, -32601},
+		{`not json`, -32700},
+	} {
+		s.send(t, c.message)
+		if got := s.next(t)["error"].(map[string]any)["code"]; got != c.code {
+			t.Fatalf("%s: code %v, want %v", c.message, got, c.code)
+		}
+	}
+	s.send(t, `{"jsonrpc":"2.0","id":9,"method":"ping"}`)
+	if _, ok := s.next(t)["result"].(map[string]any); !ok {
+		t.Fatal("a ping is answered")
+	}
+	s.close(t)
+}
+
+// textOf is the one text block a call was answered, and whether as an error.
+func textOf(t *testing.T, answer map[string]any) (string, bool) {
+	t.Helper()
+	result, ok := answer["result"].(map[string]any)
+	if !ok {
+		t.Fatalf("no result: %v", answer)
+	}
+	blocks := result["content"].([]any)
+	if len(blocks) != 1 {
+		t.Fatalf("one text block expected: %v", blocks)
+	}
+	block := blocks[0].(map[string]any)
+	if block["type"] != "text" {
+		t.Fatalf("a text block expected: %v", block)
+	}
+	isError, _ := result["isError"].(bool)
+	return block["text"].(string), isError
 }

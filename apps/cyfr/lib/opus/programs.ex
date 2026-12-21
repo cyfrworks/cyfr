@@ -413,7 +413,8 @@ defmodule Opus.Programs do
   stores the row's id, by its session or by an open turn pinned to it,
   never a thread found by a program brain's name, which a replacement row
   may answer (`Arca.ThreadStorage.forget_sessions/2`). A session a program held
-  there is owed its removal in the same transaction, and its holder is
+  there is owed its removal in the same transaction, which an acknowledged
+  reset settles with every other of that folder, and its holder is
   closed once that commits (`Opus.Brain.forgotten/3`). A store that
   cannot forget them turns an `:ok` into
   `{:error, {:unavailable, "Threads"}}`.
@@ -421,6 +422,8 @@ defmodule Opus.Programs do
   @spec home(Prima.Instance.t(), String.t(), String.t(), :reset | :retire) ::
           :ok | {:error, term()}
   def home(%Prima.Instance{} = instance, athanor_id, row_id, op) when op in [:reset, :retire] do
+    pointers = if op == :reset, do: pointers(instance, athanor_id, [row_id]), else: :unread
+
     answer =
       call(
         box_of(athanor_id),
@@ -430,20 +433,45 @@ defmodule Opus.Programs do
 
     if op == :reset and answer == :ok, do: Opus.Brain.forget_known(instance, athanor_id, row_id)
 
-    case {answer, forget_sessions(instance, athanor_id, row_id)} do
+    emptied = if answer == :ok, do: pointers, else: :unread
+
+    case {answer, forget_sessions(instance, athanor_id, row_id, emptied)} do
       {:ok, {:error, _unanswered}} -> {:error, {:unavailable, "Threads"}}
       _forgotten_or_refused -> answer
     end
   end
 
-  defp forget_sessions(instance, athanor_id, row_id) do
+  # An emptied folder took each session kept in it as its emptying was asked
+  # (`pointers/3`), and each whose removal was owed or unconfirmed by then:
+  # those removals are done, and no program is asked for one. The holders of
+  # the sessions let go of are closed first, whether or not that is kept: a
+  # removal asked before its receipt lands finds the session gone.
+  defp forget_sessions(instance, athanor_id, row_id, emptied) do
     with {:ok, forgotten} <-
            Arca.ThreadStorage.forget_sessions(
              Prima.Actor.in_athanor(instance, athanor_id),
              row_id
            ) do
-      Opus.Brain.forgotten(instance, athanor_id, forgotten)
+      :ok = Opus.Brain.forgotten(instance, athanor_id, forgotten)
+      emptied(instance, athanor_id, forgotten, emptied)
     end
+  end
+
+  defp emptied(_instance, _athanor_id, _forgotten, :unread), do: :ok
+
+  defp emptied(instance, athanor_id, forgotten, {:ok, %{sessions: sessions, cleanups: cleanups}}) do
+    held = MapSet.new(sessions, &{&1.thread_id, &1.generation})
+
+    took =
+      for %{thread_id: id, generation: generation} <- forgotten,
+          {id, generation} in held,
+          do: %{
+            source_kind: "thread",
+            source_id: id,
+            source_revision: Integer.to_string(generation)
+          }
+
+    Opus.Brain.Cleanup.gone(instance, athanor_id, cleanups ++ took)
   end
 
   @typedoc "A kept home's id: its program row's id."
@@ -673,18 +701,23 @@ defmodule Opus.Programs do
   end
 
   # What in this CYFR points at the athanor's disk as its removal is
-  # asked: each thread's saved brain session of each of its program rows
+  # asked, or at the folders of `row_ids` as their emptying is: each thread's
+  # saved brain session of each of those program rows
   # (`Arca.ThreadStorage.saved_sessions/2`), and each cleanup of a
   # transcript owed for one (`Opus.Brain.Cleanup.owed/3`), which would
   # open its program on whatever disk the person has next. Fixed here, so
   # the clearing clears these and nothing saved or owed since; `:unread`
   # where the store did not answer, which clears nothing.
   defp pointers(instance, athanor_id) do
+    with {:ok, rows} <- Arca.ProgramStorage.list(Prima.Actor.in_athanor(instance, athanor_id)),
+         do: pointers(instance, athanor_id, Enum.map(rows, & &1.id)),
+         else: (_unread -> :unread)
+  end
+
+  defp pointers(instance, athanor_id, ids) do
     actor = Prima.Actor.in_athanor(instance, athanor_id)
 
-    with {:ok, rows} <- Arca.ProgramStorage.list(actor),
-         ids = Enum.map(rows, & &1.id),
-         {:ok, sessions} <- Arca.ThreadStorage.saved_sessions(actor, ids),
+    with {:ok, sessions} <- Arca.ThreadStorage.saved_sessions(actor, ids),
          {:ok, cleanups} <- Opus.Brain.Cleanup.owed(instance, athanor_id, ids) do
       {:ok, %{sessions: sessions, cleanups: cleanups}}
     else

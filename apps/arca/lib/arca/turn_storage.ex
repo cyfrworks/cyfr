@@ -4655,6 +4655,39 @@ defmodule Arca.TurnStorage do
   def brain(%Prima.Actor{}, _thread_id), do: {:error, :no_athanor}
 
   @doc """
+  Whether a program may have taken a post of the thread that no completed
+  turn answered since: one handed over (an `input` step kept, since one
+  certainly not written is taken back, `uncarry/3`) in a turn after the
+  last that completed. A session started anew would be given it again.
+  """
+  @spec brain_unanswered(Prima.Actor.t(), String.t()) :: {:ok, boolean()} | {:error, term()}
+  def brain_unanswered(%Prima.Actor{athanor_id: athanor_id} = actor, thread_id)
+      when is_binary(athanor_id) and athanor_id != "" and is_binary(thread_id) do
+    Arca.Repo.Errors.on_file(actor, "Arca.TurnStorage.brain_unanswered", fn ->
+      turns = from(t in Turn, where: t.athanor_id == ^athanor_id and t.thread_id == ^thread_id)
+
+      handed =
+        from(s in TurnStep,
+          where: s.athanor_id == ^athanor_id and s.kind == "input" and s.action == "post",
+          select: s.turn_id
+        )
+
+      newest = fn query ->
+        Arca.Repo.one(
+          from(t in query, order_by: [desc: t.accepted_at], limit: 1, select: t.accepted_at)
+        )
+      end
+
+      completed = newest.(from(t in turns, where: t.status == "completed"))
+      posted = newest.(from(t in turns, where: t.id in subquery(handed)))
+
+      {:ok, posted != nil and (completed == nil or DateTime.compare(posted, completed) == :gt)}
+    end)
+  end
+
+  def brain_unanswered(%Prima.Actor{}, _thread_id), do: {:error, :no_athanor}
+
+  @doc """
   What the thread's native session was given, derived from its deliveries
   in the session's generation, whatever each carried (a post, a recovery
   prompt or an answer): `seq`, the seq of the row of the first delivery the

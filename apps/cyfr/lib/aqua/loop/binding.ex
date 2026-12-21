@@ -58,13 +58,12 @@ defmodule Aqua.Loop.Binding do
   # An outside tool's name to a model, `<server>__<tool>`: each part
   # letters, digits, `_` and `-`, neither holding `__`, the server's not
   # ending in `_` and the tool's not beginning with one, so the name holds
-  # exactly one `__` and splits there into one key. The server is not
-  # `mcp`, whose names Codex keeps for its own, and no tool is named
+  # exactly one `__` and splits there into one key. No tool is named
   # `resources` or `prompts`: those spell a server's reserved names, its
   # resources (`<server>:@resources`) and its prompts (`<server>:@prompts`),
   # always. The whole name is at most 64 characters, the least an API
   # provider CYFR runs documents.
-  @server ~r/\A(?!mcp\z)[A-Za-z0-9_-]*[A-Za-z0-9-]\z/
+  @server ~r/\A[A-Za-z0-9_-]*[A-Za-z0-9-]\z/
   @tool ~r/\A(?!(?:resources|prompts)\z)[A-Za-z0-9-][A-Za-z0-9_-]*\z/
   @reserved %{"@resources" => "resources", "@prompts" => "prompts"}
   @spelled Map.new(@reserved, fn {name, spelled} -> {spelled, name} end)

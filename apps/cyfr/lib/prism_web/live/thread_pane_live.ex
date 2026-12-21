@@ -472,6 +472,7 @@ defmodule PrismWeb.ThreadPaneLive do
       |> assign(:earlier_read, 0)
       |> assign(:day_ids, [])
       |> assign(:nothing_earlier, false)
+      |> assign(:afresh, nil)
       |> assign(:day_drawn, false)
       |> assign(:earlier_days, false)
       |> follow_day_before(nil)
@@ -545,6 +546,7 @@ defmodule PrismWeb.ThreadPaneLive do
       |> assign(:titles, Enum.reduce(every, socket.assigns.titles, &card_titles(&2, ctx, &1)))
       |> stream(:messages, drawn, reset: true)
       |> assign(:requests, requests)
+      |> assign(:afresh, rows |> List.last() |> afresh_of(thread))
       |> assign(:any_messages, rows != [] or earlier != [])
       |> assign(:earlier_days, more?)
       |> assign(:earlier_read, read)
@@ -1018,6 +1020,29 @@ defmodule PrismWeb.ThreadPaneLive do
     end
   end
 
+  # The person's word to go on without the session its program did not
+  # answer for: nothing is sent, and the thread's next turn starts anew.
+  def handle_event(
+        "start_afresh",
+        _params,
+        %{assigns: %{afresh: %{"afresh" => generation}}} = socket
+      ) do
+    args = %{"thread" => socket.assigns.thread.id, "generation" => generation}
+
+    case PrismWeb.Ops.call_tool(socket.assigns.context, "thread.start_afresh", args) do
+      {:ok, _afresh} ->
+        {:noreply,
+         socket
+         |> assign(:afresh, nil)
+         |> put_flash(:info, "Your next request will use this thread's posts.")}
+
+      {:error, reason} ->
+        {:noreply, put_flash(socket, :error, "Could not do that: #{error_message(reason)}")}
+    end
+  end
+
+  def handle_event("start_afresh", _params, socket), do: {:noreply, socket}
+
   # A member's thread takes no line, so it offers no model for the next
   # one: a pick sent from it is dropped.
   def handle_event("select_model", _params, %{assigns: %{thread: %{kind: "crew"}}} = socket),
@@ -1467,6 +1492,7 @@ defmodule PrismWeb.ThreadPaneLive do
     |> hold_card(row)
     |> wear_faces([row])
     |> then(&if(drawn?(row), do: upsert_message(&1, row), else: &1))
+    |> assign(:afresh, afresh_of(row, nil))
     |> assign(:turn_replied, socket.assigns.turn_replied or replied?(row, socket))
   end
 
@@ -1603,6 +1629,34 @@ defmodule PrismWeb.ThreadPaneLive do
   # A text row an agent wrote while a turn runs is the turn's reply.
   defp replied?(%{kind: "text", author: @agent_author}, %{assigns: %{running: true}}), do: true
   defp replied?(_row, _socket), do: false
+
+  # What the thread's last line offers its person of a session its program
+  # did not answer for (`Aqua.Tape.end_line/2`), or nil: any later line takes the offer with
+  # it, and so does a thread read since at another generation.
+  defp afresh_of(%{kind: "system"} = row, thread) do
+    case Threads.payload(row) do
+      %{"afresh" => generation} = offer
+      when thread == nil or thread.brain_generation == generation ->
+        offer
+
+      _no_offer ->
+        nil
+    end
+  end
+
+  defp afresh_of(_row, _thread), do: nil
+
+  # What its person may do about it, said beside the button: first that a
+  # post a new session is given again may have been worked on.
+  defp afresh_words(thread, offer) do
+    worked =
+      if offer["taken"], do: "The earlier message may already have been worked on. ", else: ""
+
+    retry =
+      if crew?(thread), do: "Ask #{thread.agent} again to retry", else: "Send a message to retry"
+
+    worked <> retry <> ", or start a new session with this thread's posts."
+  end
 
   # The stream owns membership and ordering (stream_insert replaces an
   # existing dom id in place); only whether the thread holds a row, which
@@ -2121,7 +2175,7 @@ defmodule PrismWeb.ThreadPaneLive do
   end
 
   defp program_state({state, _program})
-       when state in [:program_missing, :program_disabled, :program_unfit],
+       when state in [:program_missing, :program_disabled, :program_unfit, :program_left_out],
        do: {:program, state}
 
   defp program_state(_status), do: nil
@@ -2773,6 +2827,23 @@ defmodule PrismWeb.ThreadPaneLive do
             class="min-h-6 rounded-full px-2 py-0.5 text-text-secondary hover:text-text-primary"
           >
             Discard
+          </button>
+        </div>
+
+        <div
+          :if={@afresh && not @running}
+          id={@dom <> "-afresh"}
+          class="flex items-center gap-3 border-t border-border-default px-3 py-2 text-label text-text-secondary"
+        >
+          <span class="min-w-0">
+            {afresh_words(@thread, @afresh)}
+          </span>
+          <button
+            type="button"
+            phx-click="start_afresh"
+            class={["ml-auto shrink-0", button_class("secondary", "sm")]}
+          >
+            Start afresh
           </button>
         </div>
 

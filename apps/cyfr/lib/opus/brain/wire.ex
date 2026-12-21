@@ -3,7 +3,7 @@
 
 defmodule Opus.Brain.Wire do
   @moduledoc """
-  The brain wire, version 15, the holder's side (`Opus.Brain`): one JSON
+  The brain wire, version 16, the holder's side (`Opus.Brain`): one JSON
   object per line over a brain driver's `run` session, commands from the
   holder and events from the driver. `tests/fixtures/brain_wire.json` binds
   this module and every driver's side (`apps/locus/keeper/internal/brainwire`,
@@ -21,7 +21,7 @@ defmodule Opus.Brain.Wire do
   read.
   """
 
-  @version 15
+  @version 16
   @max_line_bytes 1_048_576
   @max_id_bytes 256
   @max_list 1_000
@@ -41,29 +41,19 @@ defmodule Opus.Brain.Wire do
   @check_wait_ms 50_000
   @status_wait_ms 50_000
   @tool_name_bytes 1..128
-  # What every harness carries of a tool whole (`carried?/1`): Claude Code
-  # keeps a description's first 16,384 characters, counted as JavaScript
-  # counts them, in UTF-16 code units; its stub takes a tool as one
-  # argument of at most 131,071 bytes; and its driver takes the stub's
-  # answer members, `result` and `error`, out of every call's arguments.
-  @max_description 16_384
-  @max_stub_argument 131_071
-  @uncarried ~w(result error)
-  # A list's tools that every harness carries take, as the stub's
-  # arguments, each a JSON string in one array, at most three quarters of
-  # a line: the rest is for what a line carries beside them, a start's
-  # instructions and the set Claude Code's driver wraps them in.
+  # A start's tools as the line writes them, at most three quarters of it:
+  # the rest is for what a line carries beside them, a start's instructions
+  # first.
   @max_tools_bytes 786_432
 
   @config %{
     "model" => :string,
     "effort" => :string,
-    "access" => :string,
-    "harness_tools" => :strings
+    "access" => :string
   }
   @counts ~w(input_tokens output_tokens cache_read_tokens cache_write_tokens)
   @accountings ~w(complete partial unavailable)
-  @stops ~w(end_turn limit error)
+  @stops ~w(end_turn limit cancelled error)
   @phases ~w(start end)
   # What a run of the program's own tool does, as its driver reads the
   # tool: `other` for one it does not know.
@@ -74,7 +64,10 @@ defmodule Opus.Brain.Wire do
   @accounts ~w(signed_in key signed_out not_needed unknown)
   @offers ~w(install update check)
   @changes ~w(installed changed unchanged unknown)
-  @error_types ~w(invalid_request authentication rate_limited overloaded provider_error unknown_model)
+  @error_types ~w(invalid_request authentication rate_limited usage_limited overloaded timed_out
+                  provider_error unknown_model)
+  # What a refusal that is no plain one says (`refusals/0`).
+  @refusals ~w(unsupported uncertain skipped)
   @media_types %{
     "image" => ~w(image/jpeg image/png image/gif image/webp),
     "document" => ~w(application/pdf)
@@ -82,8 +75,8 @@ defmodule Opus.Brain.Wire do
   @native ~w(text said own ask usage idle error)
   # What a driver's `ending` may say of its end, its own finding and never
   # the program's words (`endings/0`).
-  @endings ~w(unanswered servers_unlisted refused outdated unsupported ended unrunnable
-              unreadable unfit too_many_tools broken)
+  @endings ~w(unanswered uncertain asked servers_unlisted refused outdated unsupported ended
+              unrunnable unreadable unfit too_many_tools broken)
 
   @commands %{
     "start" =>
@@ -96,7 +89,7 @@ defmodule Opus.Brain.Wire do
          "pending" => :ids,
          "tools" => :tools
        }},
-    "work" => {~w(t id work tools), [], %{"id" => :id, "work" => :id, "tools" => :tools}},
+    "work" => {~w(t id work), [], %{"id" => :id, "work" => :id}},
     "post" =>
       {~w(t id work content), ~w(context),
        %{"id" => :id, "work" => :id, "content" => :content, "context" => :content}},
@@ -106,7 +99,7 @@ defmodule Opus.Brain.Wire do
     "models" => {~w(t id), [], %{"id" => :id}},
     "forget" => {~w(t id session), [], %{"id" => :id, "session" => :id}},
     "update" => {~w(t id), [], %{"id" => :id}},
-    "check" => {~w(t id), [], %{"id" => :id}},
+    "check" => {~w(t id), ~w(model), %{"id" => :id, "model" => :id}},
     "status" => {~w(t id), [], %{"id" => :id}}
   }
 
@@ -125,10 +118,11 @@ defmodule Opus.Brain.Wire do
     "accepted" => {~w(t id), [], %{"id" => :id}},
     "later" => {~w(t id), [], %{"id" => :id}},
     "refused" =>
-      {~w(t id reason), ~w(account program version),
+      {~w(t id reason), ~w(why account program version),
        %{
          "id" => :id,
          "reason" => :string,
+         "why" => :refusal,
          "account" => :signed_out,
          "program" => :program,
          "version" => :id
@@ -323,6 +317,16 @@ defmodule Opus.Brain.Wire do
   @spec error_types() :: [String.t()]
   def error_types, do: @error_types
 
+  @doc """
+  What a `refused` that is no plain refusal says in its `why`:
+  `unsupported`, the program has no documented way to do it at the version
+  installed; `uncertain`, it may have been done, so nobody asks it again;
+  and `skipped`, its documented removal passed over the session, as it will
+  again. One with none did nothing.
+  """
+  @spec refusals() :: [String.t()]
+  def refusals, do: @refusals
+
   @doc "The media types a content block of each kind may carry."
   @spec media_types() :: %{String.t() => [String.t()]}
   def media_types, do: @media_types
@@ -347,152 +351,17 @@ defmodule Opus.Brain.Wire do
   @spec tool_name?(term()) :: boolean()
   def tool_name?(name), do: is_binary(name) and byte_size(name) in @tool_name_bytes
 
-  @doc "The most UTF-16 code units a tool's description may hold."
-  @spec max_description() :: pos_integer()
-  def max_description, do: @max_description
-
-  @doc "The most bytes a tool may take as the stub's argument (`stub_argument/1`)."
-  @spec max_stub_argument() :: pos_integer()
-  def max_stub_argument, do: @max_stub_argument
-
-  @doc "The properties no tool's parameters name: a harness takes them out of every call."
-  @spec uncarried() :: [String.t()]
-  def uncarried, do: @uncarried
-
-  @doc "The most bytes a list of carried tools takes as the stub's arguments (`tools_bytes/1`)."
+  @doc "The most bytes a start's tools take of their line (`tools_bytes/1`)."
   @spec max_tools_bytes() :: pos_integer()
   def max_tools_bytes, do: @max_tools_bytes
 
   @doc """
-  Whether `tool` is one every harness carries whole: a tool a line
-  carries, `{name, description, parameters}` with a name of 1 to 128
-  bytes, whose description is at most `max_description/0` UTF-16 code
-  units, whose parameters name none of `uncarried/0`
-  (`named_properties/1`), and
-  that is at most `max_stub_argument/0` bytes as the stub's argument. A
-  line may carry a tool past these, which a driver refuses; the turn
-  hands an outside server's tool only when it is carried
-  (`Aqua.Loop.Request`).
-  """
-  @spec carried?(term()) :: boolean()
-  def carried?(tool),
-    do:
-      tool?(tool) and utf16_units(tool["description"]) <= @max_description and
-        carried_properties?(tool["parameters"]) and
-        byte_size(stub_argument(tool)) <= @max_stub_argument
-
-  @doc """
-  The argument names a tool's `parameters` name at their top: those its
-  `properties` declare, when an object, and those its `required` lists,
-  when a list, since a schema may require one it does not declare, there
-  or through what composes the top: each schema of `allOf`, `anyOf` and
-  `oneOf`, `then` and `else`, and a `$ref` into the same document (`#`
-  and a JSON pointer), each schema read once. A call carries each of these
-  as an argument of that name. A schema that names nothing and takes any
-  property names none.
-  """
-  @spec named_properties(map()) :: [String.t()]
-  def named_properties(parameters) when is_map(parameters),
-    do: parameters |> named(parameters, MapSet.new()) |> elem(0) |> Enum.uniq()
-
-  @composing ~w(allOf anyOf oneOf)
-
-  defp named(schema, root, seen) when is_map(schema) do
-    if MapSet.member?(seen, schema) do
-      {[], seen}
-    else
-      seen = MapSet.put(seen, schema)
-      own = declared(schema) ++ required(schema)
-
-      Enum.reduce(composed(schema, root), {own, seen}, fn part, {names, seen} ->
-        {more, seen} = named(part, root, seen)
-        {names ++ more, seen}
-      end)
-    end
-  end
-
-  defp named(_schema, _root, seen), do: {[], seen}
-
-  defp declared(%{"properties" => %{} = properties}), do: Map.keys(properties)
-  defp declared(_schema), do: []
-
-  defp required(%{"required" => required}) when is_list(required),
-    do: Enum.filter(required, &is_binary/1)
-
-  defp required(_schema), do: []
-
-  defp composed(schema, root) do
-    listed =
-      for key <- @composing,
-          %{^key => parts} when is_list(parts) <- [schema],
-          part <- parts,
-          do: part
-
-    branches = for key <- ~w(then else), %{^key => part} <- [schema], do: part
-
-    referenced =
-      case schema do
-        %{"$ref" => "#" <> pointer} -> [pointed(root, pointer)]
-        _ -> []
-      end
-
-    listed ++ branches ++ referenced
-  end
-
-  # The schema a same-document JSON pointer names (`#` the whole), nil
-  # for one naming nothing.
-  defp pointed(root, ""), do: root
-
-  defp pointed(root, "/" <> pointer) do
-    pointer
-    |> String.split("/")
-    |> Enum.map(&(&1 |> String.replace("~1", "/") |> String.replace("~0", "~")))
-    |> Enum.reduce_while(root, fn
-      segment, %{} = node -> {:cont, Map.get(node, segment)}
-      segment, node when is_list(node) -> {:cont, list_at(node, segment)}
-      _segment, _leaf -> {:halt, nil}
-    end)
-  end
-
-  defp pointed(_root, _pointer), do: nil
-
-  defp list_at(list, segment) do
-    case Integer.parse(segment) do
-      {index, ""} when index >= 0 -> Enum.at(list, index)
-      _ -> nil
-    end
-  end
-
-  @doc """
-  The stub's argument for `tool`, as the driver writes it (Go's
-  `brainwire.Marshal`): the wire's own tool, `{description, name,
-  parameters}`, U+2028 and U+2029 escaped in every string, those of
-  its parameters included, as Go's encoder escapes them.
-  """
-  @spec stub_argument(map()) :: String.t()
-  def stub_argument(%{"name" => name, "description" => description, "parameters" => parameters}) do
-    IO.iodata_to_binary([
-      ~s({"description":),
-      Jason.encode_to_iodata!(description, escape: :javascript_safe),
-      ~s(,"name":),
-      Jason.encode_to_iodata!(name, escape: :javascript_safe),
-      ~s(,"parameters":),
-      Jason.encode_to_iodata!(parameters, escape: :javascript_safe),
-      "}"
-    ])
-  end
-
-  @doc """
-  The bytes `tools` take as the stub's arguments, each a JSON string in
-  one array, as Claude Code's driver sets them.
+  The bytes `tools` take of a line, in the list a start carries them in, as
+  a driver's JSON writes them too (Go's `brainwire.Marshal`).
   """
   @spec tools_bytes([map()]) :: non_neg_integer()
-  def tools_bytes(tools) when is_list(tools) do
-    tools
-    |> Enum.map(&stub_argument/1)
-    |> Jason.encode_to_iodata!(escape: :javascript_safe)
-    |> IO.iodata_length()
-  end
+  def tools_bytes(tools) when is_list(tools),
+    do: tools |> Jason.encode_to_iodata!(escape: :javascript_safe) |> IO.iodata_length()
 
   @doc "Whether `event` is one of the program's own lines (`native/0`)."
   @spec native?(message()) :: boolean()
@@ -562,7 +431,12 @@ defmodule Opus.Brain.Wire do
         (not Map.has_key?(status, "plan") or status["account"] == "signed_in") and
         (not Map.has_key?(status, "connections") or status["account"] == "key")
 
-  defp one_measure?(%{"t" => "refused"} = refused), do: named?(refused)
+  # Why it is no plain refusal stands beside no account and no program.
+  defp one_measure?(%{"t" => "refused"} = refused),
+    do:
+      named?(refused) and
+        not (Map.has_key?(refused, "why") and
+               (Map.has_key?(refused, "account") or Map.has_key?(refused, "program")))
 
   # An update's versions are the ones its change says.
   defp one_measure?(%{"t" => "updated", "change" => change} = updated) do
@@ -606,6 +480,7 @@ defmodule Opus.Brain.Wire do
   defp of_type?(:offers, value), do: list?(value, &(&1 in @offers)) and Enum.uniq(value) == value
   defp of_type?(:signed_out, value), do: value == "signed_out"
   defp of_type?(:why, value), do: value in @endings
+  defp of_type?(:refusal, value), do: value in @refusals
 
   # A plan word, which an email or an address never is.
   defp of_type?(:plan, value),
@@ -641,16 +516,6 @@ defmodule Opus.Brain.Wire do
        do: tool_name?(name) and is_binary(description) and is_map(parameters)
 
   defp tool?(_tool), do: false
-
-  defp carried_properties?(parameters),
-    do: not Enum.any?(@uncarried, &(&1 in named_properties(parameters)))
-
-  defp utf16_units(text) do
-    case :unicode.characters_to_binary(text, :utf8, :utf16) do
-      units when is_binary(units) -> div(byte_size(units), 2)
-      _not_utf8 -> @max_description + 1
-    end
-  end
 
   # A model: its id, the name a person reads and the efforts it takes.
   defp model?(%{"id" => id, "name" => name, "efforts" => efforts} = model)

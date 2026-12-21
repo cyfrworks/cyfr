@@ -52,14 +52,18 @@ type Program struct {
 	VersionWords []string
 	VersionLine  string
 	Floor        [3]int
+	// Beside is what the driver needs of the program's vendor beside the
+	// program, nil for nothing (beside.go).
+	Beside *Beside
 	// Account reads what the program says of its account by its documented
 	// way (status.go), nil for one that has none.
 	Account func(*Probe) (Account, error)
 	// SignIn is the vendor's own login, run on a terminal (signin.go).
 	SignIn SignIn
-	// Check follows the row's command to send the program one short
-	// message, which it answers on its output and ends (check.go).
-	Check []string
+	// Checks says whether the driver answers a `check` of the program as it
+	// stands, from its version or what it advertises, with no message sent;
+	// one that cannot say is not offered. Nil for a driver that offers none.
+	Checks func(*Probe) bool
 }
 
 const (
@@ -187,7 +191,12 @@ func (c *Conn) check(cancel <-chan struct{}) {
 		c.refusal = &checked{WhyUnsupported, fmt.Sprintf("%s named no version CYFR reads; CYFR drives %s or later.", p.Title, p.floor()), program, version}
 	case Outdated:
 		words := fmt.Sprintf("%s %s is older than %s, the first CYFR drives", p.Title, version, p.floor())
-		if len(p.Update) > 0 {
+		switch {
+		case !below(version, p.Floor) && !c.managed:
+			words = fmt.Sprintf("In Programs, change the command to `%s %s`, then choose Update", c.name, p.Word)
+		case !below(version, p.Floor):
+			words = p.Title + " needs an update; choose Update on the Programs page"
+		case len(p.Update) > 0:
 			words += "; update it on the Programs page"
 		}
 		c.refusal = &checked{WhyOutdated, words + ".", program, version}
@@ -215,7 +224,7 @@ func (c *Conn) readVersion(stop <-chan struct{}) (version, program string) {
 	switch {
 	case version == "":
 		return "", Unknown
-	case below(version, c.program.Floor):
+	case below(version, c.program.Floor), !c.program.Beside.stands(c.home):
 		return version, Outdated
 	}
 	return version, Available
@@ -446,6 +455,9 @@ func (c *Conn) update(id string, cancel <-chan struct{}) *Event {
 func (c *Conn) upkeep(id, what, before string, cmd *exec.Cmd, cancel <-chan struct{}) *Event {
 	stop, done := within(c.updateWait(), cancel)
 	defer done()
+	if refusal := c.fetchBeside(id, stop, cancel); refusal != nil {
+		return refusal
+	}
 	cmd.Env = installEnv(c.home)
 	cmd.Dir = c.home
 	cmd.Stdout = c.ErrOut

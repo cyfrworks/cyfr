@@ -468,6 +468,34 @@ defmodule Aqua.Providers.Thread do
         ),
         Operation.new(
           "thread",
+          "start_afresh",
+          "Start a thread afresh",
+          [
+            Arg.new("thread", :string,
+              required: true,
+              description:
+                "The thread whose program did not say whether it still has its session: the session is let go, nothing is sent, and the next turn starts on the thread's posts"
+            ),
+            Arg.new("generation", :integer,
+              required: true,
+              description:
+                "The session's generation as the failure's line names it (afresh): refused once the thread holds another"
+            )
+          ],
+          answers: [
+            record("afresh", [flag("afresh")], description: "The next turn starts a new session")
+          ],
+          kind: :write,
+          planes: [:external],
+          consent: :interactive,
+          words: %{
+            title: "Start the thread afresh",
+            sentence: "Its program's own session of it is let go. The thread's posts stay.",
+            labels: [{"thread", "Thread"}, {"generation", "Session"}]
+          }
+        ),
+        Operation.new(
+          "thread",
           "events",
           "Events thread",
           [
@@ -740,7 +768,8 @@ defmodule Aqua.Providers.Thread do
               {"deleted", "Deleted"},
               {"readers", "Forgot it"},
               {"stopped", "Stopped"},
-              {"not_stopped", "Not confirmed stopped"}
+              {"not_stopped", "Not confirmed stopped"},
+              {"copies", "Copies"}
             ]
           }
         )
@@ -1180,7 +1209,8 @@ defmodule Aqua.Providers.Thread do
         ids("deleted", min: 1, description: "The threads that went, the thread among them"),
         ids("readers", description: "The threads that forgot them"),
         ids("stopped", description: "The turns stopped"),
-        ids("not_stopped", description: "The turns not confirmed stopped")
+        ids("not_stopped", description: "The turns not confirmed stopped"),
+        ids("copies", description: "The programs that may keep copies of it, by title")
       ],
       description: "What went"
     )
@@ -1598,6 +1628,13 @@ defmodule Aqua.Providers.Thread do
     end
   end
 
+  defp act("start_afresh", ctx, id, %{"generation" => generation}) do
+    case Tape.start_afresh(ctx, id, generation) do
+      :ok -> {:ok, %{afresh: true}}
+      {:error, reason} -> {:error, refusal(reason, id)}
+    end
+  end
+
   # The durable truth of a thread is `messages.seq`, so replay is a
   # cursor over rows. Deliberately NOT `Opus.events_since/3`:
   # that is keyed by execution id and carries a turn's in-flight tool
@@ -1791,14 +1828,15 @@ defmodule Aqua.Providers.Thread do
   (`Aqua.Tape.deletion/2`); what it read is bound into the call
   (`shown_threads`, `shown_readers`, `shown_working`), so the delete
   takes what the person was shown or is refused, and its sentence says
-  whose work stops when any runs. What it took, after: how many threads went,
-  forgot it and how many turns it stopped, and how many it could not
-  confirm stopped when any.
+  whose work stops when any runs, and which programs may keep copies of it
+  (`Arca.ThreadStorage.deletion/2`, `programs`). What it took, after: how many threads went,
+  forgot it and how many turns it stopped, how many it could not
+  confirm stopped when any, and those programs when any.
   """
   @spec described_delete(Context.t(), map()) :: {:ok, map()} | {:error, term()}
   def described_delete(%Context{} = ctx, %{"thread" => id}) when is_binary(id) do
     case Tape.deletion(ctx, id) do
-      {:ok, %{threads: threads, readers: readers, working: working}} ->
+      {:ok, %{threads: threads, readers: readers, working: working, programs: rows}} ->
         {:ok,
          %{
            details:
@@ -1812,7 +1850,7 @@ defmodule Aqua.Providers.Thread do
              "shown_readers" => Enum.map(readers, & &1.id),
              "shown_working" => Enum.map(working, & &1.id)
            },
-           sentence: delete_sentence(id, running(threads, readers, working))
+           sentence: delete_sentence(id, running(threads, readers, working), titles(ctx, rows))
          }}
 
       {:error, reason} ->
@@ -1826,7 +1864,7 @@ defmodule Aqua.Providers.Thread do
         _args,
         %{deleted: deleted, readers: readers, stopped: stopped, not_stopped: not_stopped} = ran
       ) do
-    kept = Map.take(ran, [:deleted, :readers, :stopped, :not_stopped])
+    kept = Map.take(ran, [:deleted, :readers, :stopped, :not_stopped, :copies])
 
     details =
       %{
@@ -1840,15 +1878,33 @@ defmodule Aqua.Providers.Thread do
         do: details,
         else: Map.put(details, "not_stopped", counted(length(not_stopped), "turn"))
 
+    details =
+      if copies = may_keep(ran.copies), do: Map.put(details, "copies", copies), else: details
+
     {:ok, %{details: details, kept: kept}}
   end
 
-  # The one sentence of a delete: that it is for good, after the work it
-  # stops, which may run in another thread that read the one deleted: that
-  # one is named, and so is every one where several have work.
-  defp delete_sentence(_id, []), do: "It cannot be brought back."
+  # The programs of the rows `ids`, by title, in the order of their titles: a
+  # row that is gone took its folder, and what was in it.
+  defp titles(ctx, ids) do
+    titles =
+      for id <- ids,
+          {:ok, row} <- [Arca.ProgramStorage.get_by_id(Context.actor(ctx), id)],
+          %{title: title} <- [Prima.Drivers.named(Arca.ProgramStorage.driver(row))],
+          uniq: true,
+          do: title
 
-  defp delete_sentence(id, running) do
+    Enum.sort(titles)
+  end
+
+  # What a delete says: that it is for good, after the work it
+  # stops, which may run in another thread that read the one deleted: that
+  # one is named, and so is every one where several have work; and then
+  # which programs may keep a copy.
+  defp delete_sentence(_id, [], copies),
+    do: Enum.join(["It cannot be brought back." | List.wrap(may_keep(copies))], " ")
+
+  defp delete_sentence(id, running, copies) do
     where =
       case running do
         [{^id, _name}] -> "it"
@@ -1856,8 +1912,19 @@ defmodule Aqua.Providers.Thread do
         several -> several |> Enum.map(&elem(&1, 1)) |> and_list()
       end
 
-    "Work running in #{where} stops, and it cannot be brought back."
+    stops = "Work running in #{where} stops, and it cannot be brought back."
+    Enum.join([stops | List.wrap(may_keep(copies))], " ")
   end
+
+  # What stays of a deleted thread where a program that worked in it is not
+  # known to have removed its own copy, by title.
+  defp may_keep([]), do: nil
+
+  defp may_keep([title]),
+    do: "#{title} may keep copies. Empty folder in Programs clears its local files."
+
+  defp may_keep(titles),
+    do: "#{and_list(titles)} may keep copies. Empty folder in Programs clears their local files."
 
   defp and_list(names),
     do: Enum.join(Enum.drop(names, -1), ", ") <> " and " <> List.last(names)
@@ -1999,7 +2066,7 @@ defmodule Aqua.Providers.Thread do
   # never as stopped.
   defp delete(ctx, id, shown) do
     case Tape.delete_thread(ctx, id, shown) do
-      {:ok, %{deleted: deleted, readers: forgot, cancelled: cancelled}} ->
+      {:ok, %{deleted: deleted, readers: forgot, cancelled: cancelled, programs: rows}} ->
         not_stopped =
           case Runner.stop_cancelled(ctx.instance, cancelled) do
             :ok -> []
@@ -2015,7 +2082,8 @@ defmodule Aqua.Providers.Thread do
            deleted: deleted,
            readers: forgot,
            stopped: Enum.map(cancelled, & &1.turn_id) -- not_stopped,
-           not_stopped: not_stopped
+           not_stopped: not_stopped,
+           copies: titles(ctx, rows)
          }}
 
       {:error, reason} ->
@@ -2034,6 +2102,12 @@ defmodule Aqua.Providers.Thread do
     do:
       {:conflict,
        "What this delete takes changed since it was shown: a thread was made or read it, or work started. Read what it takes again (thread.deletion) and ask again."}
+
+  defp translate(:turn_open, _id),
+    do: {:conflict, "Work is running in this thread. Stop it first, then start afresh."}
+
+  defp translate(:session_moved, _id),
+    do: {:conflict, "This thread has gone on since, so there is nothing to start afresh."}
 
   defp translate(:empty, _id), do: {:invalid_argument, @says_nothing}
 

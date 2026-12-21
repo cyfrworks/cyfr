@@ -146,7 +146,7 @@ defmodule Opus.Programs.SignInTest do
        %{ctx: ctx, row: row} do
     changed =
       {:error,
-       {:conflict, "Claude Code changed since this page showed it, so open the page again."}}
+       {:conflict, "This program changed since this page showed it, so open the page again."}}
 
     assert act(ctx, "sign_in", %{row | epoch: row.epoch + 1}) == changed
     assert act(ctx, "sign_in", %{row | id: "prg_another"}) == changed
@@ -194,7 +194,7 @@ defmodule Opus.Programs.SignInTest do
     assert act(ctx, action, row) ==
              {:error,
               {:conflict,
-               "Claude Code changed since this page showed it, so open the page again."}}
+               "This program changed since this page showed it, so open the page again."}}
 
     assert {:ok, %{epoch: epoch}} = Arca.ProgramStorage.get(actor, row.name)
     assert epoch > row.epoch

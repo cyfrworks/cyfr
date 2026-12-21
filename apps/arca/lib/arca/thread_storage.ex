@@ -999,20 +999,77 @@ defmodule Arca.ThreadStorage do
               thread.id in pinned or stored_row(thread) == row_id,
               do: thread
 
-        forgotten = owe_forgets!(actor, threads)
-        ids = Enum.map(threads, & &1.id)
-
-        {_count, _} =
-          from(c in Thread, where: c.id in ^ids)
-          |> QueryHelpers.where_tenant(actor)
-          |> Repo.update_all(set: [brain_session: nil], inc: [brain_generation: 1])
-
-        forgotten
+        let_go!(actor, threads)
       end)
     end)
   end
 
   def forget_sessions(%Prima.Actor{}, _row_id), do: {:error, :no_athanor}
+
+  @doc """
+  Let go of the brain session of the thread `id` by its person's word, while
+  the thread holds one at `generation`, the one they were shown: its next
+  turn opens a new session on the thread's posts, and nothing is sent by
+  this. It is forgotten as `forget_sessions/2` forgets one, its removal owed
+  first. Refused `:session_moved` once the thread holds another or none, and
+  `:turn_open` while a turn of it is open. Answers what `forget_sessions/2`
+  does.
+  """
+  @spec start_afresh(Prima.Actor.t(), String.t(), non_neg_integer()) ::
+          {:ok, [forgotten()]}
+          | {:error,
+             :no_athanor
+             | :not_found
+             | :session_moved
+             | :turn_open
+             | :database_error
+             | :instance_closed}
+  def start_afresh(%Prima.Actor{athanor_id: athanor_id} = actor, id, generation)
+      when is_binary(athanor_id) and athanor_id != "" and is_binary(id) and is_integer(generation) do
+    Arca.Repo.Errors.on_file(actor, "ThreadStorage.start_afresh", fn ->
+      Repo.locking_transaction(fn ->
+        case lock_threads!(actor, [id]) do
+          [%Thread{brain_session: session, brain_generation: ^generation} = thread]
+          when is_binary(session) ->
+            if turn_open?(athanor_id, id), do: Repo.rollback(:turn_open)
+            let_go!(actor, [thread])
+
+          [_moved] ->
+            Repo.rollback(:session_moved)
+
+          [] ->
+            Repo.rollback(:not_found)
+        end
+      end)
+    end)
+  end
+
+  def start_afresh(%Prima.Actor{}, _id, _generation), do: {:error, :no_athanor}
+
+  # arca:db-raise-ok inside the caller's transaction
+  # arca:unscoped-ok the statement names the athanor.
+  defp turn_open?(athanor_id, thread_id) do
+    from(t in Arca.Schemas.Turn,
+      where: t.athanor_id == ^athanor_id and t.thread_id == ^thread_id,
+      where: t.status in ^Prima.TurnState.open_statuses()
+    )
+    |> Repo.exists?()
+  end
+
+  # The sessions of `threads`, which the caller holds, cleared and their
+  # generations raised, each one's removal owed first.
+  # arca:db-raise-ok inside the caller's transaction
+  defp let_go!(actor, threads) do
+    forgotten = owe_forgets!(actor, threads)
+    ids = Enum.map(threads, & &1.id)
+
+    {_count, _} =
+      from(c in Thread, where: c.id in ^ids)
+      |> QueryHelpers.where_tenant(actor)
+      |> Repo.update_all(set: [brain_session: nil], inc: [brain_generation: 1])
+
+    forgotten
+  end
 
   @typedoc """
   A thread's saved brain session as a removal of the disk it lies on
@@ -1401,9 +1458,10 @@ defmodule Arca.ThreadStorage do
   none) and is nil for a room; the
   readers, every other thread with a turn that read one of them, whose
   memory of it is reset and whose open turns there stop, each the same
-  shape; and the work it ends (`ending_work/4`), each piece as `%{id,
+  shape; the work it ends (`ending_work/4`), each piece as `%{id,
   thread_id}`: work going on in the threads that go, or a reader's open
-  turn there. The deletion takes all three back (`shown`), the work by
+  turn there; and `programs`, the program rows that hold or held a session
+  of any of them whose removal is not known to be done, by id. The deletion takes the threads, the readers and the work back (`shown`), the work by
   its ids, and is refused when the threads or the readers moved, or when
   it would end a piece of work it was not shown.
   """
@@ -1418,7 +1476,8 @@ defmodule Arca.ThreadStorage do
            %{
              threads: [map()],
              readers: [map()],
-             working: [%{id: String.t(), thread_id: String.t()}]
+             working: [%{id: String.t(), thread_id: String.t()}],
+             programs: [String.t()]
            }}
           | {:error, :no_athanor | :not_found | :database_error | :instance_closed}
   def deletion(%Prima.Actor{athanor_id: athanor_id} = actor, id)
@@ -1434,11 +1493,13 @@ defmodule Arca.ThreadStorage do
           %Thread{} = thread ->
             ids = [thread.id | child_ids(actor, thread)]
             readers = readers(athanor_id, ids)
+            reading = Enum.map(readers, &elem(&1, 0))
 
             %{
               threads: named_threads(athanor_id, ids),
-              readers: named_threads(athanor_id, Enum.map(readers, &elem(&1, 0))),
-              working: ending_work(actor, thread, ids, readers)
+              readers: named_threads(athanor_id, reading),
+              working: ending_work(actor, thread, ids, readers),
+              programs: programs_of(actor, ids ++ reading)
             }
         end
       end)
@@ -1469,6 +1530,40 @@ defmodule Arca.ThreadStorage do
        open ++
        for({reader, _since, turns} <- readers, turn <- turns, do: %{id: turn, thread_id: reader}))
     |> Enum.uniq_by(& &1.id)
+  end
+
+  # The program rows that hold, or held, a session of the threads `ids`
+  # whose removal is not known to be done: one a thread holds now, and one
+  # let go of whose removal is owed yet or ended unconfirmed.
+  # arca:db-raise-ok inside the caller's transaction
+  defp programs_of(%Prima.Actor{athanor_id: athanor_id} = actor, ids) do
+    held =
+      from(c in Thread,
+        where: c.athanor_id == ^athanor_id and c.id in ^ids and not is_nil(c.brain_session)
+      )
+      |> Repo.all()
+
+    let_go =
+      from(r in Arca.Schemas.OutboxRecord,
+        left_join: c in Arca.Schemas.ConsumerReceipt,
+        on:
+          c.athanor_id == r.athanor_id and c.source_kind == r.source_kind and
+            c.source_id == r.source_id and c.source_revision == r.source_revision and
+            c.outcome != "refused",
+        where: r.athanor_id == ^athanor_id and r.kind == "brain_forget",
+        where: r.source_kind == "thread" and r.source_id in ^ids and is_nil(c.outcome),
+        select: r.snapshot
+      )
+      |> Repo.all()
+      |> Enum.map(&Jason.decode!(&1)["row_id"])
+
+    actor
+    |> session_rows(held)
+    |> Map.values()
+    |> List.flatten()
+    |> Enum.concat(let_go)
+    |> Enum.uniq()
+    |> Enum.sort()
   end
 
   # The threads `ids` as a deletion names them, in the order made, a
@@ -1540,7 +1635,8 @@ defmodule Arca.ThreadStorage do
   their holders' runtime cancels, and the brain sessions it cleared or
   deleted that a program's transcript may back, each owed its removal
   first in the same transaction (`Prima.OutboxRecord.brain_forget/1`), for the caller to
-  close their holders after the commit.
+  close their holders after the commit, and the program rows that may keep a
+  copy (`programs`, as `deletion/2` names them).
   """
   @spec delete(Prima.Actor.t(), String.t(), shown(), map()) ::
           {:ok,
@@ -1548,7 +1644,8 @@ defmodule Arca.ThreadStorage do
              deleted: [String.t()],
              readers: [String.t()],
              cancelled: [map()],
-             forgotten: [forgotten()]
+             forgotten: [forgotten()],
+             programs: [String.t()]
            }}
           | {:error,
              :no_athanor
@@ -1580,8 +1677,8 @@ defmodule Arca.ThreadStorage do
       chosen = stopped_turns(actor, thread)
 
       case Repo.locking_transaction(fn -> delete_rows(actor, id, shown, attrs, chosen) end) do
-        {:ok, %{ids: ids, readers: readers, cancelled: cancelled, forgotten: forgotten}} ->
-          {:ok, %{deleted: ids, readers: readers, cancelled: cancelled, forgotten: forgotten}}
+        {:ok, %{ids: ids} = went} ->
+          {:ok, went |> Map.delete(:ids) |> Map.put(:deleted, ids)}
 
         {:error, :turns_moved} when tries > 1 ->
           do_delete(actor, id, shown, attrs, tries - 1)
@@ -1656,7 +1753,9 @@ defmodule Arca.ThreadStorage do
       # Before anything clears or deletes them: the sessions of the
       # threads that go and of those that read one, read from the rows
       # that hold them.
-      forgotten = owe_forgets_of!(actor, ids ++ Enum.map(readers, &elem(&1, 0)))
+      reached = ids ++ Enum.map(readers, &elem(&1, 0))
+      programs = programs_of(actor, reached)
+      forgotten = owe_forgets_of!(actor, reached)
 
       gone = if thread.kind == "crew", do: "the thread was deleted", else: "the room was deleted"
       cancel = Map.put_new(attrs, :error, gone)
@@ -1713,6 +1812,7 @@ defmodule Arca.ThreadStorage do
 
       %{
         ids: ids,
+        programs: programs,
         readers: Enum.map(readers, &elem(&1, 0)),
         cancelled: cancelled,
         forgotten: forgotten

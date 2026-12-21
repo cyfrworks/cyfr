@@ -249,7 +249,19 @@ defmodule Opus.Programs.Operations do
           planes: [:external],
           permission: :admin
         ),
-        Operation.new("programs", "test", "Test a program", [name],
+        Operation.new(
+          "programs",
+          "test",
+          "Test a program",
+          [
+            name,
+            Arg.new("model", :string,
+              description:
+                "The model a brain's program is asked on, by the id it lists; its own default when absent"
+            ),
+            shown_id_arg(),
+            shown_epoch_arg()
+          ],
           answers: tested_answers(),
           kind: :execute,
           planes: [:external],
@@ -310,10 +322,7 @@ defmodule Opus.Programs.Operations do
                 "true attaches to the caller's own running session of the program when one runs, and starts one when none does; the answer's attached says which. Refused when the running sessions cannot be read, or while the caller's session is still starting"
             ),
             shown_id_arg(),
-            Arg.new("epoch", :integer,
-              description:
-                "The row's epoch as the caller read it: one changed since is refused and nothing starts"
-            )
+            shown_epoch_arg()
           ],
           answers: [opened_answer()],
           kind: :execute,
@@ -474,6 +483,13 @@ defmodule Opus.Programs.Operations do
     Prima.Arg.new("id", :string,
       description:
         "The program's id (prg_…) as the caller read it: another program of the name is refused and nothing is taken"
+    )
+  end
+
+  defp shown_epoch_arg do
+    Prima.Arg.new("epoch", :integer,
+      description:
+        "The row's epoch as the caller read it: one changed since is refused and nothing starts"
     )
   end
 
@@ -1695,8 +1711,7 @@ defmodule Opus.Programs.Operations do
          {:ok, words} <- open_args(args),
          {:ok, rows} <- open_size(args, "rows", 24),
          {:ok, cols} <- open_size(args, "cols", 80),
-         {:ok, row} <- program_row(ctx, name),
-         :ok <- shown(row, args["id"] || row.id, args["epoch"] || row.epoch),
+         {:ok, row} <- named_row(ctx, name, args),
          {:ok, running} <- own_running(ctx, row, args["reuse"] == true) do
       case running do
         %{session: session} ->
@@ -1707,7 +1722,7 @@ defmodule Opus.Programs.Operations do
 
           case Opus.Programs.start(ctx, row.id, start) do
             {:ok, session} -> {:ok, %{session: session, program: name, attached: false}}
-            {:error, reason} -> {:error, open_refusal(reason, name)}
+            {:error, reason} -> {:error, open_refusal(reason, row)}
           end
       end
     end
@@ -1766,8 +1781,8 @@ defmodule Opus.Programs.Operations do
     end
   end
 
-  defp open_refusal(:not_found, name), do: {:not_found, "Program", name}
-  defp open_refusal(:disabled, name), do: disabled(name)
+  defp open_refusal(:not_found, %{name: name}), do: {:not_found, "Program", name}
+  defp open_refusal(:disabled, %{name: name}), do: disabled(name)
 
   defp open_refusal(:invalid_size, _name),
     do: {:invalid_argument, "rows and cols are each 1 to 1000"}
@@ -1779,14 +1794,14 @@ defmodule Opus.Programs.Operations do
 
   # The row moved past the epoch the call named, between its read and its
   # start's.
-  defp open_refusal(:row_changed, name), do: changed_since_shown(name)
+  defp open_refusal(:row_changed, _row), do: changed_since_shown()
 
   # The person closed it from the list as it opened.
-  defp open_refusal(:closed, name),
-    do: {:conflict, "#{program_title(%{name: name})}'s terminal was closed as it opened."}
+  defp open_refusal(:closed, row),
+    do: {:conflict, "#{program_title(row)}'s terminal was closed as it opened."}
 
   defp open_refusal(:not_standing, _name), do: :not_standing
-  defp open_refusal(reason, name), do: programs_refusal(reason, "Opening #{name}")
+  defp open_refusal(reason, %{name: name}), do: programs_refusal(reason, "Opening #{name}")
 
   # Every session in the row's home ends and it is made again empty, under
   # the same uid. A home the service is still making, for a program's start
@@ -1825,10 +1840,10 @@ defmodule Opus.Programs.Operations do
   def described_reset_home(_ctx, _args, %{emptied: emptied}),
     do: {:ok, %{details: %{"emptied" => emptied}, kept: %{emptied: emptied}}}
 
-  defp program_title(%{name: name}) do
-    case Definition.brain(name) do
+  defp program_title(row) do
+    case Definition.shipped(row) do
       %{title: title} -> title
-      nil -> name
+      nil -> row.name
     end
   end
 
@@ -1867,7 +1882,7 @@ defmodule Opus.Programs.Operations do
           {:ok, Map.put(did, :name, name)}
 
         {:error, reason} ->
-          {:error, brain_refusal(reason, name, :update)}
+          {:error, brain_refusal(reason, row, :update)}
       end
     end
   end
@@ -1879,7 +1894,7 @@ defmodule Opus.Programs.Operations do
           {:ok, standing |> Map.delete(:unanswered) |> Map.put(:name, name)}
 
         {:error, reason} ->
-          {:error, brain_refusal(reason, name, :status)}
+          {:error, brain_refusal(reason, row, :status)}
       end
     end
   end
@@ -1894,16 +1909,16 @@ defmodule Opus.Programs.Operations do
 
       case Opus.Programs.start(ctx, row.id, %{rows: 24, cols: 80, args: word, epoch: row.epoch}) do
         {:ok, session} -> {:ok, %{session: session, program: name, attached: false}}
-        {:error, :closed} -> {:error, sign_in_reopened(name)}
-        {:error, reason} -> {:error, open_refusal(reason, name)}
+        {:error, :closed} -> {:error, sign_in_reopened(row)}
+        {:error, reason} -> {:error, open_refusal(reason, row)}
       end
     end
   end
 
   # Another press of the same sign-in, on another page, ended this one as it
   # opened (`Opus.Programs.start/3`).
-  defp sign_in_reopened(name),
-    do: {:conflict, "#{program_title(%{name: name})}'s sign-in was opened again on another page."}
+  defp sign_in_reopened(row),
+    do: {:conflict, "#{program_title(row)}'s sign-in was opened again on another page."}
 
   defp shown_program(ctx, args) do
     with {:ok, name} <- name_arg(args),
@@ -1920,51 +1935,71 @@ defmodule Opus.Programs.Operations do
   defp shown_row(_args),
     do: {:error, {:invalid_argument, "Missing required parameters: id and epoch"}}
 
-  defp shown(%{id: id, epoch: epoch}, id, epoch), do: :ok
-  defp shown(%{name: name}, _id, _epoch), do: {:error, changed_since_shown(name)}
+  # A caller that names the row it was shown acts on that one alone: gone
+  # since is changed since.
+  defp named_row(ctx, name, args) do
+    case program_row(ctx, name) do
+      {:ok, row} ->
+        with :ok <- shown(row, args["id"] || row.id, args["epoch"] || row.epoch), do: {:ok, row}
 
-  defp changed_since_shown(name),
-    do:
-      {:conflict,
-       "#{program_title(%{name: name})} changed since this page showed it, so open the page again."}
+      {:error, {:not_found, _program, _name}} when is_map_key(args, "id") ->
+        {:error, changed_since_shown()}
+
+      {:error, _reason} = refused ->
+        refused
+    end
+  end
+
+  defp shown(%{id: id, epoch: epoch}, id, epoch), do: :ok
+  defp shown(_row, _id, _epoch), do: {:error, changed_since_shown()}
+
+  # A row replaced under its name may run another program by now, so the
+  # sentence names neither.
+  defp changed_since_shown,
+    do: {:conflict, "This program changed since this page showed it, so open the page again."}
 
   # A brain's act refused, in the act's own words.
   defp brain_refusal({:refused, reason}, _name, _act), do: {:conflict, reason}
-  defp brain_refusal(:row_changed, name, _act), do: changed_since_shown(name)
-  defp brain_refusal(:row_not_found, name, _act), do: changed_since_shown(name)
+  defp brain_refusal(:row_changed, _row, _act), do: changed_since_shown()
+  defp brain_refusal(:row_not_found, _row, _act), do: changed_since_shown()
 
-  defp brain_refusal(reason, name, act) when reason in [:not_a_brain_row, :no_driver],
+  defp brain_refusal(reason, %{name: name}, act) when reason in [:not_a_brain_row, :no_driver],
     do: not_driven(name, act)
 
-  defp brain_refusal(:disabled, name, act),
+  defp brain_refusal(:disabled, %{name: name}, act),
     do: {:invalid_argument, "'#{name}' is turned off: turn it on to #{act_words(act)}."}
 
   defp brain_refusal(:lost, _name, :update),
     do: {:timeout, "The update's answer did not come; the version shown is what is there now."}
 
-  defp brain_refusal(:lost, name, :check),
+  defp brain_refusal(:lost, %{name: name}, :check),
     do: {:timeout, "#{name} did not answer CYFR's check in time."}
 
-  defp brain_refusal(:lost, name, :status),
+  defp brain_refusal(:lost, %{name: name}, :status),
     do: {:timeout, "#{name} did not answer in time."}
 
-  defp brain_refusal(:installing, name, _act),
+  defp brain_refusal(:checking, row, _act),
+    do:
+      {:conflict,
+       "#{program_title(row)} is being checked on another model. Try again once that is over."}
+
+  defp brain_refusal(:installing, %{name: name}, _act),
     do: {:conflict, "#{name} is being installed. Try again once that is over."}
 
-  defp brain_refusal(:not_installed, name, _act),
+  defp brain_refusal(:not_installed, %{name: name}, _act),
     do: {:conflict, "#{name} is not installed. Install it first."}
 
   # A brain's program is checked only for a person at a screen
   # (`Opus.Brain.check/3`), whatever the row's state: turned off, a brain
   # the Aqua page does not list, never checked. The sentence names no
   # control, since none is offered for every such row.
-  defp brain_refusal(:not_interactive, name, :check),
+  defp brain_refusal(:not_interactive, %{name: name}, :check),
     do:
       {:conflict,
        "CYFR checks #{name} only when a person signed in at a screen asks, and this call " <>
          "is not from one."}
 
-  defp brain_refusal(reason, name, act),
+  defp brain_refusal(reason, %{name: name}, act),
     do: programs_refusal(reason, "#{act_doing(act)} #{name}")
 
   defp not_driven(name, act),
@@ -2164,9 +2199,9 @@ defmodule Opus.Programs.Operations do
 
   defp handle_test(ctx, args) do
     with {:ok, name} <- name_arg(args),
-         {:ok, row} <- program_row(ctx, name) do
+         {:ok, row} <- named_row(ctx, name, args) do
       cond do
-        row.talk == "brain" -> check(ctx, row)
+        row.talk == "brain" -> check(ctx, row, args["model"])
         row.talk != "mcp" -> {:error, untalked(row)}
         not row.enabled -> {:error, disabled(name)}
         true -> reconnected(ctx, row)
@@ -2191,12 +2226,12 @@ defmodule Opus.Programs.Operations do
     end
   end
 
-  # A brain's program is tested by one short message of its own: ready, or
+  # A brain's program is tested by one short question of the model named: ready, or
   # a refusal in the driver's words.
-  defp check(ctx, %{name: name} = row) do
-    case Opus.Brain.check(ctx, row.id, row.epoch) do
+  defp check(ctx, %{name: name} = row, model) do
+    case Opus.Brain.check(ctx, row.id, row.epoch, model) do
       :ok -> {:ok, %{name: name, status: "ready"}}
-      {:error, reason} -> {:error, brain_refusal(reason, name, :check)}
+      {:error, reason} -> {:error, brain_refusal(reason, row, :check)}
     end
   end
 

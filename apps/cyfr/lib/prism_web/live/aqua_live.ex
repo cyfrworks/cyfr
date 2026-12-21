@@ -442,13 +442,24 @@ defmodule PrismWeb.AquaLive do
   end
 
   # Check of the one program named, off the page's process and watched, as a
-  # key's press is (`watched/2`): one message to it, and to no other. One
-  # whose Check could not be pressed (`AgentsComponent.check_off?/3`) is not
+  # key's press is (`watched/2`): one message to it, and to no other, on the
+  # model the member pressed is on, and of the row the button was drawn for.
+  # One whose Check could not be pressed (`AgentsComponent.check_off?/3`) is not
   # checked. How it ended is known with its time (`Opus.Brain.check/3`).
-  def handle_event("check_program", %{"program" => name}, %{assigns: assigns} = socket) do
+  def handle_event(
+        "check_program",
+        %{"program" => name} = params,
+        %{assigns: assigns} = socket
+      ) do
     {standing, _asks, known} = rows_known(assigns)
     off? = AgentsComponent.check_off?(known, Map.keys(assigns.installs), name)
-    {:noreply, if(name in standing and not off?, do: check_program(socket, name), else: socket)}
+    member = if is_binary(params["member"]), do: params["member"]
+
+    shown = SetUpComponent.drawn_row(params)
+    # One replaced, changed or gone since is refused in a sentence.
+    moved? = name not in standing or known[name].shown != shown
+    press? = shown != nil and (moved? or not off?)
+    {:noreply, if(press?, do: check_program(socket, name, shown, member), else: socket)}
   end
 
   # Refresh: the program asked how it stands.
@@ -479,9 +490,9 @@ defmodule PrismWeb.AquaLive do
     end
   end
 
-  defp check_program(socket, name) do
+  defp check_program(socket, name, shown, member) do
     check = fn ctx, tag ->
-      {:checked, tag, name, PrismWeb.Ops.call_tool(ctx, "programs.test", %{"name" => name})}
+      {:checked, tag, name, SetUpComponent.checked_on(ctx, name, shown, member)}
     end
 
     since = DateTime.utc_now()
@@ -678,9 +689,17 @@ defmodule PrismWeb.AquaLive do
   defp checked(socket, _name, _check, {:error, {:timeout, _no_answer}}), do: socket
 
   defp checked(socket, name, check, {:error, reason}) do
-    if check && check_known?(check, known(socket, name).checked),
-      do: socket,
-      else: said(socket, name, :error, error_message(reason))
+    cond do
+      check && check_known?(check, known(socket, name).checked) ->
+        socket
+
+      Enum.any?(socket.assigns.programs || [], &(&1.name == name)) ->
+        said(socket, name, :error, error_message(reason))
+
+      # A program of a member's own has no row here to say it on.
+      true ->
+        put_flash(socket, :error, error_message(reason))
+    end
   end
 
   # ============================================================================
@@ -1225,16 +1244,23 @@ defmodule PrismWeb.AquaLive do
     |> ask_standing()
   end
 
-  # The program brains CYFR ships (`Opus.Programs.Definition.brains/0`),
-  # each with how the row of its name stands, as a crew member on it
-  # reads it (`Aqua.model_status/2`).
+  # The program brains CYFR ships that Aqua and crew may run on
+  # (`Opus.Programs.Definition.brains/0`), each with how the row of its name
+  # stands, as a crew member on it reads it (`Aqua.model_status/2`): a row of
+  # that name on another driver is not this program.
   defp program_brains(ctx) do
-    brains = Opus.Programs.Definition.brains()
+    brains = Enum.filter(Opus.Programs.Definition.brains(), & &1.works?)
     status = Aqua.model_status(ctx, Enum.map(brains, &%{"name" => &1.name, "program" => &1.name}))
 
     for brain <- brains do
       {state, _name} = Map.get(status, brain.name, {:model_unavailable, brain.name})
-      Map.put(brain, :state, state)
+
+      # One that runs only in its own terminal is another program here too.
+      other? =
+        state in [:ready, :program_left_out] and
+          Aqua.known_program(ctx, %{"program" => brain.name}).shipped != brain
+
+      Map.put(brain, :state, if(other?, do: :another_program, else: state))
     end
   end
 
@@ -1849,6 +1875,8 @@ defmodule PrismWeb.AquaLive do
           />
         </div>
 
+        <SetUpComponent.not_offered />
+
         <div id="aqua-keys" class="divide-y divide-border-default">
           <p
             :if={@models_unread and @keys != []}
@@ -2153,11 +2181,11 @@ defmodule PrismWeb.AquaLive do
   end
 
   # A program row's state in the words every page gives it
-  # (`SetUpComponent.state_words/2`), and a row turned off, unfit or
-  # unread by why.
+  # (`SetUpComponent.state_words/2`), and a row turned off, unfit,
+  # another program's or unread by why.
   defp state_words(program, known) do
     case SetUpComponent.state(program, known) do
-      state when state in ["program_disabled", "program_unfit"] ->
+      state when state in ["program_disabled", "program_unfit", "another_program"] ->
         plan_line(String.to_existing_atom(state))
 
       _standing ->
@@ -2190,6 +2218,8 @@ defmodule PrismWeb.AquaLive do
   end
 
   defp plan_line(:program_disabled), do: "Turned off on the Programs page"
+
+  defp plan_line(:another_program), do: "Its row on the Programs page runs another program"
 
   defp plan_line(:program_unfit),
     do:
@@ -2669,6 +2699,7 @@ defmodule PrismWeb.AquaLive do
                 </option>
               </select>
             </.form_field>
+            <SetUpComponent.not_offered :if={length(@brains) > 1} />
             <input :if={length(@brains) == 1} type="hidden" name="brain" value={@chosen.value} />
             <.form_field label="Model" for="aqua-run-on-model" refusal={@run_on_said}>
               <select

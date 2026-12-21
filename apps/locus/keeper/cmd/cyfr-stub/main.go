@@ -3,37 +3,21 @@
 
 // Command cyfr-stub is the MCP stdio server through which a harness that
 // CYFR drives sees CYFR's tools. It runs nothing itself: CYFR runs every
-// call through its gate, and the stub answers what CYFR answered. It has
-// two modes.
-//
-//	cyfr-stub <tool>…
-//
-// Each argument is one tool as JSON in the brain wire's own form,
-// `{"name", "description"?, "parameters"?}`; `tools/list` answers them in
-// order, in MCP's form, the parameters as its `inputSchema`. A `tools/call`
-// answers the `result` member of the call's arguments as its text content,
-// or the `error` member with `isError`, and nothing else: the harness asks
-// its driver before it calls a tool of the stub's (Claude Code under
-// cyfr-claude-code), the driver holds the ask while CYFR runs the call,
-// and its allow puts CYFR's answer into the call's input (`updatedInput`).
-// A call with neither member did not pass that ask, and is answered as an
-// error naming that. One tool per argument, since an argument is bounded
-// by the kernel (MAX_ARG_STRLEN, 128 KiB) and a tool list is not.
+// call through its gate, and the stub answers what CYFR answered.
 //
 //	cyfr-stub --socket <name>
 //
 // The tools are the brain driver's, asked of its socket, the abstract Unix
 // socket <name> (production passes the toolsock package's Name). Each
 // `tools/list` asks the socket for its list, the wire's own tools, and
-// answers them in MCP's form, so a session's later listing shows the tools
-// the session holds then; a `tools/call` passes the call's
+// answers them in MCP's form; a `tools/call` passes the call's
 // name and arguments whole to the socket, and answers its result as text
 // content, with `isError` when the result is an error. The socket answers a
 // call once CYFR has, with no clock, so each call is answered in its own
 // goroutine and calls overlap. A socket the stub cannot reach is answered
 // as an error naming that CYFR's tools are not reachable.
 //
-// Either way the stub speaks newline-delimited JSON-RPC 2.0 on standard
+// The stub speaks newline-delimited JSON-RPC 2.0 on standard
 // input and output, writes nothing else to its output, and exits when its
 // input closes and every call it holds is answered.
 package main
@@ -50,12 +34,9 @@ import (
 	"github.com/cyfr/locus/keeper/internal/brainwire"
 )
 
-// maxLineBytes bounds one message from the harness: a call's input with
-// the largest answer the driver puts in it, and room beyond.
+// maxLineBytes bounds one message from the harness: a call's whole input,
+// and room beyond.
 const maxLineBytes = 16 << 20
-
-// ungated is the answer to a call that did not pass the driver's ask.
-const ungated = "This call did not pass CYFR's gate, so CYFR did not run it. Ask again; CYFR answers a call only through its own ask."
 
 // unreachable answers a request in socket mode when the driver's socket
 // cannot be reached: the words the model reads.
@@ -75,67 +56,14 @@ func listed(t brainwire.Tool) tool {
 }
 
 func main() {
-	if len(os.Args) > 1 && os.Args[1] == "--socket" {
-		if len(os.Args) != 3 || os.Args[2] == "" {
-			fmt.Fprintln(os.Stderr, "cyfr-stub: usage: cyfr-stub --socket NAME")
-			os.Exit(2)
-		}
-		if err := serveSource(os.Stdin, os.Stdout, socket(os.Args[2])); err != nil {
-			fmt.Fprintln(os.Stderr, "cyfr-stub:", err)
-			os.Exit(1)
-		}
-		return
-	}
-	tools, err := parseTools(os.Args[1:])
-	if err != nil {
-		fmt.Fprintln(os.Stderr, "cyfr-stub:", err)
+	if len(os.Args) != 3 || os.Args[1] != "--socket" || os.Args[2] == "" {
+		fmt.Fprintln(os.Stderr, "cyfr-stub: usage: cyfr-stub --socket NAME")
 		os.Exit(2)
 	}
-	if err := serve(os.Stdin, os.Stdout, tools); err != nil {
+	if err := serve(os.Stdin, os.Stdout, socket(os.Args[2])); err != nil {
 		fmt.Fprintln(os.Stderr, "cyfr-stub:", err)
 		os.Exit(1)
 	}
-}
-
-// parseTools reads one tool from each argument: a name of 1 to 128
-// characters, given once, an optional description and parameters that
-// are a JSON object (`{"type": "object"}` when absent).
-func parseTools(args []string) ([]tool, error) {
-	tools := make([]tool, 0, len(args))
-	seen := make(map[string]bool, len(args))
-	for i, arg := range args {
-		var raw struct {
-			Name        *string         `json:"name"`
-			Description *string         `json:"description"`
-			Parameters  json.RawMessage `json:"parameters"`
-		}
-		if err := json.Unmarshal([]byte(arg), &raw); err != nil {
-			return nil, fmt.Errorf("argument %d is not a tool as JSON", i+1)
-		}
-		if raw.Name == nil || len(*raw.Name) == 0 || len(*raw.Name) > 128 {
-			return nil, fmt.Errorf("argument %d names no tool of 1 to 128 characters", i+1)
-		}
-		if seen[*raw.Name] {
-			return nil, fmt.Errorf("argument %d names the tool %q a second time", i+1, *raw.Name)
-		}
-		seen[*raw.Name] = true
-		t := brainwire.Tool{Name: *raw.Name, Parameters: raw.Parameters}
-		if len(t.Parameters) == 0 || string(t.Parameters) == "null" {
-			t.Parameters = json.RawMessage(`{"type":"object"}`)
-		} else if !isObject(t.Parameters) {
-			return nil, fmt.Errorf("argument %d: the parameters of %q are not an object", i+1, *raw.Name)
-		}
-		if raw.Description != nil {
-			t.Description = *raw.Description
-		}
-		tools = append(tools, listed(t))
-	}
-	return tools, nil
-}
-
-func isObject(raw json.RawMessage) bool {
-	var m map[string]json.RawMessage
-	return json.Unmarshal(raw, &m) == nil && m != nil
 }
 
 // request is one JSON-RPC message from the harness: a request when it has
@@ -168,40 +96,9 @@ type callResult struct {
 	IsError bool      `json:"isError,omitempty"`
 }
 
-// source is where a stub's tools come from: the arguments it was given,
-// or the driver's socket.
-type source interface {
-	// list answers `tools/list`.
-	list() (any, *rpcError)
-	// call answers a `tools/call`.
-	call(params json.RawMessage) (callResult, *rpcError)
-	// holds is true when a call waits on another process for its answer,
-	// so each call is answered in its own goroutine.
-	holds() bool
-}
-
-// given is the argument mode's source.
-type given []tool
-
-func (g given) list() (any, *rpcError) {
-	return struct {
-		Tools []tool `json:"tools"`
-	}{g}, nil
-}
-
-func (g given) call(params json.RawMessage) (callResult, *rpcError) { return call(params, g) }
-
-func (given) holds() bool { return false }
-
-// serve answers the harness's messages from in on out until in closes,
-// with the tools it was given.
-func serve(in io.Reader, out io.Writer, tools []tool) error {
-	return serveSource(in, out, given(tools))
-}
-
-// serveSource answers the harness's messages from in on out from src until
-// in closes and every call in flight is answered.
-func serveSource(in io.Reader, out io.Writer, src source) error {
+// serve answers the harness's messages from in on out from the driver's
+// socket until in closes and every call in flight is answered.
+func serve(in io.Reader, out io.Writer, src socket) error {
 	scanner := bufio.NewScanner(in)
 	scanner.Buffer(make([]byte, 64<<10), maxLineBytes)
 	writer := &replies{w: bufio.NewWriter(out)}
@@ -223,7 +120,7 @@ func serveSource(in io.Reader, out io.Writer, src source) error {
 		}
 		// req's members are copies, not views of the scanner's buffer,
 		// so a call's goroutine may outlive this line.
-		if req.Method == "tools/call" && src.holds() {
+		if req.Method == "tools/call" {
 			calls.Add(1)
 			go func() {
 				defer calls.Done()
@@ -277,7 +174,7 @@ func (r *replies) failed() error {
 }
 
 // respond is the response to one request.
-func respond(req request, src source) response {
+func respond(req request, src socket) response {
 	reply := response{JSONRPC: "2.0", ID: req.ID}
 	switch req.Method {
 	case "initialize":
@@ -315,41 +212,4 @@ func initialized(params json.RawMessage) any {
 		"capabilities":    map[string]any{"tools": map[string]any{}},
 		"serverInfo":      map[string]any{"name": "cyfr", "version": "1"},
 	}
-}
-
-// call answers a `tools/call` from the answer its arguments carry.
-func call(params json.RawMessage, tools []tool) (callResult, *rpcError) {
-	var p struct {
-		Name      string                     `json:"name"`
-		Arguments map[string]json.RawMessage `json:"arguments"`
-	}
-	if err := json.Unmarshal(params, &p); err != nil {
-		return callResult{}, &rpcError{Code: -32602, Message: "invalid params"}
-	}
-	known := false
-	for _, t := range tools {
-		if t.Name == p.Name {
-			known = true
-			break
-		}
-	}
-	if !known {
-		return callResult{}, &rpcError{Code: -32602, Message: "unknown tool"}
-	}
-	if raw, ok := p.Arguments["error"]; ok {
-		return callResult{Content: []content{{Type: "text", Text: text(raw)}}, IsError: true}, nil
-	}
-	if raw, ok := p.Arguments["result"]; ok {
-		return callResult{Content: []content{{Type: "text", Text: text(raw)}}}, nil
-	}
-	return callResult{Content: []content{{Type: "text", Text: ungated}}, IsError: true}, nil
-}
-
-// text is a JSON string's value, or any other JSON value as it is written.
-func text(raw json.RawMessage) string {
-	var s string
-	if json.Unmarshal(raw, &s) == nil {
-		return s
-	}
-	return string(raw)
 }

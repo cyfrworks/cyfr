@@ -21,11 +21,25 @@ import (
 func startProgram(t *testing.T) *wireSession {
 	t.Helper()
 	home := t.TempDir()
+	putSDK(t, home)
 	t.Setenv("HOME", home)
 	t.Setenv(fakeEnv, "1")
-	t.Setenv("CLAUDE_CONFIG_DIR", "")
-	t.Setenv("CODEX_HOME", "")
 	return startDriverWith(t, home, []string{os.Args[0]}, func(c *brainwire.Conn) { c.Runs(program, []string{os.Args[0]}, home) })
+}
+
+// putSDK puts the SDK in the row's folder `home` as an update leaves it.
+func putSDK(t *testing.T, home string) {
+	t.Helper()
+	at := sdk.Path(home, "package.json")
+	if err := os.MkdirAll(filepath.Dir(at), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(at, []byte(`{"name":"@anthropic-ai/claude-agent-sdk","version":"0.3.353"}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := sdk.Seal(filepath.Join(home, sdk.Dir)); err != nil {
+		t.Fatal(err)
+	}
 }
 
 // The program is held to the driver's floor, read from its own words
@@ -96,6 +110,7 @@ func TestEachOfClaudeCodesToolsReadsAsItsKind(t *testing.T) {
 func claudeStandIn(t *testing.T, says string, status int) *wireSession {
 	t.Helper()
 	home := t.TempDir()
+	putSDK(t, home)
 	bin := filepath.Join(home, ".local", "bin")
 	if err := os.MkdirAll(bin, 0o755); err != nil {
 		t.Fatal(err)
@@ -176,7 +191,7 @@ func TestAStatusSaysWhatClaudesAuthStatusSays(t *testing.T) {
 		t.Run(fmt.Sprint(c.account, c.status), func(t *testing.T) {
 			s := claudeStandIn(t, c.says, c.status)
 			s.send(map[string]any{"t": "status", "id": "s1"})
-			if e := s.expect("status"); e["program"] != "available" || e["version"] != "2.1.353" || e["account"] != c.account || e["plan"] != nil {
+			if e := s.expect("status"); fmt.Sprint(e["offers"]) != "[update check]" || e["program"] != "available" || e["version"] != "2.1.353" || e["account"] != c.account || e["plan"] != nil {
 				t.Fatalf("%q and %d: %v, not %v", c.says, c.status, e, c.account)
 			}
 			if got := asked(t, s); got != "[--version]\n[auth][status]\n" {

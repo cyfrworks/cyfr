@@ -21,16 +21,18 @@ defmodule Opus.Brain.Cleanup do
   one session; the receipt (`Arca.ConsumerReceipts`) is written after the
   answer, under the claim and the opening's slot:
 
-    * `applied` — the driver answered `forgot`: the session's transcript
-      is gone from the folder, or was proved absent. A forget repeated
-      after a receipt that did not land answers the same, so a try that
-      dies before its receipt is safe to try again. It speaks for the
-      harness's configuration directory as the row's environment names
-      it now: a row whose environment moved that directory
-      (`CLAUDE_CONFIG_DIR`, `CODEX_HOME`) moved where its sessions'
-      records are kept and where a forget looks, and records under the
-      directory it named before stay until the folder is reset or the row
-      is removed, a stated limit.
+    * `applied` — the driver answered `forgot`: the program's own
+      documented removal of the session was asked and confirmed, or the
+      program says the session is absent. It speaks for what that removal
+      takes and no more.
+    * `refused` — the driver said the removal is over without that, and why
+      (`Opus.Brain.Wire.refusals/0`): the program, at the version installed,
+      documents none; its own passed over the session; or it may have been
+      done and was not confirmed. Which it was is logged with the driver's
+      words, and it is not asked again: the driver looked, and would find
+      the same. The person is told that the program may keep a copy as they
+      delete the thread (`Arca.ThreadStorage.deletion/2`), until its folder
+      is emptied, which settles it (`gone/3`).
     * `superseded` — the thread holds that session again under a later
       generation, a successor's, which is never removed; or the row is
       gone, and the removal passes to the retirement of the row's whole
@@ -51,7 +53,10 @@ defmodule Opus.Brain.Cleanup do
   the bare harness, which nothing answers the wire in, so nothing is
   opened until the row names a driver again), and a holder running under
   the thread's key that is a successor's or runs on another row, until it
-  ends. It never removes a session the record does not
+  ends. A lost answer may be of a removal that was done; it is asked again
+  because every driver finds the session by its exact id before it removes
+  anything, so a second try takes nothing else, and one that finds none says
+  `forgot`. It never removes a session the record does not
   name, and no folder is ever reset here; a whole-home reset stays the
   person's own operation. A record left owed costs each tick of its
   athanor the outbox's reads, the claim taken, renewed and given up, and
@@ -180,7 +185,8 @@ defmodule Opus.Brain.Cleanup do
   @doc """
   Work `instance`'s `athanor_id`'s pending records under the consumer's claim on it,
   oldest first. Answers how many records it did each thing for, by the
-  outcome it receipted (`applied`, `superseded`), and how many it left
+  outcome it receipted (`applied`, `superseded`), or why a program may keep
+  its copy (`refused`'s), and how many it left
   `owed`; a record another writer receipted first keeps that receipt,
   and is counted as what the drain did; `:busy` when another holder has the claim;
   `{:stopped, reason}` when the claim or the slot was lost, after the
@@ -280,10 +286,11 @@ defmodule Opus.Brain.Cleanup do
   end
 
   @doc """
-  The records `instance`'s `athanor_id` owes for the program rows
-  `row_ids`, each by its source (`Prima.OutboxRecord.source/1`): the
-  transcript cleanups a removal of the disk they lie on takes with it
-  (`gone/3`), fixed when the removal is asked, so a record owed since is
+  The records of `instance`'s `athanor_id` for the program rows `row_ids`
+  whose removal is not known to be done, owed or ended unconfirmed, each by
+  its source (`Prima.OutboxRecord.source/1`): the transcript cleanups a
+  removal of the disk they lie on, or an emptying of their folder, takes
+  with it (`gone/3`), fixed when that is asked, so a record owed since is
   never among them.
   """
   @spec owed(Prima.Instance.t(), String.t(), [String.t()]) :: {:ok, [map()]} | {:error, term()}
@@ -291,7 +298,7 @@ defmodule Opus.Brain.Cleanup do
       when is_binary(athanor_id) and is_list(row_ids) do
     actor = Prima.Actor.in_athanor(instance, athanor_id)
 
-    with {:ok, records} <- Arca.Outbox.pending(actor, @consumer, @kind) do
+    with {:ok, records} <- Arca.Outbox.unsettled(actor, @consumer, @kind) do
       {:ok,
        for(
          %Prima.OutboxRecord{snapshot: %{"row_id" => row_id}} = record <- records,
@@ -303,14 +310,15 @@ defmodule Opus.Brain.Cleanup do
 
   @doc """
   Receipt the records `sources` names (`owed/3`) `superseded`, asking no
-  driver: the removal of the disk their transcripts lay on took them
-  (`Opus.Programs.remove_disk/2`), and a driver opened for one would
+  driver: the removal of the disk their transcripts lay on, or the emptying
+  of their folder, took them (`Opus.Programs.remove_disk/2`, `home/4`), and a
+  driver opened for one after a removal would
   open its program on whatever disk the person has next. Written by the
   removal under no claim (`Arca.ConsumerReceipts.supersede/3`), so it
   waits on no drain, and leaves none of them to pay: `Opus.Brain.forget/1`
   reads each record again before it opens a driver, and only a drain that
   read one before the receipt landed still pays that one. A record
-  already receipted stays as it is, so doing it twice changes nothing the
+  receipted `applied` stays as it is, and doing it twice changes nothing the
   second time.
   """
   @spec gone(Prima.Instance.t(), String.t(), [map()]) :: :ok | {:error, term()}
@@ -333,6 +341,7 @@ defmodule Opus.Brain.Cleanup do
   defp work(actor, record, claim) do
     case Opus.Brain.forget(actor.instance, record) do
       :forgot -> receipted(actor, record, claim, "applied")
+      {:left, why, reason} -> left(actor, record, claim, why, reason)
       {:error, :successor} -> receipted(actor, record, claim, "superseded")
       # The row's home goes whole, and its retirement is the reconciler's,
       # found again by its sweep when the deletion's word was lost: this
@@ -340,6 +349,17 @@ defmodule Opus.Brain.Cleanup do
       {:error, :row_gone} -> receipted(actor, record, claim, "superseded")
       {:error, _not_now} -> {:ok, "owed"}
     end
+  end
+
+  # The program keeps its copy, or may: said where an operator reads it, and
+  # over.
+  defp left(actor, record, claim, why, reason) do
+    Logger.warning(
+      "[Brain.Cleanup] a session of program row #{record.snapshot["row_id"]} in " <>
+        "#{actor.athanor_id} was not removed (#{why}): #{reason}"
+    )
+
+    with {:ok, "refused"} <- receipted(actor, record, claim, "refused"), do: {:ok, why}
   end
 
   defp receipted(actor, record, claim, outcome) do

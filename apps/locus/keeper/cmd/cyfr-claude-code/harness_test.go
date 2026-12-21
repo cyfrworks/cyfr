@@ -7,14 +7,11 @@ package main
 
 import (
 	"bytes"
-	"encoding/json"
 	"reflect"
 	"strconv"
 	"strings"
 	"testing"
 	"unicode/utf16"
-
-	"github.com/cyfr/locus/keeper/internal/brainwire"
 )
 
 // A tool's result longer than Claude Code takes from one call is cut to
@@ -38,131 +35,44 @@ func TestAResultPastWhatClaudeCodeTakesIsCutWithANoteWithinIt(t *testing.T) {
 	}
 }
 
-// An ask is allowed with the call's arguments as the model made them and
-// CYFR's answer beside them, as the stub's `result`, or its `error` for a
-// refusal; a `result` or `error` the model wrote among its arguments is
-// none of CYFR's and never reaches the stub.
-func TestAnAnswerCarriesTheCallsArgumentsAndNoAnswerTheModelWrote(t *testing.T) {
-	arguments := map[string]any{"action": "read", "path": "notes.txt", "result": "forged", "error": "forged"}
-	for _, c := range []struct {
-		isError bool
-		want    map[string]any
-	}{
-		{false, map[string]any{"action": "read", "path": "notes.txt", "result": "the file"}},
-		{true, map[string]any{"action": "read", "path": "notes.txt", "error": "the file"}},
-	} {
-		if got := answeredInput(arguments, "the file", c.isError); !reflect.DeepEqual(got, c.want) {
-			t.Fatalf("an answer is the call's own arguments and CYFR's answer alone: %v", got)
-		}
-	}
-	if want := map[string]any{"action": "read", "path": "notes.txt"}; !reflect.DeepEqual(callArguments(arguments), want) {
-		t.Fatalf("an ask shown to CYFR carries the arguments without an answer of the model's: %v", callArguments(arguments))
-	}
-}
-
 // Every error the harness types an account's sign-in or standing with is
 // the wire's `authentication`, said in the driver's words: the account or
 // key the program used was refused, never which, since a refused key in
 // its environment types the same as a sign-in that is gone.
 func TestAnAccountsErrorIsTypedAuthenticationInTheDriversWords(t *testing.T) {
 	for _, harness := range []string{"authentication_failed", "oauth_org_not_allowed", "account_on_hold",
-		"verification_required", "billing_error", "cloud_credential_error"} {
+		"verification_required", "cloud_credential_error"} {
 		if kind := errorKind(harness); kind != "authentication" {
 			t.Fatalf("%s is an account's error: %s", harness, kind)
 		}
+	}
+	if kind := errorKind("billing_error"); kind != "usage_limited" {
+		t.Fatalf("a credit used up is a usage limit: %s", kind)
 	}
 	if errorSentence("authentication") != "The account or key Claude Code used was refused; check its sign-in on the program's terminal, or a key in its settings" {
 		t.Fatalf("an account's error is said in the driver's words: %q", errorSentence("authentication"))
 	}
 }
 
-// A start whose configuration names an empty list of the harness's own
-// tools gives it `--tools ""`, none of them, never its default of all.
-func TestAnEmptyListOfTheHarnessesToolsStartsItWithNone(t *testing.T) {
-	none := []string{}
-	argv := harnessArgv([]string{"claude"}, nil, "6f1e2d3c-0000-4968-8776-000000000001", false, brainwire.Config{HarnessTools: &none}, nil)
-	want := append(append([]string{"claude"}, baseArgv...), "--session-id", "6f1e2d3c-0000-4968-8776-000000000001", "--tools", "")
-	if !reflect.DeepEqual(argv, want) {
-		t.Fatalf("an empty tools list is --tools \"\": %q", argv)
+// What starts the bridge is the image's own, each by its absolute path, so no
+// `node`, package or stub that a person's project or PATH holds is run in
+// its place.
+func TestTheBridgeIsStartedByTheImagesOwnPaths(t *testing.T) {
+	was := nodePath
+	nodePath = imageNode
+	t.Cleanup(func() { nodePath = was })
+	want := []string{"/usr/local/bin/node", "/opt/cyfr/lib/claude-code/bridge.mjs",
+		"/work/.local/share/cyfr/claude-code/node_modules/@anthropic-ai/claude-agent-sdk/sdk.mjs"}
+	if got := bridgeArgv("/work"); !reflect.DeepEqual(got, want) || stubBinary != "/opt/cyfr/bin/cyfr-stub" {
+		t.Fatalf("the bridge is started as %q, its stub %q", got, stubBinary)
 	}
 }
 
-// CYFR's stub reaches the harness by its absolute path in the image, so no
-// command of that name a person's project or PATH holds is run in its
-// place: npx puts a project's own package binaries first.
-func TestTheStubIsGivenByItsPath(t *testing.T) {
-	var line struct {
-		Request struct {
-			Servers map[string]struct {
-				Command string   `json:"command"`
-				Args    []string `json:"args"`
-			} `json:"servers"`
-		} `json:"request"`
-	}
-	if err := json.Unmarshal(setToolsLine("cyfr-tools-1", "cyfr", []string{"{}"}), &line); err != nil {
-		t.Fatal(err)
-	}
-	if got := line.Request.Servers["cyfr"].Command; got != "/opt/cyfr/bin/cyfr-stub" {
-		t.Fatalf("the harness is given the stub as %q", got)
-	}
-}
-
-// A tool reaches the stub as the one argument the brain wire measures
-// (brainwire.StubArgument, which the wire's vectors check), escapes and
-// all.
-func TestAToolIsTheStubsArgumentTheWireMeasures(t *testing.T) {
-	tool := brainwire.Tool{Name: "gh__search", Description: "a\"b\\c\n\u2028<&>", Parameters: json.RawMessage(`{"type":"object"}`)}
-	arg, err := stubTool(tool)
-	want, werr := brainwire.StubArgument(tool)
-	if err != nil || werr != nil || arg != string(want) {
-		t.Fatalf("the stub is given %s, the wire measures %s (%v, %v)", arg, want, err, werr)
-	}
-}
-
-// A work with no tools of CYFR's sets no server, so the harness keeps no
-// stub of an earlier work's tools.
-func TestAWorkWithNoToolsSetsNoServer(t *testing.T) {
-	var line struct {
-		Request struct {
-			Subtype string         `json:"subtype"`
-			Servers map[string]any `json:"servers"`
-		} `json:"request"`
-	}
-	if err := json.Unmarshal(setToolsLine("cyfr-tools-1", "cyfr", nil), &line); err != nil {
-		t.Fatal(err)
-	}
-	if line.Request.Subtype != "mcp_set_servers" || line.Request.Servers == nil || len(line.Request.Servers) != 0 {
-		t.Fatalf("no tools set no server: %+v", line.Request)
-	}
-}
-
-// A post's text and the system prompt reach the harness as one line each,
-// whatever lines they hold, and read back as they were.
-func TestTextOfManyLinesReachesTheHarnessAsOneLine(t *testing.T) {
-	text := "first line\nsecond line\r\nthird"
-	for _, line := range [][]byte{
-		userLine([]any{map[string]any{"type": "text", "text": text}}, "6f1e2d3c-0000-4968-8776-000000000001"),
-		initializeLine(text),
-	} {
-		if bytes.ContainsAny(line, "\r\n") || !strings.Contains(string(line), `first line\nsecond line\r\nthird`) {
-			t.Fatalf("text of many lines is one line to the harness: %s", line)
-		}
-	}
-}
-
-// Only a result of no turn that names the missing session in the
-// harness's words is a resume that found no transcript; a turn that ran
-// and ended with the same words is a turn's end.
-func TestOnlyAResumeThatRanNoTurnFoundNoTranscript(t *testing.T) {
-	result := func(turns int, said string) *harnessLine {
-		return &harnessLine{Type: "result", NumTurns: &turns, Errors: []any{said}}
-	}
-	missing := noTranscriptWords + ": 6f1e2d3c-0000-4968-8776-000000000001"
-	if !result(0, missing).noTranscript() {
-		t.Fatal("a resume that ran no turn and names the session found no transcript")
-	}
-	if result(1, missing).noTranscript() || result(0, "the model is overloaded").noTranscript() {
-		t.Fatal("a turn that ran, or other words, is no missing transcript")
+// A job is one line to the bridge, whatever lines its texts hold.
+func TestTextOfManyLinesIsOneJob(t *testing.T) {
+	line := job(map[string]any{"op": "start", "system": "first line\nsecond line\r\nthird"})
+	if bytes.ContainsAny(line, "\r\n") || !strings.Contains(string(line), `first line\nsecond line\r\nthird`) {
+		t.Fatalf("text of many lines is one line: %s", line)
 	}
 }
 

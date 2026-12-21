@@ -303,8 +303,8 @@ defmodule PrismWeb.AquaLive.Catalog do
 
   def not_handed(:uncarried, _server),
     do:
-      "Not handed: not every brain can carry it whole. Its description or its definition is " <>
-        "too long, or it takes an argument named result, error, action or one CYFR adds."
+      "Not handed: what Aqua runs on does not take its name or a description this long, or it " <>
+        "takes an argument named action or one CYFR adds."
 
   def not_handed(:past_the_line, _server),
     do:

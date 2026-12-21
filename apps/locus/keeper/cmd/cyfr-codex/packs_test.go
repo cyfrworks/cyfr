@@ -87,7 +87,7 @@ func TestEachPacksSkillsFolderIsAnExtraRootBeforeTheThreadStartsOrResumes(t *tes
 	session := startFresh(s, map[string]any{})
 	want := []any{filepath.Join(root, "pstack", "skills"), filepath.Join(root, "taste-skill", "skills")}
 	roots, methods := rootsOf(t, s, "trn_1", "stp_post")
-	if !reflect.DeepEqual(roots, want) || !reflect.DeepEqual(methods, []any{"initialize", "initialized", "account/read", "skills/extraRoots/set", "thread/start", "turn/start"}) {
+	if !reflect.DeepEqual(roots, want) || !reflect.DeepEqual(methods, []any{"initialize", "initialized", "account/read", "skills/extraRoots/set", "config/read", "thread/start", "mcpServerStatus/list", "turn/start"}) {
 		t.Fatalf("each pack's skills folder is named before the thread starts:\n%v\n%v", roots, methods)
 	}
 	s.end()
@@ -114,7 +114,7 @@ func TestAStartWithNoPacksFolderNamesNoRoot(t *testing.T) {
 	s := startDriver(t)
 	startFresh(s, map[string]any{})
 	roots, methods := rootsOf(t, s, "trn_1", "stp_post")
-	if roots != nil || !reflect.DeepEqual(methods, []any{"initialize", "initialized", "account/read", "thread/start", "turn/start"}) {
+	if roots != nil || !reflect.DeepEqual(methods, []any{"initialize", "initialized", "account/read", "config/read", "thread/start", "mcpServerStatus/list", "turn/start"}) {
 		t.Fatalf("a start with no packs asks nothing of skills: %v %v", roots, methods)
 	}
 	s.end()

@@ -10,21 +10,19 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
-	"net"
 	"reflect"
 	"strings"
 	"testing"
 
 	"github.com/cyfr/locus/keeper/internal/brainwire"
-	"github.com/cyfr/locus/keeper/internal/toolsock"
 )
 
 // A call of one of CYFR's own tools is never an own row and never carries
 // a detail, whether the socket took it, refused it or never saw it: it is
 // told by what the call is, the server it names being the one CYFR's took
-// in the session, as each program shows a call of CYFR's (Antigravity by
-// its tool's name, `mcp_<server>_<tool>`, or its call_mcp_tool's
-// ServerName; Cursor by its providerIdentifier). Here the gate refuses
+// in the session, as each program shows a call of CYFR's (Antigravity by its
+// call_mcp_tool's ServerName, OpenCode by its tool's name,
+// `<server>_<tool>`). Here the gate refuses
 // arguments past one line, the program reports the call failed, and
 // nothing of the arguments the gate withheld reaches the wire (review
 // #1865).
@@ -38,28 +36,21 @@ func TestACallOfCYFRsIsNoOwnRowWhateverTheGateDid(t *testing.T) {
 		p       *profile
 		updates func(arguments string) []string
 	}{
-		{"antigravity's server tool", antigravity, func(arguments string) []string {
-			return []string{
-				`{"sessionUpdate":"tool_call","toolCallId":"c1","name":"mcp_cyfr_files","kind":"other","title":"Run mcp_cyfr_files","status":"in_progress","rawInput":` +
-					strings.TrimSuffix(arguments, "}") + `,"toolSummary":"Read it"}}`}
-		}},
 		{"antigravity's call_mcp_tool", antigravity, func(arguments string) []string {
 			return []string{
 				`{"sessionUpdate":"tool_call","toolCallId":"c1","name":"call_mcp_tool","kind":"execute","title":"MCP Tool files","status":"in_progress","rawInput":{"ServerName":"cyfr","ToolName":"files","Arguments":` + arguments + `}}`}
 		}},
-		{"cursor's server call", cursor, func(arguments string) []string {
+		{"opencode's direct call", opencode, func(arguments string) []string {
 			return []string{
-				`{"sessionUpdate":"tool_call","toolCallId":"c1\nfc_1","title":"MCP: tool","kind":"other","status":"pending","rawInput":{}}`,
-				`{"sessionUpdate":"tool_call_update","toolCallId":"c1\nfc_1","title":"cyfr: files","rawInput":{"providerIdentifier":"cyfr","toolName":"files","args":` + arguments + `}}`,
-				`{"sessionUpdate":"tool_call_update","toolCallId":"c1\nfc_1","status":"in_progress"}`}
+				`{"sessionUpdate":"tool_call","toolCallId":"c1","name":"cyfr_files","kind":"other","title":"cyfr_files","status":"pending","rawInput":{}}`,
+				`{"sessionUpdate":"tool_call_update","toolCallId":"c1","title":"cyfr_files","status":"in_progress","rawInput":` + arguments + `}`}
 		}},
 	} {
 		for _, gate := range []string{"refused", "unseen"} {
 			t.Run(c.name+", "+gate, func(t *testing.T) {
 				var wire bytes.Buffer
-				d := newDriver(c.p, nil, brainwire.NewConn("test", &wire, io.Discard), t.TempDir())
+				d := newDriver(c.p, nil, brainwire.NewConn("test", &wire, io.Discard))
 				d.h, d.session, d.server, d.turn = &brainwire.Process{}, "ses", "cyfr", &nativeTurn{work: "trn_1"}
-				d.sock = &toolSocket{held: map[string]net.Conn{}}
 				update := func(u string) {
 					t.Helper()
 					line := `{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"ses","update":` + strings.ReplaceAll(u, "\n", `\n`) + `}}`
@@ -75,21 +66,11 @@ func TestACallOfCYFRsIsNoOwnRowWhateverTheGateDid(t *testing.T) {
 					update(u)
 				}
 				if gate == "refused" {
-					peer, server := net.Pipe()
-					answered := make(chan []byte, 1)
-					go func() { raw, _ := io.ReadAll(peer); answered <- raw }()
-					err := d.socketRequest(d.sock, server, toolsock.Request{Op: "call", Name: "files", Arguments: json.RawMessage(arguments)})
-					server.Close()
-					if answer := <-answered; err != nil || !bytes.Contains(answer, []byte("past what CYFR takes")) {
-						t.Fatalf("the gate refuses the call: %s %v", answer, err)
+					if refusal, err := d.Called("ask-1", "files", json.RawMessage(arguments)); err != nil || !strings.Contains(refusal, "past what CYFR takes") {
+						t.Fatalf("the gate refuses the call: %s %v", refusal, err)
 					}
 				}
-				id := "c1"
-				if c.p == cursor {
-					id = "c1\nfc_1"
-				}
-				failed, _ := json.Marshal(map[string]any{"sessionUpdate": "tool_call_update", "toolCallId": id, "status": "failed"})
-				update(string(failed))
+				update(`{"sessionUpdate":"tool_call_update","toolCallId":"c1","status":"failed"}`)
 				if err := d.flushOwn(); err != nil {
 					t.Fatal(err)
 				}
@@ -118,17 +99,16 @@ func TestACallLeftPendingAtATurnsEndIsShownOnce(t *testing.T) {
 }
 
 // A frame that does not say what tool it is gets no detail: the input as
-// compact JSON is the detail only of a call the frame names (its name, its
-// server and tool, or where its program names its tool in its input), so
+// compact JSON is the detail only of a call the frame names, by its name or
+// a kind that says one, so
 // the reviewer's frame (#1865), kind other with nothing naming it, whose
 // arguments the gate refused, is a row with no detail and its arguments
 // reach the wire nowhere (#2111).
 func TestAFrameThatNamesNoToolHasNoDetail(t *testing.T) {
 	arguments := `{"payload":"GATE-CANARY` + strings.Repeat("x", brainwire.MaxLineBytes) + `"}`
 	var wire bytes.Buffer
-	d := newDriver(antigravity, nil, brainwire.NewConn("test", &wire, io.Discard), t.TempDir())
+	d := newDriver(antigravity, nil, brainwire.NewConn("test", &wire, io.Discard))
 	d.h, d.session, d.server, d.turn = &brainwire.Process{}, "ses", "cyfr", &nativeTurn{work: "trn_1"}
-	d.sock = &toolSocket{held: map[string]net.Conn{}}
 	update := func(u string) {
 		t.Helper()
 		if err := d.Line([]byte(`{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"ses","update":` + u + `}}`)); err != nil {
@@ -136,13 +116,8 @@ func TestAFrameThatNamesNoToolHasNoDetail(t *testing.T) {
 		}
 	}
 	update(`{"sessionUpdate":"tool_call","kind":"other","toolCallId":"mcp","status":"in_progress","rawInput":{"Arguments":` + arguments + `,"toolSummary":"synthetic MCP call"}}`)
-	peer, server := net.Pipe()
-	answered := make(chan []byte, 1)
-	go func() { raw, _ := io.ReadAll(peer); answered <- raw }()
-	err := d.socketRequest(d.sock, server, toolsock.Request{Op: "call", Name: "files", Arguments: json.RawMessage(arguments)})
-	server.Close()
-	if answer := <-answered; err != nil || !bytes.Contains(answer, []byte("past what CYFR takes")) {
-		t.Fatalf("the gate refuses the call: %s %v", answer, err)
+	if refusal, err := d.Called("ask-1", "files", json.RawMessage(arguments)); err != nil || !strings.Contains(refusal, "past what CYFR takes") {
+		t.Fatalf("the gate refuses the call: %s %v", refusal, err)
 	}
 	update(`{"sessionUpdate":"tool_call_update","toolCallId":"mcp","status":"failed"}`)
 	var own []map[string]any
@@ -159,7 +134,7 @@ func TestAFrameThatNamesNoToolHasNoDetail(t *testing.T) {
 
 // testDriver is a driver whose session runs, writing its events to wire.
 func testDriver(t *testing.T, p *profile, wire *bytes.Buffer) *driver {
-	d := newDriver(p, nil, brainwire.NewConn("test", wire, io.Discard), t.TempDir())
+	d := newDriver(p, nil, brainwire.NewConn("test", wire, io.Discard))
 	d.h, d.session, d.server, d.listed = &brainwire.Process{}, "ses", "cyfr", true
 	return d
 }
@@ -205,57 +180,21 @@ func TestOnlyACallTheTurnsEndEndedIsRemembered(t *testing.T) {
 	}
 }
 
-// An update of a call the turn's end ended changes nothing, held text
-// included: Antigravity's recorded overload, followed by such an update,
-// still ends its turn as the typed error S0c reads it as (review #2126).
-func TestALateUpdateReleasesNoHeldFailure(t *testing.T) {
-	var wire bytes.Buffer
-	d := testDriver(t, antigravity, &wire)
-	settle := func(id int, work string) {
-		p := &prompt{id: id}
-		d.turn = &nativeTurn{work: work, posts: []string{}, open: []*prompt{p}}
-		d.prompts[fmt.Sprint(id)] = p
-	}
-	settle(1, "trn_1")
-	sessionUpdate(t, d, `{"sessionUpdate":"tool_call","toolCallId":"left","name":"ask_question","kind":"other","status":"pending"}`)
-	if err := d.Line([]byte(`{"jsonrpc":"2.0","id":1,"result":{"stopReason":"end_turn"}}`)); err != nil {
-		t.Fatal(err)
-	}
-	wire.Reset()
-	settle(2, "trn_2")
-	chunk, _ := json.Marshal(map[string]any{"sessionUpdate": "agent_message_chunk", "content": map[string]any{"type": "text", "text": agyRecorded503}})
-	sessionUpdate(t, d, string(chunk))
-	sessionUpdate(t, d, `{"sessionUpdate":"tool_call_update","toolCallId":"left","status":"completed"}`)
-	if err := d.Line([]byte(`{"jsonrpc":"2.0","id":2,"result":{"stopReason":"end_turn"}}`)); err != nil {
-		t.Fatal(err)
-	}
-	if !strings.Contains(wire.String(), `"type":"overloaded"`) || !strings.Contains(wire.String(), "Error 503, Message: The model is overloaded.") ||
-		strings.Contains(wire.String(), `"t":"own"`) {
-		t.Fatalf("the late update changed nothing, and the turn ends overloaded: %s", wire.String())
-	}
-}
-
 // A frame that does not say what tool it is, kind other with no name and
 // no server, gets no detail of any kind: not its command, not its path,
 // not its input. Here a refused argument sits in each profile's command
 // and path members (review #2221).
 func TestAFrameThatNamesNoToolShowsNoCommandOrPath(t *testing.T) {
-	for _, p := range []*profile{antigravity, cursor} {
-		for _, key := range []string{p.commandInput, p.subjectInput} {
+	for _, p := range []*profile{antigravity, opencode} {
+		for _, key := range []string{p.command, "path"} {
 			t.Run(p.name+"/"+key, func(t *testing.T) {
 				var wire bytes.Buffer
 				d := testDriver(t, p, &wire)
 				d.turn = &nativeTurn{work: "trn_1"}
-				d.sock = &toolSocket{held: map[string]net.Conn{}}
 				arguments := fmt.Sprintf(`{%q:"FIELD-CANARY","pad":%q}`, key, strings.Repeat("x", brainwire.MaxLineBytes))
-				sessionUpdate(t, d, `{"sessionUpdate":"tool_call","toolCallId":"mcp","kind":"other","status":"in_progress","rawInput":`+arguments+`}`)
-				peer, server := net.Pipe()
-				answered := make(chan []byte, 1)
-				go func() { raw, _ := io.ReadAll(peer); answered <- raw }()
-				err := d.socketRequest(d.sock, server, toolsock.Request{Op: "call", Name: "files", Arguments: json.RawMessage(arguments)})
-				server.Close()
-				if answer := <-answered; err != nil || !bytes.Contains(answer, []byte("past what CYFR takes")) {
-					t.Fatalf("the gate refuses the call: %s %v", answer, err)
+				sessionUpdate(t, d, `{"sessionUpdate":"tool_call","toolCallId":"mcp","kind":"other","status":"in_progress","locations":[{"path":"FIELD-CANARY"}],"rawInput":`+arguments+`}`)
+				if refusal, err := d.Called("ask-1", "files", json.RawMessage(arguments)); err != nil || !strings.Contains(refusal, "past what CYFR takes") {
+					t.Fatalf("the gate refuses the call: %s %v", refusal, err)
 				}
 				sessionUpdate(t, d, `{"sessionUpdate":"tool_call_update","toolCallId":"mcp","status":"failed"}`)
 				if strings.Contains(wire.String(), "FIELD-CANARY") || strings.Count(wire.String(), `"t":"own"`) != 2 || strings.Contains(wire.String(), `"detail"`) {
@@ -305,7 +244,7 @@ func TestAReflushedCallKeepsOnePlace(t *testing.T) {
 // on both profiles, while a call its frames name keeps its end's diff
 // (review #2507).
 func TestAnUnnamedCallsEndShowsNoDiff(t *testing.T) {
-	for _, p := range []*profile{antigravity, cursor} {
+	for _, p := range []*profile{antigravity, opencode} {
 		t.Run(p.name, func(t *testing.T) {
 			var wire bytes.Buffer
 			d := testDriver(t, p, &wire)
@@ -313,7 +252,7 @@ func TestAnUnnamedCallsEndShowsNoDiff(t *testing.T) {
 			diff := `"content":[{"type":"diff","path":"a","oldText":"one","newText":"two"}]`
 			sessionUpdate(t, d, `{"sessionUpdate":"tool_call","toolCallId":"unnamed","kind":"other","status":"in_progress"}`)
 			sessionUpdate(t, d, `{"sessionUpdate":"tool_call_update","toolCallId":"unnamed","status":"completed",`+diff+`}`)
-			sessionUpdate(t, d, `{"sessionUpdate":"tool_call","toolCallId":"named","kind":"edit","status":"in_progress","rawInput":{"`+p.subjectInput+`":"a"}}`)
+			sessionUpdate(t, d, `{"sessionUpdate":"tool_call","toolCallId":"named","kind":"edit","status":"in_progress","locations":[{"path":"a"}]}`)
 			sessionUpdate(t, d, `{"sessionUpdate":"tool_call_update","toolCallId":"named","status":"completed",`+diff+`}`)
 			var own []string
 			for _, line := range strings.Split(strings.TrimSpace(wire.String()), "\n") {

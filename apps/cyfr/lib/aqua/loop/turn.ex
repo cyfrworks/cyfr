@@ -158,7 +158,7 @@ defmodule Aqua.Loop.Turn do
         request_cap: if(asks?, do: request_cap(ctx, brain_ref)),
         tools:
           ctx
-          |> tools(offered, reading, Aqua.Reader.mark(ctx.instance, thread.id))
+          |> tools(offered, limits(program), reading, Aqua.Reader.mark(ctx.instance, thread.id))
           |> elem(0),
         options: options,
         brain_options: brain_options,
@@ -614,7 +614,8 @@ defmodule Aqua.Loop.Turn do
   read under `ctx`, the turn's own context, asking only the servers its
   entries name (`Sanctum.Proxy`'s `list_external_tools/2`), when its
   server answered with the revision it was read at, which the call then
-  stands on, and every harness carries it (`Aqua.Loop.Request.tools/2`),
+  stands on, and what the turn runs on carries it (`Aqua.Loop.Request.tools/2`;
+  `limits` is what its program takes of a turn's tools, nil for a model),
   under a name that holds neither `mark`, the turn's thread's, nor the
   frames' stand-in. A turn offered none reads no server. `reading` is
   that listing as the turn's start already read it, which it is handed
@@ -623,16 +624,23 @@ defmodule Aqua.Loop.Turn do
   @spec tools(
           Context.t(),
           Aqua.Offered.t(),
+          Prima.Drivers.tools() | nil,
           [Sanctum.Proxy.server_listing()] | nil,
           String.t() | nil
         ) :: {[Request.tool()], %{String.t() => Request.unhanded()}}
-  def tools(%Context{} = ctx, offered, reading \\ nil, mark \\ nil),
-    do: hand(ctx, offered, reading, mark)
+  def tools(%Context{} = ctx, offered, limits \\ nil, reading \\ nil, mark \\ nil),
+    do: hand(ctx, offered, limits, reading, mark)
+
+  # What the turn's program takes of its tools, by the driver its row runs.
+  defp limits(%{driver: driver}),
+    do: with(%{tools: tools} <- Prima.Drivers.named(driver), do: tools)
+
+  defp limits(nil), do: nil
 
   # What a turn hands and why each outside entry is not: one reckoning for
-  # a turn (`tools/4`) and for the Aqua page (`offerings/3`), from the same
+  # a turn (`tools/5`) and for the Aqua page (`offerings/3`), from the same
   # inputs, the launches' accounts among them.
-  defp hand(ctx, offered, reading, mark) do
+  defp hand(ctx, offered, limits, reading, mark) do
     {external, unhanded} = external_tools(ctx, offered, reading)
 
     {tools, refused} =
@@ -640,7 +648,8 @@ defmodule Aqua.Loop.Turn do
         external: external,
         accounts: launch_accounts(ctx, offered),
         mark: mark,
-        token: Aqua.Reader.token(ctx.instance)
+        token: Aqua.Reader.token(ctx.instance),
+        limits: limits
       )
 
     {tools, Map.merge(unhanded, refused)}
@@ -678,8 +687,9 @@ defmodule Aqua.Loop.Turn do
   `list_external_tools/2`: only a server whose row is enabled is asked,
   one not running is started, and one silent past the listing's bound is
   absent), and each outside entry of `tools`, the soul's list, not handed
-  with the reason the next turn would give, reckoned as `tools/4`
-  reckons it, the launches' accounts among its inputs. A handed name that holds what
+  with the reason the next turn would give, reckoned as `tools/5`
+  reckons it for what Aqua runs on now, the launches' accounts among its
+  inputs. A handed name that holds what
   reads as a thread's mark (`Aqua.Reader.mark/2`) is the turn's to decide,
   by the thread it runs in (`:per_thread`). It writes nothing.
   """
@@ -690,9 +700,21 @@ defmodule Aqua.Loop.Turn do
 
     offered = Aqua.Offered.resolve(tools, Aqua.BrowserSetting.allowed?(ctx))
 
-    {handed, unhanded} = hand(ctx, offered, reading, nil)
+    {handed, unhanded} = hand(ctx, offered, limits(runs_on(ctx)), reading, nil)
 
     %{listings: reading, unhanded: Map.merge(unhanded, per_thread(handed))}
+  end
+
+  # The program Aqua's own next turn runs on, or nil for a model or for one
+  # that does not stand, which hands nothing whatever its limits.
+  defp runs_on(ctx) do
+    with {:ok, agents, _refused} <- Aqua.Files.Agent.list(ctx),
+         %{program: name} when is_binary(name) <- Enum.find(agents, &(&1.name == @soul_name)),
+         {:ok, program} <- Aqua.Models.program(ctx, name) do
+      program
+    else
+      _none -> nil
+    end
   end
 
   # The handed outside entries whose name holds what reads as a thread's

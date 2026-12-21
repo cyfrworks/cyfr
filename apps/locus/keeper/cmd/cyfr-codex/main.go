@@ -25,34 +25,38 @@
 // own words.
 //
 // It says `hello` first, naming the wire's version and its boot, fresh for
-// each process. A `start` starts the app-server and in it a new thread,
-// given the start's tools as its dynamic tools, which the thread keeps for
-// its life, or resumes the thread it names; Codex's answer answers
-// `started`, and a thread it holds no rollout of answers `gone`. A `work`
-// writes nothing: Codex takes no tools after a thread's start. A `post` is
-// a turn of its own (`turn/start`), or is added to the native turn under
-// way (`turn/steer`), under a uuid derived from the post's id; it is
-// `accepted` once Codex answers that it took it, which is no durable
-// delivery. A call of CYFR's tool
-// (`item/tool/call`) is held and shown as an `ask`, and an `answer`
-// answers it by its request's id. A steer Codex answers with an error
-// other than a refusal of the request may have been taken, so its post is
-// refused and never written again. Stop is the session's close: a native
-// turn under way is first sent Codex's own `turn/interrupt`, then the
-// harness's input closes, a TERM follows at 2 s and a kill at 5 s
-// (brainwire's Process.Stop). A start runs
-// the thread in the access it names, one of those `models` lists
-// (accessChoices: Full access, no approvals, Codex's own sandbox off and
-// asking for nothing), or in the first when it names none; a start naming
-// another ends the driver before anything starts. Codex's own tools run
-// in its box and are shown by name, each run under its item's id with what
-// it runs and a patch's diff, never a command's output; nothing of a
-// sub-agent's thread is passed on, only the session's own call of it. The
-// driver keeps no account of calls: which post a native turn answers is
-// Codex's own naming of the posts' uuids in that turn, which `idle` passes
-// on, and a turn's usage is the thread's total as Codex reports it,
-// partial once a sub-agent works and for a resumed thread's first usable
-// total, one that carries counts (the wire's "comment" says why).
+// each process. A `start` starts the app-server and in it a new thread, or
+// resumes the thread it names, with the start's tools as an MCP server of
+// that thread alone (tools.go), and answers `started` once Codex says the
+// thread holds them. A thread Codex does not resume is `gone` only when its
+// own complete listing lacks it (start.go), and ends the driver `uncertain`
+// otherwise. A `post` is a turn of its own (`turn/start`), or is added to
+// the native turn under way (`turn/steer`), under a uuid derived from the
+// post's id; it is `accepted` once Codex answers that it took it, which is
+// no durable delivery, and refused `uncertain`, never written again, when
+// Codex answered with a failure that does not say. A call of CYFR's tool is
+// held and shown as an `ask` until its `answer`. A `check` is one prompt
+// to the model asked, in a thread Codex does not keep, read-only and never
+// asking (check.go), a `forget` its
+// own `thread/delete` (forget.go), and a `models` its own listing, each in
+// an app-server of its own. A request of Codex's that asks the person
+// something is answered by nobody and ends the driver `asked`. A close
+// interrupts a native turn under way, waits for its end and leaves the
+// thread, then the harness's input closes, a TERM follows at 2 s and a kill
+// at 5 s (brainwire's Process.Stop). A start runs the thread in the access
+// it names, one of those `models` lists (accessChoices: Full access, no
+// approvals, Codex's own sandbox off and asking for nothing), or in the
+// first when it names none; a start naming another ends the driver before
+// anything starts. Codex's own tools run in its box and are shown by name,
+// each run under its item's id with what it runs and a patch's diff, never
+// a command's output; nothing of a sub-agent's thread is passed on, only
+// the session's own call of it, and a sub-agent's call of CYFR's tools is
+// refused. The driver keeps no account of calls: which post a native turn
+// answers is Codex's own naming of the posts' uuids in that turn, which
+// `idle` passes on, and a turn's usage is the thread's total as Codex
+// reports it, partial once a sub-agent works and for a resumed thread's
+// first usable total, one that carries counts (the wire's "comment" says
+// why).
 //
 // The driver ends when its input ends (the session is closed), when the
 // harness ends, with the harness's status, and on a hangup or a TERM, each
@@ -63,6 +67,7 @@ import (
 	"os"
 
 	"github.com/cyfr/locus/keeper/internal/brainwire"
+	"github.com/cyfr/locus/keeper/internal/drivers"
 )
 
 func main() {
@@ -80,8 +85,8 @@ const codexInstaller = `sc=$(curl -fsSL https://chatgpt.com/codex/install.sh) &&
 // program is Codex as OpenAI's installer installs and updates it, and the
 // oldest version this driver was proved against, 0.167.0 (codex.go).
 var program = brainwire.Program{
-	Title:        "OpenAI Codex",
-	Word:         "codex",
+	Title:        drivers.Named(driverName).Title,
+	Word:         drivers.Named(driverName).Program,
 	Install:      codexInstaller,
 	Update:       []string{"update"},
 	VersionWords: []string{"--version"},
@@ -92,5 +97,5 @@ var program = brainwire.Program{
 	// which no other machine's browser reaches (0.167.0 to 0.179.0).
 	SignIn:  brainwire.SignIn{Words: []string{"login", "--device-auth"}},
 	Account: account,
-	Check:   []string{"exec", "--ephemeral", "--skip-git-repo-check", brainwire.CheckMessage},
+	Checks:  checks,
 }

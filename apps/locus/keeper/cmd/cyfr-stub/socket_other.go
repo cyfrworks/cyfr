@@ -18,5 +18,3 @@ func (socket) list() (any, *rpcError) {
 func (socket) call(json.RawMessage) (callResult, *rpcError) {
 	return callResult{Content: []content{{Type: "text", Text: unreachable}}, IsError: true}, nil
 }
-
-func (socket) holds() bool { return true }

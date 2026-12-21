@@ -40,21 +40,16 @@ type wireVectors struct {
 	MediaTypes   map[string][]string `json:"media_types"`
 	Native       []string            `json:"native"`
 	Endings      []string            `json:"endings"`
+	Refusals     []string            `json:"refusals"`
 	Kinds        []string            `json:"kinds"`
 	Tools        struct {
-		MaxDescription  int      `json:"max_description"`
-		MaxStubArgument int      `json:"max_stub_argument"`
-		MaxToolsBytes   int      `json:"max_tools_bytes"`
-		Uncarried       []string `json:"uncarried"`
-		Cases           []struct {
-			Name              string         `json:"name"`
-			Tool              map[string]any `json:"tool"`
-			Description       []any          `json:"description"`
-			Pad               int            `json:"pad"`
-			Names             *[]string      `json:"names"`
-			StubArgumentBytes int            `json:"stub_argument_bytes"`
-			ToolsBytes        int            `json:"tools_bytes"`
-			Carried           bool           `json:"carried"`
+		MaxToolsBytes int `json:"max_tools_bytes"`
+		Cases         []struct {
+			Name        string         `json:"name"`
+			Tool        map[string]any `json:"tool"`
+			Description []any          `json:"description"`
+			Pad         int            `json:"pad"`
+			ToolsBytes  int            `json:"tools_bytes"`
 		} `json:"cases"`
 		Lists []struct {
 			Name       string `json:"name"`
@@ -125,7 +120,7 @@ var typeNames = map[fieldType]string{
 	tID: "id", tString: "string", tDetail: "detail", tCount: "count", tBoolean: "boolean", tObject: "object", tIDs: "ids",
 	tStrings: "strings", tContent: "content", tTools: "tools", tConfig: "config", tCounts: "counts",
 	tModels: "models", tChoices: "choices", tModelCounts: "model_counts", tPhase: "phase", tErrorType: "error_type",
-	tAccounting: "accounting", tStop: "stop", tAccount: "account", tSignedOut: "signed_out", tProgram: "program", tChange: "change", tOffers: "offers", tWhy: "why", tKind: "kind",
+	tAccounting: "accounting", tStop: "stop", tAccount: "account", tSignedOut: "signed_out", tRefusal: "refusal", tProgram: "program", tChange: "change", tOffers: "offers", tWhy: "why", tKind: "kind",
 	tPlan: "plan",
 }
 
@@ -165,7 +160,7 @@ func TestTheWiresBoundsAndVocabulariesAreTheVectors(t *testing.T) {
 		!reflect.DeepEqual(phases, v.Phases) || !reflect.DeepEqual(accounts, v.Accounts) ||
 		!reflect.DeepEqual(programs, v.Programs) || !reflect.DeepEqual(changes, v.Changes) || !reflect.DeepEqual(offers, v.Offers) || !reflect.DeepEqual(errorTypes, v.ErrorTypes) ||
 		!reflect.DeepEqual(mediaTypes, v.MediaTypes) || !reflect.DeepEqual(nativeEvents, v.Native) ||
-		!reflect.DeepEqual(whyCodes(), v.Endings) || !reflect.DeepEqual(kinds, v.Kinds) {
+		!reflect.DeepEqual(whyCodes(), v.Endings) || !reflect.DeepEqual(refusals, v.Refusals) || !reflect.DeepEqual(kinds, v.Kinds) {
 		t.Fatal("the configuration, counts, accountings, stops, phases, accounts, error types, media types, native events, endings and kinds are the vectors'")
 	}
 	if v.UUID.Prefix != uuidPrefix {
@@ -273,46 +268,29 @@ func builtTool(t *testing.T, tool map[string]any, description []any, pad int) ma
 	return built
 }
 
-func TestEachToolAndListTheVectorsMeasureIsCarriedAsTheySay(t *testing.T) {
+func TestEachToolAndListTakesTheBytesTheVectorsSay(t *testing.T) {
 	v := loadWireVectors(t)
-	if v.Tools.MaxDescription != MaxDescription || v.Tools.MaxStubArgument != MaxStubArgument ||
-		v.Tools.MaxToolsBytes != MaxToolsBytes || !reflect.DeepEqual(v.Tools.Uncarried, uncarried) {
-		t.Fatalf("the tools' bounds are the vectors': %+v", v.Tools)
+	if v.Tools.MaxToolsBytes != MaxToolsBytes {
+		t.Fatalf("a start's tools are bounded as the vectors say: %d", v.Tools.MaxToolsBytes)
 	}
-	for _, c := range v.Tools.Cases {
-		raw, _ := Marshal(builtTool(t, c.Tool, c.Description, c.Pad))
+	read := func(name string, built map[string]any) Tool {
+		raw, _ := Marshal(built)
 		var tool Tool
 		if err := json.Unmarshal(raw, &tool); err != nil {
-			t.Fatal(err)
+			t.Fatalf("%s: %v", name, err)
 		}
-		arg, err := StubArgument(tool)
-		if err != nil || len(arg) != c.StubArgumentBytes {
-			t.Fatalf("%s is %d bytes as the stub's argument, the vectors say %d (%v)", c.Name, len(arg), c.StubArgumentBytes, err)
-		}
+		return tool
+	}
+	for _, c := range v.Tools.Cases {
+		tool := read(c.Name, builtTool(t, c.Tool, c.Description, c.Pad))
 		if got, err := ToolsBytes([]Tool{tool}); err != nil || got != c.ToolsBytes {
 			t.Fatalf("%s takes %d bytes in a list, the vectors say %d (%v)", c.Name, got, c.ToolsBytes, err)
-		}
-		if Carried(raw) != c.Carried {
-			t.Fatalf("%s is carried: %v, the vectors say %v", c.Name, !c.Carried, c.Carried)
-		}
-		if c.Names != nil {
-			got := namedProperties(tool.Parameters)
-			if len(got) != 0 || len(*c.Names) != 0 {
-				if !reflect.DeepEqual(sorted(got), sorted(*c.Names)) {
-					t.Fatalf("%s names %v, the vectors say %v", c.Name, got, *c.Names)
-				}
-			}
 		}
 	}
 	for _, l := range v.Tools.Lists {
 		tools := make([]Tool, 0, len(l.Pads))
 		for _, pad := range l.Pads {
-			raw, _ := Marshal(builtTool(t, map[string]any{"name": "t", "description": "", "parameters": map[string]any{}}, nil, pad))
-			var tool Tool
-			if err := json.Unmarshal(raw, &tool); err != nil || !Carried(raw) {
-				t.Fatalf("%s: each tool is carried (%v)", l.Name, err)
-			}
-			tools = append(tools, tool)
+			tools = append(tools, read(l.Name, builtTool(t, map[string]any{"name": "t", "description": "", "parameters": map[string]any{}}, nil, pad)))
 		}
 		if got, err := ToolsBytes(tools); err != nil || got != l.ToolsBytes || (got <= MaxToolsBytes) != l.Fits {
 			t.Fatalf("%s take %d bytes, the vectors say %d, fitting %v (%v)", l.Name, got, l.ToolsBytes, l.Fits, err)
