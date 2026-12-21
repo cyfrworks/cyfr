@@ -4322,6 +4322,163 @@ defmodule PrismWeb.ThreadPaneLiveTest do
     row
   end
 
+  describe "a program's question to its person" do
+    # A running turn of the thread whose program asks `question`, as its
+    # attendant's batch commits it.
+    defp asked!(here, thread, question) do
+      {:ok, %{turn: turn}} =
+        Aqua.Tape.accept(here, thread.id, %{
+          message: %{author: here.user_id, sent_by: "person", content: "run the tests"},
+          turn: %{agent: "aqua", requested_by: here.user_id, model: "scripted-small"}
+        })
+
+      {:ok, turn} =
+        Aqua.Tape.start_turn(here, turn, %{
+          grant: Cyfr.Test.AttemptFixtures.grant(here.athanor_id),
+          recovery_limit: Aqua.Runner.RecoveryPolicy.max_attempts()
+        })
+
+      asked =
+        Map.merge(
+          %{gen: 0, boot: "boot-1", work: turn.id, program: "Claude Code", wait_ms: 60_000},
+          question
+        )
+
+      position =
+        {:session,
+         %{
+           generation: 0,
+           row_id: "prg_q",
+           epoch: 1,
+           boot: "boot-1",
+           seq: 1,
+           hello: true,
+           silence_ms: 60_000
+         }}
+
+      scope = %{thread: thread.id, agent: "aqua", turn: %{id: turn.id, fence: turn.fence}}
+
+      {:ok, %{rows: [row]}} =
+        Aqua.Tape.commit_events(here, scope, %{events: [{:question, asked}], position: position})
+
+      %{turn: turn, row: row}
+    end
+
+    @permission %{
+      question: "q1",
+      kind: "permission",
+      text: "Bash: Run npm test",
+      decline: true,
+      options: [
+        %{"id" => "approve", "label" => "Approve", "is" => "allow_once"},
+        %{"id" => "remember", "label" => "Approve and remember", "is" => "allow_always"},
+        %{"id" => "reject", "label" => "Reject", "is" => "reject_once"}
+      ],
+      about: %{"name" => "Bash", "kind" => "run", "detail" => "npm test"}
+    }
+
+    # The question's row as the pane draws it, in `status`.
+    defp drawn(question, status, said \\ nil) do
+      payload =
+        question
+        |> Map.new(fn {key, value} -> {to_string(key), value} end)
+        |> Map.merge(%{"program" => "Claude Code", "said" => said})
+
+      html =
+        render_component(&PrismWeb.ThreadPaneLive.program_question/1,
+          id: "q",
+          msg: %{id: "msg_q", status: status, payload: Jason.encode!(payload)},
+          answerable: true
+        )
+
+      LazyHTML.from_fragment(html)
+    end
+
+    defp texts(doc, selector),
+      do: doc |> LazyHTML.query(selector) |> Enum.map(&String.trim(LazyHTML.text(&1)))
+
+    test "waiting, it shows its program's words and its options as given, with no Decline " <>
+           "beside a reject of its own; ended, one line says how" do
+      waiting = drawn(@permission, "pending")
+
+      assert texts(waiting, "p") |> Enum.take(3) == [
+               "Claude Code asks",
+               "Bash: Run npm test",
+               "npm test"
+             ]
+
+      assert texts(waiting, "button") == ["Approve", "Approve and remember", "Reject"]
+
+      for {status, said, line} <- [
+            {"answered", "Approve and remember", "You chose Approve and remember."},
+            {"declined", nil, "You declined."},
+            {"withdrawn", nil, "Claude Code no longer needs an answer."},
+            {"ended", nil, "The work ended before this was answered."},
+            {"expired", nil, "Not answered in time."}
+          ] do
+        ended = drawn(@permission, status, said)
+        assert texts(ended, ~s([data-test="question-ended"])) == [line], status
+        assert texts(ended, "button") == [], status
+      end
+    end
+
+    test "a form shows its fields, its secret one as a password, and Decline where its program " <>
+           "documents one" do
+      form = %{
+        question: "f1",
+        kind: "form",
+        text: "A few answers",
+        decline: true,
+        form: %{
+          "fields" => [
+            %{
+              "name" => "colour",
+              "title" => "Which colour?",
+              "type" => "enum",
+              "options" => [%{"value" => "red", "label" => "Red"}],
+              "other" => true
+            },
+            %{"name" => "token", "title" => "Token", "type" => "string", "secret" => true}
+          ]
+        }
+      }
+
+      doc = drawn(form, "pending")
+      assert LazyHTML.query(doc, ~s(input[type="radio"][value="red"])) |> Enum.count() == 1
+      assert LazyHTML.query(doc, ~s(input[name="other[colour]"])) |> Enum.count() == 1
+      assert LazyHTML.query(doc, ~s(input[type="password"][name="f[token]"])) |> Enum.count() == 1
+      assert texts(doc, "button") == ["Send", "Decline"]
+
+      assert texts(
+               drawn(
+                 %{@permission | decline: false, options: [hd(@permission.options)]},
+                 "pending"
+               ),
+               "button"
+             ) ==
+               ["Approve"]
+    end
+
+    test "the thread shows it, and shows it ended once its work ended",
+         %{conn: conn, athanor: athanor, here: here, thread: thread} do
+      %{row: row} = asked!(here, thread, @permission)
+      # The pane's runner takes the turn up, and with nothing to run it on
+      # ends it, and its question with it.
+      pane = open_pane(conn, athanor, thread)
+      at = ~s([id$="-msg-#{row.id}"])
+
+      Prima.Test.Wait.wait_until(
+        fn -> has_element?(pane, at <> ~s([data-question="ended"])) end,
+        5_000,
+        "the question ended with its work"
+      )
+
+      assert has_element?(pane, at, "Claude Code asks")
+      assert has_element?(pane, at, "The work ended before this was answered.")
+      Cyfr.Test.Sandbox.end_views()
+    end
+  end
+
   describe "a thread whose program did not say whether it holds its session" do
     test "offers its person to start afresh, which lets the session go and sends nothing",
          %{conn: conn, athanor: athanor, here: here, thread: thread} do
