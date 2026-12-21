@@ -224,6 +224,7 @@ defmodule Aqua.ModelsTest do
                version: "2.1.337",
                account: :signed_out,
                offers: [:update, :check],
+               unsaid: false,
                listing: listing,
                checked: checked
              })

@@ -955,14 +955,14 @@ defmodule PrismWeb.TypedSecretFieldsTest do
     end
 
     test "a sign-in's code, whose page stays to take it again", %{conn: conn, ctx: ctx} do
-      program!(ctx, "claude-code", "brain")
+      {:ok, row} = program!(ctx, "claude-code", "brain")
+      Cyfr.Test.ScriptedBackends.stands!(ctx, row, account: :signed_out, version: "1.0.0")
       {view, _html} = mount_athanor(conn, "/programs")
       render_click(view, "set_up", %{"program" => "claude-code"})
       page = %{way: "link_code", link: "https://example.com/a", host: "example.com"}
 
       Phoenix.LiveView.send_update(view.pid, SetUpComponent,
         id: "set-up",
-        install: {:done, "1.0.0"},
         sign_in: {:waiting, page}
       )
 
