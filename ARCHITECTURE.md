@@ -298,11 +298,9 @@ Who a person is, which devices they connected and whether a change needs a fresh
 
 People talk in a hub's shared threads (§8), each from their own athanor there; there is no messaging protocol beside it and no directory of strangers: each sees, by name, only their own CYFR's people, and may pair with any.
 
-**Why.** Identity is a log the person's own keys extend, checked at each home that relies on it.
-
 ## 10. Answers
 
-Work runs unattended on what its manifest declares and what its person answered always; a person is asked about each guarded call no answer covers, and about what a reagent asks. An answer says what a caller may reach through a reagent, never who may start it: a run keeps its principal, and its card goes to the person it is answered by, whatever started it. A standing answer adds no reach beyond the manifest and never stands in for a fresh confirmation.
+Work runs unattended on what its manifest declares and what its person answered always; a person is asked about each guarded call no answer covers, and about what a reagent asks. A program's own question is its person's alone to answer, and its answer authorises nothing of CYFR's. An answer says what a caller may reach through a reagent, never who may start it: a run keeps its principal, and its card goes to the person it is answered by, whatever started it. A standing answer adds no reach beyond the manifest and never stands in for a fresh confirmation.
 
 ## 11. Memory
 
