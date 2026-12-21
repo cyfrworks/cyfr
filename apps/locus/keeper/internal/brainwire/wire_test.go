@@ -16,33 +16,39 @@ import (
 )
 
 type wireVectors struct {
-	Version      int                 `json:"version"`
-	MaxLineBytes int                 `json:"max_line_bytes"`
-	MaxIDBytes   int                 `json:"max_id_bytes"`
-	MaxList      int                 `json:"max_list"`
-	MaxDetail    int                 `json:"max_detail_bytes"`
-	VersionWait  int64               `json:"version_wait_ms"`
-	UpdateWait   int64               `json:"update_wait_ms"`
-	CheckWait    int64               `json:"check_wait_ms"`
-	SignInWord   string              `json:"sign_in_word"`
-	Config       map[string]string   `json:"config"`
-	Counts       []string            `json:"counts"`
-	Accountings  []string            `json:"accountings"`
-	Stops        []string            `json:"stops"`
-	Phases       []string            `json:"phases"`
-	Accounts     []string            `json:"accounts"`
-	Programs     []string            `json:"programs"`
-	Changes      []string            `json:"changes"`
-	Offers       []string            `json:"offers"`
-	StatusWait   int64               `json:"status_wait_ms"`
-	ErrorTypes   []string            `json:"error_types"`
-	Blocks       []json.RawMessage   `json:"blocks"`
-	MediaTypes   map[string][]string `json:"media_types"`
-	Native       []string            `json:"native"`
-	Endings      []string            `json:"endings"`
-	Refusals     []string            `json:"refusals"`
-	Kinds        []string            `json:"kinds"`
-	Tools        struct {
+	Version       int                 `json:"version"`
+	MaxLineBytes  int                 `json:"max_line_bytes"`
+	MaxIDBytes    int                 `json:"max_id_bytes"`
+	MaxList       int                 `json:"max_list"`
+	MaxDetail     int                 `json:"max_detail_bytes"`
+	MaxQuestion   int                 `json:"max_question_bytes"`
+	MaxOptions    int                 `json:"max_options"`
+	QuestionKinds []string            `json:"question_kinds"`
+	OptionKinds   []string            `json:"option_kinds"`
+	FieldTypes    []string            `json:"field_types"`
+	Outcomes      []string            `json:"outcomes"`
+	VersionWait   int64               `json:"version_wait_ms"`
+	UpdateWait    int64               `json:"update_wait_ms"`
+	CheckWait     int64               `json:"check_wait_ms"`
+	SignInWord    string              `json:"sign_in_word"`
+	Config        map[string]string   `json:"config"`
+	Counts        []string            `json:"counts"`
+	Accountings   []string            `json:"accountings"`
+	Stops         []string            `json:"stops"`
+	Phases        []string            `json:"phases"`
+	Accounts      []string            `json:"accounts"`
+	Programs      []string            `json:"programs"`
+	Changes       []string            `json:"changes"`
+	Offers        []string            `json:"offers"`
+	StatusWait    int64               `json:"status_wait_ms"`
+	ErrorTypes    []string            `json:"error_types"`
+	Blocks        []json.RawMessage   `json:"blocks"`
+	MediaTypes    map[string][]string `json:"media_types"`
+	Native        []string            `json:"native"`
+	Endings       []string            `json:"endings"`
+	Refusals      []string            `json:"refusals"`
+	Kinds         []string            `json:"kinds"`
+	Tools         struct {
 		MaxToolsBytes int `json:"max_tools_bytes"`
 		Cases         []struct {
 			Name        string         `json:"name"`
@@ -121,7 +127,7 @@ var typeNames = map[fieldType]string{
 	tStrings: "strings", tContent: "content", tTools: "tools", tConfig: "config", tCounts: "counts",
 	tModels: "models", tChoices: "choices", tModelCounts: "model_counts", tPhase: "phase", tErrorType: "error_type",
 	tAccounting: "accounting", tStop: "stop", tAccount: "account", tSignedOut: "signed_out", tRefusal: "refusal", tProgram: "program", tChange: "change", tOffers: "offers", tWhy: "why", tKind: "kind",
-	tPlan: "plan",
+	tPlan: "plan", tText: "text", tQuestionKind: "question_kind", tOptions: "options", tAbout: "about", tForm: "form", tOutcome: "outcome",
 }
 
 func specOf(s Spec) vector {
@@ -162,6 +168,10 @@ func TestTheWiresBoundsAndVocabulariesAreTheVectors(t *testing.T) {
 		!reflect.DeepEqual(mediaTypes, v.MediaTypes) || !reflect.DeepEqual(nativeEvents, v.Native) ||
 		!reflect.DeepEqual(whyCodes(), v.Endings) || !reflect.DeepEqual(refusals, v.Refusals) || !reflect.DeepEqual(kinds, v.Kinds) {
 		t.Fatal("the configuration, counts, accountings, stops, phases, accounts, error types, media types, native events, endings and kinds are the vectors'")
+	}
+	if v.MaxQuestion != MaxQuestionBytes || v.MaxOptions != MaxOptions || !reflect.DeepEqual(questionKinds, v.QuestionKinds) ||
+		!reflect.DeepEqual(optionKinds, v.OptionKinds) || !reflect.DeepEqual(fieldTypes, v.FieldTypes) || !reflect.DeepEqual(outcomes, v.Outcomes) {
+		t.Fatal("a question's bounds, kinds, option kinds, field types and a reply's outcomes are the vectors'")
 	}
 	if v.UUID.Prefix != uuidPrefix {
 		t.Fatalf("the uuid's prefix is the vectors': %q", v.UUID.Prefix)
