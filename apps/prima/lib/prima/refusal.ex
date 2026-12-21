@@ -2303,6 +2303,17 @@ defmodule Prima.Refusal do
   # the thread (`:message`), asking it again (`:ask`, a crew member's job),
   # or nothing that reader can do (`:none`, a schedule's or another
   # source's turn).
+  defp harness(member, {:start_failed, :uncertain, then}) when then in [:message, :ask, :none] do
+    {:unavailable,
+     "#{member} could not go on: its program did not say whether it still has this thread's " <>
+       "session, so nothing was sent to it. " <>
+       case then do
+         :message -> "Start afresh, or send a message to try again."
+         :ask -> "Start it afresh in its thread, or ask #{member} for it again."
+         :none -> "Start it afresh in its thread."
+       end}
+  end
+
   defp harness(member, {:start_failed, why, then}) when then in [:message, :ask, :none] do
     case start_failed(member, why) do
       {said, :again} -> {:unavailable, said <> again(member, then)}
@@ -2407,11 +2418,6 @@ defmodule Prima.Refusal do
   # driver's reasons are `Opus.Brain.Wire.endings/0`, its own findings.
   defp start_failed(member, :unanswered),
     do: {"#{member} could not start: its program did not answer in time.", :again}
-
-  defp start_failed(member, :uncertain),
-    do:
-      {"#{member} could not go on: its program did not say whether it still has this thread's " <>
-         "session, so nothing was sent to it. You can start it afresh in its thread.", :again}
 
   defp start_failed(member, :asked),
     do:

@@ -4835,8 +4835,8 @@ defmodule Aqua.ProgramTest do
 
       line =
         "#{@title} could not go on: its program did not say whether it still has this " <>
-          "thread's session, so nothing was sent to it. You can start it afresh in its thread. " <>
-          "Send a message to try again."
+          "thread's session, so nothing was sent to it. Start afresh, or send a " <>
+          "message to try again."
 
       assert {:failed, ^line} = Task.await(loop, 30_000)
       refute_received {:session, "send", _wire, _fields}

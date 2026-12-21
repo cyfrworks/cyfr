@@ -2818,13 +2818,13 @@ defmodule PrismWeb.ThreadPaneLive do
         <div
           :if={@afresh && not @running}
           id={@dom <> "-afresh"}
-          class="flex flex-wrap items-center gap-2 border-t border-border-default px-3 py-2 text-label text-text-secondary"
+          class="flex items-center gap-3 border-t border-border-default px-3 py-2 text-label text-text-secondary"
         >
-          <span>Go on from this thread's posts, in a new session.</span>
+          <span class="min-w-0">Go on from this thread's posts, in a new session.</span>
           <button
             type="button"
             phx-click="start_afresh"
-            class={["ml-auto", button_class("secondary", "sm")]}
+            class={["ml-auto shrink-0", button_class("secondary", "sm")]}
           >
             Start afresh
           </button>
