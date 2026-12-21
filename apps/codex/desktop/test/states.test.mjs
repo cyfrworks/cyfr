@@ -42,8 +42,6 @@ function run(events, screen = "") {
 
 const RAIL = "http://127.0.0.1:7340/rail/#read=cmVhZA"
 const UPDATE = "http://127.0.0.1:7340/update/#read=cmVhZA"
-// The token the rail reads the update's control with, at its address's end.
-const READS = "&update=cmVhZA"
 // cyfr ready with the app's account signed in, as the rail's address says;
 // the box's screen's is the same, its rail always there.
 const ready = {type: "ready", url: READY, message: {type: "ready", url: READY, rail: RAIL, update: UPDATE}}
@@ -75,10 +73,10 @@ test("cyfr's ready shows the chooser; a second ready, or another first page, end
   assert.equal(run([{type: "ready", url: "https://evil.example/"}]).s.name, "ended")
 })
 
-// The rail with nobody signed in: its foot, loaded with no token.
-const SIGNED_OUT_RAIL = "http://127.0.0.1:7340/rail/#read=" + READS
+// The rail with nobody signed in: its foot, told that there is no list.
+const SIGNED_OUT_RAIL = "http://127.0.0.1:7340/rail/#read=cmVhZA&signed=out"
 
-test("a ready with no rail says nobody is signed in: the sign-in shows, with the rail's foot under it, which reads nothing, and opens no CYFR; on the box's screen it ends cyfr", () => {
+test("a ready with no rail says nobody is signed in: the sign-in shows, with the rail's foot under it, which reads no list, and opens no CYFR; on the box's screen it ends cyfr", () => {
   const {s, effects} = run([signInReady])
   assert.deepEqual([s.name, s.signedIn, s.listed], ["chooser", false, false])
   assert.deepEqual(effects, [{say: "ready"}, {rail: {url: SIGNED_OUT_RAIL}}, {signin: true}])
@@ -92,7 +90,7 @@ test("a ready with no rail says nobody is signed in: the sign-in shows, with the
 test("signed-in shows the rail and the chooser, the passkey's page closed; before ready, with another address, or on the box's screen it ends cyfr", () => {
   const {s, effects} = run([signInReady, signedIn])
   assert.deepEqual([s.name, s.signedIn], ["chooser", true])
-  assert.deepEqual(effects.slice(-5), [{say: "signed in"}, {unaccount: true}, {close: true}, {rail: {url: RAIL + READS}}, {chooser: []}])
+  assert.deepEqual(effects.slice(-5), [{say: "signed in"}, {unaccount: true}, {close: true}, {rail: {url: RAIL}}, {chooser: []}])
   assert.equal(run([signedIn]).s.name, "ended", "before ready")
   for (const rail of [undefined, "https://evil.example/rail/#read=cmVhZA", "http://127.0.0.1:7340/bootstrap/#read=cmVhZA", "http://127.0.0.1:7340/rail/#read="]) {
     assert.equal(run([signInReady, {type: "signed-in", message: {type: "signed-in", rail}}]).s.name, "ended", String(rail))
@@ -351,7 +349,7 @@ test("a departure past its deadline ends cyfr and starts a fresh one, which open
   assert.deepEqual(late.effects.at(-1), {restart: true})
   assert.deepEqual(late.s.notices, ["unleft"])
   const fresh = run([...open, selects(BOB), {type: "late", id: 1}, ready])
-  assert.deepEqual(fresh.effects.slice(-2), [{rail: {url: RAIL + READS}}, {chooser: ["unleft"]}], "the chooser says why, and resumes none")
+  assert.deepEqual(fresh.effects.slice(-2), [{rail: {url: RAIL}}, {chooser: ["unleft"]}], "the chooser says why, and resumes none")
   assert.ok(!fresh.effects.some((e) => e.connect), "the CYFR pressed is not opened")
   // With the list shown before it, the fresh cyfr, which asks for the key
   // again, has no list: the foot is under the sign-in, and no + beside it.

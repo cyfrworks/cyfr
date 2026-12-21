@@ -1152,9 +1152,6 @@ export function startApp({cyfr, keyStore = process.platform === "darwin" || proc
     return (act) => (...args) => run && child === run ? act(...args) : undefined
   }
   let readiness = null
-  // Whether an update the app started opened it again (--updated), which the
-  // first cyfr is told and no later one, so how it went is said once.
-  let updated = app.commandLine.hasSwitch("updated")
   let quitting = false
 
   // A fresh cyfr in place of one that did not answer a departure in time:
@@ -1186,9 +1183,8 @@ export function startApp({cyfr, keyStore = process.platform === "darwin" || proc
   function startCyfr() {
     const mine = screen
       ? spawn(cyfr, ["internal", "screen-shell"], {cwd: screen, stdio: ["pipe", "pipe", "pipe"]})
-      : spawn(cyfr, ["desktop-serve", ...(updated ? ["--updated"] : [])], {stdio: ["pipe", "pipe", "pipe"], windowsHide: true})
+      : spawn(cyfr, ["desktop-serve"], {stdio: ["pipe", "pipe", "pipe"], windowsHide: true})
     child = mine
-    updated = false
     // A cyfr that ended before it read what main wrote it, as one that finds
     // its port taken does, is no error of main's, which the engine would
     // show a person in a dialog of its own that stops the app: its exit says

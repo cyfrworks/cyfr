@@ -49,8 +49,8 @@ func windowRecord() string {
 }
 
 // writesTheRecord is whether out is the record: the run the app started, its
-// output that file by its start (beginWindowUpdate). That run updates the
-// app alone and opens it again with --updated.
+// output that file by its start (beginWindowUpdate). That run is the app's
+// alone (updateAppAlone).
 func writesTheRecord(out io.Writer) bool {
 	f, ok := out.(*os.File)
 	if !ok {
@@ -64,19 +64,19 @@ func writesTheRecord(out io.Writer) bool {
 	return err == nil && os.SameFile(mine, record)
 }
 
-// windowLook is the release newer than this app, whose own cyfr this is, ""
-// for none: cyfr update's own choice (updateTarget), which asks GitHub for
+// windowLook is the release newer than this app's, ours, whose own cyfr this
+// is, "" for none: cyfr update's own choice (updateTarget), which asks GitHub for
 // CYFR's published releases and sends nothing of this computer, its account
 // or its CYFRs. A development build asks nothing.
-func windowLook(ctx context.Context) (string, error) {
-	target, _, _, err := updateTarget(ctx, version.Version, "", func(string) bool { return true })
+func windowLook(ctx context.Context, ours string) (string, error) {
+	target, _, _, err := updateTarget(ctx, ours, "", func(string) bool { return true })
 	return target, err
 }
 
 // windowBehind is whether the CYFR in project runs an earlier release than
-// this app, by its compose file alone.
-func windowBehind(project string) bool {
-	return release.IsNewer(version.Version, folderRelease(project))
+// ours, by its compose file alone.
+func windowBehind(ours, project string) bool {
+	return release.IsNewer(ours, folderRelease(project))
 }
 
 // windowOffer works out a press on the app's control.
@@ -101,22 +101,34 @@ func appOffer(target string) desktop.UpdatePlan {
 	if road == nil {
 		return desktop.UpdatePlan{Refused: "This system has no installer to update the app with."}
 	}
-	command := commandSaid([]string{"update", "--version", target})
 	var said strings.Builder
-	let, err := road.elevate(&said, command, false)
-	if err == nil {
-		let()
-		return desktop.UpdatePlan{Step: desktop.StepApp, Args: []string{"update", "--version", target}}
+	let, err := road.elevate(&said, appUpdateCommand(target), false)
+	if err != nil {
+		return byHand(target, said.String(), err)
 	}
+	let()
+	return desktop.UpdatePlan{Step: desktop.StepApp, Target: target, Args: []string{"update", "--version", target}}
+}
+
+// appUpdateCommand is the command that updates the app to target at a
+// terminal, as a shell reads it.
+func appUpdateCommand(target string) string {
+	return commandSaid([]string{"update", "--version", target})
+}
+
+// byHand is what the person does where the road's elevation refused the
+// app's update to target with err, having said what: the command to run in a
+// terminal, or, where their account may not run it there either, whom to ask.
+func byHand(target, said string, err error) desktop.UpdatePlan {
 	// On a Mac only an account that may not write the app is refused, which
 	// sudo lets write it (macRoad's elevate).
 	if machine.system() == "darwin" {
-		return desktop.UpdatePlan{Says: []string{"This account may not change the app. Run this in a terminal:"}, Terminal: "sudo " + command}
+		return desktop.UpdatePlan{Says: []string{"This account may not change the app. Run this in a terminal:"}, Terminal: "sudo " + appUpdateCommand(target)}
 	}
 	if _, administers, asked := administrator(); asked == nil && !administers {
-		return desktop.UpdatePlan{Refused: "Only an administrator of this computer can update the app.", Details: said.String() + err.Error()}
+		return desktop.UpdatePlan{Refused: "Only an administrator of this computer can update the app.", Details: said + err.Error()}
 	}
-	return desktop.UpdatePlan{Says: []string{"This computer needs your password to update the app. Run this in a terminal:"}, Terminal: command}
+	return desktop.UpdatePlan{Says: []string{"This computer needs your password to update the app. Run this in a terminal:"}, Terminal: appUpdateCommand(target)}
 }
 
 // stackOffer is the change of this computer's own CYFR in project, as this
@@ -154,19 +166,80 @@ func stackOffer(ctx context.Context, project string) desktop.UpdatePlan {
 		Args: []string{"update", "--version", version.Version, "--confirmed", shown.Confirmation}}
 }
 
-// windowRefusal is why the app's own update, run by the app, was refused, in
-// one sentence for the person; the record holds err whole before it.
-func windowRefusal(err error) error {
+// updateAppAlone is the app's own update to o.version as the app started it,
+// its output the record. It is a road of its own: it changes the app and
+// nothing else, whatever it finds, so no press on the app's update reaches a
+// CYFR. A refusal ends the record, before the lock is let go, whole and then
+// in the lines the app reads (desktop.RefusalLines).
+func updateAppAlone(ctx context.Context, out io.Writer, o updateOptions) error {
+	unlock, err := lockUpdate()
+	if err == nil {
+		defer unlock()
+		err = replaceApp(ctx, out, o)
+	}
+	if err == nil {
+		return nil
+	}
+	why, command := windowRefusal(err, o.version)
+	fmt.Fprintf(out, "%v\n%s", err, desktop.RefusalLines(why, command))
+	return handedOver{exitFailure}
+}
+
+func replaceApp(ctx context.Context, out io.Writer, o updateOptions) error {
+	if !release.IsVersion(o.version) {
+		return fmt.Errorf("%q is not a release version; nothing was changed", o.version)
+	}
+	road := appRoadHere()
+	if caskInstalled() {
+		road = caskRoad{exact: true}
+	}
+	app := machine.appRelease()
+	if app == o.version {
+		road = installedRoad{road}
+	}
+	return updateApp(ctx, out, road, app, o.version, o.again)
+}
+
+// installedRoad is the road of an app whose files are the release asked for
+// already while the app before them still runs, as an installer run by hand
+// or another account's update leaves it: nothing is fetched or replaced, so
+// the app is closed and opened again.
+type installedRoad struct{ appRoad }
+
+func (installedRoad) fetch(context.Context, io.Writer, string, string) (*staged, error) {
+	return &staged{}, nil
+}
+func (installedRoad) elevate(io.Writer, string, bool) (func(), error) { return func() {}, nil }
+func (installedRoad) replace(io.Writer, *staged, bool) error          { return nil }
+func (installedRoad) finish(io.Writer, *staged, bool) error           { return nil }
+func (installedRoad) closesTheBox() ([]string, []string)              { return nil, nil }
+
+// windowRefusal is why the app's own update to target was refused with err,
+// in one sentence for the person, and the command they have to run instead
+// where there is one. Past the download it reads which release the app is
+// now.
+func windowRefusal(err error, target string) (why, command string) {
 	var unfetched notFetched
+	var unelevated notElevated
 	switch {
 	case errors.Is(err, errUpdateRuns):
-		return errors.New("Another update is changing CYFR on this computer. Nothing was changed.")
+		return "Another update is changing CYFR on this computer. Nothing was changed.", ""
 	case errors.Is(err, release.ErrUnverified):
-		return errors.New("The download did not pass its check, so it was not installed.")
+		return "The download did not pass its check, so it was not installed.", ""
 	case errors.As(err, &unfetched):
-		return errors.New("The download did not finish. Nothing was changed.")
+		return "The download did not finish. Nothing was changed.", ""
+	case errors.As(err, &unelevated):
+		hand := byHand(target, "", unelevated)
+		return hand.Refused + strings.Join(hand.Says, " "), hand.Terminal
 	}
-	return fmt.Errorf("The update did not install. The app is still %s.", version.Version)
+	switch app := machine.appRelease(); app {
+	case target:
+		return "The update is installed, but the app could not be closed or opened again.", ""
+	case "":
+		return "The update did not install, and which release the app is now could not be read.", ""
+	default:
+		return "The update did not install. The app is still " + app + ".", ""
+	}
 }
 
 // lastError is what cyfr ended on: its last "Error: " line and every line

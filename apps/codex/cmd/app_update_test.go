@@ -128,11 +128,8 @@ func newAppScenario(t *testing.T, current, latest, app string) *appScenario {
 		a.log = append(a.log, "quit")
 		return a.road.ran, a.road.quitErr
 	}
-	reopenApp = func(updated bool) error {
+	reopenApp = func() error {
 		entry := "reopen"
-		if updated {
-			entry += " --updated"
-		}
 		a.log = append(a.log, entry)
 		return nil
 	}
@@ -478,7 +475,7 @@ func TestUpdateStopsBeforeTheStackWhenTheAppDoesNotComeBack(t *testing.T) {
 					}
 				})
 			default:
-				reopenApp = func(bool) error {
+				reopenApp = func() error {
 					a.log = append(a.log, "reopen")
 					return refused
 				}

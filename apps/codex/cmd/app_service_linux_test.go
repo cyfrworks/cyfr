@@ -24,6 +24,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/cyfr/codex/internal/desktop"
 	"github.com/cyfr/codex/internal/release"
 )
 
@@ -480,7 +481,7 @@ func TestAnUpdateThroughTheServiceAsksNoPassword(t *testing.T) {
 			return "", errors.New("the sudo road is not taken in this test")
 		}
 		quitApp = func() (bool, error) { steps = append(steps, "quit"); return true, nil }
-		reopenApp = func(bool) error { steps = append(steps, "reopen"); return nil }
+		reopenApp = func() error { steps = append(steps, "reopen"); return nil }
 		machine.screenService = func() (bool, bool, error) { return box, box, nil }
 		var out bytes.Buffer
 		err := updateApp(context.Background(), &out, &serviceRoad{}, "1.0.0", "1.1.0", "cyfr update")
@@ -806,4 +807,34 @@ func TestAPressStartsTheUpdateWhereTheServicesSocketAnswers(t *testing.T) {
 			t.Errorf("with the socket %q the press is answered %+v", why, p)
 		}
 	}
+}
+
+// Where the update service takes the press and then cannot download the
+// release itself, as where only the person's account has a way to GitHub, and
+// sudo would ask for a password, the record ends on the command to run.
+func TestWhereTheServiceCannotDownloadThePersonGetsTheCommand(t *testing.T) {
+	a := newAppScenario(t, "1.0.0", "1.1.0", "1.0.0")
+	a.theAppsOwn()
+	machine.passwordless, machine.terminal = func() bool { return false }, func() bool { return false }
+	f := newServiceStandIn(t, "1.0.0")
+	f.fetchErr = errors.New("proxyconnect tcp: no route")
+	saved, savedAnswers, savedSum, savedPackage := dialAppUpdate, serviceAnswers, appPackageSum, fetchAppPackage
+	t.Cleanup(func() {
+		dialAppUpdate, serviceAnswers, appPackageSum, fetchAppPackage = saved, savedAnswers, savedSum, savedPackage
+	})
+	dialAppUpdate, serviceAnswers = f.dial, func() string { return "" }
+	appPackageSum = func(context.Context, string, string, string) (string, error) { return "sum", nil }
+	fetchAppPackage = func(context.Context, string, string, string, string) ([]byte, error) { return []byte("deb"), nil }
+	appRoadHere = func() appRoad { return &serviceRoad{} }
+	if p := windowOffer(a.ctx, "app", "1.1.0", ""); p.Step != "app" {
+		t.Fatalf("the test's premise: the press starts the run, not %+v", p)
+	}
+	record := theRecord(t)
+	if err := runUpdate(a.ctx, record, record, updateOptions{version: "1.1.0", again: "cyfr update --version 1.1.0"}); err == nil {
+		t.Fatal("the update was not refused")
+	}
+	if said, want := read(t, record.Name()), desktop.RefusalLines("This computer needs your password to update the app. Run this in a terminal:", "cyfr update --version 1.1.0"); !strings.HasSuffix(said, want) {
+		t.Fatalf("the record ends %q, want %q", said, want)
+	}
+	a.untouched()
 }

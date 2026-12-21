@@ -39,13 +39,12 @@ function element(tag) {
 }
 
 // The rail shown with each of `answers` in turn, loaded with the read token
-// `token` (none with nobody signed in) and drawn `as` main says. `answer` gives it another once it has
-// drawn those, `rename` is main's change of its address, `went` is where its
-// presses navigate, `reads` counts its reads of the list and `asked` is what
-// each asked.
-// With `controls` main gives it the token it reads the update's control with
-// too, each of them a read's answer in turn.
-async function rail(answers, {token = "r", as = "list", controls = null} = {}) {
+// `token`, told whether somebody is `signed` in, and drawn `as` main says.
+// `answer` gives it another once it has drawn those, `rename` is main's change
+// of its address, `went` is where its presses navigate, `reads` counts its
+// reads of the list and `asked` is what each asked. Each of `controls` is in
+// turn the answer to a read of the update's control under that token.
+async function rail(answers, {token = "r", signed = true, as = "list", controls = []} = {}) {
   const ids = {cyfrs: element("ul"), said: element("p"), update: element("p"), updates: element("span"), account: element("a")}
   const initial = element("span")
   initial.className = "initial"
@@ -54,15 +53,15 @@ async function rail(answers, {token = "r", as = "list", controls = null} = {}) {
   const went = []
   const onWindow = {}
   let more = null, reads = 0
-  const location = {hash: "#read=" + token + (controls ? "&update=u" : "") + "&as=" + as, assign: (to) => went.push(to)}
+  const location = {hash: "#read=" + token + (signed ? "" : "&signed=out") + "&as=" + as, assign: (to) => went.push(to)}
   const root = {dataset: {}}
   const kept = {}
   const left = [...answers]
   const asked = []
-  const readings = (controls ?? []).map((control, i) => ({control, seq: i + 1}))
+  const readings = controls.map((control, i) => ({control, seq: i + 1}))
   const fetch = async (to, {body}) => {
     if (to === "/update/read") {
-      const answer = JSON.parse(body).token === "u" ? readings.shift() : undefined
+      const answer = JSON.parse(body).token === token ? readings.shift() : undefined
       return answer ? {status: 200, ok: true, text: async () => JSON.stringify(answer)} : {status: 503, ok: false}
     }
     asked.push(JSON.parse(body))
@@ -122,8 +121,8 @@ test("the list offers Connect under the CYFRs, and Set up never", () => {
 // drawn for, one at work turns and takes no press, and with nothing to update
 // the list shows none while the foot, which has no menu, offers the look.
 test("the update's control is drawn as cyfr says, each step its own press, and none at work", async () => {
-  const drawn = async (control, token) => {
-    const {ids} = await rail(token === "" ? [] : [{cyfrs: [ANA], account: "@ana", seq: 1}], {token, controls: [control]})
+  const drawn = async (control, signed) => {
+    const {ids} = await rail(signed ? [{cyfrs: [ANA], account: "@ana", seq: 1}] : [], {signed, controls: [control]})
     const of = (holder) => {
       const a = holder.children[0]
       return a && [a.tag, a.href, a.children.at(-1).textContent, a.title, a.className]
@@ -131,18 +130,18 @@ test("the update's control is drawn as cyfr says, each step its own press, and n
     return [ids.update.hidden, of(ids.update), of(ids.updates)]
   }
   const app = {step: "app", label: "Update app", title: "Update the app to 0.0.2"}
-  for (const token of ["r", ""]) {
+  for (const signed of [true, false]) {
     const press = ["a", "/rail/update?step=app", "Update app", "Update the app to 0.0.2", "control"]
-    assert.deepEqual(await drawn(app, token), [false, press, press])
+    assert.deepEqual(await drawn(app, signed), [false, press, press])
     const stack = ["a", "/rail/update?step=stack", "Update CYFR", "Update CYFR to 0.0.2", "control"]
-    assert.deepEqual(await drawn({step: "stack", label: "Update CYFR", title: "Update CYFR to 0.0.2"}, token), [false, stack, stack])
+    assert.deepEqual(await drawn({step: "stack", label: "Update CYFR", title: "Update CYFR to 0.0.2"}, signed), [false, stack, stack])
     for (const label of ["Downloading", "Restarting", "Updating"]) {
       const busy = ["span", undefined, label, "", "control busy"]
-      assert.deepEqual(await drawn({step: "app", label, busy: true}, token), [false, busy, busy], `${label} takes no press`)
+      assert.deepEqual(await drawn({step: "app", label, busy: true}, signed), [false, busy, busy], `${label} takes no press`)
     }
     const failed = ["a", "/rail/update?step=app", "Not updated", "", "control failed"]
-    assert.deepEqual(await drawn({step: "app", label: "Not updated", failed: true}, token), [false, failed, failed])
-    assert.deepEqual(await drawn(undefined, token), [true, undefined, ["a", "/rail/update?step=check", "Check for updates", "", "control"]])
+    assert.deepEqual(await drawn({step: "app", label: "Not updated", failed: true}, signed), [false, failed, failed])
+    assert.deepEqual(await drawn(undefined, signed), [true, undefined, ["a", "/rail/update?step=check", "Check for updates", "", "control"]])
   }
 })
 
@@ -150,8 +149,7 @@ test("the update's control is drawn as cyfr says, each step its own press, and n
 // page having no heading of its own: at the list's foot, last, a round icon
 // of one letter whose menu main draws (states.js account), and on the foot
 // beside Sign out. With nobody named, as on a box, neither shows; with
-// nobody signed in the rail is loaded with no token for the list, reads none,
-// and its foot holds an update's control alone.
+// nobody signed in the rail is told so, reads no list, and its foot holds an update's control alone.
 test("the person signed in is the list's last, one letter whose menu main draws, and the foot's, with Sign out; signed out, the foot holds an update's control alone", async () => {
   const signed = await rail([{cyfrs: [ANA], account: "@ana", seq: 1}])
   const {account, who, signout} = signed.ids
@@ -164,9 +162,9 @@ test("the person signed in is the list's last, one letter whose menu main draws,
     const {ids} = await rail([{cyfrs, seq: 1}])
     assert.deepEqual([ids.account.hidden, ids.who.hidden, ids.signout.hidden], [true, true, true], JSON.stringify(cyfrs))
   }
-  const out = await rail([], {token: ""})
+  const out = await rail([], {signed: false})
   assert.deepEqual([out.reads(), out.ids.account.hidden, out.ids.who.hidden, out.ids.signout.hidden, out.ids.updates.children.length], [0, true, true, true, 1],
-    "signed out: no read, an update's control alone")
+    "signed out: no read of the list, an update's control alone")
   assert.match(page, /<a class="person" id="account" hidden><span class="initial" aria-hidden="true"><\/span><\/a>\n<\/nav>/, "last, and none before the first read")
   assert.match(page, /<footer id="foot"><span id="who" hidden><\/span><a href="\/rail\/signout" id="signout" hidden>Sign out<\/a><span id="updates" aria-live="polite"><\/span><\/footer>/)
   assert.doesNotMatch(page, /<h\d|class="mark"/, "no heading")
@@ -174,29 +172,31 @@ test("the person signed in is the list's last, one letter whose menu main draws,
   assert.match(style, /#foot a\{[^}]*flex:none/, "and Sign out and an update keep their whole width")
 })
 
-// main gives the rail it shows a read token of its own by a change of its
-// fragment alone, as somebody signs in or out: the rail keeps it and is shown
-// again from it, so it reads as that token says.
-test("a read token main gives the rail already shown is kept and read under, and one taken away draws the rail anew and reads nothing", async () => {
-  const out = await rail([{cyfrs: [ANA], account: "@ana", seq: 1}], {token: ""})
-  assert.equal(out.reads(), 0, "signed out: nothing read")
-  out.fragment("#read=t2")
-  await new Promise((resolve) => setImmediate(resolve))
-  assert.deepEqual([out.kept.read, out.reads(), out.rows().map((r) => r.name), out.ids.who.textContent], ["t2", 2, [ANA.name], "@ana"],
-    "signed in: read under it, and the list drawn")
-  out.fragment("#read=")
-  assert.deepEqual([out.kept.read, out.rows(), out.ids.who.hidden, out.ids.signout.hidden], ["", [], true, true], "signed out: drawn anew")
-  out.fragment("#rename=x")
-  assert.equal(out.kept.read, "", "a rename is no token")
+// main tells the rail it shows, by a change of its fragment alone, that
+// somebody signed in or out, with the read token, which may be the same: the
+// rail is drawn anew, and reads the list only while somebody is.
+test("the rail already shown reads the list as somebody signs in, under the token main gives, and as they sign out is drawn anew and reads none", async () => {
+  for (const token of ["t2", "r"]) {
+    const out = await rail([{cyfrs: [ANA], account: "@ana", seq: 1}], {signed: false})
+    assert.equal(out.reads(), 0, "signed out: no list read")
+    out.fragment("#read=" + token)
+    await new Promise((resolve) => setImmediate(resolve))
+    assert.deepEqual([out.kept, out.reads(), out.rows().map((r) => r.name), out.ids.who.textContent], [{read: token}, 2, [ANA.name], "@ana"],
+      "signed in: read under it, the one the rail keeps, and the list drawn")
+    out.fragment("#read=" + token + "&signed=out")
+    assert.deepEqual([out.kept, out.rows(), out.ids.who.hidden, out.ids.signout.hidden], [{read: token}, [], true, true], "signed out: drawn anew")
+    out.fragment("#rename=x")
+    assert.deepEqual(out.kept, {read: token}, "a rename is no token")
+  }
 })
 
 // The token is the same from one sign-in to the next: an answer asked for
-// before main took it away is drawn no more, whether somebody signed in again
+// before main said they signed out is drawn no more, whether somebody signed in again
 // by the time it comes or nobody did, and the rail reads anew from the first.
 test("an answer asked for before a sign-out is drawn no more, whoever signed in since", async () => {
   const BEA = {cyfr: "https://bea.example.net", name: "Bea's CYFR"}
   const again = await rail([{cyfrs: [ANA], account: "@ana", seq: 1}], {token: "t"})
-  again.fragment("#read=")
+  again.fragment("#read=t&signed=out")
   again.fragment("#read=t")
   await again.answer({cyfrs: [ANA, WORK], account: "@ana", seq: 2})
   assert.deepEqual([again.rows(), again.ids.who.textContent], [[], ""], "signed in again: the answer asked for before is not drawn")
@@ -204,7 +204,7 @@ test("an answer asked for before a sign-out is drawn no more, whoever signed in 
   await again.answer({cyfrs: [BEA], account: "@bea", seq: 4})
   assert.deepEqual([again.rows().map((r) => r.name), again.ids.who.textContent], [[BEA.name], "@bea"])
   const nobody = await rail([{cyfrs: [ANA], account: "@ana", seq: 1}], {token: "t"})
-  nobody.fragment("#read=")
+  nobody.fragment("#read=t&signed=out")
   const reads = nobody.reads()
   await nobody.answer({cyfrs: [ANA], account: "@ana", seq: 2})
   assert.deepEqual([nobody.rows(), nobody.ids.who.hidden, nobody.reads()], [[], true, reads], "nobody signed in: not drawn, and nothing read")
@@ -217,7 +217,7 @@ test("an answer asked for before a sign-out is drawn no more, whoever signed in 
 // main gives the token again with each such change, which changes nothing
 // where the page holds it already.
 test("the rail is drawn as main says, the list or the foot, never as its shape suggests", async () => {
-  const out = await rail([{cyfrs: [ANA], account: "@ana", seq: 1}], {token: "", as: "foot"})
+  const out = await rail([{cyfrs: [ANA], account: "@ana", seq: 1}], {signed: false, as: "foot"})
   assert.equal(out.as(), "foot", "as its first address says")
   out.fragments("#read=t&as=foot", "#as=list")
   assert.deepEqual([out.kept.read, out.as()], ["t", "list"], "the token of the first change, kept, and drawn as the second says")

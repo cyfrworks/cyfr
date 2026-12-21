@@ -9,9 +9,8 @@
 // system is (tokens.css).
 //
 // The rail's one read token, from the address main loaded, kept for this
-// view alone: the address keeps no copy of it. With nobody signed in main
-// loads it with none, and it reads no list. The update's control it reads by
-// a token main gives it for that, signed in or not (update).
+// view alone: the address keeps no copy of it. It reads the update's control
+// with it, and the list only while somebody is signed in (signed).
 const drawnAs = (asked) => {
   if (asked.has("as")) document.documentElement.dataset.as = asked.get("as")
   if (asked.has("scheme")) document.documentElement.dataset.scheme = asked.get("scheme")
@@ -21,8 +20,7 @@ drawnAs(fragment)
 if (fragment.has("read")) sessionStorage.setItem("read", fragment.get("read"))
 history.replaceState(null, "", "/rail/")
 let token = sessionStorage.getItem("read") || ""
-const keepUpdate = (asked) => { if (asked.get("update")) sessionStorage.setItem("update", asked.get("update")) }
-keepUpdate(fragment)
+let lists = fragment.get("signed") !== "out"
 const list = document.getElementById("cyfrs")
 const said = document.getElementById("said")
 // A press is a navigation to an address main alone answers: the rail
@@ -134,24 +132,24 @@ function rename(address) {
 }
 // main's change of the address's fragment alone, each read from its own
 // navigation's address, which a later one does not change: what the rail is
-// drawn as, a row to rename, or the read token, which main gives the rail
-// already shown as somebody signs in, and takes away as they sign out: the
-// rail is drawn anew, takes no answer asked for before (signedIn), and reads
-// as it says. The token it holds already, which main gives with each change
-// of what the rail is drawn as, changes nothing.
+// drawn as, a row to rename, or whether somebody is signed in, with the read
+// token, as they sign in or out: the rail is drawn anew, takes no answer
+// asked for before (signedIn), and reads the list or none. What it holds
+// already, which main gives with each change of what the rail is drawn as,
+// changes nothing.
 let signedIn = 0
 addEventListener("hashchange", (e) => {
   const asked = new URLSearchParams(new URL(e.newURL).hash.slice(1))
   history.replaceState(null, "", "/rail/")
   drawnAs(asked)
-  keepUpdate(asked)
-  watchUpdate()
-  if (asked.has("read") && asked.get("read") !== token) {
+  if (asked.has("read") && (asked.get("read") !== token || (asked.get("signed") !== "out") !== lists)) {
     token = asked.get("read")
+    lists = asked.get("signed") !== "out"
     sessionStorage.setItem("read", token)
     signedIn++
     show({cyfrs: []})
     begin()
+    watchUpdate()
     return
   }
   if (asked.get("rename")) rename(asked.get("rename"))
@@ -181,7 +179,7 @@ function show(answer) {
 let watching = false
 async function watch() {
   let seen = 0, under = -1
-  while (token) {
+  while (lists) {
     if (under !== signedIn) [seen, under] = [0, signedIn]
     try {
       const r = await fetch("/rail/list", {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify({token, seen})})
@@ -201,7 +199,7 @@ async function watch() {
   watching = false
 }
 function begin() {
-  if (token && !watching) {
+  if (lists && token && !watching) {
     watching = true
     watch()
   }
@@ -240,9 +238,9 @@ let reading = false
 async function watchUpdate() {
   if (reading) return
   reading = true
-  for (let seen = 0; sessionStorage.getItem("update");) {
+  for (let seen = 0; token;) {
     try {
-      const r = await fetch("/update/read", {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify({token: sessionStorage.getItem("update"), seen})})
+      const r = await fetch("/update/read", {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify({token, seen})})
       if (r.status === 503) break
       if (!r.ok) throw new Error(String(r.status))
       const text = await r.text()

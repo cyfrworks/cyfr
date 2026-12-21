@@ -25,11 +25,11 @@ import (
 	"github.com/cyfr/codex/internal/link"
 	"github.com/cyfr/codex/internal/presence"
 	"github.com/cyfr/codex/internal/shell"
+	"github.com/cyfr/codex/internal/version"
 )
 
 func init() {
 	rootCmd.AddCommand(desktopServeCmd)
-	desktopServeCmd.Flags().Bool("updated", false, "An update the app started opened it again")
 }
 
 // desktopServeCmd is the cyfr the CYFR app's main process starts and
@@ -43,8 +43,7 @@ var desktopServeCmd = &cobra.Command{
 	Hidden: true,
 	Args:   cobra.NoArgs,
 	RunE: func(cmd *cobra.Command, _ []string) error {
-		updated, _ := cmd.Flags().GetBool("updated")
-		return runDesktopServe(cmd.Context(), shell.ListenLoopback, os.Stdin, os.Stdout, updated)
+		return runDesktopServe(cmd.Context(), shell.ListenLoopback, os.Stdin, os.Stdout)
 	},
 }
 
@@ -57,9 +56,8 @@ var desktopServeCmd = &cobra.Command{
 // until main sends shutdown, its pipe ends, a message to it cannot be
 // written, or it sends a line that is not its message.
 // Every end locks the device first, saying nothing to main
-// (desktop.Service.End): an end signs nobody out. updated is whether an
-// update the app started opened it again.
-func runDesktopServe(ctx context.Context, listen func() (net.Listener, error), in io.Reader, out io.Writer, updated bool) error {
+// (desktop.Service.End): an end signs nobody out.
+func runDesktopServe(ctx context.Context, listen func() (net.Listener, error), in io.Reader, out io.Writer) error {
 	folder, err := cyfrFolder()
 	if err != nil {
 		return err
@@ -110,7 +108,7 @@ func runDesktopServe(ctx context.Context, listen func() (net.Listener, error), i
 		return err
 	}
 	svc.Readied()
-	svc.BeginUpdates(updated)
+	svc.BeginUpdates()
 	ran := make(chan error, 1)
 	go func() { ran <- svc.Run(from) }()
 	select {
@@ -150,7 +148,9 @@ func accountService() (string, error) {
 // this user's device folder.
 func newDesktopService(ctx context.Context, device, folder string, tell func(desktop.Message)) *desktop.Service {
 	host, _ := os.Hostname()
+	ours := version.Version
 	return &desktop.Service{
+		Release:     ours,
 		Token:       desktop.NewToken(),
 		ReadToken:   desktop.NewToken(),
 		Client:      &http.Client{},
@@ -167,9 +167,9 @@ func newDesktopService(ctx context.Context, device, folder string, tell func(des
 		Ways: func(asking context.Context, folder string, way desktop.WaysAsk) desktop.WaysAnswer {
 			return waysOf(asking, shell.NewWork(ctx), folder, way)
 		},
-		Look:        windowLook,
+		Look:        func(ctx context.Context) (string, error) { return windowLook(ctx, ours) },
 		LooksItself: os.Getenv("CYFR_NO_UPDATE_CHECK") == "",
-		Behind:      windowBehind,
+		Behind:      func(project string) bool { return windowBehind(ours, project) },
 		Offer: func(ctx context.Context, step, target, project string) desktop.UpdatePlan {
 			return windowOffer(ctx, step, target, project)
 		},

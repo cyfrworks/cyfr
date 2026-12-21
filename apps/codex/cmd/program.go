@@ -82,13 +82,14 @@ type updateOptions struct {
 	again string
 }
 
-// handedOver is the status of the new program the program step ran to
-// finish `cyfr update` as a child, where a running program cannot be
-// replaced by exec (Windows); the child printed its own outcome.
+// handedOver is the status of an update whose outcome is written already: by
+// the new program the program step ran to finish `cyfr update` as a child,
+// where a running program cannot be replaced by exec (Windows), or in the
+// record of the app's own update (updateAppAlone).
 type handedOver struct{ status int }
 
 func (h handedOver) Error() string {
-	return fmt.Sprintf("the updated cyfr exited with status %d", h.status)
+	return fmt.Sprintf("the update ended with status %d, its outcome written", h.status)
 }
 
 // updateProgram is `cyfr update`'s program step: it brings the installed
@@ -182,10 +183,6 @@ func updateProgram(ctx context.Context, out io.Writer, o updateOptions) (bool, e
 		if err := updateApp(ctx, out, road, app, target, o.again); err != nil {
 			return false, err
 		}
-	}
-	// The run the app started updates the app alone.
-	if writesTheRecord(out) {
-		return true, nil
 	}
 	path := self
 	switch {

@@ -158,6 +158,12 @@ type notFetched struct{ error }
 
 func (n notFetched) Unwrap() error { return n.error }
 
+// notElevated is a refusal of what the installer needs to run as someone
+// else (appRoad.elevate), before the app was closed.
+type notElevated struct{ error }
+
+func (n notElevated) Unwrap() error { return n.error }
+
 // unverified is a refusal of what was fetched for not being the release's
 // own (release.ErrUnverified), in a sentence that says so itself.
 type unverified struct{ error }
@@ -208,7 +214,7 @@ func updateApp(ctx context.Context, out io.Writer, road appRoad, before, target,
 	}
 	let, err := road.elevate(out, again, true)
 	if err != nil {
-		return err
+		return notElevated{err}
 	}
 	defer let()
 	if ctx.Err() != nil {
@@ -267,7 +273,7 @@ func updateApp(ctx context.Context, out io.Writer, road appRoad, before, target,
 			reopen = fmt.Sprintf("the screen could not be started again (%v): start it with 'sudo systemctl start cyfr-screen'", err)
 		}
 	} else if ran {
-		switch err := reopenApp(writesTheRecord(out)); {
+		switch err := reopenApp(); {
 		case errors.Is(err, errNoDisplayToReopen):
 			reopen = "the CYFR app was closed and cannot be opened from a session with no display: open CYFR on this computer's desktop"
 		case err != nil:
@@ -392,10 +398,9 @@ func askAppToQuit() (bool, error) {
 var errNoDisplayToReopen = errors.New("this session has no display")
 
 // startInstalledApp opens the installed app, not waiting for it, as
-// cyfr setup opens it, with --updated for an update the app started, so it
-// says how that went; in a session with no display
-// it opens nothing (errNoDisplayToReopen).
-func startInstalledApp(updated bool) error {
+// cyfr setup opens it; in a session with no display it opens nothing
+// (errNoDisplayToReopen).
+func startInstalledApp() error {
 	if !hasDisplay() {
 		return errNoDisplayToReopen
 	}
@@ -404,9 +409,6 @@ func startInstalledApp(updated bool) error {
 		return err
 	}
 	c := exec.Command(app)
-	if updated {
-		c.Args = append(c.Args, "--updated")
-	}
 	if err := c.Start(); err != nil {
 		return err
 	}

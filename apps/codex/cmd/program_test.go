@@ -93,7 +93,7 @@ func newProgramScenario(t *testing.T, current, latest string) *programScenario {
 	t.Cleanup(func() { quitApp, reopenApp, updateLockPath = savedQuit, savedReopen, savedLock })
 	updateLockPath = filepath.Join(t.TempDir(), "update.lock")
 	quitApp = func() (bool, error) { return false, nil }
-	reopenApp = func(bool) error { return errors.New("a test opened the installed app") }
+	reopenApp = func() error { return errors.New("a test opened the installed app") }
 	return s
 }
 

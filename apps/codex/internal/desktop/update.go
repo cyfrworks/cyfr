@@ -4,7 +4,6 @@
 package desktop
 
 import (
-	"cmp"
 	"context"
 	"crypto/subtle"
 	_ "embed"
@@ -14,12 +13,13 @@ import (
 	"io/fs"
 	"net/http"
 	"os"
+	"path/filepath"
 	"reflect"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/cyfr/codex/internal/shell"
-	"github.com/cyfr/codex/internal/version"
 )
 
 // The app's updates. There are two, each its own press and never both under
@@ -81,6 +81,8 @@ const RunningOn = "CYFR is running on release "
 // of them there is nothing to update, and Says says so.
 type UpdatePlan struct {
 	Step string
+	// Target is the release the app's own update goes to.
+	Target string
 	// Title and Says are the question's; Says alone stands above Terminal.
 	// Details is shown only once the person opens it.
 	Title   string
@@ -125,6 +127,9 @@ type UpdateCard struct {
 	Details string   `json:"details,omitempty"`
 	Offer   uint64   `json:"offer,omitempty"`
 	Step    string   `json:"step,omitempty"`
+	// cyfrs is whether it says how a CYFR's update went, which only whoever
+	// is signed in reads (forgetCYFRs).
+	cyfrs bool
 }
 
 // updateRead is both pages' read. Seq is the change it shows, as the rail's
@@ -154,9 +159,14 @@ var (
 // updating is the updates' state, under s.mu.
 type updating struct {
 	// begun is whether main heard ready (BeginUpdates): nothing shows
-	// before. reopened is whether an update this app started opened it
-	// again and how that went is still to be said.
-	begun, reopened bool
+	// before. untold is whether how the app's own update went, which a run
+	// of this app's before started, is still to be said.
+	begun, untold bool
+	// ctx ends as the service does (stop), and works counts what goes on
+	// under it (work), which End waits for.
+	ctx   context.Context
+	stop  context.CancelFunc
+	works sync.WaitGroup
 	// newest is the release newer than this app the last look found, and
 	// behind the folder of this computer's own CYFR while it is the one
 	// open and has an update.
@@ -180,43 +190,71 @@ type updating struct {
 }
 
 // BeginUpdates is main's ready queued: from now on the control and the card
-// show, and the app looks for a newer release. reopened is whether an update
-// this app started opened it again.
-func (s *Service) BeginUpdates(reopened bool) {
+// show, the app says how its own update went where that is still to be said,
+// and it looks for a newer release.
+func (s *Service) BeginUpdates() {
 	s.mu.Lock()
-	s.update.begun, s.update.reopened = true, reopened
+	defer s.mu.Unlock()
+	if s.ended {
+		return
+	}
+	_, untold := s.askedFor()
+	s.update.ctx, s.update.stop = context.WithCancel(context.Background())
+	s.update.begun, s.update.untold = true, untold
 	s.showUpdate()
-	s.mu.Unlock()
-	if reopened {
-		go s.sayHowItWent()
+	if untold {
+		s.work(s.sayHowItWent)
 	}
 	if s.LooksItself {
-		go s.looks()
+		s.work(s.looks)
+	}
+}
+
+// work does what beside the service, under s.mu, once updates have begun and
+// until the service ends: End stops it and waits for it, so it does nothing
+// past that.
+func (s *Service) work(what func(ctx context.Context)) {
+	if !s.update.begun || s.ended {
+		return
+	}
+	ctx := s.update.ctx
+	s.update.works.Go(func() { what(ctx) })
+}
+
+// endUpdates stops what goes on beside the service (work) and waits for it.
+// An update's run goes on to its end, apart from this app.
+func (s *Service) endUpdates() {
+	if s.update.stop != nil {
+		s.update.stop()
+	}
+	s.update.works.Wait()
+}
+
+// pause waits for d, and is false where ctx ended first.
+func pause(ctx context.Context, d time.Duration) bool {
+	select {
+	case <-ctx.Done():
+		return false
+	case <-time.After(d):
+		return true
 	}
 }
 
 // looks looks for a newer release until the service ends. It finds and
 // shows, and installs nothing: every install begins with a press.
-func (s *Service) looks() {
+func (s *Service) looks(ctx context.Context) {
 	var next time.Time
 	for {
 		// Round drops the monotonic reading, which stands still while the
 		// computer sleeps.
 		if now := clock().Round(0); !now.Before(next) {
 			next = now.Add(lookEvery)
-			if _, err := s.look(context.Background()); err != nil {
+			if _, err := s.look(ctx); err != nil {
 				next = now.Add(lookTick)
 			}
 		}
-		s.mu.Lock()
-		ended, woken := s.ended, s.waitWoken()
-		s.mu.Unlock()
-		if ended {
+		if !pause(ctx, lookTick) {
 			return
-		}
-		select {
-		case <-woken:
-		case <-time.After(lookTick):
 		}
 	}
 }
@@ -243,7 +281,7 @@ func (s *Service) updateControl() *UpdateControl {
 	switch {
 	case u.run == StepStack:
 		return &UpdateControl{Step: StepStack, Label: "Updating", Busy: true}
-	case u.reopened, u.run == StepApp && u.closing:
+	case u.untold, u.run == StepApp && u.closing:
 		return &UpdateControl{Step: StepApp, Label: "Restarting", Busy: true}
 	case u.run == StepApp, u.working == StepApp:
 		return &UpdateControl{Step: StepApp, Label: "Downloading", Busy: true}
@@ -254,7 +292,7 @@ func (s *Service) updateControl() *UpdateControl {
 	case u.newest != "":
 		return &UpdateControl{Step: StepApp, Label: "Update app", Title: "Update the app to " + u.newest}
 	case u.behind != "":
-		return &UpdateControl{Step: StepStack, Label: "Update CYFR", Title: "Update CYFR to " + version.Version}
+		return &UpdateControl{Step: StepStack, Label: "Update CYFR", Title: "Update CYFR to " + s.Release}
 	}
 	return nil
 }
@@ -311,16 +349,24 @@ func (s *Service) anotherCYFR() {
 	s.readBehind()
 }
 
+// forgetCYFRs drops what the card says of a CYFR's update as its account
+// signs out, under s.mu.
+func (s *Service) forgetCYFRs() {
+	if s.update.card != nil && s.update.card.cyfrs {
+		s.showCard(nil, nil)
+	}
+}
+
 // readBehind reads anew whether this computer's own CYFR, where it is the
 // one open, is behind the app, under s.mu.
 func (s *Service) readBehind() {
 	s.update.behind = ""
 	s.showUpdate()
 	home, generation := s.ownOpen(), s.update.generation
-	if home == "" || s.Behind == nil {
+	if home == "" {
 		return
 	}
-	go func() {
+	s.work(func(context.Context) {
 		project := s.project(home)
 		behind := project != "" && s.Behind(project)
 		s.mu.Lock()
@@ -329,7 +375,7 @@ func (s *Service) readBehind() {
 			s.update.behind = project
 			s.showUpdate()
 		}
-	}()
+	})
 }
 
 // ownOpen is the address of this computer's own CYFR where it is the one
@@ -366,9 +412,9 @@ func (s *Service) Press(step string) {
 	}
 	u.working = step
 	s.showCard(nil, nil)
-	generation, target, home := u.generation, u.newest, s.ownOpen()
-	go func() {
-		card, plan := s.answerPress(step, target, home)
+	generation, home := u.generation, s.ownOpen()
+	s.work(func(ctx context.Context) {
+		card, plan := s.answerPress(ctx, step, home)
 		s.mu.Lock()
 		defer s.mu.Unlock()
 		if s.ended || step != StepApp && u.generation != generation {
@@ -380,15 +426,16 @@ func (s *Service) Press(step string) {
 			return
 		}
 		s.showCard(card, plan)
-	}()
+	})
 }
 
 // answerPress works out a press: the card it shows, a question's with its
 // plan; or, with no card, the plan to start at once; or neither, where the
-// control says it all.
-func (s *Service) answerPress(step, target, home string) (*UpdateCard, *UpdatePlan) {
-	ctx := context.Background()
-	if step == StepCheck || step == StepApp && target == "" {
+// control says it all. A press on the app's update looks first, since the
+// release the control shows may be a day old, and goes to the newest.
+func (s *Service) answerPress(ctx context.Context, step, home string) (*UpdateCard, *UpdatePlan) {
+	target := ""
+	if step != StepStack {
 		var err error
 		if target, err = s.look(ctx); err != nil {
 			return &UpdateCard{Kind: cardFailed, Says: []string{"The newest release could not be read. Try again later."}, Details: err.Error()}, nil
@@ -473,18 +520,21 @@ func (s *Service) startUpdate(plan UpdatePlan) {
 	s.update.run, s.update.closing = plan.Step, false
 	s.showCard(nil, nil)
 	ended := make(chan struct{})
+	// The run outlives this app, and with it the wait for its end.
 	go func() {
 		_ = wait()
 		close(ended)
 	}()
-	go s.follow(plan.Step, ended)
+	s.work(func(ctx context.Context) { s.follow(ctx, plan.Step, ended) })
 }
 
 // follow shows how far the run of step is, by its record, until it ended,
 // and then how it went.
-func (s *Service) follow(step string, ended <-chan struct{}) {
+func (s *Service) follow(ctx context.Context, step string, ended <-chan struct{}) {
 	for {
 		select {
+		case <-ctx.Done():
+			return
 		case <-time.After(runsPoll):
 			closing := strings.Contains(readRecord(s.UpdateRecord), ClosingApp+"\n")
 			s.mu.Lock()
@@ -494,43 +544,149 @@ func (s *Service) follow(step string, ended <-chan struct{}) {
 			continue
 		case <-ended:
 		}
-		card := howItWent(step, readRecord(s.UpdateRecord))
+		record := readRecord(s.UpdateRecord)
 		s.mu.Lock()
 		defer s.mu.Unlock()
 		s.update.run = ""
-		s.showCard(card, nil)
-		if step == StepStack {
-			s.readBehind()
+		if step == StepApp {
+			s.sayWent(record)
+			return
 		}
+		card := cyfrWent(record)
+		if s.Box == "" && s.who == nil {
+			card = nil // Signed out meanwhile: it is nobody's here to read.
+		}
+		s.showCard(card, nil)
+		s.readBehind()
 		return
 	}
 }
 
-// sayHowItWent says once how the update that opened this app again went, as
-// soon as it holds no lock.
-func (s *Service) sayHowItWent() {
-	for s.UpdateRuns("") {
-		time.Sleep(runsPoll)
+// asked is what the app writes beside the record as it starts its own
+// update: the release it was and the one it asked for, by which the app
+// opened next tells how that went from the release it is. Said is what it
+// said of it, "" until it did, so it says it once.
+type asked struct {
+	From string `json:"from"`
+	To   string `json:"to"`
+	Said string `json:"said,omitempty"`
+}
+
+func (s *Service) askedPath() string {
+	return filepath.Join(filepath.Dir(s.UpdateRecord), "update.json")
+}
+
+// askedFor is the app's own update started last, and whether how it went is
+// still to be said. One that cannot be read is, as one that did not finish.
+func (s *Service) askedFor() (a asked, untold bool) {
+	data, err := os.ReadFile(s.askedPath())
+	if errors.Is(err, fs.ErrNotExist) {
+		return a, false
+	}
+	if err != nil || json.Unmarshal(data, &a) != nil {
+		return asked{}, true
+	}
+	return a, a.Said == ""
+}
+
+func (s *Service) keepAsked(a asked) error {
+	data, err := json.Marshal(a)
+	if err != nil {
+		return err
+	}
+	return replaceFile(s.askedPath(), string(data)+"\n")
+}
+
+// sayHowItWent says how the app's own update went, which a run of this app's
+// before started, once that holds no lock and, on a box, the screen is
+// unlocked to read it.
+func (s *Service) sayHowItWent(ctx context.Context) {
+	for held := true; held; {
+		if !s.UpdateRuns("") {
+			s.mu.Lock()
+			held = s.boxHeld()
+			s.mu.Unlock()
+		}
+		if held && !pause(ctx, runsPoll) {
+			return
+		}
 	}
 	record := readRecord(s.UpdateRecord)
-	card := lineCard("The app is now " + version.Version + ".")
-	if refusalOf(record) != "" {
-		card = appFailed(record)
-	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.update.reopened = false
+	s.update.untold = false
+	s.sayWent(record)
+}
+
+// sayWent says, once, how the app's own update went, under s.mu.
+func (s *Service) sayWent(record string) {
+	a, _ := s.askedFor()
+	card := s.appWent(a, record)
+	a.Said = "nothing: another release was installed since"
+	if card != nil {
+		a.Said = strings.Join(card.Says, " ")
+	}
+	_ = s.keepAsked(a)
 	s.showCard(card, nil)
 }
 
-// howItWent is the card for a run of step that ended with record while this
-// app stayed open. The app's went wrong, since one that works closes the
-// app. The CYFR's worked where it says the CYFR runs, and a refusal beside
-// that says where it is reached.
-func howItWent(step, record string) *UpdateCard {
-	if step == StepApp {
-		return appFailed(record)
+// appWent is the card for the app's own update a, whose run left record, by
+// what is so: this app is the release asked for; or it is the one it was, and
+// the card says why, with the command where the person has to run it. With
+// neither, another release was installed since, and there is nothing to say.
+func (s *Service) appWent(a asked, record string) *UpdateCard {
+	if s.Release == a.To {
+		return lineCard("The app is now " + s.Release + ".")
 	}
+	if a.From != "" && s.Release != a.From {
+		return nil
+	}
+	why, command := refusalOf(record)
+	if command != "" {
+		return &UpdateCard{Kind: cardTerminal, Says: []string{why}, Command: command}
+	}
+	if why == "" {
+		why = "The update did not finish. The app is still " + s.Release + "."
+	}
+	return &UpdateCard{Kind: cardFailed, Says: []string{why}, Details: record, Step: StepApp}
+}
+
+// refusalMark begins the line cyfr says a refusal on, and commandMark, on the
+// line after it, the command the person has to run instead.
+const (
+	refusalMark = "Error: "
+	commandMark = "  "
+)
+
+// RefusalLines is how the app's own run ends its record where it was
+// refused: why, in one sentence for the person, and, where they have to run
+// it themselves, the command.
+func RefusalLines(why, command string) string {
+	lines := refusalMark + why + "\n"
+	if command != "" {
+		lines += commandMark + command + "\n"
+	}
+	return lines
+}
+
+// refusalOf reads the end of record as RefusalLines wrote it, "" for a record
+// that ends any other way: a line before that begins so is a tool's own.
+func refusalOf(record string) (why, command string) {
+	lines := strings.Split(strings.TrimRight(record, "\r\n"), "\n")
+	if last := strings.TrimRight(lines[len(lines)-1], "\r"); len(lines) > 1 && strings.HasPrefix(last, commandMark) {
+		command, lines = strings.TrimPrefix(last, commandMark), lines[:len(lines)-1]
+	}
+	why, refused := strings.CutPrefix(strings.TrimSpace(lines[len(lines)-1]), refusalMark)
+	if !refused {
+		return "", ""
+	}
+	return why, command
+}
+
+// cyfrWent is the card for how the CYFR's own update went, whose run left
+// record: it worked where the record says the CYFR runs, and a refusal beside
+// that says where it is reached.
+func cyfrWent(record string) *UpdateCard {
 	refusal, running := "", ""
 	for _, l := range strings.Split(record, "\n") {
 		if said, ok := strings.CutPrefix(l, refusalMark); ok {
@@ -542,30 +698,11 @@ func howItWent(step, record string) *UpdateCard {
 	}
 	switch {
 	case running == "":
-		return &UpdateCard{Kind: cardFailed, Says: []string{"CYFR was not updated. Details says why, and what to do."}, Details: record, Step: StepStack}
+		return &UpdateCard{Kind: cardFailed, Says: []string{"CYFR was not updated. Details says why, and what to do."}, Details: record, Step: StepStack, cyfrs: true}
 	case refusal == "":
 		return lineCard(running)
 	}
-	return &UpdateCard{Kind: cardFailed, Says: []string{running, refusal}, Details: record}
-}
-
-// refusalMark begins the line cyfr says a command's refusal on.
-const refusalMark = "Error: "
-
-// refusalOf is the one sentence an app's run was refused in, its record's
-// last line (cmd's windowRefusal), "" for one that was not: a line before
-// that begins so is a tool's own.
-func refusalOf(record string) string {
-	record = strings.TrimSpace(record)
-	said, refused := strings.CutPrefix(record[strings.LastIndex(record, "\n")+1:], refusalMark)
-	if !refused {
-		return ""
-	}
-	return said
-}
-
-func appFailed(record string) *UpdateCard {
-	return &UpdateCard{Kind: cardFailed, Says: []string{cmp.Or(refusalOf(record), "The update did not finish.")}, Details: record, Step: StepApp}
+	return &UpdateCard{Kind: cardFailed, Says: []string{running, refusal}, Details: record, cyfrs: true}
 }
 
 // boxHeld is a box's screen while it is locked, under s.mu: no update shows
@@ -668,7 +805,15 @@ func (s *Service) beginRun(p UpdatePlan) (func() error, error) {
 		return nil, errors.New("The update's record could not be made (" + err.Error() + "); nothing was changed.")
 	}
 	defer f.Close()
+	if p.Step == StepApp {
+		if err := s.keepAsked(asked{From: s.Release, To: p.Target}); err != nil {
+			return nil, errors.New("The update could not be noted (" + err.Error() + "); nothing was changed.")
+		}
+	}
 	wait, err := s.BeginUpdate(p, f)
+	if err != nil && p.Step == StepApp {
+		_ = os.Remove(s.askedPath())
+	}
 	if err != nil && lastErr == nil && lastInfo != nil {
 		if os.WriteFile(s.UpdateRecord, last, 0o600) == nil {
 			_ = os.Chtimes(s.UpdateRecord, lastInfo.ModTime(), lastInfo.ModTime())

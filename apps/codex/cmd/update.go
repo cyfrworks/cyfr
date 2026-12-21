@@ -261,13 +261,10 @@ func runUpdate(ctx context.Context, out, errOut io.Writer, o updateOptions) erro
 			defer unlock()
 		}
 	case o.continueAs == "":
-		finished, err := updateProgram(ctx, out, o)
-		if err != nil && writesTheRecord(out) {
-			// The app says a refusal in one sentence, and the whole of it
-			// under Details. The CYFR here is not this run's to touch.
-			fmt.Fprintln(out, err)
-			return windowRefusal(err)
+		if writesTheRecord(out) {
+			return updateAppAlone(ctx, out, o)
 		}
+		finished, err := updateProgram(ctx, out, o)
 		if err != nil && ctx.Err() == nil && folderHoldsCYFR() {
 			// A refusal of the program step leaves no device setting the
 			// stack refuses to start with (emptyStrayDevices), as the home
@@ -3512,7 +3509,7 @@ func (u *updater) stopFailedStart(ctx context.Context) error {
 
 // runningOn ends an update that left CYFR running, once every service of
 // the stack was seen up (waitStack). It is an ending's last line, and by it
-// the CYFR app knows a run left CYFR running (internal/desktop's howItWent).
+// the CYFR app knows a run left CYFR running (internal/desktop's cyfrWent).
 const runningOn = desktop.RunningOn + "%s.\n"
 
 // restoreCommand is the line a person pastes, now or in a later terminal,

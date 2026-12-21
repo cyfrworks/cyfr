@@ -618,7 +618,7 @@ func runScreenShell(ctx context.Context, listen func() (net.Listener, error), in
 	ran := make(chan error, 1)
 	if ctx.Err() == nil {
 		app.show(svc.Ready())
-		svc.BeginUpdates(false)
+		svc.BeginUpdates()
 		go func() { ran <- svc.Run(in) }()
 	}
 

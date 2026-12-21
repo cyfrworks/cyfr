@@ -79,7 +79,7 @@ func TestDesktopServeEndsWhenAWriteToMainFails(t *testing.T) {
 	outR.Close()
 	listen, address := ownListener()
 	ended := make(chan error, 1)
-	go func() { ended <- runDesktopServe(context.Background(), listen, inR, outW, false) }()
+	go func() { ended <- runDesktopServe(context.Background(), listen, inR, outW) }()
 	go func() { _, _ = io.WriteString(inW, `{"version":2,"type":"store"}`+"\n") }()
 	select {
 	case err := <-ended:
@@ -108,7 +108,7 @@ func TestDesktopServeSaysReadyHoldsItsPortAndEndsOnShutdown(t *testing.T) {
 	ended := make(chan error, 1)
 	listen, address := ownListener()
 	store := signedInApp(t, home)
-	go func() { ended <- runDesktopServe(context.Background(), listen, inR, outW, false); outW.Close() }()
+	go func() { ended <- runDesktopServe(context.Background(), listen, inR, outW); outW.Close() }()
 	go func() { _, _ = io.WriteString(inW, store) }()
 	lines := bufio.NewScanner(outR)
 	read := func() map[string]any {
@@ -144,7 +144,7 @@ func TestDesktopServeSaysReadyHoldsItsPortAndEndsOnShutdown(t *testing.T) {
 		t.Fatalf("the chooser is not served (%v)", err)
 	}
 	resp.Body.Close()
-	if err := runDesktopServe(context.Background(), listen, strings.NewReader(""), io.Discard, false); err == nil ||
+	if err := runDesktopServe(context.Background(), listen, strings.NewReader(""), io.Discard); err == nil ||
 		!strings.Contains(err.Error(), "close the app using port 7340") {
 		t.Fatalf("a second cyfr took the port: %v", err)
 	}
@@ -193,7 +193,7 @@ func TestDesktopServeHearsMainsStoreBeforeItSaysReady(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			var said bytes.Buffer
 			listen, address := ownListener()
-			if err := runDesktopServe(t.Context(), listen, strings.NewReader(first), &said, false); !errors.Is(err, desktop.ErrRefused) || said.Len() != 0 {
+			if err := runDesktopServe(t.Context(), listen, strings.NewReader(first), &said); !errors.Is(err, desktop.ErrRefused) || said.Len() != 0 {
 				t.Fatalf("it ended with %v, having said %q", err, said.String())
 			}
 			if c, err := net.DialTimeout("tcp", address(), time.Second); err == nil {
@@ -220,7 +220,7 @@ func TestDesktopServeTakesItsAccountServiceFromItsEnvironment(t *testing.T) {
 		t.Setenv(directoryVar, set)
 		took := false
 		listen := func() (net.Listener, error) { took = true; return nil, errors.New("taken") }
-		if err := runDesktopServe(t.Context(), listen, strings.NewReader(""), io.Discard, false); err == nil || !strings.Contains(err.Error(), directoryVar+"="+set) || took {
+		if err := runDesktopServe(t.Context(), listen, strings.NewReader(""), io.Discard); err == nil || !strings.Contains(err.Error(), directoryVar+"="+set) || took {
 			t.Errorf("with %s=%s desktop-serve answered %v, its port asked for %v", directoryVar, set, err, took)
 		}
 	}
@@ -284,8 +284,7 @@ func connectHeld(t *testing.T, listener, token string) <-chan string {
 }
 
 // What the packaged program's help prints says nothing of a sign-in road
-// or of a proof, and the command the app starts takes no flag for one, but
-// whether an update opened the app again.
+// or of a proof, and the command the app starts takes no flag for one.
 func TestDesktopServeHelpShowsNoRoad(t *testing.T) {
 	var words bytes.Buffer
 	for _, c := range []*cobra.Command{rootCmd, desktopServeCmd} {
@@ -305,7 +304,7 @@ func TestDesktopServeHelpShowsNoRoad(t *testing.T) {
 		}
 	}
 	desktopServeCmd.LocalNonPersistentFlags().VisitAll(func(f *pflag.Flag) {
-		if f.Name != "help" && f.Name != "updated" {
+		if f.Name != "help" {
 			t.Errorf("desktop-serve takes --%s", f.Name)
 		}
 	})
@@ -336,7 +335,7 @@ func TestDesktopServeShowsCYFRsFolder(t *testing.T) {
 	}
 	t.Setenv(folderVar, "setup-here")
 	listen, address := ownListener()
-	if err := runDesktopServe(t.Context(), listen, strings.NewReader(""), io.Discard, false); err == nil || !strings.HasPrefix(err.Error(), `CYFR_FOLDER is "setup-here", which is not a full path`) {
+	if err := runDesktopServe(t.Context(), listen, strings.NewReader(""), io.Discard); err == nil || !strings.HasPrefix(err.Error(), `CYFR_FOLDER is "setup-here", which is not a full path`) {
 		t.Errorf("desktop-serve with a relative CYFR_FOLDER answered %v", err)
 	}
 	if c, err := net.DialTimeout("tcp", address(), time.Second); err == nil {
@@ -357,7 +356,7 @@ func shownFolder(t *testing.T) string {
 	ended := make(chan error, 1)
 	listen, address := ownListener()
 	store := signedInApp(t, os.Getenv("HOME"))
-	go func() { ended <- runDesktopServe(t.Context(), listen, inR, outW, false); outW.Close() }()
+	go func() { ended <- runDesktopServe(t.Context(), listen, inR, outW); outW.Close() }()
 	go func() { _, _ = io.WriteString(inW, store) }()
 	lines := bufio.NewScanner(outR)
 	var ready struct{ URL string }

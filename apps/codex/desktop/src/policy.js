@@ -369,8 +369,9 @@ export function documentHeaders(kind, resourceType, headers, {pageGone = false} 
 /**
  * The switches the app takes on its command line: the box's screen's
  * project (screenProject), --quit, which asks the app this account runs
- * to end (app.js), and --updated, with which an update the app started
- * opens it again (app.js startCyfr). The engine takes every other
+ * to end (app.js), and --updated, which says nothing here: an app of
+ * 0.6.0-alpha.23 or before opens the release it updated itself to with it,
+ * and a switch refused is an app that does not open. The engine takes every other
  * switch, from opening a debugging port to trusting any certificate, so
  * the app refuses them all. A CYFR's route is no switch: main sets it on
  * that CYFR's own stores.

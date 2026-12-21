@@ -22,7 +22,6 @@ import (
 
 	"github.com/cyfr/codex/internal/account"
 	"github.com/cyfr/codex/internal/shell"
-	"github.com/cyfr/codex/internal/version"
 )
 
 // skew is how far on the tests' clock is. The clock and the paces are set
@@ -56,7 +55,7 @@ type updatingApp struct {
 	told     []string
 }
 
-var appPlan = UpdatePlan{Step: StepApp, Args: []string{"update", "--version", "0.0.2"}}
+var appPlan = UpdatePlan{Step: StepApp, Target: "0.0.2", Args: []string{"update", "--version", "0.0.2"}}
 
 var stackPlan = UpdatePlan{Step: StepStack, Title: "Update CYFR to 0.0.1?", Says: []string{"Nobody can use it until it has started again."},
 	Details: "the whole change", Dir: localFolder, Args: []string{"update", "--version", "0.0.1", "--confirmed", "c0ffee"}}
@@ -71,7 +70,7 @@ func newUpdating(t *testing.T, a *app) *updatingApp {
 		u.looked++
 		return u.newest, u.lookErr
 	}
-	a.LooksItself = true
+	a.Release, a.LooksItself = "0.0.1", true
 	a.Behind = func(project string) bool { return project == localFolder && u.behind.Load() }
 	a.Offer = func(_ context.Context, step, target, project string) UpdatePlan {
 		u.mu.Lock()
@@ -188,7 +187,7 @@ func TestTheUpdatesReadTakesTheReadTokenAlone(t *testing.T) {
 	if !strings.HasSuffix(a.UpdateURL(), "/update/#read="+a.ReadToken) || strings.Contains(a.UpdateURL(), a.Token) {
 		t.Fatalf("the page's address is %s", a.UpdateURL())
 	}
-	a.BeginUpdates(false)
+	a.BeginUpdates()
 	for _, token := range []string{a.Token, "", "the-read-token-not"} {
 		if w := a.readUpdate(context.Background(), token, 0); w.Code != http.StatusForbidden {
 			t.Errorf("the read with %q answered %d", token, w.Code)
@@ -218,7 +217,7 @@ func TestOnePressUpdatesTheAppAndTheControlSaysHowFarItIs(t *testing.T) {
 	if err := os.WriteFile(a.UpdateRecord, []byte("the last update's\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	a.BeginUpdates(false)
+	a.BeginUpdates()
 	if c := a.shown(t, labelled("Update app")).Control; c.Step != StepApp || c.Title != "Update the app to 0.0.2" || c.Busy {
 		t.Fatalf("the control is %+v", c)
 	}
@@ -253,7 +252,7 @@ func TestOnePressUpdatesTheAppAndTheControlSaysHowFarItIs(t *testing.T) {
 	a.Press(StepApp)
 	within(t, func() bool { return len(u.runs()) == 2 })
 	u.ends <- nil
-	if c := a.shown(t, carded(cardFailed)).Card; !slices.Equal(c.Says, []string{"The update did not finish."}) {
+	if c := a.shown(t, carded(cardFailed)).Card; !slices.Equal(c.Says, []string{"The update did not finish. The app is still 0.0.1."}) {
 		t.Fatalf("a run that ended saying nothing is told as %+v", c)
 	}
 	a.CloseCard()
@@ -287,7 +286,7 @@ func TestTheAppsUpdateAndTheCYFRsAreNeverOnePress(t *testing.T) {
 	u := newUpdating(t, a)
 	u.newest = "0.0.2"
 	u.behind.Store(true)
-	a.BeginUpdates(false)
+	a.BeginUpdates()
 	a.shown(t, labelled("Update app"))
 	a.openedFolder(t)
 	within(t, func() bool { a.mu.Lock(); defer a.mu.Unlock(); return a.update.behind != "" })
@@ -302,7 +301,7 @@ func TestTheAppsUpdateAndTheCYFRsAreNeverOnePress(t *testing.T) {
 	if _, err := a.look(context.Background()); err != nil {
 		t.Fatal(err)
 	}
-	if c := a.shown(t, labelled("Update CYFR")).Control; c.Step != StepStack || c.Title != "Update CYFR to "+version.Version {
+	if c := a.shown(t, labelled("Update CYFR")).Control; c.Step != StepStack || c.Title != "Update CYFR to "+a.Release {
 		t.Fatalf("the control is %+v", c)
 	}
 	a.Press(StepApp)
@@ -353,7 +352,7 @@ func TestTheAppLooksForAReleaseOnceADayAndNeverWhereItIsToldNotTo(t *testing.T) 
 
 	u := newUpdating(t, newApp(t, t.TempDir(), offline()))
 	u.lookErr = errors.New("dial tcp: no such host")
-	u.BeginUpdates(false)
+	u.BeginUpdates()
 	within(t, func() bool { return looked(u) == 1 })
 	skew.Store(int64(10 * lookTick))
 	within(t, func() bool { return looked(u) >= 2 })
@@ -379,7 +378,7 @@ func TestTheAppLooksForAReleaseOnceADayAndNeverWhereItIsToldNotTo(t *testing.T) 
 
 	off := newUpdating(t, newApp(t, t.TempDir(), offline()))
 	off.LooksItself, off.newest = false, "0.0.2"
-	off.BeginUpdates(false)
+	off.BeginUpdates()
 	skew.Store(int64(80 * time.Hour))
 	time.Sleep(5 * lookTick) // sleep-ok: a look made at all is what must not happen in this while
 	if got := looked(off); got != 0 {
@@ -400,7 +399,7 @@ func TestCheckForUpdatesAlwaysAnswers(t *testing.T) {
 	running.Store(true)
 	a := rememberLocal(t, t.TempDir(), account.DefaultDirectory, &running)
 	u := newUpdating(t, a)
-	a.BeginUpdates(false)
+	a.BeginUpdates()
 	a.Press(StepCheck)
 	if c := a.shown(t, carded(cardLine)); !slices.Equal(c.Card.Says, []string{"The app is up to date."}) || c.Control != nil {
 		t.Fatalf("the card is %+v beside %+v", c.Card, c.Control)
@@ -431,7 +430,7 @@ func TestAPressTheAppCannotCarryOutStartsNothing(t *testing.T) {
 	u := newUpdating(t, a)
 	u.newest = "0.0.2"
 	u.plans[StepApp] = UpdatePlan{Says: []string{"Run this in a terminal:"}, Terminal: "cyfr update --version 0.0.2"}
-	a.BeginUpdates(false)
+	a.BeginUpdates()
 	a.shown(t, labelled("Update app"))
 	a.Press(StepApp)
 	if c := a.shown(t, carded(cardTerminal)); c.Card.Command != "cyfr update --version 0.0.2" || c.Control.Label != "Update app" {
@@ -472,7 +471,7 @@ func TestAPressThatStartsNothingKeepsTheLastRecord(t *testing.T) {
 			if err := os.Chtimes(a.UpdateRecord, at, at); err != nil {
 				t.Fatal(err)
 			}
-			a.BeginUpdates(false)
+			a.BeginUpdates()
 			a.shown(t, labelled("Update app"))
 			a.Press(StepApp)
 			if got := a.shown(t, carded(cardFailed)).Card; !slices.Equal(got.Says, []string{c.says}) || got.Step != StepApp {
@@ -495,7 +494,7 @@ func TestAYesAsksTheFoldersOwnLock(t *testing.T) {
 	u := newUpdating(t, a)
 	u.behind.Store(true)
 	a.UpdateRuns = func(project string) bool { return project == localFolder }
-	a.BeginUpdates(false)
+	a.BeginUpdates()
 	a.openedFolder(t)
 	a.shown(t, labelled("Update CYFR"))
 	a.Press(StepStack)
@@ -514,7 +513,7 @@ func TestAQuestionIsDroppedAtALockAndAFailureIsNot(t *testing.T) {
 	a := rememberLocal(t, t.TempDir(), account.DefaultDirectory, &running)
 	u := newUpdating(t, a)
 	u.behind.Store(true)
-	a.BeginUpdates(false)
+	a.BeginUpdates()
 	for name, lock := range map[string]func(){
 		"the shell's": func() { a.sh.Lock("Device locked."); a.next(t) },
 		"the app's":   func() { a.locks(t); a.unlocks(t) },
@@ -546,42 +545,194 @@ func TestAQuestionIsDroppedAtALockAndAFailureIsNot(t *testing.T) {
 	}
 }
 
-// The app an update opened again says once how that went, as soon as the
-// update holds no lock: the release it is now, or cyfr's refusal. An app
-// opened any other way says nothing of the last update's record.
-func TestTheAppOpenedAgainSaysOnceHowItWent(t *testing.T) {
-	for record, want := range map[string]*UpdateCard{
-		"Error: a tool's own line\n" + ClosingApp + "\nThe CYFR app is release 0.0.2.\n":   {Kind: cardLine, Says: []string{"The app is now " + version.Version + "."}},
-		ClosingApp + "\nwhy\nError: The update did not install. The app is still 0.0.1.\n": {Kind: cardFailed, Says: []string{"The update did not install. The app is still 0.0.1."}, Step: StepApp},
-	} {
-		a := newApp(t, t.TempDir(), offline())
-		u := newUpdating(t, a)
-		if err := os.WriteFile(a.UpdateRecord, []byte(record), 0o600); err != nil {
-			t.Fatal(err)
-		}
-		u.runsLock.Store(true)
-		a.BeginUpdates(true)
-		if got := a.shown(t, labelled("Restarting")); !got.Control.Busy {
-			t.Fatalf("while the update holds its lock the control is %+v", got.Control)
-		}
-		u.runsLock.Store(false)
-		got := a.shown(t, carded(want.Kind)).Card
-		if want.Kind == cardFailed {
-			want.Details = record
-		}
-		if !reflect.DeepEqual(got, want) {
-			t.Fatalf("the card is %+v, want %+v", got, want)
-		}
-		a.CloseCard()
-		a.shown(t, labelled(""))
+// A press on Update app, and Try again, goes to the newest release as it is
+// then, not as a look up to a day before found it.
+func TestAPressOnTheAppsUpdateGoesToTheNewestReleaseNow(t *testing.T) {
+	a := newApp(t, t.TempDir(), offline())
+	u := newUpdating(t, a)
+	u.newest = "0.0.2"
+	a.BeginUpdates()
+	a.shown(t, labelled("Update app"))
+	for i, newest := range []string{"0.0.3", "0.0.4"} {
+		u.mu.Lock()
+		u.newest = newest
+		u.mu.Unlock()
+		a.Press(StepApp)
+		within(t, func() bool { return len(u.runs()) == i+1 })
+		u.says(t, "Error: The download did not finish. Nothing was changed.\n")
+		u.ends <- errors.New("exit status 1")
+		a.shown(t, carded(cardFailed))
+	}
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	if want := []string{"app 0.0.3 ", "app 0.0.4 "}; !slices.Equal(u.asked, want) {
+		t.Fatalf("the presses went to %q, want %q", u.asked, want)
+	}
+}
 
-		again := newApp(t, t.TempDir(), offline())
-		newUpdating(t, again)
-		_ = os.WriteFile(again.UpdateRecord, []byte(record), 0o600)
-		again.BeginUpdates(false)
-		if got := again.shown(t, func(updateRead) bool { return true }); got.Control != nil || got.Card != nil {
-			t.Fatalf("opened by the person it says %+v, %+v", got.Control, got.Card)
-		}
+// At every opening the app says how its own update went, where that is still
+// to be said, once the update holds no lock: from the release it is, beside
+// the one it was and the one asked for, and never from the record's having no
+// refusal in it. It says it once, and keeps what it said. A record cut off,
+// empty or unreadable is an update that did not finish. An app of neither
+// release says nothing: another was installed since.
+func TestTheAppSaysOnceAtItsNextOpeningHowItsUpdateWent(t *testing.T) {
+	const from, to = "0.0.1", "0.0.2"
+	refused := ClosingApp + "\nwhy\nError: The update did not install. The app is still 0.0.1.\n"
+	unfinished := []string{"The update did not finish. The app is still 0.0.1."}
+	for name, c := range map[string]struct {
+		is, asked, record string
+		want              *UpdateCard
+	}{
+		"installed":                       {to, "", ClosingApp + "\nThe CYFR app is release 0.0.2.\n", lineCard("The app is now 0.0.2.")},
+		"installed, a refusal after it":   {to, "", refused, lineCard("The app is now 0.0.2.")},
+		"refused":                         {from, "", refused, &UpdateCard{Kind: cardFailed, Says: []string{"The update did not install. The app is still 0.0.1."}, Details: refused, Step: StepApp}},
+		"cut off, or its words unwritten": {from, "", ClosingApp + "\n", &UpdateCard{Kind: cardFailed, Says: unfinished, Details: ClosingApp + "\n", Step: StepApp}},
+		"a tool's own error last but one": {from, "", "Error: a tool's\n" + ClosingApp + "\n", &UpdateCard{Kind: cardFailed, Says: unfinished, Details: "Error: a tool's\n" + ClosingApp + "\n", Step: StepApp}},
+		"no record":                       {from, "", "", &UpdateCard{Kind: cardFailed, Says: unfinished, Step: StepApp}},
+		"what was asked unreadable":       {from, "{", ClosingApp + "\n", &UpdateCard{Kind: cardFailed, Says: unfinished, Details: ClosingApp + "\n", Step: StepApp}},
+		"to run by hand":                  {from, "", RefusalLines("Run this in a terminal:", "cyfr update --version 0.0.2"), &UpdateCard{Kind: cardTerminal, Says: []string{"Run this in a terminal:"}, Command: "cyfr update --version 0.0.2"}},
+		"another release since":           {"0.0.5", "", refused, nil},
+	} {
+		t.Run(name, func(t *testing.T) {
+			dir := t.TempDir()
+			opened := func() *updatingApp {
+				a := newApp(t, t.TempDir(), offline())
+				u := newUpdating(t, a)
+				a.Release, a.UpdateRecord = c.is, filepath.Join(dir, "update.log")
+				return u
+			}
+			u := opened()
+			if err := u.keepAsked(asked{From: from, To: to}); err != nil {
+				t.Fatal(err)
+			}
+			if c.asked != "" {
+				if err := os.WriteFile(u.askedPath(), []byte(c.asked), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if c.record != "" {
+				if err := os.WriteFile(u.UpdateRecord, []byte(c.record), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			u.runsLock.Store(true)
+			u.BeginUpdates()
+			u.shown(t, labelled("Restarting"))
+			u.runsLock.Store(false)
+			got := u.shown(t, func(r updateRead) bool { return r.Card != nil || r.Control == nil || !r.Control.Busy })
+			if !reflect.DeepEqual(got.Card, c.want) {
+				t.Fatalf("the card is %+v, want %+v", got.Card, c.want)
+			}
+			if a, untold := u.askedFor(); untold || c.want != nil && a.Said != strings.Join(c.want.Says, " ") {
+				t.Fatalf("it kept that it said %q", a.Said)
+			}
+			again := opened()
+			again.BeginUpdates()
+			if got := again.shown(t, func(updateRead) bool { return true }); got.Control != nil || got.Card != nil {
+				t.Fatalf("opened once more it says %+v, %+v", got.Control, got.Card)
+			}
+		})
+	}
+}
+
+// What the app asked for is kept from before its run starts, and one that
+// went wrong with the app still open is said there and then, so the next
+// opening says nothing of it.
+func TestWhatTheAppAskedForIsKeptBeforeItsRunStarts(t *testing.T) {
+	a := newApp(t, t.TempDir(), offline())
+	u := newUpdating(t, a)
+	u.newest = "0.0.2"
+	a.BeginUpdates()
+	a.shown(t, labelled("Update app"))
+	a.Press(StepApp)
+	within(t, func() bool { return len(u.runs()) == 1 })
+	if got, untold := a.askedFor(); !untold || got != (asked{From: "0.0.1", To: "0.0.2"}) {
+		t.Fatalf("it kept %+v, still to be said %v", got, untold)
+	}
+	u.says(t, "Error: The download did not finish. Nothing was changed.\n")
+	u.ends <- errors.New("exit status 1")
+	a.shown(t, carded(cardFailed))
+	if got, untold := a.askedFor(); untold || got.Said != "The download did not finish. Nothing was changed." {
+		t.Fatalf("it kept %+v, still to be said %v", got, untold)
+	}
+}
+
+// The service's end stops what goes on beside it for the updates and waits
+// for it: a look, and the reading of whether the CYFR open is behind.
+func TestTheServicesEndWaitsForWhatTheUpdatesBegan(t *testing.T) {
+	var running, stopped, read atomic.Bool
+	running.Store(true)
+	a := rememberLocal(t, t.TempDir(), account.DefaultDirectory, &running)
+	newUpdating(t, a)
+	looking, reading, let := make(chan struct{}), make(chan struct{}), make(chan struct{})
+	a.Look = func(ctx context.Context) (string, error) {
+		close(looking)
+		<-ctx.Done()
+		stopped.Store(true)
+		return "", ctx.Err()
+	}
+	a.Behind = func(string) bool {
+		close(reading)
+		<-let
+		read.Store(true)
+		return true
+	}
+	a.BeginUpdates()
+	<-looking
+	a.openedFolder(t)
+	<-reading
+	ended := make(chan struct{})
+	go func() {
+		a.End()
+		close(ended)
+	}()
+	within(t, stopped.Load)
+	select {
+	case <-ended:
+		t.Fatal("the service ended with a reading still going on")
+	case <-time.After(50 * time.Millisecond):
+	}
+	close(let)
+	<-ended
+	if !read.Load() {
+		t.Fatal("the reading was not waited for")
+	}
+}
+
+// What a CYFR's update said is whoever was signed in's to read: it goes as
+// they sign out, and one that ends after that is said to nobody.
+func TestWhatACYFRsUpdateSaidGoesAtSignOut(t *testing.T) {
+	for _, first := range []string{"it failed first", "signed out first"} {
+		t.Run(first, func(t *testing.T) {
+			var running atomic.Bool
+			running.Store(true)
+			a := rememberLocal(t, t.TempDir(), account.DefaultDirectory, &running)
+			u := newUpdating(t, a)
+			u.behind.Store(true)
+			a.BeginUpdates()
+			a.openedFolder(t)
+			a.shown(t, labelled("Update CYFR"))
+			a.Press(StepStack)
+			a.Yes(a.shown(t, carded(cardQuestion)).Card.Offer)
+			a.shown(t, labelled("Updating"))
+			ends := func() {
+				u.says(t, "Error: Release 0.0.1 did not start.\n")
+				u.ends <- errors.New("exit status 1")
+			}
+			if first == "it failed first" {
+				ends()
+				a.shown(t, carded(cardFailed))
+			}
+			a.SignOut()
+			if m := a.next(t); m.Type != TypeSignedOut {
+				t.Fatalf("main heard %+v", m)
+			}
+			if first != "it failed first" {
+				ends()
+			}
+			a.shown(t, labelled(""))
+		})
 	}
 }
 
@@ -597,9 +748,9 @@ func TestHowTheCYFRsUpdateWent(t *testing.T) {
 		"": {Kind: cardFailed, Says: []string{"CYFR was not updated. Details says why, and what to do."}, Step: StepStack},
 	} {
 		if want.Kind == cardFailed {
-			want.Details = record
+			want.Details, want.cyfrs = record, true
 		}
-		if got := howItWent(StepStack, record); !reflect.DeepEqual(got, want) {
+		if got := cyfrWent(record); !reflect.DeepEqual(got, want) {
 			t.Errorf("%q is told as %+v, want %+v", record, got, want)
 		}
 	}
@@ -613,7 +764,7 @@ func TestABoxUpdatesOnlyWhileUnlocked(t *testing.T) {
 	u := newUpdating(t, b.app)
 	u.newest = "0.0.2"
 	b.openBox(t, localAddress)
-	b.BeginUpdates(false)
+	b.BeginUpdates()
 	within(t, func() bool { u.mu.Lock(); defer u.mu.Unlock(); return u.looked == 1 })
 	if got := b.shown(t, func(updateRead) bool { return true }); got.Control != nil {
 		t.Fatalf("a locked box shows %+v", got.Control)

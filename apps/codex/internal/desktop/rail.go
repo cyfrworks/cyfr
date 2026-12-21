@@ -25,9 +25,8 @@ import (
 // What it does is read the list (/rail/list) and show it; every press is
 // a navigation to an address main alone answers (states.js ACTS), never
 // loaded, so the rail holds no credential that changes anything. With
-// nobody signed in main loads it with no token for the list, which it does
-// not read. The update's control it draws as /update/read says, by the
-// token main gives it for that, signed in or not (update.go).
+// nobody signed in main says so, and it reads no list. The update's control
+// it draws as /update/read says, signed in or not (update.go).
 var (
 	//go:embed assets/rail.css
 	railStyle string

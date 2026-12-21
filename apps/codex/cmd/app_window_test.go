@@ -42,7 +42,7 @@ func TestTheAppsLookFindsOnlyANewerRelease(t *testing.T) {
 			a := newAppScenario(t, c.current, c.latest, c.current)
 			lookups := 0
 			latestRelease = func(context.Context) (string, error) { lookups++; return c.latest, c.latestErr }
-			found, err := windowLook(context.Background())
+			found, err := windowLook(context.Background(), c.current)
 			if found != c.found || !errors.Is(err, c.err) || lookups != c.lookups || len(a.log) != 0 || len(a.fetched) != 0 {
 				t.Fatalf("found %q (%v) in %d lookups, the road asked %q, fetched %v", found, err, lookups, a.log, a.fetched)
 			}
@@ -70,11 +70,11 @@ func TestACYFRIsBehindTheAppByItsComposeFile(t *testing.T) {
 		if err := os.WriteFile(filepath.Join(dir, "docker-compose.yml"), []byte("services:\n  cyfr:\n    image: ghcr.io/cyfrworks/"+image+"\n"), 0o600); err != nil {
 			t.Fatal(err)
 		}
-		if got := windowBehind(dir); got != behind {
+		if got := windowBehind("0.10.0", dir); got != behind {
 			t.Errorf("a CYFR of %s is behind release 0.10.0: %v", image, got)
 		}
 	}
-	if windowBehind(t.TempDir()) {
+	if windowBehind("0.10.0", t.TempDir()) {
 		t.Error("a folder with no CYFR is behind")
 	}
 }
@@ -85,7 +85,7 @@ func TestACYFRIsBehindTheAppByItsComposeFile(t *testing.T) {
 func TestThePressStartsTheUpdateToTheReleaseShown(t *testing.T) {
 	a := newAppScenario(t, "0.9.0", "0.10.0", "0.9.0")
 	p := windowOffer(context.Background(), desktop.StepApp, "0.10.0", "/home/ada/cyfr")
-	if want := (desktop.UpdatePlan{Step: desktop.StepApp, Args: []string{"update", "--version", "0.10.0"}}); !reflect.DeepEqual(p, want) {
+	if want := (desktop.UpdatePlan{Step: desktop.StepApp, Target: "0.10.0", Args: []string{"update", "--version", "0.10.0"}}); !reflect.DeepEqual(p, want) {
 		t.Fatalf("offered %+v, want %+v", p, want)
 	}
 	if !reflect.DeepEqual(a.log, []string{"elevate cyfr update --version 0.10.0, asking nothing"}) || a.road.released != 1 {
@@ -278,8 +278,8 @@ func theRecord(t *testing.T) *os.File {
 
 // The app's own update, whose output is the record, updates the app alone,
 // wherever it runs: in a folder that holds a CYFR it calls no Docker, hands
-// nothing on, and opens the app again with --updated. The same update at a
-// terminal reopens it plainly and goes on to the folder's CYFR.
+// nothing on, and opens the app again. The same update at a terminal goes on
+// to the folder's CYFR.
 func TestTheAppsUpdateFromTheAppUpdatesTheAppAlone(t *testing.T) {
 	a := newAppScenario(t, "1.0.0", "1.1.0", "1.0.0")
 	a.theAppsOwn()
@@ -288,7 +288,7 @@ func TestTheAppsUpdateFromTheAppUpdatesTheAppAlone(t *testing.T) {
 	if err := runUpdate(a.ctx, record, record, updateOptions{version: "1.1.0", again: typedUpdate(updateOptions{version: "1.1.0"})}); err != nil {
 		t.Fatalf("cyfr update answered %v:\n%s", err, read(t, record.Name()))
 	}
-	a.steps("fetch 1.1.0", "elevate cyfr update --version=1.1.0", "quit", "replace installer 1.1.0", "finish", "reopen --updated")
+	a.steps("fetch 1.1.0", "elevate cyfr update --version=1.1.0", "quit", "replace installer 1.1.0", "finish", "reopen")
 	if said := read(t, record.Name()); !strings.HasSuffix(said, "\nThe CYFR app is release 1.1.0.\n") || !strings.Contains(said, "\n"+desktop.ClosingApp+"\n") {
 		t.Fatalf("the update said %q", said)
 	}
@@ -305,34 +305,85 @@ func TestTheAppsUpdateFromTheAppUpdatesTheAppAlone(t *testing.T) {
 	}
 }
 
-// A refusal of the app's own update, run by the app, is one sentence for the
-// person and the whole of it in the record before that. One before the app
-// closes replaces nothing and closes nothing: a download that fails its
-// check among them.
+// The app's own update changes the app and nothing else where the app on disk
+// is the release asked for already, as another account's update or an
+// installer run by hand leaves it while this app still runs: it closes the app
+// and opens it again, and fetches and replaces nothing.
+func TestTheAppsUpdateOfAnAppReplacedMeanwhileOnlyOpensItAgain(t *testing.T) {
+	a := newAppScenario(t, "1.1.0", "1.1.0", "1.1.0")
+	a.theAppsOwn()
+	a.road.ran = true
+	record := theRecord(t)
+	if err := runUpdate(a.ctx, record, record, updateOptions{version: "1.1.0"}); err != nil {
+		t.Fatalf("cyfr update answered %v:\n%s", err, read(t, record.Name()))
+	}
+	a.steps("quit", "reopen")
+	a.untouched()
+}
+
+// So a CYFR on that release already, stopped in this computer's folder, is
+// never started by the press on the app's update.
+func TestTheAppsUpdateNeverStartsAStoppedCYFR(t *testing.T) {
+	standInMachine(t).app = testVersion
+	s := newUpdateScenario(t, switched(shippedCompose(t)), nil)
+	saved, savedQuit, savedReopen := appRoadHere, quitApp, reopenApp
+	t.Cleanup(func() { appRoadHere, quitApp, reopenApp = saved, savedQuit, savedReopen })
+	quitApp, reopenApp = func() (bool, error) { return true, nil }, func() error { return nil }
+	record := theRecord(t)
+	err := runUpdate(t.Context(), record, record, updateOptions{version: testVersion})
+	if log := s.log(); len(log) != 0 {
+		t.Fatalf("the press on the app's update reached the CYFR:\n%s\n%s", strings.Join(log, "\n"), read(t, record.Name()))
+	}
+	if err != nil {
+		t.Fatalf("cyfr update answered %v:\n%s", err, read(t, record.Name()))
+	}
+}
+
+// A refusal of the app's own update, run by the app, ends the record on one
+// sentence for the person, by the release the app is read to be now, and,
+// where they have to run it themselves, the command; the whole of it stands
+// before that. One before the app closes closes and replaces nothing: a
+// download that fails its check among them.
 func TestARefusedUpdateOfTheAppSaysOneSentenceAndReplacesNothing(t *testing.T) {
+	const again = "elevate cyfr update --version=1.1.0"
 	for name, c := range map[string]struct {
-		set   func(a *appScenario)
-		steps []string
-		whole string
-		says  string
+		set          func(a *appScenario)
+		steps        []string
+		whole        string
+		why, command string
+		app          string
 	}{
 		"its check": {func(a *appScenario) {
 			a.road.fetchErr = fmt.Errorf("The CYFR app of release 1.1.0 did not verify (%w)", release.ErrUnverified)
-		}, []string{"fetch 1.1.0"}, "did not verify (release not verified)", "The download did not pass its check, so it was not installed."},
+		}, []string{"fetch 1.1.0"}, "did not verify (release not verified)", "The download did not pass its check, so it was not installed.", "", "1.0.0"},
 		"its download": {func(a *appScenario) {
 			a.road.fetchErr = errors.New("cyfr update could not download it (no route to host)")
 		},
-			[]string{"fetch 1.1.0"}, "no route to host", "The download did not finish. Nothing was changed."},
+			[]string{"fetch 1.1.0"}, "no route to host", "The download did not finish. Nothing was changed.", "", "1.0.0"},
 		"another update": {func(a *appScenario) {
 			unlock, err := lockUpdate()
 			if err != nil {
 				a.t.Fatal(err)
 			}
 			a.t.Cleanup(unlock)
-		}, nil, "Another cyfr update is changing CYFR", "Another update is changing CYFR on this computer. Nothing was changed."},
+		}, nil, "Another cyfr update is changing CYFR", "Another update is changing CYFR on this computer. Nothing was changed.", "", "1.0.0"},
+		"a password": {func(a *appScenario) { a.road.elevateErr = sudoNeedsATerminal("cyfr update") }, []string{"fetch 1.1.0", again},
+			"sudo needs your password", "This computer needs your password to update the app. Run this in a terminal:", "cyfr update --version 1.1.0", "1.0.0"},
 		"its installer": {func(a *appScenario) { a.road.ran, a.road.replaceErr = true, errors.New("exit status 100") },
-			[]string{"fetch 1.1.0", "elevate cyfr update --version=1.1.0", "quit", "replace installer 1.1.0", "go back", "reopen --updated"},
-			"exit status 100", "The update did not install. The app is still 1.0.0."},
+			[]string{"fetch 1.1.0", again, "quit", "replace installer 1.1.0", "go back", "reopen"},
+			"exit status 100", "The update did not install. The app is still 1.0.0.", "", "1.0.0"},
+		"its installer, the app installed": {func(a *appScenario) {
+			a.road.ran, a.road.replaceErr, a.road.backTo = true, errors.New("exit status 100"), "1.1.0"
+		}, []string{"fetch 1.1.0", again, "quit", "replace installer 1.1.0", "go back", "reopen"},
+			"exit status 100", "The update is installed, but the app could not be closed or opened again.", "", "1.1.0"},
+		"the app's opening": {func(a *appScenario) {
+			a.road.ran = true
+			reopenApp = func() error { return errors.New("resource temporarily unavailable") }
+		}, []string{"fetch 1.1.0", again, "quit", "replace installer 1.1.0", "finish"},
+			"resource temporarily unavailable", "The update is installed, but the app could not be closed or opened again.", "", "1.1.0"},
+		"a release that does not read": {func(a *appScenario) { a.road.ran, a.road.becomes, a.road.backTo = true, "", "" },
+			[]string{"fetch 1.1.0", again, "quit", "replace installer 1.1.0", "go back", "reopen"},
+			"answered no release", "The update did not install, and which release the app is now could not be read.", "", ""},
 	} {
 		t.Run(name, func(t *testing.T) {
 			a := newAppScenario(t, "1.0.0", "1.1.0", "1.0.0")
@@ -340,13 +391,15 @@ func TestARefusedUpdateOfTheAppSaysOneSentenceAndReplacesNothing(t *testing.T) {
 			c.set(a)
 			record := theRecord(t)
 			err := runUpdate(a.ctx, record, record, updateOptions{version: "1.1.0", again: typedUpdate(updateOptions{version: "1.1.0"})})
-			if err == nil || err.Error() != c.says || !strings.Contains(read(t, record.Name()), c.whole) {
-				t.Fatalf("cyfr update answered %v, the record %q", err, read(t, record.Name()))
+			said := read(t, record.Name())
+			if err == nil || ExitStatus(err) != exitFailure || !errors.As(err, new(handedOver)) || !strings.Contains(said, c.whole) ||
+				!strings.HasSuffix(said, desktop.RefusalLines(c.why, c.command)) {
+				t.Fatalf("cyfr update answered %v, the record %q", err, said)
 			}
 			a.steps(c.steps...)
 			a.untouched()
-			if got := machine.appRelease(); got != "1.0.0" {
-				t.Fatalf("the app is release %s", got)
+			if got := machine.appRelease(); got != c.app {
+				t.Fatalf("the app is release %q", got)
 			}
 		})
 	}

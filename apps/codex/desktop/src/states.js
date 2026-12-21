@@ -635,7 +635,9 @@ function advance(s, e) {
 }
 
 const railURL = (url) => url.startsWith(LOOPBACK + "/rail/#read=") && url.length > (LOOPBACK + "/rail/#read=").length
-// The rail shown in state `s`: its page's address, with no token for the list
-// where nobody is signed in, and the token it reads the update's control with,
-// the card's own.
-const railShown = (s) => ({rail: {url: `${s.railURL || LOOPBACK + "/rail/#read="}&update=${new URLSearchParams(parse(s.updateURL).hash.slice(1)).get("read")}`}})
+// The rail shown in state `s`: its page's address, whose one read token is the
+// update's card's too, so with nobody signed in, where cyfr gives the rail no
+// address, main makes it from the card's and says that there is no list to
+// read.
+const railShown = (s) => ({rail: {url: s.railURL ||
+  `${LOOPBACK}/rail/#read=${new URLSearchParams(parse(s.updateURL).hash.slice(1)).get("read")}&signed=out`}})

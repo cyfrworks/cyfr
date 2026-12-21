@@ -48,12 +48,12 @@
 #   press_unverified   with U the newest, the press runs the update, which
 #                      refuses before anything closes: its record ends on the
 #                      sentence that the download did not pass its check, the
-#                      app shows its card, and the same app runs at A and
-#                      answers
+#                      app shows its card and writes down that it said so,
+#                      and the same app runs at A and answers
 #   press_update       with B the newest, one press closes the app, which
-#                      opens again at B, a new process told an update opened
-#                      it (--updated); no docker was called, and on Linux,
-#                      through the update service, no sudo either
+#                      opens again at B, a new process, and writes down that
+#                      it said the app is now B; no docker was called, and on
+#                      Linux, through the update service, no sudo either
 #   press_terminal     (Linux) where the update service's socket does not
 #                      answer (stopped for the row) and sudo would ask for a
 #                      password, the press begins no update and the app shows
@@ -165,14 +165,13 @@ esac
 release_of() { "$CARRIED" --version 2>/dev/null | sed -n '1s/^cyfr version //p' | tr -d '\r'; }
 
 # The installed app's main processes, by the system's own ids: its
-# executable with no engine --type, which its helpers carry, alone or with
-# --updated, as an update the app started opens it again.
+# executable with no engine --type, which its helpers carry.
 app_pids() {
   if [ "$OS" = windows ]; then
     pwsh -NoProfile -NonInteractive -Command \
       "Get-CimInstance Win32_Process -Filter \"Name='CYFR.exe'\" | Where-Object { \$_.ExecutablePath -eq '$(cygpath -w "$APP")' -and \$_.CommandLine -notmatch '--type=' } | ForEach-Object { \$_.ProcessId }" | tr -d '\r'
   else
-    pgrep -x -f "$APP( --updated)?"
+    pgrep -x -f "$APP"
   fi
 }
 first_pid() { app_pids | sort -n | head -1; }
@@ -222,11 +221,13 @@ quit_all() {
 }
 
 # The record of an update the app started (cmd/desktop.go): in the
-# device's folder.
+# device's folder, and beside it what the app asked for and, once it told the
+# person, what it said (internal/desktop/update.go asked).
 case "$OS" in
   windows) RECORD="$(cygpath -u "$USERPROFILE")/.cyfr/device/update.log" ;;
   *) RECORD="$HOME/.cyfr/device/update.log" ;;
 esac
+ASKED="${RECORD%.log}.json"
 
 # Every visible window's title and rectangle on Windows.
 windows_titles() {
@@ -704,6 +705,9 @@ open_app() {
   within 60 answers && within 10 running
 }
 record_ends() { [ "$(tail -n 1 "$RECORD" 2>/dev/null | tr -d '\r')" = "$1" ]; }
+# told_as FROM TO SENTENCE: whether the app that asked to go FROM a release TO
+# another said SENTENCE to the person, as it wrote down.
+told_as() { [ "$(tr -d '\r\n' <"$ASKED" 2>/dev/null)" = "{\"from\":\"$1\",\"to\":\"$2\",\"said\":\"$3\"}" ]; }
 card_shows() { grep -qF "CYFR: an update's card shows" "$LOGS/app-press.log"; }
 
 # The update by the app's own control, from A again.
@@ -715,7 +719,7 @@ pressed() {
     fail press_unverified "A could not be installed again: $(tail -5 "$LOGS/reinstall.log")"
     return
   fi
-  rm -f "$RECORD"
+  rm -f "$RECORD" "$ASKED"
   mkdir -p "$LOGS/bin"
   docker="$LOGS/docker.log"
   : >"$docker"
@@ -727,16 +731,16 @@ pressed() {
   fi
 
   echo "$U" >"$dir/latest"
-  local refused="Error: The download did not pass its check, so it was not installed." step=opened
+  local unverified="The download did not pass its check, so it was not installed." step=opened
   if open_app && before=$(first_pid) &&
     step=pressed && press_until test -s "$RECORD" &&
-    step=refused && within 60 record_ends "$refused" &&
-    step=told && within 20 card_shows &&
+    step=refused && within 60 record_ends "Error: $unverified" &&
+    step=told && within 20 card_shows && within 20 told_as "$A" "$U" "$unverified" &&
     step=running && alive "$before" && answers && [ "$(release_of)" = "$A" ] &&
     step=sudo && { [ "$OS" != linux ] || [ ! -s "$LOGS/sudo-runs" ]; }; then
-    pass press_unverified "the press refused U before anything closed, and the app at $A ($before) runs on, answering, its card shown"
+    pass press_unverified "the press refused U before anything closed, and the app at $A ($before) runs on, answering, its card shown and what it said written down"
   else
-    fail press_unverified "not $step: the app $(alive "${before:-none}" && echo 'still runs' || echo 'no longer runs'), its cyfr answers '$(release_of)', sudo ran '$(cat "$LOGS/sudo-runs" 2>/dev/null)'; the record: $(tail -5 "$RECORD" 2>/dev/null | tr '\n' ';'); the app said: $(tail -5 "$LOGS/app-press.log" | tr '\n' ';'); its windows: $(windows_said | tr '\n' ';')"
+    fail press_unverified "not $step: the app $(alive "${before:-none}" && echo 'still runs' || echo 'no longer runs'), its cyfr answers '$(release_of)', sudo ran '$(cat "$LOGS/sudo-runs" 2>/dev/null)'; the record: $(tail -5 "$RECORD" 2>/dev/null | tr '\n' ';'), $(cat "$ASKED" 2>/dev/null); the app said: $(tail -5 "$LOGS/app-press.log" | tr '\n' ';'); its windows: $(windows_said | tr '\n' ';')"
     return
   fi
 
@@ -748,13 +752,13 @@ pressed() {
     step=closed && press_until not_alive "$before" &&
     step=reopened && within 120 running && within 60 answers && [ "$(release_of)" = "$B" ] &&
     step=record && within 60 record_ends "The CYFR app is release $B." &&
-    step=told && { [ "$OS" = windows ] || pgrep -x -f "$APP --updated" >/dev/null; } &&
+    step=told && within 60 told_as "$A" "$B" "The app is now $B." &&
     step=docker && [ ! -s "$docker" ] &&
     step=sudo && { [ "$OS" != linux ] || [ ! -s "$LOGS/sudo-runs" ]; }; then
     after=$(first_pid)
-    pass press_update "the app at $A ($before) closed and opened again at $B ($after); no docker call"
+    pass press_update "the app at $A ($before) closed and opened again at $B ($after), saying it is now $B; no docker call"
   else
-    fail press_update "not $step: the app $(alive "${before:-none}" && echo 'still runs' || echo 'is gone'), its cyfr answers '$(release_of)', docker heard '$(cat "$docker")'; the windows: $(windows_said | tr '\n' ';'); the record: $(tail -8 "$RECORD" 2>/dev/null | tr '\n' ';')"
+    fail press_update "not $step: the app $(alive "${before:-none}" && echo 'still runs' || echo 'is gone'), its cyfr answers '$(release_of)', docker heard '$(cat "$docker")'; the windows: $(windows_said | tr '\n' ';'); the record: $(tail -8 "$RECORD" 2>/dev/null | tr '\n' ';'), $(cat "$ASKED" 2>/dev/null)"
     return
   fi
 

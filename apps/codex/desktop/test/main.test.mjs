@@ -38,12 +38,11 @@ const UPDATE = "http://127.0.0.1:7340/update/#read=cmFpbHRva2Vu"
 // The rail's width, at the window's left.
 const RAIL_WIDTH = 72
 // The rail as the foot under the page, its height, and its address with
-// nobody signed in: no token, so it reads nothing.
+// nobody signed in, which says there is no list to read.
 const FOOT_HEIGHT = 48
-const SIGNED_OUT_RAIL = "http://127.0.0.1:7340/rail/#read="
-// What the rail's page is told it is drawn as, with each load main gives it,
-// after the token it reads the update's control with.
-const AS_LIST = "&update=cmFpbHRva2Vu&as=list&scheme=system", AS_FOOT = "&update=cmFpbHRva2Vu&as=foot&scheme=system"
+const SIGNED_OUT_RAIL = RAIL + "&signed=out"
+// What the rail's page is told it is drawn as, with each load main gives it.
+const AS_LIST = "&as=list&scheme=system", AS_FOOT = "&as=foot&scheme=system"
 
 // The passkey page's store, and the app's own pages'.
 const ACCOUNT_STORE = "cyfr-account"
@@ -767,7 +766,7 @@ test("with nobody signed in the sign-in shows over the rail's foot; signed in, t
   await started({account: false})
   const signIn = content(), foot = rail()
   assert.equal(signIn.webContents.url, SIGN_IN_PAGE)
-  assert.equal(foot?.webContents.url, SIGNED_OUT_RAIL + AS_FOOT, "the foot, which reads nothing")
+  assert.equal(foot?.webContents.url, SIGNED_OUT_RAIL + AS_FOOT, "the foot, which reads no list")
   assert.deepEqual(new Set(frame().contentView.children), new Set([signIn, foot]))
   assert.deepEqual([signIn.bounds.at(-1), foot.bounds.at(-1)], [{x: 0, y: 0, width: 1280, height: 860 - FOOT_HEIGHT}, footBounds])
   child.say({type: "signed-in", rail: RAIL})
@@ -1507,29 +1506,18 @@ test("a press on the update's control, and the card's yes, Try again and close, 
   assert.ok(!c.destroyed, "it goes once cyfr says so")
 })
 
-test("the app an update opened again (--updated) tells its first cyfr so and no later one, and opens nothing by itself", async () => {
+// 0.6.0-alpha.23 and before open the release they updated to with --updated:
+// the app opens with it as with none, cyfr reading from its own record how the
+// update went.
+test("the app opened with --updated opens as with no switch, and gives cyfr none", async () => {
   world.updatedSwitch = ""
   try {
     await signedIn()
   } finally {
     world.updatedSwitch = undefined
   }
-  assert.deepEqual(world.spawned, [["desktop-serve", "--updated"]])
-  assert.equal(card(), undefined)
-  assert.equal(world.windows.filter((w) => w instanceof BrowserWindow).length, 0)
-  const old = child
-  mock.timers.enable({apis: ["setTimeout"]})
-  try {
-    select(PORT_B)
-    await turns()
-    mock.timers.tick(DEPARTURE_MS)
-    await turns()
-    old.emit("exit", null, "SIGKILL")
-    await turns()
-  } finally {
-    mock.timers.reset()
-  }
-  assert.deepEqual(world.spawned, [["desktop-serve", "--updated"], ["desktop-serve"]])
+  assert.deepEqual(world.spawned, [["desktop-serve"]])
+  assert.ok(content(), "the person's CYFR shown as ever")
 })
 
 test("the update's card goes as the cyfr that served it ends, and the next cyfr's has its own read token", async () => {

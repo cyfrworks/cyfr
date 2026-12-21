@@ -173,6 +173,8 @@ type Service struct {
 	// tell: the lock's locked, or, at the service's end, ending, the run's
 	// last message. nil (a desktop) tells at once, and nothing at the end.
 	Hide func(tell func())
+	// Release is this app's own.
+	Release string
 	// Look asks for the newest release and answers the one newer than this
 	// app, "" for none, and LooksItself is whether the app looks by itself
 	// (update.go looks) and not only as the person asks. Behind says, from
@@ -1819,6 +1821,7 @@ func (s *Service) End() {
 	joining, opening, who, connecting := s.joining, s.opening, s.who, s.connecting
 	s.joining, s.opening, s.arriving = nil, nil, nil
 	s.mu.Unlock()
+	s.endUpdates()
 	joining.close()
 	opening.end()
 	s.lock("", false)
