@@ -2361,6 +2361,25 @@ defmodule PrismWeb.ProgramsLiveTest do
       assert Opus.Programs.running(person(user, athanor)) == {:ok, []}
     end
 
+    # A press that crosses the row's removal, its list read again without it,
+    # says what to do, and never that nobody knows how it ended.
+    test "its own terminal pressed as its row is taken off says to install it first",
+         %{conn: conn, athanor: athanor, user: user} do
+      controller!()
+      row = brain_row!(athanor, "openai-codex")
+      stands!(ctx(athanor), row, account: :signed_out)
+      {view, _html} = mount_athanor(conn, "/programs", athanor)
+      render_click(view, "set_up", %{"program" => "openai-codex"})
+      drawn = %{id: row.id, epoch: row.epoch}
+      {:ok, _gone} = Arca.ProgramStorage.delete(ctx(athanor), row.name, drawn)
+      send(view.pid, {:set_up, :learnt, row.name})
+      assert eventually(fn -> :sys.get_state(view.pid).socket.assigns.servers == [] end)
+      view |> with_target("#set-up") |> render_click("own_terminal", %{})
+      says = "openai-codex is not on this CYFR yet: install it first."
+      assert eventually(fn -> has_element?(view, "#set-up-window", says) end)
+      assert Opus.Programs.running(person(user, athanor)) == {:ok, []}
+    end
+
     # Given up while it opens, a program's own terminal is ended as it
     # comes, and the program asked of that end; asked for again meanwhile, it
     # is the one shown; and one that ran before is left running.

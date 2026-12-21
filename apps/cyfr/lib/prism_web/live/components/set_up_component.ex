@@ -304,7 +304,7 @@ defmodule PrismWeb.SetUpComponent do
   defp shown_args(name, {id, epoch}), do: {:ok, %{"name" => name, "id" => id, "epoch" => epoch}}
 
   defp shown_args(name, nil),
-    do: {:error, {:not_found, "#{name} is not on this CYFR yet: install it first."}}
+    do: {:error, {:conflict, "#{name} is not on this CYFR yet: install it first."}}
 
   # Each answer is taken in the focus its step was started in, or dropped.
   # A call's end ends its press whichever way, the answer dropped or not:
