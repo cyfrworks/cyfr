@@ -290,12 +290,16 @@ defmodule PrismWeb.ProgramsLiveTest do
         env: %{}
       })
 
+    {:ok, piped} = Arca.ProgramStorage.get(ctx(athanor), "piped")
     {view, _html} = mount_athanor(conn, "/programs", athanor)
     assert has_element?(view, ~s(tr[data-name="piped"] [data-test="talk"]), "MCP server")
     assert has_element?(view, ~s(tr[data-name="notes"] [data-test="talk"]), "terminal")
 
     html = settings!(view, "piped")
     assert html =~ ~s(phx-click="restart")
+    # Its Test is of the row drawn, by its id and epoch.
+    test = ~s([phx-click="test"][phx-value-id="#{piped.id}"][phx-value-epoch="#{piped.epoch}"])
+    assert has_element?(view, test, "Test")
 
     settings!(view, "piped")
     html = settings!(view, "notes")

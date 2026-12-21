@@ -418,12 +418,20 @@ defmodule PrismWeb.ProgramsLive do
      })}
   end
 
-  def handle_event("test", %{"name" => name}, socket),
-    do:
-      {:noreply,
-       socket
-       |> pressed()
-       |> call("Testing #{name}…", {:test, name}, "programs.test", %{"name" => name})}
+  def handle_event("test", %{"name" => name, "id" => id, "epoch" => epoch}, socket) do
+    case Integer.parse(epoch) do
+      {epoch, ""} ->
+        args = %{"name" => name, "id" => id, "epoch" => epoch}
+
+        {:noreply,
+         socket
+         |> pressed()
+         |> call("Testing #{name}…", {:test, name}, "programs.test", args)}
+
+      _unread ->
+        {:noreply, socket}
+    end
+  end
 
   def handle_event("refresh", %{"name" => name}, socket) do
     {:noreply,
@@ -2403,6 +2411,8 @@ defmodule PrismWeb.ProgramsLive do
           phx-click="test"
           disabled={@working != nil}
           phx-value-name={@server[:name]}
+          phx-value-id={@server[:id]}
+          phx-value-epoch={@server[:epoch]}
         >
           Test
         </.button>

@@ -105,7 +105,7 @@ defmodule PrismWeb.AnswersRunsTest do
 
     test "each act answered its least answer says it is done", %{view: view} do
       LeastAnswers.serve(Opus.Programs.Operations, fn ->
-        pressed(view, "test", %{"name" => "gh"})
+        pressed(view, "test", %{"name" => "gh", "id" => "prg_1", "epoch" => "1"})
         shown(view, "info", "Test gh: ready")
 
         pressed(view, "refresh", %{"name" => "gh"})
@@ -390,7 +390,11 @@ defmodule PrismWeb.AnswersRunsTest do
       )
 
       LeastAnswers.serve(Opus.Programs.Operations, %{"programs.test" => "checked"}, fn ->
-        render_click(view, "check_program", %{"program" => "claude-code"})
+        render_click(view, "check_program", %{
+          "program" => "claude-code",
+          "id" => row.id,
+          "epoch" => to_string(row.epoch)
+        })
 
         Prima.Test.Wait.wait_until(
           fn -> not checking?.() end,

@@ -257,29 +257,32 @@ defmodule PrismWeb.SetUpComponent do
   end
 
   defp check(socket) do
-    %{context: ctx, program: %{name: name}} = socket.assigns
+    %{context: ctx, program: %{name: name}, facts: facts} = socket.assigns
     tag = CyfrWeb.ContextGuard.capture(ctx)
 
     socket
     |> pressed(:check)
-    |> start_async(:check, fn -> {tag, checked_on(ctx, name)} end)
+    |> start_async(:check, fn -> {tag, checked_on(ctx, name, facts[:shown])} end)
   end
 
   @doc """
-  The one check either page asks of the program of the row named `name`: a
-  message, on the model of the crew member `member` pressed, or of Aqua
+  The one check either page asks of the program of the row named `name`, the
+  one the press was drawn for (`shown`, its id and epoch) and none made since
+  under its name: a message, on the model of the crew member `member` pressed, or of Aqua
   (`Aqua.selected_model/3`), off the page's process.
   """
-  @spec checked_on(Sanctum.Context.t(), String.t(), String.t() | nil) ::
-          {:ok, map()} | {:error, term()}
-  def checked_on(ctx, name, member \\ nil) do
-    args =
-      case Aqua.selected_model(ctx, name, member) do
-        model when model in [nil, ""] -> %{"name" => name}
-        model -> %{"name" => name, "model" => model}
-      end
-
-    PrismWeb.Ops.call_tool(ctx, "programs.test", args)
+  @spec checked_on(
+          Sanctum.Context.t(),
+          String.t(),
+          {String.t(), pos_integer()} | nil,
+          String.t() | nil
+        ) :: {:ok, map()} | {:error, term()}
+  def checked_on(ctx, name, shown, member \\ nil) do
+    with {:ok, args} <- shown_args(name, shown) do
+      model = Aqua.selected_model(ctx, name, member)
+      args = if model in [nil, ""], do: args, else: Map.put(args, "model", model)
+      PrismWeb.Ops.call_tool(ctx, "programs.test", args)
+    end
   end
 
   @doc """
@@ -407,9 +410,11 @@ defmodule PrismWeb.SetUpComponent do
     do: facts[:account] in @runs and not match?({:ask, _reason}, failure(facts))
 
   # A press's refusal is said as such until a later check, but for the
-  # check's own words, which are known and said as the row says them.
+  # check's own words, which are known and said as the row says them. A row
+  # made since under the name has none known, and the refusal stands.
   defp checked(%{check: {:refused, sentence, at}, facts: facts} = assigns) do
-    case facts[:checked] || %{at: nil, reason: nil} do
+    case facts[:checked] do
+      nil -> {:refused, sentence}
       %{at: ^at, reason: reason} when reason != sentence -> {:refused, sentence}
       _known_so_or_later -> checked(%{assigns | check: nil})
     end
@@ -1175,8 +1180,12 @@ defmodule PrismWeb.SetUpComponent do
               <p class="text-label text-text-secondary">
                 CYFR sends {@program.title} one short message and waits for the reply.
               </p>
-              <div :if={@checkable?} class="mt-2 flex flex-wrap items-center gap-3">
+              <div
+                :if={@checkable? or @said_now != nil}
+                class="mt-2 flex flex-wrap items-center gap-3"
+              >
                 <button
+                  :if={@checkable?}
                   type="button"
                   phx-click="check"
                   phx-target={@myself}

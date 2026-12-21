@@ -2591,6 +2591,8 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
           type="button"
           phx-click={@next == :check && "check_program"}
           phx-value-program={@program}
+          phx-value-id={@row && elem(@row, 0)}
+          phx-value-epoch={@row && elem(@row, 1)}
           phx-value-member={@agent["name"]}
           disabled={@next != :check or check_off?(@known, @installs, @program)}
           aria-hidden={@seen != :check && "true"}
@@ -2725,7 +2727,8 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
 
   # The line as it is drawn: its words and its button now, what it said
   # and stood with before (`room`), and the button seen, while a check is
-  # out the one that stood as it began.
+  # out the one that stood as it began. Its Check is of the row it is drawn
+  # for, by its id and epoch.
   defp shown_line(%{program: program, room: room} = assigns) do
     {why, next} =
       line(assigns.standing, assigns.known[program], assigns.heard[program], assigns.told)
@@ -2735,6 +2738,7 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
     [
       why: why,
       next: next,
+      row: (assigns.known[program] || %{})[:shown],
       checked_at:
         if(next == :check, do: assigns.known[program].checked.at, else: room.checked_at),
       held: SetUp.room_of(room.said, why),

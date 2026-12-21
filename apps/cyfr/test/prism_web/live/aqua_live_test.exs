@@ -1914,7 +1914,7 @@ defmodule PrismWeb.AquaLiveTest do
       assert Opus.Brain.known(ctx, row.id, row.epoch).checking
 
       assert {:noreply, ^socket} =
-               PrismWeb.AquaLive.handle_event("check_program", %{"program" => "opencode"}, socket)
+               PrismWeb.AquaLive.handle_event("check_program", drawn(view, "opencode"), socket)
 
       say(fake, row, %{"t" => "ready", "id" => id})
       settled(fn -> has_element?(view, @pill, "Ready") end, "the check's end")
@@ -2301,6 +2301,39 @@ defmodule PrismWeb.AquaLiveTest do
 
       refute has_element?(view, "#aqua-connections", "Claude Code connected")
       Cyfr.Test.Sandbox.end_views()
+    end
+
+    # A press asks the row it was drawn for: another made under its name
+    # since is sent no message, which the person never chose to spend.
+    for {from, button} <- [
+          {"Aqua's line", ~s(#aqua-card-aqua [data-test="check-failed-again"])},
+          {"Set up's window", ~s(#set-up-window [data-test="set-up-check"])}
+        ] do
+      @tag button: button
+      test "Check from #{from}, of a row replaced since the page drew it, is refused and sends nothing",
+           %{conn: conn, ctx: ctx, button: button} do
+        fake = backends!()
+        row = aqua_on_opencode!(ctx)
+        actor = Sanctum.Context.actor(ctx)
+        key = Arca.Cache.Keys.brain_known(actor, row.id, row.epoch, :checked)
+        failed = %{at: DateTime.utc_now(), ready: false, reason: "No.", model: nil}
+        :ok = Arca.Cache.put(key, failed, 600_000)
+        {view, _html} = mount_athanor(conn, "/aqua")
+        lists!(fake, row, fn -> has_element?(view, @pill, "Check failed") and idle?(view) end)
+        render_click(view, "set_up", %{"program" => "opencode"})
+        assert has_element?(view, button)
+
+        {:ok, _gone} =
+          Arca.ProgramStorage.delete(actor, row.name, %{id: row.id, epoch: row.epoch})
+
+        new = brain_row!(ctx, "opencode")
+        view |> element(button) |> render_click()
+        refused = "This program changed since this page showed it, so open the page again."
+        settled(fn -> render(view) =~ refused end, "the refusal")
+        assert Cyfr.Test.ScriptedBackends.sessions(fake, new.id) == %{}
+        assert Opus.Brain.known(ctx, new.id, new.epoch).checked == nil
+        Cyfr.Test.Sandbox.end_views()
+      end
     end
 
     # A page may lose the word that ends its wait, as one whose person could
@@ -2840,7 +2873,7 @@ defmodule PrismWeb.AquaLiveTest do
 
       check!(view)
       [task] = watched_tasks(view)
-      render_click(view, "check_program", %{"program" => "claude-code"})
+      render_click(view, "check_program", drawn(view, "claude-code"))
       assert watched_tasks(view) == [task]
       checked!(view, fake, row, %{"t" => "refused", "reason" => refusal})
       assert texts(view, said) == ["Check failed just now: " <> refusal]
@@ -10329,12 +10362,19 @@ defmodule PrismWeb.AquaLiveTest do
   # Whether the page waits on a check of a program.
   defp checking?(view), do: :sys.get_state(view.pid).socket.assigns.checking != %{}
 
+  # What the Check of the program `name` carries: its row's id and epoch.
+  defp drawn(view, name) do
+    actor = Sanctum.Context.actor(:sys.get_state(view.pid).socket.assigns.context)
+    {:ok, row} = Arca.ProgramStorage.get(actor, name)
+    %{"program" => name, "id" => row.id, "epoch" => to_string(row.epoch)}
+  end
+
   # Check of the program `name`, the one whose row stands unless named, as
   # the button beside a member's state sends it: the page then waits on it.
   defp check!(view, name \\ nil) do
     programs = :sys.get_state(view.pid).socket.assigns.programs
     name = name || hd(for %{state: :ready, name: name} <- programs, do: name)
-    render_click(view, "check_program", %{"program" => name})
+    render_click(view, "check_program", drawn(view, name))
     assert checking?(view)
   end
 

@@ -267,6 +267,23 @@ defmodule Opus.Programs.UpgradeTest do
     assert {:ok, %{name: "cursor", status: "ready"}} = Task.await(task, 10_000)
   end
 
+  test "a check that names the row it was shown sends nothing to one changed or made since",
+       %{ctx: ctx} do
+    row = row!(ctx, "claude-code")
+    args = %{"action" => "test", "name" => row.name}
+    changed = "This program changed since this page showed it, so open the page again."
+
+    for shown <- [
+          %{"id" => row.id, "epoch" => row.epoch + 1},
+          %{"id" => "prg_another", "epoch" => row.epoch},
+          %{"id" => "prg_another"},
+          %{"epoch" => row.epoch + 1}
+        ] do
+      press = fn -> Sanctum.Gate.call_external("programs", ctx, Map.merge(args, shown)) end
+      assert runs_nothing(press) == {:error, {:conflict, changed}}
+    end
+  end
+
   test "a row changed since the page showed it is refused in the binding's words, and nothing " <>
          "runs",
        %{ctx: ctx} do

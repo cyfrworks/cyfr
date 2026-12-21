@@ -258,7 +258,9 @@ defmodule Opus.Programs.Operations do
             Arg.new("model", :string,
               description:
                 "The model a brain's program is asked on, by the id it lists; its own default when absent"
-            )
+            ),
+            shown_id_arg(),
+            shown_epoch_arg()
           ],
           answers: tested_answers(),
           kind: :execute,
@@ -320,10 +322,7 @@ defmodule Opus.Programs.Operations do
                 "true attaches to the caller's own running session of the program when one runs, and starts one when none does; the answer's attached says which. Refused when the running sessions cannot be read, or while the caller's session is still starting"
             ),
             shown_id_arg(),
-            Arg.new("epoch", :integer,
-              description:
-                "The row's epoch as the caller read it: one changed since is refused and nothing starts"
-            )
+            shown_epoch_arg()
           ],
           answers: [opened_answer()],
           kind: :execute,
@@ -484,6 +483,13 @@ defmodule Opus.Programs.Operations do
     Prima.Arg.new("id", :string,
       description:
         "The program's id (prg_…) as the caller read it: another program of the name is refused and nothing is taken"
+    )
+  end
+
+  defp shown_epoch_arg do
+    Prima.Arg.new("epoch", :integer,
+      description:
+        "The row's epoch as the caller read it: one changed since is refused and nothing starts"
     )
   end
 
@@ -1706,7 +1712,7 @@ defmodule Opus.Programs.Operations do
          {:ok, rows} <- open_size(args, "rows", 24),
          {:ok, cols} <- open_size(args, "cols", 80),
          {:ok, row} <- program_row(ctx, name),
-         :ok <- shown(row, args["id"] || row.id, args["epoch"] || row.epoch),
+         :ok <- named(row, args),
          {:ok, running} <- own_running(ctx, row, args["reuse"] == true) do
       case running do
         %{session: session} ->
@@ -1919,6 +1925,9 @@ defmodule Opus.Programs.Operations do
 
   defp shown_row(_args),
     do: {:error, {:invalid_argument, "Missing required parameters: id and epoch"}}
+
+  # A caller that names the row it was shown acts on that one alone.
+  defp named(row, args), do: shown(row, args["id"] || row.id, args["epoch"] || row.epoch)
 
   defp shown(%{id: id, epoch: epoch}, id, epoch), do: :ok
   defp shown(_row, _id, _epoch), do: {:error, changed_since_shown()}
@@ -2169,7 +2178,8 @@ defmodule Opus.Programs.Operations do
 
   defp handle_test(ctx, args) do
     with {:ok, name} <- name_arg(args),
-         {:ok, row} <- program_row(ctx, name) do
+         {:ok, row} <- program_row(ctx, name),
+         :ok <- named(row, args) do
       cond do
         row.talk == "brain" -> check(ctx, row, args["model"])
         row.talk != "mcp" -> {:error, untalked(row)}

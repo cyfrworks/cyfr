@@ -5697,6 +5697,10 @@ type ProgramsTestArgs struct {
 	Name string `json:"name"`
 	// The model a brain's program is asked on, by the id it lists; its own default when absent
 	Model Field[string] `json:"model,omitzero"`
+	// The program's id (prg_…) as the caller read it: another program of the name is refused and nothing is taken
+	Id Field[string] `json:"id,omitzero"`
+	// The row's epoch as the caller read it: one changed since is refused and nothing starts
+	Epoch Field[int] `json:"epoch,omitzero"`
 }
 
 // MarshalJSON supplies the operation's fixed action discriminator.

@@ -443,16 +443,26 @@ defmodule PrismWeb.AquaLive do
 
   # Check of the one program named, off the page's process and watched, as a
   # key's press is (`watched/2`): one message to it, and to no other, on the
-  # model the member pressed is on. One
-  # whose Check could not be pressed (`AgentsComponent.check_off?/3`) is not
+  # model the member pressed is on, and of the row the button was drawn for.
+  # One whose Check could not be pressed (`AgentsComponent.check_off?/3`) is not
   # checked. How it ended is known with its time (`Opus.Brain.check/3`).
-  def handle_event("check_program", %{"program" => name} = params, %{assigns: assigns} = socket) do
+  def handle_event(
+        "check_program",
+        %{"program" => name, "id" => id, "epoch" => epoch} = params,
+        %{assigns: assigns} = socket
+      ) do
     {standing, _asks, known} = rows_known(assigns)
     off? = AgentsComponent.check_off?(known, Map.keys(assigns.installs), name)
     member = if is_binary(params["member"]), do: params["member"]
 
-    {:noreply,
-     if(name in standing and not off?, do: check_program(socket, name, member), else: socket)}
+    with {epoch, ""} <- Integer.parse(epoch),
+         shown = {id, epoch},
+         # One replaced or changed since is refused in a sentence.
+         true <- name in standing and (not off? or known[name].shown != shown) do
+      {:noreply, check_program(socket, name, shown, member)}
+    else
+      _off_or_unread -> {:noreply, socket}
+    end
   end
 
   # Refresh: the program asked how it stands.
@@ -479,8 +489,10 @@ defmodule PrismWeb.AquaLive do
     end
   end
 
-  defp check_program(socket, name, member) do
-    check = fn ctx, tag -> {:checked, tag, name, SetUpComponent.checked_on(ctx, name, member)} end
+  defp check_program(socket, name, shown, member) do
+    check = fn ctx, tag ->
+      {:checked, tag, name, SetUpComponent.checked_on(ctx, name, shown, member)}
+    end
 
     since = DateTime.utc_now()
     socket = update(socket, :said, &Map.delete(&1, name))
