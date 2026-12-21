@@ -3862,7 +3862,7 @@ defmodule PrismWeb.ThreadPaneLiveTest do
 
       pane = open_pane(conn, athanor, room)
       _ = render(pane)
-      Application.delete_env(:cyfr, :faces_seen_by)
+      Prima.Test.Env.put_app_env(:cyfr, :faces_seen_by, nil)
       pane
     end
 
