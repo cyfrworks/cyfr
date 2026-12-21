@@ -2034,8 +2034,9 @@ defmodule PrismWeb.ProgramsLiveTest do
       send(service, :go)
       assert_receive {:session, "close", _message, _fields}, 5_000
 
-      asked? = fn -> :sys.get_state(view.pid).socket.assigns.looking == nil end
-      drives!(fake, row, asked?, %{"models" => &signed_out(&1["id"])})
+      looking? = fn -> :sys.get_state(view.pid).socket.assigns.looking != nil end
+      models = %{"models" => &signed_out(&1["id"])}
+      drives!(fake, row, fn -> asks(fake, row) == 1 and not looking?.() end, models)
       assert cell(view, "openai-codex", "state") == "Needs sign-in"
 
       assert logins(user, athanor) == []
@@ -2048,12 +2049,14 @@ defmodule PrismWeb.ProgramsLiveTest do
       view |> element(~s(#set-up-window [data-test="set-up-sign-in"])) |> render_click()
       send(service, :go)
 
-      assert eventually(fn ->
-               case :sys.get_state(view.pid).socket.assigns.terminal do
-                 %{session: shown} -> logins(user, athanor) == [shown]
-                 nil -> false
-               end
-             end)
+      one? = fn ->
+        case :sys.get_state(view.pid).socket.assigns.terminal do
+          %{session: shown} -> logins(user, athanor) == [shown]
+          nil -> false
+        end
+      end
+
+      drives!(fake, row, fn -> one?.() and asks(fake, row) == 2 and not looking?.() end, models)
 
       Cyfr.Test.Sandbox.end_views()
     end
@@ -2091,6 +2094,89 @@ defmodule PrismWeb.ProgramsLiveTest do
 
       Cyfr.Test.Sandbox.end_views()
     end
+
+    # The page opened again hears a login finished on the vendor's page end,
+    # and asks Codex once; a page opened after a login nobody saw end asks
+    # as it opens.
+    test "a login finished after its page went is asked of, on the page opened again and on one opened after",
+         %{conn: conn, athanor: athanor, user: user} do
+      fake = controller!()
+      row = brain_row!(athanor, "openai-codex")
+      known!(athanor, row, :account, :signed_out)
+      {view, _html} = mount_athanor(conn, "/programs", athanor)
+      view |> element(~s(tr[data-name="openai-codex"] [data-test="sign-in"])) |> render_click()
+      state = fn view -> cell(view, "openai-codex", "state") end
+
+      assert eventually(fn ->
+               has_element?(view, ~s(#set-up-window [id$="-screen"][data-session]))
+             end)
+
+      Cyfr.Test.Sandbox.end_views()
+      {view, _html} = mount_athanor(conn, "/programs", athanor)
+      assert state.(view) == "Needs sign-in"
+      Scripted.end_sessions(fake, row.id)
+      assert eventually(fn -> state.(view) == "Checking…" end)
+      models = %{"models" => &signed_in(&1["id"])}
+      drives!(fake, row, fn -> state.(view) == "Ready · Max" end, models)
+      Cyfr.Test.Sandbox.end_views()
+      assert asks(fake, row) == 1
+
+      word = Opus.Programs.Definition.sign_in_word()
+      size = %{rows: 24, cols: 80}
+
+      {:ok, _login} =
+        Opus.Programs.start(person(user, athanor), row.id, Map.put(size, :args, [word]))
+
+      Scripted.end_sessions(fake, row.id)
+      assert eventually(fn -> logins(user, athanor) == [] end)
+      {view, _html} = mount_athanor(conn, "/programs", athanor)
+      drives!(fake, row, fn -> state.(view) == "Ready · Max" end, models)
+      Cyfr.Test.Sandbox.end_views()
+    end
+
+    test "Codex that could not be started after its sign-in is said so, on the step as on its row",
+         %{conn: conn, athanor: athanor} do
+      fake = controller!()
+      row = brain_row!(athanor, "openai-codex")
+      known!(athanor, row, :account, :signed_out)
+      {view, _html} = mount_athanor(conn, "/programs", athanor)
+      view |> element(~s(tr[data-name="openai-codex"] [data-test="sign-in"])) |> render_click()
+
+      assert eventually(fn ->
+               has_element?(view, ~s(#set-up-window [id$="-screen"][data-session]))
+             end)
+
+      Scripted.refuse_once(fake, "open", "capacity")
+      view |> element(~s([data-test="set-up-sign-in-close"])) |> render_click()
+      assert eventually(fn -> has_element?(view, "#set-up-sign-in", "No answer") end)
+      assert cell(view, "openai-codex", "state") == "No answer"
+      assert has_element?(view, ~s(#set-up-check button), "Check again")
+      assert has_element?(view, "#set-up-check", "It gave no answer.")
+      refute has_element?(view, "#set-up-window", "Not signed in yet")
+      Cyfr.Test.Sandbox.end_views()
+    end
+
+    # Close is the owner's to carry out, whether the page stays or goes.
+    test "Codex's sign-in closed while it opens is ended though the page goes straight after",
+         %{conn: conn, athanor: athanor, user: user} do
+      fake = controller!()
+      row = brain_row!(athanor, "openai-codex")
+      known!(athanor, row, :account, :signed_out)
+      {view, _html} = mount_athanor(conn, "/programs", athanor)
+      Scripted.hold(fake, "open")
+      view |> element(~s(tr[data-name="openai-codex"] [data-test="sign-in"])) |> render_click()
+      assert_receive {:held, "open", service}, 5_000
+      view |> element(~s([data-test="set-up-sign-in-close"])) |> render_click()
+      GenServer.stop(view.pid)
+      assert eventually(fn -> logins(user, athanor) == [] end)
+      send(service, :go)
+      Cyfr.Test.Sandbox.end_views()
+      assert logins(user, athanor) == []
+    end
+
+    # How often the program was asked: each ask is a session of its own.
+    defp asks(fake, row),
+      do: Enum.count(Scripted.sessions(fake, row.id), fn {_id, s} -> s.mode == :run end)
 
     defp logins(user, athanor) do
       {:ok, running} = Opus.Programs.running(person(user, athanor))

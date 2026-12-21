@@ -241,8 +241,13 @@ defmodule PrismWeb.TerminalComponent do
 
   # The person's running sessions moved, here or on another surface; the
   # one shown ended, though its end never reached this page (it died).
-  defp on_info(%Cyfr.Bus.Program{kind: :ended, session: session, reason: reason}, socket),
-    do: {:halt, ended(socket, session, reason)}
+  # That a program's sign-in ended goes on to the page, which asks its
+  # program.
+  defp on_info(
+         %Cyfr.Bus.Program{kind: :ended, session: session, reason: reason} = end_of,
+         socket
+       ),
+       do: {if(end_of.sign_in, do: :cont, else: :halt), ended(socket, session, reason)}
 
   defp on_info({:terminal_closed, _tag, _session, _result} = answer, socket),
     do: {:halt, elem(handle_info(answer, socket), 1)}

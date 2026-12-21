@@ -3158,13 +3158,22 @@ defmodule PrismWeb.AquaLiveTest do
     # of its own, and it is the only one.
     test "Codex's Sign in pressed again while the closed one opens leaves one login, the one shown",
          %{conn: conn, ctx: ctx} do
-      {fake, _row, view, program} = codex!(conn, ctx)
+      {fake, row, view, program} = codex!(conn, ctx)
       ScriptedBackends.hold(fake, "open")
       view |> element(program <> ~s( [data-test="sign-in"])) |> render_click()
       assert_receive {:held, "open", service}, 5_000
       view |> element(~s([data-test="set-up-sign-in-close"])) |> render_click()
       view |> element(~s(#set-up-window [data-test="set-up-sign-in"])) |> render_click()
       send(service, :go)
+
+      # The program is asked of the one that ended, before the next or after.
+      lists!(
+        fake,
+        row,
+        fn -> has_element?(view, ~s(#set-up-window [id$="-screen"][data-session])) end,
+        {:signed_out, @signed_out}
+      )
+
       shown = sign_in_terminal!(view)
       settled(fn -> logins(ctx) == [shown] end, "one login, the one shown")
       Cyfr.Test.Sandbox.end_views()
@@ -3230,6 +3239,70 @@ defmodule PrismWeb.AquaLiveTest do
 
       Cyfr.Test.Sandbox.end_views()
     end
+
+    # The person left CYFR's page for the vendor's and came back: the page
+    # opened again hears the login they finished there end, and asks Codex
+    # once; the page opened after that asks as it opens.
+    test "a login finished after its page went is heard on the page opened again, which asks once",
+         %{conn: conn, ctx: ctx} do
+      {fake, row, view, program} = codex!(conn, ctx)
+      view |> element(program <> ~s( [data-test="sign-in"])) |> render_click()
+      _left = sign_in_terminal!(view)
+      Cyfr.Test.Sandbox.end_views()
+
+      {view, _html} = mount_athanor(conn, "/aqua")
+      loaded!(view, fake, [{row, {:signed_out, @signed_out}}])
+      assert has_element?(view, program <> ~s([data-state="signed_out"]))
+      before = asks(fake, row)
+      ScriptedBackends.end_sessions(fake, row.id)
+      lists!(fake, row, fn -> has_element?(view, program <> ~s([data-state="signed_in"])) end)
+      settled(fn -> idle?(view) end, "nothing more asked")
+      assert asks(fake, row) == before + 1
+      Cyfr.Test.Sandbox.end_views()
+    end
+
+    # With no room to start Codex after its login, it could not be asked:
+    # the step and the row say so with Check again, as for one that started
+    # and did not answer.
+    test "Codex that could not be started after its sign-in is said so, on the step as on its row",
+         %{conn: conn, ctx: ctx} do
+      {fake, _row, view, program} = codex!(conn, ctx)
+      view |> element(program <> ~s( [data-test="sign-in"])) |> render_click()
+      sign_in_terminal!(view)
+      ScriptedBackends.refuse_once(fake, "open", "capacity")
+      view |> element(~s([data-test="set-up-sign-in-close"])) |> render_click()
+
+      settled(
+        fn -> idle?(view) and has_element?(view, "#set-up-sign-in", "No answer") end,
+        "the step's third answer"
+      )
+
+      assert has_element?(view, program <> ~s( [data-test="program-state"]), "No answer")
+      assert has_element?(view, ~s(#set-up-check button), "Check again")
+      assert has_element?(view, "#set-up-check", "It gave no answer.")
+      refute has_element?(view, "#set-up-window", "Not signed in yet")
+      Cyfr.Test.Sandbox.end_views()
+    end
+
+    # Close is the owner's to carry out: the page gone straight after it
+    # leaves no login, though its terminal had still to open.
+    test "Codex's sign-in closed while it opens is ended though the page goes straight after",
+         %{conn: conn, ctx: ctx} do
+      {fake, _row, view, program} = codex!(conn, ctx)
+      ScriptedBackends.hold(fake, "open")
+      view |> element(program <> ~s( [data-test="sign-in"])) |> render_click()
+      assert_receive {:held, "open", service}, 5_000
+      view |> element(~s([data-test="set-up-sign-in-close"])) |> render_click()
+      GenServer.stop(view.pid)
+      settled(fn -> logins(ctx) == [] end, "the login ended, its service not yet answered")
+      send(service, :go)
+      Cyfr.Test.Sandbox.end_views()
+      assert logins(ctx) == []
+    end
+
+    # How often the program was asked: each ask is a session of its own.
+    defp asks(fake, row),
+      do: Enum.count(ScriptedBackends.sessions(fake, row.id), fn {_id, s} -> s.mode == :run end)
 
     defp logins(ctx) do
       {:ok, running} = Opus.Programs.running(ctx)

@@ -1097,7 +1097,7 @@ defmodule Opus.Programs do
             Opus.Programs.Words.list(args) == [Opus.Programs.Definition.sign_in_word()]
       ]
 
-      if spec[:sign_in], do: end_sign_in(row.id, principal)
+      if spec[:sign_in], do: earlier_ended(instance, row.id, principal)
 
       principal
       |> started(spec, deadline, _again? = true)
@@ -1145,7 +1145,7 @@ defmodule Opus.Programs do
               {:error, :deadline}
 
             true ->
-              end_sign_in(spec[:row_id], principal)
+              earlier_ended(spec[:instance], spec[:row_id], principal)
               started(principal, spec, deadline, again?)
           end
 
@@ -1158,9 +1158,8 @@ defmodule Opus.Programs do
   # The person's sign-in of the row, opening or open, is ended, and gone,
   # before another starts. One whose close the box did not confirm is gone
   # here all the same, and the box still owes its close.
-  defp end_sign_in(row_id, principal) do
-    with true <- Process.whereis(@registry) != nil,
-         [{pid, _instance}] <- Registry.lookup(@registry, {:sign_in, row_id}) do
+  defp earlier_ended(instance, row_id, principal) do
+    if pid = sign_in(instance, row_id) do
       monitor = Process.monitor(pid)
       wait = Box.close_timeout_ms() + @answer_margin_ms
 
@@ -1178,6 +1177,15 @@ defmodule Opus.Programs do
     end
 
     :ok
+  end
+
+  defp sign_in(instance, row_id) do
+    if Process.whereis(@registry) do
+      case Registry.lookup(@registry, Terminal.sign_in_key(instance, row_id)) do
+        [{pid, _instance}] -> pid
+        [] -> nil
+      end
+    end
   end
 
   # A start refused for room is said by its sentence, the person's own
@@ -1212,6 +1220,22 @@ defmodule Opus.Programs do
 
     :exit, _ ->
       {:error, :backends_unavailable}
+  end
+
+  @doc """
+  End the caller's sign-in of the program row named `name`, opening or
+  open, if there is one: asked of the session itself, which carries it out
+  whoever is still there, its start refused `:closed`. Answers at once; the
+  end is announced as any session's (`Cyfr.Bus.Program`).
+  """
+  @spec end_sign_in(caller(), String.t()) :: :ok
+  def end_sign_in(caller, name) when is_binary(name) do
+    with {:ok, principal} <- who(caller),
+         {:ok, row} <- Arca.ProgramStorage.get(caller_actor(caller), name),
+         pid when is_pid(pid) <- sign_in(caller_instance(caller), row.id),
+         do: GenServer.cast(pid, {:end_sign_in, principal})
+
+    :ok
   end
 
   @doc """

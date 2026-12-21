@@ -724,7 +724,10 @@ defmodule Opus.Brain do
   @doc """
   Forget whether the program of the row `owner` holds is signed in, at the
   owner's epoch: a sign-in of it on its terminal ended
-  (`Opus.Programs.Terminal`), and may have changed it.
+  (`Opus.Programs.Terminal`), and may have changed it. The program is known
+  as not answered from then, as a check is from when it begins, until any
+  answer: one that cannot be asked after it is never read as it stood
+  before.
   """
   @spec forget_account(%{
           required(:instance) => Prima.Instance.t(),
@@ -735,7 +738,7 @@ defmodule Opus.Brain do
         }) :: :ok
   def forget_account(owner) do
     _ = owner |> known_key(:account) |> Arca.Cache.invalidate()
-    :ok
+    not_listed(owner, failed(:not_asked))
   end
 
   @doc """
@@ -1516,12 +1519,7 @@ defmodule Opus.Brain do
   defp keep(owner, %{"t" => "models"}, {:ok, %{"account" => "signed_out"}}),
     do: listing_answered(owner)
 
-  defp keep(owner, %{"t" => "models"}, answer) do
-    case last_answer(owner) do
-      %{ready: false} = check when not is_map_key(check, :asked) -> :ok
-      _other -> remember(owner, :checked, Map.put(failed(answer), :asked, :models))
-    end
-  end
+  defp keep(owner, %{"t" => "models"}, answer), do: not_listed(owner, failed(answer))
 
   defp keep(owner, %{"t" => "check"}, {:ok, %{"t" => "ready"}}),
     do: remember(owner, :checked, %{at: DateTime.utc_now(), ready: true})
@@ -1576,6 +1574,14 @@ defmodule Opus.Brain do
   end
 
   defp keep(_owner, _command, _answer), do: :ok
+
+  # A discovery that gave no list; a check that failed says more, and stands.
+  defp not_listed(owner, failed) do
+    case last_answer(owner) do
+      %{ready: false} = check when not is_map_key(check, :asked) -> :ok
+      _other -> remember(owner, :checked, Map.put(failed, :asked, :models))
+    end
+  end
 
   # The program answered since it last failed to, on `model` (`:any` for an
   # update, nil for its default): that failure ends, where it was a failed

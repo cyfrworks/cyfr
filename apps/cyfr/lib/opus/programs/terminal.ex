@@ -76,9 +76,11 @@ defmodule Opus.Programs.Terminal do
       up first;
     * `:closed`: another sign-in of the row began.
 
-  As it ends, what was known of its program's account is forgotten
-  (`Opus.Brain.forget_account/1`): the login may have changed it, and only
-  the program's next answer says so.
+  As it ends, opening or open, killed included, what was known of its
+  program's account is forgotten (`Opus.Brain.forget_account/1`): the
+  login may have changed it, and only the program's next answer says so.
+  Its end is announced to its person's topic whether it ever opened or
+  not (`Cyfr.Bus.Program`, `sign_in`), on which a page asks the program.
 
   An operator's close of its opening also stops it (`quiesce/1`), with no
   ending said: what attaches to it is that opening's, ended by the same
@@ -177,10 +179,19 @@ defmodule Opus.Programs.Terminal do
 
     cond do
       Keyword.fetch!(args, :by) == :browser -> only({:browser_row, row_id}, args)
-      Keyword.get(args, :sign_in, false) -> only({:sign_in, row_id}, args)
+      Keyword.get(args, :sign_in, false) -> only(sign_in_key(args[:instance], row_id), args)
       true -> :ok
     end
   end
+
+  @doc """
+  The key the one sign-in of the row `row_id` of `instance` is registered
+  under in `Opus.Programs.Registry`: another CYFR's row of the same id is
+  another program.
+  """
+  @spec sign_in_key(Prima.Instance.t(), String.t()) :: term()
+  def sign_in_key(%Prima.Instance{} = instance, row_id),
+    do: Opus.Attempt.registry_key(instance, {:sign_in, row_id})
 
   defp only(key, args) do
     case Registry.register(Opus.Programs.Registry, key, Keyword.fetch!(args, :instance)) do
@@ -260,7 +271,7 @@ defmodule Opus.Programs.Terminal do
           rows: state.rows,
           cols: state.cols,
           # What the box announces should this process die before it can.
-          ended: Map.put(summary(state), :user_id, state.user_id)
+          ended: Map.merge(summary(state), %{user_id: state.user_id, owner: state.owner})
         }
 
         spawn_link(fn ->
@@ -365,11 +376,7 @@ defmodule Opus.Programs.Terminal do
   # once its open answered.
   def handle_call({:summary, principal}, _from, state) do
     if listed?(state, principal) and state.ended == nil,
-      do:
-        {:reply,
-         {:ok,
-          Map.merge(summary(state), %{opening: state.session == nil, sign_in: state.sign_in})},
-         state},
+      do: {:reply, {:ok, Map.put(summary(state), :opening, state.session == nil)}, state},
       else: {:reply, {:error, :not_found}, state}
   end
 
@@ -449,9 +456,22 @@ defmodule Opus.Programs.Terminal do
     state
   end
 
+  # The person's Close of their sign-in, carried out whoever still waits:
+  # what its end changed is announced before its start is refused.
+  @impl true
+  def handle_cast({:end_sign_in, principal}, %{sign_in: true} = state) do
+    if listed?(state, principal) do
+      opening = state.opening
+      {_answer, state} = carry_out_close(state)
+      if opening, do: GenServer.reply(opening, {:error, :closed})
+      {:stop, :normal, answer_waiters(state)}
+    else
+      {:noreply, state}
+    end
+  end
+
   # The start's caller stopped waiting: the session it asked for is
   # nobody's, and ends; whatever the box gave it, the box closes.
-  @impl true
   def handle_cast(:refused, state) do
     if state.opening, do: GenServer.reply(state.opening, {:error, :deadline})
     {_answer, state} = carry_out_close(state)
@@ -912,7 +932,8 @@ defmodule Opus.Programs.Terminal do
       started_at: state.started_at,
       kept: state.kept,
       attached: state.subscribers != %{},
-      by: state.by
+      by: state.by,
+      sign_in: state.sign_in
     }
   end
 
@@ -929,12 +950,12 @@ defmodule Opus.Programs.Terminal do
     # Before anyone hears of the end, and so asks the program.
     if state.sign_in, do: Opus.Brain.forget_account(state.owner)
 
+    if state.session != nil or state.sign_in, do: announce(state, :ended, reason: reason)
+
     for {pid, subscriber} <- state.subscribers do
       if subscriber.pending, do: hand(state, pid, subscriber)
       send(pid, {Opus.Programs, state.id, {:ended, reason}})
     end
-
-    if state.session != nil, do: announce(state, :ended, reason: reason)
 
     state
   end

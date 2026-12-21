@@ -895,6 +895,38 @@ defmodule Opus.Programs.TerminalTest do
       assert for(%{session: id, sign_in: true} <- running, do: id) == [last]
     end
 
+    # However a sign-in ends, opening or open, its holder killed included,
+    # its person hears it, and its program is known as not answered since.
+    test "a sign-in, by its Close while it opens or by its holder's loss, said and its account forgotten",
+         %{ctx: ctx, row: row, fake: fake} do
+      start = %{rows: 24, cols: 80, args: [Programs.Definition.sign_in_word()]}
+      actor = Sanctum.Context.actor(ctx)
+      known = &Arca.Cache.Keys.brain_known(actor, row.id, row.epoch, &1)
+
+      unheard = fn ->
+        assert Arca.Cache.get(known.(:account)) == :miss
+        assert {:ok, %{ready: false, asked: :models}} = Arca.Cache.get(known.(:checked))
+        Arca.Cache.invalidate(known.(:checked))
+        :ok = Arca.Cache.put(known.(:account), :signed_out, 60_000)
+      end
+
+      :ok = Arca.Cache.put(known.(:account), :signed_out, 60_000)
+      Scripted.hold(fake, "open")
+      opening = Task.async(fn -> Programs.start(ctx, row.id, start) end)
+      assert_receive {:held, "open", service}, 5_000
+      :ok = Programs.end_sign_in(ctx, row.name)
+      assert_receive %Cyfr.Bus.Program{kind: :ended, sign_in: true, reason: reason}, 5_000
+      assert reason in [:closed, :unanswered]
+      assert Task.await(opening, 5_000) == {:error, :closed}
+      unheard.()
+      send(service, :go)
+
+      {id, _session} = start!(ctx, row, start)
+      Process.exit(terminal(id), :kill)
+      assert_receive %Cyfr.Bus.Program{kind: :ended, session: ^id, sign_in: true}, 5_000
+      unheard.()
+    end
+
     # A sign-in ends at the most a program's login is given, and nothing is
     # known of the account then until the program is asked.
     test "a sign-in, when its login's time is over", %{ctx: ctx, row: row} do
