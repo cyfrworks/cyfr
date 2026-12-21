@@ -900,17 +900,16 @@ defmodule Opus.Programs.TerminalTest do
     test "a sign-in, by its Close while it opens or by its holder's loss, said and its account forgotten",
          %{ctx: ctx, row: row, fake: fake} do
       start = %{rows: 24, cols: 80, args: [Programs.Definition.sign_in_word()]}
-      actor = Sanctum.Context.actor(ctx)
-      known = &Arca.Cache.Keys.brain_known(actor, row.id, row.epoch, &1)
 
       unheard = fn ->
-        assert Arca.Cache.get(known.(:account)) == :miss
-        assert {:ok, %{ready: false, asked: :models}} = Arca.Cache.get(known.(:checked))
-        Arca.Cache.invalidate(known.(:checked))
-        :ok = Arca.Cache.put(known.(:account), :signed_out, 60_000)
+        known = Opus.Brain.known(ctx, row.id, row.epoch)
+        assert %{account: nil, plan: nil, unanswered: %{reason: nil}} = known
+        # What a login does not change stands, and no check is said to fail.
+        assert %{program: :available, version: "1.0.0", checked: nil} = known
+        Scripted.stands!(ctx, row, account: :signed_in, plan: "max")
       end
 
-      :ok = Arca.Cache.put(known.(:account), :signed_out, 60_000)
+      Scripted.stands!(ctx, row, account: :signed_out)
       Scripted.hold(fake, "open")
       opening = Task.async(fn -> Programs.start(ctx, row.id, start) end)
       assert_receive {:held, "open", service}, 5_000
@@ -931,18 +930,16 @@ defmodule Opus.Programs.TerminalTest do
     # known of the account then until the program is asked.
     test "a sign-in, when its login's time is over", %{ctx: ctx, row: row} do
       sign_in = %{args: [Programs.Definition.sign_in_word()]}
-      actor = Sanctum.Context.actor(ctx)
-      account = Arca.Cache.Keys.brain_known(actor, row.id, row.epoch, :account)
       {own, _session} = start!(ctx, row)
       assert %{sign_in_over: nil} = :sys.get_state(terminal(own))
 
       {id, _session} = start!(ctx, row, sign_in)
-      :ok = Arca.Cache.put(account, :signed_out, 60_000)
+      Scripted.stands!(ctx, row, account: :signed_out)
       left = Process.read_timer(:sys.get_state(terminal(id)).sign_in_over)
       assert left in 890_000..Opus.Brain.Wire.sign_in_wait_ms()
       send(terminal(id), :sign_in_over)
       assert_receive %Cyfr.Bus.Program{kind: :ended, session: ^id, reason: :exited}, 2_000
-      assert Arca.Cache.get(account) == :miss
+      assert %{account: nil} = Opus.Brain.known(ctx, row.id, row.epoch)
       assert {:ok, [%{session: ^own}]} = Programs.running(ctx)
     end
 

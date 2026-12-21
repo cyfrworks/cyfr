@@ -370,11 +370,11 @@ defmodule PrismWeb.AnswersRunsTest do
       view = aqua(conn, athanor)
 
       LeastAnswers.serve(Opus.Programs.Operations, %{"programs.test" => "checked"}, fn ->
-        view |> element(~s([data-test="check-all"]), "Check again") |> render_click()
+        view |> element(~s([data-test="check-all"]), "Check") |> render_click()
 
         Prima.Test.Wait.wait_until(
           fn ->
-            has_element?(view, ~s|[data-test="check-all"]:not([disabled])|, "Check again")
+            has_element?(view, ~s|[data-test="check-all"]:not([disabled])|, "Check")
           end,
           @answered_ms,
           "the check's run ends"
@@ -426,7 +426,7 @@ defmodule PrismWeb.AnswersRunsTest do
         )
 
       assert text(html, ~s(#set-up-check [data-test="set-up-state"])) == []
-      assert_received {:set_up, :checked, "claude-code"}
+      assert_received {:set_up, :learnt, "claude-code"}
     end
 
     test "Set up offers no check while it installs, and does once the install is refused",
@@ -442,7 +442,7 @@ defmodule PrismWeb.AnswersRunsTest do
             id: "set-up",
             context: assigns(aqua(conn, athanor)).context,
             program: Opus.Programs.Definition.brain("opencode"),
-            facts: %{row: :ready},
+            facts: PrismWeb.SetUpComponent.facts(:ready, nil, nil),
             terminal: nil
           },
           socket
@@ -462,10 +462,11 @@ defmodule PrismWeb.AnswersRunsTest do
       end
 
       # The last: a listing under way at Install answers while it runs.
-      ready = %{row: :ready}
-      known = PrismWeb.SetUpComponent.facts(:ready, %{account: nil, version: "1.0.0"}, nil)
-      assert check.({:pressed, make_ref()}, ready) == 0
-      assert check.({:refused, "No room."}, ready) == 1
+      nothing = PrismWeb.SetUpComponent.facts(:ready, nil, nil)
+      there = %{Opus.Brain.nothing_known() | program: :available, account: :unknown}
+      known = PrismWeb.SetUpComponent.facts(:ready, there, nil)
+      assert check.({:pressed, make_ref()}, nothing) == 0
+      assert check.({:refused, "No room."}, nothing) == 0
       assert check.({:refused, "No room."}, known) == 1
       assert check.({:pressed, make_ref()}, known) == 0
       assert check.(nil, Map.put(known, :installing, true)) == 0
@@ -521,7 +522,7 @@ defmodule PrismWeb.AnswersRunsTest do
       assert text(html, ~s(#set-up-sign-in[data-done="true"] [data-test="set-up-state"])) ==
                ["Signed in"]
 
-      assert_received {:set_up, :signed_in, "claude-code"}
+      assert_received {:set_up, :learnt, "claude-code"}
     end
   end
 end

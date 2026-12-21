@@ -77,7 +77,9 @@ defmodule PrismWeb.AquaLiveTest do
 
   import ExUnit.CaptureLog, only: [with_log: 2]
   import Cyfr.Test.ChatFixture, only: [held: 1]
-  import Cyfr.Test.ScriptedBackends, only: [drives!: 4, hello: 1, sent!: 1]
+
+  import Cyfr.Test.ScriptedBackends,
+    only: [drives!: 4, hello: 1, sent!: 1, stands!: 3, status: 1, status: 2]
 
   import Cyfr.Test.AquaPage
 
@@ -819,8 +821,7 @@ defmodule PrismWeb.AquaLiveTest do
       state = card <> ~s( [data-test="member-state"])
       brain = "#aqua-program-claude-code"
       kept = Prima.Instance.Wire.encode_home(ctx.instance, row.id)
-      key = Arca.Cache.Keys.brain_known(Sanctum.Context.actor(ctx), row.id, row.epoch, :account)
-      :ok = Arca.Cache.put(key, :signed_in, 600_000)
+      stands!(ctx, row, account: :signed_in)
 
       ScriptedBackends.refuse_once(fake, "open", "capacity")
       {view, _html} = mount_athanor(conn, "/aqua")
@@ -864,8 +865,7 @@ defmodule PrismWeb.AquaLiveTest do
       brain = "#aqua-program-claude-code"
       kept = Prima.Instance.Wire.encode_home(ctx.instance, row.id)
       actor = Sanctum.Context.actor(ctx)
-      account = Arca.Cache.Keys.brain_known(actor, row.id, row.epoch, :account)
-      :ok = Arca.Cache.put(account, :signed_in, 600_000)
+      stands!(ctx, row, account: :signed_in)
 
       {view, _html} = mount_athanor(conn, "/aqua")
       assert_receive {:session, "open", %{"mode" => "run", "home_id" => ^kept}, _fields}, 5_000
@@ -885,7 +885,7 @@ defmodule PrismWeb.AquaLiveTest do
       # Listed before without a word of its account: neither, at once.
       :ok = Opus.Brain.forget_known(ctx.instance, ctx.athanor_id, row.id)
       listing = Arca.Cache.Keys.brain_known(actor, row.id, row.epoch, :listing)
-      :ok = Arca.Cache.put(listing, %{models: [], access: [], default: nil, plan: nil}, 600_000)
+      :ok = Arca.Cache.put(listing, %{models: [], access: [], default: nil}, 600_000)
       {view, _html} = mount_athanor(conn, "/aqua")
       assert_receive {:session, "open", %{"mode" => "run", "home_id" => ^kept}, _fields}, 5_000
       settled(fn -> has_element?(view, brain <> ~s([data-state="installed"])) end, "neither")
@@ -2848,7 +2848,7 @@ defmodule PrismWeb.AquaLiveTest do
       :ok = member!(ctx, "opencode")
       state = ~s(#aqua-card-opencode [data-test="member-state"])
       key = Arca.Cache.Keys.brain_known(Sanctum.Context.actor(ctx), row.id, row.epoch, :checked)
-      :ok = Arca.Cache.put(key, %{at: DateTime.utc_now(), ready: false}, 600_000)
+      :ok = Arca.Cache.put(key, %{at: DateTime.utc_now(), ready: false, reason: nil}, 600_000)
 
       {view, _html} = mount_athanor(conn, "/aqua")
       loaded!(view, fake, [{row, listing()}])
@@ -7493,8 +7493,7 @@ defmodule PrismWeb.AquaLiveTest do
       :ok = member!(ctx, "openai-codex")
       card = "#aqua-card-claude-code"
       home = claude.id
-      key = Arca.Cache.Keys.brain_known(Sanctum.Context.actor(ctx), home, claude.epoch, :account)
-      :ok = Arca.Cache.put(key, :signed_out, 600_000)
+      stands!(ctx, claude, account: :signed_out)
 
       codex_card = "#aqua-card-openai-codex"
       codex_kept = Prima.Instance.Wire.encode_home(ctx.instance, codex.id)
@@ -7594,10 +7593,7 @@ defmodule PrismWeb.AquaLiveTest do
           "member" => "claude-code"
         })
 
-      key =
-        Arca.Cache.Keys.brain_known(Sanctum.Context.actor(ctx), row.id, row.epoch, :account)
-
-      :ok = Arca.Cache.put(key, :signed_out, 600_000)
+      stands!(ctx, row, account: :signed_out)
 
       state = ~s(#aqua-card-claude-code [data-test="member-state"])
       {view, _html} = mount_athanor(conn, "/aqua")
@@ -7972,7 +7968,7 @@ defmodule PrismWeb.AquaLiveTest do
       row = brain_row!(ctx, "claude-code")
       program = "#aqua-program-claude-code"
       key = Arca.Cache.Keys.brain_known(Sanctum.Context.actor(ctx), row.id, row.epoch, :checked)
-      :ok = Arca.Cache.put(key, %{at: DateTime.utc_now(), ready: false}, 600_000)
+      :ok = Arca.Cache.put(key, %{at: DateTime.utc_now(), ready: false, reason: nil}, 600_000)
       {view, _html} = mount_athanor(conn, "/aqua")
 
       lists!(fake, row, fn -> has_element?(view, program <> ~s([data-state="signed_in"])) end)
@@ -8146,8 +8142,7 @@ defmodule PrismWeb.AquaLiveTest do
       listing = %{
         models: [%{id: "opus", name: "Opus (kept)", efforts: ["high"]}],
         access: [],
-        default: nil,
-        plan: nil
+        default: nil
       }
 
       key = Arca.Cache.Keys.brain_known(Sanctum.Context.actor(ctx), row.id, row.epoch, :listing)
@@ -8470,10 +8465,7 @@ defmodule PrismWeb.AquaLiveTest do
         for name <- [one, two] do
           row = brain_row!(ctx, name)
 
-          key =
-            Arca.Cache.Keys.brain_known(Sanctum.Context.actor(ctx), row.id, row.epoch, :account)
-
-          :ok = Arca.Cache.put(key, :signed_out, 600_000)
+          stands!(ctx, row, account: :signed_out)
           row
         end
 
@@ -9205,8 +9197,8 @@ defmodule PrismWeb.AquaLiveTest do
 
           {:session, "send", %{"lines" => [line]}, _fields} ->
             case Jason.decode!(line) do
-              %{"t" => "models", "id" => id} ->
-                say(fake, row, listed(id, listing, row))
+              %{"t" => t, "id" => id} when t in ["models", "status"] ->
+                say(fake, row, answered(t, id, listing, row))
 
               _another ->
                 :ok
@@ -9249,8 +9241,8 @@ defmodule PrismWeb.AquaLiveTest do
           {:session, "send", %{"lines" => [line]}, %{server: server}}
           when is_map_key(by_id, server) ->
             case Jason.decode!(line) do
-              %{"t" => "models", "id" => id} ->
-                say(fake, by_id[server], listed(id, @listing, by_id[server]))
+              %{"t" => t, "id" => id} when t in ["models", "status"] ->
+                say(fake, by_id[server], answered(t, id, @listing, by_id[server]))
 
               _another ->
                 :ok
@@ -9298,8 +9290,11 @@ defmodule PrismWeb.AquaLiveTest do
             {row, listing} = by_id[server]
 
             case Jason.decode!(line) do
-              %{"t" => "models", "id" => id} -> say(fake, row, listed(id, listing, row))
-              _another -> :ok
+              %{"t" => t, "id" => id} when t in ["models", "status"] ->
+                say(fake, row, answered(t, id, listing, row))
+
+              _another ->
+                :ok
             end
         after
           100 -> :ok
@@ -9346,8 +9341,8 @@ defmodule PrismWeb.AquaLiveTest do
   # The driver's answer to one line the holder wrote it.
   defp answer!(fake, row, said, %{"t" => t} = line) do
     cond do
-      t == "models" ->
-        say(fake, row, listed(line["id"], @listing, row))
+      t in ["models", "status"] ->
+        say(fake, row, answered(t, line["id"], @listing, row))
 
       t == "start" ->
         send(self(), {:driver_start, line})
@@ -9426,6 +9421,25 @@ defmodule PrismWeb.AquaLiveTest do
     end
   end
 
+  # The answer of the driver of `row`, a program that lists `listing`, to a
+  # page's ask: its list, or how it stands, signed in, or as `listing` says.
+  defp answered("models", id, listing, row), do: listed(id, listing, row)
+
+  defp answered("status", id, {:refused, sentence}, _row),
+    do: %{"t" => "refused", "id" => id, "reason" => sentence}
+
+  defp answered("status", id, {:signed_out, _sentence}, _row),
+    do: status(id, %{"account" => "signed_out"})
+
+  # OpenCode has no way to say whether its models need a sign-in, and what
+  # each driver runs is its own (apps/locus/keeper/cmd).
+  defp answered("status", id, _listing, row) do
+    case Arca.ProgramStorage.driver(row) do
+      "cyfr-opencode" -> status(id, %{"account" => "unknown"})
+      _another -> status(id)
+    end
+  end
+
   defp listed(id, {:refused, sentence}, _row),
     do: %{"t" => "refused", "id" => id, "reason" => sentence}
 
@@ -9440,20 +9454,11 @@ defmodule PrismWeb.AquaLiveTest do
   # The models `@listing` names, with the access choices `access` in place
   # of the ones the row's driver lists.
   defp listed(id, {:access, access}, _row),
-    do: %{
-      "t" => "models",
-      "id" => id,
-      "models" => @listing,
-      "access" => access,
-      "account" => "signed_in"
-    }
+    do: %{"t" => "models", "id" => id, "models" => @listing, "access" => access}
 
-  # OpenCode's driver names no account, since OpenCode answers a session
-  # with nothing signed in (apps/locus/keeper/cmd/cyfr-acp).
   defp listed(id, models, row) do
-    driver = Arca.ProgramStorage.driver(row)
-    answer = %{"t" => "models", "id" => id, "models" => models, "access" => driver_access(driver)}
-    if driver == "cyfr-opencode", do: answer, else: Map.put(answer, "account", "signed_in")
+    access = driver_access(Arca.ProgramStorage.driver(row))
+    %{"t" => "models", "id" => id, "models" => models, "access" => access}
   end
 
   # The one access choice each shipped driver lists, in its own words, as

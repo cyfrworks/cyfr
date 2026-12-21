@@ -194,16 +194,7 @@ defmodule Aqua.ModelsTest do
     actor = Context.actor(ctx)
     name = "known-#{System.unique_integer([:positive])}"
 
-    nothing = %{
-      account: nil,
-      listing: nil,
-      version: nil,
-      checked: nil,
-      checking: false,
-      installing: false,
-      install: nil
-    }
-
+    nothing = Opus.Brain.nothing_known()
     agent = %{"program" => name}
     assert Aqua.known_program(ctx, agent) == nothing
 
@@ -220,15 +211,22 @@ defmodule Aqua.ModelsTest do
     assert Aqua.known_program(ctx, agent) == nothing
 
     listing = %{models: [%{id: "opus", name: "Opus", efforts: []}], access: [], default: nil}
-    checked = %{at: ~U[2026-12-09 10:00:00Z], ready: false}
-    known = %{account: :signed_out, listing: listing, version: "2.1.337", checked: checked}
+    checked = %{at: ~U[2026-12-09 10:00:00Z], ready: false, reason: nil}
+    Cyfr.Test.ScriptedBackends.stands!(ctx, row, version: "2.1.337", account: :signed_out)
 
-    for {what, value} <- known do
+    for {what, value} <- [listing: listing, checked: checked] do
       :ok = Arca.Cache.put(Arca.Cache.Keys.brain_known(actor, row.id, row.epoch, what), value)
     end
 
     assert Aqua.known_program(ctx, agent) ==
-             Map.merge(known, %{checking: false, installing: false, install: nil})
+             Map.merge(nothing, %{
+               program: :available,
+               version: "2.1.337",
+               account: :signed_out,
+               offers: [:update, :check],
+               listing: listing,
+               checked: checked
+             })
 
     assert Aqua.known_program(ctx, %{"brain_ref" => "r:local.openai"}) == nothing
 

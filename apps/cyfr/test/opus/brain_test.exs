@@ -538,14 +538,6 @@ defmodule Opus.BrainTest do
   end
 
   describe "what is known of the account" do
-    # What is known of how `row`'s program stands, set as a status left it.
-    defp stands!(ctx, row, known) do
-      key = Arca.Cache.Keys.brain_known(Sanctum.Context.actor(ctx), row.id, row.epoch, :standing)
-      others = ~w(asking listing checked checking installing install)a
-      nothing = Map.drop(Brain.nothing_known(), others)
-      :ok = Arca.Cache.put(key, Map.merge(nothing, Map.new(known)), :timer.hours(1))
-    end
-
     # A turn's program says of its account only that it needs a sign-in: one
     # that started and one that ran claim no sign-in.
     test "a start or a refused post that needs a sign-in says so, and no turn says signed in",
@@ -557,7 +549,7 @@ defmodule Opus.BrainTest do
       harness_started!(fake, row, brain, "boot-one", %{"version" => "2.1.323"})
       assert known.() == %{account: nil, plan: nil}
 
-      stands!(ctx, row, account: :signed_in, plan: "max")
+      Scripted.stands!(ctx, row, account: :signed_in, plan: "max")
       assert :ok = Brain.write(brain, binding, post(binding))
       assert %{"t" => "post", "id" => id} = sent()
 
@@ -573,7 +565,7 @@ defmodule Opus.BrainTest do
       assert known.() == %{account: :signed_out, plan: nil}
       :ok = Brain.close(brain)
 
-      stands!(ctx, row, account: :signed_in)
+      Scripted.stands!(ctx, row, account: :signed_in)
       brain = opened!(fake, row, binding)
       assert :ok = Brain.write(brain, binding, %{"t" => "start", "gen" => 0, "config" => %{}})
       assert %{"t" => "start"} = sent()
@@ -698,7 +690,7 @@ defmodule Opus.BrainTest do
       test "an authentication error, an account read's failure, an idle after an error and a " <>
              "start that names no account neither set nor clear it, known #{inspect(before)}",
            %{fake: fake, ctx: ctx, row: row, binding: binding, before: before} do
-        if before, do: stands!(ctx, row, account: before)
+        if before, do: Scripted.stands!(ctx, row, account: before)
         known = fn -> Brain.known(ctx, row.id, row.epoch).account end
 
         brain = started!(fake, row, binding)
@@ -2422,7 +2414,8 @@ defmodule Opus.BrainTest do
       done = %{"t" => "updated", "id" => update, "change" => "installed", "after" => "2.1.339"}
       say(fake, row, done)
       assert_receive {:installed, {:ok, _versions}}, 5_000
-      assert %{program: :available, version: "2.1.339", asking: false} = known.()
+      # What it left there is said by its next status, which each page asks.
+      assert %{program: :available, version: "2.1.339", offers: nil, asking: false} = known.()
     end
 
     test "a status runs for no turn, no other athanor, no row at another epoch and no row " <>

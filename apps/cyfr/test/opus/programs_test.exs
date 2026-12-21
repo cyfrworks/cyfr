@@ -2787,20 +2787,24 @@ defmodule Opus.ProgramsTest do
       listing = %{
         models: [%{id: "opus", name: "Opus", efforts: []}],
         access: [],
-        default: "opus",
-        plan: "max"
+        default: "opus"
       }
 
-      checked = %{at: ~U[2026-12-09 10:00:00Z], ready: true}
-      install = %{at: ~U[2026-12-09 09:00:00Z], reason: "Claude Code's installer failed."}
+      nothing = Opus.Brain.nothing_known()
+
+      standing =
+        nothing
+        |> Map.take(~w(program version account plan connections offers unanswered)a)
+        |> Map.merge(%{program: :available, version: "2.1.337", account: :signed_in})
 
       known = %{
-        account: :signed_in,
+        standing: standing,
         listing: listing,
-        version: "2.1.337",
-        checked: checked,
-        install: install
+        checked: %{at: ~U[2026-12-09 10:00:00Z], ready: true, reason: nil},
+        install: %{at: ~U[2026-12-09 09:00:00Z], reason: "Claude Code's installer failed."}
       }
+
+      all = nothing |> Map.merge(Map.delete(known, :standing)) |> Map.merge(standing)
 
       places = [{row.id, row.epoch}, {row.id, row.epoch + 1}, {"mcp_another", row.epoch}]
 
@@ -2818,26 +2822,14 @@ defmodule Opus.ProgramsTest do
       Scripted.refuse_once(fake, "home", "unavailable")
       assert {:error, _refused} = Programs.home(ctx.instance, ctx.athanor_id, row.id, :reset)
 
-      assert Opus.Brain.known(ctx, row.id, row.epoch) ==
-               Map.merge(known, %{checking: false, installing: false})
+      assert Opus.Brain.known(ctx, row.id, row.epoch) == all
 
       assert :ok = Programs.home(ctx.instance, ctx.athanor_id, row.id, :reset)
-
-      nothing = %{
-        account: nil,
-        listing: nil,
-        version: nil,
-        checked: nil,
-        checking: false,
-        installing: false,
-        install: nil
-      }
 
       assert Opus.Brain.known(ctx, row.id, row.epoch) == nothing
       assert Opus.Brain.known(ctx, row.id, row.epoch + 1) == nothing
 
-      assert Opus.Brain.known(ctx, "mcp_another", row.epoch) ==
-               Map.merge(known, %{checking: false, installing: false})
+      assert Opus.Brain.known(ctx, "mcp_another", row.epoch) == all
     end
 
     test "a retire that does not land is sent again on every tick until it does",

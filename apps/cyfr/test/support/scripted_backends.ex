@@ -451,6 +451,48 @@ defmodule Cyfr.Test.ScriptedBackends do
   end
 
   @doc """
+  Sets what is known of how `row`'s program stands, as its last status left
+  it (`t:Opus.Brain.standing/0`): `known` over a program there, whose driver
+  runs its updater and its check.
+  """
+  @spec stands!(Sanctum.Context.t() | Prima.Actor.t(), map(), Enumerable.t()) :: :ok
+  def stands!(%Sanctum.Context{} = ctx, row, known),
+    do: stands!(Sanctum.Context.actor(ctx), row, known)
+
+  def stands!(%Prima.Actor{} = actor, row, known) do
+    there = %{
+      program: :available,
+      version: "1.0.0",
+      account: nil,
+      plan: nil,
+      connections: [],
+      offers: [:update, :check],
+      unanswered: nil
+    }
+
+    key = Arca.Cache.Keys.brain_known(actor, row.id, row.epoch, :standing)
+    :ok = Arca.Cache.put(key, Map.merge(there, Map.new(known)), :timer.hours(1))
+  end
+
+  @doc """
+  A driver's answer to the `status` whose id is `id`: a program there, at
+  1.0.0, signed in, with `says` over it; a nil member is left out.
+  """
+  @spec status(String.t(), map()) :: map()
+  def status(id, says \\ %{}) do
+    %{
+      "t" => "status",
+      "id" => id,
+      "program" => "available",
+      "version" => "1.0.0",
+      "account" => "signed_in",
+      "offers" => ["update", "check"]
+    }
+    |> Map.merge(says)
+    |> Map.reject(fn {_member, value} -> value == nil end)
+  end
+
+  @doc """
   Plays the driver of `row` for every process a page opens in its folder
   until `shown` holds: its hello once each session stands, then for each
   command the answer `answers` gives by the command's `t`. A command it

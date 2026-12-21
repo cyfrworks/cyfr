@@ -1602,7 +1602,15 @@ defmodule Opus.Brain do
   # status's to say, its account as it was.
   defp keep(owner, %{"t" => "update"}, {:ok, %{"t" => "updated"} = updated}) do
     version = Wire.program_version(updated["after"])
-    stands(owner, %{program: version && :available, version: version, unanswered: nil})
+
+    # With no `offers` each page knows that no status has answered since.
+    stands(owner, %{
+      program: version && :available,
+      version: version,
+      offers: nil,
+      unanswered: nil
+    })
+
     install_over(owner)
     failure_over(owner, :any)
   end

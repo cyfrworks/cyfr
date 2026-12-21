@@ -322,7 +322,7 @@ defmodule Opus.Programs.Operations do
           "upgrade",
           "Update a program with its own updater, or install it",
           shown_row_args("The program's name; a program a brain drives"),
-          answers: [upgraded_answer()],
+          answers: upgraded_answers(),
           kind: :execute,
           planes: [:external],
           consent: :interactive,
@@ -644,7 +644,7 @@ defmodule Opus.Programs.Operations do
            Arg.new("account", :string,
              nullable: true,
              enum: Opus.Brain.Wire.accounts(),
-             description: "A brain's account, as its last status answered it"
+             description: "A brain's account, as its program last said it"
            )
          ]}
       )
@@ -852,33 +852,49 @@ defmodule Opus.Programs.Operations do
     )
   end
 
-  defp upgraded_answer do
+  defp upgraded_answers do
     alias Prima.Arg
 
-    Arg.new(
-      "versions",
-      {:record,
-       [
-         Arg.new("name", :string, required: true),
-         Arg.new("change", :string,
-           required: true,
-           enum: Opus.Brain.Wire.changes(),
-           description: "What it did; unknown when it ended well and left no version CYFR reads",
-           example: :changed
-         ),
-         Arg.new("before", :string,
-           required: true,
-           nullable: true,
-           description: "The version before, null when it was not installed"
-         ),
-         Arg.new("after", :string,
-           required: true,
-           nullable: true,
-           description: "The version after, null when it named none CYFR reads"
-         )
-       ]},
-      description: "What the update did, and the versions before and after"
-    )
+    before =
+      Arg.new("before", :string,
+        required: true,
+        nullable: true,
+        description: "The version before, null when it was not installed"
+      )
+
+    name = Arg.new("name", :string, required: true)
+
+    [
+      Arg.new(
+        "versions",
+        {:record,
+         [
+           name,
+           Arg.new("change", :string,
+             required: true,
+             enum: Opus.Brain.Wire.changes(),
+             example: :installed
+           ),
+           before,
+           Arg.new("after", :string, required: true)
+         ]},
+        description: "What it did, and the versions before and after"
+      ),
+      Arg.new(
+        "unread",
+        {:record,
+         [
+           name,
+           Arg.new("change", :string,
+             required: true,
+             enum: Opus.Brain.Wire.changes(),
+             example: :unknown
+           ),
+           before
+         ]},
+        description: "It ended well, and left no version CYFR reads"
+      )
+    ]
   end
 
   # `Opus.Brain.status/3`'s answer.
@@ -886,7 +902,7 @@ defmodule Opus.Programs.Operations do
     alias Prima.Arg
 
     Arg.new(
-      "status",
+      "standing",
       {:record,
        [
          Arg.new("name", :string, required: true),
@@ -1881,6 +1897,9 @@ defmodule Opus.Programs.Operations do
   defp handle_upgrade(ctx, args) do
     with {:ok, name, row} <- shown_program(ctx, args) do
       case Opus.Brain.update(ctx, row.id, row.epoch) do
+        {:ok, %{after: nil} = did} ->
+          {:ok, did |> Map.delete(:after) |> Map.put(:name, name)}
+
         {:ok, %{change: _change, before: _before, after: _after} = did} ->
           {:ok, Map.put(did, :name, name)}
 
