@@ -3049,6 +3049,13 @@ defmodule PrismWeb.AquaLiveTest do
       pane = ~s(#set-up-window [data-test="set-up-own-terminal"])
       assert has_element?(view, pane, "Sign in here. Close this when you are finished.")
       refute has_element?(view, pane, "The other way")
+      assert words(view, pane <> " h3") == ["Sign in to OpenAI Codex"]
+
+      # The window names it and holds its one Close: its screen stands alone.
+      for part <- ~w(terminal-name terminal-keep terminal-close),
+          do: refute(has_element?(view, pane <> ~s( [data-test="#{part}"])), part)
+
+      assert words(view, pane <> " button") == ["Close"]
 
       assert words(view, pane <> ~s( [data-test="set-up-terminal-state"])) == [
                "Not signed in yet"

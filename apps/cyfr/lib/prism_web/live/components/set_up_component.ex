@@ -1222,7 +1222,7 @@ defmodule PrismWeb.SetUpComponent do
         <div :if={@shown != :steps} class="flex flex-col min-h-0" data-test="set-up-own-terminal">
           <div class="border-b border-border-default px-5 py-4">
             <h3 :if={@program.sign_in != :optional} class="text-read font-medium text-text-primary">
-              Sign in to {@program.title}, in its own terminal
+              Sign in to {@program.title}{if @shown == :own, do: ", in its own terminal"}
             </h3>
             <p :if={@shown == :sign_in} class="mt-1 text-label text-text-secondary">
               Sign in here. Close this when you are finished.

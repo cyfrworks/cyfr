@@ -373,9 +373,13 @@ defmodule PrismWeb.TerminalComponent do
     required: true,
     doc:
       "%{session, name, kept, ended, attached, closing, back}, as `show/2` left it, " <>
-        "with `opened_at` where the page knows when the session started"
+        "with `opened_at` where the page knows when the session started, and " <>
+        "`sign_in` true for a program's sign-in"
 
-  @doc "The frame of the terminal `terminal` names."
+  @doc """
+  The frame of the terminal `terminal` names. A program's sign-in shows its
+  screen alone: the window it stands in names it and holds its one Close.
+  """
   def frame(assigns) do
     ~H"""
     <div
@@ -383,7 +387,10 @@ defmodule PrismWeb.TerminalComponent do
       class="rounded-lg border border-border-control bg-surface-base"
       data-test="terminal"
     >
-      <div class="flex flex-wrap items-center justify-between gap-2 border-b border-border-default px-4 py-2">
+      <div
+        :if={!@terminal[:sign_in]}
+        class="flex flex-wrap items-center justify-between gap-2 border-b border-border-default px-4 py-2"
+      >
         <span class="text-note text-text-secondary" data-test="terminal-name">
           <span class="font-mono text-text-primary">{@terminal.name}</span>
           — a terminal CYFR runs in the program's own folder<span

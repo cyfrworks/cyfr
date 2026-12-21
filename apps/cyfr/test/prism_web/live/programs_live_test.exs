@@ -1990,6 +1990,9 @@ defmodule PrismWeb.ProgramsLiveTest do
                has_element?(view, ~s(#set-up-window [id$="-screen"][data-session]))
              end)
 
+      for part <- ~w(terminal-name terminal-keep terminal-close),
+          do: refute(has_element?(view, ~s(#set-up-window [data-test="#{part}"])), part)
+
       view |> element(~s([data-test="set-up-sign-in-close"]), "Close") |> render_click()
       assert has_element?(view, "#set-up-sign-in", "Checking…")
       assert has_element?(view, ~s(#set-up-install[data-done="true"]))
