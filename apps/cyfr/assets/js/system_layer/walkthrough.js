@@ -61,9 +61,10 @@ export const GOING_MS = 8000
 // How long a target newly pointed at is kept in sight while the page it is
 // on still draws itself, unless the person moves the page first.
 export const REVEAL_MS = 3000
-// What the hook alone writes: the server's drawing of the card again, at any
-// of its answers, leaves these as they are, so the card and its way there
-// never go until the next frame.
+// What the hook alone writes, of the step it is at: the server's drawing of
+// the same step again, at any of its answers, leaves these as they are, so
+// the card and its way there never go until the next frame. Another step's
+// drawing takes them off (`beforeUpdate`).
 const OWN = {
   "#walkthrough": ["data-away", "data-met"],
   "#walkthrough-ring": ["style"],
@@ -110,6 +111,8 @@ export function cardPlace({ring, keep = ring, width, height, view, clear = null,
 }
 
 const find = (selector) => document.querySelector(selector)
+// The step the server drew in `root`, by its count, and whether it is the offer.
+const stepOf = (root) => `${root.querySelector(".walkthrough-count")?.textContent} ${root.dataset.offer !== undefined}`
 const shows = (el) => el !== null && visible(el)
 
 // What the screen shows of itself, above the keyboard a phone raised.
@@ -144,6 +147,13 @@ const Walkthrough = {
     this.el.addEventListener("keydown", this.onKey)
     this.el.addEventListener("click", this.onClick)
     this.show()
+  },
+
+  beforeUpdate(next) {
+    if (stepOf(next) === stepOf(this.el)) return
+    for (const [part, names] of Object.entries(OWN)) {
+      for (const name of names) find(part)?.removeAttribute(name)
+    }
   },
 
   updated() {

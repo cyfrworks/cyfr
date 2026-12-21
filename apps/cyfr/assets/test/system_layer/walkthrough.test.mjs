@@ -55,6 +55,7 @@ function element(rect, more = {}) {
     getBoundingClientRect() { return this.rect },
     checkVisibility() { return this.rect !== null && !this.hidden },
     closest: () => null, querySelector: () => null, querySelectorAll: () => [],
+    removeAttribute(name) { name === "style" ? (this.style = {}) : delete this.dataset[name.slice("data-".length)] },
     focus() { page.doc.activeElement = this; page.focused.push(this.name) },
     ...more
   }
@@ -108,7 +109,9 @@ function step(dataset) {
   const words = [0, 1, 2].map((n) => ({dataset: {turn: String(n)}, hidden: n > 0}))
   const el = Object.assign(new EventTarget(), {
     dataset: {moves: "0", place: "strip", turns: '[{"when":null,"target":"#it"}]', keep: "[]", ...dataset},
-    querySelector: (s) => all[s],
+    count: "7 of 10",
+    querySelector: (s) => s === ".walkthrough-count" ? {textContent: el.count} : all[s],
+    removeAttribute: card.removeAttribute,
     querySelectorAll: () => words
   })
   const hook = Object.assign(Object.create(Walkthrough), {
@@ -159,16 +162,19 @@ test("a target gone a moment is waited for; one that stays gone offers the way t
   assert.equal(el.dataset.away, undefined)
 })
 
-// The server's answer drawn over the card, as LiveView draws it: every
-// attribute its markup does not hold goes, but those it was told to leave.
-function redrawn({hook, el, ring, card, tip}, given = ["moves", "place", "turns", "keep"]) {
+// The server's answer drawn over the card, as LiveView draws it: the hook is
+// given it first, then every attribute its markup does not hold goes, but
+// those it was told to leave.
+function redrawn({hook, el, ring, card, tip}, {count = el.count, ...data} = {}) {
+  const given = {moves: el.dataset.moves, place: el.dataset.place, turns: el.dataset.turns, keep: el.dataset.keep, ...data}
+  hook.beforeUpdate({dataset: given, querySelector: () => count && {textContent: count}})
   for (const part of [el, ring, card, tip]) {
     const left = page.kept.get(part) || []
-    for (const name of Object.keys(part.dataset)) {
-      if (!given.includes(name) && !left.includes(`data-${name}`)) delete part.dataset[name]
-    }
+    for (const name of Object.keys(part.dataset)) if (!left.includes(`data-${name}`)) delete part.dataset[name]
     if (!left.includes("style")) part.style = {}
   }
+  el.count = count
+  Object.assign(el.dataset, given)
   hook.updated()
 }
 
@@ -193,6 +199,45 @@ test("the server's answer leaves the card where it stands, with its way there, b
   before = drawn()
   redrawn(at)
   assert.deepEqual(drawn(), before)
+})
+
+test("another step's drawing takes off what was written for the one before, before any frame", () => {
+  const away = () => {
+    const at = step()
+    frame(GOING_MS + 100)
+    assert.equal(at.el.dataset.away, "true")
+    assert.equal(at.card.style.visibility, "visible")
+    return at
+  }
+  const bare = ({el, ring, card, tip}, what) => {
+    assert.equal(el.dataset.away, undefined, `${what}: the way there of the step before`)
+    assert.equal(el.dataset.met, undefined, `${what}: done, as the step before`)
+    assert.deepEqual([ring.style, card.style, tip.style, tip.dataset], [{}, {}, {}, {}], `${what}: the place of the step before`)
+  }
+  const moved = away()
+  redrawn(moved, {count: "6 of 10", moves: "1"})
+  bare(moved, "a press")
+  // A view that joined again counts its moves from none.
+  const joined = away()
+  redrawn(joined, {count: "8 of 10"})
+  bare(joined, "a view joined again further on")
+  const left = away()
+  redrawn(left, {count: null})
+  bare(left, "the walkthrough left")
+
+  const it = element(box(400, 300, 200, 40))
+  page.on.set("#it", it)
+  const done = step({turns: '[{"when":null,"target":"#none"},{"when":"#it","target":"#it"}]'})
+  frame()
+  assert.deepEqual([done.el.dataset.met, done.tip.dataset.side], ["true", "right"])
+  redrawn(done, {count: "8 of 10", moves: "1"})
+  bare(done, "a step done")
+  const offered = step({offer: ""})
+  offered.el.count = "1 of 10"
+  frame()
+  assert.equal(offered.card.style.visibility, "visible")
+  redrawn(offered, {moves: "1"})
+  bare(offered, "the offer taken")
 })
 
 test("the first frame with the way there has the card where it stays", () => {
