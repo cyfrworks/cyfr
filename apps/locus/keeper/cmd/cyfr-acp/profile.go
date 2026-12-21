@@ -129,7 +129,9 @@ func programOf(p *profile) brainwire.Program {
 // the headless, changelog and saved-session pages of its CLI. Its instructions are
 // embedded context, since its system prompt has a private place alone. In
 // its `default` mode it asks the person before a call of any MCP tool,
-// CYFR's among them, unless their own settings allow it. It is offered no
+// CYFR's among them, unless their own settings allow it, and its request
+// names the server in the call's input (`ServerName`), CYFR's by the name
+// this process made. It is offered no
 // check: a main agent with `excludeDefaultComponents: true` and `tools: []`
 // was still given `manage_task` at 1.5.16 and 1.6.1, and the reading of MCP
 // resources beside a server of the person's. A removed session leaves its

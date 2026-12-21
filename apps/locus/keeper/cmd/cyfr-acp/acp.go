@@ -21,9 +21,9 @@ import (
 // `session/load`, `session/list`, `session/set_config_option`,
 // `session/prompt`, `session/close` and `session/delete`, each optional one
 // only where the program advertises it, and the `session/cancel`
-// notification. It decides nothing the program asks the person
-// (asksPerson), and answers any other request of the program's with
-// method-not-found (-32601). It reads `session/update` notifications, and
+// notification. What the program asks the person (asksPerson) it carries to
+// the person and back (question.go), and it answers any other request of the
+// program's with method-not-found (-32601). It reads `session/update` notifications, and
 // drops each kind it does not use.
 
 const protocolVersion = 1
@@ -43,6 +43,11 @@ func answerLine(id json.RawMessage, result any) []byte {
 	return line
 }
 
+func errorLine(id json.RawMessage, code int, message string) []byte {
+	line, _ := brainwire.Marshal(map[string]any{"jsonrpc": "2.0", "id": id, "error": map[string]any{"code": code, "message": message}})
+	return line
+}
+
 func refuseLine(id json.RawMessage, method string) []byte {
 	line, _ := brainwire.Marshal(map[string]any{"jsonrpc": "2.0", "id": id,
 		"error": map[string]any{"code": -32601, "message": "CYFR does not answer " + method}})
@@ -51,7 +56,7 @@ func refuseLine(id json.RawMessage, method string) []byte {
 
 // asksPerson says a request of the program's is a question to the person: a
 // permission or a form (ACP's `session/request_permission` and
-// `elicitation/create`). The driver decides none.
+// `elicitation/create`), carried to the person in a turn (question.go).
 func asksPerson(method string) bool {
 	return method == "session/request_permission" || method == "elicitation/create"
 }
@@ -65,14 +70,16 @@ func cancelledLine(m rpc) []byte {
 	return answerLine(m.ID, map[string]any{"outcome": map[string]any{"outcome": "cancelled"}})
 }
 
-// initializeParams advertise no file system, no terminal and no form: the
-// program uses its own tools in its own folder.
+// initializeParams advertise no file system and no terminal, since the
+// program uses its own tools in its own folder, and forms, the elicitation
+// mode the person answers in the thread; never one that opens an address.
 func initializeParams() map[string]any {
 	return map[string]any{
 		"protocolVersion": protocolVersion,
 		"clientCapabilities": map[string]any{
-			"fs":       map[string]any{"readTextFile": false, "writeTextFile": false},
-			"terminal": false,
+			"fs":          map[string]any{"readTextFile": false, "writeTextFile": false},
+			"terminal":    false,
+			"elicitation": map[string]any{"form": map[string]any{}},
 		},
 		"clientInfo": map[string]any{"name": "cyfr", "title": "CYFR", "version": "1"},
 	}
@@ -85,6 +92,9 @@ const (
 	codeInvalidParams  = -32602
 	codeSignIn         = -32000
 	codeNotFound       = -32002
+	// codeRequestCancelled answers a request its sender cancelled
+	// (`$/cancel_request`).
+	codeRequestCancelled = -32800
 )
 
 type rpcError struct {

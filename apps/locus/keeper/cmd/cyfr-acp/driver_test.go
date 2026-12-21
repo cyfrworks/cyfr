@@ -635,34 +635,6 @@ func TestAntigravityTakesToolsFromTheVersionThatKeepsThemApart(t *testing.T) {
 	}
 }
 
-// What a program asks the person in a turn, a permission or a form, is
-// answered by no one: what the turn said and ran is shown, the driver ends
-// `asked`, and the turn is cancelled on the way out, the question with it.
-func TestAQuestionEndsTheTurnUnanswered(t *testing.T) {
-	for words, answer := range map[string]map[string]any{
-		"question": {"outcome": map[string]any{"outcome": "cancelled"}}, "form": {"action": "cancel"},
-	} {
-		s := startDriver(t)
-		startFresh(s, map[string]any{})
-		postText(s, "stp_q", "trn_1", words)
-		got := s.until("ending")
-		if got[len(got)-1]["why"] != "asked" || saidOf(got) != "I need to write. " || len(ofType(got, "own")) != 2 || len(ofType(got, "idle")) != 0 {
-			t.Fatalf("%s: what ran is shown and the end says it asked: %v", words, got)
-		}
-		s.exit()
-		var said struct {
-			Result map[string]any `json:"result"`
-		}
-		raw, _ := os.ReadFile(filepath.Join(s.home, "fake-question.json"))
-		if json.Unmarshal(raw, &said) != nil || !reflect.DeepEqual(said.Result, answer) {
-			t.Fatalf("%s: the question is cancelled and never decided: %s", words, raw)
-		}
-		if log, _ := os.ReadFile(filepath.Join(s.home, "fake-acp.log")); !strings.HasSuffix(string(log), "cancel\nanswered\nclose\n") {
-			t.Fatalf("%s: the turn is cancelled, its question with it, then the session closed: %q", words, log)
-		}
-	}
-}
-
 // A call of CYFR's tool through the socket is an ask, held until its
 // answer, and the answer is the call's result.
 func TestAnAskIsHeldUntilItsAnswer(t *testing.T) {
