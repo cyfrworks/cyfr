@@ -448,21 +448,17 @@ defmodule PrismWeb.AquaLive do
   # checked. How it ended is known with its time (`Opus.Brain.check/3`).
   def handle_event(
         "check_program",
-        %{"program" => name, "id" => id, "epoch" => epoch} = params,
+        %{"program" => name} = params,
         %{assigns: assigns} = socket
       ) do
     {standing, _asks, known} = rows_known(assigns)
     off? = AgentsComponent.check_off?(known, Map.keys(assigns.installs), name)
     member = if is_binary(params["member"]), do: params["member"]
 
-    with {epoch, ""} <- Integer.parse(epoch),
-         shown = {id, epoch},
-         # One replaced or changed since is refused in a sentence.
-         true <- name in standing and (not off? or known[name].shown != shown) do
-      {:noreply, check_program(socket, name, shown, member)}
-    else
-      _off_or_unread -> {:noreply, socket}
-    end
+    shown = SetUpComponent.drawn_row(params)
+    # One replaced or changed since is refused in a sentence.
+    press? = shown != nil and name in standing and (not off? or known[name].shown != shown)
+    {:noreply, if(press?, do: check_program(socket, name, shown, member), else: socket)}
   end
 
   # Refresh: the program asked how it stands.

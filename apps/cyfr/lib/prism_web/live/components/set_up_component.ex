@@ -197,10 +197,12 @@ defmodule PrismWeb.SetUpComponent do
   def handle_event("sign_in", _params, socket),
     do: CyfrWeb.ContextGuard.guard(socket, &{:noreply, terminal(&1, :sign_in)})
 
-  def handle_event("check", _params, socket) do
+  def handle_event("check", params, socket) do
+    shown = drawn_row(params)
+
     CyfrWeb.ContextGuard.guard(
       socket,
-      &{:noreply, if(view(&1.assigns).checking?, do: &1, else: check(&1))}
+      &{:noreply, if(shown == nil or view(&1.assigns).checking?, do: &1, else: check(&1, shown))}
     )
   end
 
@@ -247,7 +249,7 @@ defmodule PrismWeb.SetUpComponent do
 
   # The step the pressed row started the window on (`start/1`).
   defp started(socket, {:sign_in, row}), do: terminal(socket, :sign_in, row)
-  defp started(socket, {:check, _row}), do: check(socket)
+  defp started(socket, {:check, row}), do: check(socket, row || socket.assigns.facts[:shown])
   defp started(socket, {step, row}) when step in [:install, :update], do: install(socket, row)
 
   defp terminal(socket, what, row \\ nil) do
@@ -256,13 +258,13 @@ defmodule PrismWeb.SetUpComponent do
     assign(socket, :shown, what)
   end
 
-  defp check(socket) do
-    %{context: ctx, program: %{name: name}, facts: facts} = socket.assigns
+  defp check(socket, shown) do
+    %{context: ctx, program: %{name: name}} = socket.assigns
     tag = CyfrWeb.ContextGuard.capture(ctx)
 
     socket
     |> pressed(:check)
-    |> start_async(:check, fn -> {tag, checked_on(ctx, name, facts[:shown])} end)
+    |> start_async(:check, fn -> {tag, checked_on(ctx, name, shown)} end)
   end
 
   @doc """
@@ -1222,6 +1224,8 @@ defmodule PrismWeb.SetUpComponent do
                   type="button"
                   phx-click="check"
                   phx-target={@myself}
+                  phx-value-id={@facts[:shown] && elem(@facts.shown, 0)}
+                  phx-value-epoch={@facts[:shown] && elem(@facts.shown, 1)}
                   disabled={@checking?}
                   data-test="set-up-check"
                   class={button_class("secondary", "sm")}

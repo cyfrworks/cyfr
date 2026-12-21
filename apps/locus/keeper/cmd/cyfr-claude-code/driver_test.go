@@ -1237,11 +1237,17 @@ func TestABridgeKilledLeavesNoProcess(t *testing.T) {
 	}
 	var pid int
 	_, _ = fmt.Sscan(string(raw), &pid)
-	for i := 0; syscall.Kill(pid, 0) == nil; i++ {
+	// A killed child is reaped by whoever adopts it, which a container's first
+	// process may never do: until then it is a zombie, which no longer runs.
+	for i := 0; ; i++ {
+		stat, err := os.ReadFile(fmt.Sprintf("/proc/%d/stat", pid))
+		if err != nil || strings.Contains(string(stat), ") Z ") {
+			return
+		}
 		if i == 200 {
 			t.Fatal("what the bridge started outlives it")
 		}
-		time.Sleep(10 * time.Millisecond) // sleep-ok: a killed process is reaped by init, on no event of the test's
+		time.Sleep(10 * time.Millisecond) // sleep-ok: a process's end, on no event of the test's
 	}
 }
 

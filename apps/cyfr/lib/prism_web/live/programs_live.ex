@@ -418,9 +418,9 @@ defmodule PrismWeb.ProgramsLive do
      })}
   end
 
-  def handle_event("test", %{"name" => name, "id" => id, "epoch" => epoch}, socket) do
-    case Integer.parse(epoch) do
-      {epoch, ""} ->
+  def handle_event("test", %{"name" => name} = params, socket) do
+    case SetUpComponent.drawn_row(params) do
+      {id, epoch} ->
         args = %{"name" => name, "id" => id, "epoch" => epoch}
 
         {:noreply,
@@ -428,7 +428,7 @@ defmodule PrismWeb.ProgramsLive do
          |> pressed()
          |> call("Testing #{name}…", {:test, name}, "programs.test", args)}
 
-      _unread ->
+      nil ->
         {:noreply, socket}
     end
   end

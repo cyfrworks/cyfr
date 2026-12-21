@@ -2339,7 +2339,8 @@ defmodule PrismWeb.AquaLiveTest do
     # since is sent no message, which the person never chose to spend.
     for {from, button} <- [
           {"Aqua's line", ~s(#aqua-card-aqua [data-test="check-failed-again"])},
-          {"Set up's window", ~s(#set-up-window [data-test="set-up-check"])}
+          {"Set up's window", ~s(#set-up-window [data-test="set-up-check"])},
+          {"its row", ~s(#aqua-program-opencode [data-test="check"])}
         ] do
       @tag button: button
       test "Check from #{from}, of a row replaced since the page drew it, is refused and sends nothing",
@@ -2353,13 +2354,28 @@ defmodule PrismWeb.AquaLiveTest do
         {view, _html} = mount_athanor(conn, "/aqua")
         lists!(fake, row, fn -> has_element?(view, @pill, "Check failed") and idle?(view) end)
         render_click(view, "set_up", %{"program" => "opencode"})
-        assert has_element?(view, button)
+        drawn = drawn(view, "opencode")
+        named = ~s([phx-value-id="#{drawn["id"]}"][phx-value-epoch="#{drawn["epoch"]}"])
+        assert has_element?(view, button <> named)
 
         {:ok, _gone} =
           Arca.ProgramStorage.delete(actor, row.name, %{id: row.id, epoch: row.epoch})
 
         new = brain_row!(ctx, "opencode")
-        view |> element(button) |> render_click()
+
+        # What that button sent, whatever the page has drawn since.
+        case button do
+          "#set-up-window" <> _in_the_window ->
+            view |> with_target("#set-up") |> render_click("check", drawn)
+
+          "#aqua-card" <> _on_the_page ->
+            render_click(view, "check_program", drawn)
+
+          "#aqua-program" <> _on_its_row ->
+            view |> element(~s(#set-up-window [data-test="set-up-close"])) |> render_click()
+            render_click(view, "set_up", Map.put(drawn, "start", "check"))
+        end
+
         refused = "This program changed since this page showed it, so open the page again."
         settled(fn -> render(view) =~ refused end, "the refusal")
         assert Cyfr.Test.ScriptedBackends.sessions(fake, new.id) == %{}
@@ -3702,13 +3718,17 @@ defmodule PrismWeb.AquaLiveTest do
     test "Sign in on a row replaced since the page drew it is refused", %{conn: conn, ctx: ctx} do
       {_fake, row, view, program} = codex!(conn, ctx)
       actor = Sanctum.Context.actor(ctx)
+      drawn = drawn(view, "openai-codex")
+      named = ~s([phx-value-id="#{drawn["id"]}"][phx-value-epoch="#{drawn["epoch"]}"])
+      assert has_element?(view, program <> ~s( [data-test="sign-in"]) <> named)
       {:ok, _row} = Arca.ProgramStorage.delete(actor, row.name, %{id: row.id, epoch: row.epoch})
       made = %{cap: 0, talk: "brain", home: "kept", command: "cyfr-cursor cursor-agent"}
 
       {:ok, _new} =
         Arca.ProgramStorage.insert(actor, Map.merge(made, %{name: row.name, env: %{}}))
 
-      view |> element(program <> ~s( [data-test="sign-in"])) |> render_click()
+      # What that button sent, whatever the page has drawn since.
+      render_click(view, "set_up", Map.put(drawn, "start", "sign_in"))
       refused = "This program changed since this page showed it, so open the page again."
       window = ~s([data-test="set-up-own-terminal"])
       settled(fn -> has_element?(view, window, refused) end, "the refusal")
