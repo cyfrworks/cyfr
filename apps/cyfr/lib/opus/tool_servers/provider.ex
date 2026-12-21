@@ -192,10 +192,8 @@ defmodule Opus.ToolServers.Provider do
           permission: :admin,
           destroys: "name",
           words: %{
-            title: "Delete the connection",
-            sentence:
-              "It is removed with its address and headers, and its tools stop being offered. " <>
-                "Those switched on in Aqua stay listed there as no longer here until you switch them off.",
+            title: "Remove the connection",
+            sentence: nil,
             labels: [{"deleted", "Removed"}]
           }
         ),

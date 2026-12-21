@@ -207,9 +207,7 @@ defmodule Sanctum.Providers.Webhook do
           destroys: "name",
           words: %{
             title: "Revoke the webhook",
-            sentence:
-              "Its address stops accepting POSTs now, whichever secret signs them, and a " <>
-                "revoked webhook is never turned on again."
+            sentence: "Its address stops working, for good."
           }
         ),
         Operation.new(

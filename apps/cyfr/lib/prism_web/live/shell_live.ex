@@ -2414,6 +2414,7 @@ defmodule PrismWeb.ShellLive do
         args: ask.args,
         bound: ask.bound,
         described: ask.described,
+        sentence: ask.sentence,
         preview: Prima.Confirmation.Preview.encode(ask.preview),
         asker: asker(socket, frame),
         request: id,

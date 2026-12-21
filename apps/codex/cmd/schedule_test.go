@@ -114,7 +114,7 @@ func TestScheduleGet_JSONPrintsJSON(t *testing.T) {
 // the name given, as an update does, asks at a terminal for that name
 // typed, and sends the schedule_id it read, so a schedule made under the
 // name while the question stands is left. Each road says what went:
-// with no terminal the act's sentence once, by the name given, then the
+// with no terminal the act once, by the name given, then the
 // owner's answer; at a terminal the owner's answer after the ask.
 func TestScheduleDelete_AsksForTheNameTypedAndSendsTheIdItRead(t *testing.T) {
 	mark, marked := ops.Destroys["schedule.delete"]
@@ -132,8 +132,8 @@ func TestScheduleDelete_AsksForTheNameTypedAndSendsTheIdItRead(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "Nothing was destroyed") || srv.count() != 1 {
 		t.Fatalf("a wrong name: err = %v, %d calls, want the read alone", err, srv.count())
 	}
-	if !strings.Contains(out, mark.Sentence) {
-		t.Errorf("the ask shows no owner's sentence: %q", out)
+	if mark.Sentence != "" || !strings.HasPrefix(out, "Delete the schedule nightly?\n  Type nightly to go on: ") {
+		t.Errorf("the ask is not the page's question: %q", out)
 	}
 	// The ask names the value asked for as what it is: the name given,
 	// never under the id's label (the walk's S70).
@@ -175,7 +175,7 @@ func TestScheduleDelete_AsksForTheNameTypedAndSendsTheIdItRead(t *testing.T) {
 	}
 	for _, line := range []string{
 		// The id it sent under the id's label, the name given beside it.
-		"schedule.delete schedule_id sched_1 (nightly): " + mark.Sentence,
+		"schedule.delete schedule_id sched_1 (nightly)\n",
 		mark.Labels["name"] + ": nightly",
 		mark.Labels["schedule_id"] + ": sched_1",
 	} {
@@ -183,7 +183,7 @@ func TestScheduleDelete_AsksForTheNameTypedAndSendsTheIdItRead(t *testing.T) {
 			t.Errorf("with no terminal it printed %q, without %q", out, line)
 		}
 	}
-	if strings.Count(out, mark.Sentence) != 1 || strings.Contains(out, "Deleted the schedule") {
+	if strings.Count(out, "schedule.delete") != 1 || strings.Contains(out, "Deleted the schedule") {
 		t.Errorf("with no terminal it said what went more than once: %q", out)
 	}
 }

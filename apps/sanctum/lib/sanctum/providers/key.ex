@@ -141,9 +141,7 @@ defmodule Sanctum.Providers.Key do
           destroys: "name",
           words: %{
             title: "Revoke the API key",
-            sentence:
-              "Anything that calls this CYFR with it is refused from now on, and a revoked key " <>
-                "never works again."
+            sentence: "Whatever uses it stops working, for good."
           }
         ),
         Operation.new(
@@ -166,7 +164,7 @@ defmodule Sanctum.Providers.Key do
           ],
           words: %{
             title: "Replace the secret of the API key",
-            sentence: "The old secret stops working now: whoever uses the key needs the new one."
+            sentence: "The old secret stops working now."
           }
         ),
         Operation.new(

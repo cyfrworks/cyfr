@@ -3646,9 +3646,8 @@ defmodule PrismWeb.AquaLiveTest do
 
       assert ask_card(view) == %{
                title: "Delete the crew member explorer?",
-               sentence:
-                 "Its file is deleted and Aqua no longer hands it work. It cannot be brought back.",
-               label: "Delete crew member"
+               sentence: "It cannot be brought back.",
+               label: "Delete"
              }
 
       assert {:ok, _} = get_agent(ctx, "explorer")
@@ -3683,10 +3682,11 @@ defmodule PrismWeb.AquaLiveTest do
       view |> element("#aqua-restore button[phx-click=ask_restore_shipped]") |> render_click()
 
       assert ask_card(view) ==
-               restore_ask(
-                 "What goes: aqua/aqua.md goes back to what ships. Kept: aqua/crew/scout.md.",
-                 "Restore shipped files"
-               )
+               %{
+                 title: "Reset Aqua's files?",
+                 sentence: "Your changes to 1 file are lost.",
+                 label: "Reset"
+               }
 
       answer_ask(view)
       # The restore runs once the section has the answer, which it then shows.
@@ -3720,10 +3720,11 @@ defmodule PrismWeb.AquaLiveTest do
       view |> element("#aqua-restore button[phx-click=ask_restore_shipped]") |> render_click()
 
       assert ask_card(view) ==
-               restore_ask(
-                 "What goes: aqua/rules.md goes back to what ships.",
-                 "Restore shipped files"
-               )
+               %{
+                 title: "Reset Aqua's files?",
+                 sentence: "Your changes to 1 file are lost.",
+                 label: "Reset"
+               }
 
       assert {:ok, %{content: "Answer in French.\n"}} = Arca.Files.read(actor, "aqua/rules.md")
       answer_ask(view)
@@ -3753,14 +3754,12 @@ defmodule PrismWeb.AquaLiveTest do
       refute "execution.run" in before
 
       view |> element("#aqua-restore button[phx-click=ask_restore_all]") |> render_click()
-      promise = ask_card(view).sentence
-      assert promise =~ "aqua/aqua.md goes back to what ships"
+      assert ask_card(view).sentence == "Your changes to 1 file are lost."
       answer_ask(view)
       assert has_element?(view, "#aqua-restore-result")
       assert {:ok, %{"tools" => restored}} = get_agent(ctx, "aqua")
 
-      refute "execution.run" in restored and promise =~ "what Aqua may use, are kept",
-             "Run execution came back on after the card said " <> promise
+      refute "execution.run" in restored
     end
 
     test "S25 the reset promise when only the crew member and tool choice have changed",
@@ -3771,13 +3770,16 @@ defmodule PrismWeb.AquaLiveTest do
       refute "execution.run" in before
       {view, _} = mount_athanor(conn, "/aqua")
       view |> element("#aqua-restore button[phx-click=ask_restore_all]") |> render_click()
-      promise = ask_card(view).sentence
+
+      assert ask_card(view).sentence ==
+               "1 crew member and your changes to 1 file are lost for good. " <>
+                 "Aqua also stops until you choose what it runs on."
+
       answer_ask(view)
       assert has_element?(view, "#aqua-restore-result")
       assert {:ok, %{"tools" => restored}} = get_agent(ctx, "aqua")
 
-      refute "execution.run" in restored and promise =~ "what Aqua may use, are kept",
-             "Run execution came back on after the card said " <> promise
+      refute "execution.run" in restored
     end
 
     test "removing everything the athanor made deletes a crew member it made too",
@@ -3796,7 +3798,11 @@ defmodule PrismWeb.AquaLiveTest do
 
       # The crew it deletes stands on the card before the press.
       assert ask_card(view) ==
-               restore_ask("What goes: aqua/crew/scout.md is deleted.", "Remove everything")
+               %{
+                 title: "Reset Aqua and delete your crew?",
+                 sentence: "1 crew member is lost for good.",
+                 label: "Reset and delete"
+               }
 
       assert {:ok, _} = get_agent(ctx, "scout")
       answer_ask(view)
@@ -3808,7 +3814,7 @@ defmodule PrismWeb.AquaLiveTest do
       assert has_element?(view, "#aqua-restore-result", "aqua/crew/scout.md")
     end
 
-    # The card said "What goes: Nothing", and its press restored a rules
+    # The card said nothing goes, and its press restored a rules
     # edit made in another tab after it: a reset takes no more than its
     # card showed, and anything changed since refuses it whole.
     test "a restore whose card said Nothing keeps a rules edit made after the card",
@@ -3816,7 +3822,7 @@ defmodule PrismWeb.AquaLiveTest do
       actor = Sanctum.Context.actor(ctx)
       {view, _html} = mount_athanor(conn, "/aqua")
       view |> element("#aqua-restore button[phx-click=ask_restore_shipped]") |> render_click()
-      assert ask_card(view).sentence =~ "What goes: Nothing."
+      assert %{title: "Reset Aqua's files?", sentence: nil} = ask_card(view)
 
       {:ok, _} = Arca.Files.write(actor, "aqua/rules.md", "A change after the card.\n")
       answer_ask(view)
@@ -3836,7 +3842,7 @@ defmodule PrismWeb.AquaLiveTest do
       {:ok, _} = Cyfr.Test.AquaTool.call(ctx, %{"action" => "create", "name" => "scout"})
       {view, _html} = mount_athanor(conn, "/aqua")
       view |> element("#aqua-restore button[phx-click=ask_restore_all]") |> render_click()
-      assert ask_card(view).sentence =~ "scout.md is deleted"
+      assert ask_card(view).sentence == "1 crew member is lost for good."
       answer_ask(view)
       assert has_element?(view, "#aqua-restore-result", "scout.md")
       assert has_element?(view, "#aqua-restore-result", "Kept (0)")
@@ -3862,6 +3868,12 @@ defmodule PrismWeb.AquaLiveTest do
       view
       |> element("#aqua-card-guide button[phx-click=ask_removal]", "Revert to shipped")
       |> render_click()
+
+      assert ask_card(view) == %{
+               title: "Reset guide?",
+               sentence: "Your changes to it are lost.",
+               label: "Reset"
+             }
 
       answer_ask(view)
 
@@ -3962,6 +3974,15 @@ defmodule PrismWeb.AquaLiveTest do
       assert html =~ "Flies to Lisbon."
 
       # A page written after the section read it is not what Remove removes.
+      view |> with_target("#aqua-notes-section") |> render_click("ask_about_remove", %{})
+
+      assert ask_card(view) == %{
+               title: "Remove the about-you page?",
+               sentence: nil,
+               label: "Remove"
+             }
+
+      view |> element(~s(#system-layer [data-test="prompt-dismiss"])) |> render_click()
       {:ok, _} = Aqua.Notes.pin(ctx, "about-you", "Flies to Lisbon on the 3rd.", by_aqua)
       html = view |> with_target("#aqua-notes-section") |> render_click("about_remove", %{})
       assert html =~ "Could not remove it"
@@ -4113,12 +4134,16 @@ defmodule PrismWeb.AquaLiveTest do
       refute has_element?(view, "#aqua-notes-more")
     end
 
-    # The page's question is the owner's sentence, word for word.
-    test "forgetting a note asks in notes.forget's own sentence", %{conn: conn, ctx: ctx} do
+    test "forgetting a note is asked in its title alone", %{conn: conn, ctx: ctx} do
       {:ok, _} = Aqua.Notes.keep(ctx, "plan", "Dinner.")
       {view, _html} = mount_athanor(conn, "/aqua")
       view |> element("#aqua-notes button[phx-click=ask_note_forget]") |> render_click()
-      assert ask_card(view).sentence == Sanctum.Catalog.words("notes.forget").sentence
+
+      assert ask_card(view) == %{
+               title: "Forget the note plan?",
+               sentence: nil,
+               label: "Forget"
+             }
     end
 
     test "a note write refreshes the drawer", %{conn: conn, ctx: ctx} do
@@ -6182,7 +6207,7 @@ defmodule PrismWeb.AquaLiveTest do
           view |> element(pressed) |> render_click()
           %{title: title, sentence: sentence, label: label} = ask_card(view)
           view |> element(~s(#system-layer [data-test="prompt-dismiss"])) |> render_click()
-          Enum.join([title, sentence, label], "\n")
+          Enum.join([title, sentence || "", label], "\n")
         end
 
       assert asks != []
@@ -6209,10 +6234,7 @@ defmodule PrismWeb.AquaLiveTest do
       view |> element("#aqua-restore button[phx-click=ask_restore_shipped]") |> render_click()
 
       assert ask_card(view) ==
-               restore_ask(
-                 "What goes: Nothing. Kept: aqua/crew/Opus.md.",
-                 "Restore shipped files"
-               )
+               %{title: "Reset Aqua's files?", sentence: nil, label: "Reset"}
 
       answer_ask(view)
       assert has_element?(view, "#aqua-restore-result", "Kept (1)")
@@ -9679,19 +9701,6 @@ defmodule PrismWeb.AquaLiveTest do
       "the confirmation used"
     )
   end
-
-  # What a restore asks before it restores: `aqua.reset`'s words, then
-  # what its owner reads the reset would take.
-  defp restore_ask(facts, label),
-    do: %{
-      title: "Restore what ships?",
-      sentence:
-        "What goes is lost: an edited copy goes back to what comes with CYFR, and a " <>
-          "crew member listed as deleted cannot be brought back. Packs of scrolls, and what Aqua " <>
-          "may use, are kept. " <>
-          facts,
-      label: label
-    }
 
   # Whether `task`'s request to start a holder waits in the suspended
   # holders' supervisor's mailbox.

@@ -3957,7 +3957,7 @@ defmodule PrismWeb.ThreadPaneLiveTest do
       pane |> element(@delete) |> render_click()
       render(panel)
 
-      assert %{title: "Delete this thread?", label: "Delete thread"} =
+      assert %{title: "Delete this thread?", label: "Delete"} =
                ask_card(panel, "system-layer-panel")
 
       answer_ask(panel, "system-layer-panel")
@@ -3978,18 +3978,14 @@ defmodule PrismWeb.ThreadPaneLiveTest do
       # As the pane left them, its read mark moved on open.
       listed = Threads.list(actor)
 
-      sentence =
-        deletes() <>
-          " Goes: #{room.title}, explorer's thread and reviewer's thread."
-
       assert has_element?(pane, @delete, "Delete")
       pane |> element(@delete) |> render_click()
       render(panel)
 
       assert ask_card(panel, "system-layer-panel") == %{
-               title: "Delete this thread?",
-               sentence: sentence,
-               label: "Delete thread"
+               title: "Delete this thread and its 2 crew threads?",
+               sentence: "It cannot be brought back.",
+               label: "Delete"
              }
 
       # Asked and not said yes to, nothing was sent: every thread stands.
@@ -4027,15 +4023,13 @@ defmodule PrismWeb.ThreadPaneLiveTest do
       {:ok, explorer} = Threads.crew_thread(actor, room.id, "explorer")
       {panel, pane} = panel_pane(conn, explorer)
 
-      alone = deletes() <> " Goes: explorer's thread."
-
       pane |> element(@delete) |> render_click()
       render(panel)
 
       assert ask_card(panel, "system-layer-panel") == %{
                title: "Delete this thread?",
-               sentence: alone,
-               label: "Delete thread"
+               sentence: deletes(),
+               label: "Delete"
              }
 
       # Its Cancel closes it, and nothing runs.
@@ -4050,18 +4044,62 @@ defmodule PrismWeb.ThreadPaneLiveTest do
           turn: %{agent: "explorer", requested_by: here.user_id, origin: :interactive}
         })
 
-      running =
-        deletes() <> " Goes: explorer's thread. Work: running in explorer's thread, and it stops."
-
       pane |> element(@delete) |> render_click()
       render(panel)
 
       assert ask_card(panel, "system-layer-panel") == %{
                title: "Delete this thread?",
-               sentence: running,
-               label: "Delete thread"
+               sentence: "Work running in it stops, and it cannot be brought back.",
+               label: "Delete"
              }
 
+      Cyfr.Test.Sandbox.end_views()
+    end
+
+    test "a delete that stops work in a thread that read it names that thread, and both when " <>
+           "both have work",
+         %{conn: conn, here: here, thread: room} do
+      actor = Sanctum.Context.actor(here)
+      {:ok, reader} = Threads.daily(actor, Date.add(room.day, -1))
+
+      {:ok, %{turn: turn}} =
+        Aqua.Tape.accept(here, reader.id, %{
+          message: %{author: here.user_id, sent_by: "person", content: "working"},
+          turn: %{agent: "aqua", requested_by: here.user_id, model: "scripted-small"}
+        })
+
+      {:ok, turn} =
+        Aqua.Tape.start_turn(here, turn, %{
+          grant: Cyfr.Test.AttemptFixtures.grant(here.athanor_id),
+          recovery_limit: Aqua.Runner.RecoveryPolicy.max_attempts()
+        })
+
+      {:ok, _} = Aqua.Tape.join_read(here, turn, [room.id], [])
+      {panel, pane} = panel_pane(conn, room)
+
+      asked = fn ->
+        pane |> element(@delete) |> render_click()
+        render(panel)
+        card = ask_card(panel, "system-layer-panel")
+        panel |> element("#system-layer-panel [data-test=prompt-dismiss]") |> render_click()
+        card
+      end
+
+      assert asked.() == %{
+               title: "Delete this thread?",
+               sentence: "Work running in #{reader.title} stops, and it cannot be brought back.",
+               label: "Delete"
+             }
+
+      {:ok, _} =
+        Arca.TurnStorage.accept_message(actor, room.id, %{
+          message: %{author: here.user_id, sent_by: "person", content: "go"},
+          turn: %{agent: "aqua", requested_by: here.user_id, origin: :interactive}
+        })
+
+      assert %{sentence: "Work running in " <> both} = asked.()
+      assert both =~ room.title and both =~ reader.title and both =~ " and "
+      assert String.ends_with?(both, " stops, and it cannot be brought back.")
       Cyfr.Test.Sandbox.end_views()
     end
 
@@ -4395,8 +4433,8 @@ defmodule PrismWeb.ThreadPaneLiveTest do
 
       assert ask_card(panel, "system-layer-panel") == %{
                title: "Archive explorer's thread?",
-               sentence: Sanctum.Catalog.words("thread.archive").sentence,
-               label: "Archive thread"
+               sentence: "explorer's next job starts a new one.",
+               label: "Archive"
              }
 
       assert {:ok, %{retired_at: nil}} = Threads.get(actor, explorer.id)

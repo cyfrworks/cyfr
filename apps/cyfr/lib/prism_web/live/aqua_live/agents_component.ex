@@ -403,8 +403,8 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
       {_button, :reset, event} ->
         {:noreply,
          PrismWeb.AquaLive.RestoreComponent.ask_reset(socket, %{"name" => name},
-           title: name,
-           label: "Revert to shipped",
+           title: "Reset #{name}?",
+           label: "Reset",
            event: event,
            params: %{"name" => name},
            failed: &say(&1, {:member, name}, :error, &2)
@@ -1734,7 +1734,7 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
         nil
 
       agent["provenance"] == "user" ->
-        {"Delete", &Map.put(PrismWeb.Ops.asked("aqua.delete", &1), :label, "Delete crew member"),
+        {"Delete", &Map.put(PrismWeb.Ops.asked("aqua.delete", &1), :label, "Delete"),
          "editor_delete"}
 
       agent["provenance"] == "bundled_modified" ->

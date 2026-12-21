@@ -67,16 +67,17 @@ defmodule Compendium.Desktop do
 
   @typedoc """
   A call the person approves first: the operation's name, its arguments, the preview the person approves it on, the names of
-  the arguments its owner bound, and the details its owner describes of
-  it (`Sanctum.Catalog.describe/3`), which the person is shown beside the
-  preview.
+  the arguments its owner bound, and the details and the one sentence its
+  owner describes of it (`Sanctum.Catalog.describe/3`), which the person
+  is shown beside the preview.
   """
   @type ask :: %{
           operation: String.t(),
           args: map(),
           preview: Prima.Confirmation.Preview.t(),
           bound: [String.t()],
-          described: %{optional(String.t()) => Sanctum.Catalog.detail()}
+          described: %{optional(String.t()) => Sanctum.Catalog.detail()},
+          sentence: String.t() | nil
         }
 
   @typedoc "A frame's binding, as `Sanctum.TinctureAuth.frame_binding/2` answers it."
@@ -306,7 +307,7 @@ defmodule Compendium.Desktop do
   # declaration's own arguments, never an action.
   defp asking(ctx, operation, tool, call) do
     with {:ok, cast} <- takes(operation, tool, call),
-         {:ok, %{details: details, takes: owned}} <-
+         {:ok, %{details: details, takes: owned, sentence: sentence}} <-
            Sanctum.Catalog.describe(ctx, operation, Map.delete(cast, "action")),
          {:ok, cast} <- takes(operation, tool, Map.merge(cast, owned)),
          args = Map.delete(cast, "action"),
@@ -319,7 +320,8 @@ defmodule Compendium.Desktop do
           args: args,
           preview: preview,
           bound: owned |> Map.keys() |> Enum.sort(),
-          described: details
+          described: details,
+          sentence: sentence
         }}}
     end
   end

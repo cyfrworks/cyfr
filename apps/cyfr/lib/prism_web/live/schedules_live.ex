@@ -306,7 +306,7 @@ defmodule PrismWeb.SchedulesLive do
   def handle_event("ask_delete", %{"id" => id}, socket) do
     {:noreply,
      ask_owner(pressed(socket), id, "schedule.delete", %{"schedule_id" => id}, "schedule",
-       label: "Delete schedule",
+       label: "Delete",
        event: "delete"
      )}
   end
@@ -314,7 +314,7 @@ defmodule PrismWeb.SchedulesLive do
   def handle_event("ask_remove_feed", %{"id" => id}, socket) do
     {:noreply,
      ask_owner(pressed(socket), nil, "feed.remove", %{"binding" => id}, "feed",
-       label: "Remove feed",
+       label: "Remove",
        event: "remove_feed"
      )}
   end
@@ -552,12 +552,11 @@ defmodule PrismWeb.SchedulesLive do
   # as it refused, and nothing is asked.
   defp ask_owner(socket, row, operation, args, detail, opts) do
     case Sanctum.Catalog.describe(socket.assigns.context, operation, args) do
-      {:ok, %{details: %{^detail => name}, takes: takes}} when is_binary(name) ->
-        words = Sanctum.Catalog.words(operation)
-
+      {:ok, %{details: %{^detail => name}, takes: takes, sentence: sentence}}
+      when is_binary(name) ->
         SystemLayer.ask(socket, %{
-          title: "#{words.title} #{name}?",
-          sentence: words.sentence,
+          title: PrismWeb.Ops.asked(operation, name).title,
+          sentence: sentence,
           label: Keyword.fetch!(opts, :label),
           event: Keyword.fetch!(opts, :event),
           params: Map.merge(args, takes)

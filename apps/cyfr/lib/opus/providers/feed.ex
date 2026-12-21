@@ -143,7 +143,7 @@ defmodule Opus.Providers.Feed do
           destroys: "binding",
           words: %{
             title: "Remove the feed",
-            sentence: "It stops running, and no result of it arrives again.",
+            sentence: nil,
             labels: [{"feed", "Feed"}, {"binding", "Binding"}]
           }
         ),

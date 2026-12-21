@@ -1619,7 +1619,8 @@ func TestConfirm_AnotherConfirmationOpensWithoutAWrongPassphrasesSentence(t *tes
 // tests/fixtures/confirmation_pending.json holds them: its title and
 // resource as one question, then where it was asked and each detail by
 // the label its preview carries, in the labels' order, a list a line an
-// item, and nowhere the operation's tool.action name.
+// item, and nowhere the operation's tool.action name. Its sentence stands
+// under the question, and an operation that declares none draws nothing there.
 func TestConfirm_AsksTheChangeInItsOperationsWords(t *testing.T) {
 	var v struct {
 		Cases []struct {
@@ -1645,6 +1646,14 @@ func TestConfirm_AsksTheChangeInItsOperationsWords(t *testing.T) {
 		page := html.UnescapeString(body(b.do(http.MethodGet, "/confirm?ref="+ref, "", nil)))
 		if !strings.Contains(page, "<h1>"+c.Question+"</h1>") || operation == "" || strings.Contains(page, operation) {
 			t.Fatalf("%s is not asked as %q:\n%s", operation, c.Question, page)
+		}
+		words, _ := c.Entry["words"].(map[string]any)
+		under := "</h1>\n"
+		if sentence, _ := words["sentence"].(string); sentence != "" {
+			under += "<p>" + sentence + "</p>"
+		}
+		if !strings.Contains(page, under+"\n<dl>") {
+			t.Fatalf("%s does not draw %q alone under its question:\n%s", operation, under, page)
 		}
 		rest := page
 		for _, row := range c.Rows {

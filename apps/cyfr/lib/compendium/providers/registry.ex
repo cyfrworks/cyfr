@@ -171,9 +171,7 @@ defmodule Compendium.Providers.Registry do
           ],
           words: %{
             title: "Revoke the push token",
-            sentence:
-              "Anything publishing with it to its namespace stops being able to. If it is the " <>
-                "token this CYFR holds, get a push token again afterwards.",
+            sentence: "Whatever publishes with it stops working.",
             labels: [{"revoked", "Revoked token"}, {"namespace", "Namespace"}]
           }
         ),
@@ -274,9 +272,7 @@ defmodule Compendium.Providers.Registry do
           # (`Compendium.Registry.Client.remove_member/3`).
           words: %{
             title: "Remove the member",
-            sentence:
-              "They stop being a member of the namespace, and every push token they made for " <>
-                "it is revoked.",
+            sentence: "The push tokens they made stop working.",
             labels: [{"removed", "Removed member"}, {"namespace", "Namespace"}]
           }
         ),

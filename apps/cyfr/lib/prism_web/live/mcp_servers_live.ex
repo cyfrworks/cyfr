@@ -302,16 +302,15 @@ defmodule PrismWeb.McpServersLive do
   # carries the row it was drawn for, by its id, and its confirm removes
   # that row alone.
   def handle_event("ask_delete", %{"name" => name, "id" => id}, socket) do
-    %{title: title, sentence: sentence} = Sanctum.Catalog.words("connections.delete")
-
     {:noreply,
-     SystemLayer.ask(pressed(socket), %{
-       title: "#{title} #{name}?",
-       sentence: sentence,
-       label: "Remove",
-       event: "delete",
-       params: %{"name" => name, "id" => id}
-     })}
+     SystemLayer.ask(
+       pressed(socket),
+       Map.merge(PrismWeb.Ops.asked("connections.delete", name), %{
+         label: "Remove",
+         event: "delete",
+         params: %{"name" => name, "id" => id}
+       })
+     )}
   end
 
   def handle_event("delete", %{"name" => name, "id" => id}, socket) do

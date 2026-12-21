@@ -198,8 +198,7 @@ defmodule Sanctum.Providers.Vault do
           ],
           words: %{
             title: "Add the credential",
-            sentence:
-              "Adding it seals it in your vault, and only what you allow when you are asked may use it.",
+            sentence: "Only what you allow can use it.",
             labels: @sent ++ [{"field_names", "Stored as"}, {"disclosed", "Reagents may read it"}]
           }
         ),
@@ -261,8 +260,7 @@ defmodule Sanctum.Providers.Vault do
           ],
           words: %{
             title: "Replace the value of the credential",
-            sentence:
-              "Replacing it gives what uses it the new value from then on and discards the old one for good."
+            sentence: "The old value is gone for good."
           }
         ),
         Operation.new(
@@ -299,8 +297,7 @@ defmodule Sanctum.Providers.Vault do
           ],
           words: %{
             title: "Widen the reach of the credential",
-            sentence:
-              "Widening it lets it go to more places, or show its fields to what uses it, as listed.",
+            sentence: nil,
             labels: [
               {"destination", "Destination"},
               {"destination_before", "Destination before"},
@@ -376,8 +373,7 @@ defmodule Sanctum.Providers.Vault do
           ],
           words: %{
             title: "Connect an account as the credential",
-            sentence:
-              "Connecting it seals the account's tokens in your vault, and only what you allow when you are asked may use them.",
+            sentence: "Only what you allow can use it.",
             labels: @sent ++ [{"disclosed", "Reagents may read it"}]
           }
         ),
@@ -394,9 +390,7 @@ defmodule Sanctum.Providers.Vault do
           describe: {__MODULE__, :described_revoke},
           words: %{
             title: "Revoke the credential",
-            sentence:
-              "Revoking it stops it working at once and ends its shares. Answers that allowed " <>
-                "something to use it stay but no longer serve: each asks again.",
+            sentence: nil,
             labels: effect_labels()
           }
         ),
@@ -412,9 +406,7 @@ defmodule Sanctum.Providers.Vault do
           describe: {__MODULE__, :described_delete},
           words: %{
             title: "Delete the credential",
-            sentence:
-              "Deleting it erases its value for good and ends its shares. Answers that allowed " <>
-                "something to use it stay but no longer serve: each asks again.",
+            sentence: nil,
             labels: effect_labels()
           }
         )
@@ -858,7 +850,8 @@ defmodule Sanctum.Providers.Vault do
   @doc false
   # What revoking the entry would take now, as the vault reads it
   # (`Sanctum.Vault.impact/3`), for a card and a page to show before the
-  # act; and, from what the act answered, what it took.
+  # act, what still uses the entry its one sentence; and, from what the act
+  # answered, what it took.
   def described_revoke(%Context{} = ctx, %{"id" => id}) when is_binary(id),
     do: described_effect(ctx, id, :revoke)
 
@@ -869,7 +862,7 @@ defmodule Sanctum.Providers.Vault do
 
   @doc false
   # The same, of deleting the entry. That its value was erased is the
-  # receipt's fact alone: before the act, the words' sentence says it.
+  # receipt's fact alone.
   def described_delete(%Context{} = ctx, %{"id" => id}) when is_binary(id),
     do: described_effect(ctx, id, :delete)
 
@@ -882,11 +875,55 @@ defmodule Sanctum.Providers.Vault do
     case Vault.impact(ctx, id, act) do
       {:ok, impact} ->
         took = impact |> took_answer(id, act) |> Map.delete(:value)
-        {:ok, %{details: effect_details(took), takes: %{}}}
+        {:ok, %{details: effect_details(took), takes: %{}, sentence: still_used(impact)}}
 
       {:error, reason} ->
         {:error, fmt(reason)}
     end
+  end
+
+  # What still uses an entry, one of a kind by its name and several by
+  # their count, or nil when nothing does. A revoked entry serves nothing.
+  # Where any of it could not be read, that is said rather than a list
+  # that might be short.
+  defp still_used(%{status: "revoked"}), do: nil
+
+  defp still_used(%{readers: readers, affected: affected})
+       when readers == :unread or affected == :unread,
+       do: "What uses it could not be read."
+
+  defp still_used(%{readers: readers, affected: affected, shares: shares}) do
+    named = [
+      {"the program", "program", readers.programs},
+      {"the connection", "connection", readers.connections}
+    ]
+
+    used =
+      for({one, many, [_ | _] = names} <- named, do: named(one, many, names)) ++
+        for {what, [_ | _] = some} <- [{"reagent", affected}, {"share", shares}],
+            do: counted(some, what)
+
+    case {used, length(readers.programs ++ readers.connections ++ affected ++ shares)} do
+      {[], 0} -> nil
+      {used, 1} -> listed(used) <> " still uses it."
+      {used, _several} -> listed(used) <> " still use it."
+    end
+  end
+
+  defp named(one, _many, [name]), do: "#{one} #{name}"
+  defp named(_one, many, names), do: counted(names, many)
+
+  defp counted([_one], what), do: "1 #{what}"
+  defp counted(many, what), do: "#{length(many)} #{what}s"
+
+  defp listed(used) do
+    said =
+      case Enum.split(used, -1) do
+        {[], [one]} -> one
+        {init, [last]} -> Enum.join(init, ", ") <> " and " <> last
+      end
+
+    String.replace_prefix(said, "the ", "The ")
   end
 
   # What a revoke or a delete answers it took: the entry by its name, the

@@ -376,7 +376,8 @@ defmodule Sanctum.Pairing do
            Authz.confirm(ctx, :pairing_revocation, %{
              operation: "pairing.remove",
              arguments: %{"client_id" => client_id},
-             resource: previewable(Map.get(client, :display_name))
+             resource: previewable(Map.get(client, :display_name)),
+             details: %{"kind" => kind(client)}
            }) do
       case retired(Context.actor(ctx), client) do
         {:ok, row} ->
@@ -408,6 +409,12 @@ defmodule Sanctum.Pairing do
       end
     end
   end
+
+  # What the client is, as its confirmation says it and as the operation's
+  # sentence turns on it: how `retired/2` ends it.
+  defp kind(%{source_kind: "device_cert"}), do: "device"
+  defp kind(%{source_kind: "install"}), do: "CYFR app"
+  defp kind(_signs_in_again), do: "passkey"
 
   # A device and an installation stay out until their person allows them
   # again; a passkey, shared by every browser that syncs it, is signed out.

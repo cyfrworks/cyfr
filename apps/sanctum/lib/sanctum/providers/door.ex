@@ -126,10 +126,7 @@ defmodule Sanctum.Providers.Door do
           planes: [:external],
           words: %{
             title: "Anyone with this CYFR's link can join",
-            sentence:
-              "On, anyone with this CYFR's link, in the app or at its browser address, can join, " <>
-                "and someone removed can come back. Off, only people with an invitation can join; " <>
-                "everyone here stays."
+            sentence: "People you removed can come back too."
           },
           answers: [
             Arg.new(
@@ -166,11 +163,7 @@ defmodule Sanctum.Providers.Door do
           words: %{
             title: "Block",
             sentence:
-              "Their sessions and API keys here end and their athanor is archived. They leave " <>
-                "their group chats, where somebody in the group can seat them again, and their " <>
-                "private chats close, to open again if they come back. The invitations they " <>
-                "hold, or open for their @name, are withdrawn, and the files they offered that " <>
-                "nobody has accepted yet are taken back."
+              "They are signed out, leave their chats, and cannot come back until you unblock them."
           },
           answers: [
             Arg.new(

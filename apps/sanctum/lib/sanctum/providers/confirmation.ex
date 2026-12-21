@@ -239,7 +239,7 @@ defmodule Sanctum.Providers.Confirmation do
         {:record,
          [
            text.("title", []),
-           text.("sentence", [])
+           text.("sentence", description: "Empty when the title says it all")
          ]},
         required: true,
         nullable: true,
@@ -403,17 +403,19 @@ defmodule Sanctum.Providers.Confirmation do
   # and the sentence are read from the declaration, never stored with the
   # record or in its preview, which carries the labels alone.
   defp pending(row, methods, one_step) do
+    preview = Jason.decode!(row.preview)
+
     %{
       ref: row.ref,
       operation: row.operation,
       action: row.action,
-      preview: Jason.decode!(row.preview),
+      preview: preview,
       asker: Jason.decode!(row.asker),
       state: row.state,
       expires_at: row.expires_at,
       methods: methods,
       one_step: one_step,
-      words: words(row.operation)
+      words: words(row.operation, preview["details"] || %{})
     }
   end
 
@@ -456,16 +458,20 @@ defmodule Sanctum.Providers.Confirmation do
   # The title a passkey's page names the change by, beside the record it
   # checks: the same words `pending` answers.
   defp title(operation) do
-    case words(operation) do
+    case words(operation, %{}) do
       %{title: title} when is_binary(title) -> title
       nil -> nil
     end
   end
 
-  defp words(operation) do
+  defp words(operation, details) do
     case Sanctum.Catalog.words(operation) do
-      %{} = words -> Map.take(words, [:title, :sentence])
-      nil -> nil
+      # Text for none too: the CYFR app reads this field as required.
+      %{title: title} = words ->
+        %{title: title, sentence: Prima.Operation.sentence(words, details) || ""}
+
+      nil ->
+        nil
     end
   end
 

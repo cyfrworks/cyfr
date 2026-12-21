@@ -410,8 +410,8 @@ defmodule PrismWeb.FilesLiveTest do
 
     assert ask_card(view) == %{
              title: "Delete data/hello.txt?",
-             sentence: "The file is removed. It cannot be brought back.",
-             label: "Delete file"
+             sentence: "It cannot be brought back.",
+             label: "Delete"
            }
 
     assert Arca.exists?(Sanctum.Context.actor(ctx), ["data", "hello.txt"])
@@ -535,9 +535,9 @@ defmodule PrismWeb.FilesLiveTest do
     |> render_click()
 
     assert ask_card(view) == %{
-             title: "Delete data/archive?",
-             sentence: "The folder and everything in it are removed. It cannot be brought back.",
-             label: "Delete folder"
+             title: "Delete data/archive and everything in it?",
+             sentence: "It cannot be brought back.",
+             label: "Delete"
            }
 
     answer_ask(view)
@@ -744,8 +744,8 @@ defmodule PrismWeb.FilesLiveTest do
 
     assert ask_card(view) == %{
              title: "Delete threads/t1/m1/0-a.png?",
-             sentence: "The file is removed. It cannot be brought back.",
-             label: "Delete file"
+             sentence: "It cannot be brought back.",
+             label: "Delete"
            }
 
     assert Arca.exists?(actor, ["threads", "t1", "m1", "0-a.png"])
@@ -762,9 +762,9 @@ defmodule PrismWeb.FilesLiveTest do
     |> render_click()
 
     assert ask_card(view) == %{
-             title: "Delete threads/t1?",
-             sentence: "The folder and everything in it are removed. It cannot be brought back.",
-             label: "Delete folder"
+             title: "Delete threads/t1 and everything in it?",
+             sentence: "It cannot be brought back.",
+             label: "Delete"
            }
 
     answer_ask(view)

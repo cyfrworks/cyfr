@@ -183,9 +183,7 @@ defmodule Sanctum.Providers.Share do
             # is the owner's fact (`Sanctum.Shares.audience_change/4`).
             words: %{
               title: "Change who may use",
-              sentence:
-                "Who it is offered to changes as listed, within its daily caps: a key is " <>
-                  "used by what each of them allows, and a tincture they visit runs as you.",
+              sentence: "A tincture runs as you when they use it.",
               labels:
                 audience_labels() ++
                   [
@@ -266,14 +264,8 @@ defmodule Sanctum.Providers.Share do
             destroys: "share_id",
             describe: {__MODULE__, :described_revoke},
             words: %{
-              title: "Revoke the share",
-              # What a revoke leaves (`Arca.Shares`, `Arca.FrameState`): the
-              # tincture's saved data stays in its owner's athanor, and its
-              # line in a chat stays as history, a press of it refused.
-              sentence:
-                "The next request through it is refused, its visits end, and what was " <>
-                  "allowed to use it asks again. What a shared tincture saved stays yours, " <>
-                  "and its link in a chat stays but opens nothing.",
+              title: "Stop sharing",
+              sentence: nil,
               labels: [
                 {"shared", "Shared"},
                 {"offered_to", "Offered to"},

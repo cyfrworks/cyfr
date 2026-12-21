@@ -195,7 +195,7 @@ defmodule Sanctum.Gate.CliGenerationTest do
     rendered = Cli.render([destroying, kept])
 
     assert rendered =~
-             ~s("example.delete": {Arg: "name", Person: false, ) <>
+             ~s("example.delete": {Arg: "name", Person: false, Title: "Delete the example", ) <>
                ~s(Sentence: "The example and its \\"files\\" are gone.", ) <>
                ~s(Labels: map[string]string{"count": "Files removed", "name": "Example"}},)
 
@@ -222,7 +222,12 @@ defmodule Sanctum.Gate.CliGenerationTest do
     assert Operation.annotations(by_person)[:consent] == :interactive
 
     assert Cli.render([by_person]) =~
-             ~s("example.revoke": {Arg: "name", Person: true, Sentence: "The example stops working.", )
+             ~s("example.revoke": {Arg: "name", Person: true, Title: "Revoke the example", Sentence: "The example stops working.", )
+
+    # Words with no sentence carry an empty one, which the command prints
+    # nothing for.
+    assert Cli.render([%{by_person | words: %{title: "Revoke the example", sentence: nil}}]) =~
+             ~s("example.revoke": {Arg: "name", Person: true, Title: "Revoke the example", Sentence: "", )
   end
 
   test "drift comparison preserves literals, tokens and comment boundaries" do

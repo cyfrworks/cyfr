@@ -341,8 +341,7 @@ defmodule Aqua.Providers.Aqua do
           destroys: "name",
           words: %{
             title: "Delete the crew member",
-            sentence:
-              "Its file is deleted and Aqua no longer hands it work. It cannot be brought back.",
+            sentence: "It cannot be brought back.",
             labels: [{"deleted", "Deleted"}]
           },
           answers: [
@@ -379,8 +378,7 @@ defmodule Aqua.Providers.Aqua do
           describe: {__MODULE__, :described_reset},
           words: %{
             title: "Restore what ships",
-            sentence:
-              "What goes is lost: an edited copy goes back to what comes with CYFR, and a crew member listed as deleted cannot be brought back. Packs of scrolls, and what Aqua may use, are kept.",
+            sentence: "Your changes are lost.",
             labels: [
               {"consequences", "What goes"},
               {"keeps", "Kept"},
@@ -669,8 +667,7 @@ defmodule Aqua.Providers.Aqua do
           destroys: "name",
           words: %{
             title: "Delete the scroll",
-            sentence:
-              "Its folder leaves its pack with every file in it, and Aqua no longer reads it. It cannot be brought back.",
+            sentence: "It cannot be brought back.",
             labels: [{"deleted", "Deleted"}]
           },
           answers: [
@@ -1810,7 +1807,12 @@ defmodule Aqua.Providers.Aqua do
 
           case Aqua.Files.Template.restore_plan(ctx, unit) do
             {:ok, %{shown: shown}} ->
-              {:ok, %{details: %{"consequences" => [restores(unit)]}, takes: %{"shown" => shown}}}
+              {:ok,
+               %{
+                 details: %{"consequences" => [restores(unit)]},
+                 takes: %{"shown" => shown},
+                 sentence: "Your changes to it are lost."
+               }}
 
             {:error, reason} ->
               restore_refusal(reason, "Aqua or crew member", name)
@@ -1819,7 +1821,12 @@ defmodule Aqua.Providers.Aqua do
         {:all, all?} ->
           case Aqua.Files.Template.plan(ctx, all?) do
             {:ok, plan} ->
-              {:ok, %{details: reset_details(plan), takes: %{"shown" => plan.shown}}}
+              {:ok,
+               %{
+                 details: reset_details(plan),
+                 takes: %{"shown" => plan.shown},
+                 sentence: reset_sentence(plan)
+               }}
 
             {:error, reason} ->
               Logger.error("[Aqua.Providers.Aqua] aqua.reset plan failed: #{inspect(reason)}")
@@ -1841,6 +1848,32 @@ defmodule Aqua.Providers.Aqua do
        kept: %{reverted: reverted, kept: kept}
      }}
   end
+
+  # What a reset loses, by its count: a file it only puts back loses
+  # nothing. The crew it deletes takes with it what Aqua runs on when Aqua
+  # runs on one of them.
+  defp reset_sentence(%{edited: 0, deletes: []}), do: nil
+
+  defp reset_sentence(%{edited: edited, deletes: []}),
+    do: "Your changes to #{counted(edited, "file")} are lost."
+
+  defp reset_sentence(%{edited: edited, deletes: deletes, unseats: unseats}) do
+    crew = counted(length(deletes), "crew member")
+
+    gone =
+      cond do
+        edited > 0 -> "#{crew} and your changes to #{counted(edited, "file")} are lost for good."
+        length(deletes) == 1 -> "#{crew} is lost for good."
+        true -> "#{crew} are lost for good."
+      end
+
+    if unseats,
+      do: gone <> " Aqua also stops until you choose what it runs on.",
+      else: gone
+  end
+
+  defp counted(1, what), do: "1 #{what}"
+  defp counted(n, what), do: "#{n} #{what}s"
 
   defp reset_details(%{restores: restores, deletes: deletes, keeps: keeps} = plan) do
     goes =

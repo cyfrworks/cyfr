@@ -406,18 +406,15 @@ defmodule PrismWeb.SharedThreadLiveTest do
 
     assert has_element?(pane, "#shared-people", bob_name)
 
-    # An add asks first, saying what it gives: the tinctures shared with
-    # this chat are the added person's to open, and they may remove anyone.
+    # An add asks first, saying what it gives: the past is theirs to read,
+    # and they may remove anyone.
     pane |> form("#shared-add", %{"person" => "@#{carol.namespace}"}) |> render_submit()
     render(panel)
 
     assert ask_card(panel, "system-layer-panel") == %{
              title: "Add @#{carol.namespace} to this chat?",
-             sentence:
-               "Someone you add reads the whole chat, its earlier messages too, and can open " <>
-                 "the tinctures shared with it. Everyone in a chat is equal: each may add and " <>
-                 "remove people, the one who made it too.",
-             label: "Add to chat"
+             sentence: "They can read everything said so far, and add or remove people.",
+             label: "Add"
            }
 
     assert seated(alice, thread) == Enum.sort([alice.user_id, bob.user_id])
@@ -434,13 +431,10 @@ defmodule PrismWeb.SharedThreadLiveTest do
     # The chat's ask reaches the panel's layer a round trip after the press.
     render(panel)
 
-    # The owner's words (`shared_thread.remove`'s), naming the person.
     assert ask_card(panel, "system-layer-panel") == %{
-             title: "Remove the seat of #{bob_name}?",
-             sentence:
-               "They no longer read this thread or post in it, and the windows of it they " <>
-                 "have open close; what they said stays.",
-             label: "Remove from thread"
+             title: "Remove #{bob_name} from this chat?",
+             sentence: nil,
+             label: "Remove"
            }
 
     assert seated(alice, thread) == Enum.sort([alice.user_id, bob.user_id, carol.user_id])
@@ -454,9 +448,9 @@ defmodule PrismWeb.SharedThreadLiveTest do
     render(panel)
 
     assert ask_card(panel, "system-layer-panel") == %{
-             title: "Leave this thread?",
-             sentence: "Your messages stay in it for the people who remain.",
-             label: "Leave thread"
+             title: "Leave this chat?",
+             sentence: nil,
+             label: "Leave"
            }
 
     # Its Cancel closes it, and alice stays.
@@ -658,7 +652,7 @@ defmodule PrismWeb.SharedThreadLiveTest do
     pair_id = pair.id
     pane |> element("#shared-archive") |> render_click()
     render(panel)
-    assert %{title: "Archive this thread for you?"} = ask_card(panel, "system-layer-panel")
+    assert %{title: "Archive this chat for you?"} = ask_card(panel, "system-layer-panel")
     answer_ask(panel, "system-layer-panel")
 
     assert_receive %SharedThreadChanged{kind: :changed, user_id: ^alice_id, thread_id: ^pair_id},
@@ -706,8 +700,7 @@ defmodule PrismWeb.SharedThreadLiveTest do
     pane |> element("#shared-leave") |> render_click()
     render(panel)
 
-    assert %{sentence: "Your messages stay in it for the people who remain."} =
-             ask_card(panel, "system-layer-panel")
+    assert %{title: "Leave this chat?", sentence: nil} = ask_card(panel, "system-layer-panel")
 
     # Bob leaves while alice's card, drawn for a thread that goes on, is open.
     {:ok, %{ended: false}} = SharedThreads.leave(instance, bob.user_id, thread.id, false)
@@ -722,10 +715,8 @@ defmodule PrismWeb.SharedThreadLiveTest do
     pane |> element("#shared-leave") |> render_click()
     render(panel)
 
-    assert %{
-             sentence:
-               "You are the last person in it: leaving closes it. Your messages stay in it."
-           } = ask_card(panel, "system-layer-panel")
+    assert %{sentence: "You are the last one in it, so it closes."} =
+             ask_card(panel, "system-layer-panel")
 
     answer_ask(panel, "system-layer-panel")
     render(pane)
@@ -767,11 +758,9 @@ defmodule PrismWeb.SharedThreadLiveTest do
     render(alice_panel)
 
     assert ask_card(alice_panel, "system-layer-panel") == %{
-             title: "Archive this thread for you?",
-             sentence:
-               "It leaves your list and goes on for the others, who are not told. " <>
-                 "Bring it back from Archived chats, where it is marked Archived.",
-             label: "Archive thread"
+             title: "Archive this chat for you?",
+             sentence: nil,
+             label: "Archive"
            }
 
     answer_ask(alice_panel, "system-layer-panel")

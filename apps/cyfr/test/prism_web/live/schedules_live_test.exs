@@ -1289,16 +1289,15 @@ defmodule PrismWeb.SchedulesLiveTest do
       render_submit(view, "create", params)
       assert {:ok, %{id: id}} = schedule(ctx, params)
       name = params["name"]
-      words = Sanctum.Catalog.words("schedule.delete")
 
       view
       |> element(~s(button[phx-click="ask_delete"][phx-value-id="#{id}"]))
       |> render_click()
 
       assert ask_card(view) == %{
-               title: "#{words.title} #{name}?",
-               sentence: words.sentence,
-               label: "Delete schedule"
+               title: "Delete the schedule #{name}?",
+               sentence: nil,
+               label: "Delete"
              }
 
       # Meanwhile the schedule goes, and another is made under its name.
@@ -1448,12 +1447,10 @@ defmodule PrismWeb.SchedulesLiveTest do
       |> element(~s(button[phx-click="ask_remove_feed"][phx-value-id="#{feed.id}"]))
       |> render_click()
 
-      words = Sanctum.Catalog.words("feed.remove")
-
       assert ask_card(view) == %{
-               title: "#{words.title} btc?",
-               sentence: words.sentence,
-               label: "Remove feed"
+               title: "Remove the feed btc?",
+               sentence: nil,
+               label: "Remove"
              }
 
       assert {:ok, _feed} = Arca.CronSchedule.get_feed(actor, feed.id)

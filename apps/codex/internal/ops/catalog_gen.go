@@ -391,12 +391,15 @@ var Glossary = map[string]string{
 // Destroy is what an operation declares it destroys (Prima.Operation's
 // destroys): the argument whose value names it; Person, true when the
 // gate admits only a signed-in person to it (its consent: :interactive),
-// which an API key never is; the operation's words sentence, what a
-// person reads before they type that value; and its words labels, the
+// which an API key never is; the operation's words, what a person is
+// asked before they type that value: the title, a question's start that
+// holds {name} where the name stands inside it, and the sentence, empty
+// for none; and its words labels, the
 // fields of its answer said after it ran, by label.
 type Destroy struct {
 	Arg      string
 	Person   bool
+	Title    string
 	Sentence string
 	Labels   map[string]string
 }
@@ -404,24 +407,24 @@ type Destroy struct {
 // Destroys holds each operation that declares what it destroys, by
 // tool.action.
 var Destroys = map[string]Destroy{
-	"aqua.delete":             {Arg: "name", Person: true, Sentence: "Its file is deleted and Aqua no longer hands it work. It cannot be brought back.", Labels: map[string]string{"deleted": "Deleted"}},
-	"aqua.skill_delete":       {Arg: "name", Person: true, Sentence: "Its folder leaves its pack with every file in it, and Aqua no longer reads it. It cannot be brought back.", Labels: map[string]string{"deleted": "Deleted"}},
-	"connections.delete":      {Arg: "name", Person: false, Sentence: "It is removed with its address and headers, and its tools stop being offered. Those switched on in Aqua stay listed there as no longer here until you switch them off.", Labels: map[string]string{"deleted": "Removed"}},
-	"door.clear_admin":        {Arg: "person", Person: false, Sentence: "They no longer change this CYFR's settings for everyone on it, and keep their account here.", Labels: map[string]string{}},
-	"entry.reset":             {Arg: "reference", Person: false, Sentence: "Its copy is replaced by the version CYFR ships, and every edit made to it is lost.", Labels: map[string]string{"replaced": "Replaced"}},
-	"feed.remove":             {Arg: "binding", Person: false, Sentence: "It stops running, and no result of it arrives again.", Labels: map[string]string{"binding": "Binding", "feed": "Feed"}},
-	"invitation.revoke":       {Arg: "invitation_id", Person: false, Sentence: "Its link admits no one from now on.", Labels: map[string]string{}},
-	"key.revoke":              {Arg: "name", Person: false, Sentence: "Anything that calls this CYFR with it is refused from now on, and a revoked key never works again.", Labels: map[string]string{}},
-	"notes.forget":            {Arg: "name", Person: true, Sentence: "It is gone for everyone here, and Aqua no longer reads it. It cannot be brought back.", Labels: map[string]string{"forgot": "Forgot"}},
-	"oauth.delete_client":     {Arg: "provider", Person: true, Sentence: "Accounts at this provider that connect through it cannot refresh their tokens until another app is set.", Labels: map[string]string{"client_id": "Its client id", "provider": "Provider", "stored": "Its stored details"}},
-	"programs.reset_home":     {Arg: "name", Person: true, Sentence: "Its sessions end, and its sign-in and everything it kept in its folder are removed for good.", Labels: map[string]string{"consequences": "What goes", "emptied": "Emptied"}},
-	"registry.members_remove": {Arg: "target_personal_slug", Person: true, Sentence: "They stop being a member of the namespace, and every push token they made for it is revoked.", Labels: map[string]string{"namespace": "Namespace", "removed": "Removed member"}},
-	"registry.tokens_revoke":  {Arg: "token_id", Person: true, Sentence: "Anything publishing with it to its namespace stops being able to. If it is the token this CYFR holds, get a push token again afterwards.", Labels: map[string]string{"namespace": "Namespace", "revoked": "Revoked token"}},
-	"schedule.delete":         {Arg: "schedule_id", Person: false, Sentence: "It never runs again, and a run of it not yet started does not start.", Labels: map[string]string{"name": "Schedule", "schedule": "Schedule", "schedule_id": "Id"}},
-	"share.revoke":            {Arg: "share_id", Person: true, Sentence: "The next request through it is refused, its visits end, and what was allowed to use it asks again. What a shared tincture saved stays yours, and its link in a chat stays but opens nothing.", Labels: map[string]string{"offered_to": "Offered to", "shared": "Shared", "visits": "Visits ended"}},
-	"shared_thread.remove":    {Arg: "user_id", Person: false, Sentence: "They no longer read this thread or post in it, and the windows of it they have open close; what they said stays.", Labels: map[string]string{"person": "Removed", "user_id": "Person id"}},
-	"thread.delete":           {Arg: "thread", Person: true, Sentence: "Its posts, files and turns go, with every crew thread under it and any record a program keeps of them; each thread that read it forgets what it read, and work running in any of them stops. This cannot be undone.", Labels: map[string]string{"deleted": "Deleted", "forgets": "Forgets it", "goes": "Goes", "not_stopped": "Not confirmed stopped", "readers": "Forgot it", "shown_readers": "Reader ids", "shown_threads": "Thread ids", "shown_working": "Ends work", "stopped": "Stopped", "thread": "Thread", "work": "Work"}},
-	"webhook.revoke":          {Arg: "name", Person: false, Sentence: "Its address stops accepting POSTs now, whichever secret signs them, and a revoked webhook is never turned on again.", Labels: map[string]string{}},
+	"aqua.delete":             {Arg: "name", Person: true, Title: "Delete the crew member", Sentence: "It cannot be brought back.", Labels: map[string]string{"deleted": "Deleted"}},
+	"aqua.skill_delete":       {Arg: "name", Person: true, Title: "Delete the scroll", Sentence: "It cannot be brought back.", Labels: map[string]string{"deleted": "Deleted"}},
+	"connections.delete":      {Arg: "name", Person: false, Title: "Remove the connection", Sentence: "", Labels: map[string]string{"deleted": "Removed"}},
+	"door.clear_admin":        {Arg: "person", Person: false, Title: "Take administrator rights from", Sentence: "They no longer change this CYFR's settings for everyone on it, and keep their account here.", Labels: map[string]string{}},
+	"entry.reset":             {Arg: "reference", Person: false, Title: "Reset", Sentence: "Your changes to it are lost.", Labels: map[string]string{"replaced": "Replaced"}},
+	"feed.remove":             {Arg: "binding", Person: false, Title: "Remove the feed", Sentence: "", Labels: map[string]string{"binding": "Binding", "feed": "Feed"}},
+	"invitation.revoke":       {Arg: "invitation_id", Person: false, Title: "Cancel the invitation", Sentence: "", Labels: map[string]string{}},
+	"key.revoke":              {Arg: "name", Person: false, Title: "Revoke the API key", Sentence: "Whatever uses it stops working, for good.", Labels: map[string]string{}},
+	"notes.forget":            {Arg: "name", Person: true, Title: "Forget the note", Sentence: "", Labels: map[string]string{"forgot": "Forgot"}},
+	"oauth.delete_client":     {Arg: "provider", Person: true, Title: "Remove the {name} sign-in app", Sentence: "Accounts connected through it soon stop working, until you set another.", Labels: map[string]string{"client_id": "Its client id", "provider": "Provider", "stored": "Its stored details"}},
+	"programs.reset_home":     {Arg: "name", Person: true, Title: "Empty {name}'s folder", Sentence: "Its sign-in and everything it kept there are lost.", Labels: map[string]string{"consequences": "What goes", "emptied": "Emptied"}},
+	"registry.members_remove": {Arg: "target_personal_slug", Person: true, Title: "Remove the member", Sentence: "The push tokens they made stop working.", Labels: map[string]string{"namespace": "Namespace", "removed": "Removed member"}},
+	"registry.tokens_revoke":  {Arg: "token_id", Person: true, Title: "Revoke the push token", Sentence: "Whatever publishes with it stops working.", Labels: map[string]string{"namespace": "Namespace", "revoked": "Revoked token"}},
+	"schedule.delete":         {Arg: "schedule_id", Person: false, Title: "Delete the schedule", Sentence: "", Labels: map[string]string{"name": "Schedule", "schedule": "Schedule", "schedule_id": "Id"}},
+	"share.revoke":            {Arg: "share_id", Person: true, Title: "Stop sharing", Sentence: "", Labels: map[string]string{"offered_to": "Offered to", "shared": "Shared", "visits": "Visits ended"}},
+	"shared_thread.remove":    {Arg: "user_id", Person: false, Title: "Remove {name} from this chat", Sentence: "", Labels: map[string]string{"person": "Removed", "user_id": "Person id"}},
+	"thread.delete":           {Arg: "thread", Person: true, Title: "Delete the thread", Sentence: "It cannot be brought back.", Labels: map[string]string{"deleted": "Deleted", "forgets": "Forgets it", "goes": "Goes", "not_stopped": "Not confirmed stopped", "readers": "Forgot it", "shown_readers": "Reader ids", "shown_threads": "Thread ids", "shown_working": "Ends work", "stopped": "Stopped", "thread": "Thread", "work": "Work"}},
+	"webhook.revoke":          {Arg: "name", Person: false, Title: "Revoke the webhook", Sentence: "Its address stops working, for good.", Labels: map[string]string{}},
 }
 
 // Name is the name of tool's action, tool.action (Prima.OperationName):
@@ -3276,7 +3279,7 @@ func (args *EntryCreateArgs) UnmarshalJSON(data []byte) error {
 type EntryDeleteArgs struct {
 	// An entry's reference, kind:publisher.name:version, its kind r for a reagent or t for a tincture (e.g. r:moonmoon69.airtable:0.1.0). Use the entry_ref value from search/list results. For status, omit it for a whole-athanor overview (provenance, shipped versions and superseded flags per entry).
 	Reference string `json:"reference"`
-	// What the person was shown goes with the entry (read it with action=removal first): only those registrations are taken, and the standing answers are forgotten only when it said so and no version of the name remains.
+	// What the person was shown goes with the entry (read it with action=removal first): only those registrations are taken, and the standing answers are forgotten only when `answers` is true and no version of the name remains.
 	Shown EntryDeleteArgsShown `json:"shown"`
 }
 
@@ -3303,7 +3306,7 @@ func (args *EntryDeleteArgs) UnmarshalJSON(data []byte) error {
 type EntryDeleteArgsShown struct {
 	// The ids of the schedules, feeds and webhooks it showed.
 	Registrations []string `json:"registrations"`
-	// Whether it said the standing answers are forgotten.
+	// Whether it showed the last version of the name, whose standing answers are forgotten with it.
 	Answers bool `json:"answers"`
 	// The shares digest it answered, when it named a tincture's shares (absent: it showed none). The removal is refused as changed unless the shares stand exactly as shown.
 	Shares Field[string] `json:"shares,omitzero"`
@@ -10883,7 +10886,8 @@ func (value *ConfirmationPendingAnswerConfirmationsItemMethodsItem) UnmarshalJSO
 }
 
 type ConfirmationPendingAnswerConfirmationsItemWords struct {
-	Title    string `json:"title"`
+	Title string `json:"title"`
+	// Empty when the title says it all
 	Sentence string `json:"sentence"`
 }
 
@@ -12549,7 +12553,7 @@ type EntryRemovalAnswer struct {
 	Last bool `json:"last"`
 	// What would go with it
 	Related []EntryRemovalAnswerRelatedItem `json:"related"`
-	// What a person is shown, in order
+	// What a person is told goes beside the release and its files, none when nothing does
 	Sentences []string `json:"sentences"`
 	// The digest of a tincture's shares, null when none are bound
 	Shares *string `json:"shares"`

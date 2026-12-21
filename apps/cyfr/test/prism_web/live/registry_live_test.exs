@@ -668,6 +668,18 @@ defmodule PrismWeb.RegistryLiveTest do
       end
     end
 
+    test "Yank asks in one sentence, naming the version", %{conn: conn, user: user} do
+      {view, _html} = mount_athanor(conn, "/registry")
+      render_async(view, 5_000)
+      render_click(view, "open-yank", %{"reference" => "r:#{user.namespace}.held:1.0.0"})
+      assert String.trim(text_of(view, "#yank-modal h3")) == "Yank #{user.namespace}.held 1.0.0?"
+
+      assert String.trim(text_of(view, "#yank-modal h3 + p")) ==
+               "Search no longer finds it, but whoever names this version can still install it."
+
+      assert has_element?(view, ~s(#yank-modal button[type="submit"]), "Yank")
+    end
+
     test "a deprecate with no reason is said inside its sheet", %{conn: conn, user: user} do
       refusing_registry!(user)
       reference = "r:#{user.namespace}.held:1.0.0"
@@ -677,8 +689,11 @@ defmodule PrismWeb.RegistryLiveTest do
 
       # What deprecating does, in the sheet and under the page's heading.
       said = view |> render() |> String.split() |> Enum.join(" ")
-      assert said =~ "nobody who has it or installs it is warned."
-      assert said =~ "The registry lists it as deprecated, with your reason."
+
+      assert String.trim(text_of(view, "#deprecate-modal h3")) ==
+               "Deprecate #{user.namespace}.held 1.0.0?"
+
+      assert said =~ "People can still install it, and nobody is warned."
       assert said =~ "Deprecate marks a version as deprecated at the registry, with your reason;"
 
       render_submit(view, "deprecate", %{"reference" => reference, "reason" => "  "})
@@ -1060,10 +1075,8 @@ defmodule PrismWeb.RegistryLiveTest do
       # the token: the page writes none of its own.
       assert ask_card(view) == %{
                title: "Revoke the push token #{@token["id"]}?",
-               sentence:
-                 "Anything publishing with it to its namespace stops being able to. If it is the " <>
-                   "token this CYFR holds, get a push token again afterwards.",
-               label: "Revoke the push token"
+               sentence: "Whatever publishes with it stops working.",
+               label: "Revoke"
              }
 
       assert %{sentence: sentence} = Sanctum.Catalog.words("registry.tokens_revoke")
@@ -1273,11 +1286,9 @@ defmodule PrismWeb.RegistryLiveTest do
       render_click(view, "ask-remove", %{"handle" => "bob"})
 
       assert ask_card(view) == %{
-               title: "Remove the member bob?",
-               sentence:
-                 "They stop being a member of the namespace, and every push token they made for " <>
-                   "it is revoked.",
-               label: "Remove the member"
+               title: "Remove bob from acme.dev?",
+               sentence: "The push tokens they made stop working.",
+               label: "Remove"
              }
 
       refute_received {:registry_request, %{method: "DELETE"}}

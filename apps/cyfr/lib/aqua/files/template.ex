@@ -296,6 +296,7 @@ defmodule Aqua.Files.Template do
   it restores to what ships (an edited copy, or a shipped unit the
   athanor lacks), the athanor-made units it deletes (with `all` true) and
   those it keeps (with `all` false), each as its path under the athanor;
+  `edited`, how many of the restores put back a copy the person changed;
   `unseats`, the member Aqua runs on when the reset deletes it, else nil;
   and `shown`, one fingerprint of that set as it stands, each unit with
   its step and its content's digest, which `reset/3` compares.
@@ -304,6 +305,7 @@ defmodule Aqua.Files.Template do
           {:ok,
            %{
              restores: [String.t()],
+             edited: non_neg_integer(),
              deletes: [String.t()],
              keeps: [String.t()],
              unseats: String.t() | nil,
@@ -320,6 +322,7 @@ defmodule Aqua.Files.Template do
       {:ok,
        %{
          restores: by.(:revert) ++ by.(:pull),
+         edited: length(by.(:revert)),
          deletes: by.(:drop),
          keeps: by.(:keep),
          unseats: unseats,

@@ -1393,10 +1393,14 @@ defmodule Aqua.Providers.ThreadTest do
 
       {:ok, _} = Aqua.Tape.join_read(ctx, turn, [target.id], [])
 
-      assert {:ok, %{details: %{"work" => work}, takes: takes}} =
+      assert {:ok, %{details: %{"work" => work}, takes: takes, sentence: sentence}} =
                Sanctum.Catalog.describe(ctx, "thread.delete", %{"thread" => target.id})
 
       assert work == "Running in #{reader.title}, and it stops"
+
+      assert sentence ==
+               "Work running in #{reader.title} stops, and it cannot be brought back."
+
       turn_id = turn.id
 
       assert takes == %{

@@ -117,7 +117,7 @@ func TestProgramsRestartThatIsNotReadyExitsNonZero(t *testing.T) {
 }
 
 // cyfr connections delete is asked as every destroying act is: at a
-// terminal the owner's sentence and the name typed, a positional name
+// terminal the page's question and the name typed, a positional name
 // included, and nothing else asks; with no terminal it runs unasked and
 // prints what the owner says it removed. It is bound to what it read: the
 // connection is read by its name and the delete carries the id read, so
@@ -138,8 +138,8 @@ func TestConnectionsDeleteAsksForTheNameTypedAndSendsTheIdItRead(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "Nothing was destroyed") || srv.count() != 1 {
 		t.Fatalf("a wrong name: err = %v, %d calls, want the read alone", err, srv.count())
 	}
-	if !strings.Contains(out, mark.Sentence) {
-		t.Fatalf("the ask shows no sentence: %q", out)
+	if mark.Sentence != "" || !strings.HasPrefix(out, "Remove the connection notion?\n  Type the name, notion, to go on: ") {
+		t.Fatalf("the ask is not the page's question: %q", out)
 	}
 
 	srv = newCLIServer(t, "", read, answer)
@@ -169,11 +169,11 @@ func TestConnectionsDeleteAsksForTheNameTypedAndSendsTheIdItRead(t *testing.T) {
 	if _, args := unasked.call(1); args["id"] != "cnx_1" {
 		t.Fatalf("with no terminal the delete sent %v, not the id read", args)
 	}
-	want := "connections.delete name notion: " + mark.Sentence + "\n  Removed: notion\n"
+	want := "connections.delete name notion\n  Removed: notion\n"
 	if !strings.Contains(out, want) {
 		t.Fatalf("with no terminal printed %q, want %q", out, want)
 	}
-	if strings.Count(out, mark.Sentence) != 1 || strings.Contains(out, "Connection 'notion' removed.") {
+	if strings.Count(out, "connections.delete") != 1 || strings.Contains(out, "Connection 'notion' removed.") {
 		t.Errorf("with no terminal it said what went more than once: %q", out)
 	}
 }

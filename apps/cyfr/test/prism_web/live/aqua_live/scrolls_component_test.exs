@@ -301,10 +301,8 @@ defmodule PrismWeb.AquaLive.ScrollsComponentTest do
 
     assert ask_card(view) == %{
              title: "Delete the scroll garden:ivy?",
-             sentence:
-               "Its folder leaves its pack with every file in it, and Aqua no longer reads it. " <>
-                 "It cannot be brought back.",
-             label: "Delete scroll"
+             sentence: "It cannot be brought back.",
+             label: "Delete"
            }
 
     assert {:ok, %{body: "Climb higher."}} = Aqua.skill(ctx, "garden:ivy")
@@ -832,6 +830,15 @@ defmodule PrismWeb.AquaLive.ScrollsComponentTest do
       )
 
     {view, _html} = mount_permissions(conn)
+    view |> section() |> render_click("ask_pack_remove", %{"pack" => "mine"})
+
+    assert ask_card(view) == %{
+             title: "Remove the pack mine and its scrolls?",
+             sentence: "Scrolls you wrote cannot be brought back.",
+             label: "Remove"
+           }
+
+    view |> element(~s(#system-layer [data-test="prompt-dismiss"])) |> render_click()
     open_scroll!(view, "fern")
     view |> element("#aqua-scroll-open button[phx-click=ask_scroll_delete]") |> render_click()
     assert ask_card(view).title =~ "mine:ivy"

@@ -3359,11 +3359,11 @@ defmodule PrismWeb.AquaPanelLiveTest do
       pane |> element(@delete) |> render_click()
       render(panel)
 
-      assert %{title: "Delete this thread?", sentence: sentence, label: "Delete thread"} =
-               ask_card(panel, "system-layer-panel")
-
-      assert String.starts_with?(sentence, Sanctum.Catalog.words("thread.delete").sentence)
-      assert String.ends_with?(sentence, "Work: running in #{today.title}, and it stops.")
+      assert ask_card(panel, "system-layer-panel") == %{
+               title: "Delete this thread?",
+               sentence: "Work running in it stops, and it cannot be brought back.",
+               label: "Delete"
+             }
 
       assert {:ok, _} = Threads.get(Sanctum.Context.actor(me), today.id)
       answer_ask(panel, "system-layer-panel")
@@ -3398,7 +3398,7 @@ defmodule PrismWeb.AquaPanelLiveTest do
       pane |> element(@delete) |> render_click()
       render(panel)
 
-      assert %{title: "Delete this thread?", label: "Delete thread"} =
+      assert %{title: "Delete this thread?", label: "Delete"} =
                ask_card(panel, "system-layer-panel")
 
       assert {:ok, _} = Threads.get(actor, explorer.id)

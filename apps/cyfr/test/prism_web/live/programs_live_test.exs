@@ -1089,9 +1089,8 @@ defmodule PrismWeb.ProgramsLiveTest do
     settings!(view, "aqua-browser")
     view |> element(~s([data-test="reset-folder"])) |> render_click()
     card = ask_card(view)
-    assert card.title == "Empty the folder of aqua-browser?"
-    refute card.sentence =~ "OpenCode"
-    refute card.sentence =~ "Set up installs it again"
+    assert card.title == "Empty aqua-browser's folder?"
+    assert card.sentence == "Its sign-in and everything it kept there are lost."
   end
 
   test "S26 resetting the shipped OpenCode warns that the program goes too",
@@ -1111,7 +1110,12 @@ defmodule PrismWeb.ProgramsLiveTest do
     {view, _} = mount_athanor(conn, "/programs", athanor)
     settings!(view, "opencode")
     view |> element(~s([data-test="reset-folder"])) |> render_click()
-    assert ask_card(view).sentence =~ "OpenCode"
+
+    assert ask_card(view) == %{
+             title: "Empty opencode's folder?",
+             sentence: "You will have to install it and sign in again.",
+             label: "Empty"
+           }
   end
 
   test "S56 the folder limit in the definition keeps the size the person chose" do
@@ -1182,11 +1186,9 @@ defmodule PrismWeb.ProgramsLiveTest do
     view |> element(~s([data-test="reset-folder"])) |> render_click()
 
     assert ask_card(view) == %{
-             title: "Empty the folder of claude?",
-             sentence:
-               "Its sessions end, and its sign-in and everything it kept in its folder are " <>
-                 "removed for good.",
-             label: "Empty folder"
+             title: "Empty claude's folder?",
+             sentence: "Its sign-in and everything it kept there are lost.",
+             label: "Empty"
            }
 
     refute_received {:control, "home", %{"op" => "reset", "home_id" => ^home}, _fields}
@@ -1837,11 +1839,9 @@ defmodule PrismWeb.ProgramsLiveTest do
       view |> element(~s([data-test="reset-folder"])) |> render_click()
 
       assert ask_card(view) == %{
-               title: "Empty the folder of claude-code?",
-               sentence:
-                 "Its sessions end, and its sign-in and everything it kept in its folder are " <>
-                   "removed for good.",
-               label: "Empty folder"
+               title: "Empty claude-code's folder?",
+               sentence: "Its sign-in and everything it kept there are lost.",
+               label: "Empty"
              }
 
       answer_ask(view)

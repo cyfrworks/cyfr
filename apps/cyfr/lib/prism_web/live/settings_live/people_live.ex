@@ -231,13 +231,7 @@ defmodule PrismWeb.SettingsLive.PeopleLive do
         {:noreply,
          SystemLayer.ask(socket, %{
            title: "Cancel #{entry_name(entry)}'s place here?",
-           sentence:
-             if(socket.assigns.open,
-               do:
-                 "They have not joined yet. While anyone with this CYFR's link may join, they " <>
-                   "can still come in by it.",
-               else: "They have not joined yet. Without it they come in only with an invitation."
-             ),
+           sentence: if(socket.assigns.open, do: "They can still join by this CYFR's link."),
            label: "Cancel their place",
            keep: true,
            event: "door_remove",
@@ -271,11 +265,7 @@ defmodule PrismWeb.SettingsLive.PeopleLive do
          |> assign(:menu, nil)
          |> SystemLayer.ask(%{
            title: "Remove #{shown(person)}?",
-           sentence:
-             "They are signed out everywhere: their sessions, API keys and apps here end, " <>
-               "they leave their group chats and their private chats close. They come back " <>
-               "only with an invitation, or while anyone may join, and their private chats " <>
-               "open again then.",
+           sentence: "They are signed out everywhere and leave their chats.",
            label: "Remove",
            event: "door_remove",
            params:
@@ -394,10 +384,7 @@ defmodule PrismWeb.SettingsLive.PeopleLive do
         {:noreply,
          SystemLayer.ask(assign(socket, :menu, nil), %{
            title: "Unblock #{entry_name(entry)}?",
-           sentence:
-             "They can come in again with an invitation, or while anyone may join. Their " <>
-               "private chats open again when they are back; somebody in a group gives them " <>
-               "back its seat.",
+           sentence: nil,
            label: "Unblock",
            # Unblocking lets somebody in: no danger.
            safe: true,
@@ -438,15 +425,13 @@ defmodule PrismWeb.SettingsLive.PeopleLive do
   def handle_event("admin_clear", %{"id" => user_id}, socket),
     do: marking(assign(socket, :menu, nil), "clear_admin", user_id)
 
-  # The switch asks first, saying what each way does.
+  # The switch asks first, in the way it is about to go.
   def handle_event("ask_switch", _params, socket) do
     ask =
       if socket.assigns.open,
         do: %{
-          title: "Only people with an invitation?",
-          sentence:
-            "From now on only people with an invitation can join. Everyone here stays, and " <>
-              "anyone still joining by the link is stopped.",
+          title: "Let only invited people join?",
+          sentence: nil,
           label: "Turn off"
         },
         else: %{

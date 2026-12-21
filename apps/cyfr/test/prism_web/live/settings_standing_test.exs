@@ -128,6 +128,7 @@ defmodule PrismWeb.SettingsStandingTest do
     view |> element(button) |> render_click()
     assert has_element?(view, ~s([data-test="confirm-passkey"]))
     refute has_element?(view, "#system-layer", "until you allow it again")
+    assert has_element?(view, "#system-layer-description", "It can sign in again at once.")
   end
 
   test "Allow again for an installation still requires a fresh request" do

@@ -249,7 +249,14 @@ defmodule PrismWeb.RegistryLive do
   # was shown under: one that is no longer the namespace being managed is
   # refused, nothing sent.
   def handle_event("ask-revoke", %{"id" => id}, socket) do
-    {:noreply, ask_destroy(socket, "registry.tokens_revoke", id, "revoke-token", %{"id" => id})}
+    {:noreply,
+     ask_destroy(
+       socket,
+       PrismWeb.Ops.asked("registry.tokens_revoke", id),
+       "Revoke",
+       "revoke-token",
+       %{"id" => id}
+     )}
   end
 
   def handle_event("revoke-token", %{"id" => id, "slug" => slug}, socket) when is_binary(id) do
@@ -282,10 +289,17 @@ defmodule PrismWeb.RegistryLive do
   end
 
   def handle_event("ask-remove", %{"handle" => handle}, socket) do
+    %{sentence: sentence} = Sanctum.Catalog.words("registry.members_remove")
+    title = "Remove #{handle} from #{socket.assigns.managing}?"
+
     {:noreply,
-     ask_destroy(socket, "registry.members_remove", handle, "remove-member", %{
-       "handle" => handle
-     })}
+     ask_destroy(
+       socket,
+       %{title: title, sentence: sentence},
+       "Remove",
+       "remove-member",
+       %{"handle" => handle}
+     )}
   end
 
   def handle_event("remove-member", %{"handle" => handle, "slug" => slug}, socket)
@@ -446,16 +460,13 @@ defmodule PrismWeb.RegistryLive do
   defp sheet_open?(socket, :yank, reference), do: socket.assigns.yank_pending == reference
   defp sheet_open?(_socket, _act, _reference), do: false
 
-  # The ask of a destroying act, in its owner's declared words: the title
-  # followed by the name of what goes, and the sentence. The namespace
-  # being managed rides on the yes.
-  defp ask_destroy(socket, operation, named, event, params) do
-    %{title: title, sentence: sentence} = Sanctum.Catalog.words(operation)
-
+  # The ask of a destroying act. The namespace being managed rides on the
+  # yes.
+  defp ask_destroy(socket, %{title: title, sentence: sentence}, label, event, params) do
     SystemLayer.ask(socket, %{
-      title: "#{title} #{named}?",
+      title: title,
       sentence: sentence,
-      label: title,
+      label: label,
       event: event,
       params: Map.put(params, "slug", socket.assigns.managing)
     })
@@ -470,6 +481,20 @@ defmodule PrismWeb.RegistryLive do
         :error,
         "The namespace being managed changed since you were asked, so nothing was done."
       )
+
+  # A version as its window names it, by its namespace too, since two
+  # publishers' may share a name; nothing while the window is shut.
+  defp named(nil), do: nil
+
+  defp named(reference) do
+    case Prima.EntryRef.parse(reference) do
+      {:ok, %{namespace: namespace, name: name, version: version}} when is_binary(version) ->
+        "#{namespace}.#{name} #{version}"
+
+      _other ->
+        reference
+    end
+  end
 
   defp failed(:deprecate), do: "Deprecate"
   defp failed(:yank), do: "Yank"
@@ -1209,14 +1234,9 @@ defmodule PrismWeb.RegistryLive do
       >
         <div class="space-y-4">
           <div>
-            <h3 class="text-read font-semibold text-text-primary">Yank entry</h3>
+            <h3 class="text-read font-semibold text-text-primary">Yank {named(@yank_pending)}?</h3>
             <p class="text-note text-text-secondary mt-1">
-              <span class="font-mono text-text-secondary">{@yank_pending}</span>
-            </p>
-            <p class="text-label text-text-muted mt-2">
-              Yanking removes this version from search and unpinned resolution.
-              Anyone who pinned it explicitly can still install it for reproducibility.
-              Reversible by re-publishing a fresh version.
+              Search no longer finds it, but whoever names this version can still install it.
             </p>
           </div>
           <div
@@ -1254,7 +1274,7 @@ defmodule PrismWeb.RegistryLive do
                 disabled={@acting != nil}
                 class={button_class("danger", "sm")}
               >
-                {if @acting, do: "Yanking…", else: "Confirm yank"}
+                {if @acting, do: "Yanking…", else: "Yank"}
               </button>
             </div>
           </form>
@@ -1325,13 +1345,11 @@ defmodule PrismWeb.RegistryLive do
       >
         <div class="space-y-4">
           <div>
-            <h3 class="text-read font-semibold text-text-primary">Deprecate entry</h3>
+            <h3 class="text-read font-semibold text-text-primary">
+              Deprecate {named(@deprecate_pending)}?
+            </h3>
             <p class="text-note text-text-secondary mt-1">
-              <span class="font-mono text-text-secondary">{@deprecate_pending}</span>
-            </p>
-            <p class="text-label text-text-muted mt-2">
-              The version stays installable, and nobody who has it or installs
-              it is warned. The registry lists it as deprecated, with your reason.
+              People can still install it, and nobody is warned.
             </p>
           </div>
           <div
@@ -1370,7 +1388,7 @@ defmodule PrismWeb.RegistryLive do
                 disabled={@acting != nil}
                 class={button_class("secondary", "sm")}
               >
-                {if @acting, do: "Deprecating…", else: "Confirm deprecate"}
+                {if @acting, do: "Deprecating…", else: "Deprecate"}
               </button>
             </div>
           </form>

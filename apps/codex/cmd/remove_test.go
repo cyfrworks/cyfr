@@ -19,11 +19,7 @@ import (
 // asking and still takes only what it printed.
 func TestRemove_PrintsWhatGoesAndSendsWhatItPrinted(t *testing.T) {
 	t.Setenv("CYFR_NO_INTERACTIVE", "1")
-	sentences := []string{
-		"It is deleted from this athanor with its schedule nightly.",
-		"Its webhook on-push is revoked, and its name is not used again.",
-		"The standing answers given for it in this athanor are forgotten.",
-	}
+	sentences := []string{"Its schedule nightly and webhook on-push go with it."}
 	preview := contractAnswer(t, "entry.removal", "preview", "least", map[string]any{
 		"last": true,
 		"related": []map[string]any{
@@ -76,13 +72,13 @@ func TestRemove_PrintsWhatGoesAndSendsWhatItPrinted(t *testing.T) {
 	}
 }
 
-// A version removed while another remains names nothing: the delete still
-// says so, an empty list and no answers forgotten.
+// A version removed while another remains names nothing: nothing is
+// printed before the receipt, and the delete says so, an empty list and
+// no answers forgotten.
 func TestRemove_OneOfTwoVersionsSendsNothingShown(t *testing.T) {
 	t.Setenv("CYFR_NO_INTERACTIVE", "1")
-	sentence := "It is deleted from this athanor. Its other versions stay, and nothing else goes with it."
 	preview := contractAnswer(t, "entry.removal", "preview", "least", map[string]any{
-		"last": false, "related": []any{}, "sentences": []string{sentence},
+		"last": false, "related": []any{}, "sentences": []string{},
 	})
 	deleted := contractAnswer(t, "entry.delete", "receipt", "least", map[string]any{
 		"status": "deleted", "reference": "r:local.x:0.2.0", "removed_with": []any{}, "answers_forgotten": 0,
@@ -93,7 +89,7 @@ func TestRemove_OneOfTwoVersionsSendsNothingShown(t *testing.T) {
 	if err != nil {
 		t.Fatalf("cyfr remove: %v\n%s", err, out)
 	}
-	if !strings.Contains(out, sentence+"\n") || !strings.Contains(out, "Removed 'r:local.x:0.2.0'.\n") {
+	if out != "Removed 'r:local.x:0.2.0'.\n" {
 		t.Fatalf("printed %q", out)
 	}
 	_, args := srv.call(1)
@@ -134,7 +130,7 @@ func runRemoveSplit(t *testing.T, srv *cliServer, args ...string) (string, strin
 // result's JSON; the delete sends what it showed.
 func TestRemove_JSONShowsThePreviewOnStderr(t *testing.T) {
 	t.Setenv("CYFR_NO_INTERACTIVE", "1")
-	preview := `{"last":true,"related":[{"id":"hook-1","kind":"webhook","name":"on-push"}],"sentences":["It is deleted from this athanor.","Its webhook on-push is revoked, and its name is not used again.","The standing answers given for it in this athanor are forgotten."],"shares":null}`
+	preview := `{"last":true,"related":[{"id":"hook-1","kind":"webhook","name":"on-push"}],"sentences":["Its webhook on-push goes with it."],"shares":null}`
 	deleted := `{"status":"deleted","reference":"r:local.x:0.2.0","removed_with":[{"kind":"webhook","name":"on-push"}],"answers_forgotten":1}`
 	srv := newCLIServer(t, "", preview, deleted)
 
@@ -142,8 +138,7 @@ func TestRemove_JSONShowsThePreviewOnStderr(t *testing.T) {
 	if err != nil || srv.count() != 2 {
 		t.Fatalf("calls %d, err %v, stderr %q", srv.count(), err, stderr)
 	}
-	want := "It is deleted from this athanor.\nIts webhook on-push is revoked, and its name is not used again.\n" +
-		"The standing answers given for it in this athanor are forgotten.\n"
+	want := "Its webhook on-push goes with it.\n"
 	if stderr != want {
 		t.Fatalf("stderr %q, want the preview %q", stderr, want)
 	}
@@ -158,7 +153,7 @@ func TestRemove_JSONShowsThePreviewOnStderr(t *testing.T) {
 func TestRemove_AnUnwrittenPreviewRefusesTheDelete(t *testing.T) {
 	t.Setenv("CYFR_NO_INTERACTIVE", "1")
 	for _, args := range [][]string{{"remove", "r:local.x:0.2.0"}, {"remove", "r:local.x:0.2.0", "--json"}} {
-		preview := `{"last":true,"related":[{"id":"hook-1","kind":"webhook","name":"on-push"}],"sentences":["It is deleted from this athanor."],"shares":null}`
+		preview := `{"last":true,"related":[{"id":"hook-1","kind":"webhook","name":"on-push"}],"sentences":["Its webhook on-push goes with it."],"shares":null}`
 		srv := newCLIServer(t, "", preview, `{"status":"deleted"}`)
 		// A file opened only for reading, handed as the stream: every
 		// write to it fails, on every platform the command line is

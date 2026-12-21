@@ -76,6 +76,73 @@ defmodule Cyfr.DeclaredOperationsTest do
       end
     end
 
+    # The questions the user approved, word for word: a declaration that
+    # changes one, or loses its sentence, fails here. `nil` is a title that
+    # says it all, or an owner that says the sentence of each call.
+    @questions %{
+      "aqua.delete" => {"Delete the crew member", "It cannot be brought back."},
+      "aqua.skill_delete" => {"Delete the scroll", "It cannot be brought back."},
+      "aqua.reset" => {"Restore what ships", "Your changes are lost."},
+      "connections.delete" => {"Remove the connection", nil},
+      "door.deny" =>
+        {"Block",
+         "They are signed out, leave their chats, and cannot come back until you unblock them."},
+      "door.switch" =>
+        {"Anyone with this CYFR's link can join", "People you removed can come back too."},
+      "entry.reset" => {"Reset", "Your changes to it are lost."},
+      "feed.remove" => {"Remove the feed", nil},
+      "invitation.revoke" => {"Cancel the invitation", nil},
+      "key.revoke" => {"Revoke the API key", "Whatever uses it stops working, for good."},
+      "key.rotate" => {"Replace the secret of the API key", "The old secret stops working now."},
+      "notes.forget" => {"Forget the note", nil},
+      "oauth.delete_client" =>
+        {"Remove the {name} sign-in app",
+         "Accounts connected through it soon stop working, until you set another."},
+      "pairing.remove" =>
+        {"End its access here",
+         {"kind",
+          %{
+            "device" => "It stays out until you allow it again.",
+            "CYFR app" => "It stays out until you allow it again.",
+            "passkey" => "It can sign in again at once."
+          }}},
+      "programs.create" => {"Add the program", nil},
+      "programs.update" => {"Change the program", nil},
+      "programs.delete" => {"Remove the program", nil},
+      "programs.remove_disk" =>
+        {"Remove the disk of", "Their files and their programs' sign-ins are gone for good."},
+      "programs.reset_home" =>
+        {"Empty {name}'s folder", "Its sign-in and everything it kept there are lost."},
+      "registry.members_remove" =>
+        {"Remove the member", "The push tokens they made stop working."},
+      "registry.tokens_revoke" =>
+        {"Revoke the push token", "Whatever publishes with it stops working."},
+      "schedule.delete" => {"Delete the schedule", nil},
+      "share.revoke" => {"Stop sharing", nil},
+      "share.set_audience" => {"Change who may use", "A tincture runs as you when they use it."},
+      "shared_thread.remove" => {"Remove {name} from this chat", nil},
+      "thread.aloud" =>
+        {"Paste aloud into the chat",
+         "Everyone in it can read them, and they cannot be taken back."},
+      "thread.archive" => {"Archive the thread", nil},
+      "thread.delete" => {"Delete the thread", "It cannot be brought back."},
+      "vault.authorize" =>
+        {"Connect an account as the credential", "Only what you allow can use it."},
+      "vault.create" => {"Add the credential", "Only what you allow can use it."},
+      "vault.delete" => {"Delete the credential", nil},
+      "vault.rebind" => {"Widen the reach of the credential", nil},
+      "vault.revoke" => {"Revoke the credential", nil},
+      "vault.rotate" =>
+        {"Replace the value of the credential", "The old value is gone for good."},
+      "webhook.revoke" => {"Revoke the webhook", "Its address stops working, for good."}
+    }
+
+    test "each question a person approved is declared word for word" do
+      for {name, {title, sentence}} <- @questions do
+        assert %{title: ^title, sentence: ^sentence} = Sanctum.Catalog.words(name), name
+      end
+    end
+
     test "a tincture may request an act that declares no words only from the list that shrinks" do
       unworded =
         for {tool, {_provider, %{operations: operations}}} <- Sanctum.Catalog.operations(),

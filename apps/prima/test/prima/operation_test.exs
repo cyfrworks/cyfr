@@ -212,7 +212,7 @@ defmodule Prima.OperationTest do
     refute Map.has_key?(Operation.tool([op]).annotations.actions["run"], :host)
   end
 
-  test "words are a title, a sentence and labels by detail name, absent from the views" do
+  test "words are a title, a sentence or none, and labels by detail name, absent from the views" do
     words = %{
       title: "Make the API key",
       sentence: "It runs what its scope allows.",
@@ -237,13 +237,33 @@ defmodule Prima.OperationTest do
     assert op.words == nil
     assert worded.words == words
 
+    assert %{} = Operation.tool([%{op | words: %{words | sentence: nil}}])
+
+    by_kind = %{words | sentence: {"kind", %{"device" => "It stays out."}}}
+    assert %{} = Operation.tool([%{op | words: by_kind}])
+    assert Operation.sentence(by_kind, %{"kind" => "device"}) == "It stays out."
+    assert Operation.sentence(by_kind, %{"kind" => "another"}) == nil
+    assert Operation.sentence(by_kind, %{}) == nil
+    assert Operation.sentence(words, %{}) == words.sentence
+
+    assert Operation.title(words, "ci") == "Make the API key ci"
+    inside = %{words | title: "Empty {name}'s folder"}
+    assert Operation.title(inside, "{name}") == "Empty {name}'s folder"
+    assert Operation.title(inside, "codex") == "Empty codex's folder"
+    assert Operation.title(inside, nil) == "Empty folder"
+
+    assert Operation.title(%{words | title: "Remove {name} from this chat"}, nil) ==
+             "Remove from this chat"
+
     assert Operation.tool([worded]).annotations == Operation.tool([op]).annotations
     assert Operation.tool([worded]).input_schema == Operation.tool([op]).input_schema
 
     for bad <- [
           %{title: "Make the API key"},
           %{words | title: ""},
-          %{words | sentence: nil},
+          %{words | sentence: ""},
+          %{words | sentence: {"kind", %{}}},
+          %{words | sentence: {"kind", %{"device" => ""}}},
           %{words | labels: [{"scope", ""}]},
           %{words | labels: %{"scope" => "What it may do"}},
           %{words | labels: [{"scope", "What it may do"}, {"scope", "Its scope"}]},

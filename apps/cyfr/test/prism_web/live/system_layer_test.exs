@@ -1444,7 +1444,8 @@ defmodule PrismWeb.SystemLayerTest do
           frame_thread: :unbound,
           frame_ref: %{publisher: "local", name: "planner", version: "1.0.0"},
           bound: [],
-          described: %{}
+          described: %{},
+          sentence: nil
         }
       })
 
@@ -2278,6 +2279,9 @@ defmodule PrismWeb.SystemLayerTest do
 
       assert has_element?(view, "#system-layer-title", "Add the program #{name}?")
       refute render(view) =~ "Confirm programs.create"
+      # Its operation declares no sentence: the list says it.
+      refute has_element?(view, "#system-layer-description")
+      refute has_element?(view, "#system-layer-dialog[aria-describedby]")
     end
 
     test "opens on every client from the stream, shows the preview in its operation's words before the proof, and is confirmed by its ref",
@@ -3543,7 +3547,8 @@ defmodule PrismWeb.SystemLayerTest do
           frame_thread: :unbound,
           frame_ref: %{publisher: "local", name: "planner", version: "1.0.0"},
           bound: [],
-          described: %{}
+          described: %{},
+          sentence: nil
         }
       }
     end
