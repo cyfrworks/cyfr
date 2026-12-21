@@ -626,6 +626,109 @@ defmodule PrismWeb.ShellDesktopTest do
       assert waiting(ctx, user) == []
     end
 
+    # The sentence under the open request's title, or nil when the card
+    # draws none, the request then refused so another may be asked.
+    defp said_of(view, app, operation, args, call) do
+      verb!(view, app, :request, %{"operation" => operation, "args" => args, "call" => call})
+      assert %{"call" => ^call, "request" => _} = answer!(view, app, "requested")
+      assert has_element?(view, prompt())
+      under = "#system-layer-desktop-description"
+
+      said =
+        if has_element?(view, under),
+          do:
+            view
+            |> element(under)
+            |> render()
+            |> LazyHTML.from_fragment()
+            |> LazyHTML.text()
+            |> String.trim()
+
+      click!(view, "request-refuse")
+      assert %{"call" => ^call} = answer!(view, app, "decided")
+      said
+    end
+
+    # The card of a tincture's request says what the owner answers for the
+    # call it asks, as the page does, and nothing where the owner has
+    # nothing to say.
+    test "a request to end a key says what still uses it, and nothing of one nothing uses",
+         %{conn: conn, user: user, athanor: athanor} do
+      ctx = Sanctum.TestContext.via(person(user, athanor), :prism)
+
+      [used, idle] =
+        for name <- ["bridge-token", "idle-token"] do
+          {:ok, %{entry: entry}} =
+            Sanctum.TestContext.confirming(
+              ctx,
+              &Sanctum.Gate.call_external("vault", &1, %{
+                "action" => "create",
+                "name" => name,
+                "kind" => "api_key",
+                "fields" => %{"KEY" => "a-value"},
+                "destination" => %{"hosts" => ["example.com"]}
+              })
+            )
+
+          entry
+        end
+
+      {:ok, _} =
+        Sanctum.Gate.call_external("connections", ctx, %{
+          "action" => "create",
+          "name" => "bridge",
+          "config" => %{
+            "url" => "https://example.com/mcp",
+            "headers" => %{"Authorization" => "vault:bridge-token"}
+          }
+        })
+
+      view = shell!(conn)
+      app = planner!(view)
+
+      assert said_of(view, app, "vault.revoke", %{"id" => used.id}, 21) ==
+               "The connection bridge still uses it."
+
+      assert said_of(view, app, "vault.revoke", %{"id" => idle.id}, 22) == nil
+    end
+
+    test "a request to archive a crew member's thread says its next job starts a new one, and " <>
+           "a day's says nothing",
+         %{conn: conn, ctx: ctx} do
+      actor = Sanctum.Context.actor(ctx)
+      {:ok, room} = Arca.Test.Days.thread(actor)
+      {:ok, crew} = Arca.ThreadStorage.crew_thread(actor, room.id, "explorer")
+      view = shell!(conn)
+      app = planner!(view)
+
+      assert said_of(view, app, "thread.archive", %{"thread" => crew.id}, 21) ==
+               "explorer's next job starts a new one."
+
+      assert said_of(view, app, "thread.archive", %{"thread" => room.id}, 22) == nil
+    end
+
+    test "a request to reset Aqua says what this reset loses, by its count, or nothing",
+         %{conn: conn, user: user, athanor: athanor} do
+      ctx = Sanctum.TestContext.via(person(user, athanor), :prism)
+
+      # The owner's answer for the very call, whatever this athanor holds.
+      owner = fn args ->
+        {:ok, %{sentence: sentence}} = Sanctum.Catalog.describe(ctx, "aqua.reset", args)
+        sentence
+      end
+
+      view = shell!(conn)
+      app = planner!(view)
+      shipped = %{"all" => false, "shown" => "x"}
+      assert owner.(shipped) == nil
+      assert said_of(view, app, "aqua.reset", shipped, 21) == nil
+
+      {:ok, _} = Cyfr.Test.AquaTool.call(ctx, %{"action" => "create", "name" => "scout"})
+      everything = %{"all" => true, "shown" => "x"}
+      assert owner.(everything) =~ ~r/\A1 crew member .*lost for good/
+      assert said_of(view, app, "aqua.reset", everything, 22) == owner.(everything)
+    end
+
     # An offer of `file` from a new person to `user`, in a thread they
     # share. Answers the offer's id and the sender's context.
     defp offered!(user, file \\ "a.txt", content \\ "alpha") do

@@ -33,7 +33,7 @@ The Compendium is the catalogue of everything you can run or open here. An entry
 
 ### Interfaces
 
-- **Prism**, the web face, at CYFR's one address, which a phone installs with "Add to Home Screen". `/` opens your canvas, and every page opens over it. A canvas is the tincture beneath the others: what fills your screen.
+- **Prism**, the web face, at CYFR's one address, which a phone installs with "Add to Home Screen". `/` opens your canvas, and every page opens over it. A canvas is the page a thread shows.
 - **The CYFR app** shows Prism in a window of its own on Linux, macOS and Windows, connected to a CYFR that runs elsewhere with no Docker on your computer, or sets CYFR up on the computer itself ([devices guide](devices-guide.md#the-cyfr-app)).
 - **Codex**, the `cyfr` command line: it sets CYFR up and starts it, and calls a running CYFR to build, run and manage reagents and tinctures, from a terminal or CI.
 

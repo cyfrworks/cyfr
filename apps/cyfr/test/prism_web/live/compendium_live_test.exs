@@ -209,19 +209,19 @@ defmodule PrismWeb.CompendiumLiveTest do
   end
 
   # What a push does is said before it: the name it is published under,
-  # that its source goes with it, and that it stays.
-  test "Push says under which name, that the source goes too, and that it stays",
+  # that its source is there to read, and that it stays.
+  test "Push says under which name, that the source is public, and that it stays",
        %{conn: conn} do
     {view, _html} = listed_page(conn)
     render_click(view, "ask_push", %{"ref" => "r:local.shelf-tool:1.0.0"})
     slug = :sys.get_state(view.pid).socket.assigns.context.namespace
 
-    assert %{title: "Push shelf-tool 1.0.0 to the registry?", sentence: sentence} = ask_card(view)
-
-    assert sentence ==
-             "It is published as #{slug}.shelf-tool 1.0.0, where anyone can find and install " <>
-               "it. Its source files go with it. It stays: you can deprecate or yank this " <>
-               "version later, but not change or delete it."
+    assert ask_card(view) == %{
+             title: "Publish shelf-tool 1.0.0 as #{slug}.shelf-tool?",
+             sentence:
+               "Anyone can install it and read its source, and you cannot delete it later.",
+             label: "Publish"
+           }
   end
 
   # The page reads what the athanor holds beside its own process: held in
@@ -416,6 +416,72 @@ defmodule PrismWeb.CompendiumLiveTest do
     Cyfr.Test.Sandbox.end_views()
   end
 
+  # A canvas is what a thread shows, a tincture an app a person opens:
+  # the manifest's `tincture.canvas` block, never the name, puts an entry
+  # in a section of its own, counted and filtered apart, that says where a
+  # canvas is chosen.
+  test "a canvas is listed under Canvases, never under Tinctures", %{conn: conn, ctx: ctx} do
+    {:ok, _} = Compendium.Scaffold.create(ctx, "shelf-app", "t", "0.1.0")
+    canvas!(ctx, "shelf-board")
+    {view, _html} = listed_page(conn)
+
+    row = fn section, ref ->
+      ~s(section[data-kind="#{section}"] tr[phx-value-ref="#{ref}"])
+    end
+
+    count = fn section ->
+      view |> element(~s(section[data-kind="#{section}"] h3 + span)) |> render()
+    end
+
+    assert has_element?(view, ~s(section[data-kind="r"] h3), "Reagents")
+    assert has_element?(view, row.("r", "r:local.shelf-tool"))
+    assert has_element?(view, ~s(section[data-kind="t"] h3), "Tinctures")
+    assert has_element?(view, row.("t", "t:local.shelf-app"))
+    refute has_element?(view, row.("t", "t:local.shelf-board"))
+    assert count.("t") =~ ~r/>\s*1\s*</
+    assert has_element?(view, ~s(section[data-kind="canvas"] h3), "Canvases")
+    assert has_element?(view, row.("canvas", "t:local.shelf-board"))
+    refute has_element?(view, row.("canvas", "t:local.shelf-app"))
+    assert count.("canvas") =~ ~r/>\s*1\s*</
+
+    assert has_element?(
+             view,
+             ~s(section[data-kind="canvas"] [data-glossary="canvas"]),
+             "A canvas is the page a thread shows. Choose yours in Preferences."
+           )
+
+    assert has_element?(
+             view,
+             ~s(section[data-kind="canvas"] a[href$="/settings/preferences#canvases"])
+           )
+
+    for {chip, shown, hidden} <- [{"canvas", "canvas", ["r", "t"]}, {"t", "t", ["r", "canvas"]}] do
+      view
+      |> element(~s(button[phx-click="filter_kind"][phx-value-kind="#{chip}"]))
+      |> render_click()
+
+      listed(view)
+      assert has_element?(view, ~s(section[data-kind="#{shown}"]))
+      for section <- hidden, do: refute(has_element?(view, ~s(section[data-kind="#{section}"])))
+    end
+
+    Cyfr.Test.Sandbox.end_views()
+  end
+
+  test "the Canvases filter with no canvas held says nothing was found", %{conn: conn, ctx: ctx} do
+    {:ok, _} = Compendium.Scaffold.create(ctx, "shelf-app", "t", "0.1.0")
+    {:ok, %{errors: 0}} = Compendium.AutoIndexer.scan(ctx: ctx)
+    {view, _html} = listed_page(conn)
+
+    view
+    |> element(~s(button[phx-click="filter_kind"][phx-value-kind="canvas"]))
+    |> render_click()
+
+    assert listed(view) =~ "No entries found"
+
+    Cyfr.Test.Sandbox.end_views()
+  end
+
   # The words a person first meets here, each with its sentence
   # (`Prima.Glossary`), and the list filtered by the kind's letter.
   test "says what the Compendium, an entry and a reference are, and filters by kind", %{
@@ -456,9 +522,9 @@ defmodule PrismWeb.CompendiumLiveTest do
 
   # A person's uninstall of a component's last version takes its
   # schedules and feeds, revokes its webhooks and forgets the standing
-  # answers given for it (`Compendium.Cascade`): its confirmation names
-  # each in the removal read's own sentences before the person confirms,
-  # and the confirm takes them.
+  # answers given for it (`Compendium.Cascade`): its confirmation says
+  # what else goes in the removal read's own sentence before the person
+  # confirms, and the confirm takes it.
   describe "Remove's confirmation" do
     test "names what goes with the last version, and the confirm takes it",
          %{conn: conn, ctx: ctx} do
@@ -488,13 +554,9 @@ defmodule PrismWeb.CompendiumLiveTest do
       view = ask_remove!(conn, "1.0.0")
 
       assert ask_card(view) == %{
-               title: "Remove own-tool 1.0.0?",
-               sentence:
-                 "It is deleted from this athanor with its schedule nightly. " <>
-                   "Its files leave the disk with it, and CYFR keeps no other copy. " <>
-                   "Its webhook on-push is revoked, and its name is not used again. " <>
-                   "The standing answers given for it in this athanor are forgotten.",
-               label: "Remove entry"
+               title: "Remove own-tool and its files?",
+               sentence: "Its schedule nightly and webhook on-push go with it.",
+               label: "Remove"
              }
 
       answer_ask(view)
@@ -534,19 +596,21 @@ defmodule PrismWeb.CompendiumLiveTest do
       Cyfr.Test.Sandbox.end_views()
     end
 
-    # Removing a local entry erased its source folder and the card did
-    # not say so (the walk's S77): a local entry's files are its only
-    # copy, so its card says they leave the disk, whatever the folder
-    # holds, and reads none of it; a written file is gone all the same.
-    test "of a local entry says its files leave the disk, a file written since among them",
+    # A local entry's files are its only copy, so the card's title says
+    # they go, and says nothing more when nothing else does; a file
+    # written since is gone all the same.
+    test "is its title alone when only the entry and its files go, a file written since among them",
          %{conn: conn, ctx: ctx} do
       own_tool!(ctx, "1.0.0")
       view = ask_remove!(conn, "1.0.0")
 
-      assert ask_card(view).sentence ==
-               "It is deleted from this athanor. Its files leave the disk with it, and CYFR " <>
-                 "keeps no other copy. Nothing else goes with it. The standing answers " <>
-                 "given for it in this athanor are forgotten."
+      assert ask_card(view) == %{
+               title: "Remove own-tool and its files?",
+               sentence: nil,
+               label: "Remove"
+             }
+
+      refute has_element?(view, "#system-layer-dialog[aria-describedby]")
 
       dir = Compendium.EntryPath.version_dir("r", "local", "own-tool", "1.0.0")
       :ok = Arca.put(Sanctum.Context.actor(ctx), dir ++ ["src", "lib.rs"], "// written since\n")
@@ -556,26 +620,13 @@ defmodule PrismWeb.CompendiumLiveTest do
       Cyfr.Test.Sandbox.end_views()
     end
 
-    test "says when nothing else goes with it", %{conn: conn, ctx: ctx} do
-      own_tool!(ctx, "1.0.0")
-
-      assert ask_card(ask_remove!(conn, "1.0.0")).sentence ==
-               "It is deleted from this athanor. " <>
-                 "Its files leave the disk with it, and CYFR keeps no other copy. " <>
-                 "Nothing else goes with it. " <>
-                 "The standing answers given for it in this athanor are forgotten."
-
-      Cyfr.Test.Sandbox.end_views()
-    end
-
-    test "of one of two versions says the other stays and nothing goes with it",
+    test "of one of two versions names the version in its title alone",
          %{conn: conn, ctx: ctx} do
       own_tool!(ctx, "1.0.0")
       own_tool!(ctx, "1.1.0")
 
-      assert ask_card(ask_remove!(conn, "1.0.0")).sentence ==
-               "It is deleted from this athanor. Its other versions stay, and nothing else " <>
-                 "goes with it. Its files leave the disk with it, and CYFR keeps no other copy."
+      assert %{title: "Remove own-tool 1.0.0 and its files?", sentence: nil} =
+               ask_card(ask_remove!(conn, "1.0.0"))
 
       Cyfr.Test.Sandbox.end_views()
     end
@@ -587,7 +638,7 @@ defmodule PrismWeb.CompendiumLiveTest do
          %{conn: conn, ctx: ctx} do
       own_tool!(ctx, "1.0.0")
       view = ask_remove!(conn, "1.0.0")
-      assert ask_card(view).sentence =~ "Nothing else goes with it."
+      assert %{sentence: nil} = ask_card(view)
       row = schedule!(ctx, "late", "r:local.own-tool")
 
       answer_ask(view)
@@ -607,10 +658,10 @@ defmodule PrismWeb.CompendiumLiveTest do
     test "the first of two cards removes only what it showed", %{conn: conn, ctx: ctx} do
       own_tool!(ctx, "1.0.0")
       view = ask_remove!(conn, "1.0.0")
-      assert ask_card(view).sentence =~ "Nothing else goes with it."
+      assert %{sentence: nil} = ask_card(view)
       row = schedule!(ctx, "new", "r:local.own-tool")
       press_remove!(view, "1.0.0")
-      assert ask_card(view).sentence =~ "Nothing else goes with it."
+      assert %{sentence: nil} = ask_card(view)
 
       answer_ask(view)
 
@@ -658,7 +709,8 @@ defmodule PrismWeb.CompendiumLiveTest do
       remember!(actor, "own-tool")
       left = ask_remove!(conn, "1.0.0")
       right = ask_remove!(conn, "2.0.0")
-      for tab <- [left, right], do: assert(ask_card(tab).sentence =~ "Its other versions stay")
+      assert %{title: "Remove own-tool 1.0.0 and its files?", sentence: nil} = ask_card(left)
+      assert %{title: "Remove own-tool 2.0.0 and its files?", sentence: nil} = ask_card(right)
 
       answer_ask(left)
       answer_ask(right)
@@ -689,7 +741,7 @@ defmodule PrismWeb.CompendiumLiveTest do
       |> element(~s(button[phx-click="ask_remove"][phx-value-ref="t:local.own-shelf:1.0.0"]))
       |> render_click()
 
-      assert ask_card(view).sentence =~ "Nothing else goes with it."
+      assert %{sentence: nil} = ask_card(view)
 
       {:ok, _share} =
         Arca.Test.Shares.create(
@@ -704,7 +756,7 @@ defmodule PrismWeb.CompendiumLiveTest do
       html = answer_ask(view)
 
       assert html =~ "shares changed since you were shown them, so nothing was removed."
-      assert ask_card(view).sentence =~ "Its share with everyone is revoked"
+      assert ask_card(view).sentence == "The people you shared it with can no longer open it."
       assert {:ok, _} = Compendium.Registry.get(ctx, "own-shelf", "1.0.0", "local", "t")
 
       answer_ask(view)
@@ -756,10 +808,7 @@ defmodule PrismWeb.CompendiumLiveTest do
       |> element(~s(button[phx-click="ask_remove"][phx-value-ref="r:local.own-tool:1.0.0"]))
       |> render_click()
 
-      assert ask_card(view).sentence ==
-               "It is deleted from this athanor with its schedule unseen. " <>
-                 "Its files leave the disk with it, and CYFR keeps no other copy. " <>
-                 "The standing answers given for it in this athanor are forgotten."
+      assert ask_card(view).sentence == "Its schedule unseen goes with it."
 
       answer_ask(view)
       assert {:ok, %{status: "deleted"}} = Arca.CronSchedule.get(actor, row.id)
@@ -828,16 +877,27 @@ defmodule PrismWeb.CompendiumLiveTest do
     assert kept(actor, name) == ["allow"]
   end
 
+  # A scaffolded tincture whose manifest is given the canvas block.
+  defp canvas!(ctx, name) do
+    {:ok, _} = Compendium.Scaffold.create(ctx, name, "t", "0.1.0")
+    actor = Sanctum.Context.actor(ctx)
+    path = Compendium.EntryPath.manifest_path("t", "local", name, "0.1.0")
+    {:ok, manifest} = Arca.get_json(actor, path)
+    block = Map.put(manifest["tincture"] || %{}, "canvas", %{})
+    :ok = Arca.put(actor, path, Jason.encode!(Map.put(manifest, "tincture", block)))
+    {:ok, %{errors: 0}} = Compendium.AutoIndexer.scan(ctx: ctx)
+  end
+
   defp kept(actor, name) do
     {:ok, rows} = Arca.Questions.standing(actor, actor.user_id, "local", "r", name)
     Enum.map(rows, & &1.effect)
   end
 
-  test "a bundled copy wears its badge, offers Reset and no Remove", %{conn: conn} do
+  test "a copy that comes with CYFR says so, offers Reset and no Remove", %{conn: conn} do
     {view, html} = expanded_html(conn)
 
     assert html =~ "shelf-tool"
-    assert html =~ ~r/>\s*bundled\s*</
+    assert html =~ ~r/>\s*Comes with CYFR\s*</
     refute has_element?(view, ~s(button[phx-click="ask_remove"]))
 
     # Reset asks first, naming the copy by its name and version, in the
@@ -847,8 +907,7 @@ defmodule PrismWeb.CompendiumLiveTest do
 
     assert ask_card(view) == %{
              title: "Reset shelf-tool 1.0.0?",
-             sentence:
-               "Its copy is replaced by the version CYFR ships, and every edit made to it is lost.",
+             sentence: "Your changes to it are lost.",
              label: "Reset"
            }
 
@@ -888,7 +947,7 @@ defmodule PrismWeb.CompendiumLiveTest do
     assert {:ok, false} = Arca.Overlay.edited?(Sanctum.Context.actor(ctx), @version_dir)
 
     {_view, html} = expanded_html(conn)
-    assert html =~ ~r/>\s*bundled\s*</
+    assert html =~ ~r/>\s*Comes with CYFR\s*</
 
     Cyfr.Test.Sandbox.end_views()
   end

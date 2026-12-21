@@ -467,21 +467,13 @@ defmodule PrismWeb.ProgramsLive do
   def handle_event("ask_reset_home", %{"name" => name, "id" => id}, socket) do
     socket = pressed(socket)
 
-    %{title: title, sentence: sentence} =
-      words = Sanctum.Catalog.words("programs.reset_home")
-
     case Sanctum.Catalog.describe(socket.assigns.context, "programs.reset_home", %{"name" => name}) do
-      {:ok, %{details: details}} ->
-        goes =
-          for lines <- [details["consequences"]],
-              lines,
-              do: "#{Prima.Operation.label(words, "consequences")}: #{lines}."
-
+      {:ok, %{sentence: sentence}} ->
         {:noreply,
          SystemLayer.ask(socket, %{
-           title: "#{title} #{name}?",
-           sentence: Enum.join([sentence | goes], " "),
-           label: "Empty folder",
+           title: PrismWeb.Ops.asked("programs.reset_home", name).title,
+           sentence: sentence,
+           label: "Empty",
            event: "reset_home",
            params: %{"name" => name, "id" => id}
          })}

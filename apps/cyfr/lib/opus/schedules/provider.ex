@@ -405,7 +405,7 @@ defmodule Opus.Schedules.Provider do
             destroys: "schedule_id",
             words: %{
               title: "Delete the schedule",
-              sentence: "It never runs again, and a run of it not yet started does not start.",
+              sentence: nil,
               labels: [{"schedule", "Schedule"}, {"name", "Schedule"}, {"schedule_id", "Id"}]
             }
           ),

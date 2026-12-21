@@ -111,8 +111,8 @@ defmodule PrismWeb.AquaLive.NotesComponent do
     {:noreply,
      PrismWeb.SystemLayer.ask(socket, %{
        title: "Remove the about-you page?",
-       sentence: "Aqua no longer reads it on any turn.",
-       label: "Remove page",
+       sentence: nil,
+       label: "Remove",
        event: "about_remove"
      })}
   end
@@ -123,7 +123,7 @@ defmodule PrismWeb.AquaLive.NotesComponent do
      PrismWeb.SystemLayer.ask(
        socket,
        PrismWeb.Ops.asked("notes.forget", name)
-       |> Map.merge(%{label: "Forget note", event: "note_forget", params: %{"name" => name}})
+       |> Map.merge(%{label: "Forget", event: "note_forget", params: %{"name" => name}})
      )}
   end
 

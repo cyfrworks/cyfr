@@ -721,10 +721,8 @@ defmodule PrismWeb.McpServersLiveTest do
     view |> element(~s([data-test="remove-connection"])) |> render_click()
 
     assert ask_card(view) == %{
-             title: "Delete the connection relay?",
-             sentence:
-               "It is removed with its address and headers, and its tools stop being offered. " <>
-                 "Those switched on in Aqua stay listed there as no longer here until you switch them off.",
+             title: "Remove the connection relay?",
+             sentence: nil,
              label: "Remove"
            }
 

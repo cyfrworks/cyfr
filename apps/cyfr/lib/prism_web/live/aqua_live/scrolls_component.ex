@@ -207,16 +207,16 @@ defmodule PrismWeb.AquaLive.ScrollsComponent do
      PrismWeb.SystemLayer.ask(
        socket,
        PrismWeb.Ops.asked("aqua.skill_delete", name)
-       |> Map.merge(%{label: "Delete scroll", event: "scroll_delete", params: %{"name" => name}})
+       |> Map.merge(%{label: "Delete", event: "scroll_delete", params: %{"name" => name}})
      )}
   end
 
   def handle_event("ask_pack_remove", %{"pack" => pack}, socket) do
     {:noreply,
      PrismWeb.SystemLayer.ask(socket, %{
-       title: "Remove the pack #{pack}?",
-       sentence: "Every scroll in it is removed with it.",
-       label: "Remove pack",
+       title: "Remove the pack #{pack} and its scrolls?",
+       sentence: "Scrolls you wrote cannot be brought back.",
+       label: "Remove",
        event: "pack_remove",
        params: %{"pack" => pack}
      })}

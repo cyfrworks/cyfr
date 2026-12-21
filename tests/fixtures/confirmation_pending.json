@@ -86,7 +86,7 @@
         ],
         "words": {
           "title": "Add the credential",
-          "sentence": "Adding it seals it in your vault, and only what you allow when you are asked may use it."
+          "sentence": "Only what you allow can use it."
         },
         "one_step": false
       },
@@ -211,7 +211,7 @@
         ],
         "words": {
           "title": "Connect an account as the credential",
-          "sentence": "Connecting it seals the account's tokens in your vault, and only what you allow when you are asked may use them."
+          "sentence": "Only what you allow can use it."
         },
         "one_step": false
       },
@@ -390,7 +390,7 @@
         "one_step": true,
         "words": {
           "title": "Add the program",
-          "sentence": "It runs on this CYFR as listed."
+          "sentence": ""
         }
       },
       "question": "Add the program antigravity?",
@@ -423,6 +423,162 @@
           "label": "Folder size limit",
           "lines": [
             "no limit of its own"
+          ]
+        }
+      ]
+    },
+    {
+      "entry": {
+        "ref": "cnr_vector_ends_device",
+        "operation": "pairing.remove",
+        "action": "pairing_revocation",
+        "preview": {
+          "home": "https://cyfr.example",
+          "athanor": "Household",
+          "operation": "pairing.remove",
+          "resource": "Kitchen box",
+          "details": {
+            "kind": "device"
+          },
+          "labels": [
+            [
+              "kind",
+              "Kind"
+            ]
+          ]
+        },
+        "asker": {
+          "kind": "session",
+          "name": "passkey",
+          "since": "2026-12-09T10:00:00Z"
+        },
+        "state": "pending",
+        "expires_at": "2026-12-09T10:05:00Z",
+        "methods": [
+          "device"
+        ],
+        "one_step": false,
+        "words": {
+          "title": "End its access here",
+          "sentence": "It stays out until you allow it again."
+        }
+      },
+      "question": "End its access here Kitchen box?",
+      "rows": [
+        {
+          "label": "In",
+          "lines": [
+            "Household at https://cyfr.example"
+          ]
+        },
+        {
+          "label": "Kind",
+          "lines": [
+            "device"
+          ]
+        }
+      ]
+    },
+    {
+      "entry": {
+        "ref": "cnr_vector_ends_cyfr_app",
+        "operation": "pairing.remove",
+        "action": "pairing_revocation",
+        "preview": {
+          "home": "https://cyfr.example",
+          "athanor": "Household",
+          "operation": "pairing.remove",
+          "resource": "Mira's laptop",
+          "details": {
+            "kind": "CYFR app"
+          },
+          "labels": [
+            [
+              "kind",
+              "Kind"
+            ]
+          ]
+        },
+        "asker": {
+          "kind": "session",
+          "name": "passkey",
+          "since": "2026-12-09T10:00:00Z"
+        },
+        "state": "pending",
+        "expires_at": "2026-12-09T10:05:00Z",
+        "methods": [
+          "device"
+        ],
+        "one_step": false,
+        "words": {
+          "title": "End its access here",
+          "sentence": "It stays out until you allow it again."
+        }
+      },
+      "question": "End its access here Mira's laptop?",
+      "rows": [
+        {
+          "label": "In",
+          "lines": [
+            "Household at https://cyfr.example"
+          ]
+        },
+        {
+          "label": "Kind",
+          "lines": [
+            "CYFR app"
+          ]
+        }
+      ]
+    },
+    {
+      "entry": {
+        "ref": "cnr_vector_ends_passkey",
+        "operation": "pairing.remove",
+        "action": "pairing_revocation",
+        "preview": {
+          "home": "https://cyfr.example",
+          "athanor": "Household",
+          "operation": "pairing.remove",
+          "resource": "Mira's phone",
+          "details": {
+            "kind": "passkey"
+          },
+          "labels": [
+            [
+              "kind",
+              "Kind"
+            ]
+          ]
+        },
+        "asker": {
+          "kind": "session",
+          "name": "passkey",
+          "since": "2026-12-09T10:00:00Z"
+        },
+        "state": "pending",
+        "expires_at": "2026-12-09T10:05:00Z",
+        "methods": [
+          "device"
+        ],
+        "one_step": false,
+        "words": {
+          "title": "End its access here",
+          "sentence": "It can sign in again at once."
+        }
+      },
+      "question": "End its access here Mira's phone?",
+      "rows": [
+        {
+          "label": "In",
+          "lines": [
+            "Household at https://cyfr.example"
+          ]
+        },
+        {
+          "label": "Kind",
+          "lines": [
+            "passkey"
           ]
         }
       ]

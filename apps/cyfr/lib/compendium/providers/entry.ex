@@ -228,7 +228,9 @@ defmodule Compendium.Providers.Entry do
                  ),
                  Arg.new("answers", :boolean,
                    required: true,
-                   description: "Whether it said the standing answers are forgotten."
+                   description:
+                     "Whether it showed the last version of the name, whose standing " <>
+                       "answers are forgotten with it."
                  ),
                  Arg.new("shares", :string,
                    description:
@@ -241,7 +243,7 @@ defmodule Compendium.Providers.Entry do
               description:
                 "What the person was shown goes with the entry (read it with " <>
                   "action=removal first): only those registrations are taken, and the " <>
-                  "standing answers are forgotten only when it said so and no version of " <>
+                  "standing answers are forgotten only when `answers` is true and no version of " <>
                   "the name remains."
             )
           ],
@@ -285,8 +287,7 @@ defmodule Compendium.Providers.Entry do
           destroys: "reference",
           words: %{
             title: "Reset",
-            sentence:
-              "Its copy is replaced by the version CYFR ships, and every edit made to it is lost.",
+            sentence: "Your changes to it are lost.",
             labels: [{"replaced", "Replaced"}]
           },
           answers: [reset_answer()]
@@ -866,7 +867,10 @@ defmodule Compendium.Providers.Entry do
           required: true,
           description: "What would go with it"
         ),
-        strings("sentences", min: 1, description: "What a person is shown, in order"),
+        strings("sentences",
+          description:
+            "What a person is told goes beside the release and its files, none when nothing does"
+        ),
         text("shares",
           nullable: true,
           description: "The digest of a tincture's shares, null when none are bound"

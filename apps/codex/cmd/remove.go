@@ -25,11 +25,11 @@ var removeCmd = &cobra.Command{
 	Short:   "Remove an entry [interactive]",
 	GroupID: "entries",
 	Long: "Remove a reagent or tincture installed here.\n" +
-		"It first prints what goes with it, as the Compendium page says it: the schedules, feeds\n" +
-		"and webhooks of its name when it is the last version, and the standing answers given for\n" +
-		"it. It asks before removing; with no terminal it removes without asking. Either way it\n" +
-		"takes exactly what it printed: a registration made since stays. Under --json it prints\n" +
-		"that on stderr; when it cannot print it, nothing is removed.\n" +
+		"Its files are deleted. When it is the last version of its name, its schedules, feeds,\n" +
+		"webhooks and shares go with it, printed first, and so do the standing answers given for\n" +
+		"it. It asks before removing; with no terminal it removes without asking. A schedule, feed\n" +
+		"or webhook made since it printed stays. Under --json it prints on stderr; when it cannot\n" +
+		"print what goes, nothing is removed.\n" +
 		"Run without arguments for interactive selection.",
 	Example: `  cyfr remove r:local.sentiment:1.0.0
   cyfr remove t:local.my-dashboard:0.1.0
@@ -68,7 +68,7 @@ var removeCmd = &cobra.Command{
 		}
 
 		if prompt.IsInteractive(flagNoInteractive) {
-			confirmed, err := prompt.Confirm(cmd.Context(), fmt.Sprintf("Remove '%s'?", normalized))
+			confirmed, err := prompt.Confirm(cmd.Context(), fmt.Sprintf("Remove '%s' and its files?", normalized))
 			if err != nil {
 				if prompt.IsAborted(err) {
 					return prompt.ErrAborted
@@ -99,14 +99,14 @@ var removeCmd = &cobra.Command{
 }
 
 // removalShown reads entry.removal's answer: the registrations it named,
-// by id, whether it said the standing answers are forgotten, the digest
-// of the shares it named, and its sentences. A preview it cannot read
-// stops the remove before the delete is sent.
+// by id, whether the release is its name's last, whose standing answers
+// are then forgotten, the digest of the shares it named, and its
+// sentences, none when nothing else goes. A preview it cannot read, or one
+// that names what goes and says nothing of it, stops the remove before the
+// delete is sent.
 func removalShown(result map[string]any) (ops.EntryDeleteArgsShown, []string, error) {
 	var preview ops.EntryRemovalAnswer
-	// The declaration asks at least one sentence, which the type reader
-	// does not hold: a preview with none showed nothing.
-	if err := ops.ReadAnswer(result, &preview); err != nil || len(preview.Sentences) == 0 {
+	if err := ops.ReadAnswer(result, &preview); err != nil || len(preview.Related) > 0 && len(preview.Sentences) == 0 {
 		return ops.EntryDeleteArgsShown{}, nil, errors.New("CYFR's answer to entry.removal is not the shape this command line reads; nothing was removed.")
 	}
 	shown := ops.EntryDeleteArgsShown{Registrations: make([]string, 0, len(preview.Related)), Answers: preview.Last}

@@ -910,12 +910,10 @@ defmodule PrismWeb.WebhooksLiveTest do
       |> element(~s(button[phx-click="ask_revoke"][phx-value-id="#{name}"]))
       |> render_click()
 
-      %{title: title, sentence: sentence} = Sanctum.Catalog.words("webhook.revoke")
-
       assert ask_card(view) == %{
-               title: "#{title} #{name}?",
-               sentence: sentence,
-               label: "Revoke webhook"
+               title: "Revoke the webhook #{name}?",
+               sentence: "Its address stops working, for good.",
+               label: "Revoke"
              }
 
       assert has_element?(view, ~s([data-test="webhook-actions"].flex-col))

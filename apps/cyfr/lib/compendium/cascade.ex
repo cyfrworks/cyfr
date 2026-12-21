@@ -24,7 +24,7 @@ defmodule Compendium.Cascade do
   which owns removal of the entry's bytes and row; `related/2`, the same
   rule read before the person confirms, names what it would take and
   words it: every caller (the Compendium page, `cyfr remove`) shows these
-  sentences and composes none, and the delete takes only what they named. An
+  sentences and composes none, and the delete takes only what it named. An
   entry that stops registering without its person uninstalling it (its
   manifest deleted or broken, its unit pruned) takes nothing with it.
   """
@@ -37,8 +37,6 @@ defmodule Compendium.Cascade do
 
   @root hd(Prima.EntryPath.base_prefix())
 
-  @files_go "Its files leave the disk with it, and CYFR keeps no other copy."
-
   @typedoc "A schedule, feed, webhook or share, by its kind and its name."
   @type registration :: %{kind: String.t(), name: String.t()}
 
@@ -48,7 +46,8 @@ defmodule Compendium.Cascade do
   @typedoc """
   What an uninstall would take: `last` when no other version of the name
   remains, the registrations by id, kind and name, the sentences a person
-  is shown before confirming, in order, and `shares`, the digest of a
+  is shown before confirming (none when nothing goes but the release and
+  its files, which the question itself says), and `shares`, the digest of a
   tincture's standing shares the card carries back (nil for none to
   bind: a reagent, or a version another remains beside).
   """
@@ -68,11 +67,12 @@ defmodule Compendium.Cascade do
   shares' digest, which the delete takes before the release goes
   (`take/3`). A release the delete would refuse
   (`Compendium.Registry.removable/5`: not here, or shipped) is refused
-  the same way, naming nothing. `sentences` says it, as the store will do it:
-  a schedule or feed is deleted, a webhook is revoked and its name is not
-  used again (`Arca.WebhookStorage`), a share is revoked so no one visits
-  the tincture through it, a last version's standing answers are
-  forgotten, and a local entry's files, its only copy, leave the disk.
+  the same way, naming nothing. `sentences` says only what the person
+  would not expect of a removal: the schedules, feeds and webhooks that go
+  with it, one of a kind by its name and several by their count, and that
+  a shared tincture closes for those it is shared with. `related` names
+  each. That a last version's standing answers are forgotten is `last`'s
+  to say, and the delete's receipt counts them.
   """
   @spec related(Context.t(), String.t()) :: {:ok, preview()} | {:error, term()}
   def related(%Context{} = ctx, reference) when is_binary(reference) do
@@ -99,17 +99,9 @@ defmodule Compendium.Cascade do
     end
   end
 
-  # The delete removes the release's whole folder from the disk
-  # (`Compendium.Registry`'s cleanup). A local entry's folder is its only
-  # copy, which nothing can pull again, so its card says the files go,
-  # whatever they are; a registry's entry is pulled again, and says
-  # nothing of them. Nothing of the folder is read, so nothing of it can
-  # move between the card and the press.
   defp preview(ctx, ref, publisher, version, rows) do
-    files = if EntryPath.local_publisher?(publisher), do: [@files_go], else: []
-
     if others_remain?(rows, publisher, version) do
-      {:ok, %{last: false, related: [], sentences: sentences(false, [], files), shares: nil}}
+      {:ok, %{last: false, related: [], sentences: [], shares: nil}}
     else
       name_ref = Prima.EntryRef.build(ref.kind, publisher, ref.name)
 
@@ -126,57 +118,39 @@ defmodule Compendium.Cascade do
          %{
            last: true,
            related: related,
-           sentences: sentences(true, related, files),
+           sentences: sentences(related),
            shares: digest
          }}
       end
     end
   end
 
-  # A version removed while another remains takes nothing; a name's last
-  # version takes its schedules and feeds, revokes its webhooks for good
-  # and its shares, and forgets the standing answers given for it. Either
-  # says a local entry's files leave the disk (`files`).
-  defp sentences(false, [], files),
-    do: [
-      "It is deleted from this athanor. Its other versions stay, and nothing else goes with it."
-      | files
-    ]
+  defp sentences(related) do
+    {shares, registrations} = Enum.split_with(related, &(&1.kind == "share"))
 
-  defp sentences(true, related, files) do
-    {hooks, rest} = Enum.split_with(related, &(&1.kind == "webhook"))
-    {shares, schedules} = Enum.split_with(rest, &(&1.kind == "share"))
-
-    deleted =
-      case schedules do
-        [] -> "It is deleted from this athanor."
-        _ -> "It is deleted from this athanor with its " <> listed(schedules) <> "."
-      end
-
-    revoked =
-      case hooks do
+    going =
+      case registrations do
         [] -> []
-        [_one] -> ["Its " <> listed(hooks) <> " is revoked, and its name is not used again."]
-        _ -> ["Its " <> listed(hooks) <> " are revoked, and their names are not used again."]
+        [_one] -> ["Its #{counted(registrations)} goes with it."]
+        _ -> ["Its #{counted(registrations)} go with it."]
       end
 
-    unshared =
-      case shares do
-        [] -> []
-        [_one] -> ["Its " <> listed(shares) <> " is revoked, so no one visits it through it."]
-        _ -> ["Its " <> listed(shares) <> " are revoked, so no one visits it through them."]
-      end
-
-    nothing = if related == [], do: ["Nothing else goes with it."], else: []
-
-    [deleted | files] ++
-      revoked ++
-      unshared ++
-      nothing ++ ["The standing answers given for it in this athanor are forgotten."]
+    if shares == [],
+      do: going,
+      else: going ++ ["The people you shared it with can no longer open it."]
   end
 
-  defp listed(registrations) do
-    case Enum.map(registrations, &"#{&1.kind} #{&1.name}") do
+  # One of a kind by its name, several by their count: "schedule nightly,
+  # 2 feeds and webhook on-push".
+  defp counted(registrations) do
+    registrations
+    |> Enum.group_by(& &1.kind, & &1.name)
+    |> Enum.sort()
+    |> Enum.map(fn
+      {kind, [name]} -> "#{kind} #{name}"
+      {kind, names} -> "#{length(names)} #{kind}s"
+    end)
+    |> case do
       [one] -> one
       many -> Enum.join(Enum.drop(many, -1), ", ") <> " and " <> List.last(many)
     end

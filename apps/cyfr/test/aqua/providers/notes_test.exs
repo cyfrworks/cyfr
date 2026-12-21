@@ -452,14 +452,13 @@ defmodule Aqua.Providers.NotesTest do
   end
 
   # The command line asks for the name typed before it, and the Aqua page
-  # shows the owner's sentence: forget declares what it destroys, and its
+  # shows the owner's words: forget declares what it destroys, and its
   # answer names what went.
   test "forget declares what it destroys and answers what went", %{ctx: ctx} do
     {_provider, meta} = Map.fetch!(Sanctum.Catalog.operations(), "notes")
     forget = Enum.find(meta.operations, &(&1.action == "forget"))
 
-    assert %{destroys: "name", words: %{title: "Forget the note", sentence: sentence}} = forget
-    assert sentence =~ "cannot be brought back"
+    assert %{destroys: "name", words: %{title: "Forget the note", sentence: nil}} = forget
 
     {:ok, _} = call(ctx, %{"action" => "keep", "name" => "plan", "content" => "x"})
     assert {:ok, %{forgot: "plan"}} = call(ctx, %{"action" => "forget", "name" => "plan"})

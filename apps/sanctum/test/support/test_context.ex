@@ -545,15 +545,23 @@ defmodule Sanctum.TestContext do
 
   @doc """
   The change `Sanctum.Pairing.remove/2` confirms for the context person's
-  paired client `client_id`: the client named as the person sees it, read
-  from the store.
+  paired client `client_id`: the client named as the person sees it and
+  the kind it is, read from the store.
   """
   def pairing_revocation(%Context{} = ctx, client_id) do
     {:ok, rows} =
       Arca.PairedClients.list(Context.actor(ctx), user_id: ctx.user_id, standing: :all)
 
+    kind =
+      case Enum.find(rows, &(&1.id == client_id)) do
+        %{source_kind: "device_cert"} -> "device"
+        %{source_kind: "install"} -> "CYFR app"
+        _signs_in_again -> "passkey"
+      end
+
     %{
       operation: "pairing.remove",
+      details: %{"kind" => kind},
       arguments: %{"client_id" => client_id},
       resource:
         Enum.find_value(rows, fn row ->

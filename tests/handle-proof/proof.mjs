@@ -405,7 +405,7 @@ async function main(chromium) {
     .waitFor({ timeout: 60_000 }).then(() => true).catch(() => false);
   windowed("allow", from, "turning the switch on");
   const askedRight = asked?.title === "Let anyone with this CYFR's link join?" &&
-    asked.sentence.startsWith("On, anyone with this CYFR's link, in the app or at its browser address, can join");
+    asked.sentence === "People you removed can come back too.";
   row("allow", atB.landed && askedRight && switchedOn, "B's administrator sets B up with their own account and turns on \"Anyone with this CYFR's link can join\" in Settings, confirming the question it asks, in the door's words", { setup: atB, asked, switched_on: switchedOn });
 
   await park(admin);

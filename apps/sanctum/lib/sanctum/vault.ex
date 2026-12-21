@@ -792,16 +792,32 @@ defmodule Sanctum.Vault do
           affected: [String.t()] | :unread
         }
 
+  @typedoc """
+  The programs and connections that draw on an entry by its name, by
+  theirs, or `:unread` when either list could not be read.
+  """
+  @type readers :: %{programs: [String.t()], connections: [String.t()]} | :unread
+
   @doc """
   What revoking (`:revoke`, a living entry) or deleting (`:delete`, any
   entry) the entry `id` would take now (`t:impact/0`), read from the
   stores that own each part: the entry, its active shares
-  (`Arca.Shares.of_entry/2`) and the standing answers that name it. A
+  (`Arca.Shares.of_entry/2`) and the standing answers that name it, with
+  the entry's `status` and the `readers` that name it in a program's env
+  or a connection's headers (`Prima.VaultRef`). A
   failed read of the shares refuses; a failed read of the answers is
-  `affected: :unread`.
+  `affected: :unread`, and of the readers `readers: :unread`.
   """
   @spec impact(Context.t(), String.t(), :revoke | :delete) ::
-          {:ok, impact()} | {:error, term()}
+          {:ok,
+           %{
+             name: String.t(),
+             shares: [%{id: String.t(), audience: String.t()}],
+             affected: [String.t()] | :unread,
+             status: String.t(),
+             readers: readers()
+           }}
+          | {:error, term()}
   def impact(%Context{} = ctx, id, act) when act in [:revoke, :delete] do
     with {:ok, entry} <- held(ctx, id, act),
          {:ok, shares} <- Arca.Shares.of_entry(Context.actor(ctx), id),
@@ -810,7 +826,9 @@ defmodule Sanctum.Vault do
        %{
          name: entry.name,
          shares: shared(ctx, shares, made),
-         affected: affected(ctx, id)
+         affected: affected(ctx, id),
+         status: entry.status,
+         readers: readers(ctx, entry.name)
        }}
     end
   end
@@ -918,6 +936,28 @@ defmodule Sanctum.Vault do
           _ ->
             "#{told} (#{Prima.ShareOrder.made(share.id, Enum.map(same, &%{id: &1.id, made_at: &1.inserted_at}))})"
         end
+    end
+  end
+
+  defp readers(ctx, name) do
+    actor = Context.actor(ctx)
+
+    with {:ok, programs} <- Arca.ProgramStorage.list(actor),
+         {:ok, connections} <- Arca.ConnectionStorage.list(actor) do
+      reads? = &(name in Prima.VaultRef.names(&1 || %{}))
+
+      %{
+        programs: for(row <- programs, reads?.(row.env), do: row.name),
+        connections: for(row <- connections, reads?.(row.headers), do: row.name)
+      }
+    else
+      {:error, reason} ->
+        Logger.warning(
+          "[Sanctum.Vault] what reads an entry by its name could not be read: " <>
+            Prima.LoggerContext.shape(reason)
+        )
+
+        :unread
     end
   end
 

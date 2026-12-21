@@ -1205,9 +1205,9 @@ defmodule PrismWeb.VaultLiveTest do
                  ~s( form[data-test="rebind-form"] input[name="destination_hosts"][value="api.row.example"])
              )
 
-      # Revoke and Delete ask first, in the vault's words.
+      # Revoke and Delete ask first.
       view |> element(panel <> ~s( button[phx-click="ask_revoke"])) |> render_click()
-      assert ask_card(view).label == "Revoke entry"
+      assert ask_card(view).label == "Revoke"
       answer_ask(view)
       assert {:ok, [%{status: "revoked"}]} = Sanctum.Vault.list(ctx)
       assert texts(view, ~s(li[data-id="#{entry.id}"] [data-test="entry-status"])) == ["revoked"]
@@ -1660,9 +1660,11 @@ defmodule PrismWeb.VaultLiveTest do
       |> element(~s(button[phx-click="ask_revoke"][phx-value-id="#{bound.id}"]))
       |> render_click()
 
-      assert ask_card(view).sentence =~
-               Sanctum.Catalog.words("vault.revoke").sentence <>
-                 " Its shares: none. Will ask again: r:local.grok."
+      assert ask_card(view) == %{
+               title: "Revoke Bound key?",
+               sentence: "1 reagent still uses it.",
+               label: "Revoke"
+             }
 
       html = answer_ask(view)
 
@@ -1835,14 +1837,14 @@ defmodule PrismWeb.VaultLiveTest do
     |> element("button[phx-click=ask_delete_client][phx-value-provider=google]")
     |> render_click()
 
-    # The owner's sentence and what it reads goes, never the page's own.
+    # The owner's sentence, never the page's own.
     assert ask_card(view) == %{
-             title: "Remove the sign-in app of the provider google?",
-             sentence:
-               Sanctum.Catalog.words("oauth.delete_client").sentence <>
-                 " Its client id: abc.apps.googleusercontent.com.",
-             label: "Remove credentials"
+             title: "Remove the google sign-in app?",
+             sentence: "Accounts connected through it soon stop working, until you set another.",
+             label: "Remove"
            }
+
+    assert ask_card(view).sentence == Sanctum.Catalog.words("oauth.delete_client").sentence
 
     answer_ask(view)
     html = render(view)
@@ -2475,7 +2477,7 @@ defmodule PrismWeb.VaultLiveTest do
       |> element("button[phx-click=ask_delete_client][phx-value-provider=google]")
       |> render_click()
 
-      assert ask_card(view).sentence =~ "Its stored details: cannot be read, and it is removed."
+      assert ask_card(view).title == "Remove the google sign-in app?"
       answer_ask(view)
       html = render(view)
       Cyfr.Test.Sandbox.end_views()
@@ -3037,17 +3039,10 @@ defmodule PrismWeb.VaultLiveTest do
       terry_view |> element(revoke) |> render_click()
 
       assert ask_card(terry_view) == %{
-               title: "Revoke the share of market key, shared with #{traders_name(traders)}?",
-               sentence: Sanctum.Catalog.words("share.revoke").sentence,
-               label: "Revoke share"
+               title: "Stop sharing market key with #{traders_name(traders)}?",
+               sentence: nil,
+               label: "Stop sharing"
              }
-
-      # The card says what a revoke leaves: a tincture's saved data stays
-      # its owner's, and its line in a chat stays but opens nothing
-      # (`Arca.Shares`: a revoke keeps the line as history).
-      assert ask_card(terry_view).sentence =~
-               "What a shared tincture saved stays yours, and its link in a chat stays but " <>
-                 "opens nothing."
 
       answer_ask(terry_view)
 
@@ -3209,7 +3204,7 @@ defmodule PrismWeb.VaultLiveTest do
       {view, _} = vault!(terry)
 
       view |> element(by_you(moving) <> ~s( [data-test="share-revoke"])) |> render_click()
-      assert ask_card(view).title == "Revoke the share of market key, shared with everyone?"
+      assert ask_card(view).title == "Stop sharing market key with everyone?"
 
       assert {:ok, _} =
                Sanctum.Gate.call_external("share", terry.ctx, %{
@@ -3231,7 +3226,7 @@ defmodule PrismWeb.VaultLiveTest do
         "both shares"
       )
 
-      assert ask_card(view).title == "Revoke the share of market key, shared with everyone?"
+      assert ask_card(view).title == "Stop sharing market key with everyone?"
       answer_ask(view)
 
       assert render(view) =~ "The share changed since it was shown, so nothing was revoked."
@@ -3239,7 +3234,7 @@ defmodule PrismWeb.VaultLiveTest do
       refute has_element?(view, by_you(replacement) <> ~s([data-status="revoked"]))
 
       assert ask_card(view).title ==
-               "Revoke the share of market key, shared with #{traders_name(traders)}?"
+               "Stop sharing market key with #{traders_name(traders)}?"
 
       answer_ask(view)
       assert has_element?(view, by_you(moving) <> ~s([data-status="revoked"]))
@@ -3323,15 +3318,15 @@ defmodule PrismWeb.VaultLiveTest do
                  ["the tincture #{named}, shared with everyone, 0 today, no cap"]
 
         assert revoke_title(terry, share) ==
-                 "Revoke the share of the tincture #{named}, shared with everyone?"
+                 "Stop sharing the tincture #{named} with everyone?"
       end
 
       Cyfr.Test.Sandbox.end_views()
     end
 
     # A share's label is its own whatever was revoked since: the page and
-    # the delete's card name the same two active shares alike.
-    test "the delete card names the same two active shares as Shared by you after a revoke" do
+    # the delete's receipt name the same two active shares alike.
+    test "the delete's receipt names the same two active shares as Shared by you after a revoke" do
       %{terry: terry, traders: traders, alice: alice} = traders!()
       instance = Arca.Test.SuiteBoot.instance()
       owner = terry.user.user_id
@@ -3362,10 +3357,12 @@ defmodule PrismWeb.VaultLiveTest do
       end
 
       render_click(view, "ask_delete", %{"id" => market.id})
-      sentence = ask_card(view).sentence
-      refute sentence =~ "made first"
-      assert sentence =~ "made second"
-      assert sentence =~ "made third"
+      assert ask_card(view).sentence == "2 shares still use it."
+      answer_ask(view)
+      receipt = answered(view)
+      refute receipt =~ "made first"
+      assert receipt =~ "made second"
+      assert receipt =~ "made third"
       Cyfr.Test.Sandbox.end_views()
     end
 
@@ -3400,7 +3397,7 @@ defmodule PrismWeb.VaultLiveTest do
         assert texts(view, by_you(share) <> ~s( [data-test="share-line"])) ==
                  [named <> ", 0 today, no cap"]
 
-        assert revoke_title(terry, share) == "Revoke the share of #{named}?"
+        assert revoke_title(terry, share) == "Stop sharing #{named}?"
         refute render(view) =~ "Traders"
         refute render(view) =~ "Buyers"
       end
@@ -3437,17 +3434,14 @@ defmodule PrismWeb.VaultLiveTest do
             do: "a chat you are no longer in, shared on #{made} (made #{nth})"
 
       render_click(view, "ask_delete", %{"id" => market.id})
-      card = ask_card(view).sentence
-      assert card =~ "Its shares: #{Enum.join(named, "; ")}."
+      assert ask_card(view).sentence == "2 shares still use it."
 
       answer_ask(view)
       receipt = :sys.get_state(view.pid).socket.assigns.flash["info"]
       assert receipt =~ "Its shares: #{Enum.join(named, "; ")}."
 
-      for words <- [card, receipt] do
-        refute words =~ "Traders"
-        refute words =~ "Buyers"
-      end
+      refute receipt =~ "Traders"
+      refute receipt =~ "Buyers"
 
       Cyfr.Test.Sandbox.end_views()
     end
@@ -3495,17 +3489,19 @@ defmodule PrismWeb.VaultLiveTest do
                Sanctum.Catalog.describe(terry.ctx, "share.set_audience", moved)
     end
 
-    test "deleting a shared entry names its share on the card and says its value is erased once it is" do
+    test "deleting a shared entry counts its share on the card and says its value is erased once it is" do
       %{terry: terry} = traders!()
       entry = key!(terry, "camera", @market)
       share!(terry, entry, %{"audience" => "everyone"})
       {view, _} = vault!(terry)
       render_click(view, "ask_delete", %{"id" => entry.id})
-      asked = ask_card(view).sentence
-      assert asked =~ "Deleting it erases its value for good and ends its shares."
-      refute asked =~ "Its value is erased"
-      assert asked =~ "Its shares: everyone on this CYFR."
-      refute asked =~ "Its value: erased."
+
+      assert ask_card(view) == %{
+               title: "Delete camera?",
+               sentence: "1 share still uses it.",
+               label: "Delete"
+             }
+
       assert answer_ask(view) =~ "Its value: erased."
       Cyfr.Test.Sandbox.end_views()
     end
@@ -4077,14 +4073,10 @@ defmodule PrismWeb.VaultLiveTest do
           end
         end)
 
-      # The vault's own words and what it reads the revoke takes, then the
-      # readers by name, which this page reads from their owners.
       assert ask_card(view) == %{
-               title: "Revoke the credential bridge-token?",
-               sentence:
-                 Sanctum.Catalog.words("vault.revoke").sentence <>
-                   " Its shares: none. Will ask again: none. " <> unknown,
-               label: "Revoke entry"
+               title: "Revoke bridge-token?",
+               sentence: "What uses it could not be read.",
+               label: "Revoke"
              }
 
       assert texts(view, ~s([data-test="entry-readers-unread"])) == [unknown]
@@ -4321,7 +4313,7 @@ defmodule PrismWeb.VaultLiveTest do
 
         if unquote(timing) == :before_ask, do: move.()
         render_click(view, "ask_#{unquote(action)}", %{"id" => key.id})
-        card = ask_card(view).sentence
+        assert ask_card(view).sentence == "1 share still uses it."
         if unquote(timing) == :before_press, do: move.()
         answer_ask(view)
 
@@ -4331,7 +4323,6 @@ defmodule PrismWeb.VaultLiveTest do
         assert thread_id == chat.id
         flash = answered(view)
         Cyfr.Test.Sandbox.end_views()
-        if unquote(timing) == :before_ask, do: assert(card =~ "Traders")
         assert flash =~ "Traders"
         refute flash =~ "everyone"
       end
@@ -4345,7 +4336,7 @@ defmodule PrismWeb.VaultLiveTest do
         share = share!(owner, key, %{"audience" => "everyone"})
         {view, _} = vault!(owner)
         render_click(view, "ask_#{unquote(action)}", %{"id" => key.id})
-        assert ask_card(view).sentence =~ "everyone"
+        assert ask_card(view).sentence == "1 share still uses it."
         handler = "vault-move-#{System.unique_integer([:positive])}"
         on_exit(fn -> :telemetry.detach(handler) end)
         me = self()
@@ -4403,10 +4394,12 @@ defmodule PrismWeb.VaultLiveTest do
         end
 
       render_click(view, "ask_revoke", %{"id" => key.id})
-      card = ask_card(view).sentence
+      assert ask_card(view).sentence == "1 share still uses it."
+      answer_ask(view)
+      receipt = answered(view)
       Cyfr.Test.Sandbox.end_views()
-      refute card =~ "no longer in"
-      assert card =~ "Traders"
+      refute receipt =~ "no longer in"
+      assert receipt =~ "Traders"
     end
 
     test "while the chats cannot be read, two shares of one key to two chats are told apart " <>
@@ -4571,8 +4564,67 @@ defmodule PrismWeb.VaultLiveTest do
       answer_ask(view)
       flash = :sys.get_state(view.pid).socket.assigns.flash["info"]
       Cyfr.Test.Sandbox.end_views()
-      assert card.sentence =~ "connection bridge"
+      assert card.sentence == "The connection bridge still uses it."
       assert flash =~ "bridge"
+    end
+
+    # A name is the person's own text: the question puts the audience
+    # after it and changes nothing within it.
+    test "two keys whose names differ only by a word the question uses read differently" do
+      %{terry: owner} = traders!()
+
+      shares =
+        for name <- ["travel, shared with family", "travel with family"],
+            do: {name, share!(owner, key!(owner, name, @market), %{"audience" => "everyone"})}
+
+      for {name, share} <- shares do
+        assert revoke_title(owner, share) == "Stop sharing #{name} with everyone?"
+      end
+
+      Cyfr.Test.Sandbox.end_views()
+    end
+
+    # What still uses a key: one of a kind by its name, several by their
+    # count, and nothing said when nothing does or once it is revoked.
+    test "a delete says what still uses the entry, by name or count, and nothing when nothing does" do
+      %{terry: owner} = traders!()
+
+      entry =
+        key!(owner, "bridge-token", %{
+          "hosts" => ["example.com"],
+          "methods" => ["GET", "POST"],
+          "paths" => ["/"]
+        })
+
+      {view, _} = vault!(owner)
+
+      asked = fn act ->
+        render_click(view, "ask_#{act}", %{"id" => entry.id})
+        card = ask_card(view)
+        view |> element(~s(#system-layer [data-test="prompt-dismiss"])) |> render_click()
+        card
+      end
+
+      assert asked.("delete") == %{title: "Delete bridge-token?", sentence: nil, label: "Delete"}
+      assert asked.("revoke") == %{title: "Revoke bridge-token?", sentence: nil, label: "Revoke"}
+
+      connection!(owner, "bridge", "bridge-token")
+      allow!(owner.ctx, entry, "r:local.grok")
+      allow!(owner.ctx, entry, "r:local.other")
+      share!(owner, entry, %{"audience" => "everyone"})
+
+      assert asked.("delete").sentence ==
+               "The connection bridge, 2 reagents and 1 share still use it."
+
+      connection!(owner, "second", "bridge-token")
+
+      assert asked.("revoke").sentence ==
+               "2 connections, 2 reagents and 1 share still use it."
+
+      render_click(view, "ask_revoke", %{"id" => entry.id})
+      answer_ask(view)
+      assert asked.("delete").sentence == nil
+      Cyfr.Test.Sandbox.end_views()
     end
 
     test "a key's audience card says what is true of the people it reaches" do

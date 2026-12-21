@@ -459,14 +459,17 @@ defmodule PrismWeb.ConnCase do
 
   @doc """
   The ask card (`PrismWeb.SystemLayer.ask/3`) the layer `layer` of `view`
-  shows: its `title`, `sentence` and act's `label`, or nil when it shows
-  none.
+  shows: its `title`, `sentence` (nil when the card draws none) and act's
+  `label`, or nil when it shows none.
   """
   def ask_card(view, layer \\ "system-layer") do
     if Phoenix.LiveViewTest.has_element?(view, "##{layer} [data-kind=ask]") do
       %{
         title: text_of(view, "##{layer}-title"),
-        sentence: text_of(view, "##{layer}-description"),
+        sentence:
+          if(Phoenix.LiveViewTest.has_element?(view, "##{layer}-description"),
+            do: text_of(view, "##{layer}-description")
+          ),
         label: text_of(view, "##{layer} [data-test=ask-act]")
       }
     end

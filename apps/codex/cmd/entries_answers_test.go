@@ -107,8 +107,11 @@ func TestRemove_StopsOnAPreviewItCannotRead(t *testing.T) {
 		`{"last":true,"related":[],"sentences":["It is deleted."]}`,
 		// A kind of registration the declaration does not list.
 		`{"last":true,"related":[{"id":"g-1","kind":"gadget","name":"g"}],"sentences":["It is deleted."],"shares":null}`,
-		// No sentence: the declaration says a preview shows at least one.
-		`{"last":true,"related":[],"sentences":[],"shares":null}`,
+		// The sentences are required, an empty list when nothing else goes.
+		`{"last":true,"related":[],"shares":null}`,
+		// What goes named, and nothing said of it: a webhook, a share.
+		`{"last":true,"related":[{"id":"h-1","kind":"webhook","name":"on-push"}],"sentences":[],"shares":null}`,
+		`{"last":true,"related":[{"id":"s-1","kind":"share","name":"with everyone"}],"sentences":[],"shares":"sha256:1"}`,
 		// A registration without its name.
 		`{"last":true,"related":[{"id":"h-1","kind":"webhook"}],"sentences":["It is deleted."],"shares":null}`,
 	} {
