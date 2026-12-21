@@ -4826,6 +4826,10 @@ defmodule Aqua.ProgramTest do
       loop = run(ctx, turn)
       opened!(fake, row, "boot-two")
       assert %{"t" => "start", "session" => @session} = sent()
+      # A line after the hello commits only once the start's write has
+      # returned, so the driver ends while the harness starts.
+      say(fake, row, text(turn, "msg_0", "starting", :none))
+      committed!(ctx, thread, 2, "boot-two")
       say(fake, row, %{"t" => "ending", "why" => "uncertain"})
       Scripted.end_sessions(fake, row.id)
 
