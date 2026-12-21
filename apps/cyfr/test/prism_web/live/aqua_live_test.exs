@@ -1747,7 +1747,6 @@ defmodule PrismWeb.AquaLiveTest do
          %{conn: conn, ctx: ctx} do
       fake = backends!()
       row = brain_row!(ctx, "opencode")
-      program = "#aqua-program-opencode"
       step = "#set-up-window #set-up-install"
       held = step <> ~s( [data-test="set-up-held"][aria-hidden="true"].invisible)
       {view, _html} = mount_athanor(conn, "/aqua")
@@ -2556,6 +2555,32 @@ defmodule PrismWeb.AquaLiveTest do
       loaded!(view, fake, [{row, :missing}])
       assert has_element?(view, offered, "Install")
       refute has_element?(view, refresh)
+      Cyfr.Test.Sandbox.end_views()
+    end
+
+    # What asked while a status was out, a sign-in's end or a press, is of
+    # after it: an answer serves it, and a status that got none leaves it to
+    # be asked.
+    test "a program asked again while a status is out is asked after it only if that one " <>
+           "got no answer",
+         %{conn: conn, ctx: ctx} do
+      fake = backends!()
+      row = brain_row!(ctx, "claude-code")
+      state = "#aqua-program-claude-code"
+      {view, _html} = mount_athanor(conn, "/aqua")
+      hello!(fake, row)
+      {_session, %{"id" => first}} = sent!("status")
+      send(view.pid, {:set_up, :ask, "claude-code"})
+      settled(fn -> :sys.get_state(view.pid).socket.assigns.waiting != [] end, "the second ask")
+      say(fake, row, %{"t" => "refused", "id" => first, "reason" => "Not now."})
+
+      hello!(fake, row)
+      {_session, %{"id" => second}} = sent!("status")
+      send(view.pid, {:set_up, :ask, "claude-code"})
+      settled(fn -> :sys.get_state(view.pid).socket.assigns.waiting != [] end, "the third ask")
+      say(fake, row, status(second, %{"account" => "signed_out"}))
+      settled(fn -> has_element?(view, state, "Needs sign-in") end, "the answer")
+      settled(fn -> idle?(view) end, "nothing more asked")
       Cyfr.Test.Sandbox.end_views()
     end
 

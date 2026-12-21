@@ -1239,10 +1239,10 @@ defmodule PrismWeb.ProgramsLiveTest do
 
     defp say(fake, row, event), do: Scripted.write(fake, row.id, Jason.encode!(event))
 
-    # Plays the row's driver for the one command an Update writes: the
-    # session the holder opens in the row's folder, its hello once the
-    # session stands, and the command it then reads. Answers its id.
-    defp updating!(fake, row) do
+    # Plays the row's driver for the one command a page's press or ask
+    # writes: the session the holder opens in the row's folder, its hello
+    # once the session stands, and the command it then reads.
+    defp commanded!(fake, row) do
       kept = Prima.Instance.Wire.encode_home(Arca.Test.SuiteBoot.instance(), row.id)
       assert_receive {:session, "open", %{"mode" => "run", "home_id" => ^kept}, _fields}, 5_000
       assert_receive {:session, "recv", %{"after" => 0}, _fields}, 5_000
@@ -1255,8 +1255,12 @@ defmodule PrismWeb.ProgramsLiveTest do
       })
 
       assert_receive {:session, "send", %{"lines" => [line]}, _fields}, 5_000
+      Jason.decode!(line)
+    end
 
-      case Jason.decode!(line) do
+    # The id of the command an Update writes.
+    defp updating!(fake, row) do
+      case commanded!(fake, row) do
         %{"t" => "update", "id" => id} ->
           id
 
@@ -1485,6 +1489,28 @@ defmodule PrismWeb.ProgramsLiveTest do
 
       refute has_element?(view, again)
       refute has_element?(view, ~s(tr[data-trouble="claude-code"]))
+    end
+
+    # What asked while a status was out, a sign-in's end or a press, is of
+    # after it: an answer serves it, and a status that got none leaves it to
+    # be asked.
+    test "a program asked again while a status is out is asked after it only if that one " <>
+           "got no answer",
+         %{conn: conn, athanor: athanor} do
+      fake = controller!()
+      row = brain_row!(athanor)
+      {view, _html} = mount_athanor(conn, "/programs", athanor)
+      assert %{"t" => "status", "id" => first} = commanded!(fake, row)
+      send(view.pid, {:set_up, :ask, "claude-code"})
+      assert eventually(fn -> cell(view, "claude-code", "state") == "Checking…" end)
+      say(fake, row, %{"t" => "refused", "id" => first, "reason" => "Not now."})
+
+      assert %{"t" => "status", "id" => second} = commanded!(fake, row)
+      send(view.pid, {:set_up, :ask, "claude-code"})
+      assert cell(view, "claude-code", "state") == "Checking…"
+      say(fake, row, status(second, %{"plan" => "Max"}))
+      assert eventually(fn -> cell(view, "claude-code", "state") == "Ready · Max" end)
+      assert :sys.get_state(view.pid).socket.assigns.asks == []
     end
 
     # A program whose install failed is not there: its row offers Install
@@ -1801,7 +1827,9 @@ defmodule PrismWeb.ProgramsLiveTest do
       # The driver's sentence, and the version there now, which it read.
       update!(view, "claude-code")
       id = updating!(fake, row)
-      words = "Claude Code's updater did not finish. Try Update again. If it fails again, reset its folder, then install it again."
+
+      words =
+        "Claude Code's updater did not finish. Try Update again. If it fails again, reset its folder, then install it again."
 
       say(fake, row, %{
         "t" => "refused",
