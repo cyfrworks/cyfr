@@ -474,9 +474,9 @@ defmodule Aqua do
   @spec faces(Context.t(), pos_integer() | [pos_integer()], [String.t()]) :: map()
   defdelegate faces(ctx, sizes, names), to: Aqua.Avatar
 
-  @doc "What a crew member's avatar is chosen from (`Aqua.Avatar.wardrobe/4`)."
-  @spec wardrobe(Context.t(), String.t(), map() | nil, map()) :: {:ok, map()} | {:error, term()}
-  defdelegate wardrobe(ctx, name, avatar, brain), to: Aqua.Avatar
+  @doc "What a crew member's avatar is chosen from (`Aqua.Avatar.wardrobe/3`)."
+  @spec wardrobe(Context.t(), String.t(), map() | nil) :: {:ok, map()} | {:error, term()}
+  defdelegate wardrobe(ctx, name, avatar), to: Aqua.Avatar
 
   @doc "Add an avatar part of the person's own from a file (`Aqua.Avatar.add/5`)."
   @spec add_avatar_part(Context.t(), String.t(), String.t(), String.t(), binary()) ::

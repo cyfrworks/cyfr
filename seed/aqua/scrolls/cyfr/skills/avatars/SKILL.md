@@ -64,9 +64,10 @@ the colour it has until then:
   Write the light and dark tones of one with the same name, and name the
   middle tone on the `svg` as `data-main` or `data-accent`.
 - `var(--glow, #55d5ef)`: everything lit, whatever it is on: a wire, a lens, a
-  liquid, a flame, a crystal. It is one colour for the whole face, the person's
-  Arcane colour, so never draw a lit thing in the part's own two or in a colour
-  of its own. `var(--glow-core, #c4f0f9)` is its pale middle.
+  liquid, a flame, a crystal. It is one colour for the whole face, the Arcane
+  colour the person chose or else the set's purple, never the one written here,
+  so never draw a lit thing in the part's own two or in a colour of its own.
+  `var(--glow-core, #c4f0f9)` is its pale middle.
 - On a character: `var(--fur, #cca466)`, `var(--line, #775927)`,
   `var(--snout, #9d7535)`, `var(--ear, #775927)`, `var(--shade, #775927)`.
 
@@ -80,5 +81,6 @@ script, `use`, `style` element, dashed line, mask or filter. At most 8 KB and
 ## A set of its own
 
 A pack whose `skills/avatars/` holds a `set.json` is a set apart, with its own
-slots, colours and character, instead of adding to CYFR's. Copy this scroll
-into a new pack to begin from what ships.
+slots, colours and character, instead of adding to CYFR's. The first of its
+`arcane` swatches is what lights a face until the person chooses. Copy this
+scroll into a new pack to begin from what ships.

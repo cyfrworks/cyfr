@@ -4,7 +4,7 @@
 defmodule PrismWeb.AquaLive.AvatarComponent do
   @moduledoc """
   A crew member's avatar in its row's editor: the picture as it stands and,
-  once Change is pressed, what it is chosen from (`Aqua.wardrobe/4`), one
+  once Change is pressed, what it is chosen from (`Aqua.wardrobe/3`), one
   slot at a time, each part a small picture.
 
   Each press writes the whole avatar as it then stands through
@@ -75,20 +75,16 @@ defmodule PrismWeb.AquaLive.AvatarComponent do
   defp read(%{assigns: %{open: false}} = socket, _again), do: socket
 
   defp read(%{assigns: %{agent: agent}} = socket, again) do
-    seen = {agent["avatar"], agent["program"], agent["brain_ref"]}
-
-    if again or seen != socket.assigns.seen do
-      brain = %{program: agent["program"], brain_ref: agent["brain_ref"]}
-
-      case Aqua.wardrobe(socket.assigns.context, agent["name"], agent["avatar"], brain) do
+    if again or socket.assigns.wardrobe == nil or agent["avatar"] != socket.assigns.seen do
+      case Aqua.wardrobe(socket.assigns.context, agent["name"], agent["avatar"]) do
         {:ok, wardrobe} ->
           tabs = ["palette" | Enum.map(wardrobe.slots, & &1.slot)]
           tab = if socket.assigns.tab in tabs, do: socket.assigns.tab, else: "palette"
-          assign(socket, wardrobe: wardrobe, seen: seen, tab: tab)
+          assign(socket, wardrobe: wardrobe, seen: agent["avatar"], tab: tab)
 
         {:error, _reason} ->
           socket
-          |> assign(wardrobe: nil, seen: nil)
+          |> assign(:wardrobe, nil)
           |> say(:error, "Close this and open it again: the parts could not be read.")
       end
     else

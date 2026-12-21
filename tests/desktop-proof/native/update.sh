@@ -398,10 +398,13 @@ public static class U {
 # press_until COMMAND...: the control pressed until COMMAND succeeds, as a
 # person presses again a press the app missed while its page was loading. A
 # press on Check for updates, which the foot offers until the app has read
-# the newest release, only reads it.
+# the newest release, only reads it. COMMAND is asked after a press that
+# found no window too: the press before it may have closed the app since
+# COMMAND was last asked.
 press_until() {
   for _ in 1 2 3 4 5 6; do
-    press_update && within 10 "$@" && return 0
+    press_update
+    within 10 "$@" && return 0
   done
   return 1
 }
