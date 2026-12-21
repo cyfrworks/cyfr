@@ -33,6 +33,9 @@ import (
 // check or a removal in place of its own, or `silence`, `end` or `killed`. A
 // check is answered for the model FAKE_CHECK_MODEL names alone, none when unset.
 //
+// A question of `ask …` (questions) waits for its answer, which it says
+// whole; FAKE_ANSWERED=gone says it no longer waited when answered.
+//
 // A start is opened with the servers FAKE_SERVERS names (`none` lists none)
 // and the posts `$HOME/posts` keeps, by uuid, as its history; a resume of a
 // session `$HOME/sessions` lacks is gone, and FAKE_START answers `unopened`
@@ -81,6 +84,67 @@ type fake struct {
 	total map[string][4]int
 	turns int
 	work  chan [2]string
+	// answers are the questions waiting for the driver's answer, by id, and
+	// stopped is closed by an interrupt.
+	answers map[string]chan json.RawMessage
+	stopped chan struct{}
+}
+
+// questions are what a post's words have the stand-in ask, each as the bridge
+// hands the SDK's on: a tool's permission with its context, AskUserQuestion,
+// or an MCP server's form.
+var questions = map[string]object{
+	"ask permission": {"via": "tool", "tool": "Bash", "input": object{"command": "touch new.txt", "description": "Make a file"}, "context": object{
+		"displayName": "Bash", "description": "Make a file", "toolUseID": "toolu_asking", "requestId": "r1",
+		"suggestions": []any{
+			object{"type": "addRules", "rules": []any{object{"toolName": "Bash", "ruleContent": "touch new.txt"}}, "behavior": "allow", "destination": "localSettings"},
+			object{"type": "setMode", "mode": "acceptEdits", "destination": "session"},
+		}}},
+	"ask outside": {"via": "tool", "tool": "Write", "input": object{"file_path": "/tmp/x/y.txt", "content": "x"}, "context": object{
+		"displayName": "Write", "description": "/tmp/x/y.txt", "decisionReason": "Path is outside allowed working directories",
+		"suggestions": []any{object{"type": "setMode", "mode": "acceptEdits", "destination": "session"}, object{"type": "addDirectories", "directories": []any{"/tmp/x"}, "destination": "session"}}}},
+	"ask suppressed": {"via": "tool", "tool": "Bash", "input": object{"command": "rm -r x"}, "context": object{"displayName": "Bash", "suppressAlwaysAllowRule": true,
+		"suggestions": []any{object{"type": "addRules", "rules": []any{object{"toolName": "Bash"}}, "behavior": "allow", "destination": "localSettings"}}}},
+	"ask questions": {"via": "tool", "tool": "AskUserQuestion", "input": object{"questions": []any{
+		object{"question": "Which colour?", "header": "Colour", "multiSelect": false, "options": []any{object{"label": "Red", "description": "warm"}, object{"label": "Blue", "description": "cool"}}},
+		object{"question": "Which sizes?", "header": "Sizes", "multiSelect": true, "options": []any{object{"label": "S", "description": "small"}, object{"label": "L", "description": "large"}}},
+	}}, "context": object{"displayName": "AskUserQuestion", "requiresUserInteraction": true}},
+	"ask form": {"via": "elicitation", "request": object{"serverName": "s", "message": "Tell me about you", "mode": "form", "requestedSchema": json.RawMessage(
+		`{"type":"object","properties":{"name":{"type":"string","title":"Name"},"key":{"type":"string","format":"password","description":"Yours"},"count":{"type":"integer"},"ok":{"type":"boolean"},` +
+			`"pick":{"type":"string","enum":["a","b"],"enumNames":["A","B"]},"one":{"type":"string","oneOf":[{"const":"c","title":"C"}]},"many":{"type":"array","items":{"type":"string","enum":["x","y"]}}},"required":["name"]}`)}},
+	"ask by address": {"via": "elicitation", "request": object{"serverName": "s", "message": "Sign in there", "mode": "url", "url": "https://example.invalid/"}},
+	"ask nested":     {"via": "elicitation", "request": object{"serverName": "s", "message": "More", "mode": "form", "requestedSchema": object{"type": "object", "properties": object{"deep": object{"type": "object"}}}}},
+	"ask at length":  {"via": "tool", "tool": "Bash", "input": object{"command": "true"}, "context": object{"displayName": "Bash", "description": strings.Repeat("words ", 2000)}},
+}
+
+// ask hands on a question and waits for its answer, or for an interrupt;
+// `withdraw` has the program stop waiting by itself first. The turn says the
+// answer it was given, whole.
+func (f *fake) ask(uuids []string, q object, withdraw bool) {
+	f.mu.Lock()
+	id := fmt.Sprintf("q%d", len(f.answers)+f.turns+1)
+	answer := make(chan json.RawMessage, 1)
+	f.answers[id] = answer
+	f.mu.Unlock()
+	asked := object{"t": "question", "id": id}
+	for k, v := range q {
+		asked[k] = v
+	}
+	f.write(asked)
+	if withdraw {
+		f.mu.Lock()
+		delete(f.answers, id)
+		f.mu.Unlock()
+		f.write(object{"t": "withdrawn", "id": id})
+		f.reply(uuids, "it settled itself")
+		return
+	}
+	select {
+	case given := <-answer:
+		f.reply(uuids, "given "+string(given))
+	case <-f.stopped:
+		f.result(uuids, object{"subtype": "error_during_execution", "is_error": true, "terminal_reason": "aborted_tools", "stop_reason": nil})
+	}
 }
 
 func (f *fake) write(v object) {
@@ -104,7 +168,7 @@ func fakeBridge() int {
 		_ = json.Unmarshal(line, &o)
 		return o
 	}
-	f := &fake{total: map[string][4]int{}, work: make(chan [2]string, 16)}
+	f := &fake{total: map[string][4]int{}, work: make(chan [2]string, 16), answers: map[string]chan json.RawMessage{}, stopped: make(chan struct{})}
 	fmt.Fprintln(os.Stderr, stderrCanary)
 	work := read()
 	models := []any{
@@ -171,6 +235,19 @@ func fakeBridge() int {
 			return 0
 		case "bind":
 			f.bind(command)
+		case "answer":
+			id := command["id"].(string)
+			f.mu.Lock()
+			answer, waiting := f.answers[id]
+			delete(f.answers, id)
+			f.mu.Unlock()
+			result, _ := json.Marshal(command["result"])
+			f.write(object{"t": "answered", "id": id, "gone": !waiting || os.Getenv("FAKE_ANSWERED") == "gone"})
+			if waiting {
+				answer <- result
+			}
+		case "interrupt":
+			close(f.stopped)
 		case "post":
 			uuid := command["uuid"].(string)
 			keep("posts", []byte(uuid))
@@ -346,14 +423,13 @@ func (f *fake) turn(uuid, words string) {
 			f.ran(nil, "toolu_"+name, "their server ran")
 		}
 		f.reply(uuids, "their servers ran")
-	case "asking":
-		f.assistant(nil, "msg_asking", use("toolu_asking", "Bash", object{"command": "touch new.txt"}))
-		f.write(object{"t": "asked"})
-		f.assistant(nil, "msg_after", object{"type": "text", "text": "said after the question"})
-		f.spend("fake-opus", [4]int{12, 3, 5, 2})
-		f.result(uuids, object{"subtype": "error_during_execution", "is_error": true, "terminal_reason": "aborted_tools", "stop_reason": nil})
-	case "asking for good":
-		f.write(object{"t": "asked"})
+	case "ask permission", "ask outside", "ask suppressed", "ask questions", "ask form", "ask by address", "ask nested", "ask at length":
+		if words == "ask permission" {
+			f.assistant(nil, "msg_asking", use("toolu_asking", "Bash", object{"command": "touch new.txt"}))
+		}
+		f.ask(uuids, questions[words], false)
+	case "ask and settle":
+		f.ask(uuids, questions["ask permission"], true)
 	case "stopped":
 		f.result(uuids, object{"subtype": "error_during_execution", "is_error": true, "terminal_reason": "aborted_streaming", "stop_reason": nil})
 	case "too many turns":
