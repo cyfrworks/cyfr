@@ -29,8 +29,8 @@ defmodule Opus.Brain.Cleanup do
       (`Opus.Brain.Wire.refusals/0`): the program, at the version installed,
       documents none; its own passed over the session; or it may have been
       done and was not confirmed. Which it was is logged with the driver's
-      words, and it is never asked again, since nothing says a second try is
-      safe. The person is told that the program may keep a copy as they
+      words, and it is not asked again: the driver looked, and would find
+      the same. The person is told that the program may keep a copy as they
       delete the thread (`Arca.ThreadStorage.deletion/2`), until its folder
       is emptied, which settles it (`gone/3`).
     * `superseded` — the thread holds that session again under a later
@@ -53,7 +53,10 @@ defmodule Opus.Brain.Cleanup do
   the bare harness, which nothing answers the wire in, so nothing is
   opened until the row names a driver again), and a holder running under
   the thread's key that is a successor's or runs on another row, until it
-  ends. It never removes a session the record does not
+  ends. A lost answer may be of a removal that was done; it is asked again
+  because every driver finds the session by its exact id before it removes
+  anything, so a second try takes nothing else, and one that finds none says
+  `forgot`. It never removes a session the record does not
   name, and no folder is ever reset here; a whole-home reset stays the
   person's own operation. A record left owed costs each tick of its
   athanor the outbox's reads, the claim taken, renewed and given up, and

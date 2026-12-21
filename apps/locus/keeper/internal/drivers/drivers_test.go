@@ -33,3 +33,17 @@ func TestEachDriverIsDeclaredWholeAndOnce(t *testing.T) {
 		}
 	}
 }
+
+// A driver built with no declaration does not run.
+func TestADriverNotDeclaredIsRefused(t *testing.T) {
+	for _, word := range []string{"", "nobody", "CYFR-codex"} {
+		func() {
+			defer func() {
+				if recover() == nil {
+					t.Errorf("%q names a driver", word)
+				}
+			}()
+			Named(word)
+		}()
+	}
+}

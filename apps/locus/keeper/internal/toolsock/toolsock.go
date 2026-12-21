@@ -70,20 +70,22 @@ func Listen(name string) (*net.UnixListener, error) {
 
 // Accept is the next connection of the listener's own uid; one of another
 // uid is closed unread.
-func Accept(l *net.UnixListener) (*net.UnixConn, error) {
+func Accept(l *net.UnixListener) (*net.UnixConn, error) { return acceptOf(l, os.Getuid()) }
+
+func acceptOf(l *net.UnixListener, uid int) (*net.UnixConn, error) {
 	for {
 		conn, err := l.AcceptUnix()
 		if err != nil {
 			return nil, err
 		}
-		if samePeer(conn) {
+		if peerIs(conn, uid) {
 			return conn, nil
 		}
 		_ = conn.Close()
 	}
 }
 
-func samePeer(conn *net.UnixConn) bool {
+func peerIs(conn *net.UnixConn, uid int) bool {
 	raw, err := conn.SyscallConn()
 	if err != nil {
 		return false
@@ -95,7 +97,7 @@ func samePeer(conn *net.UnixConn) bool {
 	}); err != nil || credErr != nil || cred == nil {
 		return false
 	}
-	return int(cred.Uid) == os.Getuid()
+	return int(cred.Uid) == uid
 }
 
 // ReadRequest reads a connection's one request.
