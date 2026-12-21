@@ -308,7 +308,8 @@ defmodule Opus.Programs.Operations do
             Arg.new("reuse", :boolean,
               description:
                 "true attaches to the caller's own running session of the program when one runs, and starts one when none does; the answer's attached says which. Refused when the running sessions cannot be read, or while the caller's session is still starting"
-            )
+            ),
+            shown_id_arg()
           ],
           answers: [opened_answer()],
           kind: :execute,
@@ -1691,6 +1692,7 @@ defmodule Opus.Programs.Operations do
          {:ok, rows} <- open_size(args, "rows", 24),
          {:ok, cols} <- open_size(args, "cols", 80),
          {:ok, row} <- program_row(ctx, name),
+         :ok <- still_shown(row, args),
          {:ok, running} <- own_running(ctx, row, args["reuse"] == true) do
       case running do
         %{session: session} ->
@@ -1768,6 +1770,11 @@ defmodule Opus.Programs.Operations do
     do:
       {:invalid_argument,
        "terminal_args are at most 64 words, each at most 4096 bytes of text with no NUL"}
+
+  # Another press of the same sign-in, on another page, ended this one as it
+  # opened (`Opus.Programs.start/3`).
+  defp open_refusal(:closed, name),
+    do: {:conflict, "#{program_title(%{name: name})}'s sign-in was opened again on another page."}
 
   defp open_refusal(:not_standing, _name), do: :not_standing
   defp open_refusal(reason, name), do: programs_refusal(reason, "Opening #{name}")
@@ -1903,7 +1910,9 @@ defmodule Opus.Programs.Operations do
   defp shown(%{name: name}, _id, _epoch), do: {:error, changed_since_shown(name)}
 
   defp changed_since_shown(name),
-    do: {:conflict, "#{name} changed since the page showed it; open Programs again."}
+    do:
+      {:conflict,
+       "#{program_title(%{name: name})} changed since this page showed it, so open the page again."}
 
   # A brain's act refused, in the act's own words.
   defp brain_refusal({:refused, reason}, _name, _act), do: {:conflict, reason}

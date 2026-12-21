@@ -401,7 +401,7 @@ func runOnTerminal(name string, program Program, command []string, home string) 
 	if st != 0 {
 		return st
 	}
-	err := syscall.Exec(path, append([]string{HomeWord(command[0], home)}, command[1:]...), append(os.Environ(), env...))
+	err := syscall.Exec(path, append([]string{HomeWord(command[0], home)}, command[1:]...), environ(env))
 	fmt.Fprintf(os.Stderr, "%s: %v\n", name, err)
 	if errors.Is(err, syscall.ENOENT) {
 		return 127

@@ -1094,7 +1094,8 @@ defmodule Opus.Programs do
         cols: cols,
         sign_in:
           by(principal) == :person and
-            Opus.Programs.Words.list(args) == [Opus.Programs.Definition.sign_in_word()]
+            Opus.Programs.Words.list(args) == [Opus.Programs.Definition.sign_in_word()],
+        account: by(principal) == :person and Opus.Brain.brain_row?(row)
       ]
 
       if spec[:sign_in], do: earlier_ended(instance, row.id, principal)

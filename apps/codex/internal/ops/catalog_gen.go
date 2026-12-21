@@ -5497,6 +5497,8 @@ type ProgramsOpenArgs struct {
 	Cols Field[int] `json:"cols,omitzero"`
 	// true attaches to the caller's own running session of the program when one runs, and starts one when none does; the answer's attached says which. Refused when the running sessions cannot be read, or while the caller's session is still starting
 	Reuse Field[bool] `json:"reuse,omitzero"`
+	// The program's id (prg_…) as the caller read it: another program of the name is refused and nothing is taken
+	Id Field[string] `json:"id,omitzero"`
 }
 
 // MarshalJSON supplies the operation's fixed action discriminator.
