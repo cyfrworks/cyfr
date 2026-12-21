@@ -570,6 +570,21 @@ defmodule Cyfr.Test.ScriptedBackends do
     end
   end
 
+  @doc """
+  The program `row` taken off and another made under its name, Cursor's, with
+  the notice each open page hears of it, as the operations give it.
+  """
+  @spec replaced!(Prima.Actor.t(), map()) :: map()
+  def replaced!(actor, row) do
+    {:ok, _gone} = Arca.ProgramStorage.delete(actor, row.name, %{id: row.id, epoch: row.epoch})
+    made = %{cap: 0, name: row.name, talk: "brain", home: "kept", env: %{}}
+    made = Map.put(made, :command, "cyfr-cursor cursor-agent")
+    {:ok, new} = Arca.ProgramStorage.insert(actor, made)
+    notice = Cyfr.Bus.ProgramRows.new(actor, :changed)
+    :ok = Cyfr.Bus.broadcast(actor, Cyfr.Bus.program_rows(actor), notice)
+    new
+  end
+
   @logins Path.expand("../../../../tests/fixtures/program_logins.json", __DIR__)
   @external_resource @logins
   @login_screens @logins
