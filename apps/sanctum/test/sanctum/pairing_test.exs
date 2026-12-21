@@ -345,6 +345,13 @@ defmodule Sanctum.PairingTest do
   end
 
   describe "remove/2" do
+    # What a person reads for the kind: the operation's own label, or the
+    # detail's name where no declaration is loaded (Sanctum tested alone).
+    defp kind_label do
+      words = Sanctum.Catalog.words("pairing.remove")
+      for {name, label} <- Prima.Operation.labelled(words, ["kind"]), do: [name, label]
+    end
+
     test "ends the person's own device with its certificates, as removed", %{
       device: device,
       session_ctx: session_ctx
@@ -381,7 +388,7 @@ defmodule Sanctum.PairingTest do
                "operation" => "pairing.remove",
                "resource" => "Test device",
                "details" => %{"kind" => "device"},
-               "labels" => [["kind", "Kind"]]
+               "labels" => kind_label()
              }
     end
 
@@ -413,7 +420,7 @@ defmodule Sanctum.PairingTest do
                "athanor" => athanor.name,
                "operation" => "pairing.remove",
                "details" => %{"kind" => "device"},
-               "labels" => [["kind", "Kind"]]
+               "labels" => kind_label()
              }
     end
 
