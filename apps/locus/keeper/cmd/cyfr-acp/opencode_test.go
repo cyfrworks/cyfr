@@ -120,7 +120,10 @@ func TestOpenCodesForgetIsItsDeleteProvedByItsListing(t *testing.T) {
 	o.end()
 	forget := func(session string) map[string]any {
 		f := startOpenCode(t, s.home)
-		f.d.answerWait = time.Second
+		// Only the delete never answered waits its bound out.
+		if os.Getenv("FAKE_DELETE") == "silent" {
+			f.d.answerWait = 3 * time.Second
+		}
 		f.expect("hello")
 		f.send(map[string]any{"t": "forget", "id": "obx_1", "session": session})
 		e := f.next()
@@ -513,7 +516,7 @@ func TestOpenCodesCheckIsOneAnswerWithNoToolAndNothingKept(t *testing.T) {
 			t.Setenv("TMPDIR", t.TempDir())
 			s := startOpenCode(t, "")
 			if c.value == "slow" {
-				s.d.checkWait = time.Second
+				s.d.checkWait = 3 * time.Second
 			}
 			s.expect("hello")
 			command := map[string]any{"t": "check", "id": "chk_1"}

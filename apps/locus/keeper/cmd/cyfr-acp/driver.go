@@ -988,17 +988,34 @@ func (d *driver) Close() {
 // leave ends the native turn under way and lets go of the session: the turn
 // is cancelled, with the question that ended it, and its prompts' answers
 // awaited, then the session is closed where the program closes one, each
-// within leaveWait.
+// within leaveWait. One writer writes every line in its order, so the
+// question's answer is never overtaken by the close, nor lost to the
+// program's end: a program that reads nothing holds the writer, never the
+// bounds.
 func (d *driver) leave() {
 	if d.session == "" || d.signedOut {
 		return
 	}
-	if d.turn != nil && len(d.prompts) > 0 {
-		lines := [][]byte{notification("session/cancel", map[string]any{"sessionId": d.session})}
-		if d.question != nil {
-			lines = append(lines, cancelledLine(*d.question))
+	h, lines, written := d.h, make(chan []byte, 16), make(chan struct{})
+	go func() {
+		defer close(written)
+		for line := range lines {
+			h.WriteUnchecked(line)
 		}
-		if !d.converse(lines, func(key string) bool {
+	}()
+	defer func() {
+		close(lines)
+		select {
+		case <-written:
+		case <-time.After(d.leaveWait):
+		}
+	}()
+	if d.turn != nil && len(d.prompts) > 0 {
+		lines <- notification("session/cancel", map[string]any{"sessionId": d.session})
+		if d.question != nil {
+			lines <- cancelledLine(*d.question)
+		}
+		if !d.awaited(lines, func(key string) bool {
 			delete(d.prompts, key)
 			return len(d.prompts) == 0
 		}) {
@@ -1008,26 +1025,20 @@ func (d *driver) leave() {
 	if offered(d.caps.Session.Close) {
 		d.requests++
 		last := strconv.Itoa(d.requests)
-		d.converse([][]byte{request(d.requests, "session/close", map[string]any{"sessionId": d.session})}, func(key string) bool { return key == last })
+		lines <- request(d.requests, "session/close", map[string]any{"sessionId": d.session})
+		d.awaited(lines, func(key string) bool { return key == last })
 	}
 }
 
-// converse writes the program `lines` and reads what it writes until `done`
-// takes an answer of its as the last awaited, and says so; it says no once
-// the program ends or leaveWait passes. A program that reads nothing holds
-// the writes, never the bound. A question it asks meanwhile is cancelled as
-// the turn is.
-func (d *driver) converse(lines [][]byte, done func(key string) bool) bool {
-	h, deadline := d.h, time.After(d.leaveWait)
-	write := func(lines ...[]byte) {
-		for _, line := range lines {
-			h.WriteUnchecked(line)
-		}
-	}
-	go write(lines...)
+// awaited reads what the program writes until `done` takes an answer of its
+// as the last awaited, and says so; it says no once the program ends or
+// leaveWait passes. A question it asks meanwhile is cancelled as the turn
+// is, but for one past what the writer holds.
+func (d *driver) awaited(lines chan<- []byte, done func(key string) bool) bool {
+	deadline := time.After(d.leaveWait)
 	for {
 		select {
-		case line := <-h.Lines:
+		case line := <-d.h.Lines:
 			var m rpc
 			if json.Unmarshal(line, &m) != nil {
 				continue
@@ -1035,10 +1046,10 @@ func (d *driver) converse(lines [][]byte, done func(key string) bool) bool {
 			switch {
 			case m.Method == "" && len(m.ID) > 0 && done(idKey(m.ID)):
 				return true
-			case asksPerson(m.Method) && len(m.ID) > 0:
-				go write(cancelledLine(m))
+			case asksPerson(m.Method) && len(m.ID) > 0 && len(lines) < cap(lines)-1:
+				lines <- cancelledLine(m)
 			}
-		case <-h.Done:
+		case <-d.h.Done:
 			return false
 		case <-deadline:
 			return false

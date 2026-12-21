@@ -45,9 +45,8 @@ import (
 //	params    replies with what the session, its config options and the prompt were given
 //	own       runs its own tools, a person's server's, and two of CYFR's that are not asks
 //	twice     replies in two messages, each with its own messageId
-//	midpost   says words, calls CYFR's `files` through the socket a moment
-//	          later (so the driver has read the words before the call
-//	          comes), then says more: with no
+//	midpost   says words, calls CYFR's `files` through the socket once the
+//	          driver has read them, then says more: with no
 //	          messageId, as agy writes its chunks, and for OpenCode under a
 //	          messageId of each model step's, or with `same` under the one
 //	          messageId before and after the call; `midblank` says words,
@@ -82,9 +81,10 @@ import (
 //	          but the call that started it (S3, sub-agents)
 //	pendingcall  runs a call it leaves pending at the turn's end, then replies
 //	pendingdone  completes that call in this later prompt, then replies
-//	question  runs a tool of its own, asks the person for a permission, and
-//	          goes on only once that is answered; it keeps the answer in
-//	          `$HOME/fake-question.json`. `form` asks by a form instead
+//	question  runs a tool of its own and asks the person for a permission,
+//	          and says nothing more; the answer is kept in
+//	          `$HOME/fake-question.json` as it is read, before any later
+//	          line is. `form` asks by a form instead
 //
 // It writes a canary to its standard error and its tier, which the driver
 // must never pass on. FAKE_SIGNED_OUT answers every session and prompt
@@ -223,6 +223,10 @@ func fakeACP() int {
 		write(map[string]any{"jsonrpc": "2.0", "id": id, "method": method, "params": params})
 		return <-ch
 	}
+
+	// heard returns once the driver has read every line written so far: it
+	// answers a request it has no handler for in its turn.
+	heard := func() { ask("heard", "fs/read_text_file", map[string]any{}) }
 
 	var state struct {
 		sync.Mutex
@@ -417,8 +421,7 @@ func fakeACP() int {
 				method, params = "elicitation/create", map[string]any{"sessionId": state.session, "mode": "form", "message": "Which database?",
 					"requestedSchema": map[string]any{"type": "object", "properties": map[string]any{"db": map[string]any{"type": "string"}}}}
 			}
-			answered := ask("q2", method, params)
-			_ = os.WriteFile(filepath.Join(home, "fake-question.json"), answered, 0o600)
+			ask("q2", method, params)
 		case words == "agyfail":
 			// As agy ends a turn its model service failed: one chunk, then
 			// end_turn with no usage.
@@ -696,7 +699,7 @@ func fakeACP() int {
 			finish(map[string]any{"stopReason": "end_turn", "usage": usage})
 		case strings.Contains(words, "midblank"):
 			callFiles := func(n int) {
-				time.Sleep(100 * time.Millisecond) // sleep-ok: the driver reads the words before the call reaches its socket
+				heard()
 				call := fakeCall(state.server, fmt.Sprintf("call_blank_%d", n), fmt.Sprintf(`{"n":%d}`, n))
 				update(call)
 				var result toolsock.Result
@@ -720,7 +723,7 @@ func fakeACP() int {
 			}
 			say("msg_step_1", "Before ")
 			say("msg_step_1", "the post.")
-			time.Sleep(100 * time.Millisecond) // sleep-ok: the driver reads the words before the call reaches its socket
+			heard()
 			call := fakeCall(state.server, "call_post", `{"post":"mid"}`)
 			update(call)
 			var result toolsock.Result
@@ -809,6 +812,10 @@ func fakeACP() int {
 			}
 			switch {
 			case m.Method == "" && len(m.ID) > 0:
+				if idKey(m.ID) == "q2" {
+					_ = os.WriteFile(filepath.Join(home, "fake-question.json"), line, 0o600)
+					logLine("answered")
+				}
 				answersMu.Lock()
 				ch := answers[idKey(m.ID)]
 				delete(answers, idKey(m.ID))

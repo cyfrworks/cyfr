@@ -618,8 +618,8 @@ func TestAQuestionEndsTheTurnUnanswered(t *testing.T) {
 		if json.Unmarshal(raw, &said) != nil || !reflect.DeepEqual(said.Result, answer) {
 			t.Fatalf("%s: the question is cancelled and never decided: %s", words, raw)
 		}
-		if log, _ := os.ReadFile(filepath.Join(s.home, "fake-acp.log")); !strings.HasSuffix(string(log), "cancel\nclose\n") {
-			t.Fatalf("%s: the turn is cancelled, then the session closed: %q", words, log)
+		if log, _ := os.ReadFile(filepath.Join(s.home, "fake-acp.log")); !strings.HasSuffix(string(log), "cancel\nanswered\nclose\n") {
+			t.Fatalf("%s: the turn is cancelled, its question with it, then the session closed: %q", words, log)
 		}
 	}
 }
@@ -1049,7 +1049,12 @@ func TestAnUnprovenForgetIsNeverForgot(t *testing.T) {
 			t.Setenv("FAKE_CLEAN", c.clean)
 			t.Setenv("FAKE_VERSION", c.version)
 			s.end()
-			f := startDriverWith(t, antigravity, s.home, func(d *driver) { d.answerWait = 2 * time.Second })
+			f := startDriverWith(t, antigravity, s.home, func(d *driver) {
+				// Only the removal that never ends waits its bound out.
+				if c.clean == "hang" {
+					d.answerWait = 5 * time.Second
+				}
+			})
 			f.expect("hello")
 			f.send(map[string]any{"t": "forget", "id": "obx_1", "session": "8f0e6c0a-0d7e-4b8e-9c1e-6b8b6f0a1d2e"})
 			if e := f.next(); e["t"] != "refused" || e["why"] != c.why || len(fakeSessions(s.home)) != 1 {
